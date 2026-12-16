@@ -154,8 +154,14 @@
         if (c) state(c.task).sending = c.version;
     }
     function complete(payload, success, request) {
-        const url = !success && request?.getResponseHeader?.('X-Task-Handoff-URL');
+        const url = request?.getResponseHeader?.('X-Task-Handoff-URL');
         const moved = url && decodeURIComponent(url.split('/tasks/')[1].split('?')[0]);
+        // A popup sends its own quote, so it has no checklist snapshot. Retire
+        // the source selection even if the destination rejected the message.
+        if (moved && payload?.moveQuote) {
+            const source = cache.get(payload.moveQuote.task);
+            if (source?.selected) selectItem(source, '');
+        }
         if (!success && payload?.moveQuote) {
             const draft = payload.moveQuote;
             const task = moved || draft.task;
@@ -173,7 +179,7 @@
         const s = state(c.task);
         if (s.sending === c.version) delete s.sending;
         if (s.version !== c.version || s.selected !== c.item) return;
-        if (moved) {
+        if (moved && !success) {
             // The task moved but the message was rejected. Restore only the ID
             // alongside the recovered draft, using the destination's own files.
             const target = state(moved);
