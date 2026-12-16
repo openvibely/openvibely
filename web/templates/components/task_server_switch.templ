@@ -119,7 +119,7 @@ templ TaskServerSwitch(taskID, projectID string) {
       const lookup=target===root.dataset.taskId;
       if(lookup&&!allowLookup)return;
       // A confirmed move retires the selection even if another navigation wins.
-      if(!lookup)window.ovTaskChecklist?.clearMovedSelection?.(root.dataset.taskId);
+      window.ovTaskChecklist?.clearMovedSelection?.(root.dataset.taskId);
       if(window.openVibelyNavigationSelectionURL?.()){
        window._deferTaskMove(root,()=>follow(target,allowLookup));
        return;
