@@ -7,16 +7,26 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 )
 
-// ForTask resolves a project default, global default, or visible fallback in
-// that order. A saved configuration can outlive support for its model or auth.
-func ForTask(ctx context.Context, db interface {
+type queryer interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}, projectID string) (*string, error) {
+}
+
+// ForTask resolves a project default, global default, or visible fallback in that order.
+func ForTask(ctx context.Context, db queryer, projectID string) (*string, error) {
+	return resolve(ctx, db, projectID, true)
+}
+
+// ForReplacement only considers configured defaults after a model is deleted.
+func ForReplacement(ctx context.Context, db queryer, projectID string) (*string, error) {
+	return resolve(ctx, db, projectID, false)
+}
+
+func resolve(ctx context.Context, db queryer, projectID string, allowVisible bool) (*string, error) {
 	rows, err := db.QueryContext(ctx, `SELECT a.id, a.provider, a.model, a.auth_method, a.provider_connection_id, a.discovered_model_json
 		FROM agent_configs a LEFT JOIN projects p ON p.id = ?
 		WHERE a.model != 'pending-discovery' AND
-			(a.id = p.default_agent_config_id OR a.is_default = 1 OR a.discovery_visible = 1)
-		ORDER BY (a.id = p.default_agent_config_id) DESC, a.is_default DESC, a.name, a.id`, projectID)
+			(a.id = p.default_agent_config_id OR a.is_default = 1 OR (? AND a.discovery_visible = 1))
+		ORDER BY (a.id = p.default_agent_config_id) DESC, a.is_default DESC, a.name, a.id`, projectID, allowVisible)
 	if err != nil {
 		return nil, err
 	}
