@@ -30,6 +30,7 @@ var ErrTaskCancellationSuperseded = errors.New("task cancellation was superseded
 
 type TaskService struct {
 	agentSavedHook                    func(*models.Agent)
+	taskChainChangedHook              func(*models.Task)
 	taskInputQueuedHook               func(models.ThreadInput)
 	reserveBulkDeletion               func(string) (func(), bool)
 	videoThumbnails                   filecontent.VideoThumbnails
@@ -155,6 +156,10 @@ func (s *TaskService) notifyAgentSaved(agent *models.Agent) {
 	if s != nil && s.agentSavedHook != nil {
 		s.agentSavedHook(agent)
 	}
+}
+
+func (s *TaskService) SetTaskChainChangedHook(hook func(*models.Task)) {
+	s.taskChainChangedHook = hook
 }
 
 func (s *TaskService) SetTaskInputQueuedHook(hook func(models.ThreadInput)) {

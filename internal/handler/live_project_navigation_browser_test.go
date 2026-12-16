@@ -17,6 +17,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/openvibely/openvibely/web/templates/pages"
@@ -755,6 +756,13 @@ func TestLiveWebSocketBrowserTaskPanels(t *testing.T) {
 			rec = htmxPost(app, path+"/goal"+query, url.Values{"goal": {"Verify all tests"}})
 		case "pause", "clear":
 			rec = htmxPost(app, path+"/goal/"+c.Param("action")+query, nil)
+		case "tool-enable", "tool-disable":
+			chain := &models.ChainConfiguration{Enabled: c.Param("action") == "tool-enable", Trigger: "on_completion", ChildTitle: "Tool child"}
+			summary := service.ExecuteTaskEdits(c.Request().Context(), []service.TaskEditRequest{{ID: task.ID, Chain: chain}}, task.ProjectID, env.Handler.taskSvc, nil, "")
+			if !strings.Contains(summary, "[TASK_EDITED:"+task.ID+"]") {
+				return c.NoContent(500)
+			}
+			return c.NoContent(200)
 		case "chain", "disable":
 			rec = htmxPut(app, path+"/chain"+query, url.Values{"chain_enabled": {fmt.Sprint(c.Param("action") == "chain")}, "chain_trigger": {"on_completion"}, "chain_child_category": {"backlog"}})
 		case "schedule":
@@ -803,6 +811,8 @@ func TestLiveWebSocketBrowserTaskPanels(t *testing.T) {
   await edit('disable');await edit('schedule');await wait(()=>schedule()?.checked);
   if(!editor.open||!editor.isConnected)throw Error('lost follow-up editor');editor.close();
   await wait(()=>!chain().checked);
+  await edit('tool-enable');await wait(()=>chain().checked);
+  await edit('tool-disable');await wait(()=>!chain().checked);
   // Simulate stale controls left by a disconnect, with no new change event.
   goal().dataset.value='outdated';chain().checked=true;schedule().checked=false;
   window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));
