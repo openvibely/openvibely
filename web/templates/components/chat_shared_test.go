@@ -352,8 +352,8 @@ func TestBrowserFunctional_LatestMessageButtonDynamicBehaviorInChrome(t *testing
 			scrollUp(replacement);
 			setTimeout(function() {
 				if (root.dataset.testResult === 'fail') return;
-				var controller = window._chatLatestMessageControllers['task-thread-messages'];
-				if (!controller || controller.messages !== replacement) return fail('Thread controller did not rebind after HTMX replacement');
+				var controllers = Object.values(window._chatLatestMessageControllers);
+				if (controllers.some(c => c.messages === oldThread) || controllers.filter(c => c.messages === replacement).length !== 1) return fail('Thread controller did not rebind after HTMX replacement');
 				var button = document.querySelector('[data-messages-id="task-thread-messages"]');
 				button.classList.add('hidden'); button.hidden = true;
 				document.dispatchEvent(new CustomEvent('htmx:historyRestore', {bubbles: true}));

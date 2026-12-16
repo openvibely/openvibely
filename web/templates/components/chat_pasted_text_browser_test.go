@@ -50,7 +50,7 @@ func TestBrowserFunctional_ComposerPastedText(t *testing.T) {
 			fmt.Fprint(w, html.EscapeString(r.FormValue("message")))
 		default:
 			w.Header().Set("Content-Type", "text/html")
-			fmt.Fprintf(w, `<!doctype html><html><body data-test-result="pending" hx-ext="morph"><script src="/htmx.js"></script><script src="%s"></script><div id="messages"></div><div id="pending-thread-inputs"></div><div id="composer-fixture">%s</div><div id="browser-result"></div><script>
+			fmt.Fprintf(w, `<!doctype html><html><body data-test-result="pending" hx-ext="morph"><script src="/htmx.js"></script><script src="%s"></script><div id="messages"></div><div id="composer-fixture">%s</div><div id="browser-result"></div><script>
 (async function() {
  let form=document.getElementById('paste-form'), input=document.getElementById('paste-input');
  const assert=(ok,msg)=>{if(!ok)throw Error(msg)};
@@ -165,7 +165,7 @@ func TestBrowserFunctional_ComposerPastedText(t *testing.T) {
  const expected=form._captureChatSubmission().message;
  assert(cards().length===2,'multiple pastes must have separate cards');
  holdSend=true;input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,metaKey:true,bubbles:true,cancelable:true}));assert(cards().length===2,'steer cleared cards before acceptance');releaseSend();await wait();
- assert(document.getElementById('pending-thread-inputs').textContent===expected,'steering lost or duplicated pasted text');
+ assert(form.querySelector('#pending-thread-inputs').textContent===expected,'steering lost or duplicated pasted text');
  assert(cards().length===0,'accepted steering left cards');
  // Send A, navigate back into a fresh composer, add B, then accept A.
  async function remount() {
