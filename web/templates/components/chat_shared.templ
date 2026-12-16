@@ -4772,7 +4772,7 @@ templ ChatAutoScrollScript() {
 				this._handlers.blur = endPointerInteraction;
 				this._handlers.keydown = function(e) {
 					if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.isComposing &&
-						!e.defaultPrevented && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+						!e.defaultPrevented && e.key === 'ArrowDown') {
 						var el = self.element;
 						if (!el || !el.isConnected || !el.getClientRects().length ||
 							el.closest('[data-workspace-hidden="true"]') || document.querySelector('dialog[open]')) return;
@@ -4786,19 +4786,16 @@ templ ChatAutoScrollScript() {
 						});
 						if (!bubbles.length) return;
 						e.preventDefault();
-						var direction = e.key === 'ArrowUp' ? -1 : 1;
 						var last = self._bubbleJump;
 						var index = last && Math.abs(last.scrollTop - el.scrollTop) < 1 ? bubbles.indexOf(last.bubble) : -1;
 						var bubble;
 						if (index >= 0) {
-							bubble = bubbles[Math.max(0, Math.min(bubbles.length - 1, index + direction))];
+							bubble = bubbles[Math.min(bubbles.length - 1, index + 1)];
 						} else {
 							var top = el.getBoundingClientRect().top + el.clientTop;
-							var ordered = direction < 0 ? bubbles.slice().reverse() : bubbles;
-							bubble = ordered.find(function(item) {
-								var offset = item.getBoundingClientRect().top - top;
-								return direction < 0 ? offset < -1 : offset > 1;
-							}) || (direction < 0 ? bubbles[0] : bubbles[bubbles.length - 1]);
+							bubble = bubbles.find(function(item) {
+								return item.getBoundingClientRect().top - top > 1;
+							}) || bubbles[bubbles.length - 1];
 						}
 						// Park before scrolling so streaming and pending send intents cannot undo the jump.
 						self._userInteracting = false;
