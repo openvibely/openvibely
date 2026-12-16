@@ -84,6 +84,28 @@ window.tabTextTop=el=>{const range=document.createRange();range.selectNodeConten
 	mouse("mouseMoved", 80, 1)
 	mouse("mouseReleased", 80, 0)
 	b.waitFor("drag widens left conversation", `String(splitWidths()[0]-splitWidths()[1]>140)`, "true")
+	b.evaluate(`window.slotWidths=()=>[splitBar.previousElementSibling,splitBar.nextElementSibling].map(el=>el.getBoundingClientRect().width);
+window.sendFits=()=>[splitBar.previousElementSibling,splitBar.nextElementSibling].every(slot=>{
+ const button=slot.querySelector('.chat-send-button');
+ const row=slot.querySelector('[data-composer-options]').parentElement;
+ return button.getBoundingClientRect().right<=row.getBoundingClientRect().right+1;
+});'ready'`)
+	mouse("mousePressed", 80, 1)
+	mouse("mouseMoved", 400, 1)
+	mouse("mouseReleased", 400, 0)
+	b.waitFor("drag stops at right minimum", `String(Math.abs(slotWidths()[1]-320)<1 && sendFits())`, "true")
+	b.evaluate(`splitBar.dispatchEvent(new KeyboardEvent('keydown',{key:'Home'}));'left limit'`)
+	b.waitFor("keyboard respects left minimum", `String(Math.abs(slotWidths()[0]-320)<1 && sendFits())`, "true")
+	resize := func(width int) {
+		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": 1000, "deviceScaleFactor": 1, "mobile": false}, nil)
+	}
+	resize(1280)
+	b.waitFor("Details shrinks before either conversation", `String(document.querySelector('[data-side-panel]:not([hidden])').offsetWidth<420 && slotWidths().every(w=>w>=319.99) && sendFits())`, "true")
+	resize(1100)
+	b.waitFor("narrow workspace divides remaining width equally", `String(slotWidths()[0]<320 && Math.abs(slotWidths()[0]-slotWidths()[1])<1 && sendFits())`, "true")
+	resize(1800)
+	b.waitFor("wide workspace restores the chosen split", `String(slotWidths()[1]>slotWidths()[0] && document.querySelector('[data-side-panel]:not([hidden])').offsetWidth===420)`, "true")
+	b.evaluate(`splitBar.dispatchEvent(new KeyboardEvent('keydown',{key:'End'}));'right limit'`)
 	b.click(`[data-task-group-toggle]`)
 	b.waitFor("closing Details preserves resize", `String(!document.querySelector('[data-side-panel]:not([hidden])') && splitWidths()[0]>splitWidths()[1])`, "true")
 	b.evaluate(`splitBar.dispatchEvent(new MouseEvent('dblclick'));'reset'`)
