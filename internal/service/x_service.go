@@ -856,6 +856,7 @@ func (s *XService) runtimeTools(callerTaskID, projectID, accountID, userID, conv
 			return s.runtimeTools(taskID, projectID, accountID, userID, conversationID, replyToTweetID, username)
 		},
 		QueuedTaskThreadPromoter: s.queuedTaskThreadPromoter,
+		OnTaskInputQueued:        s.taskSvc.notifyTaskInputQueued,
 		CompleteExecution:        channelCompletionFunc("x", s.execRepo, s.taskRepo, s.executionStreamHub, s.queuedTurnPromoter),
 		ChannelMessageRouter:     s.channelMessageRouter,
 		ReplyContext:             ChannelReplyContext{Source: models.TaskOriginX, XAccountID: accountID, XConversationID: conversationID, XReplyToTweetID: replyToTweetID, XUserID: userID, XUsername: username},

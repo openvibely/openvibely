@@ -156,6 +156,9 @@ func TestCreateTaskPullRequest_TaskDetailAllowsSelectedProjectTask(t *testing.T)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("selected task-detail PR status=%d body=%q trigger=%q", rec.Code, rec.Body.String(), rec.Header().Get("HX-Trigger"))
 	}
+	if trigger := rec.Header().Get("HX-Trigger"); !strings.Contains(trigger, `"click_url":"https://github.com/openvibely/openvibely/pull/77"`) {
+		t.Fatalf("expected Changes toast to open created PR, got %s", trigger)
+	}
 	if createCalls != 1 {
 		t.Fatalf("expected one GitHub create call, got %d", createCalls)
 	}
@@ -419,7 +422,7 @@ func TestCreateTaskPullRequest_CreatesAndPersistsPR(t *testing.T) {
 	if !strings.Contains(trigger, "openvibelyToast") {
 		t.Fatalf("expected openvibelyToast trigger, got %s", trigger)
 	}
-	if !strings.Contains(trigger, "GitHub PR created (#77)") {
+	if !strings.Contains(trigger, "GitHub PR created (#77)") || !strings.Contains(trigger, `"click_url":"https://github.com/openvibely/openvibely/pull/77"`) {
 		t.Fatalf("expected success toast trigger, got %s", trigger)
 	}
 

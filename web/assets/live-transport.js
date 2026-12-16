@@ -403,9 +403,21 @@
         views.set(root,{slots,sequence:state.sequence,epoch:state.epoch,sorts:state.sorts});
         return changed;
     }
-    // Only opt out of replacement HTML for a board or sidebar rendered by this live subscription.
     document.addEventListener('htmx:configRequest', event => {
         const cfg = event.detail;
+        if (cfg?.verb === 'post' && cfg.elt?.id === 'task-thread-form' && cfg.target?.id === 'task-thread-messages') {
+            const view = cfg.elt.closest('#task-thread-view');
+            const project = window._sidebarSSE;
+            const scope = project?.command.project_id;
+            // The owner decides whether it can publish the row. Connection timing
+            // must not switch an in-flight send back to HTML during recovery.
+            if (view?.dataset.taskId && (!scope || scope === view.dataset.projectId ||
+                scope === '__all_projects__' || scope.startsWith('__repo_'))) {
+                cfg.headers['X-OpenVibely-Live-Queue'] = view.dataset.taskId;
+                if (!project?.taskQueue || project.readyState !== 1) view._queueNeedsSync = true;
+            }
+            return;
+        }
         if (cfg?.verb === 'get' && cfg.target?.id === 'main-content') {
             // The new board mounts from the same project snapshot as the sidebar.
             const url = new URL(cfg.path, location.href);
@@ -551,6 +563,7 @@
             var entry = subscriptions.get(frame.id);
             if (!entry) return; // A late frame from a detached view or old project.
             if (frame.event === 'retry') {
+                entry.taskQueue = false;
                 notify(entry, 'retry', frame.data || '');
                 entry.retry.fail();
                 return;
@@ -561,6 +574,7 @@
             }
             if (frame.event === 'subscribed') {
                 if (entry === window._sidebarSSE) {
+                    entry.taskQueue = !!frame.data?.task_queue;
                     entry.taskRecovery = !!frame.data?.task_recovery;
                     taskState.begin(entry.command.project_id, !!frame.data?.task_state);
                 }
@@ -605,6 +619,7 @@
             if (socket !== ws) return;
             socket = null;
             connected = false;
+            if (window._sidebarSSE) window._sidebarSSE.taskQueue = false;
             window.dispatchEvent(new CustomEvent('live-transport-disconnected'));
             // Connection failures are not execution failures. Keep buffers and
             // offsets and replay only unapplied bytes after the new handshake.

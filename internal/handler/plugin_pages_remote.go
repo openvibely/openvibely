@@ -431,6 +431,7 @@ type pluginChatResult struct {
 	Exec                  *models.Execution
 	Attachments           []models.ChatAttachment
 	Queued                *models.ThreadInput
+	QueuePublished        bool
 	ProjectID, InstanceID string
 }
 
@@ -450,6 +451,7 @@ var actPluginChat = defineAction("page.chat", func(h *Handler, ctx context.Conte
 	var queued *pageChatQueued
 	if errors.As(err, &queued) {
 		out.Queued = &queued.Input
+		out.QueuePublished = h.broadcaster != nil
 		err = nil
 	}
 	return out, err
@@ -501,6 +503,9 @@ func (h *Handler) remotePluginChat(c echo.Context) error {
 		return err
 	}
 	if q := out.Queued; q != nil {
+		if acknowledgeLiveQueue(c, q.TaskID, out.QueuePublished) {
+			return c.NoContent(http.StatusNoContent)
+		}
 		return render(c, http.StatusOK, components.ChatQueuedInputRowOOBForTask(q.ID, q.Content, pluginQueuedSteerURL(out.InstanceID, out.ProjectID, *q), q.AttachmentSessionID != "", q.TaskID, q.RunExecutionID, q.AuthorName))
 	}
 	return render(c, http.StatusOK, templ.Join(components.TaskThreadFollowupResponse(strings.TrimSpace(c.FormValue("message")), out.Exec.ID, out.Attachments, out.ProjectID, *out.Exec), components.ChatComposerActionButtonOOB(components.PageChatFormID+"-primary-action", pluginAPI(out.InstanceID, out.ProjectID, "/chat/stop"), true, out.Exec.ID)))

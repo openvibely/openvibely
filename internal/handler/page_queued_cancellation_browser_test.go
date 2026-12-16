@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/stretchr/testify/require"
 )
@@ -21,7 +22,15 @@ func TestPageQueuedMessageLiveCancellationBrowser(t *testing.T) {
 	if chrome == "" {
 		t.Skip("Chrome not installed")
 	}
+	for _, phase := range []string{"subscribed", "before-subscription", "during-subscription"} {
+		t.Run(phase, func(t *testing.T) { testPageQueueCancellation(t, chrome, phase) })
+	}
+}
+
+func testPageQueueCancellation(t *testing.T, chrome, phase string) {
 	env := setupPluginPages(t)
+	env.h.broadcaster = events.NewBroadcaster()
+	env.e.GET("/events/ws", env.h.LiveWebSocket, env.h.AuthMiddleware())
 	sendPageTest(t, env, env.inA, "active")
 	first := env.starts[0]
 	runner := `<script>(async function(){
@@ -30,21 +39,61 @@ func TestPageQueuedMessageLiveCancellationBrowser(t *testing.T) {
  if(document.readyState==='loading')await new Promise(r=>document.addEventListener('DOMContentLoaded',r,{once:true}));
  document.querySelector('[data-page-chat-toggle]').click();
  const form=document.getElementById('task-thread-form');
- await htmx.ajax('POST',form.getAttribute('hx-post'),{target:'#task-thread-messages',swap:'beforeend',values:{message:'queued follow-up'}});
- await wait(()=>document.querySelector('.queued-input-row'),'queued row missing');
- const row=document.querySelector('.queued-input-row');const id=row.dataset.threadInputId;const task=document.getElementById('task-thread-view').dataset.taskId;
- const cancelled=await fetch('/thread-inputs/'+id+'/cancel',{method:'POST'});
- if(!cancelled.ok)throw Error('Cancellation request failed: '+cancelled.status);
- window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_thread_input_cancelled',task_id:task,pending_input_id:id}}));
- // The shared listener must remove the row immediately, without polling.
-
- if(document.getElementById('thread-input-'+id))throw Error('Cancelled queued row still visible; data-task-id='+JSON.stringify(row.dataset.taskId));
+ const phase='` + phase + `';
+ const subscribed=()=>window._sidebarSSE?.taskQueue;
+ if(phase==='subscribed')await wait(subscribed,'live queue subscription missing');
+ const input=document.getElementById('task-message-input');
+ let response;
+ form.addEventListener('htmx:afterRequest',e=>{if(e.detail.elt===form)response=e.detail.xhr;});
+ input.value='queued follow-up';input.dispatchEvent(new Event('input',{bubbles:true}));
+ form.requestSubmit();
+ if(phase==='during-subscription'){
+   await wait(subscribed,'subscription missing during send');
+   await fetch('/admit',{method:'POST'});
+ }
+ await wait(()=>document.querySelector('.queued-input-row'),'live queue row missing');
+ if(response)throw Error('Send returned before cancellation');
+ const row=document.querySelector('.queued-input-row');
+ if(!row.textContent.includes('queued follow-up'))throw Error('Wrong live message');
+ const cancelled=await fetch('/thread-inputs/'+row.dataset.threadInputId+'/cancel',{method:'POST'});
+ if(!cancelled.ok)throw Error('Cancellation failed '+cancelled.status);
+ await wait(()=>!document.querySelector('.queued-input-row'),'live cancellation missing');
+ await fetch('/release',{method:'POST'});
+ await wait(()=>response,'missing acknowledgment');
+ if(response.status!==204||response.responseText||response.getResponseHeader('X-OpenVibely-Queued')!=='1')throw Error('Expected empty queue acknowledgment');
+ if(input.value)throw Error('Accepted message left in composer');
+ if(document.querySelector('.queued-input-row'))throw Error('Delayed acknowledgment restored cancelled message');
  await fetch('/browser-result',{method:'POST',body:'pass'});
  }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)});}
 })();</script>`
+	release := make(chan struct{})
+	connect := make(chan struct{})
+	admit := make(chan struct{})
 	result := make(chan string, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path == "/admit" {
+			close(admit)
+			w.WriteHeader(204)
+			return
+		}
+		if r.URL.Path == "/events/ws" {
+			if phase != "subscribed" {
+				select {
+				case <-connect:
+				case <-time.After(10 * time.Second):
+					t.Error("send never reached the server")
+					return
+				}
+			}
+			env.e.ServeHTTP(w, r)
+			return
+		}
+		if r.URL.Path == "/release" {
+			close(release)
+			w.WriteHeader(204)
 			return
 		}
 		if r.URL.Path == "/browser-result" {
@@ -62,8 +111,33 @@ func TestPageQueuedMessageLiveCancellationBrowser(t *testing.T) {
 			http.Error(w, "wrong surface endpoint", 500)
 			return
 		}
+		sending := r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/chat")
+		if sending && phase == "during-subscription" {
+			close(connect)
+			select {
+			case <-admit:
+			case <-time.After(10 * time.Second):
+				t.Error("subscription never opened")
+				return
+			}
+		}
 		rec := httptest.NewRecorder()
 		env.e.ServeHTTP(rec, r)
+		if sending {
+			if phase == "before-subscription" {
+				close(connect)
+			}
+			if r.Header.Get("X-OpenVibely-Live-Queue") != first.TaskID {
+				t.Errorf("missing queue opt-in: %v", r.Header)
+			}
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			case <-time.After(10 * time.Second):
+				t.Error("send not released")
+			}
+		}
 		for key, values := range rec.Header() {
 			for _, value := range values {
 				w.Header().Add(key, value)

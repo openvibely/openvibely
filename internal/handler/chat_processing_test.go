@@ -3466,10 +3466,20 @@ func TestStartQueuedTaskThreadInputCancelsQueuedInputWhenNoModelAvailable(t *tes
 	mock.TextOnly = "done"
 	h.llmSvc.SetLLMCaller(mock)
 
+	h.broadcaster = events.NewBroadcaster()
+	sub, err := h.broadcaster.SubscribeProject(project.ID)
+	require.NoError(t, err)
+	defer h.broadcaster.Unsubscribe(sub)
 	require.NoError(t, h.startQueuedTaskThreadInput(ctx, *input))
 	updated, err := h.threadInputRepo.GetByID(ctx, input.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.ThreadInputCancelled, updated.InputStatus)
+	h.cancelUnstartableQueuedInput(ctx, *input) // A second attempt must not publish again.
+	require.Len(t, sub, 1)
+	event := <-sub
+	require.Equal(t, events.TaskThreadInputCancelled, event.Type)
+	require.Equal(t, input.ID, event.PendingInputID)
+	require.Equal(t, task.ID, event.TaskID)
 	require.Equal(t, 0, mock.CallCount())
 }
 
