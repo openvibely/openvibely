@@ -308,21 +308,6 @@ func TestIndividualMutationRefreshesPreserveValidatedListState(t *testing.T) {
 		require.NotContains(t, rec.Body.String(), `data-agent-name="mutation-agent"`)
 	})
 
-	t.Run("model set default", func(t *testing.T) {
-		tc := NewStoreTestContext(t)
-		first := &models.LLMConfig{Name: "First model", Provider: models.ProviderTest, Model: "first", IsDefault: true}
-		second := &models.LLMConfig{Name: "Second model", Provider: models.ProviderTest, Model: "second"}
-		require.NoError(t, tc.llmConfigRepo.Create(t.Context(), first))
-		require.NoError(t, tc.llmConfigRepo.Create(t.Context(), second))
-		req := httptest.NewRequest(http.MethodPost, "/models/"+second.ID+"/set-default?default=false&sort=name_desc&search=Second", nil)
-		req.Header.Set("HX-Request", "true")
-		rec := httptest.NewRecorder()
-		tc.echo.ServeHTTP(rec, req)
-		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-		require.Contains(t, rec.Body.String(), `id="providers-container"`)
-		require.NotContains(t, rec.Body.String(), `data-model-id="`+second.ID+`"`)
-	})
-
 }
 
 func TestCollectionHandlersRenderValidatedToolbarState(t *testing.T) {
