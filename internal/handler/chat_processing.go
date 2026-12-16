@@ -2009,7 +2009,9 @@ func (h *Handler) cancelUnstartableQueuedInput(ctx context.Context, input models
 	if h.threadInputRepo == nil || input.ID == "" {
 		return
 	}
-	if _, err := h.threadInputRepo.CancelPending(ctx, input.ID); err != nil && !errors.Is(err, persistence.ErrInputNotPending) {
+	if cancelled, err := h.threadInputRepo.CancelPending(ctx, input.ID); err == nil {
+		h.publishThreadInputCancelledEvent(cancelled)
+	} else if !errors.Is(err, persistence.ErrInputNotPending) {
 		applog.Infof("[handler] cancelUnstartableQueuedInput input=%s error: %v", input.ID, err)
 	}
 }
