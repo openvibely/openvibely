@@ -10,10 +10,17 @@ import (
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/remoteid"
+	"github.com/openvibely/openvibely/internal/service"
 	"github.com/stretchr/testify/require"
 )
 
 func TestRemoteOpenTaskReceivesDirectFollowup(t *testing.T) {
+	for _, source := range []string{"web", "review", "swarm", "channel"} {
+		t.Run(source, func(t *testing.T) { testRemoteDirectFollowup(t, source) })
+	}
+}
+
+func testRemoteDirectFollowup(t *testing.T, source string) {
 	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	viewer, e := setupHubHandler(t)
 	viewer.broadcaster = events.NewBroadcaster()
@@ -21,7 +28,9 @@ func TestRemoteOpenTaskReceivesDirectFollowup(t *testing.T) {
 	srv, _, owner := fakeRemoteOV(t, "secret")
 	owner.broadcaster = events.NewBroadcaster()
 	// Hold the worker so a later running or completion event cannot mask a missed start.
+	var started string
 	owner.startStreamingResponseOverride = func(p streamingResponseParams) error {
+		started = p.ExecID
 		if p.updateWorkDone != nil {
 			p.updateWorkDone()
 		}
@@ -31,6 +40,13 @@ func TestRemoteOpenTaskReceivesDirectFollowup(t *testing.T) {
 	require.NoError(t, owner.projectSvc.Create(ctx, project))
 	agent := createAgent(t, owner.llmConfigRepo)
 	task := &models.Task{ProjectID: project.ID, Title: "Completed task", Prompt: "First turn", Category: models.CategoryCompleted, Status: models.StatusCompleted, AgentID: &agent.ID}
+	if source == "swarm" {
+		parent := createTask(t, owner, project.ID, "Swarm parent", func(parent *models.Task) {
+			parent.SwarmRole = models.SwarmRoleParent
+			parent.Category, parent.Status = models.CategoryCompleted, models.StatusCompleted
+		})
+		task.SwarmRole, task.ParentTaskID = models.SwarmRoleWorker, &parent.ID
+	}
 	require.NoError(t, owner.taskRepo.Create(ctx, task))
 	createExec(t, owner, task.ID, agent.ID, func(ex *models.Execution) { ex.Status = models.ExecCompleted })
 	rec := httptest.NewRecorder()
@@ -48,16 +64,65 @@ func TestRemoteOpenTaskReceivesDirectFollowup(t *testing.T) {
 	client.send(t, liveCommand{Op: "live", ID: "open", ProjectID: projectID, TaskOnly: true, TaskID: taskID, Timing: true})
 	client.next(t, "open", "subscribed")
 
-	sent, err := actThreadSend(owner, ctx, threadSendArgs{TaskRef: TaskRef{TaskID: task.ID}, AgentID: agent.ID, Message: "Second turn"})
+	local, err := owner.broadcaster.SubscribeProject(project.ID)
 	require.NoError(t, err)
-	require.NotNil(t, sent.Execution)
+	defer owner.broadcaster.Unsubscribe(local)
+	ref := TaskRef{TaskID: task.ID}
+	const message = "Second turn"
+	if source == "review" {
+		owner.SetReviewCommentRepo(owner.remoteExecutor.Stores.ReviewComments)
+	}
+	send := func() {
+		t.Helper()
+		switch source {
+		case "web":
+			_, err := actThreadSend(owner, ctx, threadSendArgs{TaskRef: ref, AgentID: agent.ID, Message: message})
+			require.NoError(t, err)
+		case "review":
+			_, err := actAddReview(owner, ctx, addReviewArgs{TaskRef: ref, FilePath: "main.go", LineNumber: "1", CommentText: message})
+			require.NoError(t, err)
+			toast, err := actSubmitReview(owner, ctx, ref)
+			require.NoError(t, err)
+			require.Empty(t, toast)
+		case "swarm":
+			_, err := actSwarmFollowup(owner, ctx, swarmFollowupArgs{TaskRef: ref, AgentID: agent.ID, Message: message})
+			require.NoError(t, err)
+		case "channel":
+			exec := createExec(t, owner, task.ID, agent.ID, func(ex *models.Execution) {
+				ex.PromptSent = message
+				ex.IsFollowup = true
+			})
+			owner.StartChannelTaskRun(ctx, service.ChannelTaskRunRequest{
+				ExecID: exec.ID, TaskID: task.ID, ProjectID: project.ID,
+				Message: message, Agent: *agent, Surface: "slack",
+				ReplyContext: service.ChannelReplyContext{Source: models.TaskOriginSlack},
+			})
+		}
+	}
+	send()
+	require.NotEmpty(t, started)
+	// Channel messages are admitted upstream. The other paths must queue a
+	// second submission behind this turn without publishing another start.
+	if source != "channel" {
+		send()
+		pending, err := owner.threadInputRepo.ListPendingForTask(ctx, task.ID)
+		require.NoError(t, err)
+		require.Len(t, pending, 1)
+	}
+	var starts []string
+	for len(local) > 0 {
+		if ev := <-local; ev.Type == events.TaskThreadExecutionStarted {
+			starts = append(starts, ev.ExecID)
+		}
+	}
+	require.Equal(t, []string{started}, starts)
 	start := client.next(t, "project", string(events.TaskThreadExecutionStarted)).Data.(map[string]any)
 	require.Equal(t, taskID, start["task_id"])
-	execID := remoteid.ID(sid, sent.Execution.ID)
+	execID := remoteid.ID(sid, started)
 	require.Equal(t, execID, start["exec_id"])
 	client.send(t, liveCommand{ID: "followup", Op: "task_snapshot", Mode: "execution", TaskID: taskID, ProjectID: projectID, ExecID: execID})
 	snapshot := client.next(t, "followup", "done").Data.(map[string]any)
 	require.Contains(t, snapshot["html"], execID)
-	require.Contains(t, snapshot["html"], sent.Message)
+	require.Contains(t, snapshot["html"], message)
 	require.Contains(t, snapshot["html"], `id="task-thread-form-primary-action"`)
 }
