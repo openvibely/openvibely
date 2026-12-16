@@ -18,8 +18,44 @@ templ ComposerChangesAction(task *models.Task, taskPR *models.TaskPullRequest, l
 }
 
 templ changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, localUnavailable, composer bool) {
- {{ prefix := "changes"; if composer { prefix = "composer-changes" } }}
  @templates.MenuStyles()
+ @ChangesSplitControl(task, taskPR, localUnavailable, composer)
+ <style>
+  .ov-changes-split { border-radius:6px; }
+  .ov-changes-split.join > .join-item[data-changes-primary], .ov-changes-split.join > .join-item[data-linked-pr-action] { border-top-left-radius:6px !important;border-bottom-left-radius:6px !important; }
+  .ov-changes-split.join > .join-item[data-changes-settings-toggle] { border-top-right-radius:6px !important;border-bottom-right-radius:6px !important; }
+  .ov-changes-split > .btn { transition:background-color 100ms ease, color 100ms ease, filter 100ms ease, opacity 100ms ease; }
+  .ov-changes-split > [data-changes-settings-toggle] { position:relative;border-left-width:0; }
+  .ov-changes-split > [data-changes-settings-toggle]::before { content:"";position:absolute;left:0;top:5px;bottom:5px;width:1px;background:rgba(17, 20, 24, 0.24);pointer-events:none; }
+  [data-theme="light"] .ov-changes-split > [data-changes-settings-toggle]::before { background:rgba(255, 255, 255, 0.22); }
+  [data-changes-split][data-primary-disabled="true"] .ov-changes-split > [data-changes-settings-toggle]::before { top:4px;bottom:4px;background:var(--ov-border-subtle, rgba(166, 173, 187, 0.2)); }
+  [data-theme="light"] [data-changes-split][data-primary-disabled="true"] .ov-changes-split > [data-changes-settings-toggle]::before { background:var(--ov-l-border-strong, #CECECE); }
+  [data-color-theme][data-theme] .ov-changes-split > .btn:active { transform:none; }
+  /* Keep the hit area fixed between pointer press and release, including the edges. */
+  .ov-changes-settings { width:320px;max-width:calc(100vw - 16px);padding:16px;overflow:auto; }
+  .ov-changes-settings label { display:block;font-size:12px;opacity:.75;margin:14px 0 6px; }
+  [data-changes-split] [hidden] { display:none !important; }
+  @media(prefers-reduced-motion:reduce) { .ov-changes-split > .btn { transition:none; } }
+
+  [data-composer-action="true"] .ov-changes-split { border-radius:6px;color:oklch(var(--bc));display:flex; }
+  [data-composer-action="true"] .ov-changes-split > .btn { opacity:.5;border-radius:0; }
+  [data-composer-action="true"] .ov-changes-split > :first-child { border-radius:6px 0 0 6px;padding-right:6px;border-right-width:0; }
+  [data-composer-action="true"] .ov-changes-split > [data-changes-primary] { border-radius:6px 0 0 6px;padding-right:6px;border-right-width:0; }
+  [data-composer-action="true"] .ov-changes-split > [data-changes-settings-toggle] { border-radius:0 6px 6px 0;width:18px;min-width:18px;padding:0;border-left-width:0;border-right-width:0;margin-left:0;justify-content:center; }
+  [data-composer-action="true"] .ov-changes-split > [data-changes-settings-toggle]::before { display:none; }
+  [data-composer-action="true"] .ov-changes-split > .btn:hover:not(:disabled),
+  [data-composer-action="true"] [data-changes-settings-toggle][aria-expanded="true"] { opacity:1; }
+  [data-composer-action="true"] { --composer-action-hover:rgba(255,255,255,.12); }
+  [data-theme="light"] [data-composer-action="true"] { --composer-action-hover:var(--ov-l-surface-hover); }
+  [data-ov-theme-layer="custom"] [data-composer-action="true"] { --composer-action-hover:var(--ov-hover-bg); }
+  [data-composer-action="true"] .ov-changes-split:is(:hover,:has([aria-expanded="true"])) > .btn:not(:hover):not(:disabled):not([aria-expanded="true"]) { background:color-mix(in srgb,var(--composer-action-hover) 45%,transparent) !important; }
+  [data-composer-action="true"] .ov-changes-split > [aria-expanded="true"]:not(:disabled) { background:var(--composer-action-hover) !important; }
+ </style>
+ @changesSplitActionScript()
+}
+
+templ ChangesSplitControl(task *models.Task, taskPR *models.TaskPullRequest, localUnavailable, composer bool) {
+ {{ prefix := "changes"; if composer { prefix = "composer-changes" } }}
  <div data-changes-split data-composer-action={ fmt.Sprint(composer) } data-task-id={ task.ID } data-project-id={ task.ProjectID } data-local-available={ fmt.Sprint(!localUnavailable && task.MergeStatus != models.MergeStatusMerged) } data-task-merged={ fmt.Sprint(task.MergeStatus == models.MergeStatusMerged) } data-linked-pr={ fmt.Sprint(taskPR != nil) } data-task-running={ fmt.Sprint(task.Status == models.StatusRunning) } data-primary-disabled="true">
   <div class="join ov-changes-split">
    if taskPR != nil {
@@ -78,38 +114,6 @@ templ changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, 
    }
   </div>
  </div>
- <style>
-  .ov-changes-split { border-radius:6px; }
-  .ov-changes-split.join > .join-item[data-changes-primary], .ov-changes-split.join > .join-item[data-linked-pr-action] { border-top-left-radius:6px !important;border-bottom-left-radius:6px !important; }
-  .ov-changes-split.join > .join-item[data-changes-settings-toggle] { border-top-right-radius:6px !important;border-bottom-right-radius:6px !important; }
-  .ov-changes-split > .btn { transition:background-color 100ms ease, color 100ms ease, filter 100ms ease, opacity 100ms ease; }
-  .ov-changes-split > [data-changes-settings-toggle] { position:relative;border-left-width:0; }
-  .ov-changes-split > [data-changes-settings-toggle]::before { content:"";position:absolute;left:0;top:5px;bottom:5px;width:1px;background:rgba(17, 20, 24, 0.24);pointer-events:none; }
-  [data-theme="light"] .ov-changes-split > [data-changes-settings-toggle]::before { background:rgba(255, 255, 255, 0.22); }
-  [data-changes-split][data-primary-disabled="true"] .ov-changes-split > [data-changes-settings-toggle]::before { top:4px;bottom:4px;background:var(--ov-border-subtle, rgba(166, 173, 187, 0.2)); }
-  [data-theme="light"] [data-changes-split][data-primary-disabled="true"] .ov-changes-split > [data-changes-settings-toggle]::before { background:var(--ov-l-border-strong, #CECECE); }
-  [data-color-theme][data-theme] .ov-changes-split > .btn:active { transform:none; }
-  /* Keep the hit area fixed between pointer press and release, including the edges. */
-  .ov-changes-settings { width:320px;max-width:calc(100vw - 16px);padding:16px;overflow:auto; }
-  .ov-changes-settings label { display:block;font-size:12px;opacity:.75;margin:14px 0 6px; }
-  [data-changes-split] [hidden] { display:none !important; }
-  @media(prefers-reduced-motion:reduce) { .ov-changes-split > .btn { transition:none; } }
-
-  [data-composer-action="true"] .ov-changes-split { border-radius:6px;color:oklch(var(--bc));display:flex; }
-  [data-composer-action="true"] .ov-changes-split > .btn { opacity:.5;border-radius:0; }
-  [data-composer-action="true"] .ov-changes-split > :first-child { border-radius:6px 0 0 6px;padding-right:6px;border-right-width:0; }
-  [data-composer-action="true"] .ov-changes-split > [data-changes-primary] { border-radius:6px 0 0 6px;padding-right:6px;border-right-width:0; }
-  [data-composer-action="true"] .ov-changes-split > [data-changes-settings-toggle] { border-radius:0 6px 6px 0;width:18px;min-width:18px;padding:0;border-left-width:0;border-right-width:0;margin-left:0;justify-content:center; }
-  [data-composer-action="true"] .ov-changes-split > [data-changes-settings-toggle]::before { display:none; }
-  [data-composer-action="true"] .ov-changes-split > .btn:hover:not(:disabled),
-  [data-composer-action="true"] [data-changes-settings-toggle][aria-expanded="true"] { opacity:1; }
-  [data-composer-action="true"] { --composer-action-hover:rgba(255,255,255,.12); }
-  [data-theme="light"] [data-composer-action="true"] { --composer-action-hover:var(--ov-l-surface-hover); }
-  [data-ov-theme-layer="custom"] [data-composer-action="true"] { --composer-action-hover:var(--ov-hover-bg); }
-  [data-composer-action="true"] .ov-changes-split:is(:hover,:has([aria-expanded="true"])) > .btn:not(:hover):not(:disabled):not([aria-expanded="true"]) { background:color-mix(in srgb,var(--composer-action-hover) 45%,transparent) !important; }
-  [data-composer-action="true"] .ov-changes-split > [aria-expanded="true"]:not(:disabled) { background:var(--composer-action-hover) !important; }
- </style>
- @changesSplitActionScript()
 }
 
 templ changesSplitActionScript() {
@@ -155,12 +159,23 @@ templ changesSplitActionScript() {
    }
    // Recheck only publication eligibility so live updates preserve the selected merge mode.
    state.refreshPR=()=>{
-    if(!updateTransport||root.dataset.taskMerged==='true')return;
+    if(linked&&root.dataset.taskMerged==='true')return;
     clearTimeout(prTimer);
     prTimer=setTimeout(async()=>{
      if(!root.isConnected)return;
      const version=++prVersion;
      try{
+      if(!linked){
+       const surface=root.dataset.composerAction==='true'?'composer':'changes';
+       const url=scopedURL('/tasks/'+encodeURIComponent(root.dataset.taskId)+'/changes?linked_action='+surface);
+       const response=await fetch(url,{credentials:'same-origin'});
+       if(response.status!==200)return;
+       const html=await response.text();
+       if(!root.isConnected||busy||!html.includes('data-linked-pr-action'))return;
+       state.close();
+       window.htmx.swap(root,html,{swapStyle:'outerHTML',settleDelay:0});
+       return;
+      }
       const data=await request(endpoint+'action-settings');
       if(!root.isConnected)return;
       applyPR(data,version);
@@ -240,7 +255,7 @@ templ changesSplitActionScript() {
     if(root.hidden && root.dataset.taskMerged==='true')root.remove();
     else render();
    });
-   async function load(){clearTimeout(prTimer);const version=++prVersion;settingsLoading=true;setGroupDisabled(true);retry.hidden=true;primary.disabled=true;primary.setAttribute('aria-disabled','true');primary.setAttribute('aria-busy','true');try{
+   async function load(){if(linked)clearTimeout(prTimer);const version=++prVersion;settingsLoading=true;setGroupDisabled(true);retry.hidden=true;primary.disabled=true;primary.setAttribute('aria-disabled','true');primary.setAttribute('aria-busy','true');try{
     const data=await request(endpoint+'action-settings');if(!root.isConnected)return;prefs=data.preferences;choices=data.repositories||[];linkedTarget=data.linked_pr||null;githubError=data.github_error||'';
     if(linked)prefs.mode='pr';
     applyPR(data,version);
@@ -253,7 +268,7 @@ templ changesSplitActionScript() {
    retry.addEventListener('click',load);state.load=load;load();
   });}
   function refreshPRs(taskID,projectID){
-   document.querySelectorAll('[data-changes-split][data-linked-pr="true"]').forEach(root=>{
+   document.querySelectorAll('[data-changes-split]').forEach(root=>{
     if(taskID&&root.dataset.taskId!==taskID)return;
     if(projectID&&root.dataset.projectId!==projectID)return;
     states.get(root)?.refreshPR();

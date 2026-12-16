@@ -39,6 +39,8 @@ type TaskPullRequestService struct {
 }
 
 type OpenTaskPullRequestOptions struct {
+	// CreateOnly prevents a stale UI creation request from republishing a linked PR.
+	CreateOnly              bool
 	closingIssueRef         string
 	previousClosingIssueRef string
 	TargetRepoURL           string
@@ -359,6 +361,13 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 	existingPR, err := s.repo.GetByTaskID(ctx, task.ID)
 	if err != nil {
 		return nil, fmt.Errorf("checking existing pull request: %w", err)
+	}
+
+	if opts.CreateOnly && existingPR != nil {
+		return &OpenTaskPullRequestResult{
+			Record: existingPR, ReusedExistingRecord: true,
+			PullRequest: &GitHubPullRequest{Number: existingPR.PRNumber, URL: existingPR.PRURL, State: existingPR.PRState},
+		}, nil
 	}
 
 	repoPathForResolution := ""

@@ -481,3 +481,26 @@ func TestBrowserFunctional_ChangesSplitActionLinkedPRLiveComposer(t *testing.T) 
 		b.waitFor("composer sees publication from another tab", view, "true")
 	})
 }
+
+func TestBrowserFunctional_ChangesSplitActionLiveCreation(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := worktreeActionsFixture(t, "", nil)
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/", "changes-live-create", func(b *composerFocusCDP) {
+		b.waitFor("create ready", `String(document.querySelector('[data-changes-primary]:enabled')?.textContent==='Create PR')`, "true")
+		b.evaluate(`const originalFetch=window.fetch;
+			window.fetch=(url,opts)=>{
+				const target=new URL(url,location.href);
+				if(target.searchParams.has('linked_action'))target.searchParams.set('pr_state','open');
+				return originalFetch(target,opts);
+			};
+			window.viewer=document.querySelector('#diff-viewer');
+			window.notifyCreation=()=>window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_board_updated',task_id:'layer-task'}}));
+			notifyCreation();'ok'`)
+		b.waitFor("linked toolbar without diff replacement", `String(viewer && viewer.isConnected && document.querySelector('[data-composer-action="false"] [data-linked-pr-action][aria-disabled="false"]')?.textContent==='View PR #42' && !document.querySelector('[data-changes-pr-transport]'))`, "true")
+		b.evaluate(`htmx.ajax('GET','/tasks/layer-task/changes?composer_action=1',{target:'#changes-content',swap:'innerHTML'});'ok'`)
+		b.waitFor("composer create ready", `String(document.querySelector('[data-composer-action="true"] [data-changes-primary]:enabled')?.textContent==='Create PR')`, "true")
+		b.evaluate(`notifyCreation();'ok'`)
+		b.waitFor("composer sees new PR", `String(document.querySelector('[data-composer-action="true"] [data-linked-pr-action][aria-disabled="false"]')?.textContent==='View PR #42' && !document.querySelector('[data-changes-pr-transport]'))`, "true")
+	})
+}

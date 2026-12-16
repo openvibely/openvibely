@@ -505,21 +505,19 @@ func TestCreateTaskPullRequest_PublishesDirtyWorktreeWithDiffSummaryMessage(t *t
 	}
 }
 
-func TestCreateTaskPullRequest_ReusesExistingTaskPR(t *testing.T) {
+func TestCreateTaskPullRequest_StaleCreateDoesNotRepublish(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
 	prRepo := db.TaskPullRequests
 	h.SetTaskPullRequestRepo(prRepo)
 
 	createCalls := 0
 	publishCalls := 0
-	var publishedReq service.GitHubPublishBranchRequest
 	h.SetGitHubService(&fakeGitHubService{
 		resolveRepoFn: func(_ context.Context, repoURL, repoPath string) (*service.GitHubRepoRef, error) {
 			return &service.GitHubRepoRef{Owner: "openvibely", Name: "openvibely", FullName: "openvibely/openvibely", HTMLURL: "https://github.com/openvibely/openvibely"}, nil
 		},
 		publishBranchFn: func(_ context.Context, _ *service.GitHubRepoRef, publishReq service.GitHubPublishBranchRequest) (*service.GitHubPublishBranchResult, error) {
 			publishCalls++
-			publishedReq = publishReq
 			return &service.GitHubPublishBranchResult{HeadSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, nil
 		},
 		getPullRequestFn: func(context.Context, *service.GitHubRepoRef, int) (*service.GitHubPullRequest, error) {
@@ -554,8 +552,8 @@ func TestCreateTaskPullRequest_ReusesExistingTaskPR(t *testing.T) {
 	if createCalls != 0 {
 		t.Fatalf("expected create PR not to run, got %d calls", createCalls)
 	}
-	if publishCalls != 1 || publishedReq.Branch != task.WorktreeBranch {
-		t.Fatalf("expected existing PR branch to be published once, publishCalls=%d publishedReq=%#v", publishCalls, publishedReq)
+	if publishCalls != 0 {
+		t.Fatalf("stale Create PR published %d times", publishCalls)
 	}
 	trigger := rec.Header().Get("HX-Trigger")
 	if !strings.Contains(trigger, "openvibelyToast") {
@@ -1022,11 +1020,31 @@ func TestTaskPullRequestManualUpdate(t *testing.T) {
 			t.Fatalf("want pending head %q, got %+v err=%v", want, o, err)
 		}
 	}
+	linkedControl := func(surface string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes?linked_action="+surface, nil)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := linkedControl("changes"); rec.Code != http.StatusNoContent {
+		t.Fatalf("unlinked task returned %d", rec.Code)
+	}
 	if msg := post(nil); !strings.Contains(msg, "created (#42)") {
 		t.Fatal(msg)
 	}
+	for _, surface := range []string{"changes", "composer"} {
+		rec := linkedControl(surface)
+		body := rec.Body.String()
+		if rec.Code != http.StatusOK || !strings.Contains(body, "View PR #42") || strings.Contains(body, "data-changes-pr-transport") || strings.Contains(body, "diff-viewer") || strings.Contains(body, `data-composer-action="true"`) != (surface == "composer") {
+			t.Fatalf("unexpected %s control: %d %.200s", surface, rec.Code, body)
+		}
+	}
 	check("")
 	next := commit("second")
+	if msg := post(nil); !strings.Contains(msg, "already exists (#42)") || calls != 1 || creates != 1 {
+		t.Fatalf("stale create after follow-up: %s, calls=%d creates=%d", msg, calls, creates)
+	}
 	check(next)
 	form := url.Values{"update_pr": {"42"}, "update_head": {first}}
 	post(form)

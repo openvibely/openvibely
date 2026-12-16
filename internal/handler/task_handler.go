@@ -1836,6 +1836,25 @@ func (h *Handler) GetTaskChanges(c echo.Context) error {
 	}
 
 	ctx := c.Request().Context()
+	if surface := c.QueryParam("linked_action"); surface == "composer" || surface == "changes" {
+		// Most board notifications have no PR. Avoid building a diff for those.
+		if h.taskPullRequestRepo == nil {
+			return c.NoContent(http.StatusNoContent)
+		}
+		pr, err := h.taskPullRequestRepo.GetByTaskID(ctx, taskID)
+		if err != nil {
+			return err
+		}
+		if pr == nil {
+			return c.NoContent(http.StatusNoContent)
+		}
+		state := h.resolveTaskChangesWorktreeState(ctx, task)
+		composer := surface == "composer"
+		if task.WorktreeBranch == "" || state.ConflictRecovery || (composer && task.MergeStatus == models.MergeStatusMerged) {
+			return c.NoContent(http.StatusNoContent)
+		}
+		return render(c, http.StatusOK, pages.ChangesSplitControl(task, pr, state.LocalMergeUnavailable, composer))
+	}
 	state := h.resolveTaskChangesWorktreeState(ctx, task)
 
 	if c.QueryParam("composer_action") == "1" {

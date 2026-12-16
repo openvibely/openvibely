@@ -119,6 +119,16 @@ func worktreeActionsFixtureWithPR(t *testing.T, runner string, results chan stri
 			if state := r.URL.Query().Get("pr_state"); state != "" {
 				pr = &models.TaskPullRequest{PRNumber: 42, PRURL: "https://github.com/upstream/repo/pull/42", PRState: state}
 			}
+			if surface := r.URL.Query().Get("linked_action"); surface != "" {
+				if pr == nil {
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
+				if err := ChangesSplitControl(task, pr, false, surface == "composer").Render(r.Context(), w); err != nil {
+					t.Error(err)
+				}
+				return
+			}
 			if r.URL.Query().Get("composer_action") == "1" {
 				if err := ComposerChangesAction(task, pr, false, false).Render(r.Context(), w); err != nil {
 					t.Error(err)

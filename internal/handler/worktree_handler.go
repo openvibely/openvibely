@@ -964,6 +964,7 @@ var actPullRequest = defineAction("task.pullrequest", func(h *Handler, ctx conte
 	}
 	var eligibilityReason string
 	result, mutationErr := h.newTaskPullRequestService().OpenForTaskValidated(ctx, project, task, service.OpenTaskPullRequestOptions{
+		CreateOnly:            a.UpdatePR == 0,
 		RequireExistingOpenPR: a.UpdatePR,
 		UpdateLocalHead:       a.UpdateHead,
 		CommitMessage:         h.buildPullRequestPrepCommitMessage(ctx, task),
