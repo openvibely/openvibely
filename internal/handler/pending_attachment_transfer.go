@@ -58,7 +58,19 @@ var actPendingManifest = defineAction("chat.pending_manifest", pendingSessionOwn
 	return files, nil
 })
 
-func (h *Handler) transferPendingAttachments(ctx context.Context, sessionID, projectID string) (string, error) {
+// The first handoff and later ordinary retries use different request paths.
+// Keep the marker with the pending session so it expires with the draft.
+const moveDraftReceipt = "task-move"
+
+func isMoveDraft(session string) bool {
+	if !isValidPendingAttachmentSessionID(session) {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(uploadsDir, "chat", "pending", session, uploadReceiptDir, moveDraftReceipt))
+	return err == nil
+}
+
+func (h *Handler) transferPendingAttachments(ctx context.Context, sessionID, projectID string, taskMove bool) (string, error) {
 	files, err := actPendingManifest(h, ctx, sessionID)
 	if err != nil {
 		return "", err
@@ -98,6 +110,6 @@ func (h *Handler) transferPendingAttachments(ctx context.Context, sessionID, pro
 		}
 		files[i].Token = token
 	}
-	out, err := actPendingUpload(h, ctx, pendingUploadArgs{ProjectID: projectID, SessionID: generateSessionID(), Files: files})
+	out, err := actPendingUpload(h, ctx, pendingUploadArgs{ProjectID: projectID, SessionID: generateSessionID(), Files: files, TaskMove: taskMove})
 	return out.SessionID, err
 }
