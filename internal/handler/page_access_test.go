@@ -14,6 +14,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/auth"
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/pageintegration"
 	"github.com/openvibely/openvibely/internal/persistence"
@@ -157,7 +158,19 @@ func TestPageRevocationBlocksQueueAndExistingTools(t *testing.T) {
 	require.NoError(t, env.h.execRepo.Complete(t.Context(), active.ExecID, models.ExecCompleted, "done", "", 0, 0))
 	require.NoError(t, env.h.taskRepo.UpdateStatus(t.Context(), active.TaskID, models.StatusCompleted))
 	restartPageTest(t, env)
+	queued, err := env.h.threadInputRepo.FindOldestQueuedForTask(t.Context(), active.TaskID)
+	require.NoError(t, err)
+	require.NotNil(t, queued)
+	env.h.broadcaster = events.NewBroadcaster()
+	sub, err := env.h.broadcaster.SubscribeProject(env.projA.ID)
+	require.NoError(t, err)
+	defer env.h.broadcaster.Unsubscribe(sub)
 	env.h.RecoverQueuedInputs(t.Context())
+	require.Len(t, sub, 1)
+	event := <-sub
+	require.Equal(t, events.TaskThreadInputCancelled, event.Type)
+	require.Equal(t, queued.ID, event.PendingInputID)
+	require.Equal(t, active.TaskID, event.TaskID)
 	require.Len(t, env.starts, 2)
 	pending, err := env.h.threadInputRepo.ListPendingForTask(t.Context(), active.TaskID)
 	require.NoError(t, err)
