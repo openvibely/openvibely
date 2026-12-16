@@ -1507,15 +1507,20 @@ templ chatExecutionPairContent(exec models.Execution, task *models.Task, executi
 }
 
 templ ChatExecutionPair(exec models.Execution, task *models.Task, executions []models.Execution, index int, hasEarlier bool, attachments map[string][]models.ChatAttachment, messagesContainerID, pausePollingTargetID, projectID string) {
-	if chatExecutionIsTerminal(exec) {
-		<div id={ "chat-execution-" + exec.ID } class="chat-execution-pair space-y-4" data-execution-pair="true" data-exec-id={ exec.ID } data-exec-status={ string(exec.Status) } data-execution-revision={ ChatExecutionRevision(exec) } data-started-at={ exec.StartedAt.Format(time.RFC3339Nano) } data-history-order={ fmt.Sprint(exec.HistoryOrder) } hx-preserve="true">
-			@chatExecutionPairContent(exec, task, executions, index, hasEarlier, attachments, messagesContainerID, pausePollingTargetID, projectID)
-		</div>
-	} else {
-		<div id={ "chat-execution-" + exec.ID } class="chat-execution-pair space-y-4" data-execution-pair="true" data-exec-id={ exec.ID } data-exec-status={ string(exec.Status) } data-execution-revision={ ChatExecutionRevision(exec) } data-started-at={ exec.StartedAt.Format(time.RFC3339Nano) } data-history-order={ fmt.Sprint(exec.HistoryOrder) }>
-			@chatExecutionPairContent(exec, task, executions, index, hasEarlier, attachments, messagesContainerID, pausePollingTargetID, projectID)
-		</div>
-	}
+	{{ cards, loaded := threadInputCards(ctx, exec.ID) }}
+	<div id={ "chat-execution-" + exec.ID } class="chat-execution-pair space-y-4" data-execution-pair="true" data-exec-id={ exec.ID } data-exec-status={ string(exec.Status) } data-execution-revision={ ChatExecutionRevision(exec) } data-started-at={ exec.StartedAt.Format(time.RFC3339Nano) } data-history-order={ fmt.Sprint(exec.HistoryOrder) }
+		if chatExecutionIsTerminal(exec) {
+			hx-preserve="true"
+		}
+		if loaded {
+			data-skill-approvals-loaded={ projectID }
+		}
+	>
+		@chatExecutionPairContent(exec, task, executions, index, hasEarlier, attachments, messagesContainerID, pausePollingTargetID, projectID)
+		if cards != nil {
+			@cards
+		}
+	</div>
 }
 
 templ ChatExecutionPairPoll(exec models.Execution, task *models.Task, executions []models.Execution, index int, hasEarlier bool, attachments map[string][]models.ChatAttachment, messagesContainerID, pausePollingTargetID, projectID string, preservedExecIDs map[string]bool) {

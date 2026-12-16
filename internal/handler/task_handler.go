@@ -3737,7 +3737,53 @@ type threadRenderOptions struct {
 	preserved                       string
 }
 
+// Only use the authorized task's execution window. Missing entries (including
+// failed reads) leave the normal execution-scoped browser loader enabled.
+func (h *Handler) withTaskInputCards(ctx context.Context, task *models.Task, executions []models.Execution, thread templ.Component) templ.Component {
+	if h.chatInputRequestRepo == nil || task.ProjectID == "" || task.Category == models.CategoryChat {
+		return thread
+	}
+	ids := make([]string, 0, len(executions))
+	cards := make(map[string]templ.Component, len(executions))
+	for _, exec := range executions {
+		if exec.TaskID == task.ID && exec.ID != "" {
+			ids = append(ids, exec.ID)
+			cards[exec.ID] = nil
+		}
+	}
+	if len(ids) == 0 {
+		return thread
+	}
+	records, err := h.chatInputRequestRepo.ListByExecutions(ctx, task.ProjectID, ids)
+	if err != nil {
+		applog.Infof("[handler] task thread input requests: %v", err)
+		return thread
+	}
+	pending := make(map[string][]*events.ChatInputRequestEvent)
+	for _, r := range records {
+		if _, ok := cards[r.ExecutionID]; !ok || r.ProjectID != task.ProjectID || r.Status == persistence.ChatInputRequestResolved {
+			continue
+		}
+		req, err := chatInputRequestFromRecord(r)
+		if err != nil {
+			delete(cards, r.ExecutionID)
+			delete(pending, r.ExecutionID)
+			continue
+		}
+		pending[r.ExecutionID] = append(pending[r.ExecutionID], chatInputRequestForEvent(req))
+	}
+	for id, items := range pending {
+		cards[id] = pages.ChatInputRequestCards(items)
+	}
+	return components.WithThreadInputCards(thread, cards)
+}
+
 func (h *Handler) taskThreadComponent(ctx context.Context, task *models.Task, executions []models.Execution, hasEarlier bool, limit int, opts threadRenderOptions) templ.Component {
+	thread := h.taskThreadView(ctx, task, executions, hasEarlier, limit, opts)
+	return h.withTaskInputCards(ctx, task, executions, thread)
+}
+
+func (h *Handler) taskThreadView(ctx context.Context, task *models.Task, executions []models.Execution, hasEarlier bool, limit int, opts threadRenderOptions) templ.Component {
 	taskID := task.ID
 	// Socket snapshots keep the mounted composer. Only inherited models
 	// need picker options to resolve the transcript's effective model.
@@ -3968,7 +4014,7 @@ func (h *Handler) taskExecutionFragmentComponent(ctx context.Context, task *mode
 
 	attachments := h.loadMessageAttachmentsForTask(ctx, task, []models.Execution{*exec}, "GetTaskThreadExecutionFragment")[exec.ID]
 	attachmentsByExecution := map[string][]models.ChatAttachment{exec.ID: attachments}
-	return components.ChatExecutionPair(
+	pair := components.ChatExecutionPair(
 		*exec,
 		task,
 		[]models.Execution{*exec},
@@ -3978,7 +4024,8 @@ func (h *Handler) taskExecutionFragmentComponent(ctx context.Context, task *mode
 		components.TaskPaneDOMID(ctx, task.ID, "task-thread-messages"),
 		components.TaskPaneDOMID(ctx, task.ID, "task-thread-view"),
 		task.ProjectID,
-	), nil
+	)
+	return h.withTaskInputCards(ctx, task, []models.Execution{*exec}, pair), nil
 }
 
 func (h *Handler) TaskListPanel(c echo.Context) error {

@@ -99,8 +99,17 @@
    project_id:card.dataset.projectId || projectID(card),answers
   });
  };
+ const scrolledCards=new WeakSet();
  function initDetails() {
   document.querySelectorAll('[data-chat-input-installation]').forEach(card=>{
+   // Server-rendered cards and cached clones skip the execution fetch.
+   if(card.parentElement?.hasAttribute('data-skill-approvals-loaded')){
+    if(!card._chatInputInitialized)window.initChatInputRequestCards?.(card.parentElement);
+    if(location.hash==='#'+card.id && !scrolledCards.has(card)){
+     scrolledCards.add(card);
+     window.openVibelyScrollIntoPanel?.(card,{block:'center'});
+    }
+   }
    if(!card.dataset.chatInputInstallation || card.dataset.installationDetailsLoaded)return;
    try { window.renderSkillDependencyDetails(card.querySelector('[data-skill-dependency-details]'),JSON.parse(card.dataset.chatInputInstallation));card.dataset.installationDetailsLoaded='true'; } catch(_) {}
   });
@@ -154,7 +163,6 @@
    fragment.content.querySelectorAll('[data-chat-input-request-id]').forEach(card=>{if(!document.getElementById(card.id))root.append(card);});
    initDetails();
    window.initChatInputRequestCards?.(root);
-   if(location.hash.startsWith('#chat-input-request-'))window.openVibelyScrollIntoPanel(document.getElementById(location.hash.slice(1)), {block:'center'});
   } catch(_){delete root.dataset.skillApprovalsLoaded;}
  }
  const scan=()=>{initDetails();document.querySelectorAll('[data-execution-pair][data-exec-id]').forEach(root=>load(root,false));};
