@@ -28,20 +28,18 @@ func TestBrowserFunctional_Shortcuts(t *testing.T) {
 		// Finish the initial response before reloading so navigation does not
 		// cancel the fixture while it is still rendering the page.
 		b.waitFor("initial page loaded", `document.readyState`, "complete")
-		for _, platform := range []string{"MacIntel", "Win32"} {
+		for _, platform := range []string{"MacIntel", "Win32", "Linux x86_64"} {
 			// Reload to exercise initial OS detection, not an artificial display selector.
 			b.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": `Object.defineProperty(navigator,'platform',{configurable:true,get:()=> '` + platform + `'});`}, nil)
 			b.reload()
 			b.waitFor("platform ready", `String(navigator.platform)`, platform)
 			b.waitFor("page initialized", `String(document.querySelector('#shortcuts-container')?._shortcutsInitialized)`, "true")
 			want := "Ctrl"
-			macOnly := "true"
 			if platform == "MacIntel" {
 				want = "⌘"
-				macOnly = "false"
 			}
 			b.waitFor("automatic modifier label", `document.querySelector('[data-shortcut-key="mod"]').textContent`, want)
-			b.waitFor("mac-only visibility", `String(document.querySelector('[data-mac-only="true"]').hidden)`, macOnly)
+			b.waitFor("message jump shortcuts removed", `String(Array.from(document.querySelectorAll('[data-shortcut-action]')).some(el=>/Jump to (previous|next) message/.test(el.textContent)))`, "false")
 			b.waitFor("search width", `String(document.querySelector('[data-shortcut-search]').getBoundingClientRect().width<=320)`, "true")
 			b.evaluate(`var search=document.querySelector('[data-shortcut-search]');search.value='steer';search.dispatchEvent(new Event('input'));'filtered'`)
 			b.waitFor("search result", `Array.from(document.querySelectorAll('[data-shortcut-row]:not([hidden]) [data-shortcut-action]')).map(el=>el.textContent).join('|')`, "Steer the current turn")
