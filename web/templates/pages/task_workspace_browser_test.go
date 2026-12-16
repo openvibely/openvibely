@@ -650,6 +650,20 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 	}
 }
 
+func workspacePanelSnapshot(mode any, task *models.Task) templ.Component {
+	switch mode {
+	case "goal":
+		return TaskGoalPanel(task.ID, nil)
+	case "schedule":
+		return TaskSchedulePanel(task, nil)
+	case "chain":
+		return TaskChainPanel(task, nil)
+	case "reviews":
+		return components.ReviewCommentList(nil, task.ID, task.ProjectID)
+	}
+	return nil
+}
+
 func TestBrowserFunctional_TaskWorkspacePanelAndDiff(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	project := models.Project{ID: "workspace-project", Name: "Workspace"}
@@ -695,6 +709,9 @@ func TestBrowserFunctional_TaskWorkspacePanelAndDiff(t *testing.T) {
 			serveBrowserLiveSnapshots(w, r, fileEvents, true, false, func(cmd map[string]any) any {
 				if cmd["mode"] == "questions" {
 					return map[string]any{"html": ""}
+				}
+				if panel := workspacePanelSnapshot(cmd["mode"], task); panel != nil {
+					return map[string]any{"html": render(panel)}
 				}
 				if cmd["mode"] == "queue" {
 					return map[string]any{"html": render(components.ChatComposerQueuedInputRowsForTask(nil, components.TaskQueuedSteerEndpoint, task.ID))}
@@ -1441,6 +1458,12 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 				}
 				if finished.Load() {
 					current.Status = models.StatusCompleted
+				}
+				if panel := workspacePanelSnapshot(cmd["mode"], &current); panel != nil {
+					if err := panel.Render(r.Context(), &body); err != nil {
+						t.Error(err)
+					}
+					return map[string]any{"html": body.String()}
 				}
 				var fragment templ.Component
 				var runs []models.Execution

@@ -170,7 +170,9 @@ func TestRemoteOpenTaskPanelChanges(t *testing.T) {
 	require.NoError(t, owner.projectSvc.Create(ctx, project))
 	task := createTask(t, owner, project.ID, "Panel task", func(task *models.Task) { task.Category = models.CategoryBacklog })
 	hub := &remote.Hub{}
-	env := wireTestHandler(t, remote.Wrap(teststores.New(t).Stores, &remote.Router{Hub: hub}), testHandlerOptions{broadcaster: events.NewBroadcaster(), taskGoals: true})
+	stores := remote.Wrap(teststores.New(t).Stores, &remote.Router{Hub: hub})
+	env := wireTestHandler(t, stores, testHandlerOptions{broadcaster: events.NewBroadcaster(), taskGoals: true})
+	env.Handler.SetReviewCommentRepo(stores.ReviewComments)
 	env.Handler.SetRemote(hub, nil)
 	hub.OnTask = env.Handler.broadcaster.Publish
 	t.Cleanup(hub.Shutdown)
@@ -201,4 +203,12 @@ func TestRemoteOpenTaskPanelChanges(t *testing.T) {
 	schedule := &models.Schedule{TaskID: task.ID, RunAt: time.Now().Add(time.Hour), RepeatType: models.RepeatOnce, RepeatInterval: 1, Enabled: true}
 	require.NoError(t, owner.scheduleRepo.Create(ctx, schedule))
 	check(events.TaskScheduleChanged, "schedule", remoteid.ID(sid, schedule.ID))
+	reviews := owner.remoteExecutor.Stores.ReviewComments
+	comment := &models.ReviewComment{TaskID: task.ID, FilePath: "main.go", LineNumber: 1, LineType: "new", CommentText: "Original review", ReviewedBy: "user"}
+	require.NoError(t, reviews.Create(ctx, comment))
+	check(events.TaskReviewsChanged, "reviews", remoteid.ID(sid, comment.ID))
+	require.NoError(t, reviews.UpdateTextForProject(ctx, project.ID, comment.ID, "Updated review"))
+	check(events.TaskReviewsChanged, "reviews", "Updated review")
+	require.NoError(t, reviews.DeleteForProject(ctx, project.ID, comment.ID))
+	check(events.TaskReviewsChanged, "reviews", `data-comment-count="0"`)
 }
