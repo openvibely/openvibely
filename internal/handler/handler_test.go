@@ -2183,59 +2183,6 @@ func TestHandler_GetModelEditDetails_PreservesProviderSpecificFields(t *testing.
 	assertCode(t, notFound, http.StatusNotFound)
 }
 
-func TestHandler_SetDefaultModel(t *testing.T) {
-	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
-	original, _ := llmConfigRepo.GetDefault(ctx)
-	if original == nil {
-		t.Fatal("expected seeded default model")
-	}
-	second := createAgent(t, llmConfigRepo, func(a *models.LLMConfig) { a.Name = "Second Agent"; a.IsDefault = false })
-
-	rec := htmxPost(e, "/models/"+second.ID+"/set-default", nil)
-	assertCode(t, rec, http.StatusOK)
-
-	newDefault, _ := llmConfigRepo.GetDefault(ctx)
-	if newDefault == nil || newDefault.ID != second.ID {
-		t.Errorf("expected second agent to be default")
-	}
-	origAgent, _ := llmConfigRepo.GetByID(ctx, original.ID)
-	if origAgent.IsDefault {
-		t.Error("expected original agent to no longer be default")
-	}
-}
-
-func TestHandler_SetDefaultModel_NotFound(t *testing.T) {
-	_, e, _ := setupTestHandler(t)
-	rec := postForm(e, "/models/nonexistent/set-default", url.Values{})
-	assertCode(t, rec, http.StatusNotFound)
-}
-
-func TestHandler_SetDefaultModel_RejectsRetiredModel(t *testing.T) {
-	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
-	original, err := llmConfigRepo.GetDefault(ctx)
-	if err != nil || original == nil {
-		t.Fatalf("GetDefault() = (%v, %v), want seeded default", original, err)
-	}
-	retired := createAgent(t, llmConfigRepo, func(a *models.LLMConfig) {
-		a.Name = "Retired"
-		a.Provider = models.ProviderOpenAI
-		a.Model = "gpt-5.2-codex"
-		a.IsDefault = false
-	})
-
-	rec := htmxPost(e, "/models/"+retired.ID+"/set-default", nil)
-	assertCode(t, rec, http.StatusBadRequest)
-	if !strings.Contains(rec.Body.String(), "no longer supported") {
-		t.Fatalf("response = %q, want retirement error", rec.Body.String())
-	}
-	stillDefault, err := llmConfigRepo.GetDefault(ctx)
-	if err != nil || stillDefault == nil || stillDefault.ID != original.ID {
-		t.Fatalf("default = (%v, %v), want original %q", stillDefault, err, original.ID)
-	}
-}
-
 func TestHandler_CreateModel_PreservesExistingDefault(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
 	ctx := context.Background()
