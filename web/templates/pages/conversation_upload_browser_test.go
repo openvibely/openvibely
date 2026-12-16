@@ -132,8 +132,8 @@ attach('draft.txt');'started'`)
 					}
 					b.waitFor("ready to submit", `composer()&&composer().dataset.attachmentStateKey===owner?statusOfUpload():''`, `["ready",true,false]`)
 					if scenario == "back" {
-						b.evaluate(`window.alert=msg=>window.uploadAlert=msg;attach('second.txt');attach('third.txt');attach('fourth.txt');'queued'`)
-						b.waitFor("three file limit", `String(window.uploadAlert)`, "Maximum 3 files allowed")
+						b.evaluate(`window.showToast=(msg,type)=>window.uploadToast=[msg,type];attach('second.txt');attach('third.txt');attach('fourth.txt');'queued'`)
+						b.waitFor("three file limit", `JSON.stringify(window.uploadToast)`, `["Maximum 3 files allowed","error"]`)
 						b.waitFor("append to session", `JSON.stringify([uploads.length,uploads[1]?.body.get('attachment_session_id')])`, `[2,"ready"]`)
 						b.evaluate(`uploads[1].disconnect();'lost confirmation'`)
 						b.waitFor("append retry", `String(!composer().querySelector('[data-attachment-retry]').hidden)`, "true")
