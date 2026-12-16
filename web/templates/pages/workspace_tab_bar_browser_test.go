@@ -522,16 +522,37 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.waitFor("split in project one", `String(document.querySelectorAll('[data-task-pane]').length===2)`, "true")
 			b.evaluate(`sessionStorage.setItem('openvibely.project-location.p2','/tasks?project_id=p2');document.querySelector('[data-project-tab=p2]').click();'switch'`)
 			b.waitFor("project two list", `String(!!document.querySelector('[data-project-page]') && !!document.querySelector('[data-task-list-row=other]'))`, "true")
+			b.evaluate(`document.querySelector('[data-close-project=p1]').click();'close background project'`)
+			b.waitFor("project one closed", `String(!document.querySelector('[data-project-tab=p1]'))`, "true")
 			b.click(`[data-workspace-tab="task:left"]`)
 			b.waitFor("split restored", `String(document.querySelectorAll('[data-task-pane]').length===2)`, "true")
 			if got := b.evaluate(`document.querySelector('#project-selector').value`); got != "p1" {
 				t.Fatalf("split sidebar still on %s", got)
 			}
 			b.waitFor("split project rows restored", `String(location.search.includes('project_id=p1') && !!document.querySelector('[data-task-list-row=right]') && !document.querySelector('[data-task-list-row=other]'))`, "true")
+			assertClosed := func() {
+				t.Helper()
+				if b.evaluate(`String(!!document.querySelector('[data-project-tab=p1]') || openVibelyTaskTabs.snapshot().tabs.some(t=>t.id==='project:p1'))`) != "false" {
+					t.Fatal("restoring the split sidebar reopened project one")
+				}
+			}
+			assertClosed()
 			b.evaluate(`history.back();'back'`)
 			b.waitFor("back restores project two", `String(!!document.querySelector('[data-project-page]') && !!document.querySelector('[data-task-list-row=other]'))`, "true")
 			b.evaluate(`history.forward();'forward'`)
 			b.waitFor("forward restores the split and its list", `String(document.querySelectorAll('[data-task-pane]').length===2 && !!document.querySelector('[data-task-list-row=right]') && !document.querySelector('[data-task-list-row=other]'))`, "true")
+			assertClosed()
+			require.Eventually(t, func() bool {
+				mu.Lock()
+				defer mu.Unlock()
+				return len(pinned) == 1 && pinned[0] == "p2" && strings.Contains(saved, `"selected":"task:left"`) && !strings.Contains(saved, `"id":"project:p1"`)
+			}, 5*time.Second, 20*time.Millisecond, "split should stay selected with only project two pinned")
+			b.evaluate(`window.beforeSplitReload=true;'ready'`)
+			b.reload()
+			b.waitFor("split and sidebar after refresh", `String(!window.beforeSplitReload && document.querySelectorAll('[data-task-pane]').length===2 && !!document.querySelector('[data-task-list-row=right]'))`, "true")
+			assertClosed()
+			b.evaluate(`document.querySelector('[data-project-selector-option][data-project-id=p1]').click();'reopen project'`)
+			b.waitFor("explicit project selection reopens tab", `String(!!document.querySelector('[data-project-tab=p1]'))`, "true")
 			return
 		}
 		if fromSettings {
