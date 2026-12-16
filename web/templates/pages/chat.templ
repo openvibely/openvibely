@@ -3,6 +3,7 @@ package pages
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"time"
 
 	"github.com/openvibely/openvibely/internal/events"
@@ -78,6 +79,67 @@ templ ChatEarlierMessages(chatHistory []models.Execution, chatAttachments map[st
 	}
 }
 
+// ChatSocketTranscript updates the transcript and the action from the same
+// execution window. The composer input and its attachments stay mounted.
+templ ChatSocketTranscript(history []models.Execution, attachments map[string][]models.ChatAttachment, projectID string, pending []models.ThreadInput, questions []*events.ChatInputRequestEvent, earlier bool, limit int) {
+	@ChatTranscript(history, attachments, projectID, pending, questions, earlier, limit)
+	@ChatSocketAction(history, projectID)
+}
+
+templ ChatSocketAction(history []models.Execution, projectID string) {
+	{{ turnID := chatActiveTurnID(history) }}
+	@components.ChatComposerActionButtonOOB("chat-form-primary-action", "/chat/stop?project_id="+url.QueryEscape(projectID), turnID != "", turnID)
+}
+
+// ChatTranscript is shared by initial rendering and socket recovery. The composer stays mounted.
+templ ChatTranscript(chatHistory []models.Execution, chatAttachments map[string][]models.ChatAttachment, currentProjectID string, pendingInputs []models.ThreadInput, inputRequests []*events.ChatInputRequestEvent, hasEarlier bool, windowLimit int) {
+	<div id="chat-messages" data-chat-transcript class="h-full min-h-0 overflow-y-auto pt-4 pb-2 space-y-4" data-transcript-hydrating="true" data-window-limit={ fmt.Sprintf("%d", windowLimit) } data-earlier-url-base={ "/chat?project_id=" + currentProjectID + "&limit=" + fmt.Sprintf("%d", windowLimit) } data-scroll-intent-scope={ currentProjectID } data-prompt-project-id={ currentProjectID }>
+		if hasEarlier && len(chatHistory) > 0 {
+			@components.ChatEarlierMessagesLoader("chat-messages", "/chat?project_id="+currentProjectID+"&before="+chatHistory[0].ID+"&limit="+fmt.Sprintf("%d", windowLimit), windowLimit)
+		}
+		if len(chatHistory) == 0 && len(pendingInputs) == 0 && len(pendingChatInputRequests(inputRequests)) == 0 {
+			@components.ChatEmptyStage("Start a conversation by typing a message below")
+		} else {
+			for _, exec := range chatHistory {
+				<div
+					id={ "chat-execution-" + exec.ID }
+					class="chat-execution-pair space-y-4"
+					data-execution-pair="true"
+					data-exec-id={ exec.ID }
+					data-exec-status={ string(exec.Status) }
+					data-execution-revision={ components.ChatExecutionRevision(exec) }
+					data-started-at={ exec.StartedAt.Format(time.RFC3339Nano) }
+					if exec.Status == models.ExecCompleted || exec.Status == models.ExecFailed || exec.Status == models.ExecCancelled {
+						hx-preserve="true"
+					}
+				>
+					if attachments, hasAttachments := chatAttachments[exec.ID]; hasAttachments {
+						@components.ChatBubbleWithAttachments("User", exec.PromptSent, attachments, currentProjectID, exec.AuthorName)
+					} else {
+						@components.ChatBubble("User", exec.PromptSent, exec.AuthorName)
+					}
+					if exec.Status == models.ExecCompleted {
+						@components.ChatAssistantBubble(exec.Output, exec.DisplayTail)
+					} else if exec.Status == models.ExecFailed {
+						@components.ChatBubbleError("Assistant", exec.ErrorMessage, exec.Output, exec.DisplayTail)
+					} else if exec.Status == models.ExecCancelled {
+						@components.ChatBubbleError("Assistant", "Cancelled", exec.Output, exec.DisplayTail)
+					} else if exec.Status == models.ExecRunning {
+						@components.ChatBubbleStreamingResume("Assistant", exec.Output, exec.ID, "chat-messages", "", exec.DisplayTail)
+					}
+					for _, req := range chatInputRequestsForExec(inputRequests, exec.ID) {
+						@ChatInputRequestCard(req)
+					}
+				</div>
+			}
+			for _, req := range chatInputRequestsWithoutExec(inputRequests, chatHistory) {
+				@ChatInputRequestCard(req)
+			}
+			@components.PendingThreadInputRows(pendingInputs, components.ChatQueuedSteerEndpoint)
+		}
+	</div>
+}
+
 // ChatContent renders just the chat content (for HTMX)
 templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, currentProjectID string, chatAttachments map[string][]models.ChatAttachment, pendingInputs []models.ThreadInput, inputRequests []*events.ChatInputRequestEvent, latestPlanComplete bool, hasEarlier bool, windowLimit int, defaultAgentID ...string) {
 	<div id="chat-page-root" class="h-full flex flex-col min-w-0 max-w-full" data-project-id={ currentProjectID } data-chat-revision={ components.ChatTranscriptRevision(chatHistory, nil, currentProjectID) }>
@@ -115,51 +177,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 		</div>
 		<!-- Chat Messages Container -->
 		<div class="relative flex-1 min-h-0 min-w-0">
-			<div id="chat-messages" data-chat-transcript class="h-full min-h-0 overflow-y-auto pt-4 pb-2 space-y-4" data-transcript-hydrating="true" data-window-limit={ fmt.Sprintf("%d", windowLimit) } data-earlier-url-base={ "/chat?project_id=" + currentProjectID + "&limit=" + fmt.Sprintf("%d", windowLimit) } data-scroll-intent-scope={ currentProjectID } data-prompt-project-id={ currentProjectID }>
-				if hasEarlier && len(chatHistory) > 0 {
-					@components.ChatEarlierMessagesLoader("chat-messages", "/chat?project_id="+currentProjectID+"&before="+chatHistory[0].ID+"&limit="+fmt.Sprintf("%d", windowLimit), windowLimit)
-				}
-				if len(chatHistory) == 0 && len(pendingInputs) == 0 && len(pendingChatInputRequests(inputRequests)) == 0 {
-					@components.ChatEmptyStage("Start a conversation by typing a message below")
-				} else {
-					for _, exec := range chatHistory {
-						<div
-							id={ "chat-execution-" + exec.ID }
-							class="chat-execution-pair space-y-4"
-							data-execution-pair="true"
-							data-exec-id={ exec.ID }
-							data-exec-status={ string(exec.Status) }
-							data-execution-revision={ components.ChatExecutionRevision(exec) }
-							data-started-at={ exec.StartedAt.Format(time.RFC3339Nano) }
-							if exec.Status == models.ExecCompleted || exec.Status == models.ExecFailed || exec.Status == models.ExecCancelled {
-								hx-preserve="true"
-							}
-						>
-							if attachments, hasAttachments := chatAttachments[exec.ID]; hasAttachments {
-								@components.ChatBubbleWithAttachments("User", exec.PromptSent, attachments, currentProjectID, exec.AuthorName)
-							} else {
-								@components.ChatBubble("User", exec.PromptSent, exec.AuthorName)
-							}
-							if exec.Status == models.ExecCompleted {
-								@components.ChatAssistantBubble(exec.Output, exec.DisplayTail)
-							} else if exec.Status == models.ExecFailed {
-								@components.ChatBubbleError("Assistant", exec.ErrorMessage, exec.Output, exec.DisplayTail)
-							} else if exec.Status == models.ExecCancelled {
-								@components.ChatBubbleError("Assistant", "Cancelled", exec.Output, exec.DisplayTail)
-							} else if exec.Status == models.ExecRunning {
-								@components.ChatBubbleStreamingResume("Assistant", exec.Output, exec.ID, "chat-messages", "", exec.DisplayTail)
-							}
-							for _, req := range chatInputRequestsForExec(inputRequests, exec.ID) {
-								@ChatInputRequestCard(req)
-							}
-						</div>
-					}
-					for _, req := range chatInputRequestsWithoutExec(inputRequests, chatHistory) {
-						@ChatInputRequestCard(req)
-					}
-					@components.PendingThreadInputRows(pendingInputs, components.ChatQueuedSteerEndpoint)
-				}
-			</div>
+			@ChatTranscript(chatHistory, chatAttachments, currentProjectID, pendingInputs, inputRequests, hasEarlier, windowLimit)
 			@components.ChatLatestMessageButton("chat-messages", "scrollTracker_chat-messages")
 		</div>
 		<div id="chat-plan-complete-prompt" class="hidden mb-3 alert bg-base-200/60 border border-base-content/10" data-has-plan-completion={ planCompleteDataAttr(latestPlanComplete) }>
@@ -294,6 +312,15 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 					var target = document.getElementById('chat-form-primary-action');
 					var pid = root ? (root.getAttribute('data-project-id') || '') : '';
 					if (!pid || !target || typeof htmx === 'undefined') return Promise.resolve(false);
+					if (window.openVibelyLive?.chatSnapshots) {
+						var request = window.openVibelyLive.taskSnapshot(root, 'composer');
+						target._chatActionRequest = request;
+						return request.then(function(data) {
+							if (root.isConnected && root.dataset.projectId === pid && root.contains(target) && target._chatActionRequest === request) {
+								htmx.swap(target, data.html, {swapStyle:'outerHTML'});
+							}
+						}).catch(function(err) { console.warn('[chat] composer recovery failed', err); });
+					}
 					return htmx.ajax('GET', '/chat/composer-action?project_id=' + encodeURIComponent(pid), {
 						target: '#chat-form-primary-action',
 						swap: 'outerHTML'
@@ -1126,10 +1153,13 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						var request = new AbortController();
 						pendingRefresh = request;
 						root.addEventListener('pending-input-edited', refreshChatPendingInputs, {signal: request.signal});
-						return window.openVibelyHTTP('/chat/pending-inputs?project_id=' + encodeURIComponent(projectId), {
+						var rows = window.openVibelyLive?.chatSnapshots
+							? window.openVibelyLive.taskSnapshot(root, 'queue', {}, request.signal).then(data => data.html || '')
+							: window.openVibelyHTTP('/chat/pending-inputs?project_id=' + encodeURIComponent(projectId), {
 							headers: {'HX-Request': 'true'},
 							signal: request.signal
-						}).then(function(html) {
+						});
+						return rows.then(function(html) {
 							// Discard responses superseded by another event or page navigation.
 							if (request.signal.aborted || document.getElementById('chat-page-root') !== root || root.getAttribute('data-project-id') !== projectId) return;
 							var target = ensureComposerPendingContainer();
@@ -1144,13 +1174,95 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						});
 					};
 
-					window.syncChatTranscriptRevision = function(expectedExecID) {
+					// A newer message or navigation supersedes any outstanding recovery.
+					async function syncSocketChat(root, generation, expectedID, mode) {
+						var messages = root.querySelector('#chat-messages');
+						if (!messages || messages.hasAttribute('data-prompt-history')) return false;
+						var pid = root.dataset.projectId;
+						var current = () => root.isConnected && root.dataset.projectId === pid && root.contains(messages) &&
+							generation === window._chatRevisionSyncGeneration;
+						var button = root.querySelector('#chat-form-primary-action');
+						// A new start owns the bundled action. Ignore any previous turn's pending Send.
+						if (button && expectedID && (mode === 'execution' || mode === 'thread')) delete button._chatActionRequest;
+						var options = {limit: Number(messages.dataset.windowLimit), exec_id: expectedID || ''};
+						var live = window.openVibelyLive;
+						if (mode !== 'thread') {
+							var {state, html} = await live.taskSnapshot(root, mode, options);
+							if (!current()) return false;
+							// Plain text starts already have a streaming bubble. Only swap the bundled action.
+							if (mode === 'execution' && button && root.contains(button) && html) htmx.swap(button, html, {swapStyle:'outerHTML'});
+							if (messages.hasAttribute('data-prompt-history')) return false;
+							var pairs = Array.from(messages.querySelectorAll(':scope > [data-execution-pair]'));
+							var offset = pairs.length - state.pairs.length;
+							if (offset >= 0 && (!offset || state.earlier) && state.pairs.every(function(revision, index) {
+								var pair = pairs[index + offset];
+								if (expectedID && pair.dataset.execId === expectedID) return live.streamMatches(pair, state);
+								return pair.dataset.executionRevision === revision;
+							})) {
+								state.pairs.forEach((revision, i) => pairs[i + offset].dataset.executionRevision = revision);
+								root.dataset.chatRevision = state.revision;
+								clearTimeout(window._chatReconnectCatchupTimer);
+								window._chatReconnectCatchupTimer = null;
+								return true;
+							}
+							// Never replace a live stream with a partial database sample.
+							if (window._chatStreamInProgress && hasActiveChatStream()) return false;
+						}
+						// A full recovery supersedes any deferred catch-up from an earlier stream.
+						clearTimeout(window._chatReconnectCatchupTimer);
+						window._chatReconnectCatchupTimer = null;
+						// If an answer raced recovery, get a fresh transcript once so
+						// the stale snapshot cannot bring back a resolved question.
+						for (var i = 0; i < 2; i++) {
+							var inputRevision = window._chatInputRevision || 0;
+							var data = await live.taskSnapshot(root, 'thread', options);
+							if (!current()) return false;
+							if (messages.hasAttribute('data-prompt-history')) {
+								live.applySnapshotAction(root, button, data.html);
+								return false;
+							}
+							// Reconnect returns only the latest window. Keep earlier rows loaded by
+							// scrolling, but always allow explicit execution repairs to replace output.
+							if (mode === 'thread' && !expectedID && data.state.revision && data.state.revision === root.dataset.chatRevision) {
+								live.applySnapshotAction(root, button, data.html);
+								return true;
+							}
+							if (inputRevision === (window._chatInputRevision || 0)) break;
+							if (i) return false;
+						}
+						var incoming = document.createElement('template');
+						incoming.innerHTML = data.html;
+						var detail = {target:messages, shouldSwap:true, serverResponse:data.html, chatSnapshot:incoming};
+						if (!htmx.trigger(messages, 'htmx:beforeSwap', detail) || !detail.shouldSwap) return false;
+						window.closeAllChatStreamEventSources?.();
+						// Preserve matching completed messages, but replace incomplete output.
+						for (var pair of incoming.content.querySelectorAll('[data-execution-pair][hx-preserve]')) {
+							var old = document.getElementById(pair.id);
+							if (old && messages.contains(old) && (old.dataset.executionRevision !== pair.dataset.executionRevision ||
+								(expectedID && pair.dataset.execId === expectedID && !live.streamMatches(old, data.state)))) {
+								old.remove();
+							}
+						}
+						htmx.swap(messages, detail.serverResponse, {swapStyle:'morph:outerHTML'}, {contextElement:messages,eventInfo:{target:messages}});
+						root.dataset.chatRevision = data.state.revision;
+						window._initThreadStreaming?.();
+						window.evaluatePlanCompletionPrompt?.();
+						return true;
+					}
+					window.syncChatTranscriptRevision = function(expectedExecID, mode = 'revision') {
 						var root = document.getElementById('chat-page-root');
 						if (!root || typeof fetch === 'undefined') return Promise.resolve(false);
 						var pid = root.getAttribute('data-project-id') || '';
 						if (!pid) return Promise.resolve(false);
 						window._chatRevisionSyncGeneration = (window._chatRevisionSyncGeneration || 0) + 1;
 						var generation = window._chatRevisionSyncGeneration;
+						if (window.openVibelyLive?.chatSnapshots) {
+							return syncSocketChat(root, generation, expectedExecID, mode).catch(function(err) {
+								console.warn('[chat] transcript recovery failed',err);
+								return false;
+							});
+						}
+
 						return fetch('/chat?project_id=' + encodeURIComponent(pid), {headers: {'HX-Request': 'true'}}).then(function(response) {
 							if (!response.ok) throw new Error('HTTP ' + response.status);
 							return response.text();
@@ -1205,6 +1317,13 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 								return;
 							}
 							if (!pid || typeof fetch === 'undefined' || typeof htmx === 'undefined') return;
+							if (window.openVibelyLive?.chatSnapshots) {
+								if (chatContainer.querySelector('#chat-messages[data-prompt-history]')) {
+									return window.refreshChatComposerAction?.();
+								}
+								// The transcript and button share a generation so a newer start supersedes both.
+								return window.syncChatTranscriptRevision('', 'thread');
+							}
 							var url = '/chat?project_id=' + encodeURIComponent(pid);
 							var currentRevision = chatContainer.getAttribute('data-chat-revision') || '';
 							fetch(url, {headers: {'HX-Request': 'true'}}).then(function(response) {
@@ -1306,13 +1425,16 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 
 						function fetchChatInputRequests() {
 							var root = document.getElementById('chat-page-root');
-							var pid = root ? root.getAttribute('data-project-id') : projectId;
+							var pid = root?.dataset.projectId;
 							if (!pid || typeof fetch === 'undefined') return Promise.resolve();
 							var revision = window._chatInputRevision || 0;
-							return fetch('/chat/input-requests?project_id=' + encodeURIComponent(pid)).then(function(resp) {
+							var cards = window.openVibelyLive?.chatSnapshots
+								? window.openVibelyLive.taskSnapshot(root, 'questions').then(data => data.html || '')
+								: fetch('/chat/input-requests?project_id=' + encodeURIComponent(pid)).then(function(resp) {
 								if (!resp.ok) throw new Error('HTTP ' + resp.status);
 								return resp.text();
-							}).then(function(html) {
+							});
+							return cards.then(function(html) {
 								if (document.getElementById('chat-page-root') !== root) return;
 								if (revision !== (window._chatInputRevision || 0)) {
 									// A previous answer may finish after the next question arrives.
@@ -1392,6 +1514,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 										var chatContainer = document.getElementById('chat-page-root');
 										var pid = chatContainer ? chatContainer.getAttribute('data-project-id') : projectId;
 										if (chatContainer && pid && typeof htmx !== 'undefined') {
+											if (window.openVibelyLive?.chatSnapshots) return window.syncChatTranscriptRevision(data.exec_id, 'thread');
 											if (window.closeAllChatStreamEventSources) window.closeAllChatStreamEventSources();
 										var attachmentRefresh = htmx.ajax('GET', '/chat?project_id=' + encodeURIComponent(pid), {target: '#chat-messages', select: '#chat-messages', swap: 'morph:outerHTML'});
 										if (attachmentRefresh && typeof attachmentRefresh.then === 'function') attachmentRefresh.then(function() { window.syncChatTranscriptRevision(data.exec_id || ''); });
@@ -1450,8 +1573,8 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 									pair.appendChild(createUserBubble(data.message, data.source));
 									pair.appendChild(createStreamingBubble(data.exec_id));
 									chatMessages.appendChild(pair);
-									if (window.refreshChatComposerAction) window.refreshChatComposerAction();
-									window.syncChatTranscriptRevision(data.exec_id);
+									if (!window.openVibelyLive?.chatSnapshots) window.refreshChatComposerAction?.();
+									window.syncChatTranscriptRevision(data.exec_id, 'execution');
 									if (window.pruneChatExecutionWindow) window.pruneChatExecutionWindow(chatMessages);
 
 							// Scroll to bottom (respect user scroll position)
@@ -1471,10 +1594,15 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						// buffer was full), the completed message won't be displayed. Detect
 						// this by checking if the exec_id is unknown and refresh if so.
 						if (data.exec_id && !window._chatKnownExecIds[data.exec_id]) {
+							// History intentionally omits new turns. Keep the reader's place.
+							if (document.getElementById('chat-messages').hasAttribute('data-prompt-history')) {
+								return window.refreshChatComposerAction?.();
+							}
 							var chatContainer = document.getElementById('chat-page-root');
 							if (chatContainer) {
 								var pid = chatContainer.getAttribute('data-project-id');
 									if (pid) {
+										if (window.openVibelyLive?.chatSnapshots) return window.syncChatTranscriptRevision(data.exec_id, 'thread');
 										if (window.closeAllChatStreamEventSources) window.closeAllChatStreamEventSources();
 											var missedRefresh = htmx.ajax('GET', '/chat?project_id=' + encodeURIComponent(pid), {target: '#chat-messages', select: '#chat-messages', swap: 'morph:outerHTML'});
 											if (missedRefresh && typeof missedRefresh.then === 'function') missedRefresh.then(function() { window.syncChatTranscriptRevision(data.exec_id || ''); });
@@ -1510,12 +1638,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 							if (window.evaluatePlanCompletionPrompt) {
 								window.evaluatePlanCompletionPrompt(data.completed_output);
 							}
-							var actionTarget = document.getElementById('chat-form-primary-action');
-							var chatContainer = document.getElementById('chat-page-root');
-							var pid = chatContainer ? chatContainer.getAttribute('data-project-id') : projectId;
-							if (actionTarget && pid && typeof htmx !== 'undefined') {
-								htmx.ajax('GET', '/chat/composer-action?project_id=' + encodeURIComponent(pid), {target: '#chat-form-primary-action', swap: 'outerHTML'});
-							}
+							window.refreshChatComposerAction?.();
 						}				};
 
 				// Also mark exec IDs from HTMX swaps to avoid duplicates after page updates.
@@ -1561,14 +1684,15 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						var chatMessages = document.getElementById('chat-messages');
 						if (event.detail.shouldSwap === false) return;
 						var xhr = event.detail.xhr;
-						if (currentChatRoot && xhr && (swapTarget.id === 'chat-messages' || swapTarget.id === 'chat-page-root' || swapTarget.id === 'main-content')) {
-							var snapshot = document.createElement('template');
-							snapshot.innerHTML = event.detail.serverResponse || xhr.responseText || '';
+						if (currentChatRoot && (xhr || event.detail.chatSnapshot) && (swapTarget.id === 'chat-messages' || swapTarget.id === 'chat-page-root' || swapTarget.id === 'main-content')) {
+							var snapshot = event.detail.chatSnapshot || document.createElement('template');
+							if (!event.detail.chatSnapshot) snapshot.innerHTML = event.detail.serverResponse || xhr.responseText || '';
 							var nextRoot = snapshot.content.querySelector('#chat-page-root');
-							var nextMessages = nextRoot && nextRoot.querySelector('#chat-messages');
+							if (event.detail.chatSnapshot) nextRoot = currentChatRoot;
+							var nextMessages = (event.detail.chatSnapshot ? snapshot.content : nextRoot)?.querySelector('#chat-messages');
 							if (nextMessages && nextRoot.getAttribute('data-project-id') === currentChatRoot.getAttribute('data-project-id')) {
 								// Reject snapshots captured before a question changed or was answered.
-								if (typeof xhr._chatInputRevision === 'number' && xhr._chatInputRevision !== (window._chatInputRevision || 0)) {
+								if (typeof xhr?._chatInputRevision === 'number' && xhr._chatInputRevision !== (window._chatInputRevision || 0)) {
 									event.detail.shouldSwap = false;
 									return;
 								}

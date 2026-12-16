@@ -27,6 +27,7 @@ import (
 // A subscription ID belongs to one view generation, not to an execution. Late
 // frames from an unsubscribed view can therefore never modify its replacement.
 type liveCommand struct {
+	Chat          bool   `json:"chat,omitempty"`
 	Limit         int    `json:"limit,omitempty"`
 	Preserved     string `json:"preserved,omitempty"`
 	Timing        bool   `json:"timing,omitempty"`
@@ -384,7 +385,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 	defer unwatchServers()
 	var repositorySnapshot map[string]models.ProjectAPIItem
 	catalogChanged, catalogRevision := h.providerCatalogWatch()
-	writeFrame(liveFrame{Event: "ready", Data: map[string]string{"version": h.buildIdentity.Version, "machine_type": machinetype.Local(), "provider_catalog_revision": catalogRevision}})
+	writeFrame(liveFrame{Event: "ready", Data: map[string]string{"chat_snapshots": "1", "task_questions": "1", "version": h.buildIdentity.Version, "machine_type": machinetype.Local(), "provider_catalog_revision": catalogRevision}})
 	for {
 		select {
 		case <-ctx.Done():

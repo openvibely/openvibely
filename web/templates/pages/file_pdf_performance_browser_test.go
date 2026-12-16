@@ -130,7 +130,7 @@ func TestBrowserPerformance_LongPDFWindowMeasurements(t *testing.T) {
 				b.waitFor("long PDF page input jumps to page 1999", `String(document.querySelector('[data-pdf-page-input]').value==='1999'&&!!document.querySelector('[data-pdf-slot="1999"]')&&document.querySelectorAll('.pdf-page-surface').length<=40)`, "true")
 				b.waitFor("long PDF page jump aligns the selected surface", `(()=>{const viewer=document.querySelector('[data-pdf-viewer]'),surface=viewer.querySelector('[data-pdf-slot="1999"]'),offset=surface.getBoundingClientRect().top-viewer.getBoundingClientRect().top;return String(offset>=-10&&offset<=40)})()`, "true")
 				b.click("[data-pdf-zoom=in]")
-				b.waitFor("long PDF zoom keeps rendering", `String(!!document.querySelector('[data-pdf-viewer] canvas')&&document.querySelectorAll('.pdf-page-surface').length<=40)`, "true")
+				b.waitFor("long PDF zoom keeps rendering", `(()=>{const v=document.querySelector('[data-pdf-viewer]').getBoundingClientRect(),visible=Array.from(document.querySelectorAll('[data-pdf-viewer] .pdf-page-surface')).filter(s=>{const r=s.getBoundingClientRect();return r.bottom>v.top+1&&r.top<v.bottom-1});return String(visible.length>0&&visible.every(s=>!!s.querySelector('canvas'))&&document.querySelectorAll('.pdf-page-surface').length<=40)})()`, "true")
 				b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 900, "height": 700, "deviceScaleFactor": 1, "mobile": false}, nil)
 				b.waitFor("long PDF resize changes viewer width", `String(innerWidth===900&&document.querySelector('[data-pdf-viewer]').clientWidth<900)`, "true")
 				b.waitFor("long PDF resize keeps rendering", `String(!!document.querySelector('[data-pdf-viewer] canvas'))`, "true")

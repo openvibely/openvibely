@@ -30,6 +30,11 @@ func TestLiveWebSocketBrowserCachedProjectNavigation(t *testing.T) {
 	if chrome == "" {
 		t.Skip("Chrome not installed")
 	}
+	t.Run("running_fragment", func(t *testing.T) { testCachedProjectNavigation(t, chrome, false) })
+	t.Run("completed_fragment", func(t *testing.T) { testCachedProjectNavigation(t, chrome, true) })
+}
+
+func testCachedProjectNavigation(t *testing.T, chrome string, completedFragment bool) {
 	tc := NewStoreTestContext(t)
 	tc.handler.SetExecutionStreamHub(events.NewExecutionStreamHub())
 	ctx := context.Background()
@@ -57,7 +62,12 @@ func TestLiveWebSocketBrowserCachedProjectNavigation(t *testing.T) {
 		return out.String()
 	}
 	initial := render("default", first, true)
-	firstFragment, secondFragment := render("default", first, false), render(secondProject.ID, second, false)
+	// A refresh can return a stale running row or the already completed reply.
+	refresh := *first
+	if completedFragment {
+		refresh.Status, refresh.Output = models.ExecCompleted, "partial live"
+	}
+	firstFragment, secondFragment := render("default", &refresh, false), render(secondProject.ID, second, false)
 	initial = strings.Replace(initial, "<head>", `<head><script>
 window.testSockets=[];window.testCommands=[];window.testErrors=[];window.testSSE=0;
 const BrowserSocket=window.WebSocket;
@@ -71,7 +81,8 @@ window.EventSource=function(){testSSE++;throw Error('SSE connection created');};
 window.addEventListener('load',async()=>{
  const first=%q,second=%q,secondProject=%q;
  const wait=async(fn)=>{for(let n=0;n<500;n++){if(fn())return;await new Promise(r=>setTimeout(r,10));}throw Error('timed out: '+fn);};
- const raw=id=>document.getElementById('streaming-message-'+id)?.getAttribute('data-raw-content')||'';
+ // Completed replies drop the streaming element ID. Both forms retain the execution pair.
+ const raw=id=>document.getElementById('chat-execution-'+id)?.querySelector('.chat-stream-content[data-raw-content]')?.dataset.rawContent||'';
  const assert=(value,message)=>{if(!value)throw Error(message);};
  try{
   await wait(()=>testCommands.some(c=>c.op==='execution'&&c.exec_id===first));
@@ -96,7 +107,7 @@ window.addEventListener('load',async()=>{
   await wait(()=>new URLSearchParams(location.search).get('project_id')==='default'&&raw(first)==='partial live');
   assert(testErrors.length===0&&testSockets.length===1,'authoritative refresh broke the subscription');
   await fetch('/test/result?result=pass');
- }catch(error){await fetch('/test/result?result='+encodeURIComponent(error.stack));}
+ }catch(error){await fetch('/test/result?result='+encodeURIComponent(error.stack+' '+JSON.stringify({url:location.search,project:document.getElementById('chat-page-root')?.dataset.projectId,output:raw(first),errors:testErrors})));}
 });
 </script></body>`, first.ID, second.ID, secondProject.ID), 1)
 
