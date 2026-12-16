@@ -162,7 +162,11 @@ refreshes.clear();connections.right.onopen();'resume right'`)
 		// Hold the initially selected pane's HTTP response while the other pane
 		// becomes interactive. Completing the request must respect later intent.
 		for _, action := range []string{"unchanged", "composer", "toggle"} {
-			b.evaluate(`localStorage.removeItem('task-inspector-open-left');localStorage.removeItem('task-inspector-open-right');window.originalFetch=window.fetch;window.leftResponseReady=false;window.leftGate=new Promise(resolve=>window.releaseLeft=resolve);window.fetch=async function(input,options){const response=await originalFetch(input,options);if(new URL(input,location.href).pathname==='/tasks/left'){leftResponseReady=true;await leftGate;}return response;};window.loadingHost=openVibelyTaskPaneHost.create(document.getElementById('pane-host'));loadingHost.show({id:'delayed-pair',tasks:[{task_id:'left',project_id:'project-left'},{task_id:'right',project_id:'project-right'}],focused_task_id:'left'},{left:'details',right:'chat'});'loading'`)
+			b.evaluate(`localStorage.removeItem('task-inspector-open-left');localStorage.removeItem('task-inspector-open-right');window.originalFetch=window.fetch;window.leftResponseReady=false;window.leftGate=new Promise(resolve=>window.releaseLeft=resolve);window.fetch=async function(input,options){const response=await originalFetch(input,options);if(new URL(input,location.href).pathname==='/tasks/left'){leftResponseReady=true;await leftGate;}return response;};window.loadingHost=openVibelyTaskPaneHost.create(document.getElementById('pane-host'));loadingHost.show({id:'delayed-pair',tasks:[{task_id:'left',project_id:'project-left'},{task_id:'right',project_id:'project-right'}],focused_task_id:'left'},{left:'details',right:'chat'});
+window.initialDividerOpacity=getComputedStyle(document.querySelector('[data-task-split-divider]'),'::after').opacity;'loading'`)
+			if got := b.evaluate(`initialDividerOpacity`); got != "0" {
+				t.Fatalf("divider opacity before either pane loads = %s, want 0", got)
+			}
 			b.waitFor("right ready while left response held", `String(leftResponseReady && !!document.querySelector('[data-task-id=right][data-task-workspace-root]') && !document.querySelector('[data-task-id=left][data-task-workspace-root]'))`, "true")
 			b.evaluate(`window.readyRight=document.querySelector('[data-task-id=right][data-task-workspace-root]');'ready'`)
 			if got := b.evaluate(`String((()=>{
