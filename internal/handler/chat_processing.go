@@ -1444,8 +1444,16 @@ func steeringCleanupContext(ctx context.Context) context.Context {
 
 func (h *Handler) publishTaskInputQueued(input models.ThreadInput) {
 	if h.broadcaster != nil && input.TaskID != "" {
+		author := ""
+		if h.authEnabled() {
+			author = input.AuthorName
+			if strings.TrimSpace(author) == "" {
+				author = "User"
+			}
+		}
 		h.broadcaster.Publish(events.TaskEvent{
 			Type:           events.TaskThreadInputQueued,
+			AuthorName: author,
 			ProjectID:      input.ProjectID,
 			TaskID:         input.TaskID,
 			ExecID:         input.RunExecutionID,
