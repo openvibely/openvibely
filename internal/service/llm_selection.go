@@ -172,7 +172,7 @@ func SelectLLM(complexity ComplexityResult, configs []models.LLMConfig) *LLMSele
 func SupportedSelectionConfigs(configs []models.LLMConfig) []models.LLMConfig {
 	result := make([]models.LLMConfig, 0, len(configs))
 	for _, cfg := range configs {
-		if cfg.SupportedForConnection() {
+		if cfg.Model != "pending-discovery" && cfg.SupportedForConnection() {
 			result = append(result, cfg)
 		}
 	}

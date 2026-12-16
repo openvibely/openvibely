@@ -582,7 +582,7 @@ func TestTaskDraftProjectDestinationModelInChrome(t *testing.T) {
 			}
 			global := model("Global", "gpt-6.1-sol")
 			target := model("Project", "gpt-6.2-sol")
-			manual := model("Manual", "gpt-6.3-sol")
+			manual := model("Manual", "gpt-6-sol")
 			require.NoError(t, repo.SetDefault(ctx, global.ID))
 			project := createProject(t, h, "Destination")
 			project.DefaultAgentConfigID = &target.ID
