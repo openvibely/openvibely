@@ -158,6 +158,7 @@ func (h *Handler) startPageChatTurnOnOwner(requestCtx context.Context, binding p
 			_, _ = h.threadInputRepo.CancelPending(ctx, queued.ID)
 			return nil, nil, err
 		}
+		h.publishTaskInputQueued(queued)
 		if active == nil {
 			h.goStartNextQueuedTurnAfter(streamingResponseParams{ProjectID: binding.Page.ProjectID, TaskID: task.ID, PageConversation: &binding}, "")
 		}

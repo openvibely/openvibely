@@ -1442,19 +1442,23 @@ func steeringCleanupContext(ctx context.Context) context.Context {
 	return ctx
 }
 
+func (h *Handler) publishTaskInputQueued(input models.ThreadInput) {
+	if h.broadcaster != nil && input.TaskID != "" {
+		h.broadcaster.Publish(events.TaskEvent{
+			Type:           events.TaskThreadInputQueued,
+			ProjectID:      input.ProjectID,
+			TaskID:         input.TaskID,
+			ExecID:         input.RunExecutionID,
+			Message:        input.Content,
+			PendingInputID: input.ID,
+			HasAttachments: input.AttachmentSessionID != "",
+		})
+	}
+}
+
 func (h *Handler) publishThreadInputQueuedEvents(inputs []models.ThreadInput) {
 	for _, input := range inputs {
-		if h.broadcaster != nil && input.TaskID != "" {
-			h.broadcaster.Publish(events.TaskEvent{
-				Type:           events.TaskThreadInputQueued,
-				ProjectID:      input.ProjectID,
-				TaskID:         input.TaskID,
-				ExecID:         input.RunExecutionID,
-				Message:        input.Content,
-				PendingInputID: input.ID,
-				HasAttachments: input.AttachmentSessionID != "",
-			})
-		}
+		h.publishTaskInputQueued(input)
 		if h.chatBroadcaster != nil && input.Scope == models.ThreadInputScopeChat {
 			h.publishChatEvent(events.ChatEvent{
 				Type:           events.ChatNewMessage,
@@ -4530,6 +4534,7 @@ func (h *Handler) admitTaskFollowup(ctx context.Context, req taskFollowupAdmissi
 			}
 			applog.Infof("[handler] %s task=%s input=%s active execution bind skipped: %v", logPrefix, task.ID, queued.ID, err)
 		}
+		h.publishTaskInputQueued(*queued)
 		if shouldPromote, promoteErr := h.shouldPromoteQueuedInput(ctx, task, queued); promoteErr != nil {
 			if req.FatalQueueCareError {
 				return nil, &taskFollowupAdmissionError{Op: taskFollowupAdmissionOpPromotionCheck, Err: promoteErr}
@@ -4560,6 +4565,7 @@ func (h *Handler) admitTaskFollowup(ctx context.Context, req taskFollowupAdmissi
 			}
 			applog.Infof("[handler] %s task=%s input=%s active execution bind skipped: %v", logPrefix, task.ID, queued.ID, err)
 		}
+		h.publishTaskInputQueued(*queued)
 		go h.PromoteQueuedTaskThreadInput(task.ID)
 		return &taskFollowupAdmissionResult{Queued: queued, Task: task}, nil
 	}

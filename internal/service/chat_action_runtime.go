@@ -135,6 +135,7 @@ type channelThreadActionHandlerOptions struct {
 
 	ChannelTaskRunner        ChannelTaskRunner
 	RuntimeToolsForTask      func(taskID string) *llmcontracts.RuntimeTools
+	OnTaskInputQueued        func(models.ThreadInput)
 	QueuedTaskThreadPromoter func(taskID string)
 	CompleteExecution        func(context.Context, string, string, string, string, int, int64)
 	ChannelMessageRouter     *ChannelMessageRouter
@@ -734,6 +735,7 @@ func runChannelSendToTaskAction(ctx context.Context, opts channelThreadActionHan
 		ChannelTaskRunner:        opts.ChannelTaskRunner,
 		RuntimeToolsForTask:      opts.RuntimeToolsForTask,
 		QueuedTaskThreadPromoter: opts.QueuedTaskThreadPromoter,
+		OnTaskInputQueued:        opts.OnTaskInputQueued,
 		CompleteExecution:        opts.CompleteExecution,
 		NewQueuedInput:           opts.NewQueuedInput,
 		FilterHistory:            opts.FilterHistory,

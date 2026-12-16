@@ -70,6 +70,7 @@ type channelTaskThreadSendOptions struct {
 	LLMConfigRepo              persistence.LLMConfigStore
 	ChannelTaskRunner          ChannelTaskRunner
 	RuntimeToolsForTask        func(taskID string) *llmcontracts.RuntimeTools
+	OnTaskInputQueued          func(models.ThreadInput)
 	QueuedTaskThreadPromoter   func(taskID string)
 	CompleteExecution          func(context.Context, string, string, string, string, int, int64)
 	NewQueuedInput             func(*models.Task, string, string) *models.ThreadInput
@@ -458,6 +459,9 @@ func runChannelTaskThreadSend(ctx context.Context, task *models.Task, opts chann
 				opts.OnBindQueuedInputSkipped(ctx, task, queued, err)
 			}
 		}
+		if opts.OnTaskInputQueued != nil {
+			opts.OnTaskInputQueued(*queued)
+		}
 		if shouldPromote, promoteErr := shouldPromoteChannelTaskInput(ctx, opts.ExecRepo, task, queued); promoteErr != nil {
 			if opts.OnPromotionRecheckSkipped != nil {
 				opts.OnPromotionRecheckSkipped(ctx, task, queued, promoteErr)
@@ -504,6 +508,9 @@ func runChannelTaskThreadSend(ctx context.Context, task *models.Task, opts chann
 		return formatErr("Error admitting follow-up execution for %q: %v", task.Title, err)
 	}
 	if !started {
+		if opts.OnTaskInputQueued != nil {
+			opts.OnTaskInputQueued(*queued)
+		}
 		if opts.QueuedTaskThreadPromoter != nil {
 			go opts.QueuedTaskThreadPromoter(task.ID)
 		}

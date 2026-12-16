@@ -103,11 +103,13 @@ func testRemoteDirectFollowup(t *testing.T, source string) {
 	require.NotEmpty(t, started)
 	// Channel messages are admitted upstream. The other paths must queue a
 	// second submission behind this turn without publishing another start.
+	var queuedID string
 	if source != "channel" {
 		send()
 		pending, err := owner.threadInputRepo.ListPendingForTask(ctx, task.ID)
 		require.NoError(t, err)
 		require.Len(t, pending, 1)
+		queuedID = pending[0].ID
 	}
 	var starts []string
 	for len(local) > 0 {
@@ -120,6 +122,12 @@ func testRemoteDirectFollowup(t *testing.T, source string) {
 	require.Equal(t, taskID, start["task_id"])
 	execID := remoteid.ID(sid, started)
 	require.Equal(t, execID, start["exec_id"])
+	if queuedID != "" {
+		queued := client.next(t, "project", string(events.TaskThreadInputQueued)).Data.(map[string]any)
+		require.Equal(t, taskID, queued["task_id"])
+		require.Equal(t, remoteid.ID(sid, queuedID), queued["pending_input_id"])
+		require.Contains(t, queued["message"], message)
+	}
 	client.send(t, liveCommand{ID: "followup", Op: "task_snapshot", Mode: "execution", TaskID: taskID, ProjectID: projectID, ExecID: execID})
 	snapshot := client.next(t, "followup", "done").Data.(map[string]any)
 	require.Contains(t, snapshot["html"], execID)
