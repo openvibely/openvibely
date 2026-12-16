@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os/exec"
 	"strings"
 	"sync"
@@ -459,6 +460,8 @@ func TestLiveWebSocketBrowserClearChatAcrossTabs(t *testing.T) {
 	active := createRunningChatStreamExecution(t, tc, "partial")
 	queued := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: "default", RunExecutionID: active.ID, AgentConfigID: active.AgentConfigID, InputMode: models.ThreadInputModeQueued, InputStatus: models.ThreadInputPending, Content: "queued follow-up"}
 	require.NoError(t, tc.handler.threadInputRepo.CreateQueued(t.Context(), queued))
+	steering := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: "default", RunExecutionID: active.ID, AgentConfigID: active.AgentConfigID, InputMode: models.ThreadInputModeSteering, InputStatus: models.ThreadInputPending, TurnID: active.ID, ExpectedTurnID: active.ID, Content: "pending steering"}
+	require.NoError(t, tc.handler.threadInputRepo.CreateSteeringForActiveExecution(t.Context(), steering, active.ID))
 	out := make(chan string, 1)
 	ready := make(chan struct{}, 1)
 	script := `<script>window.addEventListener('load',async()=>{
@@ -475,6 +478,13 @@ func TestLiveWebSocketBrowserClearChatAcrossTabs(t *testing.T) {
   session.value='pending-upload';
   window.dispatchEvent(new CustomEvent('sse-chat-live-event',{detail:{type:'chat_history_cleared',project_id:'other'}}));
   check(reply(),'other project cleared this chat');
+  const preview=id=>document.getElementById('thread-input-'+id)?.querySelector('[data-pending-input-content]');
+  const queued=preview('` + queued.ID + `'), steering=preview('` + steering.ID + `');
+  check(queued && steering,'missing pending rows');
+  await fetch('/ready');
+  await wait(()=>queued.textContent==='revised queue' && steering.textContent==='revised steering');
+  check(queued.isConnected && steering.isConnected,'pending rows replaced');
+  check(queued.dataset.pendingInputOriginal==='revised queue' && steering.dataset.pendingInputOriginal==='revised steering','stale editor text');
   await fetch('/ready');
   await wait(()=>document.querySelector('#chat-messages [data-chat-empty-state]'));
   check(!reply()&&!queue()?.children.length,'stale messages');
@@ -514,6 +524,17 @@ func TestLiveWebSocketBrowserClearChatAcrossTabs(t *testing.T) {
 		t.Fatal(res)
 	case <-time.After(10 * time.Second):
 		t.Fatal("startup timeout")
+	}
+	for id, content := range map[string]string{queued.ID: "revised queue", steering.ID: "revised steering"} {
+		rec := htmxPost(tc.echo, "/thread-inputs/"+id+"/edit", url.Values{"content": {content}, "resume": {"true"}})
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	}
+	select {
+	case <-ready:
+	case res := <-out:
+		t.Fatal(res)
+	case <-time.After(8 * time.Second):
+		t.Fatal("pending edits did not arrive")
 	}
 	rec := htmxDelete(tc.echo, "/chat/history?project_id=default")
 	require.Equal(t, 200, rec.Code)
