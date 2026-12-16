@@ -1505,6 +1505,16 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 										return;
 									}
 
+						if (eventType === 'chat_thread_input_edited') {
+							if (!pendingInputsRoot?.isConnected || !data.pending_input_id) return;
+							var editedRow = document.getElementById('thread-input-' + data.pending_input_id);
+							var preview = editedRow && pendingInputsRoot.contains(editedRow) && editedRow.querySelector('[data-pending-input-content]');
+							if (preview && typeof data.message === 'string') window.setPendingInputPreview(preview, data.message);
+							// An older queue snapshot must not overwrite this edit.
+							if (!preview || pendingRefresh) refreshChatPendingInputs();
+							return;
+						}
+
 						if (eventType === 'chat_turn_steered') {
 							var existingSteeringRow = document.querySelector('[data-thread-input-id="' + data.exec_id + '"]');
 							if (existingSteeringRow && existingSteeringRow.getAttribute('data-input-mode') === 'steering') return;

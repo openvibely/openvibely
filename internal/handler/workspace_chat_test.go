@@ -105,6 +105,19 @@ func TestWorkspaceChatIsPersonal(t *testing.T) {
 		t.Fatal("queued lifecycle event was not published to its owner")
 	}
 
+	_, err = actInputMutation(h, bobCtx, inputMutationArgs{InputID: queued.ID, Op: "edit", Content: "Bob revised"})
+	require.NoError(t, err)
+	select {
+	case event := <-sub:
+		require.Equal(t, events.ChatThreadInputEdited, event.Type)
+		require.Equal(t, queued.ID, event.PendingInputID)
+		require.Equal(t, "Bob revised", event.Message)
+		require.True(t, h.liveEventVisible(bobCtx, nil, liveFrame{Data: event}))
+		require.False(t, h.liveEventVisible(aliceCtx, nil, liveFrame{Data: event}))
+	case <-time.After(time.Second):
+		t.Fatal("missing private chat edit notification")
+	}
+
 	pending, err := h.threadInputRepo.ListPendingForChat(aliceCtx, models.AllProjectsID)
 	require.NoError(t, err)
 	require.Empty(t, pending)
