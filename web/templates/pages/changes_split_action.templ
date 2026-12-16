@@ -147,7 +147,27 @@ templ changesSplitActionScript() {
     }else render();
    }};states.set(root,state);
    const linkedAction=find('[data-linked-pr-action]'),updateTransport=find('[data-update-pr-transport]'),updateView=find('[data-update-view]');
-   let updateHead='';
+   let updateHead='',prTimer,prVersion=0,appliedPRVersion=0;
+   function applyPR(data,version){
+    if(version<appliedPRVersion)return;
+    appliedPRVersion=version;
+    updateHead=updateTransport&&String(data.update_pr)===updateTransport.dataset.updatePrTransport?data.update_head||'':'';
+   }
+   // Recheck only publication eligibility so live updates preserve the selected merge mode.
+   state.refreshPR=()=>{
+    if(!updateTransport||root.dataset.taskMerged==='true')return;
+    clearTimeout(prTimer);
+    prTimer=setTimeout(async()=>{
+     if(!root.isConnected)return;
+     const version=++prVersion;
+     try{
+      const data=await request(endpoint+'action-settings');
+      if(!root.isConnected)return;
+      applyPR(data,version);
+      if(!settingsLoading&&!busy)render();
+     }catch{ /* Keep the last known state until the next update or reconnect. */ }
+    },250);
+   };
    if(linkedAction)linkedAction.addEventListener('click',event=>{if(linkedAction.getAttribute('aria-disabled')==='true')event.preventDefault();});
    function setGroupDisabled(disabled){toggle.disabled=disabled||(root.dataset.taskMerged==='true'&&prefs?.mode==='local');if(linkedAction){linkedAction.classList.toggle('btn-disabled',disabled);linkedAction.setAttribute('aria-disabled',String(disabled));if(disabled)linkedAction.setAttribute('tabindex','-1');else linkedAction.removeAttribute('tabindex');}if(disabled)root.dataset.primaryDisabled='true';if(toggle.disabled&&isOpen())controller.close(false);}
    function render(){
@@ -220,10 +240,10 @@ templ changesSplitActionScript() {
     if(root.hidden && root.dataset.taskMerged==='true')root.remove();
     else render();
    });
-   async function load(){settingsLoading=true;setGroupDisabled(true);retry.hidden=true;primary.disabled=true;primary.setAttribute('aria-disabled','true');primary.setAttribute('aria-busy','true');try{
+   async function load(){clearTimeout(prTimer);const version=++prVersion;settingsLoading=true;setGroupDisabled(true);retry.hidden=true;primary.disabled=true;primary.setAttribute('aria-disabled','true');primary.setAttribute('aria-busy','true');try{
     const data=await request(endpoint+'action-settings');if(!root.isConnected)return;prefs=data.preferences;choices=data.repositories||[];linkedTarget=data.linked_pr||null;githubError=data.github_error||'';
     if(linked)prefs.mode='pr';
-    updateHead=updateTransport&&String(data.update_pr)===updateTransport.dataset.updatePrTransport?data.update_head||'':'';
+    applyPR(data,version);
     if(linkedTarget&&!choices.some(c=>c.url===linkedTarget.repository))choices.push({url:linkedTarget.repository,name:linkedTarget.repository.replace(/^https:\/\//,''),default_branch:linkedTarget.branch});
     fill(repo,choices.map(c=>({value:c.url,label:c.name})));
     if(prefs.repository&&!choices.some(c=>c.url===prefs.repository)){const option=document.createElement('option');option.value=prefs.repository;option.textContent=prefs.repository.replace(/^https:\/\//,'')+' · Unavailable';option.disabled=true;repo.append(option);}
@@ -232,6 +252,17 @@ templ changesSplitActionScript() {
    }catch(err){settingsLoading=false;setGroupDisabled(false);primary.disabled=true;root.dataset.primaryDisabled=String(!(linked&&linkedAction&&!linkedAction.hidden&&linkedAction.getAttribute('aria-disabled')!=='true'));primary.setAttribute('aria-disabled','true');primary.setAttribute('aria-busy','false');showError(err.message);primary.textContent='Action unavailable';retry.hidden=false;}}
    retry.addEventListener('click',load);state.load=load;load();
   });}
+  function refreshPRs(taskID,projectID){
+   document.querySelectorAll('[data-changes-split][data-linked-pr="true"]').forEach(root=>{
+    if(taskID&&root.dataset.taskId!==taskID)return;
+    if(projectID&&root.dataset.projectId!==projectID)return;
+    states.get(root)?.refreshPR();
+   });
+  }
+  window.addEventListener('sse-task-event',({detail})=>{
+   if(detail?.type==='task_board_updated'&&detail.task_id)refreshPRs(detail.task_id,detail.project_id);
+  });
+  window.addEventListener('sse-live-connected',({detail})=>{if(detail?.reconnected)refreshPRs();});
   function updateMergedActions(event){
    document.querySelectorAll('[data-changes-split]').forEach(root=>{
     if(root.dataset.taskId===event.detail.task_id)states.get(root)?.merged(event.type==='task-merged');

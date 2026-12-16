@@ -457,7 +457,27 @@ func TestBrowserFunctional_ChangesSplitActionManualUpdate(t *testing.T) {
 		b.clickMenuBackdrop(`[data-changes-settings-toggle]`)
 		b.click(`[data-changes-primary]`)
 		b.waitFor("linked PR and local commit submitted", `String(window.sent?.update_pr==='42'&&window.sent?.update_head==='abc')`, "true")
-		b.evaluate(`window.pendingUpdate=false;window.ovChangesSplit.refresh(document);'ok'`)
+		b.evaluate(`window.pendingUpdate=false;window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_board_updated',task_id:'layer-task'}}));'ok'`)
 		b.waitFor("view restored", `String(document.querySelector('[data-linked-pr-action]:not([hidden])')?.textContent==='View PR #42'&&document.querySelector('[data-changes-primary]').hidden)`, "true")
+	})
+}
+
+func TestBrowserFunctional_ChangesSplitActionLinkedPRLiveComposer(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	task := &models.Task{ID: "layer-task", Status: models.StatusCompleted, WorktreeBranch: "task/layer", MergeStatus: models.MergeStatusPending}
+	pr := &models.TaskPullRequest{PRNumber: 42, PRURL: "https://github.com/upstream/repo/pull/42", PRState: "open"}
+	server := worktreeActionsFixtureWithPR(t, "", nil, task, pr, json.RawMessage(`{"mode":"pr","local_branch":"main"}`))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/", "linked-pr-live", func(b *composerFocusCDP) {
+		const view = `String(document.querySelector('#composer-changes-action [data-linked-pr-action][aria-disabled="false"]')?.checkVisibility())`
+		b.waitFor("linked composer ready", view, "true")
+		b.evaluate(`window.pendingUpdate=true;const originalFetch=window.fetch;window.fetch=async (url,opts)=>{
+			const r=await originalFetch(url,opts);
+			if(window.pendingUpdate && String(url).includes('/action-settings') && !opts?.method)return Response.json({...await r.json(),update_pr:42,update_head:'abc'});
+			return r;
+		};window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
+		b.waitFor("missed update recovered on reconnect", `String(document.querySelector('#composer-changes-action [data-changes-primary]:not([hidden]):enabled')?.textContent==='Update PR')`, "true")
+		b.evaluate(`window.pendingUpdate=false;window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_board_updated',task_id:'layer-task'}}));'ok'`)
+		b.waitFor("composer sees publication from another tab", view, "true")
 	})
 }
