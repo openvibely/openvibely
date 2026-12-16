@@ -21,7 +21,7 @@ import (
 func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	project := models.Project{ID: "details-project", Name: "Details"}
-	agents := []models.LLMConfig{{ID: "model-1", Name: "Example model"}}
+	agents := []models.LLMConfig{{ID: "model-1", Name: "Example model"}, {ID: "model-2", Name: "Initial model", IsDefault: true}}
 	var tag atomic.Value
 	tag.Store("")
 	var autoMerge atomic.Bool
@@ -221,7 +221,7 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		b.clickMenuBackdrop(`[data-detail-property="tag"]`)
 		b.click(`[data-remove-tag]`)
 		b.waitFor("draft tag cleared", `document.querySelector('[data-draft-property="tag"]').value`, "")
-		b.waitFor("default model label matches composer", `String(document.querySelector('[data-detail-property="agent_id"] [data-property-label]').textContent.trim()==='Default' && document.getElementById('task-thread-form-agent-select').textContent.includes('Default') && document.getElementById('task-thread-form-agent-id').value==='default')`, "true")
+		b.waitFor("default model label matches composer", `String(document.querySelector('[data-detail-property="agent_id"] [data-property-label]').textContent.trim()==='Initial model' && document.getElementById('task-thread-form-agent-select').textContent.includes('Initial model') && document.getElementById('task-thread-form-agent-id').value==='model-2')`, "true")
 		b.waitFor("property highlight clears panel edges", `(function(){var row=document.querySelector('[data-detail-property="priority"]').getBoundingClientRect(),panel=document.getElementById('task-details-panel').getBoundingClientRect();return String(row.left-panel.left>=12 && panel.right-row.right>=12)})()`, "true")
 		b.waitFor("property highlight inset", `(function(){var row=document.querySelector('[data-detail-property="priority"]'),text=row.firstElementChild;return String(Math.abs(text.getBoundingClientRect().left-row.getBoundingClientRect().left-12)<1 && getComputedStyle(row).paddingRight==='12px')})()`, "true")
 		b.click(`[data-detail-property="priority"]`)
@@ -231,24 +231,24 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		b.waitFor("draft priority", `document.querySelector('[data-draft-property="priority"]').value`, "4")
 		b.click(`[data-detail-property="agent_id"]`)
 		b.waitFor("model picker open", `String(document.getElementById('task-property-picker').matches(':popover-open'))`, "true")
-		b.waitFor("default selected in picker", `document.querySelector('#task-property-picker [data-active]').dataset.value`, "default")
+		b.waitFor("default selected in picker", `document.querySelector('#task-property-picker [data-active]').dataset.value`, "model-2")
 		b.evaluate(`window.modelIdleBackground=getComputedStyle(document.querySelector('#task-property-picker [data-value="model-1"]')).backgroundColor;'saved'`)
 		b.wheel(`#task-property-picker [data-options="agent_id"] [data-value="model-1"]`, 0)
-		b.waitFor("CSS hover highlights option without changing keyboard choice", `String(getComputedStyle(document.querySelector('#task-property-picker [data-value="model-1"]')).backgroundColor!==window.modelIdleBackground && document.querySelector('#task-property-picker [data-active]').dataset.value==='default')`, "true")
+		b.waitFor("CSS hover highlights option without changing keyboard choice", `String(getComputedStyle(document.querySelector('#task-property-picker [data-value="model-1"]')).backgroundColor!==window.modelIdleBackground && document.querySelector('#task-property-picker [data-active]').dataset.value==='model-2')`, "true")
 		b.wheel(`#task-property-picker input[type="search"]`, 0)
 		b.waitFor("moving to search clears hover", `String(getComputedStyle(document.querySelector('#task-property-picker [data-value="model-1"]')).backgroundColor===window.modelIdleBackground)`, "true")
 		b.wheel(`#task-property-picker [data-options="agent_id"] [data-value="model-1"]`, 0)
 		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 1, "y": 1}, nil)
-		b.waitFor("leaving picker clears hover but keeps selection", `String(getComputedStyle(document.querySelector('#task-property-picker [data-value="model-1"]')).backgroundColor===window.modelIdleBackground && document.querySelector('#task-property-picker [data-value="default"]').getAttribute('aria-pressed')==='true')`, "true")
-		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "ArrowDown"}, nil)
+		b.waitFor("leaving picker clears hover but keeps selection", `String(getComputedStyle(document.querySelector('#task-property-picker [data-value="model-1"]')).backgroundColor===window.modelIdleBackground && document.querySelector('#task-property-picker [data-value="model-2"]').getAttribute('aria-pressed')==='true')`, "true")
+		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "ArrowUp"}, nil)
 		b.waitFor("keyboard focuses model", `document.activeElement.dataset.value`, "model-1")
-		b.wheel(`#task-property-picker [data-options="agent_id"] [data-value="default"]`, 0)
+		b.wheel(`#task-property-picker [data-options="agent_id"] [data-value="model-2"]`, 0)
 		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 1, "y": 1}, nil)
 		b.waitFor("pointer preserves keyboard choice", `document.querySelector('#task-property-picker [data-active]').dataset.value`, "model-1")
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter"}, nil)
 		b.waitFor("Enter selects focused model after pointer leaves", `document.getElementById('task-thread-form-agent-id').value`, "model-1")
 		b.click(`[data-detail-property="agent_id"]`)
-		b.click(`#task-property-picker [data-options="agent_id"] [data-value="default"]`)
+		b.click(`#task-property-picker [data-options="agent_id"] [data-value="model-2"]`)
 		b.click(`[data-detail-property="agent_id"]`)
 
 		b.evaluate(`(()=>{const group=document.querySelector('#task-property-picker [data-options="agent_id"]');for(let i=0;i<30;i++){const option=document.createElement('button');option.className='ov-menu-option w-full';option.dataset.value='scroll-test-'+i;option.dataset.scrollTest='';option.textContent='Extra model '+i;group.appendChild(option);}return 'ready';})()`)

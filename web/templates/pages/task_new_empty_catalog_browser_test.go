@@ -59,7 +59,7 @@ func TestBrowserFunctional_NewTaskEmptyCatalog(t *testing.T) {
 					return
 				}
 				if r.URL.Query().Get("model_options") != "" {
-					fmt.Fprint(w, `<li data-value="default">Default</li>`)
+					fmt.Fprint(w, `<li data-value="auto">Auto</li><li data-value="default">Default</li>`)
 					return
 				}
 				choices := projects

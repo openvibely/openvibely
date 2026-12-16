@@ -1001,6 +1001,14 @@ func (r *TaskRepo) createWithID(ctx context.Context, exec sqlExecutor, t *models
 	if t.AutoMergeOnGoalAchieved {
 		autoMergeOnGoalAchieved = 1
 	}
+	// Resolve once, including for scheduled tasks and non-composer callers.
+	if t.AgentID == nil && t.ModelSelection != models.TaskModelAuto && t.SwarmRole == "" && t.Category != models.CategoryChat && t.Category != models.CategoryPageChat {
+		if err := exec.QueryRowContext(ctx, `SELECT COALESCE(
+			(SELECT default_agent_config_id FROM projects WHERE id=?),
+			(SELECT id FROM agent_configs WHERE is_default=1 OR (discovery_visible=1 AND model!='pending-discovery') ORDER BY is_default DESC, name, id LIMIT 1))`, t.ProjectID).Scan(&t.AgentID); err != nil {
+			return fmt.Errorf("resolve initial task model: %w", err)
+		}
+	}
 	if t.AgentID != nil {
 		t.ModelSelection = models.TaskModelExplicit
 	} else if t.ModelSelection != models.TaskModelAuto {

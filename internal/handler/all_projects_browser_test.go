@@ -153,7 +153,7 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
  const taskOptions=window.ovModelPicker.taskCatalogOptions;
  window.ovModelPicker.taskCatalogOptions=async(btn,project)=>{
   requestedModelProject=project;
-  return '<li data-value="default">Default</li><li data-value="destination-model" data-picker-name="Destination model" data-picker-model="destination-model" data-picker-provider="openai">Destination model</li>';
+  return '<li data-value="auto">Auto</li><li data-value="default" data-picker-effective-id="destination-model">Default</li><li data-value="destination-model" data-picker-name="Destination model" data-picker-model="destination-model" data-picker-provider="openai">Destination model</li>';
  };
  window.fetch=function(input,options){
   const url=new URL(String(input),location.href);

@@ -171,9 +171,9 @@ func TestTaskDraftRetiredAccountInChrome(t *testing.T) {
  const detailsLabel=details.querySelector('[data-property-label]');
  const selectedLabel=picker.querySelector('.chat-custom-select-label').textContent;
  assert(details.dataset.value===savedModel && detailsLabel.textContent===selectedLabel && selectedLabel!=='Default','unexpected initial Details model');
- window._setChatCustomSelectValue(picker,'default');
- picker.dispatchEvent(new CustomEvent('chat-select-change',{bubbles:true,detail:{value:'default'}}));
- assert(details.dataset.value==='default','could not prepare a different Details selection');
+ window._setChatCustomSelectValue(picker,'auto');
+ picker.dispatchEvent(new CustomEvent('chat-select-change',{bubbles:true,detail:{value:'auto'}}));
+ assert(details.dataset.value==='','could not prepare a different Details selection');
  sessionStorage.setItem('openvibely.new-task-composer.default',JSON.stringify({message:'Personal draft',model:savedModel}));
  document.body.dispatchEvent(new Event('htmx:historyRestore'));
  assert(picker.dataset.currentValue===savedModel && details.dataset.value===savedModel && detailsLabel.textContent===selectedLabel,'restoring a listed model left Details on the previous choice');
@@ -235,12 +235,12 @@ func TestTaskDetailsPreservesHiddenSelectionWithoutOfferingItInChrome(t *testing
  row().click();
  assert(!menu.querySelector('[data-value="` + hidden + `"]'),'Details offers hidden model on initial load');
  assert(menu.querySelector('[data-value="` + personal + `"]'),'Details omitted visible model');
- menu.querySelector('[data-value="default"]').click();
- await wait(()=>picker.dataset.currentValue==='default');
+ menu.querySelector('[data-value="` + personal + `"]').click();
+ await wait(()=>picker.dataset.currentValue==='` + personal + `');
  await picker._ovModelState.ready;
  row().click();
- assert(!menu.querySelector('[data-value="` + hidden + `"]'),'Details offers hidden model after switching to Default');
- assert(menu.querySelector('[data-value=""]') && menu.querySelector('[data-value="default"]'),'Details lost Auto or Default');
+ assert(!menu.querySelector('[data-value="` + hidden + `"]'),'Details offers hidden model after switching to Personal');
+ assert(menu.querySelector('[data-value=""]') && !menu.querySelector('[data-value="default"]'),'Details should offer Auto and named models');
  `
 	runTaskModelScenario(t, e, "/tasks/"+task.ID+"?project_id=default", scenario)
 }
@@ -288,14 +288,14 @@ func TestTaskDetailsReplacesUnavailableModelInChrome(t *testing.T) {
  assert(!detailOptions.querySelector('[data-value="` + personal + `"]'),'Details still offers the removed model');
  assert(detailOptions.querySelector('[data-value="new-model"]')?.textContent==='New model','Details omitted the new model');
  assert(detailOptions.querySelector('[data-value=""]')?.textContent==='Auto','Details lost Auto');
- const replacement=menu.querySelector('[data-options="agent_id"] button[data-value="default"]');
+ const replacement=menu.querySelector('[data-options="agent_id"] button[data-value=""]');
  assert(!detailOptions.querySelector('button:disabled'),'prompt save left model choices disabled');
  replacement.click();
  await wait(()=>menu.querySelector('[data-property-error]').textContent==='Save failed');
  assert(picker.dataset.currentValue==='` + personal + `' && form.dataset.modelCatalogPending==='true','failed save changed selection or unblocked Send');
  rejectSave=false;
  replacement.click();
- await wait(()=>picker.dataset.currentValue==='default');
+ await wait(()=>picker.dataset.currentValue==='auto');
  await picker._ovModelState.ready;
  assert(!picker._ovModelState.catalogError && form.dataset.modelCatalogPending!=='true','saved replacement left Send blocked');
 `
@@ -508,9 +508,9 @@ func TestTaskDraftDefaultFallbackSettingsInChrome(t *testing.T) {
  }
 `+delayDraftDestinationRefresh+`
  assert((await fetch('/test/discovery',{method:'POST'})).ok,'discovery failed');
- await wait(()=>!p.disabled && p.dataset.currentValue==='default');
+ await wait(()=>!p.disabled && p.dataset.currentValue==='`+fallback.ID+`');
  const data=new FormData(p.form);
- assert(data.get('agent_id')==='default','did not submit Default');
+ assert(data.get('agent_id')==='`+fallback.ID+`','did not submit resolved model');
  assert(data.get('reasoning_effort')==='high','lost remembered effort');
  assert(data.get('service_tier')===(scenario==='draft override'?'default':'priority'),'wrong Fast mode');`)
 		})
@@ -543,15 +543,30 @@ func TestTaskDraftDefaultResolutionChangeInChrome(t *testing.T) {
  const p=document.getElementById('task-thread-form-agent-select'), scenario='`+scenario+`';
  await wait(()=>p?._ovModelState && !p.disabled);
  const key=()=>window.ovModelPicker.modelKey(p,'default'), next='`+b.ID+`:`+b.Model+`';
- assert(p.dataset.currentValue==='default' && key()==='`+a.ID+`:`+a.Model+`','wrong initial Default');
+ assert(p.dataset.currentValue==='`+a.ID+`' && key()==='`+a.ID+`:`+a.Model+`','wrong initial Default');
  if(scenario==='draft override') p.closest('#task-detail-content')._modelOverrides={[next]:{tier:'default'}};
 `+delayDraftDestinationRefresh+`
  assert((await fetch('/test/default',{method:'POST'})).ok,'default change failed');
  await wait(()=>!p.disabled && key()===next);
  const data=new FormData(p.form);
- assert(data.get('agent_id')==='default','selection changed');
+ assert(data.get('agent_id')==='`+a.ID+`','open draft switched models');
+ assert(!data.get('reasoning_effort') && !data.get('service_tier'),'open draft inherited another model controls');`)
+			runTaskModelScenario(t, e, "/tasks/new?project_id=default", `
+ const p=document.getElementById('task-thread-form-agent-select');
+ await wait(()=>p?._ovModelState && !p.disabled);
+ const data=new FormData(p.form);
+ assert(data.get('agent_id')==='`+b.ID+`','new draft did not use new default');
  assert(data.get('reasoning_effort')==='high','missing remembered reasoning');
- assert(data.get('service_tier')===(scenario==='draft override'?'default':'priority'),'wrong Fast mode');`)
+ assert(data.get('service_tier')==='priority','wrong Fast mode');
+ sessionStorage.setItem('openvibely.new-task-composer.default',JSON.stringify({message:'Legacy draft',model:'default'}));
+ document.body.dispatchEvent(new Event('htmx:historyRestore'));
+ await wait(()=>document.getElementById('task-message-input').value==='Legacy draft' && !p.disabled);
+ assert(new FormData(p.form).get('agent_id')==='`+b.ID+`','legacy draft retained Default');
+ p.click();
+ await wait(()=>document.querySelector('#ov-mp-tab-pins'));
+ document.querySelector('#ov-mp-tab-pins').click();
+ await wait(()=>document.querySelector('#conversation-model-picker [data-model="auto"]'));
+ assert(!document.querySelector('#conversation-model-picker [data-model="default"]'),'Default still selectable');`)
 		})
 	}
 }

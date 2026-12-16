@@ -897,6 +897,9 @@ func (h *Handler) createTask(ctx context.Context, a createTaskArgs) (createdTask
 		} else if draft != nil && draft.AgentID == models.TaskModelAuto {
 			t.ModelSelection = models.TaskModelAuto
 		}
+		if t.AgentID == nil && t.ModelSelection != models.TaskModelAuto && out.Agent != nil {
+			t.AgentID, t.ModelSelection = &out.Agent.ID, models.TaskModelExplicit
+		}
 	}
 	if a.Chain != nil {
 		config, err := a.Chain.config(t)
@@ -2150,6 +2153,11 @@ var actUpdateTask = defineAction("task.update", ownTaskRef[updateTaskArgs], func
 	switch a.AgentID {
 	case "", models.TaskModelDefault:
 		task.AgentID, task.ModelSelection = nil, models.TaskModelDefault
+		if task.SwarmRole == "" {
+			if agent, err := h.selectTaskAgent(ctx, task.ProjectID, models.TaskModelDefault, "", false); err == nil && agent != nil {
+				task.AgentID, task.ModelSelection = &agent.ID, models.TaskModelExplicit
+			}
+		}
 	case models.TaskModelAuto:
 		task.AgentID, task.ModelSelection = nil, models.TaskModelAuto
 	default:
@@ -3128,9 +3136,6 @@ func (h *Handler) persistThreadModel(ctx context.Context, task *models.Task, age
 			return err
 		}
 		choice := agent.ID
-		if task.SwarmRole == "" && agentID == models.TaskModelDefault {
-			choice = models.TaskModelDefault
-		}
 		if task.ModelChoice() != choice {
 			if updErr := h.taskRepo.UpdateAgentID(ctx, task.ID, choice); updErr != nil {
 				applog.Infof("[handler] TaskThreadSelectModel error persisting selected model task=%s agent=%s: %v", task.ID, agent.ID, updErr)
@@ -3408,10 +3413,14 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 		agentID != "" && a.Effort.Effort != nil && a.Effort.Tier != nil {
 		if store, ok := h.taskRepo.(persistence.TaskModelSaver); ok {
 			selection := agent
+			choice := agentID
+			if choice == models.TaskModelDefault {
+				choice = agent.ID
+			}
 			if agentID == "auto" {
 				selection = nil // The resolved model is only for this message.
 			}
-			if err := store.SaveTaskModel(ctx, taskID, selection, *a.Effort.Effort, *a.Effort.Tier, agentID, nil, a.Previous); err != nil {
+			if err := store.SaveTaskModel(ctx, taskID, selection, *a.Effort.Effort, *a.Effort.Tier, choice, nil, a.Previous); err != nil {
 				modelSaveFailed = true
 				applog.Infof("[handler] TaskThreadSend failed to recover picker settings for task %s: %v", taskID, err)
 			}
@@ -3423,18 +3432,11 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 	// Each queued/direct execution carries the resolved agent.ID independently.
 	if !managedModelSelection && agentID != "" && agentID != "auto" && h.taskRepo != nil {
 		newAgentID := agent.ID
-		if agentID == models.TaskModelDefault {
-			newAgentID = models.TaskModelDefault
-		}
 		if task.ModelChoice() != newAgentID {
 			if updErr := h.taskRepo.UpdateAgentID(ctx, taskID, newAgentID); updErr != nil {
 				applog.Infof("[handler] TaskThreadSend error persisting selected model task=%s agent=%s: %v", taskID, newAgentID, updErr)
 			} else {
-				if newAgentID == models.TaskModelDefault {
-					task.AgentID, task.ModelSelection = nil, models.TaskModelDefault
-				} else {
-					task.AgentID, task.ModelSelection = &newAgentID, models.TaskModelExplicit
-				}
+				task.AgentID, task.ModelSelection = &newAgentID, models.TaskModelExplicit
 			}
 		}
 	}

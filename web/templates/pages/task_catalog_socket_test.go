@@ -83,7 +83,7 @@ func taskCatalogServer(t *testing.T, page http.Handler, usePageSocket ...func() 
 				}
 				html := rec.Body.String()
 				if !strings.Contains(html, "<li") {
-					html = `<li data-value="default">Default</li>`
+					html = `<li data-value="auto">Auto</li><li data-value="default">Default</li>`
 				}
 				if rec.Code >= 400 {
 					data["error"] = true

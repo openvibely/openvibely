@@ -138,7 +138,7 @@ func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 		b.waitFor("project label", `document.querySelector('#task-thread-form-project-select .chat-custom-select-label').textContent.trim()`, "openvibely")
 		b.click("[data-composer-server]")
 		b.click(`[data-composer-destination-picker] button[data-value="local"]`)
-		b.waitFor("different server resets unavailable model", `String(!document.getElementById('task-thread-form-agent-select').disabled)+':'+document.getElementById('task-thread-form-agent-id').value+':'+document.getElementById('new-task-project').value`, "true:default:")
+		b.waitFor("different server resets unavailable model", `String(!document.getElementById('task-thread-form-agent-select').disabled)+':'+document.getElementById('task-thread-form-agent-id').value+':'+document.getElementById('new-task-project').value`, "true:local-model:")
 		b.waitFor("server comes first", `String(!!(document.querySelector('[data-composer-server]').compareDocumentPosition(document.querySelector('#task-thread-form-project-select')) & Node.DOCUMENT_POSITION_FOLLOWING))`, "true")
 		b.click("#task-thread-form-agent-select")
 		b.typeText("Server model")
@@ -343,7 +343,7 @@ func TestBrowserFunctional_AllProjectsHidesSoleServer(t *testing.T) {
 					return
 				}
 				if r.URL.Query().Get("model_options") != "" {
-					fmt.Fprint(w, `<li data-value="default">Default</li>`)
+					fmt.Fprint(w, `<li data-value="auto">Auto</li><li data-value="default">Default</li>`)
 					return
 				}
 				if r.URL.Query().Get("agent_options") != "" {
@@ -402,7 +402,7 @@ func TestBrowserFunctional_NewTaskRemoteStartupRejectsLocalModels(t *testing.T) 
 				http.Error(w, "Unavailable", http.StatusServiceUnavailable)
 				return
 			}
-			fmt.Fprint(w, `<li data-value="default">Default</li><li data-value="remote-model">Remote model</li>`)
+			fmt.Fprint(w, `<li data-value="auto">Auto</li><li data-value="default" data-picker-effective-id="remote-model">Default</li><li data-value="remote-model">Remote model</li>`)
 			return
 		}
 		if r.URL.Query().Get("agent_options") == "1" {
