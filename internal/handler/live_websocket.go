@@ -890,7 +890,7 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 	}
 	subscribed := liveFrame{Event: "subscribed"}
 	if cmd.changed != nil {
-		subscribed.Data = map[string]bool{"task_state": true, "task_recovery": true}
+		subscribed.Data = map[string]bool{"task_state": true, "task_recovery": true, "task_queue": tasks != nil}
 	}
 	if !send(subscribed) {
 		return

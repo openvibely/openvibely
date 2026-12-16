@@ -105,7 +105,18 @@ func testRemoteDirectFollowup(t *testing.T, source string) {
 	// second submission behind this turn without publishing another start.
 	var queuedID string
 	if source != "channel" {
-		send()
+		if source == "web" {
+			// Queue via the viewing server while the owner is still running.
+			req := serversRequest(http.MethodPost, "/tasks/"+taskID+"/thread", url.Values{"message": {message}})
+			req.Header.Set("X-OpenVibely-Live-Queue", taskID)
+			ack := httptest.NewRecorder()
+			e.ServeHTTP(ack, req.WithContext(ctx))
+			require.Equal(t, http.StatusNoContent, ack.Code, ack.Body.String())
+			require.Equal(t, "1", ack.Header().Get("X-OpenVibely-Queued"))
+			require.Empty(t, ack.Body.String())
+		} else {
+			send()
+		}
 		pending, err := owner.threadInputRepo.ListPendingForTask(ctx, task.ID)
 		require.NoError(t, err)
 		require.Len(t, pending, 1)

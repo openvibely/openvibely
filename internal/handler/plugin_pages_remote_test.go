@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/pageplugins"
 	"github.com/openvibely/openvibely/internal/remoteid"
@@ -44,6 +45,7 @@ func TestPluginNavSkipsSignedOutServer(t *testing.T) {
 func TestRemotePluginPageOwnerIsolation(t *testing.T) {
 	h, e := setupHubHandler(t)
 	srv, revoked, owner := fakeRemoteOV(t, "secret")
+	owner.broadcaster = events.NewBroadcaster()
 	mgr := pageplugins.NewManager(owner.remoteExecutor.Stores.PagePlugins, t.TempDir())
 	owner.SetPagePlugins(mgr)
 	t.Cleanup(mgr.StopAll)
@@ -187,6 +189,22 @@ func TestRemotePluginPageOwnerIsolation(t *testing.T) {
 	rec = request("GET", "/api/plugin-pages/"+instance+"/chat/thread?project_id="+project, "")
 	require.Equal(t, 200, rec.Code, rec.Body.String())
 	require.Contains(t, rec.Body.String(), analyzed.Result.ExecID)
+	// Only a client subscribed to this conversation can skip the HTTP row.
+	for _, live := range []bool{true, false} {
+		req := serversRequest("POST", pluginAPI(instance, project, "/chat"), url.Values{"message": {"queued page follow-up"}})
+		if live {
+			req.Header.Set("X-OpenVibely-Live-Queue", remoteid.ID(sid, started.TaskID))
+		}
+		ack := httptest.NewRecorder()
+		e.ServeHTTP(ack, req.WithContext(ctx))
+		if live {
+			require.Equal(t, http.StatusNoContent, ack.Code, ack.Body.String())
+			require.Empty(t, ack.Body.String())
+		} else {
+			require.Equal(t, http.StatusOK, ack.Code, ack.Body.String())
+			require.Contains(t, ack.Body.String(), "queued-input-row")
+		}
+	}
 	require.NoError(t, owner.execRepo.Complete(context.Background(), started.ExecID, models.ExecCompleted, "Remote answer", "", 0, 0))
 	require.NoError(t, owner.taskRepo.UpdateStatus(context.Background(), started.TaskID, models.StatusCompleted))
 	for _, mode := range []string{"thread", "execution", "composer", "revision", "queue", "questions"} {

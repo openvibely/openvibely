@@ -89,6 +89,7 @@ type TaskEvent struct {
 	ExecID              string        `json:"exec_id,omitempty"`
 	Message             string        `json:"message,omitempty"`
 	PendingInputID      string        `json:"pending_input_id,omitempty"`
+	AuthorName          string        `json:"author_name,omitempty"`
 	HasAttachments      bool          `json:"has_attachments,omitempty"`
 	Phase               string        `json:"phase,omitempty"`
 	TotalReferences     int           `json:"total_references,omitempty"`
