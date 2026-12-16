@@ -466,7 +466,7 @@
     const project = modelProject(btn), m = current(btn);
     if (!btn.hasAttribute('data-remember-task-model') || !project || !m) return;
     const scope = taskScope(project);
-    const change = {scope, kind, server: taskServer(project), agent_id: m.id,
+    const change = {scope, kind, agent_id: m.id,
       model_key: key(m), reasoning_effort: field(btn).value, service_tier: tierField(btn)?.value || ''};
     change.slot = kind === 'model' ? 'model' : kind + ':' + change.model_key;
     scope.edits.set(change.slot, change);
