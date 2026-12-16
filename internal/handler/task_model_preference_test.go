@@ -1081,3 +1081,39 @@ func TestTaskModelDefaultRecoveryAndQueuedSend(t *testing.T) {
 	require.Equal(t, a.ID, queued[0].AgentConfigID)
 	require.Equal(t, b.ID, queued[1].AgentConfigID)
 }
+
+func TestTaskModelProjectLabelInChrome(t *testing.T) {
+	h, e, r := setupTestHandler(t)
+	e.GET("/events/ws", h.LiveWebSocket)
+	a := createAgent(t, r, func(a *models.LLMConfig) {
+		a.Provider, a.Model, a.IsDefault = models.ProviderOpenAI, "gpt-6.1-sol", true
+	})
+	b := createAgent(t, r, func(b *models.LLMConfig) {
+		b.Name, b.Provider, b.Model, b.IsDefault = "Project model", models.ProviderOpenAI, "gpt-6.2-sol", false
+	})
+	project := createProject(t, h, "Another project")
+	project.DefaultAgentConfigID = &b.ID
+	require.NoError(t, h.projectRepo.Update(t.Context(), project))
+	runTaskModelScenario(t, e, "/tasks/new?project_id=default", `
+ const picker=()=>document.getElementById('task-thread-form-agent-select');
+ const label=()=>picker().querySelector('.chat-custom-select-label').textContent.trim();
+ await wait(()=>picker()?._ovModelState && !picker().disabled && picker().dataset.currentValue==='`+a.ID+`');
+ const first=label();
+ const read=window.ovModelPicker.taskCatalogOptions;
+ const navigate=async(project,expectedLabel,expectedID)=>{
+   const previous=picker();
+   let release;
+   const hold=new Promise(resolve=>release=resolve);
+   window.ovModelPicker.taskCatalogOptions=async(...args)=>{await hold;return read(...args)};
+   await htmx.ajax('GET','/tasks/new?project_id='+project,{target:'#main-content',swap:'innerHTML'});
+   await wait(()=>picker() && picker()!==previous && picker().disabled && picker().form.dataset.destinationModelsPending==='true');
+   assert(label()===expectedLabel,'loading '+project+' showed '+label()+' expected '+expectedLabel);
+   assert(picker().hasAttribute('data-model-skeleton')===!expectedLabel,'wrong shimmer state');
+   release();
+   await wait(()=>!picker().disabled && picker().dataset.currentValue===expectedID);
+ };
+ await navigate('default',first,'`+a.ID+`');
+ await navigate('`+project.ID+`','','`+b.ID+`');
+ assert(label() && label()!==first,'destination label did not change');
+ `)
+}

@@ -388,8 +388,8 @@
     const scope = serverScope(detail.server || 'local');
     scope.options = JSON.parse(detail.options);
     const pending = scope.edits.get('model');
-    if (pending?.agent_id === detail.selected) scope.label = pending.label;
-    else if (scope.selected !== detail.selected) scope.label = '';
+    if (pending?.agent_id === detail.selected) scope.label = {text: pending.label};
+    else if (scope.selected !== detail.selected) scope.label = null;
     scope.selected = detail.selected;
     // A catalog is shared across windows. Only a matching save reply may
     // retire an edit initiated by this window.
@@ -468,7 +468,7 @@
     const {scope, kind, slot} = change;
     if (scope.edits.get(slot) !== change) return;
     scope.edits.delete(slot);
-    if (kind === 'model') scope.label = '';
+    if (kind === 'model') scope.label = null;
   }
 
   async function writeTaskChange(scope, job) {
@@ -490,7 +490,7 @@
       // leave unrelated fields from other windows intact.
       if (model) {
         scope.selected = model.agent_id;
-        scope.label = model.label;
+        scope.label = {text: model.label};
       }
       if (job.key && (effort || tier) && save.agent_id !== 'auto') {
         const options = scope.options[job.key] ??= {};
@@ -554,12 +554,15 @@
   }
 
   function applyTaskPreference(btn, draft = {}) {
-    const scope = taskScope(modelProject(btn));
+    const project = modelProject(btn), scope = taskScope(project);
     const selected = scope.edits.get('model')?.agent_id || scope.selected;
     const m = draft._explicitModel ? current(btn) :
       pickerChoices(btn).find(item => item.id === selected && !item.hidden) || initialTaskModel(btn);
     if (!m) return;
-    if (!draft._explicitModel && !scope.edits.has('model')) scope.label = m.displayName;
+    if (!draft._explicitModel && !scope.edits.has('model')) {
+      // A remembered choice is server-wide. A resolved default belongs to this project.
+      scope.label = {text: m.displayName, project: m.id === selected ? undefined : project};
+    }
     return applyInitialModel(btn, m, scope);
   }
 
@@ -573,7 +576,9 @@
 
   function pendingTaskModel(btn, project) {
     const scope = project ? taskChoices.get(cacheKey(project)) : undefined;
-    const cached = scope?.edits.get('model')?.label || scope?.label;
+    const label = scope?.label;
+    const cached = scope?.edits.get('model')?.label ||
+      (label?.project === undefined || label.project === project ? label?.text : '');
     btn.disabled = true;
     btn.setAttribute('aria-busy', 'true');
     btn.toggleAttribute('data-model-skeleton', !cached);
@@ -1533,7 +1538,7 @@
           applyRememberedSettings(btn, fallback, taskScope(project));
           window._setChatCustomSelectValue(btn, selected);
         }
-        taskScope(project).label = '';
+        taskScope(project).label = null;
       }
       btn.dispatchEvent(new CustomEvent("composer-model-options-updated", {
         bubbles: true,
