@@ -342,8 +342,14 @@ func TestProviderUnifiedSettingsSave(t *testing.T) {
 		}
 	}
 	require.NotEmpty(t, id)
+	changed, _ := h.providerCatalogWatch()
 	rec = postForm(e, "/providers/"+ps[0].ID+"/settings", url.Values{"name": {"Local renamed"}, "model_settings": {`[{"id":"` + id + `","context_window":32000,"default_max_tokens":4096,"temperature":0.6,"max_workers":3}]`}, "default_id": {id}})
 	require.Equal(t, 303, rec.Code, rec.Body.String())
+	select {
+	case <-changed:
+	default:
+		t.Fatal("provider settings save did not notify catalog subscribers")
+	}
 	cfg, err := repo.GetByID(t.Context(), id)
 	require.NoError(t, err)
 	require.Equal(t, 32000, cfg.ContextWindow)

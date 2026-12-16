@@ -1057,8 +1057,17 @@ func (s *LLMService) executeTaskWithChatContext(ctx context.Context, task models
 	var agent *models.LLMConfig
 	var err error
 
-	// If task has a specific agent assigned, use it; otherwise use default
-	if task.AgentID != nil && *task.AgentID != "" {
+	// Resolve Auto for this execution only. A later run can choose another model.
+	if task.AgentID == nil && task.ModelSelection == models.TaskModelAuto && task.SwarmRole == "" {
+		id, err := AutoModelID(ctx, s.llmConfigRepo, task.Prompt, false)
+		if err != nil {
+			return nil, llmcontracts.ChatContext{}, err
+		}
+		agent, err = s.llmConfigRepo.GetByID(ctx, id)
+		if err != nil {
+			return nil, llmcontracts.ChatContext{}, err
+		}
+	} else if task.AgentID != nil && *task.AgentID != "" {
 		agent, err = s.llmConfigRepo.GetByID(ctx, *task.AgentID)
 		if err != nil {
 			applog.Infof("[agent-svc] ExecuteTask error getting agent %s: %v", *task.AgentID, err)

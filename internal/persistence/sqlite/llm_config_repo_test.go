@@ -323,7 +323,7 @@ func TestLLMConfigRepo_HasAny(t *testing.T) {
 	}
 	assertHasAnyStatement(t, counter.Statements())
 
-	planRows, err := db.QueryContext(ctx, `EXPLAIN QUERY PLAN SELECT EXISTS(SELECT 1 FROM agent_configs WHERE discovery_visible=1 OR is_default=1)`)
+	planRows, err := db.QueryContext(ctx, `EXPLAIN QUERY PLAN `+availableModelQuery)
 	if err != nil {
 		t.Fatalf("explain HasAny query: %v", err)
 	}
@@ -370,8 +370,8 @@ func assertHasAnyStatement(t *testing.T, statements []string) {
 	}
 	stmt := strings.ToLower(strings.Join(strings.Fields(statements[0]), " "))
 	stmt = strings.ReplaceAll(stmt, ", provider_connection_id, coalesce((select name from provider_connections pc where pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json,1,16384)", "")
-	if stmt != "select exists(select 1 from agent_configs where discovery_visible=1 or is_default=1)" {
-		t.Fatalf("HasAny statement = %q, want SELECT EXISTS query", statements[0])
+	if stmt != strings.ToLower(strings.Join(strings.Fields(availableModelQuery), " ")) {
+		t.Fatalf("HasAny statement = %q, want compact availability query", statements[0])
 	}
 }
 
@@ -2449,7 +2449,11 @@ func TestLLMConfigRepo_Delete_WithTaskReferences(t *testing.T) {
 		t.Fatal("expected task to have agent_id set")
 	}
 
-	// Delete the model config - should succeed by nullifying references
+	// The task should be pinned to the surviving default.
+	fallback, err := llmRepo.GetDefault(ctx)
+	if err != nil || fallback == nil {
+		t.Fatalf("get default: %v", err)
+	}
 	if err := llmRepo.Delete(ctx, config.ID); err != nil {
 		t.Fatalf("Delete model config with task references: %v", err)
 	}
@@ -2460,13 +2464,13 @@ func TestLLMConfigRepo_Delete_WithTaskReferences(t *testing.T) {
 		t.Error("expected model config to be deleted")
 	}
 
-	// Verify task still exists but agent_id is NULL
+	// The assignment must be concrete even if the default changes later.
 	gotTask, _ = taskRepo.GetByID(ctx, task.ID)
 	if gotTask == nil {
 		t.Fatal("expected task to still exist after model config deletion")
 	}
-	if gotTask.AgentID != nil {
-		t.Errorf("expected task agent_id to be NULL after model config deletion, got %v", *gotTask.AgentID)
+	if gotTask.ModelChoice() != fallback.ID || gotTask.ModelSelection != models.TaskModelExplicit {
+		t.Errorf("expected replacement %s, got %s (%s)", fallback.ID, gotTask.ModelChoice(), gotTask.ModelSelection)
 	}
 }
 

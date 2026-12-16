@@ -90,7 +90,13 @@ templ TaskChainPanelScript() {
    var select=form.elements.chain_child_agent_id;
    var editingModel=select.value,editingOverride=form.elements.chain_child_model.value;
    select.replaceChildren(new Option('Use default model',''));
-   event.detail.models.forEach(function(model){select.add(new Option(model.name,model.id));});
+   // Keep retired provider accounts only for existing choices, never as new options.
+   event.detail.models.forEach(function(model){
+    if(model.hidden && !(event.detail.preserve && ((exists && model.id===values.chain_child_agent_id) || (dialog.open && model.id===editingModel))))return;
+    var option=new Option(model.name,model.id);
+    option.hidden=!!model.hidden;
+    select.add(option);
+   });
    select.disabled=event.detail.loading;
    function available(id){return !id || event.detail.models.some(function(model){return model.id===id;});}
    if(!event.detail.preserve || !available(values.chain_child_agent_id)){

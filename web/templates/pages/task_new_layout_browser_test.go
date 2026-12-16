@@ -2,7 +2,6 @@ package pages
 
 import (
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -12,7 +11,7 @@ import (
 
 func TestBrowserFunctional_NewTaskComposerStableLayout(t *testing.T) {
 	project := models.Project{ID: "layout-project", Name: "Layout"}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
 		}

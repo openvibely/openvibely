@@ -68,8 +68,9 @@ func (r *LLMConfigRepo) DeleteProviderConnection(ctx context.Context, id string)
 	if _, err = tx.ExecContext(ctx, `DELETE FROM provider_connections WHERE id=?`, id); err != nil {
 		return err
 	}
+	affected := deletedModelTasks{}
 	for _, modelID := range ids {
-		if err = r.deleteWithTx(ctx, tx, modelID); err != nil {
+		if err = r.deleteWithTx(ctx, tx, modelID, affected); err != nil {
 			return err
 		}
 	}
@@ -78,8 +79,5 @@ func (r *LLMConfigRepo) DeleteProviderConnection(ctx context.Context, id string)
 			return err
 		}
 	}
-	if err = r.ensureDefaultModelTx(ctx, tx); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return r.commitModelDeletion(ctx, tx, affected)
 }

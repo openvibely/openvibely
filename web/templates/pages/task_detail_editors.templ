@@ -74,7 +74,9 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
     </div>
    }
    <div data-options="agent_id">
-    <button type="button" data-value="default" class="ov-menu-option w-full">Default</button>
+    if task.SwarmRole != "" {
+     <button type="button" data-value="default" class="ov-menu-option w-full">Default</button>
+    }
     <button type="button" data-value="" class="ov-menu-option w-full">Auto</button>
     for _, model := range agents {
      if model.ProviderConnectionID == "" || model.DiscoveryVisible {
@@ -410,9 +412,9 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    var model = task.model_id || '';
    var modelLabel = !model ? 'Auto' : model === 'default' ? 'Default' : task.model || 'Unknown model';
    var modelRow = metrics.querySelector('[data-detail-property="agent_id"]');
-   if (modelRow && modelRow.dataset.value !== model) {
-    var selector = root.querySelector('#task-thread-form-agent-select');
-    if (selector) window.ovModelPicker?.applyTaskModel(selector, model || 'auto', modelLabel);
+   var selector = root.querySelector('#task-thread-form-agent-select');
+   if (selector && modelRow && (modelRow.dataset.value !== model || (model && selector.hasAttribute('data-remember-task-model')))) {
+    window.ovModelPicker?.applyTaskModel(selector, model || 'auto', modelLabel, task.reasoning_effort, task.service_tier);
    }
    apply('agent_id', model, modelLabel);
    apply('agent_definition_id', task.agent_id || '', task.agent_id ? task.agent || 'Unknown agent' : 'No agent');

@@ -106,6 +106,8 @@ func TestConversationModelSettingsPreservesResolvedTaskDefault(t *testing.T) {
 	check(projectAgent.ID, "high", "priority")
 	project.DefaultAgentConfigID = nil
 	require.NoError(t, h.projectRepo.Update(ctx, project))
+	check(projectAgent.ID, "high", "priority")
+	require.NoError(t, h.taskRepo.UpdateAgentID(ctx, task.ID, global.ID))
 	check(global.ID, "", "")
 	require.NoError(t, h.taskRepo.UpdateAgentID(ctx, task.ID, projectAgent.ID))
 	check(projectAgent.ID, "high", "priority")

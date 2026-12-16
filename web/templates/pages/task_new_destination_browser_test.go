@@ -3,7 +3,6 @@ package pages
 import (
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 
@@ -19,7 +18,7 @@ func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	projects := []models.Project{{ID: "local", Name: "openvibely"}, {ID: remoteid.ID("0123456789abcdef", "one"), Name: "openvibely"}, {ID: remoteid.ID("fedcba9876543210", "two"), Name: "openvibely"}, {ID: "other", Name: "Other project"}}
 	var omitLocalModel atomic.Bool
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
 		}
@@ -93,25 +92,36 @@ func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 		b.waitFor("project search", `Array.from(document.querySelectorAll('[data-composer-destination-picker] button[data-value]:not([hidden])')).map(el=>el.dataset.value).join('|')`, "other")
 		b.click(`[data-composer-destination-picker] button[data-value="other"]`)
 		b.waitFor("local destination", `document.getElementById('new-task-project').value`, "other")
-		b.evaluate(`window.beforeSwitchFetch=window.fetch;window.fetch=function(url,opts){if(String(url).includes('model_options=1'))return new Promise((resolve,reject)=>window.rejectSwitchedModels=reject);return window.beforeSwitchFetch(url,opts)};'pause switched models'`)
+		b.evaluate(`window.oldOptions=window.ovModelPicker.taskCatalogOptions;window.ovModelPicker.taskCatalogOptions=()=>new Promise((_,reject)=>window.rejectSwitchedModels=reject);'pause switched models'`)
 		b.click("[data-composer-server]")
 		b.click(`[data-composer-destination-picker] button[data-value="0123456789abcdef"]`)
 		b.waitFor("old project cleared", `document.getElementById('new-task-project').value`, "")
 		b.waitFor("switched models requested", `typeof window.rejectSwitchedModels`, "function")
 		b.waitFor("switch blocks Send", `String(document.querySelector('#task-thread-form button[type="submit"]').disabled)`, "true")
 		b.waitFor("switch blocks model picker", `String(document.getElementById('task-thread-form-agent-select').disabled)`, "true")
+		b.waitFor("unknown selection shimmers without placeholder text", `String((()=>{const btn=document.getElementById('task-thread-form-agent-select'),label=btn.querySelector('.chat-custom-select-label');return btn.getAttribute('aria-busy')==='true' && !label.textContent && getComputedStyle(label).backgroundImage.includes('linear-gradient')})())`, "true")
+		b.evaluate(`window.previousTheme=document.documentElement.dataset.theme;document.documentElement.dataset.theme='light';'light'`)
+		b.waitFor("light theme shimmer", `getComputedStyle(document.querySelector('#task-thread-form-agent-select')).getPropertyValue('--shimmer-low').trim()`, "20%")
+		b.evaluate(`document.documentElement.dataset.theme=window.previousTheme;'restored'`)
+		b.call("Emulation.setEmulatedMedia", map[string]any{"features": []map[string]string{{"name": "prefers-reduced-motion", "value": "reduce"}}}, nil)
+		b.waitFor("static placeholder under reduced motion", `getComputedStyle(document.querySelector('#task-thread-form-agent-select .chat-custom-select-label')).animationName`, "none")
 		b.evaluate(`window.rejectSwitchedModels(new Error('offline'));'failed switch'`)
 		b.waitFor("switch failure shown", `document.querySelector('#task-thread-form-agent-select .chat-custom-select-label').textContent`, "Models unavailable")
 		b.waitFor("failed switch still blocks Send", `String(document.querySelector('#task-thread-form button[type="submit"]').disabled)`, "true")
 		b.waitFor("old server models removed", `String(!!document.querySelector('#task-thread-form-agent-select + ul li[data-value="local-model"]'))`, "false")
-		b.evaluate(`window.fetch=window.beforeSwitchFetch;window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'retry switched models'`)
+		b.evaluate(`window.ovModelPicker.taskCatalogOptions=window.oldOptions;window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'retry switched models'`)
 
 		b.waitFor("server enables model before project", `String(!document.getElementById('task-thread-form-agent-select').disabled && !!document.querySelector('#task-thread-form-agent-select + ul li[data-value="r-0123456789abcdef-model"]'))`, "true")
 		b.click("#task-thread-form-agent-select")
 		b.typeText("Server model")
 		b.waitFor("remote model menu ready", `String(!!document.querySelector('[data-model="r-0123456789abcdef-model"]'))`, "true")
 		b.waitFor("local model removed from remote menu", `String(!!document.querySelector('#conversation-model-picker [data-model="local-model"]'))`, "false")
+		b.evaluate(`const saveModel=window.saveTaskModel;window.saveTaskModel=async(cmd,...rest)=>{
+          await saveModel(cmd,...rest);
+          window.savedRemoteChoice=cmd.server_id+':'+cmd.model_save.agent_id;
+        };'watch remote save'`)
 		b.click(`[data-model="r-0123456789abcdef-model"]`)
+		b.waitFor("remote choice saved before switching servers", `window.savedRemoteChoice || ""`, "0123456789abcdef:r-0123456789abcdef-model")
 		b.waitFor("favorites belong to selected remote before project", `String(window.modelFavoriteURLs.some(url=>url.includes('project_id=r-0123456789abcdef-one')))`, "true")
 		b.waitFor("model chosen without project", `document.getElementById('task-thread-form-agent-id').value+':'+document.getElementById('new-task-project').value`, "r-0123456789abcdef-model:")
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Escape", "code": "Escape"}, nil)
@@ -128,7 +138,7 @@ func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 		b.waitFor("project label", `document.querySelector('#task-thread-form-project-select .chat-custom-select-label').textContent.trim()`, "openvibely")
 		b.click("[data-composer-server]")
 		b.click(`[data-composer-destination-picker] button[data-value="local"]`)
-		b.waitFor("different server resets unavailable model", `String(!document.getElementById('task-thread-form-agent-select').disabled)+':'+document.getElementById('task-thread-form-agent-id').value+':'+document.getElementById('new-task-project').value`, "true:default:")
+		b.waitFor("different server resets unavailable model", `String(!document.getElementById('task-thread-form-agent-select').disabled)+':'+document.getElementById('task-thread-form-agent-id').value+':'+document.getElementById('new-task-project').value`, "true:local-model:")
 		b.waitFor("server comes first", `String(!!(document.querySelector('[data-composer-server]').compareDocumentPosition(document.querySelector('#task-thread-form-project-select')) & Node.DOCUMENT_POSITION_FOLLOWING))`, "true")
 		b.click("#task-thread-form-agent-select")
 		b.typeText("Server model")
@@ -153,14 +163,14 @@ func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 		b.click(`#conversation-model-picker [data-model="auto"]`)
 		b.waitFor("explicit Auto choice releases Send", `String(document.querySelector('#task-thread-form button[type="submit"]').disabled)`, "false")
 		b.waitFor("Auto saved", `JSON.parse(sessionStorage.getItem('openvibely.new-task-composer.__all_projects__')).model`, "auto")
-		b.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": `const originalModelFetch=window.fetch;let firstModels=true;window.fetch=async function(url,options){const response=await originalModelFetch.apply(this,arguments);if(firstModels&&String(url).includes('model_options=1')){firstModels=false;await new Promise(resolve=>window.releaseSavedModels=resolve);}return response;};`}, nil)
+		b.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": `document.addEventListener('openvibely:task-catalog',function hold(e){if(e.detail.server)return;document.removeEventListener('openvibely:task-catalog',hold);const original=window.watchTaskCatalog;const gate=new Promise(resolve=>window.releaseSavedModels=resolve);window.watchTaskCatalog=async request=>{const result=await original(request);if(request.server==='local')await gate;return result}},true);`}, nil)
 		b.reload()
 		b.waitFor("initial catalog delayed", `typeof window.releaseSavedModels`, "function")
 		b.click("[data-composer-server]")
 		b.click(`[data-composer-destination-picker] button[data-value="0123456789abcdef"]`)
-		b.waitFor("server choice supersedes saved Auto", `String(!document.getElementById('task-thread-form-agent-select').disabled)+':'+document.getElementById('task-thread-form-agent-id').value`, "true:default")
+		b.waitFor("server choice supersedes saved Auto", `String(!document.getElementById('task-thread-form-agent-select').disabled)+':'+document.getElementById('task-thread-form-agent-id').value`, "true:r-0123456789abcdef-model")
 		b.evaluateAwait(`(async()=>{window.releaseSavedModels();await new Promise(resolve=>setTimeout(resolve,100));return 'released'})()`)
-		b.waitFor("old response cannot restore saved Auto", `document.getElementById('task-thread-form-agent-id').value`, "default")
+		b.waitFor("old response cannot restore saved Auto", `document.getElementById('task-thread-form-agent-id').value`, "r-0123456789abcdef-model")
 
 	})
 }
@@ -186,7 +196,7 @@ func TestBrowserFunctional_AllProjectsDefaultServer(t *testing.T) {
 			if tc.remotes > 1 {
 				projects = append(projects, models.Project{ID: remoteid.ID("fedcba9876543210", "three"), Name: "Three"})
 			}
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if static.ServeAsset(w, r) {
 					return
 				}
@@ -234,7 +244,7 @@ func TestBrowserFunctional_AllProjectsServerAvailability(t *testing.T) {
 			if remotes == 2 {
 				projects = append(projects, models.Project{ID: remoteid.ID("fedcba9876543210", "two"), Name: "Two"})
 			}
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if static.ServeAsset(w, r) {
 					return
 				}
@@ -277,7 +287,7 @@ func TestBrowserFunctional_ProjectTabServerAvailability(t *testing.T) {
 			if remotes == 2 {
 				projects = append(projects, models.Project{ID: remoteid.ID("fedcba9876543210", "two"), Name: "Two"})
 			}
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if static.ServeAsset(w, r) {
 					return
 				}
@@ -324,7 +334,7 @@ func TestBrowserFunctional_AllProjectsHidesSoleServer(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			var multiple atomic.Bool
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if static.ServeAsset(w, r) {
 					return
 				}
@@ -333,7 +343,7 @@ func TestBrowserFunctional_AllProjectsHidesSoleServer(t *testing.T) {
 					return
 				}
 				if r.URL.Query().Get("model_options") != "" {
-					fmt.Fprint(w, `<li data-value="default">Default</li>`)
+					fmt.Fprint(w, `<li data-value="auto">Auto</li><li data-value="default">Default</li>`)
 					return
 				}
 				if r.URL.Query().Get("agent_options") != "" {
@@ -379,7 +389,7 @@ func TestBrowserFunctional_NewTaskRemoteStartupRejectsLocalModels(t *testing.T) 
 	projects := []models.Project{{ID: remoteid.ID("0123456789abcdef", "one"), Name: "Remote project"}}
 	localModels := []models.LLMConfig{{ID: "local-model", Name: "Local model", Provider: models.ProviderTest, Model: "test"}}
 	var available atomic.Bool
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
 		}
@@ -392,7 +402,7 @@ func TestBrowserFunctional_NewTaskRemoteStartupRejectsLocalModels(t *testing.T) 
 				http.Error(w, "Unavailable", http.StatusServiceUnavailable)
 				return
 			}
-			fmt.Fprint(w, `<li data-value="default">Default</li><li data-value="remote-model">Remote model</li>`)
+			fmt.Fprint(w, `<li data-value="auto">Auto</li><li data-value="default" data-picker-effective-id="remote-model">Default</li><li data-value="remote-model">Remote model</li>`)
 			return
 		}
 		if r.URL.Query().Get("agent_options") == "1" {

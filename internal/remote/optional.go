@@ -6,6 +6,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/remoteid"
 )
 
 // Optional store methods reached through type assertions. Remote calls name the
@@ -265,4 +266,17 @@ func (s *AlertStore) FinishPublication(ctx context.Context, project, id, claim, 
 		return ErrUnsupported
 	}
 	return store.FinishPublication(ctx, project, id, claim, messageID, problem, retryable)
+}
+
+// Remote task changes go through the conversation action. User preferences
+// belong to this server and must never be forwarded in a store call.
+func (s *TaskStore) SaveTaskModel(ctx context.Context, taskID string, agent *models.LLMConfig, effort, tier, choice string, prefs map[string]string, previous *models.TaskModelSnapshot) error {
+	if _, remote := remoteid.ServerOf(taskID); remote {
+		return ErrUnsupported
+	}
+	store, ok := s.local.(persistence.TaskModelSaver)
+	if !ok {
+		return ErrUnsupported
+	}
+	return store.SaveTaskModel(ctx, taskID, agent, effort, tier, choice, prefs, previous)
 }

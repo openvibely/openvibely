@@ -464,7 +464,9 @@ func TestSharedProjectOfflineFallbackUsesRemainingRemoteModels(t *testing.T) {
 	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, request)
 	require.Equal(t, 200, rec.Code)
-	require.Contains(t, rec.Body.String(), remoteid.ID(targetServer, model.ID), "remaining remote's model must be present")
+	options := newTaskCatalogHTML(t, h, e, rec.Body.String(), target)
+	require.Contains(t, options, remoteid.ID(targetServer, model.ID), "remaining remote's model must be present")
+	require.NotContains(t, options, localModel.ID, "local models must not leak into the remote catalog")
 	require.NotContains(t, rec.Body.String(), localModel.ID, "local models must not leak into the remote form")
 }
 

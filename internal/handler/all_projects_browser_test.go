@@ -150,15 +150,17 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
  await wait(()=>projectOption.getClientRects().length>0);
  const originalModelFetch=window.fetch;
  let requestedModelProject='';
+ const taskOptions=window.ovModelPicker.taskCatalogOptions;
+ window.ovModelPicker.taskCatalogOptions=async(btn,project)=>{
+  requestedModelProject=project;
+  return '<li data-value="auto">Auto</li><li data-value="default" data-picker-effective-id="destination-model">Default</li><li data-value="destination-model" data-picker-name="Destination model" data-picker-model="destination-model" data-picker-provider="openai">Destination model</li>';
+ };
  window.fetch=function(input,options){
   const url=new URL(String(input),location.href);
   if(url.searchParams.get('agent_options')==='1') {
    return Promise.resolve(new Response(JSON.stringify([{id:'destination-agent',name:'Destination agent',scope:'global',project:''}]),{status:200}));
   }
-  if(url.searchParams.get('model_options')==='1') {
-   requestedModelProject=url.searchParams.get('project_id');
-   return Promise.resolve(new Response('<li data-value="default">Default</li><li data-value="destination-model" data-picker-name="Destination model" data-picker-model="destination-model" data-picker-provider="openai">Destination model</li>',{status:200}));
-  }
+  assert(!url.searchParams.has('model_options'),'unexpected model HTTP request');
   return originalModelFetch(input,options);
  };
  const chainForm=document.querySelector('[data-chain-form]');
@@ -170,6 +172,8 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
  chainForm.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
  assert(document.querySelector('[data-chain-draft="chain_child_agent_id"]').value==='old-server-model','chain setup failed');
  document.getElementById('task-thread-form-agent-id').value='old-server-model';
+ document.getElementById('task-thread-form-agent-select').dataset.currentValue='old-server-model';
+ document.getElementById('task-detail-content')._explicitModel=true;
  const agentInput=document.querySelector('[data-draft-property="agent_definition_id"]');
  agentInput.value='old-server-agent';
  projectOption.click();
@@ -264,6 +268,7 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
  assert(resumedRequests.length===1,'cancelled send resumed on later selection');
  draftForm.removeEventListener('htmx:beforeRequest',captureSend);
  window.fetch=originalModelFetch;
+ window.ovModelPicker.taskCatalogOptions=taskOptions;
 
  for (const scope of ['` + project.ID + `','__all_projects__']) {
   window.openVibelyNavigate('/tasks/` + task.ID + `?project_id='+scope);

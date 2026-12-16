@@ -43,6 +43,8 @@ type liveTask struct {
 	Updated      int64               `json:"updated"`
 	Completed    int64               `json:"completed"`
 	ModelID      string              `json:"model_id,omitempty"`
+	ModelEffort  string              `json:"reasoning_effort,omitempty"`
+	ModelTier    string              `json:"service_tier,omitempty"`
 	AgentID      string              `json:"agent_id,omitempty"`
 	Model        string              `json:"model,omitempty"`
 	Agent        string              `json:"agent,omitempty"`
@@ -226,6 +228,11 @@ func (h *Handler) readTaskChanges(ctx context.Context, scope string, sorts taskS
 		// Equal display names can still represent different inspector selections.
 		if t.AgentID != nil {
 			v.ModelID = *t.AgentID
+		} else if t.ModelSelection == models.TaskModelDefault && t.SwarmRole == "" {
+			v.ModelID = models.TaskModelDefault
+		}
+		if v.ModelID != "" {
+			v.ModelEffort, v.ModelTier = t.BoardModelEffort, t.BoardModelTier
 		}
 		if t.AgentDefinitionID != nil {
 			v.AgentID = *t.AgentDefinitionID

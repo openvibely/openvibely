@@ -38,6 +38,8 @@ func NewStores(db *sql.DB, broadcaster *events.Broadcaster) persistence.Stores {
 	automations.SetBroadcaster(broadcaster)
 	executions := NewExecutionRepo(db)
 	executions.SetAutomationRepo(automations)
+	configs := NewLLMConfigRepo(db)
+	configs.broadcaster = broadcaster
 	tasks := NewTaskRepo(db, broadcaster)
 	tasks.SetExecutionRepo(executions)
 	pullRequests := NewTaskPullRequestRepo(db)
@@ -73,7 +75,7 @@ func NewStores(db *sql.DB, broadcaster *events.Broadcaster) persistence.Stores {
 		GitHubPRFeedback:     NewGitHubPRFeedbackRepo(db),
 		Insights:             NewInsightsRepo(db),
 		Lifecycle:            NewLifecycleRepo(db),
-		LLMConfigs:           NewLLMConfigRepo(db),
+		LLMConfigs:           configs,
 		OpenAIAsyncToolCalls: NewOpenAIAsyncToolCallRepo(db),
 		Projects:             NewProjectRepo(db),
 		ReviewComments:       reviews,

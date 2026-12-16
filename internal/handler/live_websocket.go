@@ -3,9 +3,11 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -27,10 +29,15 @@ import (
 // A subscription ID belongs to one view generation, not to an execution. Late
 // frames from an unsubscribed view can therefore never modify its replacement.
 type liveCommand struct {
-	Chat          bool   `json:"chat,omitempty"`
-	Limit         int    `json:"limit,omitempty"`
-	Preserved     string `json:"preserved,omitempty"`
-	Timing        bool   `json:"timing,omitempty"`
+	ModelSave     *liveModelSave `json:"model_save,omitempty"`
+	FollowUpIDs   [2]string      `json:"follow_up_ids,omitempty"` // Saved draft and open editor.
+	CurrentID     string         `json:"current_id,omitempty"`
+	DefaultID     string         `json:"default_id,omitempty"`
+	ServerID      string         `json:"server_id,omitempty"`
+	Limit         int            `json:"limit,omitempty"`
+	Preserved     string         `json:"preserved,omitempty"`
+	Timing        bool           `json:"timing,omitempty"`
+	Chat          bool           `json:"chat,omitempty"`
 	timingChanged chan struct{}
 	TaskState     bool   `json:"task_state,omitempty"`
 	Checklist     bool   `json:"checklist,omitempty"`
@@ -73,6 +80,7 @@ func (cmd liveCommand) oneShotRead() bool {
 }
 
 type liveFrame struct {
+	catalogDone <-chan struct{}
 	// Internal owner identity prevents an old worker's terminal frame from
 	// retiring a replacement that reused the same wire ID.
 	subscription *liveSubscription
@@ -248,6 +256,9 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 			return false
 		}
 	}
+	// Order this connection's save replies with its preference snapshots.
+	// An older snapshot must enter the output queue before a later save reply.
+	var pickerOrder sync.Mutex
 	var boards remote.BoardSnapshots
 	reads := make(chan struct{}, 8)
 	commands := make(chan liveCommand, 16)
@@ -262,6 +273,28 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				if !socketAuth.renew(cmd.AccessToken) {
 					return
 				}
+				continue
+			}
+			if cmd.Op == "task_model_save" {
+				if cmd.ID == "" || len(cmd.ID) > 128 || !authorized() {
+					return
+				}
+				select {
+				case reads <- struct{}{}:
+				case <-ctx.Done():
+					return
+				}
+				go func(cmd liveCommand) {
+					defer func() { <-reads }()
+					saveCtx, stop := context.WithTimeout(ctx, 30*time.Second)
+					defer stop()
+					pickerOrder.Lock()
+					defer pickerOrder.Unlock()
+					err := h.saveLiveTaskModel(saveCtx, cmd)
+					var status *echo.HTTPError
+					denied := errors.Is(err, authz.ErrDenied) || (errors.As(err, &status) && status.Code == http.StatusForbidden)
+					send(liveFrame{ID: cmd.ID, Event: "task_model_saved", Data: map[string]bool{"ok": err == nil, "denied": denied}})
+				}(cmd)
 				continue
 			}
 			if cmd.Op == "read" || cmd.Op == "action" {
@@ -384,8 +417,30 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 	serversChanged, unwatchServers := h.remoteSessions.watch(principalUserID(ctx))
 	defer unwatchServers()
 	var repositorySnapshot map[string]models.ProjectAPIItem
+	var catalog liveCommand
+	var stopCatalog func()
+	defer func() {
+		if stopCatalog != nil {
+			stopCatalog()
+		}
+	}()
+	startCatalog := func() {
+		server := catalog.ServerID
+		if stopCatalog != nil {
+			stopCatalog()
+			stopCatalog = nil
+		}
+		if server != "" && (!validServerID(server) || !h.remoteSignedIn(ctx, server) || h.remoteDown(ctx, server)) {
+			writeFrame(taskCatalogError(ctx, catalog))
+			return
+		}
+		catalogCtx, stop := context.WithCancel(ctx)
+		changed, unwatch := h.taskPreferences.watch(ctx, server)
+		stopCatalog = func() { stop(); unwatch() }
+		go h.pushTaskCatalog(catalogCtx, catalog, changed, &pickerOrder, send)
+	}
 	catalogChanged, catalogRevision := h.providerCatalogWatch()
-	writeFrame(liveFrame{Event: "ready", Data: map[string]string{"chat_snapshots": "1", "task_questions": "1", "version": h.buildIdentity.Version, "machine_type": machinetype.Local(), "provider_catalog_revision": catalogRevision}})
+	writeFrame(liveFrame{Event: "ready", Data: map[string]string{"task_catalog": "1", "chat_snapshots": "1", "task_questions": "1", "version": h.buildIdentity.Version, "machine_type": machinetype.Local(), "provider_catalog_revision": catalogRevision}})
 	for {
 		select {
 		case <-ctx.Done():
@@ -395,6 +450,9 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				return nil
 			}
 			catalogChanged, catalogRevision = h.providerCatalogWatch()
+			if stopCatalog != nil && catalog.ServerID == "" {
+				startCatalog()
+			}
 			if !writeFrame(liveFrame{Event: "provider_models_updated", Data: catalogRevision}) {
 				return nil
 			}
@@ -434,6 +492,9 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				repositorySnapshot = next
 			}
 		case <-serversChanged:
+			if catalog.ServerID != "" {
+				startCatalog()
+			}
 			for _, sub := range subscriptions {
 				sub.command.signalTiming()
 			}
@@ -466,6 +527,14 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 			}
 			if cmd.ID == "" || len(cmd.ID) > 128 {
 				return nil
+			}
+			if cmd.Op == "task_catalog" {
+				if !authorized() {
+					return nil
+				}
+				catalog = cmd
+				startCatalog()
+				continue
 			}
 			if cmd.Op == "unsubscribe" {
 				if subscription := subscriptions[cmd.ID]; subscription != nil {
@@ -608,6 +677,16 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				}
 			}(cmd)
 		case f := <-out:
+			if f.catalogDone != nil {
+				select {
+				case <-f.catalogDone:
+					continue
+				default:
+				}
+				if !authorized() {
+					return nil
+				}
+			}
 			// Use the existing project feed to wake only the matching open thread.
 			if ev, ok := f.Data.(events.TaskEvent); ok && h.liveEventVisible(ctx, visible, f) {
 				switch ev.Type {
