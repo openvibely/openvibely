@@ -2358,7 +2358,7 @@ func TestChatInputForm_CommitsSendScrollIntentAfterSuccessfulAcceptance(t *testi
 	}
 	for _, required := range []string{
 		"if (event.detail.successful || createdTaskID || handoffAccepted)",
-		"if (responseText.trim() !== '' || createdTaskID || handoffAccepted)",
+		"if (responseText.trim() !== '' || createdTaskID || handoffAccepted || request.getResponseHeader('X-OpenVibely-Queued') === '1')",
 		"request.status >= 200 && request.status < 300 && request.getResponseHeader('X-Created-Task-ID')",
 		"messageHistoryStorageKey = 'openvibely-task-thread-message-history-' + createdTaskID",
 		"if (window.markChatSendScrollIntent) window.markChatSendScrollIntent(form);",

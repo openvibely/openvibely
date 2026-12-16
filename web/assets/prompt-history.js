@@ -337,7 +337,7 @@
     // The shared live connection already forwards local and remote conversation events.
     const promptEvents = new Set([
         'task_thread_execution_started', 'task_thread_input_applied', 'task_thread_input_steered',
-        'chat_new_message', 'chat_thread_input_applied', 'chat_turn_steered', 'chat_response_done',
+        'chat_history_cleared', 'chat_new_message', 'chat_thread_input_applied', 'chat_turn_steered', 'chat_response_done',
         'task_status_changed', 'task_deleted'
     ]);
     function eachRecord(fn) {
@@ -348,6 +348,7 @@
     function refreshFromEvent(event) {
         const data = event.detail || {};
         if (!promptEvents.has(data.type)) return;
+        if (data.type === 'chat_history_cleared') window.openVibelyThreadCache?.clearChat?.(data.project_id);
         eachRecord(record => {
             const matches = record.taskID !== null
                 ? data.task_id === record.taskID
@@ -355,6 +356,18 @@
                     (data.type === 'task_deleted' && (record.loading || record.items.some(item => item.task_id === data.task_id) ||
                         [...(record.updates?.values() || [])].some(update => update.taskID === data.task_id))));
             if (!matches) return;
+            if (data.type === 'chat_history_cleared') {
+                clearTimeout(record.timer);
+                record.timer = null;
+                record.indexController?.abort();
+                record.indexController = record.loading = null;
+                record.updates?.forEach(update => { update.cancelled = true; });
+                record.revision++;
+                record.items = [];
+                record.ready = true;
+                record.dirty = false;
+                notify(record); return;
+            }
             if (data.type === 'task_deleted' && record.taskID === null) {
                 record.items = record.items.filter(item => item.task_id !== data.task_id);
                 record.updates?.forEach(update => { if (update.taskID === data.task_id) update.cancelled = true; });

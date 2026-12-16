@@ -192,6 +192,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 				</div>
 			</div>
 		</div>
+		<div hidden data-cleared-chat={ templ.ToGoHTML(ctx, ChatSocketTranscript(nil, nil, currentProjectID, nil, nil, false, windowLimit)) } data-revision={ components.ChatTranscriptRevision(nil, nil, currentProjectID) }></div>
 		<!-- Message Input Form (shared component) -->
 		{{ destinationScope, destinationChoices := chatConversationDestinations(ctx, currentProjectID) }}
 		@components.ChatInputForm(components.ChatInputFormConfig{
@@ -1468,6 +1469,24 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						var data = event.detail || {};
 						var eventType = data.type || '';
 						if (data.project_id && data.project_id !== projectId) {
+							return;
+						}
+
+						if (eventType === 'chat_history_cleared') {
+							var root = document.getElementById('chat-page-root');
+							if (!root || root !== pendingInputsRoot || data.project_id !== root.dataset.projectId) return;
+							var empty = root.querySelector('[data-cleared-chat]');
+							// Invalidate outstanding snapshots before replacing the transcript.
+							window._chatRevisionSyncGeneration = (window._chatRevisionSyncGeneration || 0) + 1;
+							cancelPendingRefresh();
+							clearTimeout(window._chatReconnectCatchupTimer);
+							window._chatReconnectCatchupTimer = null;
+							window.closeAllChatStreamEventSources?.();
+							window._chatStreamInProgress = false;
+							window.hidePlanCompletionPrompt?.();
+							root.querySelector('#pending-thread-inputs')?.replaceChildren();
+							root.dataset.chatRevision = empty.dataset.revision;
+							htmx.swap(root.querySelector('#chat-messages'), empty.dataset.clearedChat, {swapStyle:'outerHTML'});
 							return;
 						}
 

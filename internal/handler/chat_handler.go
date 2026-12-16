@@ -1217,6 +1217,14 @@ var actClearChat = defineAction("chat.clear", editProject, func(h *Handler, ctx 
 		applog.Infof("[handler] ClearChat error: %v", err)
 		return struct{}{}, err
 	}
+	if h.chatBroadcaster != nil {
+		event := events.ChatEvent{Type: events.ChatHistoryCleared, ProjectID: projectID}
+		if projectID == models.AllProjectsID {
+			// The deleted resources can no longer be used to look up their owner.
+			event.AudienceUserID = principalUserID(ctx)
+		}
+		h.chatBroadcaster.Publish(event)
+	}
 	applog.Infof("[handler] ClearChat deleted %d chat tasks", count)
 
 	return struct{}{}, nil

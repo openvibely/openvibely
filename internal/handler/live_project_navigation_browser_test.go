@@ -440,3 +440,88 @@ func runLiveBoardBrowser(t *testing.T, chrome string, app http.Handler, projectI
 		t.Fatal("browser timed out")
 	}
 }
+
+func TestLiveWebSocketBrowserClearChatAcrossTabs(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser regression")
+	}
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" {
+		t.Skip("Chrome not installed")
+	}
+	b := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: b})
+	tc := testContextFromHandler(t, env, stores)
+	tc.handler.SetChatBroadcaster(events.NewChatBroadcaster())
+	tc.handler.SetExecutionStreamHub(events.NewExecutionStreamHub())
+	first := createChatStreamExecution(t, tc, models.ExecCompleted, models.StatusCompleted, "visible-reply", "")
+	active := createRunningChatStreamExecution(t, tc, "partial")
+	queued := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: "default", RunExecutionID: active.ID, AgentConfigID: active.AgentConfigID, InputMode: models.ThreadInputModeQueued, InputStatus: models.ThreadInputPending, Content: "queued follow-up"}
+	require.NoError(t, tc.handler.threadInputRepo.CreateQueued(t.Context(), queued))
+	out := make(chan string, 1)
+	ready := make(chan struct{}, 1)
+	script := `<script>window.addEventListener('load',async()=>{
+ const check=(value,msg)=>{if(!value)throw Error(msg)};
+ const wait=async fn=>{for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,25))}throw Error('timeout '+fn)};
+ const reply=()=>document.getElementById('chat-execution-` + first.ID + `');
+ const queue=()=>document.getElementById('pending-thread-inputs');
+ let result='pass';
+ try {
+  await wait(()=>window._sidebarSSE?.taskQueue && reply() && queue()?.textContent.includes('queued follow-up'));
+  const draft=document.getElementById('message-input');
+  const session=document.querySelector('#chat-form [name=attachment_session_id]');
+  draft.value='unsent';draft.dispatchEvent(new Event('input',{bubbles:true}));
+  session.value='pending-upload';
+  window.dispatchEvent(new CustomEvent('sse-chat-live-event',{detail:{type:'chat_history_cleared',project_id:'other'}}));
+  check(reply(),'other project cleared this chat');
+  await fetch('/ready');
+  await wait(()=>document.querySelector('#chat-messages [data-chat-empty-state]'));
+  check(!reply()&&!queue()?.children.length,'stale messages');
+  check(document.querySelector('#chat-form-primary-action .chat-send-button'),'missing Send');
+  check(draft.isConnected&&draft.value==='unsent','draft lost');
+  check(session.isConnected&&session.value==='pending-upload','attachment session lost');
+ } catch(e){result=String(e)}
+ await fetch('/result?value='+encodeURIComponent(result));
+});</script></body>`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		switch r.URL.Path {
+		case "/ready":
+			ready <- struct{}{}
+			w.WriteHeader(204)
+		case "/result":
+			out <- r.URL.Query().Get("value")
+			w.WriteHeader(204)
+		case "/chat":
+			rec := httptest.NewRecorder()
+			tc.echo.ServeHTTP(rec, r)
+			w.Header().Set("Content-Type", "text/html")
+			fmt.Fprint(w, strings.Replace(rec.Body.String(), "</body>", script, 1))
+		default:
+			tc.echo.ServeHTTP(w, r)
+		}
+	}))
+	defer server.Close()
+	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--user-data-dir="+t.TempDir(), server.URL+"/chat?project_id=default")
+	require.NoError(t, startHandlerBrowserProcess(t, cmd))
+	defer stopHandlerBrowserProcess(t, cmd)
+	select {
+	case <-ready:
+	case res := <-out:
+		t.Fatal(res)
+	case <-time.After(10 * time.Second):
+		t.Fatal("startup timeout")
+	}
+	rec := htmxDelete(tc.echo, "/chat/history?project_id=default")
+	require.Equal(t, 200, rec.Code)
+	require.NotContains(t, rec.Body.String(), "visible-reply")
+	select {
+	case res := <-out:
+		require.Equal(t, "pass", res)
+	case <-time.After(8 * time.Second):
+		t.Fatal("no browser result")
+	}
+}
