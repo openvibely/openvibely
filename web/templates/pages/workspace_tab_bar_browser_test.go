@@ -545,6 +545,7 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			for _, page := range []struct{ name, link, content string }{
 				{"ordinary task", "[data-task-list-row=third]", "#task-detail-content[data-task-id=third]"},
 				{"Tasks list", `a[data-nav-base="/tasks"]`, "[data-project-page]"},
+				{"Analytics", `a[data-nav-base="/analytics"]`, "[data-project-page]"},
 			} {
 				b.evaluate(fmt.Sprintf(`document.querySelector(%q).click();'open project page'`, page.link))
 				b.waitFor(page.name+" selects its reopened project", fmt.Sprintf(`String(!!document.querySelector(%q) && !!document.querySelector('[data-project-tab=p1][aria-selected=true]') && openVibelyTaskTabs.snapshot().selected==='project:p1')`, page.content), "true")

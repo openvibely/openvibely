@@ -332,13 +332,13 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
     select.dispatchEvent(new CustomEvent('change', {bubbles: true, detail: request || {}}));
     return select.value === id;
    }
-   function sync(taskTab, tasksPage) {
+   function sync(taskTab, projectPage) {
     if (bar.dataset.platform === 'web' && !matchMedia('(min-width: 1024px)').matches) return;
     var active = tabFor(select.value);
     // Restoring a task tab changes the sidebar without opening a project tab.
     if (taskTab && !ids.includes(active)) closedActive = active;
-    // The Tasks list and ordinary task pages live in the project tab.
-    if (!taskTab && active === closedActive && (tasksPage || document.querySelector('#main-content #task-detail-content'))) closedActive = '';
+    // Opening a project page restores its tab, even if it was closed from a split.
+    if (!taskTab && active === closedActive && (projectPage || document.querySelector('#main-content #task-detail-content'))) closedActive = '';
     if (active && !ids.includes(active) && active !== closedActive) { ids.push(active); saveTabs(); render(); return; }
     list.querySelectorAll('[data-project-tab]').forEach(function(tab, index) {
      tab.dataset.ovTooltip = 'Next project (' + projectTabShortcut + '→)\nPrevious project (' + projectTabShortcut + '←)';

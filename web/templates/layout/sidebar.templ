@@ -272,7 +272,11 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 						if (window.openVibelySearchableSelector && typeof window.openVibelySearchableSelector.sync === 'function') {
 							window.openVibelySearchableSelector.sync(sel.closest('[data-searchable-selector]'), sel.value);
 						}
-						if (window.openVibelyProjectTabsSync) window.openVibelyProjectTabsSync(url && isTaskTabURL(url), url?.pathname === '/tasks');
+						if (window.openVibelyProjectTabsSync) {
+							const taskTab = url && isTaskTabURL(url);
+							const projectPage = url && !taskTab && !window.isSettingsWorkspaceURL?.(url.href);
+							window.openVibelyProjectTabsSync(taskTab, projectPage);
+						}
 					}
 
 					// Freeze the rendered project in this tab before another browser tab
