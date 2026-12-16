@@ -7,12 +7,24 @@ import (
 	"testing"
 	"time"
 
+	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/stretchr/testify/require"
 )
+
+func TestLiveQueueFallbackForOlderOwner(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/tasks/task/thread", nil)
+	req.Header.Set("X-OpenVibely-Live-Queue", "task")
+	rec := httptest.NewRecorder()
+	ctx := echo.New().NewContext(req, rec)
+	// A response from an older owner omits QueuePublished.
+	result := threadSendResult{Queued: &models.ThreadInput{TaskID: "task"}}
+	require.False(t, acknowledgeLiveQueue(ctx, result.Queued.TaskID, result.QueuePublished))
+	require.Empty(t, rec.Header().Get("X-OpenVibely-Queued"))
+}
 
 func TestRemoteOpenTaskReceivesDirectFollowup(t *testing.T) {
 	for _, source := range []string{"web", "review", "swarm", "channel"} {

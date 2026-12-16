@@ -3132,7 +3132,7 @@ func (h *Handler) processTaskThreadAttachments(ctx context.Context, sessionID, e
 }
 
 // Older owners omit QueuePublished. Keep rendering the queued row for them
-// and for clients without a live subscription for this task.
+// and for older clients that do not request live queue delivery.
 func acknowledgeLiveQueue(c echo.Context, taskID string, published bool) bool {
 	if !published || taskID == "" || c.Request().Header.Get("X-OpenVibely-Live-Queue") != taskID {
 		return false

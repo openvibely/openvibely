@@ -189,7 +189,7 @@ func TestRemotePluginPageOwnerIsolation(t *testing.T) {
 	rec = request("GET", "/api/plugin-pages/"+instance+"/chat/thread?project_id="+project, "")
 	require.Equal(t, 200, rec.Code, rec.Body.String())
 	require.Contains(t, rec.Body.String(), analyzed.Result.ExecID)
-	// Only a client subscribed to this conversation can skip the HTTP row.
+	// Clients requesting live delivery skip the HTTP row, even during reconnect.
 	for _, live := range []bool{true, false} {
 		req := serversRequest("POST", pluginAPI(instance, project, "/chat"), url.Values{"message": {"queued page follow-up"}})
 		if live {
