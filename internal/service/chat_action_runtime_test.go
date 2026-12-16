@@ -4022,10 +4022,12 @@ func TestChannelQueuedTurnChangesBeforeInsert(t *testing.T) {
 				return &models.ThreadInput{EmailSessionKey: session}
 			}
 			var pending []models.ThreadInput
+			var notified []models.ThreadInput
 			if kind == "task" {
 				result := runChannelTaskThreadSend(ctx, task, channelTaskThreadSendOptions{
 					ProjectID: project.ID, Message: "next", ExecRepo: env.Executions, ThreadInputRepo: env.ThreadInputs,
-					NewQueuedInput: func(*models.Task, string, string) *models.ThreadInput { return switchTurn() },
+					NewQueuedInput:    func(*models.Task, string, string) *models.ThreadInput { return switchTurn() },
+					OnTaskInputQueued: func(input models.ThreadInput) { notified = append(notified, input) },
 				})
 				require.Contains(t, result, "Queued message")
 				pending, err = env.ThreadInputs.ListPendingForTask(ctx, task.ID)
@@ -4039,6 +4041,11 @@ func TestChannelQueuedTurnChangesBeforeInsert(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, pending, 1)
 			require.Equal(t, current, pending[0].RunExecutionID)
+			if kind == "task" {
+				require.Len(t, notified, 1)
+				require.Equal(t, pending[0].ID, notified[0].ID)
+				require.Equal(t, current, notified[0].RunExecutionID)
+			}
 		})
 	}
 }

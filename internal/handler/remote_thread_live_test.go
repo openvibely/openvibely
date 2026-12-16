@@ -1,0 +1,159 @@
+package handler
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"testing"
+	"time"
+
+	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/events"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/remoteid"
+	"github.com/openvibely/openvibely/internal/service"
+	"github.com/stretchr/testify/require"
+)
+
+func TestLiveQueueFallbackForOlderOwner(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/tasks/task/thread", nil)
+	req.Header.Set("X-OpenVibely-Live-Queue", "task")
+	rec := httptest.NewRecorder()
+	ctx := echo.New().NewContext(req, rec)
+	// A response from an older owner omits QueuePublished.
+	result := threadSendResult{Queued: &models.ThreadInput{TaskID: "task"}}
+	require.False(t, acknowledgeLiveQueue(ctx, result.Queued.TaskID, result.QueuePublished))
+	require.Empty(t, rec.Header().Get("X-OpenVibely-Queued"))
+}
+
+func TestRemoteOpenTaskReceivesDirectFollowup(t *testing.T) {
+	for _, source := range []string{"web", "review", "swarm", "channel"} {
+		t.Run(source, func(t *testing.T) { testRemoteDirectFollowup(t, source) })
+	}
+}
+
+func testRemoteDirectFollowup(t *testing.T, source string) {
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	viewer, e := setupHubHandler(t)
+	viewer.broadcaster = events.NewBroadcaster()
+	viewer.remoteHub().OnTask = viewer.broadcaster.Publish
+	srv, _, owner := fakeRemoteOV(t, "secret")
+	owner.broadcaster = events.NewBroadcaster()
+	// Hold the worker so a later running or completion event cannot mask a missed start.
+	var started string
+	owner.startStreamingResponseOverride = func(p streamingResponseParams) error {
+		started = p.ExecID
+		if p.updateWorkDone != nil {
+			p.updateWorkDone()
+		}
+		return nil
+	}
+	project := &models.Project{Name: "Followup project"}
+	require.NoError(t, owner.projectSvc.Create(ctx, project))
+	agent := createAgent(t, owner.llmConfigRepo)
+	task := &models.Task{ProjectID: project.ID, Title: "Completed task", Prompt: "First turn", Category: models.CategoryCompleted, Status: models.StatusCompleted, AgentID: &agent.ID}
+	if source == "swarm" {
+		parent := createTask(t, owner, project.ID, "Swarm parent", func(parent *models.Task) {
+			parent.SwarmRole = models.SwarmRoleParent
+			parent.Category, parent.Status = models.CategoryCompleted, models.StatusCompleted
+		})
+		task.SwarmRole, task.ParentTaskID = models.SwarmRoleWorker, &parent.ID
+	}
+	require.NoError(t, owner.taskRepo.Create(ctx, task))
+	createExec(t, owner, task.ID, agent.ID, func(ex *models.Execution) { ex.Status = models.ExecCompleted })
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Owner"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Eventually(t, func() bool { return owner.broadcaster.SubscriberCount() > 0 }, 5*time.Second, 20*time.Millisecond)
+	sid := savedServerID(t, viewer)
+	taskID, projectID := remoteid.ID(sid, task.ID), remoteid.ID(sid, project.ID)
+
+	viewerServer := httptest.NewServer(e)
+	t.Cleanup(viewerServer.Close)
+	client := dialLive(t, viewerServer.URL)
+	client.send(t, liveCommand{Op: "live", ID: "project", ProjectID: projectID, TaskState: true})
+	client.next(t, "project", "subscribed")
+	client.send(t, liveCommand{Op: "live", ID: "open", ProjectID: projectID, TaskOnly: true, TaskID: taskID, Timing: true})
+	client.next(t, "open", "subscribed")
+
+	local, err := owner.broadcaster.SubscribeProject(project.ID)
+	require.NoError(t, err)
+	defer owner.broadcaster.Unsubscribe(local)
+	ref := TaskRef{TaskID: task.ID}
+	const message = "Second turn"
+	if source == "review" {
+		owner.SetReviewCommentRepo(owner.remoteExecutor.Stores.ReviewComments)
+	}
+	send := func() {
+		t.Helper()
+		switch source {
+		case "web":
+			_, err := actThreadSend(owner, ctx, threadSendArgs{TaskRef: ref, AgentID: agent.ID, Message: message})
+			require.NoError(t, err)
+		case "review":
+			_, err := actAddReview(owner, ctx, addReviewArgs{TaskRef: ref, FilePath: "main.go", LineNumber: "1", CommentText: message})
+			require.NoError(t, err)
+			toast, err := actSubmitReview(owner, ctx, ref)
+			require.NoError(t, err)
+			require.Empty(t, toast)
+		case "swarm":
+			_, err := actSwarmFollowup(owner, ctx, swarmFollowupArgs{TaskRef: ref, AgentID: agent.ID, Message: message})
+			require.NoError(t, err)
+		case "channel":
+			exec := createExec(t, owner, task.ID, agent.ID, func(ex *models.Execution) {
+				ex.PromptSent = message
+				ex.IsFollowup = true
+			})
+			owner.StartChannelTaskRun(ctx, service.ChannelTaskRunRequest{
+				ExecID: exec.ID, TaskID: task.ID, ProjectID: project.ID,
+				Message: message, Agent: *agent, Surface: "slack",
+				ReplyContext: service.ChannelReplyContext{Source: models.TaskOriginSlack},
+			})
+		}
+	}
+	send()
+	require.NotEmpty(t, started)
+	// Channel messages are admitted upstream. The other paths must queue a
+	// second submission behind this turn without publishing another start.
+	var queuedID string
+	if source != "channel" {
+		if source == "web" {
+			// Queue via the viewing server while the owner is still running.
+			req := serversRequest(http.MethodPost, "/tasks/"+taskID+"/thread", url.Values{"message": {message}})
+			req.Header.Set("X-OpenVibely-Live-Queue", taskID)
+			ack := httptest.NewRecorder()
+			e.ServeHTTP(ack, req.WithContext(ctx))
+			require.Equal(t, http.StatusNoContent, ack.Code, ack.Body.String())
+			require.Equal(t, "1", ack.Header().Get("X-OpenVibely-Queued"))
+			require.Empty(t, ack.Body.String())
+		} else {
+			send()
+		}
+		pending, err := owner.threadInputRepo.ListPendingForTask(ctx, task.ID)
+		require.NoError(t, err)
+		require.Len(t, pending, 1)
+		queuedID = pending[0].ID
+	}
+	var starts []string
+	for len(local) > 0 {
+		if ev := <-local; ev.Type == events.TaskThreadExecutionStarted {
+			starts = append(starts, ev.ExecID)
+		}
+	}
+	require.Equal(t, []string{started}, starts)
+	start := client.next(t, "project", string(events.TaskThreadExecutionStarted)).Data.(map[string]any)
+	require.Equal(t, taskID, start["task_id"])
+	execID := remoteid.ID(sid, started)
+	require.Equal(t, execID, start["exec_id"])
+	if queuedID != "" {
+		queued := client.next(t, "project", string(events.TaskThreadInputQueued)).Data.(map[string]any)
+		require.Equal(t, taskID, queued["task_id"])
+		require.Equal(t, remoteid.ID(sid, queuedID), queued["pending_input_id"])
+		require.Contains(t, queued["message"], message)
+	}
+	client.send(t, liveCommand{ID: "followup", Op: "task_snapshot", Mode: "execution", TaskID: taskID, ProjectID: projectID, ExecID: execID})
+	snapshot := client.next(t, "followup", "done").Data.(map[string]any)
+	require.Contains(t, snapshot["html"], execID)
+	require.Contains(t, snapshot["html"], message)
+	require.Contains(t, snapshot["html"], `id="task-thread-form-primary-action"`)
+}

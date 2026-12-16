@@ -267,7 +267,7 @@ var actSubmitReview = defineAction("review.submit", ownTaskRef[TaskRef], func(h 
 		return workDirErr.Error(), nil
 	}
 
-	if err := h.startStreamingResponse(streamingResponseParams{
+	if err := h.startDirectTaskFollowup(task, streamingResponseParams{
 		ExecID:                          exec.ID,
 		TaskID:                          taskID,
 		Message:                         reviewMessage,

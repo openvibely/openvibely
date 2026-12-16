@@ -80,7 +80,7 @@ func (h *Handler) StartChannelTaskRun(ctx context.Context, req service.ChannelTa
 	h.reactivateAchievedGoalForManualFollowup(ctx, req.TaskID, req.ReplyContext.Source, "")
 	agentDef := h.resolveTaskAgentDefinitionForTask(ctx, req.TaskID, req.AgentDefinition)
 	systemContext := combineContexts(combineContexts(req.SystemContext, h.taskGoalContext(ctx, req.TaskID, agentDef)), worktreeContext)
-	h.startStreamingResponse(streamingResponseParams{
+	h.startDirectTaskFollowup(task, streamingResponseParams{
 		ExecID:                          req.ExecID,
 		PrincipalID:                     channelRunPrincipalID(ctx),
 		TaskID:                          req.TaskID,

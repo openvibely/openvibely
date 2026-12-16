@@ -300,6 +300,21 @@ func (h *Handler) buildStreamingResponseActionRuntime(ctx context.Context, param
 	return runtime
 }
 
+// startDirectTaskFollowup announces an admitted turn to other open views
+// before the worker can stream. Queued turns are announced on promotion.
+func (h *Handler) startDirectTaskFollowup(task *models.Task, params streamingResponseParams) error {
+	if h.broadcaster != nil {
+		h.broadcaster.Publish(events.TaskEvent{
+			Type:      events.TaskThreadExecutionStarted,
+			ProjectID: task.ProjectID,
+			TaskID:    task.ID,
+			TaskName:  task.Title,
+			ExecID:    params.ExecID,
+		})
+	}
+	return h.startStreamingResponse(params)
+}
+
 func (h *Handler) startStreamingResponse(params streamingResponseParams) error {
 	if h.startStreamingResponseOverride != nil {
 		return h.startStreamingResponseOverride(params)
@@ -1427,19 +1442,31 @@ func steeringCleanupContext(ctx context.Context) context.Context {
 	return ctx
 }
 
+func (h *Handler) publishTaskInputQueued(input models.ThreadInput) {
+	if h.broadcaster != nil && input.TaskID != "" {
+		author := ""
+		if h.authEnabled() {
+			author = input.AuthorName
+			if strings.TrimSpace(author) == "" {
+				author = "User"
+			}
+		}
+		h.broadcaster.Publish(events.TaskEvent{
+			Type:           events.TaskThreadInputQueued,
+			AuthorName: author,
+			ProjectID:      input.ProjectID,
+			TaskID:         input.TaskID,
+			ExecID:         input.RunExecutionID,
+			Message:        input.Content,
+			PendingInputID: input.ID,
+			HasAttachments: input.AttachmentSessionID != "",
+		})
+	}
+}
+
 func (h *Handler) publishThreadInputQueuedEvents(inputs []models.ThreadInput) {
 	for _, input := range inputs {
-		if h.broadcaster != nil && input.TaskID != "" {
-			h.broadcaster.Publish(events.TaskEvent{
-				Type:           events.TaskThreadInputQueued,
-				ProjectID:      input.ProjectID,
-				TaskID:         input.TaskID,
-				ExecID:         input.RunExecutionID,
-				Message:        input.Content,
-				PendingInputID: input.ID,
-				HasAttachments: input.AttachmentSessionID != "",
-			})
-		}
+		h.publishTaskInputQueued(input)
 		if h.chatBroadcaster != nil && input.Scope == models.ThreadInputScopeChat {
 			h.publishChatEvent(events.ChatEvent{
 				Type:           events.ChatNewMessage,
@@ -1990,7 +2017,9 @@ func (h *Handler) cancelUnstartableQueuedInput(ctx context.Context, input models
 	if h.threadInputRepo == nil || input.ID == "" {
 		return
 	}
-	if _, err := h.threadInputRepo.CancelPending(ctx, input.ID); err != nil && !errors.Is(err, persistence.ErrInputNotPending) {
+	if cancelled, err := h.threadInputRepo.CancelPending(ctx, input.ID); err == nil {
+		h.publishThreadInputCancelledEvent(cancelled)
+	} else if !errors.Is(err, persistence.ErrInputNotPending) {
 		applog.Infof("[handler] cancelUnstartableQueuedInput input=%s error: %v", input.ID, err)
 	}
 }
@@ -4515,6 +4544,7 @@ func (h *Handler) admitTaskFollowup(ctx context.Context, req taskFollowupAdmissi
 			}
 			applog.Infof("[handler] %s task=%s input=%s active execution bind skipped: %v", logPrefix, task.ID, queued.ID, err)
 		}
+		h.publishTaskInputQueued(*queued)
 		if shouldPromote, promoteErr := h.shouldPromoteQueuedInput(ctx, task, queued); promoteErr != nil {
 			if req.FatalQueueCareError {
 				return nil, &taskFollowupAdmissionError{Op: taskFollowupAdmissionOpPromotionCheck, Err: promoteErr}
@@ -4545,6 +4575,7 @@ func (h *Handler) admitTaskFollowup(ctx context.Context, req taskFollowupAdmissi
 			}
 			applog.Infof("[handler] %s task=%s input=%s active execution bind skipped: %v", logPrefix, task.ID, queued.ID, err)
 		}
+		h.publishTaskInputQueued(*queued)
 		go h.PromoteQueuedTaskThreadInput(task.ID)
 		return &taskFollowupAdmissionResult{Queued: queued, Task: task}, nil
 	}

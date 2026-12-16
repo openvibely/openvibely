@@ -5822,6 +5822,11 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					if (navigateURL) {
 						toast.classList.add('cursor-pointer');
 						toast.addEventListener('click', function() {
+							if (/^https?:\/\//i.test(navigateURL)) {
+								window.openExternalURL(navigateURL);
+								dismissToast(toast);
+								return;
+							}
 							closeOpenModalsForToastNavigation();
 							window.openVibelyNavigate(navigateURL).catch(function(err) {
 								console.error('[toast] Failed to load toast target:', err);
