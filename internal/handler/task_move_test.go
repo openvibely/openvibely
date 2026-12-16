@@ -426,13 +426,13 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	require.NoError(t, os.MkdirAll(pending, 0700))
 	require.NoError(t, os.WriteFile(filepath.Join(pending, "cloud.txt"), []byte("local draft"), 0600))
 	rec = httptest.NewRecorder()
-	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/tasks/"+task.ID+"/thread", url.Values{"message": {"Continue on the cloud"}, "server_id": {sid}, "attachment_session_id": {session}}))
+	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/tasks/"+task.ID+"/thread", url.Values{"message": {"Continue on the cloud"}, "agent_id": {models.TaskModelAuto}, "server_id": {sid}, "attachment_session_id": {session}}))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Equal(t, "true", rec.Header().Get("X-Task-Handoff-Accepted"))
 	require.Equal(t, "/tasks/"+result.TaskID+"?tab=chat", rec.Header().Get("X-Task-Handoff-URL"))
 	retry := httptest.NewRecorder()
 	assertHandoffEvent(t, localEvents, events.TaskBoardUpdated, task.ID)
-	e.ServeHTTP(retry, serversRequest(http.MethodPost, "/tasks/"+task.ID+"/thread", url.Values{"message": {"Continue on the cloud"}, "server_id": {sid}}))
+	e.ServeHTTP(retry, serversRequest(http.MethodPost, "/tasks/"+task.ID+"/thread", url.Values{"message": {"Continue on the cloud"}, "server_id": {sid}, "agent_id": {models.TaskModelAuto}}))
 	require.Equal(t, http.StatusNotFound, retry.Code, retry.Body.String())
 	require.Empty(t, retry.Header().Get("X-Task-Handoff-Accepted"))
 	require.Eventually(t, func() bool { return mock.CallCount() == 1 }, 5*time.Second, 20*time.Millisecond)
@@ -471,6 +471,7 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	remoteTasks, err := owner.taskRepo.ListByProject(ctx, imported.ProjectID, "")
 	require.NoError(t, err)
 	require.Len(t, remoteTasks, 1)
+	require.Equal(t, models.TaskModelAuto, remoteTasks[0].ModelChoice())
 	// Switching back updates the original task and its original checkout.
 	h.SetGitHubService(&fakeGitHubService{cloneFn: func(context.Context, string, string) (string, string, error) {
 		t.Fatal("existing local repository should be reused")
@@ -686,11 +687,12 @@ func (rejectMoveExecution) CreateDirectTaskFollowupOrQueue(context.Context, *mod
 }
 
 func TestTaskMoveSingleSendFromRemoteToLocal(t *testing.T) {
-	t.Run("accepted", func(t *testing.T) { testTaskMoveSend(t, false) })
-	t.Run("retry transferred draft", func(t *testing.T) { testTaskMoveSend(t, true) })
+	t.Run("auto", func(t *testing.T) { testTaskMoveSend(t, false, true) })
+	t.Run("accepted", func(t *testing.T) { testTaskMoveSend(t, false, false) })
+	t.Run("retry transferred draft", func(t *testing.T) { testTaskMoveSend(t, true, false) })
 }
 
-func testTaskMoveSend(t *testing.T, reject bool) {
+func testTaskMoveSend(t *testing.T, reject, auto bool) {
 	hub := &remote.Hub{}
 	stores := remote.Wrap(teststores.New(t).Stores, &remote.Router{Hub: hub})
 	env := wireTestHandler(t, stores, testHandlerOptions{})
@@ -748,7 +750,10 @@ func testTaskMoveSend(t *testing.T, reject bool) {
 	require.Equal(t, "status:409", denied.Code)
 	release()
 	h.workerSvc = nil
-	agent := createAgent(t, h.llmConfigRepo)
+	choice := createAgent(t, h.llmConfigRepo).ID
+	if auto {
+		choice = models.TaskModelAuto
+	}
 	ws := service.NewWorktreeService(h.taskRepo, h.projectRepo, h.settingsRepo)
 	h.SetWorktreeService(ws)
 	h.llmSvc.SetWorktreeService(ws)
@@ -766,7 +771,7 @@ func testTaskMoveSend(t *testing.T, reject bool) {
 	endpoint := "/tasks/" + remoteid.ID(sid, task.ID) + "/thread"
 	session := generateSessionID()
 	pending := filepath.Join(uploadsDir, "chat", "pending", session)
-	form := url.Values{"message": {"Continue locally"}, "server_id": {"local"}, "agent_id": {agent.ID}, "attachment_session_id": {remoteid.ID(sid, session)}}
+	form := url.Values{"message": {"Continue locally"}, "server_id": {"local"}, "agent_id": {choice}, "attachment_session_id": {remoteid.ID(sid, session)}}
 	// A missing upload must not admit a follow-up or remove the source task.
 	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, endpoint, form))
@@ -799,7 +804,7 @@ func testTaskMoveSend(t *testing.T, reject bool) {
 		retrySession := rec.Header().Get("X-Task-Handoff-Session")
 		require.NotEmpty(t, retrySession)
 		dir := filepath.Join(uploadsDir, "chat", "pending", retrySession)
-		retry := url.Values{"message": {"Continue locally"}, "agent_id": {agent.ID}, "attachment_session_id": {retrySession}}
+		retry := url.Values{"message": {"Continue locally"}, "agent_id": {choice}, "attachment_session_id": {retrySession}}
 		for _, code := range []int{500, 200} {
 			data, err := os.ReadFile(filepath.Join(dir, "notes.txt"))
 			require.NoError(t, err)
@@ -831,6 +836,7 @@ func testTaskMoveSend(t *testing.T, reject bool) {
 	imported, err := h.taskRepo.GetByID(ctx, task.ID)
 	require.NoError(t, err)
 	require.Equal(t, localProject.ID, imported.ProjectID)
+	require.Equal(t, choice, imported.ModelChoice())
 	require.Equal(t, imported.WorktreePath, mock.LastCall().WorkDir)
 	select {
 	case prompt := <-historyPrompt:
@@ -878,7 +884,7 @@ func testTaskMoveSend(t *testing.T, reject bool) {
 	}
 	// Retrying the old transport address never admits the prompt twice.
 	rec = httptest.NewRecorder()
-	e.ServeHTTP(rec, serversRequest(http.MethodPost, endpoint, url.Values{"message": {"Continue locally"}, "server_id": {"local"}, "agent_id": {agent.ID}}))
+	e.ServeHTTP(rec, serversRequest(http.MethodPost, endpoint, url.Values{"message": {"Continue locally"}, "server_id": {"local"}, "agent_id": {choice}}))
 	require.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
 	require.Empty(t, rec.Header().Get("X-Task-Handoff-Accepted"))
 	turns, err = h.execRepo.ListByTaskChronological(ctx, task.ID)
