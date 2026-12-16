@@ -30,6 +30,8 @@ var ErrActiveLaneLifecycleRouted = errors.New("task activation was routed to its
 var ErrTaskCancellationSuperseded = errors.New("task cancellation was superseded by a newer run")
 
 type TaskService struct {
+	agentSavedHook                    func(*models.Agent)
+	taskChainChangedHook              func(*models.Task)
 	taskInputQueuedHook               func(models.ThreadInput)
 	reserveBulkDeletion               func(string) (func(), bool)
 	videoThumbnails                   filecontent.VideoThumbnails
@@ -145,6 +147,20 @@ func (s *TaskService) submitActivatedTask(ctx context.Context, task models.Task,
 		return errors.New("worker service unavailable")
 	}
 	return s.workerSvc.SubmitAs(ctx, task)
+}
+
+func (s *TaskService) SetAgentSavedHook(hook func(*models.Agent)) {
+	s.agentSavedHook = hook
+}
+
+func (s *TaskService) notifyAgentSaved(agent *models.Agent) {
+	if s != nil && s.agentSavedHook != nil {
+		s.agentSavedHook(agent)
+	}
+}
+
+func (s *TaskService) SetTaskChainChangedHook(hook func(*models.Task)) {
+	s.taskChainChangedHook = hook
 }
 
 func (s *TaskService) SetTaskInputQueuedHook(hook func(models.ThreadInput)) {

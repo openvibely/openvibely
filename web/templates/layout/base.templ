@@ -323,6 +323,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 				var preview = row && row.querySelector('[data-pending-input-content]');
 				if (!preview) return;
 				var inputID = row.getAttribute('data-thread-input-id');
+				var chatEdit = !!row.closest('#chat-page-root');
                 var bytes = new Uint8Array(16);
                 crypto.getRandomValues(bytes);
                 var editToken = Array.from(bytes, function(b) { return b.toString(16).padStart(2, '0'); }).join('');
@@ -347,7 +348,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
                         return await Promise.race([
                             fetch(url, Object.assign({}, options, {signal: controller.signal})).then(async function(response) {
                                 var permissionDenied = response.status === 403 && response.headers.get('X-OpenVibely-Permission-Denied') === 'true';
-                                if (readJSON && !permissionDenied) response.editorBody = await response.json();
+                                if (readJSON && response.status !== 204 && !permissionDenied) response.editorBody = await response.json();
                                 return response;
                             }),
                             new Promise(function(resolve, reject) {
@@ -517,6 +518,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
                     saveUncertain = true;
 					try {
 						var response = await timedFetch('/thread-inputs/' + encodeURIComponent(inputID) + '/edit' + projectQuery, {
+							headers: chatEdit ? {'X-OpenVibely-Live-Save':'chat'} : {},
 							method: 'POST', body: new URLSearchParams({content: textarea.value, resume: "true", edit_token: editToken})
 						}, true);
 						var result = response.editorBody;
@@ -525,7 +527,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 						if (!response.ok) throw new Error(result.message || 'Failed to edit message');
 						var currentRow = document.getElementById('thread-input-' + inputID);
 						var currentPreview = currentRow && currentRow.querySelector('[data-pending-input-content]');
-						if (currentPreview) {
+						if (response.status !== 204 && currentPreview) {
 							window.setPendingInputPreview(currentPreview, result.content);
 							currentRow.dispatchEvent(new Event('pending-input-edited', {bubbles: true}));
 						}
@@ -6675,7 +6677,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 								retry.addEventListener('click', function() {
 									if (!isCurrent(state) || state.loading) return;
 									var failedPage = state.failedPage === null ? state.nextPage : state.failedPage;
-									requestPage(state, failedPage, state.failedReplace);
+									requestPage(state, failedPage, state.failedReplace, state.failedRefreshWindow);
 								});
 							}
 						}
@@ -7035,7 +7037,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 								sortLoadedCardsByName(state);
 								return incomingCards.length;						}
 
-						function requestPage(state, page, replace) {
+						function requestPage(state, page, replace, refreshWindow) {
 							if (!isCurrent(state) || state.loading) return;
 							if (!replace && (!state.hasMore || page !== state.nextPage || state.requestedPages[page])) return;
 							state.requestedPages[page] = true;
@@ -7059,6 +7061,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 								delete state.requestedPages[page];
 								state.failedPage = page;
 								state.failedReplace = replace;
+								state.failedRefreshWindow = refreshWindow;
 									state.hasMore = true;
 									setStatus(state, 'error');
 									disconnectTrigger(state);
@@ -7082,6 +7085,11 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 								credentials: 'same-origin',
 								headers: {'HX-Request': 'true', 'Accept': 'text/html'}
 							};
+							if (refreshWindow) {
+								url.searchParams.set('card_window', '1');
+								url.searchParams.set('page_size', String(Math.max(state.pageSize, cardsFor(state.list, state.root).length)));
+								options.headers['X-OpenVibely-Live-Refresh'] = refreshWindow;
+							}
 							if (controller) options.signal = controller.signal;
 							window.fetch(url.toString(), options).then(function(response) {
 								if (!response.ok) throw new Error('paged card request failed');
@@ -7104,7 +7112,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 									}
 									if (typeof window.refreshCardSearches === 'function') window.refreshCardSearches(state.root);
 									if (typeof state.root._openVibelyInstallSelectionCards === 'function') state.root._openVibelyInstallSelectionCards();
-									state.nextPage = page + 1;
+									state.nextPage = refreshWindow ? Math.max(1, Math.ceil(received / state.pageSize)) : page + 1;
 									state.nextOffset = replace ? received : state.nextOffset + received;
  state.cursor = payload.cursor;
 									state.hasMore = payload.header === null ? received >= state.pageSize : payload.header === 'true';
@@ -7127,6 +7135,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 								delete state.requestedPages[page];
 								state.failedPage = page;
 								state.failedReplace = replace;
+								state.failedRefreshWindow = refreshWindow;
 									state.hasMore = true;
 									setStatus(state, 'error');
 									disconnectTrigger(state);
@@ -7176,6 +7185,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 							state.generation++;
 							if (state.controller) state.controller.abort();
 							if (state.searchTimer) clearTimeout(state.searchTimer);
+							clearTimeout(state.liveTimer);
 							disconnectTrigger(state);
 							state.loading = false;
 						}
@@ -7236,6 +7246,22 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 							}
 						}
 
+						// Coalesce live changes and replace only cards, keeping the open editor intact.
+						window.refreshLiveAgents = function() {
+							var root = document.getElementById('agents-container');
+							var state = root?._openVibelyCardPaginationState;
+							if (!state) return;
+							clearTimeout(state.liveTimer);
+							state.liveTimer = setTimeout(function() {
+								if (!isCurrent(state)) return;
+								state.replaceSnapshot = captureReplacementState(state);
+								state.generation++;
+								if (state.controller) state.controller.abort();
+								state.loading = false;
+								state.requestedPages = Object.create(null);
+								requestPage(state, 0, true, 'agents');
+							}, 100);
+						};
 						window.refreshCardPagination = function(scope) {
 							initRoots(scope || document, false);
 						};

@@ -113,6 +113,7 @@ var actAgentSave = defineAction("agent.save", func(h *Handler, ctx context.Conte
 		return agentSaveResult{}, err
 	}
 	if protected {
+		h.publishAgentChanges(agent)
 		return agentSaveResult{ID: agent.ID}, nil
 	}
 	project := a.ProjectID
@@ -140,6 +141,7 @@ var actAgentSave = defineAction("agent.save", func(h *Handler, ctx context.Conte
 		}
 		return agentSaveResult{}, err
 	}
+	h.publishAgentChanges(agent)
 	return agentSaveResult{ID: agent.ID}, nil
 })
 
@@ -170,7 +172,7 @@ func (h *Handler) saveRemoteAgent(c echo.Context, id string) (bool, error) {
 	if _, err := actAgentSave(h, c.Request().Context(), a); err != nil {
 		return true, err
 	}
-	return true, h.ListAgents(c)
+	return true, h.agentSaveResponse(c)
 }
 
 type agentMaintainArgs struct {

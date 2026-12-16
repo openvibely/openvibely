@@ -586,6 +586,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 					const projectSelector = document.getElementById('project-selector');
 					let liveSSEHasConnected = false;
                     window.addEventListener('sse-live-connected', function(event) {
+                        if (event.detail?.reconnected || event.detail?.reconciliation) window.refreshLiveAgents?.();
                         if(event.detail?.reconciliation)document.body.dispatchEvent(new CustomEvent('accountUsageUpdated'));
                     });
 
@@ -736,7 +737,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
  window.dispatchEvent(new CustomEvent('plugin-page-updated', {detail: data}));
                                     return;
                                 }
-                                if (eventType === 'task_files_changed' || eventType === 'skill_dependency_progress' || eventType === 'skill_dependency_approval' || eventType === 'task_deleted' || eventType === 'task_board_updated' || eventType === 'task_status_changed' || eventType === 'task_category_changed' || eventType === 'task_thread_execution_started' || eventType === 'task_thread_execution_running' || eventType === 'task_lifecycle_execution_changed' || eventType === 'task_thread_input_applied' || eventType === 'task_thread_input_queued' || eventType === 'task_thread_input_steered' || eventType === 'task_thread_input_edited' || eventType === 'task_thread_input_cancelled' || eventType === 'task_goal_updated' || eventType === 'task_goal_paused' || eventType === 'task_goal_resumed' || eventType === 'task_goal_cleared' || eventType === 'task_goal_evaluated' || eventType === 'task_goal_followup_queued' || eventType === 'alert_created' || eventType.indexOf('automation_') === 0) {
+                                if (eventType === 'task_files_changed' || eventType === 'skill_dependency_progress' || eventType === 'skill_dependency_approval' || eventType === 'task_deleted' || eventType === 'task_board_updated' || eventType === 'task_status_changed' || eventType === 'task_category_changed' || eventType === 'task_thread_execution_started' || eventType === 'task_thread_execution_running' || eventType === 'task_lifecycle_execution_changed' || eventType === 'task_thread_input_applied' || eventType === 'task_thread_input_queued' || eventType === 'task_thread_input_steered' || eventType === 'task_thread_input_edited' || eventType === 'task_thread_input_cancelled' || eventType === 'task_reviews_changed' || eventType === 'task_chain_changed' || eventType === 'task_schedule_changed' || eventType === 'task_goal_updated' || eventType === 'task_goal_paused' || eventType === 'task_goal_resumed' || eventType === 'task_goal_cleared' || eventType === 'task_goal_evaluated' || eventType === 'task_goal_followup_queued' || eventType === 'alert_created' || eventType.indexOf('automation_') === 0) {
 								window._tabVisibility.dispatchSSEEvent('sse-task-event', data);
 								if (eventType.indexOf('automation_') === 0) {
 									window._tabVisibility.dispatchSSEEvent('sse-automation-event', data);
@@ -779,7 +780,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 									return;
 								}
 
-							if (eventType === 'chat_new_message' || eventType === 'chat_response_done' || eventType === 'chat_turn_steered' || eventType === 'chat_thread_input_applied' || eventType === 'chat_thread_input_cancelled' || eventType === 'chat_user_input_requested' || eventType === 'chat_user_input_resolved' || eventType === 'mixture_progress') {
+							if (eventType === 'chat_new_message' || eventType === 'chat_response_done' || eventType === 'chat_turn_steered' || eventType === 'chat_thread_input_applied' || eventType === 'chat_thread_input_edited' || eventType === 'chat_thread_input_cancelled' || eventType === 'chat_user_input_requested' || eventType === 'chat_user_input_resolved' || eventType === 'chat_history_cleared' || eventType === 'mixture_progress') {
 								window._tabVisibility.dispatchSSEEvent('sse-chat-live-event', data);
 								if (eventType === 'mixture_progress') {
 									window._tabVisibility.dispatchSSEEvent('sse-task-event', data);
@@ -818,6 +819,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 									console.error('[SSE-Live] Connection error:', err);
 								},
 								listeners: {
+                                    'agents_changed': function() { window.refreshLiveAgents?.(); },
                                     'plugin_pages_changed': handleLiveEvent,
                                     'task_merged': handleLiveEvent,
                                 'task_deleted': handleLiveEvent,
@@ -835,6 +837,9 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 									'task_thread_input_steered': handleLiveEvent,
 									'task_thread_input_edited': handleLiveEvent,
 									'task_thread_input_cancelled': handleLiveEvent,
+									'task_reviews_changed': handleLiveEvent,
+									'task_chain_changed': handleLiveEvent,
+									'task_schedule_changed': handleLiveEvent,
 									'task_goal_updated': handleLiveEvent,
 									'task_goal_paused': handleLiveEvent,
 									'task_goal_resumed': handleLiveEvent,
@@ -848,10 +853,12 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 									'automation_work_item_updated': handleLiveEvent,
 									'automation_transition_created': handleLiveEvent,
 									'automation_resource_linked': handleLiveEvent,
+									'chat_history_cleared': handleLiveEvent,
 									'chat_new_message': handleLiveEvent,
 									'chat_response_done': handleLiveEvent,
 									'chat_turn_steered': handleLiveEvent,
 									'chat_thread_input_applied': handleLiveEvent,
+									'chat_thread_input_edited': handleLiveEvent,
 									'chat_thread_input_cancelled': handleLiveEvent,
 									'chat_user_input_requested': handleLiveEvent,
 									'chat_user_input_resolved': handleLiveEvent,

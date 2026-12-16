@@ -195,6 +195,9 @@ const (
 	TaskOriginSystemAgent = "system_agent"
 )
 
+// BoardPromptPreviewCodePoints bounds prompts sent to board subscribers.
+const BoardPromptPreviewCodePoints = 300
+
 type Task struct {
 	// BoardRevision orders board reads at the owning server. Carried by remote store RPC only.
 	BoardExecutionID         string       `json:"-"`

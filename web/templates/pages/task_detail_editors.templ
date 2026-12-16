@@ -121,6 +121,7 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
  (function() {
   var root = document.getElementById('task-detail-content');
   var picker = root.querySelector('#task-property-picker'), dialog = root.querySelector('#task-detail-text-editor');
+  var promptPreview = false;
   var current = null, field = '', busy = false;
   var search = picker.querySelector('.ov-menu-search input');
   var createTag = picker.querySelector('[data-custom-tag]');
@@ -228,9 +229,12 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
   async function save(name, value, action) {
    var path = name === 'goal' ? '/goal' + (action ? '/' + action : '') : '/details/property';
    var body = new URLSearchParams(name === 'goal' ? {goal:value} : {field:name,value:value});
-   var response = await fetch('/tasks/' + encodeURIComponent(taskID) + path + '?project_id=' + encodeURIComponent(projectID), {method:name === 'goal' ? 'POST' : 'PATCH',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body});
+   var headers = {'Content-Type':'application/x-www-form-urlencoded'};
+   if (name === 'goal') headers['X-OpenVibely-Live-Save'] = 'goal';
+   var response = await fetch('/tasks/' + encodeURIComponent(taskID) + path + '?project_id=' + encodeURIComponent(projectID), {method:name === 'goal' ? 'POST' : 'PATCH',headers:headers,body:body});
    if (await window.openVibelyPermissionErrors?.fetch(response)) { var denied = new Error('Permission denied'); denied.toastOnly = true; throw denied; }
    if (!response.ok) { var error = await response.text(); try { error = JSON.parse(error).message || error; } catch (_) {} throw new Error(error); }
+   if (response.status === 204) return;
    var editInput = root.querySelector('#task-detail-edit [name="' + name + '"]');
    if (editInput) editInput.value = value;
    // Inspector rows are owned by the task feed, including updates deferred during this save.
@@ -313,6 +317,18 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    }
    var editor = event.target.closest('[data-detail-editor]');
    if (!editor) return;
+   // Edits beyond the board preview can leave that preview identical.
+   if (editor.dataset.detailEditor === 'prompt' && promptPreview) {
+    busy = true;
+    try {
+     var snapshot = await window.openVibelyLive.taskSnapshot(root, 'prompt');
+     if (!editor.isConnected) return;
+     editor.dataset.value = snapshot.prompt || '';
+    } catch (error) {
+     if (editor.isConnected) window.showToast?.('Could not load the full prompt. Please try again.', 'error');
+     return;
+    } finally { busy = false; flushMetrics(); }
+   }
    current = editor; field = editor.dataset.detailEditor;
    dialog.querySelector('[data-editor-title]').textContent = field === 'goal' ? 'Goal' : 'Prompt';
    dialog.querySelector('textarea').value = editor.dataset.value || '';
@@ -382,6 +398,15 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    }
    apply('category', task.category, task.category);
    apply('priority', task.priority, ['', 'Low', 'Normal', 'High', 'Urgent'][task.priority] || 'Normal');
+   var prompt = root.querySelector('#task-prompt-panel [data-detail-editor="prompt"]');
+   if (prompt && typeof task.prompt_preview === 'boolean') {
+    promptPreview = task.prompt_preview;
+    // Update the next edit without touching an open dialog's draft.
+    if (!promptPreview) prompt.dataset.value = task.prompt;
+   }
+   root.querySelectorAll('#task-auto-merge-panel [data-auto-merge-toggle]').forEach(function(input) {
+    if (typeof task[input.name] === 'boolean') input.checked = task[input.name];
+   });
    var model = task.model_id || '';
    var modelLabel = !model ? 'Auto' : model === 'default' ? 'Default' : task.model || 'Unknown model';
    var modelRow = metrics.querySelector('[data-detail-property="agent_id"]');

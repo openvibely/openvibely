@@ -2942,6 +2942,12 @@ func (f chainForm) config(task *models.Task) (*models.ChainConfiguration, error)
 	return config, nil
 }
 
+func (h *Handler) publishTaskChainChanged(task *models.Task) {
+	if h.broadcaster != nil {
+		h.broadcaster.Publish(events.TaskEvent{Type: events.TaskChainChanged, ProjectID: task.ProjectID, TaskID: task.ID})
+	}
+}
+
 func (h *Handler) UpdateTaskChainConfig(c echo.Context) error {
 	taskID := c.Param("taskId")
 	applog.Infof("[handler] UpdateTaskChainConfig id=%s", taskID)
@@ -2992,6 +2998,8 @@ var actTaskChain = defineAction("task.chain", ownTaskRef[taskChainArgs], func(h 
 		applog.Infof("[handler] UpdateTaskChainConfig error updating task: %v", err)
 		return nil, err
 	}
+
+	h.publishTaskChainChanged(task)
 
 	// Keep a blocked child visible on the board while the chain is enabled.
 	if enabled {

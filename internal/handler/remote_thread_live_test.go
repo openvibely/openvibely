@@ -10,8 +10,10 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
 
@@ -156,4 +158,133 @@ func testRemoteDirectFollowup(t *testing.T, source string) {
 	require.Contains(t, snapshot["html"], execID)
 	require.Contains(t, snapshot["html"], message)
 	require.Contains(t, snapshot["html"], `id="task-thread-form-primary-action"`)
+}
+
+func TestRemoteOpenTaskPanelChanges(t *testing.T) {
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	b := events.NewBroadcaster()
+	srv, _, owner := fakeRemoteOV(t, "secret", teststores.WithBroadcaster(b))
+	owner.broadcaster = b
+	owner.SetTaskGoalService(service.NewTaskGoalService(owner.remoteExecutor.Stores.TaskGoals, owner.taskRepo, b))
+	project := &models.Project{Name: "Panel project"}
+	require.NoError(t, owner.projectSvc.Create(ctx, project))
+	task := createTask(t, owner, project.ID, "Panel task", func(task *models.Task) { task.Category = models.CategoryBacklog })
+	hub := &remote.Hub{}
+	stores := remote.Wrap(teststores.New(t).Stores, &remote.Router{Hub: hub})
+	env := wireTestHandler(t, stores, testHandlerOptions{broadcaster: events.NewBroadcaster(), taskGoals: true})
+	env.Handler.SetReviewCommentRepo(stores.ReviewComments)
+	env.Handler.SetRemote(hub, nil)
+	hub.OnTask = env.Handler.broadcaster.Publish
+	t.Cleanup(hub.Shutdown)
+	rec := httptest.NewRecorder()
+	env.Echo.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Owner"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Eventually(t, func() bool { return b.SubscriberCount() > 0 }, 5*time.Second, 20*time.Millisecond)
+	sid := savedServerID(t, env.Handler)
+	taskID, projectID := remoteid.ID(sid, task.ID), remoteid.ID(sid, project.ID)
+	server := httptest.NewServer(env.Echo)
+	t.Cleanup(server.Close)
+	client := dialLive(t, server.URL)
+	client.send(t, liveCommand{Op: "live", ID: "project", ProjectID: projectID, TaskState: true})
+	client.next(t, "project", "subscribed")
+	check := func(event events.TaskEventType, mode, expected string) {
+		t.Helper()
+		frame := client.next(t, "project", string(event)).Data.(map[string]any)
+		require.Equal(t, taskID, frame["task_id"])
+		client.send(t, liveCommand{ID: mode, Op: "task_snapshot", Mode: mode, TaskID: taskID, ProjectID: projectID})
+		require.Contains(t, client.next(t, mode, "done").Data.(map[string]any)["html"], expected)
+	}
+	_, err := owner.taskGoalSvc.SetGoal(ctx, task.ID, "Shared objective", service.GoalOptions{Actor: "user"})
+	require.NoError(t, err)
+	check(events.TaskGoalUpdated, "goal", "Shared objective")
+	_, err = actTaskChain(owner, ctx, taskChainArgs{TaskRef: TaskRef{TaskID: task.ID}, Form: chainForm{Enabled: true, Trigger: "on_completion"}})
+	require.NoError(t, err)
+	check(events.TaskChainChanged, "chain", `data-configured="true"`)
+	schedule := &models.Schedule{TaskID: task.ID, RunAt: time.Now().Add(time.Hour), RepeatType: models.RepeatOnce, RepeatInterval: 1, Enabled: true}
+	require.NoError(t, owner.scheduleRepo.Create(ctx, schedule))
+	check(events.TaskScheduleChanged, "schedule", remoteid.ID(sid, schedule.ID))
+	reviews := owner.remoteExecutor.Stores.ReviewComments
+	comment := &models.ReviewComment{TaskID: task.ID, FilePath: "main.go", LineNumber: 1, LineType: "new", CommentText: "Original review", ReviewedBy: "user"}
+	require.NoError(t, reviews.Create(ctx, comment))
+	check(events.TaskReviewsChanged, "reviews", remoteid.ID(sid, comment.ID))
+	require.NoError(t, reviews.UpdateTextForProject(ctx, project.ID, comment.ID, "Updated review"))
+	check(events.TaskReviewsChanged, "reviews", "Updated review")
+	require.NoError(t, reviews.DeleteForProject(ctx, project.ID, comment.ID))
+	check(events.TaskReviewsChanged, "reviews", `data-comment-count="0"`)
+}
+
+func TestRemoteAgentChanges(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	b := events.NewBroadcaster()
+	srv, _, owner := fakeRemoteOV(t, "secret", teststores.WithBroadcaster(b))
+	owner.broadcaster = b
+	owner.SetAgentRepo(owner.remoteExecutor.Stores.Agents)
+	owner.SetAgentSkillRoot(t.TempDir())
+	project := &models.Project{Name: "Agent project", RepoPath: t.TempDir()}
+	require.NoError(t, owner.projectSvc.Create(ctx, project))
+
+	hub := &remote.Hub{}
+	stores := remote.Wrap(teststores.New(t).Stores, &remote.Router{Hub: hub})
+	env := wireTestHandler(t, stores, testHandlerOptions{broadcaster: events.NewBroadcaster()})
+	env.Handler.SetAgentRepo(stores.Agents)
+	env.Handler.SetRemote(hub, nil)
+	hub.OnTask = env.Handler.broadcaster.Publish
+	t.Cleanup(hub.Shutdown)
+	rec := httptest.NewRecorder()
+	env.Echo.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Owner"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Eventually(t, func() bool { return b.SubscriberCount() > 0 }, 5*time.Second, 20*time.Millisecond)
+	sid := savedServerID(t, env.Handler)
+	projectID := remoteid.ID(sid, project.ID)
+	server := httptest.NewServer(env.Echo)
+	t.Cleanup(server.Close)
+	client := dialLive(t, server.URL)
+	client.send(t, liveCommand{Op: "live", ID: "project", ProjectID: projectID, TaskState: true})
+	client.next(t, "project", "subscribed")
+	check := func() {
+		t.Helper()
+		data := client.next(t, "project", string(events.AgentsChanged)).Data.(map[string]any)
+		require.Equal(t, projectID, data["project_id"])
+	}
+	args := agentSaveArgs{ProjectID: project.ID, AgentProjectID: project.ID, Model: "inherit", Values: url.Values{"name": {"Shared Agent"}, "scope": {"project"}, "system_prompt": {"Test"}, "tools_json": {`["Read"]`}, "plugins_json": {"[]"}, "skills_json": {"[]"}, "mcp_servers_json": {"[]"}}}
+	created, err := actAgentSave(owner, ctx, args)
+	require.NoError(t, err)
+	check()
+	args.ID = created.ID
+	args.Values.Set("description", "New description")
+	_, err = actAgentSave(owner, ctx, args)
+	require.NoError(t, err)
+	check()
+	require.NoError(t, owner.deleteAgents(ctx, project.ID, []string{created.ID}, false))
+	check()
+}
+
+func TestAgentChangeAudience(t *testing.T) {
+	b := events.NewBroadcaster()
+	h := &Handler{broadcaster: b}
+	first, err := b.SubscribeTaskView("first")
+	require.NoError(t, err)
+	defer b.Unsubscribe(first)
+	second, err := b.SubscribeTaskView("second")
+	require.NoError(t, err)
+	defer b.Unsubscribe(second)
+	project := &models.Agent{Scope: models.AgentScopeProject, ProjectID: "first"}
+	h.publishAgentChanges(project, project)
+	require.Len(t, first, 1)
+	require.Equal(t, events.TaskEvent{Type: events.AgentsChanged, ProjectID: "first"}, <-first)
+	require.Empty(t, second)
+	h.publishAgentChanges(&models.Agent{Scope: models.AgentScopeGlobal})
+	for _, sub := range []events.Subscriber{first, second} {
+		require.Len(t, sub, 1)
+		require.Equal(t, events.TaskEvent{Type: events.AgentsChanged}, <-sub)
+	}
+
+	// A project agent becoming global must still invalidate the former owner's peer views.
+	h.publishAgentChanges(project, &models.Agent{Scope: models.AgentScopeGlobal})
+	require.Len(t, first, 2)
+	require.Equal(t, events.TaskEvent{Type: events.AgentsChanged}, <-first)
+	require.Equal(t, events.TaskEvent{Type: events.AgentsChanged, ProjectID: "first"}, <-first)
+	require.Len(t, second, 1)
+	require.Equal(t, events.TaskEvent{Type: events.AgentsChanged}, <-second)
 }

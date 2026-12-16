@@ -495,11 +495,8 @@ func TestChatContent_LiveSteeringRowsAreCancelable(t *testing.T) {
 	if !strings.Contains(branch, "refreshChatPendingInputs();") || !strings.Contains(branch, "data-input-mode') === 'steering'") {
 		t.Fatal("live steering events must replace stale queued rows without duplicating existing steering rows")
 	}
-	if !strings.Contains(branch, "window._chatQueuedSteerInFlight[data.exec_id]") {
-		t.Fatal("same-tab queued-to-steer live events must not remove the local HTMX swap target")
-	}
-	if !strings.Contains(content, "window._chatDirectSteerInFlight = true") || !strings.Contains(branch, "window._chatDirectSteerInFlight") {
-		t.Fatal("same-tab direct steering live events must not duplicate the local HTMX steering row")
+	if !strings.Contains(branch, "data.pending_input_id || data.exec_id") {
+		t.Fatal("steering rows must accept both current and legacy message ids")
 	}
 	if strings.Contains(branch, "document.createElement") || strings.Contains(content, "createPendingAttachmentBadge") {
 		t.Fatal("live pending rows must use the shared server fragment")

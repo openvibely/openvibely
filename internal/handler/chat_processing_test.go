@@ -8965,6 +8965,10 @@ func TestQueuedFailedRetryPreservesSourceAndExcludesItOnPromotion(t *testing.T) 
 	})
 	require.NoError(t, h.taskRepo.UpdateStatus(ctx, task.ID, models.StatusQueued))
 
+	h.broadcaster = events.NewBroadcaster()
+	sub, err := h.broadcaster.SubscribeProject(project.ID)
+	require.NoError(t, err)
+	defer h.broadcaster.Unsubscribe(sub)
 	handled, err := h.RetryLatestFailedTaskThreadFollowup(ctx, task.ID)
 	require.NoError(t, err)
 	require.True(t, handled)
@@ -8972,6 +8976,12 @@ func TestQueuedFailedRetryPreservesSourceAndExcludesItOnPromotion(t *testing.T) 
 	require.NoError(t, err)
 	require.NotNil(t, queued)
 	require.Equal(t, failed.ID, queued.RetrySourceExecutionID)
+	require.Len(t, sub, 1)
+	event := <-sub
+	require.Equal(t, events.TaskThreadInputQueued, event.Type)
+	require.Equal(t, task.ID, event.TaskID)
+	require.Equal(t, queued.ID, event.PendingInputID)
+	require.Equal(t, failed.PromptSent, event.Message)
 
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "ok"

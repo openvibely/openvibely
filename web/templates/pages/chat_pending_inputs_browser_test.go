@@ -130,14 +130,15 @@ func TestBrowserFunctional_ChatLivePendingInputsUseSharedFragment(t *testing.T) 
    __deferredPending.pop()(); await __wait(10);
    __deferredPending.pop()(); await __wait(10);
    check(document.querySelector('[data-pending-input-content]').textContent.startsWith('Revised'), 'stale refresh overwrote edit');
-   // A local send/steer suppresses its SSE and must supersede an older snapshot.
+   // Legacy HTTP fallback waits for the local mutation before reconciling.
    for (var mutation of ['send', 'direct-steer', 'queued-steer']) {
     __pendingPhase = 'queued-false';
     htmx.swap(document.getElementById('pending-thread-inputs'), __pendingSnapshots[__pendingPhase], {swapStyle:'outerHTML', settleDelay:0});
     emit('older-'+mutation, 'queued');
     var trigger = mutation === 'queued-steer' ? document.querySelector('[hx-post="/chat/queued/queued-false/steer"]') : form;
     if (mutation === 'direct-steer') form.setAttribute('data-submit-intent', 'steer');
-    var xhr = new EventTarget();
+    var xhr = new XMLHttpRequest();
+    xhr.open("POST", "/chat/steer");
     trigger.dispatchEvent(new CustomEvent('htmx:beforeRequest', {bubbles:true, detail:{elt:trigger, xhr:xhr}}));
     var localMode = mutation === 'send' ? 'queued' : 'steering';
     var localID = localMode+'-true';

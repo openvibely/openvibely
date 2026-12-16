@@ -23,6 +23,7 @@ import (
 	"github.com/openvibely/openvibely/internal/agentplugins"
 	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/cardcursor"
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/httpretry"
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/mcpconfig"
@@ -590,6 +591,7 @@ func (h *Handler) enablePluginForAgent(ctx context.Context, agentID, pluginID st
 	if err := h.agentRepo.Update(ctx, agent); err != nil {
 		return fmt.Errorf("update agent plugins: %w", err)
 	}
+	h.publishAgentChanges(agent)
 	return nil
 }
 
@@ -1648,10 +1650,43 @@ func (h *Handler) materializeDBAgentsInPages(c echo.Context) error {
 	return nil
 }
 
+func (h *Handler) publishAgentChanges(agents ...*models.Agent) {
+	if h.broadcaster == nil {
+		return
+	}
+	projects := make(map[string]struct{})
+	global := false
+	for _, agent := range agents {
+		if agent.Scope != models.AgentScopeProject {
+			global = true
+			continue
+		}
+		if agent.ProjectID != "" {
+			projects[agent.ProjectID] = struct{}{}
+		}
+	}
+	// Peers only receive project events, including on scope changes and mixed deletes.
+	if global {
+		h.broadcaster.PublishGlobalAgentsChanged()
+	}
+	for projectID := range projects {
+		h.broadcaster.Publish(events.TaskEvent{Type: events.AgentsChanged, ProjectID: projectID})
+	}
+}
+
+// A live client's agents_changed refresh may already contain newer cards.
+func (h *Handler) agentSaveResponse(c echo.Context) error {
+	if h.broadcaster != nil && c.Request().Header.Get("X-OpenVibely-Live-Save") == "agents" {
+		return c.NoContent(http.StatusNoContent)
+	}
+	return h.ListAgents(c)
+}
+
 func (h *Handler) ListAgents(c echo.Context) error {
 	// applog.Debugf("[handler] ListAgents requested htmx=%v", isHTMX(c))
 
-	if h.agentLibraryMaintenanceSvc != nil {
+	liveRefresh := c.Request().Header.Get("X-OpenVibely-Live-Refresh") == "agents"
+	if !liveRefresh && h.agentLibraryMaintenanceSvc != nil {
 		projectID := ""
 		projectRoot := ""
 		if resolvedProjectID, err := h.getCurrentProjectID(c); err == nil && resolvedProjectID != "" && c.QueryParam("scope") != "global" {
@@ -1697,7 +1732,7 @@ func (h *Handler) ListAgents(c echo.Context) error {
 		}
 	}
 	page := h.parseCardPageRequest(c)
-	if page.Page == 0 && page.Search == "" {
+	if !liveRefresh && page.Page == 0 && page.Search == "" {
 		if err := h.materializeDBAgentsInPages(c); err != nil {
 			applog.Infof("[handler] ListAgents maintenance list warning: %v", err)
 		}
@@ -1845,7 +1880,8 @@ func (h *Handler) CreateAgent(c echo.Context) error {
 		return rollback(err)
 	}
 
-	return h.ListAgents(c)
+	h.publishAgentChanges(&agent)
+	return h.agentSaveResponse(c)
 }
 
 func protectedSystemAgentLockedFieldsChanged(existing, candidate *models.Agent) bool {
@@ -1950,6 +1986,7 @@ func (h *Handler) UpdateAgent(c echo.Context) error {
 	if err := h.ensureAgentProjectAccess(c, existing); err != nil {
 		return err
 	}
+	previous := *existing
 	if existing.GeneratedStatus == models.AgentStatusProtected {
 		candidate := *existing
 		modelPickerOptions, err := h.llmConfigRepo.ListPickerOptions(c.Request().Context())
@@ -1988,7 +2025,8 @@ func (h *Handler) UpdateAgent(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 	}
 	if existing.GeneratedStatus == models.AgentStatusProtected {
-		return h.ListAgents(c)
+		h.publishAgentChanges(&previous, existing)
+		return h.agentSaveResponse(c)
 	}
 	if err := h.saveAgentLifecycleHooksFromForm(c, existing.ID); err != nil {
 		return err
@@ -2000,7 +2038,8 @@ func (h *Handler) UpdateAgent(c echo.Context) error {
 		return err
 	}
 
-	return h.ListAgents(c)
+	h.publishAgentChanges(&previous, existing)
+	return h.agentSaveResponse(c)
 }
 
 func (h *Handler) DeleteAgentsBulk(c echo.Context) error {
@@ -2026,7 +2065,7 @@ func (h *Handler) DeleteAgent(c echo.Context) error {
 		if err := h.deleteManagedAgents(c, []string{id}); err != nil {
 			return err
 		}
-		return h.ListAgents(c)
+		return h.agentSaveResponse(c)
 	}
 
 	if h.agentRepo == nil {
@@ -2086,7 +2125,8 @@ func (h *Handler) DeleteAgent(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 	}
 
-	return h.ListAgents(c)
+	h.publishAgentChanges(agent)
+	return h.agentSaveResponse(c)
 }
 
 // GetAgentJSON returns a single agent as JSON (for edit modal population).
@@ -2145,6 +2185,7 @@ func (h *Handler) deleteAgents(ctx context.Context, scope string, ids []string, 
 			}
 		}
 	}
+	h.publishAgentChanges(agents...)
 	if len(cleanupFailures) > 0 {
 		return echo.NewHTTPError(http.StatusInternalServerError, "database agents were deleted; filesystem cleanup incomplete: "+strings.Join(cleanupFailures, "; "))
 	}
