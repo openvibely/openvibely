@@ -542,12 +542,17 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.evaluate(`history.forward();'forward'`)
 			b.waitFor("forward restores the split and its list", `String(document.querySelectorAll('[data-task-pane]').length===2 && !!document.querySelector('[data-task-list-row=right]') && !document.querySelector('[data-task-list-row=other]'))`, "true")
 			assertClosed()
-			b.evaluate(`document.querySelector('[data-task-list-row=third]').click();'open ordinary task'`)
-			b.waitFor("ordinary task selects its reopened project", `String(!!document.querySelector('#task-detail-content[data-task-id=third]') && !!document.querySelector('[data-project-tab=p1][aria-selected=true]') && openVibelyTaskTabs.snapshot().selected==='project:p1')`, "true")
-			b.evaluate(`document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',metaKey:true,shiftKey:true,bubbles:true}));'previous tab'`)
-			b.waitFor("keyboard returns to intact split", `String(!!document.querySelector('[data-workspace-tab="task:left"][aria-selected=true]') && document.querySelectorAll('[data-task-pane]').length===2)`, "true")
-			b.evaluate(`document.querySelector('[data-close-project=p1]').click();'close project again'`)
-			b.waitFor("project closed again", `String(!document.querySelector('[data-project-tab=p1]'))`, "true")
+			for _, page := range []struct{ name, link, content string }{
+				{"ordinary task", "[data-task-list-row=third]", "#task-detail-content[data-task-id=third]"},
+				{"Tasks list", `a[data-nav-base="/tasks"]`, "[data-project-page]"},
+			} {
+				b.evaluate(fmt.Sprintf(`document.querySelector(%q).click();'open project page'`, page.link))
+				b.waitFor(page.name+" selects its reopened project", fmt.Sprintf(`String(!!document.querySelector(%q) && !!document.querySelector('[data-project-tab=p1][aria-selected=true]') && openVibelyTaskTabs.snapshot().selected==='project:p1')`, page.content), "true")
+				b.evaluate(`document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',metaKey:true,shiftKey:true,bubbles:true}));'previous tab'`)
+				b.waitFor("keyboard returns to intact split", `String(!!document.querySelector('[data-workspace-tab="task:left"][aria-selected=true]') && document.querySelectorAll('[data-task-pane]').length===2)`, "true")
+				b.evaluate(`document.querySelector('[data-close-project=p1]').click();'close project again'`)
+				b.waitFor("project closed again", `String(!document.querySelector('[data-project-tab=p1]'))`, "true")
+			}
 			require.Eventually(t, func() bool {
 				mu.Lock()
 				defer mu.Unlock()
