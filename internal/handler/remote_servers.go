@@ -891,24 +891,6 @@ func (h *Handler) remoteHub() *remote.Hub {
 	return h.remoteSessions.hub
 }
 
-// remoteLiveExecutions lists running executions on every connected server.
-func (h *Handler) remoteLiveExecutions(ctx context.Context) []models.LiveExecution {
-	var out []models.LiveExecution
-	for _, server := range h.remoteHub().AllServers(principalUserID(ctx)) {
-		session := h.remoteSessions.get(principalUserID(ctx), server)
-		if session == nil || session.expired {
-			continue
-		}
-		callCtx, status := remote.WithCachedProjections(remote.WithServer(ctx, server))
-		items, _ := h.execRepo.ListLiveExecutions(callCtx)
-		for i := range items {
-			items[i].Stale = status.Stale()
-		}
-		out = append(out, items...)
-	}
-	return out
-}
-
 // projectsChanged receives an authorized full project projection from its owner.
 func (r *remoteSessions) projectsChanged(userID, serverID string, items []models.ProjectAPIItem) {
 	r.Lock()
