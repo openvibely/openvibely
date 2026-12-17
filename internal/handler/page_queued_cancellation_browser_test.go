@@ -58,7 +58,7 @@ func testPageQueueCancellation(t *testing.T, chrome, phase string) {
  const cancelled=await fetch('/thread-inputs/'+row.dataset.threadInputId+'/cancel',{method:'POST'});
  if(!cancelled.ok)throw Error('Cancellation failed '+cancelled.status);
  await wait(()=>!document.querySelector('.queued-input-row'),'live cancellation missing');
- await fetch('/release',{method:'POST'});
+ if(phase==='subscribed')await window.releaseUIAck();else await fetch('/release',{method:'POST'});
  await wait(()=>response,'missing acknowledgment');
  if(response.status!==204||response.responseText||response.getResponseHeader('X-OpenVibely-Queued')!=='1')throw Error('Expected empty queue acknowledgment');
  if(input.value)throw Error('Accepted message left in composer');
@@ -146,6 +146,9 @@ func testPageQueueCancellation(t *testing.T, chrome, phase string) {
 		w.WriteHeader(rec.Code)
 		body := rec.Body.String()
 		if r.URL.Path == "/p/"+env.inA.ID {
+			if phase == "subscribed" {
+				body = strings.Replace(body, "<head>", "<head>"+delayUIAck, 1)
+			}
 			body = strings.Replace(body, "</body>", runner+"</body>", 1)
 		}
 		_, _ = io.WriteString(w, body)

@@ -1107,7 +1107,12 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						// Steering events can refresh the list before the acknowledgment arrives.
 						if (detail.xhr._chatSubmittedIntent === 'steer' || /^\/chat\/queued\/[^/]+\/steer(?:\?|$)/.test(trigger.getAttribute('hx-post') || '')) {
 							detail.xhr.setRequestHeader('X-OpenVibely-Live-Save', 'chat');
-							if (window.openVibelyLive?.chatSnapshots) return;
+							if (window.openVibelyLive?.chatSnapshots) {
+								detail.xhr.addEventListener('loadend', function() {
+									if (detail.xhr.getResponseHeader('X-OpenVibely-Queue-Resync') && pendingInputsRoot.isConnected) refreshChatPendingInputs();
+								}, {once:true});
+								return;
+							}
 						}
 						// Other mutations and initial connection recovery reconcile after the response.
 						cancelPendingRefresh();

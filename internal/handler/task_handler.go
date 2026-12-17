@@ -3178,10 +3178,18 @@ func (h *Handler) processTaskThreadAttachments(ctx context.Context, sessionID, e
 	return h.processAttachmentsWithReturn(ctx, sessionID, executionID)
 }
 
-// Older owners omit QueuePublished. Keep rendering the queued row for them
-// and for older clients that do not request live queue delivery.
+func acknowledgeStartedMessage(c echo.Context) error {
+	c.Response().Header().Set("X-OpenVibely-Accepted", "1")
+	return c.NoContent(http.StatusNoContent)
+}
+
+// Legacy HTTP clients can still request a rendered row. Socket clients
+// resynchronize the queue if the owner did not publish an event.
 func acknowledgeLiveQueue(c echo.Context, taskID string, published bool) bool {
-	if !published || taskID == "" || c.Request().Header.Get("X-OpenVibely-Live-Queue") != taskID {
+	if !published && c.Get("liveUI") == true {
+		// Legacy owners may accept the input without publishing a queue event.
+		c.Response().Header().Set("X-OpenVibely-Queue-Resync", "1")
+	} else if !published || taskID == "" || c.Request().Header.Get("X-OpenVibely-Live-Queue") != taskID {
 		return false
 	}
 	c.Response().Header().Set("X-OpenVibely-Queued", "1")
@@ -3235,6 +3243,11 @@ func (h *Handler) TaskThreadSend(c echo.Context) error {
 	}
 	if out.ModelSaveFailed {
 		c.Response().Header().Set("X-Task-Model-Save-Failed", "1")
+	}
+	// A run can finish while a queue command is in flight. Its replacement
+	// already publishes execution_started, so only acknowledge acceptance.
+	if out.Queued == nil && c.Get("liveUI") == true {
+		return acknowledgeStartedMessage(c)
 	}
 	if out.Swarm {
 		return render(c, http.StatusOK, templ.Join(components.TaskThreadQueuedFollowupResponse(out.Message, nil, out.Task.ProjectID, out.AuthorName), components.ChatComposerActionButtonOOB(taskPaneDOMID(c, taskID, "task-thread-form-primary-action"), fmt.Sprintf("/tasks/%s/cancel?composer_stop=1", taskID), false, "")))

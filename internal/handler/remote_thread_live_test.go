@@ -29,7 +29,7 @@ func TestLiveQueueFallbackForOlderOwner(t *testing.T) {
 }
 
 func TestRemoteOpenTaskReceivesDirectFollowup(t *testing.T) {
-	for _, source := range []string{"web", "review", "swarm", "channel"} {
+	for _, source := range []string{"web", "socket", "review", "swarm", "channel"} {
 		t.Run(source, func(t *testing.T) { testRemoteDirectFollowup(t, source) })
 	}
 }
@@ -89,6 +89,9 @@ func testRemoteDirectFollowup(t *testing.T, source string) {
 	send := func() {
 		t.Helper()
 		switch source {
+		case "socket":
+			writer := dialLive(t, viewerServer.URL)
+			writer.ui(t, liveCommand{ID: "ui-1", Mode: "task_message", TaskID: taskID, ProjectID: projectID, Fields: url.Values{"message": {message}, "agent_id": {remoteid.ID(sid, agent.ID)}}}, 204)
 		case "web":
 			_, err := actThreadSend(owner, ctx, threadSendArgs{TaskRef: ref, AgentID: agent.ID, Message: message})
 			require.NoError(t, err)
@@ -185,6 +188,11 @@ func TestRemoteOpenTaskPanelChanges(t *testing.T) {
 	server := httptest.NewServer(env.Echo)
 	t.Cleanup(server.Close)
 	client := dialLive(t, server.URL)
+	client.ui(t, liveCommand{ID: "ui-1", Mode: "property", TaskID: taskID, ProjectID: projectID, Fields: url.Values{"field": {"tag"}, "value": {"live"}}}, 200)
+	saved, readErr := owner.taskRepo.GetByID(ctx, task.ID)
+	require.NoError(t, readErr)
+	require.Equal(t, models.TaskTag("live"), saved.Tag)
+	client.ui(t, liveCommand{ID: "ui-2", Mode: "presence", ProjectID: projectID, Fields: url.Values{"task_id": {taskID}}}, 200)
 	client.send(t, liveCommand{Op: "live", ID: "project", ProjectID: projectID, TaskState: true})
 	client.next(t, "project", "subscribed")
 	check := func(event events.TaskEventType, mode, expected string) {
