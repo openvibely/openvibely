@@ -9,25 +9,24 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/openvibely/openvibely/internal/llm/gitdiff"
 	"github.com/openvibely/openvibely/internal/models"
 )
 
 const diffChunkRows = 200
 
-const (
-	maxDiffFileLines = 50000
-	maxDiffFileBytes = 5 * 1024 * 1024
-)
-
 // DiffFileTooLarge reports files that are listed but never parsed into chunks.
 func DiffFileTooLarge(file DiffFile) bool {
+	if file.TooLarge {
+		return true
+	}
 	lines, bytes := 0, 0
 	for _, hunk := range file.Hunks {
 		lines += len(hunk.Lines)
 		for _, line := range hunk.Lines {
 			bytes += len(line.Content)
 		}
-		if lines > maxDiffFileLines || bytes > maxDiffFileBytes {
+		if lines > gitdiff.MaxFileLines || bytes > gitdiff.MaxFileBytes {
 			return true
 		}
 	}
