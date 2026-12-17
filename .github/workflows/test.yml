@@ -447,7 +447,7 @@ jobs:
           done < failed-jobs.tsv
           head -c 300000 failures.txt > failures.trimmed.txt
 
-          BODY=$(jq -nc \
+          jq -nc \
             --rawfile failures failures.trimmed.txt \
             --arg repo "$GITHUB_REPOSITORY" \
             --arg sha "$GITHUB_SHA" \
@@ -460,10 +460,10 @@ jobs:
               title: "main CI failed @ \($sha[0:7])",
               repository: $repo, commit: $sha, run_id: $run_id, attempt: $attempt, url: $url,
               jobs: {test: $test, "packaged-update": $packaged},
-              failures: $failures}')
-          SIGNATURE=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" | awk '{print $NF}')
+              failures: $failures}' | tr -d '\n' > body.json
+          SIGNATURE=$(openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" < body.json | awk '{print $NF}')
           curl --fail-with-body --silent --show-error --retry 3 --retry-all-errors \
             -H "Content-Type: application/json" \
             -H "X-Hub-Signature-256: sha256=$SIGNATURE" \
-            --data-binary "$BODY" \
+            --data-binary @body.json \
             "$WEBHOOK_URL"
