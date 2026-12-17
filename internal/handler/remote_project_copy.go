@@ -174,7 +174,11 @@ func (h *Handler) prepareNewTaskDestination(next echo.HandlerFunc) echo.HandlerF
 		if !ok || !strings.HasSuffix(destination, "-__all_projects__") {
 			return next(c)
 		}
-		if strings.TrimSpace(c.FormValue("message")) == "" && strings.TrimSpace(c.FormValue("prompt")) == "" {
+		prompt := c.FormValue("prompt")
+		if c.QueryParam("from") == "new" && c.QueryParam("thread") == "1" {
+			prompt = c.FormValue("message")
+		}
+		if strings.TrimSpace(prompt) == "" {
 			return echo.NewHTTPError(400, "Task prompt is required")
 		}
 		ctx := remote.WithServer(c.Request().Context(), "")
@@ -199,9 +203,21 @@ func (h *Handler) prepareNewTaskDestination(next echo.HandlerFunc) echo.HandlerF
 		if !found {
 			return echo.NewHTTPError(400, "Select a connected remote server")
 		}
+		// A fresh clone cannot contain referenced tasks. Resolve mentions against
+		// an existing copy before transferring attachments or changing sessions.
+		action := "project.clone_copy"
+		hasMentions := strings.Contains(prompt, "](ov://task/")
+		if hasMentions {
+			action = "project.lookup_copy"
+		}
 		var result remoteProjectCopyResult
-		if err := h.remoteHub().Act(ctx, server, "project.clone_copy", source, &result); err != nil {
+		if err := h.remoteHub().Act(ctx, server, action, source, &result); err != nil {
 			return actionHTTPError(err)
+		}
+		if hasMentions {
+			if _, err := h.canonicalTaskMentions(ctx, result.ProjectID, prompt); err != nil {
+				return actionHTTPError(err)
+			}
 		}
 		if session := c.FormValue("attachment_session_id"); session != "" {
 			transferred, err := h.transferPendingAttachments(ctx, session, result.ProjectID, false)
