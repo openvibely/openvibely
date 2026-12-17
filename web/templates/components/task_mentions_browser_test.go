@@ -164,3 +164,10 @@ window.SpeechRecognition = class {
 	defer server.Close()
 	runHeadlessChromeFixture(t, chrome, server.URL+"/", "task mentions", 8000, 25*time.Second)
 }
+
+func TestTaskMentionProjectComposer(t *testing.T) {
+	var html bytes.Buffer
+	config := ChatInputFormConfig{FormID: "example-form", InputID: "example-input", ProjectID: "p"}
+	require.NoError(t, ChatInputForm(config).Render(t.Context(), &html))
+	require.Contains(t, html.String(), `data-mention-project="p"`)
+}

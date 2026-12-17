@@ -3714,7 +3714,11 @@ func (h *Handler) getTaskThread(c echo.Context, detail *taskDetailContentData, s
 		executions = []models.Execution{}
 		hasEarlier = false
 	}
-	thread := h.taskThreadComponent(ctx, task, executions, hasEarlier, limit, threadRenderOptions{earlier: beforeExecID != "", snapshot: isPoll, preserved: c.QueryParam("preserved_exec_ids")})
+	thread := h.taskThreadComponent(ctx, task, executions, hasEarlier, limit, threadRenderOptions{
+		earlier: beforeExecID != "", snapshot: isPoll, preserved: c.QueryParam("preserved_exec_ids"),
+		// Opening page chat refreshes the transcript while the user can already type.
+		keepComposer: isPoll && task.Category == models.CategoryPageChat,
+	})
 	if beforeExecID != "" || isPoll {
 		return render(c, http.StatusOK, thread)
 	}
