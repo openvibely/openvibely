@@ -24,7 +24,7 @@ global.location={search:''};global.setInterval=()=>0;
 	checks := `
 (async()=>{
 const cache=window.openVibelyThreadCache;
-cache.execution('execution','project','visible suffix',{getAttribute:n=>n==='data-output-window'?'cursor':null},9000000);
+cache.execution('execution','project','visible suffix',{closest:()=>null,getAttribute:n=>n==='data-output-window'?'cursor':null},9000000);
 assert(calls.length===1&&calls[0][1]===9000000,'must resume from absolute offset');
 assert(cache.runs.size===0,'must not cache suffix as complete history');
 cache.discover([{id:'execution',project_id:'project',task_id:'task'}]);
