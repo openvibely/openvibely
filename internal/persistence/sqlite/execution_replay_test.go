@@ -186,3 +186,72 @@ func TestConversationJournalRetentionIsBounded(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "output 9", restored.History[0].Output)
 }
+
+// BenchmarkExecutionReconnect measures the persistence read made on WebSocket
+// subscription, excluding socket setup, fixture creation and message delivery.
+func BenchmarkExecutionReconnect(b *testing.B) {
+	for _, n := range []int{100, 1000, 5000} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			t := newTranscriptBench(b)
+			id := t.execution(b)
+			source := runningBenchOutput(n)
+			records, err := transcript.DisplayRecords(transcript.ParseDisplay(source))
+			require.NoError(b, err)
+			for i := range records {
+				records[i].MutationID = records[i].ItemID
+			}
+			_, err = t.repo.AppendStructuredOutput(t.ctx, id, records)
+			require.NoError(b, err)
+			bench := func(name string, missing int) {
+				offset := len(source) - missing
+				b.Run(name, func(b *testing.B) {
+					b.ReportAllocs()
+					for b.Loop() {
+						got, err := t.repo.ReadOutputAfter(t.ctx, id, offset)
+						if err != nil || got.Start != offset || got.Total != len(source) || got.Output != source[offset:] {
+							b.Fatal("replay mismatch", err)
+						}
+					}
+				})
+			}
+			bench("caught_up", 0)
+			bench("structured_100B", 100)
+			bench("structured_48KiB", 48<<10)
+			raw := strings.Repeat("x", 1024)
+			require.NoError(b, t.repo.AppendOutput(t.ctx, id, raw))
+			source += raw
+			bench("raw_100B", 100)
+		})
+	}
+}
+
+func TestExecutionReplayIndexedGroupBoundaries(t *testing.T) {
+	_, repo, owner := conversationTestRepo(t)
+	ctx, id := t.Context(), owner.ExecutionID
+	prefix := runningWindowFixture(120)
+	// Both calls share a group until the last outstanding result closes it.
+	group := "[Using tool: shell | a]\n[Using tool: read_file | b]\n[Tool read_file done]\n世🌍\n[/Tool]\n[Tool shell done]\ncafé\n[/Tool]\n"
+	structured := prefix + group + "final 🌍"
+	raw := "追加🌍"
+	require.NoError(t, repo.FinalizeOutput(ctx, id, structured))
+	require.NoError(t, repo.AppendOutput(ctx, id, raw))
+	full := structured + raw
+	check := func(status models.ExecutionStatus) {
+		t.Helper()
+		for offset := len(prefix) - 4; offset <= len(full); offset++ {
+			got, err := repo.ReadOutputAfter(ctx, id, offset)
+			require.NoError(t, err)
+			start := offset
+			for start < len(full) && !utf8.RuneStart(full[start]) {
+				start--
+			}
+			require.Equal(t, start, got.Start, "cursor %d", offset)
+			require.Equal(t, full[start:], got.Output, "cursor %d", offset)
+			require.Equal(t, len(full), got.Total)
+			require.Equal(t, status, got.Status)
+		}
+	}
+	check(models.ExecRunning)
+	require.NoError(t, repo.Complete(ctx, id, models.ExecCompleted, full, "", 0, 0))
+	check(models.ExecCompleted)
+}
