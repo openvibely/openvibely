@@ -404,3 +404,66 @@ jobs:
           files: coverage.update-native.out,coverage.update-binary.out,coverage.update-desktop.out,coverage.update-auto-binary.out,coverage.update-auto-desktop.out
           disable_search: true
           flags: packaged-update-${{ matrix.os }}-${{ matrix.arch }}
+
+  notify-openvibely:
+    name: Notify OpenVibely of main failure
+    needs: [test, packaged-update]
+    if: failure() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Send failing test logs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WEBHOOK_URL: ${{ secrets.OV_WEBHOOK_URL }}
+          WEBHOOK_SECRET: ${{ secrets.OV_WEBHOOK_SECRET }}
+          TEST_RESULT: ${{ needs.test.result }}
+          PACKAGED_RESULT: ${{ needs.packaged-update.result }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$WEBHOOK_URL" ] || [ -z "$WEBHOOK_SECRET" ]; then
+            echo "OV_WEBHOOK_URL/OV_WEBHOOK_SECRET not configured; skipping."
+            exit 0
+          fi
+
+          gh api --paginate \
+            "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" \
+            --jq '.jobs[] | select(.conclusion == "failure") | [.id, .name] | @tsv' > failed-jobs.tsv
+
+          : > failures.txt
+          while IFS=$'\t' read -r job_id job_name; do
+            {
+              echo "### Job: $job_name"
+              gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$job_id/logs" | python3 scripts/ci-failure-summary.py 60000 \
+                || echo "(could not fetch log for job $job_id)"
+              echo
+            } >> failures.txt
+          done < failed-jobs.tsv
+          head -c 300000 failures.txt > failures.trimmed.txt
+
+          BODY=$(jq -nc \
+            --rawfile failures failures.trimmed.txt \
+            --arg repo "$GITHUB_REPOSITORY" \
+            --arg sha "$GITHUB_SHA" \
+            --arg run_id "$GITHUB_RUN_ID" \
+            --arg attempt "$GITHUB_RUN_ATTEMPT" \
+            --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --arg test "$TEST_RESULT" \
+            --arg packaged "$PACKAGED_RESULT" \
+            '{event_type: "main_ci_failed",
+              title: "main CI failed @ \($sha[0:7])",
+              repository: $repo, commit: $sha, run_id: $run_id, attempt: $attempt, url: $url,
+              jobs: {test: $test, "packaged-update": $packaged},
+              failures: $failures}')
+          SIGNATURE=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" | awk '{print $NF}')
+          curl --fail-with-body --silent --show-error --retry 3 --retry-all-errors \
+            -H "Content-Type: application/json" \
+            -H "X-Hub-Signature-256: sha256=$SIGNATURE" \
+            --data-binary "$BODY" \
+            "$WEBHOOK_URL"
