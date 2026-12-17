@@ -203,10 +203,12 @@
         });
         editor.addEventListener('input', event => {
             event.stopPropagation();
+            // Enter inserts literal newlines. Chrome may add a trailing caret
+            // placeholder when deleting text, even if earlier lines remain.
+            const last = editor.lastChild;
+            if (last?.nodeName === 'BR') last.dataset.mentionPlaceholder = '';
             const cursor = selection(editor);
-            // Chrome leaves a lone <br> as a caret placeholder after Select All + Delete.
-            const empty = editor.childNodes.length === 1 && editor.firstChild.nodeName === 'BR';
-            input.value = empty ? '' : serialize(editor);
+            input.value = serialize(editor);
             if (cursor) input.setSelectionRange(...cursor);
             input.dispatchEvent(new InputEvent('input', {bubbles:true, data:event.data, inputType:event.inputType, isComposing:event.isComposing}));
         });

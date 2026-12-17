@@ -71,6 +71,18 @@ window.SpeechRecognition = class {
  undo(thread.mentionEditor,true);check(thread.value==='Review '&&!thread.mentionEditor,'redo badge deletion');
  undo(thread);
  const newline=()=>thread.mentionEditor.dispatchEvent(new InputEvent('beforeinput',{inputType:'insertLineBreak',bubbles:true,cancelable:true}));
+ for(const suffix of ['', ' now']) {
+   const base=first+suffix;
+   set(thread,base);window.ovTaskMentions.focus(thread,base.length);
+   newline();document.execCommand('insertText',false,'abc');
+   for(let i=0;i<3;i++)document.execCommand('delete');
+   check(thread.value===base+'\n','expected one intentional newline '+JSON.stringify(thread.value));
+   document.execCommand('delete');
+   check(thread.value===base,'left trailing newline '+JSON.stringify(thread.value));
+   document.execCommand('insertText',false,'!');
+   check(thread.value===base+'!','typing after removing a line');
+ }
+ set(thread,first);window.ovTaskMentions.focus(thread,first.length);
  newline();document.execCommand('insertText',false,'next');
  check(thread.value===first+'\nnext','newline after badge '+JSON.stringify(thread.value));
  newline();newline();document.execCommand('insertText',false,'last');
