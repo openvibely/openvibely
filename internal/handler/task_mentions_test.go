@@ -157,3 +157,46 @@ func TestTaskMentionPromptEdits(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskMentionPromptCreation(t *testing.T) {
+	for _, tc := range []struct{ name, query, category string }{
+		{"schedule", "&from=schedule", "scheduled"},
+		{"describe page", "&from=new", "active"},
+		{"direct", "", "backlog"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, e, agents := setupTestHandler(t)
+			createAgent(t, agents)
+			project := createProject(t, h, "Task creation")
+			foreign := createTask(t, h, createProject(t, h, "Other").ID, "Private")
+			route := "/tasks?project_id=" + project.ID + tc.query
+			form := url.Values{"title": {"Review"}, "category": {tc.category}, "priority": {"2"}}
+			if tc.category == "scheduled" {
+				form.Set("run_at", "2035-01-02T09:30")
+				form.Set("repeat_type", "daily")
+				form.Set("repeat_interval", "1")
+			}
+			for _, bad := range []string{taskmention.Link("other", foreign.ID), taskmention.Link("missing", "missing"), "[bad](ov://task/../x)"} {
+				form.Set("prompt", bad)
+				require.Equal(t, http.StatusBadRequest, htmxPost(e, route, form).Code)
+			}
+			tasks, err := h.taskRepo.ListByProject(t.Context(), project.ID, "")
+			require.NoError(t, err)
+			require.Empty(t, tasks)
+
+			target := createTask(t, h, project.ID, "Tab expansion")
+			form.Set("prompt", "Review "+taskmention.Link("stale", target.ID))
+			rec := htmxPost(e, route, form)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			tasks, err = h.taskRepo.ListByProject(t.Context(), project.ID, tc.category)
+			require.NoError(t, err)
+			var saved string
+			for _, task := range tasks {
+				if task.Title == "Review" {
+					saved = task.Prompt
+				}
+			}
+			require.Equal(t, "Review "+taskmention.Link(target.Title, target.ID), saved)
+		})
+	}
+}
