@@ -72,7 +72,7 @@ popoverOpen=true;handler(event({key:'Escape'}),doc,()=>{});assert.equal(cleared,
 popoverOpen=false;handler(event({key:'Escape'}),doc,()=>{});assert.equal(cleared,2);assert.equal(popoverQueries,2);
 // Stop at the last modifier listener, not safeSubmit: submission handlers can
 // live between these blocks and require a full DOM form outside this audit's scope.
-const composer=read('../components/chat_shared.templ');
+const composer=read('../../assets/chat-composer.js');
 const modifierStart='// Dispose global modifier listeners when this composer is replaced.';
 const modifierEnd="window.addEventListener('blur', consumeShortcutModifierVisual, {signal: modifierAbort.signal});";
 assert(composer.indexOf(modifierStart)>=0,'modifier cleanup start missing');

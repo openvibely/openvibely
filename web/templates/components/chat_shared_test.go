@@ -53,8 +53,8 @@ func TestChatRenderingPathsUseBaseSafeMarkdownRenderer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read generated Chat components: %v", err)
 	}
-	if strings.Count(string(generated), "innerHTML = window.renderChatMarkdown(") != 4 {
-		t.Fatalf("resume, streaming, and shared hydration paths must all use the safe Markdown renderer; got %d generated call sites", strings.Count(string(generated), "innerHTML = window.renderChatMarkdown("))
+	if count := strings.Count(string(generated)+static.InlineChatScript("chat-rendering.js"), "innerHTML = window.renderChatMarkdown("); count != 4 {
+		t.Fatalf("resume, streaming, and shared hydration paths must all use the safe Markdown renderer; got %d generated call sites", count)
 	}
 	for _, unsafe := range []string{
 		"innerHTML = raw",
@@ -3310,7 +3310,7 @@ func TestSharedTaskResultLinkConversionGeneratedParity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read generated shared template: %v", err)
 	}
-	content := string(generated)
+	content := string(generated) + strconv.Quote(static.InlineChatScript("chat-rendering.js"))
 	for _, snippet := range []string{
 		"window.normalizeTaskResultToolOutputTextNodes = function(messageElement)",
 		"var selector = messageElement.matches && messageElement.matches('.stream-tool-body-content')",
@@ -3761,7 +3761,7 @@ func TestTranscriptCodeProtectionGeneratedParity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read generated base template: %v", err)
 	}
-	content := strconv.Quote(string(baseGenerated)) + string(generated)
+	content := strconv.Quote(string(baseGenerated)+static.InlineChatScript("chat-rendering.js")) + string(generated)
 	for _, snippet := range []string{
 		"window.markdownLineRanges = function(text)",
 		"window.codeRanges = function(text, transcript)",
