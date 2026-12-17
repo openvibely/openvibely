@@ -29,6 +29,8 @@ import (
 // A subscription ID belongs to one view generation, not to an execution. Late
 // frames from an unsubscribed view can therefore never modify its replacement.
 type liveCommand struct {
+	Inputs        bool `json:"inputs,omitempty"`
+	inputReads    *executionInputReads
 	AlertBadge    bool `json:"alert_badge,omitempty"`
 	badgeChanged  chan struct{}
 	TaskPane      bool           `json:"task_pane,omitempty"`
@@ -247,6 +249,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 		return writeFrame(f)
 	}
 	var snapshots executionReads
+	inputReads := executionInputReads{ctx: ctx, store: h.chatInputRequestRepo}
 	out := make(chan liveFrame, 128)
 	// A full queue blocks the producer instead of closing the socket. Execution
 	// streams then overflow their hub subscription and catch up from persisted
@@ -455,7 +458,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 		go h.pushTaskCatalog(catalogCtx, catalog, changed, &pickerOrder, send)
 	}
 	catalogChanged, catalogRevision := h.providerCatalogWatch()
-	writeFrame(liveFrame{Event: "ready", Data: map[string]string{"execution_discovery": "1", "task_catalog": "1", "chat_snapshots": "1", "task_questions": "1", "version": h.buildIdentity.Version, "machine_type": machinetype.Local(), "provider_catalog_revision": catalogRevision}})
+	writeFrame(liveFrame{Event: "ready", Data: map[string]string{"execution_discovery": "1", "execution_inputs": "1", "task_catalog": "1", "chat_snapshots": "1", "task_questions": "1", "version": h.buildIdentity.Version, "machine_type": machinetype.Local(), "provider_catalog_revision": catalogRevision}})
 	for {
 		select {
 		case <-ctx.Done():
@@ -721,6 +724,9 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				} else if cmd.Op == "execution_discovery" {
 					h.streamDiscovery(subctx, cmd, emit)
 				} else if cmd.Op == "execution" {
+					if cmd.Inputs && inputReads.store != nil {
+						cmd.inputReads = &inputReads
+					}
 					h.streamExecution(subctx, cmd, emit)
 				} else if cmd.Op == "page" {
 					h.streamPluginEvents(subctx, cmd, emit)
@@ -1245,6 +1251,29 @@ func (h *Handler) streamExecution(ctx context.Context, cmd liveCommand, send fun
 		return
 	}
 	defer unsubscribe()
+	// Do not hold back text while waiting for the question batch. A newer
+	// invalidation replaces the pending read, so an old result cannot win.
+	inputs := cmd.inputReads.read(cmd.ProjectID, cmd.ExecID)
+	deliverInputs := func(state executionInputs) bool {
+		inputs = nil
+		if state.err != nil {
+			return send(liveFrame{Event: "input_unavailable"})
+		}
+		return sendExecutionInputs(ctx, cmd, state.items, send)
+	}
+	finish := func(frame liveFrame) {
+		if inputs != nil {
+			select {
+			case <-ctx.Done():
+				return
+			case state := <-inputs:
+				if !deliverInputs(state) {
+					return
+				}
+			}
+		}
+		send(frame)
+	}
 	sent := cmd.Offset
 	replay := func() bool {
 		exec, err := h.execRepo.ReadOutputAfter(ctx, cmd.ExecID, sent)
@@ -1280,10 +1309,10 @@ func (h *Handler) streamExecution(ctx context.Context, cmd liveCommand, send fun
 		}
 		switch exec.Status {
 		case models.ExecCompleted, models.ExecCancelled:
-			send(liveFrame{Event: "done", Data: string(exec.Status), Offset: sent})
+			finish(liveFrame{Event: "done", Data: string(exec.Status), Offset: sent})
 			return true
 		case models.ExecFailed:
-			send(liveFrame{Event: "error", Data: exec.ErrorMessage, Offset: sent})
+			finish(liveFrame{Event: "error", Data: exec.ErrorMessage, Offset: sent})
 			return true
 		}
 		return false
@@ -1295,6 +1324,10 @@ func (h *Handler) streamExecution(ctx context.Context, cmd liveCommand, send fun
 		select {
 		case <-ctx.Done():
 			return
+		case state := <-inputs:
+			if !deliverInputs(state) {
+				return
+			}
 		case ev, ok := <-sub:
 			if !ok {
 				// A closed hub channel indicates terminal delivery or overflow.
@@ -1303,6 +1336,10 @@ func (h *Handler) streamExecution(ctx context.Context, cmd liveCommand, send fun
 					send(liveFrame{Event: "retry", Data: "execution stream interrupted"})
 				}
 				return
+			}
+			if ev.Type == events.ExecutionStreamInputs {
+				inputs = cmd.inputReads.read(cmd.ProjectID, cmd.ExecID)
+				continue
 			}
 			if ev.Type == events.ExecutionStreamPersisted && ev.Offset <= sent {
 				continue
@@ -1314,7 +1351,7 @@ func (h *Handler) streamExecution(ctx context.Context, cmd liveCommand, send fun
 				// Terminal hub events remain authoritative even if the final
 				// status write failed; retain the original error/status contract.
 				if ev.Type == events.ExecutionStreamError {
-					send(liveFrame{Event: "error", Data: ev.Error, Offset: sent})
+					finish(liveFrame{Event: "error", Data: ev.Error, Offset: sent})
 					return
 				}
 				if ev.Type == events.ExecutionStreamDone {
@@ -1322,7 +1359,7 @@ func (h *Handler) streamExecution(ctx context.Context, cmd liveCommand, send fun
 					if status == "" {
 						status = string(models.ExecCompleted)
 					}
-					send(liveFrame{Event: "done", Data: status, Offset: sent})
+					finish(liveFrame{Event: "done", Data: status, Offset: sent})
 					return
 				}
 				continue
@@ -1381,13 +1418,39 @@ func (h *Handler) relayExecution(ctx context.Context, server string, cmd liveCom
 	strip := func(id string) string { return remoteid.Strip(server, id) }
 	sent := cmd.Offset
 	for ctx.Err() == nil {
-		frames, overflowed, stop, err := conn.Stream(ctx, strip(cmd.ProjectID), strip(cmd.TaskID), strip(cmd.ExecID), sent)
+		frames, overflowed, stop, err := conn.Subscribe(ctx, map[string]any{
+			"op": "execution", "project_id": strip(cmd.ProjectID), "task_id": strip(cmd.TaskID),
+			"exec_id": strip(cmd.ExecID), "offset": sent, "inputs": cmd.Inputs, "local_only": true,
+		})
 		if err != nil {
 			send(liveFrame{Event: "retry", Data: "remote server unavailable"})
 			return
 		}
 		for f := range frames {
 			if f.Event == "subscribed" {
+				continue
+			}
+			if f.Event == "input_snapshot" {
+				var items []*events.ChatInputRequestEvent
+				if json.Unmarshal(f.Data, &items) != nil {
+					stop()
+					send(liveFrame{Event: "retry", Data: "remote questions unavailable"})
+					return
+				}
+				for _, item := range items {
+					if item == nil || item.ExecID != strip(cmd.ExecID) || item.ProjectID != strip(cmd.ProjectID) {
+						stop()
+						send(liveFrame{Event: "retry", Data: "invalid remote questions"})
+						return
+					}
+					item.ProjectID = cmd.ProjectID
+					item.ExecID = cmd.ExecID
+					item.ID = remoteid.ID(server, item.ID)
+				}
+				if !sendExecutionInputs(ctx, cmd, items, send) {
+					stop()
+					return
+				}
 				continue
 			}
 			var data any

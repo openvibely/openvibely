@@ -1,0 +1,173 @@
+package pages
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os/exec"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/openvibely/openvibely/web/static"
+)
+
+// Use real HTMX requests and page swaps, with small deterministic thread shells.
+func runThreadSendNavigation(t *testing.T, script string) {
+	t.Helper()
+	chrome := chatNavigationChromePath(t)
+	result := make(chan string, 1)
+	var revision atomic.Int32
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		switch r.URL.Path {
+		case "/result":
+			result <- r.URL.Query().Get("status")
+			return
+		case "/release":
+			close(release)
+			return
+		case "/events/running-executions":
+			fmt.Fprint(w, "[]")
+			return
+		case "/tasks/a/thread":
+			if r.Method != "POST" || r.URL.Query().Get("project_id") != "p" {
+				http.Error(w, "bad send", 400)
+				return
+			}
+			if r.FormValue("message") == "hold" {
+				select {
+				case <-release:
+				case <-r.Context().Done():
+					return
+				case <-time.After(5 * time.Second):
+					http.Error(w, "timeout", 500)
+					return
+				}
+			}
+			fmt.Fprint(w, `<p id="sent">Accepted</p><button id="task-thread-form-primary-action" hx-swap-oob="true">Stop A</button>`)
+			return
+		case "/settings/save":
+			w.WriteHeader(204)
+			return
+		}
+		if !strings.HasPrefix(r.URL.Path, "/tasks/") {
+			http.NotFound(w, r)
+			return
+		}
+		task := strings.TrimPrefix(r.URL.Path, "/tasks/")
+		status := "completed"
+		if task == "c" {
+			status = "running"
+		}
+		fragment := fmt.Sprintf(`<div id="task-thread-view" data-task-thread-view data-project-id="p" data-task-id="%s" data-task-status="%s" data-version="%d"><div id="task-thread-messages" data-chat-transcript><div data-execution-pair data-exec-id="run-%s">Task %s</div></div><form id="task-thread-form" hx-post="/tasks/%s/thread?project_id=p" hx-target="#task-thread-messages" hx-swap="beforeend"><input name="message" value="send"><button id="task-thread-form-primary-action">Send</button></form></div>`, task, status, revision.Add(1), task, task, task)
+		w.Header().Set("Content-Type", "text/html")
+		if r.Header.Get("HX-Request") == "true" {
+			if task == "b" || task == "a" {
+				time.Sleep(120 * time.Millisecond)
+			}
+			fmt.Fprint(w, fragment)
+			return
+		}
+		fmt.Fprintf(w, `<!doctype html><script src="/static/vendor/htmx.min.js"></script><script src="/static/thread-snapshots.js"></script><script src="/static/thread-navigation.js"></script><script src="/static/page-navigation.js"></script><main id="main-content" hx-history-elt>%s</main>
+<script>window.addEventListener('DOMContentLoaded',async()=>{
+ const cache=openVibelyThreadCache, pages=cache.pages, root=()=>document.getElementById('task-thread-view');
+ const nav=id=>openVibelyNavigate('/tasks/'+id);
+ const assert=(ok,msg)=>{if(!ok)throw Error(msg)};
+ const report=status=>fetch('/result?status='+encodeURIComponent(status));
+ function send(value='send') {
+  const form=document.getElementById('task-thread-form');form.elements.message.value=value;
+  return new Promise((resolve,reject)=>{
+   form.addEventListener('htmx:afterRequest',e=>e.detail.successful?resolve():reject(Error('send failed')),{once:true});
+   form.requestSubmit();
+  });
+ }
+ try { %s } catch(e){await report(String(e)+' '+e.stack)}
+});</script>`, fragment, script)
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-background-timer-throttling", "--no-first-run", server.URL+"/tasks/a")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := startBrowserProcess(t, cmd); err != nil {
+		t.Fatal(err)
+	}
+	defer stopBrowserProcess(cmd)
+	select {
+	case status := <-result:
+		if !strings.HasPrefix(status, "pass") {
+			t.Fatal(status)
+		}
+		t.Log(status)
+	case <-ctx.Done():
+		t.Fatal("timeout: " + stderr.String())
+	}
+}
+
+func TestBrowserFunctional_ThreadSendInvalidation(t *testing.T) {
+	runThreadSendNavigation(t, `
+ await nav('b'); await nav('c');
+ const stream={addEventListener(){}, close(){this.closed=true}};
+ window.openVibelyLive={execution:()=>stream};
+ const view=cache.execution('run-c','p','',root());view.close();
+ const run=[...cache.runs.values()][0];
+ await nav('a');
+ const a=pages.get('/tasks/a'), b=pages.get('/tasks/b'), c=pages.get('/tasks/c');
+ assert(a&&b&&c,'cache warmup');
+ pages.set('/tasks/a?tab=changes',a);
+ const foreign={...a,threadKey:cache.threadKey('q','a')};
+ pages.set('/tasks/a?project_id=q',foreign);
+ const sent=send('hold');
+ assert(!pages.has('/tasks/a')&&!pages.has('/tasks/a?tab=changes'),'A tabs survived send');
+ assert(pages.get('/tasks/b')===b && pages.get('/tasks/c')===c && pages.get('/tasks/a?project_id=q')===foreign,'wrong scope at send');
+ const switched=nav('b');
+ assert(root().dataset.taskId==='b'&&!pages.has('/tasks/a'),'stale A saved or B preview missed');
+ const cachedVersion=root().dataset.version;
+ // Simulate another writer populating a stale A entry during the request.
+ pages.set('/tasks/a',a);
+ await fetch('/release');await sent;
+ assert(!pages.has('/tasks/a')&&pages.get('/tasks/b')===b&&pages.get('/tasks/c')===c&&pages.get('/tasks/a?project_id=q')===foreign,'late response invalidated wrong pages '+JSON.stringify([...pages.keys()]));
+ assert(document.getElementById('task-thread-form-primary-action').textContent==='Send','A response changed B composer');
+ await switched;
+ assert(root().dataset.taskId==='b'&&root().dataset.version!==cachedVersion&&!document.querySelector('#sent'),'B refresh lost or A response leaked');
+ assert(cache.runs.get(run.key)===run&&run.stream===stream&&!stream.closed,'stream lost');
+ stream.offset=4;stream.onmessage({data:'live'});assert(run.output==='live','stream no longer receives bytes');
+ const returning=nav('a');assert(root().dataset.taskId==='b','stale A preview restored');await returning;
+ await nav('b');const refresh=nav('a');
+ assert(root().dataset.taskId==='a','missing A preview');
+ await send();await refresh;
+ assert(document.querySelector('#sent')&&location.pathname==='/tasks/a','same-thread GET overwrote send');
+ await htmx.ajax('POST','/settings/save',{source:document.body,target:'body',swap:'none'});
+ assert(!pages.size&&cache.runs.get(run.key)===run&&!stream.closed,'global invalidation');
+ pages.set('/tasks/b',b);
+ htmx.trigger(root(),'htmx:beforeRequest',{xhr:{},requestConfig:{verb:'post',path:'/unknown'}});
+ assert(!pages.size,'unknown mutation did not clear pages');
+ await report('pass');`)
+}
+
+func TestBrowserPerformance_ThreadPreviewAfterSend(t *testing.T) {
+	runThreadSendNavigation(t, `
+ await nav('b');await nav('c');for(let i=0;i<17;i++)await nav('extra-'+i);await nav('a');
+ assert(pages.size===20,'expected 20 cached threads');
+ await send();assert(document.querySelector('#sent'),'send did not complete');
+ const retained=pages.size;
+ let hits=0;
+ document.addEventListener('htmx:beforeSwap',e=>{if(e.detail._ovCachedPreview)hits++});
+ const start=performance.now();const refresh=nav('b');
+ const cached=root().dataset.taskId==='b';
+ const version=root().dataset.version;
+ const displayed=()=>{assert(root().dataset.taskId==='b'&&root().getBoundingClientRect().height>0,'B not visible');return performance.now()-start};
+ const previewMS=cached?displayed():null;
+ await refresh;
+ const refreshMS=displayed();
+ assert(!cached||root().dataset.version!==version,'server refresh missing');
+ await report('pass '+JSON.stringify({retained,hits,previewMS,firstMS:previewMS??refreshMS,refreshMS}));`)
+}

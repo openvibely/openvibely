@@ -256,6 +256,9 @@ func (h *Handler) executeRequestUserInputTool(ctx context.Context, params stream
 		},
 	})
 	answers, err := h.chatInputRequests.wait(ctx, pending.ID)
+	if err == context.DeadlineExceeded {
+		h.executionInputsChanged(pending.ExecID)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -408,6 +411,21 @@ func (h *Handler) ChatInputRequests(c echo.Context) error {
 	return render(c, http.StatusOK, pages.ChatInputRequestCards(items))
 }
 
+// Installation approvals remain recoverable after the original wait expires.
+func pendingExecutionInput(record persistence.ChatInputRequestRecord) (*events.ChatInputRequestEvent, error) {
+	if record.Status != persistence.ChatInputRequestPending {
+		return nil, nil
+	}
+	req, err := chatInputRequestFromRecord(record)
+	if err != nil {
+		return nil, err
+	}
+	if req.Installation == nil && !time.Now().Before(req.ExpiresAt) {
+		return nil, nil
+	}
+	return chatInputRequestForEvent(req), nil
+}
+
 func (h *Handler) executionInputRequestEvents(ctx context.Context, projectID, executionID string) ([]*events.ChatInputRequestEvent, error) {
 	records, err := h.chatInputRequestRepo.ListByExecutions(ctx, projectID, []string{executionID})
 	if err != nil {
@@ -415,11 +433,13 @@ func (h *Handler) executionInputRequestEvents(ctx context.Context, projectID, ex
 	}
 	var items []*events.ChatInputRequestEvent
 	for _, record := range records {
-		request, err := chatInputRequestFromRecord(record)
+		item, err := pendingExecutionInput(record)
 		if err != nil {
 			return nil, err
 		}
-		items = append(items, chatInputRequestForEvent(request))
+		if item != nil {
+			items = append(items, item)
+		}
 	}
 	return items, nil
 }
@@ -470,13 +490,17 @@ func (h *Handler) persistChatInputRequest(ctx context.Context, req *chatInputReq
 			return err
 		}
 	}
-	return h.chatInputRequestRepo.Create(ctx, persistence.ChatInputRequestRecord{
+	err = h.chatInputRequestRepo.Create(ctx, persistence.ChatInputRequestRecord{
 		ID:            req.ID,
 		ProjectID:     req.ProjectID,
 		ExecutionID:   req.ExecID,
 		QuestionsJSON: string(questionsJSON),
 		ExpiresAt:     req.ExpiresAt,
 	})
+	if err == nil {
+		h.executionInputsChanged(req.ExecID)
+	}
+	return err
 }
 
 func (h *Handler) persistChatInputRequestResolution(ctx context.Context, id, projectID string, answers []chatInputRequestAnswer) error {
@@ -487,7 +511,10 @@ func (h *Handler) persistChatInputRequestResolution(ctx context.Context, id, pro
 	if err != nil {
 		return fmt.Errorf("encoding chat input request answers: %w", err)
 	}
-	_, err = h.chatInputRequestRepo.Resolve(ctx, id, projectID, string(answersJSON))
+	record, err := h.chatInputRequestRepo.Resolve(ctx, id, projectID, string(answersJSON))
+	if err == nil && record != nil {
+		h.executionInputsChanged(record.ExecutionID)
+	}
 	return err
 }
 

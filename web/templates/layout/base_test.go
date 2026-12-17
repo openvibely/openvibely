@@ -573,6 +573,15 @@ func TestChatMarkdownRendererUsesSharedCodeRangesAndEscapesRawHTML(t *testing.T)
 	// Use the shipped parser, rather than the safety-test stub, to verify that
 	// angle-delimited published URLs survive preprocessing without becoming relative.
 	script += `
+const assertRanges = require('node:assert/strict').deepStrictEqual;
+for (const [text, expected] of [
+  ['', [[0,0,0]]],
+  ['😀x', [[0,3,3]]],
+  ['\r\n\n\r', [[0,0,2],[2,2,3],[3,3,4],[4,4,4]]],
+  ['😀\rX\r\n\nY', [[0,2,3],[3,4,6],[6,6,7],[7,8,8]]],
+]) {
+  assertRanges(window.markdownLineRanges(text), expected.map(([start,end,next]) => ({start,end,next})));
+}
 window.marked = require('../../static/dist/vendor/marked.min.js');
 const publishedURL = '/files/707b783cc80fc7c3f59e907220b226d0?project_id=301ebd410bafc3adf718022dbed7466d';
 const linkCases = [
@@ -620,7 +629,6 @@ if (code.includes('<a ') || !code.includes('&lt;')) throw new Error('Code exampl
 		"window.renderChatMarkdownFallback = function(text)",
 		`data-chat-markdown-fallback=\"true\"`,
 		"window.markdownLineRanges = function(text)",
-		`if (text.charAt(end) === '\\r' && text.charAt(next) === '\\n') next++`,
 		"window.codeRanges = function(text, transcript)",
 		"window.codeRangesAsync = function(text, owner, transcript)",
 		"owner._codeRangeWorkerState.finish(null)",
