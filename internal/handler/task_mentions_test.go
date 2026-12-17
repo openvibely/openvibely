@@ -100,3 +100,26 @@ func TestNewTaskMention(t *testing.T) {
 	require.Equal(t, task.Prompt, execs[0].PromptSent)
 	require.Equal(t, "Review [Task: Tab expansion, task_id="+target.ID+"]", historyForModel(execs)[0].PromptSent)
 }
+
+func TestPageSideChatTaskMentions(t *testing.T) {
+	env := setupPluginPages(t)
+	target := createTask(t, env.h, env.projA.ID, "Tab expansion")
+	foreign := createTask(t, env.h, env.projB.ID, "Other project")
+	endpoint := pluginAPI(env.inA.ID, env.projA.ID, "/chat")
+	form := url.Values{"message": {taskmention.Link("stale", foreign.ID)}}
+	require.Equal(t, http.StatusBadRequest, htmxPost(env.e, endpoint, form).Code)
+	require.Empty(t, env.starts)
+	form.Set("message", taskmention.Link("stale", target.ID))
+	rec := htmxPost(env.e, endpoint, form)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), `data-task-mention="`+target.ID+`"`)
+	require.Contains(t, rec.Body.String(), "@Tab expansion")
+	require.Len(t, env.starts, 1)
+	want := taskmention.Link(target.Title, target.ID)
+	require.Equal(t, want, env.starts[0].Message)
+	require.Equal(t, http.StatusOK, htmxPost(env.e, endpoint, form).Code)
+	pending, err := env.h.threadInputRepo.ListPendingForTask(t.Context(), env.starts[0].TaskID)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	require.Equal(t, want, pending[0].Content)
+}

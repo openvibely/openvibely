@@ -4039,7 +4039,7 @@ func ChatInputForm(config ChatInputFormConfig) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		if config.ProjectInputID != "" || (config.ProjectID != "" && (config.TaskID != "" || config.FormID == "chat-form")) {
+		if config.ProjectID != "" || config.ProjectInputID != "" {
 			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 267, " data-mention-project=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
