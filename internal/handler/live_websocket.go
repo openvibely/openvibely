@@ -1352,19 +1352,6 @@ func clampOffsetToUTF8Boundary(offset int, s string) int {
 	return offset
 }
 
-// RunningExecutions uses the same instance-wide session authentication as the
-// WebSocket. Subscription authorization still checks each execution's project.
-func (h *Handler) RunningExecutions(c echo.Context) error {
-	ctx := c.Request().Context()
-	items, err := h.localRunningExecutions(ctx)
-	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, "Could not list running executions")
-	}
-	items = append(items, h.remoteLiveExecutions(ctx)...)
-	c.Response().Header().Set("Cache-Control", "no-store")
-	return c.JSON(http.StatusOK, items)
-}
-
 // relayExecution streams a remote execution over the server's hub socket. If
 // this reader falls behind, the hub drops the stream and it resumes from the
 // last delivered offset, so the remote socket never blocks.
