@@ -1897,7 +1897,7 @@
 				var virtualOwner = !options?.virtualRow && container.closest('[data-chat-transcript]') &&
 					!container.querySelector('.chat-svg-preview');
 				var projectionKey = _thinkingStateKey(container);
-				var cachedProjection = virtualOwner && (container._chatVirtualData || window.findCachedChatVirtualData?.(projectionKey, textBuffer));
+				var cachedProjection = virtualOwner && (container._chatVirtualData || window.findCachedChatVirtualData?.(projectionKey, textBuffer, container, options?.offset || 0));
 				if (cachedProjection && cachedProjection.source !== textBuffer && cachedProjection.normalized !== textBuffer) cachedProjection = null;
                 // Checkpoints end after closed controls, not after presentation groups.
                 // Unmatched calls remain in the segment ledger for later FIFO results.
