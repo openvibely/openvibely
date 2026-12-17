@@ -2,25 +2,18 @@ package remote
 
 import (
 	"context"
-	"encoding/json"
 	"reflect"
-	"sync/atomic"
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
 )
 
-// WithCachedProjections opts UI-only projections into nonblocking reads. It must
-// never be used for authorization, resource contents, or mutations.
-func WithCachedProjections(ctx context.Context) (context.Context, *ProjectionStatus) {
-	status := &ProjectionStatus{}
-	return context.WithValue(ctx, projectionContextKey{}, status), status
+// WithCachedProjections allows nonblocking reads of the remote project list.
+func WithCachedProjections(ctx context.Context) context.Context {
+	return context.WithValue(ctx, projectionContextKey{}, true)
 }
 
 type projectionContextKey struct{}
-type ProjectionStatus struct{ stale atomic.Bool }
-
-func (s *ProjectionStatus) Stale() bool { return s != nil && s.stale.Load() }
 
 type projectionEntry struct {
 	result     Result
@@ -32,51 +25,19 @@ type projectionEntry struct {
 }
 
 func cacheableProjection(read Read) bool {
-	return read.Page == nil && (read.Store == "Projects" && read.Method == "ListAPIProjects" ||
-		read.Store == "Alerts" && read.Method == "CountUnread")
+	return read.Page == nil && read.Store == "Projects" && read.Method == "ListAPIProjects"
 }
 
-func (c *Conn) cachedProjection(ctx context.Context, read Read, status *ProjectionStatus) (Result, error) {
+func (c *Conn) cachedProjection(read Read) (Result, error) {
 	if c.ctx.Err() != nil {
-		status.stale.Store(true)
 		return Result{}, ErrUnavailable
 	}
-	encoded, err := json.Marshal(read)
-	if err != nil {
-		return Result{}, err
-	}
-	key := string(encoded)
 	c.mu.Lock()
-	if c.projections == nil {
-		c.projections = make(map[string]*projectionEntry)
-	}
-	entry := c.projections[key]
-	if entry == nil {
-		// Bound scope-specific badge entries. Never evict an in-flight refresh.
-		if len(c.projections) >= 128 {
-			for k, candidate := range c.projections {
-				if !candidate.refreshing {
-					delete(c.projections, k)
-					break
-				}
-			}
-			if len(c.projections) >= 128 {
-				c.mu.Unlock()
-				status.stale.Store(true)
-				return Result{}, ErrUnavailable
-			}
-		}
-		entry = &projectionEntry{}
-		c.projections[key] = entry
-	}
+	entry := &c.projectList
 	now := time.Now()
-	stale := !entry.valid || entry.failed || c.ws == nil || now.After(entry.next)
-	if stale {
-		status.stale.Store(true)
-	}
 	if c.ws != nil && !entry.refreshing && !now.Before(entry.next) && c.ctx.Err() == nil {
 		entry.refreshing = true
-		go c.refreshProjection(key, read, entry)
+		go c.refreshProjection(read, c.projectRevision)
 	}
 	result, valid := entry.result, entry.valid
 	c.mu.Unlock()
@@ -86,23 +47,17 @@ func (c *Conn) cachedProjection(ctx context.Context, read Read, status *Projecti
 	return result, nil
 }
 
-func (c *Conn) refreshProjection(key string, read Read, entry *projectionEntry) {
+func (c *Conn) refreshProjection(read Read, projectRevision uint64) {
 	ctx, cancel := context.WithTimeout(c.ctx, 2*time.Second)
 	defer cancel()
-	c.mu.Lock()
-	projectRevision := c.projectRevision
-	c.mu.Unlock()
 	result, err := c.Call(ctx, read)
 	if err == nil {
 		err = resultError(result)
 	}
 	c.mu.Lock()
-	if c.projections[key] != entry {
-		c.mu.Unlock()
-		return
-	}
+	entry := &c.projectList
 	entry.refreshing = false
-	if read.Store == "Projects" && c.projectRevision != projectRevision {
+	if c.projectRevision != projectRevision {
 		// A live snapshot/delta received while the query was running is newer.
 		entry.next = time.Time{}
 		c.mu.Unlock()
@@ -138,7 +93,7 @@ func (c *Conn) refreshProjection(key string, read Read, entry *projectionEntry) 
 	if changed && c.hub.OnProjectionChange != nil {
 		c.hub.OnProjectionChange(c.userID, c.serverID)
 	}
-	if err == nil && read.Store == "Projects" && c.hub.OnProjects != nil {
+	if err == nil && c.hub.OnProjects != nil {
 		c.projectUpdates.Lock()
 		defer c.projectUpdates.Unlock()
 		c.mu.Lock()

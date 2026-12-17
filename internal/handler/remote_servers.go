@@ -816,7 +816,7 @@ func (h *Handler) remoteProjects(ctx context.Context, userID string, server page
 	if ok && time.Since(cached.at) < 30*time.Second {
 		return remoteProjectNames(cached.projects, server.Name)
 	}
-	ctx, _ = remote.WithCachedProjections(ctx)
+	ctx = remote.WithCachedProjections(ctx)
 	var items []models.ProjectAPIItem
 	if err := h.remoteHub().Read(ctx, server.ID, "Projects", "ListAPIProjects", nil, &items, new(error)); err != nil {
 		return remoteProjectNames(cached.projects, server.Name)

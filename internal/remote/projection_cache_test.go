@@ -44,7 +44,7 @@ func projectionPeer(t *testing.T, hub *Hub, id string, stalled *atomic.Bool, cal
 			if stalled.Load() {
 				continue
 			}
-			values, err := encodeValues([]reflect.Value{reflect.ValueOf(7)})
+			values, err := encodeValues([]reflect.Value{reflect.ValueOf([]models.ProjectAPIItem{{ID: "test"}})})
 			if err != nil {
 				return
 			}
@@ -90,35 +90,29 @@ func TestCachedProjectionsDoNotWaitForStalledRemote(t *testing.T) {
 	stalled.Store(true)
 	slow := projectionPeer(t, hub, "slow", &stalled, &slowCalls, nil)
 	fast := projectionPeer(t, hub, "fast", &healthy, &fastCalls, nil)
-	read := Read{Store: "Alerts", Method: "CountUnread", Args: []byte("scope-a")}
-	readNow := func(c *Conn) (Result, *ProjectionStatus, error) {
-		ctx, status := WithCachedProjections(context.Background())
+	read := Read{Store: "Projects", Method: "ListAPIProjects"}
+	readNow := func(c *Conn) (Result, error) {
 		start := time.Now()
-		result, err := c.cachedProjection(ctx, read, status)
+		result, err := c.cachedProjection(read)
 		if time.Since(start) > 100*time.Millisecond {
 			t.Fatal("UI read waited for remote")
 		}
-		return result, status, err
+		return result, err
 	}
 	for i := 0; i < 20; i++ {
-		_, status, _ := readNow(slow)
-		if !status.Stale() {
-			t.Fatal("cold read must be marked stale")
+		_, err := readNow(slow)
+		if err == nil {
+			t.Fatal("cold read returned data")
 		}
 	}
 	eventuallyProjection(t, func() bool { return slowCalls.Load() == 1 })
 	// A different server refreshes independently while the first is stuck.
 	readNow(fast)
-	eventuallyProjection(t, func() bool { _, status, err := readNow(fast); return err == nil && !status.Stale() })
+	eventuallyProjection(t, func() bool { _, err := readNow(fast); return err == nil })
 	eventuallyProjection(t, func() bool {
 		slow.mu.Lock()
 		defer slow.mu.Unlock()
-		for _, entry := range slow.projections {
-			if entry.failed && !entry.refreshing {
-				return true
-			}
-		}
-		return false
+		return slow.projectList.failed && !slow.projectList.refreshing
 	})
 	if !slow.Connected() {
 		t.Fatal("failed projection disconnected responsive socket")
@@ -132,47 +126,37 @@ func TestCachedProjectionsDoNotWaitForStalledRemote(t *testing.T) {
 	// Recovery on the same socket should not require restarting the application.
 	stalled.Store(false)
 	slow.mu.Lock()
-	for _, entry := range slow.projections {
-		entry.next = time.Time{}
-	}
+	slow.projectList.next = time.Time{}
 	slow.mu.Unlock()
 	readNow(slow)
-	eventuallyProjection(t, func() bool { _, status, err := readNow(slow); return err == nil && !status.Stale() })
+	eventuallyProjection(t, func() bool { _, err := readNow(slow); return err == nil })
 	if !slow.Connected() {
 		t.Fatal("recovered remote still unhealthy")
 	}
-	// A warm projection remains readable, explicitly stale, during another outage.
+	// A warm projection remains readable during another outage.
 	stalled.Store(true)
 	slow.mu.Lock()
-	for _, entry := range slow.projections {
-		entry.next = time.Time{}
-	}
+	slow.projectList.next = time.Time{}
 	slow.mu.Unlock()
-	result, status, err := readNow(slow)
-	if err != nil || !status.Stale() || len(result.Values) == 0 {
+	result, err := readNow(slow)
+	if err != nil || len(result.Values) == 0 {
 		t.Fatal("last known result lost during outage")
-	}
-	// Distinct scopes never receive each other's cached values.
-	ctx, status2 := WithCachedProjections(context.Background())
-	_, err = slow.cachedProjection(ctx, Read{Store: "Alerts", Method: "CountUnread", Args: []byte("scope-b")}, status2)
-	if err == nil {
-		t.Fatal("cache leaked a different scope")
 	}
 	// Session expiry/cancellation must never expose a previous session's cache.
 	slow.cancel()
-	if _, _, err := readNow(slow); err == nil {
+	if _, err := readNow(slow); err == nil {
 		t.Fatal("expired session returned cached data")
 	}
 
 }
 
 func TestProjectionCacheOptInDoesNotCacheAuthorization(t *testing.T) {
-	for _, read := range []Read{{Store: "ProjectAccess", Method: "Require"}, {Store: "Tasks", Method: "GetByID"}, {Store: "Alerts", Method: "GetByIDForProject"}} {
+	for _, read := range []Read{{Store: "ProjectAccess", Method: "Require"}, {Store: "Tasks", Method: "GetByID"}, {Store: "Alerts", Method: "GetByIDForProject"}, {Store: "Alerts", Method: "CountUnread"}} {
 		if cacheableProjection(read) {
 			t.Fatalf("non-projection read was cacheable: %+v", read)
 		}
 	}
-	ctx, _ := WithCachedProjections(models.WithPrincipal(context.Background(), models.Principal{UserID: "u"}))
+	ctx := WithCachedProjections(models.WithPrincipal(context.Background(), models.Principal{UserID: "u"}))
 	if callerUserID(ctx) != "u" {
 		t.Fatal("principal lost")
 	}
@@ -183,18 +167,15 @@ func TestProjectionDenialDiscardsCachedData(t *testing.T) {
 	var stalled, denied atomic.Bool
 	var calls atomic.Int32
 	conn := projectionPeer(t, hub, "box", &stalled, &calls, &denied)
-	read := Read{Store: "Alerts", Method: "CountUnread", Args: []byte("scope")}
+	read := Read{Store: "Projects", Method: "ListAPIProjects"}
 	readNow := func() error {
-		ctx, status := WithCachedProjections(context.Background())
-		_, err := conn.cachedProjection(ctx, read, status)
+		_, err := conn.cachedProjection(read)
 		return err
 	}
 	eventuallyProjection(t, func() bool { return readNow() == nil })
 	denied.Store(true)
 	conn.mu.Lock()
-	for _, entry := range conn.projections {
-		entry.next = time.Time{}
-	}
+	conn.projectList.next = time.Time{}
 	conn.mu.Unlock()
 	readNow()
 	eventuallyProjection(t, func() bool { return readNow() != nil })
@@ -210,8 +191,7 @@ func TestOlderProjectionTimeoutDoesNotBlockResponsiveRemote(t *testing.T) {
 	var calls atomic.Int32
 	stalled.Store(true)
 	conn := projectionPeer(t, hub, "box", &stalled, &calls, nil)
-	ctx, status := WithCachedProjections(context.Background())
-	_, _ = conn.cachedProjection(ctx, Read{Store: "Alerts", Method: "CountUnread"}, status)
+	_, _ = conn.cachedProjection(Read{Store: "Projects", Method: "ListAPIProjects"})
 	eventuallyProjection(t, func() bool { return calls.Load() == 1 })
 	// The newer live read succeeds before the older background check times out.
 	stalled.Store(false)
@@ -229,9 +209,7 @@ func TestOlderProjectionTimeoutDoesNotBlockResponsiveRemote(t *testing.T) {
 	}
 	conn.mu.Lock()
 	defer conn.mu.Unlock()
-	for _, entry := range conn.projections {
-		if !entry.failed || entry.valid || entry.backoff == 0 {
-			t.Fatal("failed projection must remain stale and retry independently")
-		}
+	if entry := conn.projectList; !entry.failed || entry.valid || entry.backoff == 0 {
+		t.Fatal("failed projection must remain stale and retry independently")
 	}
 }

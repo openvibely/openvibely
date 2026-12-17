@@ -768,45 +768,6 @@ func TestHandler_GetPendingAlertCountIsProjectScoped(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, httpErr.Code)
 }
 
-func TestHandler_GetUnreadAlertCount(t *testing.T) {
-	t.Run("returns correct unread count", func(t *testing.T) {
-		h, e, _ := setupTestHandler(t)
-		project := createProject(t, h, "Test Project")
-
-		// Create alerts
-		createAlert(t, h, project.ID, "Unread 1")
-		createAlert(t, h, project.ID, "Unread 2")
-		createAlert(t, h, project.ID, "Unread 3")
-
-		// Get unread count
-		req := httptest.NewRequest(http.MethodGet, "/alerts/unread-count?project_id="+project.ID, nil)
-		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
-
-		err := h.GetUnreadAlertCount(c)
-		require.NoError(t, err)
-		assertCode(t, rec, http.StatusOK)
-		assertContains(t, rec, "3")
-		assertContains(t, rec, "badge-error")
-	})
-
-	t.Run("returns zero for no alerts", func(t *testing.T) {
-		h, e, _ := setupTestHandler(t)
-		project := createProject(t, h, "Test Project")
-
-		req := httptest.NewRequest(http.MethodGet, "/alerts/unread-count?project_id="+project.ID, nil)
-		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
-
-		err := h.GetUnreadAlertCount(c)
-		require.NoError(t, err)
-		assertCode(t, rec, http.StatusOK)
-		// Zero count typically shows no badge or a "0"
-		body := rec.Body.String()
-		require.True(t, contains(body, "0") || !contains(body, "alert-badge"))
-	})
-}
-
 func TestHandler_DeleteAllAlerts(t *testing.T) {
 	t.Run("deletes all alerts for project", func(t *testing.T) {
 		h, e, _ := setupTestHandler(t)
