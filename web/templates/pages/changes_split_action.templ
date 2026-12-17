@@ -119,7 +119,7 @@ templ changesSplitActionScript() {
   if(window.ovChangesSplit){window.ovChangesSplit.init();return;}
   const states=new WeakMap();
   // Only reuse text. Each new control must load its own permissions and targets.
-  const labels=new Map();
+  const labels=window.ovComposerActionLabels ??= new Map();
   function restoreLabel(button,id){
    const label=labels.get(id);
    if(!label||!button?.querySelector('.composer-action-skeleton'))return;
