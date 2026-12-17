@@ -1034,7 +1034,6 @@ func formatTaskPullRequestError(err error) string {
 
 func (h *Handler) pullRequestDiffSummary(ctx context.Context, task *models.Task) string {
 	commitCtx := service.WorktreeCommitMessageContext{
-		Phase:     service.WorktreeCommitPhaseMerge,
 		TaskTitle: task.Title,
 	}
 	if h.llmSvc != nil && task.AgentID != nil {
