@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	llmgitdiff "github.com/openvibely/openvibely/internal/llm/gitdiff"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -5879,7 +5880,7 @@ func TestWorktreeDiffWaitsForCleanup(t *testing.T) {
 				if err := os.Remove(filepath.Join(worktreePath, "README.md")); err != nil {
 					return err
 				}
-				if diff, ok := captureWorktreeDiffAgainstTarget(worktreePath, "main"); !ok || !strings.Contains(diff, "deleted file mode") {
+				if limiter := llmgitdiff.NewLimiter(); !captureWorktreeDiffAgainstTarget(limiter, worktreePath, "main") || !strings.Contains(limiter.String(), "deleted file mode") {
 					t.Fatal("fixture must expose a spurious deletion during cleanup")
 				}
 				done = make(chan string, 1)

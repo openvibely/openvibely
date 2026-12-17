@@ -220,10 +220,22 @@ right.querySelector('[data-task-change-activity]').hidden=false;'show right summ
 		b.waitFor("merge refreshes only the merged task's visible diff", `JSON.stringify([left,right].map(pane=>control(pane,'changes-content')._diffRefreshState?.started || 0))`, "[1,0]")
 		b.evaluate(`for (const pane of [left,right]) control(pane,'tab-changes').classList.add('hidden');'back to chat'`)
 		b.evaluate(`control(left,'task-message-input').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));control(left,'task-message-input').focus();'left selected'`)
+		checkTogglePosition := func() {
+			t.Helper()
+			if got := b.evaluate(`JSON.stringify((()=>{
+ const header=right.querySelector('[data-page-header]').getBoundingClientRect();
+ const button=sharedToggle().getBoundingClientRect();
+ return [Math.round(button.right-header.right),Math.round((button.top+button.bottom-header.top-header.bottom)/2)];
+})())`); got != "[0,0]" {
+				t.Fatalf("split details toggle offset from header right edge and vertical center = %s", got)
+			}
+		}
+		checkTogglePosition()
 		b.click(`[data-task-group-toggle]:not([hidden])`)
 		b.waitFor("only right toggle controls the focused left inspector", `JSON.stringify([control(left,'task-details-opener').hidden && control(right,'task-details-opener').hidden, !sharedToggle().hidden, sharedToggle().getAttribute('aria-controls')===control(left,'task-details-panel').id, sharedToggle().getAttribute('aria-expanded')==='true', openVibelyTaskWorkspaces.current()===openVibelyTaskWorkspaces.get(left)])`, "[true,true,true,true,true]")
 		b.waitFor("left inspector opens", `String(!control(left,'task-details-panel').hidden && control(right,'task-details-panel').hidden)`, "true")
 		b.waitFor("shared inspector reserves space after both equal panes", `String(Math.abs(left.getBoundingClientRect().width-right.getBoundingClientRect().width)<2 && right.getBoundingClientRect().right<=control(left,'task-details-panel').getBoundingClientRect().left && control(left,'task-details-panel').dataset.overlay==='false')`, "true")
+		checkTogglePosition()
 		b.evaluate(`control(left,'task-panel-divider').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}));'resized'`)
 		b.waitFor("shared inspector resizes", `String(control(left,'task-panel-divider').getAttribute('aria-valuenow')==='440')`, "true")
 		b.evaluate(`control(right,'task-message-input').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));control(right,'task-message-input').focus();'right switched'`)

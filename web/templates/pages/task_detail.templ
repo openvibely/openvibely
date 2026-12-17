@@ -342,6 +342,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 								</label>
 								<textarea
 									name="prompt"
+									data-mention-project={ task.ProjectID }
 									class="textarea textarea-bordered font-mono"
 									rows="8"
 								>{ task.Prompt }</textarea>

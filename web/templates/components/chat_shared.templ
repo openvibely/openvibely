@@ -1752,7 +1752,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 				<textarea
 					id={ config.InputID }
 					name="message"
-                    if config.ProjectID != "" && (config.TaskID != "" || config.FormID == "chat-form") {
+                    if config.ProjectID != "" || config.ProjectInputID != "" {
                         data-mention-project={ config.ProjectID }
                     }
 					class="w-full resize-none bg-transparent text-sm leading-relaxed focus:outline-none placeholder:opacity-40 p-0 text-left"
@@ -2980,13 +2980,18 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					return entries.slice(-messageHistoryLimit);
 				}
 
+                function messageHistoryKey(message) {
+                    var text = message.trim();
+                    return window.ovTaskMentions?.historyKey?.(messageInput, text) ?? text;
+                }
+
                 function mergeMessageHistory(saved, rendered) {
                     // Align matching occurrences, rather than deduplicating by text: a
                     // user can send the same message again later. Both lists are bounded.
                     // Sends are trimmed by the server. Match that representation but
                     // retain the saved text so recall preserves the user's whitespace.
-                    var savedKeys = saved.map(function(message) { return message.trim(); });
-                    var renderedKeys = rendered.map(function(message) { return message.trim(); });
+                    var savedKeys = saved.map(messageHistoryKey);
+                    var renderedKeys = rendered.map(messageHistoryKey);
                     var lengths = Array.from({length: saved.length + 1}, function() {
                         return Array(rendered.length + 1).fill(0);
                     });
@@ -3044,7 +3049,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					if (!trimmed) return;
 					messageHistoryEntries = loadMessageHistory();
 					var lastIndex = messageHistoryEntries.length - 1;
-					if (lastIndex >= 0 && messageHistoryEntries[lastIndex].trim() === trimmed) {
+					if (lastIndex >= 0 && messageHistoryKey(messageHistoryEntries[lastIndex]) === messageHistoryKey(trimmed)) {
 						// The response may already have rendered the server-trimmed copy.
 						// Keep one entry, retaining the exact text the user submitted.
 						messageHistoryEntries[lastIndex] = message;
