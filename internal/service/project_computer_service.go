@@ -77,6 +77,18 @@ func (s *ProjectComputerService) publishStatus(id string, allTasks bool) {
 	// endpoint's editor authorization, unlike ordinary task notifications.
 	s.broadcaster.Publish(events.TaskEvent{Type: events.ComputerStatusChanged, ProjectID: id, TaskID: taskID})
 }
+
+func (s *ProjectComputerService) requestHandoff(ctx context.Context, projectID, kind, url, reason, expected string) error {
+	err := s.changeViewerPermission(projectID, false, func() error {
+		return s.repo.RequestHandoff(ctx, projectID, kind, url, reason, expected)
+	})
+	if err == nil && s.broadcaster != nil {
+		// The handoff transaction creates the alert directly. Keep private details off the feed.
+		s.broadcaster.Publish(events.TaskEvent{Type: events.AlertCreated, ProjectID: projectID})
+	}
+	return err
+}
+
 func (s *ProjectComputerService) lock(id string) *sync.Mutex {
 	m, _ := s.locks.LoadOrStore(id+":"+s.taskID, &sync.Mutex{})
 	return m.(*sync.Mutex)
@@ -625,7 +637,7 @@ func (s *ProjectComputerService) runtimeTools(ctx context.Context, projectID, ow
 				if strings.TrimSpace(args.Reason) == "" {
 					return "", true, true, errors.New("describe the help needed")
 				}
-				err := s.changeViewerPermission(projectID, false, func() error { return s.repo.RequestHandoff(call, projectID, name, "", args.Reason, "") })
+				err := s.requestHandoff(call, projectID, name, "", args.Reason, "")
 				return "Computer help requested in Inbox. End this turn; the task resumes after the user responds.", true, err != nil, err
 			}
 			parsed, err := url.Parse(args.URL)
@@ -645,9 +657,7 @@ func (s *ProjectComputerService) runtimeTools(ctx context.Context, projectID, ow
 			if _, err := s.request(call, conn, "POST", "/browser", body); err != nil {
 				return "", true, true, err
 			}
-			err = s.changeViewerPermission(projectID, false, func() error {
-				return s.repo.RequestHandoff(call, projectID, name, args.URL, args.Reason, args.Expected)
-			})
+			err = s.requestHandoff(call, projectID, name, args.URL, args.Reason, args.Expected)
 			return "Private login requested in Inbox. End this turn. Completing the handoff verifies access and resumes this task.", true, err != nil, err
 		}
 		if name == "project_browser" {

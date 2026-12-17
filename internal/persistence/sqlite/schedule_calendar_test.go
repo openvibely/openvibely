@@ -480,3 +480,37 @@ func TestScheduleCalendarMixedProjectPausesAndRestore(t *testing.T) {
 		}
 	}
 }
+
+func TestScheduleCalendarClaimPersistsMonthlySpringForwardNextRun(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := NewScheduleRepo(db)
+	tasks := NewTaskRepo(db, nil)
+	ctx := context.Background()
+	loc, err := time.LoadLocation("America/New_York")
+	require.NoError(t, err)
+	restore := time.Local
+	time.Local = loc
+	t.Cleanup(func() { time.Local = restore })
+
+	task := createTestTask(t, tasks)
+	anchor := time.Date(2024, time.January, 10, 2, 30, 0, 0, loc)
+	feb := time.Date(2024, time.February, 10, 2, 30, 0, 0, loc)
+	s := &models.Schedule{TaskID: task.ID, RunAt: anchor.UTC(), NextRun: &feb, RepeatType: models.RepeatMonthly, RepeatInterval: 1, Enabled: true}
+	require.NoError(t, repo.Create(ctx, s))
+
+	stored, err := repo.GetByID(ctx, s.ID)
+	require.NoError(t, err)
+	due := *stored.NextRun
+	next := stored.ComputeNextRun(due)
+	require.NotNil(t, next)
+
+	claimed, err := repo.ClaimCalendarOccurrence(ctx, *stored, due, next)
+	require.NoError(t, err)
+	require.True(t, claimed)
+
+	persisted, err := repo.GetByID(ctx, s.ID)
+	require.NoError(t, err)
+	require.NotNil(t, persisted.NextRun)
+	want := time.Date(2024, time.March, 10, 3, 30, 0, 0, loc) // 03:30 EDT, not 01:30 EST
+	require.True(t, persisted.NextRun.Equal(want), "next_run = %v, want %v", persisted.NextRun.In(loc), want)
+}

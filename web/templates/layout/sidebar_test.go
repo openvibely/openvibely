@@ -330,9 +330,12 @@ func TestSidebar_AlertsKeepsUnreadCountSeparateFromSystemUpdateBadge(t *testing.
 	}
 
 	html := buf.String()
+	if strings.Contains(html, "/alerts/unread-count") {
+		t.Fatal("sidebar must not fetch the unread count over HTTP")
+	}
 	for _, required := range []string{
 		`id="alert-badge"`,
-		`hx-get="/alerts/unread-count?project_id=project-1"`,
+		`alertBadge: record.active`,
 		`sidebar-alert-indicators`,
 		`id="system-update-nav-badge"`,
 		`badge badge-sm badge-primary badge-outline inline-flex items-center sidebar-update-badge hidden`,

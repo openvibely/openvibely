@@ -47,8 +47,6 @@ func TestBrowserFunctional_NewTaskTitleDraftRestoredFromProjectHistory(t *testin
 		switch r.URL.Path {
 		case "/ui/preferences":
 			w.WriteHeader(http.StatusNoContent)
-		case "/alerts/unread-count":
-			w.WriteHeader(http.StatusNoContent)
 		case "/events/live":
 			w.Header().Set("Content-Type", "text/event-stream")
 			fmt.Fprint(w, ": connected\n\n")

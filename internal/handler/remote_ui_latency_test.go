@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -29,7 +28,6 @@ func TestLocalUIPagesDoNotWaitForUnresponsiveRemote(t *testing.T) {
 	setRepoURL(t, te.h, local.ID, fooRepo)
 	setRepoURL(t, owner, other.ID, fooRepo)
 	task := createTask(t, te.h, local.ID, "Local work")
-	createAlert(t, te.h, local.ID, "Local unread alert")
 	base, _ := url.Parse(backend.URL)
 	proxy := httputil.NewSingleHostReverseProxy(base)
 	var stalled atomic.Bool
@@ -97,7 +95,6 @@ func TestLocalUIPagesDoNotWaitForUnresponsiveRemote(t *testing.T) {
 		"/tasks/" + task.ID + "/detail-status?project_id=" + workspace,
 		"/tasks/" + task.ID + "/changes?project_id=" + workspace,
 		"/chat/input-requests?project_id=" + local.ID,
-		"/alerts/unread-count?project_id=" + workspace,
 	}
 	for _, endpoint := range endpoints {
 		t.Run(endpoint, func(t *testing.T) {
@@ -110,10 +107,6 @@ func TestLocalUIPagesDoNotWaitForUnresponsiveRemote(t *testing.T) {
 			t.Logf("response in %v", elapsed)
 			require.Less(t, elapsed, 500*time.Millisecond, "UI waited for a remote")
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-			if strings.HasPrefix(endpoint, "/alerts/unread-count") {
-				require.Contains(t, rec.Body.String(), ">1</span>")
-				require.NotContains(t, rec.Body.String(), "Remote alert counts may be out of date")
-			}
 		})
 	}
 	require.Eventually(t, func() bool { return reads.Load() > 0 }, time.Second, 5*time.Millisecond)
