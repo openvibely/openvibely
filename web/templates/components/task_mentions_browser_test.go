@@ -134,6 +134,26 @@ window.SpeechRecognition = class {
  key(input.mentionEditor,'Enter');await wait(()=>$('#messages')?.querySelectorAll('[data-task-mention]').length===2);
  check(!input.value&&!input.mentionEditor,'accepted draft retained');check(!$('#messages').textContent.includes('ov://'),'raw reference shown');
  $('#messages [data-task-mention]').click();check(window.visited==='/tasks/t2?project_id=p','badge navigation');
+ // A copy event for transcript text can target the body, outside the source pane.
+ const sent=$('#messages [data-task-mention]');
+ const copySent=()=>{
+   const r=document.createRange();r.selectNode(sent);selection.removeAllRanges();selection.addRange(r);
+   const clip=new DataTransfer();document.body.dispatchEvent(new ClipboardEvent('copy',{bubbles:true,cancelable:true,clipboardData:clip}));
+   check(clip.getData('text/plain')==='@Tab expansion','plain text clipboard');
+   return clip;
+ };
+ const pasteSent=(target,clip)=>target.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:clip}));
+ const localClip=copySent();
+ set(thread,'');pasteSent(thread,localClip);
+ check(thread.value==='[Tab expansion](ov://task/t2)','same project paste '+thread.value);
+ destination.value='r-1234567890abcdef-p';pasteSent(draft,localClip);
+ window.visited='';draft.mentionEditor.querySelector('[data-task-mention]').click();
+ check(window.visited==='/tasks/t2?project_id=p','copied badge changed computers '+window.visited);
+ input.dataset.mentionProject=destination.value;
+ const remoteClip=copySent();
+ let warning='';window.showToast=msg=>warning=msg;
+ set(thread,'Keep this');pasteSent(thread,remoteClip);
+ check(thread.value==='Keep this' && warning.includes('@Tab expansion'),'foreign paste should warn and preserve text');
  $('#browser-result').textContent='PASS';document.body.dataset.testResult='pass';
  }catch(error){document.body.dataset.testError=error.message+' '+input.value+' active='+document.activeElement.id;document.body.dataset.testResult='fail';$('#browser-result').textContent='FAIL:'+error.message}
  });</script></body></html>`)
