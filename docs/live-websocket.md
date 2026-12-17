@@ -26,13 +26,19 @@ view listeners. Navigation closes the listener only; reopening replays the
 retained output to the renderer and uses the same subscription. No background
 Markdown rendering or detached page DOM is required.
 
-Authenticated `GET /events/running-executions` returns active execution IDs,
-projects, task IDs and categories without transcript blobs. Discovery runs on
-connection, relevant task events and every five seconds across all projects,
-in browser tabs as well as desktop windows. It also finds runs never viewed in
-that document. Missing IDs in discovery are not completion: execution streams
-must deliver their final bytes and terminal event first. Transport capacity
-limits still apply; a refused subscription is retried by discovery.
+Clients subscribe once with `execution_discovery` when the socket advertises
+that capability. Each accessible server supplies an initial `running_executions`
+frame with queued and running execution metadata. Subsequent frames contain
+only changed `items` and `removed` IDs. Remote frames include the owning
+`server` ID so a local list never resets a peer's cache. A browser reconnect rebuilds the list.
+A peer reconnect refreshes that server independently. Project and personal
+Chat access checks apply even to unopened threads. The HTTP endpoint remains
+available for older clients. Current clients make no discovery GETs.
+
+Each output uses the existing execution subscription. Removing an ID from the
+list leaves the stream open to receive its final bytes and terminal event.
+The shared transport retries subscription capacity errors. A local cache sweep
+expires idle threads without contacting the backend.
 
 Background running and finished snapshots share the existing 20-thread and
 64 MiB estimated-size budget, with at most five execution records per thread.
@@ -77,6 +83,7 @@ Commands are JSON objects with a unique `id` for each subscription generation:
 {"op":"live","id":"1","project_id":"project-id","task_id":"optional-task-id"}
 {"op":"execution","id":"2","project_id":"project-id","exec_id":"execution-id","offset":123}
 {"op":"unsubscribe","id":"2"}
+{"op":"execution_discovery","id":"3"}
 ```
 
 The server sends `ready` once per connection. Live subscriptions acknowledge with

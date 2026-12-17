@@ -55,7 +55,7 @@ func TestRunningExecutionsHidesInaccessibleProjects(t *testing.T) {
 	policy.Visibility = "private"
 	require.NoError(t, stores.ProjectAccess.Update(ctx, models.BootstrapUserID, *policy))
 	visible := createExec(t, h, createTask(t, h, open.ID, "Open").ID, agent.ID, func(ex *models.Execution) { ex.Status = models.ExecRunning })
-	createExec(t, h, createTask(t, h, private.ID, "Hidden").ID, agent.ID, func(ex *models.Execution) { ex.Status = models.ExecRunning })
+	hidden := createExec(t, h, createTask(t, h, private.ID, "Hidden").ID, agent.ID, func(ex *models.Execution) { ex.Status = models.ExecRunning })
 	org := service.NewOrganizationService(stores.Organizations, "secret")
 	token, err := org.Invite(ctx, models.BootstrapUserID, "member")
 	require.NoError(t, err)
@@ -69,4 +69,17 @@ func TestRunningExecutionsHidesInaccessibleProjects(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &items))
 	require.Len(t, items, 1)
 	require.Equal(t, visible.ID, items[0].ID)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		e.ServeHTTP(w, r.WithContext(models.WithPrincipal(r.Context(), bob.Principal)))
+	}))
+	defer server.Close()
+	client := subscribeDiscovery(t, server.URL)
+	require.Equal(t, items, nextDiscovery(t, client).Items)
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	require.NoError(t, h.projectAccessSvc.SetMember(owner, private.ID, bob.UserID, "viewer"))
+	granted := nextDiscovery(t, client)
+	require.Len(t, granted.Items, 1)
+	require.Equal(t, hidden.ID, granted.Items[0].ID)
+	require.NoError(t, h.projectAccessSvc.SetMember(owner, private.ID, bob.UserID, ""))
+	require.Equal(t, []string{hidden.ID}, nextDiscovery(t, client).Removed)
 }
