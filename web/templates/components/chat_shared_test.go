@@ -3299,6 +3299,19 @@ if (chunkedReplacements.length !== 2 || anchors(chunkedReplacements[0].next)[0].
 if (codedInline.pre.childNodes.length !== 1 || codedFence.pre.childNodes.length !== 1 || anchors(codedInline.root).length || anchors(codedFence.root).length) { console.error('cross-chunk coded metadata converted'); process.exit(19); }
 const createButtons = buttons(replacements[0].next);
 if (createButtons.length !== 1 || createButtons[0].className.indexOf('ov-task-result-start-btn') === -1) { console.error('buttons', createButtons); process.exit(8); }
+(async () => {
+  for (const [status, toast, expected] of [[204,'failed','Failed'], [204,null,'Started'], [400,null,'Failed']]) {
+    window.convertTaskLinksInMessage(message('- "Start me" (backlog) [TASK_ID:test]', 'plain'));
+    const button = buttons(replacements.at(-1).next)[0];
+    button.classList = {add(){}, remove(){}};
+    window.openVibelyJSON = async () => ({ok:status === 204, status, headers:{
+      get: key => key === 'HX-Trigger' && toast ? JSON.stringify({openvibelyToast:{status:toast}}) : null
+    }});
+    button.onclick({preventDefault(){}, stopPropagation(){}});
+    await new Promise(resolve => setImmediate(resolve));
+    if (!button.innerHTML.endsWith(expected)) throw Error('Expected '+expected+', got '+button.innerHTML);
+  }
+})().catch(error => {console.error(error); process.exit(20);});
 `
 	if output, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
 		t.Fatalf("shared task-result converters failed in browser harness: %v\n%s", err, output)
