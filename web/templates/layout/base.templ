@@ -595,13 +595,14 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
                         return promise;
                     }
                     window.ensureCodeCopyButtons = function() { return load(assets.codeCopy); };
+                    window.ensureFileHighlighting = function() {
+                        return Promise.all([load(assets.highlight), load(assets.highlightStyle, '', true)]);
+                    };
                     window.ensureConversationRenderer = function() {
                         if (pending) return pending;
                         pending = Promise.all([
                             load(assets.marked, 'marked').then(function() { return load(assets.mathParser, 'math-parser'); }),
-                            window.ensureCodeCopyButtons(),
-                            load(assets.highlight),
-                            load(assets.highlightStyle, '', true)
+                            window.ensureCodeCopyButtons()
                         ])
                             .then(function() { return load(assets.conversationRenderer); })
                             .catch(function(error) { pending = null; throw error; });

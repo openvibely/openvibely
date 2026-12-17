@@ -1297,3 +1297,61 @@ func TestBrowserFunctional_ColdThreadPreparesFirstUpwardScroll(t *testing.T) {
  return {maxWrites};
  `)
 }
+
+func TestBrowserFunctional_ToolExpansionScheduling(t *testing.T) {
+	runIncrementalChatBrowser(t, `
+ document.documentElement.dataset.outputDetail='full';
+ const text=('0123456789'.repeat(8)+'\n').repeat(3000).trim();
+ await renderStreamingContent(stream,'[Using tool: shell]\n[Tool shell done]\n'+text+'\n[/Tool]\n',false);
+ const toggle=stream.querySelector('.stream-tool-output-toggle');
+ const output=()=>stream.querySelector('[data-tool-row=out]');
+ const ready=async node=>{
+   for(let i=0;i<100&&node.textContent.length<text.length;i++)await pause(5);
+   assert(node.textContent===text,'output was truncated or duplicated');
+ };
+ toggle.click();
+ const cancelled=output();
+ assert(cancelled.textContent.length===65536,'expansion did not yield');
+ toggle.click();
+ toggle.click();
+ const active=output();
+ await ready(active);
+ assert(cancelled.textContent.length===65536,'collapsed work continued');
+ assert(active.scrollHeight>active.clientHeight&&active.scrollHeight-active.clientHeight-active.scrollTop<=2,'bottom pin lost');
+ active.scrollTop=42;
+ active.dispatchEvent(new Event('scroll'));
+ toggle.click();
+ Object.defineProperty(window,'scheduler',{value:undefined,configurable:true});
+ toggle.click();
+ await ready(output());
+ assert(output().scrollTop===42,'fallback lost parked position');
+ toggle.click();
+ delete window.scheduler;
+ toggle.click();
+ const previous=output(),replacement=document.createElement('div');
+ replacement.textContent='other thread';stream.replaceWith(replacement);
+ await ready(previous);
+ assert(replacement.textContent==='other thread','old chunks leaked across threads');
+ return {};
+ `)
+}
+
+func TestBrowserFunctional_TaskMarkersScanEachNodeOnce(t *testing.T) {
+	runIncrementalChatBrowser(t, `
+ const scan=window.codeRanges;
+ let scans=0;
+ window.codeRanges=(...args)=>{scans++;return scan(...args)};
+ for(const edit of [false,true])for(const tool of [false,true]){
+   const node=document.createElement('div');
+   if(tool)node.className='stream-tool-body-content';else node.dataset.chatMarkdownFallback='true';
+   const marker=edit?'- "Test" (updated: title) [TASK_EDITED:ok]':'- "Test" [TASK_ID:ok]';
+   const quote=String.fromCharCode(96);
+   node.textContent=quote+marker+quote+'\n'+fence+'\n'+marker+'\n'+fence+'\n'+(marker+'\n').repeat(50);
+   scans=0;
+   (edit?convertTaskEditLinksInMessage:convertTaskLinksInMessage)(node);
+   assert(scans===1,'expected one scan per node, got '+scans);
+   assert(node.querySelectorAll('a').length===50,'incorrect inline or fenced links');
+ }
+ return {};
+ `)
+}
