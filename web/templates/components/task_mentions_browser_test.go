@@ -3,6 +3,7 @@ package components
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -81,7 +82,11 @@ window.SpeechRecognition = class {
  check(input.mentionEditor?.querySelector('[data-task-mention]'),'opening backtick suppressed badge');
  set(input,tick.repeat(3)+'\n'+input.value+tick+'\n'+tick.repeat(3));
  check(input.mentionEditor?.querySelector('[data-task-mention]'),'backticks hid badge');
+ input.form.style.marginTop='380px';window.scrollTo(0,0);
  set(input,'Review @');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
+ const results=$('#task-mention-results');
+ check(dialog.offsetHeight<=304 && results.scrollHeight>results.clientHeight,'long picker should scroll at 304px: '+dialog.offsetHeight);
+ results.scrollTop=results.scrollHeight;check(results.scrollTop>0,'cannot scroll to later tasks');results.scrollTop=0;
  const form=input.form;check(dialog.offsetWidth===form.offsetWidth,'wrong width');form.style.width='330px';window.dispatchEvent(new Event('resize'));
  await wait(()=>dialog.offsetWidth===330);check(dialog.getBoundingClientRect().bottom<=form.getBoundingClientRect().top,'popup below '+dialog.getBoundingClientRect().bottom+' form '+form.getBoundingClientRect().top+' '+dialog.style.cssText);
  key(document.activeElement,'ArrowDown');key(document.activeElement,'Tab');
@@ -188,6 +193,10 @@ window.SpeechRecognition = class {
 			items := []models.BreadcrumbSelectorItem{{ID: "t1", Name: "One"}, {ID: "t2", Name: "Tab expansion"}}
 			if r.FormValue("search") == "Tab" {
 				items = items[1:]
+			} else {
+				for i := 3; i <= 20; i++ {
+					items = append(items, models.BreadcrumbSelectorItem{ID: fmt.Sprintf("t%d", i), Name: fmt.Sprintf("Task %d", i)})
+				}
 			}
 			_ = BreadcrumbSelectorResults("Task", "", items, false, false, "p").Render(ctx, w)
 		case "/send":
