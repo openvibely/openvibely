@@ -557,6 +557,11 @@ func (h *Handler) ChatSteer(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	if c.Get("liveUI") == true && !input.Published {
+		// Older owners can accept steering without publishing a live event.
+		c.Response().Header().Set("X-OpenVibely-Queue-Resync", "1")
+		return c.NoContent(http.StatusNoContent)
+	}
 	if input.Published && c.Request().Header.Get("X-OpenVibely-Live-Save") == "chat" {
 		return c.NoContent(http.StatusNoContent)
 	}

@@ -771,6 +771,9 @@ func (h *Handler) PluginChatSend(c echo.Context) error {
 		}
 		return err
 	}
+	if c.Get("liveUI") == true {
+		return acknowledgeStartedMessage(c)
+	}
 	return render(c, http.StatusOK, templ.Join(
 		components.TaskThreadFollowupResponse(exec.PromptSent, exec.ID, attachments, r.Instance.ProjectID, *exec),
 		components.ChatComposerActionButtonOOB(components.PageChatFormID+"-primary-action", pluginAPI(r.Instance.ID, r.Instance.ProjectID, "/chat/stop"), true, exec.ID),

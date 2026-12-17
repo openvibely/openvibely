@@ -29,6 +29,26 @@ func TestLiveWebSocketBrowserByteReplayAndNativeTicketRecovery(t *testing.T) {
 		native bool
 		script string
 	}{
+		{name: "ui_commands_are_not_replayed", script: `
+let http=0;
+window.fetch=async()=>{http++;return new Response(null,{status:204})};
+const options={method:'POST',body:new URLSearchParams({message:'once'})};
+const save=()=>openVibelyJSON('task_message','/tasks/t/thread?project_id=p',options,{task_id:'t'});
+frame(sockets[0],{event:'ready',data:{ui_commands:'1'}});
+const pending=save().then(()=>false,()=>true);
+const sent=sockets[0].sent.at(-1);
+assert(sent.op==='ui'&&sent.fields.message[0]==='once'&&sent.project_id==='p','command missing');
+sockets[0].close(); assert(await pending,'lost acknowledgment should reject');
+fireTimer(delay=>delay<1000);frame(sockets[1],{event:'ready',data:{ui_commands:'1'}});
+assert(!http&&!sockets[1].sent.some(c=>c.op==='ui'),'write retried');
+const read=openVibelyJSON('presence','/tasks/presence?project_id=p&task_id=a&task_id=b');
+const cmd=sockets[1].sent.at(-1);
+assert(cmd.fields.task_id.join(',')==='a,b','lost repeated task ids');
+frame(sockets[1],{id:cmd.id,event:'ui_result',data:{status:200,value:{missing:['b']}}});
+assert((await(await read).json()).missing[0]==='b'&&!http,'wrong read result');
+sockets[1].close();fireTimer(delay=>delay<1000);frame(sockets[2],{event:'ready'});
+await save();assert(http===1,'old server needs HTTP');
+`},
 		{name: "retry_controller_serializes_attempts", script: `
 frame(sockets[0],{event:'ready'});
 let attempts=[];
