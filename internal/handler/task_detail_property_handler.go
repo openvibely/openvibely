@@ -96,6 +96,10 @@ var actTaskProperty = defineAction("task.property", ownTaskRef[taskPropertyArgs]
 		if value == "" {
 			return nil, statusErr(http.StatusBadRequest, "Prompt is required")
 		}
+		value, err = h.canonicalTaskMentions(ctx, task.ProjectID, value)
+		if err != nil {
+			return nil, err
+		}
 	case "category":
 		valid := false
 		for _, category := range models.SelectableCategories {
