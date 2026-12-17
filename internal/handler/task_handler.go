@@ -1797,7 +1797,7 @@ func diffCounts(output string) (count, insertions, deletions int) {
 			}
 		}
 	}
-	return len(files), insertions, deletions
+	return len(files) + gitdiff.OmittedFiles(output), insertions, deletions
 }
 
 // GetTaskChangesSummary returns authoritative counts without rendering diff cards.
