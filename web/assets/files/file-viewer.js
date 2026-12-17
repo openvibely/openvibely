@@ -118,10 +118,9 @@
    const template=document.createElement('template');template.innerHTML=html;
    // Keep the loading view visible until detached Markdown/code is formatted.
    const codeBlocks=Array.from(template.content.querySelectorAll('[data-file-code]')).filter(code=>!code.closest('[data-file-source]'));
-   if(codeBlocks.length||template.content.querySelector('[data-file-markdown]')) {
-    await window.ensureConversationRenderer();
-    if(id!==ticket||!dialog.open)return;
-   }
+   if(codeBlocks.length)await window.ensureFileHighlighting();
+   if(template.content.querySelector('[data-file-markdown]'))await window.ensureConversationRenderer();
+   if(id!==ticket||!dialog.open)return;
    codeBlocks.forEach(code=>window.hljs?.highlightElement(code));
    template.content.querySelectorAll('[data-file-markdown]').forEach(node=>{node.innerHTML=window.renderChatMarkdown(node.textContent)});
    const canvas=item.element?.closest('.file-html-canvas')||item.element?.nextElementSibling;
@@ -261,7 +260,7 @@
   const code=pre.querySelector('[data-file-code]');
   if(!code||code.dataset.highlighted)return;
   try{
-   await window.ensureConversationRenderer();
+   await window.ensureFileHighlighting();
    if(!dialog.open||!content.contains(code)||pre.hidden||code.dataset.highlighted)return;
    code.classList.add('language-html');
    window.hljs?.highlightElement(code);
