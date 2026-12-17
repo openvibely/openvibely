@@ -2718,7 +2718,7 @@ func captureWorktreeUntracked(worktreePath string) string {
 }
 
 const (
-	maxUntrackedDiffFileBytes  = 1 << 20
+	maxUntrackedDiffFileBytes  = 5 << 20
 	maxUntrackedDiffTotalBytes = 16 << 20
 )
 
