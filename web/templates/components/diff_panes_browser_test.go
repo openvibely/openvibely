@@ -217,9 +217,11 @@ window.addEventListener('load',async()=>{
    // Cover both diff layouts and a hidden neighboring task.
    if(viewer===right) {
     window.diffElement(viewer,'diff-btn-split').click();
-    await wait(()=>window.diffElement(viewer,'diff-content-split').querySelector('.diff-add-comment-btn'));
    }
    const panel=viewer.querySelector('[data-diff-id^=diff-content-]:not(.hidden)');
+   assert(panel===window.diffElement(viewer,viewer===right?'diff-content-split':'diff-content-inline'),'wrong review layout');
+   // Revealing a hidden pane restores its virtualized chunks asynchronously.
+   await wait(()=>panel.querySelector('.diff-add-comment-btn'));
    panel.querySelector('.diff-add-comment-btn').click();
    let form=viewer.querySelector('.review-comment-form');
    assert(form,'add form missing');

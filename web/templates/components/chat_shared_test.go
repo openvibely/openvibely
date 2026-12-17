@@ -352,7 +352,7 @@ func TestBrowserFunctional_LatestMessageButtonDynamicBehaviorInChrome(t *testing
 			scrollUp(replacement);
 			setTimeout(function() {
 				if (root.dataset.testResult === 'fail') return;
-				var controller = window._chatLatestMessageControllers['task-thread-messages'];
+				var controller = window._chatLatestMessageControllers['task-thread-messages:task-1'];
 				if (!controller || controller.messages !== replacement) return fail('Thread controller did not rebind after HTMX replacement');
 				var button = document.querySelector('[data-messages-id="task-thread-messages"]');
 				button.classList.add('hidden'); button.hidden = true;
