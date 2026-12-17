@@ -63,6 +63,7 @@ type remoteProjectCopyResult struct {
 }
 
 func init() {
+	registerAction("project.lookup_copy", remoteProjectCopyOwner, (*Handler).lookupRemoteProjectCopy)
 	registerAction("project.clone_copy", remoteProjectCopyOwner, func(h *Handler, ctx context.Context, a remoteProjectSource) (remoteProjectCopyResult, error) {
 		return h.cloneRemoteProject(ctx, a)
 	})
@@ -83,7 +84,15 @@ func remoteProjectCopyOwner(h *Handler, ctx context.Context, a remoteProjectSour
 	return instanceActionProject, authz.Manage, h.requireActionAdmin(ctx)
 }
 
+func (h *Handler) lookupRemoteProjectCopy(ctx context.Context, source remoteProjectSource) (remoteProjectCopyResult, error) {
+	return h.resolveRemoteProjectCopy(ctx, source, false)
+}
+
 func (h *Handler) cloneRemoteProject(ctx context.Context, source remoteProjectSource) (remoteProjectCopyResult, error) {
+	return h.resolveRemoteProjectCopy(ctx, source, true)
+}
+
+func (h *Handler) resolveRemoteProjectCopy(ctx context.Context, source remoteProjectSource, allowClone bool) (remoteProjectCopyResult, error) {
 	var result remoteProjectCopyResult
 	if h.localServicesAllowed != nil && !h.localServicesAllowed() {
 		return result, statusErr(http.StatusConflict, "Local services are disabled on the destination server.")
@@ -110,6 +119,9 @@ func (h *Handler) cloneRemoteProject(ctx context.Context, source remoteProjectSo
 			}
 			return remoteProjectCopyResult{ProjectID: p.ID}, nil
 		}
+	}
+	if !allowClone {
+		return result, nil
 	}
 	if err := h.requireActionAdmin(ctx); err != nil {
 		return result, err
