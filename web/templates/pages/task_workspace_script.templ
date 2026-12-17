@@ -158,15 +158,14 @@ templ TaskWorkspaceScript() {
 		}
 		// Session-local task visits are separate from the server's breadcrumb ordering.
 		var pane = root.closest('[data-task-pane-group]');
-		var shortcutKey, visits = {};
+		// Task tabs share visit history even when selection changes the sidebar project.
+		var shortcutKey = pane ? 'workspace-task-shortcuts' : 'task-shortcuts-' + root.dataset.projectId;
+		var visits = {};
 		function saveVisits() { try { sessionStorage.setItem(shortcutKey, JSON.stringify(visits)); } catch (_) {} }
 		function taskVisitURL(id, projectID) {
 			return new URL('/tasks/' + encodeURIComponent(id) + '?project_id=' + encodeURIComponent(projectID), location.href).href;
 		}
 		function recordVisit() {
-			// Both sides of a split share the browsing project's visit history.
-			var project = pane && document.getElementById('project-selector')?.value;
-			shortcutKey = 'task-shortcuts-' + (project || root.dataset.projectId);
 			try { visits = JSON.parse(sessionStorage.getItem(shortcutKey)) || {}; } catch (_) {}
 			// A handoff changes a task's address, not its position in the visit history.
 			var moved = false;
