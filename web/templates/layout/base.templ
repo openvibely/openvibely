@@ -5581,8 +5581,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 						})();
 						(function() {
 								// x^4 + y^4 = 1 superellipse corners; pixel radii keep long edges straight.
-								function shape(el, attachedHover) {
-									var w = el.clientWidth, h = el.clientHeight;
+								function shape(el, w, h, attachedHover) {
 									if (!w || !h) return;
 									// Attached hover surfaces are inset 2px per side and match detached tabs at 35px tall.
 									if (attachedHover) { w -= 4; h = 35; }
@@ -5604,30 +5603,41 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 										}
 									});
 									el.style.setProperty(attachedHover ? '--attached-tab-hover-clip' : '--superellipse-clip', 'polygon(' + pts.join(',') + ')');
-									if (!attachedHover && el.classList.contains('desktop-project-tab')) shape(el, true);
+									if (!attachedHover && el.classList.contains('desktop-project-tab')) shape(el, w, h, true);
 								}
 								if (typeof ResizeObserver === 'undefined') return;
-								var observer = new ResizeObserver(function(entries) { entries.forEach(function(e) { shape(e.target); }); });
+								// Measure the whole batch before changing any clip styles.
+								var observer = new ResizeObserver(function(entries) {
+									var sizes = entries.map(function(e) { return [e.target, e.target.clientWidth, e.target.clientHeight]; });
+									sizes.forEach(function(size) { shape(...size); });
+								});
 								var seen = new Set();
 								function attach() {
+									var selector = '#plugin-frame, ov-task-checklist';
+									if (document.documentElement.hasAttribute('data-shell-frame')) selector += ', #main-content, #task-list-panel, .desktop-project-tab, [data-side-panel]';
 									// ResizeObserver retains its targets. Release removed tabs and
 									// replaced panels before observing the current shell elements.
 									seen.forEach(function(el) {
-										if (el.isConnected) return;
+										if (el.isConnected && el.matches(selector)) return;
 										observer.unobserve(el);
 										seen.delete(el);
 									});
-									document.querySelectorAll('#main-content, #task-list-panel, .desktop-project-tab, [data-side-panel], #plugin-frame, ov-task-checklist').forEach(function(el) {
+									document.querySelectorAll(selector).forEach(function(el) {
 										if (seen.has(el)) return;
 										seen.add(el);
-										shape(el);
+										// The initial observation supplies the size before paint.
 										observer.observe(el);
 									});
 								}
 								attach();
 								document.addEventListener('DOMContentLoaded', attach);
 								document.body.addEventListener('htmx:afterSettle', attach);
-								new MutationObserver(function() { var m = document.getElementById('main-content'); if (m) shape(m); }).observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-shell-frame', 'data-layout'] });
+								new MutationObserver(function(records) {
+									if (records.some(function(r) { return r.attributeName === 'data-shell-frame'; })) attach();
+									if (!document.documentElement.hasAttribute('data-shell-frame')) return;
+									var m = document.getElementById('main-content');
+									if (m) shape(m, m.clientWidth, m.clientHeight);
+								}).observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-shell-frame', 'data-layout'] });
 								var tabs = document.getElementById('desktop-project-titlebar');
 								if (tabs) new MutationObserver(attach).observe(tabs, { childList: true, subtree: true });
 						})();
