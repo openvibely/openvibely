@@ -73,3 +73,130 @@ func TestTaskMentionReplayHistory(t *testing.T) {
 	require.Equal(t, "`[Task: Tab expansion, task_id=t1]`", result[0].ReplayMessages[1].UserContent)
 	require.Equal(t, "Review "+link, history[0].ReplayMessages[0].UserContent)
 }
+
+func TestNewTaskMention(t *testing.T) {
+	h, e, agents := setupTestHandler(t)
+	agent := createAgent(t, agents)
+	project := createProject(t, h, "New task mentions")
+	target := createTask(t, h, project.ID, "Tab expansion")
+	foreign := createTask(t, h, createProject(t, h, "Other").ID, "Private")
+	route := "/tasks?project_id=" + project.ID + "&from=new&thread=1"
+	form := url.Values{"message": {taskmention.Link("other", foreign.ID)}, "agent_id": {agent.ID}}
+	require.Equal(t, http.StatusBadRequest, htmxPost(e, route, form).Code)
+	tasks, err := h.taskRepo.ListByProject(context.Background(), project.ID, "")
+	require.NoError(t, err)
+	require.Len(t, tasks, 1)
+	form.Set("message", "Review "+taskmention.Link("old", target.ID)+" ")
+	rec := htmxPost(e, route, form)
+	require.Equal(t, http.StatusOK, rec.Code)
+	id := rec.Header().Get("X-Created-Task-ID")
+	task, err := h.taskRepo.GetByIDForProject(context.Background(), project.ID, id)
+	require.NoError(t, err)
+	require.Equal(t, "Review @Tab expansion", task.Title)
+	require.Equal(t, "Review "+taskmention.Link(target.Title, target.ID), task.Prompt)
+	execs, err := h.execRepo.ListByTask(context.Background(), id)
+	require.NoError(t, err)
+	require.Len(t, execs, 1)
+	require.Equal(t, task.Prompt, execs[0].PromptSent)
+	require.Equal(t, "Review [Task: Tab expansion, task_id="+target.ID+"]", historyForModel(execs)[0].PromptSent)
+}
+
+func TestPageSideChatTaskMentions(t *testing.T) {
+	env := setupPluginPages(t)
+	target := createTask(t, env.h, env.projA.ID, "Tab expansion")
+	foreign := createTask(t, env.h, env.projB.ID, "Other project")
+	endpoint := pluginAPI(env.inA.ID, env.projA.ID, "/chat")
+	form := url.Values{"message": {taskmention.Link("stale", foreign.ID)}}
+	require.Equal(t, http.StatusBadRequest, htmxPost(env.e, endpoint, form).Code)
+	require.Empty(t, env.starts)
+	form.Set("message", taskmention.Link("stale", target.ID))
+	rec := htmxPost(env.e, endpoint, form)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), `data-task-mention="`+target.ID+`"`)
+	require.Contains(t, rec.Body.String(), "@Tab expansion")
+	require.Len(t, env.starts, 1)
+	want := taskmention.Link(target.Title, target.ID)
+	require.Equal(t, want, env.starts[0].Message)
+	require.Equal(t, http.StatusOK, htmxPost(env.e, endpoint, form).Code)
+	pending, err := env.h.threadInputRepo.ListPendingForTask(t.Context(), env.starts[0].TaskID)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	require.Equal(t, want, pending[0].Content)
+}
+
+func TestTaskMentionPromptEdits(t *testing.T) {
+	h, e, _ := setupTestHandler(t)
+	project := createProject(t, h, "Prompt edits")
+	target := createTask(t, h, project.ID, "Tab expansion")
+	foreign := createTask(t, h, createProject(t, h, "Other").ID, "Private task")
+	for _, mode := range []string{"form", "property"} {
+		t.Run(mode, func(t *testing.T) {
+			task := createTask(t, h, project.ID, "Review "+mode)
+			path := "/tasks/" + task.ID
+			edit := func(prompt string) int {
+				if mode == "property" {
+					return htmxPatch(e, path+"/details/property?project_id="+project.ID, url.Values{
+						"field": {"prompt"}, "value": {prompt},
+					}).Code
+				}
+				return htmxPut(e, path+"?project_id="+project.ID, url.Values{
+					"title": {task.Title}, "category": {string(task.Category)}, "priority": {"2"}, "prompt": {prompt},
+				}).Code
+			}
+			stored := func() string {
+				row, err := h.taskRepo.GetByIDForProject(context.Background(), project.ID, task.ID)
+				require.NoError(t, err)
+				return row.Prompt
+			}
+			for _, bad := range []string{taskmention.Link("other", foreign.ID), taskmention.Link("deleted", "missing"), "[bad](ov://task/../x)"} {
+				require.Equal(t, http.StatusBadRequest, edit(bad))
+				require.Equal(t, task.Prompt, stored())
+			}
+			require.Equal(t, http.StatusOK, edit("Review "+taskmention.Link("stale", target.ID)))
+			require.Equal(t, "Review "+taskmention.Link(target.Title, target.ID), stored())
+		})
+	}
+}
+
+func TestTaskMentionPromptCreation(t *testing.T) {
+	for _, tc := range []struct{ name, query, category string }{
+		{"schedule", "&from=schedule", "scheduled"},
+		{"describe page", "&from=new", "active"},
+		{"direct", "", "backlog"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, e, agents := setupTestHandler(t)
+			createAgent(t, agents)
+			project := createProject(t, h, "Task creation")
+			foreign := createTask(t, h, createProject(t, h, "Other").ID, "Private")
+			route := "/tasks?project_id=" + project.ID + tc.query
+			form := url.Values{"title": {"Review"}, "category": {tc.category}, "priority": {"2"}}
+			if tc.category == "scheduled" {
+				form.Set("run_at", "2035-01-02T09:30")
+				form.Set("repeat_type", "daily")
+				form.Set("repeat_interval", "1")
+			}
+			for _, bad := range []string{taskmention.Link("other", foreign.ID), taskmention.Link("missing", "missing"), "[bad](ov://task/../x)"} {
+				form.Set("prompt", bad)
+				require.Equal(t, http.StatusBadRequest, htmxPost(e, route, form).Code)
+			}
+			tasks, err := h.taskRepo.ListByProject(t.Context(), project.ID, "")
+			require.NoError(t, err)
+			require.Empty(t, tasks)
+
+			target := createTask(t, h, project.ID, "Tab expansion")
+			form.Set("prompt", "Review "+taskmention.Link("stale", target.ID))
+			rec := htmxPost(e, route, form)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			tasks, err = h.taskRepo.ListByProject(t.Context(), project.ID, tc.category)
+			require.NoError(t, err)
+			var saved string
+			for _, task := range tasks {
+				if task.Title == "Review" {
+					saved = task.Prompt
+				}
+			}
+			require.Equal(t, "Review "+taskmention.Link(target.Title, target.ID), saved)
+		})
+	}
+}

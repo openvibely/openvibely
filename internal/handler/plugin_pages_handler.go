@@ -772,7 +772,7 @@ func (h *Handler) PluginChatSend(c echo.Context) error {
 		return err
 	}
 	return render(c, http.StatusOK, templ.Join(
-		components.TaskThreadFollowupResponse(message, exec.ID, attachments, r.Instance.ProjectID, *exec),
+		components.TaskThreadFollowupResponse(exec.PromptSent, exec.ID, attachments, r.Instance.ProjectID, *exec),
 		components.ChatComposerActionButtonOOB(components.PageChatFormID+"-primary-action", pluginAPI(r.Instance.ID, r.Instance.ProjectID, "/chat/stop"), true, exec.ID),
 	))
 }

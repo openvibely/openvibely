@@ -200,6 +200,7 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
   });
   var pickerOpen = pickerUI.isOpen, hidePicker = pickerUI.close, returnToRow = pickerUI.returnFocus;
   var taskID = root.dataset.taskId, projectID = root.dataset.projectId;
+  window.ovTaskMentions?.sync(root.querySelector('textarea[name=prompt]'));
   var destination = root.querySelector('#new-task-project');
   on(root, 'composer-model-options-updated', function(event) {
    if (!taskID || event.target !== window.taskPaneElement(root, 'task-thread-form-agent-select')) return;
@@ -259,7 +260,10 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    if (!response.ok) { var error = await response.text(); try { error = JSON.parse(error).message || error; } catch (_) {} throw new Error(error); }
    if (response.status === 204) return;
    var editInput = root.querySelector(':is(#task-detail-edit,[id^=task-detail-edit--]) [name="' + name + '"]');
-   if (editInput) editInput.value = value;
+   if (editInput) {
+    editInput.value = value;
+    if (name === 'prompt') window.ovTaskMentions?.sync(editInput);
+   }
    // Inspector rows are owned by the task feed, including updates deferred during this save.
    if (name !== 'goal' && name !== 'prompt' && !name.startsWith('auto_merge')) return;
    var html = await response.text();
@@ -354,14 +358,25 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    }
    current = editor; field = editor.dataset.detailEditor;
    dialog.querySelector('[data-editor-title]').textContent = field === 'goal' ? 'Goal' : 'Prompt';
-   dialog.querySelector('textarea').value = editor.dataset.value || '';
-   dialog.querySelector('textarea').required = field !== 'goal';
+   var input = dialog.querySelector('textarea');
+   // The goal editor shares this dialog but only prompts support task references.
+   if (field === 'prompt') input.dataset.mentionProject = projectID;
+   else if (input.hasAttribute('data-mention-project')) {
+    input.value = '';
+    window.ovTaskMentions?.sync(input);
+    delete input.dataset.mentionProject;
+   }
+   input.value = editor.dataset.value || '';
+   input.required = field !== 'goal';
+   input.dispatchEvent(new Event('input', {bubbles:true}));
    dialog.querySelectorAll('[data-goal-action]').forEach(function(button) {
     var status = editor.dataset.goalStatus;
     button.hidden = field !== 'goal' || !taskID || !editor.dataset.value || (button.dataset.goalAction === 'pause' && status !== 'active') || (button.dataset.goalAction === 'resume' && status !== 'blocked' && !String(status).toLowerCase().startsWith('paused'));
    });
    dialog.querySelector('[data-editor-error]').textContent = '';
-   dialog.showModal(); dialog.querySelector('textarea').focus();
+   dialog.showModal();
+   if (input.mentionEditor) window.ovTaskMentions.focus(input, input.value.length);
+   else input.focus();
   });
   on(picker, 'click', async function(event) {
    var option = event.target.closest('button[data-value], button[data-custom-tag]'); if (!option || busy) return;

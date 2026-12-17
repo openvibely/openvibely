@@ -14,6 +14,11 @@ import (
 // Called inside project-authorized send/edit actions, before enqueue or execution.
 // Resolve every distinct ID on the owning server. Don't disclose foreign titles.
 func (h *Handler) canonicalTaskMentions(ctx context.Context, projectID, message string) (string, error) {
+	return h.resolveTaskMentions(ctx, projectID, message, "")
+}
+
+// During a move the incoming task keeps its ID but has not been imported yet.
+func (h *Handler) resolveTaskMentions(ctx context.Context, projectID, message, incomingID string) (string, error) {
 	if !strings.Contains(message, "](ov://task/") {
 		return message, nil
 	}
@@ -35,11 +40,19 @@ func (h *Handler) canonicalTaskMentions(ctx context.Context, projectID, message 
 			if _, remote := remoteid.ServerOf(p.ID); projectID == "" || remote {
 				return "", statusErr(http.StatusBadRequest, "Task unavailable in this project")
 			}
-			task, err := h.taskRepo.GetByIDForProject(ctx, projectID, p.ID)
-			if err != nil || task == nil || task.ProjectID != projectID || task.Category == models.CategoryPageChat || task.Category == models.CategoryChat {
-				return "", statusErr(http.StatusBadRequest, "Task unavailable in this project")
+			if p.ID == incomingID {
+				links[p.ID] = taskmention.Link(p.Text, p.ID)
+			} else {
+				id := p.ID
+				if server, remote := remoteid.ServerOf(projectID); remote {
+					id = remoteid.ID(server, id)
+				}
+				task, err := h.taskRepo.GetByIDForProject(ctx, projectID, id)
+				if err != nil || task == nil || task.ProjectID != projectID || task.Category == models.CategoryPageChat || task.Category == models.CategoryChat {
+					return "", statusErr(http.StatusBadRequest, "Task unavailable in this project")
+				}
+				links[p.ID] = taskmention.Link(task.Title, p.ID)
 			}
-			links[p.ID] = taskmention.Link(task.Title, task.ID)
 		}
 		b.WriteString(links[p.ID])
 	}

@@ -219,6 +219,7 @@ const BoardPromptPreviewCodePoints = 300
 type Task struct {
 	ModelSelection string `json:"model_selection,omitempty"`
 	// BoardRevision orders board reads at the owning server. Carried by remote store RPC only.
+	BoardPromptFormatted     bool         `json:"-"`
 	BoardExecutionID         string       `json:"-"`
 	BoardRevision            uint64       `json:"-"`
 	BoardModelEffort         string       `json:"-"`
