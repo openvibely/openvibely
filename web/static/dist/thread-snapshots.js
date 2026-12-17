@@ -103,7 +103,10 @@
         // Parsed rows belong to the old revision. Keep background updates as data,
         // never render into detached DOM or retain obsolete parsed transcripts.
         pages.forEach(page => {
-            if (page.runKeys?.includes(run.key)) { page.virtual = []; }
+            if (!page.runKeys?.includes(run.key) || !page.virtual?.length) return;
+            // Projection keys can be DOM IDs. Use the captured project/execution
+            // identity instead, and discard any unidentifiable legacy entries.
+            page.virtual = page.virtual.filter(data => data.runKey && data.runKey !== run.key);
         });
         run.views.forEach(view => deliver(run, view));
         scheduleSweep();
@@ -395,7 +398,7 @@
         suppressedThreads.clear(); suppressedExecutions.clear();
         clearTimeout(sweepTimer); sweepTimer = null;
     }
-    window.openVibelyThreadCache = {pages, runs, prompts, execution, inputState, windowExecution, sweep, discover, threadKey,
+    window.openVibelyThreadCache = {pages, runs, prompts, execution, inputState, windowExecution, sweep, discover, threadKey, runKey,
         source: key => runs.get(key), suppressReplay, clearChat, clear};
     document.addEventListener('htmx:afterSwap', scheduleSweep);
     document.addEventListener('htmx:historyRestore', scheduleSweep);

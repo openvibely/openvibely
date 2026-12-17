@@ -195,10 +195,21 @@
             entries.delete(id);
         }
     }
-    window.findCachedChatVirtualData = function (key, source) {
+    function executionKey(pair) {
+        const root = pair.closest('[data-thread-project-id], [data-project-id]');
+        const project = root?.dataset.threadProjectId || root?.dataset.projectId || document.getElementById('project-selector')?.value;
+        return project && pair.dataset.execId ? cache?.runKey(project, pair.dataset.execId) : null;
+    }
+    window.findCachedChatVirtualData = function (key, source, owner, offset = 0) {
+        const pair = owner?.closest('[data-execution-pair]');
+        const runKey = pair && executionKey(pair);
+        if (cache && owner && !runKey) return null;
         for (const entry of entries.values()) {
             if (!cache && Date.now() - entry.time > ttl) continue;
-            const data = entry.virtual?.find(data => data.key === key && (data.source === source || data.normalized === source));
+            const data = entry.virtual?.find(data => data.key === key &&
+                (!owner || (data.runKey === runKey && data.revision === pair?.dataset.executionRevision &&
+                    data.status === pair?.dataset.execStatus && (data.offset || 0) === offset)) &&
+                (data.source === source || data.normalized === source));
             if (data) return data;
         }
         return null;
@@ -289,7 +300,10 @@
             .flatMap(pair => {
                 const seed = outputSeeds.get(pair.dataset.execId);
                 const parsed = window.captureChatVirtualData?.(pair) || [];
-                return seed ? parsed.filter(data => data.source === seed.text) : parsed;
+                const runKey = executionKey(pair);
+                return parsed.filter(data => !seed || data.source === seed.text).map(data => ({
+                    ...data, runKey, revision: pair.dataset.executionRevision, status: pair.dataset.execStatus
+                }));
             });
         const sources = [];
         clone.querySelectorAll('[data-execution-pair] [data-raw-content], [data-execution-pair] .chat-bubble-user-msg .whitespace-pre-wrap').forEach(node => {

@@ -256,45 +256,42 @@ templ ThreadControllerScript() {
 				}
 				container._scheduledChatRender = request;
 				var promise = new Promise(function(resolve) { request.resolve = resolve; });
+				request.scope = initialMessages || window;
 				request.initialRender = !!initialRender;
 				if (initialRender) initialRender.initial.set(container, promise);
-					window._chatContentRenderQueue.push(request);
-					function drain() {
-						if (window._chatContentRenderActive >= 1) return;
-						while (window._chatContentRenderQueue.length > 0) {
-							var queuedRequest = window._chatContentRenderQueue[0];
-							if (isCurrentRequest(queuedRequest)) break;
-							window._chatContentRenderQueue.shift();
-							if (queuedRequest.container._scheduledChatRender === queuedRequest) queuedRequest.container._scheduledChatRender = null;
-							queuedRequest.finished = true;
-							queuedRequest.resolve(false);
+				var queue = window._chatContentRenderQueue;
+				queue.push(request);
+				function drain() {
+					if (window._chatContentRenderActive >= 1) return;
+					clearTimeout(window._chatRenderResumeTimer);
+					var now = Date.now(), wait = Infinity, next;
+					// Serialize history work, but never make a different transcript
+					// wait for this pane's stream to go quiet.
+					for (var i = 0; i < queue.length;) {
+						var queued = queue[i];
+						if (!isCurrentRequest(queued)) {
+							queue.splice(i, 1);
+							if (queued.container._scheduledChatRender === queued) queued.container._scheduledChatRender = null;
+							queued.finished = true;
+							queued.resolve(false);
+							continue;
 						}
-						if (window._chatContentRenderQueue.length === 0) return;
-						var now = Date.now();
-					var oldestRequest = window._chatContentRenderQueue[0];
-					var maxDeferralRemaining = oldestRequest && !oldestRequest.initialRender ? (window._chatRenderMaxLiveDeferralMS || 1000) - (now - oldestRequest.enqueuedAt) : 0;
-					if ((window._liveChatRenderActive || 0) > 0) {
-						if (maxDeferralRemaining > 0) {
-							clearTimeout(window._chatRenderResumeTimer);
-							window._chatRenderResumeTimer = setTimeout(drain, maxDeferralRemaining);
-							return;
+						var remaining = queued.initialRender ? 0 : (window._chatRenderMaxLiveDeferralMS || 1000) - (now - queued.enqueuedAt);
+						var quiet = (queued.scope._chatLiveRenderQuietUntil || 0) - now;
+						if (queued.scope._liveChatRenderActive > 0) quiet = remaining;
+						if (remaining > 0 && quiet > 0) {
+							wait = Math.min(wait, quiet, remaining);
+							i++;
+							continue;
 						}
-						if (window.cancelLiveChatRenders) window.cancelLiveChatRenders();
+						next = queue.splice(i, 1)[0];
+						break;
 					}
-					var quietRemaining = (window._chatLiveRenderQuietUntil || 0) - now;
-					if (quietRemaining > 0 && maxDeferralRemaining > 0) {
-						clearTimeout(window._chatRenderResumeTimer);
-						window._chatRenderResumeTimer = setTimeout(drain, Math.min(quietRemaining, maxDeferralRemaining));
+					if (!next) {
+						if (wait < Infinity) window._chatRenderResumeTimer = setTimeout(drain, wait);
 						return;
 					}
-					var next = window._chatContentRenderQueue.shift();
-					while (next && !isCurrentRequest(next)) {
-						if (next.container._scheduledChatRender === next) next.container._scheduledChatRender = null;
-						next.finished = true;
-						next.resolve(false);
-						next = window._chatContentRenderQueue.shift();
-					}
-					if (!next) return;
+					if (next.scope._liveChatRenderActive > 0) window.cancelLiveChatRenders(next.scope);
 					window._chatContentRenderActive++;
 					next.container._scheduledChatRender = null;
 					next.container._activeScheduledChatRender = next;
@@ -398,10 +395,10 @@ templ ThreadControllerScript() {
 					container._markdownWorkerState = null;
 				}
 			}
-			window.cancelLiveChatRenders = function() {
+			window.cancelLiveChatRenders = function(scope) {
 				if (window._liveChatRenderRequests) {
 					window._liveChatRenderRequests.forEach(function(liveRequest) {
-						liveRequest.cancel();
+						if (!scope || liveRequest.scope === scope) liveRequest.cancel();
 					});
 				}
 			};
@@ -434,15 +431,16 @@ templ ThreadControllerScript() {
 					return window.scheduleChatContentRender(container, textBuffer, yieldBetweenBatches);
 				}
 				var renderRevision = window.setChatRawContent ? window.setChatRawContent(container, textBuffer || '') : (textBuffer || '');
-				window._liveChatRenderActive = (window._liveChatRenderActive || 0) + 1;
+				var scope = initialMessages || window;
+				scope._liveChatRenderActive = (scope._liveChatRenderActive || 0) + 1;
 				if (!window._liveChatRenderRequests) window._liveChatRenderRequests = new Set();
-				var liveRequest = { container: container, finished: false, cancel: null, timeout: null };
+				var liveRequest = { scope: scope, container: container, finished: false, cancel: null, timeout: null };
 				var outerResolve;
 				var outerReject;
 				var outerPromise = new Promise(function(resolve, reject) { outerResolve = resolve; outerReject = reject; });
 				liveRequest.promise = outerPromise;
 				var activeRequest = window._activeChatContentRender;
-				if (activeRequest && activeRequest.finish) {
+				if (activeRequest && activeRequest.scope === scope && activeRequest.finish) {
 					var interruptedRequest = activeRequest;
 					activeRequest.finish(false, false, true);
 					setTimeout(function() {
@@ -468,20 +466,13 @@ templ ThreadControllerScript() {
 						if (container.getAttribute('data-raw-revision')) container.setAttribute('data-rendered-revision', renderRevision);
 					}
 					if (container._activeLiveChatRender === liveRequest) container._activeLiveChatRender = null;
-					window._liveChatRenderActive = Math.max(0, (window._liveChatRenderActive || 1) - 1);
+					scope._liveChatRenderActive--;
 					window._liveChatRenderRequests.delete(liveRequest);
-					var quietMS = window._chatLiveRenderQuietMS || 300;
-					window._chatLiveRenderQuietUntil = Date.now() + quietMS;
-					// Continuous output may finish faster than the quiet period. Keep
-					// the oldest hydration request's deadline instead of postponing
-					// it on every delta (the transcript stays hidden until it resolves).
-					var oldestQueued = window._chatContentRenderQueue && window._chatContentRenderQueue[0];
-					var resumeMS = oldestQueued ? Math.min(quietMS, Math.max(0,
-						(window._chatRenderMaxLiveDeferralMS || 1000) - (Date.now() - oldestQueued.enqueuedAt))) : quietMS;
-					clearTimeout(window._chatRenderResumeTimer);
-					window._chatRenderResumeTimer = setTimeout(function() {
-						if (window._drainChatContentRenderQueue) window._drainChatContentRenderQueue();
-					}, resumeMS);
+					scope._chatLiveRenderQuietUntil = Date.now() + (window._chatLiveRenderQuietMS || 300);
+					if (window._chatContentRenderQueue.length) {
+						clearTimeout(window._chatRenderResumeTimer);
+						window._chatRenderResumeTimer = setTimeout(window._drainChatContentRenderQueue, 0);
+					}
 					if (err) outerReject(err);
 					else outerResolve(result);
 				}
