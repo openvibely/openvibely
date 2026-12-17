@@ -107,6 +107,10 @@ func ParseDiffOutput(diffOutput string) []DiffFile {
 	var currentFile *DiffFile
 	var currentHunk *DiffHunk
 	oldLine, newLine := 0, 0
+	// Remaining old/new line counts of the current hunk, from its header. While
+	// they are positive, a body line such as "--- obsolete" is hunk content.
+	hunkOldLeft, hunkNewLeft := 0, 0
+	hunkCounted := false
 
 	for i := 0; i < len(lines); i++ {
 		line := lines[i]
@@ -150,8 +154,12 @@ func ParseDiffOutput(diffOutput string) []DiffFile {
 			continue
 		}
 
-		// Old file path
-		if strings.HasPrefix(line, "--- ") {
+		// File headers are recognized only outside an open hunk body. Inside a
+		// hunk a deleted line such as "-- obsolete" appears as "--- obsolete".
+		inHunkBody := currentHunk != nil && hunkCounted && (hunkOldLeft > 0 || hunkNewLeft > 0)
+
+		// Old file path.
+		if !inHunkBody && strings.HasPrefix(line, "--- ") {
 			if currentFile != nil {
 				old := parseGitPath(strings.TrimPrefix(line, "--- "), "a/")
 				if old == "/dev/null" {
@@ -164,8 +172,9 @@ func ParseDiffOutput(diffOutput string) []DiffFile {
 			continue
 		}
 
-		// New file path
-		if strings.HasPrefix(line, "+++ ") {
+		// New file path (same restriction; inside a hunk an added line such as
+		// "++ example" appears as "+++ example").
+		if !inHunkBody && strings.HasPrefix(line, "+++ ") {
 			if currentFile != nil {
 				newPath := parseGitPath(strings.TrimPrefix(line, "+++ "), "b/")
 				if newPath == "/dev/null" {
@@ -188,6 +197,7 @@ func ParseDiffOutput(diffOutput string) []DiffFile {
 			currentHunk = &DiffHunk{Header: line}
 			// Parse line numbers from hunk header
 			oldLine, newLine = parseHunkHeader(line)
+			hunkOldLeft, hunkNewLeft, hunkCounted = parseHunkCounts(line)
 			continue
 		}
 
@@ -262,12 +272,24 @@ func ParseDiffOutput(diffOutput string) []DiffFile {
 			}
 			if strings.HasPrefix(line, "+") || strings.HasPrefix(line, "-") || strings.HasPrefix(line, " ") {
 				currentHunk = &DiffHunk{Header: "@@ (no explicit hunk header) @@"}
+				hunkCounted = false
 			} else {
 				continue
 			}
 		}
 
-		// Diff content lines
+		// Diff content lines. Consume the hunk's declared counts first.
+		if hunkCounted && currentHunk != nil {
+			switch {
+			case strings.HasPrefix(line, "+"):
+				hunkNewLeft--
+			case strings.HasPrefix(line, "-"):
+				hunkOldLeft--
+			case strings.HasPrefix(line, " ") || line == "":
+				hunkOldLeft--
+				hunkNewLeft--
+			}
+		}
 		if strings.HasPrefix(line, "+") {
 			currentHunk.Lines = append(currentHunk.Lines, DiffLine{
 				Type:    "add",
@@ -393,6 +415,36 @@ func parseHunkHeader(header string) (int, int) {
 		}
 	}
 	return oldStart, newStart
+}
+
+// parseHunkCounts returns the old and new line counts declared by a hunk
+// header "@@ -old[,count] +new[,count] @@". A missing count means 1. ok is
+// false when either side is absent or unparseable.
+func parseHunkCounts(header string) (oldCount, newCount int, ok bool) {
+	header = strings.TrimPrefix(header, "@@")
+	end := strings.Index(header, "@@")
+	if end == -1 {
+		return 0, 0, false
+	}
+	var seenOld, seenNew bool
+	for _, p := range strings.Fields(header[:end]) {
+		if !strings.HasPrefix(p, "-") && !strings.HasPrefix(p, "+") {
+			continue
+		}
+		count := 1
+		parts := strings.SplitN(p[1:], ",", 2)
+		if len(parts) == 2 {
+			if _, err := fmt.Sscanf(parts[1], "%d", &count); err != nil {
+				return 0, 0, false
+			}
+		}
+		if p[0] == '-' {
+			oldCount, seenOld = count, true
+		} else {
+			newCount, seenNew = count, true
+		}
+	}
+	return oldCount, newCount, seenOld && seenNew
 }
 
 func fileExtension(path string) string {

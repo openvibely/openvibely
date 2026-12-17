@@ -623,6 +623,126 @@ func TestParseDiffOutput_MissingHunkHeaderStillRendersContent(t *testing.T) {
 	}
 }
 
+func TestParseDiffOutput_DeletedLineStartingWithDashesIsContent(t *testing.T) {
+	diff := "diff --git a/query.sql b/query.sql\n" +
+		"--- a/query.sql\n" +
+		"+++ b/query.sql\n" +
+		"@@ -1,2 +1 @@\n" +
+		"--- obsolete\n" +
+		" SELECT 1;\n"
+	files := ParseDiffOutput(diff)
+	if len(files) != 1 {
+		t.Fatalf("expected 1 file, got %d", len(files))
+	}
+	if files[0].OldPath != "query.sql" || files[0].Path != "query.sql" {
+		t.Fatalf("expected paths query.sql/query.sql, got OldPath %q Path %q", files[0].OldPath, files[0].Path)
+	}
+	if len(files[0].Hunks) != 1 {
+		t.Fatalf("expected 1 hunk, got %d", len(files[0].Hunks))
+	}
+	lines := files[0].Hunks[0].Lines
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 rows (deletion and context), got %d", len(lines))
+	}
+	if lines[0].Type != "del" || lines[0].Content != "-- obsolete" || lines[0].OldNum != 1 {
+		t.Fatalf("expected del row '-- obsolete' at old line 1, got %+v", lines[0])
+	}
+	if lines[1].Type != "ctx" || lines[1].Content != "SELECT 1;" || lines[1].OldNum != 2 || lines[1].NewNum != 1 {
+		t.Fatalf("expected ctx row 'SELECT 1;' old 2 new 1, got %+v", lines[1])
+	}
+}
+
+func TestParseDiffOutput_AddedLineStartingWithPlusesIsContent(t *testing.T) {
+	diff := "diff --git a/query.sql b/query.sql\n" +
+		"--- a/query.sql\n" +
+		"+++ b/query.sql\n" +
+		"@@ -1 +1,2 @@\n" +
+		" SELECT 1;\n" +
+		"+++ example\n"
+	files := ParseDiffOutput(diff)
+	if len(files) != 1 {
+		t.Fatalf("expected 1 file, got %d", len(files))
+	}
+	if files[0].OldPath != "query.sql" || files[0].Path != "query.sql" || files[0].Status != "modified" {
+		t.Fatalf("expected modified query.sql/query.sql, got status %q OldPath %q Path %q", files[0].Status, files[0].OldPath, files[0].Path)
+	}
+	lines := files[0].Hunks[0].Lines
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 rows (context and addition), got %d", len(lines))
+	}
+	if lines[1].Type != "add" || lines[1].Content != "++ example" || lines[1].NewNum != 2 {
+		t.Fatalf("expected add row '++ example' at new line 2, got %+v", lines[1])
+	}
+}
+
+func TestParseDiffOutput_DevNullInsideHunkIsContent(t *testing.T) {
+	diff := "diff --git a/notes.txt b/notes.txt\n" +
+		"--- a/notes.txt\n" +
+		"+++ b/notes.txt\n" +
+		"@@ -1,2 +1,2 @@\n" +
+		"--- /dev/null\n" +
+		"+++ /dev/null\n"
+	files := ParseDiffOutput(diff)
+	if len(files) != 1 {
+		t.Fatalf("expected 1 file, got %d", len(files))
+	}
+	if files[0].Status != "modified" || files[0].OldPath != "notes.txt" || files[0].Path != "notes.txt" {
+		t.Fatalf("expected modified notes.txt, got status %q OldPath %q Path %q", files[0].Status, files[0].OldPath, files[0].Path)
+	}
+	lines := files[0].Hunks[0].Lines
+	if len(lines) != 2 || lines[0].Type != "del" || lines[0].Content != "-- /dev/null" || lines[1].Type != "add" || lines[1].Content != "++ /dev/null" {
+		t.Fatalf("expected del '-- /dev/null' and add '++ /dev/null' rows, got %+v", lines)
+	}
+}
+
+func TestParseDiffOutput_SecondFileHeadersStillSetStatus(t *testing.T) {
+	diff := "diff --git a/old.sql b/old.sql\n" +
+		"deleted file mode 100644\n" +
+		"--- a/old.sql\n" +
+		"+++ /dev/null\n" +
+		"@@ -1 +0,0 @@\n" +
+		"--- gone\n" +
+		"diff --git a/new.sql b/new.sql\n" +
+		"new file mode 100644\n" +
+		"--- /dev/null\n" +
+		"+++ b/new.sql\n" +
+		"@@ -0,0 +1 @@\n" +
+		"+++ fresh\n"
+	files := ParseDiffOutput(diff)
+	if len(files) != 2 {
+		t.Fatalf("expected 2 files, got %d", len(files))
+	}
+	if files[0].Status != "deleted" || files[0].Path != "old.sql" || len(files[0].Hunks) != 1 || files[0].Hunks[0].Lines[0].Content != "-- gone" {
+		t.Fatalf("expected deleted old.sql with '-- gone' row, got %+v", files[0])
+	}
+	if files[1].Status != "added" || files[1].Path != "new.sql" || files[1].OldPath != "" || len(files[1].Hunks) != 1 || files[1].Hunks[0].Lines[0].Content != "++ fresh" {
+		t.Fatalf("expected added new.sql with '++ fresh' row, got %+v", files[1])
+	}
+}
+
+func TestParseDiffOutput_HeadersAfterCompletedHunkStillParse(t *testing.T) {
+	diff := "diff --git a/one.txt b/one.txt\n" +
+		"--- a/one.txt\n" +
+		"+++ b/one.txt\n" +
+		"@@ -1 +1 @@\n" +
+		"-x\n" +
+		"+y\n" +
+		"--- a/two.txt\n" +
+		"+++ /dev/null\n" +
+		"@@ -1 +0,0 @@\n" +
+		"-z\n"
+	files := ParseDiffOutput(diff)
+	if len(files) != 1 {
+		t.Fatalf("expected 1 file, got %d", len(files))
+	}
+	if files[0].OldPath != "two.txt" || files[0].Status != "deleted" {
+		t.Fatalf("expected later plain header to set OldPath two.txt and status deleted, got OldPath %q status %q", files[0].OldPath, files[0].Status)
+	}
+	if len(files[0].Hunks) != 2 {
+		t.Fatalf("expected 2 hunks, got %d", len(files[0].Hunks))
+	}
+}
+
 func TestBuildSplitLines(t *testing.T) {
 	lines := []DiffLine{
 		{Type: "ctx", Content: "line1", OldNum: 1, NewNum: 1},
