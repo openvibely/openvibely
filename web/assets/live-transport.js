@@ -625,7 +625,9 @@
                 }
                 if (!data.html && !catalog.snapshot) return;
                 if (data.html) data.checkedFollowUps = [catalog.followUp, catalog.editingFollowUp];
-                catalog.snapshot = {...catalog.snapshot, ...data};
+                // A disabled picker may still be awaiting the first result when
+                // discovery updates this subscription. Keep its reference current.
+                Object.assign(catalog.snapshot ??= {}, data);
                 catalog.error = false;
                 catalog.wait?.resolve(catalog.snapshot);
                 catalog.wait = null;
