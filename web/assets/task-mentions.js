@@ -370,13 +370,18 @@
     });
     document.addEventListener('htmx:responseError', event => {
         const xhr = event.detail.xhr;
-        if (xhr?.status !== 400) return;
+        if (xhr?.status !== 400 || !window.showToast) return;
+        let message;
         if (xhr.responseText.includes('Task unavailable in this project')) {
-            window.showToast?.('A mentioned task is unavailable in this project. Remove it or select another task.', 'error');
+            message = 'A mentioned task is unavailable in this project. Remove it or select another task.';
         } else if (xhr.responseText.includes('Too many distinct task references')) {
-            window.showToast?.('You can mention up to 100 different tasks per message.', 'error');
+            message = 'You can mention up to 100 different tasks per message.';
         } else if (xhr.responseText.includes('Invalid task reference')) {
-            window.showToast?.('A task reference is invalid. Select the task again using @.', 'error');
+            message = 'A task reference is invalid. Select the task again using @.';
+        }
+        if (message) {
+            window.showToast(message, 'error');
+            xhr._mentionErrorHandled = true;
         }
     });
     document.addEventListener('input', event => {

@@ -519,6 +519,12 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 				if err := r.ParseForm(); err != nil {
 					t.Error(err)
 				}
+				if r.FormValue("message") == "[Gone](ov://task/missing)" {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusBadRequest)
+					fmt.Fprint(w, `{"message":"Task unavailable in this project"}`)
+					return
+				}
 				if r.FormValue("message") != "Implement this feature" || r.FormValue("title") != "" {
 					t.Errorf("unexpected first message: %v", r.Form)
 				}
@@ -637,6 +643,11 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 		b.click("#task-message-input")
 		// Catalog and model fetches settle independently of the HTMX page swap.
 		b.waitFor("composer destination ready", `(function(){var data=document.getElementById('task-thread-form').dataset;return String(data.destinationCatalogPending==='false' && data.destinationModelsPending==='false');})()`, "true")
+		b.evaluate(`window.creationErrors=[];var m=document.getElementById('task-message-input');m.value='[Gone](ov://task/missing)';m.dispatchEvent(new Event('input',{bubbles:true}));window.ovTaskMentions.focus(m,m.value.length);'ready'`)
+		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}, nil)
+		b.waitFor("one mention warning", `window.creationErrors.join('|')`, "A mentioned task is unavailable in this project. Remove it or select another task.")
+		b.waitFor("rejected draft retained", `document.getElementById('task-message-input').value`, "[Gone](ov://task/missing)")
+		b.evaluate(`m.value='Implement this feature';m.dispatchEvent(new Event('input',{bubbles:true}));m.focus();'ready'`)
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}, nil)
 		b.waitFor("first message navigation", `location.pathname`, "/tasks/created-1")
 		b.waitFor("app shell retained after first send", `String(Boolean(window.originalSidebar && window.originalSidebar.isConnected && document.getElementById('sidebar')===window.originalSidebar && window.originalSidebar.getClientRects().length && document.querySelector('#main-content #created-thread')))`, "true")
