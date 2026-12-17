@@ -267,13 +267,13 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// ParseTooLargeMarker reports whether line is a too-large marker and returns
-// its line counts when present.
-func ParseTooLargeMarker(line string) (adds, dels int, ok bool) {
+// ParseTooLargeMarker reports whether line is a too-large marker. counted is
+// false for unread untracked files, whose marker carries no line counts.
+func ParseTooLargeMarker(line string) (adds, dels int, counted, ok bool) {
 	rest, found := strings.CutPrefix(line, TooLargeMarker)
 	if !found {
-		return 0, 0, false
+		return 0, 0, false, false
 	}
-	fmt.Sscanf(rest, " +%d -%d", &adds, &dels)
-	return adds, dels, true
+	n, _ := fmt.Sscanf(rest, " +%d -%d", &adds, &dels)
+	return adds, dels, n == 2, true
 }

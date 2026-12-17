@@ -36,9 +36,11 @@ type DiffFile struct {
 	IsBinary        bool
 	SimilarityIndex int
 	TooLarge        bool
-	// TooLargeAdds/TooLargeDels count the lines dropped from a too-large file.
+	// TooLargeAdds/TooLargeDels count the lines dropped from a too-large file;
+	// Uncounted means those counts are unknown.
 	TooLargeAdds int
 	TooLargeDels int
+	Uncounted    bool
 }
 
 // DiffHunk represents a contiguous chunk of changes
@@ -139,10 +141,11 @@ func ParseDiffOutput(diffOutput string) []DiffFile {
 			continue
 		}
 
-		if adds, dels, ok := gitdiff.ParseTooLargeMarker(line); ok {
+		if adds, dels, counted, ok := gitdiff.ParseTooLargeMarker(line); ok {
 			if currentFile != nil {
 				currentFile.TooLarge = true
 				currentFile.TooLargeAdds, currentFile.TooLargeDels = adds, dels
+				currentFile.Uncounted = !counted
 			}
 			continue
 		}
@@ -583,7 +586,7 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, 
 		</div>
         <div hidden data-diff-explorer-files>
             for _, m := range metas {
-                <span data-diff-index={ fmt.Sprint(m.Index) } data-diff-path={ m.File.Path } data-file-revision={ m.Revision } data-code-revision={ m.CodeRevision } data-diff-adds={ fmt.Sprint(diffStatCounts(m.File).Adds) } data-diff-dels={ fmt.Sprint(diffStatCounts(m.File).Dels) } if m.TooLarge { data-diff-too-large="true" }></span>
+                <span data-diff-index={ fmt.Sprint(m.Index) } data-diff-path={ m.File.Path } data-file-revision={ m.Revision } data-code-revision={ m.CodeRevision } data-diff-adds={ fmt.Sprint(diffStatCounts(m.File).Adds) } data-diff-dels={ fmt.Sprint(diffStatCounts(m.File).Dels) } if m.TooLarge { data-diff-too-large="true" } if m.File.Uncounted { data-diff-uncounted="true" }></span>
             }
         </div>
         <!-- File cards are fetched only for the visible layout and viewport. -->
@@ -1607,10 +1610,14 @@ templ diffFileCopyPathButton(path string) {
 }
 
 templ diffStatsBadge(f DiffFile) {
+	if f.Uncounted {
+		<span class="diff-file-stats ml-auto"></span>
+	} else {
 	<span class="diff-file-stats text-xs font-semibold ml-auto shrink-0 flex items-center gap-1" aria-label={ diffStatsAriaLabel(f) }>
 		<span class="diff-stat-add" data-tooltip-disabled>+{ fmt.Sprintf("%d", diffStatCounts(f).Adds) }</span>
 		<span class="diff-stat-del" data-tooltip-disabled>-{ fmt.Sprintf("%d", diffStatCounts(f).Dels) }</span>
 	</span>
+	}
 }
 
 templ diffFileEmptyBody(f DiffFile) {

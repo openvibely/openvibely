@@ -111,7 +111,7 @@ func TestLimiterTooLargeMarkerKeepsCounts(t *testing.T) {
 	var adds, dels int
 	var ok bool
 	for _, line := range strings.Split(got, "\n") {
-		if a, d, found := ParseTooLargeMarker(line); found {
+		if a, d, counted, found := ParseTooLargeMarker(line); found && counted {
 			adds, dels, ok = a, d, true
 		}
 	}
