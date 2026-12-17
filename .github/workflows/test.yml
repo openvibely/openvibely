@@ -441,14 +441,14 @@ jobs:
             {
               echo "### Job: $job_name"
               if gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$job_id/logs" > job.log; then
-                python3 scripts/ci-failure-summary.py 60000 < job.log || tail -n 150 job.log
+                python3 scripts/ci-failure-summary.py 100000 < job.log || tail -n 150 job.log
               else
                 echo "(could not fetch log for job $job_id)"
               fi
               echo
             } >> failures.txt
           done < failed-jobs.tsv
-          head -c 300000 failures.txt > failures.trimmed.txt
+          head -c 450000 failures.txt > failures.trimmed.txt
 
           jq -nc \
             --rawfile failures failures.trimmed.txt \
