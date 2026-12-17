@@ -345,6 +345,13 @@
         root.querySelector('[data-searchable-selector-trigger]').click();
     }
 
+    // Compare a draft with the server copy only within its original project.
+    function historyKey(input, text) {
+        if (!text.includes('](ov://task/')) return text;
+        const project = mentionProject(input);
+        return text.replace(token, (raw, title, origin, id) => origin && origin === project ? link(title, id) : raw);
+    }
+
     function forDestination(text, project) {
         const mismatch = parse(text).find(ref => ref.project && ref.project !== project);
         if (mismatch) {
@@ -429,5 +436,5 @@
         const id = button.dataset.taskMention;
         window.openVibelyNavigate('/tasks/' + encodeURIComponent(id.startsWith(prefix) ? id : prefix + id) + '?project_id=' + encodeURIComponent(project));
     });
-    window.ovTaskMentions = {render, sync, serialize, focus};
+    window.ovTaskMentions = {render, sync, serialize, focus, historyKey};
 })();

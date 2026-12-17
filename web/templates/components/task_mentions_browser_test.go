@@ -59,6 +59,21 @@ window.SpeechRecognition = class {
    check(draft.selectionStart===ref.length+(suffix==='?'?0:1),'caret after mention');
    set(draft,'');
  }
+ // New Task saves the draft locally, while the thread renders the server-local link.
+ const historyKey=thread.form.dataset.messageHistoryKey, saved='See [One](ov://task/p/t1) ';
+ localStorage.setItem(historyKey,JSON.stringify(['Earlier',saved]));
+ const historyRow=document.createElement('div');historyRow.className='chat-bubble-user-msg';
+ historyRow.innerHTML='<div class="chat-bubble-inner"><div>See <button data-task-mention="t1">@One</button></div></div>';
+ $('#task-thread-view').prepend(historyRow);
+ thread.focus();key(thread,'ArrowUp');
+ check(thread.value===saved && thread.mentionEditor?.querySelector('[data-origin-project="p"]'),'recall lost draft origin: '+thread.value);
+ key(thread.mentionEditor,'ArrowUp');check(thread.value==='Earlier','duplicate initial prompt: '+thread.value);
+ key(thread,'Escape');
+ const foreign='See [One](ov://task/other-project/t1)';
+ localStorage.setItem(historyKey,JSON.stringify([foreign,saved]));
+ key(thread,'ArrowUp');check(thread.value===saved,'same task ID from a different project matched');
+ key(thread.mentionEditor,'ArrowUp');check(thread.value===foreign,'different project lost from history');
+ key(thread.mentionEditor,'Escape');historyRow.remove();localStorage.removeItem(historyKey);
  window.scrollTo(0,0);
  const tick=String.fromCharCode(96);
  set(input,tick+'Review @');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
