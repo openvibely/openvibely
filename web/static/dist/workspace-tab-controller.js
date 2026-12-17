@@ -145,7 +145,7 @@
             writeTabHistory(selected(), views, true);
         });
         let pendingRefreshHost = null;
-        function show(push, restoreViews = false) {
+        function show(push, {restoreViews = false, followTask = false} = {}) {
             pendingRefreshHost = null;
             const entry = selected();
             if (entry.kind === 'project') return false;
@@ -169,27 +169,25 @@
             rememberViews(entry, views);
             host.show(entry, views, restoreViews);
             host.retain(model.snapshot().tabs.flatMap(tab => (tab.tasks || []).map(ref => ref.task_id)));
-            const shown = writeTabHistory(entry, views, push);
+            const shown = writeTabHistory(entry, views, push, followTask);
             // Reveal selections without scrolling the strip on background updates.
             const activeTab = list.querySelector('[data-workspace-tab][aria-selected="true"]');
             if (activeTab) window.openVibelyScrollIntoPanel(activeTab, {container: list});
             return shown;
         }
-        function writeTabHistory(entry, views, push) {
-            // A same-project split has a single sidebar destination. Preserve an
-            // existing aggregate list that already includes both conversations.
+        function writeTabHistory(entry, views, push, followTask = false) {
+            const focused = entry.tasks.find(ref => ref.task_id === entry.focused_task_id) || entry.tasks[0];
+            // Explicit task selection follows its owner. Background changes keep the browsing project.
             let scope = select.value;
-            if (entry.kind === 'split') {
-                const [left, right] = entry.tasks;
-                if (left.project_id === right.project_id && !window.openVibelyProjectInScope(left.project_id, scope)) {
-                    const project = window.openVibelyProjectPage(window.openVibelyProjectTab(left.project_id));
-                    if (Array.from(select.options).some(option => option.value === project)) scope = project;
-                }
+            const owner = focused.project_id;
+            const followOwner = entry.kind === 'split' ? entry.tasks.every(ref => ref.project_id === owner) : followTask;
+            if (followOwner && !window.openVibelyProjectInScope(owner, scope)) {
+                const project = window.openVibelyProjectPage(window.openVibelyProjectTab(owner));
+                if (Array.from(select.options).some(option => option.value === project)) scope = project;
             }
             const url = new URL('/tasks', location.origin);
             url.searchParams.set('project_id', scope);
             url.searchParams.set('workspace_tab', entry.id);
-            const focused = entry.tasks.find(ref => ref.task_id === entry.focused_task_id) || entry.tasks[0];
             url.searchParams.set('workspace_task', focused.task_id);
             url.searchParams.set('task_project', focused.project_id);
             url.searchParams.set('pane_views', JSON.stringify(views));
@@ -213,7 +211,7 @@
             if (!model.select(id, taskID)) return false;
             // Settings keeps the pane host connected inside a hidden workspace.
             if (hostElement?.isConnected) window.workspaceNavigation?.reveal?.(hostElement);
-            return show(push);
+            return show(push, {followTask: true});
         }
         function projectSelected(id) {
             const wasTask = selected().kind !== 'project';
@@ -504,7 +502,7 @@
                 return returnToPage(url.pathname + url.search);
             }
             window.openVibelyRestoreWorkspaceProject?.();
-            show(false, true);
+            show(false, {restoreViews: true});
             window.dispatchEvent(new CustomEvent('openvibely-task-tabs-restored'));
         }
         function returnToPage(path) {
