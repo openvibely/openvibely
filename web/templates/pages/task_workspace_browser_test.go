@@ -1473,6 +1473,31 @@ func TestBrowserFunctional_ComposerActionTaskNavigation(t *testing.T) {
 	})
 }
 
+func TestBrowserFunctional_ComposerEmptyActionNavigation(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	var merged, failAction atomic.Bool
+	merged.Store(true)
+	server := composerNavigationServer(t, &merged, &failAction)
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/tasks/ready", "composer-empty-action", func(b *composerFocusCDP) {
+		const empty = `String(document.querySelector('#composer-changes-action')?.childElementCount===0)`
+		b.waitFor("no action returned", empty, "true")
+		b.evaluateAwait(`window.openVibelyNavigate('/tasks/other').then(()=>'ready')`)
+		b.waitFor("other task also has no action", empty, "true")
+		b.evaluate(`window.holdAction=e=>{if(e.target.matches('[data-composer-changes-action]'))e.preventDefault()};document.addEventListener('htmx:beforeRequest',holdAction);'ok'`)
+		b.evaluateAwait(`window.openVibelyNavigate('/tasks/ready').then(()=>'ready')`)
+		b.waitFor("cached diff visible", `String(document.querySelector('[data-task-change-activity][data-task-id="ready"]')?.hidden===false)`, "true")
+		b.waitFor("no shimmer or chevron before refresh", `String(!Array.from(document.querySelectorAll('#composer-changes-action button')).some(b=>b.getClientRects().length))`, "true")
+		failAction.Store(true)
+		b.evaluate(`document.removeEventListener('htmx:beforeRequest',holdAction);htmx.trigger(document.querySelector('#composer-changes-action'),'composer-actions-refresh');'ok'`)
+		b.waitFor("refresh failure remains visible", `String(!!document.querySelector('#composer-changes-action > button[aria-busy="false"]')?.getClientRects().length)`, "true")
+		failAction.Store(false)
+		merged.Store(false)
+		b.evaluate(`htmx.trigger(document.querySelector('#composer-changes-action'),'composer-actions-refresh');'ok'`)
+		b.waitFor("newly available action appears", `String(!!document.querySelector('#composer-changes-action [data-changes-primary]:enabled')?.getClientRects().length)`, "true")
+	})
+}
+
 func TestBrowserFunctional_ComposerDiffSummaryNavigation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	server := composerNavigationServer(t, new(atomic.Bool), new(atomic.Bool))
