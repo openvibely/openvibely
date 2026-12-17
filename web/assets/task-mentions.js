@@ -259,10 +259,15 @@
         if (active) focus(input, input.selectionStart);
     }
 
+    function mentionProject(input) {
+        // New Task can change its destination without recreating the composer.
+        return input.form?.elements.namedItem('destination_project')?.value ?? input.dataset.mentionProject;
+    }
+
     function openPicker(input) {
         const root = document.getElementById('task-mention-picker');
         const picker = window.openVibelySearchableSelector;
-        const project = input.dataset.mentionProject;
+        const project = mentionProject(input);
         if (!root || !picker || !input.form || !project || project.endsWith('__all_projects__')) return;
         const dialog = root.querySelector('dialog');
         const search = root.querySelector('[data-searchable-selector-search]');
@@ -288,7 +293,12 @@
             picker.close(root, false);
             delete root.mentionAnchor;
             if (!input.isConnected || input.value !== initial) return;
-            if (insertion !== undefined) replace(input, start, start+1, insertion);
+            if (insertion) {
+                const next = initial.charAt(start + 1);
+                // Reuse an existing space and keep punctuation against the badge.
+                const space = next !== ' ' && /[\s.,!?;:…)\]}]/.test(next) ? '' : ' ';
+                replace(input, start, start + 1 + (next === ' ' ? 1 : 0), insertion + space);
+            } else if (insertion === '') replace(input, start, start+1, '');
             else if (search.value) replace(input, start, start+1, '@' + search.value);
             else focus(input, start+1);
         }
@@ -377,7 +387,8 @@
         const button = event.target.closest(badge);
         if (!button || event.defaultPrevented) return;
         const scope = button.closest('[data-task-thread-view],#task-thread-view,#chat-page-root, #pending-input-editor');
-        const project = scope?.querySelector(source)?.dataset.mentionProject || scope?.dataset.projectId || document.getElementById('project-selector')?.value;
+        const input = editorInput(button);
+        const project = input ? mentionProject(input) : scope?.querySelector(source)?.dataset.mentionProject || scope?.dataset.projectId || document.getElementById('project-selector')?.value;
         if (!project) return;
         event.preventDefault();
         const prefix = project.match(/^r-[0-9a-f]{16}-/)?.[0] || '';

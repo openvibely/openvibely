@@ -154,7 +154,7 @@ func TestLLMService_ExecuteTaskWithAgent_PublishesInitialThreadExecutionStarted(
 	if err := projectRepo.Create(ctx, project); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
-	task := &models.Task{ProjectID: project.ID, Title: "Initial thread event", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "initial prompt", AgentID: &agent.ID}
+	task := &models.Task{ProjectID: project.ID, Title: "Initial thread event", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "Review [Tab expansion](ov://task/t2)", AgentID: &agent.ID}
 	if err := taskRepo.Create(ctx, task); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
@@ -173,6 +173,10 @@ func TestLLMService_ExecuteTaskWithAgent_PublishesInitialThreadExecutionStarted(
 	if exec == nil || exec.ID == "" {
 		t.Fatalf("expected execution with id, got %#v", exec)
 	}
+
+	require.Equal(t, task.Prompt, exec.PromptSent)
+	require.Contains(t, mock.LastCall().Prompt, "Review [Task: Tab expansion, task_id=t2]")
+	require.NotContains(t, mock.LastCall().Prompt, "ov://task/")
 
 	deadline := time.After(2 * time.Second)
 	for {

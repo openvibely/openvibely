@@ -28,7 +28,8 @@ window.SpeechRecognition = class {
 	require.NoError(t, ChatInputForm(ChatInputFormConfig{FormID: "chat-form", InputID: "message-input", ProjectID: "p", PostEndpoint: "/send", TargetID: "messages"}).Render(ctx, &page))
 	page.WriteString(`</div><div id="task-thread-view">`)
 	require.NoError(t, ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "task-message-input", ProjectID: "p", TaskID: "other", PostEndpoint: "/send", TargetID: "messages"}).Render(ctx, &page))
-	page.WriteString(`</div>`)
+	page.WriteString(`</div><input name="destination_project" type="hidden" form="new-form" id="new-task-project">`)
+	require.NoError(t, ChatInputForm(ChatInputFormConfig{FormID: "new-form", InputID: "new-input", ProjectInputID: "new-task-project", PostEndpoint: "/send", TargetID: "messages"}).Render(ctx, &page))
 	require.NoError(t, templateui.TaskMentionPicker().Render(ctx, &page))
 	page.WriteString(`<div id="browser-result">pending</div><script>
  window.openVibelyNavigate = url => window.visited=url;
@@ -43,8 +44,22 @@ window.SpeechRecognition = class {
  for(let i=0;i<2;i++) {
    set(input,'@');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
    const search=$('#task-mention-search');set(search,'Tab');key(search,'Enter');
-   await wait(()=>!dialog.open);check(input.value==='[Tab expansion](ov://task/t2)','stale search result '+input.value);
+   await wait(()=>!dialog.open);check(input.value==='[Tab expansion](ov://task/t2) ','stale search result '+input.value);
  }
+ const draft=$('#new-input'), destination=$('#new-task-project');
+ set(draft,'@');check(!dialog.open,'unscoped new task picker');
+ destination.value='p';
+ for(const suffix of ['', ' now', '?']) {
+   draft.focus();draft.value='See @'+suffix;draft.setSelectionRange(5,5);
+   draft.dispatchEvent(new InputEvent('input',{data:'@',bubbles:true}));
+   await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
+   dialog.querySelector('[data-searchable-selector-id="t1"]').click();await wait(()=>!dialog.open);
+   const ref='See [One](ov://task/t1)';
+   check(draft.mentionEditor && draft.value===ref+(suffix||' '),'new task insertion '+draft.value);
+   check(draft.selectionStart===ref.length+(suffix==='?'?0:1),'caret after mention');
+   set(draft,'');
+ }
+ window.scrollTo(0,0);
  const tick=String.fromCharCode(96);
  set(input,tick+'Review @');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
  key(document.activeElement,'Enter');await wait(()=>!dialog.open);
@@ -55,10 +70,11 @@ window.SpeechRecognition = class {
  const form=input.form;check(dialog.offsetWidth===form.offsetWidth,'wrong width');form.style.width='330px';window.dispatchEvent(new Event('resize'));
  await wait(()=>dialog.offsetWidth===330);check(dialog.getBoundingClientRect().bottom<=form.getBoundingClientRect().top,'popup below '+dialog.getBoundingClientRect().bottom+' form '+form.getBoundingClientRect().top+' '+dialog.style.cssText);
  key(document.activeElement,'ArrowDown');key(document.activeElement,'Tab');
- await wait(()=>input.mentionEditor);const first='Review [Tab expansion](ov://task/t2)';check(input.value===first,input.value);
+ await wait(()=>input.mentionEditor);const first='Review [Tab expansion](ov://task/t2)';check(input.value===first+' ',input.value);
  const undo=(el,redo=false)=>el.dispatchEvent(new KeyboardEvent('keydown',{key:'z',ctrlKey:true,shiftKey:redo,bubbles:true,cancelable:true}));
  undo(input.mentionEditor);check(input.value==='Review @'&&!input.mentionEditor,'undo insertion');
- undo(input,true);check(input.value===first&&input.mentionEditor,'redo insertion');
+ undo(input,true);check(input.value===first+' '&&input.mentionEditor,'redo insertion');
+ set(input,first);
  const selection=getSelection(),range=document.createRange();range.selectNodeContents(input.mentionEditor);selection.removeAllRanges();selection.addRange(range);
  const data=new DataTransfer();input.mentionEditor.dispatchEvent(new ClipboardEvent('copy',{bubbles:true,cancelable:true,clipboardData:data}));
  thread.focus();thread.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:data}));

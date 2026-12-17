@@ -1747,7 +1747,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 				<textarea
 					id={ config.InputID }
 					name="message"
-                    if config.ProjectID != "" && (config.TaskID != "" || config.FormID == "chat-form") {
+                    if config.ProjectInputID == "new-task-project" || (config.ProjectID != "" && (config.TaskID != "" || config.FormID == "chat-form")) {
                         data-mention-project={ config.ProjectID }
                     }
 					class="w-full resize-none bg-transparent text-sm leading-relaxed focus:outline-none placeholder:opacity-40 p-0 text-left"
