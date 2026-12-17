@@ -210,7 +210,7 @@ func TestShutdownClosesEverySocket(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	hub.Shutdown()
-	if len(hub.AllServers("u")) != 0 {
+	if hub.Get("u", "a") != nil || hub.Get("u", "b") != nil {
 		t.Fatal("sockets still listed after shutdown")
 	}
 	for open.Load() != 0 {

@@ -165,22 +165,6 @@ func (h *Hub) Servers(userID string) []string {
 	return out
 }
 
-// AllServers lists every server the user has a socket for, including down ones.
-func (h *Hub) AllServers(userID string) []string {
-	if h == nil {
-		return nil
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	var out []string
-	for k := range h.conns {
-		if k.userID == userID {
-			out = append(out, k.serverID)
-		}
-	}
-	return out
-}
-
 type subscription struct {
 	ch       chan Frame
 	overflow atomic.Bool
@@ -211,7 +195,7 @@ type Conn struct {
 	subs            map[string]*subscription
 	projectUpdates  sync.Mutex
 	projectRevision uint64
-	projections     map[string]*projectionEntry
+	projectList     projectionEntry
 	version         string
 	machineType     string
 	down            bool
@@ -395,9 +379,7 @@ func (c *Conn) session() (expired bool, err error) {
 	c.version = hello.Version
 	c.machineType = machinetype.Normalize(hello.MachineType)
 	c.down = false
-	for _, entry := range c.projections {
-		entry.next = time.Time{}
-	}
+	c.projectList.next = time.Time{}
 	close(c.ready)
 	c.mu.Unlock()
 	defer c.disconnected()
