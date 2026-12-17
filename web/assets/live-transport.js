@@ -596,6 +596,7 @@
             try { frame = JSON.parse(event.data); } catch (_) { ws.close(); return; }
             if (frame.event === 'ready') {
                 window.openVibelyLive.executionDiscovery = frame.data?.execution_discovery === '1';
+                window.openVibelyLive.executionInputs = frame.data?.execution_inputs === '1';
                 window.openVibelyLive.chatSnapshots = frame.data?.chat_snapshots === '1';
                 window.openVibelyLive.taskQuestions = frame.data?.task_questions === '1';
                 // Catch changes between the initial render and connection, or while offline.
@@ -854,10 +855,10 @@
         runningExecutions: function (handlers) {
             return subscribe({op:'execution_discovery'}, handlers);
         },
-        execution: function (execID, offset, projectID) {
+        execution: function (execID, offset, projectID, inputs) {
             var selector = document.getElementById('project-selector');
             projectID = projectID || (selector && selector.value) || new URLSearchParams(location.search).get('project_id');
-            return subscribe({op: 'execution', exec_id: execID, project_id: projectID, offset: offset});
+            return subscribe({op: 'execution', exec_id: execID, project_id: projectID, offset: offset, inputs: inputs || undefined});
         },
         computer: function (projectID, taskID, options, handlers) {
             return subscribe(Object.assign({op:'computer', project_id:projectID, task_id:taskID || '', native:!!options?.viewer_id && document.documentElement.dataset.runtime === 'desktop'}, options || {}), handlers);

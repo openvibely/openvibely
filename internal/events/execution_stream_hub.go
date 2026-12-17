@@ -11,6 +11,7 @@ import (
 type ExecutionStreamEventType string
 
 const (
+	ExecutionStreamInputs    ExecutionStreamEventType = "inputs"
 	ExecutionStreamDelta     ExecutionStreamEventType = "delta"
 	ExecutionStreamPersisted ExecutionStreamEventType = "persisted"
 	ExecutionStreamDone      ExecutionStreamEventType = "done"

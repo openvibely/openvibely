@@ -77,22 +77,15 @@
 				// Split source text without normalizing LF, CRLF, or bare CR endings.
 				window.markdownLineRanges = function(text) {
 					var lines = [];
-					for (var start = 0; start <= text.length;) {
-						var lfEnd = text.indexOf('\n', start);
-						var crEnd = text.indexOf('\r', start);
-						var end;
-						if (lfEnd === -1) end = crEnd === -1 ? text.length : crEnd;
-						else if (crEnd === -1) end = lfEnd;
-						else end = Math.min(lfEnd, crEnd);
-						var next = end;
-						if (end < text.length) {
-							next = end + 1;
-							if (text.charAt(end) === '\r' && text.charAt(next) === '\n') next++;
-						}
-						lines.push({ start: start, end: end, next: next });
-						if (end === text.length) break;
-						start = next;
+					// Search both endings together so a missing CR or LF never rescans the suffix.
+					var breaks = /\r\n|[\r\n]/g;
+					var start = 0, match;
+					while ((match = breaks.exec(text)) !== null) {
+						lines.push({ start: start, end: match.index, next: breaks.lastIndex });
+						start = breaks.lastIndex;
 					}
+					// A final empty line is significant, including for empty input.
+					lines.push({ start: start, end: text.length, next: text.length });
 					return lines;
 				};
 				// Shared Markdown code-range parser used by transcript processing and
