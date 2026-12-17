@@ -61,7 +61,21 @@ func TestBrowserFunctional_HTMLPreviewExpansion(t *testing.T) {
 		for i := 0; i < 2; i++ {
 			b.evaluate(`document.querySelector('.file-html-canvas button').click();'opened'`)
 			b.waitFor("reused expanded frame", `String(document.querySelector('#image-gallery [data-file-viewer="html"] iframe')===htmlFrame)`, "true")
+			if got := b.evaluate(`String(!document.querySelector('[data-file-source] code').dataset.highlighted)`); got != "true" {
+				t.Fatal("hidden source was highlighted before selection")
+			}
 			b.evaluate(`document.querySelector('[data-file-html-mode="source"]').click();'source'`)
+			b.waitFor("HTML source highlighted", `String(!!document.querySelector('[data-file-source] code.language-html[data-highlighted]') && htmlFrame.hidden)`, "true")
+			if got := b.evaluateAwait(`(async()=>{
+ const code=document.querySelector('[data-file-source] code'), first=code.firstChild;
+ document.querySelector('[data-file-html-mode="preview"]').click();
+ if(htmlFrame.hidden)return 'preview hidden';
+ document.querySelector('[data-file-html-mode="source"]').click();
+ await new Promise(requestAnimationFrame);
+ return String(first===code.firstChild && code.textContent==='Mockup source' && htmlFrame.hidden);
+})()`); got != "true" {
+				t.Fatalf("source toggle changed content or iframe state: %s", got)
+			}
 			b.evaluate(`window.imageGallery.close();'closed'`)
 			b.waitFor("restored visible frame", `String(document.querySelector('.file-html-canvas iframe')===htmlFrame && !htmlFrame.hidden)`, "true")
 		}
@@ -167,5 +181,28 @@ func TestBrowserFunctional_HTMLPreviewThinkingLinks(t *testing.T) {
 		}
 		b.evaluate(`imageGallery.close();const link=document.createElement('a');link.href='/files/abcdef';link.textContent='Final mockup';document.body.append(link);'ready'`)
 		b.waitFor("normal response inline preview", `String(!!document.querySelector('.file-html-canvas iframe'))`, "true")
+	})
+}
+
+func TestBrowserFunctional_GalleryStopsQueuedExtraction(t *testing.T) {
+	runHTMLPreviewBrowser(t, func(b *composerFocusCDP, _ *atomic.Int32) {
+		b.waitFor("viewer", `typeof window.OVFileViewer?.open`, "function")
+		got := b.evaluateAwait(`(async()=>{
+ await ensureConversationRenderer();
+ const scope=document.createElement('div');scope.id='task-detail-content';document.body.append(scope);
+ scope.innerHTML='<a data-file-preview href="/files/abcdef">Current</a>';
+ const link=scope.firstChild, models=['abcdee','aaaaaa','bbbbbb'].map(id=>({segments:[{type:'text',content:'[link](/files/'+id+')'}]}));
+ window.queryChatVirtualElements=async(root,selector,project)=>[link,...(await Promise.all(models.map(project))).flat()];
+ const render=window.renderChatMarkdownAsync;let calls=0;
+ window.renderChatMarkdownAsync=async source=>{if(++calls===1)window.imageGallery.close();return render(source)};
+ const open=()=>OVFileViewer.open(link.href,link);
+ await open();if(calls!==1)return 'parsed after close '+calls;
+ await open();await open();
+ if(calls!==3)return 'repeated or missing parses '+calls;
+ return document.querySelector('[data-gallery-count]').textContent;
+})()`)
+		if got != "1 / 4" {
+			t.Fatalf("gallery after cancellation: %s", got)
+		}
 	})
 }
