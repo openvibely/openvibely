@@ -1545,7 +1545,17 @@ lastVisited(movedInput);'previous task'`)
 			t.Fatal("lost task owners", got)
 		}
 		b.waitFor("sidebar reloaded", `String(document.querySelectorAll('[data-task-list-row]').length===3)`, "true")
-		b.evaluate(`document.querySelector('[data-task-list-row=left]').click();'focus left in pair'`)
+		// WebKit resets nested scroll positions when an existing slot is reinserted.
+		if moved := b.evaluate(`(()=>{
+			const observer = new MutationObserver(()=>{});
+			observer.observe(document.querySelector('[data-task-pane-group]'), {childList:true});
+			document.querySelector('[data-task-list-row=left]').click();
+			const removed = observer.takeRecords().flatMap(record=>Array.from(record.removedNodes));
+			observer.disconnect();
+			return removed.filter(node=>node.matches?.('[data-task-pane-slot]')).map(node=>node.dataset.taskPaneSlot).join(',');
+		})()`); moved != "" {
+			t.Fatalf("sidebar focus detached split panes: %s", moved)
+		}
 		b.waitFor("sidebar focuses a paired task without losing its tab URL", `String(new URLSearchParams(location.search).has('workspace_tab') && window.openVibelyTaskTabs.snapshot().tabs.find(t=>t.kind==='split').focused_task_id==='left')`, "true")
 		b.evaluate(`window.taskListStep=(id,code)=>{const apple=/Mac|iPhone|iPad/.test(navigator.platform);paneElement(id,'task-message-input').dispatchEvent(new KeyboardEvent('keydown',{code,key:code,bubbles:true,cancelable:true,shiftKey:true,metaKey:apple,ctrlKey:!apple}));};'keyboard helper'`)
 		b.evaluate(`paneElement('right','task-message-input').dispatchEvent(new FocusEvent('focusin',{bubbles:true}));'focus composer'`)
