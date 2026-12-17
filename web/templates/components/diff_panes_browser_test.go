@@ -3,6 +3,7 @@ package components
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/openvibely/openvibely/internal/models"
 	"testing"
@@ -110,7 +112,8 @@ func runDiffPanesBrowser(t *testing.T, review bool) {
 				http.NotFound(w, r)
 				return
 			}
-			if err := DiffChunk([]DiffFile{files[index]}, index, r.URL.Query().Get("view"), id, nil, chunk, DiffCodeRevision(files[index])).Render(r.Context(), w); err != nil {
+			// Switching layouts or closing a pane aborts its outstanding chunk fetches.
+			if err := DiffChunk([]DiffFile{files[index]}, index, r.URL.Query().Get("view"), id, nil, chunk, DiffCodeRevision(files[index])).Render(r.Context(), w); err != nil && r.Context().Err() == nil && !errors.Is(err, syscall.EPIPE) && !errors.Is(err, syscall.ECONNRESET) {
 				t.Error(err)
 			}
 		default:
@@ -188,6 +191,11 @@ window.addEventListener('load',async()=>{
   await htmx.swap(left.closest('section'),'',{swapStyle:'innerHTML'});
   assert(right._diffPerformance===survivor,'closing neighbor replaced surviving controller');
   toggleAllDiffFiles(true,right);
+  // Load the intervening file before scrolling to the last one. Expanding its
+  // placeholder preserves the current reading anchor and can move the last
+  // file out of view, where virtualization correctly removes its rows.
+  el(right,'diff-file-1').scrollIntoView();
+  await wait(()=>el(right,'diff-file-1')?.querySelector('tr'));
   el(right,'diff-file-2').scrollIntoView();
   window._refreshDiffPerformance(right);
   await wait(()=>el(right,'diff-file-2')?.querySelector('tr'));
@@ -220,9 +228,11 @@ window.addEventListener('load',async()=>{
    }
    const panel=viewer.querySelector('[data-diff-id^=diff-content-]:not(.hidden)');
    assert(panel===window.diffElement(viewer,viewer===right?'diff-content-split':'diff-content-inline'),'wrong review layout');
-   // Revealing a hidden pane restores its virtualized chunks asynchronously.
-   await wait(()=>panel.querySelector('.diff-add-comment-btn'));
-   panel.querySelector('.diff-add-comment-btn').click();
+   // Revealing a pane restores virtualized chunks asynchronously. Use the
+   // first visible file, not whichever offscreen chunk is still mounted.
+   const firstFile=window.diffElement(viewer,viewer===right?'diff-file-split-0':'diff-file-0');
+   await wait(()=>firstFile.querySelector('.diff-add-comment-btn'));
+   firstFile.querySelector('.diff-add-comment-btn').click();
    let form=viewer.querySelector('.review-comment-form');
    assert(form,'add form missing');
    form.querySelector('textarea').value='new '+viewer.dataset.taskId;
