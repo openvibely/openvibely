@@ -2696,8 +2696,13 @@ func captureWorktreeUntracked(worktreePath string) string {
 	untrackedCmd := exec.Command("git", "ls-files", "--others", "--exclude-standard", "-z")
 	untrackedCmd.Dir = worktreePath
 	untrackedOut, _ := untrackedCmd.Output()
+	omitted := 0
 	for _, f := range strings.Split(string(untrackedOut), "\x00") {
 		if f == "" {
+			continue
+		}
+		if result.Len() >= maxUntrackedDiffTotalBytes {
+			omitted++
 			continue
 		}
 		fileDiff := generateNewFileDiffForWorktree(worktreePath, f)
@@ -2705,9 +2710,17 @@ func captureWorktreeUntracked(worktreePath string) string {
 			result.WriteString(fileDiff)
 		}
 	}
+	if omitted > 0 {
+		fmt.Fprintf(&result, "\n# %d more untracked files omitted (diff size limit reached)\n", omitted)
+	}
 
 	return result.String()
 }
+
+const (
+	maxUntrackedDiffFileBytes  = 1 << 20
+	maxUntrackedDiffTotalBytes = 16 << 20
+)
 
 // generateNewFileDiffForWorktree creates a unified diff for a new (untracked) file.
 func generateNewFileDiffForWorktree(worktreePath, relPath string) string {
@@ -2715,6 +2728,10 @@ func generateNewFileDiffForWorktree(worktreePath, relPath string) string {
 	info, err := os.Stat(absPath)
 	if err != nil || info.IsDir() {
 		return ""
+	}
+	binaryDiff := fmt.Sprintf("\ndiff --git %s %s\nnew file mode 100644\nBinary files /dev/null and %s differ\n", llmgitdiff.QuoteHeaderPath("a/", relPath), llmgitdiff.QuoteHeaderPath("b/", relPath), llmgitdiff.QuoteHeaderPath("b/", relPath))
+	if info.Size() > maxUntrackedDiffFileBytes {
+		return binaryDiff
 	}
 
 	content, err := os.ReadFile(absPath)
@@ -2729,7 +2746,7 @@ func generateNewFileDiffForWorktree(worktreePath, relPath string) string {
 	}
 	for i := 0; i < checkLen; i++ {
 		if content[i] == 0 {
-			return fmt.Sprintf("\ndiff --git %s %s\nnew file mode 100644\nBinary files /dev/null and %s differ\n", llmgitdiff.QuoteHeaderPath("a/", relPath), llmgitdiff.QuoteHeaderPath("b/", relPath), llmgitdiff.QuoteHeaderPath("b/", relPath))
+			return binaryDiff
 		}
 	}
 
