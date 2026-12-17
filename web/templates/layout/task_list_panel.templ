@@ -501,9 +501,12 @@ templ TaskListPanel(currentProjectID string) {
                     }
                 }
             });
-            document.addEventListener('htmx:historyRestore', function() {
+            function restoreMountedProject() {
                 mountedProject = workspaceProject(location.href);
-            });
+            }
+            document.addEventListener('htmx:historyRestore', restoreMountedProject);
+            // Task tabs can switch projects without swapping main-content.
+            window.addEventListener('openvibely-task-tabs-restored', restoreMountedProject);
             window.addEventListener('openvibely-workspace-scope-changed', function(event) {
                 var next = event.detail.projectID;
                 var url = new URL(workspaceURL, location.href);
