@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/openvibely/openvibely/internal/llm/gitdiff"
 	"github.com/openvibely/openvibely/internal/models"
 )
 
@@ -34,6 +35,7 @@ type DiffFile struct {
 	Status          string
 	IsBinary        bool
 	SimilarityIndex int
+	TooLarge        bool
 }
 
 // DiffHunk represents a contiguous chunk of changes
@@ -440,7 +442,7 @@ templ DiffViewer(diffOutput string, taskID string, reviewComments []models.Revie
 			<p class="text-sm mt-1">No files were modified during this execution.</p>
 		</div>
 	} else {
-		@diffViewerWithReviewContent(progressiveDiffMetas(ParseDiffOutput(diffOutput), reviewComments), taskID, reviewComments, initialView, diffContentRevision(diffOutput, reviewComments), actions...)
+		@diffViewerWithReviewContent(progressiveDiffMetas(ParseDiffOutput(diffOutput), reviewComments), gitdiff.OmittedFiles(diffOutput), taskID, reviewComments, initialView, diffContentRevision(diffOutput, reviewComments), actions...)
 	}
 }
 
@@ -524,7 +526,7 @@ func diffTotalCounts(metas []DiffFileRenderMeta) diffStatCount {
  return total
 }
 
-templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, taskID string, reviewComments []models.ReviewComment, initialView string, revision string, actions ...templ.Component) {
+templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, taskID string, reviewComments []models.ReviewComment, initialView string, revision string, actions ...templ.Component) {
     {{ totals := diffTotalCounts(metas) }}
 	<div id="diff-viewer" data-diff-viewer data-diff-revision={ revision } hx-history="false" class="flex flex-col h-full" data-file-count={ fmt.Sprintf("%d", len(metas)) } data-task-id={ taskID } data-state-key={ diffViewerStateKey(metas, taskID) } data-initial-view={ normalizeDiffViewMode(initialView) }>
 		<!-- Toolbar -->
@@ -537,6 +539,9 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, taskID string, rev
                     <span class="diff-stat-add">+{ fmt.Sprint(totals.Adds) }</span>
                     <span class="diff-stat-del">-{ fmt.Sprint(totals.Dels) }</span>
                 </span>
+				if omittedFiles > 0 {
+					<span class="text-xs opacity-60 whitespace-nowrap">{ fmt.Sprintf("%d more file%s not shown", omittedFiles, fileCountSuffix(omittedFiles)) }</span>
+				}
 
 			</div>
 			<div class="flex flex-wrap items-center gap-2 ml-auto">

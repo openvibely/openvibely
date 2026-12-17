@@ -1,6 +1,7 @@
 package service
 
 import (
+	llmgitdiff "github.com/openvibely/openvibely/internal/llm/gitdiff"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,7 +31,9 @@ func TestCaptureWorktreeUntracked_SpecialNames(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("AUDIT_CONTENT\n"), 0644); err != nil {
 			t.Fatal(err)
 		}
-		result := captureWorktreeUntracked(dir)
+		limiter := llmgitdiff.NewLimiter()
+		captureWorktreeUntracked(limiter, dir)
+		result := limiter.String()
 		if !strings.Contains(result, "+AUDIT_CONTENT") {
 			t.Errorf("expected content of untracked file %q in diff, got %q", name, result)
 		}

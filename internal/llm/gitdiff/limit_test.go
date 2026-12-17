@@ -1,0 +1,91 @@
+package gitdiff
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func fileDiff(name string, lines int, width int) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "diff --git a/%s b/%s\nindex 1..2 100644\n--- a/%s\n+++ b/%s\n@@ -0,0 +1,%d @@\n", name, name, name, name, lines)
+	row := "+" + strings.Repeat("x", width) + "\n"
+	for i := 0; i < lines; i++ {
+		b.WriteString(row)
+	}
+	return b.String()
+}
+
+func TestLimiterKeepsSmallDiffUnchanged(t *testing.T) {
+	in := fileDiff("a.go", 3, 10) + fileDiff("b.go", 2, 5)
+	l := NewLimiter()
+	l.WriteString(in)
+	if got := l.String(); got != in {
+		t.Fatalf("small diff changed:\n%q\nwant\n%q", got, in)
+	}
+}
+
+func TestLimiterMarksOversizedFile(t *testing.T) {
+	l := NewLimiter()
+	l.WriteString(fileDiff("big.txt", 600, 1000) + fileDiff("small.go", 1, 1))
+	got := l.String()
+	if !strings.Contains(got, "+++ b/big.txt\n"+TooLargeMarker+"\n") {
+		t.Fatalf("oversized file not reduced to header + marker: %.300q", got)
+	}
+	if !strings.Contains(got, "diff --git a/small.go") || !strings.Contains(got, "+x\n") {
+		t.Fatal("later small file dropped")
+	}
+	if len(got) > 1024 {
+		t.Fatalf("oversized content leaked: %d bytes", len(got))
+	}
+}
+
+func TestLimiterEnforcesTotalBytes(t *testing.T) {
+	l := NewLimiter()
+	for i := 0; i < 5; i++ {
+		l.WriteString(fileDiff(fmt.Sprintf("f%d.txt", i), 100, 3000))
+	}
+	got := l.String()
+	if len(got) > MaxTotalBytes+4096 {
+		t.Fatalf("total %d exceeds limit", len(got))
+	}
+	if strings.Count(got, TooLargeMarker) == 0 || strings.Count(got, "diff --git") != 5 {
+		t.Fatalf("expected all files listed and later ones marked too large")
+	}
+}
+
+func TestLimiterCapsFileCount(t *testing.T) {
+	l := NewLimiter()
+	for i := 0; i < MaxFiles+7; i++ {
+		l.WriteString(fileDiff(fmt.Sprintf("f%d.txt", i), 1, 1))
+	}
+	got := l.String()
+	if n := strings.Count(got, "diff --git"); n != MaxFiles {
+		t.Fatalf("listed %d files, want %d", n, MaxFiles)
+	}
+	if OmittedFiles(got) != 7 {
+		t.Fatalf("omitted = %d, want 7", OmittedFiles(got))
+	}
+}
+
+func TestLimiterUntrackedSkipsReadingLargeFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "big.bin"), make([]byte, MaxFileBytes+1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "small.txt"), []byte("hi\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	l := NewLimiter()
+	l.AddUntracked(dir, "big.bin")
+	l.AddUntracked(dir, "small.txt")
+	got := l.String()
+	if !strings.Contains(got, "new file mode 100644\n"+TooLargeMarker) || strings.Contains(got, "Binary files") {
+		t.Fatalf("large untracked file not marked too large: %q", got)
+	}
+	if !strings.Contains(got, "+hi\n") {
+		t.Fatalf("small untracked file missing: %q", got)
+	}
+}

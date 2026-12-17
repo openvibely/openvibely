@@ -44,11 +44,11 @@ func runProgressiveDiffBrowser(t *testing.T, kind string) {
 	delayedObserver := strings.HasSuffix(kind, "-delayed")
 	kind = strings.TrimSuffix(kind, "-delayed")
 	chrome := testChromePath(t)
-	diff := "diff --git a/big.txt b/big.txt\n--- a/big.txt\n+++ b/big.txt\n@@ -0,0 +1,30000 @@\n" + strings.Repeat("+line\n", 30000)
+	diff := "diff --git a/big.txt b/big.txt\n--- a/big.txt\n+++ b/big.txt\n@@ -0,0 +1,20000 @@\n" + strings.Repeat("+line\n", 20000)
 	if kind == "mixed" {
-		diff = "diff --git a/big.txt b/big.txt\n--- a/big.txt\n+++ b/big.txt\n@@ -1,15000 +1,15000 @@\n" + strings.Repeat("-old\n+new\n", 15000)
+		diff = "diff --git a/big.txt b/big.txt\n--- a/big.txt\n+++ b/big.txt\n@@ -1,10000 +1,10000 @@\n" + strings.Repeat("-old\n+new\n", 10000)
 	} else if kind == "deleted" {
-		diff = "diff --git a/big.txt b/big.txt\n--- a/big.txt\n+++ b/big.txt\n@@ -1,30000 +0,0 @@\n" + strings.Repeat("-old\n", 30000)
+		diff = "diff --git a/big.txt b/big.txt\n--- a/big.txt\n+++ b/big.txt\n@@ -1,20000 +0,0 @@\n" + strings.Repeat("-old\n", 20000)
 	}
 	file := ParseDiffOutput(diff)[0]
 	var comments []models.ReviewComment
@@ -74,8 +74,8 @@ func runProgressiveDiffBrowser(t *testing.T, kind string) {
  const panel=()=>document.querySelector('#diff-content-inline');
  await wait(()=>panel().querySelector('[data-chunk-index="0"] tr.diff-review-line'));
  assert(document.querySelector('#diff-content-split').childElementCount===0,'inactive layout allocated file cards or slots');
- assert(panel().querySelector('.diff-stat-add').textContent==='+30000','header shows chunk statistics instead of file totals');
- assert(panel().querySelectorAll('[data-chunk-index]').length>=150,'large file did not become chunked');
+ assert(panel().querySelector('.diff-stat-add').textContent==='+20000','header shows chunk statistics instead of file totals');
+ assert(panel().querySelectorAll('[data-chunk-index]').length>=100,'large file did not become chunked');
  assert(panel().querySelectorAll('tr.diff-review-line').length<=600,'initial DOM unbounded');
  const first=panel().querySelector('[data-chunk-index="0"]');
  const loadedHeight=first.getBoundingClientRect().height,chunkSlots=panel().querySelectorAll('[data-chunk-index]');
