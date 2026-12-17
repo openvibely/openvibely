@@ -210,6 +210,7 @@ window.initialDividerOpacity=getComputedStyle(document.querySelector('[data-task
 		b.evaluate(`window.host=window.openVibelyTaskPaneHost.create(document.getElementById('pane-host'));window.pair={kind:'split',tasks:[{task_id:'left',project_id:'project-left'},{task_id:'right',project_id:'project-right'}],focused_task_id:'right'};host.show(pair);'loading'`)
 		b.waitFor("both real workspaces register", `String(document.querySelectorAll('[data-task-pane][data-task-workspace-root]').length===2)`, "true")
 		b.evaluate(`window.left=document.querySelector('[data-task-pane][data-task-id=left]');window.right=document.querySelector('[data-task-pane][data-task-id=right]');window.control=(root,role)=>window.taskPaneElement(root,role);'ready'`)
+		b.waitFor("split rejects a second copy of the same task", `String(host.show({...pair,tasks:[pair.tasks[0],pair.tasks[0]]})===false && left.isConnected && right.isConnected)`, "true")
 		b.waitFor("both independent transcript runtimes initialize", `String(!!document.getElementById('task-thread-runtime-left')?._transcript && !!document.getElementById('task-thread-runtime-right')?._transcript)`, "true")
 		b.evaluate(`window.draftBoxes=[left,right].map(pane=>control(pane,'task-message-input'));
 for (const box of draftBoxes) {box.value='first line\nsecond line';box.dispatchEvent(new Event('input',{bubbles:true}));}
