@@ -1,7 +1,9 @@
 importScripts('/static/vendor/xlsx.full.min.js');
 onmessage = event => {
   try {
-    const bytes = new Uint8Array(event.data);
+    // Requests are {buffer, tsv}; a bare ArrayBuffer is still accepted and parsed with SheetJS's guessed delimiter.
+    const request = event.data && event.data.buffer ? event.data : {buffer: event.data};
+    const bytes = new Uint8Array(request.buffer);
     // Binary workbooks (ZIP/OLE containers, UTF-16 text) contain NUL bytes or fail strict UTF-8
     // decoding. Other input is plain-text CSV/TSV, which must be decoded as UTF-8 explicitly
     // because SheetJS otherwise treats the bytes as a legacy single-byte codepage.
@@ -9,9 +11,13 @@ onmessage = event => {
     if (bytes.length && !bytes.includes(0)) {
       try { text = new TextDecoder('utf-8', {fatal: true}).decode(bytes); } catch (_) { text = null; }
     }
+    // Without an explicit separator SheetJS guesses one, so commas inside TSV values create extra columns.
+    // FS applies to every text path, including UTF-16 and NUL-containing TSV that falls through to the array path.
+    const options = {bookVBA: false, cellHTML: false};
+    if (request.tsv) options.FS = '\t';
     const workbook = text !== null
-      ? XLSX.read(text, {type: 'string', bookVBA: false, cellHTML: false})
-      : XLSX.read(event.data, {type: 'array', bookVBA: false, cellHTML: false});
+      ? XLSX.read(text, {type: 'string', ...options})
+      : XLSX.read(request.buffer, {type: 'array', ...options});
     const maxRows = 10001, maxColumns = 100, maxSheetCells = 100000;
     let remainingCells = 200000;
     const sheets = workbook.SheetNames.map(name => {
