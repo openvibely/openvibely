@@ -23,7 +23,13 @@ templ TaskWorkspaceScript() {
         var tabNames = allTabNames.slice();
         var computerPermissionVersion = 0, computerPermissionStream = null, computerAllowed = null;
 		var selected = 'details', scrollState = null, returnFocus = null, composerFocus = null;
-		var summary = null, reviewComments = 0, timer = null, pending = false, dirty = false, titleVersion = 0, actionRevision = null;
+		// Restore display counts only. Git actions and merge state still require fresh data.
+		var summaries = window.ovComposerDiffSummaries ??= new Map();
+		// Empty fragments have no split-action script, so remember them here too.
+		var actionLabels = window.ovComposerActionLabels ??= new Map();
+		var summaryKey = JSON.stringify([root.dataset.projectId, taskID]);
+		var summary = summaries.get(summaryKey), reviewComments = summary?.reviewComments || 0;
+		var timer = null, pending = false, dirty = false, titleVersion = 0, actionRevision = null;
 		function read(key) { try { return localStorage.getItem(key); } catch (_) { return null; } }
 		function store(key, value) { try { localStorage.setItem(key, value); } catch (_) {} }
 		var panelOpenKey = taskID ? 'task-inspector-open-' + taskID : null;
@@ -156,17 +162,15 @@ templ TaskWorkspaceScript() {
 			else if (panelOpenKey && read(panelOpenKey) === 'true') openPanel(selected, false, false);
 			else closePanel(false, false);
 		}
-		// Session-local task visits are separate from the server's breadcrumb ordering.
+		// Last visited spans project pages and tabs. Previous/next use the current project's breadcrumb order.
 		var pane = root.closest('[data-task-pane-group]');
-		var shortcutKey, visits = {};
+		var shortcutKey = 'workspace-task-shortcuts';
+		var visits = {};
 		function saveVisits() { try { sessionStorage.setItem(shortcutKey, JSON.stringify(visits)); } catch (_) {} }
 		function taskVisitURL(id, projectID) {
 			return new URL('/tasks/' + encodeURIComponent(id) + '?project_id=' + encodeURIComponent(projectID), location.href).href;
 		}
 		function recordVisit() {
-			// Both sides of a split share the browsing project's visit history.
-			var project = pane && document.getElementById('project-selector')?.value;
-			shortcutKey = 'task-shortcuts-' + (project || root.dataset.projectId);
 			try { visits = JSON.parse(sessionStorage.getItem(shortcutKey)) || {}; } catch (_) {}
 			// A handoff changes a task's address, not its position in the visit history.
 			var moved = false;
@@ -215,7 +219,7 @@ templ TaskWorkspaceScript() {
 			var lookup, lookupGeneration;
 			navigating = true;
 			try {
-				if (!taskID || !Array.isArray(visits.items)) {
+				if (!taskID || visits.itemsProject !== root.dataset.projectId || !Array.isArray(visits.items)) {
 					var search = breadcrumb.querySelector('[data-breadcrumb-selector-search]');
 					var url = new URL(search.getAttribute('hx-get'), location.href);
 					breadcrumb.querySelectorAll('input[type="hidden"][name]').forEach(function(input) { url.searchParams.set(input.name, input.value); });
@@ -239,6 +243,7 @@ templ TaskWorkspaceScript() {
 					lookupGeneration = undefined;
 					if (lookup.signal.aborted || !root.isConnected || (pane && registry.current() !== controller)) return;
 					var parsed = new DOMParser().parseFromString(html, 'text/html');
+					visits.itemsProject = root.dataset.projectId;
 					visits.items = Array.from(parsed.querySelectorAll('[data-breadcrumb-selector-option]')).map(function(link) { return link.getAttribute('href'); });
 				}
 				var index = visits.items.findIndex(function(url) { return new URL(url, location.href).pathname === '/tasks/' + taskID; });
@@ -286,9 +291,21 @@ templ TaskWorkspaceScript() {
 				}
 			}
 		});
+		function updateSummaryCounts() {
+			if (!summary || !root.isConnected || signal.aborted) return;
+			summaries.delete(summaryKey);
+			if (summary.files > 0) {
+				summaries.set(summaryKey, {files: summary.files, insertions: summary.insertions, deletions: summary.deletions, reviewComments});
+				if (summaries.size > 100) summaries.delete(summaries.keys().next().value);
+			}
+			renderSummary();
+		}
 		function renderSummary() {
 			var bar = root.querySelector(':is(#task-change-activity,[data-task-change-activity])');
 			if (!bar) return;
+			if (actionLabels.get(bar.dataset.taskId) === '') {
+				bar.querySelectorAll('[data-composer-changes-action]:has(> button[aria-busy="true"]) > button').forEach(button => { button.hidden = true; });
+			}
 			bar.querySelectorAll('[data-review-changes]').forEach(function(button) {
 				button.title = 'Review changes (' + (apple ? '⌘⇧D' : 'Ctrl+Shift+D') + ')';
 				button.setAttribute('aria-keyshortcuts', apple ? 'Meta+Shift+D' : 'Control+Shift+D');
@@ -460,7 +477,7 @@ templ TaskWorkspaceScript() {
             changesContent._lastMerge = data.merge;
             actionRevision = null;
             summary = data.merge;
-            renderSummary();
+            updateSummaryCounts();
             var panel = root.querySelector(':is(#worktree-info-panel,[id^=worktree-info-panel--])');
             if (typeof data.merge.has_worktree === 'boolean') {
                 // Apply the worktree identity immediately, even during reconnect.
@@ -520,7 +537,7 @@ templ TaskWorkspaceScript() {
                         clearChangesConflictControls();
                     }
                 }
-                renderSummary();
+                updateSummaryCounts();
             }).catch(function() {}).finally(function() {
 				pending = false;
 				if (dirty && !signal.aborted) { dirty = false; scheduleSummary(); }
@@ -653,7 +670,7 @@ templ TaskWorkspaceScript() {
                     list.innerHTML = snapshot.html;
                     reviewVersion++;
                     reviewComments = Number(list.content.firstElementChild.dataset.commentCount);
-                    renderSummary();
+                    updateSummaryCounts();
                     root.querySelector('[data-diff-viewer]')?._diffControls?.syncReviewCommentsFromListHtml(snapshot.html);
                     return;
                 }
@@ -671,7 +688,15 @@ templ TaskWorkspaceScript() {
         }
         function flushPanels() { Array.from(dirtyPanels).forEach(refreshPanel); }
         root.addEventListener('close', flushPanels, {capture:true, signal:signal});
-        on(root, 'htmx:afterSwap', flushPanels);
+        on(root, 'htmx:afterSwap', function(event) {
+            const host = event.target;
+            if (host.matches('[data-composer-changes-action]') && host.isConnected && !host.childElementCount && event.detail.xhr?.status === 200) {
+                actionLabels.set(host.closest('[data-task-change-activity]').dataset.taskId, '');
+                if (actionLabels.size > 100) actionLabels.delete(actionLabels.keys().next().value);
+            }
+            if (host.matches('#thread-content,[id^="thread-content--"]')) renderSummary();
+            flushPanels();
+        });
         on(root, 'htmx:afterRequest', flushPanels);
         on(window, 'sse-live-connected', function(event) {
             if (event.detail?.reconnected) ['goal','chain','schedule','reviews'].forEach(refreshPanel);
@@ -790,6 +815,7 @@ templ TaskWorkspaceScript() {
         // The host restores only the selected task. A later-loading sibling must
         // not open its saved inspector over the current owner's panel.
         if (!root.closest('[data-task-pane-group]')?._taskPaneSelectionManaged) applyURL();
+		renderSummary();
 		refreshSummary();
 	})();
 	</script>

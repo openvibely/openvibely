@@ -161,8 +161,6 @@ func TestBrowserFunctional_ChatSocketRecovery(t *testing.T) {
 						}
 						return true
 					})
-				case "/events/running-executions":
-					fmt.Fprint(w, "[]")
 				default:
 					if scroll && r.URL.Path == path && r.URL.Query().Get("before") == "recovered" {
 						earlier := []models.Execution{{ID: "past", TaskID: task.ID, Status: models.ExecCompleted, PromptSent: "Past prompt", Output: strings.Repeat("Old reply words ", 1200), StartedAt: runs[0].StartedAt.Add(-time.Hour)}}

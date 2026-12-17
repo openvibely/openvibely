@@ -7,7 +7,8 @@ import (
 	llmoutput "github.com/openvibely/openvibely/internal/llm/output"
 
 	"github.com/openvibely/openvibely/internal/models"
- "github.com/openvibely/openvibely/internal/remoteid"
+	"github.com/openvibely/openvibely/internal/remoteid"
+	"github.com/openvibely/openvibely/internal/taskmention"
 	"github.com/openvibely/openvibely/web/static"
 	templateui "github.com/openvibely/openvibely/web/templates"
 	"net/url"
@@ -264,9 +265,9 @@ func splitTaskQuote(clean string) (string, string, bool) {
 templ chatQuotedContent(content string) {
  {{ clean := CleanDisplayContent(content) }}
  if quote, message, ok := splitTaskQuote(clean); ok {
-  <blockquote class="ov-task-quote">{ strings.ReplaceAll(quote, "\n> ", "\n") }</blockquote><span data-quote-instruction>{ message }</span>
+  <blockquote class="ov-task-quote">@taskMentionText(strings.ReplaceAll(quote, "\n> ", "\n"))</blockquote><span data-quote-instruction>@taskMentionText(message)</span>
  } else {
-  { clean }
+  @taskMentionText(clean)
  }
 }
 
@@ -1375,7 +1376,7 @@ templ ChatQueuedInputRowForTask(inputID, message, steerEndpoint string, hasAttac
 		if templateui.MessageAuthorsEnabled(ctx) {
  <span class="text-xs font-semibold">{ chatAuthorLabel(ctx, "User", author) }</span>
  }
-		<div class="min-w-0 flex-1 truncate" data-pending-input-content data-pending-input-original={ message }>{ pendingInputPreview(message) }</div>
+		<div class="min-w-0 flex-1 truncate" data-pending-input-content data-pending-input-original={ message }>@taskMentionText(pendingInputPreview(message))</div>
 		if hasAttachments {
 			@pendingAttachmentBadge("Attachments queued", "Attachments queued with this follow-up")
 		}
@@ -1415,7 +1416,7 @@ templ ChatSteeringInputRowForTask(inputID, message string, hasAttachments bool, 
  { chatAuthorLabel(ctx, "User", author) } ·
  }
  Steering pending</div>
-			<div class="truncate" data-pending-input-content data-pending-input-original={ message }>{ pendingInputPreview(message) }</div>
+			<div class="truncate" data-pending-input-content data-pending-input-original={ message }>@taskMentionText(pendingInputPreview(message))</div>
 		</div>
 		if hasAttachments {
 			@pendingAttachmentBadge("Attachments included", "Attachments included with this steering instruction")
@@ -1751,6 +1752,9 @@ templ ChatInputForm(config ChatInputFormConfig) {
 				<textarea
 					id={ config.InputID }
 					name="message"
+                    if config.ProjectID != "" && (config.TaskID != "" || config.FormID == "chat-form") {
+                        data-mention-project={ config.ProjectID }
+                    }
 					class="w-full resize-none bg-transparent text-sm leading-relaxed focus:outline-none placeholder:opacity-40 p-0 text-left"
 					placeholder="Enter sends or queues"
 					aria-label="Message"
@@ -1996,7 +2000,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 						: root.querySelector && root.querySelector('form[data-composer-auto-focus="true"]');
 					if (!form || !_composerFocusVisible(form) || !_composerOwnsSelection(form)) return false;
 					var textarea = form.querySelector('textarea[name="message"]');
-					if (!textarea || !_composerFocusVisible(textarea)) return false;
+					if (!textarea || !_composerFocusVisible(textarea.mentionEditor || textarea)) return false;
 					if (!options.force && textarea.dataset.composerFocusInitialized === 'true') return false;
 
 					_cancelComposerFocus();
@@ -2010,7 +2014,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 							if (token !== _composerFocusState.token || interaction !== _composerFocusState.interaction) return;
 							var liveForm = document.getElementById(form.id);
 							var liveTextarea = liveForm && liveForm.querySelector('textarea[name="message"]');
-							if (liveForm !== form || liveTextarea !== textarea || !_composerFocusVisible(liveTextarea)) return;
+							if (liveForm !== form || liveTextarea !== textarea || !_composerFocusVisible(liveTextarea.mentionEditor || liveTextarea)) return;
 							_composerFocusState.pendingTextarea = null;
 							textarea.dataset.composerFocusInitialized = 'true';
 							if (!_composerOwnsSelection(liveForm) || _composerFocusOverlayActive()) return;
@@ -2018,7 +2022,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 							var allowedTrigger = trigger || _composerFocusState.navigationTrigger;
 							_composerFocusState.navigationTrigger = null;
 							if (_composerFocusMeaningful(active) && active !== liveTextarea && active !== allowedTrigger) return;
-							liveTextarea.focus({ preventScroll: true });
+							(liveTextarea.mentionEditor || liveTextarea).focus({ preventScroll: true });
 						}, 0);
 					}, 0);
 					return true;
@@ -2286,9 +2290,11 @@ templ ChatInputForm(config ChatInputFormConfig) {
 			var formId = form.id;
 			var inputId = form.querySelector('textarea[name="message"]').id;
 			var messageInput = document.getElementById(inputId);
+            window.ovTaskMentions?.sync(messageInput);
 			if (!window.syncChatComposerHeight) {
 				window.syncChatComposerHeight = function(el) {
 					if (!el || !el.isConnected) return;
+                    window.ovTaskMentions?.sync(el);
 					if (!el.value) {
 						if (el.style.height) el.style.height = '';
 						if (el.style.overflowY && el.style.overflowY !== 'hidden') el.style.overflowY = 'hidden';
@@ -2395,8 +2401,9 @@ templ ChatInputForm(config ChatInputFormConfig) {
 						messageInput.value += (messageInput.value ? '\n\n' : '') + item.text;
 						pastedTexts = pastedTexts.filter(function(value) { return value.id !== item.id; });
 						pastesChanged();
-						messageInput.focus();
+						(messageInput.mentionEditor || messageInput).focus();
 						messageInput.setSelectionRange(messageInput.value.length, messageInput.value.length);
+						if (messageInput.mentionEditor) window.ovTaskMentions.focus(messageInput, messageInput.value.length);
 						messageInput.scrollTop = messageInput.scrollHeight;
 					};
 					var remove = document.createElement('button');
@@ -2408,7 +2415,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					remove.onclick = function() {
 						pastedTexts = pastedTexts.filter(function(value) { return value.id !== item.id; });
 						pastesChanged();
-						messageInput.focus();
+						(messageInput.mentionEditor || messageInput).focus();
 					};
 					content.append(edit, show);
 					card.append(icon, content, remove);
@@ -2459,7 +2466,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					lifecycle.abort();
 					dialog.close(); dialog.remove();
 					if (restoreFocus !== false && form.isConnected) {
-						if (trigger.isConnected) trigger.focus(); else if (messageInput.isConnected) messageInput.focus();
+						if (trigger.isConnected) trigger.focus(); else if (messageInput.isConnected) (messageInput.mentionEditor || messageInput).focus();
 					}
 				}
 				action('Cancel', closePasteEditor);
@@ -2966,7 +2973,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					if (window.materializeVirtualChatRows) window.materializeVirtualChatRows(root, {renderLazy:false});
 					var entries = [];
 					root.querySelectorAll('.chat-bubble-user-msg .chat-bubble-inner > div:first-child, :is(#pending-thread-inputs,[data-pending-thread-inputs]) [data-pending-input-content]').forEach(function(node) {
-						var message = node.hasAttribute('data-pending-input-original') ? node.getAttribute('data-pending-input-original') : (node.querySelector('[data-quote-instruction]')?.textContent || node.textContent || '');
+						var message = node.hasAttribute('data-pending-input-original') ? node.getAttribute('data-pending-input-original') : (window.ovTaskMentions?.serialize(node.querySelector('[data-quote-instruction]') || node) ?? node.textContent ?? '');
                         if (message.startsWith('> Quoted context\n> ') && message.includes('\n\n')) message = message.slice(message.indexOf('\n\n') + 2);
 						if (message.trim() && entries[entries.length - 1] !== message) entries.push(message);
 					});
@@ -3061,6 +3068,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					suppressMessageHistoryInputReset = false;
 					if (typeof messageInput.setSelectionRange === 'function') {
 						messageInput.setSelectionRange(0, 0);
+						if (messageInput.mentionEditor) window.ovTaskMentions.focus(messageInput, 0);
 					}
 				}
 
@@ -4230,7 +4238,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					recognition.lang = navigator.language || 'en-US';
 
 					finalTranscript = '';
-					startPos = messageInput.selectionStart || messageInput.value.length;
+					startPos = messageInput.selectionStart ?? messageInput.value.length;
 					existingText = messageInput.value;
 					initialValue = messageInput.value;
 					manualStop = false;
@@ -8644,4 +8652,15 @@ func composerProjectChoiceLabel(ctx context.Context, config ChatInputFormConfig,
   }
  }
  return composerDestinationLabel(ctx, project, config.ProjectServerOnly)
+}
+
+templ taskMentionText(text string) {
+    {{ parts, _ := taskmention.Parse(text) }}
+    for _, part := range parts {
+        if part.ID == "" {
+            { part.Text }
+        } else {
+            <button type="button" data-task-mention={ part.ID }>{ "@" + part.Text }</button>
+        }
+    }
 }

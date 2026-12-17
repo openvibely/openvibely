@@ -52,6 +52,16 @@ var actInputMutation = defineAction("thread.input.mutate", func(h *Handler, ctx 
 		if a.Content == "" {
 			return inputMutationResult{}, statusErr(http.StatusBadRequest, "Message cannot be empty")
 		}
+		if strings.Contains(a.Content, "](ov://task/") {
+			projectID, _, err := inputOwner(h, ctx, a.InputID)
+			if err != nil {
+				return inputMutationResult{}, err
+			}
+			a.Content, err = h.canonicalTaskMentions(ctx, projectID, a.Content)
+			if err != nil {
+				return inputMutationResult{}, err
+			}
+		}
 		input, err = h.threadInputRepo.EditPending(ctx, a.InputID, a.Content, a.EditToken)
 		conflict, failure = "This message is no longer pending and cannot be edited", "Failed to edit message"
 	case "cancel":

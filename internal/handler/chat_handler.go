@@ -282,6 +282,10 @@ var actChatSend = defineAction("chat.send", func(h *Handler, ctx context.Context
 		return threadSendResult{}, echo.NewHTTPError(http.StatusBadRequest, "message is required")
 	}
 
+	message, mentionErr := h.canonicalTaskMentions(ctx, a.ProjectID, message)
+	if mentionErr != nil {
+		return threadSendResult{}, mentionErr
+	}
 	applog.Infof("[handler] ChatSend message=%q agent_id=%s chat_mode=%s", message, agentID, chatMode)
 
 	if err := h.requireModels(ctx); err != nil {
@@ -599,6 +603,10 @@ var actChatSteer = defineAction("chat.steer", func(h *Handler, ctx context.Conte
 		return nil, echo.NewHTTPError(http.StatusInternalServerError, "chat input queue is unavailable")
 	}
 	projectID := a.ProjectID
+	message, mentionErr := h.canonicalTaskMentions(ctx, projectID, message)
+	if mentionErr != nil {
+		return nil, mentionErr
+	}
 	active, err := h.execRepo.FindLatestActiveChatExecution(ctx, projectID)
 	if err != nil {
 		applog.Infof("[handler] ChatSteer active execution check failed project=%s: %v", projectID, err)
