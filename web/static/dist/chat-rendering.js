@@ -1138,12 +1138,6 @@
 						if (frame !== null) return;
 						frame = requestAnimationFrame(function() { frame = null; update(); });
 					}
-					function observeRows() {
-						if (!resizeObserver) return;
-						messages.querySelectorAll(':scope > *, :scope > [data-transcript-layout-root="true"]').forEach(function(row) {
-							resizeObserver.observe(row);
-						});
-					}
 					function onClick() {
 						if (window.resumePromptHistoryLatest?.(messages)) return;
 						var currentTracker = tracker();
@@ -1156,10 +1150,17 @@
 					if (window.ResizeObserver) {
 						resizeObserver = new ResizeObserver(scheduleUpdate);
 						resizeObserver.observe(messages);
-						observeRows();
+						for (var row of messages.children) resizeObserver.observe(row);
 					}
 					if (window.MutationObserver) {
-						mutationObserver = new MutationObserver(function() { observeRows(); scheduleUpdate(); });
+						mutationObserver = new MutationObserver(function(records) {
+							if (resizeObserver) for (var record of records) {
+								if (record.target !== messages) continue;
+								for (var row of record.removedNodes) if (row.nodeType === 1) resizeObserver.unobserve(row);
+								for (var row of record.addedNodes) if (row.nodeType === 1) resizeObserver.observe(row);
+							}
+							scheduleUpdate();
+						});
 						mutationObserver.observe(messages, {childList: true, subtree: true, characterData: true});
 					}
 					var controller = {
@@ -1939,7 +1940,7 @@
 
 					var allMatches = [];
 					var match;
-					var rawCodeRanges = [];
+					var rawCodeRanges = [], initialCodeRanges;
 					var codeRanges = [];
 					var transcriptToolRanges = [];
 					var segments = options?.preparedSegments ? ((options.activityShell || options.thinkingShell) ? options.preparedSegments : options.preparedSegments.map(function(seg) { return Object.assign({}, seg); })) : [];
@@ -1967,6 +1968,7 @@
 						return ranges;
 					}
 					function protectInitialToolBlocks() {
+						initialCodeRanges = rawCodeRanges;
 						rawCodeRanges = rawCodeRanges.concat(toolBlockRanges(textBuffer, rawCodeRanges));
 						// Command previews are opaque to status stripping and Markdown.
 						var headers = /^[\t ]*\[Using tool:\s*[A-Za-z0-9_.:-]+(?: \| [^\]\r\n]*)?\][\t ]*(?=\r?$)/gm;
@@ -1989,10 +1991,6 @@
 					}
 					function stripPreparedStatus() {
 						if (window.stripFinalStatusControl) textBuffer = window.stripFinalStatusControl(textBuffer, rawCodeRanges);
-						return true;
-					}
-					function prepareToolBlockRanges() {
-						transcriptToolRanges = toolBlockRanges(textBuffer);
 						return true;
 					}
 					function excludeToolBlockCodeRanges(ranges) {
@@ -2034,6 +2032,17 @@
 						return filtered;
 					}
 						function prepareInitialCodeRanges() {
+							// Plain prose cannot open code or a tool. Require a clean line
+							// boundary or an ordinary first word in the unchanged suffix.
+							var added = options?.prependLength;
+							if (added && !incrementalProjection && previousProjection?._windowCodeRanges &&
+								added + previousProjection.source.length === textBuffer.length &&
+								(textBuffer[added - 1] === '\n' || /^[a-z0-9]/i.test(previousProjection.source)) &&
+								!/[`~\[]/.test(textBuffer.slice(0, added)) && textBuffer.endsWith(previousProjection.source)) {
+								rawCodeRanges = previousProjection._windowCodeRanges.map(range =>
+									({...range, start:range.start + added, end:range.end + added}));
+								return true;
+							}
 							if (shouldYieldPreparation && window.codeRangesAsync) {
 								return window.codeRangesAsync(textBuffer, container, true).then(function(result) {
 									// Never repeat a failed multi-megabyte worker scan on the UI thread.
@@ -2047,6 +2056,10 @@
 							return true;
 						}
 						function prepareCodeRanges() {
+							if (textBuffer === parseSource) {
+								codeRanges = excludeToolBlockCodeRanges(initialCodeRanges);
+								return true;
+							}
 							if (shouldYieldPreparation && window.codeRangesAsync) {
 								return window.codeRangesAsync(textBuffer, container, true).then(function(result) {
 									if (result === null) throw new Error('code-range worker unavailable');
@@ -2380,7 +2393,6 @@
 						prepareInitialCodeRanges,
 						protectInitialToolBlocks,
 						stripPreparedStatus,
-						prepareToolBlockRanges,
 						prepareCodeRanges,
 					collectThinkingMatches,
 					collectToolUsingMatches,
@@ -2487,6 +2499,9 @@
 				function renderPreparedSegments() {
 					if (virtualOwner && window.installChatVirtualRows) {
 						var data = cachedProjection || {key:projectionKey, source:sourceText, normalized:textBuffer, offset:options?.offset || 0, models:projectIncrementalRows(), incremental:incrementalProjection};
+                        if (!cachedProjection && !incrementalProjection && initialCodeRanges && textBuffer === sourceText && container.dataset.outputWindow) {
+                            Object.defineProperty(data, '_windowCodeRanges', {value:initialCodeRanges});
+                        }
                         // Provisional overlays are recomputed on each source revision;
                         // snapshots contain the displayed rows, not mutable ledger state.
                         if (!cachedProjection) Object.defineProperty(data, '_provisionalTools', {value:provisionalTools});
@@ -3433,6 +3448,13 @@
 			if (shouldYieldPreparation) {
 				return new Promise(function(resolve, reject) {
 					var preparationIndex = 0;
+						function schedulePreparation() {
+							// Reused code ranges skip worker replies, so chained timers can
+							// otherwise hit the browser's nested timeout clamp.
+							if (window.scheduler && typeof window.scheduler.postTask === 'function') {
+								window.scheduler.postTask(runPreparationPhase).catch(reject);
+							} else setTimeout(runPreparationPhase, 0);
+						}
 						function runPreparationPhase() {
 							if (container._streamRenderVersion !== renderVersion) { resolve(false); return; }
 							try {
@@ -3441,12 +3463,12 @@
 									if (phaseResult && typeof phaseResult.then === 'function') {
 										phaseResult.then(function(completed) {
 											if (completed !== false) preparationIndex++;
-											setTimeout(runPreparationPhase, 0);
+											schedulePreparation();
 										}, reject);
 										return;
 									}
 									if (phaseResult !== false) preparationIndex++;
-									setTimeout(runPreparationPhase, 0);
+									schedulePreparation();
 									return;
 								}
 								var rendered = renderPreparedSegments();
@@ -3455,7 +3477,8 @@
 							} catch (err) {
 								reject(err);
 							}
-						}					setTimeout(runPreparationPhase, 0);
+						}
+						schedulePreparation();
 				});
 				}
 				for (var preparationIndex = 0; preparationIndex < preparationPhases.length; preparationIndex++) {

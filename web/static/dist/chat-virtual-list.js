@@ -49,9 +49,16 @@
     // Index DOM order only when membership changes. Search sibling intervals using
     // real layout, so margins, non-row content and delayed heights need no stale
     // prefix-height estimates. Nested virtual owners form their own sibling level.
+    // Text replacements can change layout, but never row membership or order.
+    function changesRowIndex(record) {
+        if (record.target.closest?.('[data-chat-lazy-row]')) return false;
+        for (const node of record.addedNodes) if (node.nodeType === 1) return true;
+        for (const node of record.removedNodes) if (node.nodeType === 1) return true;
+        return false;
+    }
     function indexRows(list) {
         // Explicit hydration can run before the mutation observer's microtask.
-        if (list.observer.takeRecords().some(record => !record.target.closest?.('[data-chat-lazy-row]'))) list.dirty = true;
+        if (list.observer.takeRecords().some(changesRowIndex)) list.dirty = true;
         if (!list.dirty) return;
         collect(list);
         const ordered = Array.from(list.rows.values()).sort((a, b) =>
@@ -340,7 +347,7 @@
                 if (list.frame === null) list.frame = requestAnimationFrame(() => refresh(list));
             };
             list.observer = new MutationObserver(records => {
-                if (records.some(record => !record.target.closest?.('[data-chat-lazy-row]'))) list.dirty = true;
+                if (records.some(changesRowIndex)) list.dirty = true;
                 list.schedule();
             });
             list.resize = typeof ResizeObserver === 'function' ? new ResizeObserver(list.schedule) : null;
@@ -417,8 +424,8 @@
         // schedules another pass when the chat area becomes visible again.
         if (!hasVisibleArea(list.messages)) return [];
         compensateLateLayout(list);
-        list.observer.disconnect();
         indexRows(list);
+        list.observer.disconnect();
         const width = list.messages.clientWidth;
         if (list.width !== width) {
             const restore = saveAnchor(list), restored = [];
@@ -656,7 +663,7 @@
             const stablePreviews = Array.from(previews).every(([index, node]) =>
                 owner._chatVirtualRows?.[index]?.node?.contains(node));
             const incrementalMedia = stablePreviews && !owner.querySelector('.chat-svg-preview');
-            const externalChanges = list.observer.takeRecords().some(record => !record.target.closest?.('[data-chat-lazy-row]'));
+            const externalChanges = list.observer.takeRecords().some(changesRowIndex);
             if (externalChanges) list.dirty = true;
             list.observer.disconnect();
             const restore = saveAnchor(list);
