@@ -16,6 +16,7 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/persistence/sqlite/internal/modeldefaults"
+	"github.com/openvibely/openvibely/internal/taskmention"
 )
 
 // TaskExecutionHistoryCutoff is the run admission watermark used to reject a
@@ -164,7 +165,13 @@ const taskSelectColumnsWithGoal = `t.id, t.project_id, t.title, t.category, t.pr
 
 const BoardPromptPreviewCodePoints = models.BoardPromptPreviewCodePoints
 
-var taskBoardSelectColumnsWithGoal = fmt.Sprintf(`t.id, t.project_id, t.title, t.category, t.priority, t.status, substr(t.prompt, 1, %d), t.agent_id, t.model_selection, t.agent_definition_id, t.tag, t.display_order, t.parent_task_id, t.chain_config, t.swarm_role, t.swarm_status, t.swarm_config, t.swarm_sequence, t.worktree_path, t.worktree_branch, t.auto_merge, t.auto_merge_on_goal_achieved, t.merge_target_branch, t.merge_status, t.base_branch, t.base_commit_sha, t.lineage_depth, t.created_via, t.telegram_chat_id,
+// Each mention occupies at least two visible characters (@x). Read enough
+// for their link markup, 128-character IDs and a final label crossing the cutoff.
+const boardMentionReadLimit = BoardPromptPreviewCodePoints + (BoardPromptPreviewCodePoints/2)*(len("[](ov://task/)")+128) + 512
+
+var taskBoardSelectColumnsWithGoal = fmt.Sprintf(`t.id, t.project_id, t.title, t.category, t.priority, t.status,
+                CASE WHEN instr(substr(t.prompt, 1, %[1]d), '[') > 0 THEN substr(t.prompt, 1, %[2]d)
+                     ELSE substr(t.prompt, 1, %[1]d) END, t.agent_id, t.model_selection, t.agent_definition_id, t.tag, t.display_order, t.parent_task_id, t.chain_config, t.swarm_role, t.swarm_status, t.swarm_config, t.swarm_sequence, t.worktree_path, t.worktree_branch, t.auto_merge, t.auto_merge_on_goal_achieved, t.merge_target_branch, t.merge_status, t.base_branch, t.base_commit_sha, t.lineage_depth, t.created_via, t.telegram_chat_id,
 					EXISTS(SELECT 1 FROM task_goals g WHERE g.task_id = t.id AND g.status != 'cleared') AS has_goal,
 					EXISTS(SELECT 1 FROM task_goals g WHERE g.task_id = t.id AND g.status = 'achieved') AS goal_met,
 				EXISTS(SELECT 1 FROM task_pull_requests pr WHERE pr.task_id = t.id AND lower(trim(pr.pr_state)) = 'open') AS has_open_pull_request,
@@ -174,7 +181,7 @@ var taskBoardSelectColumnsWithGoal = fmt.Sprintf(`t.id, t.project_id, t.title, t
 					(t.status = 'running' AND EXISTS(SELECT 1 FROM executions e WHERE e.task_id = t.id AND e.status = 'queued' AND e.is_followup = 0 AND e.dispatch_id IS NULL)
 						AND NOT EXISTS(SELECT 1 FROM executions e WHERE e.task_id = t.id AND e.status = 'running')) AS worker_capacity_queued,
                 COALESCE((SELECT e.id FROM executions e WHERE e.task_id=t.id ORDER BY e.started_at DESC,e.rowid DESC LIMIT 1),'') AS board_execution_id,
-				t.created_at, t.updated_at, t.completed_at`, BoardPromptPreviewCodePoints)
+				t.created_at, t.updated_at, t.completed_at`, BoardPromptPreviewCodePoints, boardMentionReadLimit)
 
 // taskReferenceSelectColumns contains only fields needed to resolve a terminal
 // task reference and render its selector metadata. Detail-only payloads such as
@@ -680,6 +687,15 @@ func (r *TaskRepo) readTaskRows(ctx context.Context, board bool, projectID, cate
 		if err := rows.Scan(&t.ID, &t.ProjectID, &t.Title, &t.Category,
 			&t.Priority, &t.Status, &t.Prompt, &t.AgentID, &t.ModelSelection, &t.AgentDefinitionID, &t.Tag, &t.DisplayOrder, &t.ParentTaskID, &t.ChainConfig, &t.SwarmRole, &t.SwarmStatus, &t.SwarmConfig, &t.SwarmSequence, &t.WorktreePath, &t.WorktreeBranch, &t.AutoMerge, &t.AutoMergeOnGoalAchieved, &t.MergeTargetBranch, &t.MergeStatus, &t.BaseBranch, &t.BaseCommitSHA, &t.LineageDepth, &t.CreatedVia, &t.TelegramChatID, &t.HasGoal, &t.GoalMet, &t.HasOpenPullRequest, &t.AutomationCapacityQueued, &t.WorkerCapacityQueued, &t.BoardExecutionID, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt, &t.BoardModelEffort, &t.BoardModelTier); err != nil {
 			return nil, fmt.Errorf("scanning task: %w", err)
+		}
+		if board && strings.Contains(t.Prompt, "[") {
+			preview := taskmention.Readable(t.Prompt)
+			t.BoardPromptFormatted = preview != t.Prompt
+			if len(preview) > BoardPromptPreviewCodePoints {
+				runes := []rune(preview)
+				preview = string(runes[:min(len(runes), BoardPromptPreviewCodePoints)])
+			}
+			t.Prompt = preview
 		}
 		tasks = append(tasks, t)
 	}

@@ -196,7 +196,7 @@ func (h *Handler) readTaskChanges(ctx context.Context, scope string, sorts taskS
 			Revision:     t.BoardRevision,
 			Execution:    t.BoardExecutionID,
 			Prompt:       taskmention.Readable(t.Prompt),
-			PreviewOnly:  utf8.RuneCountInString(t.Prompt) >= models.BoardPromptPreviewCodePoints,
+			PreviewOnly:  t.BoardPromptFormatted || utf8.RuneCountInString(t.Prompt) >= models.BoardPromptPreviewCodePoints,
 			Priority:     t.Priority,
 			Order:        t.DisplayOrder,
 			Created:      t.CreatedAt.UnixMicro(),
