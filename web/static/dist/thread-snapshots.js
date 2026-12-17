@@ -108,12 +108,46 @@
         run.views.forEach(view => deliver(run, view));
         scheduleSweep();
     }
+    // Windowed output has no full-buffer run. Its input snapshot belongs to
+    // the mounted pair and is released with that view.
+    const windowInputs = new WeakMap();
+    function windowExecution(id, project, offset, container) {
+        const pair = container.closest('[data-execution-pair]');
+        const inputs = !!pair && !container.closest('#chat-page-root');
+        const stream = window.openVibelyLive.execution(id, offset, project, inputs);
+        if (inputs) {
+            const owner = {project, id, stream};
+            windowInputs.set(pair, owner);
+            bindInputs(owner, () => windowInputs.get(pair) === owner);
+        }
+        return stream;
+    }
+    function inputState(root, project, id) {
+        const direct = windowInputs.get(root);
+        if (direct?.project === project && direct.id === id) return direct;
+        return runs.get(runKey(project, id));
+    }
+    function bindInputs(owner, current) {
+        owner.stream.addEventListener('input_snapshot', event => {
+            if (current()) updateInputs(owner, {html: event.data});
+        });
+        owner.stream.addEventListener('input_unavailable', () => {
+            if (current()) updateInputs(owner, {unavailable: true});
+        });
+    }
+    function updateInputs(owner, inputs) {
+        owner.inputs = inputs;
+        window.dispatchEvent(new CustomEvent('execution-input-snapshot', {
+            detail: {project: owner.project, id: owner.id}
+        }));
+    }
     function start(run) {
         if (run.stream || run.terminal || stopped) return;
         run.live = true;
-        const stream = window.openVibelyLive.execution(run.id, run.offset, run.project);
+        const stream = window.openVibelyLive.execution(run.id, run.offset, run.project, run.task !== 'chat');
         run.stream = stream;
         const current = () => runs.get(run.key) === run && run.stream === stream;
+        bindInputs(run, current);
         stream.onmessage = event => {
             if (!current()) return;
             run.deltaStart = run.offset;
@@ -188,7 +222,7 @@
             const key = runKey(project, id), existing = runs.get(key);
             if (existing) discard(existing);
             suppressedExecutions.add(key);
-            return window.openVibelyLive.execution(id, offset, project);
+            return windowExecution(id, project, offset, container);
         }
         const root = container?.closest('[data-task-id]');
         const task = container?.closest('#chat-page-root') ? 'chat' : (root?.getAttribute('data-task-id') || '');
@@ -249,6 +283,7 @@
                 if (g.pinned) run.time = Date.now();
                 g.time = Math.max(g.time, run.time);
                 g.strings.add(run.output);
+                if (run.inputs?.html) g.strings.add(run.inputs.html);
             });
         });
         pages.forEach((page, id) => {
@@ -360,7 +395,7 @@
         suppressedThreads.clear(); suppressedExecutions.clear();
         clearTimeout(sweepTimer); sweepTimer = null;
     }
-    window.openVibelyThreadCache = {pages, runs, prompts, execution, sweep, discover, threadKey,
+    window.openVibelyThreadCache = {pages, runs, prompts, execution, inputState, windowExecution, sweep, discover, threadKey,
         source: key => runs.get(key), suppressReplay, clearChat, clear};
     document.addEventListener('htmx:afterSwap', scheduleSweep);
     document.addEventListener('htmx:historyRestore', scheduleSweep);

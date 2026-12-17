@@ -46,7 +46,9 @@ templ ThreadControllerScript() {
             if (bounded) window.openVibelyThreadCache?.suppressReplay(id, project);
             var source = window.openVibelyThreadCache && !bounded
                 ? window.openVibelyThreadCache.execution(id, project, seed, container, offset)
-                : window.openVibelyLive.execution(id, offset, project);
+                : bounded && window.openVibelyThreadCache?.windowExecution
+                    ? window.openVibelyThreadCache.windowExecution(id, project, offset, container)
+                    : window.openVibelyLive.execution(id, offset, project);
             if (!container) return source;
             var close = source.close.bind(source);
             var closed = false;
