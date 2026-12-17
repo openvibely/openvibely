@@ -73,3 +73,30 @@ func TestTaskMentionReplayHistory(t *testing.T) {
 	require.Equal(t, "`[Task: Tab expansion, task_id=t1]`", result[0].ReplayMessages[1].UserContent)
 	require.Equal(t, "Review "+link, history[0].ReplayMessages[0].UserContent)
 }
+
+func TestNewTaskMention(t *testing.T) {
+	h, e, agents := setupTestHandler(t)
+	agent := createAgent(t, agents)
+	project := createProject(t, h, "New task mentions")
+	target := createTask(t, h, project.ID, "Tab expansion")
+	foreign := createTask(t, h, createProject(t, h, "Other").ID, "Private")
+	route := "/tasks?project_id=" + project.ID + "&from=new&thread=1"
+	form := url.Values{"message": {taskmention.Link("other", foreign.ID)}, "agent_id": {agent.ID}}
+	require.Equal(t, http.StatusBadRequest, htmxPost(e, route, form).Code)
+	tasks, err := h.taskRepo.ListByProject(context.Background(), project.ID, "")
+	require.NoError(t, err)
+	require.Len(t, tasks, 1)
+	form.Set("message", "Review "+taskmention.Link("old", target.ID)+" ")
+	rec := htmxPost(e, route, form)
+	require.Equal(t, http.StatusOK, rec.Code)
+	id := rec.Header().Get("X-Created-Task-ID")
+	task, err := h.taskRepo.GetByIDForProject(context.Background(), project.ID, id)
+	require.NoError(t, err)
+	require.Equal(t, "Review @Tab expansion", task.Title)
+	require.Equal(t, "Review "+taskmention.Link(target.Title, target.ID), task.Prompt)
+	execs, err := h.execRepo.ListByTask(context.Background(), id)
+	require.NoError(t, err)
+	require.Len(t, execs, 1)
+	require.Equal(t, task.Prompt, execs[0].PromptSent)
+	require.Equal(t, "Review [Task: Tab expansion, task_id="+target.ID+"]", historyForModel(execs)[0].PromptSent)
+}

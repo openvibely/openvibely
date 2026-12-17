@@ -22,6 +22,7 @@ import (
 	llmoutput "github.com/openvibely/openvibely/internal/llm/output"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/taskmention"
 	"github.com/openvibely/openvibely/internal/update"
 	"github.com/openvibely/openvibely/pkg/agenttools"
 	"github.com/openvibely/openvibely/pkg/attachmentcontext"
@@ -1634,7 +1635,7 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		callCtx = llmcontracts.WithoutRuntimeTools(callCtx)
 	}
 	start := time.Now()
-	result, err := s.callLLMDetailed(callCtx, task.Prompt, attachments, agent, exec.ID, workDir, projectInstructions, agentDef)
+	result, err := s.callLLMDetailed(callCtx, taskmention.Prompt(task.Prompt), attachments, agent, exec.ID, workDir, projectInstructions, agentDef)
 	if unsubscribeSteeringWakeup != nil {
 		unsubscribeSteeringWakeup()
 	}

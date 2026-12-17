@@ -842,6 +842,12 @@ func (h *Handler) createTask(ctx context.Context, a createTaskArgs) (createdTask
 		}
 	}
 	if draft != nil {
+		// Reject invalid references before creating a task, including saved drafts.
+		prompt, err := h.canonicalTaskMentions(ctx, a.ProjectID, a.Prompt)
+		if err != nil {
+			return out, err
+		}
+		a.Prompt = prompt
 		// Sending immediately needs a model; saving a backlog or scheduled draft does not.
 		if !draft.Scheduled && category == models.CategoryActive {
 			if err := h.requireModels(ctx); err != nil {
