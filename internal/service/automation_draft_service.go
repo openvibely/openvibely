@@ -1621,7 +1621,7 @@ func (s *AutomationDraftService) ValidateCandidateWithCapabilities(candidate mod
 		}
 		modelConfigID := automationExplicitModelConfigID(node.Config["model_config_id"])
 		if modelConfigID != "" && !modelsByID[modelConfigID] {
-			issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "model_config_id", Message: "Model selection is unavailable in this project."})
+			issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "model_config_id", Message: fmt.Sprintf("The model selected for %q is unavailable. Choose another model or the project default in Details.", node.Name)})
 		}
 	}
 	sortAutomationValidationIssues(issues)
