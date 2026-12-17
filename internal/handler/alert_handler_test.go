@@ -126,7 +126,7 @@ func TestHandler_AlertMutationHTMXRefreshContract(t *testing.T) {
 		}
 		require.NoError(t, invoke(c))
 		assertCode(t, rec, http.StatusOK)
-		assertAlertBadgeUpdate(t, rec)
+		assertNoHTTPBadgeUpdate(t, rec)
 		require.Contains(t, rec.Body.String(), `id="alerts-content"`)
 		return rec
 	}
@@ -522,7 +522,7 @@ func TestHandler_MarkAlertRead(t *testing.T) {
 		err := h.MarkAlertRead(c)
 		require.NoError(t, err)
 		assertCode(t, rec, http.StatusOK)
-		assertAlertBadgeUpdate(t, rec)
+		assertNoHTTPBadgeUpdate(t, rec)
 
 		// Verify alert is marked as read
 		updatedAlert, err := h.alertSvc.GetByIDAdmin(context.Background(), alert.ID)
@@ -572,7 +572,7 @@ func TestHandler_MarkAllAlertsRead(t *testing.T) {
 		err := h.MarkAllAlertsRead(c)
 		require.NoError(t, err)
 		assertCode(t, rec, http.StatusOK)
-		assertAlertBadgeUpdate(t, rec)
+		assertNoHTTPBadgeUpdate(t, rec)
 		assertNotContains(t, rec, "badge-error badge-sm ml-2")
 
 		// Verify all alerts are marked as read
@@ -713,7 +713,7 @@ func TestHandler_DeleteAlert(t *testing.T) {
 		err := h.DeleteAlert(c)
 		require.NoError(t, err)
 		assertCode(t, rec, http.StatusOK)
-		assertAlertBadgeUpdate(t, rec)
+		assertNoHTTPBadgeUpdate(t, rec)
 
 		// Response should contain updated list without deleted alert
 		assertNotContains(t, rec, alert1.Title)
@@ -768,45 +768,6 @@ func TestHandler_GetPendingAlertCountIsProjectScoped(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, httpErr.Code)
 }
 
-func TestHandler_GetUnreadAlertCount(t *testing.T) {
-	t.Run("returns correct unread count", func(t *testing.T) {
-		h, e, _ := setupTestHandler(t)
-		project := createProject(t, h, "Test Project")
-
-		// Create alerts
-		createAlert(t, h, project.ID, "Unread 1")
-		createAlert(t, h, project.ID, "Unread 2")
-		createAlert(t, h, project.ID, "Unread 3")
-
-		// Get unread count
-		req := httptest.NewRequest(http.MethodGet, "/alerts/unread-count?project_id="+project.ID, nil)
-		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
-
-		err := h.GetUnreadAlertCount(c)
-		require.NoError(t, err)
-		assertCode(t, rec, http.StatusOK)
-		assertContains(t, rec, "3")
-		assertContains(t, rec, "badge-error")
-	})
-
-	t.Run("returns zero for no alerts", func(t *testing.T) {
-		h, e, _ := setupTestHandler(t)
-		project := createProject(t, h, "Test Project")
-
-		req := httptest.NewRequest(http.MethodGet, "/alerts/unread-count?project_id="+project.ID, nil)
-		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
-
-		err := h.GetUnreadAlertCount(c)
-		require.NoError(t, err)
-		assertCode(t, rec, http.StatusOK)
-		// Zero count typically shows no badge or a "0"
-		body := rec.Body.String()
-		require.True(t, contains(body, "0") || !contains(body, "alert-badge"))
-	})
-}
-
 func TestHandler_DeleteAllAlerts(t *testing.T) {
 	t.Run("deletes all alerts for project", func(t *testing.T) {
 		h, e, _ := setupTestHandler(t)
@@ -825,7 +786,7 @@ func TestHandler_DeleteAllAlerts(t *testing.T) {
 		err := h.DeleteAllAlerts(c)
 		require.NoError(t, err)
 		assertCode(t, rec, http.StatusOK)
-		assertAlertBadgeUpdate(t, rec)
+		assertNoHTTPBadgeUpdate(t, rec)
 		assertContains(t, rec, "No alerts. You're all clear!")
 
 		// Verify all alerts are deleted

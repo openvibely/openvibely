@@ -29,6 +29,8 @@ import (
 // A subscription ID belongs to one view generation, not to an execution. Late
 // frames from an unsubscribed view can therefore never modify its replacement.
 type liveCommand struct {
+	AlertBadge    bool `json:"alert_badge,omitempty"`
+	badgeChanged  chan struct{}
 	TaskPane      bool           `json:"task_pane,omitempty"`
 	ModelSave     *liveModelSave `json:"model_save,omitempty"`
 	FollowUpIDs   [2]string      `json:"follow_up_ids,omitempty"` // Saved draft and open editor.
@@ -407,7 +409,8 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 			} else if cmd.LocalOnly && cmd.ProjectID == models.AllProjectsID {
 				// An existing run can become visible without a new start event.
 				writeFrame(liveFrame{ID: id, Event: "execution_change"})
-			} else if cmd.changed != nil {
+			} else {
+				cmd.signalBadge()
 				cmd.invalidateTasks("task_access")
 			}
 		}
@@ -513,6 +516,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 			}
 			for _, sub := range subscriptions {
 				sub.command.signalTiming()
+				sub.command.signalBadge()
 			}
 			// A saved server came or went: pages reload their project list and content.
 			writeFrame(liveFrame{Event: "servers_changed"})
@@ -665,6 +669,9 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 					cmd.updates = make(chan events.TaskEvent, 256)
 					cmd.resync = make(chan taskSortPreferences, 1)
 				}
+			}
+			if cmd.Op == "live" && cmd.AlertBadge && !cmd.TaskOnly && !cmd.LocalOnly && h.alertSvc != nil {
+				cmd.badgeChanged = make(chan struct{}, 1)
 			}
 			if cmd.Op == "live" && cmd.TaskID != "" && cmd.Timing && !cmd.LocalOnly {
 				cmd.timingChanged = make(chan struct{}, 1)
@@ -1054,6 +1061,11 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 	if !send(subscribed) {
 		return
 	}
+	if cmd.badgeChanged != nil {
+		worker, cancel := context.WithCancel(ctx)
+		defer cancel()
+		go h.streamAlertBadge(worker, cmd, send)
+	}
 	var checklistReload chan struct{}
 	if watchChecklist && h.taskRepo != nil {
 		worker, cancel := context.WithCancel(ctx)
@@ -1095,6 +1107,7 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 			}
 		case members = <-reloaded:
 			cmd.invalidateTasks("task_scope")
+			cmd.signalBadge()
 			reloading = false
 			if stale {
 				stale = false
@@ -1102,6 +1115,7 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 			}
 		case <-taskMissed:
 			discardLiveBacklog(tasks)
+			cmd.signalBadge()
 			// The task worker owns recovery. Coalesce losses without changing sort preferences.
 			select {
 			case cmd.taskLoss <- struct{}{}:
@@ -1141,6 +1155,9 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 				continue
 			}
 			if ev.RemoteUserID == "" || ev.RemoteUserID == principalUserID(ctx) {
+				if ev.Type == events.AlertCreated {
+					cmd.signalBadge()
+				}
 				if cmd.updates != nil && ev.TaskID != "" && ev.Type != events.TaskFilesChanged && strings.HasPrefix(string(ev.Type), "task_") {
 					select {
 					case cmd.updates <- ev:

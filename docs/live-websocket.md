@@ -114,6 +114,11 @@ client's cursor produces `reset` before the terminal event, covering loss of an
 unpersisted tail during a crash. Output that never reached persistence cannot be
 recovered after process loss.
 
+The sidebar sets `alert_badge: true` on the active project’s `live` subscription.
+The server sends `alert_count` with the numeric unread total on subscription
+(including reconnects and project switches) and whenever the total changes.
+The badge needs no HTTP refresh. The Alerts page manages its list separately.
+
 Shared broadcasters are intentionally not durable event logs. On reconnection,
 existing UI reconciliation hooks fetch current task/chat/pending-input/file state
 and alert state. A 30-second `reconcile` signal also repairs broadcaster drops.
