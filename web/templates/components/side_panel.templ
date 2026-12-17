@@ -162,9 +162,6 @@ templ SidePanelScript() {
 templ SidePanelStyles() {
 	<style>
 		[data-side-panel-root][data-inspector-docked="true"] { padding-right:var(--side-panel-reserved-width); }
-        [data-task-split-divider] { position:relative; z-index:30; flex:0 0 12px; cursor:col-resize; touch-action:none; user-select:none; outline:none; }
-        [data-task-split-divider]::after { content:""; position:absolute; inset:0 5px; background:currentColor; opacity:0; transition:opacity .12s; pointer-events:none; }
-        [data-task-split-divider]:is(:hover,:focus-visible,[data-resizing])::after { opacity:.3; }
         [data-task-pane-group] { padding-right:var(--task-group-inspector-width,0px); }
         [data-task-pane-group] [data-side-panel-root][data-inspector-docked="true"] { padding-right:0; }
 		[data-side-panel][data-overlay="true"] > [role="tablist"] { padding-right:2.5rem; }
