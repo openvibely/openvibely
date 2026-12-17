@@ -4233,7 +4233,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					recognition.lang = navigator.language || 'en-US';
 
 					finalTranscript = '';
-					startPos = messageInput.selectionStart || messageInput.value.length;
+					startPos = messageInput.selectionStart ?? messageInput.value.length;
 					existingText = messageInput.value;
 					initialValue = messageInput.value;
 					manualStop = false;

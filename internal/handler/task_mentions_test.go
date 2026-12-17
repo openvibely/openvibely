@@ -60,3 +60,16 @@ func TestTaskMentionScopeAndDelivery(t *testing.T) {
 	require.Equal(t, "Review [Task: Tab expansion, task_id="+target.ID+"]", historyForModel(history)[0].PromptSent)
 	require.Equal(t, stored, history[0].PromptSent)
 }
+
+func TestTaskMentionReplayHistory(t *testing.T) {
+	const link = "[Tab expansion](ov://task/t1)"
+	history := []models.Execution{{PromptSent: "ordinary prompt", ReplayMessages: []models.ExecutionReplayMessage{
+		{UserContent: "Review " + link, AssistantContent: link},
+		{UserContent: "`" + link + "`"},
+	}}}
+	result := historyForModel(history)
+	require.Equal(t, "Review [Task: Tab expansion, task_id=t1]", result[0].ReplayMessages[0].UserContent)
+	require.Equal(t, link, result[0].ReplayMessages[0].AssistantContent)
+	require.Equal(t, "`"+link+"`", result[0].ReplayMessages[1].UserContent)
+	require.Equal(t, "Review "+link, history[0].ReplayMessages[0].UserContent)
+}

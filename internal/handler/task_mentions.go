@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -46,18 +47,34 @@ func (h *Handler) canonicalTaskMentions(ctx context.Context, projectID, message 
 }
 
 func historyForModel(history []models.Execution) []models.Execution {
-	var copyHistory []models.Execution
+	result := history
+	copied := false
 	for i := range history {
-		if !strings.Contains(history[i].PromptSent, "](ov://task/") {
+		turn := &history[i]
+		prompt := taskmention.Prompt(turn.PromptSent)
+		var replay []models.ExecutionReplayMessage
+		for j, message := range turn.ReplayMessages {
+			text := taskmention.Prompt(message.UserContent)
+			if text == message.UserContent {
+				continue
+			}
+			if replay == nil {
+				replay = slices.Clone(turn.ReplayMessages)
+			}
+			replay[j].UserContent = text
+		}
+		if prompt == turn.PromptSent && replay == nil {
 			continue
 		}
-		if copyHistory == nil {
-			copyHistory = append([]models.Execution(nil), history...)
+		// Only change the model-facing copy, including the nested replay slice.
+		if !copied {
+			result = slices.Clone(history)
+			copied = true
 		}
-		copyHistory[i].PromptSent = taskmention.Prompt(history[i].PromptSent)
+		result[i].PromptSent = prompt
+		if replay != nil {
+			result[i].ReplayMessages = replay
+		}
 	}
-	if copyHistory != nil {
-		return copyHistory
-	}
-	return history
+	return result
 }
