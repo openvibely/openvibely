@@ -94,13 +94,6 @@ func TestThreadSnapshotsBackgroundLifecycleInChrome(t *testing.T) {
   // A stale shell can be saved after discovery has already started the new run.
   cache.pages.set('stale',{threadKey:cache.threadKey('other','task'),executionIDs:['old']});
   cache.discover(active);assert(!cache.pages.has('stale'),'already-discovered run left an obsolete cached shell');
-  // Connection capacity is retryable and must not report a failed execution.
-  let limited=view('limited');await tick();const rejected=streams.at(-1);
-  rejected.emit('error','subscription limit reached');
-  assert(record('limited').live&&!record('limited').terminal,'capacity error ended running snapshot');
-  limited.listener.close();cache.discover(active);const retry=streams.at(-1);
-  assert(retry!==rejected&&retry.id==='limited','capacity rejection was not retried');
-  retry.emit('message','caught up');retry.emit('done','completed');
   // Revoked/deleted executions must not retain output for future cached opens.
   let denied=view('denied','private');await tick();const deniedStream=streams.at(-1);
   deniedStream.emit('error','subscription denied');

@@ -132,12 +132,6 @@
         });
         function finish(type, event) {
             if (!current()) return;
-            // The transport's per-connection limit is backpressure, not an
-            // execution failure. Discovery retries once capacity is available.
-            if (type === 'error' && event.data === 'subscription limit reached') {
-                run.stream = null;
-                return;
-            }
             if (type === 'error' && /^(execution not found|subscription denied|access blocked)$/.test(event.data)) {
                 window.releaseToolOutputState?.(run.id);
                 run.output = ''; run.offset = 0; run.version++;
@@ -322,8 +316,6 @@
             ensure(item.id, item.project_id, task, '', item.started_at, item.history_order);
             sweep();
         });
-        // Absence is not completion: final bytes arrive on the execution stream.
-        runs.forEach(run => { if (run.live && !run.stream) start(run); });
     }
     function connectDiscovery() {
         if (stopped || discovery || !window.openVibelyLive?.executionDiscovery) return;

@@ -32,6 +32,11 @@ window.WebSocket = class {
     frame(event,id,data) { this.onmessage({data:JSON.stringify({event,id,data})}); }
     send(text) {
         const {op,id} = JSON.parse(text);
+        if (op === 'execution' || op === 'execution_discovery') {
+            sends.push(id);
+            queueMicrotask(() => sends.length === 1 ? this.frame('error',id,'subscription limit reached') : this.frame('subscribed',id));
+            return;
+        }
         if (op !== 'task_snapshot') return;
         sends.push(id);
         const response = responses.shift();
@@ -64,6 +69,18 @@ window.addEventListener('live-transport-connected', async () => {
         if (await pending !== 'AbortError') throw Error('Abort ignored');
         await new Promise(resolve=>schedule(resolve,10));
         if (sends.length !== 1) throw Error('Retried after cancellation');
+        // Capacity errors are retried by the shared transport without a new discovery event.
+        for (const subscribe of [() => openVibelyLive.execution('e',0,'p'), () => openVibelyLive.runningExecutions()]) {
+            sends.length = delays.length = 0;
+            const stream = subscribe();
+            await new Promise((resolve,reject) => {
+                stream.onopen = resolve;
+                stream.addEventListener('error',e => reject(Error(e.data)));
+            });
+            stream.close();
+            if (sends.length !== 2 || sends[0] !== sends[1] || delays.join() !== '1000')
+                throw Error(JSON.stringify({sends,delays}));
+        }
         document.body.dataset.testResult='pass';
     } catch(error) { document.body.dataset.testError=error.stack; document.body.dataset.testResult='fail'; }
 });
