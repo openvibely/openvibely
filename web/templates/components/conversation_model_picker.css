@@ -323,7 +323,8 @@
   --shimmer-low: 20%;
   --shimmer-high: 32%;
 }
-.chat-model-select[data-model-skeleton] svg { visibility: hidden; }
+.chat-model-select[data-model-skeleton] svg,
+button:not([hidden]):has(> .composer-action-skeleton) + button svg { visibility: hidden; }
 @keyframes ov-model-shimmer { to { background-position: 0% 0; } }
 @media (prefers-reduced-motion: no-preference) {
   .chat-model-select[data-model-skeleton] .chat-custom-select-label,
