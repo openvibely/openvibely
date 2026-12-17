@@ -172,6 +172,10 @@ func TestBrowserFunctional_WorkspaceTabLastVisited(t *testing.T) {
 	runWorkspaceTabBar(t, "last-visited")
 }
 
+func TestBrowserFunctional_WorkspaceTabLastVisitedFromProject(t *testing.T) {
+	runWorkspaceTabBar(t, "project-visit")
+}
+
 func TestBrowserFunctional_WorkspaceTabKeyboardClose(t *testing.T) {
 	for _, side := range []string{"left", "right"} {
 		t.Run(side, func(t *testing.T) { runWorkspaceTabBar(t, "keyboard-"+side) })
@@ -285,7 +289,10 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	retired := false
 	thirdStarted, thirdRelease := make(chan struct{}), make(chan struct{})
 	tasks := []models.Task{{ID: "left", ProjectID: "p1", Title: "Left conversation", Status: models.StatusCompleted, Category: models.CategoryActive}, {ID: "right", ProjectID: "p2", Title: "Right conversation", Status: models.StatusCompleted, Category: models.CategoryActive}, {ID: "third", ProjectID: "p2", Title: "Third conversation", Status: models.StatusCompleted, Category: models.CategoryActive}}
-	if deletedSide == "single-sidebar" {
+	if deletedSide == "project-visit" {
+		tasks[2].ProjectID = "p1"
+	}
+	if deletedSide == "single-sidebar" || deletedSide == "project-visit" {
 		saved = `{"version":1,"selected":"project:p1","tabs":[{"id":"project:p1","kind":"project","project_id":"p1"},{"id":"project:p2","kind":"project","project_id":"p2"},{"id":"task:left","kind":"task","tasks":[{"task_id":"left","project_id":"p1"}]},{"id":"task:right","kind":"task","tasks":[{"task_id":"right","project_id":"p2"}]}]}`
 	}
 	if deletedSide == "split-sidebar" {
@@ -528,6 +535,22 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	runComposerFocusCDP(t, chrome, server.URL+startURL, "workspace-tab-bar", func(b *composerFocusCDP) {
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1800, "height": 1000, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.waitFor("sidebar and typed strip ready", `String(!!window.openVibelyTaskTabs && document.querySelectorAll('[data-task-list-row]').length===3)`, "true")
+		if deletedSide == "project-visit" {
+			b.click(`[data-task-list-row=third]`)
+			ordinary := `String(!!document.querySelector('#task-detail-content[data-task-id=third]') && !document.querySelector('.htmx-settling'))`
+			tab := `String(!!document.querySelector('[data-task-pane][data-task-id=left] textarea[name=message]')?.offsetWidth && !document.querySelector('.htmx-settling'))`
+			b.waitFor("ordinary task", ordinary, "true")
+			b.click(`[data-workspace-tab="task:left"]`)
+			b.waitFor("task tab", tab, "true")
+			last := `(()=>{const mac=/Mac|iPhone|iPad/.test(navigator.platform);return String(!document.body.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyL',shiftKey:true,metaKey:mac,ctrlKey:!mac,bubbles:true,cancelable:true})))})()`
+			if b.evaluate(last) != "true" {
+				t.Fatal("task tab forgot the ordinary task")
+			}
+			b.waitFor("return to ordinary task", ordinary, "true")
+			b.evaluate(last)
+			b.waitFor("return to existing task tab", tab, "true")
+			return
+		}
 		if deletedSide == "single-sidebar" {
 			b.evaluate(`sessionStorage.setItem('openvibely.project-location.p2','/tasks?project_id=p2');document.querySelector('[data-project-tab=p2]').click();'switch'`)
 			other := `String(!!document.querySelector('[data-project-page]') && !!document.querySelector('[data-task-list-row=other]'))`
@@ -1652,7 +1675,7 @@ lastVisited(movedInput);'previous task'`)
 		}
 		return
 	}
-	if deletedSide == "single-sidebar" || shortcutDuringSwitch || strings.HasPrefix(deletedSide, "delayed-title") || deletedSide == "new-task-drop" || deletedSide == "last-visited" || deletedSide == "navigation" || strings.HasPrefix(deletedSide, "settings-") {
+	if deletedSide == "project-visit" || deletedSide == "single-sidebar" || shortcutDuringSwitch || strings.HasPrefix(deletedSide, "delayed-title") || deletedSide == "new-task-drop" || deletedSide == "last-visited" || deletedSide == "navigation" || strings.HasPrefix(deletedSide, "settings-") {
 		return
 	}
 	if deletedSide == "handoff" || external {
