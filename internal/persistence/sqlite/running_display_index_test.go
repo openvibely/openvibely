@@ -113,6 +113,34 @@ func TestRunningIndexInvalidatesRewrittenPrefix(t *testing.T) {
 	require.Equal(t, want, fresh)
 }
 
+func TestRunningIndexRechecksTrailingTextAfterAppend(t *testing.T) {
+	for _, tc := range []struct {
+		name, continuation string
+		canSeal            bool
+	}{
+		{"plain", " ordinary text\n", true},
+		{"reference", ": https://example.com\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, repo, owner := conversationTestRepo(t)
+			ctx, id := t.Context(), owner.ExecutionID
+			text := strings.Repeat("x", checkpointBatch) + "\n[ref]"
+			require.NoError(t, repo.AppendOutput(ctx, id, text))
+			delta := tc.continuation + runningBenchOutput(150)
+			require.NoError(t, repo.AppendOutput(ctx, id, delta))
+
+			var sealed bool
+			require.NoError(t, db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM execution_display_checkpoints WHERE execution_id=? AND byte_offset>0)`, id).Scan(&sealed))
+			require.Equal(t, tc.canSeal, sealed)
+			want, err := runningDisplayWindow(text+delta, 0, 1<<20, "")
+			require.NoError(t, err)
+			got, err := repo.ReadProjectDisplayTailRevision(ctx, "default", id, 0, 1<<20, "")
+			require.NoError(t, err)
+			require.Equal(t, want, got)
+		})
+	}
+}
+
 func TestRunningIndexAmbiguousPrefixFallback(t *testing.T) {
 	db, repo, owner := conversationTestRepo(t)
 	ctx := t.Context()

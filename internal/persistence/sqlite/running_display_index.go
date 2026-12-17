@@ -90,7 +90,9 @@ scan:
 		name := runningToolName(it.Name)
 		switch it.Type {
 		case "text":
-			if runningUnstableText(it.Text) {
+			// Text cannot end a checkpoint. Check its Markdown only when
+			// there are later items that could seal this prefix.
+			if offset == len(source) || runningUnstableText(it.Text) {
 				break scan
 			}
 		case "using":
