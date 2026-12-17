@@ -45,6 +45,10 @@ func TestBrowserFunctional_WorkspaceTabProjectClose(t *testing.T) {
 	}
 }
 
+func TestBrowserFunctional_WorkspaceTabSingleSidebar(t *testing.T) {
+	runWorkspaceTabBar(t, "single-sidebar")
+}
+
 func TestBrowserFunctional_WorkspaceTabSplitSidebar(t *testing.T) {
 	runWorkspaceTabBar(t, "split-sidebar")
 }
@@ -281,6 +285,9 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	retired := false
 	thirdStarted, thirdRelease := make(chan struct{}), make(chan struct{})
 	tasks := []models.Task{{ID: "left", ProjectID: "p1", Title: "Left conversation", Status: models.StatusCompleted, Category: models.CategoryActive}, {ID: "right", ProjectID: "p2", Title: "Right conversation", Status: models.StatusCompleted, Category: models.CategoryActive}, {ID: "third", ProjectID: "p2", Title: "Third conversation", Status: models.StatusCompleted, Category: models.CategoryActive}}
+	if deletedSide == "single-sidebar" {
+		saved = `{"version":1,"selected":"project:p1","tabs":[{"id":"project:p1","kind":"project","project_id":"p1"},{"id":"project:p2","kind":"project","project_id":"p2"},{"id":"task:left","kind":"task","tasks":[{"task_id":"left","project_id":"p1"}]}]}`
+	}
 	if deletedSide == "split-sidebar" {
 		tasks[1].ProjectID, tasks[2].ProjectID = "p1", "p1"
 		saved = `{"version":1,"selected":"project:p1","tabs":[{"id":"project:p1","kind":"project","project_id":"p1"},{"id":"project:p2","kind":"project","project_id":"p2"},{"id":"task:left","kind":"split","focused_task_id":"right","tasks":[{"task_id":"left","project_id":"p1"},{"task_id":"right","project_id":"p1"}]}]}`
@@ -394,7 +401,7 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 		}
 		if r.URL.Path == "/tasks/sidebar" {
 			project, rows := "p1", tasks
-			if deletedSide == "split-sidebar" && r.URL.Query().Get("project_id") == "p2" {
+			if (deletedSide == "split-sidebar" || deletedSide == "single-sidebar") && r.URL.Query().Get("project_id") == "p2" {
 				project = "p2"
 				rows = []models.Task{{ID: "other", ProjectID: "p2", Title: "Other project", Category: models.CategoryActive, Status: models.StatusCompleted}}
 			}
@@ -521,6 +528,20 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	runComposerFocusCDP(t, chrome, server.URL+startURL, "workspace-tab-bar", func(b *composerFocusCDP) {
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1800, "height": 1000, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.waitFor("sidebar and typed strip ready", `String(!!window.openVibelyTaskTabs && document.querySelectorAll('[data-task-list-row]').length===3)`, "true")
+		if deletedSide == "single-sidebar" {
+			b.evaluate(`sessionStorage.setItem('openvibely.project-location.p2','/tasks?project_id=p2');document.querySelector('[data-project-tab=p2]').click();'switch'`)
+			other := `String(!!document.querySelector('[data-project-page]') && !!document.querySelector('[data-task-list-row=other]'))`
+			b.waitFor("project two list", other, "true")
+			b.click(`[data-workspace-tab="task:left"]`)
+			b.waitFor("single task selected", `String(!!document.querySelector('[data-workspace-tab="task:left"][aria-selected=true]'))`, "true")
+			if got := b.evaluate(`document.querySelector('#project-selector').value`); got != "p1" {
+				t.Fatalf("single task sidebar still on %s", got)
+			}
+			b.waitFor("task owner rows restored", `String(location.search.includes('project_id=p1') && !!document.querySelector('[data-task-list-row=left]') && !document.querySelector('[data-task-list-row=other]'))`, "true")
+			b.click(`[data-project-tab=p2]`)
+			b.waitFor("return to project two", other, "true")
+			return
+		}
 		if deletedSide == "split-sidebar" {
 			b.click(`[data-workspace-tab="task:left"]`)
 			b.waitFor("split in project one", `String(document.querySelectorAll('[data-task-pane]').length===2)`, "true")
@@ -1621,7 +1642,7 @@ lastVisited(movedInput);'previous task'`)
 		}
 		return
 	}
-	if shortcutDuringSwitch || strings.HasPrefix(deletedSide, "delayed-title") || deletedSide == "new-task-drop" || deletedSide == "last-visited" || deletedSide == "navigation" || strings.HasPrefix(deletedSide, "settings-") {
+	if deletedSide == "single-sidebar" || shortcutDuringSwitch || strings.HasPrefix(deletedSide, "delayed-title") || deletedSide == "new-task-drop" || deletedSide == "last-visited" || deletedSide == "navigation" || strings.HasPrefix(deletedSide, "settings-") {
 		return
 	}
 	if deletedSide == "handoff" || external {
