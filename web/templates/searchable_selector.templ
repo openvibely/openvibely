@@ -160,7 +160,7 @@ templ searchableSelectorScript() {
 				var top = belowTop, available = below;
 				var openAbove = !!root.mentionAnchor || below < Math.min(height, 160) && above > below;
 				if (openAbove) {
-					available = above;
+					available = root.mentionAnchor ? Math.min(above, 304) : above; // Search, group labels and about six tasks.
 					top = Math.max(margin, trigger.top - gap - Math.min(height, available));
 				}
 				dialog.style.left = left + 'px';
