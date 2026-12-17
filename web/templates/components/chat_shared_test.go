@@ -3325,7 +3325,7 @@ func TestSharedTaskResultLinkConversionGeneratedParity(t *testing.T) {
 		"(inToolOutput || inMarkdownFallback) && window.isInsideCode",
 		"if (!m[3] || !m[3].trim()) continue;",
 		`container.closest('[data-execution-pair=\"true\"][data-exec-id]')`,
-		`text.match(/\\r\\n|\\r|\\n/g)`,
+		`window.isInsideCodeRanges(ranges, m.index, m.index + m[0].length)`,
 	} {
 		if !strings.Contains(content, snippet) {
 			t.Fatalf("generated shared template missing task-result conversion snippet %q", snippet)
@@ -4071,6 +4071,8 @@ func TestToolOutputLineCountUsesCommonMarkLineEndings(t *testing.T) {
 	lineCountFunction := content[start : start+end]
 	script := `
 const cases = [
+  ['', 1],
+  ['\r\n\n\r\r\n\r', 6],
   ['one', 1],
   ['one\ntwo', 2],
   ['one\r\ntwo', 2],

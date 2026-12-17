@@ -66,11 +66,15 @@
 						var text = textNode.textContent;
 						var inToolOutput = !!(textNode.parentElement && textNode.parentElement.closest && textNode.parentElement.closest('.stream-tool-body-content'));
 						var inMarkdownFallback = !!(textNode.parentElement && textNode.parentElement.closest && textNode.parentElement.closest('[data-chat-markdown-fallback="true"]'));
+						var ranges;
 						var matches = [];
 						var m;
 						while ((m = regex.exec(text)) !== null) {
 							if (!m[3] || !m[3].trim()) continue;
-							if ((inToolOutput || inMarkdownFallback) && window.isInsideCode && window.isInsideCode(text, m.index, m.index + m[0].length)) continue;
+							if ((inToolOutput || inMarkdownFallback) && window.isInsideCodeRanges) {
+								if (!ranges) ranges = window.codeRanges(text);
+								if (window.isInsideCodeRanges(ranges, m.index, m.index + m[0].length)) continue;
+							}
 							matches.push(m);
 						}
 						if (matches.length === 0) return;
@@ -205,11 +209,15 @@
 						var text = textNode.textContent;
 						var inToolOutput = !!(textNode.parentElement && textNode.parentElement.closest && textNode.parentElement.closest('.stream-tool-body-content'));
 						var inMarkdownFallback = !!(textNode.parentElement && textNode.parentElement.closest && textNode.parentElement.closest('[data-chat-markdown-fallback="true"]'));
+						var ranges;
 						var matches = [];
 						var m;
 						while ((m = regex.exec(text)) !== null) {
 							if (!m[3] || !m[3].trim()) continue;
-							if ((inToolOutput || inMarkdownFallback) && window.isInsideCode && window.isInsideCode(text, m.index, m.index + m[0].length)) continue;
+							if ((inToolOutput || inMarkdownFallback) && window.isInsideCodeRanges) {
+								if (!ranges) ranges = window.codeRanges(text);
+								if (window.isInsideCodeRanges(ranges, m.index, m.index + m[0].length)) continue;
+							}
 							matches.push(m);
 						}
 						if (matches.length === 0) return;
@@ -1457,8 +1465,13 @@
 				].join('|');
 			}
 			function toolOutputLineCount(text) {
-				var matches = text.match(/\r\n|\r|\n/g);
-				return (matches ? matches.length : 0) + 1;
+				// Count LF and lone CR without allocating a match per line.
+				var lines = 1;
+				for (var lf = text.indexOf('\n'); lf !== -1; lf = text.indexOf('\n', lf + 1)) lines++;
+				for (var cr = text.indexOf('\r'); cr !== -1; cr = text.indexOf('\r', cr + 1)) {
+					if (text.charCodeAt(cr + 1) !== 10) lines++;
+				}
+				return lines;
 			}
 			function toolOutputPreview(text) {
 				var maxLines = 6;
@@ -2963,8 +2976,8 @@
 					var materializationVersion = 0;
 
 					function hydrateOutputLinks() {
-						if (window.convertTaskLinksInMessage) window.convertTaskLinksInMessage(outVal);
-						if (window.convertTaskEditLinksInMessage) window.convertTaskEditLinksInMessage(outVal);
+						if (outputText.includes('[TASK_ID:') && window.convertTaskLinksInMessage) window.convertTaskLinksInMessage(outVal);
+						if (outputText.includes('[TASK_EDITED:') && window.convertTaskEditLinksInMessage) window.convertTaskEditLinksInMessage(outVal);
 					}
 					function restoreOutputScroll() {
 						if (!outScroll || !shouldCollapse) return;
@@ -2995,8 +3008,8 @@
 						}
 						if (outputText.length <= 64 * 1024) {
 							outText.textContent = outputText;
-							restoreOutputScroll();
 							hydrateOutputLinks();
+							restoreOutputScroll();
 							return;
 						}
 						var offset = 0;
@@ -3006,11 +3019,16 @@
 							outText.appendChild(document.createTextNode(outputText.substring(offset, end)));
 							offset = end;
 							if (offset < outputText.length) {
-								setTimeout(appendOutputChunk, 0);
+								// Yield to input without the minimum delay for nested timers.
+								if (window.scheduler && typeof window.scheduler.postTask === 'function') {
+									window.scheduler.postTask(appendOutputChunk);
+								} else {
+									setTimeout(appendOutputChunk, 0);
+								}
 								return;
 							}
-							restoreOutputScroll();
 							hydrateOutputLinks();
+							restoreOutputScroll();
 						}
 						appendOutputChunk();
 					}

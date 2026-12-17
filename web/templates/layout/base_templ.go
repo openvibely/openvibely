@@ -750,14 +750,14 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 50, "\">\n                (function() {\n                    var assets = document.currentScript.dataset;\n                    var pending;\n                    var loads = new Map();\n                    function load(url, name, stylesheet) {\n                        if (loads.has(url)) return loads.get(url);\n                        var promise = new Promise(function(resolve, reject) {\n                            var script = document.createElement(stylesheet ? 'link' : 'script');\n                            if (stylesheet) { script.rel = 'stylesheet'; script.href = url; }\n                            else script.src = url;\n                            if (name) script.dataset.ovAsset = name;\n                            if (name === 'math-parser') script.dataset.ovMathParser = '';\n                            script.onload = resolve;\n                            script.onerror = function() {\n                                loads.delete(url);\n                                script.remove();\n                                reject(new Error('Could not load conversation asset: ' + url));\n                            };\n                            document.head.appendChild(script);\n                        });\n                        loads.set(url, promise);\n                        return promise;\n                    }\n                    window.ensureCodeCopyButtons = function() { return load(assets.codeCopy); };\n                    window.ensureConversationRenderer = function() {\n                        if (pending) return pending;\n                        pending = Promise.all([\n                            load(assets.marked, 'marked').then(function() { return load(assets.mathParser, 'math-parser'); }),\n                            window.ensureCodeCopyButtons(),\n                            load(assets.highlight),\n                            load(assets.highlightStyle, '', true)\n                        ])\n                            .then(function() { return load(assets.conversationRenderer); })\n                            .catch(function(error) { pending = null; throw error; });\n                        return pending;\n                    };\n                })();\n            </script><meta name=\"ov-asset-chartjs\" content=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 50, "\">\n                (function() {\n                    var assets = document.currentScript.dataset;\n                    var pending;\n                    var loads = new Map();\n                    function load(url, name, stylesheet) {\n                        if (loads.has(url)) return loads.get(url);\n                        var promise = new Promise(function(resolve, reject) {\n                            var script = document.createElement(stylesheet ? 'link' : 'script');\n                            if (stylesheet) { script.rel = 'stylesheet'; script.href = url; }\n                            else script.src = url;\n                            if (name) script.dataset.ovAsset = name;\n                            if (name === 'math-parser') script.dataset.ovMathParser = '';\n                            script.onload = resolve;\n                            script.onerror = function() {\n                                loads.delete(url);\n                                script.remove();\n                                reject(new Error('Could not load conversation asset: ' + url));\n                            };\n                            document.head.appendChild(script);\n                        });\n                        loads.set(url, promise);\n                        return promise;\n                    }\n                    window.ensureCodeCopyButtons = function() { return load(assets.codeCopy); };\n                    window.ensureFileHighlighting = function() {\n                        return Promise.all([load(assets.highlight), load(assets.highlightStyle, '', true)]);\n                    };\n                    window.ensureConversationRenderer = function() {\n                        if (pending) return pending;\n                        pending = Promise.all([\n                            load(assets.marked, 'marked').then(function() { return load(assets.mathParser, 'math-parser'); }),\n                            window.ensureCodeCopyButtons()\n                        ])\n                            .then(function() { return load(assets.conversationRenderer); })\n                            .catch(function(error) { pending = null; throw error; });\n                        return pending;\n                    };\n                })();\n            </script><meta name=\"ov-asset-chartjs\" content=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var47 string
 		templ_7745c5c3_Var47, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("vendor/chart.umd.min.js")).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 612, Col: 80}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 613, Col: 80}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var47)
 		if templ_7745c5c3_Err != nil {
@@ -780,7 +780,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var48 string
 		templ_7745c5c3_Var48, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templateui.ChatScriptVersion()).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 3837, Col: 61}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 3838, Col: 61}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var48)
 		if templ_7745c5c3_Err != nil {
@@ -793,7 +793,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var49 string
 		templ_7745c5c3_Var49, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("page-navigation.js")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 3837, Col: 102}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 3838, Col: 102}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var49)
 		if templ_7745c5c3_Err != nil {
@@ -814,7 +814,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var50 string
 		templ_7745c5c3_Var50, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("app-utilities.css")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 5391, Col: 47}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 5392, Col: 47}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var50)
 		if templ_7745c5c3_Err != nil {
@@ -837,7 +837,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var51 string
 		templ_7745c5c3_Var51, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("ov-avatar.png")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 5399, Col: 78}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 5400, Col: 78}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var51)
 		if templ_7745c5c3_Err != nil {
@@ -850,7 +850,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var52 string
 		templ_7745c5c3_Var52, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("ov-avatar-light.png")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 5399, Col: 131}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 5400, Col: 131}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var52)
 		if templ_7745c5c3_Err != nil {
@@ -863,7 +863,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var53 string
 		templ_7745c5c3_Var53, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("model-provider-icons.js")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 5529, Col: 55}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 5530, Col: 55}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var53)
 		if templ_7745c5c3_Err != nil {
