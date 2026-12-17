@@ -3307,6 +3307,10 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 		}
 		return threadSendResult{}, echo.NewHTTPError(http.StatusNotFound, "task not found")
 	}
+	message, mentionErr := h.canonicalTaskMentions(ctx, task.ProjectID, message)
+	if mentionErr != nil {
+		return threadSendResult{}, mentionErr
+	}
 	// Refuse before model selection, task mutation, attachments, or queue admission.
 	if h.localServicesAllowed != nil && !h.localServicesAllowed() {
 		return threadSendResult{}, echo.NewHTTPError(http.StatusServiceUnavailable, update.ErrLocalServicesDisabled.Error())
@@ -3580,6 +3584,10 @@ var actThreadSteer = defineAction("thread.steer", ownTaskRef[threadSteerArgs], f
 	}
 	if task == nil {
 		return nil, echo.NewHTTPError(http.StatusNotFound, "task not found")
+	}
+	message, mentionErr := h.canonicalTaskMentions(ctx, task.ProjectID, message)
+	if mentionErr != nil {
+		return nil, mentionErr
 	}
 	active, err := h.activeConversationTaskExecution(ctx, taskID)
 	if err != nil {

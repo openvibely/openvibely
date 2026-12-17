@@ -1,0 +1,388 @@
+// The textarea remains the form and draft value. Only messages with references
+// need a rich editing surface. Keep the grammar in sync with internal/taskmention.
+(() => {
+    const source = 'textarea[data-mention-project]';
+    const badge = '[data-task-mention]';
+    const clipboardType = 'application/x-openvibely-task-mentions';
+    const token = /\[([^\[\]\r\n]{1,512})\]\(ov:\/\/task\/([a-zA-Z0-9_-]{1,128})\)/gu;
+    function link(title, id) {
+        // Match taskmention.Label, counting Unicode code points rather than UTF-16 units.
+        const label = title.replace(/[\[\]\\\p{Cc}\u2028\u2029]/gu, ' ').replace(/\p{White_Space}+/gu, ' ').replace(/^ | $/g, '') || 'Untitled task';
+        const chars = Array.from(label);
+        return `[${chars.length > 256 ? chars.slice(0, 255).join('') + '…' : label}](ov://task/${id})`;
+    }
+
+    function parse(text) {
+        return Array.from(text.matchAll(token), match => {
+            const [raw, title, id] = match;
+            return {start: match.index, end: match.index + raw.length, title, id};
+        });
+    }
+
+    function render(node, text = node.textContent, refs = parse(text)) {
+        if (!refs.length) return;
+        const fragment = document.createDocumentFragment();
+        let start = 0;
+        for (const ref of refs) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.contentEditable = 'false';
+            button.dataset.taskMention = ref.id;
+            button.textContent = '@' + ref.title;
+            fragment.append(text.slice(start, ref.start), button);
+            start = ref.end;
+        }
+        fragment.append(text.slice(start));
+        // A final newline needs a line box after it for the browser caret.
+        if (node.classList.contains('ov-mention-editor') && text.endsWith('\n')) {
+            const end = document.createElement('br');
+            end.dataset.mentionPlaceholder = '';
+            fragment.append(end);
+        }
+        node.replaceChildren(fragment);
+    }
+
+    function serialize(node) {
+        if (node.nodeType === Node.TEXT_NODE) return node.data;
+        if (node.matches?.(badge)) return link(node.textContent.slice(1), node.dataset.taskMention);
+        if (node.nodeName === 'BR') return node.hasAttribute('data-mention-placeholder') ? '' : '\n';
+        return Array.from(node.childNodes, serialize).join('');
+    }
+
+    function selection(editor) {
+        const sel = getSelection();
+        if (!sel.rangeCount || !editor.contains(sel.anchorNode) || !editor.contains(sel.focusNode)) return null;
+        const range = sel.getRangeAt(0);
+        const before = range.cloneRange();
+        before.selectNodeContents(editor);
+        before.setEnd(range.startContainer, range.startOffset);
+        const start = serialize(before.cloneContents()).length;
+        return [start, start + serialize(range.cloneContents()).length];
+    }
+
+    function focus(input, offset) {
+        const editor = input.mentionEditor;
+        if (!editor) {
+            input.focus({preventScroll:true});
+            input.setSelectionRange(offset, offset);
+            return;
+        }
+        editor.focus({preventScroll:true});
+        const range = document.createRange();
+        range.selectNodeContents(editor);
+        range.collapse(false);
+        for (const child of editor.childNodes) {
+            const length = serialize(child).length;
+            if (offset <= length) {
+                if (child.nodeType === Node.TEXT_NODE) range.setStart(child, offset);
+                else if (offset) range.setStartAfter(child);
+                else range.setStartBefore(child);
+                range.collapse(true);
+                break;
+            }
+            offset -= length;
+        }
+        getSelection().removeAllRanges();
+        getSelection().addRange(range);
+        const rect = range.getBoundingClientRect(), box = editor.getBoundingClientRect();
+        if (rect.height && rect.bottom > box.bottom) editor.scrollTop += rect.bottom - box.bottom;
+    }
+
+    // The browser's undo stack belongs to one editing surface. Keep a bounded
+    // history for this draft once a mention crosses that boundary.
+    const histories = new WeakMap();
+    function remember(input, type, caret) {
+        let history = histories.get(input);
+        if (!history) {
+            history = {undo: [], redo: []};
+            histories.set(input, history);
+        }
+        const merge = type === 'insertText' && history.typingAt === caret && input.selectionStart === input.selectionEnd;
+        if (!merge) {
+            history.undo.push({value:input.value, caret});
+            if (history.undo.length > 100) history.undo.shift();
+        }
+        history.redo.length = 0;
+        history.typingAt = null;
+        history.editing = true;
+    }
+
+    function editorInput(target) {
+        return target.matches?.(source) ? target : target.closest?.('.ov-mention-editor')?.previousElementSibling;
+    }
+
+    function restore(event, input, redo) {
+        const history = histories.get(input);
+        if (!history || input.disabled || input.readOnly) return;
+        const from = redo ? history.redo : history.undo;
+        if (!from.length && !input.mentionEditor && !redo) return;
+        event.preventDefault();
+        if (!from.length) return;
+        const state = from.pop();
+        (redo ? history.undo : history.redo).push({value:input.value, caret:input.selectionStart});
+        history.typingAt = null;
+        history.editing = true;
+        input.value = state.value;
+        input.setSelectionRange(state.caret, state.caret);
+        input.dispatchEvent(new Event('input', {bubbles:true}));
+        focus(input, state.caret);
+    }
+
+    document.addEventListener('keydown', event => {
+        if (event.isComposing || event.altKey || !(event.metaKey || event.ctrlKey)) return;
+        const key = event.key.toLowerCase();
+        if (key === 'z' || (key === 'y' && event.ctrlKey)) restore(event, editorInput(event.target), key === 'y' || event.shiftKey);
+    }, true);
+    document.addEventListener('beforeinput', event => {
+        const input = editorInput(event.target);
+        if (!input || event.defaultPrevented || input.disabled || input.readOnly) return;
+        if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') {
+            restore(event, input, event.inputType === 'historyRedo');
+        } else if (input.mentionEditor || histories.has(input)) {
+            remember(input, event.inputType, input.selectionStart);
+        }
+    });
+    document.addEventListener('input', event => {
+        const input = event.target;
+        const history = histories.get(input);
+        if (!history) return;
+        // Sends, history recall and draft replacement start a new editing session.
+        if (!history.editing) histories.delete(input);
+        else {
+            history.editing = false;
+            history.typingAt = event.inputType === 'insertText' ? input.selectionStart : null;
+        }
+    }, true);
+
+    document.addEventListener('selectionchange', () => {
+        const editor = document.activeElement;
+        if (!editor?.matches('.ov-mention-editor')) return;
+        const input = editor.previousElementSibling;
+        const cursor = selection(editor);
+        if (cursor && (cursor[0] !== input.selectionStart || cursor[1] !== input.selectionEnd)) {
+            input.setSelectionRange(...cursor);
+        }
+    });
+
+    function replace(input, start, end, text) {
+        if (input.mentionEditor || histories.has(input) || text.includes('](ov://task/')) {
+            remember(input, 'replace', input.selectionStart);
+        }
+        input.setRangeText(text, start, end, 'end');
+        input.dispatchEvent(new Event('input', {bubbles:true}));
+        focus(input, start + text.length);
+    }
+
+    function createEditor(input) {
+        const editor = document.createElement('div');
+        editor.className = 'ov-mention-editor ' + input.className;
+        editor.contentEditable = 'true';
+        editor.setAttribute('role', 'textbox');
+        editor.setAttribute('aria-label', input.getAttribute('aria-label') || 'Message');
+        editor.setAttribute('aria-multiline', 'true');
+        input.after(editor);
+        input.dataset.mentionSource = '';
+        input.mentionEditor = editor;
+        editor.addEventListener('beforeinput', event => {
+            if (input.disabled || input.readOnly || event.inputType.startsWith('format')) {
+                event.preventDefault();
+                return;
+            }
+            if (['insertParagraph','insertLineBreak'].includes(event.inputType)) {
+                event.preventDefault();
+                replace(input, ...selection(editor), '\n');
+            }
+        });
+        editor.addEventListener('input', event => {
+            event.stopPropagation();
+            // Enter inserts literal newlines. Chrome may add a trailing caret
+            // placeholder when deleting text, even if earlier lines remain.
+            const last = editor.lastChild;
+            if (last?.nodeName === 'BR') last.dataset.mentionPlaceholder = '';
+            const cursor = selection(editor);
+            input.value = serialize(editor);
+            if (cursor) input.setSelectionRange(...cursor);
+            input.dispatchEvent(new InputEvent('input', {bubbles:true, data:event.data, inputType:event.inputType, isComposing:event.isComposing}));
+        });
+        editor.addEventListener('keydown', event => {
+            if (event.isComposing || event.keyCode === 229) return;
+            const cursor = selection(editor);
+            if (!cursor || input.disabled || input.readOnly) return;
+            input.setSelectionRange(...cursor);
+            if (cursor[0] === cursor[1] && ['Backspace','Delete'].includes(event.key)) {
+                const back = event.key === 'Backspace';
+                const ref = parse(input.value).find(r => back ? r.end === cursor[0] : r.start === cursor[0]);
+                if (ref) { event.preventDefault(); replace(input, ref.start, ref.end, ''); return; }
+            }
+            if (input.form?.classList.contains('chat-input-container') && ['Enter','ArrowUp','ArrowDown','Escape'].includes(event.key)) {
+                const forwarded = new KeyboardEvent('keydown', {key:event.key, metaKey:event.metaKey, ctrlKey:event.ctrlKey, shiftKey:event.shiftKey, altKey:event.altKey, cancelable:true});
+                if (!input.dispatchEvent(forwarded)) event.preventDefault();
+            }
+        });
+        editor.addEventListener('paste', event => {
+            event.preventDefault();
+            const cursor = selection(editor);
+            if (!cursor || !event.clipboardData || input.disabled) return;
+            input.setSelectionRange(...cursor);
+            const paste = new ClipboardEvent('paste', {clipboardData:event.clipboardData, cancelable:true, bubbles:true});
+            event.stopPropagation();
+            if (input.dispatchEvent(paste) && !event.clipboardData.files.length) {
+                replace(input, ...cursor, event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n'));
+            }
+        });
+        editor.addEventListener('drop', e => e.preventDefault());
+        return editor;
+    }
+
+    function sync(input) {
+        if (!input?.matches(source)) return;
+        // Cached HTML contains the old editor markup without its listeners.
+        if (input.hasAttribute('data-mention-source') && !input.mentionEditor?.isConnected && input.isConnected) {
+            if (input.nextElementSibling?.classList.contains('ov-mention-editor')) input.nextElementSibling.remove();
+            delete input.mentionEditor;
+            delete input.dataset.mentionSource;
+        }
+        const editor = input.mentionEditor;
+        if (!editor && !input.value.includes('](ov://task/')) return;
+        const active = document.activeElement === input || document.activeElement === editor;
+        const refs = parse(input.value);
+        if (!refs.length) {
+            if (!editor) return;
+            editor.remove();
+            delete input.mentionEditor;
+            delete input.dataset.mentionSource;
+        } else {
+            if (editor && !input.value.endsWith('\n')) editor.querySelector('[data-mention-placeholder]')?.remove();
+            if (editor && serialize(editor) === input.value && editor.querySelectorAll(badge).length === refs.length) return;
+            render(editor || createEditor(input), input.value, refs);
+        }
+        if (active) focus(input, input.selectionStart);
+    }
+
+    function openPicker(input) {
+        const root = document.getElementById('task-mention-picker');
+        const picker = window.openVibelySearchableSelector;
+        const project = input.dataset.mentionProject;
+        if (!root || !picker || !input.form || !project || project.endsWith('__all_projects__')) return;
+        const dialog = root.querySelector('dialog');
+        const search = root.querySelector('[data-searchable-selector-search]');
+        const results = root.querySelector('[data-searchable-selector-results]');
+        const start = input.selectionStart - 1;
+        const initial = input.value;
+        if (dialog.open || !/(^|\s)@$/.test(initial.slice(0,start+1))) return;
+        root.mentionAnchor = input.form;
+        root.querySelector('[name=project_id]').value = project;
+        search.value = '';
+        results.replaceChildren();
+        const events = new AbortController();
+        const observer = new ResizeObserver(() => {
+            if (!input.isConnected) picker.close(root, false);
+            else picker.position(root);
+        });
+        observer.observe(input.form);
+        function finish(insertion) {
+            if (events.signal.aborted) return;
+            events.abort();
+            observer.disconnect();
+            window.htmx?.trigger(search, 'htmx:abort');
+            picker.close(root, false);
+            delete root.mentionAnchor;
+            if (!input.isConnected || input.value !== initial) return;
+            if (insertion !== undefined) replace(input, start, start+1, insertion);
+            else if (search.value) replace(input, start, start+1, '@' + search.value);
+            else focus(input, start+1);
+        }
+        // A result from the previous query must never win a quick Enter.
+        let pendingKey = false;
+        search.addEventListener('input', () => {
+            pendingKey = false;
+            results.inert = true;
+            window.htmx.trigger(search, 'htmx:abort');
+        }, {signal:events.signal});
+        root.addEventListener('htmx:afterSwap', () => {
+            results.inert = false;
+            if (pendingKey) results.querySelector('[data-searchable-selector-option]')?.click();
+            pendingKey = false;
+        }, {signal:events.signal});
+        root.addEventListener('click', event => {
+            const row = event.target.closest('[data-searchable-selector-option]');
+            if (!row) return;
+            event.preventDefault();
+            event.stopPropagation();
+            let id = row.dataset.searchableSelectorId;
+            // Raw message fields travel to the owning server unchanged.
+            const prefix = project.match(/^r-[0-9a-f]{16}-/)?.[0];
+            if (prefix && id.startsWith(prefix)) id = id.slice(prefix.length);
+            finish(link(row.querySelector('.truncate').textContent, id));
+        }, {signal:events.signal});
+        search.addEventListener('keydown', event => {
+            if (event.isComposing) return;
+            if ((event.key === 'Enter' || event.key === 'Tab') && (results.inert || !results.childElementCount)) {
+                event.preventDefault(); pendingKey = true;
+            }
+            if (event.key === 'Backspace' && !search.value) {
+                event.preventDefault(); finish('');
+            }
+        }, {signal:events.signal});
+        dialog.addEventListener('close', () => {
+            if (!dialog.open) finish();
+        }, {signal:events.signal});
+        root.querySelector('[data-searchable-selector-trigger]').click();
+    }
+
+    document.addEventListener('htmx:responseError', event => {
+        const xhr = event.detail.xhr;
+        if (xhr?.status !== 400) return;
+        if (xhr.responseText.includes('Task unavailable in this project')) {
+            window.showToast?.('A mentioned task is unavailable in this project. Remove it or select another task.', 'error');
+        } else if (xhr.responseText.includes('Too many distinct task references')) {
+            window.showToast?.('You can mention up to 100 different tasks per message.', 'error');
+        } else if (xhr.responseText.includes('Invalid task reference')) {
+            window.showToast?.('A task reference is invalid. Select the task again using @.', 'error');
+        }
+    });
+    document.addEventListener('input', event => {
+        const input = event.target;
+        if (!input.matches(source)) return;
+        sync(input);
+        if (!event.isComposing && event.data?.endsWith('@')) openPicker(input);
+    });
+    function copyMentions(event) {
+        const sel = getSelection();
+        if (!event.clipboardData || !sel.rangeCount || event.defaultPrevented || sel.isCollapsed) return;
+        if (event.target.matches?.('textarea,input')) return;
+        const fragment = sel.getRangeAt(0).cloneContents();
+        if (!fragment.querySelector(badge)) return;
+        const input = event.type === 'cut' ? editorInput(event.target) : null;
+        if (event.type === 'cut' && (!input?.mentionEditor || input.disabled || input.readOnly)) return;
+        const cursor = input && selection(input.mentionEditor);
+        if (input && !cursor) return;
+        event.preventDefault();
+        event.clipboardData.setData('text/plain', sel.toString());
+        event.clipboardData.setData(clipboardType, serialize(fragment));
+        if (cursor) replace(input, ...cursor, '');
+    }
+    document.addEventListener('copy', copyMentions);
+    document.addEventListener('cut', copyMentions);
+    document.addEventListener('paste', event => {
+        const input = event.target;
+        if (!input.matches(source) || input.disabled || input.readOnly) return;
+        const text = event.clipboardData?.getData(clipboardType);
+        if (!text) return;
+        event.preventDefault();
+        event.stopPropagation();
+        replace(input, input.selectionStart, input.selectionEnd, text);
+    }, true);
+    document.addEventListener('click', event => {
+        const button = event.target.closest(badge);
+        if (!button || event.defaultPrevented) return;
+        const scope = button.closest('[data-task-thread-view],#task-thread-view,#chat-page-root, #pending-input-editor');
+        const project = scope?.querySelector(source)?.dataset.mentionProject || scope?.dataset.projectId || document.getElementById('project-selector')?.value;
+        if (!project) return;
+        event.preventDefault();
+        const prefix = project.match(/^r-[0-9a-f]{16}-/)?.[0] || '';
+        const id = button.dataset.taskMention;
+        window.openVibelyNavigate('/tasks/' + encodeURIComponent(id.startsWith(prefix) ? id : prefix + id) + '?project_id=' + encodeURIComponent(project));
+    });
+    window.ovTaskMentions = {render, sync, serialize, focus};
+})();

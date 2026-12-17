@@ -33,7 +33,6 @@ type projectionEntry struct {
 
 func cacheableProjection(read Read) bool {
 	return read.Page == nil && (read.Store == "Projects" && read.Method == "ListAPIProjects" ||
-		read.Store == "Executions" && read.Method == "ListLiveExecutions" ||
 		read.Store == "Alerts" && read.Method == "CountUnread")
 }
 

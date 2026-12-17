@@ -305,8 +305,9 @@
   outline-offset: 3px;
 }
 
-/* Reserve the label slot while the destination's selection is unknown. */
-.chat-model-select[data-model-skeleton] .chat-custom-select-label {
+/* Reserve the label slot while a composer control is loading. */
+.chat-model-select[data-model-skeleton] .chat-custom-select-label,
+.composer-action-skeleton {
   --shimmer-ink: var(--fallback-bc, oklch(var(--bc) / 1));
   --shimmer-base: color-mix(in srgb, var(--ov-text-muted, var(--shimmer-ink)) var(--shimmer-low, 30%), transparent);
   --shimmer-peak: color-mix(in srgb, var(--ov-text, var(--shimmer-ink)) var(--shimmer-high, 46%), transparent);
@@ -317,14 +318,16 @@
   color: transparent;
   background: linear-gradient(103deg, var(--shimmer-base) 25%, var(--shimmer-peak) 49%, var(--shimmer-base) 73%) 100% 0 / 240% 100%;
 }
-[data-theme="light"] .chat-model-select[data-model-skeleton] {
+[data-theme="light"] .chat-model-select[data-model-skeleton],
+[data-theme="light"] .composer-action-skeleton {
   --shimmer-low: 20%;
   --shimmer-high: 32%;
 }
 .chat-model-select[data-model-skeleton] svg { visibility: hidden; }
 @keyframes ov-model-shimmer { to { background-position: 0% 0; } }
 @media (prefers-reduced-motion: no-preference) {
-  .chat-model-select[data-model-skeleton] .chat-custom-select-label {
+  .chat-model-select[data-model-skeleton] .chat-custom-select-label,
+  .composer-action-skeleton {
     animation: ov-model-shimmer 1.75s ease-in-out infinite;
   }
 }

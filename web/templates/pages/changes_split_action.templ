@@ -25,10 +25,16 @@ templ changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, 
    if taskPR != nil {
     <a class={ "btn join-item btn-disabled", templ.KV("ov-changes-action-btn btn-sm", !composer), templ.KV("btn-ghost btn-xs h-6 min-h-0 text-xs font-normal px-2", composer) } data-linked-pr-action aria-disabled="true" tabindex="-1" href={ templ.SafeURL(taskPR.PRURL) } target="_blank" rel="noopener noreferrer">View PR #{ fmt.Sprint(taskPR.PRNumber) }</a>
    }
-   <button type="button" class={ "btn join-item", templ.KV("ov-changes-action-btn btn-sm", !composer), templ.KV("btn-ghost btn-xs h-6 min-h-0 text-xs font-normal px-2", composer) } data-changes-primary disabled aria-disabled="true" aria-busy="true" hidden?={ taskPR != nil }>Loading…</button>
+   <button type="button" class={ "btn join-item", templ.KV("ov-changes-action-btn btn-sm", !composer), templ.KV("btn-ghost btn-xs h-6 min-h-0 text-xs font-normal px-2", composer) } data-changes-primary disabled aria-disabled="true" aria-busy="true" hidden?={ taskPR != nil }>
+    if composer {
+     <span class="composer-action-skeleton" role="status" aria-label="Loading Git action"></span>
+    } else {
+     Loading…
+    }
+   </button>
    <button type="button" class={ "btn join-item", templ.KV("ov-changes-action-btn btn-sm", !composer), templ.KV("btn-ghost btn-xs h-6 min-h-0 text-xs font-normal px-2", composer) } data-changes-settings-toggle disabled popovertarget={ prefix + "-split-settings" } aria-label="Action settings" aria-expanded="false">
     if composer {
-     <svg class="flex-shrink-0 pointer-events-none" xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+     @components.ComposerActionChevron()
     } else {
     <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m6 9 6 6 6-6z"></path></svg>
     }
@@ -112,13 +118,27 @@ templ changesSplitActionScript() {
  (() => {
   if(window.ovChangesSplit){window.ovChangesSplit.init();return;}
   const states=new WeakMap();
-  function init(){document.querySelectorAll('[data-changes-split]').forEach(root=>{
+  // Only reuse text. Each new control must load its own permissions and targets.
+  const labels=window.ovComposerActionLabels ??= new Map();
+  function restoreLabel(button,id){
+   const label=labels.get(id);
+   if(!label||!button?.querySelector('.composer-action-skeleton'))return;
+   button.textContent=label;
+   button.removeAttribute('aria-label');
+  }
+  function init(){
+   document.querySelectorAll('[data-composer-changes-action] > button[aria-busy="true"]').forEach(button=>{
+    restoreLabel(button,button.closest('[data-task-change-activity]')?.dataset.taskId);
+   });
+   document.querySelectorAll('[data-changes-split]').forEach(root=>{
    if(states.has(root))return;
    const find=s=>root.querySelector(s),primary=find('[data-changes-primary]'),toggle=find('[data-changes-settings-toggle]'),panel=find('[data-changes-settings]');
    const repo=find('[data-changes-repo]'),branch=find('[data-changes-branch]'),localBranch=find('[data-changes-local-branch]'),method=find('[data-changes-method]'),error=find('[data-changes-error]'),saveState=find('[data-changes-save-state]'),more=find('[data-changes-more]'),retry=find('[data-changes-retry]');
    const endpoint='/tasks/'+encodeURIComponent(root.dataset.taskId)+'/worktree/';
    let settingsLoading=true,prefs=null,linkedTarget=null,choices=[],pending=Promise.resolve(),saveFailed=false,busy=false,saveCount=0,page=0,branchVersion=0,githubError='',localVersion=0,localChecked='',localLoading=false,mergeAllowed=false,rebaseAllowed=false;
    const linked=root.dataset.linkedPr==='true',canLocal=root.dataset.localAvailable==='true';
+   const composer=root.dataset.composerAction==='true';
+   if(composer&&!linked)restoreLabel(primary,root.dataset.taskId);
    function showError(message){error.textContent=message||'';error.hidden=!message;}
    function scopedURL(path){const url=new URL(path,location.origin);url.searchParams.set('project_id',root.dataset.projectId);return url.pathname+url.search;}
    async function request(url,options){const response=await fetch(scopedURL(url),{credentials:'same-origin',...options});if(!response.ok){let message='Request failed ('+response.status+')';try{const data=await response.json();message=data.message||message;}catch{}throw new Error(message);}return response.status===204?null:response.json();}
@@ -158,6 +178,10 @@ templ changesSplitActionScript() {
     const names={merge:'Merge',ff:'Fast-forward',rebase:'Rebase',squash:'Squash merge'};
     const destinations={merge:'Merge into ',ff:'Fast-forward ',rebase:'Rebase onto ',squash:'Squash merge into '};
     primary.textContent=pr?'Create PR':(names[prefs.method]||'Merge');
+    if(composer&&root.isConnected&&root.dataset.taskMerged!=='true'&&!saveFailed&&!saveCount){
+     labels.set(root.dataset.taskId,pr&&linked?view.textContent:primary.textContent);
+     if(labels.size>100)labels.delete(labels.keys().next().value);
+    }
     primary.title=pr?(choice?choice.name+':'+prefs.branch:'Select a PR destination'):(destinations[prefs.method]||'Merge into ')+prefs.local_branch;
     primary.setAttribute('aria-label',pr?primary.textContent+' ('+primary.title+')':primary.title);
     if(root.dataset.taskRunning==='true')primary.title='Wait for the task to finish before '+(pr?'creating a pull request.':'merging or rebasing.');
@@ -217,10 +241,11 @@ templ changesSplitActionScript() {
     if(prefs.repository&&!choices.some(c=>c.url===prefs.repository)){const option=document.createElement('option');option.value=prefs.repository;option.textContent=prefs.repository.replace(/^https:\/\//,'')+' · Unavailable';option.disabled=true;repo.append(option);}
     fill(localBranch,data.local_branches.map(name=>({value:name,label:name})));
     showError(prefs.mode==='pr'?githubError:'');retry.hidden=!githubError;settingsLoading=false;render();loadLocalEligibility();if(prefs.mode==='pr')loadBranches(true);
-   }catch(err){settingsLoading=false;setGroupDisabled(false);primary.disabled=true;root.dataset.primaryDisabled=String(!(linked&&linkedAction&&!linkedAction.hidden&&linkedAction.getAttribute('aria-disabled')!=='true'));primary.setAttribute('aria-disabled','true');primary.setAttribute('aria-busy','false');showError(err.message);primary.textContent='Action unavailable';retry.hidden=false;}}
+   }catch(err){settingsLoading=false;setGroupDisabled(false);primary.disabled=true;root.dataset.primaryDisabled=String(!(linked&&linkedAction&&!linkedAction.hidden&&linkedAction.getAttribute('aria-disabled')!=='true'));primary.setAttribute('aria-disabled','true');primary.setAttribute('aria-busy','false');showError(err.message);primary.textContent='Action unavailable';primary.setAttribute('aria-label','Action unavailable');retry.hidden=false;}}
    retry.addEventListener('click',load);state.load=load;load();
   });}
   function updateMergedActions(event){
+   if(event.type==='task-merged')labels.delete(event.detail.task_id);
    document.querySelectorAll('[data-changes-split]').forEach(root=>{
     if(root.dataset.taskId===event.detail.task_id)states.get(root)?.merged(event.type==='task-merged');
    });
