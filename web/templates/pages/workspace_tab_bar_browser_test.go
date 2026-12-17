@@ -286,7 +286,7 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	thirdStarted, thirdRelease := make(chan struct{}), make(chan struct{})
 	tasks := []models.Task{{ID: "left", ProjectID: "p1", Title: "Left conversation", Status: models.StatusCompleted, Category: models.CategoryActive}, {ID: "right", ProjectID: "p2", Title: "Right conversation", Status: models.StatusCompleted, Category: models.CategoryActive}, {ID: "third", ProjectID: "p2", Title: "Third conversation", Status: models.StatusCompleted, Category: models.CategoryActive}}
 	if deletedSide == "single-sidebar" {
-		saved = `{"version":1,"selected":"project:p1","tabs":[{"id":"project:p1","kind":"project","project_id":"p1"},{"id":"project:p2","kind":"project","project_id":"p2"},{"id":"task:left","kind":"task","tasks":[{"task_id":"left","project_id":"p1"}]}]}`
+		saved = `{"version":1,"selected":"project:p1","tabs":[{"id":"project:p1","kind":"project","project_id":"p1"},{"id":"project:p2","kind":"project","project_id":"p2"},{"id":"task:left","kind":"task","tasks":[{"task_id":"left","project_id":"p1"}]},{"id":"task:right","kind":"task","tasks":[{"task_id":"right","project_id":"p2"}]}]}`
 	}
 	if deletedSide == "split-sidebar" {
 		tasks[1].ProjectID, tasks[2].ProjectID = "p1", "p1"
@@ -540,6 +540,14 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.waitFor("task owner rows restored", `String(location.search.includes('project_id=p1') && !!document.querySelector('[data-task-list-row=left]') && !document.querySelector('[data-task-list-row=other]'))`, "true")
 			b.click(`[data-project-tab=p2]`)
 			b.waitFor("return to project two", other, "true")
+			b.click(`[data-workspace-tab="task:left"]`)
+			b.waitFor("left sidebar before closing", `String(!!document.querySelector('[data-task-list-row=left]') && !!document.querySelector('[data-task-pane][data-task-id=left]')?.offsetWidth)`, "true")
+			b.click(`[data-close-workspace-task=left]`)
+			b.waitFor("next task selected", `String(!!document.querySelector('[data-workspace-tab="task:right"][aria-selected=true]') && !!document.querySelector('[data-task-pane][data-task-id=right]')?.offsetWidth)`, "true")
+			if got := b.evaluate(`document.querySelector('#project-selector').value`); got != "p2" {
+				t.Fatalf("after closing left, right task sidebar still on %s", got)
+			}
+			b.waitFor("next task owner rows restored", `String(location.search.includes('project_id=p2') && !!document.querySelector('[data-task-list-row=other]') && !document.querySelector('[data-task-list-row=left]'))`, "true")
 			return
 		}
 		if deletedSide == "split-sidebar" {

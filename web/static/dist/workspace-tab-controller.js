@@ -235,7 +235,7 @@
             showAfterTabChange(!deletedTasks.has(taskID));
         }
         function showAfterTabChange(explicitClose = false) {
-            if (show(false)) return;
+            if (show(false, {followTask: explicitClose})) return;
             host?.retain(model.snapshot().tabs.flatMap(tab => (tab.tasks || []).map(ref => ref.task_id)));
             const projectID = options.project();
             const next = selected().project_id;
