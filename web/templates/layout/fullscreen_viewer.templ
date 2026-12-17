@@ -1,5 +1,7 @@
 package layout
 
+var fullscreenControllerOnce = templ.NewOnceHandle()
+
 // FullscreenViewer is the shared gallery frame for file previews and desktops.
 templ FullscreenViewer(attributes templ.Attributes) {
  <style>
@@ -19,6 +21,7 @@ templ FullscreenViewer(attributes templ.Attributes) {
    { children... }
   </div>
  </dialog>
+ @fullscreenControllerOnce.Once() {
  <script>
   if (!window.openVibelyBindFullscreenViewers) {
    window.openVibelyBindFullscreenViewers = function() {
@@ -36,8 +39,9 @@ templ FullscreenViewer(attributes templ.Attributes) {
     });
    };
   }
-  window.openVibelyBindFullscreenViewers();
  </script>
+ }
+ <script>window.openVibelyBindFullscreenViewers();</script>
 }
 
 templ FullscreenViewerHeader(closeAttributes templ.Attributes) {
