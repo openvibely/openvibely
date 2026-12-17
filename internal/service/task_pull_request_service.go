@@ -46,7 +46,6 @@ type OpenTaskPullRequestOptions struct {
 	Body                    string
 	Base                    string
 	Draft                   bool
-	CommitMessage           string
 	DiffSummary             string
 	IssueNumber             *int
 	IssueURL                string
@@ -426,10 +425,7 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		createReq.Head = headRepo.Owner + ":" + task.WorktreeBranch
 		createReq.HeadRepo = headRepo.Name
 	}
-	commitMessage := strings.TrimSpace(opts.CommitMessage)
-	if commitMessage == "" {
-		commitMessage = worktreeChangeSubject(task.WorktreePath, opts.DiffSummary)
-	}
+	commitMessage := worktreeChangeSubject(task.WorktreePath, opts.DiffSummary)
 	// A clean worktree can still have committed changes to publish against the base.
 	if commitMessage == "" {
 		title, _, _ := strings.Cut(strings.TrimSpace(createReq.Title), "\n")

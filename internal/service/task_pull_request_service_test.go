@@ -577,7 +577,7 @@ func TestTaskPullRequestServiceOpenForTaskFallbackRoundTripsGitSpecialPaths(t *t
 		},
 	}, prRepo).SetTaskCommitStatRepo(statRepo)
 
-	if _, err := svc.OpenForTask(ctx, project, task, OpenTaskPullRequestOptions{CommitMessage: "Publish special paths"}); err != nil {
+	if _, err := svc.OpenForTask(ctx, project, task, OpenTaskPullRequestOptions{}); err != nil {
 		t.Fatalf("OpenForTask: %v", err)
 	}
 	stats, err := storeEnv.Fixtures.ProducedCommitStats(ctx, project.ID, time.Now().UTC().Add(-time.Minute))
@@ -649,7 +649,7 @@ func TestTaskPullRequestServiceOpenForTaskRecordsPublishedCommitStat(t *testing.
 		},
 	}, prRepo).SetTaskCommitStatRepo(statRepo)
 
-	_, err := svc.OpenForTask(ctx, project, task, OpenTaskPullRequestOptions{CommitMessage: "Publish task stats"})
+	_, err := svc.OpenForTask(ctx, project, task, OpenTaskPullRequestOptions{DiffSummary: "Publish task stats"})
 	if err != nil {
 		t.Fatalf("OpenForTask: %v", err)
 	}
@@ -721,7 +721,7 @@ func TestTaskPullRequestServiceOpenForTaskRecordsPublishedUpdateCommitStat(t *te
 		},
 	}, prRepo).SetTaskCommitStatRepo(statRepo)
 
-	_, err := svc.OpenForTask(ctx, project, task, OpenTaskPullRequestOptions{CommitMessage: "Publish update stats"})
+	_, err := svc.OpenForTask(ctx, project, task, OpenTaskPullRequestOptions{DiffSummary: "Publish update stats"})
 	if err != nil {
 		t.Fatalf("OpenForTask: %v", err)
 	}
