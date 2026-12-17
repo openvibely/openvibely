@@ -260,8 +260,10 @@
     }
 
     function mentionProject(input) {
-        // New Task can change its destination without recreating the composer.
-        return input.form?.elements.namedItem('destination_project')?.value ?? input.dataset.mentionProject;
+        // Shared Chat and New Task can switch projects without replacing the composer.
+        if (input.dataset.mentionProject) return input.dataset.mentionProject;
+        const field = input.form?.querySelector('[data-project-input]')?.dataset.projectInput;
+        return field && document.getElementById(field)?.value;
     }
 
     function openPicker(input) {
@@ -292,7 +294,7 @@
             window.htmx?.trigger(search, 'htmx:abort');
             picker.close(root, false);
             delete root.mentionAnchor;
-            if (!input.isConnected || input.value !== initial) return;
+            if (!input.isConnected || input.value !== initial || mentionProject(input) !== project) return;
             if (insertion) {
                 const next = initial.charAt(start + 1);
                 // Reuse an existing space and keep punctuation against the badge.
