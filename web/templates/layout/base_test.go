@@ -656,8 +656,8 @@ if (code.includes('<a ') || !code.includes('&lt;')) throw new Error('Code exampl
 		strings.Contains(strconv.Quote(string(generated)), "Promise.resolve(window.codeRanges(text))") {
 		t.Fatal("large code-range worker failures must not synchronously scan the full document")
 	}
-	if !strings.Contains(strconv.Quote(string(generated)), "html.length - chunkStart > 128 * 1024") {
-		t.Fatal("large sanitized HTML must be parsed in bounded top-level chunks")
+	if !strings.Contains(strconv.Quote(string(generated)), "end - start > 128 * 1024") {
+		t.Fatal("large sanitized HTML must be parsed in bounded chunks")
 	}
 }
 

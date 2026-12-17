@@ -431,10 +431,38 @@
 					if (!html || typeof document === 'undefined' || !document.createElement) return Promise.resolve(null);
 					var template = document.createElement('template');
 					if (!template.content || !document.createTreeWalker) return Promise.resolve(window.sanitizeChatHTMLFragment(html));
-					// Split Marked's top-level blocks before parsing. If one block is itself
-					// enormous, return null so the caller can use the safe text fallback.
+					// Parse bounded chunks in inert templates. Oversized blocks fall back to
+					// text unless we can split them at complete list item boundaries.
 					var chunks = [];
-					var chunkStart = 0;
+					var chunkStart = 0, blockStart = 0;
+					var target = 32 * 1024;
+					function addChunk(start, end, parent) {
+						if (end - start > 128 * 1024) return false;
+						if (end > start) chunks.push({html: html.slice(start, end), parent: parent});
+						return true;
+					}
+					function splitList(start, end) {
+						// Only accept Marked's flat text lists. Nested markup, malformed
+						// boundaries and individual oversized items keep the safe fallback.
+						var opening = /^<(ul|ol)(?: start="(\d+)")?>\n/.exec(html.slice(start, end));
+						if (!opening) return false;
+						var closing = '</' + opening[1] + '>';
+						if (!html.endsWith(closing, end)) return false;
+						end -= closing.length;
+						var list = template.content.ownerDocument.createElement(opening[1]);
+						if (opening[2]) list.setAttribute('start', opening[2]);
+						start += opening[0].length - 1; // Keep the leading newline inside the list.
+						var item = /<li>[^<]*<\/li>\n/y;
+						item.lastIndex = start + 1;
+						while (item.lastIndex < end) {
+							if (!item.test(html)) return false;
+							if (item.lastIndex - start >= target) {
+								if (!addChunk(start, item.lastIndex, list)) return false;
+								start = item.lastIndex;
+							}
+						}
+						return item.lastIndex === end && addChunk(start, end, list);
+					}
 					var tagPattern = /<\/?([a-zA-Z][\w:-]*)(?:\s[^<>]*?)?\s*\/?>/g;
 					var voidTags = { AREA:1, BASE:1, BR:1, COL:1, EMBED:1, HR:1, IMG:1, INPUT:1, LINK:1, META:1, PARAM:1, SOURCE:1, TRACK:1, WBR:1 };
 					var depth = 0;
@@ -442,19 +470,28 @@
 					while ((tagMatch = tagPattern.exec(html)) !== null) {
 						var wholeTag = tagMatch[0];
 						var tagName = tagMatch[1].toUpperCase();
+						if (!depth) blockStart = tagMatch.index;
 						if (wholeTag.charAt(1) === '/') depth = Math.max(0, depth - 1);
 						else if (!voidTags[tagName] && wholeTag.substring(wholeTag.length - 2) !== '/>') depth++;
-						if (depth === 0 && tagPattern.lastIndex - chunkStart >= 32 * 1024) {
-							if (tagPattern.lastIndex - chunkStart > 128 * 1024) return Promise.resolve(null);
-							chunks.push(html.substring(chunkStart, tagPattern.lastIndex));
-							chunkStart = tagPattern.lastIndex;
+						if (depth === 0 && tagPattern.lastIndex - chunkStart >= target) {
+							var end = tagPattern.lastIndex;
+							if (!addChunk(chunkStart, end)) {
+								if (!addChunk(chunkStart, blockStart) || !splitList(blockStart, end)) return Promise.resolve(null);
+							}
+							chunkStart = end;
 						}
 					}
-					if (html.length - chunkStart > 128 * 1024) return Promise.resolve(null);
-					if (chunkStart < html.length) chunks.push(html.substring(chunkStart));
-					if (chunks.length === 0) chunks.push(html);
+					if (!addChunk(chunkStart, html.length)) return Promise.resolve(null);
 					var walker = null;
-					return new Promise(function(resolve) {
+					return new Promise(function(resolve, reject) {
+						// Yield between batches without the minimum delay for nested timers.
+						function schedule(batch) {
+							if (window.scheduler && typeof window.scheduler.postTask === 'function') {
+								window.scheduler.postTask(batch).catch(reject);
+							} else {
+								setTimeout(batch, 0);
+							}
+						}
 						var elements = [];
 						function collectBatch() {
 							if (cancelled && cancelled()) { resolve(null); return; }
@@ -465,11 +502,11 @@
 								elements.push(element);
 								processed++;
 								if (processed >= 256 || ((window.performance && performance.now ? performance.now() : Date.now()) - startedAt) >= 8) {
-									setTimeout(collectBatch, 0);
+									schedule(collectBatch);
 									return;
 								}
 							}
-							setTimeout(sanitizeBatch, 0);
+							schedule(sanitizeBatch);
 						}
 						var elementIndex = 0;
 						function sanitizeBatch() {
@@ -479,13 +516,13 @@
 							while (elementIndex < elements.length) {
 								var element = elements[elementIndex++];
 								processed++;
-								if (/^(?:SCRIPT|STYLE|IFRAME|OBJECT|EMBED|LINK|META|BASE|FORM|SVG|MATH)$/.test(element.tagName || '')) {
+								if (/^(?:SCRIPT|STYLE|IFRAME|OBJECT|EMBED|LINK|META|BASE|FORM|SVG|MATH)$/i.test(element.tagName || '')) {
 									element.remove();
 								} else {
 									window.sanitizeChatHTMLElement(element);
 								}
 								if (processed >= 256 || ((window.performance && performance.now ? performance.now() : Date.now()) - startedAt) >= 8) {
-									setTimeout(sanitizeBatch, 0);
+									schedule(sanitizeBatch);
 									return;
 								}
 							}
@@ -495,13 +532,15 @@
 						function parseBatch() {
 							if (cancelled && cancelled()) { resolve(null); return; }
 							var chunkTemplate = document.createElement('template');
-							chunkTemplate.innerHTML = chunks[parseIndex++];
-							template.content.appendChild(chunkTemplate.content);
-							if (parseIndex < chunks.length) { setTimeout(parseBatch, 0); return; }
+							var chunk = chunks[parseIndex++];
+							chunkTemplate.innerHTML = chunk.html;
+							if (chunk.parent && !chunk.parent.parentNode) template.content.appendChild(chunk.parent);
+							(chunk.parent || template.content).appendChild(chunkTemplate.content);
+							if (parseIndex < chunks.length) { schedule(parseBatch); return; }
 							walker = document.createTreeWalker(template.content, NodeFilter.SHOW_ELEMENT, null);
-							setTimeout(collectBatch, 0);
+							schedule(collectBatch);
 						}
-						setTimeout(parseBatch, 0);
+						schedule(parseBatch);
 					});
 				};
 				window.renderChatMarkdownLargeFallback = function(text) {
