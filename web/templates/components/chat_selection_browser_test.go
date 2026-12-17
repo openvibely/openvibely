@@ -72,7 +72,26 @@ func TestBrowserFunctional_VirtualSelectionPinsAndCopy(t *testing.T) {
  s.setBaseAndExtent(text(180),6,text(0),1);change();await jump(0);
  assert(s.anchorNode===text(180)&&s.focusNode===text(0)&&copy()===forward,'backward copy differs');
  s.removeAllRanges();change();await paint();assert(count(box)<20&&!rows[180].node.isConnected,'pins not released');
- await materializeVirtualChatRows(box);s.setBaseAndExtent(text(0),1,text(180),6);
+ // A partial selection can cross either transcript edge in either direction.
+ const title=document.createTextNode('Task title'),footer=document.createTextNode('Task footer');
+ box.before(title);box.after(footer);
+ const cross=async(a,b)=>{
+  s.setBaseAndExtent(a,2,b,4);change();await paint();
+  const mounted=count(box),saved=rows.filter(r=>r.node).length,value=copy();
+  assert(mounted<30&&count(box)===mounted&&rows.filter(r=>r.node).length===saved,'boundary copy retained rows');
+  assert(value.includes('Line 114 bold')&&!value.includes('SECRET')&&!value.includes('Line 500'),'incomplete or leaked boundary copy');
+  s.setBaseAndExtent(b,4,a,2);change();await paint();
+  assert(copy()===value&&count(sibling)===initial,'reverse boundary copy changed text or other pane');
+  s.removeAllRanges();change();await paint();return value;
+ };
+ const below=await cross(text(0),footer);
+ await jump(180);
+ const above=await cross(title,text(180));
+ await materializeVirtualChatRows(box);
+ s.setBaseAndExtent(title,2,text(180),4);assert(above===s.toString(),'title copy differs from native');
+ s.setBaseAndExtent(text(0),2,footer,4);assert(below===s.toString(),'footer copy differs from native');
+ title.remove();footer.remove();
+ s.setBaseAndExtent(text(0),1,text(180),6);
  assert(forward===s.toString(),'copy differs from native fully rendered selection');
  s.removeAllRanges();change();await paint();
  document.dispatchEvent(new KeyboardEvent('keydown',{key:'a',ctrlKey:true,bubbles:true}));

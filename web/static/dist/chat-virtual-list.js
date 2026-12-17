@@ -972,44 +972,50 @@
             list.schedule();
         });
     });
+    function fillCopyGaps(list, range, temporary) {
+        indexRows(list);
+        const gaps = Array.from(selectedRows(list.index, range)).filter(row => row.placeholder.isConnected);
+        if (!gaps.length) return;
+        batchRowChanges(list, () => {
+            for (const row of gaps) {
+                const fresh = row.lazy && !row.ready;
+                const node = fresh ? document.createElement('div') : row.node;
+                if (fresh) {
+                    node.dataset.chatLazyRow = row.index;
+                    node.style.display = 'flow-root';
+                }
+                row.placeholder.append(node);
+                temporary.push(node);
+                if (fresh) row.render(node, row.model, row.index, true);
+                window.syncToolDisclosures?.(node);
+                // Detached expanded activity rows can contain their own
+                // virtual owners, absent from the connected row index.
+                node.querySelectorAll('[data-chat-virtual-owner]').forEach(owner => {
+                    for (const child of owner._chatVirtualRows || []) {
+                        if (child.placeholder.isConnected) gaps.push(child);
+                    }
+                });
+            }
+        });
+    }
     document.addEventListener('copy', function (event) {
         const selection = window.getSelection();
         if (event.defaultPrevented || !event.clipboardData || !selection?.rangeCount || selection.isCollapsed ||
             event.target.closest?.('input, textarea, [contenteditable="true"]')) return;
         const range = selection.getRangeAt(0);
-        const root = range.commonAncestorContainer;
-        const list = lists.get((root.nodeType === Node.ELEMENT_NODE ? root : root.parentElement)?.closest(messagesSelector));
-        if (!list || !hasVisibleArea(list.messages)) return;
-        indexRows(list);
-        const gaps = Array.from(selectedRows(list.index, range)).filter(row => row.placeholder.isConnected);
-        if (!gaps.length) return; // Keep native rich copy for complete selections.
-
         // Fill only selected gaps for the synchronous clipboard event. Let the
         // browser serialize partial endpoints, block separators and white space
         // in their actual CSS context. Never copy raw segments or hidden output.
         const temporary = [];
         try {
-            batchRowChanges(list, () => {
-                for (const row of gaps) {
-                    const fresh = row.lazy && !row.ready;
-                    const node = fresh ? document.createElement('div') : row.node;
-                    if (fresh) {
-                        node.dataset.chatLazyRow = row.index;
-                        node.style.display = 'flow-root';
-                    }
-                    row.placeholder.append(node);
-                    temporary.push(node);
-                    if (fresh) row.render(node, row.model, row.index, true);
-                    window.syncToolDisclosures?.(node);
-                    // Detached expanded activity rows can contain their own
-                    // virtual owners, absent from the connected row index.
-                    node.querySelectorAll('[data-chat-virtual-owner]').forEach(owner => {
-                        for (const child of owner._chatVirtualRows || []) {
-                            if (child.placeholder.isConnected) gaps.push(child);
-                        }
-                    });
+            // The selection can start or end outside the transcript. Rebuild
+            // only the selected rows in each visible transcript it crosses.
+            for (const list of lists.values()) {
+                if (range.intersectsNode(list.messages) && hasVisibleArea(list.messages)) {
+                    fillCopyGaps(list, range, temporary);
                 }
-            });
+            }
+            if (!temporary.length) return; // Keep native rich copy for complete selections.
             event.clipboardData.setData('text/plain', selection.toString());
             event.preventDefault();
         } finally {
