@@ -256,6 +256,9 @@ func (h *Handler) executeRequestUserInputTool(ctx context.Context, params stream
 		},
 	})
 	answers, err := h.chatInputRequests.wait(ctx, pending.ID)
+	if err == context.DeadlineExceeded {
+		h.executionInputsChanged(pending.ExecID)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -470,13 +473,17 @@ func (h *Handler) persistChatInputRequest(ctx context.Context, req *chatInputReq
 			return err
 		}
 	}
-	return h.chatInputRequestRepo.Create(ctx, persistence.ChatInputRequestRecord{
+	err = h.chatInputRequestRepo.Create(ctx, persistence.ChatInputRequestRecord{
 		ID:            req.ID,
 		ProjectID:     req.ProjectID,
 		ExecutionID:   req.ExecID,
 		QuestionsJSON: string(questionsJSON),
 		ExpiresAt:     req.ExpiresAt,
 	})
+	if err == nil {
+		h.executionInputsChanged(req.ExecID)
+	}
+	return err
 }
 
 func (h *Handler) persistChatInputRequestResolution(ctx context.Context, id, projectID string, answers []chatInputRequestAnswer) error {
@@ -487,7 +494,10 @@ func (h *Handler) persistChatInputRequestResolution(ctx context.Context, id, pro
 	if err != nil {
 		return fmt.Errorf("encoding chat input request answers: %w", err)
 	}
-	_, err = h.chatInputRequestRepo.Resolve(ctx, id, projectID, string(answersJSON))
+	record, err := h.chatInputRequestRepo.Resolve(ctx, id, projectID, string(answersJSON))
+	if err == nil && record != nil {
+		h.executionInputsChanged(record.ExecutionID)
+	}
 	return err
 }
 
