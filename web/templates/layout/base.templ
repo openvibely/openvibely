@@ -277,6 +277,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
             <script src={ static.URL("task-pane-host.js") }></script>
             <script src={ static.URL("workspace-tabs.js") }></script>
             <script src={ static.URL("workspace-tab-controller.js") }></script>
+			<script src={ static.URL("task-mentions.js") }></script>
 			<script src={ static.URL("chat-input-requests.js") }></script>
             <script src={ static.URL("plugin-nav-overflow.js") }></script>
  <script src={ static.URL("page-chat.js") }></script>
@@ -322,6 +323,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
                     if (separator !== -1) message = message.slice(separator + 2);
                 }
                 preview.textContent = message.replace(/[\u2028\u2029]/g, ' ');
+                window.ovTaskMentions?.render(preview);
             };
 			window.editPendingThreadInput = async function(button) {
 				if (document.getElementById('pending-input-editor') || window._pendingInputEditorOpening) return;
@@ -450,6 +452,10 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 				dialog.innerHTML = '<form class="modal-box"><button type="button" class="btn btn-circle btn-ghost btn-xs ov-modal-close" data-tooltip-disabled data-pending-editor-close aria-label="Close pending message editor"><svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"></path></svg></button><h3 id="pending-input-editor-title" class="font-semibold text-lg mb-4 pr-10">Edit pending message</h3><textarea class="textarea textarea-bordered w-full h-48" aria-label="Message" required></textarea><p role="alert" class="text-error text-sm"></p><div class="modal-action"><button type="button" class="btn btn-ghost" data-cancel>Cancel</button><button type="submit" class="btn btn-primary">Save</button></div></form>';
 				var textarea = dialog.querySelector('textarea');
 				textarea.value = held.content;
+                if (window.ovTaskMentions) {
+                    textarea.dataset.mentionProject = row.closest('form')?.querySelector('[name="_project_id"]')?.value || projectID;
+                    window.ovTaskMentions.sync(textarea);
+                }
 				var saving = false;
 				var outsidePress = false;
 				function outsideEditor(event) {
@@ -557,7 +563,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 				};
 				document.body.appendChild(dialog);
 				dialog.showModal();
-				textarea.focus();
+				(textarea.mentionEditor || textarea).focus();
 			};
 			</script>
 			<script src={ static.URL("vendor/idiomorph-ext.min.js") }></script>
@@ -651,6 +657,10 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 				</script>
 			}
 			<style>
+                [data-task-mention] { display:inline-block; max-width:100%; vertical-align:middle; overflow-wrap:anywhere; color:oklch(var(--p)); background:oklch(var(--p)/.12); border-radius:5px; padding:2px 4px; font-weight:500; cursor:pointer; line-height:1.35; }
+                [data-task-mention]:hover { text-decoration:underline; }
+                textarea[data-mention-source] { display:none !important; }
+                .ov-mention-editor { white-space:pre-wrap; overflow-wrap:anywhere; overflow-y:auto; min-height:4.265625rem; max-height:min(11.375rem,35vh); outline:none; }
                 /* OV uses opposite logo fills on light and dark surfaces. */
                 .ov-provider-icon-light { display: none; }
                 .ov-provider-icon-dark { display: inline; }
@@ -1697,9 +1707,13 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 				#main-content .focused-settings { width: 100%; max-width: 760px; margin-inline: auto; padding-block: clamp(24px, 4vh, 56px) 40px; }
 				#main-content .focused-settings > h1, #main-content .focused-settings > .appearance-header h2 { font-size: 18px; font-weight: 500; margin: 0 0 24px; }
 				#main-content .focused-settings > .appearance-header h2 { margin: 0; }
-				#main-content[data-page-loading] { display: flex; align-items: center; justify-content: center; }
+				[data-task-split-divider] { position:relative; z-index:30; flex:0 0 12px; cursor:col-resize; touch-action:none; user-select:none; outline:none; }
+				[data-task-split-divider]::after { content:""; position:absolute; inset:0 5px; background:currentColor; opacity:0; transition:opacity .12s; pointer-events:none; }
+				[data-task-split-divider]:is(:hover,:focus-visible,[data-resizing])::after { opacity:.3; }
+				.task-pane-loading { height: 100%; }
+				#main-content[data-page-loading], .task-pane-loading { display: flex; align-items: center; justify-content: center; }
 				#main-content[data-page-loading] > * { display: none !important; }
-				#main-content[data-page-loading]::after { content: ""; width: 20px; height: 20px; border-radius: 9999px; border: 2px solid oklch(var(--bc) / .5); border-right-color: transparent; animation: ov-page-spin .7s linear infinite; }
+				#main-content[data-page-loading]::after, .task-pane-loading::after { content: ""; width: 20px; height: 20px; border-radius: 9999px; border: 2px solid oklch(var(--bc) / .5); border-right-color: transparent; animation: ov-page-spin .7s linear infinite; }
 				@keyframes ov-page-spin { to { transform: rotate(360deg); } }
 				#main-content [data-page-header] { min-height: 48px; padding-top: 8px; padding-bottom: 8px; margin-bottom: 0; align-items: center; }
 				#main-content [data-page-header] h2 { display: flex; align-items: center; min-height: 32px; }
@@ -3702,7 +3716,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-shell-frame] .desktop-project-tab [role="tab"][aria-selected="true"]::before { display: none !important; }
 				html[data-shell-frame]:not([data-tab-style="attached"]) .desktop-project-tab [role="tab"],
 				html[data-shell-frame]:not([data-tab-style="attached"]) .desktop-project-tab:not([data-selected="true"]):hover [role="tab"] { padding: 0 40px 1px 16px; border: 0; border-radius: inherit; }
-				html[data-shell-frame]:not([data-tab-style="attached"]) .desktop-project-tab [data-close-project],
+				html[data-shell-frame]:not([data-tab-style="attached"]) .desktop-project-tab :is([data-close-project],[data-close-workspace-task]),
 				html[data-shell-frame]:not([data-tab-style="attached"]) .desktop-project-tab:not([data-selected="true"])::after { top: 50%; }
 				html[data-shell-frame] #desktop-project-titlebar #project-selector-trigger { transform: none; }
 				html[data-shell-frame] .desktop-project-tab[data-selected="true"] { outline: 1px solid var(--ov-surface-layered-border, transparent); outline-offset: -1px; }
@@ -3722,7 +3736,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-shell-frame][data-tab-style="attached"] .desktop-project-tab:not([data-selected="true"]) [role="tab"] { height: calc(100% - 4px); align-self: flex-start; padding-bottom: 6px; }
 				html[data-shell-frame][data-tab-style="attached"] #desktop-project-tabs .desktop-project-tab:not([data-selected="true"]):hover [role="tab"] { height: 35px; width: calc(100% - 4px); align-self: flex-start; margin: -0.5px 2px 0; border: 0; padding: 0 38px 0 14px; border-radius: 999px; }
 				html[data-shell-frame][data-tab-style="attached"] #desktop-project-tabs .desktop-project-tab:not([data-selected="true"])[style*="--attached-tab-hover-clip"]:hover [role="tab"] { border-radius: 0; clip-path: var(--attached-tab-hover-clip); }
-				html[data-shell-frame][data-tab-style="attached"] .desktop-project-tab [data-close-project],
+				html[data-shell-frame][data-tab-style="attached"] .desktop-project-tab :is([data-close-project],[data-close-workspace-task]),
 				html[data-shell-frame][data-tab-style="attached"] .desktop-project-tab:not([data-selected="true"])::after { top: calc(50% - 5px); }
 
 				#plugin-frame { border-radius: 28px 28px 0 0; }
@@ -3739,7 +3753,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-shell-frame] [data-side-panel-divider]::after { left: 0; }
 				html[data-shell-frame] [data-side-panel] { right: var(--shell-gap); bottom: var(--shell-gap); background-color: var(--shell-page) !important; border-color: oklch(var(--bc) / .08); }
 				html[data-shell-frame] [data-side-panel][data-overlay="true"] { inset: var(--side-panel-top, 0px) var(--shell-gap) var(--shell-gap) auto; width: calc(100% - var(--rail-width) - var(--shell-gap)); }
-				html[data-shell-frame] [data-side-panel-root][data-inspector-docked="true"] { padding-right: calc(var(--side-panel-reserved-width) + var(--shell-gap)); }
+				html[data-shell-frame] [data-side-panel-root][data-inspector-docked="true"]:not([data-task-pane-group] *) { padding-right: calc(var(--side-panel-reserved-width) + var(--shell-gap)); }
 				html[data-shell-frame] :is(#task-detail-content,[id^=task-detail-content--])[data-inspector-overlay="true"] :is(#task-details-opener,[id^=task-details-opener--]) { right: var(--shell-gap); }
 				html[data-surface-step] .chat-bubble-user-msg,
 				html[data-surface-step] .chat-bubble-assistant-msg { --chat-user-bg: var(--shell-card); background-color: var(--shell-card) !important; }
@@ -7465,6 +7479,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 			</script>
 		@ImageGallery()
  @FileViewer()
+        @templateui.TaskMentionPicker()
         @templateui.Tooltips()
 		@TaskCardActionsScript()
 		</body>

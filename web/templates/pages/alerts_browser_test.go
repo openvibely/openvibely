@@ -1245,7 +1245,9 @@ func testPublicationReview(t *testing.T, decision models.AlertDecisionState) {
 	}))
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL+"/alerts?project_id=project", "publication-review", func(b *composerFocusCDP) {
-		b.waitFor("alerts", `String(!!document.querySelector('[data-alert-id=review] details'))`, "true")
+		// The native details control works before HTMX initializes at DOMContentLoaded.
+		// Wait for initialization before testing the alertUpdate request lifecycle.
+		b.waitFor("alerts initialized", `String(document.readyState==='complete' && !!document.querySelector('[data-alert-id=review] details'))`, "true")
 		b.click(`[data-alert-id=review] details summary`)
 		b.waitFor("review details", `document.querySelector('[data-alert-detail-loaded] pre')?.textContent || ''`, draft.Body)
 		for _, width := range []int{1280, 375} {
@@ -1257,7 +1259,14 @@ func testPublicationReview(t *testing.T, decision models.AlertDecisionState) {
 		openEditor := func() {
 			if decision == models.AlertDecisionApproved {
 				// Open in the same JS turn as the refresh request, before its response can swap the list.
-				b.evaluate(`document.body.addEventListener('htmx:afterRequest',()=>window.refreshFinished=true,{once:true});
+				b.evaluate(`window.refreshFinished=false;
+                    document.body.addEventListener('htmx:afterRequest',function finished(e){
+                        // alertUpdate also refreshes the unread badge. Only the list request
+                        // completing proves its in-flight response was deferred by the editor.
+                        if(e.detail.target!==window.liveTarget)return;
+                        window.refreshFinished=true;
+                        document.body.removeEventListener('htmx:afterRequest',finished);
+                    });
                     htmx.trigger(document.body,'alertUpdate'); document.querySelector('[data-alert-detail-loaded] details summary').click();'opened'`)
 				b.waitFor("in-flight request completed", `String(window.refreshFinished && window.liveRequests===1 && window.liveTarget.isConnected)`, "true")
 				b.evaluate(`window.liveRequests=0;'reset'`)

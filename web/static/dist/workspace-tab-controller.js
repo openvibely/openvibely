@@ -176,9 +176,18 @@
             return shown;
         }
         function writeTabHistory(entry, views, push) {
-            // Restore the shell first: the browsing project need not own either pane.
+            // A same-project split has a single sidebar destination. Preserve an
+            // existing aggregate list that already includes both conversations.
+            let scope = select.value;
+            if (entry.kind === 'split') {
+                const [left, right] = entry.tasks;
+                if (left.project_id === right.project_id && !window.openVibelyProjectInScope(left.project_id, scope)) {
+                    const project = window.openVibelyProjectPage(window.openVibelyProjectTab(left.project_id));
+                    if (Array.from(select.options).some(option => option.value === project)) scope = project;
+                }
+            }
             const url = new URL('/tasks', location.origin);
-            url.searchParams.set('project_id', select.value); // browsing context; each pane carries its actual owner
+            url.searchParams.set('project_id', scope);
             url.searchParams.set('workspace_tab', entry.id);
             const focused = entry.tasks.find(ref => ref.task_id === entry.focused_task_id) || entry.tasks[0];
             url.searchParams.set('workspace_task', focused.task_id);
@@ -193,6 +202,10 @@
             delete historyState.workspaceTabs;
             if (push && !restoring && location.pathname + location.search !== url.pathname + url.search) history.pushState(historyState, '', url);
             else history.replaceState(historyState, '', url);
+            if (scope !== select.value) {
+                window.openVibelyRestoreWorkspaceProject();
+                window.dispatchEvent(new CustomEvent('openvibely-task-tabs-restored'));
+            }
             sync();
             return true;
         }
@@ -344,25 +357,30 @@
         }
         let dropPreview = null;
         function clearDropPreview() { dropPreview?.remove(); dropPreview = null; }
+        function splitPlacement(target, x) {
+            const root = Array.from(document.querySelectorAll('#main-content [data-task-workspace-root]')).find(node => node.dataset.taskId === target.task_id && !node.closest('[hidden], [inert]'));
+            if (!root) return null;
+            // Measure the conversation without the docked Details panel.
+            const {top, height} = root.getBoundingClientRect();
+            const area = (root.querySelector('[id^="task-workspaces"]') || root).getBoundingClientRect();
+            const width = area.width / 2;
+            const side = x < area.left + width ? 'left' : 'right';
+            return {side, top, height, width, left: side === 'left' ? area.left : area.left + width};
+        }
         function previewDrop(task, x, y, destination) {
             const hit = document.elementFromPoint(x, y);
             const target = destination === undefined ? currentConversation() : destination;
             if (!task || !target || staleDragRef(task) || staleDragRef(target) || task.task_id === target.task_id || !hit?.closest('#main-content') || model.owner(target.task_id)?.kind === 'split') { clearDropPreview(); return; }
-            const root = Array.from(document.querySelectorAll('#main-content [data-task-workspace-root]')).find(node => node.dataset.taskId === target.task_id && !node.closest('[hidden], [inert]'));
-            if (!root) { clearDropPreview(); return; }
-            const rect = root.getBoundingClientRect();
+            const rect = splitPlacement(target, x);
+            if (!rect) { clearDropPreview(); return; }
             if (!dropPreview) {
                 dropPreview = document.createElement('div');
-                dropPreview.setAttribute('data-task-split-preview', '');
                 dropPreview.setAttribute('aria-hidden', 'true');
-
-                const label = document.createElement('span');
-                label.className = 'badge badge-primary';
-                label.textContent = 'Release to split view';
-                dropPreview.append(label);
+                dropPreview.style.cssText = 'position:fixed;pointer-events:none;z-index:999;border-radius:16px;background:color-mix(in srgb,var(--color-primary,#818cf8) 16%,transparent)';
                 document.body.append(dropPreview);
             }
-            dropPreview.style.cssText = 'position:fixed;pointer-events:none;z-index:999;border:2px solid var(--color-primary,#818cf8);border-radius:16px;background:rgba(129,140,248,.08);display:flex;align-items:center;justify-content:center;left:'+rect.left+'px;top:'+rect.top+'px;width:'+rect.width+'px;height:'+rect.height+'px';
+            dropPreview.dataset.taskSplitPreview = rect.side;
+            Object.assign(dropPreview.style, {left: rect.left+'px', top: rect.top+'px', width: rect.width+'px', height: rect.height+'px'});
         }
         function drop(task, x, y, destination) {
             const hit = document.elementFromPoint(x, y);
@@ -373,7 +391,7 @@
             else if (hit.closest('#main-content')) {
                 const target = destination === undefined ? currentConversation() : destination;
                 if (target && staleDragRef(target)) return false;
-                accepted = target ? model.combine(task, target) : model.openTask(task);
+                accepted = target ? model.combine(task, target, splitPlacement(target, x)?.side) : model.openTask(task);
             }
             if (accepted) show(false);
             return accepted;

@@ -162,9 +162,22 @@ refreshes.clear();connections.right.onopen();'resume right'`)
 		// Hold the initially selected pane's HTTP response while the other pane
 		// becomes interactive. Completing the request must respect later intent.
 		for _, action := range []string{"unchanged", "composer", "toggle"} {
-			b.evaluate(`localStorage.removeItem('task-inspector-open-left');localStorage.removeItem('task-inspector-open-right');window.originalFetch=window.fetch;window.leftResponseReady=false;window.leftGate=new Promise(resolve=>window.releaseLeft=resolve);window.fetch=async function(input,options){const response=await originalFetch(input,options);if(new URL(input,location.href).pathname==='/tasks/left'){leftResponseReady=true;await leftGate;}return response;};window.loadingHost=openVibelyTaskPaneHost.create(document.getElementById('pane-host'));loadingHost.show({id:'delayed-pair',tasks:[{task_id:'left',project_id:'project-left'},{task_id:'right',project_id:'project-right'}],focused_task_id:'left'},{left:'details',right:'chat'});'loading'`)
+			b.evaluate(`localStorage.removeItem('task-inspector-open-left');localStorage.removeItem('task-inspector-open-right');window.originalFetch=window.fetch;window.leftResponseReady=false;window.leftGate=new Promise(resolve=>window.releaseLeft=resolve);window.fetch=async function(input,options){const response=await originalFetch(input,options);if(new URL(input,location.href).pathname==='/tasks/left'){leftResponseReady=true;await leftGate;}return response;};window.loadingHost=openVibelyTaskPaneHost.create(document.getElementById('pane-host'));loadingHost.show({id:'delayed-pair',tasks:[{task_id:'left',project_id:'project-left'},{task_id:'right',project_id:'project-right'}],focused_task_id:'left'},{left:'details',right:'chat'});
+window.initialDividerOpacity=getComputedStyle(document.querySelector('[data-task-split-divider]'),'::after').opacity;'loading'`)
+			if got := b.evaluate(`initialDividerOpacity`); got != "0" {
+				t.Fatalf("divider opacity before either pane loads = %s, want 0", got)
+			}
 			b.waitFor("right ready while left response held", `String(leftResponseReady && !!document.querySelector('[data-task-id=right][data-task-workspace-root]') && !document.querySelector('[data-task-id=left][data-task-workspace-root]'))`, "true")
 			b.evaluate(`window.readyRight=document.querySelector('[data-task-id=right][data-task-workspace-root]');'ready'`)
+			if got := b.evaluate(`String((()=>{
+ const slot=document.querySelector('[data-task-pane-slot=left]'), loader=slot.querySelector('[role=status]');
+ if(!loader || slot.textContent.trim() || readyRight.closest('[aria-busy=true]')) return false;
+ const style=getComputedStyle(loader), ring=getComputedStyle(loader,'::after');
+ return loader.offsetHeight===slot.clientHeight && style.justifyContent==='center' && style.alignItems==='center' &&
+  ring.width==='20px' && ring.height==='20px' && ring.animationName==='ov-page-spin';
+})())`); got != "true" {
+				t.Fatal("expected only the loading pane to show the centered page spinner")
+			}
 			switch action {
 			case "composer":
 				b.evaluate(`taskPaneElement(readyRight,'task-message-input').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));taskPaneElement(readyRight,'task-message-input').focus();'selected right'`)
@@ -220,7 +233,11 @@ right.querySelector('[data-task-change-activity]').hidden=false;'show right summ
 		b.waitFor("focus respects closed inspector", `String(control(left,'task-details-panel').hidden && control(right,'task-details-panel').hidden)`, "true")
 		b.evaluate(`control(left,'task-message-input').value='left draft';control(right,'task-message-input').value='right draft';control(right,'task-message-input').focus();sharedToggle().click();right.querySelector('[data-tab=schedules]').click();'schedules'`)
 		b.waitFor("inspector navigation stays within its owner", `String(!control(right,'tab-schedules').classList.contains('hidden') && control(left,'task-message-input').value==='left draft' && control(right,'task-message-input').value==='right draft')`, "true")
-		b.evaluate(`window.originalLeft=left;host.show({tasks:[pair.tasks[1]]});host.show(pair);'restored'`)
+		b.evaluate(`window.originalLeft=left;window.splitHandle=document.querySelector('[data-task-split-divider]');
+splitHandle.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft'}));
+host.show({tasks:[pair.tasks[1]]});window.singleWithoutDivider=!splitHandle.isConnected;host.show(pair);'restored'`)
+		b.waitFor("only the pair restores its resized divider", `String(singleWithoutDivider && splitHandle.isConnected && splitHandle.getAttribute('aria-valuenow')==='45' && left.offsetWidth<right.offsetWidth)`, "true")
+		b.evaluate(`splitHandle.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));'reset split'`)
 		b.waitFor("selection restores the mounted draft without reloading", `String(document.querySelector('[data-task-pane][data-task-id=left]')===originalLeft && control(left,'task-message-input').value==='left draft')`, "true")
 		b.evaluate(`host.show({tasks:[pair.tasks[0]]});if(control(left,'task-details-panel').hidden)control(left,'task-details-opener').click();'left preference'`)
 		b.waitFor("single task toggle persists its own preference", `String(localStorage.getItem('task-inspector-open-left')==='true' && !control(left,'task-details-panel').hidden)`, "true")

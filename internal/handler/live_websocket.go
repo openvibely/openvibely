@@ -404,6 +404,9 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				subscription.stop()
 				delete(subscriptions, id)
 				writeFrame(liveFrame{ID: id, Event: "error", Data: "access blocked"})
+			} else if cmd.LocalOnly && cmd.ProjectID == models.AllProjectsID {
+				// An existing run can become visible without a new start event.
+				writeFrame(liveFrame{ID: id, Event: "execution_change"})
 			} else if cmd.changed != nil {
 				cmd.invalidateTasks("task_access")
 			}
@@ -449,7 +452,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 		go h.pushTaskCatalog(catalogCtx, catalog, changed, &pickerOrder, send)
 	}
 	catalogChanged, catalogRevision := h.providerCatalogWatch()
-	writeFrame(liveFrame{Event: "ready", Data: map[string]string{"task_catalog": "1", "chat_snapshots": "1", "task_questions": "1", "version": h.buildIdentity.Version, "machine_type": machinetype.Local(), "provider_catalog_revision": catalogRevision}})
+	writeFrame(liveFrame{Event: "ready", Data: map[string]string{"execution_discovery": "1", "task_catalog": "1", "chat_snapshots": "1", "task_questions": "1", "version": h.buildIdentity.Version, "machine_type": machinetype.Local(), "provider_catalog_revision": catalogRevision}})
 	for {
 		select {
 		case <-ctx.Done():
@@ -590,11 +593,26 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 			if _, exists := subscriptions[cmd.ID]; exists {
 				continue
 			}
+			if cmd.Op == "execution_discovery" {
+				duplicate := false
+				for _, sub := range subscriptions {
+					if sub.command.Op == cmd.Op {
+						duplicate = true
+						break
+					}
+				}
+				if duplicate {
+					writeFrame(liveFrame{ID: cmd.ID, Event: "error", Data: "already discovering executions"})
+					continue
+				}
+				cmd.ProjectID = models.AllProjectsID
+				cmd.changed = make(chan struct{}, 1)
+			}
 			if len(subscriptions) >= limits.SubscriptionsPerConnection {
 				writeFrame(liveFrame{ID: cmd.ID, Event: "error", Data: "subscription limit reached"})
 				continue
 			}
-			if cmd.Op != "execution" && cmd.Op != "live" && cmd.Op != "computer" && cmd.Op != "account_usage" && cmd.Op != "page" && !cmd.oneShotRead() {
+			if cmd.Op != "execution" && cmd.Op != "live" && cmd.Op != "execution_discovery" && cmd.Op != "computer" && cmd.Op != "account_usage" && cmd.Op != "page" && !cmd.oneShotRead() {
 				return nil
 			}
 			if !authorized() {
@@ -693,6 +711,8 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 					} else {
 						emit(liveFrame{Event: "done", Data: result})
 					}
+				} else if cmd.Op == "execution_discovery" {
+					h.streamDiscovery(subctx, cmd, emit)
 				} else if cmd.Op == "execution" {
 					h.streamExecution(subctx, cmd, emit)
 				} else if cmd.Op == "page" {
@@ -810,6 +830,9 @@ func (h *Handler) liveSubscriptionAllowed(ctx context.Context, cmd liveCommand) 
 func (h *Handler) admitLiveSubscription(ctx context.Context, cmd *liveCommand) bool {
 	if cmd.TaskOnly && (cmd.Op != "live" || cmd.TaskID == "" || cmd.TaskState || cmd.LocalOnly) {
 		return false
+	}
+	if cmd.Op == "execution_discovery" {
+		return h.execRepo != nil && cmd.TaskID == "" && !cmd.LocalOnly
 	}
 	if cmd.Op == "account_usage" {
 		if h.organizationSvc == nil {
@@ -1145,6 +1168,10 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 				continue
 			}
 			if hubInputs && ev.ProjectID != models.AllProjectsID && ev.Type != events.ChatUserInputRequested && ev.Type != events.ChatUserInputResolved {
+				// Let peers discover project chats without forwarding their transcript.
+				if ev.ChangesExecutions() && !send(liveFrame{Event: "execution_change", Data: events.ChatEvent{ProjectID: ev.ProjectID}}) {
+					return
+				}
 				continue
 			}
 			if models.IsSharedProjectID(cmd.ProjectID) && !members[ev.ProjectID] {
@@ -1323,37 +1350,6 @@ func clampOffsetToUTF8Boundary(offset int, s string) int {
 		offset--
 	}
 	return offset
-}
-
-// RunningExecutions uses the same instance-wide session authentication as the
-// WebSocket. Subscription authorization still checks each execution's project.
-func (h *Handler) RunningExecutions(c echo.Context) error {
-	ctx := c.Request().Context()
-	items, err := h.execRepo.ListLiveExecutions(ctx)
-	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, "Could not list running executions")
-	}
-	items = append(items, h.remoteLiveExecutions(ctx)...)
-	if h.projectAccessSvc != nil {
-		visible := items[:0]
-		allowed := map[string]bool{}
-		for _, item := range items {
-			ok, checked := allowed[item.ProjectID]
-			if _, remote := remoteid.ServerOf(item.ProjectID); remote {
-				ok, checked = true, true
-			}
-			if !checked {
-				ok = h.projectAccessSvc.Require(ctx, item.ProjectID, authz.View) == nil
-				allowed[item.ProjectID] = ok
-			}
-			if ok {
-				visible = append(visible, item)
-			}
-		}
-		items = visible
-	}
-	c.Response().Header().Set("Cache-Control", "no-store")
-	return c.JSON(http.StatusOK, items)
 }
 
 // relayExecution streams a remote execution over the server's hub socket. If

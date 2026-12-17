@@ -45,6 +45,10 @@ func TestBrowserFunctional_WorkspaceTabProjectClose(t *testing.T) {
 	}
 }
 
+func TestBrowserFunctional_WorkspaceTabSplitSidebar(t *testing.T) {
+	runWorkspaceTabBar(t, "split-sidebar")
+}
+
 func TestBrowserFunctional_WorkspaceTabFailedSwitch(t *testing.T) {
 	runWorkspaceTabBar(t, "failed-switch")
 }
@@ -53,12 +57,67 @@ func TestBrowserFunctional_WorkspaceTabComputerPermission(t *testing.T) {
 	runWorkspaceTabBar(t, "computer-permission")
 }
 
+func TestBrowserFunctional_WorkspaceTabDropLeft(t *testing.T) {
+	runWorkspaceTabBar(t, "drop-left")
+}
+
 func TestBrowserFunctional_WorkspaceTabBar(t *testing.T) { runWorkspaceTabBar(t, "") }
 
 func TestBrowserFunctional_WorkspaceTabWebLaunch(t *testing.T) {
 	for _, mode := range []string{"web-project", "web-search", "web-filter", "web-tab"} {
 		t.Run(mode, func(t *testing.T) { runWorkspaceTabBar(t, mode) })
 	}
+}
+
+func checkSplitLayout(t *testing.T, b *composerFocusCDP) {
+	t.Helper()
+	b.evaluate(`window.splitBar=document.querySelector('[data-task-split-divider]');
+window.splitWidths=()=>Array.from(document.querySelectorAll('[data-task-pane]'),pane=>pane.querySelector('textarea[name=message]').getBoundingClientRect().width);
+window.equalSplit=()=>{const [a,b]=splitWidths();return a>300 && Math.abs(a-b)<2};
+window.tabTextTop=el=>{const range=document.createRange();range.selectNodeContents(el);return range.getBoundingClientRect().top};'ready'`)
+	b.waitFor("split labels align with project labels", `String(document.querySelectorAll('.workspace-paired-tab span').length===2 && [...document.querySelectorAll('.workspace-paired-tab span')].every(span=>Math.abs(tabTextTop(span)-tabTextTop(document.querySelector('[data-project-tab]')))<2))`, "true")
+	b.waitFor("equal composers before Details", `String(equalSplit())`, "true")
+	b.click(`[data-task-group-toggle]`)
+	b.waitFor("Details reserves space only once", `String(document.documentElement.hasAttribute('data-shell-frame') && !!document.querySelector('[data-side-panel]:not([hidden])') && equalSplit())`, "true")
+	var center struct{ X, Y float64 }
+	if err := json.Unmarshal([]byte(b.evaluate(`JSON.stringify((()=>{const r=splitBar.getBoundingClientRect();return {X:r.x+r.width/2,Y:r.y+r.height/2}})())`)), &center); err != nil {
+		t.Fatal(err)
+	}
+	mouse := func(kind string, dx, buttons int) {
+		b.call("Input.dispatchMouseEvent", map[string]any{"type": kind, "x": center.X + float64(dx), "y": center.Y, "button": "left", "buttons": buttons, "clickCount": 1}, nil)
+	}
+	mouse("mouseMoved", 0, 0)
+	b.waitFor("divider appears on hover", `String(Number(getComputedStyle(splitBar,'::after').opacity)>0)`, "true")
+	mouse("mousePressed", 0, 1)
+	mouse("mouseMoved", 80, 1)
+	mouse("mouseReleased", 80, 0)
+	b.waitFor("drag widens left conversation", `String(splitWidths()[0]-splitWidths()[1]>140)`, "true")
+	b.evaluate(`window.slotWidths=()=>[splitBar.previousElementSibling,splitBar.nextElementSibling].map(el=>el.getBoundingClientRect().width);
+window.sendFits=()=>[splitBar.previousElementSibling,splitBar.nextElementSibling].every(slot=>{
+ const button=slot.querySelector('.chat-send-button');
+ const row=slot.querySelector('[data-composer-options]').parentElement;
+ return button.getBoundingClientRect().right<=row.getBoundingClientRect().right+1;
+});'ready'`)
+	mouse("mousePressed", 80, 1)
+	mouse("mouseMoved", 400, 1)
+	mouse("mouseReleased", 400, 0)
+	b.waitFor("drag stops at right minimum", `String(Math.abs(slotWidths()[1]-320)<1 && sendFits())`, "true")
+	b.evaluate(`splitBar.dispatchEvent(new KeyboardEvent('keydown',{key:'Home'}));'left limit'`)
+	b.waitFor("keyboard respects left minimum", `String(Math.abs(slotWidths()[0]-320)<1 && sendFits())`, "true")
+	resize := func(width int) {
+		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": 1000, "deviceScaleFactor": 1, "mobile": false}, nil)
+	}
+	resize(1280)
+	b.waitFor("Details shrinks before either conversation", `String(document.querySelector('[data-side-panel]:not([hidden])').offsetWidth<420 && slotWidths().every(w=>w>=319.99) && sendFits())`, "true")
+	resize(1100)
+	b.waitFor("narrow workspace divides remaining width equally", `String(slotWidths()[0]<320 && Math.abs(slotWidths()[0]-slotWidths()[1])<1 && sendFits())`, "true")
+	resize(1800)
+	b.waitFor("wide workspace restores the chosen split", `String(slotWidths()[1]>slotWidths()[0] && document.querySelector('[data-side-panel]:not([hidden])').offsetWidth===420)`, "true")
+	b.evaluate(`splitBar.dispatchEvent(new KeyboardEvent('keydown',{key:'End'}));'right limit'`)
+	b.click(`[data-task-group-toggle]`)
+	b.waitFor("closing Details preserves resize", `String(!document.querySelector('[data-side-panel]:not([hidden])') && splitWidths()[0]>splitWidths()[1])`, "true")
+	b.evaluate(`splitBar.dispatchEvent(new MouseEvent('dblclick'));'reset'`)
+	b.waitFor("double click restores equal widths", `String(equalSplit())`, "true")
 }
 
 func TestBrowserFunctional_WorkspaceTabDesktopLaunch(t *testing.T) {
@@ -222,6 +281,10 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	retired := false
 	thirdStarted, thirdRelease := make(chan struct{}), make(chan struct{})
 	tasks := []models.Task{{ID: "left", ProjectID: "p1", Title: "Left conversation", Status: models.StatusCompleted, Category: models.CategoryActive}, {ID: "right", ProjectID: "p2", Title: "Right conversation", Status: models.StatusCompleted, Category: models.CategoryActive}, {ID: "third", ProjectID: "p2", Title: "Third conversation", Status: models.StatusCompleted, Category: models.CategoryActive}}
+	if deletedSide == "split-sidebar" {
+		tasks[1].ProjectID, tasks[2].ProjectID = "p1", "p1"
+		saved = `{"version":1,"selected":"project:p1","tabs":[{"id":"project:p1","kind":"project","project_id":"p1"},{"id":"project:p2","kind":"project","project_id":"p2"},{"id":"task:left","kind":"split","focused_task_id":"right","tasks":[{"task_id":"left","project_id":"p1"},{"task_id":"right","project_id":"p1"}]}]}`
+	}
 	external := strings.HasPrefix(deletedSide, "external-")
 	settingsMove := strings.HasPrefix(deletedSide, "settings-move")
 	notifyMove := make(chan struct{})
@@ -330,7 +393,12 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			return
 		}
 		if r.URL.Path == "/tasks/sidebar" {
-			if err := layout.TaskListPanelContent("p1", layout.TaskListGroups(tasks)).Render(r.Context(), w); err != nil {
+			project, rows := "p1", tasks
+			if deletedSide == "split-sidebar" && r.URL.Query().Get("project_id") == "p2" {
+				project = "p2"
+				rows = []models.Task{{ID: "other", ProjectID: "p2", Title: "Other project", Category: models.CategoryActive, Status: models.StatusCompleted}}
+			}
+			if err := layout.TaskListPanelContent(project, layout.TaskListGroups(rows)).Render(r.Context(), w); err != nil {
 				t.Error(err)
 			}
 			return
@@ -453,6 +521,56 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	runComposerFocusCDP(t, chrome, server.URL+startURL, "workspace-tab-bar", func(b *composerFocusCDP) {
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1800, "height": 1000, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.waitFor("sidebar and typed strip ready", `String(!!window.openVibelyTaskTabs && document.querySelectorAll('[data-task-list-row]').length===3)`, "true")
+		if deletedSide == "split-sidebar" {
+			b.click(`[data-workspace-tab="task:left"]`)
+			b.waitFor("split in project one", `String(document.querySelectorAll('[data-task-pane]').length===2)`, "true")
+			b.evaluate(`sessionStorage.setItem('openvibely.project-location.p2','/tasks?project_id=p2');document.querySelector('[data-project-tab=p2]').click();'switch'`)
+			b.waitFor("project two list", `String(!!document.querySelector('[data-project-page]') && !!document.querySelector('[data-task-list-row=other]'))`, "true")
+			b.evaluate(`document.querySelector('[data-close-project=p1]').click();'close background project'`)
+			b.waitFor("project one closed", `String(!document.querySelector('[data-project-tab=p1]'))`, "true")
+			b.click(`[data-workspace-tab="task:left"]`)
+			b.waitFor("split restored", `String(document.querySelectorAll('[data-task-pane]').length===2)`, "true")
+			if got := b.evaluate(`document.querySelector('#project-selector').value`); got != "p1" {
+				t.Fatalf("split sidebar still on %s", got)
+			}
+			b.waitFor("split project rows restored", `String(location.search.includes('project_id=p1') && !!document.querySelector('[data-task-list-row=right]') && !document.querySelector('[data-task-list-row=other]'))`, "true")
+			assertClosed := func() {
+				t.Helper()
+				if b.evaluate(`String(!!document.querySelector('[data-project-tab=p1]') || openVibelyTaskTabs.snapshot().tabs.some(t=>t.id==='project:p1'))`) != "false" {
+					t.Fatal("restoring the split sidebar reopened project one")
+				}
+			}
+			assertClosed()
+			b.evaluate(`history.back();'back'`)
+			b.waitFor("back restores project two", `String(!!document.querySelector('[data-project-page]') && !!document.querySelector('[data-task-list-row=other]'))`, "true")
+			b.evaluate(`history.forward();'forward'`)
+			b.waitFor("forward restores the split and its list", `String(document.querySelectorAll('[data-task-pane]').length===2 && !!document.querySelector('[data-task-list-row=right]') && !document.querySelector('[data-task-list-row=other]'))`, "true")
+			assertClosed()
+			for _, page := range []struct{ name, link, content string }{
+				{"ordinary task", "[data-task-list-row=third]", "#task-detail-content[data-task-id=third]"},
+				{"Tasks list", `a[data-nav-base="/tasks"]`, "[data-project-page]"},
+				{"Analytics", `a[data-nav-base="/analytics"]`, "[data-project-page]"},
+			} {
+				b.evaluate(fmt.Sprintf(`document.querySelector(%q).click();'open project page'`, page.link))
+				b.waitFor(page.name+" selects its reopened project", fmt.Sprintf(`String(!!document.querySelector(%q) && !!document.querySelector('[data-project-tab=p1][aria-selected=true]') && openVibelyTaskTabs.snapshot().selected==='project:p1')`, page.content), "true")
+				b.evaluate(`document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',metaKey:true,shiftKey:true,bubbles:true}));'previous tab'`)
+				b.waitFor("keyboard returns to intact split", `String(!!document.querySelector('[data-workspace-tab="task:left"][aria-selected=true]') && document.querySelectorAll('[data-task-pane]').length===2)`, "true")
+				b.evaluate(`document.querySelector('[data-close-project=p1]').click();'close project again'`)
+				b.waitFor("project closed again", `String(!document.querySelector('[data-project-tab=p1]'))`, "true")
+			}
+			require.Eventually(t, func() bool {
+				mu.Lock()
+				defer mu.Unlock()
+				return len(pinned) == 1 && pinned[0] == "p2" && strings.Contains(saved, `"selected":"task:left"`) && !strings.Contains(saved, `"id":"project:p1"`)
+			}, 5*time.Second, 20*time.Millisecond, "split should stay selected with only project two pinned")
+			b.evaluate(`window.beforeSplitReload=true;'ready'`)
+			b.reload()
+			b.waitFor("split and sidebar after refresh", `String(!window.beforeSplitReload && document.querySelectorAll('[data-task-pane]').length===2 && !!document.querySelector('[data-task-list-row=right]'))`, "true")
+			assertClosed()
+			b.evaluate(`document.querySelector('[data-project-selector-option][data-project-id=p1]').click();'reopen project'`)
+			b.waitFor("explicit project selection reopens tab", `String(!!document.querySelector('[data-project-tab=p1]'))`, "true")
+			return
+		}
 		if fromSettings {
 			expected := "/analytics"
 			b.evaluate(`localStorage.setItem('openvibely.lastSettingsSection','/themes#themes');'ready'`)
@@ -481,6 +599,9 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 				b.waitFor("explicit Tasks links keep their list and filters", `String(!!document.querySelector('[data-project-page]') && !!document.querySelector('[data-workspace-tab]') && openVibelyTaskTabs.snapshot().selected==='project:p1' && !new URLSearchParams(location.search).has('workspace_tab') && [...new URLSearchParams(`+fmt.Sprintf("%q", strings.TrimPrefix(startURL, "/tasks?"))+`)].every(([key,value])=>new URLSearchParams(location.search).get(key)===value))`, "true")
 			case "desktop-split", "web-tab":
 				b.waitFor("restore selected split and focus", `String(document.querySelectorAll('[data-task-pane]').length===2 && new URLSearchParams(location.search).get('workspace_task')==='right')`, "true")
+				if deletedSide == "desktop-split" {
+					checkSplitLayout(t, b)
+				}
 			case "desktop-single":
 				b.waitFor("restore selected task", `String(!!document.querySelector('[data-task-pane][data-task-id=left]') && new URLSearchParams(location.search).get('workspace_task')==='left')`, "true")
 			default:
@@ -528,6 +649,11 @@ window.tabVisible=id=>{
 		drag := func(source, target string, cancel ...bool) {
 			t.Helper()
 			from, to := point(source), point(target)
+			if target == "#main-content" && deletedSide != "drop-left" {
+				if err := json.Unmarshal([]byte(b.evaluate(`String(document.querySelector('#main-content').getBoundingClientRect().right-60)`)), &to.X); err != nil {
+					t.Fatal(err)
+				}
+			}
 			beforeSelection := b.evaluate(`window.openVibelyTaskTabs.snapshot().selected`)
 			beforeConversation := b.evaluate(`JSON.stringify(window.openVibelyTaskTabs.currentConversation())`)
 			floating := b.evaluate(`String(!!document.querySelector(`+fmt.Sprintf("%q", source)+`)?.dataset.workspaceTab && !!window.openVibelyTaskTabs.task(document.querySelector(`+fmt.Sprintf("%q", source)+`).dataset.workspaceTab))`) == "true"
@@ -546,9 +672,30 @@ window.tabVisible=id=>{
 			}
 			if floating && target == "#main-content" {
 				b.waitFor("floating tab and split preview", `String(!!document.querySelector('[data-task-tab-drag-ghost]') && !!document.querySelector('[data-task-split-preview]'))`, "true")
+				if got := b.evaluate(`String((()=>{
+ const root=document.documentElement, style=root.getAttribute('data-tab-style');
+ const ghost=document.querySelector('[data-task-tab-drag-ghost]');
+ try {
+  return ['attached','detached'].every(mode=>{
+   root.setAttribute('data-tab-style',mode);
+   return getComputedStyle(ghost,'::after').content==='none';
+  });
+ } finally {
+  if(style===null) root.removeAttribute('data-tab-style'); else root.setAttribute('data-tab-style',style);
+ }
+})())`); got != "true" {
+					t.Fatal("floating task tab carried the tab strip separator")
+				}
 				if got := b.evaluate(`JSON.stringify(window.openVibelyTaskTabs.currentConversation())`); got != beforeConversation {
 					t.Fatalf("drag replaced destination: %s -> %s", beforeConversation, got)
 				}
+				b.waitFor("right half highlighted", `String(!!document.querySelector('[data-task-split-preview=right]'))`, "true")
+				b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": point(target).X, "y": to.Y, "buttons": 1}, nil)
+				b.waitFor("crossing center highlights only the left half", `String((()=>{
+ const preview=document.querySelector('[data-task-split-preview=left]')?.getBoundingClientRect();
+ const area=document.querySelector('[data-task-pane-slot]:not([hidden]) [id^=task-workspaces]').getBoundingClientRect();
+ return preview && Math.abs(preview.left-area.left)<1 && Math.abs(preview.width-area.width/2)<1;
+})())`, "true")
 				// Returning to the strip resumes horizontal dragging, then leaving
 				// again must recreate the preview without selecting the source.
 				b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": from.X, "y": from.Y, "buttons": 1}, nil)
@@ -919,6 +1066,19 @@ openVibelyLive.computer=(project,task,...args)=>{
 		drag(`[data-task-list-row=left]`, `#main-content`)
 		b.waitFor("drop on board explicitly opens a task tab", `String(document.querySelectorAll('[data-workspace-tab]').length===1 && !!document.querySelector('[data-task-pane][data-task-id=left]'))`, "true")
 		b.waitFor("single task controller ready", `String(!!window.taskWorkspaceFor(document.querySelector('[data-task-pane]')))`, "true")
+		if deletedSide == "drop-left" {
+			drag(`[data-task-list-row=right]`, `#main-content`)
+			b.waitFor("sidebar drop opens on the left", `String([...document.querySelectorAll('[data-task-pane-slot]')].map(el=>el.dataset.taskPaneSlot).join(',')==='right,left' && openVibelyTaskTabs.snapshot().tabs.some(t=>t.kind==='split' && t.focused_task_id==='right' && t.tasks[0].task_id==='right'))`, "true")
+			require.Eventually(t, func() bool {
+				mu.Lock()
+				defer mu.Unlock()
+				return strings.Contains(saved, `"split"`) && strings.Index(saved, `"task_id":"right"`) < strings.Index(saved, `"task_id":"left"`)
+			}, 5*time.Second, 20*time.Millisecond, "left drop order saved")
+			b.evaluate(`window.beforeDropReload=true;'ready'`)
+			b.reload()
+			b.waitFor("left drop order restored", `String(!window.beforeDropReload && [...document.querySelectorAll('[data-task-pane-slot]')].map(el=>el.dataset.taskPaneSlot).join(',')==='right,left')`, "true")
+			return
+		}
 		if strings.HasPrefix(deletedSide, "return-") {
 			drag(`[data-task-list-row=right]`, `#desktop-project-tabs`)
 			b.waitFor("right loaded", `String(!!document.querySelector('[data-task-pane][data-task-id=right]'))`, "true")
@@ -1470,7 +1630,7 @@ lastVisited(movedInput);'previous task'`)
 		}
 		return
 	}
-	if deletedSide != "" && !strings.HasPrefix(deletedSide, "return-") && deletedSide != "tasks-link" && deletedSide != "computer-permission" && deletedSide != "explorer" && deletedSide != "settings" {
+	if deletedSide != "" && deletedSide != "drop-left" && deletedSide != "split-sidebar" && !strings.HasPrefix(deletedSide, "return-") && deletedSide != "tasks-link" && deletedSide != "computer-permission" && deletedSide != "explorer" && deletedSide != "settings" {
 		if deletedSide == "hidden" {
 			deletedSide = "left"
 		}

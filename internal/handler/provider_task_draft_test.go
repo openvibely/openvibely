@@ -270,7 +270,7 @@ func TestTaskDetailsReplacesUnavailableModelInChrome(t *testing.T) {
   added.dataset.value='new-model';
   added.dataset.pickerName='New model';
   catalog.appendChild(added);
-  document.dispatchEvent(new CustomEvent('openvibely:task-catalog',{detail:{server:'',user:document.documentElement.dataset.preferenceUserId,options:'{}',selected:'default',html:catalog.innerHTML}}));
+  document.dispatchEvent(new CustomEvent('openvibely:task-catalog',{detail:{server:'',user:document.documentElement.dataset.preferenceUserId,options:'{}',selected:'default',current_id:'` + personal + `',html:catalog.innerHTML}}));
  };
  window.taskWorkspace.openPanel('details');
  document.querySelector('[data-detail-editor="prompt"]').click();
@@ -444,18 +444,22 @@ func TestTaskDraftLiveCatalogRetainsFollowUpModelInChrome(t *testing.T) {
  if ('`+scenario+`'==='during refresh') {
    // Hold the initial lookup until discovery removes a previously visible child.
    const watch=window.watchTaskCatalog;
-   window.watchTaskCatalog=async request=>{
+   let initial;
+   window.watchTaskCatalog=async (...args)=>{
      window.watchTaskCatalog=watch;
-     const snapshot=watch(request);
+     initial=watch(...args);
      await new Promise(done=>document.addEventListener('openvibely:task-catalog',function changed({detail}){
        if (!detail.html?.includes('replacement')) return;
        document.removeEventListener('openvibely:task-catalog',changed);
        done();
      }));
-     return snapshot;
+     return initial;
    };
    p.form.dispatchEvent(new Event('composer-destination-catalog-updated'));
    assert(p.disabled,'destination did not refresh');
+   // Ensure the first snapshot predates discovery even on a slow runner.
+   const before=await initial;
+   assert(!before.html.includes('replacement'),'initial catalog already refreshed');
  }
  assert((await fetch('/test/discovery',{method:'POST'})).ok,'discovery failed');
  await wait(()=>![...child.options].some(o=>o.value===work && !o.hidden));

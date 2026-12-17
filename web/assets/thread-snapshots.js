@@ -5,7 +5,7 @@
     if (window.openVibelyThreadCache) return;
     const pages = new Map(), runs = new Map(), prompts = new Map();
     // Only identifiers are kept for evicted active work; discovery must not
-    // reload its output until the user opens it again. Reconcile on each scan.
+    // reload its output until the user opens it again. Reconcile on inventory changes.
     const suppressedThreads = new Set(), suppressedExecutions = new Set();
     const ttl = 30 * 60 * 1000, maxBytes = 64 * 1024 * 1024, maxThreads = 20;
     const encoder = new TextEncoder();
@@ -132,12 +132,6 @@
         });
         function finish(type, event) {
             if (!current()) return;
-            // The transport's per-connection limit is backpressure, not an
-            // execution failure. Discovery retries once capacity is available.
-            if (type === 'error' && event.data === 'subscription limit reached') {
-                run.stream = null;
-                return;
-            }
             if (type === 'error' && /^(execution not found|subscription denied|access blocked)$/.test(event.data)) {
                 window.releaseToolOutputState?.(run.id);
                 run.output = ''; run.offset = 0; run.version++;
@@ -293,47 +287,64 @@
             bytes -= g.bytes; count--;
         });
     }
-    async function discover() {
-        if (discovery || stopped) return;
-        const controller = new AbortController();
-        discovery = controller;
-        const deadline = setTimeout(() => controller.abort(), 10000);
-        try {
-            const response = await fetch('/events/running-executions', {signal: controller.signal, cache: 'no-store'});
-            if (discovery !== controller || stopped) return;
-            if (response.status === 401 || response.status === 403) { clear(); return; }
-            if (!response.ok) return;
-            const active = await response.json();
-            if (discovery !== controller || stopped || !Array.isArray(active)) return;
-            const keys = new Set(), threads = new Set();
-            active.forEach(item => {
-                if (!item.id || !item.project_id || !item.task_id) return;
-                const key = runKey(item.project_id, item.id);
-                keys.add(key);
-                // Update previously opened records before admitting/pruning any
-                // older discoveries, even if their DOM lacked a timestamp.
-                const run = runs.get(key), timestamp = executionTime(item.started_at);
-                if (run && timestamp) run.startedAt = timestamp;
-                const order = historyOrder(item.history_order);
-                if (run && order) run.historyOrder = order;
-                threads.add(threadKey(item.project_id, item.category === 'chat' ? 'chat' : item.task_id));
-            });
-            suppressedExecutions.forEach(key => { if (!keys.has(key)) suppressedExecutions.delete(key); });
-            suppressedThreads.forEach(key => { if (!threads.has(key)) suppressedThreads.delete(key); });
-            suppressedThreads.delete(displayedThread());
-            active.forEach(item => {
-                if (!item.id || !item.project_id || !item.task_id) return;
-                const task = item.category === 'chat' ? 'chat' : item.task_id;
-                const bounded = Array.from(document.querySelectorAll('[data-output-window]')).some(node => node.dataset.execId === item.id && node.dataset.outputWindow.includes(':live-'));
-                if (bounded) { suppressReplay(item.id, item.project_id); return; }
-                if (suppressedThreads.has(threadKey(item.project_id, task)) || suppressedExecutions.has(runKey(item.project_id, item.id))) return;
-                ensure(item.id, item.project_id, task, '', item.started_at, item.history_order);
-                sweep();
-            });
-            // Absence is not completion: final bytes arrive on the execution stream.
-            runs.forEach(run => { if (run.live && !run.stream) start(run); });
-        } catch (_) { /* Reconcile on the next tick or reconnect. */ }
-        finally { clearTimeout(deadline); if (discovery === controller) discovery = null; }
+    function discover(active, server = '') {
+        if (stopped || !Array.isArray(active)) return;
+        const keys = new Set(), threads = new Set();
+        active.forEach(item => {
+            if (!item.id || !item.project_id || !item.task_id) return;
+            const key = runKey(item.project_id, item.id);
+            keys.add(key);
+            // Update previously opened records before admitting/pruning any
+            // older discoveries, even if their DOM lacked a timestamp.
+            const run = runs.get(key), timestamp = executionTime(item.started_at);
+            if (run && timestamp) run.startedAt = timestamp;
+            const order = historyOrder(item.history_order);
+            if (run && order) run.historyOrder = order;
+            threads.add(threadKey(item.project_id, item.category === 'chat' ? 'chat' : item.task_id));
+        });
+        // A local snapshot says nothing about evicted runs on a slower peer.
+        const belongsHere = key => (/^r-([a-f0-9]{16})-/i.exec(JSON.parse(key)[0])?.[1] || '') === server;
+        suppressedExecutions.forEach(key => { if (!keys.has(key) && belongsHere(key)) suppressedExecutions.delete(key); });
+        suppressedThreads.forEach(key => { if (!threads.has(key) && belongsHere(key)) suppressedThreads.delete(key); });
+        suppressedThreads.delete(displayedThread());
+        active.forEach(item => {
+            if (!item.id || !item.project_id || !item.task_id) return;
+            const task = item.category === 'chat' ? 'chat' : item.task_id;
+            const bounded = Array.from(document.querySelectorAll('[data-output-window]')).some(node => node.dataset.execId === item.id && node.dataset.outputWindow.includes(':live-'));
+            if (bounded) { suppressReplay(item.id, item.project_id); return; }
+            if (suppressedThreads.has(threadKey(item.project_id, task)) || suppressedExecutions.has(runKey(item.project_id, item.id))) return;
+            ensure(item.id, item.project_id, task, '', item.started_at, item.history_order);
+            sweep();
+        });
+    }
+    function connectDiscovery() {
+        if (stopped || discovery || !window.openVibelyLive?.executionDiscovery) return;
+        // IDs from a peer already include the server prefix. Each source sends
+        // an initial inventory, then only additions, changes and removals.
+        const sources = new Map();
+        const feed = window.openVibelyLive.runningExecutions({
+            onopen() { sources.clear(); },
+            listeners: {
+                running_executions(event) {
+                    if (discovery !== feed) return;
+                    const delta = JSON.parse(event.data);
+                    if (!Array.isArray(delta?.items)) return;
+                    const server = delta.server || '';
+                    const active = sources.get(server) || new Map();
+                    delta.removed?.forEach(id => active.delete(id));
+                    delta.items.forEach(item => active.set(item.id, item));
+                    if (active.size) sources.set(server, active);
+                    else sources.delete(server);
+                    discover(Array.from(active.values()), server);
+                },
+                error() { if (discovery === feed) clear(); }
+            }
+        });
+        discovery = feed;
+    }
+    function disconnectDiscovery() {
+        discovery?.close();
+        discovery = null;
     }
     function clearChat(project) {
         const key = threadKey(project, 'chat');
@@ -341,9 +352,7 @@
         runs.forEach(run => { if (group(run) === key) discard(run); });
     }
     function clear() {
-        // Ignore late responses as well as aborting fetch: a response body may
-        // already be buffered, and a new discovery may start before it settles.
-        discovery?.abort(); discovery = null;
+        disconnectDiscovery();
         runs.forEach(run => { run.stream?.close(); run.views.forEach(view => { view.closed = true; view.readyState = 2; }); });
         runs.clear(); pages.clear();
         prompts.forEach(entry => entry.controller.abort()); prompts.clear();
@@ -355,11 +364,10 @@
         source: key => runs.get(key), suppressReplay, clearChat, clear};
     document.addEventListener('htmx:afterSwap', scheduleSweep);
     document.addEventListener('htmx:historyRestore', scheduleSweep);
-    window.addEventListener('live-transport-connected', discover);
-    window.addEventListener('sse-task-event', event => {
-        if (/execution|status|input_applied/.test(event.detail?.type || '')) discover();
-    });
-    const interval = setInterval(() => { sweep(); discover(); }, 5000);
-    window.addEventListener('pagehide', () => { stopped = true; discovery?.abort(); clearInterval(interval); clear(); });
+    window.addEventListener('live-transport-connected', connectDiscovery);
+    window.addEventListener('live-transport-disconnected', disconnectDiscovery);
+    // Local expiry only. Network discovery is driven entirely by the socket.
+    const interval = setInterval(sweep, 60000);
+    window.addEventListener('pagehide', () => { stopped = true; clearInterval(interval); clear(); });
     window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 })();

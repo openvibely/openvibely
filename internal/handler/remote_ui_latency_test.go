@@ -98,7 +98,6 @@ func TestLocalUIPagesDoNotWaitForUnresponsiveRemote(t *testing.T) {
 		"/tasks/" + task.ID + "/changes?project_id=" + workspace,
 		"/chat/input-requests?project_id=" + local.ID,
 		"/alerts/unread-count?project_id=" + workspace,
-		"/events/running-executions",
 	}
 	for _, endpoint := range endpoints {
 		t.Run(endpoint, func(t *testing.T) {
