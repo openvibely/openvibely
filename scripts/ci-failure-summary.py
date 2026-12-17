@@ -34,7 +34,7 @@ def summarize(lines, max_chars):
             out.append("[truncated]")
 
     for raw in lines:
-        line = TIMESTAMP.sub("", raw.rstrip("\n"))
+        line = TIMESTAMP.sub("", raw.rstrip("\r\n"))
         if NOISE.search(line):
             continue
         tail.append(line)
