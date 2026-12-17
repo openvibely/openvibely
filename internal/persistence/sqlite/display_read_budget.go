@@ -81,25 +81,28 @@ func readIndexedDisplayTail(ctx context.Context, tx sqlExecutor, id string, befo
 	// their parsing context until safe stream boundaries are available.
 	var complete sql.NullString
 	queryHead := `SELECT CASE WHEN display_digest IS NOT NULL THEN hex(display_digest) ELSE 'seq-'||COALESCE((SELECT MAX(sequence) FROM conversation_items WHERE execution_id=executions.id AND lane='display'),0) END,
-      CASE WHEN (?=0 AND COALESCE((SELECT end_bytes FROM execution_display_groups WHERE execution_id=executions.id ORDER BY first_position DESC,first_item DESC LIMIT 1),0)+COALESCE((SELECT end_offset FROM execution_stream_text WHERE execution_id=executions.id ORDER BY end_offset DESC LIMIT 1),0)<=?) THEN ` + displayOutputSQL + ` END,
-      COALESCE((SELECT end_bytes FROM execution_display_groups WHERE execution_id=executions.id ORDER BY first_position DESC,first_item DESC LIMIT 1),0)+COALESCE((SELECT end_offset FROM execution_stream_text WHERE execution_id=executions.id ORDER BY end_offset DESC LIMIT 1),0),
-      CASE WHEN ?=0 THEN COALESCE((SELECT content FROM execution_display_plans WHERE execution_id=executions.id),'') ELSE '' END
-      FROM executions WHERE id=?`
-	if err := tx.QueryRowContext(ctx, queryHead, before, budget, before, id).Scan(&result.Revision, &complete, &result.EndOffset, &result.Plan); err != nil {
+      CASE WHEN ?2=0 AND ` + structuredSizeSQL + `+` + streamSizeSQL + `<=?3 THEN ` + displayOutputSQL + ` END,
+      ` + displaySizesSQL + `,
+      CASE WHEN ?2=0 THEN COALESCE((SELECT content FROM execution_display_plans WHERE execution_id=executions.id),'') ELSE '' END
+      FROM executions WHERE id=?1`
+	var structured, raw int64
+	if err := tx.QueryRowContext(ctx, queryHead, id, before, budget).Scan(&result.Revision, &complete, &structured, &raw, &result.Plan); err != nil {
 		return result, err
 	}
+	result.EndOffset = structured + raw
 	if complete.Valid {
 		result.Text = complete.String
 		return result, nil
 	}
-	if before <= 0 {
-		handled, err := readStreamDisplayTail(ctx, tx, id, before, budget, &result)
-		if err != nil || handled {
-			return result, err
-		}
-		if before == -1 {
-			before = 0
-		}
+	if before < 0 && raw == 0 {
+		return result, sql.ErrNoRows
+	}
+	if before == -1 {
+		// The raw suffix is exhausted. Continue with the newest structured group.
+		before = 0
+	} else if before <= 0 && raw > 0 {
+		err := readStreamDisplayTail(ctx, tx, id, before, structured, raw, budget, &result)
+		return result, err
 	}
 
 	// The write path records safe tool-group boundaries. Seek those boundaries
@@ -150,14 +153,13 @@ func readIndexedDisplayTail(ctx context.Context, tx sqlExecutor, id string, befo
 	if count == 0 {
 		return result, nil
 	}
-	q = `SELECT head.sequence,` + displayItemTextSQL + ` FROM conversation_items head JOIN conversation_items base ON base.sequence=COALESCE(NULLIF(head.snapshot_sequence,0),head.sequence)
- WHERE head.execution_id=? AND head.generation=0 AND head.lane='display' AND head.is_current=1 AND head.operation!='remove' AND (head.position,head.item_id)>=(?,?)`
+	q = `SELECT head.sequence,` + displayPartsSQL
 	args = []any{id, firstPos, firstItem}
 	if before != 0 {
 		q += ` AND (head.position,head.item_id)<(?,?)`
 		args = append(args, beforePos, beforeItem)
 	}
-	q += ` ORDER BY head.position,head.item_id`
+	q += displayOrderSQL
 	rows, err = tx.QueryContext(ctx, q, args...)
 	if err != nil {
 		return result, err
