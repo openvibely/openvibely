@@ -1,8 +1,11 @@
 package components
 
+var taskPaneDOMScriptOnce = templ.NewOnceHandle()
+
 // TaskPaneDOMScript resolves semantic controls within an owning task transcript.
 // Legacy single-view pages and explicit panes share the same controller code.
 templ TaskPaneDOMScript() {
+ @taskPaneDOMScriptOnce.Once() {
  <script>
  window.taskPaneElement = function(source, role) {
   if (!source) return null;
@@ -18,4 +21,5 @@ templ TaskPaneDOMScript() {
   return view.querySelector('[id="' + CSS.escape(id) + '"]') || view.querySelector('[id="' + CSS.escape(role) + '"]');
  };
  </script>
+ }
 }

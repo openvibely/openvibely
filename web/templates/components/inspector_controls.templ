@@ -78,7 +78,10 @@ templ InspectorPicker(id string, actions ...templ.Component) {
  </div>
 }
 
+var inspectorPickerScriptOnce = templ.NewOnceHandle()
+
 templ InspectorPickerScript() {
+ @inspectorPickerScriptOnce.Once() {
  <script>
  window.createInspectorPicker = window.createInspectorPicker || function(root, picker, isBusy, available) {
   var current=null, active=null, abort=new AbortController();
@@ -137,4 +140,5 @@ templ InspectorPickerScript() {
   return {open:open,close:close,isOpen:isOpen,returnFocus:returnFocus,searchPattern:searchPattern,dispose:dispose};
  };
  </script>
+ }
 }

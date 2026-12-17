@@ -431,6 +431,8 @@ func TaskComputerToggle(projectID, taskID string) templ.Component {
 	})
 }
 
+var computerErrorReporterOnce = templ.NewOnceHandle()
+
 // ComputerErrorReporter keeps repeated connection failures from flooding Alerts.
 // Failed deliveries remain retryable; they never trigger another error report.
 func ComputerErrorReporter() templ.Component {
@@ -450,7 +452,25 @@ func ComputerErrorReporter() templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 27, "<script>\n (()=>{\n if(window.computerErrorToast)return;\n const reports=new Map();\n window.computerErrorToast=(project,task,message,type,...rest)=>{\n window.showToast?.(message,type,...rest);\n if(type!=='error'||!project)return;\n const text=String(message||'Project computer operation failed').slice(0,1000);\n const key=JSON.stringify([project,task||'',text]),now=Date.now();\n for(const [k,v] of reports)if(now-v>=60000)reports.delete(k);\n if(reports.has(key))return;\n reports.set(key,now);\n const url='/projects/'+encodeURIComponent(project)+'/computer/error'+(task?'?task_id='+encodeURIComponent(task):'');\n fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:text})})\n .then(res=>{if(!res.ok)throw Error('Could not record computer alert');})\n .catch(error=>{if(reports.get(key)===now)reports.delete(key);console.error('Could not record project computer alert',error);});\n };\n })();\n </script>")
+		templ_7745c5c3_Var20 := templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
+			templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
+			templ_7745c5c3_Buffer, templ_7745c5c3_IsBuffer := templruntime.GetBuffer(templ_7745c5c3_W)
+			if !templ_7745c5c3_IsBuffer {
+				defer func() {
+					templ_7745c5c3_BufErr := templruntime.ReleaseBuffer(templ_7745c5c3_Buffer)
+					if templ_7745c5c3_Err == nil {
+						templ_7745c5c3_Err = templ_7745c5c3_BufErr
+					}
+				}()
+			}
+			ctx = templ.InitializeContext(ctx)
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 27, "<script>\n (()=>{\n if(window.computerErrorToast)return;\n const reports=new Map();\n window.computerErrorToast=(project,task,message,type,...rest)=>{\n window.showToast?.(message,type,...rest);\n if(type!=='error'||!project)return;\n const text=String(message||'Project computer operation failed').slice(0,1000);\n const key=JSON.stringify([project,task||'',text]),now=Date.now();\n for(const [k,v] of reports)if(now-v>=60000)reports.delete(k);\n if(reports.has(key))return;\n reports.set(key,now);\n const url='/projects/'+encodeURIComponent(project)+'/computer/error'+(task?'?task_id='+encodeURIComponent(task):'');\n fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:text})})\n .then(res=>{if(!res.ok)throw Error('Could not record computer alert');})\n .catch(error=>{if(reports.get(key)===now)reports.delete(key);console.error('Could not record project computer alert',error);});\n };\n })();\n </script>")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			return nil
+		})
+		templ_7745c5c3_Err = computerErrorReporterOnce.Once().Render(templ.WithChildren(ctx, templ_7745c5c3_Var20), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

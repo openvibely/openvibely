@@ -587,9 +587,12 @@ templ TaskComputerToggle(projectID, taskID string) {
  </div>
 }
 
+var computerErrorReporterOnce = templ.NewOnceHandle()
+
 // ComputerErrorReporter keeps repeated connection failures from flooding Alerts.
 // Failed deliveries remain retryable; they never trigger another error report.
 templ ComputerErrorReporter() {
+ @computerErrorReporterOnce.Once() {
  <script>
  (()=>{
  if(window.computerErrorToast)return;
@@ -609,4 +612,5 @@ templ ComputerErrorReporter() {
  };
  })();
  </script>
+ }
 }
