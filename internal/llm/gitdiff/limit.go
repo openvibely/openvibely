@@ -60,14 +60,7 @@ type Limiter struct {
 
 func NewLimiter() *Limiter { return &Limiter{} }
 
-// FileSlots reports whether another file can still be listed.
-func (l *Limiter) FileSlots() bool { return l.files < MaxFiles }
-
-// Exhausted reports whether the total content budget is used up.
-func (l *Limiter) Exhausted() bool { return l.exhausted }
-
-// Omit records a file that was not listed.
-func (l *Limiter) Omit() { l.omitted++ }
+func (l *Limiter) fileSlots() bool { return l.files < MaxFiles }
 
 // ReadFrom consumes unified diff text line by line.
 func (l *Limiter) ReadFrom(r io.Reader) (int64, error) {
@@ -99,7 +92,7 @@ func (l *Limiter) WriteString(s string) {
 func (l *Limiter) add(piece []byte, lineStart bool) {
 	if lineStart && bytes.HasPrefix(piece, []byte("diff --git ")) {
 		l.endFile()
-		if !l.FileSlots() {
+		if !l.fileSlots() {
 			l.omitted++
 			l.inFile, l.tooLarge = true, true
 			l.block = l.block[:0]
@@ -199,8 +192,8 @@ func (l *Limiter) AddUntracked(workDir, relPath string) {
 	if err != nil || info.IsDir() {
 		return
 	}
-	if !l.FileSlots() {
-		l.Omit()
+	if !l.fileSlots() {
+		l.omitted++
 		return
 	}
 	header := fmt.Sprintf("\ndiff --git %s %s\nnew file mode 100644\n", QuoteHeaderPath("a/", relPath), QuoteHeaderPath("b/", relPath))
