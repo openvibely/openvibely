@@ -7,9 +7,8 @@ import (
 	"unicode"
 )
 
-// Keep this grammar aligned with web/assets/task-mentions.js. Fences and inline
-// code are literal, including a fence still being typed in the composer.
-var tokens = regexp.MustCompile("(?m)^ {0,3}(`{3,}|~{3,})[^\\n]*|`+|" + `\[([^\[\]\r\n]{1,512})\]\(ov://task/([a-zA-Z0-9_-]{1,128})\)|\]\(ov://task/`)
+// Keep this grammar aligned with web/assets/task-mentions.js.
+var tokens = regexp.MustCompile(`\[([^\[\]\r\n]{1,512})\]\(ov://task/([a-zA-Z0-9_-]{1,128})\)|\]\(ov://task/`)
 
 type Part struct {
 	Text string
@@ -20,42 +19,16 @@ func Parse(s string) (parts []Part, malformed bool) {
 	if !strings.Contains(s, "](ov://task/") {
 		return []Part{{Text: s}}, false
 	}
-	var fence string
-	inline, last := 0, 0
+	last := 0
 	for _, m := range tokens.FindAllStringSubmatchIndex(s, -1) {
-		if m[2] >= 0 {
-			ticks := s[m[2]:m[3]]
-			if fence == "" {
-				fence = ticks
-				inline = 0
-			} else if strings.HasPrefix(ticks, fence) && strings.TrimSpace(s[m[3]:m[1]]) == "" {
-				fence = ""
-			}
-			continue
-		}
-		if fence != "" {
-			continue
-		}
-		if s[m[0]] == '`' {
-			n := m[1] - m[0]
-			if inline == 0 {
-				inline = n
-			} else if inline == n {
-				inline = 0
-			}
-			continue
-		}
-		if inline != 0 {
-			continue
-		}
-		if m[4] < 0 {
+		if m[2] < 0 {
 			malformed = true
 			continue
 		}
 		if m[0] > last {
 			parts = append(parts, Part{Text: s[last:m[0]]})
 		}
-		parts = append(parts, Part{Text: s[m[4]:m[5]], ID: s[m[6]:m[7]]})
+		parts = append(parts, Part{Text: s[m[2]:m[3]], ID: s[m[4]:m[5]]})
 		last = m[1]
 	}
 	if last < len(s) {
@@ -66,7 +39,7 @@ func Parse(s string) (parts []Part, malformed bool) {
 
 func Label(title string) string {
 	title = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || strings.ContainsRune("[]`\\\u2028\u2029", r) {
+		if unicode.IsControl(r) || strings.ContainsRune("[]\\\u2028\u2029", r) {
 			return ' '
 		}
 		return r

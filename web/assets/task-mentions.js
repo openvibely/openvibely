@@ -4,30 +4,22 @@
     const source = 'textarea[data-mention-project]';
     const badge = '[data-task-mention]';
     const clipboardType = 'application/x-openvibely-task-mentions';
-    const token = /^ {0,3}(`{3,}|~{3,})[^\n]*|`+|\[([^\[\]\r\n]{1,512})\]\(ov:\/\/task\/([a-zA-Z0-9_-]{1,128})\)/gm;
+    const token = /\[([^\[\]\r\n]{1,512})\]\(ov:\/\/task\/([a-zA-Z0-9_-]{1,128})\)/gu;
     function link(title, id) {
         // Match taskmention.Label, counting Unicode code points rather than UTF-16 units.
-        const label = title.replace(/[\[\]`\\\p{Cc}\u2028\u2029]/gu, ' ').replace(/\p{White_Space}+/gu, ' ').replace(/^ | $/g, '') || 'Untitled task';
+        const label = title.replace(/[\[\]\\\p{Cc}\u2028\u2029]/gu, ' ').replace(/\p{White_Space}+/gu, ' ').replace(/^ | $/g, '') || 'Untitled task';
         const chars = Array.from(label);
         return `[${chars.length > 256 ? chars.slice(0, 255).join('') + '…' : label}](ov://task/${id})`;
     }
 
     function parse(text) {
-        let fence = '', inline = 0;
-        const refs = [];
-        for (const match of text.matchAll(token)) {
-            const [raw, ticks, title, id] = match;
-            if (ticks) {
-                if (!fence) { fence = ticks; inline = 0; }
-                else if (ticks.startsWith(fence) && raw.trim() === ticks) fence = '';
-            } else if (!fence && !id) {
-                if (!inline || inline === raw.length) inline = inline ? 0 : raw.length;
-            } else if (!fence && !inline) refs.push({start: match.index, end: match.index + raw.length, title, id});
-        }
-        return {refs, code: !!(fence || inline)};
+        return Array.from(text.matchAll(token), match => {
+            const [raw, title, id] = match;
+            return {start: match.index, end: match.index + raw.length, title, id};
+        });
     }
 
-    function render(node, text = node.textContent, refs = parse(text).refs) {
+    function render(node, text = node.textContent, refs = parse(text)) {
         if (!refs.length) return;
         const fragment = document.createDocumentFragment();
         let start = 0;
@@ -219,7 +211,7 @@
             input.setSelectionRange(...cursor);
             if (cursor[0] === cursor[1] && ['Backspace','Delete'].includes(event.key)) {
                 const back = event.key === 'Backspace';
-                const ref = parse(input.value).refs.find(r => back ? r.end === cursor[0] : r.start === cursor[0]);
+                const ref = parse(input.value).find(r => back ? r.end === cursor[0] : r.start === cursor[0]);
                 if (ref) { event.preventDefault(); replace(input, ref.start, ref.end, ''); return; }
             }
             if (input.form?.classList.contains('chat-input-container') && ['Enter','ArrowUp','ArrowDown','Escape'].includes(event.key)) {
@@ -253,7 +245,7 @@
         const editor = input.mentionEditor;
         if (!editor && !input.value.includes('](ov://task/')) return;
         const active = document.activeElement === input || document.activeElement === editor;
-        const refs = parse(input.value).refs;
+        const refs = parse(input.value);
         if (!refs.length) {
             if (!editor) return;
             editor.remove();
@@ -277,7 +269,7 @@
         const results = root.querySelector('[data-searchable-selector-results]');
         const start = input.selectionStart - 1;
         const initial = input.value;
-        if (dialog.open || !/(^|\s)@$/.test(initial.slice(0,start+1)) || parse(initial.slice(0,start)).code) return;
+        if (dialog.open || !/(^|\s)@$/.test(initial.slice(0,start+1))) return;
         root.mentionAnchor = input.form;
         root.querySelector('[name=project_id]').value = project;
         search.value = '';

@@ -70,6 +70,6 @@ func TestTaskMentionReplayHistory(t *testing.T) {
 	result := historyForModel(history)
 	require.Equal(t, "Review [Task: Tab expansion, task_id=t1]", result[0].ReplayMessages[0].UserContent)
 	require.Equal(t, link, result[0].ReplayMessages[0].AssistantContent)
-	require.Equal(t, "`"+link+"`", result[0].ReplayMessages[1].UserContent)
+	require.Equal(t, "`[Task: Tab expansion, task_id=t1]`", result[0].ReplayMessages[1].UserContent)
 	require.Equal(t, "Review "+link, history[0].ReplayMessages[0].UserContent)
 }
