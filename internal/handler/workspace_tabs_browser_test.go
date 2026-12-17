@@ -14,6 +14,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service"
@@ -106,6 +107,10 @@ func runWorkspaceTabsHandlers(t *testing.T, remoteTask, missedNotifications bool
 		recovery = `window.dispatchEvent(new CustomEvent('sse-live-connected', {detail:{reconnected:true,reconciliation:true}}));`
 	}
 	script = strings.ReplaceAll(script, "RECOVER_MISSED_DELETE", recovery)
+	question, err := owners[1].chatInputRequests.create(projects[1].ID, executions[1].ID, []chatInputRequestQuestion{{ID: "question", Question: "Choose a task"}})
+	require.NoError(t, err)
+	approval, err := owners[1].chatInputRequests.create(projects[1].ID, executions[1].ID, []chatInputRequestQuestion{{ID: "approval", Question: "Install dependencies?"}}, &persistence.ChatInstallationRequest{Manifest: []byte(`{"platform":"test","dependencies":[{"name":"sample"}]}`)})
+	require.NoError(t, err)
 	releaseSends := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Preference writes verify the authenticated browser user, just as in the app.
@@ -152,6 +157,7 @@ func runWorkspaceTabsHandlers(t *testing.T, remoteTask, missedNotifications bool
 			return
 		}
 		if r.URL.Path == "/test/background-input" {
+			var err error
 			switch r.URL.Query().Get("type") {
 			case "settings":
 				ctx := models.WithPrincipal(r.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
@@ -170,14 +176,16 @@ func runWorkspaceTabsHandlers(t *testing.T, remoteTask, missedNotifications bool
 					return
 				}
 				owners[1].broadcaster.Publish(events.TaskEvent{Type: events.TaskFilesChanged, TaskID: tasks[1].ID, ProjectID: projects[1].ID, ExecID: executions[1].ID})
+			case "question":
+				err = owners[1].persistChatInputRequest(r.Context(), question)
+			case "resolved":
+				err = owners[1].persistChatInputRequestResolution(r.Context(), question.ID, projects[1].ID, nil)
 			case "approval":
-				owners[1].broadcaster.Publish(events.TaskEvent{Type: events.SkillDependencyApproval, TaskID: tasks[1].ID, ProjectID: projects[1].ID, ExecID: executions[1].ID})
-			case "question", "resolved":
-				kind := events.ChatUserInputRequested
-				if r.URL.Query().Get("type") == "resolved" {
-					kind = events.ChatUserInputResolved
-				}
-				owners[1].chatBroadcaster.Publish(events.ChatEvent{Type: kind, ProjectID: projects[1].ID, ExecID: executions[1].ID})
+				err = owners[1].persistChatInputRequest(r.Context(), approval)
+			}
+			if err != nil {
+				http.Error(w, err.Error(), 500)
+				return
 			}
 			w.WriteHeader(204)
 			return
@@ -339,7 +347,7 @@ const workspaceTabsRealBrowserScript = `
  await wait(()=>form(1),'second actual pane');
  await wait(async()=>Number(await (await fetch('/test/streams')).text())===2,'two actual execution subscriptions');
  await wait(async()=>Number(await (await fetch('/test/notifications-count')).text())===2,'two task-owned notification subscriptions');
- // While another tab is visible, the retained project subscription must keep
+ // While another tab is visible, the execution stream must keep
  // the cached conversation's questions current without reloading it on return.
  const savedPair=openVibelyTaskTabs.snapshot().selected;
  const cached=root(1), exec=cached.querySelector('[data-execution-pair][data-exec-id]');
@@ -354,14 +362,14 @@ const workspaceTabsRealBrowserScript = `
  await wait(()=>filePanels[1].innerHTML.includes('report.pdf'),'inactive task receives generated file');
  const nativeSnapshot=openVibelyLive.taskSnapshot;
  const chainRequests=[], settingsRequests=[];
- let requests=0, card='';
+ let snapshots=0;
+ const countInputs=({detail})=>{
+  if(detail.id===exec.dataset.execId&&detail.project===refs[1].project_id)snapshots++;
+ };
+ window.addEventListener('execution-input-snapshot',countInputs);
  openVibelyLive.taskSnapshot=(view,mode,options,signal)=>{
   if(mode==='schedule'||mode==='goal')settingsRequests.push(mode+':'+view.dataset.taskId);
   if(mode==='chain')chainRequests.push(view.dataset.taskId);
-  if(mode==='questions'&&options.exec_id===exec.dataset.execId&&view.dataset.projectId===refs[1].project_id&&view.dataset.taskId===refs[1].task_id){
-   requests++;
-   return Promise.resolve({html:card?'<div data-chat-input-request-id="test" id="background-'+card+'"></div>':''});
-  }
   return nativeSnapshot(view,mode,options,signal);
  };
  const settings=await fetch('/test/background-input?type=settings');
@@ -376,18 +384,23 @@ const workspaceTabsRealBrowserScript = `
  if(!response.ok||!(await response.text()).includes('updated-externally'))throw Error('external follow-up save failed '+response.status);
  await wait(()=>cached.querySelector('[data-chain-form]').elements.chain_child_model.value==='updated-externally','inactive follow-up refresh');
  for(const type of ['question','resolved','approval']){
-  card=type==='resolved'?'':type;
-  await fetch('/test/background-input?type='+type);
-  await wait(()=>card?exec.querySelector('#background-'+card):!exec.querySelector('#background-question'),'inactive '+type+' '+exec.dataset.execId+' '+refs[1].project_id);
+  const result=await fetch('/test/background-input?type='+type);
+  if(!result.ok)throw Error(await result.text());
+  await wait(async()=>{
+   await fetch('/test/live-tick');
+   return type==='resolved'?!exec.querySelector('[data-chat-input-request-id]'):exec.querySelector('[data-chat-input-question-id="'+type+'"]');
+  },'inactive '+type+' '+exec.dataset.execId+' '+refs[1].project_id);
+  if(root(0).querySelector('[data-chat-input-request-id]'))throw Error('input crossed task owners');
  }
+ window.removeEventListener('execution-input-snapshot',countInputs);
  openVibelyTaskTabs.activate(savedPair);
- await wait(()=>root(1)===cached&&!cached.closest('[data-task-pane-slot]').hidden&&exec.querySelector('#background-approval'),'return to cached approval');
+ await wait(()=>root(1)===cached&&!cached.closest('[data-task-pane-slot]').hidden&&exec.querySelector('[data-skill-dependency-details]'),'return to cached approval');
  document.querySelector('[data-close-workspace-task="'+MISSED_TASK_ID+'"]').click();
  await wait(async()=>Number(await (await fetch('/test/notifications-count')).text())===2,'restore split subscriptions');
  if(settingsRequests.sort().join()!=='goal:'+refs[1].task_id+',schedule:'+refs[1].task_id)throw Error('unexpected settings refreshes '+settingsRequests);
  if(chainRequests.join()!==refs[1].task_id||root(0).querySelector('[data-chain-form]').elements.chain_child_model.value==='updated-externally')throw Error('unexpected follow-up refreshes '+chainRequests);
  if(fileRequests.join()!=='0,1'||filePanels[0].innerHTML.includes('report.pdf'))throw Error('unexpected attachment refreshes '+fileRequests);
- if(requests!==3||root(0).querySelector('#background-approval'))throw Error('unexpected question refresh count '+requests);
+ if(snapshots!==3)throw Error('unexpected input snapshot count '+snapshots);
  openVibelyLive.taskSnapshot=nativeSnapshot;
  window.notificationCounts={};
  for(const name of ['sse-task-event','sse-file-change-event'])window.addEventListener(name,event=>{
