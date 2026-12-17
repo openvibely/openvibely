@@ -240,6 +240,31 @@
 					}
 					return ranges;
 				};
+				// Keep one idle worker per parser between streaming updates. Busy workers
+				// stay exclusive to their render so cancellation cannot affect another pane.
+				function rendererWorkerSlot() {
+					var idle = null, timer;
+					return {
+						take: function(url) {
+							if (!idle) return new Worker(url);
+							clearTimeout(timer);
+							var worker = idle;
+							idle = null;
+							return worker;
+						},
+						release: function(worker) {
+							worker.onmessage = worker.onerror = null;
+							if (idle) { worker.terminate(); return; }
+							idle = worker;
+							timer = setTimeout(function() {
+								idle.terminate();
+								idle = null;
+							}, 2000);
+						}
+					};
+				}
+				var codeRangeWorkers = rendererWorkerSlot();
+				var markdownWorkers = rendererWorkerSlot();
 				window.codeRangesAsync = function(text, owner, transcript) {
 					if (!text || text.length < 64 * 1024) {
 						return Promise.resolve(window.codeRanges(text || '', transcript));
@@ -258,12 +283,13 @@
 							window._codeRangeWorkerURL = window.URL.createObjectURL(new Blob([workerSource], { type: 'text/javascript' }));
 						}
 						return new Promise(function(resolve) {
-							var worker = new Worker(window._codeRangeWorkerURL);
+							var worker = codeRangeWorkers.take(window._codeRangeWorkerURL);
 							var state = { worker: worker, resolve: resolve, finished: false, finish: null };
 							function finish(ranges) {
 								if (state.finished) return;
 								state.finished = true;
-								worker.terminate();
+								if (ranges) codeRangeWorkers.release(worker);
+								else worker.terminate();
 								if (owner && owner._codeRangeWorkerState === state) owner._codeRangeWorkerState = null;
 								resolve(ranges);
 							}
@@ -539,23 +565,24 @@
 							window._markdownWorkerURL = window.URL.createObjectURL(new Blob([workerSource], { type: 'text/javascript' }));
 						}
 						return new Promise(function(resolve) {
-							var worker = new Worker(window._markdownWorkerURL);
+							var worker = markdownWorkers.take(window._markdownWorkerURL);
 							var state = { worker: worker, resolve: resolve, cancelled: false, fallbackTimer: null, finished: false };
 							if (owner) owner._markdownWorkerState = state;
-							function finish(html) {
-								if (state.finished) return;
+							function finish(html, reusable) {
+								if (state.finished || state.cancelled) return;
 								state.finished = true;
 								if (state.fallbackTimer) clearTimeout(state.fallbackTimer);
-								worker.terminate();
+								if (reusable) markdownWorkers.release(worker);
+								else worker.terminate();
 								if (owner && owner._markdownWorkerState === state) owner._markdownWorkerState = null;
 								resolve(html);
 							}
 							worker.onmessage = function(event) {
-								worker.terminate();
+								if (state.finished || state.cancelled) return;
 								if (state.fallbackTimer) { clearTimeout(state.fallbackTimer); state.fallbackTimer = null; }
 								if (!event.data || event.data.error) { finish(window.renderChatMarkdownLargeFallback(text)); return; }
 								window.sanitizeChatHTMLFragmentAsync(event.data.html, function() { return state.cancelled; }).then(function(fragment) {
-									finish(fragment === null ? (state.cancelled ? null : window.renderChatMarkdownLargeFallback(text)) : fragment);
+									finish(fragment === null ? (state.cancelled ? null : window.renderChatMarkdownLargeFallback(text)) : fragment, fragment !== null);
 								}, function() { finish(window.renderChatMarkdownLargeFallback(text)); });
 							};
 							worker.onerror = function() { finish(window.renderChatMarkdownLargeFallback(text)); };
