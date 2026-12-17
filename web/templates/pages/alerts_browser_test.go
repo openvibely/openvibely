@@ -984,7 +984,7 @@ func TestBrowserFunctional_AlertsLiveRefreshAndSingleDeletePreserveViewportInChr
 	    assertNear(row('item-14').getBoundingClientRect().top, stableTop, 'actionable notification nearest surviving anchor');
 	    if (document.activeElement !== row('item-16').querySelector('[data-alert-delete]')) fail('focus did not move to the next delete control');
 	    if (document.getElementById('main-content').scrollTop < 100) fail('single delete reset the Alerts scrollport to the top');
-	    if (!document.getElementById('alert-badge').textContent.trim()) fail('unread badge was not authoritatively refreshed');
+	    if (performance.getEntriesByType('resource').some(r=>r.name.includes('/alerts/unread-count'))) fail('unexpected badge request');
 
 	    var repeatedTop = row('item-14').getBoundingClientRect().top;
 	    await remove('item-16');
@@ -1158,18 +1158,7 @@ func TestBrowserFunctional_AlertsLiveRefreshAndSingleDeletePreserveViewportInChr
 			_, _ = w.Write([]byte(renderAlerts()))
 		case strings.HasPrefix(r.URL.Path, "/alerts/item-") && r.Method == http.MethodDelete:
 			deleteAlert(strings.TrimPrefix(r.URL.Path, "/alerts/"))
-			w.Header().Set("HX-Trigger", "alertBadgeUpdate")
 			_, _ = w.Write([]byte(renderAlerts()))
-		case r.URL.Path == "/alerts/unread-count":
-			mu.Lock()
-			unread := 0
-			for _, alert := range alerts {
-				if !alert.IsRead {
-					unread++
-				}
-			}
-			mu.Unlock()
-			_, _ = fmt.Fprintf(w, `<span>%d</span>`, unread)
 		case r.URL.Path == "/browser-result":
 			browserResult <- r.URL.Query().Get("status") + ":" + r.URL.Query().Get("message")
 			w.WriteHeader(http.StatusNoContent)

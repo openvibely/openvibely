@@ -1286,7 +1286,6 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.DELETE("/alerts/bulk", h.DeleteAlertsBulk)
 	e.DELETE("/alerts/:id", h.DeleteAlert)
 	e.DELETE("/alerts", h.DeleteAllAlerts)
-	e.GET("/alerts/unread-count", h.GetUnreadAlertCount)
 	e.GET("/api/alerts/pending-count", h.GetPendingAlertCount)
 
 	// Insight analysis and reports

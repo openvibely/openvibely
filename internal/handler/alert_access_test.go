@@ -34,7 +34,7 @@ func TestAlertHTTPPermissionsAndRevocation(t *testing.T) {
 	user, err := org.Accept(ctx, token, "alert-user", "long-password-value", "")
 	require.NoError(t, err)
 	routes := []struct{ method, path string }{
-		{"GET", "/alerts"}, {"GET", "/alerts/:id/details"}, {"GET", "/alerts/unread-count"}, {"GET", "/api/alerts/pending-count"},
+		{"GET", "/alerts"}, {"GET", "/alerts/:id/details"}, {"GET", "/api/alerts/pending-count"},
 		{"POST", "/alerts/:id/read"}, {"POST", "/alerts/:id/approve"}, {"POST", "/alerts/:id/reject"}, {"POST", "/alerts/:id/dismiss"},
 		{"POST", "/alerts/read-all"}, {"POST", "/alerts/read-bulk"}, {"DELETE", "/alerts/bulk"}, {"DELETE", "/alerts/:id"}, {"DELETE", "/alerts"},
 	}

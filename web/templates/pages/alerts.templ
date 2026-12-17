@@ -774,12 +774,6 @@ templ alertRow(alert models.AlertSummary, currentProjectID string, state CardLis
 	</div>
 }
 
-templ AlertBadge(count int) {
-	if count > 0 {
-		<span class="badge badge-error badge-sm inline-flex items-center">{ fmt.Sprintf("%d", count) }</span>
-	}
-}
-
 templ publicationReview(alert models.Alert, p models.AlertPublication, state CardListState, options models.PublicationReviewOptions) {
 	<div class="min-w-0 max-w-full space-y-3 text-sm [overflow-wrap:anywhere]" data-alert-detail-loaded>
 		<p class="font-semibold">{ p.AutomationName } · Publish to Channel</p>

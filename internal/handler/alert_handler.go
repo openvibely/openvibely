@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"errors"
 	"net/http"
 	"strings"
 
@@ -9,7 +8,6 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/models"
-	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/web/templates/pages"
 )
 
@@ -224,10 +222,6 @@ func (h *Handler) renderAlertListRefresh(c echo.Context, projectID string, alert
 	} else {
 		unreadCount, _ = h.alertSvc.CountUnread(ctx, projectID)
 	}
-	// The response already contains the authoritative Alerts list. Refresh only
-	// the navigation badge; broadcasting alertUpdate here would make the newly
-	// swapped list immediately request and swap itself a second time.
-	c.Response().Header().Set("HX-Trigger", "alertBadgeUpdate")
 	return render(c, http.StatusOK, pages.AlertsContentPageWithState(alerts, projectID, unreadCount, hasMore, filter.DecisionState, filter.ProcessingState, alertCardListState(projectID, filter)))
 }
 
@@ -356,23 +350,6 @@ func (h *Handler) GetPendingAlertCount(c echo.Context) error {
 		return err
 	}
 	return c.JSON(http.StatusOK, map[string]int{"count": count})
-}
-
-func (h *Handler) GetUnreadAlertCount(c echo.Context) error {
-	ctx, status := remote.WithCachedProjections(c.Request().Context())
-
-	projectID, _ := h.getCurrentProjectID(c)
-
-	count, err := h.alertSvc.CountUnread(ctx, projectID)
-	if errors.Is(err, remote.ErrUnavailable) && status.Stale() {
-		count, err = 0, nil
-	}
-	if err != nil {
-		applog.Infof("[handler] GetUnreadAlertCount error: %v", err)
-		return err
-	}
-
-	return render(c, http.StatusOK, pages.AlertBadge(count))
 }
 
 func (h *Handler) DeleteAlertsBulk(c echo.Context) error {
