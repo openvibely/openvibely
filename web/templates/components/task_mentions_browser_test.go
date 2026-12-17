@@ -29,7 +29,7 @@ window.SpeechRecognition = class {
 	page.WriteString(`</div><div id="task-thread-view">`)
 	require.NoError(t, ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "task-message-input", ProjectID: "p", TaskID: "other", PostEndpoint: "/send", TargetID: "messages"}).Render(ctx, &page))
 	page.WriteString(`</div><input name="destination_project" type="hidden" form="new-form" id="new-task-project">`)
-	require.NoError(t, ChatInputForm(ChatInputFormConfig{FormID: "new-form", InputID: "new-input", ProjectInputID: "new-task-project", PostEndpoint: "/send", TargetID: "messages"}).Render(ctx, &page))
+	require.NoError(t, ChatInputForm(ChatInputFormConfig{FormID: "new-form", InputID: "new-input", ProjectInputID: "new-task-project", DestinationScope: "p", PostEndpoint: "/send", TargetID: "messages"}).Render(ctx, &page))
 	require.NoError(t, templateui.TaskMentionPicker().Render(ctx, &page))
 	page.WriteString(`<div id="browser-result">pending</div><script>
  window.openVibelyNavigate = url => window.visited=url;
