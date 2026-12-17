@@ -57,15 +57,15 @@ func (b *executionInputReads) flush(project string) {
 	records, err := b.store.ListByExecutions(ctx, project, ids)
 	results := make(map[string]executionInputs, len(ids))
 	for _, record := range records {
-		if record.ProjectID != project || batch[record.ExecutionID] == nil || record.Status != persistence.ChatInputRequestPending {
+		if record.ProjectID != project || batch[record.ExecutionID] == nil {
 			continue
 		}
 		r := results[record.ExecutionID]
-		req, decodeErr := chatInputRequestFromRecord(record)
+		item, decodeErr := pendingExecutionInput(record)
 		if decodeErr != nil {
 			r.err = decodeErr
-		} else if req.Installation != nil || time.Now().Before(req.ExpiresAt) {
-			r.items = append(r.items, chatInputRequestForEvent(req))
+		} else if item != nil {
+			r.items = append(r.items, item)
 		}
 		results[record.ExecutionID] = r
 	}

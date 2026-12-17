@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/stretchr/testify/require"
@@ -67,4 +68,34 @@ func TestThreadQuestionsScopedToDisplayedPage(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.NotContains(t, rec.Body.String(), marker)
 	require.Contains(t, rec.Body.String(), ids[5])
+}
+
+func TestThreadQuestionsExcludeExpiredExceptInstallation(t *testing.T) {
+	h, e, configs := setupTestHandler(t)
+	project := createProject(t, h, "Expired questions")
+	task, ids := seedThreadQuestions(t, h, project.ID, createAgent(t, configs).ID, 1, false)
+	questions := `[{"id":"q","question":"Choose","options":[{"label":"yes"},{"label":"no"}]}]`
+	expired, approval := persistence.NewID(), persistence.NewID()
+	for id, raw := range map[string]string{
+		expired:  questions,
+		approval: `{"kind":"skill_installation","questions":` + questions + `,"installation":{"manifest":{"platform":"test"}}}`,
+	} {
+		require.NoError(t, h.chatInputRequestRepo.Create(t.Context(), persistence.ChatInputRequestRecord{
+			ID: id, ProjectID: project.ID, ExecutionID: ids[0], QuestionsJSON: raw, ExpiresAt: time.Now().Add(-time.Hour),
+		}))
+	}
+	page := htmxGet(e, "/tasks/"+task.ID+"/thread?limit=5")
+	require.Equal(t, http.StatusOK, page.Code)
+	body := page.Body.String()
+	require.Equal(t, 1, strings.Count(body, `data-chat-input-request-id="`))
+	require.Contains(t, body, `data-chat-input-request-id="`+approval+`"`)
+	require.Contains(t, body, `data-skill-approvals-loaded="`+project.ID+`"`)
+	refresh, err := h.executionInputRequestEvents(t.Context(), project.ID, ids[0])
+	require.NoError(t, err)
+	require.Len(t, refresh, 1)
+	require.Equal(t, approval, refresh[0].ID)
+	reads := executionInputReads{ctx: t.Context(), store: h.chatInputRequestRepo}
+	live := <-reads.read(project.ID, ids[0])
+	require.NoError(t, live.err)
+	require.Equal(t, refresh, live.items)
 }

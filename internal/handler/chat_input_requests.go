@@ -411,6 +411,21 @@ func (h *Handler) ChatInputRequests(c echo.Context) error {
 	return render(c, http.StatusOK, pages.ChatInputRequestCards(items))
 }
 
+// Installation approvals remain recoverable after the original wait expires.
+func pendingExecutionInput(record persistence.ChatInputRequestRecord) (*events.ChatInputRequestEvent, error) {
+	if record.Status != persistence.ChatInputRequestPending {
+		return nil, nil
+	}
+	req, err := chatInputRequestFromRecord(record)
+	if err != nil {
+		return nil, err
+	}
+	if req.Installation == nil && !time.Now().Before(req.ExpiresAt) {
+		return nil, nil
+	}
+	return chatInputRequestForEvent(req), nil
+}
+
 func (h *Handler) executionInputRequestEvents(ctx context.Context, projectID, executionID string) ([]*events.ChatInputRequestEvent, error) {
 	records, err := h.chatInputRequestRepo.ListByExecutions(ctx, projectID, []string{executionID})
 	if err != nil {
@@ -418,11 +433,13 @@ func (h *Handler) executionInputRequestEvents(ctx context.Context, projectID, ex
 	}
 	var items []*events.ChatInputRequestEvent
 	for _, record := range records {
-		request, err := chatInputRequestFromRecord(record)
+		item, err := pendingExecutionInput(record)
 		if err != nil {
 			return nil, err
 		}
-		items = append(items, chatInputRequestForEvent(request))
+		if item != nil {
+			items = append(items, item)
+		}
 	}
 	return items, nil
 }
