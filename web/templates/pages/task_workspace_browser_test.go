@@ -1347,11 +1347,9 @@ func TestBrowserFunctional_BreadcrumbOpensBeforeHTMXInitialization(t *testing.T)
 	})
 }
 
-func TestBrowserFunctional_ComposerActionTaskNavigation(t *testing.T) {
-	chrome := chatNavigationChromePath(t)
+func composerNavigationServer(t *testing.T, merged, failAction *atomic.Bool) *httptest.Server {
 	project := models.Project{ID: "action-project", Name: "Actions"}
-	var merged, failAction atomic.Bool
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
 		}
@@ -1375,7 +1373,7 @@ func TestBrowserFunctional_ComposerActionTaskNavigation(t *testing.T) {
 		case strings.HasSuffix(r.URL.Path, "/workspace-controller"):
 			component = TaskWorkspaceScript()
 		case strings.HasSuffix(r.URL.Path, "/changes/summary"):
-			fmt.Fprint(w, `{"files":1,"insertions":1,"deletions":0,"status":"completed"}`)
+			fmt.Fprint(w, `{"files":2,"insertions":7,"deletions":3,"review_comments":1,"status":"completed"}`)
 			return
 		case strings.HasSuffix(r.URL.Path, "/changes"):
 			if failAction.Load() {
@@ -1399,6 +1397,12 @@ func TestBrowserFunctional_ComposerActionTaskNavigation(t *testing.T) {
 			t.Error(err)
 		}
 	}))
+}
+
+func TestBrowserFunctional_ComposerActionTaskNavigation(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	var merged, failAction atomic.Bool
+	server := composerNavigationServer(t, &merged, &failAction)
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL+"/tasks/merged", "composer-action-navigation", func(b *composerFocusCDP) {
 		b.waitFor("merged composer loaded", `String(!!document.getElementById('composer-changes-action') && document.getElementById('composer-changes-action')?.textContent.trim()==='')`, "true")
@@ -1451,6 +1455,47 @@ func TestBrowserFunctional_ComposerActionTaskNavigation(t *testing.T) {
 		merged.Store(false)
 		b.evaluate(`htmx.ajax('GET','/tasks/ready/workspace-controller',{target:'#controller-fixture',swap:'innerHTML'}); 'revisited'`)
 		b.waitFor("retained empty action appears when task is ready", `String(document.querySelector('#composer-changes-action [data-changes-split]')?.dataset.taskId==='ready')`, "true")
+	})
+}
+
+func TestBrowserFunctional_ComposerDiffSummaryNavigation(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := composerNavigationServer(t, new(atomic.Bool), new(atomic.Bool))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/tasks/ready", "composer-summary-navigation", func(b *composerFocusCDP) {
+		b.evaluate(`(()=>{
+			window.counts=()=>{
+				const bar=document.querySelector('[data-task-change-activity]');
+				if(!bar)return 'missing';
+				if(bar.hidden)return 'hidden';
+				return ['files','additions','deletions','comments'].map(key=>bar.querySelector('[data-change-'+key+']').textContent).join(' ');
+			};
+			const original=window.fetch;
+			window.fetch=async (url,opts)=>{
+				if(!window.summaryGate||!String(url).includes('/changes/summary'))return original(url,opts);
+				const value=await window.summaryGate;
+				return Response.json({...value,status:'completed'});
+			};return 'ok';
+		})()`)
+		const saved = "2 files +7 −3 1 comment"
+		b.waitFor("initial counts", `counts()`, saved)
+		visit := func(id, expected string) {
+			t.Helper()
+			b.evaluate(`window.summaryGate=new Promise(resolve=>window.finishSummary=resolve);'ok'`)
+			b.evaluateAwait(`window.openVibelyNavigate('/tasks/` + id + `').then(()=>'ready')`)
+			b.waitFor("destination composer", `String(document.querySelector('[data-task-change-activity]')?.dataset.taskId)`, id)
+			b.waitFor("counts before response", `counts()`, expected)
+		}
+		visit("other", "hidden")
+		visit("ready", saved)
+		b.evaluate(`finishSummary({files:3,insertions:10,deletions:2,review_comments:2});'ok'`)
+		b.waitFor("updated counts", `counts()`, "3 files +10 −2 2 comments")
+		visit("other", "hidden")
+		visit("ready", "3 files +10 −2 2 comments")
+		b.evaluate(`finishSummary({files:0,insertions:0,deletions:0,review_comments:0});'ok'`)
+		b.waitFor("cleared counts", `counts()`, "hidden")
+		visit("other", "hidden")
+		visit("ready", "hidden")
 	})
 }
 
