@@ -204,7 +204,9 @@
         editor.addEventListener('input', event => {
             event.stopPropagation();
             const cursor = selection(editor);
-            input.value = serialize(editor);
+            // Chrome leaves a lone <br> as a caret placeholder after Select All + Delete.
+            const empty = editor.childNodes.length === 1 && editor.firstChild.nodeName === 'BR';
+            input.value = empty ? '' : serialize(editor);
             if (cursor) input.setSelectionRange(...cursor);
             input.dispatchEvent(new InputEvent('input', {bubbles:true, data:event.data, inputType:event.inputType, isComposing:event.isComposing}));
         });

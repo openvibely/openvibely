@@ -84,6 +84,11 @@ window.SpeechRecognition = class {
  window.testSpeech.onresult({resultIndex:0,results:[{isFinal:true,0:{transcript:'Start'}}]});
  check(thread.value==='Start '+first+'\nnext\n\nlast','dictation ignored leading caret');
  mic.click();
+ selection.selectAllChildren(thread.mentionEditor);
+ document.execCommand('delete');
+ check(thread.value==='' && !thread.mentionEditor,'clear left hidden content '+JSON.stringify(thread.value));
+ document.execCommand('insertText',false,'fresh');
+ check(thread.value==='fresh','unexpected newline after clearing');
  const row=$('#messages');
  const title='🙂'.repeat(255);
  window.ovTaskMentions.render(row,'['+title+'ab](ov://task/t1)');
