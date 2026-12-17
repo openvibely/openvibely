@@ -52,7 +52,7 @@
             toggle.setAttribute('data-task-group-toggle', '');
             toggle.className = 'sidebar-toggle-btn btn btn-ghost btn-sm btn-square';
             toggle.title = 'Toggle task details';
-            toggle.style.cssText = 'position:absolute;top:18px;right:calc(var(--task-group-inspector-width,0px) + 24px);z-index:61';
+            toggle.style.cssText = 'position:absolute;top:8px;right:var(--task-group-inspector-width,0px);z-index:61';
             toggle.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path class="panel-toggle-fill" d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4Z" stroke="none"/><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/></svg>';
             toggle.addEventListener('click', () => {
                 const root = selectedRoot(group);
@@ -77,7 +77,7 @@
             opener.hidden = shared;
             opener.style.display = shared ? 'none' : '';
             const header = root.querySelector('[data-page-header]');
-            if (header) header.style.paddingRight = shared && slot === slots[slots.length - 1] ? '64px' : '';
+            if (header) header.style.paddingRight = shared && slot === slots[slots.length - 1] ? '40px' : '';
         }
     }
     function displayInspector(root, state) {
