@@ -1875,7 +1875,7 @@ func (r *ExecutionRepo) GetFailedTaskPatternsInRange(ctx context.Context, projec
 func (r *ExecutionRepo) ListLiveExecutions(ctx context.Context) ([]models.LiveExecution, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT e.id, e.task_id, t.project_id, t.category, e.started_at, CASE WHEN t.category = 'chat' THEN e.history_order ELSE e.rowid END
  FROM executions e JOIN tasks t ON t.id = e.task_id
- WHERE e.status IN ('queued', 'running') ORDER BY e.started_at, CASE WHEN t.category = 'chat' THEN e.history_order ELSE e.rowid END`)
+ WHERE e.status IN ('queued', 'running') AND `+workspaceChatPredicate(ctx, "t.project_id", "t.chat_owner_user_id")+` ORDER BY e.started_at, CASE WHEN t.category = 'chat' THEN e.history_order ELSE e.rowid END`)
 	if err != nil {
 		return nil, fmt.Errorf("listing live executions: %w", err)
 	}

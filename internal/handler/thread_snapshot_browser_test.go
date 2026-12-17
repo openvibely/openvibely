@@ -33,8 +33,10 @@ func TestThreadSnapshotsBackgroundLifecycleInChrome(t *testing.T) {
  let active=[], now=Date.now();
  Date.now=()=>now;
  const bytes=s=>new TextEncoder().encode(s).length;
- window.fetch=async()=>({ok:true,json:async()=>active});
- window.openVibelyLive={execution(id,offset,project){
+ let feed;
+ window.openVibelyLive={executionDiscovery:true,runningExecutions(handlers){
+  feed={...handlers,closed:false,close(){this.closed=true}};return feed;
+ },execution(id,offset,project){
   const s={id,offset,project,closed:false,listeners:{},close(){this.closed=true},addEventListener(n,f){(this.listeners[n]??=[]).push(f)}};
   s.emit=(name,data)=>{if(name==='message')s.offset+=bytes(data);if(name==='reset')s.offset=bytes(data);s['on'+name]?.({data});(s.listeners[name]||[]).forEach(f=>f({data}));};
   streams.push(s);return s;
@@ -65,7 +67,7 @@ func TestThreadSnapshotsBackgroundLifecycleInChrome(t *testing.T) {
   stream.emit('reset','short');assert(b.output==='short','reset did not replace output');
   b.listener.close();
   // A status-list disappearance cannot release a stream before its final bytes.
-  active=[];await cache.discover();assert(record('a').live,'discovery treated absence as completion');
+  active=[];cache.discover(active);assert(record('a').live,'discovery treated absence as completion');
   stream.emit('message',' final');stream.emit('done','cancelled');
   assert(!record('a').live,'terminal did not release keepalive');
   b=view('a','short');await tick();assert(b.output==='short final'&&b.terminal==='cancelled'&&streams.length===1,'completed reopen did not replay snapshot and terminal');
@@ -87,16 +89,16 @@ func TestThreadSnapshotsBackgroundLifecycleInChrome(t *testing.T) {
   normalizedStream.emit('done','completed');normalizedView.close();
   // Discover running threads in other projects without ever opening them.
   active=[{id:'remote',project_id:'other',task_id:'task',category:'active'}];
-  await cache.discover();const remote=streams.at(-1);remote.emit('message','unviewed');
+  cache.discover(active);const remote=streams.at(-1);remote.emit('message','unviewed');
   assert(record('remote','other').output==='unviewed','unviewed thread not retained');
   // A stale shell can be saved after discovery has already started the new run.
   cache.pages.set('stale',{threadKey:cache.threadKey('other','task'),executionIDs:['old']});
-  await cache.discover();assert(!cache.pages.has('stale'),'already-discovered run left an obsolete cached shell');
+  cache.discover(active);assert(!cache.pages.has('stale'),'already-discovered run left an obsolete cached shell');
   // Connection capacity is retryable and must not report a failed execution.
   let limited=view('limited');await tick();const rejected=streams.at(-1);
   rejected.emit('error','subscription limit reached');
   assert(record('limited').live&&!record('limited').terminal,'capacity error ended running snapshot');
-  limited.listener.close();await cache.discover();const retry=streams.at(-1);
+  limited.listener.close();cache.discover(active);const retry=streams.at(-1);
   assert(retry!==rejected&&retry.id==='limited','capacity rejection was not retried');
   retry.emit('message','caught up');retry.emit('done','completed');
   // Revoked/deleted executions must not retain output for future cached opens.
@@ -181,7 +183,7 @@ func TestThreadSnapshotsBackgroundLifecycleInChrome(t *testing.T) {
   for(let i=0;i<20;i++){
    now++;
    active.push({id:'count'+i,project_id:'p',task_id:'count-task'+i,category:'active'});
-   await cache.discover();countStreams.push(streams.at(-1));
+   cache.discover(active);countStreams.push(streams.at(-1));
   }
   assert(cache.runs.size===21&&countStreams.every(s=>!s.closed),'initial 20 background tasks plus foreground not retained');
   // New output must not make the oldest unviewed task most recently viewed.
@@ -189,7 +191,7 @@ func TestThreadSnapshotsBackgroundLifecycleInChrome(t *testing.T) {
   for(let i=20;i<22;i++){
    now++;
    active.push({id:'count'+i,project_id:'p',task_id:'count-task'+i,category:'active'});
-   await cache.discover();countStreams.push(streams.at(-1));
+   cache.discover(active);countStreams.push(streams.at(-1));
    const firstRetained=i-19;
    assert(cache.runs.size===21&&record('count-foreground'),'sequential admission evicted foreground or exceeded count');
    countStreams.forEach((stream,index)=>{
@@ -198,7 +200,7 @@ func TestThreadSnapshotsBackgroundLifecycleInChrome(t *testing.T) {
    });
    const subscriptions=streams.length;
    countStreams.slice(0,firstRetained).forEach(s=>s.emit('message','late output'));
-   await cache.discover();await cache.discover();
+   cache.discover(active);cache.discover(active);
    assert(streams.length===subscriptions&&!record('count0'),'count victims were rediscovered or resurrected');
   }
   countForeground.listener.close();cache.clear();
@@ -214,7 +216,7 @@ func TestThreadSnapshotsBackgroundLifecycleInChrome(t *testing.T) {
   for(let i=0;i<4;i++){
    now++;
    active.push({id:'size'+i,project_id:'p',task_id:'size-task'+i,category:'active'});
-   await cache.discover();const s=streams.at(-1);sizeStreams.push(s);
+   cache.discover(active);const s=streams.at(-1);sizeStreams.push(s);
    s.emit('message',String(i).repeat(6*1024*1024));cache.sweep();
   }
   assert(cache.runs.size===5&&sizeStreams.every(s=>!s.closed),'under-budget background records were evicted');
@@ -231,47 +233,47 @@ func TestThreadSnapshotsBackgroundLifecycleInChrome(t *testing.T) {
    assert(retainedBytes<=64*1024*1024,'retained background output still exceeds budget');
    const subscriptions=streams.length;
    sizeStreams.slice(0,victims[step]).forEach(s=>s.emit('message','late output'));
-   await cache.discover();await cache.discover();
+   cache.discover(active);cache.discover(active);
    assert(streams.length===subscriptions&&cache.runs.size===5-victims[step],'byte-budget victims were rediscovered or resurrected');
   }
   sizeForeground.listener.close();cache.clear();
   // Automatic discovery shares the 20-thread budget and does not cycle through
   // evicted work on every scan. Reopening explicitly admits an evicted thread.
   active=Array.from({length:24},(_,i)=>({id:'discover'+i,project_id:'p',task_id:'task'+i,category:'active'}));
-  await cache.discover();assert(cache.runs.size===20,'discovery exceeded thread count');
+  cache.discover(active);assert(cache.runs.size===20,'discovery exceeded thread count');
   const discoveredCount=streams.length;
   const evicted=active.find(item=>!record(item.id));
   const evictedStream=streams.find(s=>s.id===evicted.id);
   assert(evictedStream.closed,'count eviction kept its subscription');
   assert(releasedToolStates.includes(evicted.id),'count eviction retained tool state');
-  await cache.discover();await cache.discover();
+  cache.discover(active);cache.discover(active);
   assert(streams.length===discoveredCount,'discovery immediately reloaded evicted output');
   const owner={closest(selector){return selector==='[data-task-id]'?{getAttribute:()=>evicted.task_id}:null},setAttribute(){}};
   const reopened=cache.execution(evicted.id,'p','current HTTP output',owner);await tick();
   assert(record(evicted.id)?.output==='current HTTP output'&&streams.at(-1).offset===bytes('current HTTP output'),'reopening failed to resume evicted run from HTTP');
   reopened.close();const afterReopen=streams.length;
-  await cache.discover();assert(cache.runs.size===20&&streams.length===afterReopen,'reopened admission caused discovery churn');
+  cache.discover(active);assert(cache.runs.size===20&&streams.length===afterReopen,'reopened admission caused discovery churn');
   cache.clear();
   assert(releasedToolStates.includes(undefined),'clear retained tool state');
   // Background growth is enforced without waiting for terminal output or the
-  // five-second discovery interval; completed and running data share one budget.
+  // arrival of another discovery event; completed and running data share one budget.
   active=[{id:'growing',project_id:'p',task_id:'growing-task',category:'active'}];
-  await cache.discover();const growing=streams.at(-1);
+  cache.discover(active);const growing=streams.at(-1);
   growing.emit('message','g'.repeat(33*1024*1024));
   await new Promise(r=>setTimeout(r,30));
   assert(!record('growing')&&growing.closed,'growing background output exceeded byte budget');
-  const afterGrowth=streams.length;await cache.discover();assert(streams.length===afterGrowth,'oversize run rediscovered');
+  const afterGrowth=streams.length;cache.discover(active);assert(streams.length===afterGrowth,'oversize run rediscovered');
   // Expiration likewise remains suppressed while the backend still runs it.
-  cache.clear();await cache.discover();const expiring=streams.at(-1);
+  cache.clear();cache.discover(active);const expiring=streams.at(-1);
   now+=29*60*1000;expiring.emit('message','busy');now+=2*60*1000;cache.sweep();
-  const afterExpiry=streams.length;await cache.discover();
+  const afterExpiry=streams.length;cache.discover(active);
   assert(!record('growing')&&expiring.closed&&streams.length===afterExpiry,'streaming or discovery renewed idle expiry');
   cache.clear();
   // Starting another execution while away must not renew the thread's idle age.
   active=[{id:'older-run',project_id:'p',task_id:'aging-thread',category:'active'}];
-  await cache.discover();now+=29*60*1000;
+  cache.discover(active);now+=29*60*1000;
   active.push({id:'newer-run',project_id:'p',task_id:'aging-thread',category:'active'});
-  await cache.discover();now+=2*60*1000;cache.sweep();
+  cache.discover(active);now+=2*60*1000;cache.sweep();
   assert(!record('older-run')&&!record('newer-run'),'new background execution renewed thread expiry');
   cache.clear();
   // A completed thread can still be displayed after its stream listener closes.
@@ -294,9 +296,9 @@ func TestThreadSnapshotsBackgroundLifecycleInChrome(t *testing.T) {
   const newestStream=streams.at(-1);
   active=Array.from({length:6},(_,i)=>({id:'ordered'+String.fromCharCode(122-i),project_id:'p',task_id:'ordered-task',category:'active',started_at:'2026-10-22T01:00:00.00000'+(i+1)+'Z'}));
   active[5].id='ordered-6';
-  await cache.discover();newest.close();
+  cache.discover(active);newest.close();
   assert(record('ordered-6')&&!newestStream.closed&&!record('orderedz'),'admission order evicted newest viewed execution');
-  const orderedCount=streams.length;await cache.discover();
+  const orderedCount=streams.length;cache.discover(active);
   assert(streams.length===orderedCount&&record('ordered-6'),'discovery lost newest execution or restarted pruned output');
   newestStream.emit('message',' background');newestStream.emit('done','completed');
   assert(record('ordered-6').output==='latest output background','newest background final output missing');
@@ -306,11 +308,11 @@ func TestThreadSnapshotsBackgroundLifecycleInChrome(t *testing.T) {
   knownStart='2026-10-22T01:00:00.000006Z';
   const settled=cache.execution('settled-newest','p','final output',executionOwner);await tick();
   streams.at(-1).emit('done','completed');settled.close();
-  active=active.slice(0,5).reverse();await cache.discover();
+  active=active.slice(0,5).reverse();cache.discover(active);
   assert(record('settled-newest')&&!record('orderedz'),'old discovery displaced newer completed output');
   cache.clear();
   active=Array.from({length:6},(_,i)=>({id:'tie-'+i,project_id:'p',task_id:'ties',category:'active',started_at:'2026-10-22T01:00:00Z',history_order:String(9007199254740990n+BigInt(5-i))})).reverse();
-  await cache.discover();assert(record('tie-0')&&!record('tie-5'),'equal timestamps retained random ID order instead of history insertion order');
+  cache.discover(active);assert(record('tie-0')&&!record('tie-5'),'equal timestamps retained random ID order instead of history insertion order');
   cache.clear();
   // A run completed before discovery uses metadata from its rendered pair.
   const tiedOwner={closest(selector){
@@ -320,26 +322,26 @@ func TestThreadSnapshotsBackgroundLifecycleInChrome(t *testing.T) {
   },setAttribute(){}};
   const completedTie=cache.execution('a-completed','p','final',tiedOwner);await tick();
   streams.at(-1).emit('done','completed');completedTie.close();
-  active=active.filter(item=>item.id!=='tie-0');await cache.discover();
+  active=active.filter(item=>item.id!=='tie-0');cache.discover(active);
   assert(record('a-completed')&&!record('tie-5'),'completed page metadata lost insertion order');
   cache.clear();
   // Five executions is a limit on running history too, not just finished runs.
   active=Array.from({length:8},(_,i)=>({id:'parallel'+i,project_id:'p',task_id:'parallel-task',category:'active'}));
-  await cache.discover();assert(cache.runs.size===5&&!record('parallel0')&&record('parallel7'),'running execution window was not bounded');
-  const parallelCount=streams.length;await cache.discover();assert(streams.length===parallelCount,'pruned executions were rediscovered');
+  cache.discover(active);assert(cache.runs.size===5&&!record('parallel0')&&record('parallel7'),'running execution window was not bounded');
+  const parallelCount=streams.length;cache.discover(active);assert(streams.length===parallelCount,'pruned executions were rediscovered');
   cache.clear();
   // Revisiting an old thread changes LRU order; it is not FIFO admission.
   active=[];
   for(let i=0;i<20;i++){
    now++;active.push({id:'lru'+i,project_id:'p',task_id:'lru-task'+i,category:'active'});
-   await cache.discover();
+   cache.discover(active);
   }
   now++;
   const lruOwner={closest:selector=>selector==='[data-task-id]'?{getAttribute:()=> 'lru-task0'}:null,setAttribute(){}};
   const revisited=cache.execution('lru0','p','',lruOwner);await tick();revisited.close();
   now++;active.push({id:'lru20',project_id:'p',task_id:'lru-task20',category:'active'});
   const lruVictim=streams.find(s=>s.id==='lru1');
-  await cache.discover();
+  cache.discover(active);
   assert(record('lru0')&&!record('lru1')&&record('lru20')&&lruVictim.closed,'revisit did not change eviction order');
   cache.clear();active=[];
 
@@ -348,78 +350,43 @@ func TestThreadSnapshotsBackgroundLifecycleInChrome(t *testing.T) {
   for(let project=0;project<4;project++){
    for(let index=0;index<5;index++){
     now++;active.push({id:'mixed'+project+'-'+index,project_id:'project'+project,task_id:'task'+index,category:index===4?'chat':'active'});
-    await cache.discover();
+    cache.discover(active);
    }
   }
   now++;active.push({id:'chat-second',project_id:'project3',task_id:'another-chat-task',category:'chat'});
-  await cache.discover();
+  cache.discover(active);
   assert(cache.runs.size===21&&record('mixed0-0','project0'),'Chat executions counted as separate threads');
   assert(record('mixed3-4','project3').task==='chat'&&record('chat-second','project3').task==='chat','Chat grouping lost');
   const mixedVictim=streams.find(s=>s.id==='mixed0-0'&&s.project==='project0');
   now++;active.push({id:'mixed-new',project_id:'project3',task_id:'new-task',category:'active'});
-  await cache.discover();
+  cache.discover(active);
   assert(!record('mixed0-0','project0')&&mixedVictim.closed&&record('mixed-new','project3'),'global limit did not evict across projects');
   assert(record('mixed0-1','project0')&&record('mixed3-4','project3')&&record('chat-second','project3'),'global eviction removed unrelated task or Chat');
-  const mixedSubscriptions=streams.length;await cache.discover();
+  const mixedSubscriptions=streams.length;cache.discover(active);
   assert(streams.length===mixedSubscriptions,'cross-project victim rediscovered');
   cache.clear();active=[];
 
-  // Network, server and malformed-response failures preserve retained output.
-  const normalFetch=window.fetch;
-  const preserved=view('preserved','saved output');await tick();preserved.listener.close();
-  const preservedStream=streams.at(-1);
-  const failures=[async()=>{throw Error('offline')},async()=>({ok:false,status:500}),
-   async()=>({ok:true,json:async()=>{throw Error('invalid JSON')}}),async()=>({ok:true,json:async()=>({unexpected:true})})];
-  for(const failure of failures){
-   window.fetch=failure;await cache.discover();
-   assert(record('preserved')?.output==='saved output'&&!preservedStream.closed,'discovery failure discarded retained data');
-  }
-  for(const status of [401,403]){
-   const authorized=view('authorized'+status,'private output');await tick();
-   const privateStream=streams.at(-1);
-   cache.pages.set('private-page',{threadKey:cache.threadKey('p','authorized'+status),time:now,html:'private',sources:[]});
-   window.fetch=async()=>({ok:false,status});await cache.discover();
-   assert(cache.runs.size===0&&cache.pages.size===0&&privateStream.closed&&authorized.listener.closed,'authorization failure retained data or listeners');
-  }
-  window.fetch=normalFetch;
-
-  // Explicit cleanup invalidates an in-flight discovery, even if its fetch
-  // implementation delivers an already-buffered body after abort.
-  let resolveBody, requestedSignal;
-  window.fetch=async(_,options)=>{
-   requestedSignal=options.signal;
-   return {ok:true,json:()=>new Promise(resolve=>{resolveBody=resolve})};
-  };
-  const pendingDiscovery=cache.discover();await tick();
-  assert(resolveBody,'discovery has not reached response body');
-  cache.clear();const beforeLateDiscovery=streams.length;
-  resolveBody([{id:'late-discovery',project_id:'p',task_id:'late-task',category:'active'}]);
-  await pendingDiscovery;
-  assert(cache.runs.size===0&&streams.length===beforeLateDiscovery,'late discovery recreated subscriptions after cleanup');
-  assert(requestedSignal.aborted,'cleanup did not abort discovery');
-  window.fetch=normalFetch;active=[{id:'after-clear',project_id:'p',task_id:'after-clear',category:'active'}];
-  await cache.discover();assert(record('after-clear'),'cleanup prevented subsequent discovery');
-  cache.clear();
-
-  // An old request's finally block must not clear a newer in-flight request.
-  let finishOld, finishNew, requests=0;
-  window.fetch=async()=>{requests++;return {ok:true,json:()=>new Promise(resolve=>{if(requests===1)finishOld=resolve;else finishNew=resolve})}};
-  const oldRequest=cache.discover();await tick();cache.clear();
-  const newRequest=cache.discover();await tick();
-  finishOld([]);await oldRequest;
-  await cache.discover();assert(requests===2,'old discovery completion unlocked an active newer request');
-  finishNew([{id:'new-request',project_id:'p',task_id:'new-task',category:'active'}]);await newRequest;
-  assert(record('new-request'),'new discovery was discarded after old request cleanup');
-  cache.clear();
-
-  // Leaving the document stops discovery permanently. A late response cannot
-  // repopulate the cache; ordinary in-app navigation still keeps subscriptions.
-  window.fetch=async()=>({ok:true,json:()=>new Promise(resolve=>{resolveBody=resolve})});
-  const leavingDiscovery=cache.discover();await tick();
+  const connect=()=>window.dispatchEvent(new Event('live-transport-connected'));
+  const push=(target,items,removed=[])=>target.listeners.running_executions({data:JSON.stringify({items,removed})});
+  const item=id=>({id,project_id:'p',task_id:id});
+  connect();const first=feed;push(first,[item('preserved')]);
+  const preserved=streams.at(-1);preserved.emit('message','saved output');
+  push(first,[item('another')],['preserved']);
+  assert(record('another')&&record('preserved').live,'removal interrupted pending final output');
+  window.dispatchEvent(new Event('live-transport-disconnected'));
+  assert(first.closed&&!preserved.closed,'disconnect dropped execution stream');
+  connect();push(first,[item('obsolete')]);push(feed,[item('preserved'),item('new')]);
+  assert(!record('obsolete')&&record('new')&&record('preserved').output==='saved output','recovery failed');
+  const peer='0123456789abcdef', projectID='r-'+peer+'-project';
+  const remoteRun={id:'r-'+peer+'-live',project_id:projectID,task_id:'r-'+peer+'-task'};
+  cache.suppressReplay(remoteRun.id,projectID);
+  window.dispatchEvent(new Event('live-transport-disconnected'));connect();
+  push(feed,[]);
+  feed.listeners.running_executions({data:JSON.stringify({server:peer,items:[remoteRun]})});
+  assert(!record(remoteRun.id,projectID),'local inventory reloaded suppressed peer output');
   const beforeLeave=streams.length;
-  window.dispatchEvent(new Event('pagehide'));
-  resolveBody(active);await leavingDiscovery;
-  assert(cache.runs.size===0&&streams.length===beforeLeave,'pagehide allowed late discovery');
+  window.dispatchEvent(new Event('pagehide'));push(feed,[item('late')]);
+  assert(feed.closed&&cache.runs.size===0&&streams.length===beforeLeave,'pagehide allowed late discovery');
   navigator.sendBeacon('/result?value=pass');
  }catch(error){navigator.sendBeacon('/result?value='+encodeURIComponent(error.stack||error));}
  })();</script></body></html>`
@@ -506,7 +473,7 @@ window.addEventListener('load',async()=>{
   assert(source().live,'navigation released running data');
   if(%t){
    const cache=openVibelyThreadCache;
-   const {project,task}=source();
+   const {project,task,id}=source();
    const key=cache.threadKey(project,task);
    const expiredAt=Date.now()-31*60*1000;
    // A thread expires based on its newest retained run, page, or prompt index.
@@ -515,7 +482,7 @@ window.addEventListener('load',async()=>{
     records.forEach(record=>{if(record.threadKey===key)record.time=expiredAt;});
    }
    cache.sweep();assert(!source(),'expired background task was not evicted');
-   await cache.discover();assert(!source(),'discovery reloaded evicted task');
+   cache.discover([{id,project_id:project,task_id:task}]);assert(!source(),'discovery reloaded evicted task');
    await fetch('/test/complete',{method:'POST'});
    await openVibelyNavigate(%q);
    await wait(()=>view()?.dataset.taskId===%q&&Array.from(view().querySelectorAll('[data-raw-content]')).some(n=>n.dataset.rawContent==='initial final'));

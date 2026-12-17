@@ -88,6 +88,7 @@ window.addEventListener('load',async()=>{
  const assert=(value,message)=>{if(!value)throw Error(message);};
  try{
   await wait(()=>testCommands.some(c=>c.op==='execution'&&c.exec_id===first));
+  await wait(()=>testCommands.some(c=>c.op==='execution_discovery')&&testCommands.some(c=>c.op==='execution'&&c.exec_id===second));
   const socket=testSockets[0];
   const selector=document.getElementById('project-selector');
   selector.value=secondProject;selector.dispatchEvent(new Event('change'));
@@ -120,13 +121,15 @@ window.addEventListener('load',async()=>{
 	e := echo.New()
 	e.Use(tc.handler.AuthMiddleware())
 	e.GET("/events/ws", tc.handler.LiveWebSocket)
-	e.GET("/events/running-executions", tc.handler.RunningExecutions)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
 		}
 		switch r.URL.Path {
-		case "/events/ws", "/events/running-executions":
+		case "/events/running-executions":
+			t.Error("unexpected HTTP execution discovery")
+			http.NotFound(w, r)
+		case "/events/ws":
 			e.ServeHTTP(w, r)
 		case "/test/output":
 			require.NoError(t, tc.execRepo.Complete(r.Context(), first.ID, models.ExecCompleted, "partial live", "", 0, 0))

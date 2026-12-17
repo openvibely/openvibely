@@ -143,3 +143,13 @@ func (b *ChatBroadcaster) SubscriberCount() int {
 
 // Missed signals that this subscriber lost one or more events.
 func (b *ChatBroadcaster) Missed(sub ChatSubscriber) <-chan struct{} { return b.core.Missed(sub) }
+
+func (b *ChatBroadcaster) SubscribeExecutionChanges() (ChatSubscriber, error) {
+	return b.core.subscribeFiltered("", func(ev ChatEvent) bool {
+		return ev.ChangesExecutions()
+	})
+}
+
+func (ev ChatEvent) ChangesExecutions() bool {
+	return ev.Type == ChatNewMessage || ev.Type == ChatResponseDone || ev.Type == ChatHistoryCleared || ev.Type == ChatThreadInputApplied
+}
