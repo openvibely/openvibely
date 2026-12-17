@@ -72,6 +72,12 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 			} else {
 				component = TaskDetailPage([]models.Project{project}, task, nil, nil, nil, agents, nil, nil, "details", nil)
 			}
+		case "/breadcrumb-selectors/tasks":
+			if r.FormValue("project_id") != project.ID {
+				http.Error(w, "missing project", http.StatusBadRequest)
+				return
+			}
+			component = components.BreadcrumbSelectorResults("Task", "", []models.BreadcrumbSelectorItem{{ID: "t1", Name: "Tab expansion"}}, false, false, project.ID)
 		case "/tasks/details-task/detail-status":
 			component = TaskDetailMetrics(task, models.TaskExecutionMetrics{}, agents, "")
 		case "/tasks/details-task/details/property":
@@ -393,6 +399,17 @@ window.fetch = (url, ...args) => {
 		b.evaluate(`document.querySelector('#task-detail-text-editor textarea').value='Updated prompt'; 'edited'`)
 		b.click(`#task-detail-text-editor [type="submit"]`)
 		b.waitFor("prompt saved", `document.querySelector('[data-detail-editor="prompt"]').dataset.value`, "Updated prompt")
+		b.click(`[data-detail-editor="prompt"]`)
+		b.typeText(" @")
+		b.waitFor("prompt task search", `String(!!document.querySelector('#task-mention-dialog[open] [data-searchable-selector-id="t1"]'))`, "true")
+		b.click(`#task-mention-dialog [data-searchable-selector-id="t1"]`)
+		b.typeText("today")
+		b.click(`#task-detail-text-editor [type="submit"]`)
+		const savedPrompt = "Updated prompt [Tab expansion](ov://task/t1) today"
+		b.waitFor("prompt keeps task ID", `document.querySelector('[data-detail-editor="prompt"]').dataset.value`, savedPrompt)
+		b.click(`[data-detail-editor="prompt"]`)
+		b.waitFor("reopened prompt badge", `document.querySelector('#task-detail-text-editor .ov-mention-editor [data-task-mention="t1"]')?.textContent || ''`, "@Tab expansion")
+		b.click(`#task-detail-text-editor [data-editor-cancel]`)
 		b.waitFor("no prompt expander", `String(!document.querySelector('#task-prompt-panel details'))`, "true")
 		b.click(`[data-detail-editor="goal"]`)
 		b.typeText("Saved goal")
@@ -422,7 +439,7 @@ window.fetch = (url, ...args) => {
 			b.click(`[data-detail-editor="` + field + `"]`)
 			want := "Saved goal"
 			if field == "prompt" {
-				want = "Updated prompt"
+				want = savedPrompt
 			}
 			b.waitFor("dismiss discarded "+field, `document.querySelector('#task-detail-text-editor textarea').value`, want)
 			b.click(`#task-detail-text-editor [data-editor-cancel]`)
