@@ -15,8 +15,10 @@ templ TaskChangeActivity(taskID string) {
 				<span data-change-comments hidden></span>
 			</span>
 		</button>
-		<div id={ TaskPaneDOMID(ctx, taskID, "composer-changes-action") } data-composer-changes-action class="flex-shrink-0" hx-get={ fmt.Sprintf("/tasks/%s/changes?composer_action=1", taskID) } hx-trigger="load, composer-actions-refresh" hx-target="this" hx-sync="this:queue last" hx-swap="innerHTML">
-   <button type="button" class="btn btn-ghost btn-xs h-6 min-h-0 text-xs font-normal opacity-50" disabled>Loading…</button>
+		<div id={ TaskPaneDOMID(ctx, taskID, "composer-changes-action") } data-composer-changes-action class="flex-shrink-0" hx-get={ fmt.Sprintf("/tasks/%s/changes?composer_action=1", taskID) } hx-trigger="load, composer-actions-refresh" hx-target="this" hx-sync="this:queue last" hx-swap="innerHTML"
+			hx-on::after-request="if(event.detail.failed && event.target === this){const button=this.querySelector(':scope > button');if(button){button.textContent='Action unavailable';button.removeAttribute('aria-label');button.setAttribute('aria-busy','false');}}"
+		>
+   <button type="button" class="btn btn-ghost btn-xs h-6 min-h-0 text-xs font-normal opacity-50" disabled aria-busy="true" aria-label="Loading Git action"><span class="composer-action-skeleton" aria-hidden="true"></span></button>
   </div>
 	</div>
 	</div>

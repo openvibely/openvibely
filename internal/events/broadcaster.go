@@ -219,3 +219,14 @@ func (b *Broadcaster) PublishGlobalAgentsChanged() {
 		b.core.deliverLocked(subscribers, TaskEvent{Type: AgentsChanged})
 	}
 }
+
+// SubscribeExecutionChanges excludes unrelated board and inspector updates.
+func (b *Broadcaster) SubscribeExecutionChanges() (Subscriber, error) {
+	return b.core.subscribeFiltered("", func(ev TaskEvent) bool {
+		switch ev.Type {
+		case TaskThreadExecutionStarted, TaskThreadExecutionRunning, TaskThreadInputApplied, TaskStatusChanged, TaskCategoryChanged, TaskDeleted:
+			return true
+		}
+		return false
+	})
+}
