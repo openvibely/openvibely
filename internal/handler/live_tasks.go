@@ -12,6 +12,7 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/remoteid"
+	"github.com/openvibely/openvibely/internal/taskmention"
 
 	"github.com/openvibely/openvibely/web/templates/components"
 	"github.com/openvibely/openvibely/web/templates/layout"
@@ -194,8 +195,8 @@ func (h *Handler) readTaskChanges(ctx context.Context, scope string, sorts taskS
 			GoalMerge:    t.AutoMergeOnGoalAchieved,
 			Revision:     t.BoardRevision,
 			Execution:    t.BoardExecutionID,
-			Prompt:       t.Prompt,
-			PreviewOnly:  utf8.RuneCountInString(t.Prompt) >= models.BoardPromptPreviewCodePoints,
+			Prompt:       taskmention.Readable(t.Prompt),
+			PreviewOnly:  t.BoardPromptFormatted || utf8.RuneCountInString(t.Prompt) >= models.BoardPromptPreviewCodePoints,
 			Priority:     t.Priority,
 			Order:        t.DisplayOrder,
 			Created:      t.CreatedAt.UnixMicro(),

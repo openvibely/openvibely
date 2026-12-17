@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/openvibely/openvibely/internal/llm/gitdiff"
 	"io"
 	"net/http"
 	"net/url"
@@ -841,6 +842,11 @@ func (h *Handler) createTask(ctx context.Context, a createTaskArgs) (createdTask
 			return out, statusErr(http.StatusServiceUnavailable, update.ErrLocalServicesDisabled.Error())
 		}
 	}
+	var err error
+	a.Prompt, err = h.canonicalTaskMentions(ctx, a.ProjectID, a.Prompt)
+	if err != nil {
+		return out, err
+	}
 	if draft != nil {
 		// Sending immediately needs a model; saving a backlog or scheduled draft does not.
 		if !draft.Scheduled && category == models.CategoryActive {
@@ -930,7 +936,6 @@ func (h *Handler) createTask(ctx context.Context, a createTaskArgs) (createdTask
 		}
 		return err
 	}
-	var err error
 	if sw := a.Swarm; sw != nil {
 		if h.swarmSvc == nil {
 			return out, statusErr(http.StatusInternalServerError, "swarm service unavailable")
@@ -1603,7 +1608,7 @@ func (h *Handler) taskChangesState(ctx context.Context, task *models.Task, inclu
 	}
 	preservedDiff := func() string {
 		if !preservedDiffOnce.done {
-			preservedDiffOnce.val, _ = h.execRepo.GetLatestNonEmptyDiffOutput(ctx, task.ID)
+			preservedDiffOnce.val = h.savedDiffOutput(ctx, task.ID)
 			preservedDiffOnce.done = true
 		}
 		return preservedDiffOnce.val
@@ -1686,6 +1691,12 @@ func (h *Handler) taskChangesState(ctx context.Context, task *models.Task, inclu
 	return state
 }
 
+// savedDiffOutput caps diffs saved before display limits existed.
+func (h *Handler) savedDiffOutput(ctx context.Context, taskID string) string {
+	diff, _ := h.execRepo.GetLatestNonEmptyDiffOutput(ctx, taskID)
+	return gitdiff.Limit(diff)
+}
+
 // resolveTaskChangesDiffOutput resolves only the diff payload used by diff-only
 // Changes fragments. The state decision is shared with full worktree renders.
 func (h *Handler) resolveTaskChangesDiffOutput(ctx context.Context, task *models.Task) string {
@@ -1710,7 +1721,7 @@ func (h *Handler) resolveTaskChangesFileMeta(ctx context.Context, task *models.T
 	h.recoverTaskWorktreeState(ctx, task, project)
 
 	preservedMeta := func() (components.DiffFileRenderMeta, bool) {
-		diffOutput, _ := h.execRepo.GetLatestNonEmptyDiffOutput(ctx, task.ID)
+		diffOutput := h.savedDiffOutput(ctx, task.ID)
 		return components.DiffRenderMetaByIndex(diffOutput, fileIndex)
 	}
 
@@ -1777,6 +1788,8 @@ func (h *Handler) resolveTaskChangesFileMeta(ctx context.Context, task *models.T
 func diffCounts(output string) (count, insertions, deletions int) {
 	files := components.ParseDiffOutput(output)
 	for _, file := range files {
+		insertions += file.TooLargeAdds
+		deletions += file.TooLargeDels
 		for _, hunk := range file.Hunks {
 			for _, line := range hunk.Lines {
 				switch line.Type {
@@ -1788,7 +1801,7 @@ func diffCounts(output string) (count, insertions, deletions int) {
 			}
 		}
 	}
-	return len(files), insertions, deletions
+	return len(files) + gitdiff.OmittedFiles(output), insertions, deletions
 }
 
 // GetTaskChangesSummary returns authoritative counts without rendering diff cards.
@@ -2139,7 +2152,10 @@ var actUpdateTask = defineAction("task.update", ownTaskRef[updateTaskArgs], func
 	// Category transitions go through UpdateCategory after the field update so
 	// completed_at, display order, events and execution lifecycle stay consistent.
 	task.Category = oldCategory
-	task.Prompt = a.Prompt
+	task.Prompt, err = h.canonicalTaskMentions(ctx, task.ProjectID, a.Prompt)
+	if err != nil {
+		return struct{}{}, err
+	}
 	if a.TagPresent {
 		task.Tag = a.Tag
 	}
@@ -3708,7 +3724,11 @@ func (h *Handler) getTaskThread(c echo.Context, detail *taskDetailContentData, s
 		executions = []models.Execution{}
 		hasEarlier = false
 	}
-	thread := h.taskThreadComponent(ctx, task, executions, hasEarlier, limit, threadRenderOptions{earlier: beforeExecID != "", snapshot: isPoll, preserved: c.QueryParam("preserved_exec_ids")})
+	thread := h.taskThreadComponent(ctx, task, executions, hasEarlier, limit, threadRenderOptions{
+		earlier: beforeExecID != "", snapshot: isPoll, preserved: c.QueryParam("preserved_exec_ids"),
+		// Opening page chat refreshes the transcript while the user can already type.
+		keepComposer: isPoll && task.Category == models.CategoryPageChat,
+	})
 	if beforeExecID != "" || isPoll {
 		return render(c, http.StatusOK, thread)
 	}

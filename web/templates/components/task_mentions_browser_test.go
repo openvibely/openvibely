@@ -3,6 +3,7 @@ package components
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -28,7 +29,8 @@ window.SpeechRecognition = class {
 	require.NoError(t, ChatInputForm(ChatInputFormConfig{FormID: "chat-form", InputID: "message-input", ProjectID: "p", PostEndpoint: "/send", TargetID: "messages"}).Render(ctx, &page))
 	page.WriteString(`</div><div id="task-thread-view">`)
 	require.NoError(t, ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "task-message-input", ProjectID: "p", TaskID: "other", PostEndpoint: "/send", TargetID: "messages"}).Render(ctx, &page))
-	page.WriteString(`</div>`)
+	page.WriteString(`</div><input name="destination_project" type="hidden" form="new-form" id="new-task-project">`)
+	require.NoError(t, ChatInputForm(ChatInputFormConfig{FormID: "new-form", InputID: "new-input", ProjectInputID: "new-task-project", DestinationScope: "p", PostEndpoint: "/send", TargetID: "messages"}).Render(ctx, &page))
 	require.NoError(t, templateui.TaskMentionPicker().Render(ctx, &page))
 	page.WriteString(`<div id="browser-result">pending</div><script>
  window.openVibelyNavigate = url => window.visited=url;
@@ -43,22 +45,56 @@ window.SpeechRecognition = class {
  for(let i=0;i<2;i++) {
    set(input,'@');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
    const search=$('#task-mention-search');set(search,'Tab');key(search,'Enter');
-   await wait(()=>!dialog.open);check(input.value==='[Tab expansion](ov://task/t2)','stale search result '+input.value);
+   await wait(()=>!dialog.open);check(input.value==='[Tab expansion](ov://task/t2) ','stale search result '+input.value);
  }
+ const draft=$('#new-input'), destination=$('#new-task-project');
+ set(draft,'@');check(!dialog.open,'unscoped new task picker');
+ destination.value='p';
+ for(const suffix of ['', ' now', '?']) {
+   draft.focus();draft.value='See @'+suffix;draft.setSelectionRange(5,5);
+   draft.dispatchEvent(new InputEvent('input',{data:'@',bubbles:true}));
+   await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
+   dialog.querySelector('[data-searchable-selector-id="t1"]').click();await wait(()=>!dialog.open);
+   const ref='See [One](ov://task/p/t1)';
+   check(draft.mentionEditor && draft.value===ref+(suffix||' '),'new task insertion '+draft.value);
+   check(draft.selectionStart===ref.length+(suffix==='?'?0:1),'caret after mention');
+   set(draft,'');
+ }
+ // New Task saves the draft locally, while the thread renders the server-local link.
+ const historyKey=thread.form.dataset.messageHistoryKey, saved='See [One](ov://task/p/t1) ';
+ localStorage.setItem(historyKey,JSON.stringify(['Earlier',saved]));
+ const historyRow=document.createElement('div');historyRow.className='chat-bubble-user-msg';
+ historyRow.innerHTML='<div class="chat-bubble-inner"><div>See <button data-task-mention="t1">@One</button></div></div>';
+ $('#task-thread-view').prepend(historyRow);
+ thread.focus();key(thread,'ArrowUp');
+ check(thread.value===saved && thread.mentionEditor?.querySelector('[data-origin-project="p"]'),'recall lost draft origin: '+thread.value);
+ key(thread.mentionEditor,'ArrowUp');check(thread.value==='Earlier','duplicate initial prompt: '+thread.value);
+ key(thread,'Escape');
+ const foreign='See [One](ov://task/other-project/t1)';
+ localStorage.setItem(historyKey,JSON.stringify([foreign,saved]));
+ key(thread,'ArrowUp');check(thread.value===saved,'same task ID from a different project matched');
+ key(thread.mentionEditor,'ArrowUp');check(thread.value===foreign,'different project lost from history');
+ key(thread.mentionEditor,'Escape');historyRow.remove();localStorage.removeItem(historyKey);
+ window.scrollTo(0,0);
  const tick=String.fromCharCode(96);
  set(input,tick+'Review @');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
  key(document.activeElement,'Enter');await wait(()=>!dialog.open);
  check(input.mentionEditor?.querySelector('[data-task-mention]'),'opening backtick suppressed badge');
  set(input,tick.repeat(3)+'\n'+input.value+tick+'\n'+tick.repeat(3));
  check(input.mentionEditor?.querySelector('[data-task-mention]'),'backticks hid badge');
+ input.form.style.marginTop='380px';window.scrollTo(0,0);
  set(input,'Review @');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
+ const results=$('#task-mention-results');
+ check(dialog.offsetHeight<=304 && results.scrollHeight>results.clientHeight,'long picker should scroll at 304px: '+dialog.offsetHeight);
+ results.scrollTop=results.scrollHeight;check(results.scrollTop>0,'cannot scroll to later tasks');results.scrollTop=0;
  const form=input.form;check(dialog.offsetWidth===form.offsetWidth,'wrong width');form.style.width='330px';window.dispatchEvent(new Event('resize'));
  await wait(()=>dialog.offsetWidth===330);check(dialog.getBoundingClientRect().bottom<=form.getBoundingClientRect().top,'popup below '+dialog.getBoundingClientRect().bottom+' form '+form.getBoundingClientRect().top+' '+dialog.style.cssText);
  key(document.activeElement,'ArrowDown');key(document.activeElement,'Tab');
- await wait(()=>input.mentionEditor);const first='Review [Tab expansion](ov://task/t2)';check(input.value===first,input.value);
+ await wait(()=>input.mentionEditor);const first='Review [Tab expansion](ov://task/t2)';check(input.value===first+' ',input.value);
  const undo=(el,redo=false)=>el.dispatchEvent(new KeyboardEvent('keydown',{key:'z',ctrlKey:true,shiftKey:redo,bubbles:true,cancelable:true}));
  undo(input.mentionEditor);check(input.value==='Review @'&&!input.mentionEditor,'undo insertion');
- undo(input,true);check(input.value===first&&input.mentionEditor,'redo insertion');
+ undo(input,true);check(input.value===first+' '&&input.mentionEditor,'redo insertion');
+ set(input,first);
  const selection=getSelection(),range=document.createRange();range.selectNodeContents(input.mentionEditor);selection.removeAllRanges();selection.addRange(range);
  const data=new DataTransfer();input.mentionEditor.dispatchEvent(new ClipboardEvent('copy',{bubbles:true,cancelable:true,clipboardData:data}));
  thread.focus();thread.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:data}));
@@ -118,6 +154,26 @@ window.SpeechRecognition = class {
  key(input.mentionEditor,'Enter');await wait(()=>$('#messages')?.querySelectorAll('[data-task-mention]').length===2);
  check(!input.value&&!input.mentionEditor,'accepted draft retained');check(!$('#messages').textContent.includes('ov://'),'raw reference shown');
  $('#messages [data-task-mention]').click();check(window.visited==='/tasks/t2?project_id=p','badge navigation');
+ // A copy event for transcript text can target the body, outside the source pane.
+ const sent=$('#messages [data-task-mention]');
+ const copySent=()=>{
+   const r=document.createRange();r.selectNode(sent);selection.removeAllRanges();selection.addRange(r);
+   const clip=new DataTransfer();document.body.dispatchEvent(new ClipboardEvent('copy',{bubbles:true,cancelable:true,clipboardData:clip}));
+   check(clip.getData('text/plain')==='@Tab expansion','plain text clipboard');
+   return clip;
+ };
+ const pasteSent=(target,clip)=>target.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:clip}));
+ const localClip=copySent();
+ set(thread,'');pasteSent(thread,localClip);
+ check(thread.value==='[Tab expansion](ov://task/t2)','same project paste '+thread.value);
+ destination.value='r-1234567890abcdef-p';pasteSent(draft,localClip);
+ window.visited='';draft.mentionEditor.querySelector('[data-task-mention]').click();
+ check(window.visited==='/tasks/t2?project_id=p','copied badge changed computers '+window.visited);
+ input.dataset.mentionProject=destination.value;
+ const remoteClip=copySent();
+ let warning='';window.showToast=msg=>warning=msg;
+ set(thread,'Keep this');pasteSent(thread,remoteClip);
+ check(thread.value==='Keep this' && warning.includes('@Tab expansion'),'foreign paste should warn and preserve text');
  $('#browser-result').textContent='PASS';document.body.dataset.testResult='pass';
  }catch(error){document.body.dataset.testError=error.message+' '+input.value+' active='+document.activeElement.id;document.body.dataset.testResult='fail';$('#browser-result').textContent='FAIL:'+error.message}
  });</script></body></html>`)
@@ -137,6 +193,10 @@ window.SpeechRecognition = class {
 			items := []models.BreadcrumbSelectorItem{{ID: "t1", Name: "One"}, {ID: "t2", Name: "Tab expansion"}}
 			if r.FormValue("search") == "Tab" {
 				items = items[1:]
+			} else {
+				for i := 3; i <= 20; i++ {
+					items = append(items, models.BreadcrumbSelectorItem{ID: fmt.Sprintf("t%d", i), Name: fmt.Sprintf("Task %d", i)})
+				}
 			}
 			_ = BreadcrumbSelectorResults("Task", "", items, false, false, "p").Render(ctx, w)
 		case "/send":
@@ -147,4 +207,11 @@ window.SpeechRecognition = class {
 	}))
 	defer server.Close()
 	runHeadlessChromeFixture(t, chrome, server.URL+"/", "task mentions", 8000, 25*time.Second)
+}
+
+func TestTaskMentionProjectComposer(t *testing.T) {
+	var html bytes.Buffer
+	config := ChatInputFormConfig{FormID: "example-form", InputID: "example-input", ProjectID: "p"}
+	require.NoError(t, ChatInputForm(config).Render(t.Context(), &html))
+	require.Contains(t, html.String(), `data-mention-project="p"`)
 }

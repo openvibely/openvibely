@@ -12,13 +12,14 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/static"
 	templateui "github.com/openvibely/openvibely/web/templates"
+	"github.com/openvibely/openvibely/web/templates/components"
 	"github.com/openvibely/openvibely/web/templates/layout"
 	"github.com/stretchr/testify/require"
 )
 
 func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, mode := range []string{"local", "remote", "cached-local", "cached-remote", "empty", "switch", "reconnect", "draft", "loading", "error", "disconnect", "empty-after-probe"} {
+	for _, mode := range []string{"local", "remote", "cached-local", "cached-remote", "empty", "mentions", "switch", "reconnect", "draft", "loading", "error", "disconnect", "empty-after-probe"} {
 		t.Run(mode, func(t *testing.T) {
 			cached := mode == "cached-local" || mode == "cached-remote"
 			var probes atomic.Int32
@@ -59,6 +60,18 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 						return
 					}
 					_ = NewTaskContent(&models.Project{ID: groupID}, nil, nil, projects...).Render(ctx, w)
+					return
+				}
+				if r.URL.Path == "/breadcrumb-selectors/tasks" {
+					project := r.FormValue("project_id")
+					item := models.BreadcrumbSelectorItem{ID: "t1", Name: "Local task"}
+					if project == remoteID {
+						item = models.BreadcrumbSelectorItem{ID: "r-1234567890abcdef-t2", Name: "Remote task"}
+					} else if project != "local-one" {
+						http.Error(w, "missing project", http.StatusBadRequest)
+						return
+					}
+					_ = components.BreadcrumbSelectorResults("Task", "", []models.BreadcrumbSelectorItem{item}, false, false, project).Render(ctx, w)
 					return
 				}
 				if r.URL.Path != "/chat" {
@@ -180,6 +193,42 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 				b.waitFor("empty destination selected", `document.getElementById('shared-chat-project')?.value || ''`, "local-one")
 				b.waitFor("catalog settled", `document.getElementById('shared-chat-form')?.dataset.destinationCatalogPending || ''`, "false")
 				b.waitFor("empty composer ready", `String(document.querySelector('#shared-chat-composer')?.inert === false)`, "true")
+				if mode == "mentions" {
+					b.evaluate(`document.getElementById('shared-chat-input').focus(); 'focused'`)
+					b.typeText("Review ")
+					for _, choice := range []struct{ project, title, id string }{{"local-one", "Local task", "t1"}, {remoteID, "Remote task", "t2"}} {
+						b.waitFor("selected project", `document.getElementById('shared-chat-project').value`, choice.project)
+						b.evaluate(`document.getElementById('shared-chat-input').focus(); 'focused'`)
+						b.typeText("@")
+						b.waitFor("project task", `document.querySelector('#task-mention-dialog[open] [data-selector-active] .truncate')?.textContent.trim() || ''`, choice.title)
+						b.click("#task-mention-dialog [data-selector-active]")
+						b.waitFor("stored task reference", `document.getElementById('shared-chat-input').value`, "Review ["+choice.title+"](ov://task/"+choice.project+"/"+choice.id+") ")
+						b.waitFor("ready to send", `String(!document.getElementById('shared-chat-form')._composerSendBlocked())`, "true")
+						b.evaluate(`window.outgoing='';document.addEventListener('htmx:configRequest',function capture(e){
+                            if(e.detail.elt.id!=='shared-chat-form')return;
+                            document.removeEventListener('htmx:configRequest',capture);
+                            if(!e.defaultPrevented)window.outgoing=e.detail.parameters.message.trim();e.preventDefault();
+                        });document.getElementById('shared-chat-form').requestSubmit();'submitted'`)
+						b.waitFor("request uses server local ID", `window.outgoing`, "Review ["+choice.title+"](ov://task/"+choice.id+")")
+						next, target := remoteID, "/tasks/t1?project_id=local-one"
+						if choice.project == remoteID {
+							next, target = "local-one", "/tasks/r-1234567890abcdef-t2?project_id="+remoteID
+						}
+						b.evaluate(`document.getElementById('shared-chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'` + next + `'}}));'selected'`)
+						b.waitFor("destination changed", `document.getElementById('shared-chat-project').value`, next)
+						b.evaluate(`window.openVibelyNavigate=url=>window.badgeURL=url;
+                            document.querySelector('#shared-chat-form [data-task-mention]').click(); 'clicked'`)
+						b.waitFor("badge retains origin", `window.badgeURL`, target)
+						b.waitFor("switch ready to send", `String(!document.getElementById('shared-chat-form')._composerSendBlocked())`, "true")
+						b.evaluate(`window.showToast=msg=>window.warning=msg;window.warning='';
+                            document.getElementById('shared-chat-form').requestSubmit(); 'submitted'`)
+						b.waitFor("mismatched send blocked", `window.warning`, "@"+choice.title+" belongs to another project or computer. Switch back or remove the mention.")
+						b.waitFor("draft retained", `document.querySelector('#shared-chat-form [data-task-mention]').textContent`, "@"+choice.title)
+						b.evaluate(`var input=document.getElementById('shared-chat-input');input.value='Review ';
+                            input.dispatchEvent(new Event('input',{bubbles:true}));'reset'`)
+					}
+					return
+				}
 				if mode == "empty" {
 					return
 				}

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/openvibely/openvibely/internal/llm/gitdiff"
 	"github.com/openvibely/openvibely/internal/models"
 )
 
@@ -34,6 +35,12 @@ type DiffFile struct {
 	Status          string
 	IsBinary        bool
 	SimilarityIndex int
+	TooLarge        bool
+	// TooLargeAdds/TooLargeDels count the lines dropped from a too-large file;
+	// Uncounted means those counts are unknown.
+	TooLargeAdds int
+	TooLargeDels int
+	Uncounted    bool
 }
 
 // DiffHunk represents a contiguous chunk of changes
@@ -130,6 +137,15 @@ func ParseDiffOutput(diffOutput string) []DiffFile {
 				Path:    newPath,
 				OldPath: oldPath,
 				Status:  "modified",
+			}
+			continue
+		}
+
+		if adds, dels, counted, ok := gitdiff.ParseTooLargeMarker(line); ok {
+			if currentFile != nil {
+				currentFile.TooLarge = true
+				currentFile.TooLargeAdds, currentFile.TooLargeDels = adds, dels
+				currentFile.Uncounted = !counted
 			}
 			continue
 		}
@@ -440,7 +456,7 @@ templ DiffViewer(diffOutput string, taskID string, reviewComments []models.Revie
 			<p class="text-sm mt-1">No files were modified during this execution.</p>
 		</div>
 	} else {
-		@diffViewerWithReviewContent(progressiveDiffMetas(ParseDiffOutput(diffOutput), reviewComments), taskID, reviewComments, initialView, diffContentRevision(diffOutput, reviewComments), actions...)
+		@diffViewerWithReviewContent(progressiveDiffMetas(ParseDiffOutput(diffOutput), reviewComments), gitdiff.OmittedFiles(diffOutput), taskID, reviewComments, initialView, diffContentRevision(diffOutput, reviewComments), actions...)
 	}
 }
 
@@ -524,7 +540,7 @@ func diffTotalCounts(metas []DiffFileRenderMeta) diffStatCount {
  return total
 }
 
-templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, taskID string, reviewComments []models.ReviewComment, initialView string, revision string, actions ...templ.Component) {
+templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, taskID string, reviewComments []models.ReviewComment, initialView string, revision string, actions ...templ.Component) {
     {{ totals := diffTotalCounts(metas) }}
 	<div id="diff-viewer" data-diff-viewer data-diff-revision={ revision } hx-history="false" class="flex flex-col h-full" data-file-count={ fmt.Sprintf("%d", len(metas)) } data-task-id={ taskID } data-state-key={ diffViewerStateKey(metas, taskID) } data-initial-view={ normalizeDiffViewMode(initialView) }>
 		<!-- Toolbar -->
@@ -537,6 +553,9 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, taskID string, rev
                     <span class="diff-stat-add">+{ fmt.Sprint(totals.Adds) }</span>
                     <span class="diff-stat-del">-{ fmt.Sprint(totals.Dels) }</span>
                 </span>
+				if omittedFiles > 0 {
+					<span class="text-xs opacity-60 whitespace-nowrap">{ fmt.Sprintf("%d more file%s not shown", omittedFiles, fileCountSuffix(omittedFiles)) }</span>
+				}
 
 			</div>
 			<div class="flex flex-wrap items-center gap-2 ml-auto">
@@ -567,7 +586,7 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, taskID string, rev
 		</div>
         <div hidden data-diff-explorer-files>
             for _, m := range metas {
-                <span data-diff-index={ fmt.Sprint(m.Index) } data-diff-path={ m.File.Path } data-file-revision={ m.Revision } data-code-revision={ m.CodeRevision } data-diff-adds={ fmt.Sprint(diffStatCounts(m.File).Adds) } data-diff-dels={ fmt.Sprint(diffStatCounts(m.File).Dels) } if m.TooLarge { data-diff-too-large="true" }></span>
+                <span data-diff-index={ fmt.Sprint(m.Index) } data-diff-path={ m.File.Path } data-file-revision={ m.Revision } data-code-revision={ m.CodeRevision } data-diff-adds={ fmt.Sprint(diffStatCounts(m.File).Adds) } data-diff-dels={ fmt.Sprint(diffStatCounts(m.File).Dels) } if m.TooLarge { data-diff-too-large="true" } if m.File.Uncounted { data-diff-uncounted="true" }></span>
             }
         </div>
         <!-- File cards are fetched only for the visible layout and viewport. -->
@@ -1591,10 +1610,14 @@ templ diffFileCopyPathButton(path string) {
 }
 
 templ diffStatsBadge(f DiffFile) {
+	if f.Uncounted {
+		<span class="diff-file-stats ml-auto"></span>
+	} else {
 	<span class="diff-file-stats text-xs font-semibold ml-auto shrink-0 flex items-center gap-1" aria-label={ diffStatsAriaLabel(f) }>
 		<span class="diff-stat-add" data-tooltip-disabled>+{ fmt.Sprintf("%d", diffStatCounts(f).Adds) }</span>
 		<span class="diff-stat-del" data-tooltip-disabled>-{ fmt.Sprintf("%d", diffStatCounts(f).Dels) }</span>
 	</span>
+	}
 }
 
 templ diffFileEmptyBody(f DiffFile) {
@@ -1956,7 +1979,7 @@ type diffStatCount struct {
 }
 
 func diffStatCounts(f DiffFile) diffStatCount {
-	counts := diffStatCount{}
+	counts := diffStatCount{Adds: f.TooLargeAdds, Dels: f.TooLargeDels}
 	for _, h := range f.Hunks {
 		for _, l := range h.Lines {
 			if l.Type == "add" {

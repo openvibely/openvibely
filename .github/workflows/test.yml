@@ -440,7 +440,8 @@ jobs:
           while IFS=$'\t' read -r job_id job_name; do
             {
               echo "### Job: $job_name"
-              if gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$job_id/logs" > job.log; then
+              if curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+                "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/jobs/$job_id/logs" -o job.log; then
                 python3 scripts/ci-failure-summary.py 100000 < job.log || tail -n 150 job.log
               else
                 echo "(could not fetch log for job $job_id)"
@@ -465,7 +466,7 @@ jobs:
               jobs: {test: $test, "packaged-update": $packaged},
               failures: $failures}' | tr -d '\n' > body.json
           SIGNATURE=$(openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" < body.json | awk '{print $NF}')
-          curl --fail-with-body --silent --show-error --retry 3 --retry-all-errors \
+          curl --fail-with-body --silent --show-error --connect-timeout 20 --max-time 60 --retry 3 --retry-all-errors \
             -H "Content-Type: application/json" \
             -H "X-Hub-Signature-256: sha256=$SIGNATURE" \
             --data-binary @body.json \

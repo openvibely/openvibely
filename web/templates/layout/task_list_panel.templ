@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/taskmention"
  "github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/web/templates/taskstate"
 )
@@ -137,7 +138,7 @@ templ taskListEntry(projectID string, task models.Task, i int, names map[string]
                     </span>
                     }
 					if task.Prompt != "" {
-						<template data-task-list-prompt>{ task.Prompt }</template>
+						<template data-task-list-prompt>{ taskmention.Readable(task.Prompt) }</template>
 					}
 				</a>
                 <template data-task-list-menu={ task.ID }>

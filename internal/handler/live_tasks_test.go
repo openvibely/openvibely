@@ -561,3 +561,29 @@ func TestLiveTasksDeletedModelReplacementInChrome(t *testing.T) {
  assert(data.get('agent_id')==='`+replacement.ID+`','wrong replacement');
  assert(data.get('reasoning_effort')==='high' && data.get('service_tier')==='priority','missing settings');`)
 }
+
+func TestLiveTasksMentionPreview(t *testing.T) {
+	b := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	tc := testContextFromHandler(t, wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: b}), stores)
+	ctx := t.Context()
+	task := createAutomationLiveBoardTask(t, ctx, tc.taskRepo, "default", "Mention preview", models.CategoryBacklog)
+	prefix := strings.Repeat("界", 280)
+	const link = "[Tab expansion](ov://task/task_123)"
+	task.Prompt = prefix + link + " after the mention"
+	require.NoError(t, tc.taskRepo.Update(ctx, task))
+	_, next := watchTaskState(t, tc.handler, "default")
+	preview := next().Tasks[task.ID]
+	require.Equal(t, prefix+"@Tab expansion after", preview.Prompt)
+	require.True(t, preview.PreviewOnly)
+
+	// A short formatted preview must also fetch the original prompt before editing.
+	task.Prompt = "Review " + link
+	require.NoError(t, tc.taskRepo.Update(ctx, task))
+	preview = next().Tasks[task.ID]
+	require.Equal(t, "Review @Tab expansion", preview.Prompt)
+	require.True(t, preview.PreviewOnly)
+	stored, err := tc.taskRepo.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, task.Prompt, stored.Prompt)
+}

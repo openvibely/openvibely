@@ -114,6 +114,10 @@ func (h *Handler) startPageChatTurnOnOwner(requestCtx context.Context, binding p
 		return nil, nil, echo.NewHTTPError(http.StatusBadRequest, "configure a model before chatting")
 	}
 	projectID := binding.Page.ProjectID
+	message, err = h.canonicalTaskMentions(ctx, projectID, message)
+	if err != nil {
+		return nil, nil, actionHTTPError(err)
+	}
 	agent, err := h.selectTaskAgent(ctx, projectID, input.AgentID, message, hasPendingImages(input.AttachmentSessionID))
 	if err != nil {
 		return nil, nil, echo.NewHTTPError(http.StatusBadRequest, err.Error())

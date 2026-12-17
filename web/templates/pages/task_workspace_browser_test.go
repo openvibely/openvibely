@@ -72,6 +72,12 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 			} else {
 				component = TaskDetailPage([]models.Project{project}, task, nil, nil, nil, agents, nil, nil, "details", nil)
 			}
+		case "/breadcrumb-selectors/tasks":
+			if r.FormValue("project_id") != project.ID {
+				http.Error(w, "missing project", http.StatusBadRequest)
+				return
+			}
+			component = components.BreadcrumbSelectorResults("Task", "", []models.BreadcrumbSelectorItem{{ID: "t1", Name: "Tab expansion"}}, false, false, project.ID)
 		case "/tasks/details-task/detail-status":
 			component = TaskDetailMetrics(task, models.TaskExecutionMetrics{}, agents, "")
 		case "/tasks/details-task/details/property":
@@ -393,6 +399,17 @@ window.fetch = (url, ...args) => {
 		b.evaluate(`document.querySelector('#task-detail-text-editor textarea').value='Updated prompt'; 'edited'`)
 		b.click(`#task-detail-text-editor [type="submit"]`)
 		b.waitFor("prompt saved", `document.querySelector('[data-detail-editor="prompt"]').dataset.value`, "Updated prompt")
+		b.click(`[data-detail-editor="prompt"]`)
+		b.typeText(" @")
+		b.waitFor("prompt task search", `String(!!document.querySelector('#task-mention-dialog[open] [data-searchable-selector-id="t1"]'))`, "true")
+		b.click(`#task-mention-dialog [data-searchable-selector-id="t1"]`)
+		b.typeText("today")
+		b.click(`#task-detail-text-editor [type="submit"]`)
+		const savedPrompt = "Updated prompt [Tab expansion](ov://task/t1) today"
+		b.waitFor("prompt keeps task ID", `document.querySelector('[data-detail-editor="prompt"]').dataset.value`, savedPrompt)
+		b.click(`[data-detail-editor="prompt"]`)
+		b.waitFor("reopened prompt badge", `document.querySelector('#task-detail-text-editor .ov-mention-editor [data-task-mention="t1"]')?.textContent || ''`, "@Tab expansion")
+		b.click(`#task-detail-text-editor [data-editor-cancel]`)
 		b.waitFor("no prompt expander", `String(!document.querySelector('#task-prompt-panel details'))`, "true")
 		b.click(`[data-detail-editor="goal"]`)
 		b.typeText("Saved goal")
@@ -422,7 +439,7 @@ window.fetch = (url, ...args) => {
 			b.click(`[data-detail-editor="` + field + `"]`)
 			want := "Saved goal"
 			if field == "prompt" {
-				want = "Updated prompt"
+				want = savedPrompt
 			}
 			b.waitFor("dismiss discarded "+field, `document.querySelector('#task-detail-text-editor textarea').value`, want)
 			b.click(`#task-detail-text-editor [data-editor-cancel]`)
@@ -502,6 +519,12 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 				if err := r.ParseForm(); err != nil {
 					t.Error(err)
 				}
+				if r.FormValue("message") == "[Gone](ov://task/missing)" {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusBadRequest)
+					fmt.Fprint(w, `{"message":"Task unavailable in this project"}`)
+					return
+				}
 				if r.FormValue("message") != "Implement this feature" || r.FormValue("title") != "" {
 					t.Errorf("unexpected first message: %v", r.Form)
 				}
@@ -570,10 +593,14 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 		// The new-task link is parsed before the sidebar and before htmx initializes.
 		b.waitFor("board ready", `String(document.readyState==='complete' && Boolean(document.querySelector('a[hx-get^="/tasks/new"]')))`, "true")
 		b.evaluate(`window.originalSidebar=document.getElementById('sidebar'); 'saved'`)
+		b.evaluate(`sessionStorage.setItem('openvibely.new-task-composer.draft-project', JSON.stringify({message:'Review [One](ov://task/t1)'})); 'saved'`)
 		b.click(`a[hx-get^="/tasks/new"]`)
 		b.waitFor("new workspace navigation", `location.pathname+':'+String(Boolean(document.querySelector('#task-detail-content textarea[name="message"]')))`, "/tasks/new:true")
 		b.waitFor("no creation dialog", `String(document.querySelector('dialog[open]')===null)`, "true")
 		b.waitFor("initial composer settled", `String(!document.querySelector('.htmx-settling, .htmx-swapping, .htmx-request'))`, "true")
+		b.waitFor("restored draft shows the task badge", `document.querySelector('#task-thread-form .ov-mention-editor [data-task-mention="t1"]')?.textContent || ''`, "@One")
+		b.waitFor("restored draft keeps the task reference", `document.getElementById('task-message-input').value`, "Review [One](ov://task/t1)")
+		b.evaluate(`var draftInput=document.getElementById('task-message-input'); draftInput.value=''; draftInput.dispatchEvent(new Event('input',{bubbles:true})); 'reset'`)
 		b.waitFor("new task keeps plain and command arrows available for editing", `String((function(){var input=document.getElementById('task-message-input'),mac=/Mac|iPhone|iPad/.test(navigator.platform);return [false,true].every(function(command){return ['ArrowLeft','ArrowRight'].every(function(code){var event=new KeyboardEvent('keydown',{key:code,code:code,metaKey:command&&mac,ctrlKey:command&&!mac,bubbles:true,cancelable:true});input.dispatchEvent(event);return !event.defaultPrevented})})})())`, "true")
 		b.waitFor("creation targets full workspace", `document.getElementById('task-thread-form').getAttribute('hx-target')`, "#main-content")
 		b.evaluate(`window.creationErrors=[];window.originalCreationToast=window.showToast;window.showToast=function(message,...args){window.creationErrors.push(message);window.originalCreationToast(message,...args)};'ready'`)
@@ -616,6 +643,11 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 		b.click("#task-message-input")
 		// Catalog and model fetches settle independently of the HTMX page swap.
 		b.waitFor("composer destination ready", `(function(){var data=document.getElementById('task-thread-form').dataset;return String(data.destinationCatalogPending==='false' && data.destinationModelsPending==='false');})()`, "true")
+		b.evaluate(`window.creationErrors=[];var m=document.getElementById('task-message-input');m.value='[Gone](ov://task/missing)';m.dispatchEvent(new Event('input',{bubbles:true}));window.ovTaskMentions.focus(m,m.value.length);'ready'`)
+		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}, nil)
+		b.waitFor("one mention warning", `window.creationErrors.join('|')`, "A mentioned task is unavailable in this project. Remove it or select another task.")
+		b.waitFor("rejected draft retained", `document.getElementById('task-message-input').value`, "[Gone](ov://task/missing)")
+		b.evaluate(`m.value='Implement this feature';m.dispatchEvent(new Event('input',{bubbles:true}));m.focus();'ready'`)
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}, nil)
 		b.waitFor("first message navigation", `location.pathname`, "/tasks/created-1")
 		b.waitFor("app shell retained after first send", `String(Boolean(window.originalSidebar && window.originalSidebar.isConnected && document.getElementById('sidebar')===window.originalSidebar && window.originalSidebar.getClientRects().length && document.querySelector('#main-content #created-thread')))`, "true")

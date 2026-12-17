@@ -56,6 +56,22 @@ func Label(title string) string {
 
 func Link(title, id string) string { return "[" + Label(title) + "](ov://task/" + id + ")" }
 
+// Readable keeps internal task IDs out of plain-text titles and previews.
+func Readable(s string) string {
+	if !strings.Contains(s, "](ov://task/") {
+		return s
+	}
+	parts, _ := Parse(s)
+	var b strings.Builder
+	for _, p := range parts {
+		if p.ID != "" {
+			b.WriteByte('@')
+		}
+		b.WriteString(p.Text)
+	}
+	return b.String()
+}
+
 // Prompt is only used on the model-facing copy. Keep the link in storage.
 func Prompt(s string) string {
 	if !strings.Contains(s, "](ov://task/") {
