@@ -17,9 +17,12 @@ import (
 )
 
 // Byte offsets in live cursors span both the display projection and raw suffix.
-const runningSizesSQL = `SELECT
+const displaySizesSQL = `
  COALESCE((SELECT end_bytes FROM execution_display_groups WHERE execution_id=?1 ORDER BY first_position DESC,first_item DESC LIMIT 1),0),
  COALESCE((SELECT end_offset FROM execution_stream_text WHERE execution_id=?1 ORDER BY end_offset DESC LIMIT 1),0)`
+const runningSizesSQL = `SELECT ` + displaySizesSQL
+
+const displayGroupAtSQL = `SELECT first_position,first_item,end_bytes-byte_count FROM execution_display_groups WHERE execution_id=? AND end_bytes>? ORDER BY end_bytes LIMIT 1`
 
 // Seek the containing group, then stop as soon as the byte interval is covered.
 // A checkpoint can fall inside a structured item (e.g. a text snapshot containing markers).
@@ -65,7 +68,7 @@ func runningRange(ctx context.Context, tx sqlExecutor, id string, structured, st
 	if start < structured && start < end {
 		var pos, base int64
 		var item string
-		if err := tx.QueryRowContext(ctx, `SELECT first_position,first_item,end_bytes-byte_count FROM execution_display_groups WHERE execution_id=? AND end_bytes>? ORDER BY end_bytes LIMIT 1`, id, start).Scan(&pos, &item, &base); err != nil {
+		if err := tx.QueryRowContext(ctx, displayGroupAtSQL, id, start).Scan(&pos, &item, &base); err != nil {
 			return "", err
 		}
 		if err := read(start-base, min(end, structured)-start, runningHeadsSQL, id, pos, item); err != nil {
