@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/openvibely/openvibely/internal/llm/gitdiff"
 	"io"
 	"net/http"
 	"net/url"
@@ -1607,7 +1608,7 @@ func (h *Handler) taskChangesState(ctx context.Context, task *models.Task, inclu
 	}
 	preservedDiff := func() string {
 		if !preservedDiffOnce.done {
-			preservedDiffOnce.val, _ = h.execRepo.GetLatestNonEmptyDiffOutput(ctx, task.ID)
+			preservedDiffOnce.val = h.savedDiffOutput(ctx, task.ID)
 			preservedDiffOnce.done = true
 		}
 		return preservedDiffOnce.val
@@ -1690,6 +1691,12 @@ func (h *Handler) taskChangesState(ctx context.Context, task *models.Task, inclu
 	return state
 }
 
+// savedDiffOutput caps diffs saved before display limits existed.
+func (h *Handler) savedDiffOutput(ctx context.Context, taskID string) string {
+	diff, _ := h.execRepo.GetLatestNonEmptyDiffOutput(ctx, taskID)
+	return gitdiff.Limit(diff)
+}
+
 // resolveTaskChangesDiffOutput resolves only the diff payload used by diff-only
 // Changes fragments. The state decision is shared with full worktree renders.
 func (h *Handler) resolveTaskChangesDiffOutput(ctx context.Context, task *models.Task) string {
@@ -1714,7 +1721,7 @@ func (h *Handler) resolveTaskChangesFileMeta(ctx context.Context, task *models.T
 	h.recoverTaskWorktreeState(ctx, task, project)
 
 	preservedMeta := func() (components.DiffFileRenderMeta, bool) {
-		diffOutput, _ := h.execRepo.GetLatestNonEmptyDiffOutput(ctx, task.ID)
+		diffOutput := h.savedDiffOutput(ctx, task.ID)
 		return components.DiffRenderMetaByIndex(diffOutput, fileIndex)
 	}
 
@@ -1781,6 +1788,8 @@ func (h *Handler) resolveTaskChangesFileMeta(ctx context.Context, task *models.T
 func diffCounts(output string) (count, insertions, deletions int) {
 	files := components.ParseDiffOutput(output)
 	for _, file := range files {
+		insertions += file.TooLargeAdds
+		deletions += file.TooLargeDels
 		for _, hunk := range file.Hunks {
 			for _, line := range hunk.Lines {
 				switch line.Type {
@@ -1792,7 +1801,7 @@ func diffCounts(output string) (count, insertions, deletions int) {
 			}
 		}
 	}
-	return len(files), insertions, deletions
+	return len(files) + gitdiff.OmittedFiles(output), insertions, deletions
 }
 
 // GetTaskChangesSummary returns authoritative counts without rendering diff cards.
