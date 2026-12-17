@@ -1553,9 +1553,6 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 		case "/tasks/live-task/changes/summary":
 			fmt.Fprintf(w, `{"status":%q}`, task.Status)
 			return
-		case "/events/running-executions":
-			fmt.Fprint(w, `[]`)
-			return
 		default:
 			if strings.HasPrefix(r.URL.Path, "/tasks/live-task/thread") || strings.HasPrefix(r.URL.Path, "/tasks/live-task/detail-") {
 				t.Errorf("unexpected HTTP request %s", r.URL)
@@ -1756,8 +1753,6 @@ func TestBrowserFunctional_TaskThreadRepairsIncompleteOutput(t *testing.T) {
 			if err := TaskDetailPage([]models.Project{project}, &initial, nil, nil, nil, nil, nil, nil, "details", nil, thread).Render(r.Context(), w); err != nil {
 				t.Error(err)
 			}
-		case "/events/running-executions":
-			fmt.Fprint(w, `[]`)
 		default:
 			w.WriteHeader(http.StatusNoContent)
 		}
@@ -1816,9 +1811,6 @@ func TestBrowserFunctional_TaskInspectorDeferredTagDuringPrioritySave(t *testing
 				return
 			}
 			w.WriteHeader(http.StatusOK)
-			return
-		case "/events/running-executions":
-			fmt.Fprint(w, `[]`)
 			return
 		default:
 			w.WriteHeader(http.StatusNoContent)
