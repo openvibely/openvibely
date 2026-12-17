@@ -172,6 +172,11 @@ func (h *Handler) ChatQueuedInputSteer(c echo.Context) error {
 	if steering.InputStatus == models.ThreadInputApplied {
 		return c.NoContent(http.StatusOK)
 	}
+	if c.Get("liveUI") == true && !steering.Published {
+		// Older owners can accept steering without publishing a live event.
+		c.Response().Header().Set("X-OpenVibely-Queue-Resync", "1")
+		return c.NoContent(http.StatusNoContent)
+	}
 	if steering.Published && c.Request().Header.Get("X-OpenVibely-Live-Save") == "chat" {
 		return c.NoContent(http.StatusNoContent)
 	}

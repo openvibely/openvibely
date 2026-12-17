@@ -438,7 +438,11 @@ func runLiveProjectBrowser(t *testing.T, chrome string, app http.Handler, path, 
 			w.Header()[k] = v
 		}
 		w.WriteHeader(rec.Code)
-		_, _ = io.WriteString(w, strings.Replace(rec.Body.String(), "</body>", runner+"</body>", 1))
+		body := rec.Body.String()
+		if strings.Contains(runner, "window.releaseUIAck") {
+			body = strings.Replace(body, "<head>", "<head>"+delayUIAck, 1)
+		}
+		_, _ = io.WriteString(w, strings.Replace(body, "</body>", runner+"</body>", 1))
 	}))
 	defer server.Close()
 	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--window-size=1280,900", server.URL+path+"?project_id="+projectID)
@@ -492,6 +496,29 @@ func delayLiveSave(app http.Handler) http.Handler {
 	})
 }
 
+// Hold only successful save acknowledgments. Live state events and reads keep flowing.
+const delayUIAck = `<script>(()=>{
+ const replies=[];
+ window.WebSocket=class extends WebSocket {
+  saves=new Set();
+  send(data){
+   const cmd=JSON.parse(data);
+   if(cmd.op==='ui' && ['chat_edit','chat_clear','chat_steer','chat_queued_steer','page_message','task_message'].includes(cmd.mode))this.saves.add(cmd.id);
+   super.send(data);
+  }
+  set onmessage(receive){super.onmessage=e=>{
+   const f=JSON.parse(e.data);
+   if(f.event==='ui_result'&&this.saves.delete(f.id)&&f.data.status===204)replies.push(()=>receive.call(this,e));
+   else receive.call(this,e);
+  }}
+ };
+ window.releaseUIAck=async()=>{
+  for(let i=0;i<100&&!replies.length;i++)await new Promise(r=>setTimeout(r,20));
+  if(!replies.length)throw Error('missing WebSocket save acknowledgment');
+  replies.shift()();
+ };
+})();</script>`
+
 const releaseLiveSave = `
  const releaseSave=async()=>{
    const status=await (await fetch('/release-save')).text();
@@ -525,7 +552,7 @@ func liveChatWithPendingEdits(t *testing.T) (string, *TestContext, *models.Execu
 
 func TestLiveWebSocketBrowserChatSteering(t *testing.T) {
 	chrome, tc, _, queued, _ := liveChatWithPendingEdits(t)
-	runner := `<script>window.addEventListener('load',async()=>{` + releaseLiveSave + `
+	runner := `<script>window.addEventListener('load',async()=>{` + `const releaseSave=window.releaseUIAck;` + `
  const wait=async fn=>{for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,25))}throw Error('timeout '+fn)};
  const find=s=>document.querySelector(s), codes=[];let result='pass';
  try{
@@ -548,7 +575,7 @@ func TestLiveWebSocketBrowserChatSteering(t *testing.T) {
  }catch(e){result=String(e)+' codes='+codes}
  await fetch('/browser-result',{method:'POST',body:result});
  });</script>`
-	runLiveProjectBrowser(t, chrome, delayLiveSave(tc.echo), "/chat", "default", runner)
+	runLiveProjectBrowser(t, chrome, tc.echo, "/chat", "default", runner)
 }
 
 func TestLiveWebSocketBrowserChatSaveOverlap(t *testing.T) {
@@ -566,7 +593,7 @@ func TestLiveWebSocketBrowserChatSaveOverlap(t *testing.T) {
 		tc.handler.publishChatEvent(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: "default", TaskID: x.TaskID, ExecID: x.ID, Message: "stream", Source: "web"})
 		return c.String(200, x.ID)
 	})
-	runner := `<script>window.addEventListener('load',async()=>{` + releaseLiveSave + `
+	runner := `<script>window.addEventListener('load',async()=>{` + `const releaseSave=window.releaseUIAck;` + `
  const wait=async fn=>{for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,25))}throw Error('timeout '+fn)};
  const find=s=>document.querySelector(s);let result='pass';
  try{
@@ -599,7 +626,7 @@ func TestLiveWebSocketBrowserChatSaveOverlap(t *testing.T) {
  }catch(e){result=String(e)}
  await fetch('/browser-result',{method:'POST',body:result});
  });</script>`
-	runLiveProjectBrowser(t, chrome, delayLiveSave(tc.echo), "/chat", "default", runner)
+	runLiveProjectBrowser(t, chrome, tc.echo, "/chat", "default", runner)
 }
 
 func TestLiveWebSocketBrowserClearChatAcrossTabs(t *testing.T) {
@@ -715,6 +742,10 @@ func TestLiveWebSocketBrowserInspectorRemoteEdits(t *testing.T) {
  let result='pass';
  try {
   await wait(()=>window._sidebarSSE?.taskQueue);
+  const priority=document.querySelector('[data-detail-property="priority"]');
+  priority.click();
+  document.querySelector('[data-options="priority"] button[data-value="4"]').click();
+  await wait(()=>priority.dataset.value==='4');
   prompt.click(); text.value='unsaved draft';
   await edit('prompt','Remote prompt');
   await wait(()=>prompt.dataset.value==='Remote prompt');
@@ -734,7 +765,13 @@ func TestLiveWebSocketBrowserInspectorRemoteEdits(t *testing.T) {
  }catch(e){result=String(e)}
  await fetch('/browser-result',{method:'POST',body:result});
 });</script>`
-	runLiveProjectBrowser(t, chrome, env.Echo, path, task.ProjectID, runner)
+	app := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == path+"/details/property" || r.URL.Path == "/api/system/update" || r.URL.Path == "/api/system/health" {
+			t.Errorf("unexpected HTTP request: %s", r.URL.Path)
+		}
+		env.Echo.ServeHTTP(w, r)
+	})
+	runLiveProjectBrowser(t, chrome, app, path, task.ProjectID, runner)
 }
 
 func TestLiveWebSocketBrowserTaskPanels(t *testing.T) {

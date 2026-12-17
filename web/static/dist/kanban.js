@@ -160,8 +160,8 @@
         window.kanbanClearSelection(); refresh();
         closeChoiceMenu(button);
     };
-    async function request(path, options) {
-        const response = await fetch(path, options);
+    async function request(path, options, mode, taskID) {
+        const response = await (mode && window.openVibelyJSON ? window.openVibelyJSON(mode,path,options,{task_id:taskID}) : fetch(path, options));
         if (response.redirected) throw new Error('Session changed. Reload the page.');
         if (await window.openVibelyPermissionErrors?.fetch(response)) { const error = new Error('Permission denied'); error.toastOnly = true; throw error; }
         const html = await response.text();
@@ -228,7 +228,7 @@
                             headers['HX-Target'] = 'kanban-board';
                             headers['X-OpenVibely-Live-Board'] = '1';
                         }
-                        const result = await request(path + '?project_id=' + encodeURIComponent(project), { method: action === 'delete' ? 'DELETE' : 'POST', headers, body: new URLSearchParams(values) });
+                        const result = await request(path + '?project_id=' + encodeURIComponent(project), { method: action === 'delete' ? 'DELETE' : 'POST', headers, body: new URLSearchParams(values) }, live && ['run','cancel'].includes(action) && action, task.id);
                         if (!live || result.status !== 204) acknowledged = false;
                         batch.success++; batch.lines.push(task.title + ': ' + (result.toast ? result.toast.message : 'Done'));
                     }

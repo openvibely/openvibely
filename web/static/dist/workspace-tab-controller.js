@@ -310,7 +310,7 @@
         async function checkPresence(projectID, refs, request) {
             const query = new URLSearchParams({project_id: projectID});
             refs.forEach(ref => query.append('task_id', ref.task_id));
-            const response = await fetch('/tasks/presence?' + query, {cache:'no-store', signal:request.signal});
+            const response = await (window.openVibelyJSON || ((_,path,options) => fetch(path,options)))('presence','/tasks/presence?' + query, {cache:'no-store', signal:request.signal});
             // Only an authorized, complete project check removes saved tabs.
             // Offline owners, permission errors and route 404s retain them.
             if (!response.ok) return;

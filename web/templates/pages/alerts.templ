@@ -198,7 +198,7 @@ templ alertsContent(alerts []models.AlertSummary, currentProjectID string, unrea
 				var card = document.getElementById('system-update-card');
 				if (!card || !window.openVibelyNormalizeSystemUpdateSnapshot) return;
 				try {
-					var response = await fetch('/api/system/update', {headers: {'Accept': 'application/json'}});
+					var response = await (window.openVibelyJSON || ((_,path,options) => fetch(path,options)))('update_status','/api/system/update', {headers: {'Accept': 'application/json'}});
 					window.openVibelyCanManageUpdates = response.headers.get('X-OpenVibely-Can-Manage-Updates') === 'true';
 					if (response.status === 204) {
 						if (window.openVibelyHandleSystemUpdateSnapshot) window.openVibelyHandleSystemUpdateSnapshot(null);

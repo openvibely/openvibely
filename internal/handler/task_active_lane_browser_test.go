@@ -237,6 +237,12 @@ func TestActiveLaneGroupedDragUsesRealHandlerPersistenceAndRollbackInChrome(t *t
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(body))
 	})
+	mux.HandleFunc("/tasks/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch {
+			t.Errorf("live board mutation used HTTP: %s", r.URL.Path)
+		}
+		tc.echo.ServeHTTP(w, r)
+	})
 	mux.Handle("/", tc.echo)
 	server := httptest.NewServer(mux)
 	defer server.Close()

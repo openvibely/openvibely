@@ -508,6 +508,9 @@ func (h *Handler) remotePluginChat(c echo.Context) error {
 		}
 		return render(c, http.StatusOK, components.ChatQueuedInputRowOOBForTask(q.ID, q.Content, pluginQueuedSteerURL(out.InstanceID, out.ProjectID, *q), q.AttachmentSessionID != "", q.TaskID, q.RunExecutionID, q.AuthorName))
 	}
+	if c.Get("liveUI") == true {
+		return acknowledgeStartedMessage(c)
+	}
 	return render(c, http.StatusOK, templ.Join(components.TaskThreadFollowupResponse(out.Exec.PromptSent, out.Exec.ID, out.Attachments, out.ProjectID, *out.Exec), components.ChatComposerActionButtonOOB(components.PageChatFormID+"-primary-action", pluginAPI(out.InstanceID, out.ProjectID, "/chat/stop"), true, out.Exec.ID)))
 }
 func (h *Handler) remotePluginThreadContext(c echo.Context) error {

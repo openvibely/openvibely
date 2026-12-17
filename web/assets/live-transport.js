@@ -461,8 +461,130 @@
     });
     var socket = null, nextID = 0, connected = false;
     var connectionRetry = window.openVibelyRetry(connect, {initialDelay:250, jitter:250});
-    // Unlike subscriptions, writes are never replayed on reconnect. Send can
-    // recover a failed task save, including one whose reply was lost.
+    // The connection owns these requests. Unlike subscriptions they are never
+    // reissued when a connection is lost, even if the reply never arrived.
+    let uiCommands = false, initialConnection;
+    const uiPending = new Map();
+    function uiReady() { return connected && uiCommands && socket?.readyState === WebSocket.OPEN; }
+    function uiFields(params) {
+        const fields = Object.create(null);
+        for (const [key,value] of params) (fields[key] ||= []).push(value);
+        return fields;
+    }
+    function uiCommand(command, signal) {
+        return new Promise((resolve, reject) => {
+            const id = 'ui-' + (++nextID);
+            const abort = () => finish(null, new DOMException('Aborted','AbortError'));
+            const timer = setTimeout(() => finish(null), 35000);
+            function finish(result, error) {
+                clearTimeout(timer);
+                uiPending.delete(id);
+                signal?.removeEventListener('abort',abort);
+                if (!result) return reject(error || Error('Connection interrupted. Check the result before trying again.'));
+                resolve(result);
+            }
+            if (signal?.aborted) return abort();
+            signal?.addEventListener('abort',abort,{once:true});
+            uiPending.set(id,finish);
+            try {
+                if (!uiReady()) return finish(null);
+                socket.send(JSON.stringify({...command, op:'ui', id}));
+            } catch (error) { finish(null,error); }
+        });
+    }
+    // Keep existing response consumers (including validation and abort guards).
+    // Only the named operation and its parameters travel over the socket.
+    window.openVibelyJSON = async function(mode, path, options = {}, ids = {}) {
+        if (!connected && !options.method) {
+            // Page scripts can run just before the initial capability handshake.
+            initialConnection ||= new Promise(resolve => {
+                const timer = setTimeout(done,1500);
+                function done() {
+                    clearTimeout(timer);
+                    window.removeEventListener('live-transport-connected',done);
+                    window.removeEventListener('live-transport-disconnected',done);
+                    resolve();
+                }
+                window.addEventListener('live-transport-connected',done);
+                window.addEventListener('live-transport-disconnected',done);
+            });
+            await initialConnection;
+        }
+        if (!uiReady()) return fetch(path, options);
+        const query = new URL(path,location.href).searchParams;
+        const project_id = query.get('project_id') || '';
+        query.delete('project_id');
+        const result = await uiCommand({mode, project_id, ...ids, fields:uiFields(options.body || query)}, options.signal);
+        const body = result.status === 204 ? null : JSON.stringify(result.value ?? (result.message ? {message:result.message} : null));
+        return new Response(body,{status:result.status,headers:result.headers});
+    };
+
+    function uiMutation(cfg,xhr,url) {
+        const path = url.pathname;
+        const project_id = url.searchParams.get('project_id') || '';
+        if (cfg.verb === 'delete' && path === '/chat/history') return {mode:'chat_clear',project_id};
+        if (cfg.verb === 'post') {
+            if (path === '/chat/steer') return {mode:'chat_steer',project_id};
+            const steer = /^\/chat\/queued\/([^/]+)\/steer$/.exec(path);
+            if (steer) return {mode:'chat_queued_steer',project_id,input_id:steer[1]};
+            const run = /^\/tasks\/([^/]+)\/run$/.exec(path);
+            if (run && !url.searchParams.has('from') && cfg.target?.id !== 'schedule-content') return {mode:'run',project_id,task_id:run[1]};
+            const task_id = cfg.headers['X-OpenVibely-Live-Queue'];
+            if (task_id && xhr._chatSubmittedWasQueued) {
+                if (path === '/tasks/'+task_id+'/thread') return {mode:'task_message',project_id,task_id};
+                const page = /^\/api\/plugin-pages\/([^/]+)\/chat$/.exec(path);
+                if (page) return {mode:'page_message',project_id,task_id,instance_id:page[1]};
+            }
+        }
+        if (cfg.headers['X-OpenVibely-Live-Board'] !== '1') return;
+        if (path === '/tasks/batch-category') return {mode:'batch_category',project_id};
+        const task = /^\/tasks\/([^/]+)\/(category|status|reorder|cancel)$/.exec(path);
+        if (task) return {mode:task[2],project_id,task_id:task[1]};
+    }
+    // HTMX has already validated the form, acquired its submit lock and captured
+    // the draft. Supply the empty acknowledgment to its normal completion path
+    // so existing success, error, toast and lock-release handlers run once.
+    document.addEventListener('htmx:beforeSend', event => {
+        const {requestConfig:cfg,xhr} = event.detail;
+        if (!uiReady() || !cfg || !xhr || cfg.verb === 'get') return;
+        const url = new URL(cfg.path,location.href);
+        if (url.origin !== location.origin) return;
+        const command = uiMutation(cfg,xhr,url);
+        if (!command) return;
+        const httpSend = xhr.send.bind(xhr);
+        xhr.send = body => {
+            const params = body instanceof FormData ? body : new URLSearchParams(body || '');
+            const server = params.get('server_id');
+            const owner = /^r-([a-f0-9]{16})-/.exec(command.task_id)?.[1] || 'local';
+            // Uploads and cross-server handoffs have their own HTTP lifecycle.
+            if ((server && server !== owner) || Array.from(params.values()).some(v => typeof v !== 'string')) return httpSend(body);
+            const fields = uiFields(params);
+            delete fields.server_id;
+            const controller = new AbortController();
+            xhr.abort = () => controller.abort();
+            uiCommand({...command, fields},controller.signal).then(result => {
+                const headers = new Headers(result.headers);
+                const text = result.message ? JSON.stringify({message:result.message}) : '';
+                Object.defineProperties(xhr, {
+                    status:{value:result.status},readyState:{value:4},responseURL:{value:url.href},
+                    responseText:{value:text},response:{value:text}
+                });
+                xhr.getResponseHeader = name => headers.get(name);
+                xhr.getAllResponseHeaders = () => Array.from(headers, ([k,v]) => k+': '+v+'\r\n').join('');
+                xhr.dispatchEvent(new ProgressEvent('load'));
+                if (headers.has('X-OpenVibely-Queue-Resync')) {
+                    const view = cfg.elt.closest('#task-thread-view, [data-task-thread-view]');
+                    if (view?.isConnected && view.dataset.taskId === command.task_id) {
+                        view._queueNeedsSync = true;
+                        window._taskThreadReconnectHandlers?.[command.task_id]?.({detail:{task_id:command.task_id}});
+                    }
+                }
+            }, error => {
+                xhr.dispatchEvent(new ProgressEvent(error.name === 'AbortError' ? 'abort' : 'error'));
+            }).finally(() => xhr.dispatchEvent(new ProgressEvent('loadend')));
+        };
+    });
+    // Send can recover a failed model save, including one whose reply was lost.
     const modelSaves = new Map();
     window.saveTaskModel = function (command, onSaved) {
         return new Promise((resolve, reject) => {
@@ -594,7 +716,9 @@
             if (socket !== ws) return;
             var frame;
             try { frame = JSON.parse(event.data); } catch (_) { ws.close(); return; }
+            if (frame.event === 'ui_result') { uiPending.get(frame.id)?.(frame.data); return; }
             if (frame.event === 'ready') {
+                uiCommands = frame.data?.ui_commands === '1';
                 window.openVibelyLive.executionDiscovery = frame.data?.execution_discovery === '1';
                 window.openVibelyLive.executionInputs = frame.data?.execution_inputs === '1';
                 window.openVibelyLive.chatSnapshots = frame.data?.chat_snapshots === '1';
@@ -718,6 +842,7 @@
             if (socket !== ws) return;
             socket = null;
             connected = false;
+            uiPending.forEach(finish => finish(null));
             modelSaves.forEach(finish => finish(false));
             window.taskCatalogEnabled = false;
             if (window._sidebarSSE) window._sidebarSSE.taskQueue = false;
