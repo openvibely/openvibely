@@ -138,6 +138,17 @@ cp "$assets/live-transport.js" "$dist/live-transport.js"
 cp "$assets/thread-snapshots.js" "$dist/thread-snapshots.js"
 cp "$assets/code-copy.js" "$dist/code-copy.js"
 cp "$assets/conversation-renderer.js" "$dist/conversation-renderer.js"
+cp "$assets/chat-composer.js" "$dist/chat-composer.js"
+cp "$assets/chat-rendering.js" "$dist/chat-rendering.js"
+{
+  cat "$root/web/templates/http_client.js"
+  echo '(function () {'
+  cat "$root/web/templates/model_name_sort.js"
+  echo
+  cat "$root/web/templates/components/conversation_model_picker.js"
+  echo
+  echo '})();'
+} >"$dist/chat-model-picker.js"
 cp "$assets/chat-virtual-list.js" "$dist/chat-virtual-list.js"
 for entry in "${FILES[@]}"; do
   IFS='|' read -r dest url sha <<<"$entry"

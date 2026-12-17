@@ -293,6 +293,7 @@ func TestLiveWebSocketBrowserTaskNavigationKeepsProjectStream(t *testing.T) {
      document.querySelector('.task-list-row[data-task-list-row="'+id+'"]').click();
      await wait(()=>document.querySelector('#main-content #task-detail-content')?.dataset.taskId===id &&
        window._taskSSE?.command.task_project_id===state.scope);
+     await wait(()=>document.querySelector('#main-content form.chat-input-container')?._chatInputInitialized && window.ovModelPicker && window.cleanAssistantMessages);
      if(project!==window._sidebarSSE) throw Error('project stream restarted on task navigation');
      if(window._taskSSE.command.task_id!==id) throw Error('wrong task subscription');
    }

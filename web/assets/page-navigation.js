@@ -1,4 +1,5 @@
 (function () {
+    const chatVersion = document.currentScript?.dataset?.chatVersion;
     // One owner for full-page fragment navigation, including sidebar links.
     let currentPageRequest = null;
     let pageNavigationGeneration = 0;
@@ -231,6 +232,8 @@
         }
         source.addEventListener('htmx:afterRequest', function(event) { response = event.detail.xhr; });
         var request = htmx.ajax('GET', url, {
+            headers: chatVersion && window.ovInitChatComposer && window.cleanAssistantMessages && window.ovModelPicker
+                ? {'X-OV-Chat-Scripts': chatVersion} : {},
             source: source,
             target: '#main-content',
             swap: 'innerHTML'

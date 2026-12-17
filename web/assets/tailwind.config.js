@@ -4,6 +4,8 @@
 // from the stylesheets.
 module.exports = {
   content: [
+    './chat-composer.js',
+    './chat-rendering.js',
     '../templates/**/*.templ',
     '../**/*.go',
     '../../internal/**/*.go',
