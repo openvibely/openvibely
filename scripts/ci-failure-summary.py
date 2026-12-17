@@ -72,12 +72,7 @@ def summarize(lines, max_chars):
             continue
         in_fail = False
 
-        if line.startswith(("=== RUN", "=== CONT", "=== NAME")):
-            if "/" in line.split()[-1] and run_buf:
-                run_buf.append(line)
-            else:
-                run_buf = [line]
-        elif line.startswith(("--- PASS", "--- SKIP", "PASS", "ok  \t", "=== PAUSE")):
+        if line.startswith(("--- PASS", "--- SKIP", "PASS", "ok  \t")):
             run_buf = []
         elif line.startswith("# "):
             pkg_header = line
@@ -88,10 +83,10 @@ def summarize(lines, max_chars):
             emit(line)
         elif line.startswith("FAIL\t"):
             emit(line)
-        elif run_buf:
+        else:
             run_buf.append(line)
             if len(run_buf) > MAX_RUN_BUFFER:
-                run_buf = run_buf[:1] + run_buf[-(MAX_RUN_BUFFER - 1):]
+                del run_buf[0]
 
     if not out:
         out = [f"No Go test failure markers found; last {len(tail)} log lines:"] + tail
