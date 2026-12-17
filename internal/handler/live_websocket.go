@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,7 +30,9 @@ import (
 // A subscription ID belongs to one view generation, not to an execution. Late
 // frames from an unsubscribed view can therefore never modify its replacement.
 type liveCommand struct {
-	Inputs        bool `json:"inputs,omitempty"`
+	Fields        url.Values `json:"fields,omitempty"`
+	InputID       string     `json:"input_id,omitempty"`
+	Inputs        bool       `json:"inputs,omitempty"`
 	inputReads    *executionInputReads
 	AlertBadge    bool `json:"alert_badge,omitempty"`
 	badgeChanged  chan struct{}
@@ -268,8 +271,40 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 	var boards remote.BoardSnapshots
 	reads := make(chan struct{}, 8)
 	commands := make(chan liveCommand, 16)
+	router, user := c.Echo(), c.Get("auth_user")
+	routes := h.uiRoutes()
+	middleware := h.resourceMiddleware()
+	for name, route := range routes {
+		for i := len(middleware) - 1; i >= 0; i-- {
+			route.handle = middleware[i](route.handle)
+		}
+		routes[name] = route
+	}
+	// Serialize writes in wire order. Never replay a write on reconnection.
+	writes := make(chan liveCommand, 16)
+	runUI := func(cmd liveCommand) {
+		result := liveUIResult{Status: 403, Message: "Permission denied"}
+		if authorized() {
+			result = h.runUICommand(ctx, router, r, user, routes[cmd.Mode], cmd)
+		}
+		send(liveFrame{ID: cmd.ID, Event: "ui_result", Data: result})
+	}
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case cmd := <-writes:
+				if ctx.Err() != nil {
+					return
+				}
+				runUI(cmd)
+			}
+		}
+	}()
 	go func() {
 		defer cancel()
+		var lastUI uint64
 		for {
 			var cmd liveCommand
 			if wsjson.Read(ctx, conn, &cmd) != nil {
@@ -278,6 +313,29 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 			if cmd.Op == "reauth" {
 				if !socketAuth.renew(cmd.AccessToken) {
 					return
+				}
+				continue
+			}
+			if cmd.Op == "ui" {
+				seq, err := strconv.ParseUint(strings.TrimPrefix(cmd.ID, "ui-"), 10, 64)
+				if err != nil || seq <= lastUI || !strings.HasPrefix(cmd.ID, "ui-") || routes[cmd.Mode].handle == nil {
+					send(liveFrame{ID: cmd.ID, Event: "ui_result", Data: liveUIResult{Status: 400, Message: "Invalid or repeated command"}})
+					continue
+				}
+				lastUI = seq
+				if routes[cmd.Mode].method == http.MethodGet {
+					select {
+					case reads <- struct{}{}:
+					case <-ctx.Done():
+						return
+					}
+					go func() { defer func() { <-reads }(); runUI(cmd) }()
+				} else {
+					select {
+					case writes <- cmd:
+					case <-ctx.Done():
+						return
+					}
 				}
 				continue
 			}
@@ -458,7 +516,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 		go h.pushTaskCatalog(catalogCtx, catalog, changed, &pickerOrder, send)
 	}
 	catalogChanged, catalogRevision := h.providerCatalogWatch()
-	writeFrame(liveFrame{Event: "ready", Data: map[string]string{"execution_discovery": "1", "execution_inputs": "1", "task_catalog": "1", "chat_snapshots": "1", "task_questions": "1", "version": h.buildIdentity.Version, "machine_type": machinetype.Local(), "provider_catalog_revision": catalogRevision}})
+	writeFrame(liveFrame{Event: "ready", Data: map[string]string{"ui_commands": "1", "execution_discovery": "1", "execution_inputs": "1", "task_catalog": "1", "chat_snapshots": "1", "task_questions": "1", "version": h.buildIdentity.Version, "machine_type": machinetype.Local(), "provider_catalog_revision": catalogRevision}})
 	for {
 		select {
 		case <-ctx.Done():

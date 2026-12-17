@@ -253,13 +253,13 @@ func TestTaskDetailsReplacesUnavailableModelInChrome(t *testing.T) {
  const picker=document.getElementById('task-thread-form-agent-select'),form=picker.closest('form');
  await picker._ovModelState.ready;
  const original=window.fetch;
- let rejectSave=true, finishPromptSave;
+ let finishPromptSave;
  window.fetch=async(url,...args)=>{
   if(String(url).includes('/details/property') && args[0]?.body?.get('field')==='prompt'){
    await new Promise(resolve=>finishPromptSave=resolve);
    return original(url,...args);
   }
-  if(rejectSave && String(url).includes('/details/property'))return new Response('Save failed',{status:503});
+  if(String(url).includes('/details/property'))throw Error('unexpected HTTP model save');
   return original(url,...args);
  };
  const removeModel=()=>{
@@ -290,10 +290,9 @@ func TestTaskDetailsReplacesUnavailableModelInChrome(t *testing.T) {
  assert(detailOptions.querySelector('[data-value=""]')?.textContent==='Auto','Details lost Auto');
  const replacement=menu.querySelector('[data-options="agent_id"] button[data-value=""]');
  assert(!detailOptions.querySelector('button:disabled'),'prompt save left model choices disabled');
- replacement.click();
- await wait(()=>menu.querySelector('[data-property-error]').textContent==='Save failed');
+ detailOptions.querySelector('[data-value="new-model"]').click();
+ await wait(()=>menu.querySelector('[data-property-error]').textContent==='invalid model selection');
  assert(picker.dataset.currentValue==='` + personal + `' && form.dataset.modelCatalogPending==='true','failed save changed selection or unblocked Send');
- rejectSave=false;
  replacement.click();
  await wait(()=>picker.dataset.currentValue==='auto');
  await picker._ovModelState.ready;

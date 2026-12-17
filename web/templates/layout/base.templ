@@ -354,7 +354,9 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
                     var timer;
                     try {
                         return await Promise.race([
-                            fetch(url, Object.assign({}, options, {signal: controller.signal})).then(async function(response) {
+                            (options.headers?.['X-OpenVibely-Live-Save'] === 'chat' && window.openVibelyJSON
+                                ? window.openVibelyJSON('chat_edit',url,{...options,signal:controller.signal},{input_id:inputID})
+                                : fetch(url, Object.assign({}, options, {signal: controller.signal}))).then(async function(response) {
                                 var permissionDenied = response.status === 403 && response.headers.get('X-OpenVibely-Permission-Denied') === 'true';
                                 if (readJSON && response.status !== 204 && !permissionDenied) response.editorBody = await response.json();
                                 return response;
@@ -6147,7 +6149,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					if (!systemUpdatePageVersion || systemUpdateHealthChecking || systemUpdateReloading) return;
 					systemUpdateHealthChecking = true;
 					try {
-						var response = await fetch('/api/system/health', { cache: 'no-store', headers: { 'Accept': 'application/json' } });
+						var response = await (window.openVibelyJSON || ((_,path,options) => fetch(path,options)))('health','/api/system/health', { cache: 'no-store', headers: { 'Accept': 'application/json' } });
 						if (!response.ok) return;
 						var health = await response.json();
 						if (health.ready === true && typeof health.version === 'string' && health.version && health.version !== systemUpdatePageVersion) {
@@ -6164,7 +6166,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				async function refreshGlobalSystemUpdateIndicators() {
 					refreshPageBuildVersion();
 					try {
-						var response = await fetch('/api/system/update', { cache: 'no-store', headers: { 'Accept': 'application/json' } });
+						var response = await (window.openVibelyJSON || ((_,path,options) => fetch(path,options)))('update_status','/api/system/update', { cache: 'no-store', headers: { 'Accept': 'application/json' } });
 						window.openVibelyCanManageUpdates = response.headers.get('X-OpenVibely-Can-Manage-Updates') === 'true';
 						if (response.status === 204) {
 							handleGlobalSystemUpdateSnapshot(null);

@@ -255,7 +255,10 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    var headers = {'Content-Type':'application/x-www-form-urlencoded'};
    if (root.hasAttribute('data-task-pane')) headers['X-Task-Pane'] = '1';
    if (name === 'goal') headers['X-OpenVibely-Live-Save'] = 'goal';
-   var response = await fetch('/tasks/' + encodeURIComponent(taskID) + path + '?project_id=' + encodeURIComponent(projectID), {signal:requests.signal,method:name === 'goal' ? 'POST' : 'PATCH',headers:headers,body:body});
+   var url = '/tasks/' + encodeURIComponent(taskID) + path + '?project_id=' + encodeURIComponent(projectID);
+   var options = {signal:requests.signal,method:name === 'goal' ? 'POST' : 'PATCH',headers:headers,body:body};
+   var live = ['priority','category','tag','agent_id','agent_definition_id'].includes(name) && window.openVibelyJSON;
+   var response = await (live ? live('property',url,options,{task_id:taskID}) : fetch(url,options));
    if (await window.openVibelyPermissionErrors?.fetch(response)) { var denied = new Error('Permission denied'); denied.toastOnly = true; throw denied; }
    if (!response.ok) { var error = await response.text(); try { error = JSON.parse(error).message || error; } catch (_) {} throw new Error(error); }
    if (response.status === 204) return;

@@ -198,7 +198,7 @@ templ ServersContent(data ServersPageData) {
                     if (!page.isConnected || field('servers-container') !== page) return;
                     var request = ++statusRequest;
                     try {
-                        var response = await fetch('/servers?connection-status=1', {cache: 'no-store', headers: {'Accept': 'application/json'}});
+                        var response = await (window.openVibelyJSON || ((_,path,options) => fetch(path,options)))('servers','/servers?connection-status=1', {cache: 'no-store', headers: {'Accept': 'application/json'}});
                         if (!response.ok) return;
                         var statuses = await response.json();
                         if (request !== statusRequest || !page.isConnected || field('servers-container') !== page) return;

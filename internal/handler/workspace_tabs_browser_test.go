@@ -111,16 +111,10 @@ func runWorkspaceTabsHandlers(t *testing.T, remoteTask, missedNotifications bool
 	require.NoError(t, err)
 	approval, err := owners[1].chatInputRequests.create(projects[1].ID, executions[1].ID, []chatInputRequestQuestion{{ID: "approval", Question: "Install dependencies?"}}, &persistence.ChatInstallationRequest{Manifest: []byte(`{"platform":"test","dependencies":[{"name":"sample"}]}`)})
 	require.NoError(t, err)
-	releaseSends := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Preference writes verify the authenticated browser user, just as in the app.
 		r = r.WithContext(models.WithPrincipal(r.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}))
 		if static.ServeAsset(w, r) {
-			return
-		}
-		if r.URL.Path == "/test/release-sends" {
-			close(releaseSends)
-			w.WriteHeader(204)
 			return
 		}
 		if r.URL.Path == "/test/live-tick" {
@@ -282,17 +276,6 @@ func runWorkspaceTabsHandlers(t *testing.T, remoteTask, missedNotifications bool
 		}
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, r)
-		// Force both live queue rows to arrive before either POST response.
-		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/thread") {
-			select {
-			case <-releaseSends:
-			case <-r.Context().Done():
-				return
-			case <-time.After(10 * time.Second):
-				t.Error("queued sends were not released")
-				return
-			}
-		}
 		for k, values := range rec.Header() {
 			for _, v := range values {
 				w.Header().Add(k, v)
@@ -300,6 +283,7 @@ func runWorkspaceTabsHandlers(t *testing.T, remoteTask, missedNotifications bool
 		}
 		body := rec.Body.String()
 		if r.Method == "GET" && r.Header.Get("HX-Request") == "" && strings.Contains(body, "</body>") {
+			body = strings.Replace(body, "<head>", "<head>"+delayUIAck, 1)
 			body = strings.Replace(body, "</body>", "<script>"+script+"</script></body>", 1)
 		}
 		w.WriteHeader(rec.Code)
@@ -328,7 +312,7 @@ func runWorkspaceTabsHandlers(t *testing.T, remoteTask, missedNotifications bool
 const workspaceTabsRealBrowserScript = `
 (async()=>{
  const refs=TASK_REFS;
- const wait=async(fn,label)=>{for(let n=0;n<500;n++){if(await fn())return;await new Promise(r=>setTimeout(r,20));}throw Error(label);};
+ const wait=async(fn,label)=>{for(let n=0;n<500;n++){if(await fn())return;if(n%10===9)await fetch('/test/live-tick');await new Promise(r=>setTimeout(r,20));}throw Error(label);};
  const root=i=>Array.from(document.querySelectorAll('[data-task-pane]')).find(el=>el.dataset.taskId===refs[i].task_id);
  const form=i=>root(i)?.querySelector('form[id^="task-thread-form"]');
  const input=i=>form(i)?.querySelector('textarea');
@@ -464,21 +448,26 @@ const workspaceTabsRealBrowserScript = `
  }
  await wait(()=>[0,1].every(i=>form(i).querySelector('[name=attachment_session_id]').value),'independent actual uploads');
  if(form(0).querySelector('[name=attachment_session_id]').value===form(1).querySelector('[name=attachment_session_id]').value)throw Error('shared attachment session');
- const queued=refs.map(ref=>new Promise(resolve=>{
+ const queued=new Set();
+ refs.forEach(ref=>{
   function onQueued(event){
    if(event.detail.type!=='task_thread_input_queued'||event.detail.task_id!==ref.task_id)return;
    window.removeEventListener('sse-task-event',onQueued);
-   resolve();
+   queued.add(ref.task_id);
   }
   window.addEventListener('sse-task-event',onQueued);
- }));
+ });
+ // Keep Chrome virtual time from running past the server while SQLite saves.
+ const waitForQueued=i=>wait(()=>queued.has(refs[i].task_id),'live queued row '+i);
  const sends=[0,1].map(i=>new Promise(resolve=>form(i).addEventListener('htmx:afterRequest',event=>resolve(event.detail.xhr),{once:true})));
  form(0).requestSubmit();
- await queued[0];
+ await waitForQueued(0);
  if(input(1).value!=='follow-up-1'||!form(1).querySelector('[name=attachment_session_id]').value)throw Error('left send changed right composer');
  form(1).requestSubmit();
- await queued[1];
- await fetch('/test/release-sends',{method:'POST'});
+ await waitForQueued(1);
+ // Both rows must arrive before either command acknowledgment.
+ await window.releaseUIAck();
+ await window.releaseUIAck();
  for(const [i,xhr] of (await Promise.all(sends)).entries()) {
   const rows=Array.from(root(i).querySelectorAll('[data-input-mode=queued]')).filter(row=>row.textContent.includes('follow-up-'+i));
   if(rows.length!==1)throw Error('pane '+i+' displayed '+rows.length+' copies of queued input');
@@ -660,11 +649,11 @@ const workspaceTabsRealBrowserScript = `
  window.openVibelyNavigate('/tasks?project_id='+encodeURIComponent(refs[0].project_id));
  await wait(()=>!document.querySelector('[data-task-pane]'),'hide task before missed deletion');
  // A failed owner check must never be mistaken for a deletion.
- const originalFetch=window.fetch;
+ const originalJSON=window.openVibelyJSON;
  for(const status of [403,404,503,0]) {
-  window.fetch=(url,options)=>String(url).startsWith('/tasks/presence?')?(status?Promise.resolve(new Response(JSON.stringify({missing:[MISSED_TASK_ID]}),{status})):Promise.reject(new TypeError('offline'))):originalFetch(url,options);
+  window.openVibelyJSON=(mode,...args)=>mode==='presence'?(status?Promise.resolve(new Response(JSON.stringify({missing:[MISSED_TASK_ID]}),{status})):Promise.reject(new TypeError('offline'))):originalJSON(mode,...args);
   try { await openVibelyTaskTabs.revalidateProject(refs[1].project_id); }
-  finally { window.fetch=originalFetch; }
+  finally { window.openVibelyJSON=originalJSON; }
   if(!openVibelyTaskTabs.snapshot().tabs.some(tab=>tab.tasks?.some(ref=>ref.task_id===MISSED_TASK_ID)))throw Error('owner failure removed a valid tab');
  }
  if(!subscriptions.some(s=>s.project===refs[1].project_id&&!s.task&&!s.closed))throw Error('inactive project subscription not retained');

@@ -887,7 +887,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 						function fetchPage(taskID, projectID, direction, cursor) {
 							var params = ['project_id=' + encodeURIComponent(projectID || ''), 'limit=' + pageSize];
 							if (cursor) params.push((direction === 'older' ? 'before=' : 'after=') + encodeURIComponent(cursor));
-							return fetch('/api/tasks/' + encodeURIComponent(taskID) + '/lifecycle-executions?' + params.join('&'), { headers: { 'Accept': 'application/json' }, signal: requests.signal }).then(function(response) {
+							return (window.openVibelyJSON || ((_,path,options) => fetch(path,options)))('lifecycle','/api/tasks/' + encodeURIComponent(taskID) + '/lifecycle-executions?' + params.join('&'), { headers: { 'Accept': 'application/json' }, signal: requests.signal },{task_id:taskID}).then(function(response) {
 								if (!response.ok) throw new Error('failed to load lifecycle executions');
 								return response.json();
 							}).then(normalizePage);
@@ -895,7 +895,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 
 						function fetchExecution(taskID, projectID, executionID) {
 							var url = '/api/tasks/' + encodeURIComponent(taskID) + '/lifecycle-executions/' + encodeURIComponent(executionID) + '?project_id=' + encodeURIComponent(projectID || '');
-							return fetch(url, { headers: { 'Accept': 'application/json' }, signal: requests.signal }).then(function(response) {
+							return (window.openVibelyJSON || ((_,path,options) => fetch(path,options)))('lifecycle_execution',url, { headers: { 'Accept': 'application/json' }, signal: requests.signal },{task_id:taskID,exec_id:executionID}).then(function(response) {
 								if (!response.ok) throw new Error('failed to refresh lifecycle execution');
 								return response.json();
 							}).then(function(row) {

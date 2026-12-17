@@ -825,18 +825,24 @@ func parseIntClamped(value string, min, max int) int {
 	return v
 }
 
+// Keep the same owner resolution and permission checks for live UI commands.
+func (h *Handler) resourceMiddleware() []echo.MiddlewareFunc {
+	return []echo.MiddlewareFunc{
+		projectLookupMiddleware,
+		func(next echo.HandlerFunc) echo.HandlerFunc {
+			return func(c echo.Context) error {
+				c.Set("handler", h)
+				return next(c)
+			}
+		},
+		// Resolve the virtual workspace to the owner before checking project access.
+		h.taskMoveLocation, h.remoteRouting, h.prepareNewTaskDestination, h.allProjectsScope,
+		h.projectAccessBoundary, h.taskProjectBoundary, h.threadInputProjectBoundary, h.taskMoveBoundary,
+	}
+}
+
 func (h *Handler) RegisterRoutes(e *echo.Echo) {
-	e.Use(projectLookupMiddleware)
-	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
-		return func(c echo.Context) error {
-			c.Set("handler", h)
-			return next(c)
-		}
-	})
-	// Resolve the virtual workspace to the item owner before enforcing project consistency.
-	e.Use(h.taskMoveLocation, h.remoteRouting)
-	e.Use(h.prepareNewTaskDestination, h.allProjectsScope)
-	e.Use(h.projectAccessBoundary, h.taskProjectBoundary, h.threadInputProjectBoundary, h.taskMoveBoundary)
+	e.Use(h.resourceMiddleware()...)
 	e.GET("/files", h.ListFilesPanel)
 	e.GET("/files/:id", h.GeneratedFileContent)
 	e.POST("/files/:id", h.saveDesktopFile(h.GeneratedFileContent))

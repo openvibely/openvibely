@@ -509,7 +509,7 @@ templ TaskWorkspaceScript() {
 			pending = true;
 			var requestedReviews = reviewVersion, requestedTitleVersion = titleVersion, requestedMerge = changesContent._lastMerge;
             const confirmPendingMerge = window.captureTaskMergeConfirmation?.(taskID);
-			fetch('/tasks/' + encodeURIComponent(taskID) + '/changes/summary?project_id=' + encodeURIComponent(root.dataset.projectId), {signal:signal}).then(function(response) {
+			(window.openVibelyJSON || ((_,path,options) => fetch(path,options)))('summary','/tasks/' + encodeURIComponent(taskID) + '/changes/summary?project_id=' + encodeURIComponent(root.dataset.projectId), {signal:signal},{task_id:taskID}).then(function(response) {
 				if (!response.ok) throw new Error('Summary unavailable');
 				return response.json();
 			}).then(function(value) {
