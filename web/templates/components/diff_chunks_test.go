@@ -346,3 +346,12 @@ func TestDiffChunkRowCountsMatchRenderedRows(t *testing.T) {
 		}
 	}
 }
+
+func TestParseDiffOutputMarksLimitedFilesTooLarge(t *testing.T) {
+	tracked := "diff --git a/huge.txt b/huge.txt\n--- a/huge.txt\n+++ b/huge.txt\n@@ -0,0 +1,20001 @@\n" + strings.Repeat("+x\n", gitdiff.MaxFileLines+1)
+	for _, file := range ParseDiffOutput(gitdiff.Limit(tracked + "diff --git a/b.go b/b.go\nnew file mode 100644\n" + gitdiff.TooLargeMarker + "\n")) {
+		if !DiffFileTooLarge(file) {
+			t.Fatalf("%s not marked too large", file.Path)
+		}
+	}
+}

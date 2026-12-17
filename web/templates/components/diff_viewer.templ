@@ -136,6 +136,13 @@ func ParseDiffOutput(diffOutput string) []DiffFile {
 			continue
 		}
 
+		if line == gitdiff.TooLargeMarker {
+			if currentFile != nil {
+				currentFile.TooLarge = true
+			}
+			continue
+		}
+
 		// Old file path
 		if strings.HasPrefix(line, "--- ") {
 			if currentFile != nil {

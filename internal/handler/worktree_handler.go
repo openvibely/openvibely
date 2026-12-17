@@ -711,7 +711,7 @@ func (h *Handler) publishTaskMerge(ctx context.Context, taskID, repoPath, method
 	}
 	// Read the saved review directly. Rechecking live branch ancestry here can
 	// reset a squash to pending because its task commits are not ancestors.
-	review, _ := h.execRepo.GetLatestNonEmptyDiffOutput(ctx, fresh.ID)
+	review := h.savedDiffOutput(ctx, fresh.ID)
 	files, added, removed := diffCounts(review)
 	published := &events.TaskEvent{
 		Type: events.TaskMerged, TaskID: fresh.ID, ProjectID: fresh.ProjectID, Status: string(fresh.Status),

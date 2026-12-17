@@ -184,6 +184,13 @@ func (l *Limiter) String() string {
 	return out
 }
 
+// Limit applies the display limits to an already captured diff.
+func Limit(diff string) string {
+	l := NewLimiter()
+	l.WriteString(diff)
+	return l.String()
+}
+
 // AddUntracked appends a synthetic new-file diff for relPath, reading the file
 // only when its content can still be shown.
 func (l *Limiter) AddUntracked(workDir, relPath string) {

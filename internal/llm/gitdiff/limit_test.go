@@ -89,3 +89,17 @@ func TestLimiterUntrackedSkipsReadingLargeFile(t *testing.T) {
 		t.Fatalf("small untracked file missing: %q", got)
 	}
 }
+
+func TestLimitCapsSavedDiff(t *testing.T) {
+	var b strings.Builder
+	for i := 0; i < 5; i++ {
+		b.WriteString(fileDiff(fmt.Sprintf("f%d.txt", i), 100, 3000))
+	}
+	if got := Limit(b.String()); len(got) > MaxTotalBytes+4096 || !strings.Contains(got, TooLargeMarker) {
+		t.Fatalf("saved diff not capped: %d bytes", len(got))
+	}
+	small := fileDiff("a.go", 2, 3)
+	if got := Limit(small); got != small {
+		t.Fatalf("small saved diff changed: %q", got)
+	}
+}
