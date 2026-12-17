@@ -23,7 +23,11 @@ templ TaskWorkspaceScript() {
         var tabNames = allTabNames.slice();
         var computerPermissionVersion = 0, computerPermissionStream = null, computerAllowed = null;
 		var selected = 'details', scrollState = null, returnFocus = null, composerFocus = null;
-		var summary = null, reviewComments = 0, timer = null, pending = false, dirty = false, titleVersion = 0, actionRevision = null;
+		// Restore display counts only. Git actions and merge state still require fresh data.
+		var summaries = window.ovComposerDiffSummaries ??= new Map();
+		var summaryKey = JSON.stringify([root.dataset.projectId, taskID]);
+		var summary = summaries.get(summaryKey), reviewComments = summary?.reviewComments || 0;
+		var timer = null, pending = false, dirty = false, titleVersion = 0, actionRevision = null;
 		function read(key) { try { return localStorage.getItem(key); } catch (_) { return null; } }
 		function store(key, value) { try { localStorage.setItem(key, value); } catch (_) {} }
 		var panelOpenKey = taskID ? 'task-inspector-open-' + taskID : null;
@@ -286,6 +290,15 @@ templ TaskWorkspaceScript() {
 				}
 			}
 		});
+		function updateSummaryCounts() {
+			if (!summary || !root.isConnected || signal.aborted) return;
+			summaries.delete(summaryKey);
+			if (summary.files > 0) {
+				summaries.set(summaryKey, {files: summary.files, insertions: summary.insertions, deletions: summary.deletions, reviewComments});
+				if (summaries.size > 100) summaries.delete(summaries.keys().next().value);
+			}
+			renderSummary();
+		}
 		function renderSummary() {
 			var bar = root.querySelector(':is(#task-change-activity,[data-task-change-activity])');
 			if (!bar) return;
@@ -460,7 +473,7 @@ templ TaskWorkspaceScript() {
             changesContent._lastMerge = data.merge;
             actionRevision = null;
             summary = data.merge;
-            renderSummary();
+            updateSummaryCounts();
             var panel = root.querySelector(':is(#worktree-info-panel,[id^=worktree-info-panel--])');
             if (typeof data.merge.has_worktree === 'boolean') {
                 // Apply the worktree identity immediately, even during reconnect.
@@ -520,7 +533,7 @@ templ TaskWorkspaceScript() {
                         clearChangesConflictControls();
                     }
                 }
-                renderSummary();
+                updateSummaryCounts();
             }).catch(function() {}).finally(function() {
 				pending = false;
 				if (dirty && !signal.aborted) { dirty = false; scheduleSummary(); }
@@ -653,7 +666,7 @@ templ TaskWorkspaceScript() {
                     list.innerHTML = snapshot.html;
                     reviewVersion++;
                     reviewComments = Number(list.content.firstElementChild.dataset.commentCount);
-                    renderSummary();
+                    updateSummaryCounts();
                     root.querySelector('[data-diff-viewer]')?._diffControls?.syncReviewCommentsFromListHtml(snapshot.html);
                     return;
                 }
@@ -671,7 +684,10 @@ templ TaskWorkspaceScript() {
         }
         function flushPanels() { Array.from(dirtyPanels).forEach(refreshPanel); }
         root.addEventListener('close', flushPanels, {capture:true, signal:signal});
-        on(root, 'htmx:afterSwap', flushPanels);
+        on(root, 'htmx:afterSwap', function(event) {
+            if (event.target.matches('#thread-content,[id^="thread-content--"]')) renderSummary();
+            flushPanels();
+        });
         on(root, 'htmx:afterRequest', flushPanels);
         on(window, 'sse-live-connected', function(event) {
             if (event.detail?.reconnected) ['goal','chain','schedule','reviews'].forEach(refreshPanel);
@@ -790,6 +806,7 @@ templ TaskWorkspaceScript() {
         // The host restores only the selected task. A later-loading sibling must
         // not open its saved inspector over the current owner's panel.
         if (!root.closest('[data-task-pane-group]')?._taskPaneSelectionManaged) applyURL();
+		renderSummary();
 		refreshSummary();
 	})();
 	</script>
