@@ -1355,3 +1355,75 @@ func TestBrowserFunctional_TaskMarkersScanEachNodeOnce(t *testing.T) {
  return {};
  `)
 }
+
+func TestBrowserFunctional_PrependedTranscriptCodeRanges(t *testing.T) {
+	runIncrementalChatBrowser(t, `
+ const messages=document.getElementById('messages'),pair=document.getElementById('pair');
+ messages.dataset.chatTranscript='true';pair.dataset.execStatus='completed';stream.dataset.outputWindow='1:rev';
+ const scan=window.codeRanges;
+ let scans=0;
+ window.codeRanges=(...args)=>{if(args[1]===true)scans++;return scan(...args)};
+ const tool='[Using tool: Shell]\n[Tool Shell done]\nresult\n[/Tool]\n';
+ let text='recent\n'+fence+'\n'+tool+fence+'\n\n[link][ref]\n';
+ await renderStreamingContent(stream,text,false);
+ assert(scans===1,'duplicate initial scan '+scans);
+ async function prepend(prefix,reuse){
+   scans=0;text=prefix+text;
+   await renderStreamingContent(stream,text,false,{prependLength:prefix.length});
+   assert(scans===(reuse?0:1),'unexpected scans '+scans+' for '+prefix);
+   assert(JSON.stringify(stream._chatVirtualData._windowCodeRanges)===JSON.stringify(scan(text,true)),'different code ranges');
+ }
+ await prepend('Earlier 😀\n\n',true);
+ await prepend('[ref]: https://example.org/\n\n',false);
+ assert(stream.querySelector('a[href^="https://example.org"]'),'missing Markdown reference');
+ await prepend(tool,false);
+ await prepend('More text\n',true);
+ await prepend(fence+'\n',false);
+ await prepend('not a line boundary',false);
+ pair.dataset.execStatus='running';
+ text+='\nlive append';await renderStreamingContent(stream,text,false);
+ assert(stream._chatVirtualData.source===text,'lost live append');
+ // The worker serializes the original scanner function.
+ window.codeRanges=scan;
+ const large='prose '.repeat(12000);
+ const stale=renderStreamingContent(stream,large,true);
+ await renderStreamingContent(stream,'replacement',false);
+ assert(await stale===false && stream._chatVirtualData.source==='replacement','stale preparation committed');
+ Object.defineProperty(window,'scheduler',{value:undefined,configurable:true});
+ await renderStreamingContent(stream,large,true);
+ assert(stream._chatVirtualData.source===large,'timer fallback lost text');
+ return {};
+ `)
+}
+
+func TestBrowserFunctional_TranscriptMutationObservers(t *testing.T) {
+	runIncrementalChatBrowser(t, `
+ const box=document.getElementById('messages'),pair=document.getElementById('pair');
+ box.dataset.chatTranscript='true';pair.dataset.execStatus='completed';
+ const button=document.createElement('button');
+ Object.assign(button.dataset,{chatLatestMessage:'true',messagesId:'messages',trackerKey:'mutationTracker'});
+ document.body.append(button);
+ const sibling=document.createElement('span');box.prepend(sibling);
+ const owner=()=>{const el=document.createElement('div');el.className='chat-markdown';el.style.height='24px';return el};
+ pair.append(...Array.from({length:50},owner));
+ await renderVisibleChatRows(box);installChatLatestMessageButtons();await paint();
+ const compare=Node.prototype.compareDocumentPosition,observe=ResizeObserver.prototype.observe,unobserve=ResizeObserver.prototype.unobserve;
+ let comparisons=0,added=[],removed=[];
+ Node.prototype.compareDocumentPosition=function(node){comparisons++;return compare.call(this,node)};
+ ResizeObserver.prototype.observe=function(node){if(node.parentNode===box)added.push(node);return observe.call(this,node)};
+ ResizeObserver.prototype.unobserve=function(node){removed.push(node);return unobserve.call(this,node)};
+ sibling.textContent='new label';await Promise.resolve();await renderVisibleChatRows(box);
+ assert(!comparisons&&!added.length,'text edit triggered a reindex or re-observation');
+ const row=owner();
+ for(const change of [()=>pair.append(row),()=>pair.prepend(row),()=>row.remove(),()=>pair.prepend(row)]){
+   comparisons=0;change();await renderVisibleChatRows(box);
+   assert(comparisons>0,'missed structural change');
+ }
+ const direct=document.createElement('section');box.append(direct);await paint();
+ assert(added.includes(direct)&&!added.includes(pair),'incorrect added observation');
+ direct.remove();await paint();assert(removed.includes(direct),'removed row still observed');
+ box.scrollTop=0;box.dispatchEvent(new Event('scroll'));await paint();assert(!button.hidden,'cannot jump to latest');
+ button.click();await paint();assert(button.hidden&&chatAutoScroll.isNearBottom(box),'jump did not reach latest');
+ return {};
+ `)
+}
