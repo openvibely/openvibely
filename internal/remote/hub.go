@@ -757,12 +757,6 @@ func (c *Conn) request(ctx context.Context, cmd map[string]any, timeout time.Dur
 	}
 }
 
-// Stream relays one execution subscription. The returned channel closes when the
-// stream ends; overflowed reports whether it ended because the reader fell behind.
-func (c *Conn) Stream(ctx context.Context, projectID, taskID, execID string, offset int) (<-chan Frame, func() bool, func(), error) {
-	return c.Subscribe(ctx, map[string]any{"op": "execution", "project_id": projectID, "task_id": taskID, "exec_id": execID, "offset": offset})
-}
-
 // Subscribe relays one live subscription command, such as "op":"computer".
 // IDs in cmd must already be the server's own.
 func (c *Conn) Subscribe(ctx context.Context, cmd map[string]any) (<-chan Frame, func() bool, func(), error) {
