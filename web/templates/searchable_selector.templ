@@ -92,10 +92,13 @@ templ SearchableSelector(config SearchableSelectorConfig) {
 	@searchableSelectorScript()
 }
 
+var searchableSelectorScriptOnce = templ.NewOnceHandle()
+
 templ searchableSelectorScript() {
  <style>
  [data-searchable-selector-trigger][data-selector-return-focus] { outline: none !important; }
  </style>
+	@searchableSelectorScriptOnce.Once() {
 	<script>
 		(function() {
 			var controllerVersion = 34;
@@ -483,6 +486,7 @@ templ searchableSelectorScript() {
 			window.openVibelySearchableSelector = { sync: syncLocal, filter: applyLocalFilter, position: position, close: close };
 		})();
 	</script>
+	}
 }
 
 // SearchableSelectorCreateIcon keeps button and link actions aligned.
