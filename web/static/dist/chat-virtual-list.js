@@ -11,15 +11,21 @@
     const hasVisibleArea = messages => messages.isConnected && messages.clientWidth > 0 &&
         messages.clientHeight > 0 && messages.getClientRects().length > 0;
 
-    function estimate(model, width) {
+    function estimate(row, width) {
+        const model = row.model;
         // Hidden panels have no measurable width. Retain the last measurement
         // until reveal instead of expanding measured rows back into estimates.
         if ((model.width === width || width === 0) && model.height > 0) return model.height;
         if (model.kind === 'thinking') return 36;
         if (model.kind === 'using') return 180;
         if (model.kind === 'compaction') return 36;
-        const text = model.segments.map(seg => seg.content || '').join('');
-        const lines = Math.max(text.split('\n').length, Math.ceil(text.length / Math.max(30, width / 8)));
+        // Width changes affect wrapping, not the source length or explicit breaks.
+        if (row.textLength === undefined) {
+            const text = model.segments.map(seg => seg.content || '').join('');
+            row.textLength = text.length;
+            row.lineCount = text.split('\n').length;
+        }
+        const lines = Math.max(row.lineCount, Math.ceil(row.textLength / Math.max(30, width / 8)));
         return Math.max(28, Math.min(20000, lines * 24 + 16));
     }
     // Match the renderer's large-content threshold. Entering the viewport must
@@ -32,8 +38,13 @@
         return row.sourceSize < 64 * 1024;
     }
     function sizePlaceholder(row, height, margins) {
+        const top = margins?.marginTop || '0px', bottom = margins?.marginBottom || '0px';
+        if (row.placeholderHeight === height && row.marginTop === top && row.marginBottom === bottom) return;
+        row.placeholderHeight = height;
+        row.marginTop = top;
+        row.marginBottom = bottom;
         row.placeholder.style.cssText = 'height:' + height + 'px;min-height:' + height +
-            'px;box-sizing:border-box;flex-shrink:0;margin-top:' + (margins?.marginTop || '0px') + ';margin-bottom:' + (margins?.marginBottom || '0px') + ';';
+            'px;box-sizing:border-box;flex-shrink:0;margin-top:' + top + ';margin-bottom:' + bottom + ';';
     }
     // Index DOM order only when membership changes. Search sibling intervals using
     // real layout, so margins, non-row content and delayed heights need no stale
@@ -413,7 +424,7 @@
             const restore = saveAnchor(list), restored = [];
             list.rows.forEach(row => {
                 if (row.lazy) {
-                    if (!row.node?.isConnected) sizePlaceholder(row, estimate(row.model, width));
+                    if (!row.node?.isConnected) sizePlaceholder(row, estimate(row, width));
                 } else mount(row, restored);
             });
             restoreScroll(restored);
@@ -665,16 +676,19 @@
                             row.ready = false;
                             row.loading = null;
                             row.sourceSize = undefined;
-                            if (!row.node?.isConnected) sizePlaceholder(row, estimate(model, width));
+                            row.textLength = undefined;
+                            row.model = model;
+                            if (!row.node?.isConnected) sizePlaceholder(row, estimate(row, width));
                         }
-                        Object.assign(row, {model, version, render:renderCurrentRow});
+                        row.version = version;
+                        row.render = renderCurrentRow;
                     } else {
                         const placeholder = document.createElement('div');
                         placeholder.setAttribute('data-virtual-chat-row', String(++nextID));
                         placeholder.setAttribute('data-chat-lazy-row', String(index));
                         placeholder.setAttribute('aria-hidden', 'true');
                         row = {lazy:true, owner, model, version, index, render:renderCurrentRow, placeholder, node:null, ready:false};
-                        sizePlaceholder(row, estimate(model, width));
+                        sizePlaceholder(row, estimate(row, width));
                         list.rows.set(placeholder, row);
                         owner.appendChild(placeholder);
                         const preceding = rows[index - 1];
@@ -754,7 +768,7 @@
                     if (document.activeElement === document.body || document.activeElement === active) fold.querySelector('.stream-activity-summary').focus({preventScroll:true});
                     focusedActivityKey = null;
                 };
-                sizePlaceholder(row, estimate(model, width));
+                sizePlaceholder(row, estimate(row, width));
                 if (node && owner.isConnected && (owner.moveBefore || previewNodes.has(node)) && window.OVFileViewer?.commitStream) {
                     const marker = document.createComment('retained row');
                     fragment.appendChild(marker);

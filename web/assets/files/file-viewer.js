@@ -117,11 +117,12 @@
    // Parse off-document so the replacement iframe never starts a second load.
    const template=document.createElement('template');template.innerHTML=html;
    // Keep the loading view visible until detached Markdown/code is formatted.
-   if(template.content.querySelector('[data-file-code],[data-file-markdown]')) {
+   const codeBlocks=Array.from(template.content.querySelectorAll('[data-file-code]')).filter(code=>!code.closest('[data-file-source]'));
+   if(codeBlocks.length||template.content.querySelector('[data-file-markdown]')) {
     await window.ensureConversationRenderer();
     if(id!==ticket||!dialog.open)return;
    }
-   template.content.querySelectorAll('[data-file-code]').forEach(code=>window.hljs?.highlightElement(code));
+   codeBlocks.forEach(code=>window.hljs?.highlightElement(code));
    template.content.querySelectorAll('[data-file-markdown]').forEach(node=>{node.innerHTML=window.renderChatMarkdown(node.textContent)});
    const canvas=item.element?.closest('.file-html-canvas')||item.element?.nextElementSibling;
    const liveFrame=canvas?.classList.contains('file-html-canvas')?canvas.querySelector('iframe'):null;
@@ -154,27 +155,37 @@
  // cannot launch a worker for every row at once or block the opening click.
  const modelLinks=new WeakMap();
  let extractionQueue=Promise.resolve();
- function modelFileLinks(model){
+ function modelFileLinks(model,request){
   if(modelLinks.has(model))return modelLinks.get(model);
   if(!model.segments.some(segment=>(segment.type==='text'||segment.type==='thinking')&&(segment.content||'').includes('/files/'))){modelLinks.set(model,[]);return []}
-  const pending=extractionQueue.then(()=>new Promise(resolve=>setTimeout(resolve,0))).then(async()=>{
+  // Only cache work that actually ran. A new opening may need skipped rows.
+  // Inline iframe preservation also projects links, independently of the gallery.
+  const current=()=>request===undefined||(request===opening&&dialog.open);
+  const pending=extractionQueue.then(async()=>{
+   if(!current())return [];
+   if(modelLinks.has(model))return modelLinks.get(model);
+   // Yield between rows without paying Chrome's nested timer delay on reopen.
+   if(request!==undefined&&window.scheduler?.postTask)await window.scheduler.postTask(()=>{},{priority:'background'});
+   else await new Promise(resolve=>setTimeout(resolve,0));
+   if(!current())return [];
    const source=model.segments.filter(segment=>segment.type==='text'||segment.type==='thinking').map(segment=>segment.content||'').join('');
    if(!source.includes('/files/'))return [];
    await window.ensureConversationRenderer();
+   if(!current())return [];
    // The async renderer uses a worker and incremental sanitization for large rows.
    const rendered=window.renderChatMarkdownAsync?await window.renderChatMarkdownAsync(source):source.length<64*1024?window.renderChatMarkdown?.(source):null;
    if(!rendered)return [];
    let root=rendered;
    if(typeof rendered==='string'){const template=document.createElement('template');template.innerHTML=rendered;root=template.content;}
-   return Array.from(root.querySelectorAll('a[href]')).filter(link=>{
+   const links=Array.from(root.querySelectorAll('a[href]')).filter(link=>{
     let url;try{url=new URL(link.href,location.href)}catch{return false}
     if(url.origin!==location.origin||!/^\/files\/(?:r-[a-f0-9]{16}-)?[a-f0-9]+$/.test(url.pathname)||url.searchParams.has('download')||link.hasAttribute('download'))return false;
     link.dataset.filePreview='';return true;
    }).map(link=>{link.remove();return link});
+   modelLinks.set(model,links);return links;
   });
-  extractionQueue=pending.catch(()=>{});
-  const result=pending.catch(()=>{modelLinks.delete(model);return []});
-  modelLinks.set(model,result);return result;
+  extractionQueue=pending.catch(()=>[]);
+  return extractionQueue;
  }
  async function open(url,trigger,event){
   const request=++opening;
@@ -189,7 +200,7 @@
   const linkIdentity=link=>identity(link.href||link.dataset.imageUrl||link.dataset.filePreview);
   if(conversation){
    group=conversation;
-   candidates=window.queryChatVirtualElements?window.queryChatVirtualElements(conversation,selector,async model=>(await modelFileLinks(model)).map(link=>{const copy=link.cloneNode(true);copy.href=scopeFileURL(copy.getAttribute('href'),conversation);return copy})):Array.from(conversation.querySelectorAll(selector));
+   candidates=window.queryChatVirtualElements?window.queryChatVirtualElements(conversation,selector,async model=>(await modelFileLinks(model,request)).map(link=>{const copy=link.cloneNode(true);copy.href=scopeFileURL(copy.getAttribute('href'),conversation);return copy})):Array.from(conversation.querySelectorAll(selector));
   }
   if(!dialog.contains(trigger)){opener=trigger;pointerOpened=!!event && event.detail>0}else group=null;
   // Show the requested file immediately while offscreen links are collected.
@@ -241,7 +252,21 @@
   if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();show(index+(event.key==='ArrowRight'?1:-1));return}
   if(currentKind==='image'&&['+','=','-','0'].includes(event.key)){event.preventDefault();window.OVFileImage.key(event.key)}
  });
- dialog.addEventListener('click',event=>{const toggle=event.target.closest('[data-file-html-mode]');if(toggle){const root=toggle.closest('[data-file-viewer]'),source=toggle.dataset.fileHtmlMode==='source';root.querySelector('iframe').hidden=source;root.querySelector('[data-file-source]').hidden=!source}});
+ dialog.addEventListener('click',async event=>{
+  const toggle=event.target.closest('[data-file-html-mode]');if(!toggle)return;
+  const root=toggle.closest('[data-file-viewer]'),source=toggle.dataset.fileHtmlMode==='source';
+  const pre=root.querySelector('[data-file-source]');
+  root.querySelector('iframe').hidden=source;pre.hidden=!source;
+  if(!source)return;
+  const code=pre.querySelector('[data-file-code]');
+  if(!code||code.dataset.highlighted)return;
+  try{
+   await window.ensureConversationRenderer();
+   if(!dialog.open||!content.contains(code)||pre.hidden||code.dataset.highlighted)return;
+   code.classList.add('language-html');
+   window.hljs?.highlightElement(code);
+  }catch{/* Leave the original source readable if the renderer is unavailable. */}
+ });
  // The preview owns its loaded content and item snapshot. Replacing a
  // message/attachment during background refresh must not dismiss it.
  document.addEventListener('htmx:beforeSwap',event=>{
