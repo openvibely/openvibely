@@ -2731,7 +2731,8 @@ func generateNewFileDiffForWorktree(worktreePath, relPath string) string {
 	}
 	binaryDiff := fmt.Sprintf("\ndiff --git %s %s\nnew file mode 100644\nBinary files /dev/null and %s differ\n", llmgitdiff.QuoteHeaderPath("a/", relPath), llmgitdiff.QuoteHeaderPath("b/", relPath), llmgitdiff.QuoteHeaderPath("b/", relPath))
 	if info.Size() > maxUntrackedDiffFileBytes {
-		return binaryDiff
+		// Header only: the file is listed as added without loading its content.
+		return fmt.Sprintf("\ndiff --git %s %s\nnew file mode 100644\n", llmgitdiff.QuoteHeaderPath("a/", relPath), llmgitdiff.QuoteHeaderPath("b/", relPath))
 	}
 
 	content, err := os.ReadFile(absPath)
