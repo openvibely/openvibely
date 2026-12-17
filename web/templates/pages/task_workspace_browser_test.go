@@ -1442,11 +1442,26 @@ func TestBrowserFunctional_ComposerActionTaskNavigation(t *testing.T) {
 		b.waitFor("other task has no cached action", `String(!!document.querySelector('[data-task-id="other"] [data-changes-primary]:disabled .composer-action-skeleton'))`, "true")
 		b.evaluateAwait(`window.openVibelyNavigate('/tasks/merged').then(() => 'navigated')`)
 		b.waitFor("merged action stays absent on navigation", `String(document.querySelector('#task-change-activity')?.dataset.taskId==='merged' && document.getElementById('composer-changes-action')?.textContent.trim()==='')`, "true")
+		// Hold the fragment so the cached placeholder can be measured before replacement.
+		b.evaluate(`window.holdAction=e=>{if(e.target.matches('[data-composer-changes-action]'))e.preventDefault()};document.addEventListener('htmx:beforeRequest',holdAction);'ok'`)
 		b.evaluateAwait(`window.openVibelyNavigate('/tasks/ready').then(() => 'navigated')`)
+		b.waitFor("cached label and disabled chevron before fragment", `String(document.querySelector('#composer-changes-action > button:disabled')?.textContent==='Create PR' && !!document.querySelector('#composer-changes-action > button:disabled svg'))`, "true")
+		b.evaluate(`(()=>{
+			window.actionPositions=()=>{
+				const host=document.querySelector('#composer-changes-action');
+				const label=host.querySelector('button:not([hidden])');
+				const range=document.createRange();range.selectNodeContents(label);
+				return [range.getBoundingClientRect().left,label.nextElementSibling.querySelector('svg').getBoundingClientRect().left];
+			};
+			window.cachedPositions=actionPositions();
+			document.removeEventListener('htmx:beforeRequest',holdAction);
+			htmx.trigger(document.querySelector('#composer-changes-action'),'composer-actions-refresh');return 'ok';
+		})()`)
 		b.waitFor("ready again", `String(document.querySelector('#composer-changes-action [data-changes-split]')?.dataset.taskId==='ready')`, "true")
 		b.waitFor("reopened task shows cached label", `String(action()?.disabled && action().textContent==='Create PR')`, "true")
 		b.evaluate(`releaseSettings();'ok'`)
 		b.waitFor("reopened task revalidated", `String(action()?.disabled===false)`, "true")
+		b.waitFor("label and chevron stay aligned", `JSON.stringify(actionPositions())`, b.evaluate(`JSON.stringify(cachedPositions)`))
 		merged.Store(true)
 		// Restart the workspace controller around a retained composer, as on a
 		// cached view visit. No HTMX load event is fired for the retained host.

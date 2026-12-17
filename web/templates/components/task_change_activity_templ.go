@@ -11,6 +11,31 @@ import templruntime "github.com/a-h/templ/runtime"
 
 import "fmt"
 
+func ComposerActionChevron() templ.Component {
+	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
+		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
+		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
+			return templ_7745c5c3_CtxErr
+		}
+		templ_7745c5c3_Buffer, templ_7745c5c3_IsBuffer := templruntime.GetBuffer(templ_7745c5c3_W)
+		if !templ_7745c5c3_IsBuffer {
+			defer func() {
+				templ_7745c5c3_BufErr := templruntime.ReleaseBuffer(templ_7745c5c3_Buffer)
+				if templ_7745c5c3_Err == nil {
+					templ_7745c5c3_Err = templ_7745c5c3_BufErr
+				}
+			}()
+		}
+		ctx = templ.InitializeContext(ctx)
+		ctx = templ.ClearChildren(ctx)
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<svg class=\"flex-shrink-0 pointer-events-none\" xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"6 9 12 15 18 9\"></polyline></svg>")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		return nil
+	})
+}
+
 // Preserve only within the same task; a shared preserve ID would carry another
 // task's action URL and button state across navigation.
 func TaskChangeActivity(taskID string) templ.Component {
@@ -30,72 +55,80 @@ func TaskChangeActivity(taskID string) templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<div id=\"")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		var templ_7745c5c3_Var2 string
-		templ_7745c5c3_Var2, templ_7745c5c3_Err = templruntime.NewAttributeExpression("task-change-activity-" + taskID).Resolve(ctx)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/task_change_activity.templ`, Line: 8, Col: 43}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var2)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "\" hx-preserve=\"true\" class=\"contents\"><div id=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "<div id=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var3 string
-		templ_7745c5c3_Var3, templ_7745c5c3_Err = templruntime.NewAttributeExpression(TaskPaneDOMID(ctx, taskID, "task-change-activity")).Resolve(ctx)
+		templ_7745c5c3_Var3, templ_7745c5c3_Err = templruntime.NewAttributeExpression("task-change-activity-" + taskID).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/task_change_activity.templ`, Line: 9, Col: 61}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/task_change_activity.templ`, Line: 12, Col: 43}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var3)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "\" data-task-change-activity data-task-id=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "\" hx-preserve=\"true\" class=\"contents\"><div id=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var4 string
-		templ_7745c5c3_Var4, templ_7745c5c3_Err = templruntime.NewAttributeExpression(taskID).Resolve(ctx)
+		templ_7745c5c3_Var4, templ_7745c5c3_Err = templruntime.NewAttributeExpression(TaskPaneDOMID(ctx, taskID, "task-change-activity")).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/task_change_activity.templ`, Line: 9, Col: 111}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/task_change_activity.templ`, Line: 13, Col: 61}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var4)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "\" class=\"flex min-h-8 items-center gap-3 rounded-lg px-3 py-1 text-sm text-base-content/80\" hidden><button type=\"button\" class=\"task-change-summary\" data-review-changes onclick=\"window.taskWorkspaceFor(this).openChanges()\"><svg class=\"task-change-icon\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 2h12l4 4v16H4z\"></path><path d=\"M8 10h8M12 6v8M8 17h8\"></path></svg> <span class=\"task-change-summary-text\" data-change-summary aria-live=\"polite\"><span data-change-files></span> <span class=\"task-change-stats\"><span data-change-additions></span> <span data-change-deletions></span></span> <span data-change-comments hidden></span></span></button><div id=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "\" data-task-change-activity data-task-id=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var5 string
-		templ_7745c5c3_Var5, templ_7745c5c3_Err = templruntime.NewAttributeExpression(TaskPaneDOMID(ctx, taskID, "composer-changes-action")).Resolve(ctx)
+		templ_7745c5c3_Var5, templ_7745c5c3_Err = templruntime.NewAttributeExpression(taskID).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/task_change_activity.templ`, Line: 18, Col: 65}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/task_change_activity.templ`, Line: 13, Col: 111}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var5)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 5, "\" data-composer-changes-action class=\"flex-shrink-0\" hx-get=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 5, "\" class=\"flex min-h-8 items-center gap-3 rounded-lg px-3 py-1 text-sm text-base-content/80\" hidden><button type=\"button\" class=\"task-change-summary\" data-review-changes onclick=\"window.taskWorkspaceFor(this).openChanges()\"><svg class=\"task-change-icon\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 2h12l4 4v16H4z\"></path><path d=\"M8 10h8M12 6v8M8 17h8\"></path></svg> <span class=\"task-change-summary-text\" data-change-summary aria-live=\"polite\"><span data-change-files></span> <span class=\"task-change-stats\"><span data-change-additions></span> <span data-change-deletions></span></span> <span data-change-comments hidden></span></span></button><div id=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var6 string
-		templ_7745c5c3_Var6, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks/%s/changes?composer_action=1", taskID)).Resolve(ctx)
+		templ_7745c5c3_Var6, templ_7745c5c3_Err = templruntime.NewAttributeExpression(TaskPaneDOMID(ctx, taskID, "composer-changes-action")).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/task_change_activity.templ`, Line: 18, Col: 186}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/task_change_activity.templ`, Line: 22, Col: 65}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var6)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "\" hx-trigger=\"load, composer-actions-refresh\" hx-target=\"this\" hx-sync=\"this:queue last\" hx-swap=\"innerHTML\" hx-on::after-request=\"if(event.detail.failed && event.target === this){const button=this.querySelector(':scope > button');if(button){button.textContent='Action unavailable';button.removeAttribute('aria-label');button.setAttribute('aria-busy','false');}}\"><button type=\"button\" class=\"btn btn-ghost btn-xs h-6 min-h-0 text-xs font-normal opacity-50\" disabled aria-busy=\"true\" aria-label=\"Loading Git action\"><span class=\"composer-action-skeleton\" aria-hidden=\"true\"></span></button></div></div></div><style>\n\t\t:is(#task-change-activity,[data-task-change-activity]) { min-width:0; max-width:100%; margin-bottom:0.375rem; }\n\t\t:is(#task-change-activity,[data-task-change-activity])[hidden], :is(#task-change-activity,[data-task-change-activity]) [hidden] { display:none; }\n\t\t.chat-input-container:has(:is(#task-change-activity,[data-task-change-activity])) > div > textarea[name=\"message\"] { min-height:4.265625rem; height:4.265625rem; }\n\t\t.chat-input-container:has(:is(#task-change-activity,[data-task-change-activity]):not([hidden])) > div > textarea[name=\"message\"] { min-height:1.890625rem; height:1.890625rem; }\n\t\t.task-change-summary { cursor:pointer; border:0; background:transparent; border-radius:6px; font:inherit; color:inherit; }\n\t\t:is(:is(#task-change-activity,[data-task-change-activity]),[data-task-change-activity]) button:focus-visible { outline:1px solid oklch(var(--bc) / .5); outline-offset:-2px; }\n\t\t.task-change-summary { display:flex; align-items:center; flex:1; gap:10px; min-width:0; padding:0; text-align:left; }\n\t\t.task-change-icon { flex-shrink:0; }\n\t\t.task-change-icon { color:oklch(var(--bc) / .6); }\n\t\t[id^=\"task-change-activity-\"]:has(> :is(:is(#task-change-activity,[data-task-change-activity]),[data-task-change-activity]):not([hidden])) ~ [id$=\"-attachments-preview\"] { margin-top:0; }\n\t\t.task-change-summary-text { display:flex; align-items:center; flex-wrap:wrap; gap:4px 8px; }\n\t\t[data-change-files] { white-space:nowrap; font-weight:400; }\n\t\t.task-change-stats { display:inline-flex; flex-wrap:wrap; gap:6px; font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; font-variant-numeric:tabular-nums; }\n\t\t[data-change-additions] { color:var(--ov-diff-add-fg); }\n\t\t[data-change-deletions] { color:var(--ov-diff-del-fg); }\n\t\t[data-change-comments] { opacity:.75; }\n\t\t.task-change-review { flex-shrink:0; white-space:nowrap; }\n\t\t@media(max-width:480px) { .task-change-icon { display:none; } }\n\t</style>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "\" data-composer-changes-action class=\"flex-shrink-0\" hx-get=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var7 string
+		templ_7745c5c3_Var7, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks/%s/changes?composer_action=1", taskID)).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/task_change_activity.templ`, Line: 22, Col: 186}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var7)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "\" hx-trigger=\"load, composer-actions-refresh\" hx-target=\"this\" hx-sync=\"this:queue last\" hx-swap=\"innerHTML\" hx-on::after-request=\"if(event.detail.failed && event.target === this){const button=this.querySelector(':scope > button');if(button){button.nextElementSibling.hidden=true;button.textContent='Action unavailable';button.removeAttribute('aria-label');button.setAttribute('aria-busy','false');}}\"><button type=\"button\" class=\"btn btn-ghost btn-xs h-6 min-h-0 text-xs font-normal opacity-50 px-2\" disabled aria-busy=\"true\" aria-label=\"Loading Git action\"><span class=\"composer-action-skeleton\" aria-hidden=\"true\"></span></button> <button type=\"button\" class=\"btn btn-ghost btn-xs h-6 min-h-0 opacity-50\" disabled aria-label=\"Action settings\">")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = ComposerActionChevron().Render(ctx, templ_7745c5c3_Buffer)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 8, "</button></div></div></div><style>\n\t\t:is(#task-change-activity,[data-task-change-activity]) { min-width:0; max-width:100%; margin-bottom:0.375rem; }\n\t\t:is(#task-change-activity,[data-task-change-activity])[hidden], :is(#task-change-activity,[data-task-change-activity]) [hidden] { display:none; }\n\t\t.chat-input-container:has(:is(#task-change-activity,[data-task-change-activity])) > div > textarea[name=\"message\"] { min-height:4.265625rem; height:4.265625rem; }\n\t\t.chat-input-container:has(:is(#task-change-activity,[data-task-change-activity]):not([hidden])) > div > textarea[name=\"message\"] { min-height:1.890625rem; height:1.890625rem; }\n\t\t/* Match the split action geometry before its fragment arrives. */\n\t\t[data-composer-changes-action]:has(> button) { display:flex; color:oklch(var(--bc)); }\n\t\t[data-composer-changes-action] > button:first-child { padding-right:6px; border-right-width:0; }\n\t\t[data-composer-changes-action] > button:last-child { width:18px; min-width:18px; padding:0; border-inline-width:0; }\n\t\t.task-change-summary { cursor:pointer; border:0; background:transparent; border-radius:6px; font:inherit; color:inherit; }\n\t\t:is(:is(#task-change-activity,[data-task-change-activity]),[data-task-change-activity]) button:focus-visible { outline:1px solid oklch(var(--bc) / .5); outline-offset:-2px; }\n\t\t.task-change-summary { display:flex; align-items:center; flex:1; gap:10px; min-width:0; padding:0; text-align:left; }\n\t\t.task-change-icon { flex-shrink:0; }\n\t\t.task-change-icon { color:oklch(var(--bc) / .6); }\n\t\t[id^=\"task-change-activity-\"]:has(> :is(:is(#task-change-activity,[data-task-change-activity]),[data-task-change-activity]):not([hidden])) ~ [id$=\"-attachments-preview\"] { margin-top:0; }\n\t\t.task-change-summary-text { display:flex; align-items:center; flex-wrap:wrap; gap:4px 8px; }\n\t\t[data-change-files] { white-space:nowrap; font-weight:400; }\n\t\t.task-change-stats { display:inline-flex; flex-wrap:wrap; gap:6px; font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; font-variant-numeric:tabular-nums; }\n\t\t[data-change-additions] { color:var(--ov-diff-add-fg); }\n\t\t[data-change-deletions] { color:var(--ov-diff-del-fg); }\n\t\t[data-change-comments] { opacity:.75; }\n\t\t.task-change-review { flex-shrink:0; white-space:nowrap; }\n\t\t@media(max-width:480px) { .task-change-icon { display:none; } }\n\t</style>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
