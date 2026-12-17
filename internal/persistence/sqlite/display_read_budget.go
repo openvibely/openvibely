@@ -59,11 +59,7 @@ func readDisplayTailRevision(ctx context.Context, tx sqlExecutor, id string, bef
 		return result, err
 	}
 	if status == "running" || strings.HasPrefix(revision, "live-") {
-		var output string
-		if err := tx.QueryRowContext(ctx, `SELECT `+displayOutputSQL+` FROM executions WHERE id=?`, id).Scan(&output); err != nil {
-			return result, err
-		}
-		window, err := runningDisplayWindow(output, before, budget, revision)
+		window, err := indexedRunningWindow(ctx, tx, id, before, budget, revision)
 		if err != nil {
 			return window, err
 		}

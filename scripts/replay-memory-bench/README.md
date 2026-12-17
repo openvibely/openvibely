@@ -41,3 +41,40 @@ excluded from timing and allocation counters. `B/op` measures Go allocations,
 not peak RSS or SQLite's native memory. Use a fresh process and OS sampling if
 measuring those separately. The matching regression test is
 `TestCheckpointResumeLoadsOnlyUncoveredReplay`.
+
+### Running display reads
+
+```sh
+go test ./internal/persistence/sqlite -run '^$' -bench '^BenchmarkRunningDisplayRead$' -benchtime=250ms -count=3
+go test ./internal/persistence/sqlite -run '^$' -bench '^BenchmarkRunningDisplay(Write|Flush)$' -benchtime=3x -count=3
+```
+
+`Read` times `GetDisplayExecutionTail` on 100, 1,000 and 5,000 complete
+call/result pairs plus a partial UTF-8 result. Both raw and structured fixtures
+use the same bytes. `SQL/op` counts SELECT statements including execution
+metadata, excluding transaction control. An untimed probe counts transcript
+bytes returned by those queries (`read-B/op`), bytes in the display seed
+(`returned-B/op`) and uses of the full-output query (`full/op`). These are
+logical payload sizes, excluding index metadata and physical SQLite page I/O.
+`B/op` counts Go allocations. `Write` measures one 5,000-call batch, and
+`Flush` measures a whole 1,000-call raw stream in 4 KiB writes.
+
+Migration 252 adds a byte seek index on display groups and sparse SHA-256
+states for the public output. No transcript backfill runs on upgrade. The
+writer checkpoints only after a complete line at a parser boundary with no
+pending call or active compaction. Each interval contains at least 38 items.
+Two complete intervals plus the unfinished suffix cover the 75-item target.
+The reader applies the existing shared byte budget and context rules. An older
+page validates the original prefix using the nearest hash state at or before
+its revision length, independently of the page position. Rewrites invalidate
+affected checkpoints in the same transaction.
+
+The contiguous reader remains the fallback when there are too few safe
+boundaries, including short or pre-upgrade executions and unreadable hash
+states. An early unmatched tool, unfinished compaction, ambiguous Markdown,
+reference definition or legacy marker can prevent later checkpoints. The
+unsealed suffix must then be read from the last usable boundary, potentially
+from the beginning. Very large indivisible items can still exceed the budget.
+The first write after upgrade may scan existing output to seed checkpoints.
+Finalization, full exports, model replay and reconnect reads are separate from
+the timed initial display query.
