@@ -260,6 +260,15 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, untouched)
 	failClone = false
+	other := createTask(t, h, project.ID, "Stays here")
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/tasks/"+task.ID+"/thread", url.Values{"message": {"Compare [Stays here](ov://task/" + other.ID + ")"}, "server_id": {sid}}))
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Header().Get("HX-Trigger"), "task mentions")
+	require.NoError(t, h.taskRepo.Delete(ctx, other.ID))
+	untouched, err = h.taskRepo.GetTaskMove(ctx, task.ID)
+	require.NoError(t, err)
+	require.Nil(t, untouched)
 	// A previous attempt may have stopped before creating any remote row.
 	_, err = h.taskRepo.BeginTaskMove(ctx, task.ID, sid)
 	require.NoError(t, err)
@@ -302,7 +311,7 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 		// Both the initial import and a retry after finalization must block
 		// destination deletion until the coordinator finishes submitting.
 		submitted := false
-		current, err := h.moveTask(ctx, task.ID, sid, moveAttachmentSessions{}, func(run context.Context, a taskMoveSendArgs, _ string) {
+		current, err := h.moveTask(ctx, task.ID, sid, moveDraft{}, func(run context.Context, a taskMoveSendArgs, _ string) {
 			submitted = true
 			require.Equal(t, remoteid.ID(sid, receiving.ID), a.Send.TaskID)
 			_, res := runAction[string](t, owner, run, "task.delete", TaskRef{TaskID: receiving.ID})
@@ -328,6 +337,10 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	imported, err := owner.taskRepo.GetByID(ctx, destID)
 	require.NoError(t, err)
 	require.Equal(t, initialBranch, imported.WorktreeBranch)
+	// A destination lookup must use the remote project and return a server-local link.
+	link, err := h.resolveTaskMentions(ctx, remoteid.ID(sid, imported.ProjectID), "[old](ov://task/"+destID+")", "another-task")
+	require.NoError(t, err)
+	require.Equal(t, "["+imported.Title+"](ov://task/"+destID+")", link)
 	prRepo, err := service.ParseGitHubRepoURL(linkedPR.HeadRepoURL)
 	require.NoError(t, err)
 	require.NoError(t, service.ValidateTaskPullRequestLiveState(nil, imported, &prRepo, &service.GitHubPullRequest{Number: 42, State: "open", HeadRef: initialBranch, HeadRepoFullName: "acme/task-move"}))
@@ -666,7 +679,7 @@ func TestTaskMoveUploadLimit(t *testing.T) {
 func moveRequest(t *testing.T, h *Handler, ctx context.Context, taskID, serverID string) *httptest.ResponseRecorder {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	result, err := h.moveTask(ctx, taskID, serverID, moveAttachmentSessions{}, nil)
+	result, err := h.moveTask(ctx, taskID, serverID, moveDraft{}, nil)
 	if err != nil {
 		var status *echo.HTTPError
 		code := 500
@@ -761,11 +774,11 @@ func testTaskMoveSend(t *testing.T, reject, auto bool) {
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "Continued locally"
 	mock.TextOnly = mock.Response
-	historyPrompt := make(chan string, 4)
+	historyPrompt := make(chan [2]string, 4)
 	mock.OnCall = func(_ context.Context, call testutil.MockLLMCall) {
 		history := mock.LastAgentRequest().ChatHistory
 		if len(history) == 1 {
-			historyPrompt <- history[0].PromptSent
+			historyPrompt <- [2]string{history[0].PromptSent, call.Prompt}
 		}
 	}
 	h.llmSvc.SetLLMCaller(mock)
@@ -773,6 +786,9 @@ func testTaskMoveSend(t *testing.T, reject, auto bool) {
 	session := generateSessionID()
 	pending := filepath.Join(uploadsDir, "chat", "pending", session)
 	form := url.Values{"message": {"Continue locally"}, "server_id": {"local"}, "agent_id": {choice}, "attachment_session_id": {remoteid.ID(sid, session)}}
+	if auto {
+		form.Set("message", "Continue [myself](ov://task/"+task.ID+")")
+	}
 	// A missing upload must not admit a follow-up or remove the source task.
 	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, endpoint, form))
@@ -842,7 +858,10 @@ func testTaskMoveSend(t *testing.T, reject, auto bool) {
 	require.Equal(t, imported.WorktreePath, mock.LastCall().WorkDir)
 	select {
 	case prompt := <-historyPrompt:
-		require.Equal(t, "Remote work", prompt)
+		require.Equal(t, "Remote work", prompt[0])
+		if auto {
+			require.Contains(t, prompt[1], "[Task: Remote-first task, task_id="+task.ID+"]")
+		}
 	default:
 		t.Fatal("remote history missing from follow-up")
 	}

@@ -54,7 +54,7 @@ window.SpeechRecognition = class {
    draft.dispatchEvent(new InputEvent('input',{data:'@',bubbles:true}));
    await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
    dialog.querySelector('[data-searchable-selector-id="t1"]').click();await wait(()=>!dialog.open);
-   const ref='See [One](ov://task/t1)';
+   const ref='See [One](ov://task/p/t1)';
    check(draft.mentionEditor && draft.value===ref+(suffix||' '),'new task insertion '+draft.value);
    check(draft.selectionStart===ref.length+(suffix==='?'?0:1),'caret after mention');
    set(draft,'');

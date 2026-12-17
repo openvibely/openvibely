@@ -202,13 +202,30 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 						b.typeText("@")
 						b.waitFor("project task", `document.querySelector('#task-mention-dialog[open] [data-selector-active] .truncate')?.textContent.trim() || ''`, choice.title)
 						b.click("#task-mention-dialog [data-selector-active]")
-						b.waitFor("stored task reference", `document.getElementById('shared-chat-input').value`, "Review ["+choice.title+"](ov://task/"+choice.id+") ")
-						if choice.project == "local-one" {
-							b.evaluate(`var input=document.getElementById('shared-chat-input');
-                                input.value='Review ';
-                                input.dispatchEvent(new Event('input',{bubbles:true}));
-                                document.getElementById('shared-chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'r-1234567890abcdef-remote-one'}}));'selected'`)
+						b.waitFor("stored task reference", `document.getElementById('shared-chat-input').value`, "Review ["+choice.title+"](ov://task/"+choice.project+"/"+choice.id+") ")
+						b.waitFor("ready to send", `String(!document.getElementById('shared-chat-form')._composerSendBlocked())`, "true")
+						b.evaluate(`window.outgoing='';document.addEventListener('htmx:configRequest',function capture(e){
+                            if(e.detail.elt.id!=='shared-chat-form')return;
+                            document.removeEventListener('htmx:configRequest',capture);
+                            if(!e.defaultPrevented)window.outgoing=e.detail.parameters.message.trim();e.preventDefault();
+                        });document.getElementById('shared-chat-form').requestSubmit();'submitted'`)
+						b.waitFor("request uses server local ID", `window.outgoing`, "Review ["+choice.title+"](ov://task/"+choice.id+")")
+						next, target := remoteID, "/tasks/t1?project_id=local-one"
+						if choice.project == remoteID {
+							next, target = "local-one", "/tasks/r-1234567890abcdef-t2?project_id="+remoteID
 						}
+						b.evaluate(`document.getElementById('shared-chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'` + next + `'}}));'selected'`)
+						b.waitFor("destination changed", `document.getElementById('shared-chat-project').value`, next)
+						b.evaluate(`window.openVibelyNavigate=url=>window.badgeURL=url;
+                            document.querySelector('#shared-chat-form [data-task-mention]').click(); 'clicked'`)
+						b.waitFor("badge retains origin", `window.badgeURL`, target)
+						b.waitFor("switch ready to send", `String(!document.getElementById('shared-chat-form')._composerSendBlocked())`, "true")
+						b.evaluate(`window.showToast=msg=>window.warning=msg;window.warning='';
+                            document.getElementById('shared-chat-form').requestSubmit(); 'submitted'`)
+						b.waitFor("mismatched send blocked", `window.warning`, "@"+choice.title+" belongs to another project or computer. Switch back or remove the mention.")
+						b.waitFor("draft retained", `document.querySelector('#shared-chat-form [data-task-mention]').textContent`, "@"+choice.title)
+						b.evaluate(`var input=document.getElementById('shared-chat-input');input.value='Review ';
+                            input.dispatchEvent(new Event('input',{bubbles:true}));'reset'`)
 					}
 					return
 				}

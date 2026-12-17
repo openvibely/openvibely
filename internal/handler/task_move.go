@@ -678,15 +678,17 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 	return result, h.taskRepo.FinishTaskMoveImport(ctx, imported.TaskID, a.TransferID, worktree, branch)
 }
 
-// Only Message is submitted. Unsent belongs to a separate composer draft.
-type moveAttachmentSessions struct{ Message, Unsent string }
+var errMoveMentions = errors.New("Check task mentions before switching computers. Remove any task unavailable on the destination. Your draft is unchanged.")
+
+// Only MessageSession is submitted. UnsentSession belongs to a separate composer draft.
+type moveDraft struct{ MessageSession, UnsentSession, Text string }
 
 // moveTask keeps the destination reserved until follow-up submission returns.
-func (h *Handler) moveTask(ctx context.Context, taskID, serverID string, sessions moveAttachmentSessions, submit func(context.Context, taskMoveSendArgs, string)) (result taskMoveResult, moveErr error) {
-	var staged moveAttachmentSessions
+func (h *Handler) moveTask(ctx context.Context, taskID, serverID string, draft moveDraft, submit func(context.Context, taskMoveSendArgs, string)) (result taskMoveResult, moveErr error) {
+	var staged moveDraft
 	defer func(ctx context.Context) {
 		if moveErr != nil {
-			for _, session := range []string{staged.Message, staged.Unsent} {
+			for _, session := range []string{staged.MessageSession, staged.UnsentSession} {
 				if session != "" {
 					h.discardMoveDraft(ctx, session)
 				}
@@ -708,19 +710,19 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string, session
 			return id, nil
 		}
 		var err error
-		staged.Message, err = transfer(sessions.Message)
+		staged.MessageSession, err = transfer(draft.MessageSession)
 		if err != nil {
 			return err
 		}
-		staged.Unsent, err = transfer(sessions.Unsent)
+		staged.UnsentSession, err = transfer(draft.UnsentSession)
 		return err
 	}
 	finish := func(run context.Context, moved taskMoveResult, projectID, lease string) (taskMoveResult, error) {
 		if submit != nil {
 			submit(run, taskMoveSendArgs{
-				Send:       threadSendArgs{TaskRef: TaskRef{TaskID: moved.TaskID, ProjectID: projectID}, SessionID: staged.Message},
+				Send:       threadSendArgs{TaskRef: TaskRef{TaskID: moved.TaskID, ProjectID: projectID}, SessionID: staged.MessageSession, Message: draft.Text},
 				TransferID: moved.TransferID, Lease: lease,
-			}, staged.Unsent)
+			}, staged.UnsentSession)
 		}
 		return moved, nil
 	}
@@ -830,6 +832,11 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string, session
 		defer releaseDestination()
 	} else if incoming.ProjectID != copied.ProjectID {
 		return taskMoveResult{}, echo.NewHTTPError(http.StatusConflict, "Destination project changed during retry")
+	}
+	// Check the destination before freezing the source. The normal send still
+	// canonicalizes all mentions after import, including self-references.
+	if _, err := h.resolveTaskMentions(ctx, copied.ProjectID, draft.Text, localID); err != nil {
+		return taskMoveResult{}, errMoveMentions
 	}
 	// Stage files before freezing the task. A failed move leaves the original draft intact.
 	stage = "draft-attachments"
@@ -964,7 +971,7 @@ func (h *Handler) sendTaskOnServer(c echo.Context) error {
 	var result taskMoveSendResult
 	var destinationProject string
 	var lookupErr, sendErr error
-	moved, err := h.moveTask(ctx, c.Param("taskId"), c.FormValue("server_id"), moveAttachmentSessions{Message: session, Unsent: unsent}, func(run context.Context, a taskMoveSendArgs, movedDraft string) {
+	moved, err := h.moveTask(ctx, c.Param("taskId"), c.FormValue("server_id"), moveDraft{MessageSession: session, UnsentSession: unsent, Text: c.FormValue("message")}, func(run context.Context, a taskMoveSendArgs, movedDraft string) {
 		destinationProject = a.Send.ProjectID
 		if destinationProject == "" {
 			// Retry uses a task-only lease. Resolve the project for the UI
@@ -974,7 +981,6 @@ func (h *Handler) sendTaskOnServer(c echo.Context) error {
 				return
 			}
 		}
-		a.Send.Message = c.FormValue("message")
 		a.Send.Checklist = checklistSelection(c)
 		a.Send.AgentID = c.FormValue("agent_id")
 		a.Send.Effort = parseEffortForm(c)
@@ -999,6 +1005,10 @@ func (h *Handler) sendTaskOnServer(c echo.Context) error {
 	}
 	if err != nil {
 		c.Response().Header().Set("HX-Reswap", "none")
+		if errors.Is(err, errMoveMentions) {
+			setHTMXToast(c, err.Error(), "failed")
+			return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		}
 		setHTMXToast(c, "Task transfer failed. Your message is kept; retry Send. "+err.Error(), "failed")
 		return err
 	}
