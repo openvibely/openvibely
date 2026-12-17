@@ -56,14 +56,44 @@ func refreshRunningIndex(ctx context.Context, tx sqlExecutor, id string, batch *
 	if err != nil || end < next {
 		return err
 	}
-	if batch != nil && batch.Start+structured == base && int64(len(batch.Text)) == end-base {
-		return sealRunningIndex(ctx, tx, id, base, h, batch.Text, batch.Items)
+	if batch != nil && batch.End == raw {
+		if text, items, ok := checkpointSuffix(batch, base-structured); ok {
+			return sealRunningIndex(ctx, tx, id, base, h, text, items)
+		}
 	}
 	source, err := readDisplayByteRange(ctx, tx, id, structured, base, end)
 	if err != nil {
 		return err
 	}
 	return sealRunningIndex(ctx, tx, id, base, h, source, transcript.ParseDisplay(source))
+}
+
+// The stream index often parses a larger range than the checkpoint needs.
+// Reuse its suffix only at an exact item boundary. A code span or fence in
+// the skipped prefix could change which tool markers the parser recognized.
+func checkpointSuffix(batch *displayindex.StreamBatch, start int64) (string, []transcript.DisplayItem, bool) {
+	skip := start - batch.Start
+	if skip < 0 || skip >= int64(len(batch.Text)) {
+		return "", nil, false
+	}
+	if skip == 0 {
+		return batch.Text, batch.Items, true
+	}
+	prefix := batch.Text[:skip]
+	if prefix[skip-1] != '\n' || strings.Contains(prefix, "`") || strings.Contains(prefix, "~~~") {
+		return "", nil, false
+	}
+	offset := 0
+	for i, item := range batch.Items {
+		offset += len(item.Prefix) + len(item.Text) + len(item.Suffix)
+		if offset == len(prefix) {
+			return batch.Text[skip:], batch.Items[i+1:], true
+		}
+		if offset > len(prefix) {
+			break
+		}
+	}
+	return "", nil, false
 }
 
 func sealRunningIndex(ctx context.Context, tx sqlExecutor, id string, base int64, h hash.Hash, source string, items []transcript.DisplayItem) error {
