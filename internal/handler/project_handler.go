@@ -652,6 +652,7 @@ func render(c echo.Context, status int, component templ.Component) error {
 		return echo.NewHTTPError(http.StatusBadRequest, s.Err.Error())
 	}
 	ctx := taskPaneContext(c)
+	ctx = templateui.WithChatScripts(ctx, c.Request().Header, isHTMX(c))
 	if h, ok := c.Get("handler").(*Handler); ok {
 		ctx = templateui.WithMessageAuthors(ctx, h.authEnabled())
 		if h.localBackend != nil {
