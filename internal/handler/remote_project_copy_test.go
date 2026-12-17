@@ -55,10 +55,26 @@ func TestRemoteProjectCopyCreatesMissingDestinationAndReusesIt(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Contains(t, rec.Body.String(), sid)
 	require.Contains(t, rec.Body.String(), "data-project-catalog-servers")
+	destination := remoteid.ID(sid, "__all_projects__")
+	before, err := owner.projectSvc.List(ctx)
+	require.NoError(t, err)
+	for _, tc := range []struct{ path, field string }{{endpoint, "message"}, {"/tasks?project_id=" + p.ID, "prompt"}} {
+		rec = httptest.NewRecorder()
+		e.ServeHTTP(rec, serversRequest(http.MethodPost, tc.path, url.Values{
+			"destination_project": {destination}, "title": {"Invalid mention"}, "category": {"backlog"},
+			tc.field: {"Review [Missing](ov://task/missing)"}, "attachment_session_id": {session},
+		}))
+		require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+		require.Contains(t, rec.Body.String(), "Task unavailable in this project")
+		require.Zero(t, calls, "invalid references must not start a clone")
+		after, err := owner.projectSvc.List(ctx)
+		require.NoError(t, err)
+		require.Len(t, after, len(before))
+	}
 	var created string
 	for i := 0; i < 2; i++ {
 		rec = httptest.NewRecorder()
-		e.ServeHTTP(rec, serversRequest(http.MethodPost, endpoint, url.Values{"destination_project": {remoteid.ID(sid, "__all_projects__")}, "title": {fmt.Sprintf("Remote new task %d", i)}, "category": {"backlog"}, "message": {"Work remotely"}, "attachment_session_id": {session}}))
+		e.ServeHTTP(rec, serversRequest(http.MethodPost, endpoint, url.Values{"destination_project": {destination}, "title": {fmt.Sprintf("Remote new task %d", i)}, "category": {"backlog"}, "message": {"Work remotely"}, "attachment_session_id": {session}}))
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		projects, err := owner.projectSvc.List(ctx)
 		require.NoError(t, err)
@@ -86,6 +102,19 @@ func TestRemoteProjectCopyCreatesMissingDestinationAndReusesIt(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "Keep this attachment", string(data))
 	}
+	// A stale destination picker can still target a project that now exists.
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, serversRequest(http.MethodPost, endpoint, url.Values{
+		"destination_project": {destination}, "title": {"Review remote task"}, "category": {"backlog"},
+		"message": {"Review [old](ov://task/" + tasks[0].ID + ")"},
+	}))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, 1, calls)
+	createdID := remoteid.Strip(sid, rec.Header().Get("X-Created-Task-ID"))
+	review, err := owner.taskRepo.GetByIDForProject(ctx, remoteProject.ID, createdID)
+	require.NoError(t, err)
+	require.NotNil(t, review)
+	require.Equal(t, "Review ["+tasks[0].Title+"](ov://task/"+tasks[0].ID+")", review.Prompt)
 	// Source pending files remain available if the initial Send response is lost.
 	_, err = os.Stat(filepath.Join(pending, "notes.txt"))
 	require.NoError(t, err)

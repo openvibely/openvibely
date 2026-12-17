@@ -842,6 +842,11 @@ func (h *Handler) createTask(ctx context.Context, a createTaskArgs) (createdTask
 			return out, statusErr(http.StatusServiceUnavailable, update.ErrLocalServicesDisabled.Error())
 		}
 	}
+	var err error
+	a.Prompt, err = h.canonicalTaskMentions(ctx, a.ProjectID, a.Prompt)
+	if err != nil {
+		return out, err
+	}
 	if draft != nil {
 		// Sending immediately needs a model; saving a backlog or scheduled draft does not.
 		if !draft.Scheduled && category == models.CategoryActive {
@@ -931,7 +936,6 @@ func (h *Handler) createTask(ctx context.Context, a createTaskArgs) (createdTask
 		}
 		return err
 	}
-	var err error
 	if sw := a.Swarm; sw != nil {
 		if h.swarmSvc == nil {
 			return out, statusErr(http.StatusInternalServerError, "swarm service unavailable")
@@ -2148,7 +2152,10 @@ var actUpdateTask = defineAction("task.update", ownTaskRef[updateTaskArgs], func
 	// Category transitions go through UpdateCategory after the field update so
 	// completed_at, display order, events and execution lifecycle stay consistent.
 	task.Category = oldCategory
-	task.Prompt = a.Prompt
+	task.Prompt, err = h.canonicalTaskMentions(ctx, task.ProjectID, a.Prompt)
+	if err != nil {
+		return struct{}{}, err
+	}
 	if a.TagPresent {
 		task.Tag = a.Tag
 	}
@@ -3717,7 +3724,11 @@ func (h *Handler) getTaskThread(c echo.Context, detail *taskDetailContentData, s
 		executions = []models.Execution{}
 		hasEarlier = false
 	}
-	thread := h.taskThreadComponent(ctx, task, executions, hasEarlier, limit, threadRenderOptions{earlier: beforeExecID != "", snapshot: isPoll, preserved: c.QueryParam("preserved_exec_ids")})
+	thread := h.taskThreadComponent(ctx, task, executions, hasEarlier, limit, threadRenderOptions{
+		earlier: beforeExecID != "", snapshot: isPoll, preserved: c.QueryParam("preserved_exec_ids"),
+		// Opening page chat refreshes the transcript while the user can already type.
+		keepComposer: isPoll && task.Category == models.CategoryPageChat,
+	})
 	if beforeExecID != "" || isPoll {
 		return render(c, http.StatusOK, thread)
 	}

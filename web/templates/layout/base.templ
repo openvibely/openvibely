@@ -658,7 +658,6 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 			}
 			<style>
                 [data-task-mention] { display:inline-block; max-width:100%; vertical-align:middle; overflow-wrap:anywhere; color:oklch(var(--p)); background:oklch(var(--p)/.12); border-radius:5px; padding:2px 4px; font-weight:500; cursor:pointer; line-height:1.35; }
-                [data-task-mention]:hover { text-decoration:underline; }
                 textarea[data-mention-source] { display:none !important; }
                 .ov-mention-editor { white-space:pre-wrap; overflow-wrap:anywhere; overflow-y:auto; min-height:4.265625rem; max-height:min(11.375rem,35vh); outline:none; }
                 /* OV uses opposite logo fills on light and dark surfaces. */

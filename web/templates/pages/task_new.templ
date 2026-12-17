@@ -397,6 +397,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
      var picker = pageRoot.querySelector('#task-thread-form-agent-select');
      if (message && typeof saved.message === 'string') {
       message.value = saved.message;
+      window.ovTaskMentions?.sync(message);
       message.style.height = 'auto';
       // A draft can be restored before the composer becomes visible.
       var height = message.scrollHeight;
@@ -487,6 +488,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       return;
      }
      if (!pageRoot.isConnected || (xhr && xhr.status >= 200 && xhr.status < 400)) return;
+     if (xhr?._mentionErrorHandled) return;
      // The shared HTMX bridge already displays server-provided toasts.
      if (xhr && typeof xhr.getResponseHeader === 'function') {
       try {
