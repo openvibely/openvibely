@@ -1350,14 +1350,14 @@ func TestBrowserFunctional_BreadcrumbOpensBeforeHTMXInitialization(t *testing.T)
 func TestBrowserFunctional_ComposerActionTaskNavigation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	project := models.Project{ID: "action-project", Name: "Actions"}
-	var merged atomic.Bool
+	var merged, failAction atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
-		if len(parts) < 2 || parts[0] != "tasks" || (parts[1] != "ready" && parts[1] != "merged") {
+		if len(parts) < 2 || parts[0] != "tasks" || (parts[1] != "ready" && parts[1] != "merged" && parts[1] != "other") {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
@@ -1367,6 +1367,9 @@ func TestBrowserFunctional_ComposerActionTaskNavigation(t *testing.T) {
 		}
 		var component templ.Component
 		switch {
+		case strings.HasSuffix(r.URL.Path, "/worktree/action-settings"):
+			fmt.Fprint(w, `{"preferences":{"mode":"pr","repository":"repo","branch":"main"},"repositories":[{"url":"repo","name":"Repo"}],"local_branches":[]}`)
+			return
 		case strings.HasSuffix(r.URL.Path, "/activity"):
 			component = components.TaskChangeActivity(task.ID)
 		case strings.HasSuffix(r.URL.Path, "/workspace-controller"):
@@ -1375,6 +1378,10 @@ func TestBrowserFunctional_ComposerActionTaskNavigation(t *testing.T) {
 			fmt.Fprint(w, `{"files":1,"insertions":1,"deletions":0,"status":"completed"}`)
 			return
 		case strings.HasSuffix(r.URL.Path, "/changes"):
+			if failAction.Load() {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
 			component = ComposerChangesAction(task, nil, true, false)
 		case strings.HasSuffix(r.URL.Path, "/thread"):
 			component = components.TaskThreadView(task, nil, nil, nil, nil, nil, false, 30)
@@ -1395,6 +1402,20 @@ func TestBrowserFunctional_ComposerActionTaskNavigation(t *testing.T) {
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL+"/tasks/merged", "composer-action-navigation", func(b *composerFocusCDP) {
 		b.waitFor("merged composer loaded", `String(!!document.getElementById('composer-changes-action') && document.getElementById('composer-changes-action')?.textContent.trim()==='')`, "true")
+		b.evaluate(`(()=>{
+			const original=window.fetch;
+			window.holdSettings=()=>{window.gate=new Promise(resolve=>window.releaseSettings=resolve);};
+			window.fetch=async (url,opts)=>{
+				if(new URL(url,location.href).pathname.endsWith('/action-settings'))await window.gate;
+				return original(url,opts);
+			};
+			window.action=()=>document.querySelector('#composer-changes-action [data-changes-primary]');
+			holdSettings();return 'ok';
+		})()`)
+		failAction.Store(true)
+		b.evaluate(`htmx.ajax('GET','/tasks/other/activity',{target:'#thread-content',swap:'innerHTML'}); 'swapped'`)
+		b.waitFor("fragment failure stops shimmer", `String(document.querySelector('#composer-changes-action > button:disabled[aria-busy="false"]')?.textContent==='Action unavailable')`, "true")
+		failAction.Store(false)
 		// Fragment swaps must not preserve the previous task's activity just
 		// because the inner control IDs match.
 		b.evaluate(`htmx.ajax('GET','/tasks/ready/activity',{target:'#thread-content',swap:'innerHTML'}); 'swapped'`)
@@ -1405,10 +1426,23 @@ func TestBrowserFunctional_ComposerActionTaskNavigation(t *testing.T) {
 		// authoritative response replaces #main-content and any injected fixture.
 		b.evaluateAwait(`window.openVibelyNavigate('/tasks/ready').then(() => 'navigated')`)
 		b.waitFor("unmerged action belongs to destination", `String(document.querySelector('#composer-changes-action [data-changes-split]')?.dataset.taskId==='ready')`, "true")
+		b.waitFor("unknown action uses model shimmer", `String(action()?.disabled && action().textContent.trim()==='' && getComputedStyle(action().querySelector('.composer-action-skeleton')).backgroundImage.includes('gradient'))`, "true")
+		b.evaluate(`releaseSettings();'ok'`)
+		b.waitFor("first label ready", `String(action()?.textContent==='Create PR'&&!action().disabled)`, "true")
+		b.evaluate(`holdSettings();window.previousAction=action();htmx.trigger(document.querySelector('#composer-changes-action'),'composer-actions-refresh');'ok'`)
+		b.waitFor("same task keeps disabled label while refreshing", `String(action()!==previousAction && action()?.disabled && action().textContent==='Create PR' && action().getAttribute('aria-busy')==='true')`, "true")
+		b.evaluate(`releaseSettings();'ok'`)
+		b.waitFor("refreshed label enabled", `String(action()?.disabled===false)`, "true")
+		b.evaluate(`holdSettings();'ok'`)
+		b.evaluateAwait(`window.openVibelyNavigate('/tasks/other').then(() => 'navigated')`)
+		b.waitFor("other task has no cached action", `String(!!document.querySelector('[data-task-id="other"] [data-changes-primary]:disabled .composer-action-skeleton'))`, "true")
 		b.evaluateAwait(`window.openVibelyNavigate('/tasks/merged').then(() => 'navigated')`)
 		b.waitFor("merged action stays absent on navigation", `String(document.querySelector('#task-change-activity')?.dataset.taskId==='merged' && document.getElementById('composer-changes-action')?.textContent.trim()==='')`, "true")
 		b.evaluateAwait(`window.openVibelyNavigate('/tasks/ready').then(() => 'navigated')`)
 		b.waitFor("ready again", `String(document.querySelector('#composer-changes-action [data-changes-split]')?.dataset.taskId==='ready')`, "true")
+		b.waitFor("reopened task shows cached label", `String(action()?.disabled && action().textContent==='Create PR')`, "true")
+		b.evaluate(`releaseSettings();'ok'`)
+		b.waitFor("reopened task revalidated", `String(action()?.disabled===false)`, "true")
 		merged.Store(true)
 		// Restart the workspace controller around a retained composer, as on a
 		// cached view visit. No HTMX load event is fired for the retained host.
