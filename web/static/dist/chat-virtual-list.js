@@ -79,6 +79,42 @@
         visit(list.index);
         return found;
     }
+    // Binary-search both boundaries at each level. Comparing every sibling
+    // with a Range is particularly expensive when copying thousands of rows.
+    function* selectedRows(rows, range) {
+        let low = 0, high = rows.length;
+        while (low < high) {
+            const mid = (low + high) >>> 1, node = element(rows[mid]);
+            if (range.comparePoint(node, node.childNodes.length) < 0) low = mid + 1;
+            else high = mid;
+        }
+        const first = low;
+        high = rows.length;
+        while (low < high) {
+            const mid = (low + high) >>> 1;
+            if (range.comparePoint(element(rows[mid]), 0) > 0) high = mid;
+            else low = mid + 1;
+        }
+        for (let i = first; i < low; i++) {
+            const row = rows[i];
+            yield row;
+            if (row.children.length) yield* selectedRows(row.children, range);
+        }
+    }
+    const noPins = new Set();
+    function selectionPins(list, selection) {
+        if (!selection?.rangeCount || selection.isCollapsed) return noPins;
+        const range = selection.getRangeAt(0);
+        if (!range.intersectsNode(list.messages)) return noPins;
+        const pins = new Set();
+        for (const row of selectedRows(list.index, range)) {
+            pins.add(row);
+            // Beyond 51, protect just the actual endpoints below. Never walk
+            // the remainder of a long selection until the user copies it.
+            if (pins.size > 51) return noPins;
+        }
+        return pins;
+    }
     function saveAnchor(list, followMovement) {
         const messages = list.messages;
         // Hidden history may still be parsed, but zero-sized geometry must not
@@ -398,19 +434,32 @@
         const nearby = windowRows(list,
             bounds.top - (movement < 0 || prepareInitialLookahead ? lookahead + buffer : buffer),
             bounds.bottom + (movement > 0 ? lookahead : buffer));
-        const candidates = suspended || list.selecting || list.rows.size < 40 ? Array.from(list.rows.values()) :
-            Array.from(new Set([...list.mounted, ...nearby.keys()]));
+        // Chrome's native Select All reports text endpoints inside the first
+        // and last rows, rather than boundaries on the transcript itself.
+        if (list.selectAll) {
+            const range = selection?.rangeCount && !selection.isCollapsed && selection.getRangeAt(0);
+            list.selectAll = !!(range && list.index.length && range.intersectsNode(element(list.index[0])) &&
+                range.intersectsNode(element(list.index[list.index.length - 1])));
+        }
+        const showAll = suspended || list.selectAll;
+        const pins = showAll ? noPins : selectionPins(list, selection);
+        const candidates = showAll || list.rows.size < 40 ? Array.from(list.rows.values()) :
+            Array.from(new Set([...list.mounted, ...nearby.keys(), ...pins]));
         candidates.forEach(row => {
             const mounted = !!row.node?.isConnected;
             const el = element(row);
             const rect = nearby.get(row) || el.getBoundingClientRect();
             const protectedRow = mounted && (row.loading || row.node.contains(document.activeElement) ||
-                (selection && !selection.isCollapsed && selection.containsNode(row.node, true)) ||
+                (selection && !selection.isCollapsed && (row.node.contains(selection.anchorNode) || row.node.contains(selection.focusNode))) ||
                 row.node.querySelector('video, audio, iframe, [data-file-html-expanded], [data-chat-input-request-id]'));
-            // Find/selection retain all rows, but must still render newly added
+            // Find/Select All retain all rows, but must still render newly added
             // or updated content instead of freezing it as empty placeholders.
-            const visible = suspended || list.selecting || (!row.lazy && list.rows.size < 40) || protectedRow ||
-                (rect.bottom >= bounds.top - buffer && rect.top <= bounds.bottom + buffer);
+            const inWindow = rect.bottom >= bounds.top - buffer && rect.top <= bounds.bottom + buffer;
+            const visible = showAll || pins.has(row) || (!row.lazy && list.rows.size < 40) || protectedRow || inWindow;
+            // A short selection can span never-visited rows. Don't add those
+            // to the retained scroll cache unless they enter the normal window.
+            if (inWindow && row.selectionOnly) row.selectionOnly = false;
+            else if (!inWindow && !row.node && pins.has(row)) row.selectionOnly = true;
             // Measure the first upward lookahead before revealing a bottom-opened
             // thread. Otherwise the first tiny gesture changes offscreen heights
             // and requires scroll corrections while WebKit is scrolling natively.
@@ -438,6 +487,12 @@
                 changes.push(() => {
                     row.node.replaceWith(row.placeholder);
                     list.mounted.delete(row);
+                    if (row.selectionOnly) {
+                        row.node = null;
+                        row.ready = false;
+                        row.scroll = null;
+                        row.selectionOnly = false;
+                    }
                 });
             }
         });
@@ -891,6 +946,8 @@
             // Do not clear an existing Find suspension when Select All is used.
             if (event.key.toLowerCase() === 'f') {
                 suspended = Array.from(lists.values()).some(list => hasVisibleArea(list.messages));
+            } else {
+                lists.forEach(list => { if (hasVisibleArea(list.messages)) list.selectAll = true; });
             }
             window.materializeVirtualChatRows(document.body, {visibleOnly:true});
         } else if (event.key === 'Escape') {
@@ -900,14 +957,70 @@
     });
     document.addEventListener('selectionchange', function () {
         const selection = window.getSelection();
+        const range = selection?.rangeCount && !selection.isCollapsed && selection.getRangeAt(0);
         lists.forEach(list => {
-            const selecting = selection && !selection.isCollapsed &&
-                (list.messages.contains(selection.anchorNode) || list.messages.contains(selection.focusNode));
-            if (!!selecting === !!list.selecting) return;
-            list.selecting = !!selecting;
-            if (selecting) window.materializeVirtualChatRows(list.messages);
-            else list.schedule();
+            const messages = list.messages;
+            const active = range && range.intersectsNode(messages);
+            if (!active && !list.hasSelection && !list.selectAll) return;
+            list.hasSelection = !!active;
+            // Includes context-menu Select All and selections enclosing the
+            // transcript. Do not infer Select All from a long mouse drag.
+            const all = active && range.comparePoint(messages, 0) === 0 &&
+                range.comparePoint(messages, messages.childNodes.length) === 0;
+            if (all && !list.selectAll && hasVisibleArea(messages)) window.materializeVirtualChatRows(messages);
+            if (all || !active) list.selectAll = !!all;
+            list.schedule();
         });
+    });
+    function fillCopyGaps(list, range, temporary) {
+        indexRows(list);
+        const gaps = Array.from(selectedRows(list.index, range)).filter(row => row.placeholder.isConnected);
+        if (!gaps.length) return;
+        batchRowChanges(list, () => {
+            for (const row of gaps) {
+                const fresh = row.lazy && !row.ready;
+                const node = fresh ? document.createElement('div') : row.node;
+                if (fresh) {
+                    node.dataset.chatLazyRow = row.index;
+                    node.style.display = 'flow-root';
+                }
+                row.placeholder.append(node);
+                temporary.push(node);
+                if (fresh) row.render(node, row.model, row.index, true);
+                window.syncToolDisclosures?.(node);
+                // Detached expanded activity rows can contain their own
+                // virtual owners, absent from the connected row index.
+                node.querySelectorAll('[data-chat-virtual-owner]').forEach(owner => {
+                    for (const child of owner._chatVirtualRows || []) {
+                        if (child.placeholder.isConnected) gaps.push(child);
+                    }
+                });
+            }
+        });
+    }
+    document.addEventListener('copy', function (event) {
+        const selection = window.getSelection();
+        if (event.defaultPrevented || !event.clipboardData || !selection?.rangeCount || selection.isCollapsed ||
+            event.target.closest?.('input, textarea, [contenteditable="true"]')) return;
+        const range = selection.getRangeAt(0);
+        // Fill only selected gaps for the synchronous clipboard event. Let the
+        // browser serialize partial endpoints, block separators and white space
+        // in their actual CSS context. Never copy raw segments or hidden output.
+        const temporary = [];
+        try {
+            // The selection can start or end outside the transcript. Rebuild
+            // only the selected rows in each visible transcript it crosses.
+            for (const list of lists.values()) {
+                if (range.intersectsNode(list.messages) && hasVisibleArea(list.messages)) {
+                    fillCopyGaps(list, range, temporary);
+                }
+            }
+            if (!temporary.length) return; // Keep native rich copy for complete selections.
+            event.clipboardData.setData('text/plain', selection.toString());
+            event.preventDefault();
+        } finally {
+            for (const node of temporary) node.remove();
+        }
     });
     window.addEventListener('beforeprint', () => { suspended = true; window.materializeVirtualChatRows(document.body, {synchronousThinking:true}); });
     window.addEventListener('afterprint', () => { suspended = false; lists.forEach(list => list.schedule()); });

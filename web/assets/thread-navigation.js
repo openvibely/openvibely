@@ -12,7 +12,8 @@
     let activeURL = location.pathname + location.search;
     let pending = null;
     let historySnapshot = null;
-    let mutation = 0;
+    const sendThreads = new WeakMap();
+    const invalidatedViews = new WeakSet();
     let restoringEntry = null;
     let clearRefreshPreview = null;
 
@@ -221,7 +222,7 @@
     function save(main) {
         const id = key(activeURL);
         const thread = transcript(main);
-        if (!id || !thread) return;
+        if (!id || !thread || invalidatedViews.has(thread)) return;
         if (thread.querySelector('[data-prompt-history]')) { entries.delete(id); return; }
         // Attachment selections and unresolved input controls have independent
         // lifetimes. Let their normal server/draft restoration handle navigation.
@@ -413,7 +414,7 @@
         save(main);
         forgetExpired();
         const entry = id && entries.get(id);
-        pending = { xhr: detail.xhr, url: url, mutation: mutation, cached: false, source: detail.elt, pushURL: detail.elt?.getAttribute('hx-push-url') ?? null };
+        pending = { xhr: detail.xhr, url: url, threadKey: entry?.threadKey, cached: false, source: detail.elt, pushURL: detail.elt?.getAttribute('hx-push-url') ?? null };
         if (detail.elt?.dataset?.settingsReturn || !entry || key(activeURL) === id) return;
         // Non-thread tabs return a lazy shell; ask for the embedded transcript so
         // the refresh never replaces the preview with a loading placeholder.
@@ -442,6 +443,25 @@
         const detail = event.detail;
         const verb = detail.requestConfig?.verb;
         const target = detail.target;
+        const threadKey = sendThreads.get(detail.xhr);
+        if (threadKey) {
+            // A form removed before the XHR finishes has no connected ancestor
+            // for HTMX to notify. Catch that completion on the source itself.
+            const source = detail.elt;
+            // Even a detached target can apply out-of-band composer buttons
+            // to the next thread. Keep the XHR result but skip that swap.
+            function guardSwap(response) {
+                if (response.detail.xhr === detail.xhr && !target.isConnected) response.detail.shouldSwap = false;
+            }
+            function sent(response) {
+                if (response.detail.xhr !== detail.xhr) return;
+                target.removeEventListener('htmx:beforeSwap', guardSwap, true);
+                source.removeEventListener('htmx:afterRequest', sent, true);
+                if (!source.isConnected) invalidatePages(threadKey);
+            }
+            target.addEventListener('htmx:beforeSwap', guardSwap, true);
+            source.addEventListener('htmx:afterRequest', sent, true);
+        }
         const owner = target?.closest(':is(#task-detail-content,[id^=task-detail-content--]), #chat-page-root');
         if (verb === 'get' && owner) {
             // A late fragment/poll can outlive its view. Even a swap into a
@@ -466,11 +486,42 @@
             source.addEventListener('htmx:afterRequest', cleanup);
         }
     }, true);
+    // Only a task follow-up has known single-thread scope. Never infer scope
+    // from the current URL or project picker: the user can navigate mid-send.
+    function followupThread(detail) {
+        if (!cache || !detail.xhr || detail.requestConfig.verb !== 'post') return null;
+        const path = detail.pathInfo?.finalRequestPath || detail.requestConfig.path;
+        const view = detail.elt?.closest?.('#task-thread-view, [data-task-thread-view]');
+        if (!path || !view?.dataset.taskId || !view.dataset.projectId) return null;
+        try {
+            const url = new URL(path, location.href);
+            const task = url.pathname.match(/^\/tasks\/([^/]+)\/thread$/);
+            const projects = url.searchParams.getAll('project_id');
+            if (url.origin !== location.origin || !task || decodeURIComponent(task[1]) !== view.dataset.taskId ||
+                projects.length > 1 || (projects.length && projects[0] !== view.dataset.projectId)) return null;
+        } catch (_) { return null; }
+        // Leaving before the response would otherwise save the pre-send DOM
+        // right back into pages and HTMX history. A fresh view can be saved.
+        invalidatedViews.add(view);
+        view.setAttribute('hx-history', 'false');
+        return cache.threadKey(view.dataset.projectId, view.dataset.taskId);
+    }
+    function invalidatePages(threadKey) {
+        if (!threadKey) entries.clear();
+        else entries.forEach((page, id) => {
+            if (page.threadKey === threadKey) entries.delete(id);
+        });
+        // Only the outstanding refresh can race this write. Keep its original
+        // identity even if the displayed tab changes or its entry was evicted.
+        if (pending?.cached && (!threadKey || pending.threadKey === threadKey)) pending.superseded = true;
+    }
     document.addEventListener('htmx:beforeRequest', function (event) {
-        const verb = event.detail.requestConfig?.verb;
+        const detail = event.detail;
+        const verb = detail.requestConfig?.verb;
         if (verb && verb !== 'get') {
-            mutation++;
-            entries.clear();
+            const threadKey = followupThread(detail);
+            if (threadKey) sendThreads.set(detail.xhr, threadKey);
+            invalidatePages(threadKey);
         }
     }, true);
     function preserveComposers(detail, next, root) {
@@ -525,7 +576,7 @@
             detail.serverResponse = '<p role="alert">This thread could not be refreshed. Please reload or choose another thread.</p>';
             return;
         }
-        if (pending.mutation !== mutation) {
+        if (pending.superseded) {
             noReplacement(detail);
             return;
         }
@@ -645,7 +696,9 @@
     document.addEventListener('htmx:pushedIntoHistory', releaseHistorySnapshot);
     document.addEventListener('htmx:replacedInHistory', releaseHistorySnapshot);
     document.addEventListener('htmx:afterRequest', function (event) {
-        if (event.detail.requestConfig?.verb && event.detail.requestConfig.verb !== 'get') entries.clear();
+        if (event.detail.requestConfig?.verb && event.detail.requestConfig.verb !== 'get') {
+            invalidatePages(sendThreads.get(event.detail.xhr));
+        }
         if (pending?.xhr !== event.detail.xhr) return;
         const snapshot = historySnapshot;
         const xhr = pending.xhr;
