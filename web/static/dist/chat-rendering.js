@@ -2209,6 +2209,12 @@
                         segments.forEach(function(seg) { seg.index += base; });
                         var prior = checkpoint ? checkpoint.segments : [];
                         if (cut > 0 && cut <= parseSource.length) {
+                            // A substring can keep the entire transcript from this update alive.
+                            // Detach only newly committed strings, never the growing provisional tail.
+                            if (checkpoint) {
+                                committed = window.structuredClone ? structuredClone(committed) : JSON.parse(JSON.stringify(committed));
+                                segments = committed.concat(segments.slice(committed.length));
+                            }
                             nextCheckpoint = {
                                 offset: (checkpoint ? checkpoint.offset : 0) + cut,
                                 normalizedLength: base + cut,
