@@ -751,16 +751,17 @@ type WorktreeTaskOutputFinalizationResult struct {
 // diff is available, it wins; otherwise the fallback is deterministic from the
 // changed paths/statuses and never from stale task text.
 func BuildWorktreeCommitMessage(worktreePath string, ctx WorktreeCommitMessageContext) string {
-	changes := collectWorktreeCommitChanges(worktreePath)
-	diffSummaries := summarizeCommitIntents(ctx.DiffSummary)
-
-	if len(changes) > 0 {
-		return summarizeCommitChanges(changes, diffSummaries)
-	}
-	if len(diffSummaries) > 0 {
-		return diffSummaries[0]
+	if subject := worktreeChangeSubject(worktreePath, ctx.DiffSummary); subject != "" {
+		return subject
 	}
 	return fallbackCommitSummary(ctx.Phase)
+}
+
+func worktreeChangeSubject(worktreePath, diffSummary string) string {
+	if summaries := summarizeCommitIntents(diffSummary); len(summaries) > 0 {
+		return summaries[0]
+	}
+	return summarizeCommitChanges(collectWorktreeCommitChanges(worktreePath))
 }
 
 type worktreeCommitChange struct {
@@ -1034,12 +1035,9 @@ func stripConventionalCommitPrefix(value string) string {
 	return strings.TrimSpace(stripped)
 }
 
-func summarizeCommitChanges(changes []worktreeCommitChange, diffSummaries []string) string {
+func summarizeCommitChanges(changes []worktreeCommitChange) string {
 	if len(changes) == 0 {
 		return ""
-	}
-	if len(diffSummaries) > 0 {
-		return diffSummaries[0]
 	}
 	verb := commitChangeVerb(changes)
 	if len(changes) == 1 {

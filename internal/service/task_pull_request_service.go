@@ -47,6 +47,7 @@ type OpenTaskPullRequestOptions struct {
 	Base                    string
 	Draft                   bool
 	CommitMessage           string
+	DiffSummary             string
 	IssueNumber             *int
 	IssueURL                string
 	// PreserveNeedsRepublish keeps a durable startup-sync publication marker
@@ -426,11 +427,16 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		createReq.HeadRepo = headRepo.Name
 	}
 	commitMessage := strings.TrimSpace(opts.CommitMessage)
-	if commitMessage == "" && strings.TrimSpace(task.WorktreePath) != "" {
-		commitMessage = BuildWorktreeCommitMessage(task.WorktreePath, WorktreeCommitMessageContext{Phase: WorktreeCommitPhaseMerge, TaskTitle: task.Title})
+	if commitMessage == "" {
+		commitMessage = worktreeChangeSubject(task.WorktreePath, opts.DiffSummary)
+	}
+	// A clean worktree can still have committed changes to publish against the base.
+	if commitMessage == "" {
+		title, _, _ := strings.Cut(strings.TrimSpace(createReq.Title), "\n")
+		commitMessage = truncateCommitSubject(title)
 	}
 	if commitMessage == "" {
-		commitMessage = fmt.Sprintf("Prepare task %s", task.ID)
+		commitMessage = "Publish branch " + task.WorktreeBranch
 	}
 	publishResult, err := s.github.PublishBranch(ctx, headRepo, GitHubPublishBranchRequest{
 		RepoPath:             project.RepoPath,
