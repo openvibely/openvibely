@@ -1452,8 +1452,14 @@ func TestBrowserFunctional_ComposerActionTaskNavigation(t *testing.T) {
 		b.evaluateAwait(`window.openVibelyNavigate('/tasks/ready').then(() => 'navigated')`)
 		b.waitFor("unmerged action belongs to destination", `String(document.querySelector('#composer-changes-action [data-changes-split]')?.dataset.taskId==='ready')`, "true")
 		b.waitFor("unknown action uses model shimmer", `String(action()?.disabled && action().textContent.trim()==='' && getComputedStyle(action().querySelector('.composer-action-skeleton')).backgroundImage.includes('gradient'))`, "true")
+		const chevronVisibility = `(()=>{
+			const icon=document.querySelector('#composer-changes-action button:not([hidden]) + button svg');
+			return icon?.getBoundingClientRect().width ? getComputedStyle(icon).visibility : 'missing';
+		})()`
+		b.waitFor("shimmer reserves space for hidden chevron", chevronVisibility, "hidden")
 		b.evaluate(`releaseSettings();'ok'`)
 		b.waitFor("first label ready", `String(action()?.textContent==='Create PR'&&!action().disabled)`, "true")
+		b.waitFor("loaded label shows chevron", chevronVisibility, "visible")
 		b.evaluate(`holdSettings();window.previousAction=action();htmx.trigger(document.querySelector('#composer-changes-action'),'composer-actions-refresh');'ok'`)
 		b.waitFor("same task keeps disabled label while refreshing", `String(action()!==previousAction && action()?.disabled && action().textContent==='Create PR' && action().getAttribute('aria-busy')==='true')`, "true")
 		b.evaluate(`releaseSettings();'ok'`)
@@ -1467,6 +1473,7 @@ func TestBrowserFunctional_ComposerActionTaskNavigation(t *testing.T) {
 		b.evaluate(`window.holdAction=e=>{if(e.target.matches('[data-composer-changes-action]'))e.preventDefault()};document.addEventListener('htmx:beforeRequest',holdAction);'ok'`)
 		b.evaluateAwait(`window.openVibelyNavigate('/tasks/ready').then(() => 'navigated')`)
 		b.waitFor("cached label and disabled chevron before fragment", `String(document.querySelector('#composer-changes-action > button:disabled')?.textContent==='Create PR' && !!document.querySelector('#composer-changes-action > button:disabled svg'))`, "true")
+		b.waitFor("cached label shows chevron immediately", chevronVisibility, "visible")
 		b.evaluate(`(()=>{
 			window.actionPositions=()=>{
 				const host=document.querySelector('#composer-changes-action');
