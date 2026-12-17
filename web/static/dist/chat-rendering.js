@@ -140,7 +140,9 @@
 									headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
 									body: formData
 								},{task_id:taskId.trim()}).then(function(resp) {
-									if (resp.ok) {
+									// A rejected start can return 204 with a failure toast.
+									var toast = JSON.parse(resp.headers.get('HX-Trigger') || '{}').openvibelyToast;
+									if (resp.ok && toast?.status !== 'failed' && toast?.status !== 'error') {
 										startBtn.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg> Started';
 										startBtn.classList.remove('ov-task-result-start-btn');
 										startBtn.classList.add('btn-success');
