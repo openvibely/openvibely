@@ -9,6 +9,8 @@ package components
 import "github.com/a-h/templ"
 import templruntime "github.com/a-h/templ/runtime"
 
+var taskPaneDOMScriptOnce = templ.NewOnceHandle()
+
 // TaskPaneDOMScript resolves semantic controls within an owning task transcript.
 // Legacy single-view pages and explicit panes share the same controller code.
 func TaskPaneDOMScript() templ.Component {
@@ -28,7 +30,25 @@ func TaskPaneDOMScript() templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<script>\n window.taskPaneElement = function(source, role) {\n  if (!source) return null;\n  var view = source.matches && source.matches('[data-task-thread-view], #task-thread-view') ? source : source.closest('[data-task-thread-view], #task-thread-view');\n  if (!view) view = source.closest?.('[data-task-pane], [data-task-workspace-root], :is(#task-detail-content,[id^=task-detail-content--])');\n  if (!view) return null;\n  var suffix = view.getAttribute('data-thread-id-suffix') || view.getAttribute('data-task-pane-suffix') || '';\n  var id = role;\n  if (suffix && !role.includes(suffix)) {\n   id = role.startsWith('task-thread-form') ? 'task-thread-form' + suffix + role.slice('task-thread-form'.length) : role + suffix;\n  }\n  if (view.id === id) return view;\n  return view.querySelector('[id=\"' + CSS.escape(id) + '\"]') || view.querySelector('[id=\"' + CSS.escape(role) + '\"]');\n };\n </script>")
+		templ_7745c5c3_Var2 := templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
+			templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
+			templ_7745c5c3_Buffer, templ_7745c5c3_IsBuffer := templruntime.GetBuffer(templ_7745c5c3_W)
+			if !templ_7745c5c3_IsBuffer {
+				defer func() {
+					templ_7745c5c3_BufErr := templruntime.ReleaseBuffer(templ_7745c5c3_Buffer)
+					if templ_7745c5c3_Err == nil {
+						templ_7745c5c3_Err = templ_7745c5c3_BufErr
+					}
+				}()
+			}
+			ctx = templ.InitializeContext(ctx)
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<script>\n window.taskPaneElement = function(source, role) {\n  if (!source) return null;\n  var view = source.matches && source.matches('[data-task-thread-view], #task-thread-view') ? source : source.closest('[data-task-thread-view], #task-thread-view');\n  if (!view) view = source.closest?.('[data-task-pane], [data-task-workspace-root], :is(#task-detail-content,[id^=task-detail-content--])');\n  if (!view) return null;\n  var suffix = view.getAttribute('data-thread-id-suffix') || view.getAttribute('data-task-pane-suffix') || '';\n  var id = role;\n  if (suffix && !role.includes(suffix)) {\n   id = role.startsWith('task-thread-form') ? 'task-thread-form' + suffix + role.slice('task-thread-form'.length) : role + suffix;\n  }\n  if (view.id === id) return view;\n  return view.querySelector('[id=\"' + CSS.escape(id) + '\"]') || view.querySelector('[id=\"' + CSS.escape(role) + '\"]');\n };\n </script>")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			return nil
+		})
+		templ_7745c5c3_Err = taskPaneDOMScriptOnce.Once().Render(templ.WithChildren(ctx, templ_7745c5c3_Var2), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
