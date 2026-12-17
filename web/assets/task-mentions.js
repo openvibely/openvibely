@@ -378,21 +378,29 @@
         sync(input);
         if (!event.isComposing && event.data?.endsWith('@')) openPicker(input);
     });
+    function originProject(node) {
+        const input = editorInput(node);
+        if (input) return mentionProject(input);
+        const scope = node.closest('[data-task-thread-view],#task-thread-view,#chat-page-root,#pending-input-editor');
+        return scope?.querySelector(source)?.dataset.mentionProject || scope?.dataset.projectId || document.getElementById('project-selector')?.value;
+    }
     function copyMentions(event) {
         const sel = getSelection();
         if (!event.clipboardData || !sel.rangeCount || event.defaultPrevented || sel.isCollapsed) return;
         if (event.target.matches?.('textarea,input')) return;
-        const fragment = sel.getRangeAt(0).cloneContents();
+        const range = sel.getRangeAt(0);
+        const fragment = range.cloneContents();
         if (!fragment.querySelector(badge)) return;
-        const from = editorInput(event.target);
-        const input = event.type === 'cut' ? from : null;
+        const input = event.type === 'cut' ? editorInput(event.target) : null;
         if (event.type === 'cut' && (!input?.mentionEditor || input.disabled || input.readOnly)) return;
         const cursor = input && selection(input.mentionEditor);
         if (input && !cursor) return;
         event.preventDefault();
         event.clipboardData.setData('text/plain', sel.toString());
-        if (from?.dataset.mentionProject) {
-            fragment.querySelectorAll(badge).forEach(button => button.dataset.originProject ||= from.dataset.mentionProject);
+        // The copy event can target the body. Resolve the selection before losing its pane context.
+        const project = originProject(range.commonAncestorContainer);
+        if (project) {
+            fragment.querySelectorAll(badge).forEach(button => button.dataset.originProject ||= project);
         }
         event.clipboardData.setData(clipboardType, serialize(fragment));
         if (cursor) replace(input, ...cursor, '');
@@ -414,9 +422,7 @@
     document.addEventListener('click', event => {
         const button = event.target.closest(badge);
         if (!button || event.defaultPrevented) return;
-        const scope = button.closest('[data-task-thread-view],#task-thread-view,#chat-page-root, #pending-input-editor');
-        const input = editorInput(button);
-        const project = button.dataset.originProject || (input ? mentionProject(input) : scope?.querySelector(source)?.dataset.mentionProject || scope?.dataset.projectId || document.getElementById('project-selector')?.value);
+        const project = button.dataset.originProject || originProject(button);
         if (!project) return;
         event.preventDefault();
         const prefix = project.match(/^r-[0-9a-f]{16}-/)?.[0] || '';
