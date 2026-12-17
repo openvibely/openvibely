@@ -358,12 +358,12 @@
         function splitPlacement(target, x) {
             const root = Array.from(document.querySelectorAll('#main-content [data-task-workspace-root]')).find(node => node.dataset.taskId === target.task_id && !node.closest('[hidden], [inert]'));
             if (!root) return null;
-            // Measure the conversation without the docked Details panel.
-            const {top, height} = root.getBoundingClientRect();
-            const area = (root.querySelector('[id^="task-workspaces"]') || root).getBoundingClientRect();
-            const width = area.width / 2;
-            const side = x < area.left + width ? 'left' : 'right';
-            return {side, top, height, width, left: side === 'left' ? area.left : area.left + width};
+            const main = root.closest('#main-content');
+            const bounds = main.getBoundingClientRect();
+            const dock = root.querySelector('[data-side-panel]:not([hidden])[data-overlay="false"]');
+            const width = ((dock?.getBoundingClientRect().left ?? bounds.right) - bounds.left) / 2;
+            const side = x < bounds.left + width ? 'left' : 'right';
+            return {main, bounds, side, width};
         }
         function previewDrop(task, x, y, destination) {
             const hit = document.elementFromPoint(x, y);
@@ -374,11 +374,21 @@
             if (!dropPreview) {
                 dropPreview = document.createElement('div');
                 dropPreview.setAttribute('aria-hidden', 'true');
-                dropPreview.style.cssText = 'position:fixed;pointer-events:none;z-index:999;border-radius:16px;background:color-mix(in srgb,var(--color-primary,#818cf8) 16%,transparent)';
+                dropPreview.style.cssText = 'position:fixed;pointer-events:none;z-index:999;overflow:hidden';
+                const highlight = document.createElement('div');
+                highlight.style.cssText = 'height:100%;background:color-mix(in srgb,var(--color-primary,#818cf8) 16%,transparent)';
+                dropPreview.append(highlight);
                 document.body.append(dropPreview);
             }
-            dropPreview.dataset.taskSplitPreview = rect.side;
-            Object.assign(dropPreview.style, {left: rect.left+'px', top: rect.top+'px', width: rect.width+'px', height: rect.height+'px'});
+            // Clip at the workspace edges only, keeping the center seam straight.
+            const {bounds, side, width} = rect;
+            const style = getComputedStyle(rect.main);
+            Object.assign(dropPreview.style, {left: bounds.left+'px', top: bounds.top+'px', width: bounds.width+'px', height: bounds.height+'px',
+                clipPath: style.clipPath, borderRadius: style.borderRadius});
+            const highlight = dropPreview.firstElementChild;
+            highlight.dataset.taskSplitPreview = side;
+            highlight.style.width = width+'px';
+            highlight.style.marginLeft = side === 'left' ? '0' : width+'px';
         }
         function drop(task, x, y, destination) {
             const hit = document.elementFromPoint(x, y);

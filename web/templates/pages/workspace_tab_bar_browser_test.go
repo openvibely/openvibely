@@ -741,13 +741,18 @@ window.tabVisible=id=>{
 				if got := b.evaluate(`JSON.stringify(window.openVibelyTaskTabs.currentConversation())`); got != beforeConversation {
 					t.Fatalf("drag replaced destination: %s -> %s", beforeConversation, got)
 				}
-				b.waitFor("right half highlighted", `String(!!document.querySelector('[data-task-split-preview=right]'))`, "true")
+				b.evaluate(`window.previewMatches=side=>{
+ const preview=document.querySelector('[data-task-split-preview='+side+']');
+ if (!preview) return false;
+ const main=document.getElementById('main-content'), area=main.getBoundingClientRect();
+ const rect=preview.getBoundingClientRect(), frame=getComputedStyle(preview.parentElement), style=getComputedStyle(main);
+ return Math.abs(rect.left-area.left-(side==='left'?0:area.width/2))<1 && Math.abs(rect.width-area.width/2)<1 &&
+  Math.abs(rect.top-area.top)<1 && Math.abs(rect.bottom-area.bottom)<1 && getComputedStyle(preview).borderRadius==='0px' &&
+  frame.clipPath===style.clipPath && frame.borderRadius===style.borderRadius;
+};'preview helper'`)
+				b.waitFor("right half follows workspace corners", `String(previewMatches('right'))`, "true")
 				b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": point(target).X, "y": to.Y, "buttons": 1}, nil)
-				b.waitFor("crossing center highlights only the left half", `String((()=>{
- const preview=document.querySelector('[data-task-split-preview=left]')?.getBoundingClientRect();
- const area=document.querySelector('[data-task-pane-slot]:not([hidden]) [id^=task-workspaces]').getBoundingClientRect();
- return preview && Math.abs(preview.left-area.left)<1 && Math.abs(preview.width-area.width/2)<1;
-})())`, "true")
+				b.waitFor("left half follows workspace corners", `String(previewMatches('left'))`, "true")
 				// Returning to the strip resumes horizontal dragging, then leaving
 				// again must recreate the preview without selecting the source.
 				b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": from.X, "y": from.Y, "buttons": 1}, nil)
@@ -1587,12 +1592,15 @@ lastVisited(movedInput);'previous task'`)
 		b.evaluate(`document.querySelector('[data-task-list-row=left]').click();'left selected'`)
 		b.waitFor("left selected before drag", `String(window.openVibelyTaskTabs.snapshot().tabs.find(t=>t.id===window.openVibelyTaskTabs.snapshot().selected).tasks[0].task_id==='left')`, "true")
 		beforeCancelledSplit := b.evaluate(`JSON.stringify(window.openVibelyTaskTabs.snapshot())`)
+		b.evaluate(`window.savedLayout=document.documentElement.dataset.layout;document.documentElement.dataset.layout='unified';'joined'`)
 		drag(`[data-workspace-tab="task:right"]`, `#main-content`, true)
 		if got := b.evaluate(`JSON.stringify(window.openVibelyTaskTabs.snapshot())`); got != beforeCancelledSplit {
 			t.Fatalf("cancelled floating drag changed tabs: %s", got)
 		}
 		b.waitFor("floating cancellation cleanup", `String(!document.querySelector('[data-task-tab-drag-ghost]') && !document.querySelector('[data-task-split-preview]'))`, "true")
+		b.evaluate(`document.documentElement.dataset.layout='floating';'floating'`)
 		drag(`[data-workspace-tab="task:right"]`, `#main-content`)
+		b.evaluate(`if(savedLayout)document.documentElement.dataset.layout=savedLayout;else delete document.documentElement.dataset.layout;'restored'`)
 		b.waitFor("tab drag preserves the pre-press conversation destination", `String(window.openVibelyTaskTabs.snapshot().tabs.some(t=>t.kind==='split' && t.tasks.map(r=>r.task_id).join(',')==='left,right'))`, "true")
 		drag(`[data-workspace-tab="task:left"]`, `[data-project-tab=p1]`)
 		b.waitFor("paired tab reorders through the existing pointer loop", `String(window.openVibelyTaskTabs.snapshot().tabs[0].kind==='split')`, "true")
