@@ -4137,6 +4137,9 @@ const docTemplate = `{
                 "merge_target_branch": {
                     "type": "string"
                 },
+                "model_selection": {
+                    "type": "string"
+                },
                 "parent_task_id": {
                     "description": "Optional: references parent task for chaining or swarm grouping",
                     "type": "string"

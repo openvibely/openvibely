@@ -152,6 +152,13 @@ func (s *Schedule) ComputeNextRun(from time.Time) *time.Time {
 func localCalendarOccurrence(anchor time.Time, days int) time.Time {
 	date := time.Date(anchor.Year(), anchor.Month(), anchor.Day()+days, 12, 0, 0, 0, time.UTC)
 	year, month, day := date.Date()
+	return localWallTimeOnDate(anchor, year, month, day)
+}
+
+// localWallTimeOnDate returns the anchor's local wall-clock time on the given
+// calendar date. If that wall time is skipped by a forward timezone transition,
+// it shifts the result forward by the transition gap.
+func localWallTimeOnDate(anchor time.Time, year int, month time.Month, day int) time.Time {
 	occurrence := time.Date(year, month, day, anchor.Hour(), anchor.Minute(), anchor.Second(), anchor.Nanosecond(), anchor.Location())
 	if occurrence.Year() == year && occurrence.Month() == month && occurrence.Day() == day &&
 		occurrence.Hour() == anchor.Hour() && occurrence.Minute() == anchor.Minute() &&
@@ -192,9 +199,9 @@ func AddMonthsClamped(anchor time.Time, months int) time.Time {
 	if last := lastDayOfMonth(year, targetMonth, anchor.Location()); day > last {
 		day = last
 	}
-	return time.Date(year, targetMonth, day,
-		anchor.Hour(), anchor.Minute(), anchor.Second(), anchor.Nanosecond(),
-		anchor.Location())
+	// Apply the same gap-forward policy as daily and weekly occurrences so a
+	// monthly time inside a spring-forward gap is not normalized backward.
+	return localWallTimeOnDate(anchor, year, targetMonth, day)
 }
 
 // lastDayOfMonth returns the final calendar day of the given month, accounting
