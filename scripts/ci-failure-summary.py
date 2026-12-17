@@ -27,11 +27,7 @@ def summarize(lines, max_chars):
             return
         if step is not None and printed_step != step:
             printed_step = step
-            emit_raw(f"## Step: {step}")
-        emit_raw(line)
-
-    def emit_raw(line):
-        nonlocal size
+            line = f"## Step: {step}\n{line}"
         out.append(line)
         size += len(line) + 1
         if size > max_chars:
@@ -77,7 +73,10 @@ def summarize(lines, max_chars):
         in_fail = False
 
         if line.startswith(("=== RUN", "=== CONT")):
-            run_buf = [line]
+            if "/" in line.split()[-1] and run_buf:
+                run_buf.append(line)
+            else:
+                run_buf = [line]
         elif line.startswith(("--- PASS", "--- SKIP", "PASS", "ok  \t", "=== PAUSE")):
             run_buf = []
         elif line.startswith("# "):
@@ -101,4 +100,5 @@ def summarize(lines, max_chars):
 
 if __name__ == "__main__":
     limit = int(sys.argv[1]) if len(sys.argv) > 1 else 100_000
-    sys.stdout.write(summarize(sys.stdin, limit))
+    stdin = open(sys.stdin.fileno(), encoding="utf-8", errors="replace")
+    sys.stdout.write(summarize(stdin, limit))
