@@ -397,6 +397,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
      var picker = pageRoot.querySelector('#task-thread-form-agent-select');
      if (message && typeof saved.message === 'string') {
       message.value = saved.message;
+      window.ovTaskMentions?.sync(message);
       message.style.height = 'auto';
       // A draft can be restored before the composer becomes visible.
       var height = message.scrollHeight;
