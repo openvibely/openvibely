@@ -1892,6 +1892,10 @@ func TestAutomationGitHubTemplateSaveUsesVisibleGitHubSetupAndBrowserActionField
 	capabilities := service.NewAutomationCapabilitySnapshotBuilder(tc.projectRepo, tc.stores.Agents, tc.taskRepo, tc.settingsRepo)
 	capabilities.SetGitHubAuthRepository(githubAuthRepo)
 	capabilities.SetGitHubConnectionProvider(github)
+	capabilities.SetLLMConfigRepository(tc.llmConfigRepo)
+	implementationModel := createAgent(t, tc.llmConfigRepo, func(a *models.LLMConfig) {
+		a.Name, a.IsDefault = "Z Implementation", false
+	})
 	drafts.SetCapabilitySnapshotBuilder(capabilities)
 	compiler := service.NewAutomationCompiler(automationRepo, tc.handler.taskSvc, tc.taskRepo, tc.scheduleRepo, validator)
 	tc.handler.SetAutomationBuilderServices(drafts, capabilities, validator, compiler, nil, service.NewAutomationLifecycleService(automationRepo, tc.scheduleRepo))
@@ -1900,6 +1904,8 @@ func TestAutomationGitHubTemplateSaveUsesVisibleGitHubSetupAndBrowserActionField
 	require.NoError(t, err)
 	for i := range candidate.Nodes {
 		switch candidate.Nodes[i].Role {
+		case "implementation":
+			candidate.Nodes[i].Config["model_config_id"] = implementationModel.ID
 		case "create_github_issue":
 			candidate.Nodes[i].Config["instructions"] = "Open one focused, reviewable GitHub issue."
 			candidate.Nodes[i].Config["labels"] = []string{"suggestion"}
@@ -1927,6 +1933,45 @@ func TestAutomationGitHubTemplateSaveUsesVisibleGitHubSetupAndBrowserActionField
 	automationID, templateRevision := stored.ID, stored.TemplateRevision
 	require.NotNil(t, templateRevision)
 	require.Equal(t, service.CurrentAutomationTemplateRevision(service.AutomationAdapterGitHubSDLC), *templateRevision)
+	// Discovery can push a saved model beyond the first 50 picker entries.
+	for i := range 50 {
+		createAgent(t, tc.llmConfigRepo, func(a *models.LLMConfig) {
+			a.Name, a.IsDefault = fmt.Sprintf("Earlier %02d", i), false
+		})
+	}
+	builderURL := "/automations/" + automationID + "/builder?project_id=" + project.ID
+	opened := tc.HTMX().Post(builderURL).WithForm(url.Values{"project_id": {project.ID}}).Execute()
+	require.True(t, strings.Contains(opened.Body.String(), `value="`+implementationModel.ID+`" selected`), "saved Implementation model should still be selected")
+	for _, node := range candidate.Nodes {
+		if node.Key == "redundancy_finder" {
+			node.Config["repeat_interval"] = 3
+		}
+	}
+	resaved := tc.HTMX().Post(builderURL).WithForm(url.Values{
+		"project_id": {project.ID}, "builder_source": {"edit"},
+		"candidate_json": {automationDraftCandidateJSONForTest(t, candidate)}, "save_changes": {"true"},
+	}).Execute()
+	require.Equal(t, http.StatusNoContent, resaved.Code)
+	updated, err := automationRepo.GetDefinition(ctx, project.ID, automationID)
+	require.NoError(t, err)
+	configs := map[string]string{}
+	for _, node := range updated.Nodes {
+		configs[node.NodeKey] = node.ConfigJSON
+	}
+	require.Contains(t, configs["implementation"], implementationModel.ID)
+	require.Contains(t, configs["redundancy_finder"], `"repeat_interval":3`)
+	missing := automationCandidateWithoutNodeHandler(candidate, "vision_suggestions")
+	for i := range missing.Nodes {
+		if missing.Nodes[i].Key == "implementation" {
+			missing.Nodes[i].Config = map[string]any{"model_config_id": "missing-model"}
+		}
+	}
+	blocked := tc.HTMX().Post(builderURL).WithForm(url.Values{
+		"project_id": {project.ID}, "builder_source": {"edit"},
+		"candidate_json": {automationDraftCandidateJSONForTest(t, missing)}, "save_changes": {"true"},
+	}).Execute()
+	require.Contains(t, html.UnescapeString(blocked.Body.String()), `The model selected for "Implementation" is unavailable.`)
+
 	withoutVision := automationCandidateWithoutNodeHandler(candidate, "vision_suggestions")
 	edited := tc.HTMX().Post("/automations/" + automationID + "/builder?project_id=" + project.ID).WithForm(url.Values{
 		"project_id": {project.ID}, "builder_source": {"edit"},

@@ -897,7 +897,7 @@ func (h *Handler) renderAutomationBuilder(c echo.Context, page models.Automation
 		}
 	}
 	if h.automationCapabilitySvc != nil && !models.IsAggregateProject(projectID) {
-		capabilities, err := h.automationCapabilitySvc.Build(c.Request().Context(), projectID)
+		capabilities, err := h.automationCapabilitySvc.BuildForEditor(c.Request().Context(), projectID)
 		if err != nil {
 			return err
 		}

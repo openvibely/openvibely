@@ -55,6 +55,8 @@ func runIncrementalChatBrowser(t *testing.T, script string) json.RawMessage {
 		t.Fatal("missing production stream coalescer")
 	}
 	coalescer := `window.makeMeasuredStream = function(container, interval) {
+	 // This standalone fixture has no task pane or chat root.
+	 function streamElement(id) { return container.isConnected ? document.getElementById(id) : null; }
 	 var textBuffer = '', renderScheduled = false, renderDelayTimer = null;
 	 var lastRenderFinishedAt = 0, lastRenderedSourceLength = 0;
 	 var largeStreamRenderThreshold = 100 * 1024, streamRenderInterval = interval;
