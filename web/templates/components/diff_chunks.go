@@ -67,8 +67,9 @@ func streamedDiffFileRevision(file DiffFile, comments []models.ReviewComment) st
 		Path, OldPath, Status string
 		IsBinary              bool
 		SimilarityIndex       int
+		Adds, Dels            int
 		Comments              []models.ReviewComment
-	}{file.Path, file.OldPath, file.Status, file.IsBinary, file.SimilarityIndex, comments})
+	}{file.Path, file.OldPath, file.Status, file.IsBinary, file.SimilarityIndex, file.TooLargeAdds, file.TooLargeDels, comments})
 	h.Write(header)
 	for _, hunk := range file.Hunks {
 		fmt.Fprintf(h, "\x00h%d:%s", len(hunk.Header), hunk.Header)

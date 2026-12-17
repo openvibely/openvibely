@@ -21,7 +21,8 @@ const (
 	MaxTotalLines = 20000
 	MaxFiles      = 300
 
-	// TooLargeMarker replaces the hunks of a file that exceeds a limit.
+	// TooLargeMarker replaces the hunks of a file that exceeds a limit. Tracked
+	// files append their line counts: "<marker> +<adds> -<dels>".
 	TooLargeMarker = "# openvibely: diff too large to display"
 	omittedPrefix  = "# openvibely: files omitted: "
 )
@@ -51,6 +52,8 @@ type Limiter struct {
 	tooLarge   bool
 	fileBytes  int
 	fileLines  int
+	fileAdds   int
+	fileDels   int
 	totalBytes int
 	totalLines int
 	exhausted  bool
@@ -103,7 +106,7 @@ func (l *Limiter) add(piece []byte, lineStart bool) {
 		l.inFile, l.inHeader, l.tooLarge = true, true, false
 		l.block = append(l.block[:0], piece...)
 		l.headerLen = len(l.block)
-		l.fileBytes, l.fileLines = 0, 0
+		l.fileBytes, l.fileLines, l.fileAdds, l.fileDels = 0, 0, 0, 0
 		return
 	}
 	if !l.inFile {
@@ -127,6 +130,12 @@ func (l *Limiter) add(piece []byte, lineStart bool) {
 	}
 	if lineStart {
 		l.fileLines++
+		switch piece[0] {
+		case '+':
+			l.fileAdds++
+		case '-':
+			l.fileDels++
+		}
 	}
 	l.fileBytes += len(piece)
 	if l.tooLarge {
@@ -155,7 +164,7 @@ func (l *Limiter) endFile() {
 		if l.headerLen > 0 && l.block[l.headerLen-1] != '\n' {
 			l.out.WriteByte('\n')
 		}
-		l.out.WriteString(TooLargeMarker + "\n")
+		fmt.Fprintf(&l.out, "%s +%d -%d\n", TooLargeMarker, l.fileAdds, l.fileDels)
 	} else {
 		l.out.Write(l.block)
 		l.totalBytes += l.fileBytes
@@ -243,4 +252,15 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 		}
 	}
 	return len(p), nil
+}
+
+// ParseTooLargeMarker reports whether line is a too-large marker and returns
+// its line counts when present.
+func ParseTooLargeMarker(line string) (adds, dels int, ok bool) {
+	rest, found := strings.CutPrefix(line, TooLargeMarker)
+	if !found {
+		return 0, 0, false
+	}
+	fmt.Sscanf(rest, " +%d -%d", &adds, &dels)
+	return adds, dels, true
 }

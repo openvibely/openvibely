@@ -353,5 +353,8 @@ func TestParseDiffOutputMarksLimitedFilesTooLarge(t *testing.T) {
 		if !DiffFileTooLarge(file) {
 			t.Fatalf("%s not marked too large", file.Path)
 		}
+		if file.Path == "huge.txt" && diffStatCounts(file).Adds != gitdiff.MaxFileLines+1 {
+			t.Fatalf("huge.txt adds = %d, want %d", diffStatCounts(file).Adds, gitdiff.MaxFileLines+1)
+		}
 	}
 }
