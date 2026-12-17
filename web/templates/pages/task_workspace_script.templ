@@ -160,17 +160,15 @@ templ TaskWorkspaceScript() {
 			else if (panelOpenKey && read(panelOpenKey) === 'true') openPanel(selected, false, false);
 			else closePanel(false, false);
 		}
-		// Session-local task visits are separate from the server's breadcrumb ordering.
+		// Last visited spans project pages and tabs. Previous/next use the current project's breadcrumb order.
 		var pane = root.closest('[data-task-pane-group]');
-		var shortcutKey, visits = {};
+		var shortcutKey = 'workspace-task-shortcuts';
+		var visits = {};
 		function saveVisits() { try { sessionStorage.setItem(shortcutKey, JSON.stringify(visits)); } catch (_) {} }
 		function taskVisitURL(id, projectID) {
 			return new URL('/tasks/' + encodeURIComponent(id) + '?project_id=' + encodeURIComponent(projectID), location.href).href;
 		}
 		function recordVisit() {
-			// Both sides of a split share the browsing project's visit history.
-			var project = pane && document.getElementById('project-selector')?.value;
-			shortcutKey = 'task-shortcuts-' + (project || root.dataset.projectId);
 			try { visits = JSON.parse(sessionStorage.getItem(shortcutKey)) || {}; } catch (_) {}
 			// A handoff changes a task's address, not its position in the visit history.
 			var moved = false;
@@ -219,7 +217,7 @@ templ TaskWorkspaceScript() {
 			var lookup, lookupGeneration;
 			navigating = true;
 			try {
-				if (!taskID || !Array.isArray(visits.items)) {
+				if (!taskID || visits.itemsProject !== root.dataset.projectId || !Array.isArray(visits.items)) {
 					var search = breadcrumb.querySelector('[data-breadcrumb-selector-search]');
 					var url = new URL(search.getAttribute('hx-get'), location.href);
 					breadcrumb.querySelectorAll('input[type="hidden"][name]').forEach(function(input) { url.searchParams.set(input.name, input.value); });
@@ -243,6 +241,7 @@ templ TaskWorkspaceScript() {
 					lookupGeneration = undefined;
 					if (lookup.signal.aborted || !root.isConnected || (pane && registry.current() !== controller)) return;
 					var parsed = new DOMParser().parseFromString(html, 'text/html');
+					visits.itemsProject = root.dataset.projectId;
 					visits.items = Array.from(parsed.querySelectorAll('[data-breadcrumb-selector-option]')).map(function(link) { return link.getAttribute('href'); });
 				}
 				var index = visits.items.findIndex(function(url) { return new URL(url, location.href).pathname === '/tasks/' + taskID; });
