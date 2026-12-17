@@ -6,9 +6,52 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence/displayindex"
 	"github.com/openvibely/openvibely/internal/transcript"
 	"github.com/stretchr/testify/require"
 )
+
+func TestRunningIndexCheckpointSuffix(t *testing.T) {
+	const prefix = "[Using tool: shell | café]\n[Tool shell done]\nresult\n[/Tool]\n"
+	tail := runningBenchOutput(3)
+	batch := displayindex.StreamBatch{Start: 123, Text: prefix + tail}
+	batch.Items = transcript.ParseDisplay(batch.Text)
+	text, items, ok := checkpointSuffix(&batch, batch.Start+int64(len(prefix)))
+	require.True(t, ok)
+	require.Equal(t, tail, text)
+	require.Equal(t, transcript.ParseDisplay(tail), items)
+
+	// Even a newline inside a tool body is not a safe place to split it.
+	for _, off := range []int{-1, 1, strings.Index(prefix, "result"), len(batch.Text)} {
+		_, _, ok := checkpointSuffix(&batch, batch.Start+int64(off))
+		require.False(t, ok)
+	}
+	for _, opener := range []string{"`", "~~~"} {
+		lead := strings.Replace(prefix, "result", opener, 1)
+		batch.Text = lead + tail
+		batch.Items = transcript.ParseDisplay(batch.Text)
+		_, _, ok := checkpointSuffix(&batch, batch.Start+int64(len(lead)))
+		require.False(t, ok)
+	}
+}
+
+func TestRunningIndexIncrementalToolBatches(t *testing.T) {
+	_, repo, owner := conversationTestRepo(t)
+	ctx, id := t.Context(), owner.ExecutionID
+	source := runningBenchOutput(1000)
+	for start := 0; start < len(source); start += 4096 {
+		end := min(start+4096, len(source))
+		require.NoError(t, repo.AppendOutput(ctx, id, source[start:end]))
+		if end%(256<<10) != 0 && end != len(source) {
+			continue
+		}
+		want, err := runningDisplayWindow(source[:end], 0, 1<<20, "")
+		require.NoError(t, err)
+		got, err := repo.ReadProjectDisplayTailRevision(ctx, "default", id, 0, 1<<20, "")
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+	}
+}
 
 func TestIndexedRunningWindowsMatchFullParse(t *testing.T) {
 	for _, kind := range []string{"raw", "structured", "hybrid"} {
