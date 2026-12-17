@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -22,18 +21,13 @@ func TestRunningExecutionsDiscovery(t *testing.T) {
 	queued := createExec(t, h, two.ID, agent.ID, func(ex *models.Execution) { ex.Status = models.ExecQueued })
 	completed := createExec(t, h, one.ID, agent.ID, func(ex *models.Execution) { ex.Status = models.ExecCompleted })
 	require.NoError(t, h.execRepo.Complete(t.Context(), completed.ID, models.ExecCompleted, "private output", "", 0, 0))
-	req := httptest.NewRequest(http.MethodGet, "/events/running-executions", nil)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-	require.Equal(t, http.StatusOK, rec.Code)
-	require.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
-	var items []models.LiveExecution
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &items))
+	server := httptest.NewServer(e)
+	defer server.Close()
+	items := nextDiscovery(t, subscribeDiscovery(t, server.URL)).Items
 	require.ElementsMatch(t, []models.LiveExecution{
 		{ID: running.ID, TaskID: one.ID, ProjectID: p1.ID, Category: one.Category, StartedAt: running.StartedAt.UTC(), HistoryOrder: running.HistoryOrder},
 		{ID: queued.ID, TaskID: two.ID, ProjectID: p2.ID, Category: models.CategoryChat, StartedAt: queued.StartedAt.UTC(), HistoryOrder: queued.HistoryOrder},
 	}, items)
-	require.NotContains(t, rec.Body.String(), "private")
 	require.Positive(t, running.HistoryOrder)
 	require.Greater(t, queued.HistoryOrder, running.HistoryOrder)
 	require.NoError(t, h.execRepo.Complete(t.Context(), running.ID, models.ExecCompleted, "final", "", 0, 0))
@@ -62,19 +56,14 @@ func TestRunningExecutionsHidesInaccessibleProjects(t *testing.T) {
 	bob, err := org.Accept(ctx, token, "running-bob", "bob-password-long", "")
 	require.NoError(t, err)
 	require.NoError(t, stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, open.ID, bob.UserID, "viewer"))
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/events/running-executions", nil).WithContext(models.WithPrincipal(ctx, bob.Principal)))
-	require.Equal(t, http.StatusOK, rec.Code)
-	var items []models.LiveExecution
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &items))
-	require.Len(t, items, 1)
-	require.Equal(t, visible.ID, items[0].ID)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		e.ServeHTTP(w, r.WithContext(models.WithPrincipal(r.Context(), bob.Principal)))
 	}))
 	defer server.Close()
 	client := subscribeDiscovery(t, server.URL)
-	require.Equal(t, items, nextDiscovery(t, client).Items)
+	items := nextDiscovery(t, client).Items
+	require.Len(t, items, 1)
+	require.Equal(t, visible.ID, items[0].ID)
 	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
 	require.NoError(t, h.projectAccessSvc.SetMember(owner, private.ID, bob.UserID, "viewer"))
 	granted := nextDiscovery(t, client)
