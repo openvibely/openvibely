@@ -165,7 +165,9 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	project.RepoURL = "https://github.com/acme/task-move.git"
 	require.NoError(t, h.projectSvc.Update(ctx, project))
 	failClone := true
+	cloneCalls := 0
 	owner.SetGitHubService(&fakeGitHubService{cloneFn: func(context.Context, string, string) (string, string, error) {
+		cloneCalls++
 		if failClone {
 			return "", "", errors.New("Git access unavailable")
 		}
@@ -252,19 +254,28 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	sid := savedServerID(t, h)
 	require.Eventually(t, func() bool { return len(h.remoteServerGroups(ctx)) == 1 }, 5*time.Second, 10*time.Millisecond)
 	rec = httptest.NewRecorder()
-	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/tasks/"+task.ID+"/thread", url.Values{"message": {"Keep this draft"}, "server_id": {sid}}))
+	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/tasks/"+task.ID+"/thread", url.Values{"message": {"Review [myself](ov://task/" + task.ID + ")"}, "server_id": {sid}}))
 	require.Equal(t, "none", rec.Header().Get("HX-Reswap"))
 	require.Contains(t, rec.Header().Get("HX-Trigger"), "Task transfer failed")
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 	untouched, err := h.taskRepo.GetTaskMove(ctx, task.ID)
 	require.NoError(t, err)
 	require.Nil(t, untouched)
+	require.Equal(t, 1, cloneCalls, "self-mentions allow creating a destination")
 	failClone = false
 	other := createTask(t, h, project.ID, "Stays here")
 	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/tasks/"+task.ID+"/thread", url.Values{"message": {"Compare [Stays here](ov://task/" + other.ID + ")"}, "server_id": {sid}}))
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 	require.Contains(t, rec.Header().Get("HX-Trigger"), "task mentions")
+	require.Equal(t, "none", rec.Header().Get("HX-Reswap"))
+	require.Empty(t, rec.Header().Get("X-Task-Handoff-URL"))
+	require.Equal(t, 1, cloneCalls, "blocked send must not start another clone")
+	copies, err := owner.projectSvc.List(ctx)
+	require.NoError(t, err)
+	for _, copy := range copies {
+		require.NotEqual(t, project.RepoURL, copy.RepoURL, "blocked send must not create a project")
+	}
 	require.NoError(t, h.taskRepo.Delete(ctx, other.ID))
 	untouched, err = h.taskRepo.GetTaskMove(ctx, task.ID)
 	require.NoError(t, err)
@@ -338,7 +349,10 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, initialBranch, imported.WorktreeBranch)
 	// A destination lookup must use the remote project and return a server-local link.
-	link, err := h.resolveTaskMentions(ctx, remoteid.ID(sid, imported.ProjectID), "[old](ov://task/"+destID+")", "another-task")
+	var existing remoteProjectCopyResult
+	require.NoError(t, h.remoteHub().Act(ctx, sid, "project.lookup_copy", remoteProjectSource{Name: project.Name, RepoURL: project.RepoURL}, &existing))
+	require.Equal(t, remoteid.ID(sid, imported.ProjectID), existing.ProjectID)
+	link, err := h.resolveTaskMentions(ctx, existing.ProjectID, "[old](ov://task/"+destID+")", "another-task")
 	require.NoError(t, err)
 	require.Equal(t, "["+imported.Title+"](ov://task/"+destID+")", link)
 	prRepo, err := service.ParseGitHubRepoURL(linkedPR.HeadRepoURL)

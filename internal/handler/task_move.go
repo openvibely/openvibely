@@ -23,6 +23,7 @@ import (
 	"github.com/openvibely/openvibely/internal/repokey"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
+	"github.com/openvibely/openvibely/internal/taskmention"
 )
 
 // Transfer archives have a separate limit from ordinary attachments.
@@ -807,6 +808,19 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string, draft m
 		return taskMoveResult{}, actionHTTPError(err)
 	}
 	stage = "destination-project"
+	// Only the moving task can exist in a fresh clone. Other references
+	// require a read-only lookup so a rejected send leaves no project behind.
+	parts, malformed := taskmention.Parse(draft.Text)
+	if malformed {
+		return taskMoveResult{}, errMoveMentions
+	}
+	action, resolve := "project.clone_copy", h.cloneRemoteProject
+	for _, part := range parts {
+		if part.ID != "" && part.ID != localID {
+			action, resolve = "project.lookup_copy", h.lookupRemoteProjectCopy
+			break
+		}
+	}
 	var copied remoteProjectCopyResult
 	// Clone before freezing the source so missing Git credentials do not leave
 	// an otherwise usable local conversation locked.
@@ -814,12 +828,15 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string, draft m
 		if _, _, err = remoteProjectCopyOwner(h, ctx, source); err != nil {
 			return taskMoveResult{}, actionHTTPError(err)
 		}
-		copied, err = h.cloneRemoteProject(ctx, source)
+		copied, err = resolve(ctx, source)
 	} else {
-		err = h.remoteHub().Act(ctx, serverID, "project.clone_copy", source, &copied)
+		err = h.remoteHub().Act(ctx, serverID, action, source, &copied)
 	}
 	if err != nil {
 		return taskMoveResult{}, actionHTTPError(err)
+	}
+	if copied.ProjectID == "" {
+		return taskMoveResult{}, errMoveMentions
 	}
 	if incoming.Lease == "" {
 		stage = "destination-reservation"
