@@ -123,3 +123,37 @@ func TestPageSideChatTaskMentions(t *testing.T) {
 	require.Len(t, pending, 1)
 	require.Equal(t, want, pending[0].Content)
 }
+
+func TestTaskMentionPromptEdits(t *testing.T) {
+	h, e, _ := setupTestHandler(t)
+	project := createProject(t, h, "Prompt edits")
+	target := createTask(t, h, project.ID, "Tab expansion")
+	foreign := createTask(t, h, createProject(t, h, "Other").ID, "Private task")
+	for _, mode := range []string{"form", "property"} {
+		t.Run(mode, func(t *testing.T) {
+			task := createTask(t, h, project.ID, "Review "+mode)
+			path := "/tasks/" + task.ID
+			edit := func(prompt string) int {
+				if mode == "property" {
+					return htmxPatch(e, path+"/details/property?project_id="+project.ID, url.Values{
+						"field": {"prompt"}, "value": {prompt},
+					}).Code
+				}
+				return htmxPut(e, path+"?project_id="+project.ID, url.Values{
+					"title": {task.Title}, "category": {string(task.Category)}, "priority": {"2"}, "prompt": {prompt},
+				}).Code
+			}
+			stored := func() string {
+				row, err := h.taskRepo.GetByIDForProject(context.Background(), project.ID, task.ID)
+				require.NoError(t, err)
+				return row.Prompt
+			}
+			for _, bad := range []string{taskmention.Link("other", foreign.ID), taskmention.Link("deleted", "missing"), "[bad](ov://task/../x)"} {
+				require.Equal(t, http.StatusBadRequest, edit(bad))
+				require.Equal(t, task.Prompt, stored())
+			}
+			require.Equal(t, http.StatusOK, edit("Review "+taskmention.Link("stale", target.ID)))
+			require.Equal(t, "Review "+taskmention.Link(target.Title, target.ID), stored())
+		})
+	}
+}

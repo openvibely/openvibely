@@ -2145,7 +2145,10 @@ var actUpdateTask = defineAction("task.update", ownTaskRef[updateTaskArgs], func
 	// Category transitions go through UpdateCategory after the field update so
 	// completed_at, display order, events and execution lifecycle stay consistent.
 	task.Category = oldCategory
-	task.Prompt = a.Prompt
+	task.Prompt, err = h.canonicalTaskMentions(ctx, task.ProjectID, a.Prompt)
+	if err != nil {
+		return struct{}{}, err
+	}
 	if a.TagPresent {
 		task.Tag = a.Tag
 	}
