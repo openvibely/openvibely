@@ -3,8 +3,10 @@ package components
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/url"
 
+	"github.com/a-h/templ"
 	"github.com/openvibely/openvibely/internal/models"
 )
 
@@ -74,4 +76,19 @@ func ChatQueuedSteerEndpoint(input models.ThreadInput) string {
 		endpoint += "?expected_turn_id=" + url.QueryEscape(input.RunExecutionID)
 	}
 	return endpoint
+}
+
+// A present key with a nil component means the execution has no pending cards.
+type threadInputCardsKey struct{}
+
+func WithThreadInputCards(thread templ.Component, cards map[string]templ.Component) templ.Component {
+	return templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
+		return thread.Render(context.WithValue(ctx, threadInputCardsKey{}, cards), w)
+	})
+}
+
+func threadInputCards(ctx context.Context, id string) (templ.Component, bool) {
+	cards, _ := ctx.Value(threadInputCardsKey{}).(map[string]templ.Component)
+	card, loaded := cards[id]
+	return card, loaded
 }
