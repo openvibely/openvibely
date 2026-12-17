@@ -45,7 +45,7 @@ templ TaskWorkspaceScript() {
 		var sidePanel = window.createSidePanel({root: root, panel: panel, opener: opener,
 			storageKey: 'task-inspector-width', background: [thread, changes],
 			onLayout: alignActions, onClose: closePanel});
-		function resize(value) { sidePanel.resize(value === undefined ? sidePanel.width() : value); }
+		function resize() { sidePanel.resize(sidePanel.width()); }
 		function displayedURL() { return new URL(window.openVibelyDisplayedURL ? window.openVibelyDisplayedURL() : location.href); }
 		function historyView(tab) {
 			var url = displayedURL();
@@ -811,7 +811,6 @@ templ TaskWorkspaceScript() {
         var destination = root.querySelector('#new-task-project');
         if (destination) on(destination, 'change', updateComputerPermission);
         updateComputerPermission();
-		resize(read('task-inspector-width'));
         // The host restores only the selected task. A later-loading sibling must
         // not open its saved inspector over the current owner's panel.
         if (!root.closest('[data-task-pane-group]')?._taskPaneSelectionManaged) applyURL();
