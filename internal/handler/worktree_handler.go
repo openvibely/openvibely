@@ -950,7 +950,7 @@ var actPullRequest = defineAction("task.pullrequest", func(h *Handler, ctx conte
 
 	var eligibilityReason string
 	result, mutationErr := h.newTaskPullRequestService().OpenForTaskValidated(ctx, project, task, service.OpenTaskPullRequestOptions{
-		CommitMessage: h.buildPullRequestPrepCommitMessage(ctx, task),
+		DiffSummary:   h.pullRequestDiffSummary(ctx, task),
 		TargetRepoURL: a.TargetRepo,
 		Base:          a.Base,
 	}, func() (*models.Project, *models.Task, error) {
@@ -1032,7 +1032,7 @@ func formatTaskPullRequestError(err error) string {
 	return msg
 }
 
-func (h *Handler) buildPullRequestPrepCommitMessage(ctx context.Context, task *models.Task) string {
+func (h *Handler) pullRequestDiffSummary(ctx context.Context, task *models.Task) string {
 	commitCtx := service.WorktreeCommitMessageContext{
 		Phase:     service.WorktreeCommitPhaseMerge,
 		TaskTitle: task.Title,
@@ -1040,7 +1040,7 @@ func (h *Handler) buildPullRequestPrepCommitMessage(ctx context.Context, task *m
 	if h.llmSvc != nil && task.AgentID != nil {
 		commitCtx.DiffSummary = h.llmSvc.SummarizeWorktreeCommitDiffForAgentID(service.WithDirectUsageProject(ctx, task.ProjectID), task.WorktreePath, *task.AgentID, commitCtx)
 	}
-	return service.BuildWorktreeCommitMessage(task.WorktreePath, commitCtx)
+	return commitCtx.DiffSummary
 }
 
 type taskConflictRecoveryPreflight struct {
