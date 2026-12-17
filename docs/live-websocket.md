@@ -32,8 +32,8 @@ frame with queued and running execution metadata. Subsequent frames contain
 only changed `items` and `removed` IDs. Remote frames include the owning
 `server` ID so a local list never resets a peer's cache. A browser reconnect rebuilds the list.
 A peer reconnect refreshes that server independently. Project and personal
-Chat access checks apply even to unopened threads. The HTTP endpoint remains
-available for older clients. Current clients make no discovery GETs.
+Chat access checks apply even to unopened threads. Discovery uses only the shared
+WebSocket. Older clients that poll over HTTP need to reload the updated UI.
 
 Each output uses the existing execution subscription. Removing an ID from the
 list leaves the stream open to receive its final bytes and terminal event.
