@@ -351,16 +351,23 @@
         sync(input);
         if (!event.isComposing && event.data?.endsWith('@')) openPicker(input);
     });
-    document.addEventListener('copy', event => {
+    function copyMentions(event) {
         const sel = getSelection();
         if (!event.clipboardData || !sel.rangeCount || event.defaultPrevented || sel.isCollapsed) return;
         if (event.target.matches?.('textarea,input')) return;
         const fragment = sel.getRangeAt(0).cloneContents();
         if (!fragment.querySelector(badge)) return;
+        const input = event.type === 'cut' ? editorInput(event.target) : null;
+        if (event.type === 'cut' && (!input?.mentionEditor || input.disabled || input.readOnly)) return;
+        const cursor = input && selection(input.mentionEditor);
+        if (input && !cursor) return;
         event.preventDefault();
         event.clipboardData.setData('text/plain', sel.toString());
         event.clipboardData.setData(clipboardType, serialize(fragment));
-    });
+        if (cursor) replace(input, ...cursor, '');
+    }
+    document.addEventListener('copy', copyMentions);
+    document.addEventListener('cut', copyMentions);
     document.addEventListener('paste', event => {
         const input = event.target;
         if (!input.matches(source) || input.disabled || input.readOnly) return;

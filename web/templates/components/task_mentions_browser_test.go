@@ -57,6 +57,15 @@ window.SpeechRecognition = class {
  const data=new DataTransfer();input.mentionEditor.dispatchEvent(new ClipboardEvent('copy',{bubbles:true,cancelable:true,clipboardData:data}));
  thread.focus();thread.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:data}));
  check(thread.value===first && thread.mentionEditor,'clipboard lost mention');
+ const cut=new DataTransfer();
+ selection.selectAllChildren(thread.mentionEditor);
+ thread.mentionEditor.dispatchEvent(new ClipboardEvent('cut',{bubbles:true,cancelable:true,clipboardData:cut}));
+ check(thread.value==='' && !thread.mentionEditor,'cut left content behind');
+ check(cut.getData('text/plain')==='Review @Tab expansion','cut exposed reference markup');
+ undo(thread);check(thread.value===first && thread.mentionEditor,'undo cut lost mention');
+ undo(thread.mentionEditor,true);
+ thread.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:cut}));
+ check(thread.value===first && thread.mentionEditor.querySelector('[data-task-mention="t2"]'),'cut and paste lost task ID');
  key(thread.mentionEditor,'Backspace');check(thread.value==='Review ' && !thread.mentionEditor,'deletion failed');
  undo(thread);check(thread.value===first&&thread.mentionEditor,'undo badge deletion');
  undo(thread.mentionEditor,true);check(thread.value==='Review '&&!thread.mentionEditor,'redo badge deletion');
