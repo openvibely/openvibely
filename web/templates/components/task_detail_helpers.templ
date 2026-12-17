@@ -291,7 +291,17 @@ templ TaskThreadLiveEventsScript(taskID string) {
   // Supply the same target as an HTMX response so afterSwap renders the saved Markdown.
   var options = {contextElement:target};
   if (target.matches(':is(#task-thread-view,[data-task-thread-view])')) options.eventInfo = {target:target};
+  // Without moveBefore, HTMX temporarily detaches the preserved composer.
+  // Restore only the editor that lost focus during this synchronous swap.
+  var editor = document.activeElement;
+  var editing = options.eventInfo && target.contains(editor) && editor.matches('textarea[name="message"], .ov-mention-editor');
+  var selection = editing && editor.isContentEditable && window.getSelection();
+  var endpoints = selection && [selection.anchorNode, selection.anchorOffset, selection.focusNode, selection.focusOffset];
   htmx.swap(target, detail.serverResponse, {swapStyle:style}, options);
+  if (editing && editor.isConnected && document.activeElement === document.body) {
+   editor.focus({preventScroll:true});
+   if (endpoints && editor.contains(endpoints[0]) && editor.contains(endpoints[2])) selection.setBaseAndExtent(...endpoints);
+  }
  };
  window.refreshTaskComposerAction = function(taskId) {
   var view = Array.from(document.querySelectorAll(':is(#task-thread-view,[data-task-thread-view])')).find(candidate => candidate.dataset.taskId === taskId);
