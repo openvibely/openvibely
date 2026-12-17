@@ -4,18 +4,20 @@
     const source = 'textarea[data-mention-project]';
     const badge = '[data-task-mention]';
     const clipboardType = 'application/x-openvibely-task-mentions';
-    const token = /\[([^\[\]\r\n]{1,512})\]\(ov:\/\/task\/([a-zA-Z0-9_-]{1,128})\)/gu;
-    function link(title, id) {
+    // Only drafts with a destination picker carry the originating project.
+    // Its remote prefix identifies the computer. Strip it from the request only.
+    const token = /\[([^\[\]\r\n]{1,512})\]\(ov:\/\/task\/(?:([a-zA-Z0-9_-]{1,128})\/)?([a-zA-Z0-9_-]{1,128})\)/gu;
+    function link(title, id, project) {
         // Match taskmention.Label, counting Unicode code points rather than UTF-16 units.
         const label = title.replace(/[\[\]\\\p{Cc}\u2028\u2029]/gu, ' ').replace(/\p{White_Space}+/gu, ' ').replace(/^ | $/g, '') || 'Untitled task';
         const chars = Array.from(label);
-        return `[${chars.length > 256 ? chars.slice(0, 255).join('') + '…' : label}](ov://task/${id})`;
+        return `[${chars.length > 256 ? chars.slice(0, 255).join('') + '…' : label}](ov://task/${project ? project + '/' : ''}${id})`;
     }
 
     function parse(text) {
         return Array.from(text.matchAll(token), match => {
-            const [raw, title, id] = match;
-            return {start: match.index, end: match.index + raw.length, title, id};
+            const [raw, title, project, id] = match;
+            return {start: match.index, end: match.index + raw.length, title, project, id};
         });
     }
 
@@ -28,6 +30,7 @@
             button.type = 'button';
             button.contentEditable = 'false';
             button.dataset.taskMention = ref.id;
+            if (ref.project) button.dataset.originProject = ref.project;
             button.textContent = '@' + ref.title;
             fragment.append(text.slice(start, ref.start), button);
             start = ref.end;
@@ -44,7 +47,7 @@
 
     function serialize(node) {
         if (node.nodeType === Node.TEXT_NODE) return node.data;
-        if (node.matches?.(badge)) return link(node.textContent.slice(1), node.dataset.taskMention);
+        if (node.matches?.(badge)) return link(node.textContent.slice(1), node.dataset.taskMention, node.dataset.originProject);
         if (node.nodeName === 'BR') return node.hasAttribute('data-mention-placeholder') ? '' : '\n';
         return Array.from(node.childNodes, serialize).join('');
     }
@@ -325,7 +328,7 @@
             // Raw message fields travel to the owning server unchanged.
             const prefix = project.match(/^r-[0-9a-f]{16}-/)?.[0];
             if (prefix && id.startsWith(prefix)) id = id.slice(prefix.length);
-            finish(link(row.querySelector('.truncate').textContent, id));
+            finish(link(row.querySelector('.truncate').textContent, id, input.dataset.mentionProject ? null : project));
         }, {signal:events.signal});
         search.addEventListener('keydown', event => {
             if (event.isComposing) return;
@@ -342,6 +345,22 @@
         root.querySelector('[data-searchable-selector-trigger]').click();
     }
 
+    function forDestination(text, project) {
+        const mismatch = parse(text).find(ref => ref.project && ref.project !== project);
+        if (mismatch) {
+            window.showToast?.(`@${mismatch.title} belongs to another project or computer. Switch back or remove the mention.`, 'error');
+            return null;
+        }
+        return text.replace(token, (raw, title, origin, id) => origin ? link(title, id) : raw);
+    }
+    document.addEventListener('htmx:configRequest', event => {
+        const {elt, parameters} = event.detail;
+        const input = elt?.querySelector?.(source);
+        if (!input || event.defaultPrevented || !parameters.message?.includes('](ov://task/')) return;
+        const text = forDestination(parameters.message, mentionProject(input));
+        if (text === null) event.preventDefault();
+        else parameters.message = text;
+    });
     document.addEventListener('htmx:responseError', event => {
         const xhr = event.detail.xhr;
         if (xhr?.status !== 400) return;
@@ -365,12 +384,16 @@
         if (event.target.matches?.('textarea,input')) return;
         const fragment = sel.getRangeAt(0).cloneContents();
         if (!fragment.querySelector(badge)) return;
-        const input = event.type === 'cut' ? editorInput(event.target) : null;
+        const from = editorInput(event.target);
+        const input = event.type === 'cut' ? from : null;
         if (event.type === 'cut' && (!input?.mentionEditor || input.disabled || input.readOnly)) return;
         const cursor = input && selection(input.mentionEditor);
         if (input && !cursor) return;
         event.preventDefault();
         event.clipboardData.setData('text/plain', sel.toString());
+        if (from?.dataset.mentionProject) {
+            fragment.querySelectorAll(badge).forEach(button => button.dataset.originProject ||= from.dataset.mentionProject);
+        }
         event.clipboardData.setData(clipboardType, serialize(fragment));
         if (cursor) replace(input, ...cursor, '');
     }
@@ -383,14 +406,17 @@
         if (!text) return;
         event.preventDefault();
         event.stopPropagation();
-        replace(input, input.selectionStart, input.selectionEnd, text);
+        const project = mentionProject(input);
+        const pasted = input.dataset.mentionProject ? forDestination(text, project) :
+            text.replace(token, (raw, title, origin, id) => origin ? raw : link(title, id, project));
+        if (pasted !== null) replace(input, input.selectionStart, input.selectionEnd, pasted);
     }, true);
     document.addEventListener('click', event => {
         const button = event.target.closest(badge);
         if (!button || event.defaultPrevented) return;
         const scope = button.closest('[data-task-thread-view],#task-thread-view,#chat-page-root, #pending-input-editor');
         const input = editorInput(button);
-        const project = input ? mentionProject(input) : scope?.querySelector(source)?.dataset.mentionProject || scope?.dataset.projectId || document.getElementById('project-selector')?.value;
+        const project = button.dataset.originProject || (input ? mentionProject(input) : scope?.querySelector(source)?.dataset.mentionProject || scope?.dataset.projectId || document.getElementById('project-selector')?.value);
         if (!project) return;
         event.preventDefault();
         const prefix = project.match(/^r-[0-9a-f]{16}-/)?.[0] || '';
