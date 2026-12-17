@@ -3769,16 +3769,18 @@ func (h *Handler) withTaskInputCards(ctx context.Context, task *models.Task, exe
 	}
 	pending := make(map[string][]*events.ChatInputRequestEvent)
 	for _, r := range records {
-		if _, ok := cards[r.ExecutionID]; !ok || r.ProjectID != task.ProjectID || r.Status == persistence.ChatInputRequestResolved {
+		if _, ok := cards[r.ExecutionID]; !ok || r.ProjectID != task.ProjectID {
 			continue
 		}
-		req, err := chatInputRequestFromRecord(r)
+		item, err := pendingExecutionInput(r)
 		if err != nil {
 			delete(cards, r.ExecutionID)
 			delete(pending, r.ExecutionID)
 			continue
 		}
-		pending[r.ExecutionID] = append(pending[r.ExecutionID], chatInputRequestForEvent(req))
+		if item != nil {
+			pending[r.ExecutionID] = append(pending[r.ExecutionID], item)
+		}
 	}
 	for id, items := range pending {
 		cards[id] = pages.ChatInputRequestCards(items)
