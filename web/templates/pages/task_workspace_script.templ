@@ -25,6 +25,8 @@ templ TaskWorkspaceScript() {
 		var selected = 'details', scrollState = null, returnFocus = null, composerFocus = null;
 		// Restore display counts only. Git actions and merge state still require fresh data.
 		var summaries = window.ovComposerDiffSummaries ??= new Map();
+		// Empty fragments have no split-action script, so remember them here too.
+		var actionLabels = window.ovComposerActionLabels ??= new Map();
 		var summaryKey = JSON.stringify([root.dataset.projectId, taskID]);
 		var summary = summaries.get(summaryKey), reviewComments = summary?.reviewComments || 0;
 		var timer = null, pending = false, dirty = false, titleVersion = 0, actionRevision = null;
@@ -301,6 +303,9 @@ templ TaskWorkspaceScript() {
 		function renderSummary() {
 			var bar = root.querySelector(':is(#task-change-activity,[data-task-change-activity])');
 			if (!bar) return;
+			if (actionLabels.get(bar.dataset.taskId) === '') {
+				bar.querySelectorAll('[data-composer-changes-action]:has(> button[aria-busy="true"]) > button').forEach(button => { button.hidden = true; });
+			}
 			bar.querySelectorAll('[data-review-changes]').forEach(function(button) {
 				button.title = 'Review changes (' + (apple ? '⌘⇧D' : 'Ctrl+Shift+D') + ')';
 				button.setAttribute('aria-keyshortcuts', apple ? 'Meta+Shift+D' : 'Control+Shift+D');
@@ -684,7 +689,12 @@ templ TaskWorkspaceScript() {
         function flushPanels() { Array.from(dirtyPanels).forEach(refreshPanel); }
         root.addEventListener('close', flushPanels, {capture:true, signal:signal});
         on(root, 'htmx:afterSwap', function(event) {
-            if (event.target.matches('#thread-content,[id^="thread-content--"]')) renderSummary();
+            const host = event.target;
+            if (host.matches('[data-composer-changes-action]') && host.isConnected && !host.childElementCount && event.detail.xhr?.status === 200) {
+                actionLabels.set(host.closest('[data-task-change-activity]').dataset.taskId, '');
+                if (actionLabels.size > 100) actionLabels.delete(actionLabels.keys().next().value);
+            }
+            if (host.matches('#thread-content,[id^="thread-content--"]')) renderSummary();
             flushPanels();
         });
         on(root, 'htmx:afterRequest', flushPanels);
