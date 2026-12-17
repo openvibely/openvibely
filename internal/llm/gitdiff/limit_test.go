@@ -119,3 +119,10 @@ func TestLimiterTooLargeMarkerKeepsCounts(t *testing.T) {
 		t.Fatalf("marker counts = +%d -%d (found=%v), want +700 -600: %q", adds, dels, ok, got)
 	}
 }
+
+func TestOmittedFilesIgnoresContentLines(t *testing.T) {
+	diff := "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -0,0 +1 @@\n+" + omittedPrefix + "5\n"
+	if n := OmittedFiles(Limit(diff)); n != 0 {
+		t.Fatalf("content line counted as omitted files: %d", n)
+	}
+}

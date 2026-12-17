@@ -27,15 +27,14 @@ const (
 	omittedPrefix  = "# openvibely: files omitted: "
 )
 
-// OmittedFiles reports how many files a limited diff left out entirely.
+// OmittedFiles reports how many files a limited diff left out entirely. The
+// count is only trusted as the final line, which diff content cannot produce.
 func OmittedFiles(diff string) int {
-	i := strings.LastIndex(diff, omittedPrefix)
-	if i < 0 {
+	diff = strings.TrimSuffix(diff, "\n")
+	last := diff[strings.LastIndexByte(diff, '\n')+1:]
+	rest, ok := strings.CutPrefix(last, omittedPrefix)
+	if !ok {
 		return 0
-	}
-	rest := diff[i+len(omittedPrefix):]
-	if end := strings.IndexByte(rest, '\n'); end >= 0 {
-		rest = rest[:end]
 	}
 	n, _ := strconv.Atoi(strings.TrimSpace(rest))
 	return n
