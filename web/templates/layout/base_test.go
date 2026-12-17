@@ -697,9 +697,24 @@ func TestLargeMarkdownAndCodeRangeWorkersCancelAndComplete(t *testing.T) {
 		"const secondMarkdown = window.renderChatMarkdownAsync(large + 'y', markdownOwner); const secondMarkdownWorker = workers[workers.length - 1];\n" +
 		"if (!firstMarkdownWorker.terminated) throw new Error('superseded Markdown worker was not terminated');\n" +
 		"secondMarkdownWorker.onmessage({ data: { html: '<ol><li>whole document</li></ol>' } });\n" +
-		"window._chatCodeRangeWorkerTimeoutMS = 5; const timeoutOwner = {}; const timedCode = window.codeRangesAsync(large + 'timeout', timeoutOwner); const timedCodeWorker = workers[workers.length - 1];\n" +
+		"window._chatCodeRangeWorkerTimeoutMS = 5; const timeoutOwner = {}; const timedCode = window.codeRangesAsync(large + 'timeout', timeoutOwner); const timedCodeWorker = timeoutOwner._codeRangeWorkerState.worker; if (timedCodeWorker !== secondCodeWorker) throw new Error('code worker was not reused');\n" +
 		"const finishSlowWorker = new Promise(function(resolve, reject) { setTimeout(function() { if (timedCodeWorker.terminated || timeoutOwner._codeRangeWorkerState === null) { reject(new Error('slow code-range worker was terminated')); return; } timedCodeWorker.onmessage({ data: { ranges: [{ start: 3, end: 4 }] } }); resolve(true); }, 15); });\n" +
-		"Promise.all([firstCode, secondCode, firstMarkdown, secondMarkdown, threadResult, timedCode, finishSlowWorker]).then(function(values) { if (values[0] !== null || values[1].length !== 1 || values[2] !== null || !values[3] || typeof values[3] !== 'object' || values[4] !== true || values[5].length !== 1 || values[5][0].start !== 3 || !values[6] || !timedCodeWorker.terminated || codeOwner._codeRangeWorkerState !== null || timeoutOwner._codeRangeWorkerState !== null || markdownOwner._markdownWorkerState !== null) process.exit(1); }, function(err) { console.error(err); process.exit(2); });\n"
+		`Promise.all([firstCode, secondCode, firstMarkdown, secondMarkdown, threadResult, timedCode, finishSlowWorker]).then(async function(values) {
+  if (values[0] !== null || values[1].length !== 1 || values[2] !== null || !values[3] || typeof values[3] !== 'object' || values[4] !== true || values[5].length !== 1 || values[5][0].start !== 3 || !values[6] || codeOwner._codeRangeWorkerState !== null || timeoutOwner._codeRangeWorkerState !== null || markdownOwner._markdownWorkerState !== null) throw new Error('unexpected worker result or stale owner');
+  const other = {}, reused = window.renderChatMarkdownAsync(large, other);
+  if (other._markdownWorkerState.worker !== secondMarkdownWorker || secondMarkdownWorker.terminated) throw new Error('Markdown worker was not reused');
+  const parallel = window.renderChatMarkdownAsync(large, markdownOwner);
+  const busy = markdownOwner._markdownWorkerState.worker;
+  if (busy === secondMarkdownWorker) throw new Error('concurrent panes shared a busy worker');
+  secondMarkdownWorker.onmessage({data:{html:'<p>next</p>'}});
+  if (!await reused) throw new Error('missing reused result');
+  busy.onmessage({data:{html:'<p>parallel</p>'}});
+  if (!await parallel || !busy.terminated) throw new Error('surplus worker retained');
+  if (secondMarkdownWorker.onmessage || timedCodeWorker.onmessage) throw new Error('idle worker retained a render handler');
+  process.on('beforeExit', () => {
+    if (!secondMarkdownWorker.terminated || !timedCodeWorker.terminated) throw new Error('idle worker did not expire');
+  });
+}).catch(function(err) { console.error(err); process.exit(2); });`
 	if output, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
 		t.Fatalf("large Markdown/code-range worker lifecycle failed: %v\n%s", err, output)
 	}
