@@ -2,9 +2,7 @@ package gitdiff
 
 import (
 	"fmt"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 
 	"github.com/openvibely/openvibely/internal/applog"
@@ -25,15 +23,15 @@ func Capture(workDir string) string {
 	}
 
 	// Capture both staged and unstaged changes
+	limiter := NewLimiter()
 	cmd := exec.Command("git", "diff", "HEAD")
 	cmd.Dir = workDir
-	out, err := cmd.Output()
-	if err != nil {
+	if err := limiter.RunGit(cmd); err != nil {
 		// If HEAD doesn't exist (new repo), try just `git diff`
+		limiter = NewLimiter()
 		cmd2 := exec.Command("git", "diff")
 		cmd2.Dir = workDir
-		out, err = cmd2.Output()
-		if err != nil {
+		if err := limiter.RunGit(cmd2); err != nil {
 			applog.Infof("[agent-svc] captureGitDiff error: %v", err)
 			return ""
 		}
@@ -46,41 +44,16 @@ func Capture(workDir string) string {
 	untrackedCmd.Dir = workDir
 	untrackedOut, _ := untrackedCmd.Output()
 
-	result := string(out)
-
-	// Generate proper unified diff for each untracked file
 	for _, f := range strings.Split(string(untrackedOut), "\x00") {
-		if f == "" {
-			continue
-		}
-		fileDiff := generateNewFileDiff(workDir, f)
-		if fileDiff != "" {
-			result += fileDiff
+		if f != "" {
+			limiter.AddUntracked(workDir, f)
 		}
 	}
-
-	return result
+	return limiter.String()
 }
 
-// generateNewFileDiff creates a unified diff for a new (untracked) file by reading
-// its content and formatting it as a git diff with all lines as additions.
-func generateNewFileDiff(workDir, relPath string) string {
-	absPath := filepath.Join(workDir, relPath)
-	info, err := os.Stat(absPath)
-	if err != nil {
-		return ""
-	}
-
-	// Skip directories
-	if info.IsDir() {
-		return ""
-	}
-
-	// For binary files, just show a notice
-	content, err := os.ReadFile(absPath)
-	if err != nil {
-		return ""
-	}
+// newFileDiff formats content as an all-additions diff for a new file.
+func newFileDiff(relPath string, content []byte) string {
 	if isBinaryContent(content) {
 		return fmt.Sprintf("\ndiff --git %s %s\nnew file mode 100644\nBinary files /dev/null and %s differ\n", QuoteHeaderPath("a/", relPath), QuoteHeaderPath("b/", relPath), QuoteHeaderPath("b/", relPath))
 	}

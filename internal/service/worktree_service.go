@@ -2443,14 +2443,14 @@ func GetWorktreeDiff(repoDir string, branchName string, targetBranch string) str
 	if !gitRefExists(context.Background(), repoDir, branchName) || !gitRefExists(context.Background(), repoDir, targetBranch) {
 		return ""
 	}
+	limiter := llmgitdiff.NewLimiter()
 	cmd := exec.Command("git", "diff", targetBranch+"..."+branchName)
 	cmd.Dir = repoDir
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		applog.Infof("[worktree] error getting worktree diff repo=%s target=%s branch=%s: %v: %s", repoDir, targetBranch, branchName, err, strings.TrimSpace(string(out)))
+	if err := limiter.RunGit(cmd); err != nil {
+		applog.Infof("[worktree] error getting worktree diff repo=%s target=%s branch=%s: %v", repoDir, targetBranch, branchName, err)
 		return ""
 	}
-	return string(out)
+	return limiter.String()
 }
 
 // GetWorktreeDiffWithUncommitted returns the diff between the target/task merge
@@ -2466,16 +2466,10 @@ func GetWorktreeDiffWithUncommitted(repoDir string, branchName string, targetBra
 		return ""
 	}
 	if worktreePath != "" && isGitRepoDir(context.Background(), worktreePath) {
-		trackedDiff, trackedDiffOK := captureWorktreeDiffAgainstTarget(worktreePath, targetBranch)
-		if trackedDiffOK {
-			untrackedDiff := captureWorktreeUntracked(worktreePath)
-			if trackedDiff == "" {
-				return untrackedDiff
-			}
-			if untrackedDiff == "" {
-				return trackedDiff
-			}
-			return trackedDiff + "\n" + untrackedDiff
+		limiter := llmgitdiff.NewLimiter()
+		if captureWorktreeDiffAgainstTarget(limiter, worktreePath, targetBranch) {
+			captureWorktreeUntracked(limiter, worktreePath)
+			return limiter.String()
 		}
 	}
 	return GetWorktreeDiff(repoDir, branchName, targetBranch)
@@ -2518,26 +2512,25 @@ func GetWorktreeDiffFileWithUncommitted(ctx context.Context, repoDir string, bra
 // captureWorktreeDiffAgainstTarget captures tracked changes between the
 // target/HEAD merge base and the worktree's current working tree, including
 // staged and unstaged changes.
-func captureWorktreeDiffAgainstTarget(worktreePath, targetBranch string) (string, bool) {
+func captureWorktreeDiffAgainstTarget(limiter *llmgitdiff.Limiter, worktreePath, targetBranch string) bool {
 	if worktreePath == "" || targetBranch == "" || !isGitRepoDir(context.Background(), worktreePath) || !gitRefExists(context.Background(), worktreePath, targetBranch) {
-		return "", false
+		return false
 	}
 	mergeBaseOut, err := gitOutput(worktreePath, "merge-base", targetBranch, "HEAD")
 	if err != nil {
-		return "", false
+		return false
 	}
 	mergeBase := strings.TrimSpace(string(mergeBaseOut))
 	if mergeBase == "" {
-		return "", false
+		return false
 	}
 	cmd := exec.Command("git", "diff", mergeBase)
 	cmd.Dir = worktreePath
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		applog.Infof("[worktree] error getting live worktree diff path=%s target=%s: %v: %s", worktreePath, targetBranch, err, strings.TrimSpace(string(out)))
-		return "", false
+	if err := limiter.RunGit(cmd); err != nil {
+		applog.Infof("[worktree] error getting live worktree diff path=%s target=%s: %v", worktreePath, targetBranch, err)
+		return false
 	}
-	return string(out), true
+	return true
 }
 
 func isGitRepoDir(ctx context.Context, dir string) bool {
@@ -2576,7 +2569,9 @@ func captureWorktreeDiffFileAgainstMergeBase(ctx context.Context, worktreePath s
 	}
 	target := targets[fileIndex]
 	if target.Untracked {
-		diff := generateNewFileDiffForWorktree(worktreePath, target.Path)
+		limiter := llmgitdiff.NewLimiter()
+		limiter.AddUntracked(worktreePath, target.Path)
+		diff := limiter.String()
 		return diff, diff != ""
 	}
 	return captureTrackedDiffFile(ctx, worktreePath, mergeBase, target.Pathspecs)
@@ -2684,73 +2679,21 @@ func captureCommittedDiffFile(ctx context.Context, repoDir string, revision stri
 	return string(out), strings.TrimSpace(string(out)) != ""
 }
 
-// captureWorktreeUntracked captures untracked files in a worktree directory as
+// captureWorktreeUntracked adds untracked files in a worktree directory as
 // synthetic unified diffs because git diff does not include them.
-func captureWorktreeUntracked(worktreePath string) string {
+func captureWorktreeUntracked(limiter *llmgitdiff.Limiter, worktreePath string) {
 	if worktreePath == "" {
-		return ""
+		return
 	}
-
-	var result strings.Builder
 	// -z: exact pathnames, split on NUL only (see gitdiff.Capture).
 	untrackedCmd := exec.Command("git", "ls-files", "--others", "--exclude-standard", "-z")
 	untrackedCmd.Dir = worktreePath
 	untrackedOut, _ := untrackedCmd.Output()
 	for _, f := range strings.Split(string(untrackedOut), "\x00") {
-		if f == "" {
-			continue
-		}
-		fileDiff := generateNewFileDiffForWorktree(worktreePath, f)
-		if fileDiff != "" {
-			result.WriteString(fileDiff)
+		if f != "" {
+			limiter.AddUntracked(worktreePath, f)
 		}
 	}
-
-	return result.String()
-}
-
-// generateNewFileDiffForWorktree creates a unified diff for a new (untracked) file.
-func generateNewFileDiffForWorktree(worktreePath, relPath string) string {
-	absPath := filepath.Join(worktreePath, relPath)
-	info, err := os.Stat(absPath)
-	if err != nil || info.IsDir() {
-		return ""
-	}
-
-	content, err := os.ReadFile(absPath)
-	if err != nil {
-		return ""
-	}
-
-	// Check for binary
-	checkLen := len(content)
-	if checkLen > 8000 {
-		checkLen = 8000
-	}
-	for i := 0; i < checkLen; i++ {
-		if content[i] == 0 {
-			return fmt.Sprintf("\ndiff --git %s %s\nnew file mode 100644\nBinary files /dev/null and %s differ\n", llmgitdiff.QuoteHeaderPath("a/", relPath), llmgitdiff.QuoteHeaderPath("b/", relPath), llmgitdiff.QuoteHeaderPath("b/", relPath))
-		}
-	}
-
-	lines := strings.Split(string(content), "\n")
-	if len(lines) > 0 && lines[len(lines)-1] == "" {
-		lines = lines[:len(lines)-1]
-	}
-	if len(lines) == 0 {
-		return fmt.Sprintf("\ndiff --git %s %s\nnew file mode 100644\n", llmgitdiff.QuoteHeaderPath("a/", relPath), llmgitdiff.QuoteHeaderPath("b/", relPath))
-	}
-
-	var buf strings.Builder
-	buf.WriteString(fmt.Sprintf("\ndiff --git %s %s\n", llmgitdiff.QuoteHeaderPath("a/", relPath), llmgitdiff.QuoteHeaderPath("b/", relPath)))
-	buf.WriteString("new file mode 100644\n")
-	buf.WriteString("--- /dev/null\n")
-	buf.WriteString(fmt.Sprintf("+++ %s\n", llmgitdiff.QuoteHeaderPath("b/", relPath)))
-	buf.WriteString(fmt.Sprintf("@@ -0,0 +1,%d @@\n", len(lines)))
-	for _, l := range lines {
-		buf.WriteString("+" + l + "\n")
-	}
-	return buf.String()
 }
 
 // GetWorktreeFileStats returns a summary of changed files in the worktree branch.
