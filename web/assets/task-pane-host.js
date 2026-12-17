@@ -176,9 +176,10 @@
                 pane.request = request;
                 pane.pendingTitle = null;
                 pane.element.setAttribute('aria-busy', 'true');
-                const loading = document.createElement('p');
-                loading.className = 'text-sm opacity-60 p-6';
-                loading.textContent = 'Loading conversation…';
+                const loading = document.createElement('div');
+                loading.className = 'task-pane-loading';
+                loading.setAttribute('role', 'status');
+                loading.setAttribute('aria-label', 'Loading conversation');
                 pane.element.replaceChildren(loading);
                 try {
                     const url = new URL('/tasks/' + encodeURIComponent(pane.ref.task_id), location.origin);

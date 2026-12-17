@@ -120,7 +120,7 @@
             },
             // Destination may be an ordinary project task with no explicit tab.
             // Reject a third pane rather than silently replacing an open thread.
-            combine(source, destination) {
+            combine(source, destination, side = 'right') {
                 if (!source || !destination || source.task_id === destination.task_id) return false;
                 if (![source, destination].every(task => reference(task.task_id) && reference(task.project_id))) return false;
                 return commit(next => {
@@ -134,7 +134,8 @@
                         next.tabs.push(target);
                     }
                     target.kind = 'split';
-                    target.tasks.push(clone(sourceRef));
+                    if (side === 'left') target.tasks.unshift(clone(sourceRef));
+                    else target.tasks.push(clone(sourceRef));
                     target.focused_task_id = source.task_id;
                     next.selected = target.id;
                 });

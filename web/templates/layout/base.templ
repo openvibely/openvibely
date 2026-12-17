@@ -1697,9 +1697,13 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 				#main-content .focused-settings { width: 100%; max-width: 760px; margin-inline: auto; padding-block: clamp(24px, 4vh, 56px) 40px; }
 				#main-content .focused-settings > h1, #main-content .focused-settings > .appearance-header h2 { font-size: 18px; font-weight: 500; margin: 0 0 24px; }
 				#main-content .focused-settings > .appearance-header h2 { margin: 0; }
-				#main-content[data-page-loading] { display: flex; align-items: center; justify-content: center; }
+				[data-task-split-divider] { position:relative; z-index:30; flex:0 0 12px; cursor:col-resize; touch-action:none; user-select:none; outline:none; }
+				[data-task-split-divider]::after { content:""; position:absolute; inset:0 5px; background:currentColor; opacity:0; transition:opacity .12s; pointer-events:none; }
+				[data-task-split-divider]:is(:hover,:focus-visible,[data-resizing])::after { opacity:.3; }
+				.task-pane-loading { height: 100%; }
+				#main-content[data-page-loading], .task-pane-loading { display: flex; align-items: center; justify-content: center; }
 				#main-content[data-page-loading] > * { display: none !important; }
-				#main-content[data-page-loading]::after { content: ""; width: 20px; height: 20px; border-radius: 9999px; border: 2px solid oklch(var(--bc) / .5); border-right-color: transparent; animation: ov-page-spin .7s linear infinite; }
+				#main-content[data-page-loading]::after, .task-pane-loading::after { content: ""; width: 20px; height: 20px; border-radius: 9999px; border: 2px solid oklch(var(--bc) / .5); border-right-color: transparent; animation: ov-page-spin .7s linear infinite; }
 				@keyframes ov-page-spin { to { transform: rotate(360deg); } }
 				#main-content [data-page-header] { min-height: 48px; padding-top: 8px; padding-bottom: 8px; margin-bottom: 0; align-items: center; }
 				#main-content [data-page-header] h2 { display: flex; align-items: center; min-height: 32px; }
