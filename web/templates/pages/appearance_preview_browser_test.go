@@ -254,6 +254,10 @@ func TestBrowserFunctional_AppearanceSurfaceTreatment(t *testing.T) {
 		b.call("Page.navigate", map[string]any{"url": server.URL + "/?migration=2"}, nil)
 		// Ending the test mid-response makes the handler's write fail with a broken pipe.
 		b.waitFor("surface preference persists", `String(new URLSearchParams(location.search).get('migration')==='2' && document.readyState==='complete' && !!window.openVibelyDisplay && openVibelyDisplay.get('surfaces')==='default')`, "true")
+		// This page loaded at phone width. Widening it must start observing the shell and its tabs.
+		b.waitFor("narrow page skips shell clips", `String(!document.getElementById('main-content').style.getPropertyValue('--superellipse-clip'))`, "true")
+		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil)
+		b.waitFor("wide shell and tab clips", `String(getComputedStyle(document.getElementById('main-content')).clipPath.startsWith('polygon(') && document.querySelector('.desktop-project-tab[data-selected="true"]')?.style.getPropertyValue('--attached-tab-hover-clip').startsWith('polygon('))`, "true")
 	})
 }
 
