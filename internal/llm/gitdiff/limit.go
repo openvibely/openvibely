@@ -209,11 +209,25 @@ func (l *Limiter) AddUntracked(workDir, relPath string) {
 		l.WriteString(header + TooLargeMarker + "\n")
 		return
 	}
-	content, err := os.ReadFile(absPath)
+	f, err := os.Open(absPath)
 	if err != nil {
 		return
 	}
-	l.WriteString(newFileDiff(relPath, content))
+	defer f.Close()
+	head := make([]byte, 8000)
+	n, err := io.ReadFull(f, head)
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+		return
+	}
+	if isBinaryContent(head[:n]) {
+		l.WriteString(newFileDiff(relPath, head[:n]))
+		return
+	}
+	rest, err := io.ReadAll(io.LimitReader(f, MaxFileBytes))
+	if err != nil {
+		return
+	}
+	l.WriteString(newFileDiff(relPath, append(head[:n], rest...)))
 }
 
 // RunGit streams the command's stdout through the limiter.

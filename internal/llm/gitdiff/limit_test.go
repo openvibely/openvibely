@@ -126,3 +126,24 @@ func TestOmittedFilesIgnoresContentLines(t *testing.T) {
 		t.Fatalf("content line counted as omitted files: %d", n)
 	}
 }
+
+func TestLimiterUntrackedBinaryAndText(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "img.bin"), append([]byte{0}, make([]byte, 20000)...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Repeat("line\n", 3000)
+	if err := os.WriteFile(filepath.Join(dir, "long.txt"), []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	l := NewLimiter()
+	l.AddUntracked(dir, "img.bin")
+	l.AddUntracked(dir, "long.txt")
+	got := l.String()
+	if !strings.Contains(got, "Binary files /dev/null and b/img.bin differ") {
+		t.Fatalf("binary file not detected: %.200q", got)
+	}
+	if !strings.Contains(got, "@@ -0,0 +1,3000 @@") || strings.Count(got, "+line\n") != 3000 {
+		t.Fatal("text file past the 8 KB sniff was truncated")
+	}
+}
