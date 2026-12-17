@@ -514,6 +514,10 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 		case "/ui/preferences":
 			w.WriteHeader(http.StatusNoContent)
 			return
+		case "/test/running-thread":
+			task := &models.Task{ID: "created-2", ProjectID: project.ID, Title: "Created task", Status: models.StatusRunning}
+			runs := []models.Execution{{ID: "running", TaskID: task.ID, Status: models.ExecRunning}}
+			view = components.TaskThreadSocketView(task, runs, nil, nil, nil, false, 30, map[string]bool{})
 		case "/tasks":
 			if r.Method == http.MethodPost {
 				if err := r.ParseForm(); err != nil {
@@ -653,7 +657,20 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 		b.waitFor("app shell retained after first send", `String(Boolean(window.originalSidebar && window.originalSidebar.isConnected && document.getElementById('sidebar')===window.originalSidebar && window.originalSidebar.getClientRects().length && document.querySelector('#main-content #created-thread')))`, "true")
 		for attempt := 1; attempt <= 3; attempt++ {
 			b.waitFor("accepted composer cleared", `document.getElementById('task-message-input').value`, "")
-			b.click("#task-message-input")
+			b.waitFor("follow-up composer focused", `document.activeElement.id`, "task-message-input")
+			if attempt == 2 {
+				// Exercise HTMX's detach/reinsert fallback on engines without moveBefore.
+				b.evaluateAwait(`fetch('/test/running-thread').then(r=>r.text()).then(html=>{
+					const move = Element.prototype.moveBefore;
+					try {
+						delete Element.prototype.moveBefore;
+						window.applyTaskThreadSnapshot(document.getElementById('task-thread-view'),html,'morph:outerHTML');
+					} finally { if (move) Element.prototype.moveBefore = move; }
+					return 'updated';
+				})`)
+				b.waitFor("task started", `document.getElementById('task-thread-view').dataset.taskStatus`, string(models.StatusRunning))
+				b.waitFor("running snapshot retains composer focus", `document.activeElement.id`, "task-message-input")
+			}
 			b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "ArrowUp", "code": "ArrowUp", "windowsVirtualKeyCode": 38}, nil)
 			b.waitFor("initial message recalled", `document.getElementById('task-message-input').value`, "Implement this feature")
 			if attempt == 3 {
@@ -670,7 +687,11 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 			b.typeText("Implement this feature")
 			// Catalog and model fetches settle independently of the HTMX page swap.
 			b.waitFor("composer destination ready", `(function(){var data=document.getElementById('task-thread-form').dataset;return String(data.destinationCatalogPending==='false' && data.destinationModelsPending==='false');})()`, "true")
-			b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}, nil)
+			if attempt == 1 {
+				b.click(`#task-thread-form .chat-send-button`)
+			} else {
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}, nil)
+			}
 			b.waitFor("next message navigation", `location.pathname`, fmt.Sprintf("/tasks/created-%d", attempt+1))
 		}
 	})
