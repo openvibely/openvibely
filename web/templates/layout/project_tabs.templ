@@ -166,7 +166,7 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
   .desktop-project-tab:not([data-selected="true"]) { isolation: isolate; }
   .desktop-project-tab:not([data-selected="true"])::before { content: ""; position: absolute; top: 0; bottom: 0; left: 0; right: -4px; z-index: -1; --wails-draggable: no-drag; }
   html[data-shell-frame]:not([data-tab-style="attached"]) .desktop-project-tab:not([data-selected="true"])::before { right: -6px; }
-  .desktop-project-tab:not([data-selected="true"])::after { content: ""; position: absolute; right: -3px; top: calc(50% - 3px); width: 2px; height: 16px; transform: translateY(-50%); border-radius: 1px; background: currentColor; opacity: .1; pointer-events: none; transition: none; }
+  .desktop-project-tab:not([data-selected="true"], [data-task-tab-drag-ghost])::after { content: ""; position: absolute; right: -3px; top: calc(50% - 3px); width: 2px; height: 16px; transform: translateY(-50%); border-radius: 1px; background: currentColor; opacity: .1; pointer-events: none; transition: none; }
   .desktop-project-tab:not([data-selected="true"]):is(:hover, :has(+ .desktop-project-tab:hover), :has(+ .desktop-project-tab [aria-selected="true"]))::after { opacity: 0; }
   @media (prefers-reduced-motion: reduce) { .desktop-project-tab::before, .desktop-project-tab::after { transition: none; } }
   .desktop-project-tab [role="tab"] { width: 100%; height: 100%; border-radius: inherit; text-align: left; color: inherit; background: transparent; padding: 0 40px 6px 16px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .875rem; line-height: 1.25rem; font-weight: 400; }
@@ -197,7 +197,7 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
    .desktop-project-tab :is([data-close-project],[data-close-workspace-task]):enabled:hover { background-color: var(--ov-hover); }
    #desktop-project-titlebar #project-selector-trigger:is(:hover, [data-pointer-over], [aria-expanded="true"]) { background: var(--ov-hover); }
   }
-  .desktop-project-tab [role="tab"].workspace-paired-tab { display:flex; gap:24px; padding-right:40px; }
+  .desktop-project-tab [role="tab"].workspace-paired-tab { display:flex; align-items:center; gap:24px; padding-right:40px; }
   .workspace-paired-tab span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; }
   .desktop-titlebar-space { flex: 1; min-width: 24px; height: 100%; }
   #desktop-project-titlebar [data-project-selector] { position: relative; margin: 0; padding-left: 7px; width: 37px; flex-shrink: 0; display: flex; flex-direction: row; align-items: center; align-self: center; gap: 0; }
@@ -332,10 +332,14 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
     select.dispatchEvent(new CustomEvent('change', {bubbles: true, detail: request || {}}));
     return select.value === id;
    }
-   function sync() {
+   function sync(taskTab, projectPage) {
     if (bar.dataset.platform === 'web' && !matchMedia('(min-width: 1024px)').matches) return;
     var active = tabFor(select.value);
- if (active && !ids.includes(active) && active !== closedActive) { ids.push(active); saveTabs(); render(); return; }
+    // Restoring a task tab changes the sidebar without opening a project tab.
+    if (taskTab && !ids.includes(active)) closedActive = active;
+    // Opening a project page restores its tab, even if it was closed from a split.
+    if (!taskTab && active === closedActive && (projectPage || document.querySelector('#main-content #task-detail-content'))) closedActive = '';
+    if (active && !ids.includes(active) && active !== closedActive) { ids.push(active); saveTabs(); render(); return; }
     list.querySelectorAll('[data-project-tab]').forEach(function(tab, index) {
      tab.dataset.ovTooltip = 'Next project (' + projectTabShortcut + '→)\nPrevious project (' + projectTabShortcut + '←)';
      tab.setAttribute('aria-selected', String(tab.dataset.projectTab === active));
@@ -345,7 +349,7 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
     list.querySelectorAll('[data-close-project]').forEach(function(close) {
      close.disabled = shown().length <= 1 || pendingCloses.has(close.dataset.closeProject) || close.dataset.closeProject === tabFor(window.openVibelyProtectedProjectID);
     });
-    if (workspaceTabs) workspaceTabs.sync(true);
+    if (workspaceTabs) workspaceTabs.sync(!taskTab);
     var activeTab = list.querySelector('[aria-selected="true"]');
     if (activeTab) window.openVibelyScrollIntoPanel(activeTab, {container: list});
    }

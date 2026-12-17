@@ -30,7 +30,58 @@
             let disposed = false, focusedTaskID = null, selection = null, viewStates = {};
             host.setAttribute('data-task-pane-group', '');
             host._taskPaneSelectionManaged = true;
-            host.style.cssText += ';position:relative;display:flex;height:100%;min-width:0;gap:12px';
+            host.style.cssText += ';position:relative;display:flex;height:100%;min-width:0';
+            const splitSizes = new WeakMap();
+            const divider = document.createElement('div');
+            divider.dataset.taskSplitDivider = '';
+            divider.tabIndex = 0;
+            divider.setAttribute('role', 'separator');
+            divider.setAttribute('aria-label', 'Resize conversations');
+            divider.setAttribute('aria-orientation', 'vertical');
+            // Keep the user's preferred ratio when Details or the window temporarily
+            // leaves less space. The host content box already excludes Details.
+            let preferredShare = 50;
+            function resizeSplit(percent) {
+                if (divider.parentNode !== host) return;
+                const left = divider.previousElementSibling, right = divider.nextElementSibling;
+                const available = left.getBoundingClientRect().width + right.getBoundingClientRect().width;
+                if (!available) return;
+                const minimum = Math.min(50, Math.max(25, 100 * 320 / available));
+                if (percent !== undefined && (minimum < 50 || percent === 50)) {
+                    preferredShare = Math.max(minimum, Math.min(100 - minimum, percent));
+                }
+                const share = Math.max(minimum, Math.min(100 - minimum, preferredShare));
+                splitSizes.set(left, {partner: right.dataset.taskPaneSlot, share: preferredShare});
+                left.style.flexGrow = share;
+                right.style.flexGrow = 100 - share;
+                divider.setAttribute('aria-valuemin', String(Math.round(minimum)));
+                divider.setAttribute('aria-valuemax', String(Math.round(100 - minimum)));
+                divider.setAttribute('aria-valuenow', String(Math.round(share)));
+            }
+            const splitObserver = new ResizeObserver(() => resizeSplit());
+            splitObserver.observe(host);
+            divider.addEventListener('pointerdown', event => {
+                if (event.button !== 0 || !event.isPrimary) return;
+                event.preventDefault();
+                divider.setPointerCapture(event.pointerId);
+                divider.dataset.resizing = 'true';
+            });
+            divider.addEventListener('pointermove', event => {
+                if (!divider.hasPointerCapture(event.pointerId)) return;
+                const left = divider.previousElementSibling.getBoundingClientRect();
+                const right = divider.nextElementSibling.getBoundingClientRect();
+                resizeSplit(100 * (event.clientX - left.left - divider.offsetWidth / 2) / (left.width + right.width));
+            });
+            divider.addEventListener('lostpointercapture', () => delete divider.dataset.resizing);
+            divider.addEventListener('dblclick', () => resizeSplit(50));
+            divider.addEventListener('keydown', event => {
+                if (event.altKey || event.ctrlKey || event.metaKey) return;
+                const share = Number(divider.getAttribute('aria-valuenow'));
+                const next = {ArrowLeft: share - 5, ArrowRight: share + 5, Home: 25, End: 75, Enter: 50}[event.key];
+                if (typeof next !== 'number') return;
+                event.preventDefault();
+                resizeSplit(next);
+            });
             function onFocus(event) {
                 const root = event.detail?.root;
                 const pane = panes.get(root?.dataset.taskId);
@@ -125,9 +176,10 @@
                 pane.request = request;
                 pane.pendingTitle = null;
                 pane.element.setAttribute('aria-busy', 'true');
-                const loading = document.createElement('p');
-                loading.className = 'text-sm opacity-60 p-6';
-                loading.textContent = 'Loading conversation…';
+                const loading = document.createElement('div');
+                loading.className = 'task-pane-loading';
+                loading.setAttribute('role', 'status');
+                loading.setAttribute('aria-label', 'Loading conversation');
                 pane.element.replaceChildren(loading);
                 try {
                     const url = new URL('/tasks/' + encodeURIComponent(pane.ref.task_id), location.origin);
@@ -189,6 +241,8 @@
                 document.removeEventListener('htmx:beforeCleanupElement', onCleanup);
                 for (const pane of panes.values()) cleanup(pane);
                 panes.clear();
+                splitObserver.disconnect();
+                divider.remove();
                 host.querySelector(':scope > [data-task-group-toggle]')?.remove();
             }
             function onCleanup(event) {
@@ -260,6 +314,17 @@
                         setPaneHidden(pane, false);
                         host.append(pane.element);
                         startNotifications(pane);
+                    }
+                    if (tab.tasks.length === 2) {
+                        const right = panes.get(tab.tasks[1].task_id).element;
+                        host.insertBefore(divider, right);
+                        // Flex weights divide only the space remaining beside Details.
+                        const saved = splitSizes.get(divider.previousElementSibling);
+                        preferredShare = saved?.partner === right.dataset.taskPaneSlot ? saved.share : 50;
+                        resizeSplit();
+                    } else {
+                        divider.remove();
+                        panes.get(tab.tasks[0].task_id).element.style.flexGrow = '1';
                     }
                     host.dataset.paneCount = String(tab.tasks.length);
                     window.openVibelyTaskWorkspaces.layoutChanged(host);

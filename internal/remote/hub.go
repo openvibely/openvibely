@@ -60,6 +60,7 @@ type Hub struct {
 
 	mu             sync.Mutex
 	conns          map[connKey]*Conn
+	executionViews map[chan<- struct{}]connKey
 	reconcileViews map[chan<- struct{}]connKey
 	closed         bool
 	wg             sync.WaitGroup
@@ -471,6 +472,21 @@ func (c *Conn) disconnected() {
 	}
 }
 
+// WatchExecutionChanges wakes only discovery readers of this user's peer.
+func (h *Hub) WatchExecutionChanges(userID, serverID string, changed chan<- struct{}) func() {
+	h.mu.Lock()
+	if h.executionViews == nil {
+		h.executionViews = make(map[chan<- struct{}]connKey)
+	}
+	h.executionViews[changed] = connKey{userID, serverID}
+	h.mu.Unlock()
+	return func() {
+		h.mu.Lock()
+		delete(h.executionViews, changed)
+		h.mu.Unlock()
+	}
+}
+
 // WatchReconcile registers a task reader's buffered invalidation channel. An
 // empty serverID covers aggregate views that can include multiple peers.
 func (h *Hub) WatchReconcile(userID, serverID string, changed chan<- struct{}) func() {
@@ -494,11 +510,24 @@ func (c *Conn) dispatch(f Frame) {
 		}
 		return
 	}
-	if f.ID == "" && f.Event == "reconcile" {
-		// Loss is socket-wide. Wake local readers without relaying the signal
-		// to peers or discarding the versions used for incremental board reads.
+	// A new peer subscription can also follow a gap in event delivery.
+	loss := f.ID == "" && f.Event == "reconcile"
+	if loss || (f.ID == liveSubscriptionID && (f.Event == "subscribed" || f.Event == "execution_change")) {
 		c.hub.mu.Lock()
 		defer c.hub.mu.Unlock()
+		for changed, scope := range c.hub.executionViews {
+			if scope == (connKey{c.userID, c.serverID}) {
+				select {
+				case changed <- struct{}{}:
+				default:
+				}
+			}
+		}
+		if !loss {
+			return
+		}
+		// Loss is socket-wide. Wake local readers without relaying the signal
+		// to peers or discarding the versions used for incremental board reads.
 		for changed, scope := range c.hub.reconcileViews {
 			if scope.userID != c.userID || (scope.serverID != "" && scope.serverID != c.serverID) {
 				continue
@@ -540,7 +569,6 @@ func (c *Conn) dispatch(f Frame) {
 
 	if f.ID == liveSubscriptionID {
 		switch f.Event {
-		case "subscribed":
 		case "retry", "error", "done":
 			go func() {
 				select {

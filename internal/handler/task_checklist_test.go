@@ -108,6 +108,10 @@ func TestTaskChecklistBrowser(t *testing.T) {
  const original=window.openVibelyHTTP;
  window.openVibelyHTTP=async(url,options)=>{if(String(url).includes('/checklist')){requests++;await pause(100)}return original(url,options)};
  const log=$('#task-thread-messages');
+ const centeredOnSelection=()=>{
+   const line=getSelection().getRangeAt(0).getClientRects()[0], button=$('.ov-spark').getBoundingClientRect();
+   return Math.abs(button.top+button.height/2-line.top-line.height/2)<1;
+ };
  await wait(()=>!log.hasAttribute('data-transcript-hydrating') && $('.chat-markdown p').getBoundingClientRect().height,'rendered paragraph');
  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
  {
@@ -121,12 +125,17 @@ func TestTaskChecklistBrowser(t *testing.T) {
      return $('.ov-spark')?.style.top;
    };
    const top=await hover(upper,a.top+4);
-   const gutter=$('.ov-spark').style.left;
+   const spark=$('.ov-spark'), icon=spark.querySelector('svg');
+   check(icon.clientWidth===14 && icon.clientHeight===14 && spark.offsetWidth===24 && spark.offsetHeight===24,'sparkle icon and hit area');
+   check(getComputedStyle(icon).pointerEvents==='none','sparkle artwork must not intercept pointer events');
+   const clip=$('#task-thread-form-action-cluster label');
+   check(getComputedStyle(icon).fill===getComputedStyle(clip).color && getComputedStyle(spark).opacity===getComputedStyle(clip).opacity,'sparkle should match composer icons');
+   const gutter=spark.style.left;
    const bold=upper.querySelector('strong').firstChild;
    getSelection().setBaseAndExtent(bold,5,bold,0);
    upper.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
    check($('.ov-spark').style.left===gutter,'bold selection left the bullet gutter');
-   check(Math.abs(parseFloat($('.ov-spark').style.top)-getSelection().getRangeAt(0).getBoundingClientRect().top)<1,'selection jumped above bullet');
+   check(spark.style.top===top && centeredOnSelection(),'sparkle moved when highlighting bold text');
    getSelection().removeAllRanges();
    await hover(upper,a.top+4);
    check(top && await hover(list,b.top-2)===top,'moving down across gap must keep upper bullet');
@@ -144,6 +153,19 @@ func TestTaskChecklistBrowser(t *testing.T) {
  log.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,clientX:rect.left-48,clientY:rect.top+6}));
  await wait(()=>$('.ov-spark'),'gutter hover '+document.elementFromPoint(rect.left+150,rect.top+6)?.tagName);
  check(!$('.ov-mini'),'hover opened popup');
+ const otherLog=document.createElement('div');
+ otherLog.dataset.threadRole='task-thread-messages';document.body.append(otherLog);
+ otherLog.dispatchEvent(new Event('scroll'));otherLog.remove();
+ check($('.ov-spark'),'other transcript dismissed hover sparkle');
+ log.dispatchEvent(new Event('scroll'));
+ check(!$('.ov-spark'),'own scroll kept hover sparkle');
+ p.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));await wait(()=>$('.ov-spark'),'hover after scroll');
+ const paragraphTop=$('.ov-spark').style.top;
+ getSelection().setBaseAndExtent(p.firstChild,0,p.firstChild,5);
+ p.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
+ check($('.ov-spark').style.top===paragraphTop && centeredOnSelection(),'sparkle moved when highlighting paragraph');
+ getSelection().removeAllRanges();
+ p.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));await new Promise(requestAnimationFrame);
  $('.ov-spark').click();$('.ov-spark').click();check(!$('.ov-mini'),'sparkle toggle');
  p.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));await wait(()=>$('.ov-spark'),'paragraph hover');
  $('.ov-spark').click();
@@ -290,9 +312,8 @@ func TestTaskChecklistBrowser(t *testing.T) {
  };
  getSelection().setBaseAndExtent(firstLine.lastChild,4,firstLine.lastChild,9);
  firstLine.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
- const lineRect=getSelection().getRangeAt(0).getBoundingClientRect();
  check(Math.abs(parseFloat($('.ov-spark').style.left)-(firstLine.getBoundingClientRect().left-34))<1,'partial selection left paragraph gutter');
- check(Math.abs(parseFloat($('.ov-spark').style.top)-lineRect.top)<1,'sparkle missed second line');
+ check(centeredOnSelection(),'sparkle missed second line');
  selectLines();sendQuote();
  check(/^> Quoted context\n> Old value: 10\n> New value: 20\n(> \n)?> End\n\ncompare$/.test(quoted),'partial quote '+quoted);
  form._submitQuotedMessage=submitQuote;

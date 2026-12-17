@@ -750,6 +750,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 					textDiv.className = 'whitespace-pre-wrap leading-relaxed text-sm';
 					textDiv.style.wordWrap = 'break-word';
 					textDiv.textContent = message;
+                    window.ovTaskMentions?.render(textDiv);
 					innerDiv.appendChild(textDiv);
 					bubble.appendChild(roleDiv);
 					bubble.appendChild(innerDiv);
