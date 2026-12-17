@@ -72,7 +72,7 @@ def summarize(lines, max_chars):
             continue
         in_fail = False
 
-        if line.startswith(("=== RUN", "=== CONT")):
+        if line.startswith(("=== RUN", "=== CONT", "=== NAME")):
             if "/" in line.split()[-1] and run_buf:
                 run_buf.append(line)
             else:
