@@ -141,3 +141,43 @@ func BenchmarkRunningDisplayFlush(b *testing.B) {
 		}
 	}
 }
+
+// Exercise both indexed cursor types on the completed reader, including an
+// older page whose upper bound falls inside a raw stream chunk.
+func BenchmarkIndexedDisplayPages(b *testing.B) {
+	source := runningBenchOutput(5000)
+	for _, kind := range []string{"raw", "structured"} {
+		b.Run(kind, func(b *testing.B) {
+			t := newTranscriptBench(b)
+			id := t.execution(b)
+			var err error
+			if kind == "raw" {
+				err = t.repo.AppendOutput(t.ctx, id, source)
+			} else {
+				err = t.repo.FinalizeOutput(t.ctx, id, source)
+			}
+			if err != nil {
+				b.Fatal(err)
+			}
+			var before int64
+			for _, page := range []string{"initial", "older"} {
+				const budget = 1 << 20
+				want, err := t.repo.ReadProjectDisplayTail(t.ctx, "default", id, before, budget)
+				if err != nil || want.Before == 0 || len(want.Text) == 0 {
+					b.Fatal("missing page", err)
+				}
+				b.Run(page, func(b *testing.B) {
+					b.ReportAllocs()
+					for b.Loop() {
+						got, err := t.repo.ReadProjectDisplayTail(t.ctx, "default", id, before, budget)
+						if err != nil || got.Before != want.Before || got.Text != want.Text {
+							b.Fatal("page mismatch", err)
+						}
+					}
+					b.ReportMetric(float64(len(want.Text)), "returned-B/op")
+				})
+				before = want.Before
+			}
+		})
+	}
+}
