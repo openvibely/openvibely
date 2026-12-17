@@ -31,7 +31,7 @@ func TestLimiterMarksOversizedFile(t *testing.T) {
 	l := NewLimiter()
 	l.WriteString(fileDiff("big.txt", 600, 1000) + fileDiff("small.go", 1, 1))
 	got := l.String()
-	if !strings.Contains(got, "+++ b/big.txt\n"+TooLargeMarker+"\n") {
+	if !strings.Contains(got, "+++ b/big.txt\n"+TooLargeMarker+" +600 -0\n") {
 		t.Fatalf("oversized file not reduced to header + marker: %.300q", got)
 	}
 	if !strings.Contains(got, "diff --git a/small.go") || !strings.Contains(got, "+x\n") {
@@ -101,5 +101,21 @@ func TestLimitCapsSavedDiff(t *testing.T) {
 	small := fileDiff("a.go", 2, 3)
 	if got := Limit(small); got != small {
 		t.Fatalf("small saved diff changed: %q", got)
+	}
+}
+
+func TestLimiterTooLargeMarkerKeepsCounts(t *testing.T) {
+	in := "diff --git a/big.txt b/big.txt\n--- a/big.txt\n+++ b/big.txt\n@@ -1,600 +1,700 @@\n" +
+		strings.Repeat("-"+strings.Repeat("o", 1000)+"\n", 600) + strings.Repeat("+"+strings.Repeat("n", 1000)+"\n", 700)
+	got := Limit(in)
+	var adds, dels int
+	var ok bool
+	for _, line := range strings.Split(got, "\n") {
+		if a, d, found := ParseTooLargeMarker(line); found {
+			adds, dels, ok = a, d, true
+		}
+	}
+	if !ok || adds != 700 || dels != 600 {
+		t.Fatalf("marker counts = +%d -%d (found=%v), want +700 -600: %q", adds, dels, ok, got)
 	}
 }

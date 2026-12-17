@@ -1784,6 +1784,8 @@ func (h *Handler) resolveTaskChangesFileMeta(ctx context.Context, task *models.T
 func diffCounts(output string) (count, insertions, deletions int) {
 	files := components.ParseDiffOutput(output)
 	for _, file := range files {
+		insertions += file.TooLargeAdds
+		deletions += file.TooLargeDels
 		for _, hunk := range file.Hunks {
 			for _, line := range hunk.Lines {
 				switch line.Type {

@@ -36,6 +36,9 @@ type DiffFile struct {
 	IsBinary        bool
 	SimilarityIndex int
 	TooLarge        bool
+	// TooLargeAdds/TooLargeDels count the lines dropped from a too-large file.
+	TooLargeAdds int
+	TooLargeDels int
 }
 
 // DiffHunk represents a contiguous chunk of changes
@@ -136,9 +139,10 @@ func ParseDiffOutput(diffOutput string) []DiffFile {
 			continue
 		}
 
-		if line == gitdiff.TooLargeMarker {
+		if adds, dels, ok := gitdiff.ParseTooLargeMarker(line); ok {
 			if currentFile != nil {
 				currentFile.TooLarge = true
+				currentFile.TooLargeAdds, currentFile.TooLargeDels = adds, dels
 			}
 			continue
 		}
@@ -1968,7 +1972,7 @@ type diffStatCount struct {
 }
 
 func diffStatCounts(f DiffFile) diffStatCount {
-	counts := diffStatCount{}
+	counts := diffStatCount{Adds: f.TooLargeAdds, Dels: f.TooLargeDels}
 	for _, h := range f.Hunks {
 		for _, l := range h.Lines {
 			if l.Type == "add" {
