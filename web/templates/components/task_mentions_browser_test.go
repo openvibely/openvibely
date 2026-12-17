@@ -45,6 +45,12 @@ window.SpeechRecognition = class {
    const search=$('#task-mention-search');set(search,'Tab');key(search,'Enter');
    await wait(()=>!dialog.open);check(input.value==='[Tab expansion](ov://task/t2)','stale search result '+input.value);
  }
+ const tick=String.fromCharCode(96);
+ set(input,tick+'Review @');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
+ key(document.activeElement,'Enter');await wait(()=>!dialog.open);
+ check(input.mentionEditor?.querySelector('[data-task-mention]'),'opening backtick suppressed badge');
+ set(input,tick.repeat(3)+'\n'+input.value+tick+'\n'+tick.repeat(3));
+ check(input.mentionEditor?.querySelector('[data-task-mention]'),'backticks hid badge');
  set(input,'Review @');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
  const form=input.form;check(dialog.offsetWidth===form.offsetWidth,'wrong width');form.style.width='330px';window.dispatchEvent(new Event('resize'));
  await wait(()=>dialog.offsetWidth===330);check(dialog.getBoundingClientRect().bottom<=form.getBoundingClientRect().top,'popup below '+dialog.getBoundingClientRect().bottom+' form '+form.getBoundingClientRect().top+' '+dialog.style.cssText);
