@@ -595,6 +595,7 @@
             var frame;
             try { frame = JSON.parse(event.data); } catch (_) { ws.close(); return; }
             if (frame.event === 'ready') {
+                window.openVibelyLive.executionDiscovery = frame.data?.execution_discovery === '1';
                 window.openVibelyLive.chatSnapshots = frame.data?.chat_snapshots === '1';
                 window.openVibelyLive.taskQuestions = frame.data?.task_questions === '1';
                 // Catch changes between the initial render and connection, or while offline.
@@ -659,7 +660,7 @@
             }
             var entry = subscriptions.get(frame.id);
             if (!entry) return; // A late frame from a detached view or old project.
-            if (frame.event === 'retry') {
+            if (frame.event === 'retry' || (frame.event === 'error' && frame.data === 'subscription limit reached' && ['execution','execution_discovery'].includes(entry.command.op))) {
                 entry.taskQueue = false;
                 notify(entry, 'retry', frame.data || '');
                 entry.retry.fail();
@@ -849,6 +850,9 @@
                 retry.dispose();
                 signal?.removeEventListener('abort', abort);
             });
+        },
+        runningExecutions: function (handlers) {
+            return subscribe({op:'execution_discovery'}, handlers);
         },
         execution: function (execID, offset, projectID) {
             var selector = document.getElementById('project-selector');
