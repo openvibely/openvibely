@@ -312,14 +312,16 @@
                             load(pane);
                         }
                         setPaneHidden(pane, false);
-                        host.append(pane.element);
                         startNotifications(pane);
                     }
                     if (tab.tasks.length === 2) {
+                        // Reinserting a mounted pane resets its transcript scroll in WebKit.
+                        const left = panes.get(tab.tasks[0].task_id).element;
                         const right = panes.get(tab.tasks[1].task_id).element;
-                        host.insertBefore(divider, right);
+                        if (divider.nextElementSibling !== right) host.insertBefore(divider, right);
+                        if (left.nextElementSibling !== divider) host.insertBefore(left, divider);
                         // Flex weights divide only the space remaining beside Details.
-                        const saved = splitSizes.get(divider.previousElementSibling);
+                        const saved = splitSizes.get(left);
                         preferredShare = saved?.partner === right.dataset.taskPaneSlot ? saved.share : 50;
                         resizeSplit();
                     } else {
