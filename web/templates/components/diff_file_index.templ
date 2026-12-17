@@ -42,7 +42,7 @@ templ diffFileIndexScript() {
   window._diffFileIndex = function(viewer) {
    if (!viewer._fileIndex) viewer._fileIndex = Array.from(viewer.querySelectorAll('[data-diff-explorer-files] [data-diff-index]')).map(function(node) {
     return {index:Number(node.dataset.diffIndex), path:node.dataset.diffPath, revision:node.dataset.fileRevision, codeRevision:node.dataset.codeRevision,
-      adds:node.dataset.diffAdds, dels:node.dataset.diffDels, tooLarge:node.dataset.diffTooLarge === 'true'};
+      adds:node.dataset.diffAdds, dels:node.dataset.diffDels, tooLarge:node.dataset.diffTooLarge === 'true', uncounted:node.dataset.diffUncounted === 'true'};
    });
    return viewer._fileIndex;
   };
@@ -73,7 +73,7 @@ templ diffFileIndexScript() {
      card.dataset.diffTooLarge = 'true';
      var row = card.appendChild(document.createElement('div'));
      row.className = 'flex items-center gap-2 text-sm';
-     [[file.path,'font-mono truncate'],['+'+file.adds,'text-success'],['-'+file.dels,'text-error']].forEach(function(part) {
+     [[file.path,'font-mono truncate']].concat(file.uncounted ? [] : [['+'+file.adds,'text-success'],['-'+file.dels,'text-error']]).forEach(function(part) {
       var span = row.appendChild(document.createElement('span'));
       span.textContent = part[0]; span.className = part[1];
      });
