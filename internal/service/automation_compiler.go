@@ -375,6 +375,12 @@ func (c *AutomationCompiler) Save(ctx context.Context, request AutomationSaveReq
 					node.Config["clear_context_on_start"] = stored.ClearContextOnStart
 				}
 			}
+		} else if base, ok := candidate.ScheduleBaseline[node.Key]; ok && request.AutomationID == "" && node.Config["run_at"] == base.NextRun {
+			// A duplicate has no linked row. Only accept precision within the selected local minute.
+			exact, err := time.Parse(time.RFC3339Nano, base.NextRunExact)
+			if err == nil && exact.Local().Format("2006-01-02T15:04") == base.NextRun {
+				scheduleWrite.RunAt = exact.UTC()
+			}
 		}
 		if !scheduleWrite.PreserveTiming && !scheduleWrite.RunAt.After(c.now()) {
 			return nil, fmt.Errorf("choose a future start date and time for %q", node.Key)
