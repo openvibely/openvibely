@@ -568,6 +568,14 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
             const hint=live.querySelector('textarea[name=message]').placeholder;
             const picker=live.querySelector('.chat-model-select');
             const label=picker.innerText.trim(), opacity=getComputedStyle(picker).opacity;
+            const server=live.querySelector('[data-composer-server]');
+            server.parentElement.hidden=false;
+            server.querySelector('.chat-custom-select-label').textContent='Local';
+            live.querySelector('[data-task-change-activity]').hidden=false;
+            const action=live.querySelector('[data-composer-changes-action]');
+            action.innerHTML='<div class="ov-changes-split flex"><button data-changes-primary class="btn btn-ghost btn-xs h-6 min-h-0 text-xs font-normal opacity-50 px-2" style="padding-right:6px;border-right-width:0;white-space:nowrap">Fast-forward</button><button style="width:18px"></button></div>';
+            const textBounds=node=>{const r=document.createRange();r.selectNodeContents(node);return r.getBoundingClientRect()};
+            const git=textBounds(action.querySelector('[data-changes-primary]'));
             const icons=['label[aria-label="Attach files"] path','.stt-mic-icon path'].map(s=>live.querySelector(s).getAttribute('d'));
             window.answerPositions={before:answerTop(document.querySelector('[data-task-pane] [data-chat-transcript]'))};
             window.previewChecks={};new MutationObserver(()=>{
@@ -576,6 +584,11 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
                     answerPositions.preview ??= answerTop(pane);
                     const transcript=pane.querySelector('[data-pane-transcript]');
                     if(!transcript || gradient==='none' || fade(transcript)!==gradient) previewChecks.fadeMissing=true;
+                    if(!pane.querySelector('svg rect + line')) previewChecks.panelMissing=true;
+                    if(!pane.innerText.includes('Local')) previewChecks.serverMissing=true;
+                    const button=Array.from(pane.children).find(n=>n.innerText==='Fast-forward');
+                    const saved=button && textBounds(button);
+                    if(!saved || ['left','top','width','height'].some(k=>Math.abs(git[k]-saved[k])>0.1)) previewChecks.gitMoved={git,saved};
                     if(!pane.innerText.includes(hint)) previewChecks.hintMissing=true;
                     if(!Array.from(pane.children).some(n=>n.innerText===label && getComputedStyle(n).opacity===opacity)) previewChecks.modelChanged=true;
                     if(!icons.every(d=>Array.from(pane.querySelectorAll('svg path')).some(path=>path.getAttribute('d')===d))) previewChecks.iconMissing=true;
