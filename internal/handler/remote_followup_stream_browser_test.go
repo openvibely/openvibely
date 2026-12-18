@@ -19,12 +19,15 @@ import (
 )
 
 func TestRemoteFollowupStreamBrowser(t *testing.T) {
-	t.Run("web", func(t *testing.T) { testRemoteFollowupStream(t, false, false) })
-	t.Run("desktop", func(t *testing.T) { testRemoteFollowupStream(t, true, false) })
-	t.Run("queuedWithAttachment", func(t *testing.T) { testRemoteFollowupStream(t, true, true) })
+	for _, mode := range []string{"web", "desktop", "queuedWithAttachment", "reconnectBeforeSend", "reconnectWhileQueued"} {
+		t.Run(mode, func(t *testing.T) { testRemoteFollowupStream(t, mode) })
+	}
 }
 
-func testRemoteFollowupStream(t *testing.T, desktop, queued bool) {
+func testRemoteFollowupStream(t *testing.T, mode string) {
+	desktop := mode != "web"
+	queued := mode == "queuedWithAttachment" || mode == "reconnectWhileQueued"
+	reconnect := mode == "reconnectBeforeSend" || mode == "reconnectWhileQueued"
 	chrome := handlerTestChromePath(t)
 	localEvents := events.NewBroadcaster()
 	hub := &remote.Hub{}
@@ -72,6 +75,7 @@ func testRemoteFollowupStream(t *testing.T, desktop, queued bool) {
 	if desktop {
 		prefix = "early output "
 	}
+	hold, release := make(chan struct{}), make(chan struct{})
 	app := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := models.WithPrincipal(r.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 		failed := func(err error) bool {
@@ -82,6 +86,10 @@ func testRemoteFollowupStream(t *testing.T, desktop, queued bool) {
 			return false
 		}
 		switch r.URL.Path {
+		case "/test/hold":
+			close(hold)
+		case "/test/release":
+			close(release)
 		case "/test/first":
 			const firstText = "first reply"
 			if failed(owner.execRepo.AppendOutput(ctx, first.ID, firstText)) {
@@ -129,6 +137,19 @@ func testRemoteFollowupStream(t *testing.T, desktop, queued bool) {
 		case "/test/streams":
 			fmt.Fprint(w, owner.executionStreamHub.SubscriberCount())
 		default:
+			if r.URL.Path == "/events/ws" {
+				select {
+				case <-hold:
+					select {
+					case <-release:
+					case <-r.Context().Done():
+						return
+					case <-time.After(5 * time.Second):
+						return
+					}
+				default:
+				}
+			}
 			if desktop {
 				ctx = layout.WithNativeWindow(layout.WithDesktopMode(ctx, true), true)
 			}
@@ -138,7 +159,7 @@ func testRemoteFollowupStream(t *testing.T, desktop, queued bool) {
 	projectID := remoteid.ID(sid, project.ID)
 	runLiveProjectBrowser(t, chrome, app, "/tasks", projectID, fmt.Sprintf(`<script>
 (async()=>{
- const task=%q, project=%q, prefix=%q, queued=%t;
+ const task=%q, project=%q, prefix=%q, queued=%t, reconnect=%t;
  const call=async path=>{const res=await fetch('/test/'+path);if(!res.ok)throw Error(await res.text());return res.text()};
  const wait=async fn=>{for(let n=0;n<200;n++){if(await fn())return;await new Promise(r=>setTimeout(r,25))}throw Error('Timed out: '+fn+' '+document.body.innerText.slice(0,400))};
  const row=()=>document.querySelector('[data-task-list-row="'+task+'"]');
@@ -164,8 +185,8 @@ func testRemoteFollowupStream(t *testing.T, desktop, queued bool) {
  await wait(()=>thread()?.innerText.includes('first reply')&&thread().querySelector('[data-exec-status=completed]'));
  const session=()=>thread().querySelector('[name=attachment_session_id]').value;
  const draft=()=>thread().querySelector('textarea[name=message]');
- let upload, queuedID;
- if(queued){
+ let upload, editor, queuedID;
+ if(queued||reconnect){
    const transfer=new DataTransfer();
    transfer.items.add(new File(['test'],'pane.txt',{type:'text/plain'}));
    const file=thread().querySelector('input[type=file]');
@@ -173,23 +194,38 @@ func testRemoteFollowupStream(t *testing.T, desktop, queued bool) {
    file.dispatchEvent(new Event('change',{bubbles:true}));
    await wait(session);
    upload=session();
-   draft().value='unsent draft';
+   editor=draft();
+   editor.value='unsent draft';
    draft().dispatchEvent(new Event('input',{bubbles:true}));
  }
+ // Drop the real viewer socket and hold its replacement until the owner has started.
+ let disconnect;
+ if(reconnect){
+   const send=WebSocket.prototype.send;
+   let socket;
+   WebSocket.prototype.send=function(...args){socket=this;return send.apply(this,args)};
+   try{await window.taskThreadSnapshot(thread(),'composer')}finally{WebSocket.prototype.send=send}
+   await call('hold');
+   const down=new Promise(resolve=>window.addEventListener('live-transport-disconnected',resolve,{once:true}));
+   disconnect=async()=>{socket.close();await down};
+ }
+ if(reconnect&&!queued)await disconnect();
  let id=await call('send');
  if(queued){
    await wait(()=>thread()?.querySelector('[data-execution-pair][data-exec-status=queued]'));
    queuedID=thread().querySelector('[data-execution-pair][data-exec-status=queued]').dataset.execId;
+   if(reconnect)await disconnect();
    id=await call('run');
  }
+ if(reconnect)await call('release');
  await wait(()=>thread()?.textContent.includes('Second turn')&&streaming());
  if(prefix)await wait(()=>thread()?.innerText.includes(prefix.trim()));
  await call('chunk?id='+encodeURIComponent(id));
  await wait(()=>thread()?.innerText.includes(prefix+'second reply streaming'));
- if(queued){
-   if(session()!==upload||draft().value!=='unsent draft'||!thread().innerText.includes('pane.txt'))throw Error('Lost draft or upload');
-   const rows=thread().querySelectorAll('[data-execution-pair][data-exec-id="'+queuedID+'"]');
-   if(rows.length!==1||rows[0].dataset.execStatus!=='running')throw Error('Expected one running reply');
+ if(queued||reconnect){
+   if(editor!==draft()||session()!==upload||draft().value!=='unsent draft'||!thread().innerText.includes('pane.txt'))throw Error('Lost draft or upload');
+   const rows=thread().querySelectorAll('[data-execution-pair]');
+   if(rows.length!==2||rows[1].dataset.execStatus!=='running'||(queuedID&&rows[1].dataset.execId!==queuedID))throw Error('Expected one running reply');
  }
  // Reuse the live reply as a transcript refresh does. Prepending older output
  // must persist the current offset exactly once, without a stale listener.
@@ -206,5 +242,5 @@ func testRemoteFollowupStream(t *testing.T, desktop, queued bool) {
  if(count!==1||reply.dataset.initialByteLength!==offset||reply.dataset.rawContent!==text)throw Error('Unexpected prepend state after reconnect, offset writes='+count);
  return 'pass';
 })().catch(String).then(body=>fetch('/browser-result',{method:'POST',body}));
-</script>`, remoteid.ID(sid, task.ID), projectID, prefix, queued))
+</script>`, remoteid.ID(sid, task.ID), projectID, prefix, queued, reconnect))
 }
