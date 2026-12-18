@@ -29,6 +29,27 @@ func TestLiveWebSocketBrowserByteReplayAndNativeTicketRecovery(t *testing.T) {
 		native bool
 		script string
 	}{
+		{name: "git_settings_use_shared_socket", script: `
+let http=0;
+window.fetch=async()=>{http++;return new Response(null,{status:204})};
+const ready={event:'ready',data:{ui_commands:'1',git_actions:'1'}};
+const ids={task_id:'t'}, path='/tasks/t/worktree/action-settings?project_id=p';
+const prefs=JSON.stringify({mode:'local',method:'ff',local_branch:'main'});
+const save=()=>openVibelyJSON('git_save',path,{method:'POST',body:prefs},ids);
+frame(sockets[0],ready);
+const read=openVibelyJSON('git_settings',path,{},ids);
+const cmd=sockets[0].sent.at(-1);
+assert(cmd.op==='ui'&&cmd.mode==='git_settings'&&cmd.task_id==='t'&&cmd.project_id==='p','wrong Git scope');
+frame(sockets[0],{id:cmd.id,event:'ui_result',data:{status:200,value:{preferences:JSON.parse(prefs)}}});
+assert((await(await read).json()).preferences.method==='ff','missing Git settings');
+const pending=save().then(()=>false,()=>true);
+assert(sockets[0].sent.at(-1).fields.preferences[0]===prefs,'Git settings changed in transit');
+sockets[0].close();assert(await pending,'lost save did not fail');
+fireTimer(delay=>delay<1000);frame(sockets[1],ready);
+assert(!http&&!sockets[1].sent.some(c=>c.mode==='git_save'),'Git save replayed');
+sockets[1].close();fireTimer(delay=>delay<1000);frame(sockets[2],{event:'ready',data:{ui_commands:'1'}});
+await save();assert(http===1,'server without Git commands needs HTTP');
+`},
 		{name: "ui_commands_are_not_replayed", script: `
 let http=0;
 window.fetch=async()=>{http++;return new Response(null,{status:204})};

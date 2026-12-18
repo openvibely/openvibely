@@ -463,7 +463,7 @@
     var connectionRetry = window.openVibelyRetry(connect, {initialDelay:250, jitter:250});
     // The connection owns these requests. Unlike subscriptions they are never
     // reissued when a connection is lost, even if the reply never arrived.
-    let uiCommands = false, initialConnection;
+    let uiCommands = false, gitActions = false, initialConnection;
     const uiPending = new Map();
     function uiReady() { return connected && uiCommands && socket?.readyState === WebSocket.OPEN; }
     function uiFields(params) {
@@ -510,11 +510,17 @@
             });
             await initialConnection;
         }
+        if (mode.startsWith('git_')) {
+            // Never replay a write on a different transport after a disconnect.
+            if (gitActions && !uiReady()) throw Error('Connection interrupted. Reconnect and try again.');
+            if (!gitActions) return fetch(path, options);
+        }
         if (!uiReady()) return fetch(path, options);
         const query = new URL(path,location.href).searchParams;
         const project_id = query.get('project_id') || '';
         query.delete('project_id');
-        const result = await uiCommand({mode, project_id, ...ids, fields:uiFields(options.body || query)}, options.signal);
+        const fields = mode === 'git_save' ? {preferences:[options.body]} : uiFields(options.body || query);
+        const result = await uiCommand({mode, project_id, ...ids, fields}, options.signal);
         const body = result.status === 204 ? null : JSON.stringify(result.value ?? (result.message ? {message:result.message} : null));
         return new Response(body,{status:result.status,headers:result.headers});
     };
@@ -719,6 +725,7 @@
             if (frame.event === 'ui_result') { uiPending.get(frame.id)?.(frame.data); return; }
             if (frame.event === 'ready') {
                 uiCommands = frame.data?.ui_commands === '1';
+                gitActions = frame.data?.git_actions === '1';
                 window.openVibelyLive.executionDiscovery = frame.data?.execution_discovery === '1';
                 window.openVibelyLive.executionInputs = frame.data?.execution_inputs === '1';
                 window.openVibelyLive.chatSnapshots = frame.data?.chat_snapshots === '1';
@@ -785,6 +792,10 @@
             }
             var entry = subscriptions.get(frame.id);
             if (!entry) return; // A late frame from a detached view or old project.
+            if (frame.event === 'git_action_changed') {
+                window.dispatchEvent(new CustomEvent('git-action-changed', {detail:frame.data}));
+                return;
+            }
             if (frame.event === 'retry' || (frame.event === 'error' && frame.data === 'subscription limit reached' && ['execution','execution_discovery'].includes(entry.command.op))) {
                 entry.taskQueue = false;
                 notify(entry, 'retry', frame.data || '');

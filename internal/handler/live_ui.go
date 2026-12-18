@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -39,6 +40,10 @@ func (h *Handler) uiRoutes() map[string]liveUIRoute {
 		"update_status":       {"GET", "/api/system/update", h.SystemUpdate},
 		"health":              {"GET", "/api/system/health", h.SystemHealth},
 		"servers":             {"GET", "/servers", h.Servers},
+		"git_settings":        {"GET", "/tasks/:taskId/worktree/action-settings", h.GetChangesActionSettings},
+		"git_save":            {"POST", "/tasks/:taskId/worktree/action-settings", h.SaveChangesActionSettings},
+		"git_branches":        {"GET", "/tasks/:taskId/worktree/action-branches", h.GetChangesActionBranches},
+		"git_local":           {"GET", "/tasks/:taskId/worktree/action-local", h.GetChangesLocalEligibility},
 		"summary":             {"GET", "/tasks/:taskId/changes/summary", h.GetTaskChangesSummary},
 		"lifecycle":           {"GET", "/api/tasks/:id/lifecycle-executions", h.GetTaskLifecycleExecutions},
 		"lifecycle_execution": {"GET", "/api/tasks/:id/lifecycle-executions/:executionID", h.GetTaskLifecycleExecution},
@@ -100,6 +105,11 @@ func (h *Handler) runUICommand(ctx context.Context, e *echo.Echo, session *http.
 		query.Set("project_id", cmd.ProjectID)
 	}
 	switch cmd.Mode {
+	case "git_branches":
+		query.Set("repository", cmd.Fields.Get("repository"))
+		query.Set("page", cmd.Fields.Get("page"))
+	case "git_local":
+		query.Set("target", cmd.Fields.Get("target"))
 	case "servers":
 		query.Set("connection-status", "1")
 	case "presence":
@@ -134,7 +144,12 @@ func (h *Handler) runUICommand(ctx context.Context, e *echo.Echo, session *http.
 	r := &http.Request{Method: route.method, URL: &url.URL{Path: strings.Join(parts, "/"), RawQuery: query.Encode()}, Host: session.Host, RemoteAddr: session.RemoteAddr, TLS: session.TLS, Header: http.Header{}, Body: http.NoBody}
 	r.RequestURI = r.URL.RequestURI()
 	r.Header.Set("Accept", "application/json")
-	if route.method != "GET" {
+	if cmd.Mode == "git_save" {
+		body := cmd.Fields.Get("preferences")
+		r.Body = io.NopCloser(strings.NewReader(body))
+		r.ContentLength = int64(len(body))
+		r.Header.Set("Content-Type", "application/json")
+	} else if route.method != "GET" {
 		r.PostForm = cmd.Fields
 		r.Form = url.Values{}
 		for k, v := range cmd.Fields {

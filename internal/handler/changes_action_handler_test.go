@@ -12,7 +12,9 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
+	"github.com/stretchr/testify/require"
 )
 
 type changesGitHubProvider struct {
@@ -91,9 +93,15 @@ func TestChangesActionSettingsDefaultPersistAndScope(t *testing.T) {
 	if rec.Code != 204 {
 		t.Fatalf("save: %d %s", rec.Code, rec.Body.String())
 	}
-	next := get(tasks[1])
-	if next.Preferences != selected {
-		t.Fatalf("preference not project-wide: %+v", next.Preferences)
+	if get(tasks[0]).Preferences != selected || get(tasks[1]).Preferences != defaults.Preferences {
+		t.Fatal("saving must change only the selected task")
+	}
+	next := &models.Task{ProjectID: project.ID, Title: "Three", Category: models.CategoryBacklog, Status: models.StatusCompleted}
+	if err := h.taskRepo.Create(ctx, next); err != nil {
+		t.Fatal(err)
+	}
+	if get(next).Preferences != selected {
+		t.Fatal("new task did not inherit saved choice")
 	}
 	task, _ := h.taskSvc.GetByID(ctx, tasks[1].ID)
 	if task.MergeTargetBranch != "" {
@@ -144,7 +152,7 @@ func TestChangesActionLocalDefaultAndInvalidTarget(t *testing.T) {
 	if rec.Code != 400 {
 		t.Fatalf("invalid branch accepted: %d %s", rec.Code, rec.Body.String())
 	}
-	value, _ := h.settingsRepo.Get(ctx, changesPreferenceKey(project.ID))
+	value, _ := h.settingsRepo.Get(ctx, persistence.TaskGitActionKey(task.ID))
 	if value != "" {
 		t.Fatal("invalid preference saved")
 	}
@@ -206,7 +214,7 @@ func TestChangesActionForkRemainsAvailableWhenUpstreamFails(t *testing.T) {
 	upstream.Repository = "https://github.com/maintainer/original"
 	upstream.Branch = "trunk"
 	raw, _ := json.Marshal(upstream)
-	if err := h.settingsRepo.Set(ctx, changesPreferenceKey(project.ID), string(raw)); err != nil {
+	if err := h.settingsRepo.Set(ctx, persistence.TaskGitActionKey(task.ID), string(raw)); err != nil {
 		t.Fatal(err)
 	}
 	if got := get(); got.Preferences != upstream || len(got.Repositories) != 1 {
@@ -312,4 +320,28 @@ func TestChangesActionLocalRebaseEligibilityUsesSelectedTarget(t *testing.T) {
 	if !h.resolveTaskChangesWorktreeState(ctx, task).LocalMergeUnavailable {
 		t.Fatal("running task must stay unavailable")
 	}
+}
+
+func TestGitActionInheritancePerUser(t *testing.T) {
+	h, _, _, _ := setupTestHandlerWithStores(t)
+	ctx := t.Context()
+	project := &models.Project{Name: "Local", RepoPath: createHandlerTestGitRepo(t)}
+	require.NoError(t, h.projectSvc.Create(ctx, project))
+	task := createTask(t, h, project.ID, "First")
+	other := models.WithPrincipal(ctx, models.Principal{UserID: "other"})
+	prefs := changesActionPreferences{Mode: "local", Method: "ff", LocalBranch: "main"}
+	_, err := actChangesSettings(h, other, changesSettingsArgs{TaskID: task.ID, Prefs: prefs})
+	require.NoError(t, err)
+	mine := createTask(t, h, project.ID, "Mine")
+	got, err := h.changesActionSettings(ctx, mine.ID)
+	require.NoError(t, err)
+	require.Equal(t, "merge", got.Preferences.Method)
+	inherited := &models.Task{Title: "Inherited", ProjectID: project.ID, Category: models.CategoryBacklog, Status: models.StatusPending}
+	require.NoError(t, h.taskRepo.Create(other, inherited))
+	prefs.Method = "squash"
+	_, err = actChangesSettings(h, other, changesSettingsArgs{TaskID: task.ID, Prefs: prefs})
+	require.NoError(t, err)
+	got, err = h.changesActionSettings(ctx, inherited.ID)
+	require.NoError(t, err)
+	require.Equal(t, "ff", got.Preferences.Method)
 }

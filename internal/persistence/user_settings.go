@@ -15,6 +15,13 @@ type UserSettings struct {
 	Organizations OrganizationStore
 }
 
+// Git choices use separate keys in the same store so the task and creator's
+// default can be saved atomically, including on the owning remote server.
+func TaskGitActionKey(taskID string) string { return "task:" + taskID + ":changes_action" }
+func RememberedGitActionKey(ctx context.Context, projectID string) string {
+	return "git_action:" + projectID + ":" + PreferenceUser(ctx)
+}
+
 // PreferenceUser identifies the owner of UI settings, including local sessions.
 func PreferenceUser(ctx context.Context) string {
 	if p, ok := models.PrincipalFromContext(ctx); ok && p.UserID != "" {

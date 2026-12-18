@@ -20,7 +20,7 @@ templ TaskChangeActivity(taskID string) {
 			</span>
 		</button>
 		<div id={ TaskPaneDOMID(ctx, taskID, "composer-changes-action") } data-composer-changes-action class="flex-shrink-0" hx-get={ fmt.Sprintf("/tasks/%s/changes?composer_action=1", taskID) } hx-trigger="load, composer-actions-refresh" hx-target="this" hx-sync="this:queue last" hx-swap="innerHTML"
-			hx-on::after-request="if(event.detail.failed && event.target === this){const button=this.querySelector(':scope > button');if(button){button.hidden=false;button.nextElementSibling.hidden=true;button.textContent='Action unavailable';button.removeAttribute('aria-label');button.setAttribute('aria-busy','false');}}"
+			hx-on::after-request="if(event.detail.failed && event.target === this){const button=this.querySelector(':scope > button');if(button){delete this.dataset.revalidating;button.hidden=false;button.nextElementSibling.hidden=true;button.textContent='Action unavailable';button.removeAttribute('aria-label');button.setAttribute('aria-busy','false');}}"
 		>
    <button type="button" class="btn btn-ghost btn-xs h-6 min-h-0 text-xs font-normal opacity-50 px-2" disabled aria-busy="true" aria-label="Loading Git action"><span class="composer-action-skeleton" aria-hidden="true"></span></button>
    <button type="button" class="btn btn-ghost btn-xs h-6 min-h-0 opacity-50" disabled aria-label="Action settings">
@@ -36,6 +36,7 @@ templ TaskChangeActivity(taskID string) {
 		.chat-input-container:has(:is(#task-change-activity,[data-task-change-activity]):not([hidden])) > div > textarea[name="message"] { min-height:1.890625rem; height:1.890625rem; }
 		/* Match the split action geometry before its fragment arrives. */
 		[data-composer-changes-action]:has(> button) { display:flex; color:oklch(var(--bc)); }
+		[data-composer-changes-action][data-revalidating] > button.btn { color:inherit; background:transparent; }
 		[data-composer-changes-action] > button:first-child { padding-right:6px; border-right-width:0; }
 		[data-composer-changes-action] > button:last-child { width:18px; min-width:18px; padding:0; border-inline-width:0; }
 		.task-change-summary { cursor:pointer; border:0; background:transparent; border-radius:6px; font:inherit; color:inherit; }
