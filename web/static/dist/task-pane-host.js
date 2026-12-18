@@ -93,6 +93,7 @@
             host.addEventListener('task-pane-history', onFocus);
             function setPaneHidden(pane, hidden) {
                 if (pane.element.hidden === hidden) return;
+                if (hidden) window.clearTaskPanePreview?.(pane.element);
                 pane.element.hidden = hidden;
                 pane.element.querySelector('[data-task-pane]')?.dispatchEvent(new Event('task-pane-visibility'));
             }
@@ -160,6 +161,7 @@
                 });
             }
             function clearPane(pane) {
+                window.clearTaskPanePreview?.(pane.element);
                 stopNotifications(pane);
                 pane.request?.abort();
                 // HTMX cleanup releases controllers, subscriptions and uploads
@@ -297,6 +299,7 @@
                         stopNotifications(pane);
                         setPaneHidden(pane, true);
                     }
+                    const created = [];
                     for (const ref of tab.tasks) {
                         let pane = panes.get(ref.task_id);
                         if (pane && pane.ref.project_id !== ref.project_id) {
@@ -312,7 +315,7 @@
                             pane = {element, ref: {...ref}, loaded: false};
                             panes.set(ref.task_id, pane);
                             host.append(element);
-                            load(pane, tab.tasks.length === 1 && viewStates[ref.task_id] === 'chat');
+                            created.push(pane);
                         }
                         setPaneHidden(pane, false);
                         startNotifications(pane);
@@ -333,6 +336,8 @@
                     }
                     host.dataset.paneCount = String(tab.tasks.length);
                     window.openVibelyTaskWorkspaces.layoutChanged(host);
+                    // Both slots and the divider must have their final widths before matching previews.
+                    for (const pane of created) load(pane, viewStates[pane.ref.task_id] === 'chat');
                     const focused = panes.get(tab.focused_task_id || tab.tasks[0].task_id)?.element.querySelector('[data-task-workspace-root]');
                     if (focused) window.openVibelyTaskWorkspaces.activate(focused);
                     // Restore background views first; only the focused pane owns the shared panel.
