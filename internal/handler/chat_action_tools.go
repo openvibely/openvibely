@@ -684,6 +684,7 @@ func (h *Handler) chatActionHandlers(params streamingResponseParams, collector *
 		handlers[name] = handler
 	}
 	h.installTaskServerTools(params, collector, surface, handlers)
+	h.installPeerTaskTools(params, collector, surface, handlers)
 	h.authorizeProjectRuntimeHandlers(params.ProjectID, handlers)
 	return handlers
 }

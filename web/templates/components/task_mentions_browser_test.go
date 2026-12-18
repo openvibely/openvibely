@@ -187,7 +187,8 @@ window.SpeechRecognition = class {
    const detail={elt:thread.form,parameters:{message:thread.value},verb:'post'};
    return thread.form.dispatchEvent(new CustomEvent('htmx:configRequest',{bubbles:true,cancelable:true,detail})) && detail.parameters.message;
  };
- warning='';check(!send() && warning.includes('@1+1='),'local send must warn');
+ const cross='delete [1+1=](ov://task/p/r-1234567890abcdef-t3) ';
+ warning='';check(send()===cross && !warning,'local send lost remote identity');
  thread.form.querySelector('[name=server_id]').value='1234567890abcdef';
  const beforeCut=thread.value, remoteCut=new DataTransfer();
  selection.selectAllChildren(thread.mentionEditor);
@@ -197,7 +198,17 @@ window.SpeechRecognition = class {
  check(!warning && thread.value===beforeCut && thread.mentionEditor,'remote paste lost origin '+warning+' '+thread.value);
  check(send()==='delete [1+1=](ov://task/t3) ','remote send should use owner ID');
  thread.form.querySelector('[name=server_id]').value='local';
- warning='';check(!send() && warning.includes('@1+1='),'pasted badge must still require remote destination');
+ warning='';check(send()===cross && !warning,'pasted remote badge lost identity');
+ set(thread,cross);window.visited='';thread.mentionEditor.querySelector('[data-task-mention]').click();
+ check(window.visited==='/tasks/r-1234567890abcdef-t3?project_id=r-1234567890abcdef-p','stored remote navigation '+window.visited);
+ check(send()===cross,'replayed mention changed destination');
+ const previousCopies=window.openVibelySharedProjects.__repo_1234567890abcdef;
+ window.openVibelySharedProjects.__repo_1234567890abcdef=['p'];warning='';
+ check(!send() && warning.includes('@1+1=') && thread.value===cross,'disconnected server must preserve the draft');
+ window.openVibelySharedProjects.__repo_1234567890abcdef=previousCopies;
+ const xhr={status:400,responseText:'Remote task unavailable in this project'};
+ document.dispatchEvent(new CustomEvent('htmx:responseError',{detail:{xhr}}));
+ check(warning.includes('permissions') && xhr._mentionErrorHandled && thread.value===cross,'denied mention must preserve the draft');
  set(thread,'[Other checkout](ov://task/second-copy/t4) ');
  warning='';check(!send() && warning.includes('@Other checkout'),'same computer, wrong checkout must warn');
  set(thread,'[Current checkout](ov://task/p/t5) ');

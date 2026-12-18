@@ -130,6 +130,11 @@ type viewSwarmResult struct {
 // tool. It never crosses project boundaries and excludes internal chat rows. Returns
 // a compact JSON summary payload with deterministic ordering and explicit pagination.
 func ExecuteListTasksTool(ctx context.Context, taskRepo persistence.TaskStore, projectID string, input json.RawMessage) (string, error) {
+	return ListTasksAcrossCopies(ctx, taskRepo, projectID, nil, input)
+}
+
+// ListTasksAcrossCopies pages through the current checkout followed by authorized peers.
+func ListTasksAcrossCopies(ctx context.Context, taskRepo persistence.TaskStore, projectID string, peers []string, input json.RawMessage) (string, error) {
 	if taskRepo == nil {
 		return "", fmt.Errorf("list_tasks: task repository unavailable")
 	}
@@ -168,23 +173,23 @@ func ExecuteListTasksTool(ctx context.Context, taskRepo persistence.TaskStore, p
 		offset = 0
 	}
 
-	tasks, total, err := taskRepo.ListTasksForDiscovery(ctx, projectID, persistence.TaskDiscoveryFilter{
-		Query:       query,
-		Category:    category,
-		Status:      status,
-		MergeStatus: mergeStatus,
-		Limit:       limit,
-		Offset:      offset,
-	})
-	if err != nil {
-		return "", err
-	}
-
-	summaries := make([]taskDiscoverySummary, 0, len(tasks))
-	for i := range tasks {
-		summary := buildTaskDiscoverySummary(tasks[i])
-		summary.ProjectID = projectID
-		summaries = append(summaries, summary)
+	summaries := make([]taskDiscoverySummary, 0, limit)
+	total := 0
+	for _, id := range append([]string{projectID}, peers...) {
+		// Even a full page needs the remaining counts to report has_more.
+		tasks, count, err := taskRepo.ListTasksForDiscovery(ctx, id, persistence.TaskDiscoveryFilter{Query: query, Category: category, Status: status, MergeStatus: mergeStatus, Limit: max(1, limit-len(summaries)), Offset: max(0, offset-total)})
+		if err != nil {
+			return "", err
+		}
+		total += count
+		for _, task := range tasks {
+			if len(summaries) == limit {
+				break
+			}
+			summary := buildTaskDiscoverySummary(task)
+			summary.ProjectID = id
+			summaries = append(summaries, summary)
+		}
 	}
 
 	result := taskDiscoveryResult{

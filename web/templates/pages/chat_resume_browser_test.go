@@ -212,9 +212,9 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
                             if(!e.defaultPrevented)window.outgoing=e.detail.parameters.message.trim();e.preventDefault();
                         });document.getElementById('shared-chat-form').requestSubmit();'submitted'`)
 						b.waitFor("request uses server local ID", `window.outgoing`, "Review ["+choice.title+"](ov://task/"+choice.id+")")
-						next, target, machine := remoteID, "/tasks/t1?project_id=local-one", "Local"
+						next, target, path := remoteID, "/tasks/t1?project_id=local-one", "local-one/t1"
 						if choice.project == remoteID {
-							next, target, machine = "local-one", "/tasks/r-1234567890abcdef-t2?project_id="+remoteID, "Oldmac"
+							next, target, path = "local-one", "/tasks/r-1234567890abcdef-t2?project_id="+remoteID, remoteID[19:]+"/r-1234567890abcdef-t2"
 						}
 						b.evaluate(`document.getElementById('shared-chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'` + next + `'}}));'selected'`)
 						b.waitFor("destination changed", `document.getElementById('shared-chat-project').value`, next)
@@ -222,9 +222,12 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
                             document.querySelector('#shared-chat-form [data-task-mention]').click(); 'clicked'`)
 						b.waitFor("badge retains origin", `window.badgeURL`, target)
 						b.waitFor("switch ready to send", `String(!document.getElementById('shared-chat-form')._composerSendBlocked())`, "true")
-						b.evaluate(`window.showToast=msg=>window.warning=msg;window.warning='';
-                            document.getElementById('shared-chat-form').requestSubmit(); 'submitted'`)
-						b.waitFor("mismatched send blocked", `window.warning`, "@"+choice.title+" is on "+machine+". Select "+machine+" or remove the mention.")
+						b.evaluate(`window.outgoing='';document.addEventListener('htmx:configRequest',function capture(e){
+                            if(e.detail.elt.id!=='shared-chat-form')return;
+                            document.removeEventListener('htmx:configRequest',capture);
+                            if(!e.defaultPrevented)window.outgoing=e.detail.parameters.message.trim();e.preventDefault();
+                        });document.getElementById('shared-chat-form').requestSubmit();'submitted'`)
+						b.waitFor("cross-server send retains origin", `window.outgoing`, "Review ["+choice.title+"](ov://task/"+path+")")
 						b.waitFor("draft retained", `document.querySelector('#shared-chat-form [data-task-mention]').textContent`, "@"+choice.title)
 						b.evaluate(`var input=document.getElementById('shared-chat-input');input.value='Review ';
                             input.dispatchEvent(new Event('input',{bubbles:true}));'reset'`)

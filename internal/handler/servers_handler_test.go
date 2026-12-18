@@ -28,14 +28,20 @@ const remoteTaskID = "0123456789abcdef0123456789abcdef"
 // socket, behind a stand-in login that issues the session cookie.
 func fakeRemoteOV(t *testing.T, password string, options ...teststores.Option) (*httptest.Server, *atomic.Bool, *Handler) {
 	t.Helper()
+	h, e, _, env := setupTestHandlerWithStores(t, options...)
+	access := &authz.Authorizer{Store: env.Stores.ProjectAccess}
+	h.SetRemote(nil, &remote.Executor{Stores: env.Stores, Projects: authz.NewProjectStore(env.Stores.Projects, access), Authorizer: access})
+	srv, revoked := serveTestOV(t, password, e)
+	return srv, revoked, h
+}
+
+func serveTestOV(t *testing.T, password string, e *echo.Echo) (*httptest.Server, *atomic.Bool) {
+	t.Helper()
 	revoked := new(atomic.Bool)
 	signedIn := func(r *http.Request) bool {
 		c, err := r.Cookie("ov_session")
 		return err == nil && c.Value == "good" && !revoked.Load()
 	}
-	h, e, _, env := setupTestHandlerWithStores(t, options...)
-	access := &authz.Authorizer{Store: env.Stores.ProjectAccess}
-	h.SetRemote(nil, &remote.Executor{Stores: env.Stores, Projects: authz.NewProjectStore(env.Stores.Projects, access), Authorizer: access})
 	mux := http.NewServeMux()
 	mux.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -66,7 +72,7 @@ func fakeRemoteOV(t *testing.T, password string, options ...teststores.Option) (
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return srv, revoked, h
+	return srv, revoked
 }
 
 // setupHubHandler builds a handler whose stores route remote IDs over its hub.
