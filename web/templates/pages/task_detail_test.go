@@ -925,7 +925,8 @@ func TestTaskDetailContent_TaskEventHandler_PreservesPendingAttachmentOnStatusCh
 		"if (data.type === 'task_status_changed') refreshThread(data.status)",
 		"if (data.type === 'task_category_changed') refreshThread()",
 		"window.reconcileTaskThreadState?.(taskID)",
-		"if (attachmentSession && attachmentSession.value)",
+		"if (!snapshot && attachmentSession && attachmentSession.value)",
+		"if (!event.detail.threadSnapshot && attachmentSession && attachmentSession.value)",
 		"observer.observe(attachmentSession",
 		"if (view.isConnected) window.reconcileTaskThreadState(reconnectTaskId)",
 	} {
