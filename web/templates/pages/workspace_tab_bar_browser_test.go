@@ -552,8 +552,18 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.click(`[data-workspace-tab="task:left"]`)
 			b.waitFor("task tab", tab, "true")
 			b.waitFor("tab transcript ready", `String(document.querySelector('[data-task-pane] [data-chat-transcript]:not([data-transcript-hydrating])')?.innerText.includes('Answer for left'))`, "true")
-			b.evaluate(`window.previewChecks={};new MutationObserver(()=>{
+			b.evaluate(`window.answerTop=root=>{
+                const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+                while(walker.nextNode()){
+                    if(!walker.currentNode.data.includes('Answer for left')) continue;
+                    const range=document.createRange();range.selectNodeContents(walker.currentNode);
+                    if(range.getBoundingClientRect().height) return range.getBoundingClientRect().top;
+                }
+            };
+            window.answerPositions={before:answerTop(document.querySelector('[data-task-pane] [data-chat-transcript]'))};
+            window.previewChecks={};new MutationObserver(()=>{
                 const pane=document.querySelector('[data-task-pane-preview]');
+                if(pane) answerPositions.preview ??= answerTop(pane);
                 if(pane?.inert && pane.textContent.includes('Answer for left') && pane.textContent.includes('Left conversation') && !pane.querySelector('input,textarea,form')) previewChecks.left=true;
                 if(document.querySelector('[data-thread-cached-preview]')?.textContent.includes('Answer for third')) previewChecks.third=true;
                 if(document.querySelector('.task-pane-loading')) previewChecks.spinner=true;
@@ -568,6 +578,14 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.waitFor("return to existing task tab", tab, "true")
 			if got := b.evaluate(`JSON.stringify(previewChecks)`); got != `{"third":true,"left":true}` {
 				t.Fatalf("cached project and tab previews: %s", got)
+			}
+			b.waitFor("tab transcript restored", `String(!document.querySelector('[data-thread-refresh-preview]') && !!document.querySelector('[data-task-pane] [data-chat-transcript]:not([data-transcript-hydrating])'))`, "true")
+			if got := b.evaluate(`(()=>{
+                const {before,preview}=answerPositions;
+                const after=answerTop(document.querySelector('[data-task-pane] [data-chat-transcript]'));
+                return Math.abs(before-preview)<1 && Math.abs(after-preview)<1 ? 'aligned' : JSON.stringify({before,preview,after});
+            })()`); got != "aligned" {
+				t.Fatalf("tab answer moved: %s", got)
 			}
 			b.evaluate(`window.originalPane=document.querySelector('[data-task-pane][data-task-id=left]');'saved'`)
 			b.click(`[data-workspace-tab="task:right"]`)
