@@ -294,6 +294,14 @@ func (h *Handler) UpdateSchedule(c echo.Context) error {
 		return scheduleFormHTTPError(err)
 	}
 
+	// Keep edits made elsewhere for fields the task picker left unchanged.
+	if c.FormValue("original_repeat_type") == string(formValues.repeatType) {
+		formValues.repeatType = schedule.RepeatType
+	}
+	if c.FormValue("original_repeat_interval") == strconv.Itoa(formValues.repeatInterval) {
+		formValues.repeatInterval = schedule.RepeatInterval
+	}
+
 	// The picker shows NextRun to the minute. Keep the original recurrence
 	// anchor for context edits, or the exact upcoming run for cadence edits.
 	original := c.FormValue("original_run_at")
@@ -320,7 +328,9 @@ func (h *Handler) UpdateSchedule(c echo.Context) error {
 	var clearContextOnStart *bool
 	if _, present := c.Request().PostForm["clear_context_on_start"]; present {
 		clearContext := formBoolEnabled(c, "clear_context_on_start", schedule.ClearContextOnStart)
-		clearContextOnStart = &clearContext
+		if c.FormValue("original_clear_context_on_start") != strconv.FormatBool(clearContext) {
+			clearContextOnStart = &clearContext
+		}
 	}
 
 	result, err := actModifySchedule(h, c.Request().Context(), service.ModifyAbsoluteScheduleRequest{

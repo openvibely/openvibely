@@ -1916,6 +1916,45 @@ func TestTaskPanelScheduleEditPreservesNextRun(t *testing.T) {
 	}
 }
 
+func TestTaskPanelPreservesConcurrentScheduleEdits(t *testing.T) {
+	ctx := context.Background()
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().Build()
+	task := tc.CreateTask(project.ID).Build()
+	next := futureScheduleFormTime().UTC().Add(47 * time.Second)
+	anchor := next.Add(-24 * time.Hour)
+	// The task picker opened on hourly runs before another editor changed the schedule.
+	schedule := &models.Schedule{TaskID: task.ID, RunAt: anchor, NextRun: &next, RepeatType: models.RepeatMinutes, RepeatInterval: 3, Enabled: true, ClearContextOnStart: true}
+	require.NoError(t, tc.scheduleRepo.Create(ctx, schedule))
+	endpoint := "/schedules/" + schedule.ID + "?project_id=" + project.ID + "&from=task-panel"
+	edit := func(interval string, clear ...string) *models.Schedule {
+		t.Helper()
+		form := url.Values{
+			"original_run_at": {"2020-01-01T12:00"}, "run_at": {"2020-01-01T12:00"},
+			"original_repeat_type": {"hours"}, "repeat_type": {"hours"},
+			"original_repeat_interval": {"1"}, "repeat_interval": {interval},
+			"original_clear_context_on_start": {"true"}, "clear_context_on_start": clear,
+		}
+		rec := tc.HTTP().Put(endpoint).WithForm(form).Execute()
+		require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
+		stored, err := tc.scheduleRepo.GetByID(ctx, schedule.ID)
+		require.NoError(t, err)
+		return stored
+	}
+	contextEdit := edit("1", "false")
+	require.False(t, contextEdit.ClearContextOnStart)
+	require.Equal(t, models.RepeatMinutes, contextEdit.RepeatType)
+	require.Equal(t, 3, contextEdit.RepeatInterval)
+	require.Equal(t, anchor, contextEdit.RunAt)
+	require.Equal(t, next, *contextEdit.NextRun)
+
+	intervalEdit := edit("5", "false", "true")
+	require.False(t, intervalEdit.ClearContextOnStart)
+	require.Equal(t, models.RepeatMinutes, intervalEdit.RepeatType)
+	require.Equal(t, 5, intervalEdit.RepeatInterval)
+	require.Equal(t, next, *intervalEdit.NextRun)
+}
+
 func TestTaskPanelScheduleHiddenSeconds(t *testing.T) {
 	ctx := context.Background()
 	tc := NewStoreTestContext(t)
