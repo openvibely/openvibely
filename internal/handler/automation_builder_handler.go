@@ -248,11 +248,22 @@ func (h *Handler) EditAutomationBuilder(c echo.Context) error {
 		h.applyAutomationTemplateDefaultModel(ctx, projectID, &candidate)
 		candidate.Name = opened.Candidate.Name
 	} else if rawYAML, yamlSubmitted := automationDraftFormValue(c, "automation_yaml"); !isOpenRequest && (yamlSubmitted || strings.TrimSpace(c.FormValue("candidate_json")) != "") {
+		// A retry keeps the submitted YAML, so it must also keep the schedule
+		// values that the user originally saw, even when decoding fails.
+		var baseline map[string]models.AutomationScheduleBaseline
+		if raw := c.FormValue("schedule_baseline"); raw != "" {
+			if err := json.Unmarshal([]byte(raw), &baseline); err != nil {
+				return echo.NewHTTPError(http.StatusBadRequest, "invalid schedule baseline")
+			}
+		}
 		candidate, err = decodeAutomationBuilderCandidate(c)
 		if err != nil {
 			validated, validationErr := h.automationDraftSvc.PreviewCandidate(ctx, projectID, opened.Candidate, opened.Definition)
 			if validationErr != nil {
 				return echo.NewHTTPError(http.StatusBadRequest, validationErr.Error())
+			}
+			if baseline != nil {
+				validated.Candidate.ScheduleBaseline = baseline
 			}
 			return h.renderAutomationBuilder(c, models.AutomationBuilderPage{
 				Result: *validated, AutomationID: automationID, Source: opened.Definition.Version.Source,
@@ -260,18 +271,10 @@ func (h *Handler) EditAutomationBuilder(c echo.Context) error {
 				YAML: rawYAML, YAMLProvided: true, Error: "YAML did not parse: " + err.Error(),
 			})
 		}
+		candidate.ScheduleBaseline = baseline
 		if err := h.applySubmittedAutomationBuilderCandidate(c, &candidate, yamlSubmitted); err != nil {
 			return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 		}
-	}
-	// Keep the original comparison values across graph and YAML round trips.
-	// Never take a schedule ID or a value to persist from the comparison data.
-	if raw := c.FormValue("schedule_baseline"); !isOpenRequest && !updateTemplate && raw != "" {
-		var baseline map[string]models.AutomationScheduleBaseline
-		if err := json.Unmarshal([]byte(raw), &baseline); err != nil {
-			return echo.NewHTTPError(http.StatusBadRequest, "invalid schedule baseline")
-		}
-		candidate.ScheduleBaseline = baseline
 	}
 	result, err := h.previewAutomationBuilderCandidate(ctx, projectID, candidate, opened.Definition)
 	if err != nil {
