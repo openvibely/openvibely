@@ -44,6 +44,7 @@
                 node.matches('script,style,iframe,object,embed,link,meta,template,form,input,textarea,select,img,audio,video,canvas,svg,math,[data-chat-preview-pool]')) return null;
             const el = document.createElement(node.localName);
             el.className = node.className;
+            if (node.hasAttribute('data-task-mention')) el.classList.add('ov-preview-mention');
             if (node.hasAttribute('style') && !/url\s*\(/i.test(node.style.cssText)) el.style.cssText = node.style.cssText;
             if (node.hasAttribute('aria-current')) el.setAttribute('aria-current', node.getAttribute('aria-current'));
             if (node.matches('.stream-activity-summary[aria-expanded]')) el.setAttribute('aria-expanded', node.getAttribute('aria-expanded'));
@@ -91,6 +92,8 @@
             parent.appendChild(el);
         }
         for (const pair of messages.querySelectorAll(':scope > [data-execution-pair]')) place(pair, root, bounds);
+        const earlier = messages.querySelector(':scope > [data-earlier-loader]');
+        if (earlier?.querySelector('[data-earlier-loader-idle]')?.getClientRects().length) place(earlier, root, bounds);
         if (nodes > 1200 || bytes > limit || !root.textContent.trim()) return;
         const snapshot = {root, bytes, width:bounds.width, height:bounds.height,
             pinned: messages.scrollHeight - messages.scrollTop - messages.clientHeight < 3};
@@ -146,6 +149,7 @@
         if (!snapshot) {
             preview.querySelectorAll('script, iframe').forEach(el => el.remove());
             [preview, ...preview.querySelectorAll('*')].forEach(el => {
+                if (el.hasAttribute('data-task-mention')) el.classList.add('ov-preview-mention');
                 Array.from(el.attributes).forEach(attr => {
                     if (attr.name === 'id' || attr.name.startsWith('hx-') || attr.name.startsWith('on') ||
                         (attr.name.startsWith('data-') && attr.name !== 'data-thread-refresh-preview')) el.removeAttribute(attr.name);
