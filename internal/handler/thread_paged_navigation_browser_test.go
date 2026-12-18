@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -355,12 +354,18 @@ document.addEventListener('htmx:responseError',function(event){
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	cmd := exec.CommandContext(ctx, chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-background-timer-throttling", "--no-first-run", "--window-size=1280,900", server.URL+path)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+	// WebKit helpers can inherit stderr and keep a Go-managed pipe open
+	// after the native host exits, delaying cmd.Wait past the shutdown deadline.
+	hostLog, err := os.CreateTemp(t.TempDir(), "host-*.log")
+	require.NoError(t, err)
+	defer hostLog.Close()
+	cmd.Stderr = hostLog
 	require.NoError(t, startHandlerBrowserProcess(t, cmd))
 	outcome := waitPagedBrowserResult(ctx, documentReady, results, 40*time.Second)
 	stopHandlerBrowserProcess(t, cmd)
-	require.Equal(t, "pass", outcome, stderr.String())
+	stderr, err := os.ReadFile(hostLog.Name())
+	require.NoError(t, err)
+	require.Equal(t, "pass", outcome, "%s", stderr)
 }
 
 // Native WebKit startup can consume most of the scenario budget on CI. Bound
