@@ -34,6 +34,7 @@ templ TaskChangeActivity(taskID string) {
 		:is(#task-change-activity,[data-task-change-activity])[hidden], :is(#task-change-activity,[data-task-change-activity]) [hidden] { display:none; }
 		.chat-input-container:has(:is(#task-change-activity,[data-task-change-activity])) > div > textarea[name="message"] { min-height:4.265625rem; height:4.265625rem; }
 		.chat-input-container:has(:is(#task-change-activity,[data-task-change-activity]):not([hidden])) > div > textarea[name="message"] { min-height:1.890625rem; height:1.890625rem; }
+		.chat-input-container:has(:is(#task-change-activity,[data-task-change-activity]):not([hidden])) > div > .ov-mention-editor { min-height:1.890625rem; }
 		/* Match the split action geometry before its fragment arrives. */
 		[data-composer-changes-action]:has(> button) { display:flex; color:oklch(var(--bc)); }
 		[data-composer-changes-action][data-revalidating] > button.btn { color:inherit; background:transparent; }
