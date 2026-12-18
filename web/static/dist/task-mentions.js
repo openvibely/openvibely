@@ -447,8 +447,16 @@
         event.preventDefault();
         event.stopPropagation();
         const project = mentionProject(input);
-        const pasted = input.dataset.mentionProject ? forDestination(text, project) :
-            text.replace(token, (raw, title, origin, id) => origin ? raw : link(title, id, project));
+        let pasted;
+        if (!input.dataset.mentionProject) {
+            pasted = text.replace(token, (raw, title, origin, id) => origin ? raw : link(title, id, project));
+        } else if (input.form?.querySelector('[data-task-server-switch]') &&
+            parse(text).every(ref => !ref.project || searchScope(ref.project) === searchScope(project))) {
+            // Match picker insertion. Keep sibling copies qualified until Send checks the destination.
+            pasted = historyKey(input, text);
+        } else {
+            pasted = forDestination(text, project);
+        }
         if (pasted !== null) replace(input, input.selectionStart, input.selectionEnd, pasted);
     }, true);
     document.addEventListener('click', event => {
