@@ -1996,3 +1996,37 @@ func TestAutomationScheduleExplicitDate(t *testing.T) {
 	_, err = h.compiler.Save(ctx, request)
 	require.ErrorContains(t, err, "future start")
 }
+
+func TestAutomationYAMLIntervalEditUsesNextRun(t *testing.T) {
+	h := newAutomationSaveStoreHarness(t, "YAML schedule")
+	ctx := context.Background()
+	candidate := customScheduledTaskCandidate("Scheduled review", "Review one request.")
+	config := candidate.Nodes[0].Config
+	start := time.Now().Add(24 * time.Hour).Truncate(time.Minute)
+	config["run_at"] = start.Local().Format("2006-01-02T15:04")
+	config["repeat_type"] = "seconds"
+	config["repeat_interval"] = 30
+	request := AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate}
+	first, err := h.compiler.Save(ctx, request)
+	require.NoError(t, err)
+	id := automationResourceID(t, first.Definition, "schedule", "schedule")
+	request.AutomationID = first.Definition.Automation.ID
+	next := start.UTC().Add(90 * time.Second)
+	h.compiler.now = func() time.Time { return next.Add(-10 * time.Second) }
+	require.NoError(t, h.stores.Fixtures.SetScheduleNextRun(ctx, id, &next))
+
+	opened, err := h.drafts.LoadCurrentCandidate(ctx, h.project.ID, request.AutomationID)
+	require.NoError(t, err)
+	document, err := EncodeAutomationDraftYAML(opened.Candidate)
+	require.NoError(t, err)
+	request.Candidate, err = DecodeAutomationDraftYAML([]byte(strings.Replace(document, "repeat_interval: 30", "repeat_interval: 15", 1)))
+	require.NoError(t, err)
+	request.Candidate.ScheduleBaseline = opened.Candidate.ScheduleBaseline
+	_, err = h.compiler.Save(ctx, request)
+	require.NoError(t, err)
+	stored, err := h.scheduleRepo.GetByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, 15, stored.RepeatInterval)
+	require.Equal(t, next, stored.RunAt)
+	require.Equal(t, next, *stored.NextRun)
+}
