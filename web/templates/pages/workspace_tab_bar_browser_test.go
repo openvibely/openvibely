@@ -289,7 +289,7 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	}
 	holdThird := false
 	retired := false
-	thirdStarted, thirdRelease := make(chan struct{}), make(chan struct{})
+	thirdStarted, thirdCanceled := make(chan struct{}), make(chan struct{})
 	tasks := []models.Task{{ID: "left", ProjectID: "p1", Title: "Left conversation", Status: models.StatusCompleted, Category: models.CategoryActive}, {ID: "right", ProjectID: "p2", Title: "Right conversation", Status: models.StatusCompleted, Category: models.CategoryActive}, {ID: "third", ProjectID: "p2", Title: "Third conversation", Status: models.StatusCompleted, Category: models.CategoryActive}}
 	if deletedSide == "project-visit" {
 		tasks[2].ProjectID = "p1"
@@ -427,10 +427,12 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			if hold {
 				close(thirdStarted)
 				select {
-				case <-thirdRelease:
 				case <-r.Context().Done():
-					return
+					close(thirdCanceled)
+				case <-time.After(5 * time.Second):
+					t.Error("project navigation was not canceled")
 				}
+				return
 			}
 		}
 		var task *models.Task
@@ -508,7 +510,11 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			if r.URL.Query().Get("task_pane") == "1" {
 				ctx = components.WithTaskPane(ctx)
 			}
-			thread := components.TaskThreadView(task, nil, nil, nil, nil, nil, false, 30)
+			var executions []models.Execution
+			if deletedSide == "project-visit" {
+				executions = []models.Execution{{ID: "exec-" + task.ID, TaskID: task.ID, Status: models.ExecCompleted, PromptSent: "Prompt", Output: "Answer for " + task.ID, StartedAt: time.Unix(1, 0)}}
+			}
+			thread := components.TaskThreadView(task, executions, nil, nil, nil, nil, false, 30)
 			content = TaskDetailContent(task, nil, nil, nil, nil, nil, nil, "chat", nil, thread)
 		} else if r.URL.Path == "/tasks/new" {
 			ctx = layout.WithDesktopMode(ctx, desktop)
@@ -545,13 +551,29 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.waitFor("ordinary task", ordinary, "true")
 			b.click(`[data-workspace-tab="task:left"]`)
 			b.waitFor("task tab", tab, "true")
+			b.waitFor("tab transcript ready", `String(document.querySelector('[data-task-pane] [data-chat-transcript]:not([data-transcript-hydrating])')?.innerText.includes('Answer for left'))`, "true")
+			b.evaluate(`window.previewChecks={};new MutationObserver(()=>{
+                const pane=document.querySelector('[data-task-pane-preview]');
+                if(pane?.inert && pane.textContent.includes('Answer for left')) previewChecks.left=true;
+                if(document.querySelector('[data-thread-cached-preview]')?.textContent.includes('Answer for third')) previewChecks.third=true;
+                if(document.querySelector('.task-pane-loading')) previewChecks.spinner=true;
+            }).observe(document.body,{childList:true,subtree:true});'watch'`)
 			last := `(()=>{const mac=/Mac|iPhone|iPad/.test(navigator.platform);return String(!document.body.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyL',shiftKey:true,metaKey:mac,ctrlKey:!mac,bubbles:true,cancelable:true})))})()`
 			if b.evaluate(last) != "true" {
 				t.Fatal("task tab forgot the ordinary task")
 			}
 			b.waitFor("return to ordinary task", ordinary, "true")
+			b.waitFor("project refresh settled", `String(location.pathname==='/tasks/third' && !document.querySelector('[data-thread-refresh-preview]'))`, "true")
 			b.evaluate(last)
 			b.waitFor("return to existing task tab", tab, "true")
+			if got := b.evaluate(`JSON.stringify(previewChecks)`); got != `{"third":true,"left":true}` {
+				t.Fatalf("cached project and tab previews: %s", got)
+			}
+			b.evaluate(`window.originalPane=document.querySelector('[data-task-pane][data-task-id=left]');'saved'`)
+			b.click(`[data-workspace-tab="task:right"]`)
+			b.waitFor("second tab", `String(!!document.querySelector('[data-task-pane][data-task-id=right]')?.offsetWidth)`, "true")
+			b.click(`[data-workspace-tab="task:left"]`)
+			b.waitFor("retained live pane", `String(originalPane.isConnected && !!originalPane.offsetWidth && !document.querySelector('[data-task-pane-preview]'))`, "true")
 			return
 		}
 		if deletedSide == "single-sidebar" {
@@ -1673,7 +1695,12 @@ lastVisited(movedInput);'previous task'`)
 			t.Fatal("delayed navigation did not start")
 		}
 		b.evaluate(`document.querySelector('[data-task-list-row=left]').click();'return to pair before response'`)
-		close(thirdRelease)
+		// Wait for the intentional abort instead of racing it with a response write.
+		select {
+		case <-thirdCanceled:
+		case <-time.After(3 * time.Second):
+			t.Fatal("tab selection did not cancel the delayed project request")
+		}
 		b.waitFor("explicit tab supersedes delayed page navigation", `String(document.querySelectorAll('[data-task-pane]').length===2 && !document.querySelector('#main-content[data-page-loading]') && !!document.querySelector('[data-workspace-tab][aria-selected=true]'))`, "true")
 		oldDocument = b.evaluate(`String(performance.timeOrigin)`)
 		b.call("Page.navigate", map[string]any{"url": server.URL + "/tasks"}, nil)

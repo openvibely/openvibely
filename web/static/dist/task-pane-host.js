@@ -170,7 +170,7 @@
                 clearPane(pane);
                 pane.element.remove();
             }
-            async function load(pane) {
+            async function load(pane, allowPreview = false) {
                 pane.request?.abort();
                 const request = new AbortController();
                 pane.request = request;
@@ -180,7 +180,8 @@
                 loading.className = 'task-pane-loading';
                 loading.setAttribute('role', 'status');
                 loading.setAttribute('aria-label', 'Loading conversation');
-                pane.element.replaceChildren(loading);
+                const preview = allowPreview && window.showTaskPanePreview?.(pane.element, pane.ref);
+                if (!preview) pane.element.replaceChildren(loading);
                 try {
                     const url = new URL('/tasks/' + encodeURIComponent(pane.ref.task_id), location.origin);
                     url.searchParams.set('project_id', pane.ref.project_id);
@@ -200,12 +201,14 @@
                         throw new Error('Conversation move could not be verified');
                     }
                     const html = await response.text();
+                    if (preview) await preview.paint;
                     if (disposed || request.signal.aborted || !pane.element.isConnected) return;
                     const template = document.createElement('template');
                     template.innerHTML = html;
                     const root = template.content.querySelector('[data-task-pane][data-task-id]');
                     if (!root || root.dataset.taskId !== pane.ref.task_id || root.dataset.projectId !== pane.ref.project_id) throw new Error('Conversation owner does not match');
                     window.htmx.swap(pane.element, html, {swapStyle: 'innerHTML', settleDelay: 0});
+                    if (preview) preview.handoff();
                     pane.loaded = true;
                     startNotifications(pane);
                     if (!pane.element.hidden && focusedTaskID === pane.ref.task_id) window.openVibelyTaskWorkspaces.activate(pane.element.querySelector('[data-task-workspace-root]'));
@@ -309,7 +312,7 @@
                             pane = {element, ref: {...ref}, loaded: false};
                             panes.set(ref.task_id, pane);
                             host.append(element);
-                            load(pane);
+                            load(pane, tab.tasks.length === 1 && viewStates[ref.task_id] === 'chat');
                         }
                         setPaneHidden(pane, false);
                         startNotifications(pane);

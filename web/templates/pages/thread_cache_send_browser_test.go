@@ -94,7 +94,7 @@ func runThreadSendNavigation(t *testing.T, script string) {
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-background-timer-throttling", "--no-first-run", server.URL+"/tasks/a")
+	cmd := exec.CommandContext(ctx, chrome, "--headless=new", "--user-data-dir="+t.TempDir(), "--disable-backgrounding-occluded-windows", "--no-sandbox", "--disable-gpu", "--disable-background-timer-throttling", "--no-first-run", server.URL+"/tasks/a")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := startBrowserProcess(t, cmd); err != nil {
@@ -195,5 +195,46 @@ func TestBrowserFunctional_CachedViewportSurvivesEarlyRefresh(t *testing.T) {
  const output=messages().firstElementChild;
  output.dataset.rawContent='big';output.textContent='x'.repeat(150000);
  await nav('b');assert(pages.get('/tasks/a')&&!pages.get('/tasks/a').preview,'oversized snapshot retained');
+ await report('pass');`)
+}
+
+func TestBrowserFunctional_FastRefreshYieldsToCachedViewport(t *testing.T) {
+	runThreadSendNavigation(t, `
+ await nav('fast');
+ root().querySelector('[data-chat-transcript]').style.height='120px';
+ const pair=root().querySelector('[data-execution-pair]');
+ pair.innerHTML='<div data-raw-content="source">Saved answer</div>';
+ await nav('other');
+ const started=performance.now();
+ const returning=nav('fast');
+ const preview=document.querySelector('[data-thread-cached-preview]');
+ assert(preview?.textContent.includes('Saved answer'),'missing saved answer');
+ await new Promise(resolve=>requestAnimationFrame(resolve));
+ assert(preview.isConnected,'server replaced preview before first frame '+(performance.now()-started)+' '+document.visibilityState);
+ await returning;
+ assert(!preview.isConnected && root().innerText.includes('Task fast'),'refresh failed');
+ await report('pass');`)
+}
+
+func TestBrowserFunctional_SupersededCachedRefreshCannotSwap(t *testing.T) {
+	runThreadSendNavigation(t, `
+ await nav('fast');
+ root().querySelector('[data-chat-transcript]').style.height='120px';
+ root().querySelector('[data-execution-pair]').innerHTML='<div data-raw-content="source">Saved answer</div>';
+ await nav('other');
+ // Hold the refresh after the response arrives, when aborting the XHR alone
+ // can no longer stop a late swap or history update.
+ let release,arrived;
+ const gate=new Promise(r=>release=r),received=new Promise(r=>arrived=r);
+ document.addEventListener('htmx:beforeRequest',e=>{
+  if(e.detail.previewPaint){e.detail.previewPaint=gate;e.detail.xhr.addEventListener('loadend',arrived)}
+ },{once:true});
+ const first=nav('fast').then(()=> 'unexpected success',e=>e.name);
+ await received;
+ const second=nav('newer');release();
+ await second;
+ assert(await first==='AbortError','superseded refresh completed');
+ assert(root().dataset.taskId==='newer' && location.pathname==='/tasks/newer','late replacement');
+ assert(!document.querySelector('[data-thread-cached-preview]'),'stale overlay');
  await report('pass');`)
 }
