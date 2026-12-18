@@ -3068,6 +3068,14 @@ func (ws *WorktreeService) autoMergeTask(ctx context.Context, taskID string, tri
 		}
 		return
 	}
+	// An unrelated event must not take the repository lease from the configured trigger.
+	if trigger.goalTriggered {
+		if current.AutoMerge || !current.AutoMergeOnGoalAchieved {
+			return
+		}
+	} else if !current.AutoMerge {
+		return
+	}
 	if ok, err := ws.standaloneGit(ctx, current); err != nil || !ok {
 		return
 	}
