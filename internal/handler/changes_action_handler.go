@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -239,19 +240,23 @@ func (h *Handler) SaveChangesActionSettings(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	var prefs changesActionPreferences
-	if err = json.NewDecoder(http.MaxBytesReader(c.Response(), c.Request().Body, 8192)).Decode(&prefs); err != nil {
+	var input struct {
+		changesActionPreferences
+		PickerID string `json:"picker_id"`
+	}
+	if err = json.NewDecoder(http.MaxBytesReader(c.Response(), c.Request().Body, 8192)).Decode(&input); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "Invalid preferences")
 	}
-	if _, err := actChangesSettings(h, c.Request().Context(), changesSettingsArgs{TaskID: task.ID, Prefs: prefs}); err != nil {
+	if _, err := actChangesSettings(h, c.Request().Context(), changesSettingsArgs{TaskID: task.ID, Prefs: input.changesActionPreferences, PickerID: input.PickerID}); err != nil {
 		return err
 	}
 	return c.NoContent(http.StatusNoContent)
 }
 
 type changesSettingsArgs struct {
-	TaskID string
-	Prefs  changesActionPreferences
+	TaskID   string
+	Prefs    changesActionPreferences
+	PickerID string `remote:"raw"`
 }
 
 var actChangesSettings = defineAction("changes.settings.save", func(h *Handler, ctx context.Context, a changesSettingsArgs) (string, authz.Permission, error) {
@@ -260,6 +265,12 @@ var actChangesSettings = defineAction("changes.settings.save", func(h *Handler, 
 	_, project, err := h.changesTaskProject(ctx, a.TaskID)
 	if err != nil {
 		return struct{}{}, err
+	}
+	// Only relay an opaque picker identifier. It is never stored with preferences.
+	if a.PickerID != "" {
+		if _, err := hex.DecodeString(a.PickerID); len(a.PickerID) != 32 || err != nil {
+			return struct{}{}, statusErr(http.StatusBadRequest, "Invalid Git picker ID")
+		}
 	}
 	if err := h.validateChangesPreferences(ctx, project, a.Prefs); err != nil {
 		return struct{}{}, statusErr(http.StatusBadRequest, err.Error())
@@ -273,7 +284,7 @@ var actChangesSettings = defineAction("changes.settings.save", func(h *Handler, 
 		persistence.RememberedGitActionKey(ctx, project.ID): string(data),
 	})
 	if err == nil && h.broadcaster != nil {
-		h.broadcaster.Publish(events.TaskEvent{Type: events.GitActionChanged, ProjectID: project.ID, TaskID: a.TaskID})
+		h.broadcaster.Publish(events.TaskEvent{Type: events.GitActionChanged, ProjectID: project.ID, TaskID: a.TaskID, GitPickerID: a.PickerID})
 	}
 	return struct{}{}, err
 })

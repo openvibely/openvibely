@@ -350,10 +350,18 @@ func TestBrowserFunctional_ChangesSplitActionComposer(t *testing.T) {
 		b.waitFor("composer popup above trigger", `(()=>{const p=document.querySelector('#composer-changes-split-settings'),b=document.querySelector('#composer-changes-action [data-changes-settings-toggle]');return String(p.matches(':popover-open')&&p.getBoundingClientRect().bottom<=b.getBoundingClientRect().top)})()`, "true")
 		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 5, "y": 5}, nil)
 		b.waitFor("open highlight persists", `(()=>{const a=document.querySelector('#composer-changes-action [data-changes-primary]'),b=document.querySelector('#composer-changes-action [data-changes-settings-toggle]');return String(!a.matches(':hover')&&!b.matches(':hover')&&b.getAttribute('aria-expanded')==='true'&&getComputedStyle(b).opacity==='1'&&getComputedStyle(a).backgroundColor!=='rgba(0, 0, 0, 0)'&&getComputedStyle(b).backgroundColor!==getComputedStyle(a).backgroundColor)})()`, "true")
+		b.evaluate(`window.openVibelyJSON=async(mode,path,options)=>{
+			if(mode==='git_save')window.savedPicker=JSON.parse(options.body).picker_id;
+			return fetch(path,options);
+		};'ok'`)
 		b.click(`#composer-changes-action [data-changes-mode="local"]`)
 		b.waitFor("local action enabled", `String(document.querySelector('#composer-changes-action [data-changes-primary]').textContent==='Merge'&&!document.querySelector('#composer-changes-action [data-changes-primary]').disabled&&document.querySelector('#composer-changes-action [data-changes-primary]').getAttribute('aria-busy')==='false')`, "true")
 		b.waitFor("preference save completed", `String(document.querySelector('#composer-changes-action [data-changes-save-state]').textContent==='Saved for this task and your new tasks in this project.')`, "true")
 		b.waitFor("hidden toolbar is not synchronized", `String(document.querySelector('[data-composer-action="false"] [data-changes-primary]').textContent==='Create PR')`, "true")
+		// A save acknowledgment can arrive before the notification on the same socket.
+		b.evaluate(`window.dispatchEvent(new CustomEvent('git-action-changed',{detail:{task_id:'layer-task',picker_id:window.savedPicker}}));'ok'`)
+		b.waitFor("own save keeps composer menu open", `String(!!window.savedPicker && document.querySelector('#composer-changes-split-settings').matches(':popover-open'))`, "true")
+		b.waitFor("other picker receives update", `document.querySelector('[data-composer-action="false"] [data-changes-primary]').textContent`, "Merge")
 		b.evaluate(`window.taskWorkspace.openChanges();'ok'`)
 		b.waitFor("Changes toolbar fetches preferences on visit", `String(document.querySelector('[data-composer-action="false"] [data-changes-primary]').textContent==='Merge')`, "true")
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27}, nil)
