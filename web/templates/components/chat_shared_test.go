@@ -1087,9 +1087,7 @@ func TestChatAutoScrollScript_RehydratesAssistantRawContentViaStreamingRenderer(
 	}
 	if !strings.Contains(content, "window.scheduleChatContentRender = function(container, textBuffer, yieldBetweenBatches)") ||
 		!strings.Contains(content, "if (window._chatContentRenderActive >= 1) return") ||
-		!strings.Contains(content, "if (!isCurrentRequest(queued)) {") ||
-		!strings.Contains(content, "queued.resolve(false);") ||
-		!strings.Contains(content, "next = queue.splice(i, 1)[0];") {
+		!strings.Contains(content, "while (next && !isCurrentRequest(next))") {
 		t.Error("completed transcript hydration must serialize expensive renders")
 	}
 	if !strings.Contains(content, "window.scheduleChatElementRender(el, raw);") {
@@ -2360,7 +2358,7 @@ func TestChatInputForm_CommitsSendScrollIntentAfterSuccessfulAcceptance(t *testi
 	}
 	for _, required := range []string{
 		"if (event.detail.successful || createdTaskID || handoffAccepted)",
-		"if (responseText.trim() !== '' || createdTaskID || handoffAccepted || (completedIntent === 'steer' && request.status === 204) || request.getResponseHeader('X-OpenVibely-Queued') === '1' || request.getResponseHeader('X-OpenVibely-Accepted') === '1')",
+		"if (responseText.trim() !== '' || createdTaskID || handoffAccepted || (completedIntent === 'steer' && request.status === 204) || request.getResponseHeader('X-OpenVibely-Queued') === '1')",
 		"request.status >= 200 && request.status < 300 && request.getResponseHeader('X-Created-Task-ID')",
 		"messageHistoryStorageKey = 'openvibely-task-thread-message-history-' + createdTaskID",
 		"if (window.markChatSendScrollIntent) window.markChatSendScrollIntent(form);",
@@ -4775,7 +4773,8 @@ func TestTaskThreadView_RunningThreadCanSteerFromPendingRowsOnly(t *testing.T) {
 	if !strings.Contains(content, "window._pendingTaskThreadLiveEvents = window._pendingTaskThreadLiveEvents || {};") || !strings.Contains(content, "rememberPendingExecutionEvent(data)") || !strings.Contains(content, "consumePendingExecutionEvent();") {
 		t.Fatal("task-thread UI must remember execution-start events that arrive before lazy thread DOM exists")
 	}
-	if !strings.Contains(content, "if (!currentTaskThreadView()) return;") {
+	_, fragment, found := strings.Cut(content, "function ensureStreamingFragment(data, attempt)")
+	if !found || !strings.Contains(fragment, "var owner = currentTaskThreadView();") || !strings.Contains(fragment, "if (!owner || !data || data.task_id !== taskId || !data.exec_id) return;") {
 		t.Fatal("promoted execution fragments must not append after the visible task thread has changed")
 	}
 	if !strings.Contains(content, "getAttribute('data-task-id')") {
