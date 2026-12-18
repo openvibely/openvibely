@@ -345,23 +345,24 @@ func (c *AutomationCompiler) Save(ctx context.Context, request AutomationSaveReq
 			if stored != nil {
 				base, opened := candidate.ScheduleBaseline[node.Key]
 				runAtText, _ := node.Config["run_at"].(string)
-				// A task can be rescheduled while the automation is open. Compare
-				// against the editor's original values, then retain the latest row.
-				if opened && runAtText == base.RunAt && schedule.RepeatType == base.RepeatType && schedule.RepeatInterval == base.RepeatInterval {
-					scheduleWrite.PreserveTiming = true
-					scheduleWrite.RunAt = stored.RunAt
+				// A date-only edit must keep the linked task's latest frequency.
+				frequencyUnchanged := opened && schedule.RepeatType == base.RepeatType && schedule.RepeatInterval == base.RepeatInterval
+				if frequencyUnchanged {
 					scheduleWrite.RepeatType = stored.RepeatType
 					scheduleWrite.RepeatInterval = stored.RepeatInterval
-					node.Config["run_at"] = stored.RunAt.Local().Format("2006-01-02T15:04")
 					node.Config["repeat_type"] = string(stored.RepeatType)
 					node.Config["repeat_interval"] = stored.RepeatInterval
+				}
+				if frequencyUnchanged && runAtText == base.RunAt {
+					scheduleWrite.PreserveTiming = true
+					scheduleWrite.RunAt = stored.RunAt
+					node.Config["run_at"] = stored.RunAt.Local().Format("2006-01-02T15:04")
 				} else {
 					layout := automationRunAtLayout(runAtText)
 					scheduleWrite.PreserveTiming = stored.RunAt.Local().Format(layout) == schedule.RunAt.Local().Format(layout) &&
-						stored.RepeatType == schedule.RepeatType && stored.RepeatInterval == schedule.RepeatInterval
+						stored.RepeatType == scheduleWrite.RepeatType && stored.RepeatInterval == scheduleWrite.RepeatInterval
 					if opened && !scheduleWrite.PreserveTiming && stored.NextRun != nil {
-						// A cadence edit leaves the original start in YAML, while the
-						// picker submits the next minute. Recover seconds from the row.
+						// Recover the exact occurrence for an unchanged start or next minute.
 						nextMinute := stored.NextRun.Local().Format("2006-01-02T15:04")
 						if runAtText == base.RunAt || (runAtText == base.NextRun && runAtText == nextMinute) {
 							scheduleWrite.RunAt = *stored.NextRun

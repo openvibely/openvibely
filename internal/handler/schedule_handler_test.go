@@ -1927,11 +1927,11 @@ func TestTaskPanelPreservesConcurrentScheduleEdits(t *testing.T) {
 	schedule := &models.Schedule{TaskID: task.ID, RunAt: anchor, NextRun: &next, RepeatType: models.RepeatMinutes, RepeatInterval: 3, Enabled: true, ClearContextOnStart: true}
 	require.NoError(t, tc.scheduleRepo.Create(ctx, schedule))
 	endpoint := "/schedules/" + schedule.ID + "?project_id=" + project.ID + "&from=task-panel"
-	edit := func(interval string, clear ...string) *models.Schedule {
+	edit := func(unit, interval string, clear ...string) *models.Schedule {
 		t.Helper()
 		form := url.Values{
 			"original_run_at": {"2020-01-01T12:00"}, "run_at": {"2020-01-01T12:00"},
-			"original_repeat_type": {"hours"}, "repeat_type": {"hours"},
+			"original_repeat_type": {"hours"}, "repeat_type": {unit},
 			"original_repeat_interval": {"1"}, "repeat_interval": {interval},
 			"original_clear_context_on_start": {"true"}, "clear_context_on_start": clear,
 		}
@@ -1941,18 +1941,23 @@ func TestTaskPanelPreservesConcurrentScheduleEdits(t *testing.T) {
 		require.NoError(t, err)
 		return stored
 	}
-	contextEdit := edit("1", "false")
+	contextEdit := edit("hours", "1", "false")
 	require.False(t, contextEdit.ClearContextOnStart)
 	require.Equal(t, models.RepeatMinutes, contextEdit.RepeatType)
 	require.Equal(t, 3, contextEdit.RepeatInterval)
 	require.Equal(t, anchor, contextEdit.RunAt)
 	require.Equal(t, next, *contextEdit.NextRun)
 
-	intervalEdit := edit("5", "false", "true")
+	intervalEdit := edit("hours", "5", "false", "true")
 	require.False(t, intervalEdit.ClearContextOnStart)
-	require.Equal(t, models.RepeatMinutes, intervalEdit.RepeatType)
+	require.Equal(t, models.RepeatHours, intervalEdit.RepeatType)
 	require.Equal(t, 5, intervalEdit.RepeatInterval)
 	require.Equal(t, next, *intervalEdit.NextRun)
+
+	unitEdit := edit("daily", "1", "false", "true")
+	require.Equal(t, models.RepeatDaily, unitEdit.RepeatType)
+	require.Equal(t, 1, unitEdit.RepeatInterval)
+	require.False(t, unitEdit.ClearContextOnStart)
 }
 
 func TestTaskPanelScheduleHiddenSeconds(t *testing.T) {
