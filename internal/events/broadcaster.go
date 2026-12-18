@@ -74,7 +74,8 @@ type MergeNotification struct {
 
 // TaskEvent represents a task state change event
 type TaskEvent struct {
-	Merge *MergeNotification `json:"merge,omitempty"`
+	Merge       *MergeNotification `json:"merge,omitempty"`
+	GitPickerID string             `json:"picker_id,omitempty" remote:"raw"`
 
 	RemoteUserID        string        `json:"-"` // local owner of the remote socket that delivered the event
 	AlertSource         string        `json:"alert_source,omitempty"`

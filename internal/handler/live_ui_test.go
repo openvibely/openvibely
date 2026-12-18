@@ -90,14 +90,16 @@ func TestLiveGitActionPreferences(t *testing.T) {
 	cmd := liveCommand{ID: "ui-1", TaskID: task.ID, ProjectID: project.ID, Mode: "git_settings"}
 	require.Equal(t, "merge", writer.ui(t, cmd, 200).(map[string]any)["preferences"].(map[string]any)["method"])
 	cmd.Mode = "git_save"
-	cmd.Fields = url.Values{"preferences": {`{"mode":"local","method":"squash","local_branch":"main"}`}}
+	cmd.Fields = url.Values{"preferences": {`{"mode":"local","method":"squash","local_branch":"main","picker_id":"abcd1234abcd1234abcd1234abcd1234"}`}}
 	cmd.ID = "ui-2"
 	cmd.ProjectID = "wrong"
 	writer.ui(t, cmd, 404)
 	cmd.ID = "ui-3"
 	cmd.ProjectID = project.ID
 	writer.ui(t, cmd, 204)
-	require.Equal(t, task.ID, reader.next(t, "watch", "git_action_changed").Data.(map[string]any)["task_id"])
+	event := reader.next(t, "watch", "git_action_changed").Data.(map[string]any)
+	require.Equal(t, task.ID, event["task_id"])
+	require.Equal(t, "abcd1234abcd1234abcd1234abcd1234", event["picker_id"])
 	cmd.ID = "ui-1"
 	cmd.Mode = "git_settings"
 	cmd.Fields = nil
