@@ -669,7 +669,9 @@
             const restore = saveAnchor(list);
             // Live projections retain completed model identities. Update changed rows
             // in place instead of detaching the entire response for every delta.
-            const previous = owner._chatVirtualRows;
+            // A transcript morph can keep the owner and its JS state while
+            // replacing its children. Rebuild rows removed by that swap.
+            const previous = owner.hasAttribute('data-chat-virtual-owner') && owner._chatVirtualRows;
             if (data.incremental && previous && owner._chatVirtualData?.activityMode === data.activityMode && incrementalMedia) {
                 owner._chatVirtualData = data;
                 const rows = previous;
@@ -750,7 +752,7 @@
             const reused = [];
             owner._chatVirtualData = data;
             owner.setAttribute('data-chat-virtual-owner', 'true');
-            const previousRows = owner._chatVirtualRows || [];
+            const previousRows = previous || [];
             owner._chatVirtualRows = data.models.map((model, index) => {
                 const previousRow = previousRows[index];
                 const version = model.segments.length === 1 ? model.segments[0]._version : undefined;

@@ -14,10 +14,16 @@ import (
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
+	"github.com/openvibely/openvibely/web/templates/layout"
 	"github.com/stretchr/testify/require"
 )
 
 func TestRemoteFollowupStreamBrowser(t *testing.T) {
+	t.Run("web", func(t *testing.T) { testRemoteFollowupStream(t, false) })
+	t.Run("desktop", func(t *testing.T) { testRemoteFollowupStream(t, true) })
+}
+
+func testRemoteFollowupStream(t *testing.T, desktop bool) {
 	chrome := handlerTestChromePath(t)
 	localEvents := events.NewBroadcaster()
 	hub := &remote.Hub{}
@@ -60,6 +66,11 @@ func TestRemoteFollowupStreamBrowser(t *testing.T) {
 		}
 		return nil
 	}
+	// A fast owner may already have output when the viewer loads the new reply.
+	var prefix string
+	if desktop {
+		prefix = "early output "
+	}
 	app := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := models.WithPrincipal(r.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 		failed := func(err error) bool {
@@ -70,6 +81,12 @@ func TestRemoteFollowupStreamBrowser(t *testing.T) {
 			return false
 		}
 		switch r.URL.Path {
+		case "/test/first":
+			const firstText = "first reply"
+			if failed(owner.execRepo.AppendOutput(ctx, first.ID, firstText)) {
+				return
+			}
+			owner.executionStreamHub.Publish(events.ExecutionStreamEvent{ExecID: first.ID, Type: events.ExecutionStreamDelta, Delta: firstText, Offset: len(firstText)})
 		case "/test/complete":
 			if failed(owner.execRepo.Complete(ctx, first.ID, models.ExecCompleted, "first reply", "", 0, 0)) ||
 				failed(owner.taskRepo.UpdateStatus(ctx, task.ID, models.StatusCompleted)) ||
@@ -88,6 +105,12 @@ func TestRemoteFollowupStreamBrowser(t *testing.T) {
 					failed(owner.taskRepo.UpdateStatus(ctx, task.ID, models.StatusRunning)) {
 					return
 				}
+				if prefix != "" {
+					if failed(owner.execRepo.AppendOutput(ctx, id, prefix)) {
+						return
+					}
+					owner.executionStreamHub.Publish(events.ExecutionStreamEvent{ExecID: id, Type: events.ExecutionStreamDelta, Delta: prefix, Offset: len(prefix)})
+				}
 				feed.Publish(events.TaskEvent{Type: events.TaskThreadExecutionRunning, ProjectID: project.ID, TaskID: task.ID, ExecID: id})
 				fmt.Fprint(w, id)
 			case <-time.After(3 * time.Second):
@@ -95,17 +118,20 @@ func TestRemoteFollowupStreamBrowser(t *testing.T) {
 			}
 		case "/test/chunk":
 			const text = "second reply streaming"
-			owner.executionStreamHub.Publish(events.ExecutionStreamEvent{ExecID: r.URL.Query().Get("id"), Type: events.ExecutionStreamDelta, Delta: text, Offset: len(text)})
+			owner.executionStreamHub.Publish(events.ExecutionStreamEvent{ExecID: r.URL.Query().Get("id"), Type: events.ExecutionStreamDelta, Delta: text, Offset: len(prefix) + len(text)})
 		case "/test/streams":
 			fmt.Fprint(w, owner.executionStreamHub.SubscriberCount())
 		default:
+			if desktop {
+				ctx = layout.WithNativeWindow(layout.WithDesktopMode(ctx, true), true)
+			}
 			e.ServeHTTP(w, r.WithContext(ctx))
 		}
 	})
 	projectID := remoteid.ID(sid, project.ID)
 	runLiveProjectBrowser(t, chrome, app, "/tasks", projectID, fmt.Sprintf(`<script>
 (async()=>{
- const task=%q, project=%q;
+ const task=%q, project=%q, prefix=%q;
  const call=async path=>{const res=await fetch('/test/'+path);if(!res.ok)throw Error(await res.text());return res.text()};
  const wait=async fn=>{for(let n=0;n<200;n++){if(await fn())return;await new Promise(r=>setTimeout(r,25))}throw Error('Timed out: '+fn+' '+document.body.innerText.slice(0,400))};
  const row=()=>document.querySelector('[data-task-list-row="'+task+'"]');
@@ -123,12 +149,17 @@ func TestRemoteFollowupStreamBrowser(t *testing.T) {
  await wait(()=>selector.value===project&&row());
  row().click();
  await wait(()=>thread()?.querySelector('form[id^="task-thread-form"]')&&streaming());
+ if(prefix){
+   await call('first');
+   await wait(()=>thread()?.innerText.includes('first reply'));
+ }
  await call('complete');
- await wait(()=>thread()?.textContent.includes('first reply'));
+ await wait(()=>thread()?.innerText.includes('first reply')&&thread().querySelector('[data-exec-status=completed]'));
  const id=await call('send');
  await wait(()=>thread()?.textContent.includes('Second turn')&&streaming());
+ if(prefix)await wait(()=>thread()?.innerText.includes(prefix.trim()));
  await call('chunk?id='+encodeURIComponent(id));
- await wait(()=>thread()?.textContent.includes('second reply streaming'));
+ await wait(()=>thread()?.innerText.includes(prefix+'second reply streaming'));
  // Reuse the live reply as a transcript refresh does. Prepending older output
  // must persist the current offset exactly once, without a stale listener.
  const reply=thread().querySelector('[data-streaming-resume="true"]');
@@ -144,5 +175,5 @@ func TestRemoteFollowupStreamBrowser(t *testing.T) {
  if(count!==1||reply.dataset.initialByteLength!==offset||reply.dataset.rawContent!==text)throw Error('Unexpected prepend state after reconnect, offset writes='+count);
  return 'pass';
 })().catch(String).then(body=>fetch('/browser-result',{method:'POST',body}));
-</script>`, remoteid.ID(sid, task.ID), projectID))
+</script>`, remoteid.ID(sid, task.ID), projectID, prefix))
 }
