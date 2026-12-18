@@ -41,6 +41,8 @@ func TestBrowserFunctional_SelectAllResumesVirtualization(t *testing.T) {
 func TestBrowserFunctional_VirtualSelectionPinsAndCopy(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const box=document.getElementById('messages');box.dataset.chatTranscript='';box.style.width='600px';
+ // Reserve the scrollbar before measuring models so 100px rows keep their width and height estimates.
+ box.style.overflowY='scroll';
  const sibling=box.cloneNode(false);sibling.id='other';document.body.append(sibling);
  const second=document.createElement('div');box.append(second);
  async function populate(owner,start){
