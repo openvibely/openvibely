@@ -126,6 +126,7 @@ func TestBrowserFunctional_ChangesSplitActionKeepsColorWhileSaving(t *testing.T)
 		b.evaluate(`(()=>{window.primaryColor=getComputedStyle(document.querySelector('[data-changes-primary]')).backgroundColor;window.heldRequests=[];const original=window.fetch;window.fetch=async function(url,options){const response=await original(url,options);if(String(url).includes('/action-local?')||(new URL(url,location.href).pathname.endsWith('/action-settings')&&options?.method==='POST'))await new Promise(resolve=>window.heldRequests.push(resolve));return response;};return 'ok';})()`)
 		b.click(`[data-changes-mode="local"]`)
 		b.waitFor("save and check held", `String(window.heldRequests.length===2)`, "true")
+		b.waitFor("silent save", `String(document.querySelector('[data-changes-save-state]').hidden)`, "true")
 		b.waitFor("color stable while blocked", `(()=>{const el=document.querySelector('[data-changes-primary]');return !el.disabled&&el.getAttribute('aria-disabled')==='true'&&el.getAttribute('aria-busy')==='true'&&getComputedStyle(el).backgroundColor===window.primaryColor ? 'true' : JSON.stringify({disabled:el.disabled,aria:el.getAttribute('aria-disabled'),busy:el.getAttribute('aria-busy'),color:getComputedStyle(el).backgroundColor,before:window.primaryColor});})()`, "true")
 		b.evaluate(`document.querySelector('[data-changes-primary]').click();fetch('/fixture-state').then(r=>r.json()).then(s=>window.blockedActionCount=s.actions.length);'ok'`)
 		b.waitFor("pending action blocked", `String(window.blockedActionCount===0)`, "true")
@@ -170,7 +171,7 @@ func TestBrowserFunctional_ChangesSplitActionRunningSettings(t *testing.T) {
 				b.click(`[data-changes-settings-toggle]`)
 				b.waitFor("settings open", `String(document.querySelector('[data-changes-settings-toggle]').getAttribute('aria-expanded')==='true')`, "true")
 				b.click(`[data-changes-mode="local"]`)
-				b.waitFor("local preferences saved during execution", `String(document.querySelector('[data-changes-primary]').textContent==='Merge'&&document.querySelector('[data-changes-save-state]').hidden&&document.querySelector('[data-changes-primary]').disabled&&!document.querySelector('[data-changes-settings-toggle]').disabled)`, "true")
+				b.waitFor("local preferences saved during execution", `String(document.querySelector('[data-changes-primary]').textContent==='Merge'&&document.querySelector('[data-changes-primary]').getAttribute('aria-busy')==='false'&&document.querySelector('[data-changes-primary]').disabled&&!document.querySelector('[data-changes-settings-toggle]').disabled)`, "true")
 				b.waitFor("disabled action explains why", `(()=>{const el=document.querySelector('[data-changes-primary]');return String((el.title||el.dataset.ovTooltip||'').includes('Wait for the task to finish'));})()`, "true")
 				b.evaluate(`document.querySelector('[data-changes-primary]').click();fetch('/fixture-state').then(r=>r.json()).then(s=>window.runningActions=s.actions.length);'ok'`)
 				b.waitFor("no mutations", `String(window.runningActions===0)`, "true")
@@ -351,13 +352,15 @@ func TestBrowserFunctional_ChangesSplitActionComposer(t *testing.T) {
 		b.waitFor("composer popup above trigger", `(()=>{const p=document.querySelector('#composer-changes-split-settings'),b=document.querySelector('#composer-changes-action [data-changes-settings-toggle]');return String(p.matches(':popover-open')&&p.getBoundingClientRect().bottom<=b.getBoundingClientRect().top)})()`, "true")
 		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 5, "y": 5}, nil)
 		b.waitFor("open highlight persists", `(()=>{const a=document.querySelector('#composer-changes-action [data-changes-primary]'),b=document.querySelector('#composer-changes-action [data-changes-settings-toggle]');return String(!a.matches(':hover')&&!b.matches(':hover')&&b.getAttribute('aria-expanded')==='true'&&getComputedStyle(b).opacity==='1'&&getComputedStyle(a).backgroundColor!=='rgba(0, 0, 0, 0)'&&getComputedStyle(b).backgroundColor!==getComputedStyle(a).backgroundColor)})()`, "true")
-		b.evaluate(`window.openVibelyJSON=async(mode,path,options)=>{
+		b.evaluate(`window.popupTop=()=>document.querySelector('#composer-changes-split-settings').getBoundingClientRect().top;
+		window.prTop=popupTop();
+		window.openVibelyJSON=async(mode,path,options)=>{
 			if(mode==='git_save')window.savedPicker=JSON.parse(options.body).picker_id;
 			return fetch(path,options);
 		};'ok'`)
 		b.click(`#composer-changes-action [data-changes-mode="local"]`)
 		b.waitFor("local action enabled", `String(document.querySelector('#composer-changes-action [data-changes-primary]').textContent==='Merge'&&!document.querySelector('#composer-changes-action [data-changes-primary]').disabled&&document.querySelector('#composer-changes-action [data-changes-primary]').getAttribute('aria-busy')==='false')`, "true")
-		b.waitFor("preference save completed", `String(document.querySelector('#composer-changes-action [data-changes-save-state]').hidden)`, "true")
+		b.waitFor("switching to local keeps the popup in place", `String(popupTop()===prTop)`, "true")
 		b.waitFor("hidden toolbar is not synchronized", `String(document.querySelector('[data-composer-action="false"] [data-changes-primary]').textContent==='Create PR')`, "true")
 		// A save acknowledgment can arrive before the notification on the same socket.
 		b.evaluate(`window.dispatchEvent(new CustomEvent('git-action-changed',{detail:{task_id:'layer-task',picker_id:window.savedPicker}}));'ok'`)

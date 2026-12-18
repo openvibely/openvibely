@@ -62,9 +62,8 @@ templ changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, 
       <option value={ action.MergeType }>{ action.Label }</option>
      }
     </select>
-    <p class="text-xs opacity-60 mt-2" data-changes-method-help></p>
    </div>
-   <p class="text-xs opacity-60 mt-4" data-changes-save-state role="status" hidden></p>
+   <p class="text-xs opacity-60 mt-4" data-changes-save-state role="status" hidden>Preferences were not saved. Change a setting to retry.</p>
    <p class="text-xs text-error mt-2" data-changes-error role="alert" hidden></p>
    <button type="button" class="btn btn-ghost btn-xs mt-2" data-changes-retry hidden>Retry loading</button>
   </div>
@@ -195,6 +194,7 @@ templ changesSplitActionScript() {
    function render(){
     const merging=prefs?.mode==='local'&&window.isTaskMergePending?.(root.dataset.taskId)===true;
     setGroupDisabled(settingsLoading||busy||merging);
+    saveState.hidden=!saveFailed||saveCount>0;
     if(settingsLoading||!prefs)return;
     const rebaseOption=method.querySelector('[value="rebase"]');if(rebaseOption){rebaseOption.disabled=localChecked!==prefs.local_branch||!rebaseAllowed;rebaseOption.hidden=rebaseOption.disabled;}
     const pr=prefs.mode==='pr',choice=choices.find(c=>c.url===prefs.repository),localValid=Array.from(localBranch.options).some(o=>o.value===prefs.local_branch),methodValid=Array.from(method.options).some(o=>o.value===prefs.method&&!o.disabled);
@@ -221,21 +221,19 @@ templ changesSplitActionScript() {
     if(root.isConnected&&!busy&&!merging&&!saveCount&&!saveFailed&&!checkingLocal&&root.dataset.taskMerged!=='true'){
      cache(snapshots,cacheKey,{label:primary.textContent,disabled:root.dataset.primaryDisabled==='true'});
     }
-    const descriptions={merge:'Combine the task branch with the target using a merge commit.',ff:'Move the target forward only if its history has not diverged.',squash:'Combine the task changes into one commit on the target branch.',rebase:'Replay task commits onto the target. This does not merge them into the target branch.'};
-    find('[data-changes-method-help]').textContent=descriptions[prefs.method]||'This method is unavailable for this task.';
     position();
    }
    function save(){
-    const snapshot={...prefs};saveCount++;saveState.hidden=false;saveState.textContent='Saving…';render();
+    const snapshot={...prefs};saveCount++;render();
     pending=pending.catch(()=>{}).then(()=>request('git_save',endpoint+'action-settings',{
      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...snapshot,picker_id:pickerID})
     })).then(()=>{
      cache(remembered,projectKey,{task:root.dataset.taskId,label:actionName(snapshot)});
      if(!root.isConnected)snapshots.delete(cacheKey);
-     saveFailed=false;saveState.textContent='';saveState.hidden=true;
+     saveFailed=false;
      showError(prefs.mode==='pr'?githubError:'');
     }).catch(err=>{
-     saveFailed=true;showError(err.message);saveState.hidden=false;saveState.textContent='Preferences were not saved. Change a setting to retry.';
+     saveFailed=true;showError(err.message);
     }).finally(()=>{saveCount--;render();});
    }
    async function loadBranches(reset){
