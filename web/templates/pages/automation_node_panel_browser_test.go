@@ -256,6 +256,11 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 		b.click(`[data-schedule-save]`)
 		b.evaluate(`Date.now=window.realNow; 'restored'`)
 		b.waitFor("interval edit accepts upcoming seconds in this minute", `String(!document.querySelector('#automation-schedule-editor').open && document.querySelector('[name="node_first_repeat_interval"]').value==='4')`, "true")
+		b.click(`[data-automation-node-detail="first"] [data-inspector-schedule-open]`)
+		b.evaluate(`Date.now=()=>Date.parse('2040-04-05T12:01:35'); document.querySelector('#automation-schedule-editor [name=repeat_interval]').value='5'; 'edited'`)
+		b.click(`[data-schedule-save]`)
+		b.evaluate(`Date.now=window.realNow; 'restored'`)
+		b.waitFor("elapsed run allows interval edit without changing start", `String(!document.querySelector('#automation-schedule-editor').open && document.querySelector('[name="node_first_repeat_interval"]').value==='5' && document.querySelector('[name="node_first_run_at"]').value==='2020-01-02T09:00')`, "true")
 
 	})
 }

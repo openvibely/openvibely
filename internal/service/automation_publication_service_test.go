@@ -2021,6 +2021,9 @@ func TestAutomationYAMLIntervalEditUsesNextRun(t *testing.T) {
 	require.NoError(t, err)
 	request.Candidate, err = DecodeAutomationDraftYAML([]byte(strings.Replace(document, "repeat_interval: 30", "repeat_interval: 15", 1)))
 	require.NoError(t, err)
+	// The picker and YAML keep the original start. Save uses the latest occurrence.
+	next = next.Add(90 * time.Second)
+	require.NoError(t, h.stores.Fixtures.SetScheduleNextRun(ctx, id, &next))
 	request.Candidate.ScheduleBaseline = opened.Candidate.ScheduleBaseline
 	_, err = h.compiler.Save(ctx, request)
 	require.NoError(t, err)

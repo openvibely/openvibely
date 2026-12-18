@@ -93,11 +93,12 @@ templ automationInspectorScript() {
     var cadenceChanged=repeat!==fields.repeat_type.value || interval!==fields.repeat_interval.value;
     var minute=form.elements.run_at.value, exact=source.dataset.nextRunExact;
     var runAt=exact && minute===start && exact.slice(0,16)===minute ? exact : minute;
-    if(cadenceChanged && new Date(runAt).getTime()<=Date.now()){
+    if(cadenceChanged && !source.dataset.nextRun && new Date(runAt).getTime()<=Date.now()){
      form.querySelector('[data-schedule-error]').textContent='Choose a future start date and time to change the repeat schedule.';
      return;
     }
-    var timingChanged=form.elements.run_at.value!==start || (cadenceChanged && !!source.dataset.nextRun);
+    // Keep the original anchor for interval edits so Save can use the latest linked run.
+    var timingChanged=minute!==start;
     if(timingChanged)delete source.dataset.nextRun;
     setField(fields.run_at,timingChanged?form.elements.run_at.value:original);
     setField(fields.repeat_type,repeat);
