@@ -41,6 +41,11 @@ func TestBrowserFunctional_TaskEditorPaneIsolation(t *testing.T) {
 	runComposerFocusCDP(t, chrome, server.URL, "task-editor-pane-isolation", func(b *composerFocusCDP) {
 		b.waitFor("both editors belong to their roots", `String(!!document.getElementById('left')?._taskDetailEditors && !!document.getElementById('right')?._taskDetailEditors)`, "true")
 		b.waitFor("unique editor IDs", `String((()=>{const ids=Array.from(document.querySelectorAll('section [id]'),el=>el.id);return ids.length===new Set(ids).size})())`, "true")
+		b.evaluate(`window.toasts=[];window.showToast=(message,type)=>toasts.push([message,type]);
+            for(const error of ['','Remote PR branch changed.','Remote PR branch changed.']) {
+                document.getElementById('left').dispatchEvent(new CustomEvent('task-inspector-changed',{detail:{git_auto_error:error}}));
+            } 'updated'`)
+		b.waitFor("one error toast without sidebar controls", `String(toasts.length===1 && toasts[0][0]==='Remote PR branch changed.' && toasts[0][1]==='error' && !document.querySelector('[data-git-error],[data-retry-pr]'))`, "true")
 		b.evaluate(`window.left=document.getElementById('left');window.right=document.getElementById('right');left.querySelector('[data-detail-editor]').click();left.querySelector('dialog textarea').value='left revised';left.querySelector('dialog form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));left.querySelector('dialog').close();right.querySelector('[data-detail-editor]').click();right.querySelector('dialog textarea').value='right revised';right.querySelector('dialog form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));'saving'`)
 		b.waitFor("each editor saves using its owning task and project", `String(saves.length===2 && saves[0].url==='/tasks/left/details/property?project_id=project-left' && saves[1].url==='/tasks/right/details/property?project_id=project-right' && saves[0].options.body.get('value')==='left revised' && saves[1].options.body.get('value')==='right revised' && saves.every(save=>save.options.headers['X-Task-Pane']==='1'))`, "true")
 		b.evaluate(`left.dispatchEvent(new CustomEvent('htmx:beforeCleanupElement',{bubbles:true,detail:{elt:left}}));left.remove();'closed'`)

@@ -3007,12 +3007,20 @@ func TestPublishBranchRetriesWithLatestRemoteBranchParentOnNonFastForward(t *tes
 		}
 		return defaultRunGit(ctx, dir, extraEnv, args...)
 	}
-	result, err := svc.PublishBranch(ctx, &GitHubRepoRef{Owner: "openvibely", Name: "openvibely"}, GitHubPublishBranchRequest{
+	repo := &GitHubRepoRef{Owner: "openvibely", Name: "openvibely"}
+	req := GitHubPublishBranchRequest{
 		RepoPath:      repoDir,
 		Branch:        "task/api-publish",
 		BaseBranch:    "main",
 		CommitMessage: "Publish retry via API",
-	})
+	}
+	req.ExpectedHeadSHA = staleBranchSHA
+	if _, err := svc.PublishBranch(ctx, repo, req); !errors.Is(err, errRemotePRChanged) || patches != 1 || commitPosts != 1 {
+		t.Fatalf("guarded publication retried a changed branch: err=%v patches=%d commits=%d", err, patches, commitPosts)
+	}
+	refGets, commitPosts, patches = 0, 0, 0
+	req.ExpectedHeadSHA = ""
+	result, err := svc.PublishBranch(ctx, repo, req)
 	if err != nil {
 		t.Fatalf("PublishBranch returned error: %v", err)
 	}

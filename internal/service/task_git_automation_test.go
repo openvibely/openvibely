@@ -37,6 +37,7 @@ func TestAutomaticGitPublication(t *testing.T) {
 			var calls, created int
 			var sha string
 			github := &fakeGitHubIssueRuntimeProvider{publishBranchFn: func(_ context.Context, _ *GitHubRepoRef, r GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
+				require.Equal(t, sha, r.ExpectedHeadSHA, "publisher must guard the last published commit")
 				calls++
 				if calls == 1 {
 					return nil, errors.New("offline")
@@ -120,8 +121,13 @@ func TestAutomaticGitPublication(t *testing.T) {
 			if calls != 2 {
 				t.Fatal("stale callback published newer changes")
 			}
-
+			published := sha
+			sha = strings.Repeat("a", 40)
 			ws.RunCompletedGit(ctx, task.ID, read().GitAutoRun, false)
+			require.Equal(t, 2, calls)
+			require.Equal(t, errRemotePRChanged.Error(), read().GitAutoError)
+			sha = published
+			ws.RetryGitPublication(ctx, read())
 			if calls != 3 || created != 1 || read().GitAutoRun != "" {
 				t.Fatalf("failed to reuse PR %d %d %s", calls, created, read().GitAutoError)
 			}

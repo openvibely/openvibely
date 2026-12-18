@@ -170,7 +170,10 @@ type GitHubCreatePullRequestRequest struct {
 	Draft    bool
 }
 
+var errRemotePRChanged = errors.New("Remote PR branch changed. Review and incorporate its changes before publishing.")
+
 type GitHubPublishBranchRequest struct {
+	ExpectedHeadSHA      string // When set, never rebuild a publication on a different remote head.
 	PreserveLocalHistory bool   // Publish the actual task commits rather than rebuilding a remote tree.
 	LocalBaseBranch      string // Local diff baseline, independent of the remote PR target.
 	RepoPath             string
@@ -911,6 +914,9 @@ func (s *GitHubService) PublishBranch(ctx context.Context, repo *GitHubRepoRef, 
 	} else if !isGitHubRefMissingError(err) {
 		return nil, fmt.Errorf("resolving remote publish branch %q: %w", branch, err)
 	}
+	if publishReq.ExpectedHeadSHA != "" && !strings.EqualFold(publishReq.ExpectedHeadSHA, remoteBranchSHA) {
+		return nil, errRemotePRChanged
+	}
 	baseTreeSHA := ""
 	if hasGitHubBranchDeletions(changes) {
 		baseTreeSHA, err = s.githubCommitTreeSHA(ctx, token, repo, remoteBaseSHA)
@@ -989,6 +995,9 @@ func (s *GitHubService) PublishBranch(ctx context.Context, repo *GitHubRepoRef, 
 		latestBranchSHA, refErr := s.githubBranchCommitSHA(ctx, token, repo, branch)
 		if refErr != nil {
 			return nil, fmt.Errorf("refreshing remote publish branch %q after update rejection: %w", branch, refErr)
+		}
+		if publishReq.ExpectedHeadSHA != "" && !strings.EqualFold(publishReq.ExpectedHeadSHA, latestBranchSHA) {
+			return nil, errRemotePRChanged
 		}
 		if nonFastForward && latestBranchSHA == parentSHA {
 			return nil, err

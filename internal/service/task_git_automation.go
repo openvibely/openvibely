@@ -165,6 +165,10 @@ func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Proj
 			return errors.New("Check the linked PR state and target branch.")
 		}
 		opts.RequireExistingOpenPR = existing.PRNumber
+		opts.expectedHeadSHA = strings.TrimSpace(existing.PublishedHeadSHA)
+		if opts.expectedHeadSHA == "" {
+			return errors.New("Cannot verify the last published PR commit. Review the remote branch before publishing.")
+		}
 		if opts.Base == "" {
 			opts.Base = existing.BaseBranch
 		}
@@ -209,6 +213,9 @@ func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Proj
 		ExecutionID: t.GitAutoRun,
 	})
 	_, err = NewTaskPullRequestService(github, s.taskPullRequestRepo).SetTaskCommitStatRepo(s.taskCommitStatRepo).openForTask(ctx, p, t, opts)
+	if errors.Is(err, errRemotePRChanged) {
+		return errRemotePRChanged
+	}
 	if err != nil {
 		return errors.New("PR publication failed. Check GitHub access, branch and linked PR.")
 	}
