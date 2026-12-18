@@ -509,7 +509,7 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 				ctx = components.WithTaskPane(ctx)
 			}
 			var executions []models.Execution
-			if deletedSide == "project-visit" {
+			if deletedSide == "project-visit" || deletedSide == "split-sidebar" {
 				executions = []models.Execution{{ID: "exec-" + task.ID, TaskID: task.ID, Status: models.ExecCompleted, PromptSent: "Prompt", Output: "Answer for " + task.ID, StartedAt: time.Unix(1, 0)}}
 			}
 			thread := components.TaskThreadView(task, executions, nil, nil, nil, nil, false, 30)
@@ -551,7 +551,7 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.waitFor("tab transcript ready", `String(document.querySelector('[data-task-pane] [data-chat-transcript]:not([data-transcript-hydrating])')?.innerText.includes('Answer for left'))`, "true")
 			b.evaluate(`window.previewChecks={};new MutationObserver(()=>{
                 const pane=document.querySelector('[data-task-pane-preview]');
-                if(pane?.inert && pane.textContent.includes('Answer for left')) previewChecks.left=true;
+                if(pane?.inert && pane.textContent.includes('Answer for left') && pane.textContent.includes('Left conversation') && !pane.querySelector('input,textarea,form')) previewChecks.left=true;
                 if(document.querySelector('[data-thread-cached-preview]')?.textContent.includes('Answer for third')) previewChecks.third=true;
                 if(document.querySelector('.task-pane-loading')) previewChecks.spinner=true;
             }).observe(document.body,{childList:true,subtree:true});'watch'`)
@@ -620,6 +620,20 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.evaluate(`history.forward();'forward'`)
 			b.waitFor("forward restores the split and its list", `String(document.querySelectorAll('[data-task-pane]').length===2 && !!document.querySelector('[data-task-list-row=right]') && !document.querySelector('[data-task-list-row=other]'))`, "true")
 			assertClosed()
+			b.waitFor("both transcripts rendered", `String(['left','right'].every(id=>document.querySelector('[data-task-pane-slot='+id+'] [data-chat-transcript]:not([data-transcript-hydrating])')?.innerText.includes('Answer for '+id)) && !document.querySelector('[data-thread-refresh-preview]'))`, "true")
+			b.evaluate(`window.splitPreviews={};
+                const left=document.querySelector('[data-task-pane-slot=left]');
+                left.querySelector('[data-task-change-activity]').hidden=false;
+                left.querySelector('[data-change-files]').textContent='37 files';
+                left.querySelector('textarea[name=message]').value='private draft';
+                new MutationObserver(()=>{
+                    for(const slot of document.querySelectorAll('[data-task-pane-slot]')){
+                        const pane=slot.querySelector('[data-task-pane-preview]'), id=slot.dataset.taskPaneSlot;
+                        if(slot.querySelector('.task-pane-loading'))splitPreviews.spinner=true;
+                        if(pane && pane.inert && pane.innerText.includes('Answer for '+id) &&
+                            pane.innerText.includes('37 files')===(id==='left') && !pane.innerText.includes('private draft'))splitPreviews[id]=true;
+                    }
+                }).observe(document.body,{childList:true,subtree:true});'watch'`)
 			for _, page := range []struct{ name, link, content string }{
 				{"ordinary task", "[data-task-list-row=third]", "#task-detail-content[data-task-id=third]"},
 				{"Tasks list", `a[data-nav-base="/tasks"]`, "[data-project-page]"},
@@ -629,6 +643,12 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 				b.waitFor(page.name+" selects its reopened project", fmt.Sprintf(`String(!!document.querySelector(%q) && !!document.querySelector('[data-project-tab=p1][aria-selected=true]') && openVibelyTaskTabs.snapshot().selected==='project:p1')`, page.content), "true")
 				b.evaluate(`document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',metaKey:true,shiftKey:true,bubbles:true}));'previous tab'`)
 				b.waitFor("keyboard returns to intact split", `String(!!document.querySelector('[data-workspace-tab="task:left"][aria-selected=true]') && document.querySelectorAll('[data-task-pane]').length===2)`, "true")
+				if page.name == "ordinary task" {
+					if got := b.evaluate(`JSON.stringify(splitPreviews)`); got != `{"left":true,"right":true}` {
+						t.Fatalf("split previews: %s", got)
+					}
+					b.waitFor("split preview handoff", `String(!document.querySelector('[data-thread-refresh-preview],[data-task-pane-preview],[data-transcript-hydrating]'))`, "true")
+				}
 				b.evaluate(`document.querySelector('[data-close-project=p1]').click();'close project again'`)
 				b.waitFor("project closed again", `String(!document.querySelector('[data-project-tab=p1]'))`, "true")
 			}
