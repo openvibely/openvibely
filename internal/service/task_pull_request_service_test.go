@@ -974,7 +974,7 @@ func TestTaskPullRequestServiceOpenForTaskReplacesClosedRecordWithOpenPR(t *test
 	}
 }
 
-func TestTaskPullRequestServiceStartupReconciliationNeverReplacesClosedPR(t *testing.T) {
+func TestTaskPullRequestServiceGuardedUpdateNeverReplacesClosedPR(t *testing.T) {
 	ctx := context.Background()
 	storeEnv := teststores.New(t)
 	projectRepo := storeEnv.Stores.Projects
@@ -1006,7 +1006,7 @@ func TestTaskPullRequestServiceStartupReconciliationNeverReplacesClosedPR(t *tes
 			return nil, errors.New("must not replace closed PR")
 		},
 	}, prRepo)
-	_, err := svc.OpenForTask(ctx, project, task, OpenTaskPullRequestOptions{RequireExistingOpenPR: 1196, PreserveNeedsRepublish: true})
+	_, err := svc.OpenForTask(ctx, project, task, OpenTaskPullRequestOptions{RequireExistingOpenPR: 1196})
 	if err == nil || !strings.Contains(err.Error(), "pull request #1196 is closed") {
 		t.Fatalf("error = %v, want closed PR refusal", err)
 	}
@@ -1019,7 +1019,7 @@ func TestTaskPullRequestServiceStartupReconciliationNeverReplacesClosedPR(t *tes
 	}
 }
 
-func TestTaskPullRequestServiceStartupReconciliationTrustsSuccessfulPublication(t *testing.T) {
+func TestTaskPullRequestServiceGuardedUpdateTrustsSuccessfulPublication(t *testing.T) {
 	ctx := context.Background()
 	storeEnv := teststores.New(t)
 	projectRepo := storeEnv.Stores.Projects
@@ -1054,7 +1054,7 @@ func TestTaskPullRequestServiceStartupReconciliationTrustsSuccessfulPublication(
 		},
 	}, prRepo)
 
-	result, err := svc.OpenForTask(ctx, project, task, OpenTaskPullRequestOptions{RequireExistingOpenPR: 1196, PreserveNeedsRepublish: true})
+	result, err := svc.OpenForTask(ctx, project, task, OpenTaskPullRequestOptions{RequireExistingOpenPR: 1196})
 	if err != nil {
 		t.Fatalf("OpenForTask: %v", err)
 	}
@@ -1071,8 +1071,8 @@ func TestTaskPullRequestServiceStartupReconciliationTrustsSuccessfulPublication(
 	if err != nil {
 		t.Fatal(err)
 	}
-	if recorded == nil || recorded.PublishedHeadSHA != publishedHead || !recorded.NeedsRepublish {
-		t.Fatalf("recorded PR = %#v, want published head with durable marker preserved", recorded)
+	if recorded == nil || recorded.PublishedHeadSHA != publishedHead || recorded.NeedsRepublish {
+		t.Fatalf("recorded PR = %#v, want published head without a pending publication", recorded)
 	}
 }
 

@@ -148,7 +148,7 @@ func (h *Handler) authorizeTaskResource(c echo.Context) error {
 		permission = authz.Manage
 	case path == "/tasks/:taskId/details/property":
 		switch c.FormValue("field") {
-		case "git_auto_action", "git_auto_trigger", "merge_target_branch", "git_auto_retry", "auto_merge", "auto_merge_on_goal_achieved":
+		case "git_auto_action", "git_auto_trigger", "merge_target_branch", "auto_merge", "auto_merge_on_goal_achieved":
 			permission = authz.Manage
 		}
 	case path == "/tasks/:taskId" && c.Request().Method == http.MethodPut:

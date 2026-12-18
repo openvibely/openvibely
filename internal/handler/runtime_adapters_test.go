@@ -15,7 +15,7 @@ import (
 // Logs errors but does not fail since this runs in a background goroutine.
 // Captures git diff if workDir is provided.
 func (h *Handler) completeWithSuccess(ctx context.Context, execID, taskID, output, workDir string, tokensUsed int, durationMs int64, completionOptions ...interface{}) persistence.CompleteSuccessOutcome {
-	outcome, err := h.completeWithSuccessWithPRReconciliation(ctx, execID, taskID, output, workDir, tokensUsed, durationMs, false, completionOptions...)
+	outcome, err := h.completeTaskSuccess(ctx, execID, taskID, output, workDir, tokensUsed, durationMs, completionOptions...)
 	if err != nil {
 		applog.Infof("[handler] completeWithSuccess exec=%s completion policy failed: %v", execID, err)
 		h.completeWithFinalizationError(ctx, execID, taskID, err, output, tokensUsed, durationMs, completionOptions...)

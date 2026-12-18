@@ -38,6 +38,7 @@ func TestAutomaticGitPublication(t *testing.T) {
 			var sha string
 			github := &fakeGitHubIssueRuntimeProvider{publishBranchFn: func(_ context.Context, _ *GitHubRepoRef, r GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
 				require.Equal(t, sha, r.ExpectedHeadSHA, "publisher must guard the last published commit")
+				require.Equal(t, models.StatusRunning, read().Status)
 				calls++
 				if calls == 1 {
 					return nil, errors.New("offline")
@@ -53,91 +54,73 @@ func TestAutomaticGitPublication(t *testing.T) {
 			}, getPullRequestFn: func(_ context.Context, _ *GitHubRepoRef, n int) (*GitHubPullRequest, error) {
 				return &GitHubPullRequest{Number: n, State: "open", URL: p.RepoURL + "/pull/1", HeadRef: branch, HeadRepoFullName: "openvibely/openvibely", HeadSHA: sha}, nil
 			}}
-			ws.SetLLMService(&LLMService{githubIssueRuntime: github, taskPullRequestRepo: db.TaskPullRequests})
-			status := func(v models.TaskStatus) {
-				if v == models.StatusCompleted {
-					e := &models.Execution{TaskID: task.ID, Status: models.ExecCompleted, PromptSent: "test"}
-					check(db.Executions.Create(ctx, e))
-					check(db.Tasks.CompleteManagedGitRun(ctx, task.ID, e.ID))
-					return
+			ws.SetLLMService(&LLMService{execRepo: db.Executions, githubIssueRuntime: github, taskPullRequestRepo: db.TaskPullRequests})
+			run := func() error {
+				check(db.Tasks.UpdateStatus(ctx, task.ID, models.StatusRunning))
+				e := &models.Execution{TaskID: task.ID, Status: models.ExecRunning, PromptSent: "test"}
+				check(db.Executions.Create(ctx, e))
+				if err := ws.FinalizeGit(ctx, task.ID, e, nil); err != nil {
+					check(db.Executions.Complete(ctx, e.ID, models.ExecFailed, "", err.Error(), 0, 1))
+					check(db.Tasks.UpdateStatus(ctx, task.ID, models.StatusFailed))
+					return err
 				}
-				check(db.Tasks.UpdateStatus(ctx, task.ID, v))
+				_, err := db.Tasks.CompleteExecutionSuccess(ctx, e.ID, "done", 0, 1)
+				return err
 			}
 			if trigger == models.GitCompletion {
-				status(models.StatusCompleted)
-				ws.RunCompletedGit(ctx, task.ID, read().GitAutoRun, false)
-				if calls != 0 || created != 0 || read().GitAutoRun != "" {
-					t.Fatal("empty initial diff should finish without publication")
-				}
-				status(models.StatusRunning)
+				ws.llmSvc.githubIssueRuntime = nil // Empty branches need no publication credentials.
+				check(run())
+				ws.llmSvc.githubIssueRuntime = github
+				require.Zero(t, calls)
 			}
 			writeAndCommitTestFile(t, dir, "feature.txt", "content", "Add feature")
 			check(db.Tasks.UpdateStatus(ctx, task.ID, models.StatusCompleted))
-			if read().GitAutoRun != "" {
-				t.Fatal("manual status change queued publication")
-			}
-			status(models.StatusFailed)
-			ws.RunCompletedGit(ctx, task.ID, read().GitAutoRun, false)
-			status(models.StatusRunning)
-			status(models.StatusCompleted)
+			require.Empty(t, read().GitAutoRun)
 			if trigger == models.GitGoal {
-				ws.RunCompletedGit(ctx, task.ID, read().GitAutoRun, false)
-				if calls != 0 {
-					t.Fatal("published before goal")
-				}
+				check(run())
+				require.Zero(t, calls)
+				pending := read().GitAutoRun
+				require.NotEmpty(t, pending)
+				check(db.Tasks.UpdateStatus(ctx, task.ID, models.StatusRunning))
+				require.Empty(t, read().GitAutoRun)
+				check(run())
+				require.NotEmpty(t, read().GitAutoRun)
+				require.NotEqual(t, pending, read().GitAutoRun)
 				_, err = goals.MarkAchieved(ctx, task.ID, goal.GoalID, "verified")
 				check(err)
+				check(ws.ReconcileGoalAutoMerges(ctx))
+			} else {
+				require.Error(t, run())
 			}
+			require.Equal(t, models.StatusFailed, read().Status)
+			require.NotEmpty(t, read().GitAutoError)
 			check(ws.ReconcileGoalAutoMerges(ctx))
-			failed := read()
-			if failed.GitAutoError == "" || calls != 1 {
-				t.Fatalf("missing retry, calls=%d token=%s error=%s", calls, failed.GitAutoRun, failed.GitAutoError)
-			}
-			check(ws.ReconcileGoalAutoMerges(ctx))
-			if calls != 1 {
-				t.Fatal("repeated failed action")
-			}
-			ws.RetryGitPublication(ctx, failed)
-			ws.RetryGitPublication(ctx, failed)
-			if fresh := read(); fresh.GitAutoRun != "" || created != 1 || calls != 2 {
-				t.Fatalf("retry failed: %s %d %d", fresh.GitAutoError, created, calls)
-			}
-			status(models.StatusRunning)
-			status(models.StatusCompleted)
-			ws.RunCompletedGit(ctx, task.ID, read().GitAutoRun, false)
-			if calls != 2 {
-				t.Fatal("republished unchanged head")
-			}
-			status(models.StatusRunning)
+			require.Equal(t, 1, calls)
+			check(db.Tasks.UpdateStatus(ctx, task.ID, models.StatusRunning))
+			e := &models.Execution{TaskID: task.ID, Status: models.ExecRunning, PromptSent: "test"}
+			check(db.Executions.Create(ctx, e))
+			check(db.Tasks.BeginGitAction(ctx, task.ID, e.ID, "checkpoint", 1, 20, false))
+			check(ws.RecoverGitActions(ctx))
+			check(ws.RecoverGitActions(ctx))
+			require.Equal(t, models.StatusCompleted, read().Status)
+			require.Equal(t, 2, calls)
+			require.Equal(t, 1, created)
+			check(run())
+			require.Equal(t, 2, calls)
 			writeAndCommitTestFile(t, dir, "next.txt", "more", "Follow-up")
-			followup := &models.Execution{TaskID: task.ID, Status: models.ExecRunning, PromptSent: "follow-up", IsFollowup: true}
-			check(db.Executions.Create(ctx, followup))
-			_, err = db.Tasks.CompleteExecutionSuccess(ctx, followup.ID, "finished", 0, 20)
-			check(err)
-			if read().GitAutoRun != followup.ID {
-				t.Fatal("follow-up did not queue its execution")
-			}
-			ws.RunCompletedGit(ctx, task.ID, failed.GitAutoRun, false)
-			if calls != 2 {
-				t.Fatal("stale callback published newer changes")
-			}
 			published := sha
 			sha = strings.Repeat("a", 40)
-			ws.RunCompletedGit(ctx, task.ID, read().GitAutoRun, false)
+			require.ErrorIs(t, run(), errRemotePRChanged)
 			require.Equal(t, 2, calls)
 			require.Equal(t, errRemotePRChanged.Error(), read().GitAutoError)
 			sha = published
-			ws.RetryGitPublication(ctx, read())
-			if calls != 3 || created != 1 || read().GitAutoRun != "" {
-				t.Fatalf("failed to reuse PR %d %d %s", calls, created, read().GitAutoError)
-			}
-
-			status(models.StatusRunning)
+			check(run())
+			require.Equal(t, 3, calls)
+			require.Equal(t, 1, created)
 			runGitTest(t, dir, "revert", "--no-edit", "HEAD~2..HEAD")
 			runGitTest(t, dir, "diff", "--exit-code", task.MergeTargetBranch+"...HEAD")
 			reverted := strings.TrimSpace(string(runGitTest(t, dir, "rev-parse", "HEAD")))
-			status(models.StatusCompleted)
-			ws.RunCompletedGit(ctx, task.ID, read().GitAutoRun, false)
+			check(run())
 			if calls != 4 || created != 1 || sha != reverted || read().GitAutoRun != "" {
 				t.Fatalf("expected existing PR to receive the revert, pushes=%d PRs=%d head=%s want=%s", calls, created, sha, reverted)
 			}
@@ -168,7 +151,7 @@ func TestAutomaticGitPublicationRechecksManageAfterPush(t *testing.T) {
 	writeAndCommitTestFile(t, dir, "feature.txt", "content", "Add feature")
 	e := &models.Execution{TaskID: task.ID, Status: models.ExecCompleted, PromptSent: "test"}
 	require.NoError(t, db.Executions.Create(caller, e))
-	require.NoError(t, db.Tasks.CompleteManagedGitRun(caller, task.ID, e.ID))
+
 	pushed, created := false, false
 	github := &fakeGitHubIssueRuntimeProvider{
 		publishBranchFn: func(context.Context, *GitHubRepoRef, GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
@@ -181,8 +164,8 @@ func TestAutomaticGitPublicationRechecksManageAfterPush(t *testing.T) {
 			return nil, errors.New("unexpected PR creation")
 		},
 	}
-	ws.SetLLMService(&LLMService{githubIssueRuntime: github, taskPullRequestRepo: db.TaskPullRequests})
-	ws.RunCompletedGit(ctx, task.ID, e.ID, false)
+	ws.SetLLMService(&LLMService{execRepo: db.Executions, githubIssueRuntime: github, taskPullRequestRepo: db.TaskPullRequests})
+	require.Error(t, ws.FinalizeGit(ctx, task.ID, e, nil))
 	fresh, err := db.Tasks.GetByID(ctx, task.ID)
 	require.NoError(t, err)
 	require.True(t, pushed, fresh.GitAutoError)
@@ -216,7 +199,7 @@ func TestAutomaticGitPublicationForAuthenticatedSwarmParent(t *testing.T) {
 	result, err := db.Executions.GetLatestCompletedByTask(ctx, parent.ID)
 	require.NoError(t, err)
 	require.NotNil(t, result)
-	require.NoError(t, db.Tasks.CompleteManagedGitRun(ctx, parent.ID, result.ID))
+
 	created := false
 	github := &fakeGitHubIssueRuntimeProvider{
 		publishBranchFn: func(context.Context, *GitHubRepoRef, GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
@@ -230,11 +213,57 @@ func TestAutomaticGitPublicationForAuthenticatedSwarmParent(t *testing.T) {
 			return &GitHubPullRequest{Number: 1, State: "open", URL: p.RepoURL + "/pull/1", HeadRef: branch, HeadRepoFullName: "openvibely/openvibely", HeadSHA: sha}, nil
 		},
 	}
-	ws.SetLLMService(&LLMService{githubIssueRuntime: github, taskPullRequestRepo: db.TaskPullRequests})
-	ws.RunCompletedGit(ctx, parent.ID, "", false)
+	ws.SetLLMService(&LLMService{execRepo: db.Executions, githubIssueRuntime: github, taskPullRequestRepo: db.TaskPullRequests})
+	require.NoError(t, ws.FinalizeGit(ctx, parent.ID, result, nil))
+	require.NoError(t, db.Tasks.CompleteManagedGitRun(ctx, parent.ID, result.ID))
 	fresh, err := db.Tasks.GetByID(ctx, parent.ID)
 	require.NoError(t, err)
 	require.Empty(t, fresh.GitAutoError)
 	require.Empty(t, fresh.GitAutoRun)
 	require.True(t, created)
+}
+
+func TestScheduledGitAutoMergeFinalization(t *testing.T) {
+	for _, trigger := range []string{models.GitCompletion, models.GitGoal} {
+		t.Run(trigger, func(t *testing.T) {
+			ctx := t.Context()
+			db := teststores.New(t).Stores
+			p := &models.Project{Name: "Scheduled merge", RepoPath: createTestGitRepo(t)}
+			require.NoError(t, db.Projects.Create(ctx, p))
+			task := &models.Task{ProjectID: p.ID, Title: "Scheduled integration", Category: models.CategoryScheduled, Status: models.StatusRunning, Priority: 2, GitAutoAction: models.GitMerge, GitAutoTrigger: trigger, MergeTargetBranch: GetDefaultBranch(p.RepoPath)}
+			require.NoError(t, db.Tasks.Create(ctx, task))
+			ws := NewWorktreeService(db.Tasks, db.Projects, db.Settings)
+			goals := NewTaskGoalService(db.TaskGoals, db.Tasks, nil)
+			ws.SetTaskGoalService(goals)
+			goals.SetGoalAchievedHandler(ws.AutoMergeOnGoalAchieved)
+			dir, _, err := ws.SetupWorktree(ctx, task, p.RepoPath)
+			require.NoError(t, err)
+			writeAndCommitTestFile(t, dir, "scheduled.txt", "change", "Scheduled change")
+			goal, err := goals.SetGoal(ctx, task.ID, "Validate", GoalOptions{})
+			require.NoError(t, err)
+			e := &models.Execution{TaskID: task.ID, Status: models.ExecRunning, PromptSent: "update"}
+			require.NoError(t, db.Executions.Create(ctx, e))
+			merges := 0
+			ws.SetAutoMergeHandler(func(ctx context.Context, id, _, _ string) {
+				current, err := db.Tasks.GetByID(ctx, id)
+				require.NoError(t, err)
+				require.Equal(t, models.StatusRunning, current.Status)
+				merges++
+			})
+			require.NoError(t, ws.FinalizeGit(ctx, task.ID, e, nil))
+			require.NoError(t, db.Executions.Complete(ctx, e.ID, models.ExecCompleted, "done", "", 0, 1))
+			require.NoError(t, db.Tasks.CompleteManagedGitRun(ctx, task.ID, e.ID))
+			if trigger == models.GitGoal {
+				require.Zero(t, merges)
+				_, err = goals.MarkAchieved(ctx, task.ID, goal.GoalID, "checked")
+				require.NoError(t, err)
+			}
+			require.Equal(t, 1, merges)
+			current, err := db.Tasks.GetByID(ctx, task.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.StatusCompleted, current.Status, current.GitAutoError)
+			require.Equal(t, models.CategoryScheduled, current.Category)
+			require.Equal(t, models.MergeStatusMerged, current.MergeStatus)
+		})
+	}
 }

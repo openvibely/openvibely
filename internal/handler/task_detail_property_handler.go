@@ -27,7 +27,7 @@ func (h *Handler) UpdateTaskDetailProperty(c echo.Context) error {
 		return err
 	}
 	switch field {
-	case "git_auto_action", "git_auto_trigger", "merge_target_branch", "git_auto_retry", "auto_merge", "auto_merge_on_goal_achieved":
+	case "git_auto_action", "git_auto_trigger", "merge_target_branch", "auto_merge", "auto_merge_on_goal_achieved":
 		return render(c, http.StatusOK, pages.TaskAutoMergePanel(task))
 	case "prompt":
 		return render(c, http.StatusOK, pages.TaskPromptPanel(task))
@@ -47,7 +47,7 @@ func (a taskPropertyArgs) ref() TaskRef { return a.TaskRef }
 var actTaskProperty = defineAction("task.property", func(h *Handler, ctx context.Context, a taskPropertyArgs) (string, authz.Permission, error) {
 	id, permission, err := a.TaskRef.owner(h, ctx)
 	switch a.Field {
-	case "git_auto_action", "git_auto_trigger", "merge_target_branch", "git_auto_retry", "auto_merge", "auto_merge_on_goal_achieved":
+	case "git_auto_action", "git_auto_trigger", "merge_target_branch", "auto_merge", "auto_merge_on_goal_achieved":
 		permission = authz.Manage
 	}
 	return id, permission, err
@@ -58,12 +58,6 @@ var actTaskProperty = defineAction("task.property", func(h *Handler, ctx context
 	}
 	value := a.Value
 	switch a.Field {
-	case "git_auto_retry":
-		if h.worktreeSvc == nil || task.GitAutoError == "" {
-			return nil, statusErr(http.StatusConflict, "No failed publication to retry")
-		}
-		h.worktreeSvc.RetryGitPublication(ctx, task)
-		return h.loadTask(ctx, task.ID)
 	case "git_auto_action", "git_auto_trigger", "merge_target_branch":
 		switch a.Field {
 		case "git_auto_action":

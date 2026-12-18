@@ -1465,12 +1465,53 @@ func (r *TaskRepo) UpdateStatus(ctx context.Context, id string, status models.Ta
 	return r.updateStatus(ctx, id, status, "")
 }
 
+// BeginGitAction checkpoints successful model output before any external mutation.
+// A late goal may claim a completed task only for its own pending execution.
+func (r *TaskRepo) BeginGitAction(ctx context.Context, id, executionID, output string, tokens int, duration int64, deferred bool) error {
+	var event events.TaskEvent
+	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := authorizeSwarmWrite(ctx, tx, id); err != nil {
+			return err
+		}
+		err := tx.QueryRowContext(ctx, `UPDATE tasks SET status='running',git_auto_error='',updated_at=datetime('now')
+   WHERE id=? AND ((?=0 AND status IN ('running','queued') AND git_auto_run IN ('',?)) OR (?=1 AND status='completed' AND git_auto_run=?))
+   AND EXISTS (SELECT 1 FROM executions WHERE id=? AND task_id=tasks.id AND status IN ('running','completed'))
+   RETURNING project_id,title,category`, id, deferred, executionID, deferred, executionID, executionID).Scan(&event.ProjectID, &event.TaskName, &event.Category)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("task is no longer eligible for Git finalization")
+		}
+		if err != nil {
+			return err
+		}
+		// The status trigger invalidates older pending goals on every new run.
+		if _, err = tx.ExecContext(ctx, `UPDATE tasks SET git_auto_run=? WHERE id=?`, executionID, id); err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE executions SET tokens_used=?,duration_ms=? WHERE id=? AND status='running'`, tokens, duration, executionID); err != nil {
+			return err
+		}
+		if output != "" {
+			return finalizeDisplayOutput(ctx, tx, executionID, output)
+		}
+		return nil
+	})
+	if err == nil {
+		r.invalidateBoard(ctx, id)
+		if deferred && r.broadcaster != nil {
+			event.Type, event.TaskID = events.TaskStatusChanged, id
+			event.OldStatus, event.Status = string(models.StatusCompleted), string(models.StatusRunning)
+			r.broadcaster.Publish(event)
+		}
+	}
+	return err
+}
+
 func (r *TaskRepo) CompleteManagedGitRun(ctx context.Context, id, executionID string) error {
 	return r.updateStatus(ctx, id, models.StatusCompleted, executionID)
 }
 
-func queueGitPublication(ctx context.Context, tx sqlExecutor, task *models.Task, executionID string) error {
-	if executionID == "" || task.GitAutoAction != models.GitCreatePR || persistence.IsAutomationTaskCreatedVia(task.CreatedVia) {
+func queueDeferredGoalGit(ctx context.Context, tx sqlExecutor, task *models.Task, executionID string) error {
+	if task.GitAutoTrigger != models.GitGoal || task.GitAutoRun != "" || executionID == "" || (task.GitAutoAction != models.GitCreatePR && !task.AutoMergeOnGoalAchieved) || persistence.IsAutomationTaskCreatedVia(task.CreatedVia) {
 		return nil
 	}
 	_, err := tx.ExecContext(ctx, `UPDATE tasks SET git_auto_run=?,git_auto_error='' WHERE id=? AND status='completed'
@@ -1514,7 +1555,7 @@ func (r *TaskRepo) updateStatus(ctx context.Context, id string, status models.Ta
 				return fmt.Errorf("cancelling reserved task execution: %w", err)
 			}
 		}
-		if err := queueGitPublication(ctx, exec, task, executionID); err != nil {
+		if err := queueDeferredGoalGit(ctx, exec, task, executionID); err != nil {
 			return err
 		}
 		return auditSwarmWrite(ctx, exec, id, "swarm.status_updated")
@@ -3864,7 +3905,7 @@ func (r *TaskRepo) CompleteExecutionSuccess(ctx context.Context, executionID, ou
 		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET status = 'completed', category = ?, display_order = ?, updated_at = datetime('now'), completed_at = CASE WHEN category = 'active' THEN datetime('now') ELSE completed_at END WHERE id = ?`, category, order, task.ID); err != nil {
 			return err
 		}
-		if err := queueGitPublication(ctx, tx, task, executionID); err != nil {
+		if err := queueDeferredGoalGit(ctx, tx, task, executionID); err != nil {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE executions SET status = 'cancelled', error_message = 'Task left the reserved running lane', completed_at = datetime('now') WHERE task_id = ? AND status = 'queued' AND is_followup = 0 AND dispatch_id IS NULL`, task.ID)

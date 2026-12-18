@@ -442,11 +442,7 @@ func automationCompiledGitHubIssueTaskPrompt(candidate models.AutomationDraftCan
 	prompt := automationCompiledTaskPrompt(candidate, node)
 	if pullRequest := customAutomationTargetByRole(candidate, node.Key, "open_pull_request"); pullRequest != nil {
 		instructions, _ := pullRequest.Config["instructions"].(string)
-		base, _ := pullRequest.Config["base"].(string)
-		draft, _ := pullRequest.Config["draft"].(bool)
-		prompt += "\n\nPull request handoff:\n" + strings.TrimSpace(instructions) +
-			"\nAfter the implementation and validation are complete, call github_open_pull_request exactly once for this task and its source issue. Use base \"" + strings.TrimSpace(base) + "\" and draft=" + fmt.Sprintf("%t", draft) +
-			". Opening a PR requests human review; it must not approve, merge, release, or deploy anything."
+		prompt += gitHubPublicationHandoff(instructions)
 	}
 	return prompt
 }
@@ -466,4 +462,8 @@ func findDraftNode(candidate models.AutomationDraftCandidate, key string) (model
 		}
 	}
 	return models.AutomationDraftNode{}, false
+}
+
+func gitHubPublicationHandoff(instructions string) string {
+	return "\n\nPull request handoff:\n" + strings.TrimSpace(instructions) + "\nReport changes and validation results. OpenVibely publishes the PR automatically. Leave publication to OpenVibely and review and merge to humans."
 }

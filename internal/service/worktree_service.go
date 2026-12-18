@@ -3003,7 +3003,7 @@ func (ws *WorktreeService) validateAutomaticMerge(ctx context.Context, taskID st
 		return errAutomaticMergeNotNeeded
 	}
 	if trigger.goalTriggered {
-		if fresh.Status != models.StatusCompleted || fresh.AutoMerge || !fresh.AutoMergeOnGoalAchieved || ws.taskGoalSvc == nil {
+		if (fresh.Status != models.StatusCompleted && !(fresh.Status == models.StatusRunning && trigger.executionID != "" && fresh.GitAutoRun == trigger.executionID)) || fresh.AutoMerge || !fresh.AutoMergeOnGoalAchieved || ws.taskGoalSvc == nil {
 			return errAutomaticMergeNotNeeded
 		}
 		goal, goalErr := ws.taskGoalSvc.GetGoal(ctx, taskID)
@@ -3061,55 +3061,62 @@ func (ws *WorktreeService) recoverAutomaticMergeConflict(ctx context.Context, ta
 	return true
 }
 
-func (ws *WorktreeService) autoMergeTask(ctx context.Context, taskID string, trigger automaticMergeTrigger) {
+func (ws *WorktreeService) autoMergeTask(ctx context.Context, taskID string, trigger automaticMergeTrigger) error {
 	if ws.taskRepo == nil {
-		return
+		return nil
 	}
 	current, loadErr := ws.taskRepo.GetByID(ctx, taskID)
 	if loadErr != nil || current == nil {
-		return
+		return errors.New("Cannot load the task for automatic merge.")
+	}
+	if trigger.executionID != "" && current.GitAutoRun != "" && current.GitAutoRun != trigger.executionID {
+		return errAutomaticMergeNotNeeded
+	}
+	if trigger.goalTriggered && trigger.executionID == "" && current.GitAutoRun != "" {
+		ws.finishDeferredGit(ctx, current)
+		return nil
 	}
 	if current.GitAutoAction == models.GitCreatePR {
-		if trigger.goalTriggered && current.GitAutoTrigger == models.GitGoal {
-			ws.publishCompleted(ctx, current, false)
-		}
-		return
+		return nil
 	}
 	// An unrelated event must not take the repository lease from the configured trigger.
 	if trigger.goalTriggered {
 		if current.AutoMerge || !current.AutoMergeOnGoalAchieved {
-			return
+			return nil
 		}
 	} else if !current.AutoMerge {
-		return
+		return nil
 	}
 	if ok, err := ws.standaloneGit(ctx, current); err != nil || !ok {
-		return
+		return err
 	}
 	if ws.gitWorker != nil {
 		ctx, loadErr = ws.gitWorker.executionPrincipalContext(ctx, *current, trigger.executionID)
 		if loadErr != nil {
-			return
+			return loadErr
 		}
 	}
 	if ws.llmSvc != nil && ws.llmSvc.gitCredentials != nil {
 		var err error
-		ctx, err = ws.llmSvc.gitCredentials.TaskGitContext(ctx, taskID, "")
+		ctx, err = ws.llmSvc.gitCredentials.TaskGitContext(ctx, taskID, trigger.executionID)
 		if err != nil {
 			applog.Infof("[worktree] auto-merge identity unavailable for task %s", taskID)
-			return
+			return err
 		}
 	}
 	if ws.taskRepo == nil || ws.projectRepo == nil {
-		return
+		return nil
 	}
 	task, err := ws.taskRepo.GetByID(ctx, taskID)
-	if err != nil || task == nil || (task.MergeStatus == models.MergeStatusMerged && task.WorktreePath == "" && task.WorktreeBranch == "") {
-		return
+	if err != nil || task == nil {
+		return errors.New("Cannot refresh task for automatic merge.")
+	}
+	if task.MergeStatus == models.MergeStatusMerged && task.WorktreePath == "" && task.WorktreeBranch == "" {
+		return nil
 	}
 	project, err := ws.projectRepo.GetByID(ctx, task.ProjectID)
 	if err != nil || project == nil || strings.TrimSpace(project.RepoPath) == "" {
-		return
+		return errors.New("Check the project repository path.")
 	}
 	repoDir := project.RepoPath
 	validate := func() error {
@@ -3124,29 +3131,31 @@ func (ws *WorktreeService) autoMergeTask(ctx context.Context, taskID string, tri
 		applog.Infof("[worktree] resuming active auto-merge conflict for task %s after %s", task.ID, triggerName)
 		if ws.recoverAutomaticMergeConflict(ctx, task, repoDir, project, trigger) {
 			ws.reconcileVerifiedMergedTask(ctx, taskID, project.ID, repoDir)
+			return nil
 		}
-		return
+		return errors.New("Resolve the active merge conflict before retrying.")
 	}
 	applog.Infof("[worktree] auto-merging task %s after %s: %s -> %s", task.ID, triggerName, task.WorktreeBranch, task.MergeTargetBranch)
 	result, mergeErr := ws.MergeBranchValidated(ctx, task, repoDir, "merge", validate)
 	if errors.Is(mergeErr, errAutomaticBranchAlreadyMerged) {
 		// An unchanged or externally merged branch needs no app merge.
 		// Leave its status alone; periodic cleanup can reclaim the worktree.
-		return
+		return nil
 	}
 	if mergeErr != nil {
 		if !errors.Is(mergeErr, errAutomaticMergeNotNeeded) && !errors.Is(mergeErr, ErrMergeInProgress) {
 			applog.Infof("[worktree] auto-merge failed for task %s after %s: %v", task.ID, triggerName, mergeErr)
 		}
-		return
+		return mergeErr
 	}
-	if !result.Success && len(result.ConflictFiles) > 0 {
+	if !result.Success {
 		applog.Infof("[worktree] auto-merge has conflicts for task %s, attempting AI resolution", task.ID)
-		if !ws.recoverAutomaticMergeConflict(ctx, task, repoDir, project, trigger) {
-			return
+		if len(result.ConflictFiles) == 0 || !ws.recoverAutomaticMergeConflict(ctx, task, repoDir, project, trigger) {
+			return errors.New("Automatic merge failed. Check the target branch and resolve conflicts.")
 		}
 	}
 	ws.reconcileVerifiedMergedTask(ctx, taskID, project.ID, repoDir)
+	return nil
 }
 
 func (ws *WorktreeService) reconcileVerifiedMergedTask(ctx context.Context, taskID, projectID, repoDir string) {
@@ -3301,7 +3310,7 @@ func (ws *WorktreeService) ReconcileGoalAutoMerges(ctx context.Context) error {
 			return err
 		}
 		if tasks[i].GitAutoRun != "" {
-			ws.publishCompleted(ctx, &tasks[i], false)
+			ws.finishDeferredGit(ctx, &tasks[i])
 		} else if tasks[i].Status == models.StatusCompleted && tasks[i].AutoMergeOnGoalAchieved {
 			ws.ReconcileGoalAutoMerge(ctx, tasks[i].ID)
 		}

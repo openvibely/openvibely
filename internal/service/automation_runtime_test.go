@@ -2774,9 +2774,9 @@ func TestAutomationRuntimeGitHubIssueInboxAndPRProvenance(t *testing.T) {
 	require.NotNil(t, implementationTask)
 	require.Equal(t, persistence.AutomationCompilerTaskCreatedVia(fixture.definition.Automation.ID, implementationNode.NodeKey), implementationTask.CreatedVia,
 		"issue-specific Automation Tasks need a durable origin marker after graph replacement deletes projection")
-	require.True(t, implementationTask.AutoMerge, "GitHub inbox create_task must persist advertised auto_merge")
-	require.True(t, implementationTask.AutoMergeOnGoalAchieved, "GitHub inbox create_task must persist advertised auto_merge_on_goal_achieved")
-	require.Equal(t, "release/next", implementationTask.MergeTargetBranch, "GitHub inbox create_task must persist advertised merge_target_branch")
+	require.Equal(t, models.GitCreatePR, implementationTask.GitAutoAction)
+	require.Equal(t, models.GitCompletion, implementationTask.GitAutoTrigger)
+	require.Empty(t, implementationTask.MergeTargetBranch, "the workflow base takes precedence over model-supplied settings")
 	require.Contains(t, firstOutput, implementationTask.ID)
 	implementationContext, err := fixture.repo.ContextForTask(ctx, fixture.project.ID, implementationTask.ID)
 	require.NoError(t, err)
@@ -2798,9 +2798,9 @@ func TestAutomationRuntimeGitHubIssueInboxAndPRProvenance(t *testing.T) {
 	reusedTask, err := fixture.taskRepo.GetByID(ctx, implementationTask.ID)
 	require.NoError(t, err)
 	require.NotNil(t, reusedTask)
-	require.True(t, reusedTask.AutoMerge, "duplicate GitHub issue create_task must not rewrite canonical auto_merge")
-	require.True(t, reusedTask.AutoMergeOnGoalAchieved, "duplicate GitHub issue create_task must not rewrite canonical auto_merge_on_goal_achieved")
-	require.Equal(t, "release/next", reusedTask.MergeTargetBranch, "duplicate GitHub issue create_task must not rewrite canonical merge_target_branch")
+	require.Equal(t, models.GitCreatePR, reusedTask.GitAutoAction)
+	require.Equal(t, models.GitCompletion, reusedTask.GitAutoTrigger)
+	require.Empty(t, reusedTask.MergeTargetBranch, "the workflow base takes precedence over model-supplied settings")
 	afterDuplicateTasks, err := fixture.taskRepo.ListByProject(ctx, fixture.project.ID, "")
 	require.NoError(t, err)
 	require.Len(t, afterDuplicateTasks, len(beforeTasks)+3, "one issue work item must have at most one implementation task")
@@ -2956,6 +2956,107 @@ func newAutomationGitHubIssueCausalContext(t *testing.T, fixture automationRunti
 		InvocationID: invocationID, NodeID: sourceNode.ID}
 	causalCtx := WithAutomationContext(ctx, models.AutomationContext{ProjectID: fixture.project.ID, Bindings: []models.AutomationBinding{binding}})
 	return withAutomationExecution(causalCtx, task.ID, execution.ID)
+}
+
+func TestAutomaticGitPublicationForGitHubSDLC(t *testing.T) {
+	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterGitHubSDLC)
+	ctx := context.Background()
+	projectRepo := fixture.stores.Projects
+	fixture.project.RepoURL = "https://github.com/example/runtime.git"
+	fixture.project.RepoPath = createTestGitRepo(t)
+	require.NoError(t, projectRepo.Update(ctx, &fixture.project))
+	runGitTest(t, fixture.project.RepoPath, "branch", "release")
+	prNode := automationNodeByKey(t, fixture.definition, "open_pr")
+	require.NoError(t, fixture.stores.Fixtures.SetAutomationNodeConfig(ctx, prNode.ID, `{"base":"release","draft":true,"instructions":"Summarize compatibility checks."}`))
+	provider := &fakeGitHubIssueRuntimeProvider{
+		resolveRepoFn: func(context.Context, string, string) (*GitHubRepoRef, error) {
+			return &GitHubRepoRef{Owner: "example", Name: "runtime", FullName: "example/runtime", HTMLURL: "https://github.com/example/runtime"}, nil
+		},
+		listMyIssuesFn: func(context.Context, *GitHubRepoRef) (*GitHubAuthenticatedUser, []GitHubIssue, error) {
+			return &GitHubAuthenticatedUser{Login: "dev"}, []GitHubIssue{{Number: 42, Title: "Replace-safe issue", State: "open"}}, nil
+		},
+		createPRFn: func(_ context.Context, repo *GitHubRepoRef, req GitHubCreatePullRequestRequest) (*GitHubPullRequest, error) {
+			require.Equal(t, "release", req.Base)
+			require.True(t, req.Draft)
+			require.Contains(t, req.Body, "Closes https://github.com/example/runtime/issues/42")
+			return &GitHubPullRequest{Number: 77, URL: "https://github.com/example/runtime/pull/77", State: "open", HeadRef: req.Head, HeadRepoFullName: repo.FullName, HeadSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, nil
+		}}
+	opts := githubIssueRuntimeOptions{ProjectID: fixture.project.ID, ProjectRepo: projectRepo, TaskRepo: fixture.taskRepo,
+		TaskPullRequestRepo: fixture.stores.TaskPullRequests, AutomationRepo: fixture.repo, GitHub: provider}
+	handlers := buildGitHubIssueRuntimeHandlers(opts)
+	execution := models.Execution{TaskID: fixture.task.ID, Status: models.ExecRunning, PromptSent: "github inbox"}
+	require.NoError(t, fixture.stores.Executions.Create(ctx, &execution))
+	invocation, _, err := fixture.repo.ClaimScheduledOccurrence(ctx, fixture.schedule, time.Now().UTC(), fixture.schedule.ComputeNextRun(time.Now().UTC()))
+	require.NoError(t, err)
+	devInbox := automationNodeByKey(t, fixture.definition, "dev_inbox")
+	inboxBinding := models.AutomationBinding{AutomationID: fixture.definition.Automation.ID, VersionID: fixture.definition.Version.ID, InvocationID: invocation.ID, NodeID: devInbox.ID}
+	inboxCtx := WithAutomationContext(ctx, models.AutomationContext{ProjectID: fixture.project.ID, Bindings: []models.AutomationBinding{inboxBinding}})
+	inboxCtx = withAutomationExecution(inboxCtx, fixture.task.ID, execution.ID)
+	_, err = handlers["github_list_my_assigned_issues"](inboxCtx, json.RawMessage(`{}`))
+	require.NoError(t, err)
+	workerSvc := newTestWorkerService(t)
+	llmSvc := &LLMService{automationRepo: fixture.repo, githubIssueRuntime: provider, projectRepo: projectRepo,
+		taskRepo: fixture.taskRepo, taskSvc: NewTaskService(fixture.taskRepo, nil, workerSvc)}
+	createRuntime := llmSvc.taskControlRuntimeTools(fixture.task)
+	createOutput, handled, isErr, err := createRuntime.Executor(inboxCtx, "create_task", json.RawMessage(`{
+		"title":"Implement issue 42 after graph replacement","prompt":"implement issue 42","category":"backlog",
+		"source_github_issue_number":42
+	}`))
+	require.NoError(t, err)
+	require.True(t, handled)
+	require.False(t, isErr)
+	implementationTask, err := fixture.taskRepo.GetByProjectAndTitle(ctx, fixture.project.ID, "Implement issue 42 after graph replacement")
+	require.NoError(t, err)
+	require.NotNil(t, implementationTask)
+	require.Contains(t, createOutput, implementationTask.ID)
+	select {
+	case <-workerSvc.Submitted():
+	case <-time.After(time.Second):
+		t.Fatal("approved GitHub issue task was not submitted")
+	}
+	require.Equal(t, models.GitCreatePR, implementationTask.GitAutoAction)
+	require.NotContains(t, implementationTask.Prompt, "github_open_pull_request")
+	require.Equal(t, "release", implementationTask.MergeTargetBranch)
+	require.Contains(t, implementationTask.Prompt, "Summarize compatibility checks.")
+	require.NoError(t, fixture.taskRepo.UpdateStatus(ctx, implementationTask.ID, models.StatusRunning))
+	ws := NewWorktreeService(fixture.taskRepo, projectRepo, fixture.stores.Settings)
+	llmSvc.taskPullRequestRepo = fixture.stores.TaskPullRequests
+	ws.SetLLMService(llmSvc)
+	dir, _, err := ws.SetupWorktree(ctx, implementationTask, fixture.project.RepoPath)
+	require.NoError(t, err)
+	writeAndCommitTestFile(t, dir, "file.txt", "test", "Fix issue")
+	provider.publishBranchFn = func(ctx context.Context, _ *GitHubRepoRef, req GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
+		current, err := fixture.taskRepo.GetByID(ctx, implementationTask.ID)
+		require.NoError(t, err)
+		require.Equal(t, models.StatusRunning, current.Status)
+		return &GitHubPublishBranchResult{HeadSHA: strings.Repeat("a", 40)}, nil
+	}
+	e := &models.Execution{TaskID: implementationTask.ID, Status: models.ExecRunning, PromptSent: "implement"}
+	require.NoError(t, fixture.stores.Executions.Create(ctx, e))
+	require.NoError(t, ws.FinalizeGit(ctx, implementationTask.ID, e, nil))
+	record, err := fixture.stores.TaskPullRequests.GetByTaskID(ctx, implementationTask.ID)
+	require.NoError(t, err)
+	require.NotNil(t, record)
+	require.Equal(t, 77, record.PRNumber)
+	require.Equal(t, 42, *record.IssueNumber)
+
+	// A subsequent implementation must respect a teammate's GitHub edit.
+	_, err = fixture.taskRepo.CompleteExecutionSuccess(ctx, e.ID, "done", 0, 1)
+	require.NoError(t, err)
+	require.NoError(t, fixture.taskRepo.UpdateStatus(ctx, implementationTask.ID, models.StatusRunning))
+	followup := &models.Execution{TaskID: implementationTask.ID, Status: models.ExecRunning, PromptSent: "follow-up"}
+	require.NoError(t, fixture.stores.Executions.Create(ctx, followup))
+	writeAndCommitTestFile(t, dir, "next.txt", "follow-up", "Update implementation")
+	fresh, err := fixture.taskRepo.GetByID(ctx, implementationTask.ID)
+	require.NoError(t, err)
+	provider.getPullRequestFn = func(context.Context, *GitHubRepoRef, int) (*GitHubPullRequest, error) {
+		return &GitHubPullRequest{Number: 77, URL: record.PRURL, State: "open", HeadRef: fresh.WorktreeBranch, HeadRepoFullName: "example/runtime", HeadSHA: strings.Repeat("b", 40)}, nil
+	}
+	provider.publishBranchFn = func(context.Context, *GitHubRepoRef, GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
+		t.Fatal("unexpected update to externally changed PR")
+		return nil, nil
+	}
+	require.ErrorIs(t, ws.FinalizeGit(ctx, implementationTask.ID, followup, nil), errRemotePRChanged)
 }
 
 func TestAutomationGitHubPRPublicationUsesDurableTaskProvenanceAfterGraphReplacement(t *testing.T) {
