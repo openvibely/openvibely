@@ -1947,7 +1947,8 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 	// and cleanup writers have left the shared repository mutation boundary.
 	// Card/manual actions gate on this status and cannot enter finalization early.
 	var statusErr error
-	if managedWorktree && completedExecution && finalizedTaskOutput.CommitError == nil && task.GitAutoAction == models.GitCreatePR {
+	// Completion reads the current Git settings in the status transaction.
+	if managedWorktree && completedExecution && finalizedTaskOutput.CommitError == nil {
 		statusErr = s.taskRepo.CompleteManagedGitRun(finalizeCtx, task.ID, exec.ID)
 	} else {
 		statusErr = s.taskRepo.UpdateStatus(finalizeCtx, task.ID, models.StatusCompleted)
