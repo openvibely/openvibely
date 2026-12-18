@@ -264,5 +264,8 @@ func TestBrowserFunctional_SupersededCachedRefreshCannotSwap(t *testing.T) {
  assert(await first==='AbortError','superseded refresh completed');
  assert(root().dataset.taskId==='newer' && location.pathname==='/tasks/newer','late replacement');
  assert(!document.querySelector('[data-thread-cached-preview]'),'stale overlay');
+ const back=nav('fast');
+ assert(document.querySelector('[data-thread-cached-preview]')?.innerText.includes('Saved answer'),'interrupted return lost preview');
+ await back;
  await report('pass');`)
 }

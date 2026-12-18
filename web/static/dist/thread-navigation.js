@@ -484,8 +484,9 @@
         if (!view?.dataset.projectId || view.dataset.taskId !== slot.dataset.taskPaneSlot || invalidatedViews.has(view)) return;
         const threadKey = cache.threadKey(view.dataset.projectId, view.dataset.taskId);
         const id = 'pane:' + threadKey;
-        entries.delete(id);
         const messages = view.querySelector('[data-chat-transcript]');
+        if (messages?.hasAttribute('data-transcript-hydrating')) return;
+        entries.delete(id);
         const preview = captureViewport(messages);
         if (!preview) return;
         const bounds = slot.getBoundingClientRect(), rect = messages.getBoundingClientRect();
@@ -497,17 +498,20 @@
         entries.set(id, {threadKey, preview, html: '', sources: [], time: Date.now(), bytes: preview.bytes});
         forgetExpired();
     }
+    if (cache) window.saveTaskPanePreview = savePanePreview;
     window.showTaskPanePreview = function (slot, ref) {
         if (!cache) return;
         const id = 'pane:' + cache.threadKey(ref.project_id, ref.task_id);
         if (!entries.has(id)) return;
         forgetExpired();
-        const snapshot = entries.get(id)?.preview;
+        const entry = entries.get(id);
+        const snapshot = entry?.preview;
         if (!snapshot) return;
-        entries.delete(id);
         const bounds = slot.getBoundingClientRect();
         if (Math.abs(bounds.width - snapshot.slotWidth) > 1 || window.innerHeight !== snapshot.windowHeight) return;
-        const frame = snapshot.frame;
+        // A second shortcut can tear down this pane before its fetch finishes.
+        // Keep the saved frame intact until we can capture a replacement.
+        const frame = snapshot.frame.cloneNode(true);
         frame.inert = true;
         frame.setAttribute('aria-hidden', 'true');
         frame.setAttribute('data-task-pane-preview', '');
@@ -532,6 +536,7 @@
         if (ticks) ticks.scrollTop = rail.scrollTop;
         return {
             paint: previewPaint(),
+            discard() { if (entries.get(id) === entry) entries.delete(id); },
             handoff() {
                 const messages = slot.querySelector('[data-chat-transcript][data-transcript-hydrating]');
                 if (messages && !slot.hidden) {
@@ -545,6 +550,9 @@
         const thread = transcript(main);
         if (!id || !thread || invalidatedViews.has(thread)) return;
         if (thread.querySelector('[data-prompt-history]')) { entries.delete(id); return; }
+        // A half-rendered shell has no usable viewport. Keep the last complete
+        // snapshot when another navigation interrupts restoration.
+        if (entries.get(id)?.preview && thread.querySelector('[data-chat-transcript][data-transcript-hydrating]')) return;
         // Attachment selections and unresolved input controls have independent
         // lifetimes. Let their normal server/draft restoration handle navigation.
         if (Array.from(main.querySelectorAll('input[type="file"]')).some(input => input.files?.length)) return;
