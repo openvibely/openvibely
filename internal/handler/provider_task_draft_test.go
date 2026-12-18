@@ -81,6 +81,8 @@ func TestTaskDraftRetiredAccountInChrome(t *testing.T) {
  assert(document.getElementById('task-message-input').value==='Keep my Work draft','lost draft text');
  assert(picker.parentElement.querySelector('li[data-value="default"]').dataset.pickerEffectiveId==='` + projectDefault + `','hidden project default replaced by global default');
  assert(input.value!=='` + personal + `','selected Personal');
+ // Keep startup's destination refresh out of the controlled model lookups below.
+ await wait(()=>form.dataset.destinationCatalogPending==='false' && !picker.disabled);
  let refreshed=0;const original=window.ovModelPicker.taskCatalogOptions;
  window.ovModelPicker.taskCatalogOptions=async(...args)=>{refreshed++;return original(...args)};
  form.dispatchEvent(new Event('composer-destination-catalog-updated'));
@@ -209,7 +211,7 @@ func TestTaskDraftRestoredDuringFailedModelRefreshInChrome(t *testing.T) {
   document.body.dispatchEvent(new Event('htmx:historyRestore'));
   assert(input.value===model && send.disabled,'draft was not restored during the refresh');
   finishLookup(Error('unavailable'));
-  await wait(()=>!picker.disabled);
+  await wait(()=>!picker.disabled && form.dataset.destinationCatalogPending==='false' && form.dataset.modelCatalogPending!=='true');
   assert(input.value===model && picker.dataset.currentValue===model && details.dataset.value===model,'failed refresh replaced the restored model');
   const option=Array.from(picker.parentElement.querySelectorAll('li[data-value]')).find(item=>item.dataset.value===model);
   const label=available ? option.dataset.pickerDisplayName : 'Saved model unavailable — choose a model';
@@ -644,6 +646,7 @@ func TestTaskDraftProjectDestinationModelInChrome(t *testing.T) {
  window.ovModelPicker.taskCatalogOptions=read;
  p.form.dispatchEvent(new Event('composer-destination-catalog-updated'));
  await wait(()=>dest.value===project && !p.disabled && window.ovModelPicker.modelKey(p,'default')==='`+target.ID+`:`+target.Model+`');
+ await wait(()=>p.form.dataset.destinationCatalogPending==='false' && p.form.dataset.modelCatalogPending!=='true' && p.form.dataset.destinationAttachmentsPending!=='true');
  assert(!send.disabled,'Send still disabled after recovery');
  const data=new FormData(p.form);
  assert(data.get('agent_id')===(manual?'`+manual.ID+`':'`+target.ID+`'),'wrong destination model '+data.get('agent_id'));

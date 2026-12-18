@@ -484,7 +484,8 @@ func TestTaskModelPreferenceFailedSaveSendInChrome(t *testing.T) {
  p.click();document.querySelector('.ov-mp-fast-toggle').click();window.ovModelPicker.close();
  await wait(()=>!!release);
  await htmx.ajax('GET','/tasks/`+task.ID+`?project_id=default',{target:'#main-content',swap:'innerHTML'});
- await wait(()=>picker()!==p && picker()?._ovModelState);
+ // The picker initializes before HTMX binds submit on the swapped form.
+ await wait(()=>picker()!==p && picker()?._ovModelState && !picker().closest('.htmx-settling'));
  const q=picker();await q._ovModelState.ready;
  assert(q.dataset.currentValue===value,'pending lost');
  release();await wait(()=>q._ovModelState.failedSave);
