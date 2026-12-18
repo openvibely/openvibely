@@ -8,6 +8,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/remoteid"
+	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/internal/taskmention"
 )
 
@@ -15,6 +16,24 @@ import (
 // Resolve every distinct ID on the owning server. Don't disclose foreign titles.
 func (h *Handler) canonicalTaskMentions(ctx context.Context, projectID, message string) (string, error) {
 	return h.resolveTaskMentions(ctx, projectID, message, "")
+}
+
+// Preflight on the execution host. Only that host knows its saved peer IDs.
+type mentionCheck struct {
+	ProjectID, IncomingID string
+	Message               string `remote:"raw"`
+}
+
+func init() {
+	registerAction("task.check_mentions", func(h *Handler, ctx context.Context, a mentionCheck) (string, authz.Permission, error) {
+		if _, remote := remoteid.ServerOf(a.ProjectID); remote {
+			return "", "", authz.ErrDenied
+		}
+		return editProject(h, ctx, a.ProjectID)
+	}, func(h *Handler, ctx context.Context, a mentionCheck) (bool, error) {
+		_, err := h.resolveTaskMentions(ctx, a.ProjectID, a.Message, a.IncomingID)
+		return err == nil, err
+	})
 }
 
 // During a move the incoming task keeps its ID but has not been imported yet.
@@ -26,6 +45,20 @@ func (h *Handler) resolveTaskMentions(ctx context.Context, projectID, message, i
 	if bad {
 		return "", statusErr(http.StatusBadRequest, "Invalid task reference")
 	}
+	if _, remote := remoteid.ServerOf(projectID); remote {
+		for _, part := range parts {
+			if part.Project != "" {
+				var valid bool
+				_, err := h.remoteAct(ctx, projectID, "task.check_mentions", mentionCheck{projectID, incomingID, message}, &valid)
+				if err != nil || !valid {
+					return "", statusErr(http.StatusBadRequest, "Remote task unavailable in this project")
+				}
+				return message, nil
+			}
+		}
+	}
+	// A message can reference up to 100 tasks. Load the reachable copies once per message.
+	ctx = withProjectLookups(ctx)
 	links := make(map[string]string)
 	var b strings.Builder
 	for _, p := range parts {
@@ -33,15 +66,40 @@ func (h *Handler) resolveTaskMentions(ctx context.Context, projectID, message, i
 			b.WriteString(p.Text)
 			continue
 		}
-		if _, ok := links[p.ID]; !ok {
+		key := p.Project + "/" + p.ID
+		if _, ok := links[key]; !ok {
 			if len(links) >= 100 {
 				return "", statusErr(http.StatusBadRequest, "Too many distinct task references")
 			}
-			if _, remote := remoteid.ServerOf(p.ID); projectID == "" || remote {
+			if projectID == "" {
 				return "", statusErr(http.StatusBadRequest, "Task unavailable in this project")
 			}
-			if p.ID == incomingID {
-				links[p.ID] = taskmention.Link(p.Text, p.ID)
+			if _, remote := remoteid.ServerOf(p.ID); remote || p.Project != "" {
+				// Project IDs travel between machines. Resolve the alias on this host,
+				// never on the browser's behalf using an arbitrary machine name.
+				id := p.ID
+				if !remote {
+					for _, copyID := range h.taskPeerProjects(ctx, projectID) {
+						server, raw, _ := remoteid.Split(copyID)
+						if raw == p.Project {
+							if id != p.ID {
+								return "", statusErr(http.StatusBadRequest, "Remote task unavailable in this project")
+							}
+							id = remoteid.ID(server, p.ID)
+						}
+					}
+				}
+				task, err := h.peerTask(ctx, projectID, id)
+				if err != nil {
+					return "", statusErr(http.StatusBadRequest, "Remote task unavailable in this project")
+				}
+				_, origin, _ := remoteid.Split(task.ProjectID)
+				if p.Project != "" && p.Project != origin {
+					return "", statusErr(http.StatusBadRequest, "Remote task unavailable in this project")
+				}
+				links[key] = taskmention.Link(task.Title, origin+"/"+id)
+			} else if p.ID == incomingID {
+				links[key] = taskmention.Link(p.Text, p.ID)
 			} else {
 				id := p.ID
 				if server, remote := remoteid.ServerOf(projectID); remote {
@@ -51,10 +109,10 @@ func (h *Handler) resolveTaskMentions(ctx context.Context, projectID, message, i
 				if err != nil || task == nil || task.ProjectID != projectID || task.Category == models.CategoryPageChat || task.Category == models.CategoryChat {
 					return "", statusErr(http.StatusBadRequest, "Task unavailable in this project")
 				}
-				links[p.ID] = taskmention.Link(task.Title, p.ID)
+				links[key] = taskmention.Link(task.Title, p.ID)
 			}
 		}
-		b.WriteString(links[p.ID])
+		b.WriteString(links[key])
 	}
 	return b.String(), nil
 }

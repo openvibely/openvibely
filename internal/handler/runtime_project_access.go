@@ -11,6 +11,7 @@ import (
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
@@ -124,6 +125,13 @@ func (h *Handler) requireProjectRuntimeAction(ctx context.Context, projectID, na
 	// "current" and title resolution are performed by the existing scoped
 	// handlers. Explicit IDs must never cross the runtime's project boundary.
 	if taskID != "" && taskID != "current" {
+		_, remoteProject := remoteid.ServerOf(projectID)
+		if _, remote := remoteid.ServerOf(taskID); remote && !remoteProject && peerTaskTool(name) {
+			if _, err := h.peerTask(ctx, projectID, taskID); err != nil {
+				return authz.ErrDenied
+			}
+			return nil
+		}
 		return h.requireRuntimeTaskProject(ctx, taskID, projectID)
 	}
 	return nil

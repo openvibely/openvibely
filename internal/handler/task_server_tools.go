@@ -238,7 +238,7 @@ func (h *Handler) installTaskServerTools(params streamingResponseParams, collect
 
 // Only declared ID slots are normalized. Prompt, goal and chain instructions are opaque.
 func normalizeTaskServerModelIDs(fields map[string]json.RawMessage, owner string) error {
-	for _, key := range []string{"agent_id", "agent_definition_id", "child_agent_id"} {
+	for _, key := range []string{"agent_id", "agent_config_id", "agent_definition_id", "child_agent_id"} {
 		if value, ok := fields[key]; ok {
 			var id string
 			if err := json.Unmarshal(value, &id); err != nil {

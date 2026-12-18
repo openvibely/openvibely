@@ -8,11 +8,12 @@ import (
 )
 
 // Keep this grammar aligned with web/assets/task-mentions.js.
-var tokens = regexp.MustCompile(`\[([^\[\]\r\n]{1,512})\]\(ov://task/([a-zA-Z0-9_-]{1,128})\)|\]\(ov://task/`)
+var tokens = regexp.MustCompile(`\[([^\[\]\r\n]{1,512})\]\(ov://task/(?:([a-zA-Z0-9_-]{1,128})/)?([a-zA-Z0-9_-]{1,128})\)|\]\(ov://task/`)
 
 type Part struct {
-	Text string
-	ID   string
+	Text    string
+	ID      string
+	Project string
 }
 
 func Parse(s string) (parts []Part, malformed bool) {
@@ -28,7 +29,11 @@ func Parse(s string) (parts []Part, malformed bool) {
 		if m[0] > last {
 			parts = append(parts, Part{Text: s[last:m[0]]})
 		}
-		parts = append(parts, Part{Text: s[m[2]:m[3]], ID: s[m[4]:m[5]]})
+		part := Part{Text: s[m[2]:m[3]], ID: s[m[6]:m[7]]}
+		if m[4] >= 0 {
+			part.Project = s[m[4]:m[5]]
+		}
+		parts = append(parts, part)
 		last = m[1]
 	}
 	if last < len(s) {
