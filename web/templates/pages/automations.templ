@@ -956,6 +956,13 @@ type automationLiveCardField struct { Key string; Label string; Value string }
 func automationLiveCardFields(graph models.AutomationLiveGraph, node models.AutomationLiveNode) []automationLiveCardField {
 	var config map[string]any
 	if json.Unmarshal([]byte(node.ConfigJSON), &config) != nil || len(config) == 0 { return nil }
+	if base, ok := graph.ScheduleBaseline[node.NodeKey]; ok {
+		config["run_at"] = base.RunAt
+		if base.NextRun != "" { config["run_at"] = base.NextRun }
+		config["repeat_type"] = string(base.RepeatType)
+		config["repeat_interval"] = base.RepeatInterval
+		config["clear_context_on_start"] = base.ClearContextOnStart
+	}
 	keys := make([]string, 0, len(config))
 	for key := range config { keys = append(keys, key) }
 	sort.Strings(keys)
@@ -1036,6 +1043,7 @@ templ automationBuilderDetailsPanel(page models.AutomationBuilderPage, currentPr
 		@automationNodePanelHeader(false)
 	<div data-automation-details-panel class="inspector-body">
 		<form id="automation-details-form" method="post" action={ templ.SafeURL(automationWorkspacePostURL(ctx, page, currentProjectID)) } hx-post={ automationWorkspacePostURL(ctx, page, currentProjectID) } hx-target="#main-content" data-automation-details-form>
+			@automationScheduleBaseline(page.Result.Candidate)
 			<input type="hidden" name="project_id" value={ currentProjectID }/>
 			<input type="hidden" name="builder_source" value={ page.Source }/>
 			<input type="hidden" name="selected_node" value={ page.SelectedNodeKey } data-automation-selected-node/>
@@ -1088,7 +1096,11 @@ templ automationBuilderDetailsPanel(page models.AutomationBuilderPage, currentPr
 								<label class="form-control mt-3"><span class="label-text">Task goal (optional)</span><textarea class="textarea textarea-bordered h-20" name={ "node_" + node.Key + "_goal" } maxlength="2000">{ automationDraftStringConfig(node, "goal") }</textarea></label>
 							}
 							if node.Type == models.AutomationNodeTrigger && automationDraftHasConfig(node, "run_at") {
-								<div data-automation-schedule-fields hidden>
+								<div data-automation-schedule-fields hidden
+									if base, ok := page.Result.Candidate.ScheduleBaseline[node.Key]; ok && base.RunAt == automationDraftStringConfig(node, "run_at") && string(base.RepeatType) == automationDraftStringConfig(node, "repeat_type") && base.RepeatInterval == automationDraftIntConfig(node, "repeat_interval") {
+										data-next-run={ base.NextRun }
+									}
+								>
 									<input type="hidden" name={ "node_" + node.Key + "_run_at" } value={ automationDraftStringConfig(node, "run_at") }/>
 									<input type="hidden" name={ "node_" + node.Key + "_repeat_type" } value={ automationDraftStringConfig(node, "repeat_type") }/>
 									<input type="hidden" name={ "node_" + node.Key + "_repeat_interval" } value={ fmt.Sprint(automationDraftIntConfig(node, "repeat_interval")) }/>
@@ -1311,6 +1323,7 @@ templ AutomationBuilderContent(page models.AutomationBuilderPage, currentProject
 							}
 						</div>
 					<form class="mt-5 space-y-4" method="post" action={ templ.SafeURL(automationWorkspacePostURL(ctx, page, currentProjectID)) } hx-post={ automationWorkspacePostURL(ctx, page, currentProjectID) } hx-target="#main-content">
+						@automationScheduleBaseline(page.Result.Candidate)
 						<input type="hidden" name="project_id" value={ currentProjectID }/><input type="hidden" name="builder_source" value={ page.Source }/>
 						<input type="hidden" name="selected_node" value={ page.SelectedNodeKey } data-automation-selected-node/><input type="hidden" value={ automationDraftCandidateJSON(page.Result.Candidate) } data-candidate-json/><input type="hidden" name="automation_yaml" value={ page.YAML } data-automation-yaml-submission/><input type="hidden" name="builder_action" value="create_node"/>
 						<label class="form-control"><span class="label-text">Node purpose</span><select class="select select-bordered" name="node_kind" required>
@@ -1422,6 +1435,7 @@ templ AutomationBuilderContent(page models.AutomationBuilderPage, currentProject
 				</div>
 			}
 			<form id="automation-design-form" method="post" action={ templ.SafeURL(automationWorkspacePostURL(ctx, page, currentProjectID)) } hx-post={ automationWorkspacePostURL(ctx, page, currentProjectID) } hx-target="#main-content" class="hidden" data-automation-yaml-form>
+				@automationScheduleBaseline(page.Result.Candidate)
                 <input type="hidden" name="initial_view" value={ page.InitialView } data-automation-initial-view/>
 				<input type="hidden" name="project_id" value={ currentProjectID }/>
 					<input type="hidden" name="builder_source" value={ page.Source }/>
@@ -2407,6 +2421,13 @@ func automationBuilderPostURL(page models.AutomationBuilderPage, currentProjectI
 		return fmt.Sprintf("/automations/%s/builder?project_id=%s", page.AutomationID, currentProjectID)
 	}
 	return fmt.Sprintf("/automations/builder?project_id=%s", currentProjectID)
+}
+
+templ automationScheduleBaseline(candidate models.AutomationDraftCandidate) {
+ if len(candidate.ScheduleBaseline) > 0 {
+  {{ raw, _ := json.Marshal(candidate.ScheduleBaseline) }}
+  <input type="hidden" name="schedule_baseline" value={ string(raw) }/>
+ }
 }
 
 func automationDraftCandidateJSON(candidate models.AutomationDraftCandidate) string { value, _ := json.Marshal(candidate); return string(value) }

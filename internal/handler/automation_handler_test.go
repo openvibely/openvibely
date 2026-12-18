@@ -4490,3 +4490,67 @@ func testPublicationReviewLifecycle(t *testing.T, change string) {
 	require.NotContains(t, detail(), `value="retry"`)
 	require.Equal(t, http.StatusConflict, post("retry", pub.Revision))
 }
+
+func TestAutomationBuilderPreservesTaskScheduleAcrossStaleSave(t *testing.T) {
+	ctx := context.Background()
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().WithName("Shared schedule").Build()
+	repo := tc.stores.Automations
+	registry := service.NewAutomationAdapterRegistry()
+	drafts := service.NewAutomationDraftService(repo, registry)
+	validator := service.NewAutomationSaveValidator(registry, drafts)
+	compiler := service.NewAutomationCompiler(repo, tc.handler.taskSvc, tc.taskRepo, tc.scheduleRepo, validator)
+	tc.handler.SetAutomationServices(service.NewAutomationGraphService(repo), nil)
+	tc.handler.SetAutomationBuilderServices(drafts, nil, validator, compiler, nil, service.NewAutomationLifecycleService(repo, tc.scheduleRepo))
+	candidate := models.AutomationDraftCandidate{SchemaVersion: 1, Name: "Scheduled review", AutomationType: "custom", AdapterKey: service.AutomationAdapterCustom,
+		Nodes: []models.AutomationDraftNode{{Key: "schedule", Name: "Check", Type: models.AutomationNodeTrigger, Role: "fixed_schedule",
+			Config: map[string]any{"prompt": "Review the project.", "category": "scheduled", "priority": 2, "run_at": "09:00", "repeat_type": "daily", "repeat_interval": 1, "enabled": true, "clear_context_on_start": true}}}}
+	first, err := compiler.Save(ctx, service.AutomationSaveRequest{ProjectID: project.ID, Candidate: candidate})
+	require.NoError(t, err)
+	id := persistedAutomationResourceID(t, first.Definition, "schedule", "schedule")
+	path := "/automations/" + first.Definition.Automation.ID + "/builder?project_id=" + project.ID
+	opened := tc.HTMX().Get(path).Execute()
+	require.Equal(t, http.StatusOK, opened.Code)
+	stale := automationCandidateFromResponse(t, opened)
+	stale.Nodes[0].Config["prompt"] = "Review only recent changes."
+	// Another editor changes the task after this page opened.
+	schedule, err := tc.scheduleRepo.GetByID(ctx, id)
+	require.NoError(t, err)
+	anchor := time.Now().UTC().Truncate(time.Minute).Add(-24 * time.Hour)
+	next := anchor.Add(27*time.Hour + 17*time.Second)
+	schedule.RunAt, schedule.NextRun = anchor, &next
+	schedule.RepeatType, schedule.RepeatInterval = models.RepeatHours, 3
+	schedule.ClearContextOnStart = false
+	require.NoError(t, tc.scheduleRepo.Update(ctx, schedule))
+	yaml, err := service.EncodeAutomationDraftYAML(stale)
+	require.NoError(t, err)
+	saved := tc.HTMX().Post(path).WithForm(url.Values{"automation_yaml": {yaml}, "save_changes": {"true"}, "schedule_baseline": {automationHiddenValueFromResponse(t, opened, "schedule_baseline")}}).Execute()
+	require.Equal(t, http.StatusNoContent, saved.Code)
+	stored, err := tc.scheduleRepo.GetByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, anchor, stored.RunAt)
+	require.Equal(t, next, *stored.NextRun)
+	require.Equal(t, models.RepeatHours, stored.RepeatType)
+	require.Equal(t, 3, stored.RepeatInterval)
+	require.False(t, stored.ClearContextOnStart)
+	reopened := tc.HTMX().Get(path).Execute()
+	require.Contains(t, reopened.Body.String(), `data-next-run="`+next.Local().Format("2006-01-02T15:04")+`"`)
+	current := automationCandidateFromResponse(t, reopened)
+	config := current.Nodes[0].Config
+	require.Equal(t, stale.Nodes[0].Config["prompt"], config["prompt"])
+	require.Equal(t, anchor.Local().Format("2006-01-02T15:04"), config["run_at"])
+	require.Equal(t, "hours", config["repeat_type"])
+	require.Equal(t, "3", fmt.Sprint(config["repeat_interval"]))
+	require.Equal(t, false, config["clear_context_on_start"])
+	// An explicit change from the automation still updates the same row.
+	config["run_at"] = next.Local().Format("2006-01-02T15:04")
+	config["repeat_interval"] = 4
+	config["clear_context_on_start"] = true
+	saved = tc.HTMX().Post(path).WithForm(url.Values{"candidate_json": {automationDraftCandidateJSONForTest(t, current)}, "node_schedule_clear_context_on_start": {"true"}, "save_changes": {"true"}, "schedule_baseline": {automationHiddenValueFromResponse(t, reopened, "schedule_baseline")}}).Execute()
+	require.Equal(t, http.StatusNoContent, saved.Code)
+	stored, err = tc.scheduleRepo.GetByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, 4, stored.RepeatInterval)
+	require.True(t, stored.ClearContextOnStart)
+	require.Equal(t, next.Truncate(time.Minute), *stored.NextRun)
+}

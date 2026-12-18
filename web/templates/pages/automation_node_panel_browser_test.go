@@ -56,6 +56,11 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 			return
 		}
 		current := candidate
+		if r.URL.Query().Get("linked") == "true" {
+			current.Nodes = append([]models.AutomationDraftNode(nil), candidate.Nodes...)
+			current.Nodes[0].Config = map[string]any{"prompt": "Review the code", "priority": 2, "category": "scheduled", "run_at": "2020-01-02T09:00", "repeat_type": "hours", "repeat_interval": 3, "enabled": true, "clear_context_on_start": false}
+			current.ScheduleBaseline = map[string]models.AutomationScheduleBaseline{"first": {RunAt: "2020-01-02T09:00", NextRun: "2040-04-05T12:00", RepeatType: models.RepeatHours, RepeatInterval: 3}}
+		}
 		page := models.AutomationBuilderPage{Source: "blank"}
 		if r.Method == http.MethodPost {
 			var err error
@@ -237,6 +242,15 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 		b.evaluate(`document.querySelector('[data-automation-live-node]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'opened'`)
 		b.evaluate(`window.previousPreview = document.getElementById('automation-live'); window.openVibelyAutomationLiveRefresh('GET', '/preview?project_id=panel-project'); 'refreshing'`)
 		b.waitFor("preview refresh preserves selected node", `String(document.getElementById('automation-live') !== window.previousPreview && !document.getElementById('automation-node-panel').hidden && document.querySelector('[data-automation-live-node-detail="first"]').hidden === false)`, "true")
+
+		b.call("Page.navigate", map[string]any{"url": server.URL + "/edit?linked=true&project_id=" + project.ID}, nil)
+		b.waitFor("linked schedule loaded", `String(document.readyState==='complete' && !!document.querySelector('[data-next-run="2040-04-05T12:00"]'))`, "true")
+		b.evaluate(`document.querySelector('[data-node-key="first"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'opened'`)
+		b.click("#automation-inspector-tab-schedule")
+		b.click(`[data-automation-node-detail="first"] [data-inspector-schedule-open]`)
+		b.waitFor("linked picker shows next run and current context", `String(document.querySelector('#automation-schedule-editor [name=run_at]').value==='2040-04-05T12:00' && !document.querySelector('#automation-schedule-editor input[type=checkbox]').checked)`, "true")
+		b.click(`[data-schedule-save]`)
+		b.waitFor("unchanged Apply preserves recurring start", `document.querySelector('[name="node_first_run_at"]').value`, "2020-01-02T09:00")
 
 	})
 }
