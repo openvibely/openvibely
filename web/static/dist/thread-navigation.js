@@ -32,6 +32,7 @@
             messages.hasAttribute('data-thread-transcript-handoff')) return;
         const bounds = messages.getBoundingClientRect();
         const root = document.createElement('div');
+        const posters = [];
         let bytes = 0, nodes = 0;
         const limit = viewportLimit;
         function copy(node, depth = 0) {
@@ -39,6 +40,17 @@
             if (node.nodeType === 3) {
                 bytes += 2 * node.length;
                 return bytes <= limit ? document.createTextNode(node.data) : null;
+            }
+            // Freeze only visible, decoded video posters. Never retain an image
+            // URL or start a media request from a cached preview.
+            if (node.localName === 'img' && node.matches('.attachment-video-thumbnail > img') &&
+                node.complete && node.naturalWidth && node.naturalHeight && posters.length < 4) {
+                const rect = node.getBoundingClientRect();
+                if (rect.height && rect.bottom > bounds.top && rect.top < bounds.bottom && node.checkVisibility({visibilityProperty:true})) {
+                    const marker = document.createElement('span');
+                    posters.push({image:node, marker});
+                    return marker;
+                }
             }
             if (node.nodeType !== 1 || node.hidden || node.namespaceURI !== 'http://www.w3.org/1999/xhtml' || node.localName.includes('-') ||
                 node.matches('script,style,iframe,object,embed,link,meta,template,form,input,textarea,select,img,audio,video,canvas,svg,math,[data-chat-preview-pool]')) return null;
@@ -112,7 +124,29 @@
                 snapshot.bytes = bytes;
             }
         }
+        // Spend only the remaining viewport budget on 48px thumbnails at 2x.
+        const size = 96, cost = size * size * 4 + 160;
+        for (const {image, marker} of posters) {
+            if (snapshot.bytes + cost > limit) break;
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = size;
+            canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%';
+            const ctx = canvas.getContext('2d');
+            if (!ctx) continue;
+            const w = image.naturalWidth, h = image.naturalHeight, side = Math.min(w, h);
+            ctx.drawImage(image, (w-side)/2, (h-side)/2, side, side, 0, 0, size, size);
+            marker.replaceWith(canvas);
+            snapshot.bytes += cost;
+        }
         return snapshot;
+    }
+
+    function cloneViewport(snapshot) {
+        const preview = snapshot.root.cloneNode(true);
+        // cloneNode copies the canvas element but leaves its bitmap blank.
+        const originals = snapshot.root.querySelectorAll('canvas');
+        preview.querySelectorAll('canvas').forEach((canvas, i) => canvas.getContext('2d')?.drawImage(originals[i], 0, 0));
+        return preview;
     }
 
     // Yield through a paint opportunity without stalling background windows.
@@ -140,7 +174,7 @@
         // scrollbars cannot change the width of the frozen conversation.
         const scrollbar = messages.offsetWidth - messages.clientWidth -
             parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth);
-        const preview = snapshot ? snapshot.root.cloneNode(true) : messages.cloneNode(true);
+        const preview = snapshot ? cloneViewport(snapshot) : messages.cloneNode(true);
         preview.removeAttribute('id');
         preview.removeAttribute('data-transcript-hydrating');
         preview.setAttribute('data-thread-refresh-preview', 'true');
@@ -478,7 +512,7 @@
         frame.setAttribute('aria-hidden', 'true');
         frame.setAttribute('data-task-pane-preview', '');
         frame.style.cssText = 'position:relative;overflow:hidden;height:100%';
-        const preview = snapshot.root.cloneNode(true);
+        const preview = cloneViewport(snapshot);
         preview.setAttribute('data-pane-transcript', '');
         Object.assign(preview.style, {position:'absolute', overflow:'hidden', top:snapshot.top+'px', left:snapshot.left+'px',
             width:snapshot.width+'px', height:snapshot.height+'px'});
