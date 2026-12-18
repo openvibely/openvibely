@@ -93,7 +93,12 @@
             host.addEventListener('task-pane-history', onFocus);
             function setPaneHidden(pane, hidden) {
                 if (pane.element.hidden === hidden) return;
-                if (hidden) window.clearTaskPanePreview?.(pane.element);
+                if (hidden) {
+                    window.clearTaskPanePreview?.(pane.element);
+                    // The next sidebar selection may destroy the entire host.
+                    // A hidden pane can no longer measure its visible rows.
+                    if (pane.loaded) window.saveTaskPanePreview?.(pane.element);
+                }
                 pane.element.hidden = hidden;
                 pane.element.querySelector('[data-task-pane]')?.dispatchEvent(new Event('task-pane-visibility'));
             }
@@ -225,6 +230,7 @@
                     host.dispatchEvent(new CustomEvent('task-pane-loaded', {bubbles: true, detail: {task: pane.ref, root: pane.element.querySelector('[data-task-pane]')}}));
                 } catch (error) {
                     if (disposed || request.signal.aborted || !pane.element.isConnected) return;
+                    if (preview) preview.discard();
                     const message = document.createElement('p');
                     message.className = 'text-sm p-6';
                     message.setAttribute('role', 'alert');

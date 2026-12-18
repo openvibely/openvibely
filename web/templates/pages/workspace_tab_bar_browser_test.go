@@ -621,6 +621,19 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.waitFor("second tab", `String(!!document.querySelector('[data-task-pane][data-task-id=right]')?.offsetWidth)`, "true")
 			b.click(`[data-workspace-tab="task:left"]`)
 			b.waitFor("retained live pane", `String(originalPane.isConnected && !!originalPane.offsetWidth && !document.querySelector('[data-task-pane-preview]'))`, "true")
+			// Cross the project/tab boundary again before either refresh can finish.
+			if got := b.evaluate(`(()=>{
+                document.querySelector('[data-task-list-row=right]').hidden=true;
+                const mac=/Mac|iPhone|iPad/.test(navigator.platform);
+                return ['ArrowDown','ArrowUp','ArrowDown','ArrowUp'].map(code=>{
+                    document.body.dispatchEvent(new KeyboardEvent('keydown',{code,key:code,shiftKey:true,metaKey:mac,ctrlKey:!mac,bubbles:true,cancelable:true}));
+                    const id=code==='ArrowDown'?'third':'left';
+                    return document.querySelector('[data-task-pane-preview],[data-thread-cached-preview]')?.innerText.includes('Answer for '+id) ? id : 'missing';
+                }).join(',');
+            })()`); got != "third,left,third,left" {
+				t.Fatalf("rapid shortcut previews: %s", got)
+			}
+			b.waitFor("final tab after shortcuts", tab, "true")
 			return
 		}
 		if deletedSide == "single-sidebar" {
