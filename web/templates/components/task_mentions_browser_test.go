@@ -175,7 +175,8 @@ window.SpeechRecognition = class {
  set(thread,'Keep this');pasteSent(thread,remoteClip);
  check(thread.value==='Keep this' && warning.includes('@Tab expansion'),'foreign paste should warn and preserve text');
  // A task follow-up can search the whole repository without changing its destination.
- window.openVibelyProjectTab=id=>['p',destination.value].includes(id)?'__repo_1234567890abcdef':id;
+ window.openVibelySharedProjects={__repo_1234567890abcdef:['second-copy','p',destination.value]};
+ window.openVibelyProjectTab=id=>window.openVibelySharedProjects.__repo_1234567890abcdef.includes(id)?'__repo_1234567890abcdef':id;
  set(thread,'delete @');await wait(()=>dialog.open);
  const query=$('#task-mention-search');set(query,'1+1');key(query,'Enter');
  await wait(()=>!dialog.open);
@@ -197,6 +198,10 @@ window.SpeechRecognition = class {
  check(send()==='delete [1+1=](ov://task/t3) ','remote send should use owner ID');
  thread.form.querySelector('[name=server_id]').value='local';
  warning='';check(!send() && warning.includes('@1+1='),'pasted badge must still require remote destination');
+ set(thread,'[Other checkout](ov://task/second-copy/t4) ');
+ warning='';check(!send() && warning.includes('@Other checkout'),'same computer, wrong checkout must warn');
+ set(thread,'[Current checkout](ov://task/p/t5) ');
+ check(send()==='[Current checkout](ov://task/t5) ','same computer must use active checkout');
  set(input,'Keep this');warning='';pasteSent(input,localClip);
  check(input.value==='Keep this' && warning.includes('@Tab expansion'),'fixed composer accepted another computer');
  $('#browser-result').textContent='PASS';document.body.dataset.testResult='pass';
@@ -211,7 +216,7 @@ window.SpeechRecognition = class {
 		case "/":
 			_, _ = w.Write(page.Bytes())
 		case "/breadcrumb-selectors/tasks":
-			if r.FormValue("project_id") == "__repo_1234567890abcdef" && r.FormValue("search") == "1+1" {
+			if r.FormValue("project_id") == "__repo_1234567890abcdef" && r.FormValue("mention_project") == "p" && r.FormValue("search") == "1+1" {
 				items := []models.BreadcrumbSelectorItem{{ID: "r-1234567890abcdef-t3", Name: "1+1=", ProjectID: "r-1234567890abcdef-p"}}
 				_ = BreadcrumbSelectorResults("Task", "", items, false, true, r.FormValue("project_id")).Render(ctx, w)
 				return
