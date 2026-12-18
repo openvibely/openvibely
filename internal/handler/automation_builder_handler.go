@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -178,6 +179,13 @@ func (h *Handler) DuplicateAutomationBuilder(c echo.Context) error {
 	if !service.AutomationAdapterCanCreate(candidate.AdapterKey) {
 		return echo.NewHTTPError(http.StatusNotFound, "automation not found")
 	}
+	// A copy has no linked schedules. Start it at the upcoming occurrence.
+	for _, node := range candidate.Nodes {
+		if base, ok := candidate.ScheduleBaseline[node.Key]; ok && base.NextRun != "" {
+			node.Config["run_at"] = base.NextRun
+		}
+	}
+	candidate.ScheduleBaseline = nil
 	candidate.Name = automationDuplicateName(candidate.Name)
 	result, err := h.previewAutomationBuilderCandidate(ctx, projectID, candidate, nil)
 	if err != nil {
@@ -255,6 +263,15 @@ func (h *Handler) EditAutomationBuilder(c echo.Context) error {
 		if err := h.applySubmittedAutomationBuilderCandidate(c, &candidate, yamlSubmitted); err != nil {
 			return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 		}
+	}
+	// Keep the original comparison values across graph and YAML round trips.
+	// Never take a schedule ID or a value to persist from the comparison data.
+	if raw := c.FormValue("schedule_baseline"); !isOpenRequest && !updateTemplate && raw != "" {
+		var baseline map[string]models.AutomationScheduleBaseline
+		if err := json.Unmarshal([]byte(raw), &baseline); err != nil {
+			return echo.NewHTTPError(http.StatusBadRequest, "invalid schedule baseline")
+		}
+		candidate.ScheduleBaseline = baseline
 	}
 	result, err := h.previewAutomationBuilderCandidate(ctx, projectID, candidate, opened.Definition)
 	if err != nil {

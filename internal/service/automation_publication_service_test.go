@@ -820,8 +820,7 @@ func TestAutomationLiveCandidateDerivesMissingMetadataFromLiveGraph(t *testing.T
 
 	expected, err := h.drafts.candidateFromDefinition(ctx, h.project.ID, saved.Definition.Automation.ID, saved.Definition)
 	require.NoError(t, err)
-	expected, err = h.drafts.hydratePersistedScheduleContext(ctx, h.project.ID, expected, saved.Definition)
-	require.NoError(t, err)
+	hydrateAutomationSchedules(&expected, saved.Definition.ScheduleBaseline)
 	expected, err = h.drafts.normalizeReopenedCandidate(expected)
 	require.NoError(t, err)
 	require.Equal(t, expected, live.Candidate)

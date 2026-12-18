@@ -664,8 +664,11 @@ func (r *AutomationRepo) loadDefinition(ctx context.Context, q queryer, a models
 		def.Edges = append(def.Edges, e)
 	}
 	edgeRows.Close()
-	resourceRows, err := q.QueryContext(ctx, `SELECT adr.id, adr.project_id, adr.automation_id, adr.version_id, adr.node_id, n.node_key, adr.resource_type, adr.resource_id, adr.relation, adr.created_at
+	resourceRows, err := q.QueryContext(ctx, `SELECT adr.id, adr.project_id, adr.automation_id, adr.version_id, adr.node_id, n.node_key, adr.resource_type, adr.resource_id, adr.relation, adr.created_at,
+		s.run_at, s.next_run, s.repeat_type, s.repeat_interval, s.clear_context_on_start
 		FROM automation_definition_resources adr JOIN automation_nodes n ON n.id = adr.node_id
+		LEFT JOIN schedules s ON adr.resource_type = 'schedule' AND s.id = adr.resource_id
+			AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = s.task_id AND t.project_id = adr.project_id)
 		WHERE adr.version_id = ? AND adr.automation_id = ? AND adr.project_id = ? ORDER BY n.node_key, adr.resource_type, adr.resource_id`, versionID, a.ID, a.ProjectID)
 	if err != nil {
 		return nil, err
@@ -673,8 +676,27 @@ func (r *AutomationRepo) loadDefinition(ctx context.Context, q queryer, a models
 	defer resourceRows.Close()
 	for resourceRows.Next() {
 		var resource models.AutomationDefinitionResource
-		if err := resourceRows.Scan(&resource.ID, &resource.ProjectID, &resource.AutomationID, &resource.VersionID, &resource.NodeID, &resource.NodeKey, &resource.ResourceType, &resource.ResourceID, &resource.Relation, &resource.CreatedAt); err != nil {
+		var runAt, nextRun sql.NullTime
+		var repeat sql.NullString
+		var interval sql.NullInt64
+		var clear sql.NullBool
+		if err := resourceRows.Scan(&resource.ID, &resource.ProjectID, &resource.AutomationID, &resource.VersionID, &resource.NodeID, &resource.NodeKey, &resource.ResourceType, &resource.ResourceID, &resource.Relation, &resource.CreatedAt,
+			&runAt, &nextRun, &repeat, &interval, &clear); err != nil {
 			return nil, err
+		}
+		if runAt.Valid {
+			if def.ScheduleBaseline == nil {
+				def.ScheduleBaseline = make(map[string]models.AutomationScheduleBaseline)
+			}
+			base := models.AutomationScheduleBaseline{
+				RunAt:      runAt.Time.Local().Format("2006-01-02T15:04"),
+				RepeatType: models.RepeatType(repeat.String), RepeatInterval: int(interval.Int64),
+				ClearContextOnStart: clear.Bool,
+			}
+			if nextRun.Valid {
+				base.NextRun = nextRun.Time.Local().Format("2006-01-02T15:04")
+			}
+			def.ScheduleBaseline[resource.NodeKey] = base
 		}
 		def.Resources = append(def.Resources, resource)
 	}

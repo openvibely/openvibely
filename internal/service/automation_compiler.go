@@ -343,19 +343,28 @@ func (c *AutomationCompiler) Save(ctx context.Context, request AutomationSaveReq
 				return nil, err
 			}
 			if stored != nil {
-				if !clearContextConfigured {
-					scheduleWrite.ClearContextOnStart = stored.ClearContextOnStart
-					for i := range write.Candidate.Nodes {
-						if write.Candidate.Nodes[i].Key == node.Key {
-							write.Candidate.Nodes[i].Config["clear_context_on_start"] = stored.ClearContextOnStart
-							break
-						}
-					}
-				}
+				base, opened := candidate.ScheduleBaseline[node.Key]
 				runAtText, _ := node.Config["run_at"].(string)
-				layout := automationRunAtLayout(runAtText)
-				scheduleWrite.PreserveTiming = stored.RunAt.Local().Format(layout) == schedule.RunAt.Local().Format(layout) &&
-					stored.RepeatType == schedule.RepeatType && stored.RepeatInterval == schedule.RepeatInterval
+				// A task can be rescheduled while the automation is open. Compare
+				// against the editor's original values, then retain the latest row.
+				if opened && runAtText == base.RunAt && schedule.RepeatType == base.RepeatType && schedule.RepeatInterval == base.RepeatInterval {
+					scheduleWrite.PreserveTiming = true
+					scheduleWrite.RunAt = stored.RunAt
+					scheduleWrite.RepeatType = stored.RepeatType
+					scheduleWrite.RepeatInterval = stored.RepeatInterval
+					node.Config["run_at"] = stored.RunAt.Local().Format("2006-01-02T15:04")
+					node.Config["repeat_type"] = string(stored.RepeatType)
+					node.Config["repeat_interval"] = stored.RepeatInterval
+				} else {
+					layout := automationRunAtLayout(runAtText)
+					scheduleWrite.PreserveTiming = stored.RunAt.Local().Format(layout) == schedule.RunAt.Local().Format(layout) &&
+						stored.RepeatType == schedule.RepeatType && stored.RepeatInterval == schedule.RepeatInterval
+				}
+				if !clearContextConfigured || (opened && schedule.ClearContextOnStart == base.ClearContextOnStart) {
+					scheduleWrite.PreserveContext = true
+					scheduleWrite.ClearContextOnStart = stored.ClearContextOnStart
+					node.Config["clear_context_on_start"] = stored.ClearContextOnStart
+				}
 			}
 		}
 		if !scheduleWrite.PreserveTiming && !schedule.RunAt.After(c.now()) {
