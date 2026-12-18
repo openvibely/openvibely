@@ -9,6 +9,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/web/templates/components"
 )
@@ -40,7 +41,24 @@ func (h *Handler) GetBreadcrumbSelectorResults(c echo.Context) error {
 		if h.taskSvc == nil {
 			return echo.NewHTTPError(http.StatusServiceUnavailable, "selector unavailable")
 		}
-		items, err = h.taskSvc.ListBreadcrumbSelector(c.Request().Context(), projectID, search, currentID, scheduleOnly, breadcrumbSelectorLimit+1)
+		ctx := c.Request().Context()
+		if origin := c.QueryParam("mention_project"); origin != "" && models.IsSharedProjectID(projectID) {
+			shared := h.sharedProject(ctx, projectID)
+			if shared == nil || !sharedHasMember(shared, origin) {
+				return echo.NewHTTPError(http.StatusNotFound, "selector unavailable")
+			}
+			// Keep the exact active checkout and one transfer destination per other machine.
+			ids := shared.MachineProjectIDs()
+			owner, _ := remoteid.ServerOf(origin)
+			for i, id := range ids {
+				if server, _ := remoteid.ServerOf(id); server == owner {
+					ids[i] = origin
+					break
+				}
+			}
+			ctx = models.WithScopeProjects(ctx, ids)
+		}
+		items, err = h.taskSvc.ListBreadcrumbSelector(ctx, projectID, search, currentID, scheduleOnly, breadcrumbSelectorLimit+1)
 	case "custom-pages":
 		kind = "Custom page"
 		instances, listErr := h.pluginNavigation(c.Request().Context(), projectID)

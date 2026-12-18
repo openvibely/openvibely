@@ -274,6 +274,15 @@
         return window.openVibelyProjectPage?.(tab) || tab;
     }
 
+    function projectServer(project) {
+        return project?.match(/^r-([0-9a-f]{16})-/)?.[1] || 'local';
+    }
+
+    function destinationProject(project, server) {
+        if (!server || projectServer(project) === server) return project;
+        return window.openVibelySharedProjects?.[searchScope(project)]?.find(id => projectServer(id) === server);
+    }
+
     function openPicker(input) {
         const root = document.getElementById('task-mention-picker');
         const picker = window.openVibelySearchableSelector;
@@ -321,6 +330,9 @@
             results.inert = true;
             window.htmx.trigger(search, 'htmx:abort');
         }, {signal:events.signal});
+        root.addEventListener('htmx:configRequest', event => {
+            event.detail.parameters.mention_project = project;
+        }, {signal:events.signal});
         root.addEventListener('htmx:afterSwap', () => {
             results.inert = false;
             if (pendingKey) results.querySelector('[data-searchable-selector-option]')?.click();
@@ -361,17 +373,16 @@
     }
 
     function forDestination(text, project, moveServer) {
-        const mismatch = parse(text).find(ref => {
-            // Unqualified references belong to the source thread. The move
-            // handler checks those before transfer and handles self-mentions.
-            if (!ref.project) return false;
-            if (!moveServer) return ref.project !== project;
-            const owner = ref.project.match(/^r-([0-9a-f]{16})-/)?.[1] || 'local';
-            return owner !== moveServer || searchScope(ref.project) !== searchScope(project);
-        });
+        // The move handler checks unqualified source references, including self-mentions.
+        const destination = destinationProject(project, moveServer);
+        const mismatch = parse(text).find(ref => ref.project && ref.project !== destination);
         if (mismatch) {
             const copies = window.openVibelySharedProjectMachines?.[searchScope(project)];
             const machine = copies?.find(copy => copy.ID === mismatch.project)?.Machine;
+            if (projectServer(mismatch.project) === (moveServer || projectServer(project))) {
+                window.showToast?.(`@${mismatch.title} belongs to a different project on this computer. Remove the mention or select another task.`, 'error');
+                return null;
+            }
             window.showToast?.(machine
                 ? `@${mismatch.title} is on ${machine}. Select ${machine} or remove the mention.`
                 : `@${mismatch.title} belongs to another project or computer. Switch back or remove the mention.`, 'error');
@@ -451,7 +462,7 @@
         if (!input.dataset.mentionProject) {
             pasted = text.replace(token, (raw, title, origin, id) => origin ? raw : link(title, id, project));
         } else if (input.form?.querySelector('[data-task-server-switch]') &&
-            parse(text).every(ref => !ref.project || searchScope(ref.project) === searchScope(project))) {
+            parse(text).every(ref => !ref.project || destinationProject(project, projectServer(ref.project)) === ref.project)) {
             // Match picker insertion. Keep sibling copies qualified until Send checks the destination.
             pasted = historyKey(input, text);
         } else {
