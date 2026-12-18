@@ -1,0 +1,47 @@
+name: Webhook reachability probe
+
+on:
+  workflow_dispatch:
+    inputs:
+      host:
+        description: Host to probe on port 443
+        default: dev.openvibely.ai
+      attempts:
+        description: Connection attempts per runner
+        default: "10"
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Probe (runner ${{ matrix.runner }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [1, 2, 3, 4, 5]
+    steps:
+      - name: Probe
+        env:
+          HOST: ${{ inputs.host }}
+          ATTEMPTS: ${{ inputs.attempts }}
+        shell: bash
+        run: |
+          set -uo pipefail
+          runner_ip=$(curl -s --max-time 10 https://api.ipify.org || echo unknown)
+          target_ip=$(getent ahostsv4 "$HOST" | awk 'NR==1{print $1}')
+          echo "runner_ip=$runner_ip target=$HOST ($target_ip)"
+          ok=0
+          for i in $(seq 1 "$ATTEMPTS"); do
+            ts=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+            out=$(curl -s -o /dev/null --connect-timeout 20 --max-time 30 \
+              -w 'http=%{http_code} connect=%{time_connect}s tls=%{time_appconnect}s total=%{time_total}s' \
+              "https://$HOST/" 2>&1)
+            rc=$?
+            [ $rc -eq 0 ] && ok=$((ok+1))
+            echo "$ts attempt=$i rc=$rc $out"
+            sleep 3
+          done
+          echo "SUMMARY runner_ip=$runner_ip ok=$ok/$ATTEMPTS"
+          echo "runner \`$runner_ip\` → $HOST: **$ok/$ATTEMPTS** connected" >> "$GITHUB_STEP_SUMMARY"
