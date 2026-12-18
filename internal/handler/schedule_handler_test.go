@@ -1926,9 +1926,10 @@ func TestTaskPanelScheduleHiddenSeconds(t *testing.T) {
 	schedule := &models.Schedule{TaskID: task.ID, RunAt: anchor, NextRun: &next, RepeatType: models.RepeatSeconds, RepeatInterval: 30, Enabled: true, ClearContextOnStart: true}
 	require.NoError(t, tc.scheduleRepo.Create(ctx, schedule))
 	endpoint := "/schedules/" + schedule.ID + "?project_id=" + project.ID + "&from=task-panel"
+	original := ""
 	edit := func(at time.Time, interval string) *models.Schedule {
 		t.Helper()
-		form := url.Values{"run_at": {at.Local().Format("2006-01-02T15:04")}, "repeat_type": {"seconds"}, "repeat_interval": {interval}, "clear_context_on_start": {"false"}}
+		form := url.Values{"original_run_at": {original}, "run_at": {at.Local().Format("2006-01-02T15:04")}, "repeat_type": {"seconds"}, "repeat_interval": {interval}, "clear_context_on_start": {"false"}}
 		rec := tc.HTTP().Put(endpoint).WithForm(form).Execute()
 		require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
 		stored, err := tc.scheduleRepo.GetByID(ctx, schedule.ID)
@@ -1942,6 +1943,17 @@ func TestTaskPanelScheduleHiddenSeconds(t *testing.T) {
 	changed := edit(next, "15")
 	require.Equal(t, next, changed.RunAt)
 	require.Equal(t, next, *changed.NextRun)
+	// The displayed run passed while the editor was open.
+	stale := time.Now().Add(-time.Minute)
+	original = stale.Local().Format("2006-01-02T15:04")
+	advanced := edit(stale, "10")
+	require.Equal(t, next, advanced.RunAt)
+	require.Equal(t, 10, advanced.RepeatInterval)
+	past := tc.HTTP().Put(endpoint).WithForm(url.Values{
+		"original_run_at": {original}, "run_at": {stale.Add(-time.Minute).Local().Format("2006-01-02T15:04")},
+		"repeat_type": {"seconds"}, "repeat_interval": {"10"},
+	}).Execute()
+	require.Equal(t, http.StatusBadRequest, past.Code)
 	moved := edit(next.Add(time.Minute), "15")
 	require.Equal(t, next.Truncate(time.Minute).Add(time.Minute), *moved.NextRun)
 }

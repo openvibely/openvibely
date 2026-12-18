@@ -3430,7 +3430,7 @@ func automationBuilderDetailsPanel(page models.AutomationBuilderPage, currentPro
 							return templ_7745c5c3_Err
 						}
 					}
-					if base, ok := page.Result.Candidate.ScheduleBaseline[node.Key]; ok && base.RunAt == automationDraftStringConfig(node, "run_at") && string(base.RepeatType) == automationDraftStringConfig(node, "repeat_type") && base.RepeatInterval == automationDraftIntConfig(node, "repeat_interval") {
+					if base, ok := page.Result.Candidate.ScheduleBaseline[node.Key]; ok && base.RunAt == automationDraftStringConfig(node, "run_at") {
 						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 261, " data-next-run=\"")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err

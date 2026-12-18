@@ -1100,7 +1100,7 @@ templ automationBuilderDetailsPanel(page models.AutomationBuilderPage, currentPr
 									if base, ok := page.Result.Candidate.ScheduleBaseline[node.Key]; ok && base.NextRunExact != "" {
 										data-next-run-exact={ base.NextRunExact }
 									}
-									if base, ok := page.Result.Candidate.ScheduleBaseline[node.Key]; ok && base.RunAt == automationDraftStringConfig(node, "run_at") && string(base.RepeatType) == automationDraftStringConfig(node, "repeat_type") && base.RepeatInterval == automationDraftIntConfig(node, "repeat_interval") {
+									if base, ok := page.Result.Candidate.ScheduleBaseline[node.Key]; ok && base.RunAt == automationDraftStringConfig(node, "run_at") {
 										data-next-run={ base.NextRun }
 									}
 								>

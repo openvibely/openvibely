@@ -82,6 +82,7 @@ templ ScheduleEditor(task *models.Task, s models.Schedule, id string) {
    >
     <div class="form-control mb-4"><span class="label">Run at</span>
      if s.ID != "" {
+      <input type="hidden" name="original_run_at" value={ components.GetScheduleEditTime(s) }/>
       @components.ScheduleDateTime(components.GetScheduleEditTime(s))
      } else {
       @components.ScheduleDateTime("")
