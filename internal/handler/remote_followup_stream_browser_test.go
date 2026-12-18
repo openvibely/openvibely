@@ -19,7 +19,7 @@ import (
 )
 
 func TestRemoteFollowupStreamBrowser(t *testing.T) {
-	for _, mode := range []string{"web", "desktop", "queuedWithAttachment", "reconnectBeforeSend", "reconnectWhileQueued"} {
+	for _, mode := range []string{"web", "desktop", "openCompleted", "queuedWithAttachment", "reconnectBeforeSend", "reconnectWhileQueued"} {
 		t.Run(mode, func(t *testing.T) { testRemoteFollowupStream(t, mode) })
 	}
 }
@@ -35,6 +35,7 @@ func testRemoteFollowupStream(t *testing.T, mode string) {
 	env := wireTestHandler(t, stores, testHandlerOptions{broadcaster: localEvents, taskGoals: true})
 	viewer, e := env.Handler, env.Echo
 	viewer.SetRemote(hub, nil)
+	viewer.SetProjectAccessService(service.NewProjectAccessService(stores.ProjectAccess))
 	t.Cleanup(hub.Shutdown)
 	viewer.chatBroadcaster = events.NewChatBroadcaster()
 	hub.OnChat = viewer.chatBroadcaster.Publish
@@ -48,11 +49,18 @@ func testRemoteFollowupStream(t *testing.T, mode string) {
 		h.SetExecutionStreamHub(events.NewExecutionStreamHub())
 		h.SetFileChangeBroadcaster(events.NewFileChangeBroadcaster())
 	}
+	project := createProject(t, owner, "Owner project")
+	openCompleted := mode == "openCompleted"
+	if openCompleted {
+		local := createProject(t, viewer, "Owner project")
+		const repo = "https://github.com/acme/shared.git"
+		setRepoURL(t, owner, project.ID, repo)
+		setRepoURL(t, viewer, local.ID, repo)
+	}
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Owner"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}, "enabled": {"true"}}))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	sid := savedServerID(t, viewer)
-	project := createProject(t, owner, "Owner project")
 	agent := createAgent(t, owner.llmConfigRepo)
 	task := createTask(t, owner, project.ID, "Remote conversation", func(task *models.Task) {
 		task.Status, task.Category, task.AgentID = models.StatusRunning, models.CategoryActive, &agent.ID
@@ -157,9 +165,18 @@ func testRemoteFollowupStream(t *testing.T, mode string) {
 		}
 	})
 	projectID := remoteid.ID(sid, project.ID)
+	if openCompleted {
+		ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+		require.Eventually(t, func() bool {
+			return len(viewer.sharedProjects(ctx, viewer.remoteServerGroups(ctx))) == 1
+		}, 5*time.Second, 50*time.Millisecond)
+		_, err := viewer.readPromptNavigation(ctx, liveCommand{ProjectID: projectID, TaskID: remoteid.ID(sid, task.ID), Mode: "index"})
+		require.NoError(t, err)
+		projectID = viewer.sharedProjects(ctx, viewer.remoteServerGroups(ctx))[0].ID
+	}
 	runLiveProjectBrowser(t, chrome, app, "/tasks", projectID, fmt.Sprintf(`<script>
 (async()=>{
- const task=%q, project=%q, prefix=%q, queued=%t, reconnect=%t;
+ const task=%q, project=%q, prefix=%q, queued=%t, reconnect=%t, openCompleted=%t;
  const call=async path=>{const res=await fetch('/test/'+path);if(!res.ok)throw Error(await res.text());return res.text()};
  const wait=async fn=>{for(let n=0;n<200;n++){if(await fn())return;await new Promise(r=>setTimeout(r,25))}throw Error('Timed out: '+fn+' '+document.body.innerText.slice(0,400))};
  const row=()=>document.querySelector('[data-task-list-row="'+task+'"]');
@@ -175,13 +192,16 @@ func testRemoteFollowupStream(t *testing.T, mode string) {
    await change.detail.navigation;
  }
  await wait(()=>selector.value===project&&row());
+ if(openCompleted)await call('complete');
  row().click();
- await wait(()=>thread()?.querySelector('form[id^="task-thread-form"]')&&streaming());
- if(prefix){
-   await call('first');
-   await wait(()=>thread()?.innerText.includes('first reply'));
+ if(!openCompleted){
+   await wait(()=>thread()?.querySelector('form[id^="task-thread-form"]')&&streaming());
+   if(prefix){
+     await call('first');
+     await wait(()=>thread()?.innerText.includes('first reply'));
+   }
+   await call('complete');
  }
- await call('complete');
  await wait(()=>thread()?.innerText.includes('first reply')&&thread().querySelector('[data-exec-status=completed]'));
  const session=()=>thread().querySelector('[name=attachment_session_id]').value;
  const draft=()=>thread().querySelector('textarea[name=message]');
@@ -242,5 +262,5 @@ func testRemoteFollowupStream(t *testing.T, mode string) {
  if(count!==1||reply.dataset.initialByteLength!==offset||reply.dataset.rawContent!==text)throw Error('Unexpected prepend state after reconnect, offset writes='+count);
  return 'pass';
 })().catch(String).then(body=>fetch('/browser-result',{method:'POST',body}));
-</script>`, remoteid.ID(sid, task.ID), projectID, prefix, queued, reconnect))
+</script>`, remoteid.ID(sid, task.ID), projectID, prefix, queued, reconnect, openCompleted))
 }
