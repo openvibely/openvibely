@@ -873,6 +873,9 @@ func (r *ExecutionRepo) RecoverPreRestartRunningTaskExecutions(ctx context.Conte
             SET status=CASE WHEN (SELECT t.status FROM tasks t WHERE t.id=e.task_id)='cancelled' THEN 'cancelled' ELSE 'failed' END,
                 error_message=CASE WHEN COALESCE(error_message,'')=''
                 THEN 'Recovered interrupted execution after restart' ELSE error_message END,
+                duration_ms=CASE WHEN COALESCE(duration_ms,0)=0 AND started_at IS NOT NULL
+                THEN MAX(0, CAST((julianday('now') - julianday(started_at)) * 86400000 AS INTEGER))
+                ELSE duration_ms END,
                 completed_at=datetime('now')
             WHERE `+interruptedInstallation)
 		if err != nil {
@@ -929,6 +932,11 @@ func (r *ExecutionRepo) RecoverPreRestartRunningTaskExecutions(ctx context.Conte
 			    error_message = CASE
 			      WHEN COALESCE(error_message, '') = '' THEN 'Recovered interrupted task-thread execution after restart'
 			      ELSE error_message
+			    END,
+			    duration_ms = CASE
+			      WHEN COALESCE(duration_ms, 0) = 0 AND started_at IS NOT NULL
+			      THEN MAX(0, CAST((julianday('now') - julianday(started_at)) * 86400000 AS INTEGER))
+			      ELSE duration_ms
 			    END,
 			    completed_at = datetime('now')
 			WHERE status = 'running'
