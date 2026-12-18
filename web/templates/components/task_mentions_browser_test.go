@@ -188,7 +188,17 @@ window.SpeechRecognition = class {
  };
  warning='';check(!send() && warning.includes('@1+1='),'local send must warn');
  thread.form.querySelector('[name=server_id]').value='1234567890abcdef';
+ const beforeCut=thread.value, remoteCut=new DataTransfer();
+ selection.selectAllChildren(thread.mentionEditor);
+ thread.mentionEditor.dispatchEvent(new ClipboardEvent('cut',{bubbles:true,cancelable:true,clipboardData:remoteCut}));
+ check(thread.value==='', 'remote cut left text behind');
+ warning='';pasteSent(thread,remoteCut);
+ check(!warning && thread.value===beforeCut && thread.mentionEditor,'remote paste lost origin '+warning+' '+thread.value);
  check(send()==='delete [1+1=](ov://task/t3) ','remote send should use owner ID');
+ thread.form.querySelector('[name=server_id]').value='local';
+ warning='';check(!send() && warning.includes('@1+1='),'pasted badge must still require remote destination');
+ set(input,'Keep this');warning='';pasteSent(input,localClip);
+ check(input.value==='Keep this' && warning.includes('@Tab expansion'),'fixed composer accepted another computer');
  $('#browser-result').textContent='PASS';document.body.dataset.testResult='pass';
  }catch(error){document.body.dataset.testError=error.message+' '+input.value+' active='+document.activeElement.id;document.body.dataset.testResult='fail';$('#browser-result').textContent='FAIL:'+error.message}
  });</script></body></html>`)
