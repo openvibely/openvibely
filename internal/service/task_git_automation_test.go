@@ -8,6 +8,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
+	"github.com/stretchr/testify/require"
 )
 
 func TestAutomaticGitPublication(t *testing.T) {
@@ -136,4 +137,49 @@ func TestAutomaticGitPublication(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAutomaticGitPublicationRechecksManageAfterPush(t *testing.T) {
+	ctx := t.Context()
+	db := teststores.New(t).Stores
+	p := &models.Project{Name: "Auto PR", RepoPath: createTestGitRepo(t), RepoURL: "https://github.com/openvibely/openvibely"}
+	require.NoError(t, db.Projects.Create(ctx, p))
+	org := NewOrganizationService(db.Organizations, "secret")
+	invite, err := org.Invite(ctx, models.BootstrapUserID, "member")
+	require.NoError(t, err)
+	user, err := org.Accept(ctx, invite, "auto-pr-user", "long-password-value", "")
+	require.NoError(t, err)
+	require.NoError(t, db.ProjectAccess.SetMember(ctx, models.BootstrapUserID, p.ID, user.UserID, "maintainer"))
+	caller := models.WithPrincipal(ctx, user.Principal)
+	worker := NewWorkerService(nil, 1, db.Projects)
+	worker.SetRunAuthorization(db.RunIdentities, db.Organizations, db.ProjectAccess, false)
+	ws := NewWorktreeService(db.Tasks, db.Projects, db.Settings)
+	ws.SetGitWorker(worker)
+	task := &models.Task{ProjectID: p.ID, Title: "Publish", Category: models.CategoryActive, Status: models.StatusRunning, Priority: 2, GitAutoAction: models.GitCreatePR, GitAutoTrigger: models.GitCompletion, MergeTargetBranch: GetDefaultBranch(p.RepoPath)}
+	require.NoError(t, db.Tasks.Create(caller, task))
+	dir, _, err := ws.SetupWorktree(caller, task, p.RepoPath)
+	require.NoError(t, err)
+	writeAndCommitTestFile(t, dir, "feature.txt", "content", "Add feature")
+	e := &models.Execution{TaskID: task.ID, Status: models.ExecCompleted, PromptSent: "test"}
+	require.NoError(t, db.Executions.Create(caller, e))
+	require.NoError(t, db.Tasks.CompleteManagedGitRun(caller, task.ID, e.ID))
+	pushed, created := false, false
+	github := &fakeGitHubIssueRuntimeProvider{
+		publishBranchFn: func(context.Context, *GitHubRepoRef, GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
+			pushed = true
+			require.NoError(t, db.ProjectAccess.SetMember(ctx, models.BootstrapUserID, p.ID, user.UserID, "editor"))
+			return &GitHubPublishBranchResult{HeadSHA: strings.TrimSpace(string(runGitTest(t, dir, "rev-parse", "HEAD")))}, nil
+		},
+		createPRFn: func(context.Context, *GitHubRepoRef, GitHubCreatePullRequestRequest) (*GitHubPullRequest, error) {
+			created = true
+			return nil, errors.New("unexpected PR creation")
+		},
+	}
+	ws.SetLLMService(&LLMService{githubIssueRuntime: github, taskPullRequestRepo: db.TaskPullRequests})
+	ws.RunCompletedGit(ctx, task.ID, e.ID, false)
+	fresh, err := db.Tasks.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.True(t, pushed, fresh.GitAutoError)
+	require.False(t, created)
+	require.NotEmpty(t, fresh.GitAutoError)
 }
