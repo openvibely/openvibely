@@ -232,7 +232,7 @@ jobs:
           go tool cover -func=coverage.filtered.out | tail -1
 
       - name: Upload coverage reports to Codecov
-        uses: codecov/codecov-action@v5
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: coverage.filtered.out
@@ -398,7 +398,7 @@ jobs:
         run: go test ./internal/update -run '^TestAutomaticPackagedUpdateE2E$' -v -count=1 -timeout 2400s -coverpkg=./internal/update -coverprofile=coverage.update-auto-desktop.out
 
       - name: Upload packaged-update coverage reports to Codecov
-        uses: codecov/codecov-action@v5
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: coverage.update-native.out,coverage.update-binary.out,coverage.update-desktop.out,coverage.update-auto-binary.out,coverage.update-auto-desktop.out
