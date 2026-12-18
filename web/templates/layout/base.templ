@@ -3805,6 +3805,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 
 				/* Soft top fade below the conversation header. */
 				html { --header-fade-bg: var(--shell-page, oklch(var(--b2))); }
+				[data-task-pane-preview] > [data-pane-transcript]::after,
 				:is(#chat-page-root, :is(#task-detail-content,[id^=task-detail-content--]):has(:is(#tab-chat,[id^=tab-chat--]):not(.hidden))) .relative:has(> :is([data-chat-transcript], [data-thread-refresh-preview]))::after {
 					content: "";
 					position: absolute;
