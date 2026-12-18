@@ -1087,9 +1087,9 @@ func TestChatAutoScrollScript_RehydratesAssistantRawContentViaStreamingRenderer(
 	}
 	if !strings.Contains(content, "window.scheduleChatContentRender = function(container, textBuffer, yieldBetweenBatches)") ||
 		!strings.Contains(content, "if (window._chatContentRenderActive >= 1) return") ||
-		!strings.Contains(content, "if (!isCurrentRequest(queued)) {") ||
-		!strings.Contains(content, "queued.resolve(false);") ||
-		!strings.Contains(content, "next = queue.splice(i, 1)[0];") {
+		!strings.Contains(content, "if (!isCurrentRequest(queued))") ||
+		!strings.Contains(content, "queue.splice(i, 1);") ||
+		!strings.Contains(content, "queued.resolve(false);") {
 		t.Error("completed transcript hydration must serialize expensive renders")
 	}
 	if !strings.Contains(content, "window.scheduleChatElementRender(el, raw);") {
@@ -4775,9 +4775,9 @@ func TestTaskThreadView_RunningThreadCanSteerFromPendingRowsOnly(t *testing.T) {
 	if !strings.Contains(content, "window._pendingTaskThreadLiveEvents = window._pendingTaskThreadLiveEvents || {};") || !strings.Contains(content, "rememberPendingExecutionEvent(data)") || !strings.Contains(content, "consumePendingExecutionEvent();") {
 		t.Fatal("task-thread UI must remember execution-start events that arrive before lazy thread DOM exists")
 	}
-	if !strings.Contains(content, "if (!messages.isConnected || owner._pendingStart !== snapshot) return false;") ||
-		!strings.Contains(content, "if (!currentTaskThreadView() || !messages.isConnected) return;") {
-		t.Fatal("promoted execution fragments must ignore stale snapshots and disconnected threads")
+	_, fragment, found := strings.Cut(content, "function ensureStreamingFragment(data, attempt)")
+	if !found || !strings.Contains(fragment, "var owner = currentTaskThreadView();") || !strings.Contains(fragment, "if (!owner || !data || data.task_id !== taskId || !data.exec_id) return;") {
+		t.Fatal("promoted execution fragments must not append after the visible task thread has changed")
 	}
 	if !strings.Contains(content, "getAttribute('data-task-id')") {
 		t.Fatal("task-thread live script must bind to the rendered task id, not a literal templ placeholder")
