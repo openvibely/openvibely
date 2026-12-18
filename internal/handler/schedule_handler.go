@@ -294,11 +294,10 @@ func (h *Handler) UpdateSchedule(c echo.Context) error {
 		return scheduleFormHTTPError(err)
 	}
 
-	// Keep edits made elsewhere for fields the task picker left unchanged.
-	if c.FormValue("original_repeat_type") == string(formValues.repeatType) {
+	// The interval and its unit are one choice. Never mix values from two editors.
+	if c.FormValue("original_repeat_type") == string(formValues.repeatType) &&
+		(formValues.repeatType == models.RepeatOnce || c.FormValue("original_repeat_interval") == strconv.Itoa(formValues.repeatInterval)) {
 		formValues.repeatType = schedule.RepeatType
-	}
-	if c.FormValue("original_repeat_interval") == strconv.Itoa(formValues.repeatInterval) {
 		formValues.repeatInterval = schedule.RepeatInterval
 	}
 

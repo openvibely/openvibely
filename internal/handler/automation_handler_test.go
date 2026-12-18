@@ -4585,6 +4585,9 @@ func testStaleScheduleSave(t *testing.T, retry bool) {
 	require.Equal(t, "hours", config["repeat_type"])
 	require.Equal(t, "3", fmt.Sprint(config["repeat_interval"]))
 	require.Equal(t, false, config["clear_context_on_start"])
+	// Another task edit changes the unit. The picker still shows hours.
+	stored.RepeatType = models.RepeatMinutes
+	require.NoError(t, tc.scheduleRepo.Update(ctx, stored))
 	// An explicit change from the automation still updates the same row.
 	config["run_at"] = next.Local().Format("2006-01-02T15:04")
 	config["repeat_interval"] = 4
@@ -4593,7 +4596,23 @@ func testStaleScheduleSave(t *testing.T, retry bool) {
 	require.Equal(t, http.StatusNoContent, saved.Code)
 	stored, err = tc.scheduleRepo.GetByID(ctx, id)
 	require.NoError(t, err)
+	require.Equal(t, models.RepeatHours, stored.RepeatType)
 	require.Equal(t, 4, stored.RepeatInterval)
 	require.True(t, stored.ClearContextOnStart)
 	require.Equal(t, next, *stored.NextRun)
+
+	// A date-only save from the original daily draft must retain the newer frequency.
+	moved := next.Add(48 * time.Hour).Truncate(time.Minute)
+	stale.Nodes[0].Config["run_at"] = moved.Local().Format("2006-01-02T15:04")
+	yaml, err = service.EncodeAutomationDraftYAML(stale)
+	require.NoError(t, err)
+	saved = tc.HTMX().Post(path).WithForm(url.Values{
+		"automation_yaml": {yaml}, "save_changes": {"true"}, "schedule_baseline": {baseline},
+	}).Execute()
+	require.Equal(t, http.StatusNoContent, saved.Code)
+	stored, err = tc.scheduleRepo.GetByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, moved, *stored.NextRun)
+	require.Equal(t, models.RepeatHours, stored.RepeatType)
+	require.Equal(t, 4, stored.RepeatInterval)
 }
