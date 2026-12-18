@@ -384,6 +384,7 @@
                 if (node.hasAttribute(name)) shape.setAttribute(name, node.getAttribute(name));
             }
             if (shape !== svg) {
+                if (node.matches('.panel-toggle-fill') && source.parentElement.getAttribute('aria-expanded') === 'true') shape.setAttribute('fill', 'currentColor');
                 if (node.getAttribute('stroke') === 'none') shape.setAttribute('stroke', 'none');
                 if (node.matches('rect')) {
                     shape.setAttribute('width', node.getAttribute('width'));
@@ -401,10 +402,10 @@
         const frame = document.createElement('div');
         const selectors = '[data-page-header] > a, [data-page-header] > span, [data-breadcrumb-title], ' +
             '.chat-input-container, [data-change-files], [data-change-additions], [data-change-deletions], ' +
-            '[data-breadcrumb-selector-caret], [aria-label="Toggle details panel"] > svg, .task-change-icon, .chat-input-container textarea[name=message]:placeholder-shown, ' +
+            '[data-breadcrumb-selector-caret], :is(#task-details-opener,[id^="task-details-opener--"]) > svg, .task-change-icon, .chat-input-container textarea[name=message]:placeholder-shown, ' +
             '[data-composer-changes-action] :is([data-changes-primary],[data-linked-pr-action]), ' +
             '[data-composer-changes-action] > button:first-child, [data-composer-changes-action] [aria-label="Action settings"] > svg, ' +
-            '.chat-model-select > :is(.chat-custom-select-label,svg), .chat-input-container label[aria-label="Attach files"] > svg, ' +
+            ':is(.chat-model-select,[data-composer-server]) > :is(.chat-custom-select-label,svg), .chat-input-container label[aria-label="Attach files"] > svg, ' +
             '.stt-btn > .stt-mic-icon, .chat-send-button';
         for (const node of slot.querySelectorAll(selectors)) {
             if (!node.checkVisibility({visibilityProperty:true})) continue;
@@ -426,8 +427,9 @@
                 lineHeight:style.lineHeight, opacity,
                 backgroundColor:style.backgroundColor, borderRadius:style.borderRadius});
             if (node.matches('button, [data-linked-pr-action]')) {
-                part.style.display = 'grid';
-                part.style.placeItems = 'center';
+                // Split Git actions have unequal inline padding and borders.
+                Object.assign(part.style, {display:'grid', placeItems:'center', boxSizing:'border-box',
+                    padding:style.padding, borderStyle:'solid', borderWidth:style.borderWidth, borderColor:'transparent'});
             }
             if (node.matches('.chat-send-button')) {
                 part.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M2 3l20 9-20 9 5-9-5-9z"/></svg>';
