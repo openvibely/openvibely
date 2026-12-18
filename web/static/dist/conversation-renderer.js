@@ -318,9 +318,6 @@
 					}
 					return false;
 				};
-				window.isInsideCode = function(text, start, end) {
-					return window.isInsideCodeRanges(window.codeRanges(text), start, end);
-				};
 				// Compatibility path for parsers without renderer extensions. Code ranges
 				// remain byte-for-byte intact; the shipped Marked uses HTML token escaping.
 				window.escapeRawHTMLForMarkdown = function(text, ranges) {
