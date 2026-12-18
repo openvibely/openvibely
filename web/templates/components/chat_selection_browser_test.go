@@ -58,7 +58,13 @@ func TestBrowserFunctional_VirtualSelectionPinsAndCopy(t *testing.T) {
  const rows=stream._chatVirtualRows.concat(second._chatVirtualRows);
  const text=i=>rows[i].node.querySelector('p').firstChild;
  const s=getSelection(), change=()=>document.dispatchEvent(new Event('selectionchange'));
- const jump=async i=>{box.scrollTop=i*100;await renderVisibleChatRows(box);await paint()};
+ const jump=async i=>{
+  // Row margins and placeholder estimates vary with the browser's font metrics.
+  const row=rows[i], target=row.node?.isConnected?row.node:row.placeholder;
+  box.scrollTop+=target.getBoundingClientRect().top-box.getBoundingClientRect().top;
+  await renderVisibleChatRows(box);await paint();
+  assert(row.node?.isConnected,'row '+i+' not mounted after scrolling');
+ };
  const copy=()=>{const data=new DataTransfer();const ev=new ClipboardEvent('copy',{clipboardData:data,bubbles:true,cancelable:true});box.dispatchEvent(ev);return ev.defaultPrevented?data.getData('text/plain'):s.toString()};
  await jump(0);s.setBaseAndExtent(text(0),1,text(0),2);change();await paint();
  assert(count(box)<24&&count(sibling)===initial&&copy()==='i','one character expanded list or other pane');
