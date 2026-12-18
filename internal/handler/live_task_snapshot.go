@@ -264,7 +264,9 @@ func (h *Handler) readTaskSnapshot(ctx context.Context, cmd liveCommand) (taskSn
 	if owned != (cmd.InstanceID != "") {
 		return result, authz.ErrDenied
 	}
-	if h.projectAccessSvc != nil {
+	// The remote owner checks workspace visibility in GetByIDForProject below.
+	// ChatResourceAllowed is a local-only operation.
+	if server == "" && h.projectAccessSvc != nil {
 		if err := h.projectAccessSvc.ChatResourceAllowed(ctx, "task", cmd.TaskID); err != nil {
 			return result, err
 		}

@@ -62,7 +62,8 @@ func (h *Handler) readPromptNavigation(ctx context.Context, cmd liveCommand) (an
 		if projectID != task.ProjectID {
 			return nil, authz.ErrDenied
 		}
-		if h.projectAccessSvc != nil {
+		// Remote task reads already enforce workspace visibility on the owner.
+		if server == "" && h.projectAccessSvc != nil {
 			if err := h.projectAccessSvc.ChatResourceAllowed(ctx, "task", taskID); err != nil {
 				return nil, err
 			}
