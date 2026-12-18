@@ -4492,6 +4492,11 @@ func testPublicationReviewLifecycle(t *testing.T, change string) {
 }
 
 func TestAutomationBuilderPreservesTaskScheduleAcrossStaleSave(t *testing.T) {
+	t.Run("direct save", func(t *testing.T) { testStaleScheduleSave(t, false) })
+	t.Run("retry after YAML error", func(t *testing.T) { testStaleScheduleSave(t, true) })
+}
+
+func testStaleScheduleSave(t *testing.T, retry bool) {
 	ctx := context.Background()
 	tc := NewStoreTestContext(t)
 	project := tc.CreateProject().WithName("Shared schedule").Build()
@@ -4524,7 +4529,22 @@ func TestAutomationBuilderPreservesTaskScheduleAcrossStaleSave(t *testing.T) {
 	require.NoError(t, tc.scheduleRepo.Update(ctx, schedule))
 	yaml, err := service.EncodeAutomationDraftYAML(stale)
 	require.NoError(t, err)
-	saved := tc.HTMX().Post(path).WithForm(url.Values{"automation_yaml": {yaml}, "save_changes": {"true"}, "schedule_baseline": {automationHiddenValueFromResponse(t, opened, "schedule_baseline")}}).Execute()
+	baseline := automationHiddenValueFromResponse(t, opened, "schedule_baseline")
+	if retry {
+		invalid := yaml + "broken: ["
+		failed := tc.HTMX().Post(path).WithForm(url.Values{
+			"automation_yaml": {invalid}, "save_changes": {"true"}, "schedule_baseline": {baseline},
+		}).Execute()
+		require.Equal(t, http.StatusOK, failed.Code)
+		require.Contains(t, failed.Body.String(), "YAML did not parse")
+		require.Contains(t, html.UnescapeString(failed.Body.String()), invalid)
+		retryBaseline := automationHiddenValueFromResponse(t, failed, "schedule_baseline")
+		require.JSONEq(t, baseline, retryBaseline)
+		baseline = retryBaseline
+	}
+	saved := tc.HTMX().Post(path).WithForm(url.Values{
+		"automation_yaml": {yaml}, "save_changes": {"true"}, "schedule_baseline": {baseline},
+	}).Execute()
 	require.Equal(t, http.StatusNoContent, saved.Code)
 	stored, err := tc.scheduleRepo.GetByID(ctx, id)
 	require.NoError(t, err)
