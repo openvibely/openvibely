@@ -108,7 +108,11 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
   const response=await fetch(resultLink.href);
   assert(response.ok,'native task result URL failed');
  }
+ // Route Start Task to the PATCH fixture so both viewports see the same backlog task.
+ const originalJSON=window.openVibelyJSON;
+ window.openVibelyJSON=(mode,path,options,ids)=>mode==='category' ? fetch(path,options) : originalJSON(mode,path,options,ids);
  results.querySelector('button').click();
+ window.openVibelyJSON=originalJSON;
  await wait(()=>results.querySelector('button').textContent.includes('Started'));
  results.remove();
 
