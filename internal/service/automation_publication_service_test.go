@@ -1969,6 +1969,29 @@ func TestAutomationScheduleExplicitDate(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, next, *stored.NextRun)
 	require.False(t, stored.ClearContextOnStart)
+	// At :10 the minute has passed, but the scheduled occurrence at :30 has not.
+	h.compiler.now = func() time.Time { return next.Add(-20 * time.Second) }
+	opened, err := h.drafts.LoadCurrentCandidate(ctx, h.project.ID, request.AutomationID)
+	require.NoError(t, err)
+	request.Candidate = opened.Candidate
+	config = automationDraftNodeByKey(t, request.Candidate, "schedule").Config
+	base := request.Candidate.ScheduleBaseline["schedule"]
+	require.Equal(t, next.Local().Format(time.RFC3339Nano), base.NextRunExact)
+	config["run_at"] = base.NextRun
+	config["repeat_interval"] = 15
+	_, err = h.compiler.Save(ctx, request)
+	require.NoError(t, err)
+	stored, err = h.scheduleRepo.GetByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, next, *stored.NextRun)
+	require.Equal(t, next, stored.RunAt)
+	later := next.Add(time.Minute).Truncate(time.Minute)
+	config["run_at"] = later.Local().Format("2006-01-02T15:04")
+	_, err = h.compiler.Save(ctx, request)
+	require.NoError(t, err)
+	stored, err = h.scheduleRepo.GetByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, later, *stored.NextRun)
 	config["run_at"] = start.Format("2006-01-02T15:04")
 	_, err = h.compiler.Save(ctx, request)
 	require.ErrorContains(t, err, "future start")

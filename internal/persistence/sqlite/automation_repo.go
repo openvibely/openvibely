@@ -695,6 +695,7 @@ func (r *AutomationRepo) loadDefinition(ctx context.Context, q queryer, a models
 			}
 			if nextRun.Valid {
 				base.NextRun = nextRun.Time.Local().Format("2006-01-02T15:04")
+				base.NextRunExact = nextRun.Time.Local().Format(time.RFC3339Nano)
 			}
 			def.ScheduleBaseline[resource.NodeKey] = base
 		}

@@ -1916,6 +1916,36 @@ func TestTaskPanelScheduleEditPreservesNextRun(t *testing.T) {
 	}
 }
 
+func TestTaskPanelScheduleHiddenSeconds(t *testing.T) {
+	ctx := context.Background()
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().Build()
+	task := tc.CreateTask(project.ID).Build()
+	next := futureScheduleFormTime().UTC().Add(47 * time.Second)
+	anchor := next.Add(-24 * time.Hour)
+	schedule := &models.Schedule{TaskID: task.ID, RunAt: anchor, NextRun: &next, RepeatType: models.RepeatSeconds, RepeatInterval: 30, Enabled: true, ClearContextOnStart: true}
+	require.NoError(t, tc.scheduleRepo.Create(ctx, schedule))
+	endpoint := "/schedules/" + schedule.ID + "?project_id=" + project.ID + "&from=task-panel"
+	edit := func(at time.Time, interval string) *models.Schedule {
+		t.Helper()
+		form := url.Values{"run_at": {at.Local().Format("2006-01-02T15:04")}, "repeat_type": {"seconds"}, "repeat_interval": {interval}, "clear_context_on_start": {"false"}}
+		rec := tc.HTTP().Put(endpoint).WithForm(form).Execute()
+		require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
+		stored, err := tc.scheduleRepo.GetByID(ctx, schedule.ID)
+		require.NoError(t, err)
+		return stored
+	}
+	unchanged := edit(next, "30")
+	require.Equal(t, anchor, unchanged.RunAt)
+	require.Equal(t, next, *unchanged.NextRun)
+	require.False(t, unchanged.ClearContextOnStart)
+	changed := edit(next, "15")
+	require.Equal(t, next, changed.RunAt)
+	require.Equal(t, next, *changed.NextRun)
+	moved := edit(next.Add(time.Minute), "15")
+	require.Equal(t, next.Truncate(time.Minute).Add(time.Minute), *moved.NextRun)
+}
+
 func TestConversationScheduleFormsCreateRunnableSchedules(t *testing.T) {
 	for _, repeat := range []string{"once", "daily"} {
 		t.Run(repeat, func(t *testing.T) {

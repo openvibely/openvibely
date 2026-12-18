@@ -59,7 +59,7 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 		if r.URL.Query().Get("linked") == "true" {
 			current.Nodes = append([]models.AutomationDraftNode(nil), candidate.Nodes...)
 			current.Nodes[0].Config = map[string]any{"prompt": "Review the code", "priority": 2, "category": "scheduled", "run_at": "2020-01-02T09:00", "repeat_type": "hours", "repeat_interval": 3, "enabled": true, "clear_context_on_start": false}
-			current.ScheduleBaseline = map[string]models.AutomationScheduleBaseline{"first": {RunAt: "2020-01-02T09:00", NextRun: "2040-04-05T12:00", RepeatType: models.RepeatHours, RepeatInterval: 3}}
+			current.ScheduleBaseline = map[string]models.AutomationScheduleBaseline{"first": {RunAt: "2020-01-02T09:00", NextRun: "2040-04-05T12:00", NextRunExact: time.Date(2040, 4, 5, 12, 0, 50, 0, time.Local).Format(time.RFC3339Nano), RepeatType: models.RepeatHours, RepeatInterval: 3}}
 		}
 		page := models.AutomationBuilderPage{Source: "blank"}
 		if r.Method == http.MethodPost {
@@ -251,6 +251,11 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 		b.waitFor("linked picker shows next run and current context", `String(document.querySelector('#automation-schedule-editor [name=run_at]').value==='2040-04-05T12:00' && !document.querySelector('#automation-schedule-editor input[type=checkbox]').checked)`, "true")
 		b.click(`[data-schedule-save]`)
 		b.waitFor("unchanged Apply preserves recurring start", `document.querySelector('[name="node_first_run_at"]').value`, "2020-01-02T09:00")
+		b.click(`[data-automation-node-detail="first"] [data-inspector-schedule-open]`)
+		b.evaluate(`window.realNow=Date.now; Date.now=()=>Date.parse('2040-04-05T12:00:35'); document.querySelector('#automation-schedule-editor [name=repeat_interval]').value='4'; 'edited'`)
+		b.click(`[data-schedule-save]`)
+		b.evaluate(`Date.now=window.realNow; 'restored'`)
+		b.waitFor("interval edit accepts upcoming seconds in this minute", `String(!document.querySelector('#automation-schedule-editor').open && document.querySelector('[name="node_first_repeat_interval"]').value==='4')`, "true")
 
 	})
 }

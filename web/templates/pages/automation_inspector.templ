@@ -91,7 +91,9 @@ templ automationInspectorScript() {
     var repeat=form.elements.repeat_type.value;
     var interval=repeat==='once' && fields.repeat_type.value!=='once'?'1':form.elements.repeat_interval.value;
     var cadenceChanged=repeat!==fields.repeat_type.value || interval!==fields.repeat_interval.value;
-    if(cadenceChanged && new Date(form.elements.run_at.value).getTime()<=Date.now()){
+    var minute=form.elements.run_at.value, exact=source.dataset.nextRunExact;
+    var runAt=exact && minute===start && exact.slice(0,16)===minute ? exact : minute;
+    if(cadenceChanged && new Date(runAt).getTime()<=Date.now()){
      form.querySelector('[data-schedule-error]').textContent='Choose a future start date and time to change the repeat schedule.';
      return;
     }

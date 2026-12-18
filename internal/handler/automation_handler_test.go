@@ -4572,5 +4572,5 @@ func testStaleScheduleSave(t *testing.T, retry bool) {
 	require.NoError(t, err)
 	require.Equal(t, 4, stored.RepeatInterval)
 	require.True(t, stored.ClearContextOnStart)
-	require.Equal(t, next.Truncate(time.Minute), *stored.NextRun)
+	require.Equal(t, next, *stored.NextRun)
 }

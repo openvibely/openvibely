@@ -294,16 +294,21 @@ func (h *Handler) UpdateSchedule(c echo.Context) error {
 		return scheduleFormHTTPError(err)
 	}
 
-	if c.QueryParam("from") == "task-panel" && !formValues.runAt.Equal(schedule.RunAt.Truncate(time.Minute)) {
+	// The picker shows NextRun to the minute. Keep the original recurrence
+	// anchor for context edits, or the exact upcoming run for cadence edits.
+	if schedule.NextRun != nil && c.FormValue("run_at") == schedule.NextRun.Local().Format("2006-01-02T15:04") {
+		if formValues.repeatType == schedule.RepeatType && (formValues.repeatType == models.RepeatOnce || formValues.repeatInterval == schedule.RepeatInterval) {
+			formValues.runAt = schedule.RunAt
+		} else {
+			formValues.runAt = *schedule.NextRun
+		}
+	} else if formValues.runAt.Equal(schedule.RunAt.Truncate(time.Minute)) {
+		formValues.runAt = schedule.RunAt
+	}
+	if c.QueryParam("from") == "task-panel" && !formValues.runAt.Equal(schedule.RunAt) {
 		if err := validatePanelScheduleStart(formValues.runAt); err != nil {
 			return err
 		}
-	}
-
-	// The form only carries minutes; retain the exact historical one-time anchor
-	// when the user has not changed the displayed time.
-	if formValues.repeatType == models.RepeatOnce && formValues.runAt.Equal(schedule.RunAt.Truncate(time.Minute)) {
-		formValues.runAt = schedule.RunAt
 	}
 
 	var clearContextOnStart *bool
