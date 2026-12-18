@@ -4904,7 +4904,7 @@ func TestHandler_Chat_RenderChatMarkdown_EscapesRawHTMLLikeTags(t *testing.T) {
 	assert.Contains(t, body, "window.renderChatMarkdownFallback = function(text)")
 	assert.Contains(t, body, `data-chat-markdown-fallback="true"`)
 	assert.Contains(t, body, "return window.renderChatMarkdownFallback(text);")
-	assert.Contains(t, body, "(inToolOutput || inMarkdownFallback) && window.isInsideCode")
+	assert.Contains(t, body, "(inToolOutput || inMarkdownFallback) && window.isInsideCodeRanges")
 	assert.Contains(t, body, "return window.sanitizeChatHTML(window.marked.parse(escapedText));")
 	assert.NotContains(t, body, "OVMDHTML")
 }
