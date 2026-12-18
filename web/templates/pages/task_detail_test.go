@@ -504,7 +504,7 @@ func TestTaskDetailContent_DetailsTabRendersScrollablePlainSections(t *testing.T
 	if !strings.Contains(output, `id="task-detail-view" class="flex-1 overflow-y-auto min-h-0 pr-1"`) {
 		t.Fatal("expected Details view to be the scroll container")
 	}
-	sectionIDs := []string{`id="task-goal-panel"`, `id="task-prompt-panel"`, `id="worktree-info-panel"`}
+	sectionIDs := []string{`id="task-prompt-panel"`, `id="task-goal-panel"`, `id="task-auto-merge-panel"`, `id="worktree-info-panel"`}
 	lastIndex := -1
 	for _, id := range sectionIDs {
 		idx := strings.Index(output, id)
@@ -512,14 +512,14 @@ func TestTaskDetailContent_DetailsTabRendersScrollablePlainSections(t *testing.T
 			t.Fatalf("expected details section card %s", id)
 		}
 		if idx <= lastIndex {
-			t.Fatalf("expected details sections in Goal, Prompt, Git Worktree order; %s rendered out of order", id)
+			t.Fatalf("expected details sections in Prompt, Goal, Git order; %s rendered out of order", id)
 		}
 		lastIndex = idx
 	}
 	if strings.Contains(output, `class="card bg-base-200/50 border border-base-300 mb-4"`) {
 		t.Fatal("details sections should not have nested cards")
 	}
-	if !strings.Contains(output, `Original prompt</h3>`) {
+	if !strings.Contains(output, `data-detail-editor="prompt"`) {
 		t.Fatal("expected compact original prompt editor row")
 	}
 
@@ -529,7 +529,7 @@ func TestTaskDetailContent_DetailsTabRendersScrollablePlainSections(t *testing.T
 	if strings.Contains(output, `<pre class="p-4 bg-base-100/60 border border-base-300 rounded-lg text-sm`) {
 		t.Fatal("prompt should not render with the old monospace pre styling")
 	}
-	for _, required := range []string{"Model One", "Agent One", "Feature", `name="goal"`, `name="goal_active"`, `name="auto_merge"`, `name="auto_merge_on_goal_achieved"`, "on successful completion", "when goal is achieved", `>active</span>`} {
+	for _, required := range []string{"Model One", "Agent One", "Feature", `name="goal"`, `name="goal_active"`, `name="git_auto_action"`, `name="git_auto_trigger"`, "Successful completion", "Goal achieved", `>Active</span>`} {
 		if !strings.Contains(output, required) {
 			t.Fatalf("expected task details/edit markup to include %q", required)
 		}
@@ -543,9 +543,9 @@ func TestTaskDetailContent_DetailsTabRendersScrollablePlainSections(t *testing.T
 		t.Fatal("expected task detail view before edit form")
 	}
 	viewOnly := output[viewStart:editStart]
-	for _, field := range []string{"auto_merge", "auto_merge_on_goal_achieved"} {
-		if !strings.Contains(viewOnly, `name="`+field+`" class="toggle toggle-sm toggle-primary shrink-0" checked`) {
-			t.Fatalf("expected enabled auto-merge control %s in visible Details", field)
+	for _, field := range []string{"git_auto_action", "git_auto_trigger", "merge_target_branch"} {
+		if !strings.Contains(viewOnly, `data-detail-property="`+field+`"`) {
+			t.Fatalf("missing Git property %s", field)
 		}
 	}
 	for _, forbidden := range []string{"Add goal", "Pause", "Resume", "Clear"} {

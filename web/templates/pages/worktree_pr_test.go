@@ -190,37 +190,16 @@ func TestTaskChangesWorktreeContent_LocalAndPRSettings(t *testing.T) {
 	}
 }
 
-func TestTaskWorktreeMergeActionsShareMetadataAcrossWorktreeAndChanges(t *testing.T) {
+func TestTaskWorktreeMergeActionsOnlyInChanges(t *testing.T) {
 	task := &models.Task{ID: "task-1", WorktreeBranch: "task/feature", MergeTargetBranch: "develop", MergeStatus: models.MergeStatusPending}
 
 	var worktreeBuf bytes.Buffer
 	if err := WorktreeInfoPanel(task, nil).Render(context.Background(), &worktreeBuf); err != nil {
 		t.Fatalf("render worktree panel: %v", err)
 	}
-	worktree := worktreeBuf.String()
-	for _, want := range []string{
-		`data-merge-type="merge"`,
-		`data-merge-type="ff"`,
-		`data-merge-type="squash"`,
-		`data-merge-label="Merge commit"`,
-		`data-merge-label="Fast-forward only"`,
-		`data-merge-label="Squash merge"`,
-		`data-merge-endpoint="merge"`,
-		`hx-post="/tasks/task-1/worktree/merge"`,
-		`hx-target="#worktree-info-panel"`,
-		`Merge to develop`,
-	} {
-		if !strings.Contains(worktree, want) {
-			t.Fatalf("expected Worktree action metadata %q, body=%s", want, worktree)
-		}
+	if strings.Contains(worktreeBuf.String(), "data-merge-type") {
+		t.Fatal("duplicate merge controls in Git section")
 	}
-	if strings.Contains(worktree, `data-merge-type="rebase"`) {
-		t.Fatalf("Worktree panel must preserve its existing lack of a Rebase action, body=%s", worktree)
-	}
-	if !strings.Contains(worktree, `class="text-xs" data-task-worktree-merge-action`) {
-		t.Fatalf("Worktree actions must preserve their compact typography, body=%s", worktree)
-	}
-
 	var changesBuf bytes.Buffer
 	if err := TaskChangesWorktreeContent("diff --git", task, nil, nil, nil, false, true).Render(context.Background(), &changesBuf); err != nil {
 		t.Fatalf("render Changes content: %v", err)
@@ -366,7 +345,7 @@ func TestTaskChangesWorktreeContent_FailedMergedStatusHidesLocalSection(t *testi
 	}
 }
 
-func TestWorktreeInfoPanel_LocalSectionHeader(t *testing.T) {
+func TestWorktreeInfoPanel_CopyAndStatusOnly(t *testing.T) {
 	task := &models.Task{
 		ID:                "task-1",
 		WorktreeBranch:    "task/feature",
@@ -378,17 +357,8 @@ func TestWorktreeInfoPanel_LocalSectionHeader(t *testing.T) {
 		t.Fatalf("render failed: %v", err)
 	}
 	out := buf.String()
-	if !strings.Contains(out, "Local") {
-		t.Fatal("expected Local section header in worktree info panel merge dropdown")
-	}
-	if !strings.Contains(out, "Merge commit") {
-		t.Fatal("expected Merge commit option in worktree info panel")
-	}
-	if !strings.Contains(out, `hx-target="#worktree-info-panel"`) {
-		t.Fatal("expected worktree panel merge actions to refresh the worktree panel")
-	}
-	if !strings.Contains(out, `type="button"`) {
-		t.Fatal("expected worktree panel merge actions to be explicit buttons so clicks cannot fall back to form submission")
+	if strings.Contains(out, "Merge commit") || strings.Contains(out, "data-worktree-file-summary") || !strings.Contains(out, "data-copy-git") || !strings.Contains(out, "data-worktree-badge") {
+		t.Fatalf("unexpected worktree details %s", out)
 	}
 }
 

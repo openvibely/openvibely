@@ -1,0 +1,121 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
+)
+
+func TestAutomaticGitPublication(t *testing.T) {
+	for _, trigger := range []string{models.GitCompletion, models.GitGoal} {
+		t.Run(trigger, func(t *testing.T) {
+			ctx := context.Background()
+			db := teststores.New(t).Stores
+			check := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			p := &models.Project{Name: "Auto PR", RepoPath: createTestGitRepo(t), RepoURL: "https://github.com/openvibely/openvibely"}
+			check(db.Projects.Create(ctx, p))
+			task := &models.Task{ProjectID: p.ID, Title: "Publish a change", Category: models.CategoryActive, Status: models.StatusRunning, Priority: 2, GitAutoAction: models.GitCreatePR, GitAutoTrigger: trigger, MergeTargetBranch: GetDefaultBranch(p.RepoPath)}
+			check(db.Tasks.Create(ctx, task))
+			read := func() *models.Task { fresh, err := db.Tasks.GetByID(ctx, task.ID); check(err); return fresh }
+			ws := NewWorktreeService(db.Tasks, db.Projects, db.Settings)
+			goals := NewTaskGoalService(db.TaskGoals, db.Tasks, nil)
+			ws.SetTaskGoalService(goals)
+			dir, branch, err := ws.SetupWorktree(ctx, task, p.RepoPath)
+			check(err)
+			goal, err := goals.SetGoal(ctx, task.ID, "Check work", GoalOptions{})
+			check(err)
+			writeAndCommitTestFile(t, dir, "feature.txt", "content", "Add feature")
+			var calls, created int
+			var sha string
+			github := &fakeGitHubIssueRuntimeProvider{publishBranchFn: func(_ context.Context, _ *GitHubRepoRef, r GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
+				calls++
+				if calls == 1 {
+					return nil, errors.New("offline")
+				}
+				sha = strings.TrimSpace(string(runGitTest(t, dir, "rev-parse", "HEAD")))
+				return &GitHubPublishBranchResult{HeadSHA: sha}, nil
+			}, createPRFn: func(_ context.Context, _ *GitHubRepoRef, r GitHubCreatePullRequestRequest) (*GitHubPullRequest, error) {
+				created++
+				if r.Draft || r.Base != task.MergeTargetBranch || r.Head != branch || !strings.Contains(r.Body, "`git diff --check` passed") {
+					t.Errorf("unexpected PR %+v", r)
+				}
+				return &GitHubPullRequest{Number: 1, State: "open", URL: p.RepoURL + "/pull/1", HeadRef: branch, HeadRepoFullName: "openvibely/openvibely", HeadSHA: sha}, nil
+			}, getPullRequestFn: func(_ context.Context, _ *GitHubRepoRef, n int) (*GitHubPullRequest, error) {
+				return &GitHubPullRequest{Number: n, State: "open", URL: p.RepoURL + "/pull/1", HeadRef: branch, HeadRepoFullName: "openvibely/openvibely", HeadSHA: sha}, nil
+			}}
+			ws.SetLLMService(&LLMService{githubIssueRuntime: github, taskPullRequestRepo: db.TaskPullRequests})
+			status := func(v models.TaskStatus) {
+				if v == models.StatusCompleted {
+					e := &models.Execution{TaskID: task.ID, Status: models.ExecCompleted, PromptSent: "test"}
+					check(db.Executions.Create(ctx, e))
+					check(db.Tasks.CompleteManagedGitRun(ctx, task.ID, e.ID))
+					return
+				}
+				check(db.Tasks.UpdateStatus(ctx, task.ID, v))
+			}
+			check(db.Tasks.UpdateStatus(ctx, task.ID, models.StatusCompleted))
+			if read().GitAutoRun != "" {
+				t.Fatal("manual status change queued publication")
+			}
+			status(models.StatusFailed)
+			ws.RunCompletedGit(ctx, task.ID, read().GitAutoRun, false)
+			status(models.StatusRunning)
+			status(models.StatusCompleted)
+			if trigger == models.GitGoal {
+				ws.RunCompletedGit(ctx, task.ID, read().GitAutoRun, false)
+				if calls != 0 {
+					t.Fatal("published before goal")
+				}
+				_, err = goals.MarkAchieved(ctx, task.ID, goal.GoalID, "verified")
+				check(err)
+			}
+			check(ws.ReconcileGoalAutoMerges(ctx))
+			failed := read()
+			if failed.GitAutoError == "" || calls != 1 {
+				t.Fatalf("missing retry, calls=%d token=%s error=%s", calls, failed.GitAutoRun, failed.GitAutoError)
+			}
+			check(ws.ReconcileGoalAutoMerges(ctx))
+			if calls != 1 {
+				t.Fatal("repeated failed action")
+			}
+			ws.RetryGitPublication(ctx, failed)
+			ws.RetryGitPublication(ctx, failed)
+			if fresh := read(); fresh.GitAutoRun != "" || created != 1 || calls != 2 {
+				t.Fatalf("retry failed: %s %d %d", fresh.GitAutoError, created, calls)
+			}
+			status(models.StatusRunning)
+			status(models.StatusCompleted)
+			ws.RunCompletedGit(ctx, task.ID, read().GitAutoRun, false)
+			if calls != 2 {
+				t.Fatal("republished unchanged head")
+			}
+			status(models.StatusRunning)
+			writeAndCommitTestFile(t, dir, "next.txt", "more", "Follow-up")
+			followup := &models.Execution{TaskID: task.ID, Status: models.ExecRunning, PromptSent: "follow-up", IsFollowup: true}
+			check(db.Executions.Create(ctx, followup))
+			_, err = db.Tasks.CompleteExecutionSuccess(ctx, followup.ID, "finished", 0, 20)
+			check(err)
+			if read().GitAutoRun != followup.ID {
+				t.Fatal("follow-up did not queue its execution")
+			}
+			ws.RunCompletedGit(ctx, task.ID, failed.GitAutoRun, false)
+			if calls != 2 {
+				t.Fatal("stale callback published newer changes")
+			}
+
+			ws.RunCompletedGit(ctx, task.ID, read().GitAutoRun, false)
+			if calls != 3 || created != 1 || read().GitAutoRun != "" {
+				t.Fatalf("failed to reuse PR %d %d %s", calls, created, read().GitAutoError)
+			}
+		})
+	}
+}

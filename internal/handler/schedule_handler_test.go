@@ -873,10 +873,8 @@ func TestViewSchedule_AutoMergeOptionRendered(t *testing.T) {
 	}
 	modal := body[modalStart:]
 	for _, want := range []string{
-		`type="checkbox" name="auto_merge"`,
-		`Auto-merge to target branch on successful completion`,
-		`type="checkbox" name="auto_merge_on_goal_achieved"`,
-		`Auto-merge to target branch when goal is achieved`,
+		`name="git_auto_action"`, `value="merge"`, `value="create_pr"`,
+		`name="git_auto_trigger"`, `value="goal_achieved"`, `name="merge_target_branch"`,
 	} {
 		if !strings.Contains(modal, want) {
 			t.Fatalf("scheduled task modal missing %q", want)
@@ -964,14 +962,8 @@ func TestCreateScheduledTask_AutoMergeIntent(t *testing.T) {
 					t.Fatalf("expected task detail 200, got %d body=%s", detail.Code, detail.Body.String())
 				}
 				detailBody := detail.Body.String()
-				nameIndex := strings.Index(detailBody, `name="auto_merge"`)
-				if nameIndex < 0 {
-					t.Fatal("task detail missing auto_merge control")
-				}
-				tagStart := strings.LastIndex(detailBody[:nameIndex], "<input")
-				tagEnd := strings.Index(detailBody[tagStart:], ">")
-				if tagStart < 0 || tagEnd < 0 || !strings.Contains(detailBody[tagStart:tagStart+tagEnd], "checked") {
-					t.Fatalf("task detail auto_merge control is not checked: %s", detailBody[tagStart:])
+				if !strings.Contains(detailBody, `data-detail-property="git_auto_action"`) || !strings.Contains(detailBody, `data-value="merge"`) || !strings.Contains(detailBody, `data-property-label>Auto-merge</span>`) {
+					t.Fatal("scheduled merge selection missing in Details")
 				}
 			}
 		})

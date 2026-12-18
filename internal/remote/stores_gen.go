@@ -679,6 +679,7 @@ var paramNames = map[string]map[string][]string{
 		"ClearActiveMergeConflictOwner":                    {"taskID"},
 		"ClearWorktreeInfo":                                {"id"},
 		"CompleteExecutionSuccess":                         {"executionID", "output", "tokensUsed", "durationMs"},
+		"CompleteManagedGitRun":                            {"id", "executionID"},
 		"ConfirmAutomationChainedTaskAdmission":            {"projectID", "binding", "taskID"},
 		"CountBacklogByPriority":                           {"projectID"},
 		"CountByProjectAndCategory":                        {"projectID"},
@@ -698,6 +699,7 @@ var paramNames = map[string]map[string][]string{
 		"FindBlockedChildByParent":                         {"parentTaskID"},
 		"FindChainChildByParent":                           {"parentTaskID"},
 		"FindSwarmChildByRole":                             {"parentTaskID", "role"},
+		"FinishGitPublication":                             {"id", "run", "message"},
 		"FinishTaskMove":                                   {"taskID", "transferID", "target"},
 		"FinishTaskMoveImport":                             {"taskID", "transferID", "worktreePath", "branch"},
 		"GetBoardTaskForProject":                           {"projectID", "taskID"},
@@ -5036,6 +5038,13 @@ func (s *TaskStore) CompleteExecutionSuccess(ctx context.Context, a1 string, a2 
 	return s.local.CompleteExecutionSuccess(ctx, a1, a2, a3, a4)
 }
 
+func (s *TaskStore) CompleteManagedGitRun(ctx context.Context, a1 string, a2 string) (r0 error) {
+	if s.r.Remote(ctx, "Tasks", "CompleteManagedGitRun", []any{a1, a2}, func() []any { r0 = s.local.CompleteManagedGitRun(ctx, a1, a2); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.CompleteManagedGitRun(ctx, a1, a2)
+}
+
 func (s *TaskStore) ConfirmAutomationChainedTaskAdmission(ctx context.Context, a1 string, a2 models.AutomationBinding, a3 string) (r0 bool, r1 error) {
 	if s.r.Remote(ctx, "Tasks", "ConfirmAutomationChainedTaskAdmission", []any{a1, a2, a3}, func() []any {
 		r0, r1 = s.local.ConfirmAutomationChainedTaskAdmission(ctx, a1, a2, a3)
@@ -5175,6 +5184,13 @@ func (s *TaskStore) FindSwarmChildByRole(ctx context.Context, a1 string, a2 mode
 		return
 	}
 	return s.local.FindSwarmChildByRole(ctx, a1, a2)
+}
+
+func (s *TaskStore) FinishGitPublication(ctx context.Context, a1 string, a2 string, a3 string) (r0 error) {
+	if s.r.Remote(ctx, "Tasks", "FinishGitPublication", []any{a1, a2, a3}, func() []any { r0 = s.local.FinishGitPublication(ctx, a1, a2, a3); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.FinishGitPublication(ctx, a1, a2, a3)
 }
 
 func (s *TaskStore) FinishTaskMove(ctx context.Context, a1 string, a2 string, a3 string) (r0 error) {

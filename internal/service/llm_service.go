@@ -1940,18 +1940,26 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 	// Merge and update worktree status only for the managed worktree established
 	// for this execution, reusing the commit/diff finalization result instead of
 	// rebuilding and attempting a second task-output commit.
-	if managedWorktree && s.worktreeSvc != nil && repoDir != "" {
+	if completedExecution && managedWorktree && s.worktreeSvc != nil && repoDir != "" {
 		s.worktreeSvc.HandlePostExecutionWithFinalizedTaskOutput(finalizeCtx, &task, exec, repoDir, finalizedTaskOutput)
 	}
 	// Keep the task non-terminal until all managed-worktree commit, diff, merge,
 	// and cleanup writers have left the shared repository mutation boundary.
 	// Card/manual actions gate on this status and cannot enter finalization early.
-	if statusErr := s.taskRepo.UpdateStatus(finalizeCtx, task.ID, models.StatusCompleted); statusErr != nil {
+	var statusErr error
+	if managedWorktree && completedExecution && finalizedTaskOutput.CommitError == nil && task.GitAutoAction == models.GitCreatePR {
+		statusErr = s.taskRepo.CompleteManagedGitRun(finalizeCtx, task.ID, exec.ID)
+	} else {
+		statusErr = s.taskRepo.UpdateStatus(finalizeCtx, task.ID, models.StatusCompleted)
+	}
+	if statusErr != nil {
 		applog.Infof("[agent-svc] ExecuteTaskWithAgent error updating task status to completed: %v", statusErr)
 	} else if managedWorktree && s.worktreeSvc != nil {
 		// An achieved goal may have arrived while finalization held the repository
 		// lease or while the task was intentionally still non-terminal.
-		s.worktreeSvc.ReconcileGoalAutoMerge(finalizeCtx, task.ID)
+		if completedExecution && finalizedTaskOutput.CommitError == nil {
+			s.worktreeSvc.RunCompletedGit(finalizeCtx, task.ID, exec.ID, true)
+		}
 	}
 	if completedExecution {
 		s.publishExecutionTerminal(exec.ID, models.ExecCompleted, "")

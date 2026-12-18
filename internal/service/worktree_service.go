@@ -68,6 +68,7 @@ func (ws *WorktreeService) WithRepositoryMutation(repoDir string, mutate func() 
 
 // WorktreeService manages git worktrees for task isolation.
 type WorktreeService struct {
+	gitWorker    *WorkerService
 	taskRepo     persistence.TaskStore
 	projectRepo  persistence.ProjectStore
 	settingsRepo persistence.SettingsStore
@@ -351,7 +352,7 @@ func (ws *WorktreeService) setupWorktreeUnlocked(ctx context.Context, task *mode
 			mergeTarget = task.BaseBranch
 		}
 		task.MergeTargetBranch = mergeTarget
-		if updateErr := ws.taskRepo.UpdateAutoMerge(ctx, task.ID, task.AutoMerge, mergeTarget); updateErr != nil {
+		if updateErr := ws.taskRepo.UpdateMergeTargetBranch(ctx, task.ID, mergeTarget); updateErr != nil {
 			applog.Infof("[worktree] error setting merge target branch: %v", updateErr)
 		}
 	}
@@ -2954,6 +2955,7 @@ var (
 )
 
 type automaticMergeTrigger struct {
+	executionID   string
 	goalTriggered bool
 	goalID        string
 }
@@ -2987,7 +2989,7 @@ func (ws *WorktreeService) validateAutomaticMerge(ctx context.Context, taskID st
 		return errAutomaticMergeNotNeeded
 	}
 	if trigger.goalTriggered {
-		if fresh.Status != models.StatusCompleted || !fresh.AutoMergeOnGoalAchieved || ws.taskGoalSvc == nil {
+		if fresh.Status != models.StatusCompleted || fresh.AutoMerge || !fresh.AutoMergeOnGoalAchieved || ws.taskGoalSvc == nil {
 			return errAutomaticMergeNotNeeded
 		}
 		goal, goalErr := ws.taskGoalSvc.GetGoal(ctx, taskID)
@@ -3046,6 +3048,28 @@ func (ws *WorktreeService) recoverAutomaticMergeConflict(ctx context.Context, ta
 }
 
 func (ws *WorktreeService) autoMergeTask(ctx context.Context, taskID string, trigger automaticMergeTrigger) {
+	if ws.taskRepo == nil {
+		return
+	}
+	current, loadErr := ws.taskRepo.GetByID(ctx, taskID)
+	if loadErr != nil || current == nil {
+		return
+	}
+	if current.GitAutoAction == models.GitCreatePR {
+		if trigger.goalTriggered && current.GitAutoTrigger == models.GitGoal {
+			ws.publishCompleted(ctx, current, false)
+		}
+		return
+	}
+	if ok, err := ws.standaloneGit(ctx, current); err != nil || !ok {
+		return
+	}
+	if ws.gitWorker != nil {
+		ctx, loadErr = ws.gitWorker.executionPrincipalContext(ctx, *current, trigger.executionID)
+		if loadErr != nil {
+			return
+		}
+	}
 	if ws.llmSvc != nil && ws.llmSvc.gitCredentials != nil {
 		var err error
 		ctx, err = ws.llmSvc.gitCredentials.TaskGitContext(ctx, taskID, "")
@@ -3224,7 +3248,11 @@ func (ws *WorktreeService) HandlePostExecutionWithFinalizedTaskOutput(ctx contex
 
 	// Preserve the completion-triggered option as a distinct lifecycle event.
 	if task.AutoMerge {
-		ws.autoMergeTask(ctx, task.ID, automaticMergeTrigger{})
+		var executionID string
+		if execModel != nil {
+			executionID = execModel.ID
+		}
+		ws.autoMergeTask(ctx, task.ID, automaticMergeTrigger{executionID: executionID})
 	} else {
 		// Set merge status to pending for manual merge.
 		_ = ws.taskRepo.UpdateMergeStatus(ctx, task.ID, models.MergeStatusPending)
@@ -3234,7 +3262,7 @@ func (ws *WorktreeService) HandlePostExecutionWithFinalizedTaskOutput(ctx contex
 // ReconcileGoalAutoMerges retries completed tasks whose durable achieved goals
 // still require automatic integration. This also recovers across process restarts.
 func (ws *WorktreeService) ReconcileGoalAutoMerges(ctx context.Context) error {
-	if ws.taskRepo == nil || ws.taskGoalSvc == nil {
+	if ws.taskRepo == nil {
 		return nil
 	}
 	tasks, err := ws.taskRepo.ListWithWorktrees(ctx)
@@ -3245,7 +3273,9 @@ func (ws *WorktreeService) ReconcileGoalAutoMerges(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if tasks[i].Status == models.StatusCompleted && tasks[i].AutoMergeOnGoalAchieved {
+		if tasks[i].GitAutoRun != "" {
+			ws.publishCompleted(ctx, &tasks[i], false)
+		} else if tasks[i].Status == models.StatusCompleted && tasks[i].AutoMergeOnGoalAchieved {
 			ws.ReconcileGoalAutoMerge(ctx, tasks[i].ID)
 		}
 	}
@@ -3285,6 +3315,9 @@ func (ws *WorktreeService) CleanupMergedWorktrees(ctx context.Context) error {
 	for _, task := range tasks {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if task.GitAutoRun != "" {
+			continue
 		}
 		// Skip tasks that are currently running or pending — their worktrees are in use
 		if task.Status == models.StatusRunning || task.Status == models.StatusPending || task.Status == models.StatusQueued {

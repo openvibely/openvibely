@@ -19,13 +19,7 @@ func TestBrowserFunctional_TaskEditorPaneIsolation(t *testing.T) {
 		for _, id := range []string{"left", "right"} {
 			task := &models.Task{ID: id, ProjectID: "project-" + id, Prompt: "prompt-" + id}
 			fmt.Fprintf(w, `<section id="%s" data-task-workspace-root data-task-pane data-task-id="%s" data-project-id="project-%s">`, id, id, id)
-			if err := TaskPromptPanel(task).Render(ctx, w); err != nil {
-				t.Error(err)
-			}
 			if err := TaskDetailMetrics(task, models.TaskExecutionMetrics{}, nil, "").Render(ctx, w); err != nil {
-				t.Error(err)
-			}
-			if err := TaskGoalPanel(task.ID, nil).Render(ctx, w); err != nil {
 				t.Error(err)
 			}
 			if err := TaskAutoMergePanel(task).Render(ctx, w); err != nil {
@@ -53,7 +47,7 @@ func TestBrowserFunctional_TaskEditorPaneIsolation(t *testing.T) {
 		b.waitFor("closing left aborts only its save", `String(saves[0].options.signal.aborted && !saves[1].options.signal.aborted && !left._taskDetailEditors)`, "true")
 		b.evaluate(`saves[1].resolve({ok:true,text:async()=>document.getElementById('reply-right').innerHTML});'accepted'`)
 		b.waitFor("right editor accepts its response after neighbor closes", `String(right.querySelector('[data-workspace-role=task-prompt-panel] [data-detail-editor]').dataset.value==='accepted-right' && !right.querySelector('dialog').open && !right.querySelector('[data-editor-error]').textContent)`, "true")
-		b.evaluate(`right.querySelector('[data-auto-merge-toggle]').click();'saving auto-merge'`)
-		b.waitFor("auto-merge save keeps the right pane context", `String(saves.length===3 && saves[2].url===saves[1].url && saves[2].options.body.get('field')==='auto_merge' && saves[2].options.headers['X-Task-Pane']==='1')`, "true")
+		b.evaluate(`right.querySelector('[data-detail-property="git_auto_action"]').click();right.querySelector('[data-options="git_auto_action"] [data-value="merge"]').click();'saving auto-merge'`)
+		b.waitFor("auto-merge save keeps the right pane context", `String(saves.length===3 && saves[2].url===saves[1].url && saves[2].options.body.get('field')==='git_auto_action' && saves[2].options.headers['X-Task-Pane']==='1')`, "true")
 	})
 }

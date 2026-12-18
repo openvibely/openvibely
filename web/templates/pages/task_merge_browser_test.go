@@ -538,7 +538,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					}
 					if scenario == "merge-during-newer-summary" || changesSummary {
 						// The event arrived first, but the summary already reflects a follow-up.
-						if got := b.evaluate(`document.querySelector('#worktree-info-panel').dataset.mergeStatus+'|'+document.querySelectorAll('#merge-dropdown button:enabled').length`); got != "pending|3" {
+						if got := b.evaluate(`document.querySelector('#worktree-info-panel').dataset.mergeStatus+'|'+document.querySelectorAll('#merge-dropdown button:enabled').length`); got != "pending|0" {
 							t.Fatalf("newer summary did not restore pending actions: %s", got)
 						}
 						if changesSummary {
@@ -554,7 +554,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					if got := b.evaluate(`document.querySelector('[data-change-files]').textContent`); got != "2 files" {
 						t.Errorf("late summary overwrote merged file count: %s", got)
 					}
-					b.waitFor("merged worktree", `Array.from(document.querySelectorAll('#worktree-info-panel[data-merge-status=merged] code'),el=>el.textContent).join('|')`, "task/new|develop|/tmp/new")
+					b.waitFor("merged worktree", `Array.from(document.querySelectorAll('#worktree-info-panel[data-merge-status=merged] [data-copy-git] .truncate'),el=>el.textContent).join('|')`, "task/new|/tmp/new")
 					b.waitFor("merge controls", `String(!!document.querySelector('#worktree-info-panel [data-worktree-cleanup]:not([hidden])') && !document.querySelector('#merge-dropdown'))`, "true")
 					if panelGets.Load() != before {
 						t.Error("merge fetched extra panel HTML")
@@ -575,14 +575,12 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					b.evaluate(`window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
 					b.waitFor("reconnected worktree", present, fmt.Sprint(create))
 					if create {
-						b.waitFor("new worktree content", `Array.from(document.querySelectorAll('#worktree-info-panel code'),el=>el.textContent).join('|')`, "task/example|main|/tmp/task-example")
-						b.evaluate(`document.querySelector('#worktree-info-panel details').open=true;document.querySelector('#merge-dropdown [data-merge-type="ff"]').click();'ok'`)
-						b.waitFor("new merge controls acknowledged", `String(document.querySelectorAll('#merge-dropdown button:disabled').length)`, "3")
-						if posts.Load() != 1 {
-							t.Fatalf("expected one merge request, got %d", posts.Load())
-						}
+						b.waitFor("new worktree content", `Array.from(document.querySelectorAll('#worktree-info-panel [data-copy-git] .truncate'),el=>el.textContent).join('|')`, "task/example|/tmp/task-example")
+						b.waitFor("no duplicate action", `String(!document.querySelector('#merge-dropdown'))`, "true")
+						merged.Store(true)
+
 						events <- event
-						b.waitFor("new worktree merged", `document.querySelector('#worktree-info-panel summary .badge')?.textContent.trim()`, "Merged")
+						b.waitFor("new worktree merged", `document.querySelector('#worktree-info-panel [data-worktree-badge]')?.textContent.trim()`, "Merged")
 					} else if got := b.evaluate(`String(!!document.querySelector('#worktree-info-panel'))`); got != "false" {
 						t.Error("stale panel after cleanup")
 					}
@@ -593,28 +591,21 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				}
 				if scenario == "reconnect-target" || scenario == "reconnect-stats" || scenario == "reconnect-pending-target" {
 					b.waitFor("initial summary and worktree", `String(!!window._sidebarSSE && ['/changes/summary', '/worktree'].every(path => performance.getEntriesByType('resource').some(entry => new URL(entry.name).pathname.endsWith(path))))`, "true")
-					b.evaluate(`window.taskWorkspace.openPanel('details');document.querySelector('#worktree-info-panel details').open=true;'ok'`)
+					b.evaluate(`window.taskWorkspace.openPanel('details');'ok'`)
+					const state = `(() => {const panel=document.querySelector('#worktree-info-panel');return [panel.dataset.mergeStatus,panel.querySelector('[data-worktree-branch]').textContent,!!panel.querySelector('[data-worktree-file-summary],#merge-dropdown')].join('|')})()`
 					if scenario == "reconnect-pending-target" {
-						const label = `document.querySelector('#merge-dropdown [role="button"]').textContent.trim()`
-						b.waitFor("original merge dropdown", label, "Merge to main")
+						b.waitFor("original worktree", state, "pending|task/example|false")
 						before := panelGets.Load()
 						targetChanged.Store(true)
 						b.evaluate(`window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
-						b.waitFor("updated target", `document.querySelector('[data-worktree-target]').textContent`, "develop")
-						if got := b.evaluate(label); got != "Merge to develop" {
-							t.Errorf("dropdown = %q, want Merge to develop", got)
-						}
-						if extra := panelGets.Load() - before; extra != 0 {
-							t.Errorf("target-only change made %d extra panel requests", extra)
+						b.waitFor("updated summary", `String(performance.getEntriesByType('resource').filter(e=>new URL(e.name).pathname.endsWith('/changes/summary')).length>1)`, "true")
+						if panelGets.Load() != before || b.evaluate(state) != "pending|task/example|false" {
+							t.Error("target change replaced worktree properties")
 						}
 						return
 					}
-					const state = `(() => {const panel=document.querySelector('#worktree-info-panel');return [panel.dataset.mergeStatus,panel.querySelector('[data-worktree-target]').textContent,panel.querySelector('details').open].join('|')})()`
-					b.waitFor("original target", state, "merged|main|true")
-					const stats = `(() => {const el=document.querySelector('[data-worktree-file-summary]');return el.hidden ? 'hidden' : el.textContent})()`
-					if scenario == "reconnect-stats" {
-						b.waitFor("initial file stats", stats, "1 file(s) changed (+1)")
-					}
+					b.waitFor("original worktree", state, "merged|task/example|false")
+
 					// Hold the initial panel state until the reconnect summary arrives.
 					b.evaluate(`const wrapper=document.querySelector('#worktree-info-wrapper');
                         const oldPanel=wrapper.querySelector('#worktree-info-panel');
@@ -628,18 +619,13 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					before := panelGets.Load()
 					merged.Store(true)
 					b.evaluate(`window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
-					want := "merged|" + target + "|true"
-					if scenario == "reconnect-stats" {
-						b.waitFor("cleared file stats", stats, "hidden")
-					} else {
-						b.waitFor("updated target", state, want)
-					}
+					want := "merged|task/example|false"
+					b.waitFor("updated worktree", state, want)
+
 					close(release)
 					b.waitFor("old panel response finished", `String(window.panelReturned)`, "true")
 					if scenario == "reconnect-stats" {
-						if got := b.evaluate(stats); got != "hidden" {
-							t.Errorf("late response restored file stats: %s", got)
-						}
+
 						b.waitFor("saved review preserved", `document.querySelector('[data-change-files]')?.textContent || ''`, "1 file")
 					}
 					if got := b.evaluate(state); got != want {
@@ -654,13 +640,14 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					return
 				}
 				if scenario == "peer-conflict" {
-					b.waitFor("live worktree ready", `String(!!window._sidebarSSE && !!window.taskWorkspace && !!document.querySelector('#worktree-info-panel details'))`, "true")
-					b.evaluate(`window.taskWorkspace.openPanel('details');document.querySelector('#worktree-info-panel details').open=true;'ok'`)
-					const actions = `Array.from(document.querySelectorAll('#worktree-info-panel button'), button=>button.textContent.trim()).join('|')`
-					b.waitFor("conflict actions", actions, "AI Resolve Conflicts|Abort Merge|Cleanup Worktree")
+					b.waitFor("live worktree ready", `String(!!window._sidebarSSE && !!window.taskWorkspace && !!document.querySelector('#worktree-info-panel [data-worktree-badge]'))`, "true")
+					b.evaluate(`window.taskWorkspace.openPanel('details');'ok'`)
+					const actions = `Array.from(document.querySelectorAll('#worktree-info-panel button:not([data-copy-git])'), button=>button.textContent.trim()).join('|')`
+					b.waitFor("cleanup only", actions, "Cleanup Worktree")
+
 					merged.Store(true)
 					events <- event
-					b.waitFor("merged badge", `document.querySelector('#worktree-info-panel summary .badge').textContent.trim()`, "Merged")
+					b.waitFor("merged badge", `document.querySelector('#worktree-info-panel [data-worktree-badge]').textContent.trim()`, "Merged")
 					if got := b.evaluate(actions); got != "Cleanup Worktree" || b.evaluate(`String(!!document.querySelector('#worktree-info-panel button:enabled'))`) != "true" {
 						t.Errorf("actions after merge = %q, want only Cleanup Worktree", got)
 					}
@@ -670,7 +657,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				b.evaluate(`window.mergeToasts=[];const originalToast=window.showToast;window.showToast=(message,...args)=>{mergeToasts.push(message);originalToast(message,...args)};document.querySelector('#task-message-input').value='keep draft';document.addEventListener('htmx:afterRequest',e=>{if(e.detail.requestConfig.path.includes('/worktree/merge'))window.mergeHTTP=e.detail.xhr.status});'ok'`)
 				time.Sleep(650 * time.Millisecond)
 				if scenario == "auto-cleanup" {
-					b.evaluate(`window.taskWorkspace.openPanel('details');document.querySelector('#worktree-info-panel details').open=true;'ok'`)
+					b.evaluate(`window.taskWorkspace.openPanel('details');'ok'`)
 					b.waitFor("cleanup available", `String(!!document.querySelector('#worktree-info-panel [data-worktree-cleanup]:enabled:not([hidden])'))`, "true")
 					before := panelGets.Load()
 					merged.Store(true)
@@ -685,19 +672,19 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					return
 				}
 				if strings.HasPrefix(scenario, "empty-status") {
-					b.evaluate(`window.taskWorkspace.openPanel('details');document.querySelector('#worktree-info-panel details').open=true;'ok'`)
+					b.evaluate(`window.taskWorkspace.openPanel('details');'ok'`)
 					const state = `(() => {
                         const panel=document.querySelector('#worktree-info-panel');
-                        const badge=panel.querySelector('summary .badge');
+                        const badge=panel.querySelector('[data-worktree-badge]');
                         const cleanup=panel.querySelector('button[hx-post$="/cleanup"]');
                         return [panel.dataset.mergeStatus, badge?.getClientRects().length ? badge.textContent.trim() : '',
                             cleanup?.getClientRects().length && !cleanup.disabled ? 'cleanup' : '', !!panel.querySelector('#merge-dropdown')].join('|');
                     })()`
-					b.waitFor("initial controls", state, "|||true")
+					b.waitFor("initial controls", state, "|||false")
 					beforePanels := panelGets.Load()
 					merged.Store(true)
 					events <- event
-					b.waitFor("merge dropdown removed", `String(!document.querySelector('#merge-dropdown'))`, "true")
+					b.waitFor("merged badge", `document.querySelector('#worktree-info-panel').dataset.mergeStatus`, "merged")
 					want := "merged|Merged||false"
 					if scenario == "empty-status" {
 						want = "merged|Merged|cleanup|false"
@@ -711,10 +698,10 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					return
 				}
 				if scenario == "peer-squash" {
-					b.waitFor("empty worktree summary", `String(!!window._sidebarSSE && !!document.querySelector('[data-worktree-file-summary][hidden]'))`, "true")
+					b.waitFor("empty worktree summary", `String(!!window._sidebarSSE && !document.querySelector('[data-worktree-file-summary]'))`, "true")
 					merged.Store(true)
 					events <- strings.NewReplacer(`"method":"ff"`, `"method":"squash"`, `"worktree_summary":""`, `"worktree_summary":"1 file(s) changed (+1)"`).Replace(event)
-					b.waitFor("live squash summary", `document.querySelector('[data-worktree-file-summary]:not([hidden])')?.textContent || ""`, "1 file(s) changed (+1)")
+					b.waitFor("live squash status", `document.querySelector('#worktree-info-panel').dataset.mergeStatus`, "merged")
 					b.waitFor("saved review count", `document.querySelector('[data-change-files]')?.textContent || ""`, "2 files")
 					return
 				}
@@ -780,9 +767,9 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					if scenario == "local-missed-event" {
 						// A reconnect while the POST is pending must not unlock or rebuild the menu.
 						b.evaluate(`window.lockedPanel=document.querySelector('#worktree-info-panel');
-                            window.lockedPanel.querySelector('details').open=true;
+
                             window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
-						b.waitFor("summary applied during merge", `document.querySelector('[data-worktree-target]').textContent`, "main")
+						b.waitFor("summary applied during merge", `String(performance.getEntriesByType('resource').filter(e=>new URL(e.name).pathname.endsWith('/changes/summary')).length>1)`, "true")
 						if b.evaluate(`String(window.lockedPanel.isConnected)`) != "true" {
 							t.Error("replaced panel during merge")
 						}
@@ -797,34 +784,19 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					close(finishMerge)
 				}
 				if scenario == "details-response-first" {
-					holdAction.Store(true)
-					b.evaluate(`const host=document.getElementById('composer-changes-action');
-                        host.addEventListener('htmx:afterRequest',e=>{if(e.target===host)window.actionReturned=true});'ok'`)
-					b.evaluate(`window.taskWorkspace.openPanel('details');document.querySelector('#worktree-info-panel details').open=true;'ok'`)
-					const ff = `document.querySelector('#merge-dropdown [data-merge-type="ff"]')`
+					b.evaluate(`window.taskWorkspace.openPanel('details');'ok'`)
+					const ff = `document.querySelector('#composer-changes-action [data-changes-primary]')`
 					for _, status := range []string{"409", "204"} {
-						if got := b.evaluate(`String(document.querySelectorAll('#merge-dropdown button:enabled').length)`); got != "3" {
-							t.Fatalf("expected all three worktree merge actions before request, got %s", got)
-						}
+						b.waitFor("composer merge available", `String(!!document.querySelector('#composer-changes-action [data-changes-primary]:enabled'))`, "true")
 						b.evaluate(ff + `.click();'ok'`)
+
 						if status == "409" {
 							checkPendingMerge()
 						}
 						b.waitFor("worktree merge response", `String(window.mergeHTTP)`, status)
-						// The failure refreshes composer eligibility. Hold that response past the retry.
-						if status == "409" {
-							select {
-							case <-actionStarted:
-							case <-time.After(3 * time.Second):
-								t.Fatal("action request never started")
-							}
-						}
 					}
-					if got := b.evaluate(ff + `.click();String(document.querySelectorAll('#merge-dropdown button:disabled').length)`); got != "3" {
-						t.Errorf("disabled worktree merge actions after 204 = %s, want 3", got)
-					}
-					close(release)
-					b.waitFor("old response finished", `String(window.actionReturned)`, "true")
+					checkComposerLocked()
+
 					b.evaluate(`window.taskWorkspace.closePanel();'ok'`)
 					checkComposerLocked()
 					events <- event
@@ -895,11 +867,11 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					return
 				}
 				if strings.HasPrefix(scenario, "reconnect") {
-					b.evaluate(`window.taskWorkspace.openPanel('details');document.querySelector('#worktree-info-panel details').open=true;'ok'`)
+					b.evaluate(`window.taskWorkspace.openPanel('details');'ok'`)
 				}
 				checkWorktree := func(want string) {
 					t.Helper()
-					b.waitFor("worktree status and available actions", `(() => {const panel=document.querySelector('#worktree-info-panel');return [panel.querySelector('details').open,panel.querySelector('summary .badge')?.textContent.trim(),panel.querySelectorAll('#merge-dropdown button:enabled').length].join('|')})()`, want)
+					b.waitFor("worktree status and available actions", `(() => {const panel=document.querySelector('#worktree-info-panel');return [panel.querySelector('[data-worktree-badge]')?.textContent.trim(),panel.querySelectorAll('#merge-dropdown button:enabled').length].join('|')})()`, want)
 				}
 				if showSidebar {
 					const icon = `document.querySelector('[data-task-list-row="example"] [data-task-state-icon]')`
@@ -971,7 +943,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					merged.Store(false)
 					b.evaluate(`window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
 					b.waitFor("merge action restored after follow-up", `String(!!document.querySelector('#composer-changes-action [data-changes-primary]:enabled[aria-busy="false"]'))`, "true")
-					checkWorktree("true|Pending Merge|3")
+					checkWorktree("Pending|0")
 					b.waitFor("follow-up sidebar icon", icon+`?.dataset.taskState`, "completed")
 					if got := b.evaluate(`mergeToasts.length+'|'+document.querySelector('#task-message-input').value`); got != "1|keep draft" {
 						t.Errorf("unexpected reconnect: %s", got)
@@ -982,7 +954,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					merged.Store(true)
 					b.evaluate(`window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
 					b.waitFor("missed merge reconciled", `String(!document.querySelector('#composer-changes-action [data-changes-primary]'))`, "true")
-					checkWorktree("true|Merged|0")
+					checkWorktree("Merged|0")
 					if got := b.evaluate(`mergeToasts.length+'|'+document.querySelector('#task-message-input').value`); got != "0|keep draft" {
 						t.Errorf("unexpected reconnect: %s", got)
 					}
@@ -992,25 +964,27 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					b.evaluate(`originalToast('Draft', 'completed', 'example');'ok'`)
 					b.waitFor("completion toast", `String(!!document.querySelector('.toast-notification[data-task-id="example"]'))`, "true")
 				}
-				const displayedTarget = `Array.from(document.querySelectorAll("#worktree-info-panel code"),el=>el.textContent).join("|")`
+				const displayedTarget = `document.querySelector('#worktree-info-panel [data-worktree-branch]').textContent`
 				var expectedPosts int32
 				if scenario == "peer" {
 					b.evaluate(`fetch('/card').then(r=>r.text()).then(html=>document.body.insertAdjacentHTML('beforeend',html));'ok'`)
-					b.waitFor("original worktree branches", displayedTarget, "task/example|main")
-					b.waitFor("initial file stats", `String(document.querySelector('#worktree-info-panel').textContent.includes('1 file(s) changed'))`, "true")
+					b.waitFor("original worktree branches", displayedTarget, "task/example")
+					b.waitFor("no duplicate stats", `String(!document.querySelector('#worktree-info-panel [data-worktree-file-summary]'))`, "true")
 					b.waitFor("mergeable card", `String(!!document.querySelector('#task-example [data-merge-endpoint="merge"]:enabled'))`, "true")
 					checkCardActions(4)
 				} else {
 					expectedPosts = 1
+					b.waitFor("visible composer merge", `String(!!document.querySelector('#composer-changes-action [data-changes-primary]:enabled')?.getClientRects().length)`, "true")
 					b.click(`#composer-changes-action [data-changes-primary]`)
 				}
 				if localSuccess {
 					checkPendingMerge()
 					b.waitFor("204 before event", `String(window.mergeHTTP)`, "204")
 					checkComposerLocked()
-					if got := b.evaluate(`String(document.querySelectorAll('#merge-dropdown button:disabled').length)`); got != "3" {
-						t.Errorf("disabled worktree merge actions after composer success = %s, want 3", got)
+					if b.evaluate(`String(!!document.querySelector('#merge-dropdown'))`) != "false" {
+						t.Error("duplicate worktree merge actions after composer success")
 					}
+
 				}
 				if scenario == "local-missed-event" {
 					// The 204 arrived but the broadcast was missed. A follow-up has already
@@ -1019,7 +993,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					merged.Store(false)
 					b.evaluate(`window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
 					b.waitFor("composer ready after missed merge", `String(!!document.querySelector('#composer-changes-action [data-changes-primary]:enabled[aria-busy="false"]'))`, "true")
-					checkWorktree("true|Pending Merge|3")
+					checkWorktree("Pending|0")
 					if panelGets.Load() != beforePanels {
 						t.Error("recovery fetched Worktree HTML")
 					}
@@ -1064,7 +1038,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 						}
 						close(release)
 						b.waitFor("ack after follow-up", `String(window.mergeHTTP)`, "204")
-						if got := b.evaluate(actions); got != "pending|3" {
+						if got := b.evaluate(actions); got != "pending|0" {
 							t.Fatalf("follow-up actions after stale 204: %s", got)
 						}
 						b.waitFor("follow-up composer", `String(!!document.querySelector('#composer-changes-action [data-changes-primary]:enabled[aria-busy="false"]'))`, "true")
@@ -1099,7 +1073,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					merged.Store(false)
 					b.evaluate(`window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
 					const actions = `document.querySelector('#worktree-info-panel').dataset.mergeStatus+'|'+document.querySelectorAll('#merge-dropdown button:enabled').length`
-					b.waitFor("new merge available", actions, "pending|3")
+					b.waitFor("new merge available", actions, "pending|0")
 					close(release)
 					b.waitFor("delayed confirmation", `String(window.mergeHTTP)`, "204")
 					if staleNotification {
@@ -1109,12 +1083,12 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 						// A later event on the same socket proves the delayed notification has been processed.
 						events <- strings.ReplaceAll(strings.Replace(event, `"token":"one"`, `"token":"other"`, 1), id, "other-task")
 						b.waitFor("other task delivered", `String(!!document.querySelector('[data-toast-key="merge:other-task:other"]'))`, "true")
-						if got := b.evaluate(actions + `+'|'+mergeToasts.length`); got != "pending|3|1" {
+						if got := b.evaluate(actions + `+'|'+mergeToasts.length`); got != "pending|0|1" {
 							t.Fatalf("stale notification changed actions or showed a toast: %s", got)
 						}
 					}
 					b.waitFor("composer ready", `String(!!document.querySelector('#composer-changes-action [data-changes-primary]:enabled[aria-busy="false"]'))`, "true")
-					if got := b.evaluate(actions); got != "pending|3" {
+					if got := b.evaluate(actions); got != "pending|0" {
 						t.Errorf("late confirmation changed worktree actions to %s", got)
 					}
 					if staleNotification {
@@ -1141,8 +1115,8 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					if b.evaluate(`String(document.querySelector('#worktree-info-panel').textContent.includes('file(s) changed'))`) != "false" {
 						t.Error("worktree still displays pre-merge file stats")
 					}
-					if got := b.evaluate(displayedTarget); got != "task/example|develop" {
-						t.Errorf("worktree branches after peer merge = %q, want task/example|develop", got)
+					if got := b.evaluate(displayedTarget); got != "task/example" {
+						t.Errorf("worktree branches after peer merge = %q, want task/example", got)
 					}
 					b.waitFor("merged card", `String(!!document.querySelector('#task-example[data-task-merge="merged"] [data-task-state="merged"]') && !document.querySelector('#task-example [data-merge-endpoint="merge"]:enabled'))`, "true")
 					checkCardActions(0)

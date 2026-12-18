@@ -2545,6 +2545,9 @@ func (h *Handler) completeWithSuccessWithPRReconciliation(ctx context.Context, e
 		}
 	}
 
+	if h.worktreeSvc != nil && task != nil && task.HasGitAutomation() {
+		h.worktreeSvc.RunCompletedGit(ctx, taskID, execID, false)
+	}
 	h.publishExecutionTerminal(execID, models.ExecCompleted, "")
 	h.sendChannelResponse(ctx, task, channelReply, output, "", telegramMessageID)
 	h.notifySwarmChildTerminal(ctx, taskID)
@@ -3713,7 +3716,7 @@ func hasOtherEditFields(req service.TaskEditRequest) bool {
 		req.PrioritySet || req.Priority != 0 || req.TagSet || req.Tag != "" || req.AgentID != "" ||
 		req.AgentConfigID != "" || req.AgentDefinitionID != "" || req.Agent != "" ||
 		req.ClearAgentDefinition || req.Chain != nil || len(req.Attachments) > 0 ||
-		req.AutoMerge != nil || req.AutoMergeOnGoalAchieved != nil || req.MergeTargetBranch != nil
+		req.GitAutoAction != "" || req.GitAutoTrigger != "" || req.AutoMerge != nil || req.AutoMergeOnGoalAchieved != nil || req.MergeTargetBranch != nil
 }
 
 // executeChatTaskExecutionRequests executes tasks from typed runtime-tool requests.

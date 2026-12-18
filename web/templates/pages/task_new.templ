@@ -641,7 +641,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
 								@components.TaskTagInput(models.TagNone)
 							</div>
 								 @NewTaskAdvancedOptions()
- @TaskAutoMergeSwitches(&models.Task{})
+ @TaskGitForm(&models.Task{})
 }
 
 // Quick controls under the composer; they mirror the Details rows.
@@ -662,8 +662,11 @@ templ NewTaskOptionsRow() {
    </button>
   </div>
   <div class="ov-task-options-group">
-   <button type="button" class="ov-task-option" data-quick-auto-merge aria-pressed="false">
+   <button type="button" class="ov-task-option" data-quick-auto-merge data-quick-git="merge" aria-pressed="false">
     <span class="ov-task-option-dot" aria-hidden="true"></span><span>Auto-merge</span>
+   </button>
+   <button type="button" class="ov-task-option" data-quick-git="create_pr" aria-pressed="false">
+    <span class="ov-task-option-dot" aria-hidden="true"></span><span>Auto-PR</span>
    </button>
   </div>
   <style>
@@ -722,12 +725,6 @@ templ NewTaskOptionsRow() {
     });
     observer.observe(tagRow, {attributes:true, attributeFilter:['data-value'], childList:true, subtree:true, characterData:true});
     syncState();
-    var merge = row.querySelector('[data-quick-auto-merge]');
-    function autoMerge() { return details.querySelector('#task-auto-merge-panel [name="auto_merge"]'); }
-    function syncMerge() { var on = !!autoMerge()?.checked; merge.dataset.on = String(on); merge.setAttribute('aria-pressed', String(on)); }
-    merge.addEventListener('click', function() { var input = autoMerge(); if (!input) return; input.checked = !input.checked; input.dispatchEvent(new Event('change', {bubbles:true})); });
-    details.addEventListener('change', function(event) { if (event.target.name === 'auto_merge') syncMerge(); });
-    syncMerge();
    })();
   </script>
  </div>
@@ -778,10 +775,9 @@ templ NewTaskAdvancedOptions() {
 templ NewTaskDetails(agents []models.LLMConfig, agentDefs []persistence.AgentTaskUIOption, projectRows ...templ.Component) {
  <div class="min-w-0">
   @TaskDetailMetrics(&models.Task{Category:models.CategoryActive, Priority:2, AgentID: new("default")}, models.TaskExecutionMetrics{}, agents, "", projectRows...)
-  for _, field := range []struct{ Name, Value string }{{"agent_definition_id",""},{"category","active"},{"priority","2"},{"tag",""},{"goal",""}} {
+  for _, field := range []struct{ Name, Value string }{{"agent_definition_id",""},{"category","active"},{"priority","2"},{"tag",""},{"goal",""},{"git_auto_action","off"},{"git_auto_trigger","completion"},{"merge_target_branch",""}} {
    <input type="hidden" name={ field.Name } value={ field.Value } data-draft-property={ field.Name } form="task-thread-form"/>
   }
-  @TaskGoalPanel("", nil)
   @TaskAutoMergePanel(&models.Task{})
   <p class="text-xs opacity-60 mb-4">Settings apply when you send your first message. Active tasks start immediately; Backlog tasks are saved without running.</p>
   <details><summary class="text-sm cursor-pointer">Advanced options</summary>@NewTaskAdvancedOptions()</details>

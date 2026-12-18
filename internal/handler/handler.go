@@ -542,6 +542,9 @@ func (h *Handler) SetLifecycleRepo(repo persistence.LifecycleStore) {
 // SetWorktreeService sets the worktree service for git worktree management.
 func (h *Handler) SetWorktreeService(svc *service.WorktreeService) {
 	h.worktreeSvc = svc
+	if h.swarmSvc != nil {
+		h.swarmSvc.SetGitService(svc)
+	}
 	if svc != nil {
 		svc.SetAutoMergeHandler(func(ctx context.Context, taskID, repoDir, target string) {
 			if _, err := h.publishTaskMerge(ctx, taskID, repoDir, "merge", target); err != nil {
@@ -955,6 +958,7 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.GET("/tasks", h.workspacePage(h.ListTasks))
 	e.GET("/tasks/new", h.NewTask)
 	e.GET("/api/tasks/tags", h.GetTaskTags)
+	e.GET("/api/tasks/git-branches", h.GetGitBranches)
 	e.GET("/tasks/presence", h.TaskTabPresence)
 	e.GET("/tasks/sidebar", h.workspacePage(h.TaskListPanel))
 	e.GET("/api/tasks/reference-catalog", h.GetTaskReferenceCatalog)

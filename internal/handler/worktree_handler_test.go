@@ -660,8 +660,8 @@ func TestHandler_GetTaskWorktreeInfo(t *testing.T) {
 		t.Fatalf("expected 200, got %d", rec.Code)
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, "No worktree created") {
-		t.Error("expected 'No worktree created' message for task without worktree")
+	if strings.Contains(body, "data-copy-git") {
+		t.Error("worktree properties visible before creation")
 	}
 
 	// Set worktree info manually
@@ -684,7 +684,7 @@ func TestHandler_GetTaskWorktreeInfo(t *testing.T) {
 	if !strings.Contains(body, "task/abc-test") {
 		t.Error("expected branch name in response")
 	}
-	if !strings.Contains(body, "Pending Merge") {
+	if !strings.Contains(body, `data-worktree-badge="pending"`) {
 		t.Error("expected merge status badge")
 	}
 }

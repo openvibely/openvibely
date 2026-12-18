@@ -320,7 +320,7 @@ func authorizeExecutionActor(ctx context.Context, exec sqlExecutor, taskID, user
 	}
 	var projectID, origin string
 	var manage bool
-	if err := exec.QueryRowContext(ctx, `SELECT project_id,created_via,(auto_merge OR auto_merge_on_goal_achieved) FROM tasks WHERE id=?`, taskID).Scan(&projectID, &origin, &manage); err != nil {
+	if err := exec.QueryRowContext(ctx, `SELECT project_id,created_via,((auto_merge OR git_auto_action='create_pr') OR auto_merge_on_goal_achieved) FROM tasks WHERE id=?`, taskID).Scan(&projectID, &origin, &manage); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", persistence.ErrProjectDenied
 		}

@@ -394,7 +394,7 @@ func (r *ScheduleRepo) ClaimCalendarOccurrence(ctx context.Context, schedule mod
 		if p, ok := models.PrincipalFromContext(ctx); ok {
 			var savedUser, projectID, createdVia string
 			var mergeRequired bool
-			if err := exec.QueryRowContext(ctx, `SELECT COALESCE(r.user_id,''),t.project_id,(t.auto_merge OR t.auto_merge_on_goal_achieved),t.created_via FROM schedules s JOIN tasks t ON t.id=s.task_id LEFT JOIN schedule_run_identities r ON r.schedule_id=s.id WHERE s.id=? AND s.task_id=?`, schedule.ID, schedule.TaskID).Scan(&savedUser, &projectID, &mergeRequired, &createdVia); err != nil {
+			if err := exec.QueryRowContext(ctx, `SELECT COALESCE(r.user_id,''),t.project_id,((t.auto_merge OR t.git_auto_action='create_pr') OR t.auto_merge_on_goal_achieved),t.created_via FROM schedules s JOIN tasks t ON t.id=s.task_id LEFT JOIN schedule_run_identities r ON r.schedule_id=s.id WHERE s.id=? AND s.task_id=?`, schedule.ID, schedule.TaskID).Scan(&savedUser, &projectID, &mergeRequired, &createdVia); err != nil {
 				return err
 			}
 			mergeRequired = mergeRequired || createdVia == models.TaskOriginWebhook || persistence.IsAutomationTaskCreatedVia(createdVia)

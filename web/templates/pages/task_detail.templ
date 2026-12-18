@@ -187,10 +187,8 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 
  <!-- View Mode -->
 						<div id={ components.TaskPaneDOMID(ctx, task.ID, "task-detail-view") } class="flex-1 overflow-y-auto min-h-0 pr-1">
-								@TaskDetailMetrics(task, taskExecutionMetricsValue(metrics), agents, taskAgentLabelFromDefinitions(task, agentDefs))
+								@TaskDetailMetricsWithGoal(task, taskExecutionMetricsValue(metrics), agents, taskAgentLabelFromDefinitions(task, agentDefs),goal)
 							@SwarmContextPanel(task)
-                        @TaskGoalPanel(task.ID, goal)
-                        @TaskPromptPanel(task)
                         @TaskAutoMergePanel(task)
 						{{ hasWorktree := task.WorktreeBranch != "" || task.WorktreePath != "" }}
 						<div
@@ -433,36 +431,8 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 									</select>
 								</div>
 							}
-							<!-- Git Worktree: Automatic merge triggers -->
-							<div class="form-control mb-2">
-								<label class="label cursor-pointer justify-start gap-2">
-									<input type="hidden" name="auto_merge_present" value="1"/>
-									<input
-										type="checkbox"
-										name="auto_merge"
-										class="toggle toggle-sm toggle-primary"
-										if task.AutoMerge {
-											checked
-										}
-									/>
-									<span class="label-text">Auto-merge to target branch on successful completion</span>
-								</label>
-							</div>
-							<div class="form-control mb-4">
-								<label class="label cursor-pointer justify-start gap-2">
-									<input type="hidden" name="auto_merge_on_goal_achieved_present" value="1"/>
-									<input
-										type="checkbox"
-										name="auto_merge_on_goal_achieved"
-										class="toggle toggle-sm toggle-primary"
-										if task.AutoMergeOnGoalAchieved {
-											checked
-										}
-									/>
-									<span class="label-text">Auto-merge to target branch when goal is achieved</span>
-								</label>
-							</div>
-							<!-- Attachments Section -->
+							@TaskGitForm(task)
+<!-- Attachments Section -->
 							<div class="form-control mb-4">
 								<label class="label">
 									<span class="label-text">Attachments</span>
@@ -2145,6 +2115,10 @@ func taskExecutionMetricsValue(metrics *models.TaskExecutionMetrics) models.Task
 
 // TaskDetailMetrics renders the inspector on initial load and live invalidation.
 templ TaskDetailMetrics(task *models.Task, metrics models.TaskExecutionMetrics, agents []models.LLMConfig, agentLabel string, projectRows ...templ.Component) {
+ @TaskDetailMetricsWithGoal(task, metrics, agents, agentLabel, nil, projectRows...)
+}
+
+templ TaskDetailMetricsWithGoal(task *models.Task, metrics models.TaskExecutionMetrics, agents []models.LLMConfig, agentLabel string, goal *models.TaskGoal, projectRows ...templ.Component) {
 	<div
 		id={ components.TaskPaneDOMID(ctx, task.ID, "task-detail-metrics") } data-workspace-role="task-detail-metrics"
 		class="grid gap-3 mb-4 text-sm"
@@ -2173,6 +2147,8 @@ templ TaskDetailMetrics(task *models.Task, metrics models.TaskExecutionMetrics, 
         }
         @TaskPropertyRow("Model", "agent_id", taskDetailModelValue(task), taskModelLabel(task, agents))
         @TaskPropertyRow("Agent", "agent_definition_id", detailPointerValue(task.AgentDefinitionID), taskAgentLabel(task, agentLabel))
+        @TaskPromptPanel(task)
+        @TaskGoalPanel(task.ID,goal)
         @TaskPropertyRow("Category", "category", string(task.Category), string(task.Category))
         @TaskPropertyRow("Priority", "priority", fmt.Sprint(task.Priority), components.PriorityLabel(task.Priority))
         @TaskPropertyRow("Tag", "tag", string(task.Tag), taskDetailTagLabel(task.Tag), task.ID)
@@ -2180,11 +2156,6 @@ templ TaskDetailMetrics(task *models.Task, metrics models.TaskExecutionMetrics, 
             {{ running := task.Status == models.StatusRunning && metrics.LatestStartedAt != nil }}
             {{ elapsedMs := metrics.ElapsedMs() }}
             {{ hide := !running && metrics.LatestDurationMs <= 0 && task.Status != models.StatusRunning && task.Status != models.StatusCompleted && task.Status != models.StatusFailed }}
-            <h3 data-timing-row hidden?={ hide } class="text-sm font-semibold mt-4">Execution</h3>
-            <div data-timing-row hidden?={ hide }>
-                <span class="text-sm opacity-60">Status:</span>
-                <span data-live-execution-status class={ "ml-2 badge badge-sm", components.StatusBadgeClass(task.Status) }>{ components.StatusLabelForTask(task.Status, task.Category) }</span>
-            </div>
             <div data-timing-row hidden?={ hide }>
                 <span data-time-label class="text-sm opacity-60">
                     if running {
@@ -2206,6 +2177,10 @@ templ TaskDetailMetrics(task *models.Task, metrics models.TaskExecutionMetrics, 
                         —
                     }
                 </span>
+            </div>
+            <div data-timing-row hidden?={ hide }>
+                <span class="text-sm opacity-60">Status:</span>
+                <span data-live-execution-status class={ "ml-2 badge badge-sm", components.StatusBadgeClass(task.Status) }>{ components.StatusLabelForTask(task.Status, task.Category) }</span>
             </div>
         }
 	</div>
@@ -2273,30 +2248,20 @@ func taskDetailTagLabel(tag models.TaskTag) string {
 }
 
 templ TaskPromptPanel(task *models.Task) {
- if task.ID != "" {
- <section id={ components.TaskPaneDOMID(ctx, task.ID, "task-prompt-panel") } data-workspace-role="task-prompt-panel" class="mb-4 flex items-center justify-between gap-3">
-  <h3 class="text-sm font-semibold">Original prompt</h3>
-  <button type="button" class="btn btn-ghost btn-xs" data-detail-editor="prompt" data-value={ task.Prompt }>Edit</button>
+ <section id={ components.TaskPaneDOMID(ctx, task.ID, "task-prompt-panel") } data-workspace-role="task-prompt-panel">
+  <button type="button" class="task-property-row inspector-property-row w-full" data-detail-editor="prompt" data-value={ task.Prompt }>
+   @components.InspectorPropertyContent("Prompt", map[bool]string{true:"Add prompt",false:"View / Edit"}[task.ID==""])
+  </button>
  </section>
- }
 }
 
 templ TaskGoalPanel(taskID string, goal *models.TaskGoal) {
- <div id={ components.TaskPaneDOMID(ctx, taskID, "task-goal-panel") } data-workspace-role="task-goal-panel" class="mb-4 flex items-center justify-between gap-3" data-task-id={ taskID }>
-  <div class="flex items-center gap-3 min-w-0">
-   <h3 class="text-sm font-semibold">Goal</h3>
-   if goalValue(goal) != "" {
-    <span class="text-xs opacity-60">{ goalStatusLabel(goal) }</span>
-   }
-  </div>
-  <button type="button" class="btn btn-ghost btn-xs" data-detail-editor="goal" data-goal-status={ goalStatusLabel(goal) } data-value={ goalValue(goal) } aria-label="Edit goal">
-   if goalValue(goal) == "" {
-    +
-   } else {
-    Edit
-   }
+ <section id={ components.TaskPaneDOMID(ctx, taskID, "task-goal-panel") } data-workspace-role="task-goal-panel" data-task-id={ taskID }>
+  {{ label:=goalStatusLabel(goal); if goalValue(goal)=="" { label="Add goal" } else if label!="" {label=strings.ToUpper(label[:1])+label[1:]} }}
+  <button type="button" class="task-property-row inspector-property-row w-full" data-detail-editor="goal" data-goal-status={ goalStatusLabel(goal) } data-value={ goalValue(goal) } aria-label="Edit goal">
+   @components.InspectorPropertyContent("Goal",label)
   </button>
- </div>
+ </section>
 }
 
 func goalValue(goal *models.TaskGoal) string {
