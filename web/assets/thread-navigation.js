@@ -15,7 +15,14 @@
     const sendThreads = new WeakMap();
     const invalidatedViews = new WeakSet();
     let restoringEntry = null;
-    let clearRefreshPreview = null;
+    // Each split pane can finish hydration independently.
+    const refreshPreviews = new Map();
+    function clearRefreshPreview() {
+        refreshPreviews.forEach(cleanup => cleanup());
+    }
+    window.clearTaskPanePreview = slot => refreshPreviews.get(slot)?.();
+
+    const viewportLimit = 256 * 1024;
 
     // Keep a bounded, display-only copy of the viewport, never the live DOM.
     // Rebuild from presentation attributes only; no raw sources, IDs, listeners,
@@ -26,7 +33,7 @@
         const bounds = messages.getBoundingClientRect();
         const root = document.createElement('div');
         let bytes = 0, nodes = 0;
-        const limit = 256 * 1024;
+        const limit = viewportLimit;
         function copy(node, depth = 0) {
             if (depth > 100 || ++nodes > 1200 || bytes > limit) return null;
             if (node.nodeType === 3) {
@@ -106,8 +113,9 @@
 
     // Hold only the already-mounted view during hydration of a changed snapshot.
     // This is a visual handoff, never a source of conversation or streaming state.
-    function holdRefreshPreview(messages, xhr, snapshot, mounted = false) {
-        clearRefreshPreview?.();
+    function holdRefreshPreview(messages, xhr, snapshot, mounted = false, slot = null) {
+        if (slot) refreshPreviews.get(slot)?.();
+        else clearRefreshPreview();
         if (!messages?.clientHeight || (!snapshot && !messages.checkVisibility?.({visibilityProperty: true}))) return;
         const bounds = messages.getBoundingClientRect();
         if (snapshot && Math.abs(bounds.width - snapshot.width) > 1) return;
@@ -209,7 +217,7 @@
             replacementHost?.removeAttribute('data-thread-rail-handoff');
             cancelAnimationFrame(handoffFrame);
             document.removeEventListener('htmx:afterSwap', swapped, true);
-            if (clearRefreshPreview === cleanup) clearRefreshPreview = null;
+            refreshPreviews.delete(slot);
         };
         const swapped = event => {
             if (event.detail.xhr !== xhr || event.detail.target?.id !== 'main-content') return;
@@ -239,19 +247,19 @@
             }
             ready();
         };
-        clearRefreshPreview = cleanup;
+        refreshPreviews.set(slot, cleanup);
         // A failed/cancelled hydration must never leave an overlay behind.
         timer = setTimeout(cleanup, 10000);
         if (mounted) watch(messages);
         else document.addEventListener('htmx:afterSwap', swapped, true);
         return true;
     }
-    window.addEventListener('pagehide', () => clearRefreshPreview?.());
-    window.addEventListener('resize', () => clearRefreshPreview?.());
+    window.addEventListener('pagehide', () => clearRefreshPreview());
+    window.addEventListener('resize', () => clearRefreshPreview());
     // If the reader interacts during hydration, yield to the live page rather
     // than leaving a static view over a moving or hidden viewport.
     ['pointerdown', 'wheel', 'keydown'].forEach(type => {
-        document.addEventListener(type, () => clearRefreshPreview?.(), {capture: true, passive: true});
+        document.addEventListener(type, () => clearRefreshPreview(), {capture: true, passive: true});
     });
 
 
@@ -341,7 +349,7 @@
     // Only bridge the boundary where a project page replaces that host. Never
     // replay pane HTML, controllers, or subscriptions from the page cache.
     window.leaveProjectThreadForWorkspace = function (main) {
-        clearRefreshPreview?.();
+        clearRefreshPreview();
         if (!pending && !historySnapshot) activeURL = location.pathname + location.search;
         const view = main.querySelector('#task-thread-view');
         if (view && new URL(activeURL, location.href).pathname === '/tasks/' + encodeURIComponent(view.dataset.taskId)) save(main);
@@ -349,10 +357,38 @@
         pending = null;
         releaseHistorySnapshot();
     };
-    function savePanePreview(host) {
-        if (!cache || host.dataset.paneCount !== '1') return;
-        const slot = host.querySelector('[data-task-pane-slot]:not([hidden])');
-        const view = slot?.querySelector('[data-task-thread-view]');
+    // Preserve the visible frame around the messages while the pane request
+    // runs. Copy only fixed labels and boxes, never editor contents or menus.
+    function capturePaneFrame(slot, bounds, preview) {
+        const frame = document.createElement('div');
+        const selectors = '[data-page-header] > a, [data-page-header] > span, [data-breadcrumb-title], ' +
+            '.chat-input-container, [data-change-files], [data-change-additions], [data-change-deletions], ' +
+            '.chat-model-select .chat-custom-select-label, .chat-send-button';
+        for (const node of slot.querySelectorAll(selectors)) {
+            if (!node.checkVisibility({visibilityProperty:true})) continue;
+            const rect = node.getBoundingClientRect();
+            if (!rect.width || !rect.height) continue;
+            const style = getComputedStyle(node);
+            const part = document.createElement('div');
+            if (!node.matches('.chat-input-container, .chat-send-button')) part.textContent = node.textContent.trim();
+            Object.assign(part.style, {position:'absolute', left:(rect.left-bounds.left)+'px', top:(rect.top-bounds.top)+'px',
+                width:rect.width+'px', height:rect.height+'px', overflow:'hidden', whiteSpace:'nowrap', textOverflow:'ellipsis',
+                color:style.color, font:style.font, lineHeight:style.lineHeight, opacity:style.opacity,
+                backgroundColor:style.backgroundColor, borderRadius:style.borderRadius});
+            if (node.matches('.chat-send-button')) {
+                part.style.display = 'grid';
+                part.style.placeItems = 'center';
+                part.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M2 3l20 9-20 9 5-9-5-9z"/></svg>';
+            }
+            const bytes = 160 + 320 * part.childElementCount + 2 * (part.textContent.length + part.style.cssText.length);
+            if (preview.bytes + bytes > viewportLimit) break;
+            preview.bytes += bytes;
+            frame.appendChild(part);
+        }
+        return frame;
+    }
+    function savePanePreview(slot) {
+        const view = slot.querySelector('[data-task-thread-view]');
         if (!view?.dataset.projectId || view.dataset.taskId !== slot.dataset.taskPaneSlot || invalidatedViews.has(view)) return;
         const threadKey = cache.threadKey(view.dataset.projectId, view.dataset.taskId);
         const id = 'pane:' + threadKey;
@@ -361,6 +397,7 @@
         const preview = captureViewport(messages);
         if (!preview) return;
         const bounds = slot.getBoundingClientRect(), rect = messages.getBoundingClientRect();
+        preview.frame = capturePaneFrame(slot, bounds, preview);
         preview.slotWidth = bounds.width;
         preview.windowHeight = window.innerHeight;
         preview.left = rect.left - bounds.left;
@@ -378,7 +415,7 @@
         entries.delete(id);
         const bounds = slot.getBoundingClientRect();
         if (Math.abs(bounds.width - snapshot.slotWidth) > 1 || window.innerHeight !== snapshot.windowHeight) return;
-        const frame = document.createElement('div');
+        const frame = snapshot.frame;
         frame.inert = true;
         frame.setAttribute('aria-hidden', 'true');
         frame.setAttribute('data-task-pane-preview', '');
@@ -404,8 +441,8 @@
             paint: previewPaint(),
             handoff() {
                 const messages = slot.querySelector('[data-chat-transcript][data-transcript-hydrating]');
-                if (messages && !slot.hidden && slot.parentElement?.dataset.paneCount === '1') {
-                    holdRefreshPreview(messages, null, snapshot, true);
+                if (messages && !slot.hidden) {
+                    holdRefreshPreview(messages, null, snapshot, true, slot);
                 }
             }
         };
@@ -607,8 +644,8 @@
         const url = detail.pathInfo?.finalRequestPath || detail.requestConfig.path;
         const id = key(url);
         const host = main.querySelector(':scope > [data-workspace-tab-host]');
-        if (host) savePanePreview(host);
-        else save(main);
+        if (!host) save(main);
+        else if (cache) host.querySelectorAll(':scope > [data-task-pane-slot]:not([hidden])').forEach(savePanePreview);
         forgetExpired();
         const entry = id && entries.get(id);
         pending = { xhr: detail.xhr, url: url, threadKey: entry?.threadKey, cached: false, source: detail.elt, pushURL: detail.elt?.getAttribute('hx-push-url') ?? null };
@@ -755,7 +792,11 @@
     }
     document.addEventListener('htmx:beforeSwap', function (event) {
         const detail = event.detail;
-        if (detail.target?.matches?.('#main-content, :is(#thread-content,[id^=thread-content--]), #task-thread-view, #chat-page-root, [data-chat-transcript]')) clearRefreshPreview?.();
+        if (detail.target?.matches?.('#main-content, :is(#thread-content,[id^=thread-content--]), #task-thread-view, #chat-page-root, [data-chat-transcript]')) {
+            const slot = detail.target.closest('[data-task-pane-slot]');
+            if (slot) window.clearTaskPanePreview(slot);
+            else clearRefreshPreview();
+        }
         if (detail._ovCachedPreview || detail.target?.id !== 'main-content') return;
         if (!pending || pending.xhr !== detail.xhr) return;
         if (pending.source?.dataset?.settingsReturn && detail.shouldSwap && detail.xhr.status === 200) {
