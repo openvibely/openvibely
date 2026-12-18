@@ -27,6 +27,10 @@ func runThreadSendNavigation(t *testing.T, script string) {
 			return
 		}
 		switch r.URL.Path {
+		case "/poster":
+			w.Header().Set("Cache-Control", "private, max-age=3600")
+			serveTestPoster(w)
+			return
 		case "/result":
 			result <- r.URL.Query().Get("status")
 			return
@@ -200,6 +204,23 @@ func TestBrowserFunctional_CachedViewportSurvivesEarlyRefresh(t *testing.T) {
  const output=messages().firstElementChild;
  output.dataset.rawContent='big';output.textContent='x'.repeat(150000);
  await nav('b');assert(pages.get('/tasks/a')&&!pages.get('/tasks/a').preview,'oversized snapshot retained');
+ await report('pass');`)
+}
+
+func TestBrowserFunctional_CachedVideoThumbnail(t *testing.T) {
+	runThreadSendNavigation(t, `
+ const pair=root().querySelector('[data-execution-pair]');
+ pair.innerHTML='<div data-raw-content="source"><span class="attachment-video-thumbnail" style="display:block;position:relative;width:48px;height:48px"><img src="/poster?thumbnail=1" style="width:48px;height:48px"><span class="attachment-video-play">&#9654;</span></span></div>';
+ pair.parentElement.style.height='120px';
+ await pair.querySelector('img').decode();
+ await nav('b');
+ const returning=nav('a');
+ const preview=document.querySelector('[data-thread-cached-preview] .attachment-video-thumbnail');
+ const poster=preview?.querySelector('canvas');
+ assert(poster?.getContext('2d').getImageData(1,1,1,1).data[3]===255,'missing thumbnail pixels');
+ assert(!preview.querySelector('[src]') && preview.querySelector('.attachment-video-play'),'preview retained media source or lost play icon');
+ await returning;
+ assert(performance.getEntriesByName(location.origin+'/poster?thumbnail=1').filter(e=>e.transferSize>0).length===1,'thumbnail fetched again');
  await report('pass');`)
 }
 
