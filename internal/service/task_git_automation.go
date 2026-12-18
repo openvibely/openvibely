@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 )
@@ -35,101 +34,198 @@ func (ws *WorktreeService) standaloneGit(ctx context.Context, t *models.Task) (b
 	return true, nil
 }
 
-// RunCompletedGit handles already finalized runs. Worker auto-merge runs
-// before terminal status under its existing finalization guard.
-func (ws *WorktreeService) RunCompletedGit(ctx context.Context, id, executionID string, mergeHandled bool) {
-	if ws.taskRepo == nil {
-		return
-	}
+// FinalizeGit is the single automatic Git boundary. The caller owns terminal
+// execution reporting. A pending goal is recorded by the success transaction.
+func (ws *WorktreeService) FinalizeGit(ctx context.Context, id string, e *models.Execution, commitErr error) error {
+	return ws.finalizeGit(ctx, id, e, commitErr, false)
+}
+
+func (ws *WorktreeService) finalizeGit(ctx context.Context, id string, e *models.Execution, commitErr error, deferred bool) error {
 	t, err := ws.taskRepo.GetByID(ctx, id)
-	if err != nil || t == nil || t.Status != models.StatusCompleted {
-		return
+	if err != nil {
+		return err
 	}
-	if t.GitAutoAction == models.GitCreatePR {
-		if executionID != "" && t.GitAutoRun != executionID {
-			return
-		}
-		ws.publishCompleted(ctx, t, false)
-		return
+	if t == nil {
+		return errors.New("Task missing during Git finalization.")
 	}
-	if t.AutoMerge && !mergeHandled {
-		ws.autoMergeTask(ctx, id, automaticMergeTrigger{executionID: executionID})
-	} else if t.AutoMergeOnGoalAchieved && !t.AutoMerge {
-		ws.ReconcileGoalAutoMerge(ctx, id)
+	if e == nil || e.ID == "" {
+		return errors.New("Missing execution for Git finalization.")
 	}
-}
-
-func (ws *WorktreeService) RetryGitPublication(ctx context.Context, t *models.Task) {
-	if t.GitAutoError != "" {
-		ws.publishCompleted(ctx, t, true)
+	if deferred && (t.Status != models.StatusCompleted || t.GitAutoRun != e.ID) {
+		return nil
 	}
-}
-
-// Re-read the token inside the same repository lock used by manual PRs.
-// A new execution, worktree move or settings change cancels the old intent.
-func (ws *WorktreeService) publishCompleted(ctx context.Context, t *models.Task, retry bool) {
-	if t.GitAutoRun == "" || t.GitAutoAction != models.GitCreatePR || t.Status != models.StatusCompleted || (!retry && t.GitAutoError != "") || ws.projectRepo == nil {
-		return
+	if models.IsSwarmChildRole(t.SwarmRole) || t.Category == models.CategoryChat {
+		return nil
 	}
-	p, err := ws.projectRepo.GetByID(ctx, t.ProjectID)
-	if err != nil || p == nil || p.RepoPath == "" {
-		return
-	}
-	err = WithRepositoryMutation(p.RepoPath, func() error {
-		fresh, err := ws.taskRepo.GetByID(ctx, t.ID)
-		if err != nil || fresh == nil || fresh.GitAutoRun != t.GitAutoRun || fresh.Status != models.StatusCompleted || fresh.ProjectID != p.ID || fresh.GitAutoError != t.GitAutoError {
-			return err
-		}
-		allowed, err := ws.standaloneGit(ctx, fresh)
+	var issue *persistence.AutomationGitHubIssueTaskProvenance
+	if ws.llmSvc != nil && ws.llmSvc.automationRepo != nil {
+		issue, err = ws.llmSvc.automationRepo.GitHubIssueTaskProvenance(ctx, t.ProjectID, id)
 		if err != nil {
 			return err
 		}
-		if !allowed {
-			return ws.taskRepo.FinishGitPublication(ctx, t.ID, t.GitAutoRun, "")
+	}
+	if issue != nil {
+		t.GitAutoAction, t.GitAutoTrigger = models.GitCreatePR, models.GitCompletion
+	} else {
+		if !t.HasGitAutomation() {
+			return nil
 		}
-		if ws.gitWorker != nil {
-			ctx, err = ws.gitWorker.executionPrincipalContext(ctx, *fresh, fresh.GitAutoRun)
+		allowed, err := ws.standaloneGit(ctx, t)
+		if err != nil || !allowed {
+			return err
+		}
+	}
+	// Goal reads also require the original principal during startup recovery.
+	if ws.gitWorker != nil && t.GitAutoTrigger == models.GitGoal {
+		ctx, err = ws.gitWorker.executionPrincipalContext(ctx, *t, e.ID)
+		if err != nil {
+			return errors.New("Check Git automation permissions.")
+		}
+	}
+	trigger := automaticMergeTrigger{executionID: e.ID}
+	if t.GitAutoTrigger == models.GitGoal {
+		if ws.taskGoalSvc == nil {
+			return errors.New("Goal service unavailable for Git automation.")
+		}
+		goal, err := ws.taskGoalSvc.GetGoal(ctx, id)
+		if err != nil {
+			return err
+		}
+		if goal == nil || goal.Status != models.TaskGoalStatusAchieved {
+			return nil
+		}
+		trigger.goalTriggered = true
+		trigger.goalID = goal.GoalID
+	}
+	if err = ws.taskRepo.BeginGitAction(ctx, id, e.ID, e.Output, e.TokensUsed, e.DurationMs, deferred); err != nil {
+		return err
+	}
+	t.GitAutoRun = e.ID
+	err = func() error {
+		if commitErr != nil {
+			return errors.New("Could not commit task changes. Check the worktree and Git identity.")
+		}
+		if t.WorktreePath == "" || t.WorktreeBranch == "" {
+			return errors.New("Git automation requires a task worktree. Check the project repository.")
+		}
+		if ws.gitWorker != nil && !trigger.goalTriggered {
+			ctx, err = ws.gitWorker.executionPrincipalContext(ctx, *t, e.ID)
 			if err != nil {
-				return ws.taskRepo.FinishGitPublication(ctx, t.ID, t.GitAutoRun, "Check Git automation permissions.")
+				return errors.New("Check Git automation permissions.")
 			}
 		}
-		if fresh.GitAutoTrigger == models.GitGoal {
-			if ws.taskGoalSvc == nil {
-				return nil
-			}
-			goal, err := ws.taskGoalSvc.GetGoal(ctx, t.ID)
-			if err != nil || goal == nil || goal.Status != models.TaskGoalStatusAchieved {
-				return err
+		if trigger.goalTriggered {
+			goal, err := ws.taskGoalSvc.GetGoal(ctx, id)
+			if err != nil || goal == nil || goal.GoalID != trigger.goalID || goal.Status != models.TaskGoalStatusAchieved {
+				return errors.New("Task goal changed during Git finalization.")
 			}
 			if err = ws.taskGoalSvc.authorizeGoalRun(ctx, goal); err != nil {
-				return ws.taskRepo.FinishGitPublication(ctx, t.ID, t.GitAutoRun, "Goal authorization failed. Check project permissions.")
+				return errors.New("Goal authorization failed. Check project permissions.")
 			}
 		}
-		message := ""
-		if err = ws.publishTaskBranch(ctx, p, fresh); err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			message = err.Error()
+		if t.GitAutoAction == models.GitMerge {
+			return ws.autoMergeTask(ctx, id, trigger)
 		}
-		return ws.taskRepo.FinishGitPublication(ctx, t.ID, t.GitAutoRun, message)
-	})
-	if err != nil && ctx.Err() == nil {
-		applog.Infof("[worktree] task %s publication still pending: %v", t.ID, err)
+		p, err := ws.projectRepo.GetByID(ctx, t.ProjectID)
+		if err != nil || p == nil || p.RepoPath == "" {
+			return errors.New("Check the project repository path.")
+		}
+		return WithRepositoryMutation(p.RepoPath, func() error {
+			fresh, err := ws.taskRepo.GetByID(ctx, id)
+			if err != nil || fresh == nil || fresh.Status != models.StatusRunning || fresh.GitAutoRun != e.ID || fresh.ProjectID != t.ProjectID || fresh.WorktreeBranch != t.WorktreeBranch || fresh.WorktreePath != t.WorktreePath || fresh.MergeTargetBranch != t.MergeTargetBranch || issue == nil && (fresh.GitAutoAction != t.GitAutoAction || fresh.GitAutoTrigger != t.GitAutoTrigger) {
+				return errors.New("Task or publication settings changed.")
+			}
+			return ws.publishTaskBranch(ctx, p, t, issue)
+		})
+	}()
+	if err != nil {
+		if errors.Is(err, ErrMergeInProgress) {
+			err = errors.New("Repository busy. Retry the Git action after the current operation finishes.")
+		}
+		_ = ws.taskRepo.FinishGitPublication(ctx, id, e.ID, err.Error())
+	}
+	if deferred {
+		status := models.StatusCompleted
+		if err != nil {
+			status = models.StatusFailed
+		}
+		if statusErr := ws.taskRepo.UpdateStatus(ctx, id, status); statusErr != nil {
+			return statusErr
+		}
+	}
+	return err
+}
+
+// ReconcilePendingGit closes the gap between checking the goal and saving the
+// pending execution. Only the transaction that claims that execution can act.
+func (ws *WorktreeService) ReconcilePendingGit(ctx context.Context, id string) {
+	t, err := ws.taskRepo.GetByID(ctx, id)
+	if err == nil && t != nil {
+		ws.finishDeferredGit(ctx, t)
 	}
 }
 
-func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Project, t *models.Task) error {
-	s := ws.llmSvc
-	if s == nil || s.githubIssueRuntime == nil || s.taskPullRequestRepo == nil {
-		return errors.New("Connect GitHub to create a pull request.")
+// A goal can be evaluated after the model execution finished. Only claim the
+// saved execution, never a later run or a manual status change.
+func (ws *WorktreeService) finishDeferredGit(ctx context.Context, t *models.Task) {
+	if t.Status != models.StatusCompleted || t.GitAutoRun == "" || t.GitAutoError != "" {
+		return
 	}
-	var err error
-	if s.gitCredentials != nil {
-		ctx, err = s.gitCredentials.TaskGitContext(ctx, t.ID, t.GitAutoRun)
-		if err != nil {
-			return errors.New("Check Git credentials.")
+	_ = ws.finalizeGit(ctx, t.ID, &models.Execution{ID: t.GitAutoRun}, nil, true)
+}
+
+// RecoverGitActions runs before orphaned model executions are reset at startup.
+func (ws *WorktreeService) RecoverGitActions(ctx context.Context) error {
+	tasks, err := ws.taskRepo.ListWithWorktrees(ctx)
+	if err != nil {
+		return err
+	}
+	for _, t := range tasks {
+		if t.Status != models.StatusRunning || t.GitAutoRun == "" {
+			continue
 		}
+		e, err := ws.llmSvc.execRepo.GetByID(ctx, t.GitAutoRun)
+		if err != nil {
+			return err
+		}
+		if e == nil || e.TaskID != t.ID || (e.Status != models.ExecRunning && e.Status != models.ExecCompleted) {
+			continue
+		}
+		reason := t.GitAutoError
+		if reason == "" {
+			if err = ws.FinalizeGit(ctx, t.ID, e, nil); err != nil {
+				reason = err.Error()
+			}
+		}
+		status, execStatus := models.StatusCompleted, models.ExecCompleted
+		if reason != "" {
+			status, execStatus = models.StatusFailed, models.ExecFailed
+		}
+		if e.Status == models.ExecRunning {
+			if err = ws.llmSvc.execRepo.Complete(ctx, e.ID, execStatus, e.Output, reason, e.TokensUsed, e.DurationMs); err != nil {
+				return err
+			}
+		}
+		if err = ws.taskRepo.UpdateStatus(ctx, t.ID, status); err != nil {
+			return err
+		}
+		fresh, err := ws.taskRepo.GetByID(ctx, t.ID)
+		if err != nil {
+			return err
+		}
+		if fresh != nil && fresh.Category == models.CategoryActive {
+			if err = ws.taskRepo.UpdateCategory(ctx, t.ID, models.CategoryCompleted); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Project, t *models.Task, issue *persistence.AutomationGitHubIssueTaskProvenance) error {
+	s := ws.llmSvc
+	if s == nil || s.taskPullRequestRepo == nil || (issue != nil && s.githubIssueRuntime == nil) {
+		return errors.New("Connect GitHub to create a pull request.")
 	}
 	dir := t.WorktreePath
 	if !filepath.IsAbs(dir) {
@@ -159,7 +255,31 @@ func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Proj
 	if err != nil {
 		return errors.New("Could not check the linked PR.")
 	}
-	opts := OpenTaskPullRequestOptions{Base: t.MergeTargetBranch}
+	opts := OpenTaskPullRequestOptions{Base: t.MergeTargetBranch, preserveExistingBody: true}
+	runtime := githubIssueRuntimeOptions{GitHub: s.githubIssueRuntime, WorkerSvc: ws.gitWorker, ProjectID: p.ID, TaskRepo: ws.taskRepo, TaskID: t.ID, ExecutionID: t.GitAutoRun, AutomationRepo: s.automationRepo, ProjectRepo: ws.projectRepo}
+	runtime.GitHub = guardGitHubRuntimeProvider(runtime)
+	var req GitHubIssueActionRequest
+	if issue != nil {
+		a, err := s.automationRepo.ContextForTask(ctx, p.ID, t.ID)
+		if err != nil {
+			return err
+		}
+		a.ProjectID = p.ID
+		a.OriginTask = true
+		ctx = WithAutomationExecution(WithAutomationContext(ctx, a), t.ID, t.GitAutoRun)
+		req.Base = opts.Base
+		ok, err := applyAutomationPullRequestConfiguration(ctx, runtime, t, &req, true)
+		if err != nil || !ok {
+			return errors.New("Check the active workflow and Open Pull Request node permissions.")
+		}
+		source, err := automationGitHubSDLCSourceIssue(ctx, runtime, p, t)
+		if err != nil {
+			return errors.New("Could not verify the workflow's source GitHub issue.")
+		}
+		req.IssueNumber, req.IssueURL = source.Number, source.URL
+		opts.Base, opts.Draft, opts.IssueNumber, opts.IssueURL = req.Base, req.Draft, &req.IssueNumber, req.IssueURL
+		t.MergeTargetBranch = req.Base
+	}
 	if existing != nil {
 		if !IsOpenPullRequestState(existing.PRState) || (opts.Base != "" && existing.BaseBranch != "" && opts.Base != existing.BaseBranch) {
 			return errors.New("Check the linked PR state and target branch.")
@@ -173,7 +293,7 @@ func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Proj
 			opts.Base = existing.BaseBranch
 		}
 		head, e := defaultRunGit(ctx, dir, nil, "rev-parse", "HEAD")
-		if e == nil && strings.TrimSpace(string(head)) == existing.PublishedHeadSHA && !existing.NeedsRepublish {
+		if issue == nil && e == nil && strings.TrimSpace(string(head)) == existing.PublishedHeadSHA && !existing.NeedsRepublish {
 			return nil
 		}
 	}
@@ -189,9 +309,11 @@ func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Proj
 	}
 	if existing == nil {
 		if len(strings.TrimSpace(string(stat))) == 0 {
+			if issue != nil {
+				return errors.New("No changes to publish for the linked GitHub issue.")
+			}
 			return nil
 		}
-		opts.preserveExistingBody = true
 		validation := "Task completed with a clean worktree."
 		if _, err := defaultRunGit(ctx, dir, nil, "diff", "--check", "refs/heads/"+opts.Base+"...HEAD", "--"); err == nil {
 			validation += " `git diff --check` passed."
@@ -199,25 +321,45 @@ func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Proj
 			validation += " `git diff --check` did not pass."
 		}
 		opts.Body = fmt.Sprintf("## Summary\n%s\n\n%s\n\n## Validation\n%s", t.Title, strings.TrimSpace(string(stat)), validation)
+		if issue != nil {
+			opts.Body += fmt.Sprintf("\n\nCloses #%d", req.IssueNumber)
+			if err := validateGitHubSDLCReviewPRBody(opts.Body, req.IssueNumber); err != nil {
+				return err
+			}
+		}
+	}
+	if s.githubIssueRuntime == nil {
+		return errors.New("Connect GitHub to create a pull request.")
+	}
+	if s.gitCredentials != nil {
+		ctx, err = s.gitCredentials.TaskGitContext(ctx, t.ID, t.GitAutoRun)
+		if err != nil {
+			return errors.New("Check Git credentials.")
+		}
 	}
 	current, err := ws.taskRepo.GetByID(ctx, t.ID)
-	if err != nil || current == nil || current.GitAutoRun != t.GitAutoRun || current.Status != models.StatusCompleted {
+	if err != nil || current == nil || current.GitAutoRun != t.GitAutoRun || current.Status != models.StatusRunning {
 		return errors.New("Task or publication settings changed.")
 	}
-	github := guardGitHubRuntimeProvider(githubIssueRuntimeOptions{
-		GitHub:      s.githubIssueRuntime,
-		WorkerSvc:   ws.gitWorker,
-		ProjectID:   p.ID,
-		TaskRepo:    ws.taskRepo,
-		TaskID:      t.ID,
-		ExecutionID: t.GitAutoRun,
-	})
-	_, err = NewTaskPullRequestService(github, s.taskPullRequestRepo).SetTaskCommitStatRepo(s.taskCommitStatRepo).openForTask(ctx, p, t, opts)
+	result, err := NewTaskPullRequestService(runtime.GitHub, s.taskPullRequestRepo).SetTaskCommitStatRepo(s.taskCommitStatRepo).openForTask(ctx, p, t, opts)
 	if errors.Is(err, errRemotePRChanged) {
 		return errRemotePRChanged
 	}
 	if err != nil {
 		return errors.New("PR publication failed. Check GitHub access, branch and linked PR.")
+	}
+	if result == nil || result.Record == nil || result.PullRequest == nil || !IsOpenPullRequestState(result.PullRequest.State) || result.Record.PublishedHeadSHA == "" || result.PullRequest.HeadSHA != result.Record.PublishedHeadSHA {
+		return errors.New("Could not verify the published GitHub pull request.")
+	}
+	if issue != nil {
+		repo, err := resolveAutomationProjectGitHubRepository(ctx, runtime.GitHub, p)
+		if err != nil {
+			return errors.New("Could not verify the workflow repository.")
+		}
+		if err = recordGitHubPullRequestOpened(ctx, runtime, repo, t, req, result); err != nil {
+			return errors.New("Could not record the PR for human review.")
+		}
+		s.clearGitHubPublicationGoalBlocker(t.ID, result)
 	}
 	return nil
 }

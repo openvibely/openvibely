@@ -669,6 +669,7 @@ var paramNames = map[string]map[string][]string{
 		"AdmitScheduledCalendarOccurrence":                 {"schedule", "now", "next"},
 		"ApplyModelEffort":                                 {"taskID", "agent"},
 		"ApplySwarmPlan":                                   {"commit"},
+		"BeginGitAction":                                   {"id", "executionID", "output", "tokens", "duration", "deferred"},
 		"BeginTaskMove":                                    {"taskID", "destination"},
 		"ClaimAutomationDispatch":                          {"dispatchID", "claimant"},
 		"ClaimQueuedAutomationDispatch":                    {"dispatchID"},
@@ -4966,6 +4967,13 @@ func (s *TaskStore) ApplySwarmPlan(ctx context.Context, a1 persistence.SwarmPlan
 		return
 	}
 	return s.local.ApplySwarmPlan(ctx, a1)
+}
+
+func (s *TaskStore) BeginGitAction(ctx context.Context, a1 string, a2 string, a3 string, a4 int, a5 int64, a6 bool) (r0 error) {
+	if s.r.Remote(ctx, "Tasks", "BeginGitAction", []any{a1, a2, a3, a4, a5, a6}, func() []any { r0 = s.local.BeginGitAction(ctx, a1, a2, a3, a4, a5, a6); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.BeginGitAction(ctx, a1, a2, a3, a4, a5, a6)
 }
 
 func (s *TaskStore) BeginTaskMove(ctx context.Context, a1 string, a2 string) (r0 *models.TaskMove, r1 error) {

@@ -825,13 +825,17 @@ func (s *SwarmService) onChildCompletedLocked(ctx context.Context, childTaskID s
 		parentCfg.MergedGeneration = targetGeneration
 		parent.SwarmConfig, _ = parentCfg.JSON()
 		_ = s.taskRepo.UpdateSwarmFields(ctx, parent.ID, parent.SwarmRole, "current", parent.SwarmConfig, parent.SwarmSequence)
-		if parent.GitAutoAction == models.GitCreatePR && s.execRepo != nil {
+		if s.gitService != nil && s.execRepo != nil {
 			result, err := s.execRepo.GetLatestCompletedByTask(ctx, parent.ID)
 			if err != nil {
 				return err
 			}
 			if result == nil {
 				return fmt.Errorf("missing integrated parent execution")
+			}
+			if err = s.gitService.FinalizeGit(ctx, parent.ID, result, nil); err != nil {
+				_ = s.taskRepo.UpdateStatus(ctx, parent.ID, models.StatusFailed)
+				return err
 			}
 			if err = s.taskRepo.CompleteManagedGitRun(ctx, parent.ID, result.ID); err != nil {
 				return err
@@ -841,7 +845,7 @@ func (s *SwarmService) onChildCompletedLocked(ctx context.Context, childTaskID s
 		}
 		_ = s.taskRepo.UpdateCategory(ctx, parent.ID, models.CategoryCompleted)
 		if s.gitService != nil {
-			s.gitService.RunCompletedGit(ctx, parent.ID, "", false)
+			s.gitService.ReconcilePendingGit(ctx, parent.ID)
 		}
 	}
 	return s.recomputeParentStatusLocked(ctx, parent.ID)
@@ -1286,6 +1290,9 @@ func (s *SwarmService) recomputeParentStatusLocked(ctx context.Context, parentTa
 	case anyBlocked:
 		status = models.StatusBlocked
 	case parentCfg.Generation > 0 && parentCfg.MergerEnabled && parentCfg.MergedGeneration >= parentCfg.Generation:
+		if parent.Status == models.StatusFailed && parent.GitAutoError != "" {
+			return nil
+		}
 		if merger := findMergerChild(children); merger != nil && merger.Status == models.StatusCompleted {
 			status = models.StatusCompleted
 		}

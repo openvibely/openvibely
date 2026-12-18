@@ -1519,9 +1519,8 @@ func TestAutomationPublishedCustomTaskActivationPreservesDownstreamHandoffPrompt
 			}}
 		activated := activate(t, h, candidate, "schedule", "inbox")
 		require.Contains(t, activated.Prompt, "Pull request handoff")
-		require.Contains(t, activated.Prompt, "github_open_pull_request")
-		require.Contains(t, activated.Prompt, `base "release/v2"`)
-		require.Contains(t, activated.Prompt, "draft=true")
+		require.NotContains(t, activated.Prompt, "github_open_pull_request")
+		require.Contains(t, activated.Prompt, "OpenVibely publishes the PR automatically")
 	})
 
 	t.Run("notification handoff", func(t *testing.T) {

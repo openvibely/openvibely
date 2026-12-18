@@ -49,10 +49,7 @@ type OpenTaskPullRequestOptions struct {
 	DiffSummary             string
 	IssueNumber             *int
 	IssueURL                string
-	// PreserveNeedsRepublish keeps a durable startup-sync publication marker
-	// until the caller has atomically completed the execution.
-	PreserveNeedsRepublish bool
-	// RequireExistingOpenPR limits startup reconciliation to this PR number.
+	// RequireExistingOpenPR limits automatic updates to this PR number.
 	// It must never create or adopt a replacement when the PR was closed.
 	RequireExistingOpenPR int
 	expectedHeadSHA       string
@@ -384,14 +381,14 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 	var validatedExistingPR *GitHubPullRequest
 	if opts.RequireExistingOpenPR > 0 {
 		if existingPR == nil || existingPR.PRNumber != opts.RequireExistingOpenPR || !IsOpenPullRequestState(existingPR.PRState) {
-			return nil, fmt.Errorf("startup reconciliation pull request #%d is no longer the recorded open pull request", opts.RequireExistingOpenPR)
+			return nil, fmt.Errorf("linked pull request #%d is no longer the recorded open pull request", opts.RequireExistingOpenPR)
 		}
 		livePR, err := s.github.GetPullRequest(ctx, repoRef, opts.RequireExistingOpenPR)
 		if err != nil {
-			return nil, fmt.Errorf("checking startup reconciliation pull request #%d: %w", opts.RequireExistingOpenPR, err)
+			return nil, fmt.Errorf("checking linked pull request #%d: %w", opts.RequireExistingOpenPR, err)
 		}
 		if err := ValidateTaskPullRequestLiveState(project, task, headRepo, livePR); err != nil {
-			return nil, fmt.Errorf("startup reconciliation pull request #%d is unavailable: %w", opts.RequireExistingOpenPR, err)
+			return nil, fmt.Errorf("linked pull request #%d is unavailable: %w", opts.RequireExistingOpenPR, err)
 		}
 		if opts.Base != "" && livePR.BaseRef != "" && opts.Base != livePR.BaseRef {
 			return nil, fmt.Errorf("linked pull request target has changed")
@@ -471,7 +468,7 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 	if existingPR != nil && IsOpenPullRequestState(existingPR.PRState) {
 		livePR := validatedExistingPR
 		if livePR != nil {
-			// Startup reconciliation already verified the PR before publication.
+			// The guarded update already verified the PR before publication.
 			// Trust the successful branch publication instead of immediately reading
 			// GitHub's eventually consistent pull-request representation again.
 			publishedPR := *livePR
@@ -510,7 +507,7 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 					return nil, fmt.Errorf("saving pull request publication state: %w", err)
 				}
 			}
-			if !opts.PreserveNeedsRepublish && existingPR.NeedsRepublish {
+			if existingPR.NeedsRepublish {
 				if err := s.repo.SetNeedsRepublish(ctx, task.ID, false); err != nil {
 					return nil, fmt.Errorf("clearing pull request publication requirement: %w", err)
 				}
@@ -524,7 +521,7 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		}
 	}
 	if opts.RequireExistingOpenPR > 0 {
-		return nil, fmt.Errorf("startup reconciliation pull request #%d is no longer open or current; refusing to create a replacement", opts.RequireExistingOpenPR)
+		return nil, fmt.Errorf("linked pull request #%d is no longer open or current; refusing to create a replacement", opts.RequireExistingOpenPR)
 	}
 
 	foundPR, err := s.findPullRequestForTarget(ctx, repoRef, headRepo, createReq)
@@ -593,13 +590,10 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 	if err := s.repo.Upsert(ctx, record); err != nil {
 		return nil, fmt.Errorf("saving pull request record: %w", err)
 	}
-	if !opts.PreserveNeedsRepublish {
-		if err := s.repo.SetNeedsRepublish(ctx, task.ID, false); err != nil {
-			return nil, fmt.Errorf("clearing pull request publication requirement: %w", err)
-		}
-		record.NeedsRepublish = false
+	if err := s.repo.SetNeedsRepublish(ctx, task.ID, false); err != nil {
+		return nil, fmt.Errorf("clearing pull request publication requirement: %w", err)
 	}
-
+	record.NeedsRepublish = false
 	return &OpenTaskPullRequestResult{
 		PullRequest:  pr,
 		Record:       record,

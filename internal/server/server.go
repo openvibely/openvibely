@@ -1122,6 +1122,9 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 		applog.Infof("WARNING: %d project(s) have missing repo paths — tasks using these projects will fail until repos are restored. Ensure PROJECT_REPO_ROOT is on a persistent volume (e.g. /data/repos).", len(missing))
 	}
 
+	if err := worktreeSvc.RecoverGitActions(context.Background()); err != nil {
+		applog.Infof("recover Git actions: %v", err)
+	}
 	// Reset any tasks orphaned in 'running' state from a previous crash, then
 	// terminalize their pre-restart running executions. No task workers survive a
 	// process restart, so any non-chat execution still marked running is stale.

@@ -1477,7 +1477,7 @@ func TestHandler_FinalDiffValidityAcrossReruns(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if _, err := h.completeWithSuccessWithPRReconciliation(ctx, current.ID, task.ID, "done", worktree, 0, 1, false); err != nil {
+			if _, err := h.completeTaskSuccess(ctx, current.ID, task.ID, "done", worktree, 0, 1); err != nil {
 				t.Fatal(err)
 			}
 			got, err := h.execRepo.GetLatestNonEmptyDiffOutput(ctx, task.ID)

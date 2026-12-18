@@ -3893,8 +3893,9 @@ func TestLLMService_ExecuteTaskWithAgent_AutoPREnabledDuringRun(t *testing.T) {
 	updated, err := env.Tasks.GetByID(ctx, task.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.GitCreatePR, updated.GitAutoAction)
-	// With no GitHub provider the publication should remain available for retry.
-	require.Equal(t, execution.ID, updated.GitAutoRun)
+	require.Equal(t, models.ExecFailed, execution.Status)
+	require.Equal(t, models.StatusFailed, updated.Status)
+	require.Empty(t, updated.GitAutoRun)
 	require.NotEmpty(t, updated.GitAutoError)
 }
 
