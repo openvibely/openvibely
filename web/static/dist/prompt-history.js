@@ -22,12 +22,13 @@
         const abort = () => controller.abort();
         record.controller.signal.addEventListener('abort', abort, {once: true});
         record.loading = (async () => {
-            let anchor = '', items = [];
+            let anchor = '';
+            const pages = [];
             try {
                 do {
                     const page = await request(record.scope, 'index', anchor, controller.signal);
                     if (controller.signal.aborted) return;
-                    items = [...page.items, ...items];
+                    pages.push(page.items);
                     const next = page.items[0]?.id;
                     if (page.has_earlier && (!next || next === anchor)) throw Error('Prompt index stopped advancing');
                     anchor = page.has_earlier ? next : '';
@@ -35,7 +36,12 @@
                 if (record.controller.signal.aborted) return;
                 if (record.revision !== revision) { record.dirty = true; return; }
                 const old = new Map(record.items.map(item => [item.id, item]));
-                record.items = items.map(item => Object.assign(old.get(item.id) || {}, item));
+                // Older pages arrive last, but each page is already chronological.
+                const items = [];
+                for (let i = pages.length - 1; i >= 0; i--) {
+                    for (const item of pages[i]) items.push(Object.assign(old.get(item.id) || {}, item));
+                }
+                record.items = items;
                 record.ready = true;
                 record.dirty = record.revision !== revision;
             } catch { if (!controller.signal.aborted) record.dirty = true; }

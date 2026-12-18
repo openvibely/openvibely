@@ -169,4 +169,36 @@ pendingIndexes[4].resolve({items:survivors,has_earlier:false}); await settle();
 assert.equal(returnAfterDelete.items.length,0,'late index cannot restore cleared history');
 assert.equal(pendingIndexes.length,5,'clearing history does not refetch');
 returnAfterDelete.destroy();window.openVibelyThreadCache.clear();
+// The first index page is the newest; references within each page are oldest first.
+for (const count of [0, 1, 101, 20000]) {
+    const project = 'paged-' + count;
+    const ids = Array.from({length:count}, (_,i) => String(i));
+    let badPage = '', requests = 0;
+    window.openVibelyLive.promptNavigation = async (_scope, mode, anchor) => {
+        assert.equal(mode, 'index');
+        requests++;
+        const end = anchor ? Number(anchor) : count, start = Math.max(0, end - 100);
+        if (anchor && badPage === 'error') throw Error('older page failed');
+        if (anchor && badPage === 'repeat') return {items:[{id:anchor}], has_earlier:true};
+        return {items:ids.slice(start,end).map(id => ({id})), has_earlier:start > 0};
+    };
+    const h = create(project);
+    await settle();
+    assert.equal(h.ready, true);
+    assert.deepEqual(Array.from(h.items, item => item.id), ids);
+    assert.equal(requests, Math.max(1, Math.ceil(count / 100)));
+    if (count === 101) {
+        const original = h.items;
+        for (badPage of ['error', 'repeat']) {
+            watches.get(project).onopen(); await settle();
+            assert.equal(h.items, original, 'do not publish part of a failed refresh');
+        }
+        badPage = '';
+        watches.get(project).onopen(); await settle();
+        assert.notEqual(h.items, original, 'the next load recovers');
+        assert.ok(original.every((item,i) => item === h.items[i]), 'keep existing reference objects');
+    }
+    h.destroy();
+    window.openVibelyThreadCache.clear();
+}
 console.log('Prompt history cache and live-event checks passed');
