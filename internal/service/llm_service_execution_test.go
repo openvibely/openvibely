@@ -3865,6 +3865,39 @@ func TestLLMService_ExecuteTaskWithAgent_CommitsWorktreeEditsAndPersistsDiff(t *
 	}
 }
 
+func TestLLMService_ExecuteTaskWithAgent_AutoPREnabledDuringRun(t *testing.T) {
+	ctx := context.Background()
+	env := teststores.New(t)
+	project := &models.Project{Name: "Mid-run Auto-PR", RepoPath: createTestGitRepo(t)}
+	require.NoError(t, env.Projects.Create(ctx, project))
+	agent := ensureDefaultAgent(t, env.LLMConfigs)
+	task := &models.Task{ProjectID: project.ID, Title: "Add a file", Prompt: "Create a file.", AgentID: &agent.ID, Category: models.CategoryActive, Status: models.StatusPending}
+	require.NoError(t, env.Tasks.Create(ctx, task))
+	require.False(t, task.HasGitAutomation())
+
+	mock := testutil.NewMockLLMCaller()
+	mock.Response = "Created a file."
+	mock.TextOnly = mock.Response
+	mock.OnCall = func(ctx context.Context, call testutil.MockLLMCall) {
+		if call.ExecID == "" {
+			return
+		}
+		require.NoError(t, os.WriteFile(filepath.Join(call.WorkDir, "feature.txt"), []byte("feature\n"), 0644))
+		require.NoError(t, env.Tasks.UpdateDetailProperty(ctx, task.ID, "git_auto_action", models.GitCreatePR))
+	}
+	svc := NewLLMService(env.LLMConfigs, env.Executions, env.Tasks, env.Projects, env.Schedules, env.Attachments)
+	svc.SetLLMCaller(mock)
+	svc.SetWorktreeService(NewWorktreeService(env.Tasks, env.Projects, env.Settings))
+	execution, err := svc.ExecuteTaskWithAgent(ctx, *task, *agent)
+	require.NoError(t, err)
+	updated, err := env.Tasks.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.GitCreatePR, updated.GitAutoAction)
+	// With no GitHub provider the publication should remain available for retry.
+	require.Equal(t, execution.ID, updated.GitAutoRun)
+	require.NotEmpty(t, updated.GitAutoError)
+}
+
 func TestLLMService_ExecuteTaskWithAgent_AllowsCompletionWithoutCodeChanges(t *testing.T) {
 	env := teststores.New(t)
 	llmConfigRepo := env.LLMConfigs
