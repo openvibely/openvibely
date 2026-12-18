@@ -200,7 +200,15 @@ func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Proj
 	if err != nil || current == nil || current.GitAutoRun != t.GitAutoRun || current.Status != models.StatusCompleted {
 		return errors.New("Task or publication settings changed.")
 	}
-	_, err = NewTaskPullRequestService(s.githubIssueRuntime, s.taskPullRequestRepo).SetTaskCommitStatRepo(s.taskCommitStatRepo).openForTask(ctx, p, t, opts)
+	github := guardGitHubRuntimeProvider(githubIssueRuntimeOptions{
+		GitHub:      s.githubIssueRuntime,
+		WorkerSvc:   ws.gitWorker,
+		ProjectID:   p.ID,
+		TaskRepo:    ws.taskRepo,
+		TaskID:      t.ID,
+		ExecutionID: t.GitAutoRun,
+	})
+	_, err = NewTaskPullRequestService(github, s.taskPullRequestRepo).SetTaskCommitStatRepo(s.taskCommitStatRepo).openForTask(ctx, p, t, opts)
 	if err != nil {
 		return errors.New("PR publication failed. Check GitHub access, branch and linked PR.")
 	}
