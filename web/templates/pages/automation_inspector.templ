@@ -1,6 +1,7 @@
 package pages
 
 import "github.com/openvibely/openvibely/web/templates/components"
+import "github.com/openvibely/openvibely/internal/models"
 
 templ automationInspectorEditors(readOnly bool) {
  <template data-inspector-schedule-summary>
@@ -9,6 +10,7 @@ templ automationInspectorEditors(readOnly bool) {
   <p class="text-xs opacity-60 mt-4">Schedule execution follows the automation’s Pause/Resume state.</p>
  </template>
  if !readOnly {
+  @ScheduleEditor(nil, models.Schedule{}, "automation-schedule-editor")
   @components.InspectorPicker("automation-property-picker") {
    <div data-options="automation"></div>
   }
@@ -62,11 +64,46 @@ templ automationInspectorScript() {
    dialog.querySelector('[data-editor-title]').textContent=title;
    var container=dialog.querySelector('[data-inspector-editor-fields]');container.replaceChildren();
    sources.forEach(function(source){var label=make('label','form-control'), caption=make('span','label',displayLabel(source));var clone=source.cloneNode(true);clone.removeAttribute('name');clone.removeAttribute('id');clone.removeAttribute('data-inspector-source');clone.hidden=false;clone.value=source.value;clone.checked=source.checked;clone.dataset.inspectorEditorField=fieldKey(source,source.closest('[data-automation-node-detail], [data-automation-edge-detail]'));clone.setAttribute('aria-label',displayLabel(source));if(clone.type==='checkbox'){clone.className='toggle toggle-sm toggle-primary';label.className='label cursor-pointer justify-start gap-3';label.append(clone,caption);}else{clone.classList.add('w-full');label.append(caption,clone);}container.append(label);editorClones.push(clone);});
-   var repeat=editorClones.find(function(c){return c.dataset.inspectorEditorField==='repeat_type';}), interval=editorClones.find(function(c){return c.dataset.inspectorEditorField==='repeat_interval';});
-   if(repeat&&interval){function update(){interval.closest('label').hidden=repeat.value==='once';interval.disabled=repeat.value==='once';}repeat.addEventListener('change',update);update();}
    dialog.showModal();if(editorClones[0])editorClones[0].focus();
   }
   if(dialog){['input','change'].forEach(function(name){dialog.addEventListener(name,function(event){event.stopPropagation();});});dialog.querySelector('[data-inspector-cancel]').onclick=function(){dialog.close();};dialog.addEventListener('close',function(){if(editorTrigger&&editorTrigger.isConnected)editorTrigger.focus({preventScroll:true});});dialog.querySelector('[data-inspector-editor-form]').addEventListener('submit',function(event){event.preventDefault();event.stopPropagation();editorSources.forEach(function(source,i){var clone=editorClones[i];setField(source,clone.disabled?source.value:clone.type==='checkbox'?clone.checked:clone.value);});refreshRows();dialog.close();});}
+  var scheduleDialog=panel.querySelector('#automation-schedule-editor');
+  function editSchedule(source){
+   var form=scheduleDialog.querySelector('[data-schedule-editor-form]');
+   var fields={}, section=source.closest('[data-automation-node-detail]');
+   source.querySelectorAll('input').forEach(function(input){fields[fieldKey(input,section)]=input;});
+   var original=fields.run_at.value, start=original;
+   // Older templates specify the next occurrence of a local clock time.
+   if(/^\d{1,2}:\d{2}$/.test(original)){
+    var now=new Date(), next=new Date(now), parts=original.split(':');
+    next.setHours(Number(parts[0]),Number(parts[1]),0,0);
+    if(next<=now)next.setDate(next.getDate()+1);
+    var pad=function(n){return String(n).padStart(2,'0');};
+    start=next.getFullYear()+'-'+pad(next.getMonth()+1)+'-'+pad(next.getDate())+'T'+pad(parts[0])+':'+parts[1];
+   }
+   form.elements.run_at.value=start;
+   form.elements.repeat_type.value=fields.repeat_type.value;
+   form.elements.repeat_interval.value=fields.repeat_interval.value;
+   var clear=form.querySelector('input[type=checkbox]');
+   clear.checked=fields.clear_context_on_start.checked;
+   form.onsubmit=function(event){
+    event.preventDefault();event.stopPropagation();
+    var repeat=form.elements.repeat_type.value;
+    var interval=repeat==='once' && fields.repeat_type.value!=='once'?'1':form.elements.repeat_interval.value;
+    var cadenceChanged=repeat!==fields.repeat_type.value || interval!==fields.repeat_interval.value;
+    if(cadenceChanged && new Date(form.elements.run_at.value).getTime()<=Date.now()){
+     form.querySelector('[data-schedule-error]').textContent='Choose a future start date and time to change the repeat schedule.';
+     return;
+    }
+    setField(fields.run_at,form.elements.run_at.value===start?original:form.elements.run_at.value);
+    setField(fields.repeat_type,repeat);
+    setField(fields.repeat_interval,interval);
+    setField(fields.clear_context_on_start,clear.checked);
+    refreshRows();scheduleDialog.close();
+   };
+   scheduleDialog.openScheduleEditor(start);
+  }
+  if(scheduleDialog)['input','change'].forEach(function(name){scheduleDialog.addEventListener(name,function(event){event.stopPropagation();});});
   sections.forEach(function(section){
    var detail=make('div');detail.dataset.inspectorDetails='';while(section.firstChild)detail.append(section.firstChild);section.append(detail);
    var scheduleSource=detail.querySelector('[data-automation-schedule-fields]');
@@ -74,7 +111,7 @@ templ automationInspectorScript() {
    var liveSchedule=Array.from(detail.querySelectorAll('[data-inspector-live-field]')).filter(function(f){return scheduleKeys.includes(f.dataset.inspectorLiveField);});
    if(scheduleSource||liveSchedule.some(function(f){return f.dataset.inspectorLiveField==='run_at';})){
     var schedule=make('div');schedule.dataset.inspectorSchedule='';schedule.append(panel.querySelector('[data-inspector-schedule-summary]').content.cloneNode(true));section.append(schedule);
-    if(scheduleSource){scheduleSource.hidden=true;scheduleSource.dataset.inspectorSource='';schedule.append(scheduleSource);schedule.querySelector('[data-inspector-schedule-open]').onclick=function(){openEditor(Array.from(scheduleSource.querySelectorAll('input,select')),'Edit schedule',this);};}
+    if(scheduleSource){scheduleSource.hidden=true;scheduleSource.dataset.inspectorSource='';schedule.append(scheduleSource);schedule.querySelector('[data-inspector-schedule-open]').onclick=function(){editSchedule(scheduleSource);};}
     else {var data=make('div');data.hidden=true;data.dataset.inspectorLiveSchedule='';liveSchedule.forEach(function(f){data.append(f);});schedule.append(data);}
    }
    // Preserve the existing named controls as the single source for serialization.
@@ -94,7 +131,7 @@ templ automationInspectorScript() {
     var order=['name','model_config_id','agent_ref','category','priority','goal','prompt'];Array.from(properties.children).sort(function(a,b){function rank(el){var i=order.indexOf(el.dataset.inspectorOrder);return i<0?order.length:i;}return rank(a)-rank(b);}).forEach(function(row){properties.append(row);});
    }
   });
-  function refreshSchedule(section){var schedule=section.querySelector('[data-inspector-schedule]');if(!schedule)return;function value(key){var source=schedule.querySelector('[name="'+CSS.escape('node_'+nodeKey(section)+'_'+key)+'"]');if(source)return source.type==='checkbox'?source.checked:source.value;var field=schedule.querySelector('[data-inspector-live-field="'+key+'"] dd');return field?field.textContent:'';}var repeat=value('repeat_type'),interval=value('repeat_interval')||'1',units={minutes:'minutes',hours:'hours',daily:'days',weekly:'weeks',monthly:'months'};schedule.querySelector('[data-summary-title]').textContent=repeat==='once'?'Run once':'Every '+interval+' '+(units[repeat]||repeat);schedule.querySelector('[data-summary-timing]').textContent='At '+value('run_at')+' (local time)';var clear=value('clear_context_on_start');schedule.querySelector('[data-summary-context]').textContent=clear===false||clear==='false'?'Continue previous context':'Fresh context each run';}
+  function refreshSchedule(section){var schedule=section.querySelector('[data-inspector-schedule]');if(!schedule)return;function value(key){var source=schedule.querySelector('[name="'+CSS.escape('node_'+nodeKey(section)+'_'+key)+'"]');if(source)return source.type==='checkbox'?source.checked:source.value;var field=schedule.querySelector('[data-inspector-live-field="'+key+'"] dd');return field?field.textContent:'';}var repeat=value('repeat_type'),interval=value('repeat_interval')||'1',units={minutes:'minutes',hours:'hours',daily:'days',weekly:'weeks',monthly:'months'};schedule.querySelector('[data-summary-title]').textContent=repeat==='once'?'Run once':'Every '+interval+' '+(units[repeat]||repeat);schedule.querySelector('[data-summary-timing]').textContent='At '+value('run_at').replace('T',' ')+' (local time)';var clear=value('clear_context_on_start');schedule.querySelector('[data-summary-context]').textContent=clear===false||clear==='false'?'Continue previous context':'Fresh context each run';}
   // Connections use the same property rows, picker and draft dialogs as Details.
   function prepareConnections(){if(dialog)connections.querySelectorAll('[data-automation-edge-detail]').forEach(function(card){
    if(card.querySelector('.inspector-connection-properties'))return;card.className='inspector-connection';

@@ -1386,16 +1386,23 @@ func validateCustomAutomationNodeConfig(candidate models.AutomationDraftCandidat
 	return issues
 }
 
+// Clock-only values in existing drafts and templates float to the next local
+// occurrence. A date chosen in the editor pins the start to that local minute.
+func automationRunAtLayout(value string) string {
+	if strings.Contains(value, "T") {
+		return "2006-01-02T15:04"
+	}
+	return "15:04"
+}
+
 func validateAutomationScheduleConfig(node models.AutomationDraftNode) []models.AutomationValidationIssue {
 	var issues []models.AutomationValidationIssue
-	runAt, runAtOK := node.Config["run_at"].(string)
-	if !runAtOK {
-		issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "run_at", Message: "Trigger time must use HH:MM local time."})
-	} else if _, err := time.Parse("15:04", runAt); err != nil {
-		issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "run_at", Message: "Trigger time must use HH:MM local time."})
+	runAt, _ := node.Config["run_at"].(string)
+	if _, err := time.Parse(automationRunAtLayout(runAt), runAt); err != nil {
+		issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "run_at", Message: "Trigger time must use HH:MM or YYYY-MM-DDTHH:MM local time."})
 	}
 	repeat, repeatOK := node.Config["repeat_type"].(string)
-	if !repeatOK || !map[string]bool{"once": true, "minutes": true, "hours": true, "daily": true, "weekly": true, "monthly": true}[repeat] {
+	if !repeatOK || !map[string]bool{"once": true, "seconds": true, "minutes": true, "hours": true, "daily": true, "weekly": true, "monthly": true}[repeat] {
 		issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "repeat_type", Message: "Unsupported schedule repeat type."})
 	}
 	interval, intervalOK := draftInt(node.Config["repeat_interval"])

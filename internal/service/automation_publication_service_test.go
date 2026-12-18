@@ -1928,3 +1928,49 @@ func countAutomationHandoffs(t *testing.T, h automationSaveHarness, definition *
 		cursor = page.NextCursor
 	}
 }
+
+func TestAutomationScheduleExplicitDate(t *testing.T) {
+	h := newAutomationSaveStoreHarness(t, "Dated schedule")
+	ctx := context.Background()
+	candidate := customScheduledTaskCandidate("Scheduled review", "Review one request.")
+	config := candidate.Nodes[0].Config
+	start := time.Now().Local().AddDate(0, 0, 5)
+	start = time.Date(start.Year(), start.Month(), start.Day(), 10, 30, 0, 0, time.Local)
+	config["run_at"] = start.Format("2006-01-02T15:04")
+	config["repeat_type"] = "seconds"
+	config["repeat_interval"] = 30
+	request := AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate}
+	first, err := h.compiler.Save(ctx, request)
+	require.NoError(t, err)
+	id := automationResourceID(t, first.Definition, "schedule", "schedule")
+	request.AutomationID = first.Definition.Automation.ID
+	stored, err := h.scheduleRepo.GetByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, start.UTC(), stored.RunAt)
+	require.Equal(t, models.RepeatSeconds, stored.RepeatType)
+
+	// A date-only change resets the next occurrence even at the same clock time.
+	moved := start.AddDate(0, 0, 1)
+	config["run_at"] = moved.Format("2006-01-02T15:04")
+	_, err = h.compiler.Save(ctx, request)
+	require.NoError(t, err)
+	stored, err = h.scheduleRepo.GetByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, moved.UTC(), stored.RunAt)
+	require.Equal(t, moved.UTC(), *stored.NextRun)
+
+	// Once the start has passed, unrelated changes must retain the next run.
+	h.compiler.now = func() time.Time { return moved.Add(time.Minute) }
+	next := moved.UTC().Add(90 * time.Second)
+	require.NoError(t, h.stores.Fixtures.SetScheduleNextRun(ctx, id, &next))
+	config["clear_context_on_start"] = false
+	_, err = h.compiler.Save(ctx, request)
+	require.NoError(t, err)
+	stored, err = h.scheduleRepo.GetByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, next, *stored.NextRun)
+	require.False(t, stored.ClearContextOnStart)
+	config["run_at"] = start.Format("2006-01-02T15:04")
+	_, err = h.compiler.Save(ctx, request)
+	require.ErrorContains(t, err, "future start")
+}
