@@ -171,3 +171,29 @@ func TestBrowserPerformance_ThreadPreviewAfterSend(t *testing.T) {
  assert(!cached||root().dataset.version!==version,'server refresh missing');
  await report('pass '+JSON.stringify({retained,hits,previewMS,firstMS:previewMS??refreshMS,refreshMS}));`)
 }
+
+func TestBrowserFunctional_CachedViewportSurvivesEarlyRefresh(t *testing.T) {
+	runThreadSendNavigation(t, `
+ const messages=()=>root().querySelector('[data-chat-transcript]');
+ const preview=()=>document.querySelector('[data-thread-cached-preview]');
+ const pair=messages().firstElementChild;
+ pair.innerHTML='<div data-raw-content="source only" data-chat-virtual-owner><div data-chat-lazy-row="0"><b id="test-label" onclick="return false">Visible answer</b><input value="private"><details><summary>More</summary>closed body</details></div><div data-virtual-chat-row style="height:5000px"></div><div data-chat-lazy-row="1">Offscreen answer</div></div>';
+ messages().style.cssText='height:120px;overflow:auto';
+ await nav('b');
+ // Keep the first render blocked until the authoritative replacement arrives.
+ window.addEventListener('htmx:beforeSwap',e=>{
+  if(!e.detail._ovCachedPreview && e.detail.target.id==='main-content')
+   e.detail.serverResponse=e.detail.serverResponse.replace('data-chat-transcript','data-chat-transcript data-transcript-hydrating="true"');
+ },true);
+ const returning=nav('a');
+ assert(preview()?.inert && preview().innerText.includes('Visible answer'),'missing initial preview');
+ assert(!preview().querySelector('[id],[onclick],[data-raw-content],input')&&!/private|closed body|Offscreen answer|source only/.test(preview().innerText),'preview retained offscreen or hidden data');
+ const first=messages();await returning;
+ assert(messages()!==first && preview()?.innerText.includes('Visible answer'),'fast refresh cleared preview');
+ messages().removeAttribute('data-transcript-hydrating');await Promise.resolve();
+ assert(!preview() && messages().textContent.includes('Task a'),'stale preview survived reveal');
+ const output=messages().firstElementChild;
+ output.dataset.rawContent='big';output.textContent='x'.repeat(150000);
+ await nav('b');assert(pages.get('/tasks/a')&&!pages.get('/tasks/a').preview,'oversized snapshot retained');
+ await report('pass');`)
+}
