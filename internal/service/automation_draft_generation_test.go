@@ -153,7 +153,7 @@ func TestAutomationDescriptionPromptMatchesStrictCustomValidationContract(t *tes
 		require.Contains(t, prompt, "Every node key and edge key must be non-empty and unique")
 		require.Contains(t, prompt, "Every edge must use from_port right and to_port left")
 		require.Contains(t, prompt, "category must be exactly active or backlog")
-		require.Contains(t, prompt, "repeat_type must be exactly one of once, minutes, hours, daily, weekly, monthly")
+		require.Contains(t, prompt, "repeat_type must be exactly one of once, seconds, minutes, hours, daily, weekly, monthly")
 		require.Contains(t, prompt, "repeat_interval must be an integer from 1 to 365")
 		require.Contains(t, prompt, "notification_type must be a non-empty string of at most 100 characters")
 		require.Contains(t, prompt, "instructions must be a non-empty string of at most 2000 characters")

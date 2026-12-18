@@ -352,9 +352,14 @@ func (c *AutomationCompiler) Save(ctx context.Context, request AutomationSaveReq
 						}
 					}
 				}
-				scheduleWrite.PreserveTiming = stored.RunAt.In(time.Local).Format("15:04") == schedule.RunAt.In(time.Local).Format("15:04") &&
+				runAtText, _ := node.Config["run_at"].(string)
+				layout := automationRunAtLayout(runAtText)
+				scheduleWrite.PreserveTiming = stored.RunAt.Local().Format(layout) == schedule.RunAt.Local().Format(layout) &&
 					stored.RepeatType == schedule.RepeatType && stored.RepeatInterval == schedule.RepeatInterval
 			}
+		}
+		if !scheduleWrite.PreserveTiming && !schedule.RunAt.After(c.now()) {
+			return nil, fmt.Errorf("choose a future start date and time for %q", node.Key)
 		}
 		write.Schedules = append(write.Schedules, scheduleWrite)
 	}
@@ -428,14 +433,17 @@ func (c *AutomationCompiler) resolveSaveAgentDefinitions(ctx context.Context, pr
 
 func (c *AutomationCompiler) scheduleFromNode(taskID string, node models.AutomationDraftNode) (models.Schedule, error) {
 	runAtText, _ := node.Config["run_at"].(string)
-	clock, err := time.ParseInLocation("15:04", runAtText, time.Local)
-	if err != nil {
+	layout := automationRunAtLayout(runAtText)
+	runAt, err := time.ParseInLocation(layout, runAtText, time.Local)
+	if err != nil || (layout != "15:04" && runAt.Format(layout) != runAtText) {
 		return models.Schedule{}, fmt.Errorf("invalid trigger time for %q", node.Key)
 	}
-	now := c.now().In(time.Local)
-	runAt := time.Date(now.Year(), now.Month(), now.Day(), clock.Hour(), clock.Minute(), 0, 0, time.Local)
-	if !runAt.After(now) {
-		runAt = runAt.AddDate(0, 0, 1)
+	if layout == "15:04" {
+		now := c.now().Local()
+		runAt = time.Date(now.Year(), now.Month(), now.Day(), runAt.Hour(), runAt.Minute(), 0, 0, time.Local)
+		if !runAt.After(now) {
+			runAt = runAt.AddDate(0, 0, 1)
+		}
 	}
 	repeat, _ := node.Config["repeat_type"].(string)
 	interval, _ := draftInt(node.Config["repeat_interval"])

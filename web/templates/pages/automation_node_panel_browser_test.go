@@ -139,14 +139,22 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 		b.click(`#automation-inspector-tab-schedule`)
 		b.waitFor("schedule summary replaces inline form", `String(document.querySelector('[data-automation-node-detail="first"] [data-summary-title]').textContent==='Every 1 days' && document.querySelector('[name="node_first_run_at"]').getClientRects().length===0)`, "true")
 		b.click(`[data-automation-node-detail="first"] [data-inspector-schedule-open]`)
-		b.evaluate(`var repeat=document.querySelector('[data-inspector-editor-field="repeat_type"]');repeat.value='once';repeat.dispatchEvent(new Event('change',{bubbles:true}));'changed'`)
-		b.waitFor("once hides interval", `String(document.querySelector('[data-inspector-editor-field="repeat_interval"]').disabled)`, "true")
-		b.click(`[data-inspector-cancel]`)
+		b.waitFor("legacy time opens in shared date picker", `String(document.querySelector('[data-schedule-editor][open] [data-run-at-picker]').value.endsWith('09:00 AM') && !!document.querySelector('[data-schedule-editor] option[value=seconds]'))`, "true")
+		b.click(`[data-schedule-editor] [data-run-at-picker]`)
+		b.waitFor("calendar opens in Schedule node", `String(document.querySelector('#automation-schedule-editor .schedule-datetime-popup').matches(':popover-open'))`, "true")
+		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Escape"}, nil)
+		b.waitFor("escaping calendar leaves schedule open", `String(document.querySelector('#automation-schedule-editor').open && !document.querySelector('#automation-schedule-editor .schedule-datetime-popup').matches(':popover-open'))`, "true")
+		b.evaluate(`var repeat=document.querySelector('[data-schedule-editor] [name="repeat_type"]');repeat.value='once';repeat.dispatchEvent(new Event('change',{bubbles:true}));'changed'`)
+		b.waitFor("once hides interval", `String(document.querySelector('[data-schedule-editor] [name="repeat_interval"]').disabled)`, "true")
+		b.click(`[data-schedule-cancel]`)
 		b.waitFor("schedule cancellation preserves draft", `document.querySelector('[name="node_first_repeat_type"]').value`, "daily")
 		b.click(`[data-automation-node-detail="first"] [data-inspector-schedule-open]`)
-		b.evaluate(`document.querySelector('[data-inspector-editor-field="run_at"]').value='10:30';document.querySelector('[data-inspector-editor-field="clear_context_on_start"]').checked=false;'edited'`)
-		b.click(`[data-inspector-editor-form] button[type="submit"]`)
-		b.waitFor("schedule draft updated", `String(document.querySelector('[name="node_first_run_at"]').value==='10:30' && !document.querySelector('[name="node_first_clear_context_on_start"]').checked)`, "true")
+		b.click(`[data-schedule-save]`)
+		b.waitFor("unchanged Apply preserves clock-only value", `document.querySelector('[name="node_first_run_at"]').value`, "09:00")
+		b.click(`[data-automation-node-detail="first"] [data-inspector-schedule-open]`)
+		b.evaluate(`document.querySelector('[data-schedule-editor] [name="run_at"]').value='2040-03-04T10:30';window.refreshScheduleDateTimes(document.querySelector('#automation-schedule-editor'));document.querySelector('[data-schedule-editor] input[type=checkbox]').checked=false;'edited'`)
+		b.click(`[data-schedule-save]`)
+		b.waitFor("schedule draft updated", `String(document.querySelector('[name="node_first_run_at"]').value==='2040-03-04T10:30' && !document.querySelector('[name="node_first_clear_context_on_start"]').checked)`, "true")
 
 		b.click(`[data-node-key="second"] rect`)
 		b.waitFor("task falls back to Details", `String(document.querySelector('#automation-inspector-tab-schedule').hidden && document.querySelector('#automation-inspector-tab-details').getAttribute('aria-selected')==='true')`, "true")
@@ -198,7 +206,7 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 		b.click("[data-automation-builder-save]")
 		select {
 		case result := <-saved:
-			if len(result.Nodes) != 3 || result.Nodes[0].Config["prompt"] != "Preserve this edited prompt" || fmt.Sprint(result.Nodes[0].Config["priority"]) != "4" || result.Nodes[0].Config["run_at"] != "10:30" || result.Nodes[0].Config["clear_context_on_start"] != false || result.Edges[0].Label != "Reviewed" {
+			if len(result.Nodes) != 3 || result.Nodes[0].Config["prompt"] != "Preserve this edited prompt" || fmt.Sprint(result.Nodes[0].Config["priority"]) != "4" || result.Nodes[0].Config["run_at"] != "2040-03-04T10:30" || result.Nodes[0].Config["clear_context_on_start"] != false || result.Edges[0].Label != "Reviewed" {
 				t.Fatalf("save lost edits: %#v", result)
 			}
 		case <-time.After(5 * time.Second):
