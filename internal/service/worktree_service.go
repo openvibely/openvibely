@@ -22,6 +22,7 @@ import (
 	llmgitdiff "github.com/openvibely/openvibely/internal/llm/gitdiff"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/util"
 	"github.com/openvibely/openvibely/pkg/agenttools"
 	"github.com/openvibely/openvibely/pkg/gitidentity"
 )
@@ -1010,10 +1011,7 @@ func truncateCommitSubject(value string) string {
 	}
 	cut := strings.LastIndex(value[:maxLen], " ")
 	if cut < 40 {
-		cut = maxLen
-		for cut > 0 && !utf8.RuneStart(value[cut]) {
-			cut--
-		}
+		return util.TruncateWithSuffix(value, maxLen, "")
 	}
 	return strings.TrimSpace(value[:cut])
 }
