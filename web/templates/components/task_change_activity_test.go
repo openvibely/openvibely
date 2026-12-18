@@ -97,7 +97,7 @@ func TestBrowserTaskChangeActivity_DoesNotExpandComposerHeight(t *testing.T) {
 		`<link rel="stylesheet" href="/static/app-utilities.css"></head><body>` +
 		`<main id="fixture-root" style="width:760px;height:600px;padding:16px;display:flex;flex-direction:column;">` +
 		`<div id="task-thread-messages" style="flex:1 1 0%;min-height:0;overflow-y:auto;"><div style="height:1800px;"></div></div>` +
-		composerHTML.String() + `</main>` +
+		composerHTML.String() + `</main><script src="/static/task-mentions.js"></script>` +
 		`<script>
 window.addEventListener('load', function() {
   var root = document.getElementById('fixture-root');
@@ -215,6 +215,22 @@ window.addEventListener('load', function() {
       fail('clearing input did not reset composer height: expected=' + hNoPendingHidden + ' got=' + hAfterClear);
       return;
     }
+
+    // A badge should retain the compact height and still grow with the text.
+    ta.value = 'Review [Tab expansion](ov://task/t1) ';
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    if (!ta.mentionEditor || Math.abs(form.getBoundingClientRect().height - hAfterClear) > 1) {
+      fail('single-line mention changed composer height from ' + hAfterClear + ' to ' + form.getBoundingClientRect().height);
+      return;
+    }
+    ta.value += '\nsecond line\nthird line';
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    if (form.getBoundingClientRect().height <= hAfterClear + lineHeight) {
+      fail('multiline mention failed to expand composer');
+      return;
+    }
+    ta.value = '';
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
 
     // 6. Narrow viewport wrapping keeps textarea >= 1 full line.
     root.style.width = '280px';
