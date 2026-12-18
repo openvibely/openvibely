@@ -41,7 +41,7 @@
                 return bytes <= limit ? document.createTextNode(node.data) : null;
             }
             if (node.nodeType !== 1 || node.hidden || node.namespaceURI !== 'http://www.w3.org/1999/xhtml' || node.localName.includes('-') ||
-                node.matches('script,style,iframe,object,embed,link,meta,template,form,input,textarea,select,img,audio,video,canvas,svg,math,[data-virtual-chat-row],[data-chat-preview-pool]')) return null;
+                node.matches('script,style,iframe,object,embed,link,meta,template,form,input,textarea,select,img,audio,video,canvas,svg,math,[data-chat-preview-pool]')) return null;
             const el = document.createElement(node.localName);
             el.className = node.className;
             if (node.hasAttribute('style') && !/url\s*\(/i.test(node.style.cssText)) el.style.cssText = node.style.cssText;
@@ -49,8 +49,11 @@
             if (node.matches('.stream-activity-summary[aria-expanded]')) el.setAttribute('aria-expanded', node.getAttribute('aria-expanded'));
             if (node.matches('details[open]')) el.open = true;
             bytes += 160 + 2 * (el.className.length + el.style.cssText.length);
+            // A virtualized prompt still occupies space above its answer. Keep
+            // its empty box. Virtual owners below already position rows absolutely.
+            if (node.hasAttribute('data-virtual-chat-row')) return el;
             if (node.matches('.tool-disclosure-caret') && node.querySelector(':scope > svg')) {
-                // Recreate only OV's fixed chevron. Never import arbitrary SVG into the preview.
+                // Recreate fixed OV icons without copying arbitrary SVG.
                 el.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5l7 7-7 7"/></svg>';
                 nodes += 2;
                 bytes += 320;
@@ -63,6 +66,15 @@
                 for (const child of node.childNodes) {
                     if (nodes > 1200 || bytes > limit) break;
                     if (node.matches('details:not([open])') && child.nodeName !== 'SUMMARY') continue;
+                    if (child.namespaceURI === 'http://www.w3.org/2000/svg' && node.matches('.stream-tool-summary') &&
+                        child.matches('svg.tool-status-icon:is(.tool-status-done,.tool-status-error)')) {
+                        const done = child.classList.contains('tool-status-done');
+                        const path = done ? 'M5 13l4 4L19 7' : 'M6 18L18 6M6 6l12 12';
+                        el.insertAdjacentHTML('beforeend', `<svg class="tool-status-icon ${done ? 'tool-status-done' : 'tool-status-error'}" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="${path}"/></svg>`);
+                        nodes += 2;
+                        bytes += 480;
+                        continue;
+                    }
                     const part = copy(child, depth + 1);
                     if (part) el.appendChild(part);
                 }
@@ -373,7 +385,10 @@
             if (!node.matches('.chat-input-container, .chat-send-button')) part.textContent = node.textContent.trim();
             Object.assign(part.style, {position:'absolute', left:(rect.left-bounds.left)+'px', top:(rect.top-bounds.top)+'px',
                 width:rect.width+'px', height:rect.height+'px', overflow:'hidden', whiteSpace:'nowrap', textOverflow:'ellipsis',
-                color:style.color, font:style.font, lineHeight:style.lineHeight, opacity:style.opacity,
+                // The font shorthand can be empty for tabular diff counts.
+                color:style.color, fontFamily:style.fontFamily, fontSize:style.fontSize, fontWeight:style.fontWeight,
+                fontVariantNumeric:style.fontVariantNumeric, letterSpacing:style.letterSpacing,
+                lineHeight:style.lineHeight, opacity:style.opacity,
                 backgroundColor:style.backgroundColor, borderRadius:style.borderRadius});
             if (node.matches('.chat-send-button')) {
                 part.style.display = 'grid';

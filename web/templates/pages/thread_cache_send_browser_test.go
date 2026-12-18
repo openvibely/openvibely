@@ -177,8 +177,10 @@ func TestBrowserFunctional_CachedViewportSurvivesEarlyRefresh(t *testing.T) {
  const messages=()=>root().querySelector('[data-chat-transcript]');
  const preview=()=>document.querySelector('[data-thread-cached-preview]');
  const pair=messages().firstElementChild;
- pair.innerHTML='<div data-raw-content="source only" data-chat-virtual-owner><div data-chat-lazy-row="0"><b id="test-label" onclick="return false">Visible answer</b><input value="private"><details><summary>More</summary>closed body</details></div><div data-virtual-chat-row style="height:5000px"></div><div data-chat-lazy-row="1">Offscreen answer</div></div>';
+ pair.innerHTML='<div data-virtual-chat-row style="height:240px;margin-bottom:16px"></div><div data-raw-content="source only" data-chat-virtual-owner><div data-chat-lazy-row="0"><b id="test-label" onclick="return false">Visible answer</b><div class="stream-tool-summary"><svg class="tool-status-icon tool-status-done"><title>private</title></svg>Context compacted</div><input value="private"><details><summary>More</summary>closed body</details></div><div data-virtual-chat-row style="height:5000px"></div><div data-chat-lazy-row="1">Offscreen answer</div></div>';
  messages().style.cssText='height:120px;overflow:auto';
+ messages().scrollTop=250;
+ const answerTop=pair.querySelector('b').getBoundingClientRect().top;
  await nav('b');
  // Keep the first render blocked until the authoritative replacement arrives.
  window.addEventListener('htmx:beforeSwap',e=>{
@@ -187,6 +189,8 @@ func TestBrowserFunctional_CachedViewportSurvivesEarlyRefresh(t *testing.T) {
  },true);
  const returning=nav('a');
  assert(preview()?.inert && preview().innerText.includes('Visible answer'),'missing initial preview');
+ assert(Math.abs(preview().querySelector('b').getBoundingClientRect().top-answerTop)<1,'preview lost offscreen prompt spacing');
+ assert(preview().querySelector('.stream-tool-summary > svg.tool-status-done path'),'missing compaction check');
  assert(!preview().querySelector('[id],[onclick],[data-raw-content],input')&&!/private|closed body|Offscreen answer|source only/.test(preview().innerText),'preview retained offscreen or hidden data');
  const first=messages();await returning;
  assert(messages()!==first && preview()?.innerText.includes('Visible answer'),'fast refresh cleared preview');
