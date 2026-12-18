@@ -479,6 +479,14 @@
         }
         return frame;
     }
+    function captureFrame(slot, messages, preview) {
+        const bounds = slot.getBoundingClientRect(), rect = messages.getBoundingClientRect();
+        preview.frame = capturePaneFrame(slot, bounds, preview);
+        preview.slotWidth = bounds.width;
+        preview.windowHeight = window.innerHeight;
+        preview.left = rect.left - bounds.left;
+        preview.top = rect.top - bounds.top;
+    }
     function savePanePreview(slot) {
         const view = slot.querySelector('[data-task-thread-view]');
         if (!view?.dataset.projectId || view.dataset.taskId !== slot.dataset.taskPaneSlot || invalidatedViews.has(view)) return;
@@ -489,26 +497,11 @@
         entries.delete(id);
         const preview = captureViewport(messages);
         if (!preview) return;
-        const bounds = slot.getBoundingClientRect(), rect = messages.getBoundingClientRect();
-        preview.frame = capturePaneFrame(slot, bounds, preview);
-        preview.slotWidth = bounds.width;
-        preview.windowHeight = window.innerHeight;
-        preview.left = rect.left - bounds.left;
-        preview.top = rect.top - bounds.top;
+        captureFrame(slot, messages, preview);
         entries.set(id, {threadKey, preview, html: '', sources: [], time: Date.now(), bytes: preview.bytes});
         forgetExpired();
     }
-    if (cache) window.saveTaskPanePreview = savePanePreview;
-    window.showTaskPanePreview = function (slot, ref) {
-        if (!cache) return;
-        const id = 'pane:' + cache.threadKey(ref.project_id, ref.task_id);
-        if (!entries.has(id)) return;
-        forgetExpired();
-        const entry = entries.get(id);
-        const snapshot = entry?.preview;
-        if (!snapshot) return;
-        const bounds = slot.getBoundingClientRect();
-        if (Math.abs(bounds.width - snapshot.slotWidth) > 1 || window.innerHeight !== snapshot.windowHeight) return;
+    function mountFrame(slot, snapshot) {
         // A second shortcut can tear down this pane before its fetch finishes.
         // Keep the saved frame intact until we can capture a replacement.
         const frame = snapshot.frame.cloneNode(true);
@@ -534,6 +527,20 @@
         }
         slot.replaceChildren(frame);
         if (ticks) ticks.scrollTop = rail.scrollTop;
+        return frame;
+    }
+    if (cache) window.saveTaskPanePreview = savePanePreview;
+    window.showTaskPanePreview = function (slot, ref) {
+        if (!cache) return;
+        const id = 'pane:' + cache.threadKey(ref.project_id, ref.task_id);
+        if (!entries.has(id)) return;
+        forgetExpired();
+        const entry = entries.get(id);
+        const snapshot = entry?.preview;
+        if (!snapshot) return;
+        const bounds = slot.getBoundingClientRect();
+        if (Math.abs(bounds.width - snapshot.slotWidth) > 1 || window.innerHeight !== snapshot.windowHeight) return;
+        mountFrame(slot, snapshot);
         return {
             paint: previewPaint(),
             discard() { if (entries.get(id) === entry) entries.delete(id); },
@@ -685,6 +692,7 @@
             }));
         });
         const preview = sources.length && thread.id === 'task-thread-view' ? captureViewport(thread.querySelector('[data-chat-transcript]')) : null;
+        if (preview) captureFrame(main, thread.querySelector('[data-chat-transcript]'), preview);
         let bytes = overhead + (preview?.bytes || 0);
         strings.forEach(text => { bytes += text.length * 2; });
         entries.delete(id);
@@ -738,9 +746,13 @@
         detail.shouldSwap = true;
         setTimeout(() => target.remove(), 0);
     }
+    let lastStep = -Infinity;
     window.showCachedThreadNavigation = function (detail) {
         if (detail.requestConfig?.verb !== 'get') return;
         const main = detail.target;
+        const now = performance.now();
+        const rapid = detail.xhr._ovTaskStep && now - lastStep < 180;
+        lastStep = detail.xhr._ovTaskStep ? now : -Infinity;
         if (!pending && !historySnapshot) activeURL = location.pathname + location.search;
         const url = detail.pathInfo?.finalRequestPath || detail.requestConfig.path;
         const id = key(url);
@@ -767,6 +779,24 @@
         entries.set(id, entry);
         restoringEntry = entry;
         try {
+            // During a keyboard burst only the destination needs a live page.
+            // Clean up the outgoing HTMX page once. Subsequent frames contain
+            // no bindings, scripts or inputs and can be replaced directly.
+            const snapshot = entry.preview;
+            if (rapid && !host && snapshot?.frame && snapshot.windowHeight === window.innerHeight &&
+                Math.abs(main.getBoundingClientRect().width - snapshot.slotWidth) <= 1) {
+                if (!main.querySelector(':scope > [data-task-pane-preview]')) {
+                    htmx.swap(main, '', { swapStyle: 'innerHTML', settleDelay: 0 }, { eventInfo: preview });
+                }
+                const frame = mountFrame(main, snapshot);
+                // Main snapshots use the outer bounds, including page padding.
+                const style = getComputedStyle(main);
+                frame.style.marginLeft = '-' + style.paddingLeft;
+                frame.style.marginRight = '-' + style.paddingRight;
+                pending.stepFrame = snapshot;
+                detail.previewPaint = new Promise(resolve => setTimeout(resolve, 110));
+                return true;
+            }
             htmx.swap(main, entry.html, { swapStyle: 'innerHTML', settleDelay: 0 }, { eventInfo: preview });
             const messages = transcript(main)?.querySelector('[data-chat-transcript][data-transcript-hydrating]');
             if (entry.preview && messages) {
@@ -920,6 +950,7 @@
             detail.serverResponse = '<p role="alert">This thread could not be refreshed. Please reload or choose another thread.</p>';
             return;
         }
+        if (pending.stepFrame) return;
         if (pending.superseded) {
             noReplacement(detail);
             return;
@@ -1019,6 +1050,13 @@
         if (event.detail._ovCachedPreview) return;
         if (event.detail.target?.id === 'main-content') {
             activeURL = pending?.url || location.pathname + location.search;
+            if (pending?.stepFrame && pending.xhr === event.detail.xhr && !pending.superseded) {
+                const root = transcript(event.detail.target);
+                const messages = root?.querySelector('[data-chat-transcript][data-transcript-hydrating]');
+                if (messages && cache?.threadKey(root.dataset.projectId, root.dataset.taskId) === pending.threadKey) {
+                    holdRefreshPreview(messages, null, pending.stepFrame, true);
+                }
+            }
             // HTMX copies only selected beforeSwap fields into afterSwap detail.
             // Carry the reconciliation data by request identity instead.
             const composers = composerRefreshes.get(event.detail.xhr) || [];
