@@ -283,7 +283,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
   if (!target.isConnected || !html) return;
   // htmx.swap alone skips beforeSwap. Run the same preservation and duplicate
   // checks for socket snapshots as for user-initiated form responses.
-  var detail = {target:target, shouldSwap:true, serverResponse:html, swapOverride:style};
+  var detail = {target:target, shouldSwap:true, serverResponse:html, swapOverride:style, threadSnapshot:true};
   if (!htmx.trigger(target, 'htmx:beforeSwap', detail) || !detail.shouldSwap) return;
   // Only after swap approval, release stale stream nodes so HTMX cannot
   // preserve them by ID or morph their cached render state into the repair.
@@ -1278,21 +1278,6 @@ templ TaskThreadReconciliationScript() {
 				window.reconcileTaskThreadState = function(reconnectTaskId) {
 					var view = Array.from(document.querySelectorAll(':is(#task-thread-view,[data-task-thread-view])')).find(candidate => candidate.dataset.taskId === reconnectTaskId);
 					if (!view || !reconnectTaskId || view.getAttribute('data-task-id') !== reconnectTaskId) return Promise.resolve(false);
-					var attachmentSession = window.taskPaneElement ? window.taskPaneElement(view, 'task-thread-form-session-id') : view.querySelector('#task-thread-form-session-id');
-					if (attachmentSession && attachmentSession.value) {
-                        // Hidden inputs reflect value changes to their attribute, including upload removal.
-                        if (!attachmentSession._threadResume) {
-                            var observer = new MutationObserver(function() {
-                                if (attachmentSession.value) return;
-                                observer.disconnect();
-                                delete attachmentSession._threadResume;
-                                if (view.isConnected) window.reconcileTaskThreadState(reconnectTaskId);
-                            });
-                            attachmentSession._threadResume = observer;
-                            observer.observe(attachmentSession, {attributes:true, attributeFilter:['value']});
-                        }
-                        return Promise.resolve(true);
-                    }
 					// A tracked per-execution stream owns durable offset catch-up. Do not
 					// replace its active bubble when a task event or reconnect arrives.
 					if (window.openVibelyThreadController && window.openVibelyThreadController.hasStreams(view)) {
@@ -1326,6 +1311,23 @@ templ TaskThreadReconciliationScript() {
 					var preserved = window.taskThreadPreservedExecutionIDs ? window.taskThreadPreservedExecutionIDs(view) : '';
 					url += (url.indexOf('?') === -1 ? '?' : '&') + 'preserved_exec_ids=' + encodeURIComponent(preserved);
 					var snapshot = window.taskThreadSnapshot(view, 'thread', {limit:Number(limit), preserved:preserved});
+                    // Socket snapshots preserve the mounted composer. Only the HTTP
+                    // fallback can replace the upload session and must wait for it.
+					var attachmentSession = window.taskPaneElement ? window.taskPaneElement(view, 'task-thread-form-session-id') : view.querySelector('#task-thread-form-session-id');
+					if (!snapshot && attachmentSession && attachmentSession.value) {
+                        // Hidden inputs reflect value changes to their attribute, including upload removal.
+                        if (!attachmentSession._threadResume) {
+                            var observer = new MutationObserver(function() {
+                                if (attachmentSession.value) return;
+                                observer.disconnect();
+                                delete attachmentSession._threadResume;
+                                if (view.isConnected) window.reconcileTaskThreadState(reconnectTaskId);
+                            });
+                            attachmentSession._threadResume = observer;
+                            observer.observe(attachmentSession, {attributes:true, attributeFilter:['value']});
+                        }
+                        return Promise.resolve(true);
+                    }
                     var request = snapshot ? snapshot.then(function(data) {
                         if (view.isConnected && view.dataset.taskId === reconnectTaskId) window.applyTaskThreadSnapshot(view, data.html, 'morph:outerHTML');
                     }) : htmx.ajax('GET', url, {source: view, target: view, swap: 'morph:outerHTML'});
@@ -1626,7 +1628,7 @@ templ TaskThreadTranscriptScript() {
                     }
 					if (target && target.matches(':is(#task-thread-view,[data-task-thread-view])')) {
 						var attachmentSession = threadElement('task-thread-form-session-id');
-						if (attachmentSession && attachmentSession.value) {
+						if (!event.detail.threadSnapshot && attachmentSession && attachmentSession.value) {
 							event.detail.shouldSwap = false;
 							delete target.dataset.reconcilePending;
 							return;
