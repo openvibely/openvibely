@@ -356,6 +356,11 @@ func (c *AutomationCompiler) Save(ctx context.Context, request AutomationSaveReq
 					node.Config["repeat_type"] = string(stored.RepeatType)
 					node.Config["repeat_interval"] = stored.RepeatInterval
 				} else {
+					// Recover hidden seconds from the linked row, never from a
+					// client-supplied timestamp. A newly chosen minute starts at :00.
+					if opened && runAtText == base.NextRun && stored.NextRun != nil && runAtText == stored.NextRun.Local().Format("2006-01-02T15:04") {
+						scheduleWrite.RunAt = *stored.NextRun
+					}
 					layout := automationRunAtLayout(runAtText)
 					scheduleWrite.PreserveTiming = stored.RunAt.Local().Format(layout) == schedule.RunAt.Local().Format(layout) &&
 						stored.RepeatType == schedule.RepeatType && stored.RepeatInterval == schedule.RepeatInterval
@@ -367,7 +372,7 @@ func (c *AutomationCompiler) Save(ctx context.Context, request AutomationSaveReq
 				}
 			}
 		}
-		if !scheduleWrite.PreserveTiming && !schedule.RunAt.After(c.now()) {
+		if !scheduleWrite.PreserveTiming && !scheduleWrite.RunAt.After(c.now()) {
 			return nil, fmt.Errorf("choose a future start date and time for %q", node.Key)
 		}
 		write.Schedules = append(write.Schedules, scheduleWrite)

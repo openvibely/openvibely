@@ -10,6 +10,7 @@ import (
 type AutomationScheduleBaseline struct {
 	RunAt               string
 	NextRun             string
+	NextRunExact        string `json:",omitempty"`
 	RepeatType          RepeatType
 	RepeatInterval      int
 	ClearContextOnStart bool
