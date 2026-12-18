@@ -224,6 +224,9 @@ templ TaskServerSwitch(taskID, projectID string) {
     const notify=message=>window.showToast?.(message,'info');
     const current=root.dataset.currentServer,currentName=current==='local'?'Local':root.dataset.currentServerName||'Remote server';
     const pendingKey='ov.task-handoff.'+root.dataset.taskId;let destination=current,servers=[],modelRequest=0,modelsReady=true,submittedText=null;
+    // Only remember visibility. The current task supplies the label and the catalog refreshes the options.
+    if(current==='local')button.parentElement.hidden=!(window._taskHasRemoteServers??document.querySelector('[data-remote-server-group]'));
+    label();
     async function loadModels(){
      const picker=form.querySelector('.chat-model-select'),field=form.querySelector('[name="agent_id"]');
      if(!picker||!field)return;
@@ -250,7 +253,7 @@ templ TaskServerSwitch(taskID, projectID string) {
      }catch(error){if(token===modelRequest){window.ovModelPicker.endTaskLoading(picker);picker.querySelector('.chat-custom-select-label').textContent='Model';notify(error.message);}}
     }
 
-    function label(){button.dataset.currentValue=destination;button.querySelector('.chat-custom-select-label').textContent=servers.find(s=>s.id===destination)?.name||currentName;field.value=destination;}
+    function label(){button.dataset.currentValue=destination;button.querySelector('.chat-custom-select-label').textContent=destination==='local'?'Local':servers.find(s=>s.id===destination)?.name||currentName;field.value=destination;}
     button.addEventListener('chat-select-change',event=>{destination=event.detail.value;label();loadModels();});
     form.addEventListener('htmx:beforeRequest',event=>{
      if(event.detail.elt!==form||destination===current)return;
@@ -313,12 +316,15 @@ templ TaskServerSwitch(taskID, projectID string) {
     (async()=>{
      const response=await fetch('/ui/project-catalog');if(!response.ok)throw Error('Could not load servers');
      const doc=new DOMParser().parseFromString(await response.text(),'text/html');if(!root.isConnected)return;
-     servers=Array.from(doc.querySelectorAll('[data-project-catalog-servers] option'),item=>({id:item.value,name:item.textContent})).filter(s=>s.id!==current);
+     servers=Array.from(doc.querySelectorAll('[data-project-catalog-servers] option'),item=>({id:item.value,name:item.textContent}));
+     window._taskHasRemoteServers=servers.length>0;
+     servers=servers.filter(s=>s.id!==current);
      if(current!=='local')servers.unshift({id:'local',name:'Local'});
      options.replaceChildren();for(const server of [{id:current,name:currentName},...servers]){const item=document.createElement('li');item.dataset.value=server.id;item.textContent=server.name;options.appendChild(item);}
      button.parentElement.hidden=!servers.length;
      try{const saved=JSON.parse(sessionStorage.getItem(pendingKey)||'null');if(saved&&servers.some(s=>s.id===saved.destination)){
-      destination=saved.destination;const input=form.querySelector('textarea[name="message"]');if(input&&!input.value){input.value=saved.message;input.dispatchEvent(new Event('input',{bubbles:true}));}loadModels();
+      const input=form.querySelector('textarea[name="message"]');if(input&&!input.value){input.value=saved.message;input.dispatchEvent(new Event('input',{bubbles:true}));}
+      if(!modelRequest){destination=saved.destination;loadModels();}
      }}catch(_){}
      label();root.dataset.loaded='true';
     })().catch(error=>notify(error.message));

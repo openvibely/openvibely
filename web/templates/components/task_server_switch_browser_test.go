@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/web/static"
+	templateui "github.com/openvibely/openvibely/web/templates"
 )
 
 func TestBrowserFunctional_TaskServerSwitchSingleSend(t *testing.T) {
@@ -151,12 +152,21 @@ func TestBrowserFunctional_TaskServerPickerAfterCreation(t *testing.T) {
 	if err := ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "message", PostEndpoint: "/send", TargetID: "messages", TaskID: "created", ProjectID: "local-project", AllowTaskServerMove: true, ShowModelSelector: true}).Render(context.Background(), &content); err != nil {
 		t.Fatal(err)
 	}
+	var remote bytes.Buffer
+	ctx := templateui.WithServerDisplay(context.Background(), func(string) templateui.ServerDisplay { return templateui.ServerDisplay{Name: "Cloud"} })
+	if err := ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "message", PostEndpoint: "/send", TargetID: "messages", TaskID: "remote", ProjectID: "r-0123456789abcdef-project", AllowTaskServerMove: true, ShowModelSelector: true}).Render(ctx, &remote); err != nil {
+		t.Fatal(err)
+	}
 	var initial bytes.Buffer
 	if err := ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "message", PostEndpoint: "/create", TargetID: "main-content", DiscardDraftOnLeave: true}).Render(context.Background(), &initial); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path == "/remote" {
+			fmt.Fprint(w, `<div id="task-thread-view">`+remote.String()+`</div>`)
 			return
 		}
 		if r.URL.Path == "/create" || r.URL.Path == "/poll" {
@@ -170,7 +180,10 @@ func TestBrowserFunctional_TaskServerPickerAfterCreation(t *testing.T) {
 		fmt.Fprintf(w, `<!doctype html><body data-test-result="pending" hx-ext="morph"><script src="/static/vendor/htmx.min.js"></script><script src="%s"></script><script>
 window.watchTaskCatalog=async({server})=>({user:'',server,options:'{}',selected:'default',html:'<li data-value="auto">Auto</li><li data-value="default">Default</li>'});
 window.fetch=async(url)=>{
- if(url==='/ui/project-catalog')return new Response('<select data-project-catalog-servers><option value="cloud">Cloud</option></select>');
+ if(url==='/ui/project-catalog')return new Promise(resolve=>window.finishCatalog=options=>{
+  delete window.finishCatalog;
+  resolve(new Response('<select data-project-catalog-servers>'+options+'</select>'));
+ });
  if(url.startsWith('/ui/model-favorites'))return new Response('{}');
  if(url.startsWith('/conversation/model-settings'))return new Response(JSON.stringify({agent_id:'default',reasoning_effort:'',service_tier:''}));
  return new Response('');
@@ -180,6 +193,14 @@ setTimeout(async()=>{try{
  const wait=async(fn)=>{for(let i=0;i<100;i++){if(fn())return;await new Promise(r=>setTimeout(r,20));}throw Error('timeout '+fn)};
  document.getElementById('message').value='Start task';
  document.getElementById('task-thread-form').requestSubmit();
+ const cloud='<option value="cloud">Cloud</option>';
+ const checkPending=async(name,visible)=>{
+  await wait(()=>window.finishCatalog);
+  const picker=document.querySelector('[data-composer-server]');
+  if(picker.querySelector('.chat-custom-select-label').textContent!==name || !!picker.getClientRects().length!==visible)throw Error('wrong pending server: '+picker.outerHTML);
+ };
+ await checkPending('Local',false);
+ finishCatalog(cloud);
  await wait(()=>document.querySelector('[data-task-server-switch]')?.dataset.loaded==='true');
  const button=document.querySelector('[data-composer-server]');
  if(button.querySelector('.chat-custom-select-label').textContent!=='Local')throw Error('incorrect local label: '+button.textContent);
@@ -199,13 +220,25 @@ setTimeout(async()=>{try{
  button.dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'local'}}));
  if(new FormData(form).get('server_id')!=='local')throw Error('picker stopped handling selection');
  await htmx.ajax('GET','/create',{target:'#main-content',swap:'innerHTML'});
+ await checkPending('Local',true);
+ finishCatalog(cloud);
  await wait(()=>document.querySelector('[data-task-server-switch]')?.dataset.loaded==='true');
  const reopened=document.getElementById('task-thread-form');
  if(reopened===form)throw Error('navigation did not replace form');
  reopened.querySelector('[data-composer-server]').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'cloud'}}));
  if(new FormData(reopened).get('server_id')!=='cloud')throw Error('navigation retained stale picker handlers');
-
-
+ await htmx.ajax('GET','/remote',{target:'#main-content',swap:'innerHTML'});
+ await checkPending('Cloud',true);
+ const remote=document.querySelector('[data-composer-server]');
+ remote.dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'local'}}));
+ finishCatalog('');
+ await wait(()=>document.querySelector('[data-task-server-switch]')?.dataset.loaded==='true');
+ if(remote.querySelector('.chat-custom-select-label').textContent!=='Local'||new FormData(remote.form).get('server_id')!=='local')throw Error('refresh reset destination');
+ await htmx.ajax('GET','/create',{target:'#main-content',swap:'innerHTML'});
+ await checkPending('Local',false);
+ finishCatalog('');
+ await wait(()=>document.querySelector('[data-task-server-switch]')?.dataset.loaded==='true');
+ if(document.querySelector('[data-composer-server]').getClientRects().length)throw Error('single server visible');
  document.body.dataset.testResult='pass';
 }catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}},100);
 </script>`, static.URL("vendor/idiomorph-ext.min.js"), initial.String())
