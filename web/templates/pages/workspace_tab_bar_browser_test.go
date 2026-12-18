@@ -290,6 +290,7 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	thirdStarted, thirdCanceled := make(chan struct{}), make(chan struct{})
 	tasks := []models.Task{{ID: "left", ProjectID: "p1", Title: "Left conversation", Status: models.StatusCompleted, Category: models.CategoryActive}, {ID: "right", ProjectID: "p2", Title: "Right conversation", Status: models.StatusCompleted, Category: models.CategoryActive}, {ID: "third", ProjectID: "p2", Title: "Third conversation", Status: models.StatusCompleted, Category: models.CategoryActive}}
 	if deletedSide == "project-visit" {
+		tasks[0].Prompt = "An earlier prompt"
 		tasks[2].ProjectID = "p1"
 	}
 	if deletedSide == "single-sidebar" || deletedSide == "project-visit" {
@@ -511,6 +512,10 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			var executions []models.Execution
 			if deletedSide == "project-visit" || deletedSide == "split-sidebar" {
 				executions = []models.Execution{{ID: "exec-" + task.ID, TaskID: task.ID, Status: models.ExecCompleted, PromptSent: "Prompt", Output: "Answer for " + task.ID, StartedAt: time.Unix(1, 0)}}
+			}
+			if deletedSide == "project-visit" && task.ID == "left" {
+				// Enough rows to virtualize the prompt above the visible answer.
+				executions[0].Output = strings.Repeat("Earlier answer.\n\n[Using tool: shell | echo example]\n[Tool shell done]\nresult\n[/Tool]\n", 60) + strings.Repeat("Long response paragraph.\n\n", 70) + executions[0].Output
 			}
 			thread := components.TaskThreadView(task, executions, nil, nil, nil, nil, false, 30)
 			content = TaskDetailContent(task, nil, nil, nil, nil, nil, nil, "chat", nil, thread)
