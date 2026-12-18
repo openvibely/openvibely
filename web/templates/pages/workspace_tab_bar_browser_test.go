@@ -562,10 +562,24 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
                     if(range.getBoundingClientRect().height) return range.getBoundingClientRect().top;
                 }
             };
+            const live=document.querySelector('[data-task-pane-slot=left]');
+            const fade=host=>getComputedStyle(host,'::after').backgroundImage;
+            const gradient=fade(live.querySelector('[data-chat-transcript]').parentElement);
+            const hint=live.querySelector('textarea[name=message]').placeholder;
+            const picker=live.querySelector('.chat-model-select');
+            const label=picker.innerText.trim(), opacity=getComputedStyle(picker).opacity;
+            const icons=['label[aria-label="Attach files"] path','.stt-mic-icon path'].map(s=>live.querySelector(s).getAttribute('d'));
             window.answerPositions={before:answerTop(document.querySelector('[data-task-pane] [data-chat-transcript]'))};
             window.previewChecks={};new MutationObserver(()=>{
                 const pane=document.querySelector('[data-task-pane-preview]');
-                if(pane) answerPositions.preview ??= answerTop(pane);
+                if(pane){
+                    answerPositions.preview ??= answerTop(pane);
+                    const transcript=pane.querySelector('[data-pane-transcript]');
+                    if(!transcript || gradient==='none' || fade(transcript)!==gradient) previewChecks.fadeMissing=true;
+                    if(!pane.innerText.includes(hint)) previewChecks.hintMissing=true;
+                    if(!Array.from(pane.children).some(n=>n.innerText===label && getComputedStyle(n).opacity===opacity)) previewChecks.modelChanged=true;
+                    if(!icons.every(d=>Array.from(pane.querySelectorAll('svg path')).some(path=>path.getAttribute('d')===d))) previewChecks.iconMissing=true;
+                }
                 if(pane?.inert && pane.textContent.includes('Answer for left') && pane.textContent.includes('Left conversation') && !pane.querySelector('input,textarea,form')) previewChecks.left=true;
                 if(document.querySelector('[data-thread-cached-preview]')?.textContent.includes('Answer for third')) previewChecks.third=true;
                 if(document.querySelector('.task-pane-loading')) previewChecks.spinner=true;
@@ -648,13 +662,15 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
                 const left=document.querySelector('[data-task-pane-slot=left]');
                 left.querySelector('[data-task-change-activity]').hidden=false;
                 left.querySelector('[data-change-files]').textContent='37 files';
+                left.querySelector('[data-composer-changes-action]').innerHTML='<div><button data-changes-primary>Fast-forward</button></div>';
                 left.querySelector('textarea[name=message]').value='private draft';
                 new MutationObserver(()=>{
                     for(const slot of document.querySelectorAll('[data-task-pane-slot]')){
                         const pane=slot.querySelector('[data-task-pane-preview]'), id=slot.dataset.taskPaneSlot;
                         if(slot.querySelector('.task-pane-loading'))splitPreviews.spinner=true;
                         if(pane && pane.inert && pane.innerText.includes('Answer for '+id) &&
-                            pane.innerText.includes('37 files')===(id==='left') && !pane.innerText.includes('private draft'))splitPreviews[id]=true;
+                            pane.innerText.includes('37 files')===(id==='left') && pane.innerText.includes('Fast-forward')===(id==='left') &&
+                            !pane.querySelector('button,textarea') && !pane.innerText.includes('private draft'))splitPreviews[id]=true;
                     }
                 }).observe(document.body,{childList:true,subtree:true});'watch'`)
 			for _, page := range []struct{ name, link, content string }{
