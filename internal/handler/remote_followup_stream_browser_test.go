@@ -19,11 +19,12 @@ import (
 )
 
 func TestRemoteFollowupStreamBrowser(t *testing.T) {
-	t.Run("web", func(t *testing.T) { testRemoteFollowupStream(t, false) })
-	t.Run("desktop", func(t *testing.T) { testRemoteFollowupStream(t, true) })
+	t.Run("web", func(t *testing.T) { testRemoteFollowupStream(t, false, false) })
+	t.Run("desktop", func(t *testing.T) { testRemoteFollowupStream(t, true, false) })
+	t.Run("queuedWithAttachment", func(t *testing.T) { testRemoteFollowupStream(t, true, true) })
 }
 
-func testRemoteFollowupStream(t *testing.T, desktop bool) {
+func testRemoteFollowupStream(t *testing.T, desktop, queued bool) {
 	chrome := handlerTestChromePath(t)
 	localEvents := events.NewBroadcaster()
 	hub := &remote.Hub{}
@@ -94,10 +95,16 @@ func testRemoteFollowupStream(t *testing.T, desktop bool) {
 				return
 			}
 			owner.executionStreamHub.Publish(events.ExecutionStreamEvent{ExecID: first.ID, Type: events.ExecutionStreamDone})
-		case "/test/send":
-			_, err := actThreadSend(owner, ctx, threadSendArgs{TaskRef: TaskRef{TaskID: task.ID}, AgentID: agent.ID, Message: "Second turn"})
-			if failed(err) {
-				return
+		case "/test/send", "/test/run":
+			if r.URL.Path == "/test/send" {
+				_, err := actThreadSend(owner, ctx, threadSendArgs{TaskRef: TaskRef{TaskID: task.ID}, AgentID: agent.ID, Message: "Second turn"})
+				if failed(err) {
+					return
+				}
+				if queued {
+					// Let the viewer render the queued row before admitting the worker.
+					return
+				}
 			}
 			select {
 			case id := <-started:
@@ -131,7 +138,7 @@ func testRemoteFollowupStream(t *testing.T, desktop bool) {
 	projectID := remoteid.ID(sid, project.ID)
 	runLiveProjectBrowser(t, chrome, app, "/tasks", projectID, fmt.Sprintf(`<script>
 (async()=>{
- const task=%q, project=%q, prefix=%q;
+ const task=%q, project=%q, prefix=%q, queued=%t;
  const call=async path=>{const res=await fetch('/test/'+path);if(!res.ok)throw Error(await res.text());return res.text()};
  const wait=async fn=>{for(let n=0;n<200;n++){if(await fn())return;await new Promise(r=>setTimeout(r,25))}throw Error('Timed out: '+fn+' '+document.body.innerText.slice(0,400))};
  const row=()=>document.querySelector('[data-task-list-row="'+task+'"]');
@@ -155,11 +162,35 @@ func testRemoteFollowupStream(t *testing.T, desktop bool) {
  }
  await call('complete');
  await wait(()=>thread()?.innerText.includes('first reply')&&thread().querySelector('[data-exec-status=completed]'));
- const id=await call('send');
+ const session=()=>thread().querySelector('[name=attachment_session_id]').value;
+ const draft=()=>thread().querySelector('textarea[name=message]');
+ let upload, queuedID;
+ if(queued){
+   const transfer=new DataTransfer();
+   transfer.items.add(new File(['test'],'pane.txt',{type:'text/plain'}));
+   const file=thread().querySelector('input[type=file]');
+   file.files=transfer.files;
+   file.dispatchEvent(new Event('change',{bubbles:true}));
+   await wait(session);
+   upload=session();
+   draft().value='unsent draft';
+   draft().dispatchEvent(new Event('input',{bubbles:true}));
+ }
+ let id=await call('send');
+ if(queued){
+   await wait(()=>thread()?.querySelector('[data-execution-pair][data-exec-status=queued]'));
+   queuedID=thread().querySelector('[data-execution-pair][data-exec-status=queued]').dataset.execId;
+   id=await call('run');
+ }
  await wait(()=>thread()?.textContent.includes('Second turn')&&streaming());
  if(prefix)await wait(()=>thread()?.innerText.includes(prefix.trim()));
  await call('chunk?id='+encodeURIComponent(id));
  await wait(()=>thread()?.innerText.includes(prefix+'second reply streaming'));
+ if(queued){
+   if(session()!==upload||draft().value!=='unsent draft'||!thread().innerText.includes('pane.txt'))throw Error('Lost draft or upload');
+   const rows=thread().querySelectorAll('[data-execution-pair][data-exec-id="'+queuedID+'"]');
+   if(rows.length!==1||rows[0].dataset.execStatus!=='running')throw Error('Expected one running reply');
+ }
  // Reuse the live reply as a transcript refresh does. Prepending older output
  // must persist the current offset exactly once, without a stale listener.
  const reply=thread().querySelector('[data-streaming-resume="true"]');
@@ -175,5 +206,5 @@ func testRemoteFollowupStream(t *testing.T, desktop bool) {
  if(count!==1||reply.dataset.initialByteLength!==offset||reply.dataset.rawContent!==text)throw Error('Unexpected prepend state after reconnect, offset writes='+count);
  return 'pass';
 })().catch(String).then(body=>fetch('/browser-result',{method:'POST',body}));
-</script>`, remoteid.ID(sid, task.ID), projectID, prefix))
+</script>`, remoteid.ID(sid, task.ID), projectID, prefix, queued))
 }

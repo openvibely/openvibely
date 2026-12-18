@@ -725,17 +725,23 @@ templ TaskThreadLiveEventsScript(taskID string) {
 						}
 						function ensureStreamingFragment(data, attempt) {
 							attempt = attempt || 0;
-							if (!currentTaskThreadView()) return;
-							var messages = threadElement('task-thread-messages');
-							if (messages && messages.hasAttribute('data-prompt-history')) { refreshThreadComposerAction(); return; }
-							if (!data || data.task_id !== taskId || !data.exec_id) return;
-							if (!messages) {
-								rememberPendingExecutionEvent(data);
-								return;
-							}
-							var owner = currentTaskThreadView();
+                            var owner = currentTaskThreadView();
+                            if (!owner || !data || data.task_id !== taskId || !data.exec_id) return;
+                            var messages = threadElement('task-thread-messages');
                             var existing = threadQuery('[data-exec-id="' + data.exec_id + '"]');
-                            if (existing && owner._startedExecution === data.exec_id) return;
+                            var workerReady = data.type === 'task_thread_execution_running';
+                            // A queued reply has no stream yet. Upgrade just that row even when
+                            // a staged attachment prevents replacing the full transcript.
+                            if (workerReady && (existing?.dataset.execStatus !== 'queued' || !supportsThreadSnapshots(owner))) return;
+                            if (messages && messages.hasAttribute('data-prompt-history')) {
+                                if (!workerReady) refreshThreadComposerAction();
+                                return;
+                            }
+                            if (!messages) {
+                                rememberPendingExecutionEvent(data);
+                                return;
+                            }
+                            if (!workerReady && existing && owner._startedExecution === data.exec_id) return;
                             if (existing && !supportsThreadSnapshots(owner)) {
 								delete pendingFragmentExecs[data.exec_id];
 								if (window._initThreadStreaming) window._initThreadStreaming();
@@ -762,8 +768,10 @@ templ TaskThreadLiveEventsScript(taskID string) {
                                     window.openVibelyLive.applySnapshotAction(owner, startButton, result.html);
                                     return false;
                                 }
+                                if (workerReady && (!messages.contains(existing) || existing.dataset.execStatus !== 'queued')) return false;
                                 owner._startedExecution = data.exec_id;
-                                window.applyTaskThreadSnapshot(messages, result.html, 'beforeend');
+                                if (workerReady) window.applyTaskThreadSnapshot(existing, result.html, 'outerHTML');
+                                else window.applyTaskThreadSnapshot(messages, result.html, 'beforeend');
                                 if (!window.applyTaskTranscriptState(owner, result.state, data.exec_id)) window.reconcileTaskThreadState(taskId);
                             }) : htmx.ajax('GET', window.taskThreadURL(taskId, '/executions/' + encodeURIComponent(data.exec_id) + '/fragment'), {
 								source: messages, target: messages,
@@ -836,7 +844,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 									});
 									scheduleSteerSync();
 								} else if (!workerReady) refreshPendingInputsIfVisible();
-								if (!workerReady) ensureStreamingFragment(data);
+								ensureStreamingFragment(data);
 								return;
 							}
 								if (data.type === 'task_thread_input_edited') {
