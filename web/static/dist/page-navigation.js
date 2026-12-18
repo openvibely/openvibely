@@ -40,6 +40,20 @@
         }
         if (previous && previous !== detail.xhr && previous.readyState !== 4) previous.abort();
         const cached = window.showCachedThreadNavigation && window.showCachedThreadNavigation(detail);
+        if (cached && detail.previewPaint) {
+            // Keep the request in flight. Only defer processing a successful
+            // response that would replace the viewport before its first paint.
+            const xhr = detail.xhr, load = xhr.onload;
+            xhr.onload = function(event) {
+                if (xhr.status !== 200) return load.call(xhr, event);
+                detail.previewPaint.then(() => {
+                    // A completed XHR cannot be aborted by cancelPageNavigation.
+                    // Settle HTMX without processing stale swaps or redirects.
+                    if (xhr !== currentPageRequest) xhr.onabort();
+                    else load.call(xhr, event);
+                });
+            };
+        }
         if (!cached && detail.requestConfig?.verb === 'get') {
             detail.target.setAttribute('data-page-loading', '');
         }
