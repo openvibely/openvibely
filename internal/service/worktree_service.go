@@ -3249,12 +3249,17 @@ func (ws *WorktreeService) HandlePostExecutionWithFinalizedTaskOutput(ctx contex
 		}
 		return
 	}
-	if strings.TrimSpace(result.DiffOutput) == "" {
+	if ws.taskRepo == nil || strings.TrimSpace(result.DiffOutput) == "" {
 		return
 	}
 
-	// Preserve the completion-triggered option as a distinct lifecycle event.
-	if task.AutoMerge {
+	// The worker's task snapshot predates any Git settings edited during the run.
+	current, err := ws.taskRepo.GetByID(ctx, task.ID)
+	if err != nil || current == nil {
+		applog.Infof("[worktree] cannot refresh merge settings for task %s: %v", task.ID, err)
+		return
+	}
+	if current.AutoMerge {
 		var executionID string
 		if execModel != nil {
 			executionID = execModel.ID
