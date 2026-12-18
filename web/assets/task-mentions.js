@@ -269,6 +269,11 @@
         return field && document.getElementById(field)?.value;
     }
 
+    function searchScope(project) {
+        const tab = window.openVibelyProjectTab?.(project) || project;
+        return window.openVibelyProjectPage?.(tab) || tab;
+    }
+
     function openPicker(input) {
         const root = document.getElementById('task-mention-picker');
         const picker = window.openVibelySearchableSelector;
@@ -281,7 +286,9 @@
         const initial = input.value;
         if (dialog.open || !/(^|\s)@$/.test(initial.slice(0,start+1))) return;
         root.mentionAnchor = input.form;
-        root.querySelector('[name=project_id]').value = project;
+        // Search sibling copies only where the user can change computers.
+        const switchable = !input.dataset.mentionProject || input.form.querySelector('[data-task-server-switch]');
+        root.querySelector('[name=project_id]').value = switchable ? searchScope(project) : project;
         search.value = '';
         results.replaceChildren();
         const events = new AbortController();
@@ -326,9 +333,10 @@
             event.stopPropagation();
             let id = row.dataset.searchableSelectorId;
             // Raw message fields travel to the owning server unchanged.
-            const prefix = project.match(/^r-[0-9a-f]{16}-/)?.[0];
+            const owner = row.dataset.selectorProject || project;
+            const prefix = owner.match(/^r-[0-9a-f]{16}-/)?.[0];
             if (prefix && id.startsWith(prefix)) id = id.slice(prefix.length);
-            finish(link(row.querySelector('.truncate').textContent, id, input.dataset.mentionProject ? null : project));
+            finish(link(row.querySelector('.truncate').textContent, id, input.dataset.mentionProject === owner ? null : owner));
         }, {signal:events.signal});
         search.addEventListener('keydown', event => {
             if (event.isComposing) return;
@@ -352,10 +360,21 @@
         return text.replace(token, (raw, title, origin, id) => origin && origin === project ? link(title, id) : raw);
     }
 
-    function forDestination(text, project) {
-        const mismatch = parse(text).find(ref => ref.project && ref.project !== project);
+    function forDestination(text, project, moveServer) {
+        const mismatch = parse(text).find(ref => {
+            // Unqualified references belong to the source thread. The move
+            // handler checks those before transfer and handles self-mentions.
+            if (!ref.project) return false;
+            if (!moveServer) return ref.project !== project;
+            const owner = ref.project.match(/^r-([0-9a-f]{16})-/)?.[1] || 'local';
+            return owner !== moveServer || searchScope(ref.project) !== searchScope(project);
+        });
         if (mismatch) {
-            window.showToast?.(`@${mismatch.title} belongs to another project or computer. Switch back or remove the mention.`, 'error');
+            const copies = window.openVibelySharedProjectMachines?.[searchScope(project)];
+            const machine = copies?.find(copy => copy.ID === mismatch.project)?.Machine;
+            window.showToast?.(machine
+                ? `@${mismatch.title} is on ${machine}. Select ${machine} or remove the mention.`
+                : `@${mismatch.title} belongs to another project or computer. Switch back or remove the mention.`, 'error');
             return null;
         }
         return text.replace(token, (raw, title, origin, id) => origin ? link(title, id) : raw);
@@ -364,7 +383,8 @@
         const {elt, parameters} = event.detail;
         const input = elt?.querySelector?.(source);
         if (!input || event.defaultPrevented || !parameters.message?.includes('](ov://task/')) return;
-        const text = forDestination(parameters.message, mentionProject(input));
+        const server = elt.querySelector('[data-task-server-switch] [name="server_id"]')?.value;
+        const text = forDestination(parameters.message, mentionProject(input), server);
         if (text === null) event.preventDefault();
         else parameters.message = text;
     });

@@ -52,6 +52,7 @@ func TestTaskBreadcrumbCombinesServersRegardlessOfCurrentTask(t *testing.T) {
 					require.Contains(t, rec.Body.String(), localTask.Title)
 					require.Contains(t, rec.Body.String(), remoteTask.Title)
 					require.Contains(t, rec.Body.String(), "/tasks/"+remoteID)
+					require.Contains(t, rec.Body.String(), `data-selector-project="`+remoteid.ID(savedServerID(t, h), other.ID)+`"`)
 					require.Contains(t, rec.Body.String(), `aria-selected="true"`)
 					if scope == group {
 						require.NotContains(t, rec.Body.String(), "Must not leak")

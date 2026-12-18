@@ -28,7 +28,7 @@ window.SpeechRecognition = class {
 </script><div id="chat-page-root"><div id="messages"></div>`)
 	require.NoError(t, ChatInputForm(ChatInputFormConfig{FormID: "chat-form", InputID: "message-input", ProjectID: "p", PostEndpoint: "/send", TargetID: "messages"}).Render(ctx, &page))
 	page.WriteString(`</div><div id="task-thread-view">`)
-	require.NoError(t, ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "task-message-input", ProjectID: "p", TaskID: "other", PostEndpoint: "/send", TargetID: "messages"}).Render(ctx, &page))
+	require.NoError(t, ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "task-message-input", ProjectID: "p", TaskID: "other", AllowTaskServerMove: true, PostEndpoint: "/send", TargetID: "messages"}).Render(ctx, &page))
 	page.WriteString(`</div><input name="destination_project" type="hidden" form="new-form" id="new-task-project">`)
 	require.NoError(t, ChatInputForm(ChatInputFormConfig{FormID: "new-form", InputID: "new-input", ProjectInputID: "new-task-project", DestinationScope: "p", PostEndpoint: "/send", TargetID: "messages"}).Render(ctx, &page))
 	require.NoError(t, templateui.TaskMentionPicker().Render(ctx, &page))
@@ -174,6 +174,21 @@ window.SpeechRecognition = class {
  let warning='';window.showToast=msg=>warning=msg;
  set(thread,'Keep this');pasteSent(thread,remoteClip);
  check(thread.value==='Keep this' && warning.includes('@Tab expansion'),'foreign paste should warn and preserve text');
+ // A task follow-up can search the whole repository without changing its destination.
+ window.openVibelyProjectTab=id=>['p',destination.value].includes(id)?'__repo_1234567890abcdef':id;
+ set(thread,'delete @');await wait(()=>dialog.open);
+ const query=$('#task-mention-search');set(query,'1+1');key(query,'Enter');
+ await wait(()=>!dialog.open);
+ check(thread.value==='delete [1+1=](ov://task/r-1234567890abcdef-p/t3) ','remote selection '+thread.value);
+ thread.mentionEditor.querySelector('[data-task-mention]').click();
+ check(window.visited==='/tasks/r-1234567890abcdef-t3?project_id=r-1234567890abcdef-p','remote task navigation '+window.visited);
+ const send=()=>{
+   const detail={elt:thread.form,parameters:{message:thread.value},verb:'post'};
+   return thread.form.dispatchEvent(new CustomEvent('htmx:configRequest',{bubbles:true,cancelable:true,detail})) && detail.parameters.message;
+ };
+ warning='';check(!send() && warning.includes('@1+1='),'local send must warn');
+ thread.form.querySelector('[name=server_id]').value='1234567890abcdef';
+ check(send()==='delete [1+1=](ov://task/t3) ','remote send should use owner ID');
  $('#browser-result').textContent='PASS';document.body.dataset.testResult='pass';
  }catch(error){document.body.dataset.testError=error.message+' '+input.value+' active='+document.activeElement.id;document.body.dataset.testResult='fail';$('#browser-result').textContent='FAIL:'+error.message}
  });</script></body></html>`)
@@ -186,6 +201,11 @@ window.SpeechRecognition = class {
 		case "/":
 			_, _ = w.Write(page.Bytes())
 		case "/breadcrumb-selectors/tasks":
+			if r.FormValue("project_id") == "__repo_1234567890abcdef" && r.FormValue("search") == "1+1" {
+				items := []models.BreadcrumbSelectorItem{{ID: "r-1234567890abcdef-t3", Name: "1+1=", ProjectID: "r-1234567890abcdef-p"}}
+				_ = BreadcrumbSelectorResults("Task", "", items, false, true, r.FormValue("project_id")).Render(ctx, w)
+				return
+			}
 			if r.FormValue("project_id") != "p" {
 				http.Error(w, "missing scope", 400)
 				return

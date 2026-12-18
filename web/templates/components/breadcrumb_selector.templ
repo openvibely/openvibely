@@ -85,6 +85,7 @@ templ BreadcrumbSelectorResults(kind string, currentID string, items []models.Br
 						aria-current={ fmt.Sprintf("%t", item.ID == currentID) }
 						data-breadcrumb-selector-option
                         data-searchable-selector-id={ item.ID }
+                        data-selector-project={ item.ProjectID }
 						data-searchable-selector-option
 					>
 							if kind == "Task" {
