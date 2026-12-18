@@ -33,7 +33,6 @@ func TestAutomaticGitPublication(t *testing.T) {
 			check(err)
 			goal, err := goals.SetGoal(ctx, task.ID, "Check work", GoalOptions{})
 			check(err)
-			writeAndCommitTestFile(t, dir, "feature.txt", "content", "Add feature")
 			var calls, created int
 			var sha string
 			github := &fakeGitHubIssueRuntimeProvider{publishBranchFn: func(_ context.Context, _ *GitHubRepoRef, r GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
@@ -62,6 +61,15 @@ func TestAutomaticGitPublication(t *testing.T) {
 				}
 				check(db.Tasks.UpdateStatus(ctx, task.ID, v))
 			}
+			if trigger == models.GitCompletion {
+				status(models.StatusCompleted)
+				ws.RunCompletedGit(ctx, task.ID, read().GitAutoRun, false)
+				if calls != 0 || created != 0 || read().GitAutoRun != "" {
+					t.Fatal("empty initial diff should finish without publication")
+				}
+				status(models.StatusRunning)
+			}
+			writeAndCommitTestFile(t, dir, "feature.txt", "content", "Add feature")
 			check(db.Tasks.UpdateStatus(ctx, task.ID, models.StatusCompleted))
 			if read().GitAutoRun != "" {
 				t.Fatal("manual status change queued publication")
@@ -115,6 +123,16 @@ func TestAutomaticGitPublication(t *testing.T) {
 			ws.RunCompletedGit(ctx, task.ID, read().GitAutoRun, false)
 			if calls != 3 || created != 1 || read().GitAutoRun != "" {
 				t.Fatalf("failed to reuse PR %d %d %s", calls, created, read().GitAutoError)
+			}
+
+			status(models.StatusRunning)
+			runGitTest(t, dir, "revert", "--no-edit", "HEAD~2..HEAD")
+			runGitTest(t, dir, "diff", "--exit-code", task.MergeTargetBranch+"...HEAD")
+			reverted := strings.TrimSpace(string(runGitTest(t, dir, "rev-parse", "HEAD")))
+			status(models.StatusCompleted)
+			ws.RunCompletedGit(ctx, task.ID, read().GitAutoRun, false)
+			if calls != 4 || created != 1 || sha != reverted || read().GitAutoRun != "" {
+				t.Fatalf("expected existing PR to receive the revert, pushes=%d PRs=%d head=%s want=%s", calls, created, sha, reverted)
 			}
 		})
 	}
