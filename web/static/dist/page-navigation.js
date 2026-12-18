@@ -234,6 +234,7 @@
         }
         source.addEventListener('htmx:beforeRequest', function(event) {
             navigationXHR = event.detail.xhr;
+            if (options?.taskStep) navigationXHR._ovTaskStep = true;
             navigationXHR._ovOwnsRecovery = restoreWorkspace || options?.captureLocation || options?.preserveOnError;
             if (signal?.aborted) event.preventDefault();
         });

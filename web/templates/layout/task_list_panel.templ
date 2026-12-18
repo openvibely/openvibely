@@ -893,7 +893,7 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                     var state = tabs && tabs.snapshot();
                     var taskID = rows[next].dataset.taskListRow;
                     var owner = state && state.tabs.find(function(tab) { return tab.tasks && tab.tasks.some(function(task) { return task.task_id === taskID; }); });
-                    var navigation = owner ? tabs.activate(owner.id, taskID) : window.openVibelyNavigate(rows[next].href);
+                    var navigation = owner ? tabs.activate(owner.id, taskID) : window.openVibelyNavigate(rows[next].href, null, null, false, {taskStep:true});
                     // The shared owner includes clicks and history navigation, so
                     // their cancellations cannot report a stale keyboard error.
                     generation = window.openVibelyNavigationGeneration();

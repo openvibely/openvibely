@@ -244,6 +244,29 @@ func TestBrowserFunctional_FastRefreshYieldsToCachedViewport(t *testing.T) {
  await report('pass');`)
 }
 
+func TestBrowserFunctional_RapidTaskSteps(t *testing.T) {
+	runThreadSendNavigation(t, `
+ for(const id of ['b','c','d']) {
+  root().querySelector('[data-chat-transcript]').style.height='120px';
+  root().querySelector('[data-execution-pair]').innerHTML='<div data-raw-content="source">Answer '+root().dataset.taskId+'</div>';
+  await nav(id);
+ }
+ const step=id=>openVibelyNavigate('/tasks/'+id,null,null,false,{taskStep:true});
+ const frame=()=>document.querySelector('#main-content > [data-task-pane-preview]');
+ const first=step('c').catch(e=>e.name);
+ const middle=step('b').catch(e=>e.name);
+ assert(frame()?.inert && frame().innerText.includes('Answer b')&&!root(),'intermediate page rebuilt or missing');
+ const last=step('a');
+ assert(frame()?.innerText.includes('Answer a')&&!frame().querySelector('form'),'incorrect destination preview');
+ await last;
+ assert(await first==='AbortError' && await middle==='AbortError','intermediate navigation committed');
+ assert(!frame() && root().dataset.taskId==='a' && location.pathname==='/tasks/a','final step did not settle');
+ root().querySelector('form input').focus();
+ assert(document.activeElement.name==='message','composer unavailable');
+ await report('pass');
+ `)
+}
+
 func TestBrowserFunctional_SupersededCachedRefreshCannotSwap(t *testing.T) {
 	runThreadSendNavigation(t, `
  await nav('fast');
