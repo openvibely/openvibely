@@ -369,33 +369,70 @@
         pending = null;
         releaseHistorySnapshot();
     };
+    // Only reproduce the geometry of known toolbar icons. Never clone SVG
+    // attributes that could load resources or attach behavior to the preview.
+    function paneIcon(source) {
+        const svg = document.createElementNS(source.namespaceURI, 'svg');
+        svg.setAttribute('viewBox', source.getAttribute('viewBox'));
+        svg.style.cssText = 'display:block;width:100%;height:100%';
+        svg.setAttribute('fill', source.getAttribute('fill') === 'none' ? 'none' : 'currentColor');
+        if (source.hasAttribute('stroke')) svg.setAttribute('stroke', 'currentColor');
+        for (const node of [source, ...source.children]) {
+            if (node !== source && !node.matches('path,polyline,rect,line')) continue;
+            const shape = node === source ? svg : document.createElementNS(svg.namespaceURI, node.localName);
+            for (const name of ['d','points','x','y','rx','x1','y1','x2','y2','stroke-linecap','stroke-linejoin','stroke-width','fill-rule']) {
+                if (node.hasAttribute(name)) shape.setAttribute(name, node.getAttribute(name));
+            }
+            if (shape !== svg) {
+                if (node.getAttribute('stroke') === 'none') shape.setAttribute('stroke', 'none');
+                if (node.matches('rect')) {
+                    shape.setAttribute('width', node.getAttribute('width'));
+                    shape.setAttribute('height', node.getAttribute('height'));
+                }
+                svg.appendChild(shape);
+            }
+        }
+        return svg;
+    }
+
     // Preserve the visible frame around the messages while the pane request
     // runs. Copy only fixed labels and boxes, never editor contents or menus.
     function capturePaneFrame(slot, bounds, preview) {
         const frame = document.createElement('div');
         const selectors = '[data-page-header] > a, [data-page-header] > span, [data-breadcrumb-title], ' +
             '.chat-input-container, [data-change-files], [data-change-additions], [data-change-deletions], ' +
-            '.chat-model-select .chat-custom-select-label, .chat-send-button';
+            '[data-breadcrumb-selector-caret], [aria-label="Toggle details panel"] > svg, .task-change-icon, .chat-input-container textarea[name=message]:placeholder-shown, ' +
+            '[data-composer-changes-action] :is([data-changes-primary],[data-linked-pr-action]), ' +
+            '[data-composer-changes-action] > button:first-child, [data-composer-changes-action] [aria-label="Action settings"] > svg, ' +
+            '.chat-model-select > :is(.chat-custom-select-label,svg), .chat-input-container label[aria-label="Attach files"] > svg, ' +
+            '.stt-btn > .stt-mic-icon, .chat-send-button';
         for (const node of slot.querySelectorAll(selectors)) {
             if (!node.checkVisibility({visibilityProperty:true})) continue;
             const rect = node.getBoundingClientRect();
             if (!rect.width || !rect.height) continue;
             const style = getComputedStyle(node);
             const part = document.createElement('div');
-            if (!node.matches('.chat-input-container, .chat-send-button')) part.textContent = node.textContent.trim();
+            const hint = node.matches('textarea') && getComputedStyle(node, '::placeholder');
+            if (hint) part.textContent = node.placeholder;
+            else if (node instanceof SVGSVGElement) part.appendChild(paneIcon(node));
+            else if (!node.matches('.chat-input-container, .chat-send-button')) part.textContent = node.textContent.trim();
+            const button = node.parentElement.closest('button, label');
+            const opacity = Number(hint ? hint.opacity : style.opacity) * (button ? Number(getComputedStyle(button).opacity) : 1);
             Object.assign(part.style, {position:'absolute', left:(rect.left-bounds.left)+'px', top:(rect.top-bounds.top)+'px',
                 width:rect.width+'px', height:rect.height+'px', overflow:'hidden', whiteSpace:'nowrap', textOverflow:'ellipsis',
                 // The font shorthand can be empty for tabular diff counts.
-                color:style.color, fontFamily:style.fontFamily, fontSize:style.fontSize, fontWeight:style.fontWeight,
+                color:hint ? hint.color : style.color, fontFamily:style.fontFamily, fontSize:style.fontSize, fontWeight:style.fontWeight,
                 fontVariantNumeric:style.fontVariantNumeric, letterSpacing:style.letterSpacing,
-                lineHeight:style.lineHeight, opacity:style.opacity,
+                lineHeight:style.lineHeight, opacity,
                 backgroundColor:style.backgroundColor, borderRadius:style.borderRadius});
-            if (node.matches('.chat-send-button')) {
+            if (node.matches('button, [data-linked-pr-action]')) {
                 part.style.display = 'grid';
                 part.style.placeItems = 'center';
+            }
+            if (node.matches('.chat-send-button')) {
                 part.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M2 3l20 9-20 9 5-9-5-9z"/></svg>';
             }
-            const bytes = 160 + 320 * part.childElementCount + 2 * (part.textContent.length + part.style.cssText.length);
+            const bytes = 160 + 2 * (part.innerHTML.length + part.style.cssText.length);
             if (preview.bytes + bytes > viewportLimit) break;
             preview.bytes += bytes;
             frame.appendChild(part);
@@ -436,6 +473,7 @@
         frame.setAttribute('data-task-pane-preview', '');
         frame.style.cssText = 'position:relative;overflow:hidden;height:100%';
         const preview = snapshot.root.cloneNode(true);
+        preview.setAttribute('data-pane-transcript', '');
         Object.assign(preview.style, {position:'absolute', overflow:'hidden', top:snapshot.top+'px', left:snapshot.left+'px',
             width:snapshot.width+'px', height:snapshot.height+'px'});
         frame.appendChild(preview);
