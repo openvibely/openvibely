@@ -90,3 +90,24 @@ func TestFindDisplayControlsMatchesRegexp(t *testing.T) {
 		}
 	}
 }
+
+func BenchmarkParseDisplayMarkdownControls(b *testing.B) {
+	for _, tc := range []struct {
+		name, chunk string
+		count       int
+	}{
+		{"plain", "hello, world\n", 20},
+		{"inline100", "`text`\n[Using tool: shell]\n", 100},
+		{"inline1000", "`text`\n[Using tool: shell]\n", 1000},
+		{"inline5000", "`text`\n[Using tool: shell]\n", 5000},
+		{"fenced", "```\n[Using tool: example]\n```\n[Using tool: shell]\n", 1000},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			input := strings.Repeat(tc.chunk, tc.count)
+			b.ReportAllocs()
+			for b.Loop() {
+				ParseDisplay(input)
+			}
+		})
+	}
+}

@@ -1,6 +1,9 @@
 package transcript
 
-import "strings"
+import (
+	"sort"
+	"strings"
+)
 
 // MarkdownLineRange is a source-preserving half-open line range. End excludes
 // the line ending and Next points after an LF, CRLF, or bare CR ending.
@@ -219,12 +222,8 @@ func inlineCodeRanges(text string, offset int) []MarkdownCodeRange {
 }
 
 // PositionInMarkdownCode reports whether a byte offset is protected by one of
-// the ranges returned from MarkdownCodeRanges.
+// the source-ordered, non-overlapping ranges returned by MarkdownCodeRanges.
 func PositionInMarkdownCode(ranges []MarkdownCodeRange, position int) bool {
-	for _, r := range ranges {
-		if position >= r.Start && position < r.End {
-			return true
-		}
-	}
-	return false
+	i := sort.Search(len(ranges), func(i int) bool { return ranges[i].End > position })
+	return i < len(ranges) && ranges[i].Start <= position
 }

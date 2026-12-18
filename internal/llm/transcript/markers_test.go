@@ -1,6 +1,7 @@
 package transcript
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -181,5 +182,43 @@ func TestMarkdownCodeRanges_FenceBoundaries(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestPositionInMarkdownCodeHalfOpen(t *testing.T) {
+	// Adjacent ranges share a boundary; lookup order need not match source order.
+	ranges := []MarkdownCodeRange{{2, 5}, {5, 6}, {9, 12}}
+	for _, tc := range []struct {
+		p    int
+		want bool
+	}{
+		{12, false}, {5, true}, {1, false}, {11, true}, {6, false}, {2, true},
+		{8, false}, {9, true}, {4, true}, {-1, false},
+	} {
+		if got := PositionInMarkdownCode(ranges, tc.p); got != tc.want {
+			t.Errorf("position %d: got %v, want %v", tc.p, got, tc.want)
+		}
+	}
+	if PositionInMarkdownCode(nil, 0) {
+		t.Error("empty ranges contain position 0")
+	}
+}
+
+func BenchmarkPositionInMarkdownCode(b *testing.B) {
+	for _, n := range []int{100, 1000, 5000} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			ranges := make([]MarkdownCodeRange, n)
+			for i := range ranges {
+				ranges[i] = MarkdownCodeRange{i * 4, i*4 + 2}
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				for i := range ranges {
+					if PositionInMarkdownCode(ranges, i*4+2) {
+						b.Fatal("outside position classified as code")
+					}
+				}
+			}
+		})
 	}
 }
