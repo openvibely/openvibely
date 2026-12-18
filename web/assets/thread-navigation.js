@@ -93,6 +93,17 @@
         return snapshot;
     }
 
+    // Yield through a paint opportunity without stalling background windows.
+    function previewPaint() {
+        return new Promise(resolve => {
+            const timer = setTimeout(resolve, 100);
+            requestAnimationFrame(() => {
+                clearTimeout(timer);
+                setTimeout(resolve, 0);
+            });
+        });
+    }
+
     // Hold only the already-mounted view during hydration of a changed snapshot.
     // This is a visual handoff, never a source of conversation or streaming state.
     function holdRefreshPreview(messages, xhr, snapshot, mounted = false) {
@@ -233,6 +244,7 @@
         timer = setTimeout(cleanup, 10000);
         if (mounted) watch(messages);
         else document.addEventListener('htmx:afterSwap', swapped, true);
+        return true;
     }
     window.addEventListener('pagehide', () => clearRefreshPreview?.());
     window.addEventListener('resize', () => clearRefreshPreview?.());
@@ -324,6 +336,79 @@
             node.removeAttribute('data-cached-thread-source');
         });
         root.querySelector('[data-cached-thread-bootstrap]')?.remove();
+    };
+    // Workspace tabs already retain live panes while their host is mounted.
+    // Only bridge the boundary where a project page replaces that host. Never
+    // replay pane HTML, controllers, or subscriptions from the page cache.
+    window.leaveProjectThreadForWorkspace = function (main) {
+        clearRefreshPreview?.();
+        if (!pending && !historySnapshot) activeURL = location.pathname + location.search;
+        const view = main.querySelector('#task-thread-view');
+        if (view && new URL(activeURL, location.href).pathname === '/tasks/' + encodeURIComponent(view.dataset.taskId)) save(main);
+        restoreSource(pending);
+        pending = null;
+        releaseHistorySnapshot();
+    };
+    function savePanePreview(host) {
+        if (!cache || host.dataset.paneCount !== '1') return;
+        const slot = host.querySelector('[data-task-pane-slot]:not([hidden])');
+        const view = slot?.querySelector('[data-task-thread-view]');
+        if (!view?.dataset.projectId || view.dataset.taskId !== slot.dataset.taskPaneSlot || invalidatedViews.has(view)) return;
+        const threadKey = cache.threadKey(view.dataset.projectId, view.dataset.taskId);
+        const id = 'pane:' + threadKey;
+        entries.delete(id);
+        const messages = view.querySelector('[data-chat-transcript]');
+        const preview = captureViewport(messages);
+        if (!preview) return;
+        const bounds = slot.getBoundingClientRect(), rect = messages.getBoundingClientRect();
+        preview.slotWidth = bounds.width;
+        preview.windowHeight = window.innerHeight;
+        preview.left = rect.left - bounds.left;
+        preview.top = rect.top - bounds.top;
+        entries.set(id, {threadKey, preview, html: '', sources: [], time: Date.now(), bytes: preview.bytes});
+        forgetExpired();
+    }
+    window.showTaskPanePreview = function (slot, ref) {
+        if (!cache) return;
+        const id = 'pane:' + cache.threadKey(ref.project_id, ref.task_id);
+        if (!entries.has(id)) return;
+        forgetExpired();
+        const snapshot = entries.get(id)?.preview;
+        if (!snapshot) return;
+        entries.delete(id);
+        const bounds = slot.getBoundingClientRect();
+        if (Math.abs(bounds.width - snapshot.slotWidth) > 1 || window.innerHeight !== snapshot.windowHeight) return;
+        const frame = document.createElement('div');
+        frame.inert = true;
+        frame.setAttribute('aria-hidden', 'true');
+        frame.setAttribute('data-task-pane-preview', '');
+        frame.style.cssText = 'position:relative;overflow:hidden;height:100%';
+        const preview = snapshot.root.cloneNode(true);
+        Object.assign(preview.style, {position:'absolute', overflow:'hidden', top:snapshot.top+'px', left:snapshot.left+'px',
+            width:snapshot.width+'px', height:snapshot.height+'px'});
+        frame.appendChild(preview);
+        const rail = snapshot.rail;
+        const ticks = rail?.ticks.cloneNode(true);
+        if (rail) {
+            const nav = document.createElement('nav');
+            nav.className = 'ov-prompt-navigation';
+            nav.dataset.rail = 'true';
+            Object.assign(nav.style, {position:'absolute', top:(snapshot.top + rail.top)+'px',
+                left:(snapshot.left + rail.left)+'px', width:rail.width+'px', height:rail.height+'px', bottom:'auto'});
+            nav.appendChild(ticks);
+            frame.appendChild(nav);
+        }
+        slot.replaceChildren(frame);
+        if (ticks) ticks.scrollTop = rail.scrollTop;
+        return {
+            paint: previewPaint(),
+            handoff() {
+                const messages = slot.querySelector('[data-chat-transcript][data-transcript-hydrating]');
+                if (messages && !slot.hidden && slot.parentElement?.dataset.paneCount === '1') {
+                    holdRefreshPreview(messages, null, snapshot, true);
+                }
+            }
+        };
     };
     function save(main) {
         const id = key(activeURL);
@@ -521,7 +606,9 @@
         if (!pending && !historySnapshot) activeURL = location.pathname + location.search;
         const url = detail.pathInfo?.finalRequestPath || detail.requestConfig.path;
         const id = key(url);
-        save(main);
+        const host = main.querySelector(':scope > [data-workspace-tab-host]');
+        if (host) savePanePreview(host);
+        else save(main);
         forgetExpired();
         const entry = id && entries.get(id);
         pending = { xhr: detail.xhr, url: url, threadKey: entry?.threadKey, cached: false, source: detail.elt, pushURL: detail.elt?.getAttribute('hx-push-url') ?? null };
@@ -546,7 +633,7 @@
             const messages = transcript(main)?.querySelector('[data-chat-transcript][data-transcript-hydrating]');
             if (entry.preview && messages) {
                 pending.preview = entry.preview;
-                holdRefreshPreview(messages, detail.xhr, entry.preview, true);
+                if (holdRefreshPreview(messages, detail.xhr, entry.preview, true)) detail.previewPaint = previewPaint();
             }
         } finally {
             restoringEntry = null;

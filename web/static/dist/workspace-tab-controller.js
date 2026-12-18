@@ -159,6 +159,7 @@
             }
             const main = document.getElementById('main-content');
             if (!hostElement?.isConnected) {
+                window.leaveProjectThreadForWorkspace?.(main);
                 // A cached DOM copy cannot restore the host's controllers or subscriptions.
                 mounting = true;
                 try { window.htmx.swap(main, '<div data-workspace-tab-host hx-history="false"></div>', {swapStyle: 'innerHTML', settleDelay: 0}); } finally { mounting = false; }
