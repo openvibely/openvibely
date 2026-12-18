@@ -39,9 +39,15 @@
             el.className = node.className;
             if (node.hasAttribute('style') && !/url\s*\(/i.test(node.style.cssText)) el.style.cssText = node.style.cssText;
             if (node.hasAttribute('aria-current')) el.setAttribute('aria-current', node.getAttribute('aria-current'));
+            if (node.matches('.stream-activity-summary[aria-expanded]')) el.setAttribute('aria-expanded', node.getAttribute('aria-expanded'));
             if (node.matches('details[open]')) el.open = true;
             bytes += 160 + 2 * (el.className.length + el.style.cssText.length);
-            if (node.hasAttribute('data-chat-virtual-owner')) {
+            if (node.matches('.tool-disclosure-caret') && node.querySelector(':scope > svg')) {
+                // Recreate only OV's fixed chevron. Never import arbitrary SVG into the preview.
+                el.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5l7 7-7 7"/></svg>';
+                nodes += 2;
+                bytes += 320;
+            } else if (node.hasAttribute('data-chat-virtual-owner')) {
                 // Absolute positions replace the potentially thousands of spacers.
                 const rect = node.getBoundingClientRect();
                 Object.assign(el.style, {position:'relative', height:rect.height+'px'});
@@ -71,11 +77,16 @@
             pinned: messages.scrollHeight - messages.scrollTop - messages.clientHeight < 3};
         const rail = messages.parentElement.querySelector(':scope > [data-prompt-navigation][data-rail="true"] .ov-prompt-rail');
         if (rail?.clientHeight) {
-            const rect = rail.getBoundingClientRect();
+            // Keep the same centering transform as the live rail. Flattening it
+            // to an absolute top can shift thin ticks by half a device pixel.
+            const rect = rail.parentElement.getBoundingClientRect();
             const ticks = copy(rail);
             if (ticks && nodes <= 1200 && bytes <= limit) {
+                // The scroll mask is driven by the live rail's scroll listener.
+                for (const edge of ['data-fade-top', 'data-fade-bottom']) ticks.toggleAttribute(edge, rail.hasAttribute(edge));
+                ticks.style.color = getComputedStyle(rail).color;
                 snapshot.rail = {ticks, top:rect.top - bounds.top, left:rect.left - bounds.left,
-                    height:rect.height, width:rect.width, scrollTop:rail.scrollTop};
+                    height:rect.height, width:rail.offsetWidth, scrollTop:rail.scrollTop};
                 snapshot.bytes = bytes;
             }
         }
@@ -146,7 +157,7 @@
         const savedRail = snapshot?.rail;
         if (savedRail || (nav?.checkVisibility({visibilityProperty: true}) && nav.dataset.rail === 'true' && rail)) {
             const rect = savedRail ? {top:bounds.top + savedRail.top, left:bounds.left + savedRail.left,
-                width:savedRail.width, height:savedRail.height} : rail.getBoundingClientRect();
+                height:savedRail.height} : nav.getBoundingClientRect();
             if (savedRail) {
                 railPreview = document.createElement('nav');
                 railPreview.className = 'ov-prompt-navigation';
@@ -162,9 +173,9 @@
                 node.removeAttribute('id'); node.removeAttribute('aria-describedby');
             });
             Object.assign(railPreview.style, {position: 'fixed', top: rect.top + 'px', left: rect.left + 'px',
-                bottom: 'auto', right: 'auto', width: rect.width + 'px', height: rect.height + 'px', zIndex: '25'});
+                bottom: 'auto', right: 'auto', width: (savedRail?.width ?? rail.offsetWidth) + 'px', height: rect.height + 'px', zIndex: '25'});
             const frozenRail = railPreview.querySelector('.ov-prompt-rail');
-            Object.assign(frozenRail.style, {top: '0', transform: 'none', pointerEvents: 'none'});
+            frozenRail.style.pointerEvents = 'none';
             document.body.appendChild(railPreview);
             frozenRail.scrollTop = savedRail?.scrollTop ?? rail.scrollTop;
         }

@@ -152,6 +152,7 @@ func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string
  };
  let recording=false,seenVisible=false,blink=false,stopped=false,unsafePreview=false,overlap=false,missingFade=false;
  const transcripts=new Set();
+ let missingCaret=false,railMismatch=false,expectedRail=null;
  let cachedFrames=0,blankFrames=0,missingText=false;
  function frame(){
   if(stopped)return;
@@ -175,6 +176,13 @@ func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string
     if(!visible)blankFrames++;
     if(preview?.hasAttribute('data-thread-cached-preview')){
      cachedFrames++;
+     const label=preview.querySelector('.stream-activity-summary');
+     if(label && (!label.querySelector('.tool-disclosure-caret svg path') || label.getAttribute('aria-expanded')!=='false'))missingCaret=true;
+     if(expectedRail){
+      const rail=document.querySelector('[data-thread-rail-preview] .ov-prompt-rail');
+      if(!rail || getComputedStyle(rail).maskImage!==expectedRail.mask || rail.scrollTop!==expectedRail.scroll ||
+         Math.abs(rail.getBoundingClientRect().top-expectedRail.top)>0.1)railMismatch=true;
+     }
      if(!preview.innerText.includes('Final answer'))missingText=true;
     }
    }
@@ -200,6 +208,8 @@ func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string
  requestAnimationFrame(frame);
  try {
   for(let i=0;i<3;i++){
+   const rail=messages().parentElement.querySelector('[data-prompt-navigation][data-rail=true] .ov-prompt-rail');
+   expectedRail=rail && {mask:getComputedStyle(rail).maskImage,scroll:rail.scrollTop,top:rail.getBoundingClientRect().top};
    await switchTo('two');
    seenVisible=false;railSeen=false;recording=true;transcripts.clear();
    await switchTo('one');recording=false;
@@ -215,6 +225,7 @@ func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string
   if(!trace.some(x=>x.visible))throw Error('No visible return frames');
   // A changed server transcript must still replace the cached snapshot.
   await switchTo('two');await fetch('/advance');seenVisible=false;railSeen=false;recording=true;await switchTo('one');recording=false;
+  if(missingCaret||railMismatch)throw Error('Preview lost presentation '+JSON.stringify({missingCaret,railMismatch}));
   if(blink)throw Error('Changed refresh flickered');
   if(overlap)throw Error('Live transcript overlapped refresh preview');
   if(missingFade)throw Error('Refresh preview lost header fade');
