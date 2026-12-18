@@ -958,10 +958,15 @@ templ ChatStreamingResumeInitScript() {
 					var streamOffset = parseInt(container.getAttribute('data-initial-byte-length') || '0', 10) || 0;
 					var streamTextEncoder = window.TextEncoder ? new TextEncoder() : null;
 					function utf8ByteLength(value) { return streamTextEncoder ? streamTextEncoder.encode(value || '').length : unescape(encodeURIComponent(value || '')).length; }
-					container.addEventListener('chat-output-prepend', function(event) {
-                        cumulativeContent = event.detail.text;
-                        persistResumeStreamState(!streamTerminalHandled);
-                    });
+					// A transcript refresh can reuse this node with a new stream offset.
+					if (container._onChatOutputPrepend) {
+						container.removeEventListener('chat-output-prepend', container._onChatOutputPrepend);
+					}
+					container._onChatOutputPrepend = function(event) {
+						cumulativeContent = event.detail.text;
+						persistResumeStreamState(!streamTerminalHandled);
+					};
+					container.addEventListener('chat-output-prepend', container._onChatOutputPrepend);
                     function persistResumeStreamState(active) {
 						container.setAttribute('data-raw-content', cumulativeContent);
 						container.setAttribute('data-initial-byte-length', String(streamOffset));

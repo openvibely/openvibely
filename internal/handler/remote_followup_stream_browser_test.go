@@ -129,6 +129,19 @@ func TestRemoteFollowupStreamBrowser(t *testing.T) {
  await wait(()=>thread()?.textContent.includes('Second turn')&&streaming());
  await call('chunk?id='+encodeURIComponent(id));
  await wait(()=>thread()?.textContent.includes('second reply streaming'));
+ // Reuse the live reply as a transcript refresh does. Prepending older output
+ // must persist the current offset exactly once, without a stale listener.
+ const reply=thread().querySelector('[data-streaming-resume="true"]');
+ window.openVibelyThreadController.detachWithin(reply);
+ window._initThreadStreaming();
+ const offset=reply.dataset.initialByteLength;
+ const writes=new MutationObserver(()=>{});
+ writes.observe(reply,{attributeFilter:['data-initial-byte-length']});
+ const text='older output '+reply.dataset.rawContent;
+ reply.dispatchEvent(new CustomEvent('chat-output-prepend',{detail:{text}}));
+ const count=writes.takeRecords().length;
+ writes.disconnect();
+ if(count!==1||reply.dataset.initialByteLength!==offset||reply.dataset.rawContent!==text)throw Error('Unexpected prepend state after reconnect, offset writes='+count);
  return 'pass';
 })().catch(String).then(body=>fetch('/browser-result',{method:'POST',body}));
 </script>`, remoteid.ID(sid, task.ID), projectID))
