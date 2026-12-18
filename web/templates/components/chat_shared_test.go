@@ -40,7 +40,7 @@ func TestChatRenderingPathsUseBaseSafeMarkdownRenderer(t *testing.T) {
 		t.Fatalf("render ChatAutoScrollScript: %v", err)
 	}
 	content := buf.String()
-	if strings.Contains(content, "function addInlineRanges(start, end)") || strings.Contains(content, "window.isInsideCode = function") {
+	if strings.Contains(content, "function addInlineRanges(start, end)") || strings.Contains(content, "window.isInsideCodeRanges = function") {
 		t.Fatal("Chat streaming script must not redefine the base Markdown code-range helpers")
 	}
 	if strings.Count(content, "innerHTML = window.renderChatMarkdown(") != 3 {
@@ -3126,7 +3126,7 @@ func TestSharedTaskResultLinkConversionAvailableOnDirectTaskThreadLoad(t *testin
 	for _, snippet := range []string{
 		"var encodedTaskId = encodeURIComponent(taskId.trim())",
 		"link.href = window.chatTaskResultURL(encodedTaskId, '?from=chat')",
-		"if (inCode && !inToolOutput) continue", "(inToolOutput || inMarkdownFallback) && window.isInsideCode",
+		"if (inCode && !inToolOutput) continue", "(inToolOutput || inMarkdownFallback) && window.isInsideCodeRanges",
 		"window.convertTaskLinksInMessage(bubble)",
 		"window.convertTaskEditLinksInMessage(bubble)",
 	} {
@@ -3322,7 +3322,7 @@ func TestSharedTaskResultLinkConversionGeneratedParity(t *testing.T) {
 		"var encodedTaskId = encodeURIComponent(taskId.trim())",
 		"if (inCode && !inToolOutput) continue",
 		`textNode.parentElement.closest('[data-chat-markdown-fallback=\"true\"]')`,
-		"(inToolOutput || inMarkdownFallback) && window.isInsideCode",
+		"(inToolOutput || inMarkdownFallback) && window.isInsideCodeRanges",
 		"if (!m[3] || !m[3].trim()) continue;",
 		`container.closest('[data-execution-pair=\"true\"][data-exec-id]')`,
 		`window.isInsideCodeRanges(ranges, m.index, m.index + m[0].length)`,
@@ -3587,7 +3587,7 @@ func TestCleanTranscriptControls_PreservesCodeExamples(t *testing.T) {
 	}
 	bubbleCleaner := content[bubbleStart:bubbleEnd]
 	rendererStart := strings.Index(content, "// Persistent stores survive streaming rerenders")
-	rendererEnd := strings.Index(content, "// window.codeRanges and window.isInsideCode are installed by the base layout")
+	rendererEnd := strings.Index(content, "// The conversation renderer provides window.codeRanges and window.isInsideCodeRanges.")
 	if rendererStart == -1 || rendererEnd == -1 || rendererEnd <= rendererStart {
 		t.Fatal("rendered script must define shared streaming rendering")
 	}
@@ -3777,7 +3777,6 @@ func TestTranscriptCodeProtectionGeneratedParity(t *testing.T) {
 		"addInlineRanges(plainStart, lineStart)",
 		"addInlineRanges(plainStart, text.length)",
 		"/^[ \\\\t]*$/.test(line.substring(runEnd))",
-		"window.isInsideCode = function(text, start, end)",
 		"window.isInsideCodeRanges = function(ranges, start, end)",
 		"window.stripOutsideCode = function(text, pattern, ranges)",
 		"window.dedupTaskSummaries = function(text)",
@@ -3794,7 +3793,7 @@ func TestTranscriptCodeProtectionGeneratedParity(t *testing.T) {
 			t.Fatalf("generated shared template missing code-protection snippet %q", snippet)
 		}
 	}
-	if strings.Contains(string(generated), "function addInlineRanges(start, end)") || strings.Contains(string(generated), "window.isInsideCode = function") {
+	if strings.Contains(string(generated), "function addInlineRanges(start, end)") || strings.Contains(string(generated), "window.isInsideCodeRanges = function") {
 		t.Fatal("generated Chat component must use the base layout's shared Markdown helpers instead of defining duplicates")
 	}
 	if strings.Count(content, "window.codeRanges(textBuffer, true)") != 2 {
@@ -3905,7 +3904,7 @@ func TestRenderStreamingContent_RemovesWhitespacePreWrap(t *testing.T) {
 	if rendererStart == -1 {
 		t.Fatal("renderStreamingContent definition is missing")
 	}
-	rendererEnd := strings.Index(content[rendererStart:], "// window.codeRanges and window.isInsideCode are installed by the base layout")
+	rendererEnd := strings.Index(content[rendererStart:], "// The conversation renderer provides window.codeRanges and window.isInsideCodeRanges.")
 	if rendererEnd == -1 {
 		t.Fatal("renderStreamingContent definition end is missing")
 	}

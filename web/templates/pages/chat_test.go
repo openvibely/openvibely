@@ -38,7 +38,7 @@ func TestChatContent_IncludesSharedTaskResultConverters(t *testing.T) {
 	if count := strings.Count(content, "if (inCode && !inToolOutput) continue"); count != 2 {
 		t.Fatalf("global Chat shared converters must preserve ordinary code while allowing code-aware raw tool-output conversion, got %d guards", count)
 	}
-	if count := strings.Count(content, "(inToolOutput || inMarkdownFallback) && window.isInsideCode"); count != 2 {
+	if count := strings.Count(content, "(inToolOutput || inMarkdownFallback) && window.isInsideCodeRanges"); count != 2 {
 		t.Fatalf("global Chat fallback hydration must keep coded task-result examples inert, got %d raw-range guards", count)
 	}
 	for _, marker := range []string{"[TASK_ID:coded/create]", "[TASK_EDITED:coded/edit]", "[TASK_ID:later/create]", "[TASK_EDITED:later/edit]", "[TASK_ID:escaped/create]", "[TASK_EDITED:escaped/edit]", "[TASK_ID:unicode/create]", "[TASK_EDITED:unicode/edit]", "[TASK_ID:bare-cr/create]", "[TASK_EDITED:bare-cr/edit]", "`[Tool grep_search done]coded[/Tool]`", "[Tool grep_search done]actual[/Tool]"} {
