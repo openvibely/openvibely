@@ -366,7 +366,7 @@ func (h *Handler) selectChangesLocalTarget(ctx context.Context, task *models.Tas
 	if task.Status == models.StatusRunning || task.MergeStatus == models.MergeStatusConflict {
 		return fmt.Errorf("task cannot select a merge target while running or resolving conflicts")
 	}
-	if target == task.WorktreeBranch {
+	if models.IsSelfTarget(task.WorktreeBranch, target) {
 		return fmt.Errorf("target cannot be the task branch")
 	}
 	prefs := changesActionPreferences{Mode: "local", Method: "merge", LocalBranch: target}

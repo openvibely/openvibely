@@ -176,7 +176,7 @@ func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Proj
 	if opts.Base == "" {
 		opts.Base = GetDefaultBranchContext(ctx, p.RepoPath)
 	}
-	if opts.Base == "" || opts.Base == t.WorktreeBranch || models.ValidateGitTarget(opts.Base) != nil {
+	if opts.Base == "" || models.IsSelfTarget(t.WorktreeBranch, opts.Base) || models.ValidateGitTarget(opts.Base) != nil {
 		return errors.New("Select a valid target branch.")
 	}
 	stat, err := defaultRunGit(ctx, dir, nil, "diff", "--shortstat", "refs/heads/"+opts.Base+"...HEAD", "--")

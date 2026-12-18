@@ -15,7 +15,11 @@ func TestTaskDetailPropertyIsScopedAndPreservesOtherFields(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	p := createProject(t, h, "Details")
 	other := createProject(t, h, "Other")
-	task := createTask(t, h, p.ID, "Task", func(task *models.Task) { task.Status = models.StatusRunning; task.Category = models.CategoryActive })
+	task := createTask(t, h, p.ID, "Task", func(task *models.Task) {
+		task.Status = models.StatusRunning
+		task.Category = models.CategoryActive
+		task.WorktreeBranch = "task/example"
+	})
 	options, err := h.llmConfigRepo.ListBadgeOptions(context.Background())
 	if err != nil || len(options) == 0 {
 		t.Fatalf("fixture models: %v", err)
@@ -31,6 +35,8 @@ func TestTaskDetailPropertyIsScopedAndPreservesOtherFields(t *testing.T) {
 		{"git_auto_action", "draft", p.ID, 400},
 		{"git_auto_action", "off", other.ID, 404},
 		{"merge_target_branch", "../invalid", p.ID, 400},
+		{"merge_target_branch", "task/example", p.ID, 400},
+		{"merge_target_branch", "refs/heads/task/example", p.ID, 400},
 		{"auto_merge", "true", p.ID, 200},
 		{"auto_merge_on_goal_achieved", "true", p.ID, 200},
 		{"auto_merge", "false", p.ID, 200},

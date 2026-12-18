@@ -42,7 +42,7 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		task := &models.Task{ID: "details-task", ProjectID: project.ID, Title: "Task", Prompt: "Original prompt", Status: models.StatusCompleted, Category: models.CategoryCompleted, Tag: models.TaskTag(tag.Load().(string)), Priority: int(priority.Load()), AutoMerge: autoMerge.Load()}
+		task := &models.Task{ID: "details-task", ProjectID: project.ID, Title: "Task", Prompt: "Original prompt", Status: models.StatusCompleted, Category: models.CategoryCompleted, Tag: models.TaskTag(tag.Load().(string)), Priority: int(priority.Load()), AutoMerge: autoMerge.Load(), WorktreeBranch: "task/example"}
 		var component templ.Component
 		switch r.URL.Path {
 		case "/events/ws":
@@ -83,6 +83,11 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 				return
 			}
 			component = components.BreadcrumbSelectorResults("Task", "", []models.BreadcrumbSelectorItem{{ID: "t1", Name: "Tab expansion"}}, false, false, project.ID)
+		case "/api/tasks/git-branches":
+			fmt.Fprint(w, `["task/example","release"]`)
+			return
+		case "/tasks/details-task/worktree":
+			component = WorktreeInfoPanel(task, nil)
 		case "/tasks/details-task/detail-status":
 			component = TaskDetailMetrics(task, models.TaskExecutionMetrics{}, agents, "")
 		case "/tasks/details-task/details/property":
@@ -344,6 +349,11 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 			b.waitFor("git action saved", `document.querySelector('[data-detail-property="git_auto_action"]').dataset.value`, action)
 			if autoMerge.Load() != (action == "merge") {
 				t.Fatal("Git action was not saved")
+			}
+			if action == "merge" {
+				b.evaluate(`document.querySelector('[data-detail-property="merge_target_branch"]').click();'open'`)
+				b.waitFor("exclude task branch", `Array.from(document.querySelectorAll('[data-options="merge_target_branch"] button'), item=>item.dataset.value).join(',')`, ",release")
+				b.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));'close'`)
 			}
 		}
 

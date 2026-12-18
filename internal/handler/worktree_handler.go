@@ -205,6 +205,9 @@ var actAutoMerge = defineAction("task.automerge", func(h *Handler, ctx context.C
 	if a.TargetBranch == "" {
 		a.TargetBranch = task.MergeTargetBranch
 	}
+	if models.IsSelfTarget(task.WorktreeBranch, a.TargetBranch) {
+		return nil, statusErr(http.StatusBadRequest, "target cannot be the task branch")
+	}
 	if err := h.taskRepo.UpdateAutoMergeSettings(ctx, a.TaskID, a.AutoMerge, a.OnGoalAchieved, a.TargetBranch); err != nil {
 		applog.Infof("[handler] UpdateTaskAutoMerge error: %v", err)
 		return nil, err

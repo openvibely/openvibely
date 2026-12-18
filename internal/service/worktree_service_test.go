@@ -6393,7 +6393,7 @@ func TestIsBranchDivergedFromTargetRequiresUniqueCommitsOnBothSides(t *testing.T
 }
 
 func TestCleanupMergedWorktreesDoesNotInventMerge(t *testing.T) {
-	for _, scenario := range []string{"unchanged", "synced main", "app merged", "missing branch", "missing history", "unmerged changes", "followup changes"} {
+	for _, scenario := range []string{"unchanged", "synced main", "app merged", "missing branch", "missing history", "unmerged changes", "followup changes", "self target"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := context.Background()
 			storeEnv := teststores.New(t)
@@ -6448,7 +6448,13 @@ func TestCleanupMergedWorktreesDoesNotInventMerge(t *testing.T) {
 				}
 				git("merge", "--ff-only", branch)
 			}
-			if scenario == "unmerged changes" || scenario == "followup changes" {
+			if scenario == "self target" {
+				// Simulate an invalid target saved before validation was added.
+				if err := tasks.UpdateMergeTargetBranch(ctx, task.ID, branch); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario == "unmerged changes" || scenario == "followup changes" || scenario == "self target" {
 				if err := os.WriteFile(filepath.Join(path, "new.txt"), []byte("new"), 0644); err != nil {
 					t.Fatal(err)
 				}
