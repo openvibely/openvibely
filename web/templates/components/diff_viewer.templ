@@ -1131,7 +1131,7 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, 
 
 			function refreshReviewComments(taskId) {
 				if (!taskId) return Promise.resolve();
-				var viewer = document.getElementById('diff-viewer');
+				// Only apply the response if this pane still owns the same review state.
 				var previous = viewer?._diffReviewComments;
 				return fetch(taskReviewURL(taskId), {
 					headers: { 'HX-Request': 'true' }
