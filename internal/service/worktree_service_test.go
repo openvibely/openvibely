@@ -2875,6 +2875,44 @@ func TestMergeBranch_ReturnsErrorWhenAutoCommitFails(t *testing.T) {
 	}
 }
 
+func TestMergeBranch_MissingTargetDoesNotRestoreMatchingFile(t *testing.T) {
+	ctx := t.Context()
+	db := teststores.New(t).Stores
+	ws := NewWorktreeService(db.Tasks, db.Projects, db.Settings)
+	repo := createTestGitRepo(t)
+	original := GetCurrentBranch(repo)
+	writeAndCommitTestFile(t, repo, "release", "original", "Add release file")
+	runGitTest(t, repo, "branch", "release")
+	task := &models.Task{ProjectID: "default", Title: "Missing target", Category: models.CategoryActive, Status: models.StatusCompleted, MergeTargetBranch: "release"}
+	if err := db.Tasks.Create(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	dir, branch, err := ws.SetupWorktree(ctx, task, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task.WorktreePath, task.WorktreeBranch = dir, branch
+	writeAndCommitTestFile(t, dir, "feature.txt", "change", "Add feature")
+	runGitTest(t, repo, "branch", "-d", "release")
+	file := filepath.Join(repo, "release")
+	if err := os.WriteFile(file, []byte("local edits"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	before := string(runGitTest(t, repo, "rev-parse", "HEAD"))
+	if _, err := ws.MergeBranch(ctx, task, repo, "merge"); err == nil {
+		t.Error("merge succeeded despite missing target branch")
+	}
+	if GetCurrentBranch(repo) != original || string(runGitTest(t, repo, "rev-parse", "HEAD")) != before {
+		t.Error("merge changed the current branch or its tip")
+	}
+	if data, err := os.ReadFile(file); err != nil || string(data) != "local edits" {
+		t.Errorf("local edits lost: %q, %v", data, err)
+	}
+	if saved, err := db.Tasks.GetByID(ctx, task.ID); err != nil || saved == nil || saved.MergeStatus != models.MergeStatusFailed {
+		t.Errorf("expected failed merge status, got %+v, %v", saved, err)
+	}
+}
+
 func TestMergeBranch_UnrelatedDirtyTargetFileCanMerge(t *testing.T) {
 	storeEnv := teststores.New(t)
 	taskRepo := storeEnv.Stores.Tasks

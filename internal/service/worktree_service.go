@@ -1387,6 +1387,13 @@ func (ws *WorktreeService) mergeBranchLocked(ctx context.Context, task *models.T
 		return nil, fmt.Errorf("target cannot be the task branch")
 	}
 
+	// Require a local branch before changing either checkout. A target can disappear after selection.
+	if _, err := defaultRunGit(ctx, repoDir, nil, "show-ref", "--verify", "--quiet", "refs/heads/"+targetBranch); err != nil {
+		_ = ws.taskRepo.UpdateMergeStatus(ctx, task.ID, models.MergeStatusFailed)
+		msg := fmt.Sprintf("cannot verify local target branch %q", targetBranch)
+		return &MergeResult{ErrorMessage: msg}, fmt.Errorf("%s: %w", msg, err)
+	}
+
 	// First, commit any uncommitted changes in the worktree for merge modes
 	// that create a merge/squash commit. Fast-forward task-worktree merges must
 	// reject dirty worktrees so the rebase and ref update operate on committed
@@ -1430,8 +1437,8 @@ func (ws *WorktreeService) mergeBranchLocked(ctx context.Context, task *models.T
 		}
 	}
 
-	// Checkout target branch in the main repo
-	checkoutCmd := exec.Command("git", "checkout", targetBranch)
+	// Never interpret a vanished branch as a path or create it from a remote.
+	checkoutCmd := exec.CommandContext(ctx, "git", "switch", "--no-guess", "--", targetBranch)
 	checkoutCmd.Dir = repoDir
 	if out, err := checkoutCmd.CombinedOutput(); err != nil {
 		_ = ws.taskRepo.UpdateMergeStatus(ctx, task.ID, models.MergeStatusFailed)
