@@ -97,8 +97,8 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 			} else if r.FormValue("field") == "priority" {
 				priority.Store(4)
 				task.Priority = 4
-			} else if r.FormValue("field") == "auto_merge" {
-				autoMerge.Store(r.FormValue("value") == "true")
+			} else if r.FormValue("field") == "git_auto_action" {
+				autoMerge.Store(r.FormValue("value") == "merge")
 				task.AutoMerge = autoMerge.Load()
 				component = TaskAutoMergePanel(task)
 			} else if r.FormValue("field") == "prompt" {
@@ -327,28 +327,30 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		result := b.evaluateAwait(`(async()=>{
  const originalFetch=window.fetch,originalToast=window.showToast;const toasts=[];
  window.fetch=async()=>new Response(JSON.stringify({message:'Editor access required'}),{status:403,headers:{'X-OpenVibely-Permission-Denied':'true'}});window.showToast=m=>toasts.push(m);
- const toggle=document.querySelector('#task-auto-merge-panel input[name="auto_merge"]'),checked=toggle.checked;toggle.click();
- for(let i=0;i<100&&toggle.disabled;i++)await new Promise(r=>setTimeout(r,10));
- if(toggle.checked!==checked||document.querySelector('[data-auto-merge-error]').textContent)return 'toggle changed';
+ const row=document.querySelector('[data-detail-property="git_auto_action"]'),value=row.dataset.value;row.click();
+ const option=document.querySelector('[data-options="git_auto_action"] [data-value="merge"]');option.click();
+ for(let i=0;i<100&&option.disabled;i++)await new Promise(r=>setTimeout(r,10));
+ if(row.dataset.value!==value)return 'action changed';
+ document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
  document.querySelector('[data-detail-editor="prompt"]').click();const dialog=document.getElementById('task-detail-text-editor');dialog.querySelector('textarea').value='Keep draft';dialog.querySelector('[type="submit"]').click();
  for(let i=0;i<100&&dialog.querySelector('[type="submit"]').disabled;i++)await new Promise(r=>setTimeout(r,10));
  const ok=toasts.length===2&&toasts.every(m=>m==='Editor access required')&&dialog.open&&dialog.querySelector('textarea').value==='Keep draft'&&!dialog.querySelector('[data-editor-error]').textContent;
- dialog.close();window.fetch=originalFetch;window.showToast=originalToast;return ok?'ok':'editor changed';})()`)
+ dialog.close();window.fetch=originalFetch;window.showToast=originalToast;return ok?'ok':JSON.stringify({toasts,open:dialog.open,draft:dialog.querySelector('textarea').value});})()`)
 		if result != "ok" {
 			t.Fatal(result)
 		}
-		b.click(`#task-auto-merge-panel input[name="auto_merge"]`)
-		b.waitFor("auto merge saved and directly visible", `String(document.querySelector('#task-auto-merge-panel').tagName === 'SECTION' && document.querySelector('#task-auto-merge-panel input[name="auto_merge"]').hasAttribute("checked") && !document.querySelector('#task-auto-merge-panel input').disabled)`, "true")
-		if !autoMerge.Load() {
-			t.Fatal("auto merge switch was not saved")
+		for _, action := range []string{"merge", "off"} {
+			b.evaluate(`document.querySelector('[data-detail-property="git_auto_action"]').click();document.querySelector('[data-options="git_auto_action"] [data-value="` + action + `"]').click();'select'`)
+			b.waitFor("git action saved", `document.querySelector('[data-detail-property="git_auto_action"]').dataset.value`, action)
+			if autoMerge.Load() != (action == "merge") {
+				t.Fatal("Git action was not saved")
+			}
 		}
-		b.click(`#task-auto-merge-panel input[name="auto_merge"]`)
-		b.waitFor("auto merge disabled", `String(!document.querySelector('#task-auto-merge-panel input[name="auto_merge"]').hasAttribute("checked") && !document.querySelector('#task-auto-merge-panel input').disabled)`, "true")
 
 		for _, width := range []int{340, 420, 720} {
 			b.evaluate(fmt.Sprintf(`document.getElementById('task-detail-content').style.setProperty('--side-panel-width','%dpx'); document.querySelector('#task-detail-view [data-property-label]').textContent='long-model-name-'.repeat(30); 'sized'`, width))
 
-			b.waitFor("Details fits horizontally", `(function(){return String(['task-details-panel','task-inspector-body','tab-details','task-detail-view'].every(function(id){var el=document.getElementById(id);return el.scrollWidth<=el.clientWidth}) && Array.from(document.querySelectorAll('#task-detail-view .task-property-row')).every(function(row){var r=row.getBoundingClientRect(),v=document.getElementById('task-detail-view').getBoundingClientRect();return r.left>=v.left && r.right<=v.right}))})()`, "true")
+			b.waitFor("Details fits horizontally", `(function(){return String(['task-details-panel','task-inspector-body','tab-details','task-detail-view'].every(function(id){var el=document.getElementById(id);return el.scrollWidth<=el.clientWidth}) && Array.from(document.querySelectorAll('#task-detail-view .task-property-row')).every(function(row){if(row.closest('[hidden]'))return true;var r=row.getBoundingClientRect(),v=document.getElementById('task-detail-view').getBoundingClientRect();return r.left>=v.left && r.right<=v.right}))})()`, "true")
 		}
 		b.evaluate(`var content=document.getElementById('task-detail-view'),filler=document.createElement('div'); filler.style.height='2000px'; content.appendChild(filler); content.scrollTop=content.scrollHeight; 'scrolled'`)
 		assertFooter()
@@ -523,6 +525,11 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 	var unexpected atomic.Int32
 	var sends atomic.Int32
 	server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/tasks/git-branches" {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `["main","release"]`)
+			return
+		}
 		if r.URL.Path == "/tasks/sidebar" {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -627,6 +634,23 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 		b.waitFor("new workspace navigation", `location.pathname+':'+String(Boolean(document.querySelector('#task-detail-content textarea[name="message"]')))`, "/tasks/new:true")
 		b.waitFor("no creation dialog", `String(document.querySelector('dialog[open]')===null)`, "true")
 		b.waitFor("initial composer settled", `String(!document.querySelector('.htmx-settling, .htmx-swapping, .htmx-request'))`, "true")
+		for _, choice := range []string{"merge", "create_pr", "off"} {
+			button := choice
+			if choice == "off" {
+				button = "create_pr"
+			}
+			b.click(`[data-quick-git="` + button + `"]`)
+			b.waitFor("composer and Git settings agree", `String(new FormData(document.querySelector('#task-thread-form')).get('git_auto_action')==='`+choice+`' && document.querySelector('[data-detail-property="git_auto_action"]').dataset.value==='`+choice+`' && [...document.querySelectorAll('[data-quick-git]')].every(el=>el.getAttribute('aria-pressed')===String(el.dataset.quickGit==='`+choice+`')))`, "true")
+		}
+		b.click(`[data-quick-git="create_pr"]`)
+		for _, field := range []struct{ name, value string }{{"git_auto_trigger", "goal_achieved"}, {"merge_target_branch", "release"}} {
+			b.evaluate(`document.querySelector('[data-detail-property="` + field.name + `"]').click();'open'`)
+			option := `[data-options="` + field.name + `"] [data-value="` + field.value + `"]`
+			b.waitFor("Git option available", `String(!!document.querySelector('`+option+`')?.getClientRects().length)`, "true")
+			b.evaluate(`document.querySelector('` + option + `').click();'choose'`)
+			b.waitFor("Git selection submitted", `new FormData(document.querySelector('#task-thread-form')).get('`+field.name+`')`, field.value)
+		}
+		b.click(`[data-quick-git="create_pr"]`)
 		b.waitFor("restored draft shows the task badge", `document.querySelector('#task-thread-form .ov-mention-editor [data-task-mention="t1"]')?.textContent || ''`, "One")
 		b.waitFor("restored draft keeps the task reference", `document.getElementById('task-message-input').value`, "Review [One](ov://task/t1)")
 		b.evaluate(`var draftInput=document.getElementById('task-message-input'); draftInput.value=''; draftInput.dispatchEvent(new Event('input',{bubbles:true})); 'reset'`)

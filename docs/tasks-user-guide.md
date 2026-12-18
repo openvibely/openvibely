@@ -45,7 +45,13 @@ Open **Settings → Appearance** to choose a floating or unified task list, atta
 
 You can configure a schedule before the first send. Existing tasks open directly to their thread, where follow-ups continue the same work.
 
-Optional: enable `Auto-merge to target branch on successful completion` to merge after a successful task run, or independently enable `Auto-merge to target branch when goal is achieved` to merge only when the stored Task Goal reaches `achieved`. Both options are off by default.
+The **Auto-merge** and **Auto-PR** buttons below the composer are off by default. Click either to enable it, click again to disable it, or select the other to switch actions. In **Details → Git**, choose a trigger and target branch. **Successful completion** runs after a successful execution. **Goal achieved** waits for the stored goal to be achieved. A task without a goal cannot fire that trigger.
+
+**Auto-merge** integrates the task branch into the local target. **Create PR** publishes to GitHub and opens a ready-for-review pull request. Check the configured GitHub account and select a local target branch that also exists on GitHub. Follow-ups update the same open PR. A closed PR or a different base requires manual attention. Publication errors appear under Git with a **Retry** button. Git status shows the local merge state. Task status reports execution separately.
+
+Git automation requires project management permission. Swarms apply it to the parent after integration. Existing automation workflows keep control of their Git operations. Moving a task to another project resets its Git settings.
+
+The task creation and edit APIs and tools accept `git_auto_action` (`off`, `merge`, `create_pr`), `git_auto_trigger` (`completion`, `goal_achieved`) and `merge_target_branch`. The legacy `auto_merge` and `auto_merge_on_goal_achieved` fields remain supported. If both were enabled, successful completion takes precedence.
 
 ## Using a Task Computer
 
@@ -153,7 +159,7 @@ Use the searchable model picker in the composer to choose a model, save favorite
 
 A Task Goal is a persistent objective that the built-in Goal Agent evaluates after each execution turn. When a goal is set, the agent automatically queues continuation follow-ups until the objective is achieved, blocked, or cleared — without manual follow-up messages.
 
-Set or edit a goal from the task's Details panel. The goal panel shows the objective, current status (`active`, `paused`, `achieved`, `blocked`, `cleared`, `failed`), the agent's last evaluation reason, and when it was last checked. Clear the objective text and save to remove the goal. The separate `Auto-merge to target branch when goal is achieved` option uses the same guarded worktree merge flow when the Goal Agent marks the stored goal achieved; paused, blocked, cleared, and failed goals do not trigger it.
+Open **Details → Task → Goal** to edit the objective. Clear the text and save to remove it. Paused, blocked, cleared and failed goals do not trigger Git actions.
 
 In Chat Orchestrate mode, you can create a task and set a goal on it in the same turn using `set_task_goal`.
 

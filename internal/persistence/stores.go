@@ -741,6 +741,8 @@ type TaskStore interface {
 	UpdateAgentDefinition(ctx context.Context, taskID string, agentDefinitionID *string) error
 	UpdateAgentID(ctx context.Context, id string, agentID string) error
 	UpdateMergeTargetBranch(ctx context.Context, id, targetBranch string) error
+	CompleteManagedGitRun(ctx context.Context, id, executionID string) error
+	FinishGitPublication(ctx context.Context, id, run, message string) error
 	UpdateAutoMerge(ctx context.Context, id string, autoMerge bool, targetBranch string) error
 	UpdateAutoMergeSettings(ctx context.Context, id string, autoMerge bool, autoMergeOnGoalAchieved *bool, targetBranch string) error
 	UpdateCategory(ctx context.Context, id string, category models.TaskCategory) error

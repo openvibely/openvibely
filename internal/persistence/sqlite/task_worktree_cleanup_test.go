@@ -12,7 +12,7 @@ import (
 )
 
 func TestTaskRepoListWithWorktreesUsesCleanupProjection(t *testing.T) {
-	if got, want := worktreeCleanupTaskSelectColumns, "id, project_id, status, worktree_path, worktree_branch, auto_merge_on_goal_achieved, merge_target_branch, merge_status"; got != want {
+	if got, want := worktreeCleanupTaskSelectColumns, "id, project_id, status, worktree_path, worktree_branch, auto_merge_on_goal_achieved, git_auto_action, git_auto_trigger, git_auto_run, git_auto_error, merge_target_branch, merge_status"; got != want {
 		t.Fatalf("cleanup projection changed: got %q, want %q", got, want)
 	}
 

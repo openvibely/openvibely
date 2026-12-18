@@ -117,7 +117,7 @@ var writeMethods = map[string][]string{
 		"ReserveCalendarPlanner", "ResetOrphanedRunning", "RestoreBoardState", "SetActiveMergeConflictOwner",
 		"SetModelEffort", "SetModelOverrides", "SetModelServiceTier", "SetPendingIfNotRunningOrQueued",
 		"SetPendingIfNotRunningOrQueuedForEnabledSchedule", "TaskModelSettings", "Update", "UpdateAgentDefinition",
-		"UpdateAgentID", "UpdateAutoMerge", "UpdateAutoMergeSettings", "UpdateCategory", "UpdateDetailProperty",
+		"CompleteManagedGitRun", "FinishGitPublication", "UpdateAgentID", "UpdateAutoMerge", "UpdateAutoMergeSettings", "UpdateCategory", "UpdateDetailProperty",
 		"UpdateDiscordOrigin", "UpdateEmailOrigin", "UpdateGeneratedTitle", "UpdateMergeStatus",
 		"UpdateMergeTargetBranch", "UpdatePreservingTitle", "UpdateSlackOrigin", "UpdateStatus", "UpdateSwarmFields",
 		"UpdateTelegramOrigin", "UpdateWorktreeInfo", "UpdateXOrigin", "UpdateXOriginInTx",

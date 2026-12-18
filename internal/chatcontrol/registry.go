@@ -208,6 +208,8 @@ var createTaskParams = &toolschema.Schema{
 		},
 		"chain": chainSchemaProperties,
 
+		"git_auto_action":  {Type: "string", Enum: []any{"off", "merge", "create_pr"}, Description: "Automatic Git action. Defaults to off. Use instead of legacy auto_merge flags."},
+		"git_auto_trigger": {Type: "string", Enum: []any{"completion", "goal_achieved"}, Description: "Run the Git action on successful completion (default) or goal achievement."},
 		"auto_merge": {
 			Type:        "boolean",
 			Description: "Auto-merge to the target branch on successful execution completion.",
@@ -510,6 +512,8 @@ var createSwarmTaskParams = &toolschema.Schema{
 			Type:        "boolean",
 			Description: "Whether the swarm should create and run a merger stage. Defaults to true.",
 		},
+		"git_auto_action":  {Type: "string", Enum: []any{"off", "merge", "create_pr"}, Description: "Automatic Git action. Defaults to off. Use instead of legacy auto_merge flags."},
+		"git_auto_trigger": {Type: "string", Enum: []any{"completion", "goal_achieved"}, Description: "Run the Git action on successful completion (default) or goal achievement."},
 		"auto_merge": {
 			Type:        "boolean",
 			Description: "Auto-merge the swarm task branch on successful completion.",
@@ -598,6 +602,8 @@ var editTaskParams = &toolschema.Schema{
 		},
 		"chain": chainSchemaProperties,
 
+		"git_auto_action":  {Type: "string", Enum: []any{"off", "merge", "create_pr"}, Description: "Automatic Git action. Defaults to off. Use instead of legacy auto_merge flags."},
+		"git_auto_trigger": {Type: "string", Enum: []any{"completion", "goal_achieved"}, Description: "Run the Git action on successful completion (default) or goal achievement."},
 		"auto_merge": {
 			Type:        "boolean",
 			Description: "Set the successful-completion auto-merge option.",

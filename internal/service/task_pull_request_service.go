@@ -55,6 +55,8 @@ type OpenTaskPullRequestOptions struct {
 	// RequireExistingOpenPR limits startup reconciliation to this PR number.
 	// It must never create or adopt a replacement when the PR was closed.
 	RequireExistingOpenPR int
+	// An automatic retry can discover a published PR before its local record was saved.
+	preserveExistingBody bool
 }
 
 type OpenTaskPullRequestResult struct {
@@ -390,6 +392,9 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		if err := ValidateTaskPullRequestLiveState(project, task, headRepo, livePR); err != nil {
 			return nil, fmt.Errorf("startup reconciliation pull request #%d is unavailable: %w", opts.RequireExistingOpenPR, err)
 		}
+		if opts.Base != "" && livePR.BaseRef != "" && opts.Base != livePR.BaseRef {
+			return nil, fmt.Errorf("linked pull request target has changed")
+		}
 		validatedExistingPR = livePR
 	}
 
@@ -659,6 +664,9 @@ func qualifyIssueClosingReferences(body string, opts OpenTaskPullRequestOptions)
 }
 
 func reusedPullRequestBody(existingBody, defaultBody string, previousIssueNumber *int, opts OpenTaskPullRequestOptions) (string, bool) {
+	if opts.preserveExistingBody {
+		return "", false
+	}
 	if body := strings.TrimSpace(opts.Body); body != "" {
 		return qualifyIssueClosingReferences(body, opts), true
 	}

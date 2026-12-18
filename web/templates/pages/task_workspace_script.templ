@@ -394,23 +394,6 @@ templ TaskWorkspaceScript() {
                 }, {once:true, signal:signal});
             }
         });
-        function updateWorktreeTarget(panel, branch) {
-            var target = panel?.querySelector('[data-worktree-target]');
-            if (!target || typeof branch !== 'string' || target.textContent === branch) return;
-            // Reconnect can change the target without a merge event. Only invalidate older panel HTML.
-            worktreeVersion++;
-            target.textContent = branch;
-            target.parentElement.hidden = !branch;
-            var dropdown = panel.querySelector(':is(#merge-dropdown,[id^=merge-dropdown--]) [role="button"]');
-            if (dropdown) dropdown.textContent = 'Merge to ' + (branch || 'main');
-        }
-        function updateWorktreeStats(panel, value) {
-            var stats = panel?.querySelector('[data-worktree-file-summary]');
-            if (!stats || typeof value !== 'string' || stats.textContent === value) return;
-            worktreeVersion++;
-            stats.textContent = value;
-            stats.hidden = !value;
-        }
         function syncWorktree(value) {
             const wrapper = root.querySelector(':is(#worktree-info-wrapper,[id^=worktree-info-wrapper--])');
             if (!wrapper) return;
@@ -423,17 +406,13 @@ templ TaskWorkspaceScript() {
             }
             const branch = value.worktree_branch, path = value.worktree_path;
             const status = value.merge_status;
-            // A missed broadcast followed by new work can leave the panel pending
-            // across a reconnect, with its actions still disabled by the old 204.
-            const staleMergeLock = status === 'pending' && window.isTaskMergePending?.(taskID) === false &&
-                info?.querySelector(':is(#merge-dropdown,[id^=merge-dropdown--]) [data-task-worktree-merge-action]:disabled');
-            if (value.has_worktree === true && (staleMergeLock || info?.dataset.mergeStatus !== status ||
+            if (value.has_worktree === true && (info?.dataset.mergeStatus !== status ||
                 info?.querySelector('[data-worktree-branch]')?.textContent !== branch ||
                 (info?.querySelector('[data-worktree-path]')?.textContent || '') !== path)) {
                 worktreeVersion++;
                 const panel = root.querySelector('template[data-worktree-template]').content.firstElementChild.cloneNode(true);
                 panel.dataset.mergeStatus = status;
-                panel.querySelector('details').open = !!info?.querySelector('details[open]');
+
                 panel.querySelectorAll('[data-worktree-badge]').forEach(badge => {
                     if (badge.dataset.worktreeBadge !== status) badge.remove();
                 });
@@ -447,16 +426,11 @@ templ TaskWorkspaceScript() {
                     location.parentElement.remove();
                     cleanup.remove();
                 }
-                if (!branch || status !== 'conflict') panel.querySelectorAll('[data-worktree-conflict-action]').forEach(button => button.remove());
-                if (!branch || status === 'merged' || status === 'conflict') panel.querySelector(':is(#merge-dropdown,[id^=merge-dropdown--])').remove();
-                updateWorktreeTarget(panel, value.target_branch);
-                updateWorktreeStats(panel, value.worktree_summary);
+                panel.querySelectorAll('[data-copy-git]').forEach(button => button.title = button.children[1].textContent);
                 wrapper.replaceChildren(panel);
                 htmx.process(panel);
                 return;
             }
-            updateWorktreeTarget(info, value.target_branch);
-            updateWorktreeStats(info, value.worktree_summary);
             // Older servers omit worktree identity from the summary.
             if (info && typeof status === 'string' && info.dataset.mergeStatus !== status) {
                 htmx.trigger(wrapper, 'worktree-info-refresh');
@@ -485,11 +459,10 @@ templ TaskWorkspaceScript() {
             } else if (panel) {
                 // Older owners only send the merge result.
                 panel.querySelectorAll(':is(#merge-dropdown,[id^=merge-dropdown--]), [data-worktree-conflict-action]').forEach(action => action.remove());
-                updateWorktreeTarget(panel, data.merge.target_branch);
-                updateWorktreeStats(panel, data.merge.worktree_summary ?? (data.merge.method === 'squash' ? null : ''));
                 panel.dataset.mergeStatus = 'merged';
-                var badge = panel.querySelector('summary .badge');
+                var badge = panel.querySelector('[data-worktree-badge]');
                 if (badge) {
+                    badge.dataset.worktreeBadge = 'merged';
                     badge.textContent = 'Merged';
                     badge.className = 'badge badge-sm badge-success';
                     badge.hidden = false;

@@ -964,6 +964,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	worktreeSvc := service.NewWorktreeService(taskRepo, projectRepo, settingsRepo)
 	llmSvc.SetWorktreeService(worktreeSvc)
 	worktreeSvc.SetLLMService(llmSvc)
+	worktreeSvc.SetGitWorker(workerSvc)
 	worktreeSvc.SetTaskGoalService(taskGoalSvc)
 	taskGoalSvc.SetGoalAchievedHandler(worktreeSvc.AutoMergeOnGoalAchieved)
 	schedulerSvc.SetWorktreeService(worktreeSvc)

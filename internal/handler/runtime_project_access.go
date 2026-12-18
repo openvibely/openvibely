@@ -67,6 +67,8 @@ func (h *Handler) requireProjectRuntimeAction(ctx context.Context, projectID, na
 		TaskID                  string  `json:"task_id"`
 		ScheduleID              string  `json:"schedule_id"`
 		ProjectID               string  `json:"project_id"`
+		GitAutoAction           string  `json:"git_auto_action,omitempty"`
+		GitAutoTrigger          string  `json:"git_auto_trigger,omitempty"`
 		AutoMerge               *bool   `json:"auto_merge"`
 		AutoMergeOnGoalAchieved *bool   `json:"auto_merge_on_goal_achieved"`
 		MergeTargetBranch       *string `json:"merge_target_branch"`
@@ -77,7 +79,7 @@ func (h *Handler) requireProjectRuntimeAction(ctx context.Context, projectID, na
 	if args.ProjectID != "" && args.ProjectID != projectID {
 		return authz.ErrDenied
 	}
-	if name == "merge_task" || args.AutoMerge != nil || args.AutoMergeOnGoalAchieved != nil || args.MergeTargetBranch != nil {
+	if name == "merge_task" || args.GitAutoAction != "" || args.GitAutoTrigger != "" || args.AutoMerge != nil || args.AutoMergeOnGoalAchieved != nil || args.MergeTargetBranch != nil {
 		if err := h.projectAccessSvc.Require(ctx, projectID, authz.Manage); err != nil {
 			return err
 		}

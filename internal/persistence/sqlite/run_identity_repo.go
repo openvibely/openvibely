@@ -53,7 +53,7 @@ func (r *RunIdentityRepo) BindTask(ctx context.Context, taskID string) error {
 		}
 		var projectID, createdVia string
 		var manageRequired bool
-		if err := tx.QueryRowContext(ctx, `SELECT project_id,created_via,(auto_merge OR auto_merge_on_goal_achieved) FROM tasks WHERE id=?`, taskID).Scan(&projectID, &createdVia, &manageRequired); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT project_id,created_via,((auto_merge OR git_auto_action='create_pr') OR auto_merge_on_goal_achieved) FROM tasks WHERE id=?`, taskID).Scan(&projectID, &createdVia, &manageRequired); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return persistence.ErrProjectDenied
 			}

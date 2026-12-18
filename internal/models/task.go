@@ -245,6 +245,10 @@ type Task struct {
 	SwarmParent              *Task        `json:"swarm_parent,omitempty"` // Read-only parent summary for child detail pages
 	WorktreePath             string       `json:"worktree_path"`
 	WorktreeBranch           string       `json:"worktree_branch"`
+	GitAutoAction            string       `json:"git_auto_action,omitempty" enums:"off,merge,create_pr"`
+	GitAutoTrigger           string       `json:"git_auto_trigger,omitempty" enums:"completion,goal_achieved"`
+	GitAutoRun               string       `json:"git_auto_run,omitempty" swaggerignore:"true"`
+	GitAutoError             string       `json:"git_auto_error,omitempty"`
 	AutoMerge                bool         `json:"auto_merge"`
 	AutoMergeOnGoalAchieved  bool         `json:"auto_merge_on_goal_achieved"`
 	MergeTargetBranch        string       `json:"merge_target_branch"`

@@ -653,7 +653,7 @@ func TestHandler_GetTask_DirectChangesTabLoadsRecoveredChangesRoute(t *testing.T
 	}
 }
 
-func TestHandler_GetTaskWorktreeInfo_StaleMergedBlankMetadataShowsFastForwardOption(t *testing.T) {
+func TestHandler_GetTaskWorktreeInfo_StaleMergedBlankMetadataShowsRecoveredBranch(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
 	defer db.Close()
 
@@ -703,8 +703,8 @@ func TestHandler_GetTaskWorktreeInfo_StaleMergedBlankMetadataShowsFastForwardOpt
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected status 200, got %d body=%s", rec.Code, body)
 	}
-	if !strings.Contains(body, "/tasks/"+task.ID+"/worktree/merge") || !strings.Contains(body, "Fast-forward only") {
-		t.Fatalf("expected worktree panel fast-forward action for recoverable ahead branch, body=%s", body)
+	if strings.Contains(body, "/worktree/merge") || strings.Contains(body, "Fast-forward only") {
+		t.Fatal("duplicate merge actions in Git sidebar")
 	}
 	if !strings.Contains(body, taskBranch) || !strings.Contains(body, worktreePath) {
 		t.Fatalf("expected recovered worktree metadata in panel, body=%s", body)

@@ -24,6 +24,13 @@ func TestTaskDetailPropertyIsScopedAndPreservesOtherFields(t *testing.T) {
 		field, value, project string
 		status                int
 	}{
+		{"git_auto_action", "create_pr", p.ID, 200},
+		{"git_auto_trigger", "goal_achieved", p.ID, 200},
+		{"merge_target_branch", "release/v1", p.ID, 200},
+		{"git_auto_trigger", "either", p.ID, 400},
+		{"git_auto_action", "draft", p.ID, 400},
+		{"git_auto_action", "off", other.ID, 404},
+		{"merge_target_branch", "../invalid", p.ID, 400},
 		{"auto_merge", "true", p.ID, 200},
 		{"auto_merge_on_goal_achieved", "true", p.ID, 200},
 		{"auto_merge", "false", p.ID, 200},
@@ -49,7 +56,7 @@ func TestTaskDetailPropertyIsScopedAndPreservesOtherFields(t *testing.T) {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, req)
-		if test.status == http.StatusOK && !strings.HasPrefix(test.field, "auto_merge") && rec.Body.Len() != 0 {
+		if test.status == http.StatusOK && !strings.HasPrefix(test.field, "auto_merge") && !strings.HasPrefix(test.field, "git_auto_") && test.field != "merge_target_branch" && rec.Body.Len() != 0 {
 			t.Fatalf("%s returned inspector content", test.field)
 		}
 		if rec.Code != test.status {
@@ -60,7 +67,7 @@ func TestTaskDetailPropertyIsScopedAndPreservesOtherFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.AutoMerge || !got.AutoMergeOnGoalAchieved || got.Priority != 4 || got.Tag != "Docs/Security" || got.Title != task.Title || got.Prompt != task.Prompt || got.Status != task.Status {
+	if got.GitAutoAction != models.GitMerge || got.GitAutoTrigger != models.GitCompletion || got.MergeTargetBranch != "release/v1" || !got.AutoMerge || !got.AutoMergeOnGoalAchieved || got.Priority != 4 || got.Tag != "Docs/Security" || got.Title != task.Title || got.Prompt != task.Prompt || got.Status != task.Status {
 		t.Fatalf("unexpected task changes: %+v", got)
 	}
 }
