@@ -183,10 +183,10 @@ func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Proj
 	if err != nil {
 		return errors.New("Check that the target branch exists locally.")
 	}
-	if len(strings.TrimSpace(string(stat))) == 0 {
-		return nil
-	}
 	if existing == nil {
+		if len(strings.TrimSpace(string(stat))) == 0 {
+			return nil
+		}
 		opts.preserveExistingBody = true
 		validation := "Task completed with a clean worktree."
 		if _, err := defaultRunGit(ctx, dir, nil, "diff", "--check", "refs/heads/"+opts.Base+"...HEAD", "--"); err == nil {
