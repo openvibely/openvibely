@@ -123,6 +123,8 @@ try {
         assert.equal(await evaluate(`document.querySelectorAll('[data-execution-pair]').length`),5);
         assert.equal(await evaluate(`document.querySelector('[data-prompt-navigation]').querySelectorAll('button').length`),125,'only marker buttons');
         assert.equal(requests.filter(x=>x.mode==='index').length,2);
+        assert.deepEqual(await evaluate(`[...document.querySelectorAll('.ov-prompt-marker')].map(m=>m.dataset.promptId)`),
+            Array.from({length:125},(_,i)=>i+':0'),'jump targets stay chronological across the page boundary');
         assert.equal(await evaluate('window.railFrames.every(count=>count===0||count===125)'),true,'first load never renders a partial rail');
         // Late composer controls consume transcript space without changing the
         // full pane. The rail's outer geometry must remain unchanged.

@@ -201,10 +201,11 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
    const category=run?'backlog':'active';
    const button=board.querySelector('[data-kanban-category="'+category+'"] [data-kanban-action="'+action+'"]');
    await waitFor(()=>button && !button.disabled);
-   const statuses=[], originalFetch=window.fetch;
-   window.fetch=async (...args)=>{
-     const response=await originalFetch(...args);
-     if(action==='delete' ? args[1]?.method==='DELETE' : String(args[0]).includes('/'+action+'?')) statuses.push(response.status);
+   const transport=action==='delete' ? 'fetch' : 'openVibelyJSON';
+   const statuses=[], original=window[transport];
+   window[transport]=async (...args)=>{
+     const response=await original(...args);
+     if(action==='delete' ? args[1]?.method==='DELETE' : args[0]===action && args[1].includes('/'+action+'?')) statuses.push(response.status);
      return response;
    };
    button.click();
@@ -213,6 +214,7 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
      window.confirmDeleteAllTasks();
    }
    await waitFor(()=>!window.kanbanBatchRunning);
+   window[transport]=original;
    if(statuses.join(',')!==(open?'204,204,204':'204,204')) throw Error('bulk '+action+' responses: '+statuses);
    if(run){
      await waitFor(()=>live.tasks.size===2 && Array.from(live.tasks.values()).every(t=>t.category==='active') &&
