@@ -156,8 +156,8 @@ templ changesSplitActionScript() {
    if(composer&&!linked){
     // A save may have finished after the previous view detached. Never guess an older task's choice.
     const last=remembered.get(projectKey);
-    const selection=cached?.preferences||(last?.task===root.dataset.taskId?last.preferences:null);
-    if(selection){primary.textContent=actionName(selection);primary.removeAttribute('aria-label');}
+    const label=cached?.label||(last?.task===root.dataset.taskId?last.label:null);
+    if(label){primary.textContent=label;primary.removeAttribute('aria-label');}
     else restoreLabel(primary,root.dataset.taskId);
    }
    let loadVersion=0;
@@ -219,7 +219,7 @@ templ changesSplitActionScript() {
     primary.setAttribute('aria-disabled',String(primary.disabled||waiting));
     if(!checkingLocal)delete root.dataset.revalidating;
     if(root.isConnected&&!busy&&!merging&&!saveCount&&!saveFailed&&!checkingLocal&&root.dataset.taskMerged!=='true'){
-     cache(snapshots,cacheKey,{preferences:{...prefs},disabled:root.dataset.primaryDisabled==='true'});
+     cache(snapshots,cacheKey,{label:primary.textContent,disabled:root.dataset.primaryDisabled==='true'});
     }
     const descriptions={merge:'Combine the task branch with the target using a merge commit.',ff:'Move the target forward only if its history has not diverged.',squash:'Combine the task changes into one commit on the target branch.',rebase:'Replay task commits onto the target. This does not merge them into the target branch.'};
     find('[data-changes-method-help]').textContent=descriptions[prefs.method]||'This method is unavailable for this task.';
@@ -230,7 +230,7 @@ templ changesSplitActionScript() {
     pending=pending.catch(()=>{}).then(()=>request('git_save',endpoint+'action-settings',{
      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...snapshot,picker_id:pickerID})
     })).then(()=>{
-     cache(remembered,projectKey,{task:root.dataset.taskId,preferences:snapshot});
+     cache(remembered,projectKey,{task:root.dataset.taskId,label:actionName(snapshot)});
      if(!root.isConnected)snapshots.delete(cacheKey);
      saveFailed=false;saveState.textContent='Saved for this task and your new tasks in this project.';
      showError(prefs.mode==='pr'?githubError:'');
