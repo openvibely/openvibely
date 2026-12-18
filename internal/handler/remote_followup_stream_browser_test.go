@@ -1,0 +1,125 @@
+package handler
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"testing"
+	"time"
+
+	"github.com/openvibely/openvibely/internal/events"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/remote"
+	"github.com/openvibely/openvibely/internal/remoteid"
+	"github.com/openvibely/openvibely/internal/service"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
+	"github.com/stretchr/testify/require"
+)
+
+func TestRemoteFollowupStreamBrowser(t *testing.T) {
+	chrome := handlerTestChromePath(t)
+	localEvents := events.NewBroadcaster()
+	hub := &remote.Hub{}
+	stores := remote.Wrap(teststores.New(t, teststores.WithBroadcaster(localEvents)).Stores, &remote.Router{Hub: hub})
+	env := wireTestHandler(t, stores, testHandlerOptions{broadcaster: localEvents, taskGoals: true})
+	viewer, e := env.Handler, env.Echo
+	viewer.SetRemote(hub, nil)
+	t.Cleanup(hub.Shutdown)
+	viewer.chatBroadcaster = events.NewChatBroadcaster()
+	hub.OnChat = viewer.chatBroadcaster.Publish
+	viewer.remoteHub().OnTask = viewer.broadcaster.Publish
+	feed := events.NewBroadcaster()
+	srv, _, owner := fakeRemoteOV(t, "secret", teststores.WithBroadcaster(feed))
+	owner.broadcaster = feed
+	owner.SetTaskGoalService(service.NewTaskGoalService(owner.remoteExecutor.Stores.TaskGoals, owner.taskRepo, feed))
+	owner.chatBroadcaster = events.NewChatBroadcaster()
+	for _, h := range []*Handler{owner, viewer} {
+		h.SetExecutionStreamHub(events.NewExecutionStreamHub())
+		h.SetFileChangeBroadcaster(events.NewFileChangeBroadcaster())
+	}
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Owner"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}, "enabled": {"true"}}))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	sid := savedServerID(t, viewer)
+	project := createProject(t, owner, "Owner project")
+	agent := createAgent(t, owner.llmConfigRepo)
+	task := createTask(t, owner, project.ID, "Remote conversation", func(task *models.Task) {
+		task.Status, task.Category, task.AgentID = models.StatusRunning, models.CategoryActive, &agent.ID
+	})
+	first := createExec(t, owner, task.ID, agent.ID, func(exec *models.Execution) {
+		exec.Status = models.ExecRunning
+		exec.PromptSent = "Initial prompt"
+	})
+	// Hold the follow-up open so a completed transcript cannot mask a lost stream.
+	started := make(chan string, 1)
+	owner.startStreamingResponseOverride = func(p streamingResponseParams) error {
+		started <- p.ExecID
+		if p.updateWorkDone != nil {
+			p.updateWorkDone()
+		}
+		return nil
+	}
+	app := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := models.WithPrincipal(r.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+		failed := func(err error) bool {
+			if err != nil {
+				http.Error(w, err.Error(), 500)
+				return true
+			}
+			return false
+		}
+		switch r.URL.Path {
+		case "/test/complete":
+			if failed(owner.execRepo.Complete(ctx, first.ID, models.ExecCompleted, "first reply", "", 0, 0)) ||
+				failed(owner.taskRepo.UpdateStatus(ctx, task.ID, models.StatusCompleted)) ||
+				failed(owner.taskRepo.UpdateCategory(ctx, task.ID, models.CategoryCompleted)) {
+				return
+			}
+			owner.executionStreamHub.Publish(events.ExecutionStreamEvent{ExecID: first.ID, Type: events.ExecutionStreamDone})
+		case "/test/send":
+			_, err := actThreadSend(owner, ctx, threadSendArgs{TaskRef: TaskRef{TaskID: task.ID}, AgentID: agent.ID, Message: "Second turn"})
+			if failed(err) {
+				return
+			}
+			select {
+			case id := <-started:
+				if failed(owner.execRepo.MarkRunning(ctx, id)) ||
+					failed(owner.taskRepo.UpdateStatus(ctx, task.ID, models.StatusRunning)) {
+					return
+				}
+				feed.Publish(events.TaskEvent{Type: events.TaskThreadExecutionRunning, ProjectID: project.ID, TaskID: task.ID, ExecID: id})
+				fmt.Fprint(w, id)
+			case <-time.After(3 * time.Second):
+				http.Error(w, "follow-up did not start", 500)
+			}
+		case "/test/chunk":
+			const text = "second reply streaming"
+			owner.executionStreamHub.Publish(events.ExecutionStreamEvent{ExecID: r.URL.Query().Get("id"), Type: events.ExecutionStreamDelta, Delta: text, Offset: len(text)})
+		case "/test/streams":
+			fmt.Fprint(w, owner.executionStreamHub.SubscriberCount())
+		default:
+			e.ServeHTTP(w, r.WithContext(ctx))
+		}
+	})
+	runLiveProjectBrowser(t, chrome, app, "/tasks", remoteid.ID(sid, project.ID), fmt.Sprintf(`<script>
+(async()=>{
+ const task=%q;
+ const call=async path=>{const res=await fetch('/test/'+path);if(!res.ok)throw Error(await res.text());return res.text()};
+ const wait=async fn=>{for(let n=0;n<200;n++){if(await fn())return;await new Promise(r=>setTimeout(r,25))}throw Error('Timed out: '+fn+' '+document.body.innerText.slice(0,400))};
+ const row=()=>document.querySelector('[data-task-list-row="'+task+'"]');
+ const thread=()=>document.querySelector('#task-thread-view[data-task-id="'+task+'"]');
+ const streaming=async()=>Number(await call('streams'))>0;
+ await wait(()=>window.openVibelyTaskTabs&&row());
+ row().click();
+ await wait(()=>thread()?.querySelector('form[id^="task-thread-form"]')&&streaming());
+ await call('complete');
+ await wait(()=>thread()?.textContent.includes('first reply'));
+ const id=await call('send');
+ await wait(()=>thread()?.textContent.includes('Second turn')&&streaming());
+ await call('chunk?id='+encodeURIComponent(id));
+ await wait(()=>thread()?.textContent.includes('second reply streaming'));
+ return 'pass';
+})().catch(String).then(body=>fetch('/browser-result',{method:'POST',body}));
+</script>`, remoteid.ID(sid, task.ID)))
+}

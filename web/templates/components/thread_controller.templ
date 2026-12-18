@@ -92,7 +92,12 @@ templ ThreadControllerScript() {
         controller.detachWithin = function(root) {
             if (!root) return;
             views.forEach(function(source, container) {
-                if (container === root || root.contains(container)) source.close();
+                if (container === root || root.contains(container)) {
+                    // A transcript morph can reuse this node. Let hydration reattach
+                    // the stream from its saved offset after releasing the old view.
+                    delete container._sseConnected;
+                    source.close();
+                }
             });
         };
         function detachRemovedViews() {
