@@ -21,10 +21,6 @@ func taskPanelScheduleContext(s models.Schedule) string {
 
 templ TaskSchedulePanel(task *models.Task, schedules []models.Schedule) {
  <div id={ components.TaskPaneDOMID(ctx, task.ID, "task-schedule-panel") } data-task-schedule-panel data-draft={ fmt.Sprint(task.ID == "") }>
-  <style>
-   [data-task-schedule-panel] .schedule-interval-input:focus { outline:none; box-shadow:none; }
-   [data-task-schedule-panel] .schedule-interval-input:focus-visible { outline:1px solid oklch(var(--bc) / .5); outline-offset:1px; }
-  </style>
   <div class="flex items-center justify-between mb-3" style="height:20px">
    <h3 class="text-sm font-semibold">Schedule</h3>
    if len(schedules) == 0 {
@@ -46,7 +42,7 @@ templ TaskSchedulePanel(task *models.Task, schedules []models.Schedule) {
      <input type="hidden" name={ field.Name } value={ field.Value } form="task-thread-form" data-draft-schedule-field={ field.Name }/>
     }
    }
-   @TaskScheduleEditor(task, models.Schedule{RepeatType:models.RepeatOnce, RepeatInterval:1, ClearContextOnStart:true}, "task-schedule-new")
+   @ScheduleEditor(task, models.Schedule{RepeatType:models.RepeatOnce, RepeatInterval:1, ClearContextOnStart:true}, "task-schedule-new")
   }
   for _, s := range schedules {
    <div class="min-w-0 mb-3" id={ "schedule-card-" + s.ID } data-schedule-next-run={ exactTaskScheduleNextRun(s) }>
@@ -57,19 +53,25 @@ templ TaskSchedulePanel(task *models.Task, schedules []models.Schedule) {
      <p role="alert" data-schedule-error class="text-error text-sm"></p>
     </form>
    </div>
-   @TaskScheduleEditor(task, s, "task-schedule-" + s.ID)
+   @ScheduleEditor(task, s, "task-schedule-" + s.ID)
   }
   @TaskSchedulePanelScript()
  </div>
 }
 
-func taskScheduleEditorTitle(s models.Schedule) string { if s.ID == "" { return "Add schedule" }; return "Edit schedule" }
-
-templ TaskScheduleEditor(task *models.Task, s models.Schedule, id string) {
- {{ id = components.TaskPaneDOMID(ctx, task.ID, id) }}
- @components.InspectorDialog(id, taskScheduleEditorTitle(s), templ.Attributes{"data-schedule-editor": ""}) {
+// ScheduleEditor edits a task schedule or, with a nil task, the selected automation node draft.
+templ ScheduleEditor(task *models.Task, s models.Schedule, id string) {
+ {{ automation := task == nil }}
+ {{ title := "Edit schedule" }}
+ {{ if !automation { id = components.TaskPaneDOMID(ctx, task.ID, id) } }}
+ {{ if !automation && s.ID == "" { title = "Add schedule" } }}
+  <style>
+   [data-schedule-editor] .schedule-interval-input:focus { outline:none; box-shadow:none; }
+   [data-schedule-editor] .schedule-interval-input:focus-visible { outline:1px solid oklch(var(--bc) / .5); outline-offset:1px; }
+  </style>
+ @components.InspectorDialog(id, title, templ.Attributes{"data-schedule-editor": ""}) {
    <form method="post" data-schedule-editor-form
-    if task.ID != "" {
+    if !automation && task.ID != "" {
      if s.ID == "" {
  hx-post={ fmt.Sprintf("/tasks/%s/schedule?project_id=%s&from=task-panel", task.ID, task.ProjectID) }
 } else {
@@ -80,6 +82,10 @@ templ TaskScheduleEditor(task *models.Task, s models.Schedule, id string) {
    >
     <div class="form-control mb-4"><span class="label">Run at</span>
      if s.ID != "" {
+      <input type="hidden" name="original_run_at" value={ components.GetScheduleEditTime(s) }/>
+      <input type="hidden" name="original_repeat_type" value={ string(s.RepeatType) }/>
+      <input type="hidden" name="original_repeat_interval" value={ fmt.Sprint(s.RepeatInterval) }/>
+      <input type="hidden" name="original_clear_context_on_start" value={ fmt.Sprint(s.ClearContextOnStart) }/>
       @components.ScheduleDateTime(components.GetScheduleEditTime(s))
      } else {
       @components.ScheduleDateTime("")
@@ -96,14 +102,18 @@ templ TaskScheduleEditor(task *models.Task, s models.Schedule, id string) {
     <p class="text-xs opacity-60 mb-4">Start each scheduled run without prior model conversation context.</p>
     <p role="alert" data-schedule-error class="text-error text-sm"></p>
     <div class="flex items-center gap-2 mt-4">
-     if s.ID != "" {
+     if automation {
+      <p class="text-xs opacity-60">Apply updates the draft. Save changes to update the automation.</p>
+     } else if s.ID != "" {
       <button type="button" class="btn btn-sm btn-outline btn-error" hx-delete={ fmt.Sprintf("/schedules/%s?project_id=%s&from=task-panel", s.ID, task.ProjectID) } data-schedule-delete hx-trigger="schedule-delete-confirmed" onclick={ templ.ComponentScript{Call: "window.openDestructiveConfirmDialog('" + id + "-delete', '', '')"} } hx-target={ "#" + components.TaskPaneDOMID(ctx, task.ID, "task-schedule-panel") } hx-swap="outerHTML settle:0">Delete schedule</button>
      } else if task.ID == "" {
       <button type="button" class="btn btn-sm btn-outline btn-error" data-draft-schedule-remove hidden>Remove schedule</button>
      }
      <button type="button" class="btn btn-sm btn-ghost ml-auto" data-schedule-cancel>Cancel</button>
      <button type="submit" class="btn btn-primary btn-sm" data-schedule-save>
-if s.ID == "" {
+if automation {
+ Apply
+} else if s.ID == "" {
  Add
 } else {
  Save
@@ -111,8 +121,42 @@ if s.ID == "" {
 </button>
     </div>
    </form>
+   <script>
+   (function(){
+   var dialog=document.currentScript.closest('dialog');
+   var form=dialog.querySelector('[data-schedule-editor-form]');
+   function interval(){
+    var type=form.elements.repeat_type.value, input=form.elements.repeat_interval;
+    form.querySelector('[data-schedule-interval]').hidden=type==='once';
+    input.disabled=type==='once';
+    input.required=type!=='once';
+    var units={seconds:'second(s)',minutes:'minute(s)',hours:'hour(s)',daily:'day(s)',weekly:'week(s)',monthly:'month(s)'};
+    form.querySelector('[data-schedule-unit]').textContent=units[type]||'';
+   }
+   var runAt=form.elements.run_at;
+   var originalRunAt;
+   var runAtDisplay=form.querySelector('[data-run-at-picker]');
+   runAt.addEventListener('input',function(){runAtDisplay.setCustomValidity('');});
+   form.addEventListener('submit',function(event){
+    var changed=!originalRunAt || runAt.value!==originalRunAt;
+    if(changed && new Date(runAt.value).getTime()<=Date.now()){
+     event.preventDefault(); event.stopImmediatePropagation();
+     runAtDisplay.setCustomValidity('Run at must be in the future. Check the date and AM/PM.');
+     runAtDisplay.reportValidity();
+    }
+   },true);
+   form.elements.repeat_type.addEventListener('change',interval); interval();
+   dialog.querySelector('[data-schedule-cancel]').onclick=function(){dialog.close();};
+   dialog.openScheduleEditor=function(original){
+    originalRunAt=original;
+    runAtDisplay.setCustomValidity('');
+    form.querySelector('[data-schedule-error]').textContent='';
+    interval(); window.refreshScheduleDateTimes(form); dialog.showModal();
+   };
+   })();
+   </script>
  }
- if s.ID != "" {
+ if !automation && s.ID != "" {
   @DestructiveConfirmDialog(id + "-delete", "Close delete schedule confirmation", "Delete Schedule", "Are you sure you want to delete the schedule for ", "", task.Title, "? This action cannot be undone.", templ.ComponentScript{Call:"this.closest('dialog').close()"}, templ.ComponentScript{Call:"this.closest('dialog').dispatchEvent(new Event('confirm-schedule-delete'))"}) {
    <p>The task and its conversation will be kept. Future scheduled runs will be removed.</p>
   }
@@ -143,25 +187,10 @@ templ TaskSchedulePanelScript() {
     confirmation.__openVibelyDestructiveTrigger=null; confirmation.close();
     htmx.trigger(form.querySelector('[data-schedule-delete]'),'schedule-delete-confirmed');
    });
-   function interval(){var type=form.elements.repeat_type.value; var input=form.elements.repeat_interval; form.querySelector('[data-schedule-interval]').hidden=type==='once'; input.disabled=type==='once'; input.required=type!=='once'; form.querySelector('[data-schedule-unit]').textContent=({seconds:'second(s)',minutes:'minute(s)',hours:'hour(s)',daily:'day(s)',weekly:'week(s)',monthly:'month(s)'})[type]||'';}
-   var runAt=form.elements.run_at;
-   var originalRunAt=runAt.defaultValue;
-   var runAtDisplay=form.querySelector('[data-run-at-picker]');
-   runAt.addEventListener('input',function(){runAtDisplay.setCustomValidity('');});
-   form.addEventListener('submit',function(event){
-    var changed=draft || !originalRunAt || runAt.value!==originalRunAt;
-    if(changed && new Date(runAt.value).getTime()<=Date.now()){
-     event.preventDefault(); event.stopImmediatePropagation();
-     runAtDisplay.setCustomValidity('Run at must be in the future. Check the date and AM/PM.');
-     runAtDisplay.reportValidity();
-    }
-   },true);
-   form.elements.repeat_type.addEventListener('change',interval); interval();
-   dialog.querySelector('[data-schedule-cancel]').onclick=function(){dialog.close();};
    root.querySelectorAll('[data-schedule-open="'+dialog.id+'"]').forEach(function(button){button.onclick=function(){
-    form.reset(); runAtDisplay.setCustomValidity(''); form.querySelector('[data-schedule-error]').textContent='';
+    form.reset();
     if(draft){['run_at','repeat_type','repeat_interval'].forEach(function(name){form.elements[name].value=field(name).value;}); form.querySelector('[type="checkbox"]').checked=field('clear_context_on_start').value==='true'; var exists=field('add_schedule').value==='on'; dialog.querySelector('[data-editor-title]').textContent=exists?'Edit schedule':'Add schedule'; dialog.querySelector('[data-schedule-save]').textContent=exists?'Save':'Add'; dialog.querySelector('[data-draft-schedule-remove]').hidden=!exists;}
-    interval(); window.refreshScheduleDateTimes(form); dialog.showModal();
+    dialog.openScheduleEditor(draft?'':form.elements.run_at.defaultValue);
    };});
    if(draft){form.addEventListener('submit',function(event){event.preventDefault(); ['run_at','repeat_type','repeat_interval'].forEach(function(name){field(name).value=form.elements[name].value;}); if(form.elements.repeat_type.value==='once')field('repeat_interval').value='1'; field('clear_context_on_start').value=String(form.querySelector('[type="checkbox"]').checked); field('add_schedule').value='on'; renderDraft(); dialog.close();});
     dialog.querySelector('[data-draft-schedule-remove]').onclick=function(){field('add_schedule').value=''; renderDraft(); dialog.close();};

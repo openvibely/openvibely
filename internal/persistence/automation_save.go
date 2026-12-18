@@ -54,4 +54,5 @@ type AutomationSaveSchedule struct {
 	Enabled             bool
 	ClearContextOnStart bool
 	PreserveTiming      bool
+	PreserveContext     bool
 }

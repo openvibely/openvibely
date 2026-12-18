@@ -820,8 +820,7 @@ func TestAutomationLiveCandidateDerivesMissingMetadataFromLiveGraph(t *testing.T
 
 	expected, err := h.drafts.candidateFromDefinition(ctx, h.project.ID, saved.Definition.Automation.ID, saved.Definition)
 	require.NoError(t, err)
-	expected, err = h.drafts.hydratePersistedScheduleContext(ctx, h.project.ID, expected, saved.Definition)
-	require.NoError(t, err)
+	hydrateAutomationSchedules(&expected, saved.Definition.ScheduleBaseline)
 	expected, err = h.drafts.normalizeReopenedCandidate(expected)
 	require.NoError(t, err)
 	require.Equal(t, expected, live.Candidate)
@@ -1927,4 +1926,110 @@ func countAutomationHandoffs(t *testing.T, h automationSaveHarness, definition *
 		require.NotEqual(t, cursor, page.NextCursor)
 		cursor = page.NextCursor
 	}
+}
+
+func TestAutomationScheduleExplicitDate(t *testing.T) {
+	h := newAutomationSaveStoreHarness(t, "Dated schedule")
+	ctx := context.Background()
+	candidate := customScheduledTaskCandidate("Scheduled review", "Review one request.")
+	config := candidate.Nodes[0].Config
+	start := time.Now().Local().AddDate(0, 0, 5)
+	start = time.Date(start.Year(), start.Month(), start.Day(), 10, 30, 0, 0, time.Local)
+	config["run_at"] = start.Format("2006-01-02T15:04")
+	config["repeat_type"] = "seconds"
+	config["repeat_interval"] = 30
+	request := AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate}
+	first, err := h.compiler.Save(ctx, request)
+	require.NoError(t, err)
+	id := automationResourceID(t, first.Definition, "schedule", "schedule")
+	request.AutomationID = first.Definition.Automation.ID
+	stored, err := h.scheduleRepo.GetByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, start.UTC(), stored.RunAt)
+	require.Equal(t, models.RepeatSeconds, stored.RepeatType)
+
+	// A date-only change resets the next occurrence even at the same clock time.
+	moved := start.AddDate(0, 0, 1)
+	config["run_at"] = moved.Format("2006-01-02T15:04")
+	_, err = h.compiler.Save(ctx, request)
+	require.NoError(t, err)
+	stored, err = h.scheduleRepo.GetByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, moved.UTC(), stored.RunAt)
+	require.Equal(t, moved.UTC(), *stored.NextRun)
+
+	// Once the start has passed, unrelated changes must retain the next run.
+	h.compiler.now = func() time.Time { return moved.Add(time.Minute) }
+	next := moved.UTC().Add(90 * time.Second)
+	require.NoError(t, h.stores.Fixtures.SetScheduleNextRun(ctx, id, &next))
+	config["clear_context_on_start"] = false
+	_, err = h.compiler.Save(ctx, request)
+	require.NoError(t, err)
+	stored, err = h.scheduleRepo.GetByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, next, *stored.NextRun)
+	require.False(t, stored.ClearContextOnStart)
+	// At :10 the minute has passed, but the scheduled occurrence at :30 has not.
+	h.compiler.now = func() time.Time { return next.Add(-20 * time.Second) }
+	opened, err := h.drafts.LoadCurrentCandidate(ctx, h.project.ID, request.AutomationID)
+	require.NoError(t, err)
+	request.Candidate = opened.Candidate
+	config = automationDraftNodeByKey(t, request.Candidate, "schedule").Config
+	base := request.Candidate.ScheduleBaseline["schedule"]
+	require.Equal(t, next.Local().Format(time.RFC3339Nano), base.NextRunExact)
+	config["run_at"] = base.NextRun
+	config["repeat_interval"] = 15
+	_, err = h.compiler.Save(ctx, request)
+	require.NoError(t, err)
+	stored, err = h.scheduleRepo.GetByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, next, *stored.NextRun)
+	require.Equal(t, next, stored.RunAt)
+	later := next.Add(time.Minute).Truncate(time.Minute)
+	config["run_at"] = later.Local().Format("2006-01-02T15:04")
+	_, err = h.compiler.Save(ctx, request)
+	require.NoError(t, err)
+	stored, err = h.scheduleRepo.GetByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, later, *stored.NextRun)
+	config["run_at"] = start.Format("2006-01-02T15:04")
+	_, err = h.compiler.Save(ctx, request)
+	require.ErrorContains(t, err, "future start")
+}
+
+func TestAutomationYAMLIntervalEditUsesNextRun(t *testing.T) {
+	h := newAutomationSaveStoreHarness(t, "YAML schedule")
+	ctx := context.Background()
+	candidate := customScheduledTaskCandidate("Scheduled review", "Review one request.")
+	config := candidate.Nodes[0].Config
+	start := time.Now().Add(24 * time.Hour).Truncate(time.Minute)
+	config["run_at"] = start.Local().Format("2006-01-02T15:04")
+	config["repeat_type"] = "seconds"
+	config["repeat_interval"] = 30
+	request := AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate}
+	first, err := h.compiler.Save(ctx, request)
+	require.NoError(t, err)
+	id := automationResourceID(t, first.Definition, "schedule", "schedule")
+	request.AutomationID = first.Definition.Automation.ID
+	next := start.UTC().Add(90 * time.Second)
+	h.compiler.now = func() time.Time { return next.Add(-10 * time.Second) }
+	require.NoError(t, h.stores.Fixtures.SetScheduleNextRun(ctx, id, &next))
+
+	opened, err := h.drafts.LoadCurrentCandidate(ctx, h.project.ID, request.AutomationID)
+	require.NoError(t, err)
+	document, err := EncodeAutomationDraftYAML(opened.Candidate)
+	require.NoError(t, err)
+	request.Candidate, err = DecodeAutomationDraftYAML([]byte(strings.Replace(document, "repeat_interval: 30", "repeat_interval: 15", 1)))
+	require.NoError(t, err)
+	// The picker and YAML keep the original start. Save uses the latest occurrence.
+	next = next.Add(90 * time.Second)
+	require.NoError(t, h.stores.Fixtures.SetScheduleNextRun(ctx, id, &next))
+	request.Candidate.ScheduleBaseline = opened.Candidate.ScheduleBaseline
+	_, err = h.compiler.Save(ctx, request)
+	require.NoError(t, err)
+	stored, err := h.scheduleRepo.GetByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, 15, stored.RepeatInterval)
+	require.Equal(t, next, stored.RunAt)
+	require.Equal(t, next, *stored.NextRun)
 }

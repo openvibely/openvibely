@@ -5,7 +5,20 @@ import (
 	"time"
 )
 
+// AutomationScheduleBaseline captures what the editor loaded. NextRun is for
+// display only; it must never replace the recurrence anchor on an unrelated save.
+type AutomationScheduleBaseline struct {
+	RunAt               string
+	NextRun             string
+	NextRunExact        string `json:",omitempty"`
+	RepeatType          RepeatType
+	RepeatInterval      int
+	ClearContextOnStart bool
+}
+
 type AutomationDraftCandidate struct {
+	ScheduleBaseline map[string]AutomationScheduleBaseline `json:"-" yaml:"-"`
+
 	SchemaVersion  int                   `json:"schema_version"`
 	Name           string                `json:"name"`
 	Description    string                `json:"description"`

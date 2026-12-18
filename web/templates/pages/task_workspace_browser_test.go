@@ -1202,6 +1202,9 @@ func TestBrowserFunctional_TaskScheduleModal(t *testing.T) {
 			return
 		}
 		if r.Method == http.MethodPut {
+			if r.FormValue("original_repeat_type") != "minutes" || r.FormValue("original_repeat_interval") != "30" || r.FormValue("original_clear_context_on_start") != "true" {
+				t.Error("schedule update lost the original picker values")
+			}
 			interval.Store(45)
 			clear.Store(false)
 			if r.FormValue("repeat_interval") != "45" || r.FormValue("schedule_agent_definition_present") != "" {
