@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -195,9 +196,13 @@ window.__scrollTestHeartbeat=setInterval(()=>window.__scrollTestReport({kind:'he
 	ctx, cancel := context.WithTimeout(context.Background(), startupTimeout+scenarioTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-background-timer-throttling", "--no-first-run", "--window-size=1280,900", server.URL+"/models")
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	cmd.Stdout = &stderr
+	// WebKit helpers can inherit the host's output descriptors. A file lets
+	// cmd.Wait report the host exit without waiting for those helpers to close a pipe.
+	hostLog, err := os.CreateTemp(t.TempDir(), "host-*.log")
+	require.NoError(t, err)
+	defer hostLog.Close()
+	cmd.Stderr = hostLog
+	cmd.Stdout = hostLog
 	require.NoError(t, startHandlerBrowserProcess(t, cmd))
 	record("host process started; waiting for document runner")
 	var outcome string
@@ -235,8 +240,10 @@ window.__scrollTestHeartbeat=setInterval(()=>window.__scrollTestReport({kind:'he
 		}
 	}
 	stopHandlerBrowserProcess(t, cmd)
+	hostOutput, err := os.ReadFile(hostLog.Name())
+	require.NoError(t, err)
 	stageMu.Lock()
 	trace := strings.Join(diagnostics, "\n")
 	stageMu.Unlock()
-	require.Equal(t, "pass", outcome, "Browser trace:\n%s\nHost output:\n%s", trace, stderr.String())
+	require.Equal(t, "pass", outcome, "Browser trace:\n%s\nHost output:\n%s", trace, hostOutput)
 }
