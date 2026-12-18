@@ -1087,7 +1087,10 @@ func TestChatAutoScrollScript_RehydratesAssistantRawContentViaStreamingRenderer(
 	}
 	if !strings.Contains(content, "window.scheduleChatContentRender = function(container, textBuffer, yieldBetweenBatches)") ||
 		!strings.Contains(content, "if (window._chatContentRenderActive >= 1) return") ||
-		!strings.Contains(content, "while (next && !isCurrentRequest(next))") {
+		!strings.Contains(content, "for (var i = 0; i < queue.length;)") ||
+		!strings.Contains(content, "if (!isCurrentRequest(queued))") ||
+		!strings.Contains(content, "queued.resolve(false);") ||
+		!strings.Contains(content, "next = queue.splice(i, 1)[0];") {
 		t.Error("completed transcript hydration must serialize expensive renders")
 	}
 	if !strings.Contains(content, "window.scheduleChatElementRender(el, raw);") {
@@ -2358,7 +2361,7 @@ func TestChatInputForm_CommitsSendScrollIntentAfterSuccessfulAcceptance(t *testi
 	}
 	for _, required := range []string{
 		"if (event.detail.successful || createdTaskID || handoffAccepted)",
-		"if (responseText.trim() !== '' || createdTaskID || handoffAccepted || (completedIntent === 'steer' && request.status === 204) || request.getResponseHeader('X-OpenVibely-Queued') === '1')",
+		"if (responseText.trim() !== '' || createdTaskID || handoffAccepted || (completedIntent === 'steer' && request.status === 204) || request.getResponseHeader('X-OpenVibely-Queued') === '1' || request.getResponseHeader('X-OpenVibely-Accepted') === '1')",
 		"request.status >= 200 && request.status < 300 && request.getResponseHeader('X-Created-Task-ID')",
 		"messageHistoryStorageKey = 'openvibely-task-thread-message-history-' + createdTaskID",
 		"if (window.markChatSendScrollIntent) window.markChatSendScrollIntent(form);",

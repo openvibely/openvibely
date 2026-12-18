@@ -1386,16 +1386,23 @@ func validateCustomAutomationNodeConfig(candidate models.AutomationDraftCandidat
 	return issues
 }
 
+// Clock-only values in existing drafts and templates float to the next local
+// occurrence. A date chosen in the editor pins the start to that local minute.
+func automationRunAtLayout(value string) string {
+	if strings.Contains(value, "T") {
+		return "2006-01-02T15:04"
+	}
+	return "15:04"
+}
+
 func validateAutomationScheduleConfig(node models.AutomationDraftNode) []models.AutomationValidationIssue {
 	var issues []models.AutomationValidationIssue
-	runAt, runAtOK := node.Config["run_at"].(string)
-	if !runAtOK {
-		issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "run_at", Message: "Trigger time must use HH:MM local time."})
-	} else if _, err := time.Parse("15:04", runAt); err != nil {
-		issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "run_at", Message: "Trigger time must use HH:MM local time."})
+	runAt, _ := node.Config["run_at"].(string)
+	if _, err := time.Parse(automationRunAtLayout(runAt), runAt); err != nil {
+		issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "run_at", Message: "Trigger time must use HH:MM or YYYY-MM-DDTHH:MM local time."})
 	}
 	repeat, repeatOK := node.Config["repeat_type"].(string)
-	if !repeatOK || !map[string]bool{"once": true, "minutes": true, "hours": true, "daily": true, "weekly": true, "monthly": true}[repeat] {
+	if !repeatOK || !map[string]bool{"once": true, "seconds": true, "minutes": true, "hours": true, "daily": true, "weekly": true, "monthly": true}[repeat] {
 		issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "repeat_type", Message: "Unsupported schedule repeat type."})
 	}
 	interval, intervalOK := draftInt(node.Config["repeat_interval"])
@@ -1833,10 +1840,7 @@ func (s *AutomationDraftService) LoadCurrentCandidate(ctx context.Context, proje
 	if err != nil {
 		return nil, err
 	}
-	candidate, err = s.hydratePersistedScheduleContext(ctx, projectID, candidate, current)
-	if err != nil {
-		return nil, err
-	}
+	hydrateAutomationSchedules(&candidate, current.ScheduleBaseline)
 	candidate, err = s.normalizeReopenedCandidate(candidate)
 	if err != nil {
 		return nil, err
@@ -1874,10 +1878,7 @@ func (s *AutomationDraftService) LoadLiveCandidate(ctx context.Context, projectI
 	if err != nil {
 		return nil, err
 	}
-	candidate, err = s.hydratePersistedScheduleContextFromLive(ctx, projectID, candidate, graph.Resources)
-	if err != nil {
-		return nil, err
-	}
+	hydrateAutomationSchedules(&candidate, graph.ScheduleBaseline)
 	candidate, err = s.normalizeReopenedCandidate(candidate)
 	if err != nil {
 		return nil, err
@@ -1893,49 +1894,22 @@ func (s *AutomationDraftService) CurrentCandidate(ctx context.Context, projectID
 	return s.PreviewCandidate(ctx, projectID, loaded.Candidate, loaded.Definition)
 }
 
-func (s *AutomationDraftService) hydratePersistedScheduleContext(ctx context.Context, projectID string, candidate models.AutomationDraftCandidate, current *models.AutomationDefinition) (models.AutomationDraftCandidate, error) {
-	scheduleByNode := make(map[string]string)
-	for _, resource := range current.Resources {
-		if resource.ResourceType == "schedule" {
-			scheduleByNode[resource.NodeKey] = resource.ResourceID
-		}
-	}
-	return s.hydratePersistedScheduleContextForNodes(ctx, projectID, candidate, scheduleByNode)
-}
-
-func (s *AutomationDraftService) hydratePersistedScheduleContextFromLive(ctx context.Context, projectID string, candidate models.AutomationDraftCandidate, resources []models.AutomationResourceSummary) (models.AutomationDraftCandidate, error) {
-	scheduleByNode := make(map[string]string)
-	for _, resource := range resources {
-		if resource.ResourceType == "schedule" {
-			scheduleByNode[resource.NodeKey] = resource.ResourceID
-		}
-	}
-	return s.hydratePersistedScheduleContextForNodes(ctx, projectID, candidate, scheduleByNode)
-}
-
-func (s *AutomationDraftService) hydratePersistedScheduleContextForNodes(ctx context.Context, projectID string, candidate models.AutomationDraftCandidate, scheduleByNode map[string]string) (models.AutomationDraftCandidate, error) {
+func hydrateAutomationSchedules(candidate *models.AutomationDraftCandidate, baseline map[string]models.AutomationScheduleBaseline) {
+	candidate.ScheduleBaseline = baseline
 	for i := range candidate.Nodes {
 		node := &candidate.Nodes[i]
+		base, ok := baseline[node.Key]
+		if !ok {
+			continue
+		}
 		if node.Config == nil {
 			node.Config = map[string]any{}
 		}
-		if _, present := node.Config["clear_context_on_start"]; present {
-			continue
-		}
-		scheduleID := scheduleByNode[node.Key]
-		if scheduleID == "" {
-			continue
-		}
-		schedule, found, err := s.repo.ProjectScheduleResource(ctx, projectID, scheduleID)
-		if err != nil {
-			return candidate, fmt.Errorf("load saved schedule context for node %q: %w", node.Key, err)
-		}
-		if !found {
-			continue
-		}
-		node.Config["clear_context_on_start"] = schedule.ClearContextOnStart
+		node.Config["run_at"] = base.RunAt
+		node.Config["repeat_type"] = string(base.RepeatType)
+		node.Config["repeat_interval"] = base.RepeatInterval
+		node.Config["clear_context_on_start"] = base.ClearContextOnStart
 	}
-	return candidate, nil
 }
 
 func candidateFromLiveGraph(graph *models.AutomationLiveGraph) (models.AutomationDraftCandidate, error) {

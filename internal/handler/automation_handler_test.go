@@ -557,7 +557,7 @@ func TestAutomationDuplicateOpensUnsavedDraftAndSavesIndependentCopy(t *testing.
 		AdapterKey:     service.AutomationAdapterCustom,
 		Nodes: []models.AutomationDraftNode{{
 			Key: "schedule", Name: "Daily schedule", Type: models.AutomationNodeTrigger, Role: "fixed_schedule",
-			Config:   map[string]any{"prompt": "Review one focused area.", "category": "scheduled", "priority": 2, "run_at": "09:00", "repeat_type": "daily", "repeat_interval": 1, "enabled": true},
+			Config:   map[string]any{"prompt": "Review one focused area.", "category": "scheduled", "priority": 2, "run_at": "09:00", "repeat_type": "seconds", "repeat_interval": 30, "enabled": true},
 			Position: &models.AutomationDraftPoint{X: 24, Y: 48},
 		}},
 	}
@@ -577,6 +577,10 @@ func TestAutomationDuplicateOpensUnsavedDraftAndSavesIndependentCopy(t *testing.
 	sourceTaskID := persistedAutomationResourceID(t, sourceGraph, "schedule", "task")
 	sourceScheduleID := persistedAutomationResourceID(t, sourceGraph, "schedule", "schedule")
 	require.NoError(t, tc.stores.Fixtures.SeedAutomationInvocation(context.Background(), models.AutomationInvocation{ID: "duplicate-source-history", ProjectID: project.ID, AutomationID: sourceAutomationID, VersionID: sourceGraph.Version.ID, TriggerNodeID: sourceNode.ID, TriggerResourceType: "schedule", TriggerResourceID: sourceScheduleID, OccurrenceKey: "duplicate-source-history", Status: "completed"}))
+	start, err := time.Parse(time.RFC3339Nano, sourceGraph.ScheduleBaseline["schedule"].NextRunExact)
+	require.NoError(t, err)
+	next := start.UTC().Add(30 * time.Second)
+	require.NoError(t, tc.stores.Fixtures.SetScheduleNextRun(context.Background(), sourceScheduleID, &next))
 	sourceBefore, err := drafts.LoadCurrentCandidate(context.Background(), project.ID, sourceAutomationID)
 	require.NoError(t, err)
 
@@ -626,10 +630,11 @@ func TestAutomationDuplicateOpensUnsavedDraftAndSavesIndependentCopy(t *testing.
 	require.Empty(t, invalidSave.Header().Get("HX-Redirect"))
 	require.Equal(t, beforeCounts, automationHandlerState(t, tc), "duplicate preview and rejected save must preserve state")
 
+	baseline := automationHiddenValueFromResponse(t, opened, "schedule_baseline")
 	rawDuplicate, err := json.Marshal(duplicateCandidate)
 	require.NoError(t, err)
 	savedDuplicate := tc.HTMX().Post("/automations/builder?project_id=" + project.ID).WithForm(url.Values{
-		"project_id": {project.ID}, "builder_source": {"blank"}, "candidate_json": {string(rawDuplicate)}, "save_changes": {"true"},
+		"project_id": {project.ID}, "builder_source": {"blank"}, "candidate_json": {string(rawDuplicate)}, "schedule_baseline": {baseline}, "save_changes": {"true"},
 	}).Execute()
 	require.Equal(t, http.StatusNoContent, savedDuplicate.Code, savedDuplicate.Body.String())
 
@@ -642,6 +647,24 @@ func TestAutomationDuplicateOpensUnsavedDraftAndSavesIndependentCopy(t *testing.
 	duplicateScheduleID := persistedAutomationResourceID(t, duplicateGraph, "schedule", "schedule")
 	require.NotEqual(t, sourceTaskID, duplicateTaskID)
 	require.NotEqual(t, sourceScheduleID, duplicateScheduleID)
+
+	copySchedule, err := tc.scheduleRepo.GetByID(context.Background(), duplicateScheduleID)
+	require.NoError(t, err)
+	require.Equal(t, next, *copySchedule.NextRun)
+
+	duplicateCandidate.Name = "Rescheduled copy"
+	moved := next.Add(time.Hour).Truncate(time.Minute)
+	duplicateCandidate.Nodes[0].Config["run_at"] = moved.Local().Format("2006-01-02T15:04")
+	rescheduled := tc.HTMX().Post("/automations/builder?project_id=" + project.ID).WithForm(url.Values{
+		"project_id": {project.ID}, "builder_source": {"blank"}, "candidate_json": {automationDraftCandidateJSONForTest(t, duplicateCandidate)}, "schedule_baseline": {baseline}, "save_changes": {"true"},
+	}).Execute()
+	require.Equal(t, http.StatusNoContent, rescheduled.Code, rescheduled.Body.String())
+	movedID := savedAutomationByNameHandler(t, tc, project.ID, duplicateCandidate.Name).ID
+	movedGraph, err := automationRepo.GetDefinition(context.Background(), project.ID, movedID)
+	require.NoError(t, err)
+	movedSchedule, err := tc.scheduleRepo.GetByID(context.Background(), persistedAutomationResourceID(t, movedGraph, "schedule", "schedule"))
+	require.NoError(t, err)
+	require.Equal(t, moved, *movedSchedule.NextRun)
 
 	sourceAfter, err := drafts.LoadCurrentCandidate(context.Background(), project.ID, sourceAutomationID)
 	require.NoError(t, err)
@@ -4489,4 +4512,107 @@ func testPublicationReviewLifecycle(t *testing.T, change string) {
 	}
 	require.NotContains(t, detail(), `value="retry"`)
 	require.Equal(t, http.StatusConflict, post("retry", pub.Revision))
+}
+
+func TestAutomationBuilderPreservesTaskScheduleAcrossStaleSave(t *testing.T) {
+	t.Run("direct save", func(t *testing.T) { testStaleScheduleSave(t, false) })
+	t.Run("retry after YAML error", func(t *testing.T) { testStaleScheduleSave(t, true) })
+}
+
+func testStaleScheduleSave(t *testing.T, retry bool) {
+	ctx := context.Background()
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().WithName("Shared schedule").Build()
+	repo := tc.stores.Automations
+	registry := service.NewAutomationAdapterRegistry()
+	drafts := service.NewAutomationDraftService(repo, registry)
+	validator := service.NewAutomationSaveValidator(registry, drafts)
+	compiler := service.NewAutomationCompiler(repo, tc.handler.taskSvc, tc.taskRepo, tc.scheduleRepo, validator)
+	tc.handler.SetAutomationServices(service.NewAutomationGraphService(repo), nil)
+	tc.handler.SetAutomationBuilderServices(drafts, nil, validator, compiler, nil, service.NewAutomationLifecycleService(repo, tc.scheduleRepo))
+	candidate := models.AutomationDraftCandidate{SchemaVersion: 1, Name: "Scheduled review", AutomationType: "custom", AdapterKey: service.AutomationAdapterCustom,
+		Nodes: []models.AutomationDraftNode{{Key: "schedule", Name: "Check", Type: models.AutomationNodeTrigger, Role: "fixed_schedule",
+			Config: map[string]any{"prompt": "Review the project.", "category": "scheduled", "priority": 2, "run_at": "09:00", "repeat_type": "daily", "repeat_interval": 1, "enabled": true, "clear_context_on_start": true}}}}
+	first, err := compiler.Save(ctx, service.AutomationSaveRequest{ProjectID: project.ID, Candidate: candidate})
+	require.NoError(t, err)
+	id := persistedAutomationResourceID(t, first.Definition, "schedule", "schedule")
+	path := "/automations/" + first.Definition.Automation.ID + "/builder?project_id=" + project.ID
+	opened := tc.HTMX().Get(path).Execute()
+	require.Equal(t, http.StatusOK, opened.Code)
+	stale := automationCandidateFromResponse(t, opened)
+	stale.Nodes[0].Config["prompt"] = "Review only recent changes."
+	// Another editor changes the task after this page opened.
+	schedule, err := tc.scheduleRepo.GetByID(ctx, id)
+	require.NoError(t, err)
+	anchor := time.Now().UTC().Truncate(time.Minute).Add(-24 * time.Hour)
+	next := anchor.Add(27*time.Hour + 17*time.Second)
+	schedule.RunAt, schedule.NextRun = anchor, &next
+	schedule.RepeatType, schedule.RepeatInterval = models.RepeatHours, 3
+	schedule.ClearContextOnStart = false
+	require.NoError(t, tc.scheduleRepo.Update(ctx, schedule))
+	yaml, err := service.EncodeAutomationDraftYAML(stale)
+	require.NoError(t, err)
+	baseline := automationHiddenValueFromResponse(t, opened, "schedule_baseline")
+	if retry {
+		invalid := yaml + "broken: ["
+		failed := tc.HTMX().Post(path).WithForm(url.Values{
+			"automation_yaml": {invalid}, "save_changes": {"true"}, "schedule_baseline": {baseline},
+		}).Execute()
+		require.Equal(t, http.StatusOK, failed.Code)
+		require.Contains(t, failed.Body.String(), "YAML did not parse")
+		require.Contains(t, html.UnescapeString(failed.Body.String()), invalid)
+		retryBaseline := automationHiddenValueFromResponse(t, failed, "schedule_baseline")
+		require.JSONEq(t, baseline, retryBaseline)
+		baseline = retryBaseline
+	}
+	saved := tc.HTMX().Post(path).WithForm(url.Values{
+		"automation_yaml": {yaml}, "save_changes": {"true"}, "schedule_baseline": {baseline},
+	}).Execute()
+	require.Equal(t, http.StatusNoContent, saved.Code)
+	stored, err := tc.scheduleRepo.GetByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, anchor, stored.RunAt)
+	require.Equal(t, next, *stored.NextRun)
+	require.Equal(t, models.RepeatHours, stored.RepeatType)
+	require.Equal(t, 3, stored.RepeatInterval)
+	require.False(t, stored.ClearContextOnStart)
+	reopened := tc.HTMX().Get(path).Execute()
+	require.Contains(t, reopened.Body.String(), `data-next-run="`+next.Local().Format("2006-01-02T15:04")+`"`)
+	current := automationCandidateFromResponse(t, reopened)
+	config := current.Nodes[0].Config
+	require.Equal(t, stale.Nodes[0].Config["prompt"], config["prompt"])
+	require.Equal(t, anchor.Local().Format("2006-01-02T15:04"), config["run_at"])
+	require.Equal(t, "hours", config["repeat_type"])
+	require.Equal(t, "3", fmt.Sprint(config["repeat_interval"]))
+	require.Equal(t, false, config["clear_context_on_start"])
+	// Another task edit changes the unit. The picker still shows hours.
+	stored.RepeatType = models.RepeatMinutes
+	require.NoError(t, tc.scheduleRepo.Update(ctx, stored))
+	// An explicit change from the automation still updates the same row.
+	config["run_at"] = next.Local().Format("2006-01-02T15:04")
+	config["repeat_interval"] = 4
+	config["clear_context_on_start"] = true
+	saved = tc.HTMX().Post(path).WithForm(url.Values{"candidate_json": {automationDraftCandidateJSONForTest(t, current)}, "node_schedule_clear_context_on_start": {"true"}, "save_changes": {"true"}, "schedule_baseline": {automationHiddenValueFromResponse(t, reopened, "schedule_baseline")}}).Execute()
+	require.Equal(t, http.StatusNoContent, saved.Code)
+	stored, err = tc.scheduleRepo.GetByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, models.RepeatHours, stored.RepeatType)
+	require.Equal(t, 4, stored.RepeatInterval)
+	require.True(t, stored.ClearContextOnStart)
+	require.Equal(t, next, *stored.NextRun)
+
+	// A date-only save from the original daily draft must retain the newer frequency.
+	moved := next.Add(48 * time.Hour).Truncate(time.Minute)
+	stale.Nodes[0].Config["run_at"] = moved.Local().Format("2006-01-02T15:04")
+	yaml, err = service.EncodeAutomationDraftYAML(stale)
+	require.NoError(t, err)
+	saved = tc.HTMX().Post(path).WithForm(url.Values{
+		"automation_yaml": {yaml}, "save_changes": {"true"}, "schedule_baseline": {baseline},
+	}).Execute()
+	require.Equal(t, http.StatusNoContent, saved.Code)
+	stored, err = tc.scheduleRepo.GetByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, moved, *stored.NextRun)
+	require.Equal(t, models.RepeatHours, stored.RepeatType)
+	require.Equal(t, 4, stored.RepeatInterval)
 }

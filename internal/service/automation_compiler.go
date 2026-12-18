@@ -343,18 +343,48 @@ func (c *AutomationCompiler) Save(ctx context.Context, request AutomationSaveReq
 				return nil, err
 			}
 			if stored != nil {
-				if !clearContextConfigured {
-					scheduleWrite.ClearContextOnStart = stored.ClearContextOnStart
-					for i := range write.Candidate.Nodes {
-						if write.Candidate.Nodes[i].Key == node.Key {
-							write.Candidate.Nodes[i].Config["clear_context_on_start"] = stored.ClearContextOnStart
-							break
+				base, opened := candidate.ScheduleBaseline[node.Key]
+				runAtText, _ := node.Config["run_at"].(string)
+				// A date-only edit must keep the linked task's latest frequency.
+				frequencyUnchanged := opened && schedule.RepeatType == base.RepeatType && schedule.RepeatInterval == base.RepeatInterval
+				if frequencyUnchanged {
+					scheduleWrite.RepeatType = stored.RepeatType
+					scheduleWrite.RepeatInterval = stored.RepeatInterval
+					node.Config["repeat_type"] = string(stored.RepeatType)
+					node.Config["repeat_interval"] = stored.RepeatInterval
+				}
+				if frequencyUnchanged && runAtText == base.RunAt {
+					scheduleWrite.PreserveTiming = true
+					scheduleWrite.RunAt = stored.RunAt
+					node.Config["run_at"] = stored.RunAt.Local().Format("2006-01-02T15:04")
+				} else {
+					layout := automationRunAtLayout(runAtText)
+					scheduleWrite.PreserveTiming = stored.RunAt.Local().Format(layout) == schedule.RunAt.Local().Format(layout) &&
+						stored.RepeatType == scheduleWrite.RepeatType && stored.RepeatInterval == scheduleWrite.RepeatInterval
+					if opened && !scheduleWrite.PreserveTiming && stored.NextRun != nil {
+						// Recover the exact occurrence for an unchanged start or next minute.
+						nextMinute := stored.NextRun.Local().Format("2006-01-02T15:04")
+						if runAtText == base.RunAt || (runAtText == base.NextRun && runAtText == nextMinute) {
+							scheduleWrite.RunAt = *stored.NextRun
+							node.Config["run_at"] = nextMinute
 						}
 					}
 				}
-				scheduleWrite.PreserveTiming = stored.RunAt.In(time.Local).Format("15:04") == schedule.RunAt.In(time.Local).Format("15:04") &&
-					stored.RepeatType == schedule.RepeatType && stored.RepeatInterval == schedule.RepeatInterval
+				if !clearContextConfigured || (opened && schedule.ClearContextOnStart == base.ClearContextOnStart) {
+					scheduleWrite.PreserveContext = true
+					scheduleWrite.ClearContextOnStart = stored.ClearContextOnStart
+					node.Config["clear_context_on_start"] = stored.ClearContextOnStart
+				}
 			}
+		} else if base, ok := candidate.ScheduleBaseline[node.Key]; ok && request.AutomationID == "" && node.Config["run_at"] == base.NextRun {
+			// A duplicate has no linked row. Only accept precision within the selected local minute.
+			exact, err := time.Parse(time.RFC3339Nano, base.NextRunExact)
+			if err == nil && exact.Local().Format("2006-01-02T15:04") == base.NextRun {
+				scheduleWrite.RunAt = exact.UTC()
+			}
+		}
+		if !scheduleWrite.PreserveTiming && !scheduleWrite.RunAt.After(c.now()) {
+			return nil, fmt.Errorf("choose a future start date and time for %q", node.Key)
 		}
 		write.Schedules = append(write.Schedules, scheduleWrite)
 	}
@@ -428,14 +458,17 @@ func (c *AutomationCompiler) resolveSaveAgentDefinitions(ctx context.Context, pr
 
 func (c *AutomationCompiler) scheduleFromNode(taskID string, node models.AutomationDraftNode) (models.Schedule, error) {
 	runAtText, _ := node.Config["run_at"].(string)
-	clock, err := time.ParseInLocation("15:04", runAtText, time.Local)
-	if err != nil {
+	layout := automationRunAtLayout(runAtText)
+	runAt, err := time.ParseInLocation(layout, runAtText, time.Local)
+	if err != nil || (layout != "15:04" && runAt.Format(layout) != runAtText) {
 		return models.Schedule{}, fmt.Errorf("invalid trigger time for %q", node.Key)
 	}
-	now := c.now().In(time.Local)
-	runAt := time.Date(now.Year(), now.Month(), now.Day(), clock.Hour(), clock.Minute(), 0, 0, time.Local)
-	if !runAt.After(now) {
-		runAt = runAt.AddDate(0, 0, 1)
+	if layout == "15:04" {
+		now := c.now().Local()
+		runAt = time.Date(now.Year(), now.Month(), now.Day(), runAt.Hour(), runAt.Minute(), 0, 0, time.Local)
+		if !runAt.After(now) {
+			runAt = runAt.AddDate(0, 0, 1)
+		}
 	}
 	repeat, _ := node.Config["repeat_type"].(string)
 	interval, _ := draftInt(node.Config["repeat_interval"])

@@ -1916,6 +1916,92 @@ func TestTaskPanelScheduleEditPreservesNextRun(t *testing.T) {
 	}
 }
 
+func TestTaskPanelPreservesConcurrentScheduleEdits(t *testing.T) {
+	ctx := context.Background()
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().Build()
+	task := tc.CreateTask(project.ID).Build()
+	next := futureScheduleFormTime().UTC().Add(47 * time.Second)
+	anchor := next.Add(-24 * time.Hour)
+	// The task picker opened on hourly runs before another editor changed the schedule.
+	schedule := &models.Schedule{TaskID: task.ID, RunAt: anchor, NextRun: &next, RepeatType: models.RepeatMinutes, RepeatInterval: 3, Enabled: true, ClearContextOnStart: true}
+	require.NoError(t, tc.scheduleRepo.Create(ctx, schedule))
+	endpoint := "/schedules/" + schedule.ID + "?project_id=" + project.ID + "&from=task-panel"
+	edit := func(unit, interval string, clear ...string) *models.Schedule {
+		t.Helper()
+		form := url.Values{
+			"original_run_at": {"2020-01-01T12:00"}, "run_at": {"2020-01-01T12:00"},
+			"original_repeat_type": {"hours"}, "repeat_type": {unit},
+			"original_repeat_interval": {"1"}, "repeat_interval": {interval},
+			"original_clear_context_on_start": {"true"}, "clear_context_on_start": clear,
+		}
+		rec := tc.HTTP().Put(endpoint).WithForm(form).Execute()
+		require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
+		stored, err := tc.scheduleRepo.GetByID(ctx, schedule.ID)
+		require.NoError(t, err)
+		return stored
+	}
+	contextEdit := edit("hours", "1", "false")
+	require.False(t, contextEdit.ClearContextOnStart)
+	require.Equal(t, models.RepeatMinutes, contextEdit.RepeatType)
+	require.Equal(t, 3, contextEdit.RepeatInterval)
+	require.Equal(t, anchor, contextEdit.RunAt)
+	require.Equal(t, next, *contextEdit.NextRun)
+
+	intervalEdit := edit("hours", "5", "false", "true")
+	require.False(t, intervalEdit.ClearContextOnStart)
+	require.Equal(t, models.RepeatHours, intervalEdit.RepeatType)
+	require.Equal(t, 5, intervalEdit.RepeatInterval)
+	require.Equal(t, next, *intervalEdit.NextRun)
+
+	unitEdit := edit("daily", "1", "false", "true")
+	require.Equal(t, models.RepeatDaily, unitEdit.RepeatType)
+	require.Equal(t, 1, unitEdit.RepeatInterval)
+	require.False(t, unitEdit.ClearContextOnStart)
+}
+
+func TestTaskPanelScheduleHiddenSeconds(t *testing.T) {
+	ctx := context.Background()
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().Build()
+	task := tc.CreateTask(project.ID).Build()
+	next := futureScheduleFormTime().UTC().Add(47 * time.Second)
+	anchor := next.Add(-24 * time.Hour)
+	schedule := &models.Schedule{TaskID: task.ID, RunAt: anchor, NextRun: &next, RepeatType: models.RepeatSeconds, RepeatInterval: 30, Enabled: true, ClearContextOnStart: true}
+	require.NoError(t, tc.scheduleRepo.Create(ctx, schedule))
+	endpoint := "/schedules/" + schedule.ID + "?project_id=" + project.ID + "&from=task-panel"
+	original := ""
+	edit := func(at time.Time, interval string) *models.Schedule {
+		t.Helper()
+		form := url.Values{"original_run_at": {original}, "run_at": {at.Local().Format("2006-01-02T15:04")}, "repeat_type": {"seconds"}, "repeat_interval": {interval}, "clear_context_on_start": {"false"}}
+		rec := tc.HTTP().Put(endpoint).WithForm(form).Execute()
+		require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
+		stored, err := tc.scheduleRepo.GetByID(ctx, schedule.ID)
+		require.NoError(t, err)
+		return stored
+	}
+	unchanged := edit(next, "30")
+	require.Equal(t, anchor, unchanged.RunAt)
+	require.Equal(t, next, *unchanged.NextRun)
+	require.False(t, unchanged.ClearContextOnStart)
+	changed := edit(next, "15")
+	require.Equal(t, next, changed.RunAt)
+	require.Equal(t, next, *changed.NextRun)
+	// The displayed run passed while the editor was open.
+	stale := time.Now().Add(-time.Minute)
+	original = stale.Local().Format("2006-01-02T15:04")
+	advanced := edit(stale, "10")
+	require.Equal(t, next, advanced.RunAt)
+	require.Equal(t, 10, advanced.RepeatInterval)
+	past := tc.HTTP().Put(endpoint).WithForm(url.Values{
+		"original_run_at": {original}, "run_at": {stale.Add(-time.Minute).Local().Format("2006-01-02T15:04")},
+		"repeat_type": {"seconds"}, "repeat_interval": {"10"},
+	}).Execute()
+	require.Equal(t, http.StatusBadRequest, past.Code)
+	moved := edit(next.Add(time.Minute), "15")
+	require.Equal(t, next.Truncate(time.Minute).Add(time.Minute), *moved.NextRun)
+}
+
 func TestConversationScheduleFormsCreateRunnableSchedules(t *testing.T) {
 	for _, repeat := range []string{"once", "daily"} {
 		t.Run(repeat, func(t *testing.T) {
