@@ -3487,7 +3487,7 @@
 			return renderPreparedSegments();
 		};
 
-						// window.codeRanges and window.isInsideCode are installed by the base layout
+						// The conversation renderer provides window.codeRanges and window.isInsideCodeRanges.
 						// before Chat/task-thread content renders. All transcript transforms and
 						// Markdown rendering share those helpers.
 
