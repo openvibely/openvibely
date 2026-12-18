@@ -458,6 +458,9 @@ func (ws *WorktreeService) isBranchTipMergedIntoTarget(repoDir, branchName, targ
 	if targetBranch == "" {
 		targetBranch = GetDefaultBranch(repoDir)
 	}
+	if models.IsSelfTarget(branchName, targetBranch) {
+		return false
+	}
 	cmd := exec.Command("git", "merge-base", "--is-ancestor", branchName, targetBranch)
 	cmd.Dir = repoDir
 	return cmd.Run() == nil
@@ -1378,6 +1381,10 @@ func (ws *WorktreeService) mergeBranchLocked(ctx context.Context, task *models.T
 	targetBranch := task.MergeTargetBranch
 	if targetBranch == "" {
 		targetBranch = GetDefaultBranch(repoDir)
+	}
+
+	if models.IsSelfTarget(task.WorktreeBranch, targetBranch) {
+		return nil, fmt.Errorf("target cannot be the task branch")
 	}
 
 	// First, commit any uncommitted changes in the worktree for merge modes
@@ -2847,7 +2854,7 @@ func IsBranchMerged(repoDir string, branchName string, targetBranch string) bool
 }
 
 func IsBranchMergedContext(ctx context.Context, repoDir string, branchName string, targetBranch string) bool {
-	if branchName == "" || targetBranch == "" {
+	if branchName == "" || targetBranch == "" || models.IsSelfTarget(branchName, targetBranch) {
 		return false
 	}
 
@@ -2881,7 +2888,7 @@ func IsBranchMergedContext(ctx context.Context, repoDir string, branchName strin
 // false so UI reconciliation does not falsely hide merge actions for tasks
 // whose worktree branch was never actually created.
 func IsBranchTipMergedInto(ctx context.Context, repoDir string, branchName string, targetBranch string) bool {
-	if branchName == "" || targetBranch == "" {
+	if branchName == "" || targetBranch == "" || models.IsSelfTarget(branchName, targetBranch) {
 		return false
 	}
 	if !IsGitRepoContext(ctx, repoDir) {
@@ -3582,7 +3589,7 @@ func (ws *WorktreeService) cleanupOrphanedWorktree(ctx context.Context, project 
 		if targetBranch == "" {
 			targetBranch = GetDefaultBranchContext(ctx, project.RepoPath)
 		}
-		if !worktreeHeadMergedIntoTarget(ctx, candidate.Path, targetBranch) {
+		if models.IsSelfTarget(candidate.Branch, targetBranch) || !worktreeHeadMergedIntoTarget(ctx, candidate.Path, targetBranch) {
 			return nil
 		}
 		deleteBranch := worktreeBranchSafeToDelete(ctx, project.RepoPath, candidate.Branch, targetBranch, knownLineageBranches)
@@ -3710,7 +3717,7 @@ func worktreeHeadMergedIntoTarget(ctx context.Context, worktreePath, targetBranc
 }
 
 func worktreeBranchSafeToDelete(ctx context.Context, repoDir, branchName, targetBranch string, knownLineageBranches map[string]string) bool {
-	if branchName == "" || targetBranch == "" {
+	if branchName == "" || targetBranch == "" || models.IsSelfTarget(branchName, targetBranch) {
 		return false
 	}
 	if _, ok := knownLineageBranches[branchName]; ok {

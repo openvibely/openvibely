@@ -47,7 +47,15 @@ func (t *Task) NormalizeGitSettings() error {
 	if !legacy && t.GitAutoAction != GitOff && t.SwarmRole != "" && t.SwarmRole != SwarmRoleParent {
 		return fmt.Errorf("configure Git automation on the swarm parent")
 	}
+	if IsSelfTarget(t.WorktreeBranch, t.MergeTargetBranch) {
+		return fmt.Errorf("target cannot be the task branch")
+	}
 	return ValidateGitTarget(t.MergeTargetBranch)
+}
+
+// IsSelfTarget also covers explicit local refs from older clients.
+func IsSelfTarget(branch, target string) bool {
+	return branch != "" && (target == branch || target == "refs/heads/"+branch || target == "heads/"+branch)
 }
 
 func ValidateGitTarget(branch string) error {

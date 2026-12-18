@@ -67,7 +67,7 @@ templ TaskGitForm(task *models.Task) {
      </select>
     </label>
     <label>Target branch
-     <input name="merge_target_branch" class="input input-bordered w-full" placeholder="Default branch" value={ task.MergeTargetBranch } data-git-project={task.ProjectID} autocomplete="off"/>
+     <input name="merge_target_branch" class="input input-bordered w-full" placeholder="Default branch" value={ task.MergeTargetBranch } data-git-project={task.ProjectID} data-source-branch={task.WorktreeBranch} autocomplete="off"/>
      <datalist></datalist>
      <script>
       (function(script){
@@ -84,7 +84,8 @@ templ TaskGitForm(task *models.Task) {
          const response=await fetch('/api/tasks/git-branches?project_id='+encodeURIComponent(id));
          if (!response.ok) return;
          const branches=await response.json();
-         if(id===project()) list.replaceChildren(...branches.map(branch=>new Option(branch,branch)));
+         const source=input.closest('[data-task-id]')?.querySelector('[data-worktree-branch]')?.textContent || input.dataset.sourceBranch;
+         if(id===project()) list.replaceChildren(...branches.filter(branch=>branch!==source).map(branch=>new Option(branch,branch)));
         }catch(_){ /* Manual entry remains available offline. */ }
        });
       })(document.currentScript);
@@ -387,7 +388,8 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
     if(!response.ok) throw new Error();
     var branches=await response.json();
     if(current!==row||!pickerOpen()) return;
-    branches.forEach(function(branch){var item=group.firstElementChild.cloneNode(false);item.dataset.value=branch;item.textContent=branch;item.setAttribute('aria-pressed',String(branch===row.dataset.value));group.appendChild(item);});
+    var source=root.querySelector('[data-worktree-branch]')?.textContent;
+    branches.filter(branch=>branch!==source).forEach(function(branch){var item=group.firstElementChild.cloneNode(false);item.dataset.value=branch;item.textContent=branch;item.setAttribute('aria-pressed',String(branch===row.dataset.value));group.appendChild(item);});
     search.dispatchEvent(new Event('input'));
    }catch(_){if(current===row) picker.querySelector('[data-property-error]').textContent='Could not load local branches.';}
   }
