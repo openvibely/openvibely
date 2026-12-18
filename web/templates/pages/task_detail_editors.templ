@@ -98,7 +98,7 @@ templ TaskGitForm(task *models.Task) {
 
 templ TaskAutoMergePanel(task *models.Task) {
  {{ selected:=taskGitSelection(task); target:=selected.MergeTargetBranch; if target==""{target="Default branch"} }}
- <section id={ components.TaskPaneDOMID(ctx, task.ID, "task-auto-merge-panel") } data-workspace-role="task-auto-merge-panel" class="grid gap-3 text-sm mb-3" style="margin-top:40px">
+ <section id={ components.TaskPaneDOMID(ctx, task.ID, "task-auto-merge-panel") } data-workspace-role="task-auto-merge-panel" data-last-publication-error={ task.GitAutoError } class="grid gap-3 text-sm mb-3" style="margin-top:40px">
   <h3 class="text-sm font-semibold">Git</h3>
   if !models.IsSwarmChildRole(task.SwarmRole) && !persistence.IsAutomationTaskCreatedVia(task.CreatedVia) {
    @TaskPropertyRow("Auto","git_auto_action",selected.GitAutoAction,map[string]string{"off":"Off","merge":"Auto-merge","create_pr":"Create PR"}[selected.GitAutoAction])
@@ -108,7 +108,6 @@ templ TaskAutoMergePanel(task *models.Task) {
      @TaskPropertyRow("Target branch","merge_target_branch",selected.MergeTargetBranch,target)
     </div>
    </div>
-   <div data-git-error hidden?={task.GitAutoError==""} role="alert" class="text-error text-sm"><span>{task.GitAutoError}</span> <button class="btn btn-xs" data-retry-pr type="button">Retry</button></div>
   }
  </section>
 }
@@ -374,11 +373,6 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
      copy.copyTimer=setTimeout(()=>path.setAttribute('d','M9 9h12v12H9zM6 15H3V3h12v3'),1500);
     }catch(_){window.showToast?.('Could not copy to clipboard','error');}
    }
-   var retry=event.target.closest('[data-retry-pr]');
-   if(retry&&!busy){busy=true;retry.disabled=true;
-    try{await save('git_auto_retry','1');}catch(e){window.showToast?.(e.message,'error');}
-    finally{busy=false;retry.disabled=false;flushMetrics();}
-   }
   });
   async function refreshBranches(row){
    var group=picker.querySelector('[data-options="merge_target_branch"]');
@@ -561,8 +555,6 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    if(task.git_auto_action) gitAction(task.git_auto_action);
    if(task.git_auto_trigger) setGit('git_auto_trigger',task.git_auto_trigger,task.git_auto_trigger==='goal_achieved'?'Goal achieved':'Successful completion');
    if(typeof task.merge_target_branch==='string') setGit('merge_target_branch',task.merge_target_branch,task.merge_target_branch||'Default branch');
-   var error=root.querySelector('[data-git-error]');
-   if(error&&typeof task.git_auto_error==='string'){error.hidden=!task.git_auto_error;error.querySelector('span').textContent=task.git_auto_error;}
    var model = task.model_id || '';
    var modelLabel = !model ? 'Auto' : model === 'default' ? 'Default' : task.model || 'Unknown model';
    var modelRow = metrics.querySelector('[data-detail-property="agent_id"]');
@@ -574,7 +566,16 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    apply('agent_definition_id', task.agent_id || '', task.agent_id ? task.agent || 'Unknown agent' : 'No agent');
    updateTagRow(task.tag_value || task.tag || '', task.tag || 'No tag', task.tag_class || 'badge-primary');
   }
-  on(root, 'task-inspector-changed', function(event) { pendingTask = event.detail; flushMetrics(); });
+  var lastPublicationError = root.querySelector('[data-last-publication-error]')?.dataset.lastPublicationError || '';
+  on(root, 'task-inspector-changed', function(event) {
+   var message = event.detail.git_auto_error;
+   if (typeof message === 'string' && message !== lastPublicationError) {
+    lastPublicationError = message;
+    if (message) window.showToast?.(message, 'error');
+   }
+   pendingTask = event.detail;
+   flushMetrics();
+  });
   on(picker, 'toggle', flushMetrics);
   if (!picker.showPopover) new MutationObserver(flushMetrics).observe(picker, {attributes:true, attributeFilter:['data-openvibely-picker-open']});
   on(root, 'chat-select-change', function(event) {

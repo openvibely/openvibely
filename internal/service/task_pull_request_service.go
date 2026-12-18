@@ -55,6 +55,7 @@ type OpenTaskPullRequestOptions struct {
 	// RequireExistingOpenPR limits startup reconciliation to this PR number.
 	// It must never create or adopt a replacement when the PR was closed.
 	RequireExistingOpenPR int
+	expectedHeadSHA       string
 	// An automatic retry can discover a published PR before its local record was saved.
 	preserveExistingBody bool
 }
@@ -395,6 +396,9 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		if opts.Base != "" && livePR.BaseRef != "" && opts.Base != livePR.BaseRef {
 			return nil, fmt.Errorf("linked pull request target has changed")
 		}
+		if opts.expectedHeadSHA != "" && !strings.EqualFold(livePR.HeadSHA, opts.expectedHeadSHA) {
+			return nil, errRemotePRChanged
+		}
 		validatedExistingPR = livePR
 	}
 
@@ -444,6 +448,7 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		WorktreePath:         task.WorktreePath,
 		Branch:               task.WorktreeBranch,
 		BaseBranch:           createReq.Base,
+		ExpectedHeadSHA:      opts.expectedHeadSHA,
 		PreserveLocalHistory: !strings.EqualFold(repoRef.FullName, headRepo.FullName),
 		LocalBaseBranch:      task.MergeTargetBranch,
 		CommitMessage:        commitMessage,
