@@ -82,7 +82,12 @@ func (h *Handler) BuildAutomationWeb(c echo.Context) error {
 	rawYAML, yamlSubmitted := automationDraftFormValue(c, "automation_yaml")
 	hasPostedCandidate := yamlSubmitted || strings.TrimSpace(c.FormValue("candidate_json")) != ""
 	if hasPostedCandidate {
+		baseline, baselineErr := automationScheduleBaselineFromForm(c)
+		if baselineErr != nil {
+			return baselineErr
+		}
 		candidate, err = decodeAutomationBuilderCandidate(c)
+		candidate.ScheduleBaseline = baseline
 	} else {
 		switch source {
 		case "template":
@@ -108,6 +113,7 @@ func (h *Handler) BuildAutomationWeb(c echo.Context) error {
 			if fallbackErr != nil {
 				return fallbackErr
 			}
+			fallback.ScheduleBaseline = candidate.ScheduleBaseline
 			return h.renderAutomationBuilder(c, models.AutomationBuilderPage{
 				Result: models.AutomationDraftResult{Candidate: fallback}, Source: source, YAML: rawYAML, YAMLProvided: true, InitialView: automationBuilderInitialView(c),
 				Error: "YAML did not parse: " + err.Error(),
@@ -179,13 +185,15 @@ func (h *Handler) DuplicateAutomationBuilder(c echo.Context) error {
 	if !service.AutomationAdapterCanCreate(candidate.AdapterKey) {
 		return echo.NewHTTPError(http.StatusNotFound, "automation not found")
 	}
-	// A copy has no linked schedules. Start it at the upcoming occurrence.
+	// A copy has no linked schedules. Keep only the upcoming occurrence.
+	starts := make(map[string]models.AutomationScheduleBaseline)
 	for _, node := range candidate.Nodes {
 		if base, ok := candidate.ScheduleBaseline[node.Key]; ok && base.NextRun != "" {
 			node.Config["run_at"] = base.NextRun
+			starts[node.Key] = models.AutomationScheduleBaseline{NextRun: base.NextRun, NextRunExact: base.NextRunExact}
 		}
 	}
-	candidate.ScheduleBaseline = nil
+	candidate.ScheduleBaseline = starts
 	candidate.Name = automationDuplicateName(candidate.Name)
 	result, err := h.previewAutomationBuilderCandidate(ctx, projectID, candidate, nil)
 	if err != nil {
@@ -250,11 +258,9 @@ func (h *Handler) EditAutomationBuilder(c echo.Context) error {
 	} else if rawYAML, yamlSubmitted := automationDraftFormValue(c, "automation_yaml"); !isOpenRequest && (yamlSubmitted || strings.TrimSpace(c.FormValue("candidate_json")) != "") {
 		// A retry keeps the submitted YAML, so it must also keep the schedule
 		// values that the user originally saw, even when decoding fails.
-		var baseline map[string]models.AutomationScheduleBaseline
-		if raw := c.FormValue("schedule_baseline"); raw != "" {
-			if err := json.Unmarshal([]byte(raw), &baseline); err != nil {
-				return echo.NewHTTPError(http.StatusBadRequest, "invalid schedule baseline")
-			}
+		baseline, baselineErr := automationScheduleBaselineFromForm(c)
+		if baselineErr != nil {
+			return baselineErr
 		}
 		candidate, err = decodeAutomationBuilderCandidate(c)
 		if err != nil {
@@ -321,6 +327,16 @@ func (h *Handler) previewAutomationBuilderLocal(ctx context.Context, projectID s
 	result.ValidationErrors = plan.Validation
 	h.automationDraftSvc.ApplyVisionSourcePreview(ctx, projectID, result)
 	return result, nil
+}
+
+func automationScheduleBaselineFromForm(c echo.Context) (map[string]models.AutomationScheduleBaseline, error) {
+	var baseline map[string]models.AutomationScheduleBaseline
+	if raw := c.FormValue("schedule_baseline"); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &baseline); err != nil {
+			return nil, echo.NewHTTPError(http.StatusBadRequest, "invalid schedule baseline")
+		}
+	}
+	return baseline, nil
 }
 
 func decodeAutomationBuilderCandidate(c echo.Context) (models.AutomationDraftCandidate, error) {
