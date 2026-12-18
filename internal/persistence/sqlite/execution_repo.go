@@ -1433,6 +1433,12 @@ func (r *ExecutionRepo) UpsertSwarmParentResult(ctx context.Context, parentTaskI
 		err := tx.QueryRowContext(ctx, `SELECT id FROM executions WHERE task_id=? AND prompt_sent=? AND status=? ORDER BY rowid DESC LIMIT 1`, parentTaskID, prompt, models.ExecCompleted).Scan(&id)
 		if err == sql.ErrNoRows {
 			err = tx.QueryRowContext(ctx, `INSERT INTO executions(id,task_id,status,prompt_sent,duration_ms,completed_at) VALUES(lower(hex(randomblob(16))),?,?,?,?,datetime('now')) RETURNING id`, parentTaskID, models.ExecCompleted, prompt, durationMs).Scan(&id)
+			if err != nil {
+				return err
+			}
+			// Snapshot the parent's run identity once. The merger may run as a different user.
+			_, err = tx.ExecContext(ctx, `INSERT INTO execution_run_identities(execution_id,user_id)
+				SELECT ?,user_id FROM task_run_identities WHERE task_id=?`, id, parentTaskID)
 		} else if err == nil {
 			_, err = tx.ExecContext(ctx, `UPDATE executions SET duration_ms=?,completed_at=datetime('now') WHERE id=?`, durationMs, id)
 		}

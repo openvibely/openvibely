@@ -183,3 +183,52 @@ func TestAutomaticGitPublicationRechecksManageAfterPush(t *testing.T) {
 	require.False(t, created)
 	require.NotEmpty(t, fresh.GitAutoError)
 }
+
+func TestAutomaticGitPublicationForAuthenticatedSwarmParent(t *testing.T) {
+	ctx := t.Context()
+	db := teststores.New(t).Stores
+	p := &models.Project{Name: "Swarm Auto PR", RepoPath: createTestGitRepo(t), RepoURL: "https://github.com/openvibely/openvibely"}
+	require.NoError(t, db.Projects.Create(ctx, p))
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	worker := NewWorkerService(nil, 1, db.Projects)
+	worker.SetRunAuthorization(db.RunIdentities, db.Organizations, db.ProjectAccess, false)
+	ws := NewWorktreeService(db.Tasks, db.Projects, db.Settings)
+	ws.SetGitWorker(worker)
+	cfg, err := (models.SwarmConfig{MergerEnabled: true, Generation: 1, MergedGeneration: 1}).JSON()
+	require.NoError(t, err)
+	parent := &models.Task{
+		ProjectID: p.ID, Title: "Integrated changes", Category: models.CategoryActive, Status: models.StatusRunning, Priority: 2,
+		SwarmRole: models.SwarmRoleParent, SwarmConfig: cfg, GitAutoAction: models.GitCreatePR, MergeTargetBranch: GetDefaultBranch(p.RepoPath),
+	}
+	require.NoError(t, db.Tasks.Create(owner, parent))
+	dir, branch, err := ws.SetupWorktree(owner, parent, p.RepoPath)
+	require.NoError(t, err)
+	writeAndCommitTestFile(t, dir, "feature.txt", "content", "Integrate changes")
+	sha := strings.TrimSpace(string(runGitTest(t, dir, "rev-parse", "HEAD")))
+	// Orchestration can record the result without the parent's principal in context.
+	require.NoError(t, db.Executions.UpsertSwarmParentResult(ctx, parent.ID, "merger", "integrated", "diff", 100))
+	result, err := db.Executions.GetLatestCompletedByTask(ctx, parent.ID)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	require.NoError(t, db.Tasks.CompleteManagedGitRun(ctx, parent.ID, result.ID))
+	created := false
+	github := &fakeGitHubIssueRuntimeProvider{
+		publishBranchFn: func(context.Context, *GitHubRepoRef, GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
+			return &GitHubPublishBranchResult{HeadSHA: sha}, nil
+		},
+		createPRFn: func(ctx context.Context, _ *GitHubRepoRef, _ GitHubCreatePullRequestRequest) (*GitHubPullRequest, error) {
+			user, ok := models.PrincipalFromContext(ctx)
+			require.True(t, ok)
+			require.Equal(t, models.BootstrapUserID, user.UserID)
+			created = true
+			return &GitHubPullRequest{Number: 1, State: "open", URL: p.RepoURL + "/pull/1", HeadRef: branch, HeadRepoFullName: "openvibely/openvibely", HeadSHA: sha}, nil
+		},
+	}
+	ws.SetLLMService(&LLMService{githubIssueRuntime: github, taskPullRequestRepo: db.TaskPullRequests})
+	ws.RunCompletedGit(ctx, parent.ID, "", false)
+	fresh, err := db.Tasks.GetByID(ctx, parent.ID)
+	require.NoError(t, err)
+	require.Empty(t, fresh.GitAutoError)
+	require.Empty(t, fresh.GitAutoRun)
+	require.True(t, created)
+}
