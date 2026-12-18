@@ -102,15 +102,25 @@ func TestRemoteFollowupStreamBrowser(t *testing.T) {
 			e.ServeHTTP(w, r.WithContext(ctx))
 		}
 	})
-	runLiveProjectBrowser(t, chrome, app, "/tasks", remoteid.ID(sid, project.ID), fmt.Sprintf(`<script>
+	projectID := remoteid.ID(sid, project.ID)
+	runLiveProjectBrowser(t, chrome, app, "/tasks", projectID, fmt.Sprintf(`<script>
 (async()=>{
- const task=%q;
+ const task=%q, project=%q;
  const call=async path=>{const res=await fetch('/test/'+path);if(!res.ok)throw Error(await res.text());return res.text()};
  const wait=async fn=>{for(let n=0;n<200;n++){if(await fn())return;await new Promise(r=>setTimeout(r,25))}throw Error('Timed out: '+fn+' '+document.body.innerText.slice(0,400))};
  const row=()=>document.querySelector('[data-task-list-row="'+task+'"]');
  const thread=()=>document.querySelector('#task-thread-view[data-task-id="'+task+'"]');
  const streaming=async()=>Number(await call('streams'))>0;
- await wait(()=>window.openVibelyTaskTabs&&row());
+ // The remote catalog can arrive after the sidebar has selected Default.
+ const selector=document.getElementById('project-selector');
+ await wait(()=>window.openVibelyTaskTabs&&Array.from(selector.options).some(option=>option.value===project));
+ if(selector.value!==project){
+   selector.value=project;
+   const change=new CustomEvent('change',{bubbles:true,detail:{}});
+   selector.dispatchEvent(change);
+   await change.detail.navigation;
+ }
+ await wait(()=>selector.value===project&&row());
  row().click();
  await wait(()=>thread()?.querySelector('form[id^="task-thread-form"]')&&streaming());
  await call('complete');
@@ -121,5 +131,5 @@ func TestRemoteFollowupStreamBrowser(t *testing.T) {
  await wait(()=>thread()?.textContent.includes('second reply streaming'));
  return 'pass';
 })().catch(String).then(body=>fetch('/browser-result',{method:'POST',body}));
-</script>`, remoteid.ID(sid, task.ID)))
+</script>`, remoteid.ID(sid, task.ID), projectID))
 }
