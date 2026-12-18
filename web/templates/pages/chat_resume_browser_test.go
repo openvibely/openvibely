@@ -64,14 +64,15 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 				}
 				if r.URL.Path == "/breadcrumb-selectors/tasks" {
 					project := r.FormValue("project_id")
-					item := models.BreadcrumbSelectorItem{ID: "t1", Name: "Local task"}
-					if project == remoteID {
-						item = models.BreadcrumbSelectorItem{ID: "r-1234567890abcdef-t2", Name: "Remote task"}
-					} else if project != "local-one" {
-						http.Error(w, "missing project", http.StatusBadRequest)
+					if project != groupID {
+						http.Error(w, "missing shared scope", http.StatusBadRequest)
 						return
 					}
-					_ = components.BreadcrumbSelectorResults("Task", "", []models.BreadcrumbSelectorItem{item}, false, false, project).Render(ctx, w)
+					items := []models.BreadcrumbSelectorItem{
+						{ID: "t1", Name: "Local task", ProjectID: "local-one"},
+						{ID: "r-1234567890abcdef-t2", Name: "Remote task", ProjectID: remoteID},
+					}
+					_ = components.BreadcrumbSelectorResults("Task", "", items, false, false, project).Render(ctx, w)
 					return
 				}
 				if r.URL.Path != "/chat" {
@@ -200,8 +201,9 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 						b.waitFor("selected project", `document.getElementById('shared-chat-project').value`, choice.project)
 						b.evaluate(`document.getElementById('shared-chat-input').focus(); 'focused'`)
 						b.typeText("@")
-						b.waitFor("project task", `document.querySelector('#task-mention-dialog[open] [data-selector-active] .truncate')?.textContent.trim() || ''`, choice.title)
-						b.click("#task-mention-dialog [data-selector-active]")
+						row := `#task-mention-dialog[open] [data-selector-project="` + choice.project + `"]`
+						b.waitFor("both computers available", `String(document.querySelectorAll('#task-mention-dialog[open] [data-selector-project]').length)`, "2")
+						b.click(row)
 						b.waitFor("stored task reference", `document.getElementById('shared-chat-input').value`, "Review ["+choice.title+"](ov://task/"+choice.project+"/"+choice.id+") ")
 						b.waitFor("ready to send", `String(!document.getElementById('shared-chat-form')._composerSendBlocked())`, "true")
 						b.evaluate(`window.outgoing='';document.addEventListener('htmx:configRequest',function capture(e){
@@ -210,9 +212,9 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
                             if(!e.defaultPrevented)window.outgoing=e.detail.parameters.message.trim();e.preventDefault();
                         });document.getElementById('shared-chat-form').requestSubmit();'submitted'`)
 						b.waitFor("request uses server local ID", `window.outgoing`, "Review ["+choice.title+"](ov://task/"+choice.id+")")
-						next, target := remoteID, "/tasks/t1?project_id=local-one"
+						next, target, machine := remoteID, "/tasks/t1?project_id=local-one", "Local"
 						if choice.project == remoteID {
-							next, target = "local-one", "/tasks/r-1234567890abcdef-t2?project_id="+remoteID
+							next, target, machine = "local-one", "/tasks/r-1234567890abcdef-t2?project_id="+remoteID, "Oldmac"
 						}
 						b.evaluate(`document.getElementById('shared-chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'` + next + `'}}));'selected'`)
 						b.waitFor("destination changed", `document.getElementById('shared-chat-project').value`, next)
@@ -222,7 +224,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 						b.waitFor("switch ready to send", `String(!document.getElementById('shared-chat-form')._composerSendBlocked())`, "true")
 						b.evaluate(`window.showToast=msg=>window.warning=msg;window.warning='';
                             document.getElementById('shared-chat-form').requestSubmit(); 'submitted'`)
-						b.waitFor("mismatched send blocked", `window.warning`, "@"+choice.title+" belongs to another project or computer. Switch back or remove the mention.")
+						b.waitFor("mismatched send blocked", `window.warning`, "@"+choice.title+" is on "+machine+". Select "+machine+" or remove the mention.")
 						b.waitFor("draft retained", `document.querySelector('#shared-chat-form [data-task-mention]').textContent`, "@"+choice.title)
 						b.evaluate(`var input=document.getElementById('shared-chat-input');input.value='Review ';
                             input.dispatchEvent(new Event('input',{bubbles:true}));'reset'`)
