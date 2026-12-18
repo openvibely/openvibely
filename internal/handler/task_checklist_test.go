@@ -191,6 +191,10 @@ func TestTaskChecklistBrowser(t *testing.T) {
  await window.reconcileTaskThreadState($('#task-thread-view').dataset.taskId);await pause(150);
  check(row.isConnected && s.view.collapsed && s.selected,'thread refresh replaced checklist');
  const form=$('#task-thread-form');
+ // The HTTP thread fixture validates the submitted quote and attachment fields.
+ window.addEventListener('htmx:configRequest',e=>{
+   if(e.detail.elt===form) delete e.detail.headers['X-OpenVibely-Live-Queue'];
+ });
  const old=form._captureChatSubmission({message:'old'});
  ovTaskChecklist.complete(old,false);check(s.selected,'failed send cleared selection');
  $('.ov-list-head').click();$('.ov-list-row:nth-child(2) button').click();
