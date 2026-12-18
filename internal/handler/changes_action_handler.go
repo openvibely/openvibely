@@ -10,12 +10,14 @@ import (
 	"strings"
 
 	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
 
-// Preferences belong to the project, not the browser or an individual task.
+// A task owns its choices. A manual save also seeds this user’s future tasks.
 type changesActionPreferences struct {
 	Mode        string `json:"mode"`
 	Repository  string `json:"repository"`
@@ -36,8 +38,6 @@ type changesActionOptions struct {
 	LocalBranches []string                  `json:"local_branches"`
 	GitHubError   string                    `json:"github_error,omitempty"`
 }
-
-func changesPreferenceKey(projectID string) string { return "project:" + projectID + ":changes_action" }
 
 func (h *Handler) changesActionContext(c echo.Context) (*models.Task, *models.Project, error) {
 	task, err := h.taskSvc.GetByID(c.Request().Context(), c.Param("taskId"))
@@ -158,7 +158,7 @@ func (h *Handler) changesActionSettings(ctx context.Context, taskID string) (cha
 		prefs.Branch = choices[0].DefaultBranch
 	}
 	if h.settingsRepo != nil {
-		raw, err := h.settingsRepo.Get(ctx, changesPreferenceKey(project.ID))
+		raw, err := h.settingsRepo.Get(ctx, persistence.TaskGitActionKey(task.ID))
 		if err != nil {
 			return result, err
 		}
@@ -268,7 +268,14 @@ var actChangesSettings = defineAction("changes.settings.save", func(h *Handler, 
 		return struct{}{}, statusErr(http.StatusServiceUnavailable, "Preference storage unavailable")
 	}
 	data, _ := json.Marshal(a.Prefs)
-	return struct{}{}, h.settingsRepo.Set(ctx, changesPreferenceKey(project.ID), string(data))
+	err = h.settingsRepo.SetMany(ctx, map[string]string{
+		persistence.TaskGitActionKey(a.TaskID):              string(data),
+		persistence.RememberedGitActionKey(ctx, project.ID): string(data),
+	})
+	if err == nil && h.broadcaster != nil {
+		h.broadcaster.Publish(events.TaskEvent{Type: events.GitActionChanged, ProjectID: project.ID, TaskID: a.TaskID})
+	}
+	return struct{}{}, err
 })
 
 func (h *Handler) GetChangesActionBranches(c echo.Context) error {

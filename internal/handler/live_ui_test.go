@@ -77,3 +77,37 @@ func TestLiveUIRunCancel(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, models.StatusCancelled, saved.Status)
 }
+
+func TestLiveGitActionPreferences(t *testing.T) {
+	tc, server := liveTestServer(t)
+	h := tc.handler
+	project := &models.Project{Name: "Git", RepoPath: createHandlerTestGitRepo(t)}
+	require.NoError(t, h.projectSvc.Create(t.Context(), project))
+	task := createTask(t, h, project.ID, "One")
+	reader, writer := dialLive(t, server.URL), dialLive(t, server.URL)
+	reader.send(t, liveCommand{Op: "live", ID: "watch", TaskState: true, ProjectID: project.ID, TaskID: task.ID})
+	reader.next(t, "watch", "subscribed")
+	cmd := liveCommand{ID: "ui-1", TaskID: task.ID, ProjectID: project.ID, Mode: "git_settings"}
+	require.Equal(t, "merge", writer.ui(t, cmd, 200).(map[string]any)["preferences"].(map[string]any)["method"])
+	cmd.Mode = "git_save"
+	cmd.Fields = url.Values{"preferences": {`{"mode":"local","method":"squash","local_branch":"main"}`}}
+	cmd.ID = "ui-2"
+	cmd.ProjectID = "wrong"
+	writer.ui(t, cmd, 404)
+	cmd.ID = "ui-3"
+	cmd.ProjectID = project.ID
+	writer.ui(t, cmd, 204)
+	require.Equal(t, task.ID, reader.next(t, "watch", "git_action_changed").Data.(map[string]any)["task_id"])
+	cmd.ID = "ui-1"
+	cmd.Mode = "git_settings"
+	cmd.Fields = nil
+	require.Equal(t, "squash", reader.ui(t, cmd, 200).(map[string]any)["preferences"].(map[string]any)["method"])
+	cmd.ID = "ui-2"
+	cmd.Mode = "git_local"
+	cmd.Fields = url.Values{"target": {"main"}}
+	require.Equal(t, "main", reader.ui(t, cmd, 200).(map[string]any)["target"])
+	cmd.ID = "ui-3"
+	cmd.Mode = "git_branches"
+	cmd.Fields = url.Values{"page": {"10001"}}
+	reader.ui(t, cmd, 400)
+}

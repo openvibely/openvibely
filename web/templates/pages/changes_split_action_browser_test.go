@@ -170,7 +170,7 @@ func TestBrowserFunctional_ChangesSplitActionRunningSettings(t *testing.T) {
 				b.click(`[data-changes-settings-toggle]`)
 				b.waitFor("settings open", `String(document.querySelector('[data-changes-settings-toggle]').getAttribute('aria-expanded')==='true')`, "true")
 				b.click(`[data-changes-mode="local"]`)
-				b.waitFor("local preferences saved during execution", `String(document.querySelector('[data-changes-primary]').textContent==='Merge'&&document.querySelector('[data-changes-save-state]').textContent==='Choices are remembered for this project.'&&document.querySelector('[data-changes-primary]').disabled&&!document.querySelector('[data-changes-settings-toggle]').disabled)`, "true")
+				b.waitFor("local preferences saved during execution", `String(document.querySelector('[data-changes-primary]').textContent==='Merge'&&document.querySelector('[data-changes-save-state]').textContent==='Saved for this task and your new tasks in this project.'&&document.querySelector('[data-changes-primary]').disabled&&!document.querySelector('[data-changes-settings-toggle]').disabled)`, "true")
 				b.waitFor("disabled action explains why", `(()=>{const el=document.querySelector('[data-changes-primary]');return String((el.title||el.dataset.ovTooltip||'').includes('Wait for the task to finish'));})()`, "true")
 				b.evaluate(`document.querySelector('[data-changes-primary]').click();fetch('/fixture-state').then(r=>r.json()).then(s=>window.runningActions=s.actions.length);'ok'`)
 				b.waitFor("no mutations", `String(window.runningActions===0)`, "true")
@@ -352,7 +352,7 @@ func TestBrowserFunctional_ChangesSplitActionComposer(t *testing.T) {
 		b.waitFor("open highlight persists", `(()=>{const a=document.querySelector('#composer-changes-action [data-changes-primary]'),b=document.querySelector('#composer-changes-action [data-changes-settings-toggle]');return String(!a.matches(':hover')&&!b.matches(':hover')&&b.getAttribute('aria-expanded')==='true'&&getComputedStyle(b).opacity==='1'&&getComputedStyle(a).backgroundColor!=='rgba(0, 0, 0, 0)'&&getComputedStyle(b).backgroundColor!==getComputedStyle(a).backgroundColor)})()`, "true")
 		b.click(`#composer-changes-action [data-changes-mode="local"]`)
 		b.waitFor("local action enabled", `String(document.querySelector('#composer-changes-action [data-changes-primary]').textContent==='Merge'&&!document.querySelector('#composer-changes-action [data-changes-primary]').disabled&&document.querySelector('#composer-changes-action [data-changes-primary]').getAttribute('aria-busy')==='false')`, "true")
-		b.waitFor("preference save completed", `String(document.querySelector('#composer-changes-action [data-changes-save-state]').textContent==='Choices are remembered for this project.')`, "true")
+		b.waitFor("preference save completed", `String(document.querySelector('#composer-changes-action [data-changes-save-state]').textContent==='Saved for this task and your new tasks in this project.')`, "true")
 		b.waitFor("hidden toolbar is not synchronized", `String(document.querySelector('[data-composer-action="false"] [data-changes-primary]').textContent==='Create PR')`, "true")
 		b.evaluate(`window.taskWorkspace.openChanges();'ok'`)
 		b.waitFor("Changes toolbar fetches preferences on visit", `String(document.querySelector('[data-composer-action="false"] [data-changes-primary]').textContent==='Merge')`, "true")
@@ -452,5 +452,35 @@ func TestBrowserFunctional_ChangesSplitActionLinkedPRNavigation(t *testing.T) {
 		if got := b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>{cancelAnimationFrame(labelFrame);resolve(JSON.stringify(badFrames))}))`); got != "[]" {
 			t.Fatalf("linked PR label changed during navigation: %s", got)
 		}
+	})
+}
+
+func TestBrowserFunctional_ChangesSplitActionBackgroundValidation(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	var activity bytes.Buffer
+	if err := components.TaskChangeActivity("layer-task").Render(context.Background(), &activity); err != nil {
+		t.Fatal(err)
+	}
+	server := worktreeActionsFixture(t, activity.String(), nil)
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/", "git-validation", func(b *composerFocusCDP) {
+		b.waitFor("mounted", `String(!!document.querySelector('#task-change-activity'))`, "true")
+		b.evaluate(`window.gitHost=document.querySelector('#composer-changes-action'); document.querySelector('#task-change-activity').hidden=false;
+		window.gitButton=()=>gitHost.querySelector('[data-changes-primary]');
+		window.gitStyle=()=>JSON.stringify([...gitHost.querySelectorAll('.ov-changes-split > .btn')].map(btn=>{const s=getComputedStyle(btn);return [s.color,s.backgroundColor,s.opacity]}));'ok'`)
+		b.waitFor("ready", `String(gitButton()?.disabled===false && gitButton().textContent==='Create PR')`, "true")
+		b.evaluateAwait(`Promise.all(gitHost.getAnimations({subtree:true}).map(a=>a.finished)).then(()=>'settled')`)
+		b.evaluate(`window.resting=gitStyle();window.gitCalls=[];window.openVibelyJSON=async(mode,path,options,ids)=>{
+		gitCalls.push(mode);if(mode==='git_settings'&&!window.releaseGit)await new Promise(r=>window.releaseGit=r);return fetch(path,options)};
+		htmx.trigger(gitHost,'composer-actions-refresh');'ok'`)
+		b.waitFor("disabled pending fresh settings", `String(!!window.releaseGit && gitButton()?.disabled && gitButton().textContent==='Create PR' && gitHost.querySelector('[data-changes-settings-toggle]').disabled)`, "true")
+		b.evaluateAwait(`new Promise(resolve=>setTimeout(()=>resolve('settled'),350))`)
+		b.waitFor("same resting appearance", `gitStyle()===resting?'true':gitStyle()+' vs '+resting`, "true")
+		b.evaluate(`releaseGit();'ok'`)
+		b.waitFor("revalidated", `String(!gitButton().disabled && gitCalls.includes('git_local') && gitCalls.includes('git_branches'))`, "true")
+		b.evaluate(`gitCalls.length=0;window.dispatchEvent(new CustomEvent('git-action-changed',{detail:{task_id:'layer-task'}}));'ok'`)
+		b.waitFor("other window save refreshes", `String(gitCalls.includes('git_settings')&&!gitButton().disabled)`, "true")
+		b.evaluate(`gitCalls.length=0;window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
+		b.waitFor("reconnect only reads", `String(gitCalls.includes('git_settings')&&!gitCalls.includes('git_save')&&!gitButton().disabled)`, "true")
 	})
 }

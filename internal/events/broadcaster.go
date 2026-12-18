@@ -39,6 +39,7 @@ const (
 	TaskGoalEvaluated             TaskEventType = "task_goal_evaluated"
 	TaskGoalFollowupQueued        TaskEventType = "task_goal_followup_queued"
 	TaskMerged                    TaskEventType = "task_merged"
+	GitActionChanged              TaskEventType = "git_action_changed"
 	ChecklistChanged              TaskEventType = "checklist_changed"
 	TaskProjectionChanged         TaskEventType = "task_projection_changed"
 	TaskBoardUpdated              TaskEventType = "task_board_updated"
@@ -143,7 +144,9 @@ func (b *Broadcaster) Subscribe() (Subscriber, error) {
 // SubscribeProject adds a subscriber that receives events for one project.
 // Returns ErrMaxSubscribers if the subscriber limit has been reached.
 func (b *Broadcaster) SubscribeProject(projectID string) (Subscriber, error) {
-	return b.core.subscribeFiltered(projectID, func(ev TaskEvent) bool { return ev.Type != TaskProjectionChanged && ev.Type != ChecklistChanged })
+	return b.core.subscribeFiltered(projectID, func(ev TaskEvent) bool {
+		return ev.Type != TaskProjectionChanged && ev.Type != ChecklistChanged && ev.Type != GitActionChanged
+	})
 }
 
 // SubscribeTaskView includes read invalidations for task-list subscribers and

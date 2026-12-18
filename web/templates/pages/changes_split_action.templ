@@ -64,7 +64,7 @@ templ changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, 
     </select>
     <p class="text-xs opacity-60 mt-2" data-changes-method-help></p>
    </div>
-   <p class="text-xs opacity-60 mt-4" data-changes-save-state role="status">Choices are remembered for this project.</p>
+   <p class="text-xs opacity-60 mt-4" data-changes-save-state role="status">Saved for this task and your new tasks in this project.</p>
    <p class="text-xs text-error mt-2" data-changes-error role="alert" hidden></p>
    <button type="button" class="btn btn-ghost btn-xs mt-2" data-changes-retry hidden>Retry loading</button>
   </div>
@@ -98,6 +98,8 @@ templ changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, 
 
   [data-composer-action="true"] .ov-changes-split { border-radius:6px;color:oklch(var(--bc));display:flex; }
   [data-composer-action="true"] .ov-changes-split > .btn { opacity:.5;border-radius:0; }
+  /* Keep validated labels at their resting contrast during a background check. */
+  [data-composer-action="true"][data-revalidating] .ov-changes-split > .btn { color:inherit; background:transparent; }
   [data-composer-action="true"] .ov-changes-split > :first-child { border-radius:6px 0 0 6px;padding-right:6px;border-right-width:0; }
   [data-composer-action="true"] .ov-changes-split > [data-changes-primary] { border-radius:6px 0 0 6px;padding-right:6px;border-right-width:0; }
   [data-composer-action="true"] .ov-changes-split > [data-changes-settings-toggle] { border-radius:0 6px 6px 0;width:18px;min-width:18px;padding:0;border-left-width:0;border-right-width:0;margin-left:0;justify-content:center; }
@@ -118,11 +120,22 @@ templ changesSplitActionScript() {
  (() => {
   if(window.ovChangesSplit){window.ovChangesSplit.init();return;}
   const states=new WeakMap();
-  // Only reuse text. Each new control must load its own permissions and targets.
+  // Cached choices are for presentation only. Revalidate before enabling either control.
+  const snapshots=new Map(),remembered=new Map();
+  const scope=project=>JSON.stringify([document.documentElement.dataset.preferenceUserId,project]);
+  function cache(store,key,value){
+   store.set(key,value);
+   if(store.size>100)store.delete(store.keys().next().value);
+  }
+  const names={merge:'Merge',ff:'Fast-forward',rebase:'Rebase',squash:'Squash merge'};
+  function actionName(prefs){return prefs.mode==='pr'?'Create PR':(names[prefs.method]||'Merge');}
   const labels=window.ovComposerActionLabels ??= new Map();
   function restoreLabel(button,id){
    const label=labels.get(id);
    if(!label||!button?.querySelector('.composer-action-skeleton'))return;
+   const project=button.closest('[data-project-id]')?.dataset.projectId;
+   const snapshot=snapshots.get(scope(project)+':'+id);
+   if(snapshot&&!snapshot.disabled)button.parentElement.dataset.revalidating='true';
    button.textContent=label;
    button.removeAttribute('aria-label');
   }
@@ -138,10 +151,22 @@ templ changesSplitActionScript() {
    let settingsLoading=true,prefs=null,linkedTarget=null,choices=[],pending=Promise.resolve(),saveFailed=false,busy=false,saveCount=0,page=0,branchVersion=0,githubError='',localVersion=0,localChecked='',localLoading=false,mergeAllowed=false,rebaseAllowed=false;
    const linked=root.dataset.linkedPr==='true',canLocal=root.dataset.localAvailable==='true';
    const composer=root.dataset.composerAction==='true';
-   if(composer&&!linked)restoreLabel(primary,root.dataset.taskId);
+   const projectKey=scope(root.dataset.projectId),cacheKey=projectKey+':'+root.dataset.taskId;
+   const cached=snapshots.get(cacheKey);
+   if(composer&&!linked){
+    // A save may have finished after the previous view detached. Never guess an older task's choice.
+    const last=remembered.get(projectKey);
+    const selection=cached?.preferences||(last?.task===root.dataset.taskId?last.preferences:null);
+    if(selection){primary.textContent=actionName(selection);primary.removeAttribute('aria-label');}
+    else restoreLabel(primary,root.dataset.taskId);
+   }
+   let loadVersion=0;
    function showError(message){error.textContent=message||'';error.hidden=!message;}
    function scopedURL(path){const url=new URL(path,location.origin);url.searchParams.set('project_id',root.dataset.projectId);return url.pathname+url.search;}
-   async function request(url,options){const response=await fetch(scopedURL(url),{credentials:'same-origin',...options});if(!response.ok){let message='Request failed ('+response.status+')';try{const data=await response.json();message=data.message||message;}catch{}throw new Error(message);}return response.status===204?null:response.json();}
+   async function request(mode,url,options={}){
+    const path=scopedURL(url);
+    const response=window.openVibelyJSON ? await window.openVibelyJSON(mode,path,options,{task_id:root.dataset.taskId}) : await fetch(path,{credentials:'same-origin',...options});
+    if(!response.ok){let message='Request failed ('+response.status+')';try{const data=await response.json();message=data.message||message;}catch{}throw new Error(message);}return response.status===204?null:response.json();}
    function fill(select,items){select.replaceChildren(...items.map(item=>{const option=document.createElement('option');option.value=item.value;option.textContent=item.label;return option;}));}
    const nativePopover=typeof panel.showPopover==='function'&&typeof panel.hidePopover==='function';
    if(!nativePopover){panel.removeAttribute('popover');toggle.removeAttribute('popovertarget');}
@@ -151,6 +176,7 @@ templ changesSplitActionScript() {
    toggle.addEventListener('click',event=>{event.preventDefault();if(!toggle.disabled)controller.toggle(event);});
    panel.addEventListener('toggle',position);
    const state={position,render,close:()=>controller.close(false),merged:confirmed=>{
+    snapshots.delete(cacheKey);
     controller.close(false);
     // A follow-up can restore the original server metadata without changing the diff.
     const metadata=root.closest('[data-changes-metadata]');
@@ -175,9 +201,8 @@ templ changesSplitActionScript() {
     repo.value=linkedTarget?.repository||prefs.repository;const selectedBranch=linkedTarget?linkedTarget.branch:prefs.branch;if(!Array.from(branch.options).some(o=>o.value===selectedBranch)){const option=document.createElement('option');option.value=selectedBranch;option.textContent=selectedBranch||(linkedTarget?'See linked PR':'Select a branch');branch.append(option);}branch.value=selectedBranch;localBranch.value=prefs.local_branch;method.value=prefs.method;
     repo.disabled=linked;branch.disabled=linked;find('[data-changes-linked-note]').hidden=!linked;
     const view=find('[data-linked-pr-action]');if(view)view.hidden=!pr;primary.hidden=pr&&linked;
-    const names={merge:'Merge',ff:'Fast-forward',rebase:'Rebase',squash:'Squash merge'};
     const destinations={merge:'Merge into ',ff:'Fast-forward ',rebase:'Rebase onto ',squash:'Squash merge into '};
-    primary.textContent=pr?'Create PR':(names[prefs.method]||'Merge');
+    primary.textContent=actionName(prefs);
     if(composer&&root.isConnected&&root.dataset.taskMerged!=='true'&&!saveFailed&&!saveCount){
      labels.set(root.dataset.taskId,pr&&linked?view.textContent:primary.textContent);
      if(labels.size>100)labels.delete(labels.keys().next().value);
@@ -190,26 +215,39 @@ templ changesSplitActionScript() {
     root.dataset.primaryDisabled=String(pr&&linked?(linkedAction?.getAttribute('aria-disabled')==='true'):primary.disabled);
     primary.setAttribute('aria-busy',String(waiting||busy||merging));
     primary.setAttribute('aria-disabled',String(primary.disabled||waiting));
+    if(!checkingLocal)delete root.dataset.revalidating;
+    if(root.isConnected&&!busy&&!merging&&!saveCount&&!saveFailed&&!checkingLocal&&root.dataset.taskMerged!=='true'){
+     cache(snapshots,cacheKey,{preferences:{...prefs},disabled:root.dataset.primaryDisabled==='true'});
+    }
     const descriptions={merge:'Combine the task branch with the target using a merge commit.',ff:'Move the target forward only if its history has not diverged.',squash:'Combine the task changes into one commit on the target branch.',rebase:'Replay task commits onto the target. This does not merge them into the target branch.'};
     find('[data-changes-method-help]').textContent=descriptions[prefs.method]||'This method is unavailable for this task.';
     position();
    }
    function save(){
     const snapshot={...prefs};saveCount++;saveState.textContent='Saving…';render();
-    pending=pending.catch(()=>{}).then(()=>request(endpoint+'action-settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(snapshot)})).then(()=>{saveFailed=false;saveState.textContent='Choices are remembered for this project.';showError(prefs.mode==='pr'?githubError:'');}).catch(err=>{saveFailed=true;showError(err.message);saveState.textContent='Preferences were not saved. Change a setting to retry.';}).finally(()=>{saveCount--;render();});
+    pending=pending.catch(()=>{}).then(()=>request('git_save',endpoint+'action-settings',{
+     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(snapshot)
+    })).then(()=>{
+     cache(remembered,projectKey,{task:root.dataset.taskId,preferences:snapshot});
+     if(!root.isConnected)snapshots.delete(cacheKey);
+     saveFailed=false;saveState.textContent='Saved for this task and your new tasks in this project.';
+     showError(prefs.mode==='pr'?githubError:'');
+    }).catch(err=>{
+     saveFailed=true;showError(err.message);saveState.textContent='Preferences were not saved. Change a setting to retry.';
+    }).finally(()=>{saveCount--;render();});
    }
    async function loadBranches(reset){
     if(linked||!prefs||!prefs.repository)return;
     if(reset){page=0;branchVersion++;more.hidden=true;more.textContent='Load more branches';branch.replaceChildren();render();}
     const version=branchVersion,repository=prefs.repository,next=page+1;more.disabled=true;
-    try{const data=await request(endpoint+'action-branches?repository='+encodeURIComponent(repository)+'&page='+next);if(version!==branchVersion||!root.isConnected)return;page=next;for(const name of data.branches){if(Array.from(branch.options).some(o=>o.value===name))continue;const option=document.createElement('option');option.value=name;option.textContent=name;branch.append(option);}more.hidden=!data.has_more;}
+    try{const data=await request('git_branches',endpoint+'action-branches?repository='+encodeURIComponent(repository)+'&page='+next);if(version!==branchVersion||!root.isConnected)return;page=next;for(const name of data.branches){if(Array.from(branch.options).some(o=>o.value===name))continue;const option=document.createElement('option');option.value=name;option.textContent=name;branch.append(option);}more.hidden=!data.has_more;}
     catch(err){if(version===branchVersion){showError(err.message);more.hidden=false;more.textContent='Retry loading branches';}}
     finally{if(version===branchVersion)more.disabled=false;position();}
    }
    async function loadLocalEligibility(){
     const target=prefs.local_branch,version=++localVersion;localChecked='';mergeAllowed=false;rebaseAllowed=false;localLoading=canLocal&&!!target;render();
     if(!localLoading)return;
-    try{const data=await request(endpoint+'action-local?target='+encodeURIComponent(target));if(version!==localVersion||!root.isConnected)return;localChecked=target;mergeAllowed=data.merge_available===true;rebaseAllowed=data.rebase_available===true;if(prefs.mode==='local')showError(mergeAllowed?'':data.reason||'Local merge is unavailable.');}
+    try{const data=await request('git_local',endpoint+'action-local?target='+encodeURIComponent(target));if(version!==localVersion||!root.isConnected)return;localChecked=target;mergeAllowed=data.merge_available===true;rebaseAllowed=data.rebase_available===true;if(prefs.mode==='local')showError(mergeAllowed?'':data.reason||'Local merge is unavailable.');}
     catch(err){if(version===localVersion)showError(err.message);}
     finally{if(version===localVersion){localLoading=false;render();}}
    }
@@ -233,17 +271,39 @@ templ changesSplitActionScript() {
     if(root.hidden && root.dataset.taskMerged==='true')root.remove();
     else render();
    });
-   async function load(){settingsLoading=true;setGroupDisabled(true);retry.hidden=true;primary.disabled=true;primary.setAttribute('aria-disabled','true');primary.setAttribute('aria-busy','true');try{
-    const data=await request(endpoint+'action-settings');if(!root.isConnected)return;prefs=data.preferences;choices=data.repositories||[];linkedTarget=data.linked_pr||null;githubError=data.github_error||'';
+   async function load(){
+    if(saveCount||busy)return;
+    const version=++loadVersion;
+    localVersion++;branchVersion++;
+    const previous=snapshots.get(cacheKey);
+    if(composer && previous && !previous.disabled && !root.hidden && root.dataset.taskRunning!=='true')root.dataset.revalidating='true';
+    settingsLoading=true;setGroupDisabled(true);retry.hidden=true;primary.disabled=true;primary.setAttribute('aria-disabled','true');primary.setAttribute('aria-busy','true');try{
+    const data=await request('git_settings',endpoint+'action-settings');
+    if(version!==loadVersion||!root.isConnected)return;
+    saveFailed=false;prefs=data.preferences;choices=data.repositories||[];linkedTarget=data.linked_pr||null;githubError=data.github_error||'';
     if(linked)prefs.mode='pr';
     if(linkedTarget&&!choices.some(c=>c.url===linkedTarget.repository))choices.push({url:linkedTarget.repository,name:linkedTarget.repository.replace(/^https:\/\//,''),default_branch:linkedTarget.branch});
     fill(repo,choices.map(c=>({value:c.url,label:c.name})));
     if(prefs.repository&&!choices.some(c=>c.url===prefs.repository)){const option=document.createElement('option');option.value=prefs.repository;option.textContent=prefs.repository.replace(/^https:\/\//,'')+' · Unavailable';option.disabled=true;repo.append(option);}
     fill(localBranch,data.local_branches.map(name=>({value:name,label:name})));
-    showError(prefs.mode==='pr'?githubError:'');retry.hidden=!githubError;settingsLoading=false;render();loadLocalEligibility();if(prefs.mode==='pr')loadBranches(true);
-   }catch(err){settingsLoading=false;setGroupDisabled(false);primary.disabled=true;root.dataset.primaryDisabled=String(!(linked&&linkedAction&&!linkedAction.hidden&&linkedAction.getAttribute('aria-disabled')!=='true'));primary.setAttribute('aria-disabled','true');primary.setAttribute('aria-busy','false');showError(err.message);primary.textContent='Action unavailable';primary.setAttribute('aria-label','Action unavailable');retry.hidden=false;}}
+    showError(prefs.mode==='pr'?githubError:'');retry.hidden=!githubError;settingsLoading=false;loadLocalEligibility();if(prefs.mode==='pr')loadBranches(true);
+   }catch(err){
+    if(version!==loadVersion||!root.isConnected)return;
+    delete root.dataset.revalidating;snapshots.delete(cacheKey);labels.delete(root.dataset.taskId);
+    prefs=null;settingsLoading=false;setGroupDisabled(false);primary.disabled=true;
+    root.dataset.primaryDisabled=String(!(linked&&linkedAction&&!linkedAction.hidden&&linkedAction.getAttribute('aria-disabled')!=='true'));primary.setAttribute('aria-disabled','true');primary.setAttribute('aria-busy','false');showError(err.message);primary.textContent='Action unavailable';primary.setAttribute('aria-label','Action unavailable');retry.hidden=false;
+   }}
    retry.addEventListener('click',load);state.load=load;load();
   });}
+  // Refresh only the affected task, including the other view of that task.
+  function refreshTask(event){
+   const id=event.detail?.task_id;
+   document.querySelectorAll('[data-changes-split]').forEach(root=>{
+    if((!id||root.dataset.taskId===id)&&(!event.detail?.project_id||root.dataset.projectId===event.detail.project_id))states.get(root)?.load();
+   });
+  }
+  window.addEventListener('git-action-changed',refreshTask);
+  window.addEventListener('sse-live-connected',event=>{if(event.detail?.reconnected)refreshTask(event);});
   function updateMergedActions(event){
    if(event.type==='task-merged')labels.delete(event.detail.task_id);
    document.querySelectorAll('[data-changes-split]').forEach(root=>{

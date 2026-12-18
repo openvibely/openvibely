@@ -1042,6 +1042,10 @@ func (r *TaskRepo) createWithID(ctx context.Context, exec sqlExecutor, t *models
 		}
 		return fmt.Errorf("creating task: %w", err)
 	}
+	// Inherit at creation, even if the task is not opened until much later.
+	if _, err := exec.ExecContext(ctx, `INSERT INTO app_settings(key,value) SELECT ?,value FROM app_settings WHERE key=?`, persistence.TaskGitActionKey(t.ID), persistence.RememberedGitActionKey(ctx, t.ProjectID)); err != nil {
+		return fmt.Errorf("inheriting Git action: %w", err)
+	}
 	t.DisplayOrder = displayOrder
 	if err := stampWorkspaceChatOwner(ctx, exec, "tasks", t.ID, t.ProjectID); err != nil {
 		return err

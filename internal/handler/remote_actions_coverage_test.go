@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
@@ -189,7 +190,7 @@ func TestRemoteGitActions(t *testing.T) {
 	prefs := changesActionPreferences{Mode: "local", LocalBranch: "alternate", Method: "squash"}
 	_, res := runAction[struct{}](t, e.h, e.ctx, "changes.settings.save", changesSettingsArgs{TaskID: task.ID, Prefs: prefs})
 	requireOK(t, res)
-	saved, err := e.h.settingsRepo.Get(e.ctx, changesPreferenceKey(e.project.ID))
+	saved, err := e.h.settingsRepo.Get(e.ctx, persistence.TaskGitActionKey(task.ID))
 	require.NoError(t, err)
 	require.Contains(t, saved, `"local_branch":"alternate"`)
 
