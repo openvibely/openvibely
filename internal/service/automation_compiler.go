@@ -356,14 +356,18 @@ func (c *AutomationCompiler) Save(ctx context.Context, request AutomationSaveReq
 					node.Config["repeat_type"] = string(stored.RepeatType)
 					node.Config["repeat_interval"] = stored.RepeatInterval
 				} else {
-					// Recover hidden seconds from the linked row, never from a
-					// client-supplied timestamp. A newly chosen minute starts at :00.
-					if opened && runAtText == base.NextRun && stored.NextRun != nil && runAtText == stored.NextRun.Local().Format("2006-01-02T15:04") {
-						scheduleWrite.RunAt = *stored.NextRun
-					}
 					layout := automationRunAtLayout(runAtText)
 					scheduleWrite.PreserveTiming = stored.RunAt.Local().Format(layout) == schedule.RunAt.Local().Format(layout) &&
 						stored.RepeatType == schedule.RepeatType && stored.RepeatInterval == schedule.RepeatInterval
+					if opened && !scheduleWrite.PreserveTiming && stored.NextRun != nil {
+						// A cadence edit leaves the original start in YAML, while the
+						// picker submits the next minute. Recover seconds from the row.
+						nextMinute := stored.NextRun.Local().Format("2006-01-02T15:04")
+						if runAtText == base.RunAt || (runAtText == base.NextRun && runAtText == nextMinute) {
+							scheduleWrite.RunAt = *stored.NextRun
+							node.Config["run_at"] = nextMinute
+						}
+					}
 				}
 				if !clearContextConfigured || (opened && schedule.ClearContextOnStart == base.ClearContextOnStart) {
 					scheduleWrite.PreserveContext = true
