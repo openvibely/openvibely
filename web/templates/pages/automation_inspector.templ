@@ -46,7 +46,7 @@ templ automationInspectorScript() {
   var tabs=Array.from(panel.querySelectorAll('[role=tab]')), tab='details', selected='';
   var connections=panel.querySelector('[data-inspector-connections]');
   var picker=panel.querySelector('#automation-property-picker'), dialog=panel.querySelector('#automation-property-editor');
-  var pickerUI=picker&&window.createInspectorPicker(root,picker), pickerField=null, pickerRow=null, editorSources=[], editorClones=[], editorTrigger=null;
+  var pickerUI=picker&&window.createInspectorPicker(root,picker), pickerField=null, pickerRow=null, editorSource=null, editorClone=null, editorTrigger=null;
   var scheduleKeys=['run_at','repeat_type','repeat_interval','clear_context_on_start','enabled'];
   function nodeKey(section){return section.dataset.automationNodeDetail||section.dataset.automationLiveNodeDetail;}
   function fieldKey(field,section){var edge=section.dataset.automationEdgeDetail;return field.name.slice((edge?'edge_'+edge+'_':'node_'+nodeKey(section)+'_').length);}
@@ -59,14 +59,36 @@ templ automationInspectorScript() {
   function openPicker(field,row){pickerField=field;pickerRow=row;var list=picker.querySelector('[data-options]');list.replaceChildren();var options=field.tagName==='SELECT'?Array.from(field.options).map(function(o){return {value:o.value,label:o.textContent,disabled:o.disabled};}):['Low','Normal','High','Urgent'].map(function(label,i){return {value:String(i+1),label:label};});options.forEach(function(o){var b=make('button','ov-menu-option w-full',o.label);b.type='button';b.dataset.value=o.value;b.disabled=!!o.disabled;list.append(b);});picker.setAttribute('aria-label','Choose '+displayLabel(field));pickerUI.open(row);}
   if(picker)picker.addEventListener('input',function(event){event.stopPropagation();});
   if(picker)picker.addEventListener('click',function(event){var option=event.target.closest('button[data-value]');if(!option||option.disabled)return;setField(pickerField,option.dataset.value);refreshRows();pickerUI.close();pickerUI.returnFocus(pickerRow);});
-  function openEditor(sources,title,trigger){
-   editorSources=sources;editorClones=[];editorTrigger=trigger;
+  function openEditor(source,trigger){
+   editorSource=source;
+   editorTrigger=trigger;
+   var title=displayLabel(source);
    dialog.querySelector('[data-editor-title]').textContent=title;
-   var container=dialog.querySelector('[data-inspector-editor-fields]');container.replaceChildren();
-   sources.forEach(function(source){var label=make('label','form-control'), caption=make('span','label',displayLabel(source));var clone=source.cloneNode(true);clone.removeAttribute('name');clone.removeAttribute('id');clone.removeAttribute('data-inspector-source');clone.hidden=false;clone.value=source.value;clone.checked=source.checked;clone.dataset.inspectorEditorField=fieldKey(source,source.closest('[data-automation-node-detail], [data-automation-edge-detail]'));clone.setAttribute('aria-label',displayLabel(source));if(clone.type==='checkbox'){clone.className='toggle toggle-sm toggle-primary';label.className='label cursor-pointer justify-start gap-3';label.append(clone,caption);}else{clone.classList.add('w-full');label.append(caption,clone);}container.append(label);editorClones.push(clone);});
-   dialog.showModal();if(editorClones[0])editorClones[0].focus();
+   editorClone=source.cloneNode(true);
+   editorClone.removeAttribute('name');
+   editorClone.removeAttribute('id');
+   editorClone.removeAttribute('data-inspector-source');
+   editorClone.hidden=false;
+   editorClone.value=source.value;
+   editorClone.dataset.inspectorEditorField=fieldKey(source,source.closest('[data-automation-node-detail], [data-automation-edge-detail]'));
+   editorClone.setAttribute('aria-label',title);
+   editorClone.classList.add('w-full');
+   var label=make('label','form-control');
+   label.append(make('span','label',title),editorClone);
+   dialog.querySelector('[data-inspector-editor-fields]').replaceChildren(label);
+   dialog.showModal();
+   editorClone.focus();
   }
-  if(dialog){['input','change'].forEach(function(name){dialog.addEventListener(name,function(event){event.stopPropagation();});});dialog.querySelector('[data-inspector-cancel]').onclick=function(){dialog.close();};dialog.addEventListener('close',function(){if(editorTrigger&&editorTrigger.isConnected)editorTrigger.focus({preventScroll:true});});dialog.querySelector('[data-inspector-editor-form]').addEventListener('submit',function(event){event.preventDefault();event.stopPropagation();editorSources.forEach(function(source,i){var clone=editorClones[i];setField(source,clone.disabled?source.value:clone.type==='checkbox'?clone.checked:clone.value);});refreshRows();dialog.close();});}
+  if(dialog){
+   ['input','change'].forEach(function(name){dialog.addEventListener(name,function(event){event.stopPropagation();});});
+   dialog.querySelector('[data-inspector-cancel]').onclick=function(){dialog.close();};
+   dialog.addEventListener('close',function(){if(editorTrigger&&editorTrigger.isConnected)editorTrigger.focus({preventScroll:true});});
+   dialog.querySelector('[data-inspector-editor-form]').addEventListener('submit',function(event){
+    event.preventDefault();event.stopPropagation();
+    if(!editorClone.disabled)setField(editorSource,editorClone.value);
+    refreshRows();dialog.close();
+   });
+  }
   var scheduleDialog=panel.querySelector('#automation-schedule-editor');
   function editSchedule(source){
    var form=scheduleDialog.querySelector('[data-schedule-editor-form]');
@@ -127,8 +149,8 @@ templ automationInspectorScript() {
      if(field.type==='checkbox'){field.className='toggle toggle-sm toggle-primary';return;}
      label.dataset.inspectorSourceLabel='';field.dataset.inspectorSource='';
      var key=fieldKey(field,section), row;
-     if(field.tagName==='TEXTAREA'){row=make('div');row.dataset.inspectorTextRow='';row.append(make('h3','text-sm font-semibold',displayLabel(field)));var button=make('button','btn btn-ghost btn-xs',field.value?'Edit':'+');button.type='button';button.dataset.inspectorText=key;button._source=field;button.setAttribute('aria-haspopup','dialog');button.setAttribute('aria-label','Edit '+displayLabel(field));button.onclick=function(){openEditor([field],displayLabel(field),button);};row.append(button);}
-     else {row=make('button','inspector-property-row');row.type='button';row.dataset.inspectorProperty=key;row._source=field;row.dataset.value=field.value;row.setAttribute('aria-haspopup','dialog');var value=make('span','',fieldText(field));value.dataset.propertyLabel='';row.append(make('span','opacity-60',displayLabel(field)+':'),value,make('span','','›'));row.onclick=function(){if(field.tagName==='SELECT'||key==='priority')openPicker(field,row);else openEditor([field],displayLabel(field),row);};}
+     if(field.tagName==='TEXTAREA'){row=make('div');row.dataset.inspectorTextRow='';row.append(make('h3','text-sm font-semibold',displayLabel(field)));var button=make('button','btn btn-ghost btn-xs',field.value?'Edit':'+');button.type='button';button.dataset.inspectorText=key;button._source=field;button.setAttribute('aria-haspopup','dialog');button.setAttribute('aria-label','Edit '+displayLabel(field));button.onclick=function(){openEditor(field,button);};row.append(button);}
+     else {row=make('button','inspector-property-row');row.type='button';row.dataset.inspectorProperty=key;row._source=field;row.dataset.value=field.value;row.setAttribute('aria-haspopup','dialog');var value=make('span','',fieldText(field));value.dataset.propertyLabel='';row.append(make('span','opacity-60',displayLabel(field)+':'),value,make('span','','›'));row.onclick=function(){if(field.tagName==='SELECT'||key==='priority')openPicker(field,row);else openEditor(field,row);};}
      row.dataset.inspectorOrder=key;properties.append(row);sources.append(label);
     });
     // Fixed categories remain visible but use the same compact row presentation.
@@ -145,7 +167,7 @@ templ automationInspectorScript() {
     var label=field.closest('label');label.dataset.inspectorSourceLabel='';
     var row=make('button','inspector-property-row');row.type='button';row.dataset.inspectorProperty=fieldKey(field,card);row._source=field;row.dataset.value=field.value;row.setAttribute('aria-haspopup','dialog');
     var value=make('span','',fieldText(field));value.dataset.propertyLabel='';row.append(make('span','opacity-60',displayLabel(field)+':'),value,make('span','','›'));
-    row.onclick=function(){if(field.tagName==='SELECT')openPicker(field,row);else openEditor([field],displayLabel(field),row);};properties.append(row);
+    row.onclick=function(){if(field.tagName==='SELECT')openPicker(field,row);else openEditor(field,row);};properties.append(row);
    });card.append(properties);
   });}
   function groupConnections(){
