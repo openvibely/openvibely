@@ -293,6 +293,7 @@
             const g = add(page.threadKey || id);
             if (g.pinned) page.time = Date.now();
             g.pages.push(id); g.time = Math.max(g.time, page.time); g.strings.add(page.html);
+            g.bytes += page.preview?.bytes || 0;
             page.sources.forEach(source => g.strings.add(source.text));
             page.virtual?.forEach(data => {
                 g.strings.add(data.source); g.strings.add(data.normalized);
