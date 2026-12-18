@@ -64,7 +64,7 @@ templ changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, 
     </select>
     <p class="text-xs opacity-60 mt-2" data-changes-method-help></p>
    </div>
-   <p class="text-xs opacity-60 mt-4" data-changes-save-state role="status">Saved for this task and your new tasks in this project.</p>
+   <p class="text-xs opacity-60 mt-4" data-changes-save-state role="status" hidden></p>
    <p class="text-xs text-error mt-2" data-changes-error role="alert" hidden></p>
    <button type="button" class="btn btn-ghost btn-xs mt-2" data-changes-retry hidden>Retry loading</button>
   </div>
@@ -226,16 +226,16 @@ templ changesSplitActionScript() {
     position();
    }
    function save(){
-    const snapshot={...prefs};saveCount++;saveState.textContent='Saving…';render();
+    const snapshot={...prefs};saveCount++;saveState.hidden=false;saveState.textContent='Saving…';render();
     pending=pending.catch(()=>{}).then(()=>request('git_save',endpoint+'action-settings',{
      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...snapshot,picker_id:pickerID})
     })).then(()=>{
      cache(remembered,projectKey,{task:root.dataset.taskId,label:actionName(snapshot)});
      if(!root.isConnected)snapshots.delete(cacheKey);
-     saveFailed=false;saveState.textContent='Saved for this task and your new tasks in this project.';
+     saveFailed=false;saveState.textContent='';saveState.hidden=true;
      showError(prefs.mode==='pr'?githubError:'');
     }).catch(err=>{
-     saveFailed=true;showError(err.message);saveState.textContent='Preferences were not saved. Change a setting to retry.';
+     saveFailed=true;showError(err.message);saveState.hidden=false;saveState.textContent='Preferences were not saved. Change a setting to retry.';
     }).finally(()=>{saveCount--;render();});
    }
    async function loadBranches(reset){
