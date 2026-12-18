@@ -4847,42 +4847,65 @@ func TestGoalAutoMergeIntegratesDirtyAlreadyReachableWorktreeBeforeReconciliatio
 }
 
 func TestHandlePostExecutionAutoMergeUsesRunningFinalizationState(t *testing.T) {
-	storeEnv := teststores.New(t)
-	ctx := context.Background()
-	taskRepo := storeEnv.Stores.Tasks
-	projectRepo := storeEnv.Stores.Projects
-	ws := NewWorktreeService(taskRepo, projectRepo, storeEnv.Stores.Settings)
-	repoDir := createTestGitRepo(t)
-	target := GetDefaultBranch(repoDir)
-	project := &models.Project{Name: "Completion merge project", RepoPath: repoDir}
-	if err := projectRepo.Create(ctx, project); err != nil {
-		t.Fatal(err)
-	}
-	task := &models.Task{ProjectID: project.ID, Title: "Completion merge", Category: models.CategoryActive, Status: models.StatusRunning, Priority: 2, AutoMerge: true, MergeTargetBranch: target}
-	if err := taskRepo.Create(ctx, task); err != nil {
-		t.Fatal(err)
-	}
-	worktreePath, branch, err := ws.SetupWorktree(ctx, task, repoDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	task.WorktreePath = worktreePath
-	task.WorktreeBranch = branch
-	if err := os.WriteFile(filepath.Join(worktreePath, "completion-merge.txt"), []byte("merged\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	for _, scenario := range []struct {
+		name    string
+		initial bool
+		action  string
+	}{
+		{"already enabled", true, ""},
+		{"enabled during run", false, models.GitMerge},
+		{"disabled during run", true, models.GitOff},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			storeEnv := teststores.New(t)
+			ctx := context.Background()
+			taskRepo := storeEnv.Stores.Tasks
+			projectRepo := storeEnv.Stores.Projects
+			ws := NewWorktreeService(taskRepo, projectRepo, storeEnv.Stores.Settings)
+			repoDir := createTestGitRepo(t)
+			target := GetDefaultBranch(repoDir)
+			project := &models.Project{Name: "Completion merge project", RepoPath: repoDir}
+			if err := projectRepo.Create(ctx, project); err != nil {
+				t.Fatal(err)
+			}
+			task := &models.Task{ProjectID: project.ID, Title: "Completion merge", Category: models.CategoryActive, Status: models.StatusRunning, Priority: 2, AutoMerge: scenario.initial, MergeTargetBranch: target}
+			if err := taskRepo.Create(ctx, task); err != nil {
+				t.Fatal(err)
+			}
+			worktreePath, branch, err := ws.SetupWorktree(ctx, task, repoDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			task.WorktreePath = worktreePath
+			task.WorktreeBranch = branch
+			if err := os.WriteFile(filepath.Join(worktreePath, "completion-merge.txt"), []byte("merged\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
 
-	ws.HandlePostExecution(ctx, task, &models.Execution{}, repoDir)
+			if scenario.action != "" {
+				if err := taskRepo.UpdateDetailProperty(ctx, task.ID, "git_auto_action", scenario.action); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ws.HandlePostExecution(ctx, task, &models.Execution{}, repoDir)
 
-	persisted, err := taskRepo.GetByID(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if persisted.Status != models.StatusRunning {
-		t.Fatalf("HandlePostExecution changed status = %q, want running until caller finalizes", persisted.Status)
-	}
-	if persisted.MergeStatus != models.MergeStatusMerged || !IsBranchMerged(repoDir, branch, target) {
-		t.Fatalf("completion auto-merge did not run before terminal status: task=%+v", persisted)
+			persisted, err := taskRepo.GetByID(ctx, task.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if persisted.Status != models.StatusRunning {
+				t.Fatalf("HandlePostExecution changed status = %q, want running until caller finalizes", persisted.Status)
+			}
+			if scenario.action == models.GitOff {
+				if persisted.MergeStatus != models.MergeStatusPending || IsBranchMerged(repoDir, branch, target) {
+					t.Fatal("disabled auto-merge should leave the changes pending")
+				}
+				return
+			}
+			if persisted.MergeStatus != models.MergeStatusMerged || !IsBranchMerged(repoDir, branch, target) {
+				t.Fatalf("completion auto-merge did not run before terminal status: task=%+v", persisted)
+			}
+		})
 	}
 }
 
