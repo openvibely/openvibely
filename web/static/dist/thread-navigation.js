@@ -17,31 +17,99 @@
     let restoringEntry = null;
     let clearRefreshPreview = null;
 
+    // Keep a bounded, display-only copy of the viewport, never the live DOM.
+    // Rebuild from presentation attributes only; no raw sources, IDs, listeners,
+    // form values, resource URLs or custom element constructors survive.
+    function captureViewport(messages) {
+        if (!messages?.checkVisibility?.({visibilityProperty:true}) || !messages.clientHeight ||
+            messages.hasAttribute('data-thread-transcript-handoff')) return;
+        const bounds = messages.getBoundingClientRect();
+        const root = document.createElement('div');
+        let bytes = 0, nodes = 0;
+        const limit = 256 * 1024;
+        function copy(node, depth = 0) {
+            if (depth > 100 || ++nodes > 1200 || bytes > limit) return null;
+            if (node.nodeType === 3) {
+                bytes += 2 * node.length;
+                return bytes <= limit ? document.createTextNode(node.data) : null;
+            }
+            if (node.nodeType !== 1 || node.hidden || node.namespaceURI !== 'http://www.w3.org/1999/xhtml' || node.localName.includes('-') ||
+                node.matches('script,style,iframe,object,embed,link,meta,template,form,input,textarea,select,img,audio,video,canvas,svg,math,[data-virtual-chat-row],[data-chat-preview-pool]')) return null;
+            const el = document.createElement(node.localName);
+            el.className = node.className;
+            if (node.hasAttribute('style') && !/url\s*\(/i.test(node.style.cssText)) el.style.cssText = node.style.cssText;
+            if (node.hasAttribute('aria-current')) el.setAttribute('aria-current', node.getAttribute('aria-current'));
+            if (node.matches('details[open]')) el.open = true;
+            bytes += 160 + 2 * (el.className.length + el.style.cssText.length);
+            if (node.hasAttribute('data-chat-virtual-owner')) {
+                // Absolute positions replace the potentially thousands of spacers.
+                const rect = node.getBoundingClientRect();
+                Object.assign(el.style, {position:'relative', height:rect.height+'px'});
+                for (const row of node.querySelectorAll(':scope > :not([data-virtual-chat-row])')) place(row, el, rect);
+            } else {
+                for (const child of node.childNodes) {
+                    if (nodes > 1200 || bytes > limit) break;
+                    if (node.matches('details:not([open])') && child.nodeName !== 'SUMMARY') continue;
+                    const part = copy(child, depth + 1);
+                    if (part) el.appendChild(part);
+                }
+            }
+            return el;
+        }
+        function place(node, parent, origin) {
+            const rect = node.getBoundingClientRect();
+            if (!rect.height || rect.bottom <= bounds.top || rect.top >= bounds.bottom) return;
+            const el = copy(node);
+            if (!el) return;
+            Object.assign(el.style, {position:'absolute', left:(rect.left-origin.left)+'px',
+                top:(rect.top-origin.top)+'px', width:rect.width+'px', margin:'0'});
+            parent.appendChild(el);
+        }
+        for (const pair of messages.querySelectorAll(':scope > [data-execution-pair]')) place(pair, root, bounds);
+        if (nodes > 1200 || bytes > limit || !root.textContent.trim()) return;
+        const snapshot = {root, bytes, width:bounds.width, height:bounds.height,
+            pinned: messages.scrollHeight - messages.scrollTop - messages.clientHeight < 3};
+        const rail = messages.parentElement.querySelector(':scope > [data-prompt-navigation][data-rail="true"] .ov-prompt-rail');
+        if (rail?.clientHeight) {
+            const rect = rail.getBoundingClientRect();
+            const ticks = copy(rail);
+            if (ticks && nodes <= 1200 && bytes <= limit) {
+                snapshot.rail = {ticks, top:rect.top - bounds.top, left:rect.left - bounds.left,
+                    height:rect.height, width:rect.width, scrollTop:rail.scrollTop};
+                snapshot.bytes = bytes;
+            }
+        }
+        return snapshot;
+    }
+
     // Hold only the already-mounted view during hydration of a changed snapshot.
     // This is a visual handoff, never a source of conversation or streaming state.
-    function holdRefreshPreview(messages, xhr) {
+    function holdRefreshPreview(messages, xhr, snapshot, mounted = false) {
         clearRefreshPreview?.();
-        if (!messages?.checkVisibility?.({visibilityProperty: true}) || !messages.clientHeight) return;
+        if (!messages?.clientHeight || (!snapshot && !messages.checkVisibility?.({visibilityProperty: true}))) return;
         const bounds = messages.getBoundingClientRect();
+        if (snapshot && Math.abs(bounds.width - snapshot.width) > 1) return;
         const style = getComputedStyle(messages);
         // A sanitized clone can have different overflow from the virtualized
         // live transcript. Reserve its actual scrollbar space so classic
         // scrollbars cannot change the width of the frozen conversation.
         const scrollbar = messages.offsetWidth - messages.clientWidth -
             parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth);
-        const preview = messages.cloneNode(true);
+        const preview = snapshot ? snapshot.root.cloneNode(true) : messages.cloneNode(true);
         preview.removeAttribute('id');
         preview.removeAttribute('data-transcript-hydrating');
         preview.setAttribute('data-thread-refresh-preview', 'true');
         preview.setAttribute('aria-hidden', 'true');
         preview.inert = true;
-        preview.querySelectorAll('script, iframe').forEach(el => el.remove());
-        [preview, ...preview.querySelectorAll('*')].forEach(el => {
-            Array.from(el.attributes).forEach(attr => {
-                if (attr.name === 'id' || attr.name.startsWith('hx-') || attr.name.startsWith('on') ||
-                    (attr.name.startsWith('data-') && attr.name !== 'data-thread-refresh-preview')) el.removeAttribute(attr.name);
+        if (!snapshot) {
+            preview.querySelectorAll('script, iframe').forEach(el => el.remove());
+            [preview, ...preview.querySelectorAll('*')].forEach(el => {
+                Array.from(el.attributes).forEach(attr => {
+                    if (attr.name === 'id' || attr.name.startsWith('hx-') || attr.name.startsWith('on') ||
+                        (attr.name.startsWith('data-') && attr.name !== 'data-thread-refresh-preview')) el.removeAttribute(attr.name);
+                });
             });
-        });
+        }
         Object.assign(preview.style, {position: 'fixed', top: bounds.top + 'px', left: bounds.left + 'px',
             width: bounds.width + 'px', height: bounds.height + 'px', boxSizing: 'border-box',
             margin: '0', zIndex: '10', pointerEvents: 'none', visibility: 'visible',
@@ -64,15 +132,27 @@
                 width: fadeStyle.width, height: fadeStyle.height, background: fadeStyle.background});
             document.body.appendChild(fadePreview);
         }
-        preview.scrollTop = messages.scrollTop;
+        if (snapshot) {
+            preview.setAttribute('data-thread-cached-preview', '');
+            if (snapshot.pinned && snapshot.height !== bounds.height) {
+                for (const row of preview.children) row.style.top = parseFloat(row.style.top) + bounds.height - snapshot.height + 'px';
+            }
+        } else preview.scrollTop = messages.scrollTop;
         // The rail is outside the transcript. Hold its painted state too, so
         // the same-thread replacement does not expose its hydration gap.
         const nav = messages.parentElement.querySelector(':scope > [data-prompt-navigation]');
         const rail = nav?.querySelector('.ov-prompt-rail');
         let railPreview = null;
-        if (nav?.checkVisibility({visibilityProperty: true}) && nav.dataset.rail === 'true' && rail) {
-            const rect = rail.getBoundingClientRect();
-            railPreview = nav.cloneNode(true);
+        const savedRail = snapshot?.rail;
+        if (savedRail || (nav?.checkVisibility({visibilityProperty: true}) && nav.dataset.rail === 'true' && rail)) {
+            const rect = savedRail ? {top:bounds.top + savedRail.top, left:bounds.left + savedRail.left,
+                width:savedRail.width, height:savedRail.height} : rail.getBoundingClientRect();
+            if (savedRail) {
+                railPreview = document.createElement('nav');
+                railPreview.className = 'ov-prompt-navigation';
+                railPreview.dataset.rail = 'true';
+                railPreview.appendChild(savedRail.ticks.cloneNode(true));
+            } else railPreview = nav.cloneNode(true);
             railPreview.setAttribute('data-thread-rail-preview', 'true');
             railPreview.removeAttribute('data-prompt-navigation');
             railPreview.setAttribute('aria-hidden', 'true');
@@ -86,7 +166,7 @@
             const frozenRail = railPreview.querySelector('.ov-prompt-rail');
             Object.assign(frozenRail.style, {top: '0', transform: 'none', pointerEvents: 'none'});
             document.body.appendChild(railPreview);
-            frozenRail.scrollTop = rail.scrollTop;
+            frozenRail.scrollTop = savedRail?.scrollTop ?? rail.scrollTop;
         }
         let observer = null, timer = null, handoffFrame = null, replacementHost = null;
         let replacementTranscript = null;
@@ -111,7 +191,9 @@
         };
         const swapped = event => {
             if (event.detail.xhr !== xhr || event.detail.target?.id !== 'main-content') return;
-            const next = event.detail.target.querySelector('[data-chat-transcript]');
+            watch(event.detail.target.querySelector('[data-chat-transcript]'));
+        };
+        const watch = next => {
             replacementTranscript = next;
             next?.setAttribute('data-thread-transcript-handoff', '');
             if (railPreview && next) {
@@ -121,6 +203,7 @@
             const ready = () => {
                 if (!next?.isConnected) { cleanup(); return; }
                 if (!next.hasAttribute('data-transcript-hydrating') && handoffFrame === null) {
+                    if (snapshot && !railPreview) { cleanup(); return; }
                     // The rail schedules positioning after the hydration mutation.
                     // Let that frame finish before removing the visual handoff.
                     handoffFrame = requestAnimationFrame(() => {
@@ -135,9 +218,10 @@
             ready();
         };
         clearRefreshPreview = cleanup;
-        document.addEventListener('htmx:afterSwap', swapped, true);
         // A failed/cancelled hydration must never leave an overlay behind.
         timer = setTimeout(cleanup, 10000);
+        if (mounted) watch(messages);
+        else document.addEventListener('htmx:afterSwap', swapped, true);
     }
     window.addEventListener('pagehide', () => clearRefreshPreview?.());
     window.addEventListener('resize', () => clearRefreshPreview?.());
@@ -355,7 +439,7 @@
         }
         const html = clone.innerHTML;
         // Count each distinct retained string once. Sources and parsed models can
-        // share strings; rendered message HTML is no longer retained at all.
+        // share strings; the viewport copy is charged separately.
         const strings = new Set([html]);
         sources.forEach(source => strings.add(source.text));
         let overhead = sources.length * 128;
@@ -366,12 +450,13 @@
                 overhead += 128;
             }));
         });
-        let bytes = overhead;
+        const preview = sources.length && thread.id === 'task-thread-view' ? captureViewport(thread.querySelector('[data-chat-transcript]')) : null;
+        let bytes = overhead + (preview?.bytes || 0);
         strings.forEach(text => { bytes += text.length * 2; });
         entries.delete(id);
         const project = thread.getAttribute('data-project-id') || main.querySelector('[data-project-id]')?.getAttribute('data-project-id') || document.getElementById('project-selector')?.value || '';
         const task = thread.id === 'chat-page-root' ? 'chat' : thread.getAttribute('data-task-id');
-        if (cache || bytes <= maxBytes) entries.set(id, { html: html, sources: sources, virtual: virtual, bytes: bytes, time: Date.now(),
+        if (cache || bytes <= maxBytes) entries.set(id, { preview, html: html, sources: sources, virtual: virtual, bytes: bytes, time: Date.now(),
             threadKey: cache && task ? cache.threadKey(project, task) : id, executionIDs: Array.from(retained),
             runKeys: sources.filter(source => source.liveKey).map(source => source.liveKey) });
         forgetExpired();
@@ -447,6 +532,11 @@
         restoringEntry = entry;
         try {
             htmx.swap(main, entry.html, { swapStyle: 'innerHTML', settleDelay: 0 }, { eventInfo: preview });
+            const messages = transcript(main)?.querySelector('[data-chat-transcript][data-transcript-hydrating]');
+            if (entry.preview && messages) {
+                pending.preview = entry.preview;
+                holdRefreshPreview(messages, detail.xhr, entry.preview, true);
+            }
         } finally {
             restoringEntry = null;
         }
@@ -658,7 +748,10 @@
             }
         }
         if (nextMessages?.hasAttribute('data-transcript-hydrating') && nextMessages.getAttribute('hx-preserve') !== 'true') {
-            holdRefreshPreview(currentMessages, detail.xhr);
+            // A local response can beat the cached render. Bridge that second
+            // swap with the same viewport instead of cloning hidden placeholders.
+            holdRefreshPreview(currentMessages, detail.xhr,
+                currentMessages?.hasAttribute('data-transcript-hydrating') ? pending.preview : null);
         }
         preserveComposers(detail, next, currentRoot);
         detail.serverResponse = next.innerHTML;

@@ -152,6 +152,7 @@ func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string
  };
  let recording=false,seenVisible=false,blink=false,stopped=false,unsafePreview=false,overlap=false,missingFade=false;
  const transcripts=new Set();
+ let cachedFrames=0,blankFrames=0,missingText=false;
  function frame(){
   if(stopped)return;
   const m=messages();
@@ -168,6 +169,15 @@ func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string
    const railVisible=!!document.querySelector('[data-thread-rail-preview]')||!!(liveRail?.checkVisibility({visibilityProperty:true})&&liveRail.dataset.rail==='true');
    if(railVisible)railSeen=true;else if(railSeen)railBlink=true;
    const visible=(m.checkVisibility({visibilityProperty:true})&&getComputedStyle(m).opacity!=='0')||!!preview;
+   // Check the first frame too. A fast switch can hide the cached transcript
+   // before the live page has ever painted, which the blink check misses.
+   if(m.id==='task-thread-messages'){
+    if(!visible)blankFrames++;
+    if(preview?.hasAttribute('data-thread-cached-preview')){
+     cachedFrames++;
+     if(!preview.innerText.includes('Final answer'))missingText=true;
+    }
+   }
    if(visible&&!preview)transcripts.add(m);
    if(visible)seenVisible=true;else if(seenVisible)blink=true;
    trace.push({visible,distance:preview ? preview.scrollHeight-preview.clientHeight-preview.scrollTop : m.scrollHeight-m.clientHeight-m.scrollTop});
@@ -197,6 +207,8 @@ func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string
    if(` + earlierJS + ` && !messages().querySelector('[data-earlier-loader]'))throw Error('Missing earlier-messages loader');
    if(!` + runningJS + ` && transcripts.size>1)throw Error('Unchanged server refresh replaced the visible transcript');
   }
+  if(messages().id==='task-thread-messages' && (!cachedFrames||blankFrames||missingText))
+   throw Error('Missing cached task content '+JSON.stringify({cachedFrames,blankFrames,missingText}));
   if(blink)throw Error('Visible cached transcript was hidden again during server refresh');
   const bad=trace.filter(x=>x.visible&&Math.abs(x.distance)>3);
   if(bad.length)throw Error('Visible return frames away from bottom: '+JSON.stringify(bad));
