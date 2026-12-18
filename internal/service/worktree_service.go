@@ -1011,6 +1011,9 @@ func truncateCommitSubject(value string) string {
 	cut := strings.LastIndex(value[:maxLen], " ")
 	if cut < 40 {
 		cut = maxLen
+		for cut > 0 && !utf8.RuneStart(value[cut]) {
+			cut--
+		}
 	}
 	return strings.TrimSpace(value[:cut])
 }

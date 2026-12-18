@@ -1657,6 +1657,16 @@ func TestSyncWorktreeFromMainAtStart_DoesNotClearDirtyConflictStatus(t *testing.
 	}
 }
 
+func TestTruncateCommitSubjectUTF8Boundary(t *testing.T) {
+	prefix := strings.Repeat("a", 70)
+	if got := truncateCommitSubject(prefix + "🚀"); got != prefix {
+		t.Fatalf("split emoji at byte limit: got %q, want %q", got, prefix)
+	}
+	if got := truncateCommitSubject(prefix + "éx"); got != prefix+"é" {
+		t.Fatalf("lost character ending at byte limit: got %q, want %q", got, prefix+"é")
+	}
+}
+
 func TestBuildWorktreeCommitMessage_DiffSummaryBeatsUnrelatedContext(t *testing.T) {
 	repoDir := createTestGitRepo(t)
 	if err := os.MkdirAll(filepath.Join(repoDir, "web", "templates", "pages"), 0755); err != nil {
