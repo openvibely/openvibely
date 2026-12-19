@@ -216,7 +216,14 @@ window.SpeechRecognition = class {
  const previousCopies=window.openVibelySharedProjects.__repo_1234567890abcdef;
  window.openVibelySharedProjects.__repo_1234567890abcdef=['p'];warning='';
  check(!send() && warning.includes('@1+1=') && thread.value===cross,'disconnected server must preserve the draft');
+ set(thread,'delete [1+1=](ov://task/pending-p/t3) ');
+ const offlineBadge=thread.mentionEditor.querySelector('[data-task-mention]');
+ window.visited='';warning='';offlineBadge.click();
+ check(!window.visited && warning.includes('unavailable') && !send(),'offline badge must not target local task');
  window.openVibelySharedProjects.__repo_1234567890abcdef=previousCopies;
+ offlineBadge.click();
+ check(window.visited==='/tasks/r-1234567890abcdef-t3?project_id=r-1234567890abcdef-p' && send()===cross,'reconnected badge lost remote identity');
+ set(thread,cross);
  const xhr={status:400,responseText:'Remote task unavailable in this project'};
  document.dispatchEvent(new CustomEvent('htmx:responseError',{detail:{xhr}}));
  check(warning.includes('permissions') && xhr._mentionErrorHandled && thread.value===cross,'denied mention must preserve the draft');

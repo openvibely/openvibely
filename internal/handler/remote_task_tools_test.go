@@ -52,20 +52,50 @@ func TestPeerTaskTools(t *testing.T) {
 		x.PromptSent = "Remote conversation text"
 		x.Status = models.ExecCompleted
 	})
+	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID})
+	old := taskmention.Link(there.Title, peer.ID+"/"+remoteid.ID("0123456789abcdef", there.ID))
+	moved := models.TaskMoveSnapshot{
+		Task: models.Task{ProjectID: "other-source", Prompt: old},
+		Executions: []models.TaskMoveExecution{{
+			Execution: models.Execution{PromptSent: old},
+			Replay:    []models.ExecutionReplayMessage{{UserContent: old}},
+		}},
+	}
+	h.remapMovedMentions(ctx, local.ID, &moved)
+	pending := taskmention.Link(there.Title, "pending-"+peer.ID+"/"+there.ID)
+	require.Equal(t, pending, moved.Task.Prompt)
+	require.Equal(t, "@Remote task", taskmention.Prompt(pending))
+	require.Equal(t, "@Remote task", h.mentionRenderer(ctx, local.ID)(pending))
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Oldmac"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}))
 	require.Equal(t, 200, rec.Code, rec.Body.String())
 	sid := savedServerID(t, h)
 	id := remoteid.ID(sid, there.ID)
 	wrong := remoteid.ID(sid, unrelated.ID)
-	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID})
+
 	require.Eventually(t, func() bool { return len(h.taskPeerProjects(ctx, local.ID)) == 1 }, 5*time.Second, 20*time.Millisecond)
+	t.Run("history transferred offline recovers after connecting", func(t *testing.T) {
+		render := h.mentionRenderer(ctx, local.ID)
+		want := "[Task: Remote task, task_id=" + id + "]"
+		require.Equal(t, want, render(moved.Task.Prompt))
+		saved, err := h.canonicalTaskMentions(ctx, local.ID, moved.Task.Prompt)
+		require.NoError(t, err)
+		require.Equal(t, taskmention.Link(there.Title, peer.ID+"/"+id), saved)
+		turn := moved.Executions[0].Execution
+		turn.ReplayMessages = moved.Executions[0].Replay
+		history := historyForModel([]models.Execution{turn}, render)
+		require.Equal(t, want, history[0].PromptSent)
+		require.Equal(t, want, history[0].ReplayMessages[0].UserContent)
+		require.Equal(t, pending, turn.ReplayMessages[0].UserContent)
+		h.remapMovedMentions(ctx, local.ID, &moved)
+		require.Equal(t, taskmention.Link(there.Title, peer.ID+"/"+id), moved.Task.Prompt)
+	})
 	t.Run("moved history uses the receiving computer's alias", func(t *testing.T) {
 		oldID := remoteid.ID("0123456789abcdef", there.ID)
 		prompt := taskmention.Link("Old title", peer.ID+"/"+oldID) + " " + taskmention.Link("Unknown", oldID) + " " + taskmention.Link("Unrelated", unrelated.ProjectID+"/"+wrong)
 		snapshot := models.TaskMoveSnapshot{Task: models.Task{ProjectID: "other-source", Prompt: prompt}}
 		h.remapMovedMentions(ctx, local.ID, &snapshot)
-		require.Equal(t, taskmention.Link("Old title", peer.ID+"/"+id)+" @Unknown @Unrelated", snapshot.Task.Prompt)
+		require.Equal(t, "[Task: Old title, task_id="+id+"] @Unknown @Unrelated", h.mentionRenderer(ctx, local.ID)(snapshot.Task.Prompt))
 	})
 	mixed := taskmention.Link(here.Title, here.ID) + " and " + taskmention.Link("stale", id)
 	stored, err := h.canonicalTaskMentions(ctx, local.ID, mixed)

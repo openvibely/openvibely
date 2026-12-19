@@ -86,6 +86,12 @@ func (h *Handler) resolveMentionTarget(ctx context.Context, projectID string, p 
 	if projectID == "" {
 		return "", "", statusErr(http.StatusBadRequest, "Task unavailable in this project")
 	}
+	if origin, pending := strings.CutPrefix(p.Project, taskmention.PendingProject); pending {
+		if !remoteid.IsEntityID(origin) || !remoteid.IsEntityID(p.ID) {
+			return "", "", statusErr(http.StatusBadRequest, "Remote task unavailable in this project")
+		}
+		p.Project = origin
+	}
 	if _, remote := remoteid.ServerOf(p.ID); remote || p.Project != "" {
 		// Project IDs travel between machines. Resolve the alias on this host,
 		// never on the browser's behalf using an arbitrary machine name.
@@ -131,6 +137,7 @@ func (h *Handler) remapMovedMentions(ctx context.Context, destination string, sn
 	ctx = withProjectLookups(ctx)
 	resolved := make(map[string]string)
 	resolve := func(part taskmention.Part) string {
+		part.Project = strings.TrimPrefix(part.Project, taskmention.PendingProject)
 		_, id, remote := remoteid.Split(part.ID)
 		if !remoteid.IsEntityID(id) {
 			return ""
@@ -157,8 +164,8 @@ func (h *Handler) remapMovedMentions(ctx context.Context, destination string, sn
 		}
 		// Unavailable references stay readable without giving the model a stale ID.
 		_, target, err := h.resolveMentionTarget(ctx, destination, part, "")
-		if err != nil {
-			target = ""
+		if err != nil && remoteid.IsEntityID(part.Project) {
+			target = taskmention.PendingProject + key
 		}
 		resolved[key] = target
 		return target
@@ -190,15 +197,35 @@ func (h *Handler) remapMovedMentions(ctx context.Context, destination string, sn
 	}
 }
 
-func historyForModel(history []models.Execution) []models.Execution {
+// Retry offline transfers once per distinct reference on each model request.
+func (h *Handler) mentionRenderer(ctx context.Context, projectID string) func(string) string {
+	ctx = withProjectLookups(ctx)
+	ids := make(map[string]string)
+	resolve := func(p taskmention.Part) string {
+		key := p.Project + "/" + p.ID
+		if id, ok := ids[key]; ok {
+			return id
+		}
+		_, target, err := h.resolveMentionTarget(ctx, projectID, p, "")
+		if err != nil {
+			ids[key] = ""
+		} else {
+			_, ids[key], _ = strings.Cut(target, "/")
+		}
+		return ids[key]
+	}
+	return func(text string) string { return taskmention.PromptWithResolver(text, resolve) }
+}
+
+func historyForModel(history []models.Execution, render func(string) string) []models.Execution {
 	result := history
 	copied := false
 	for i := range history {
 		turn := &history[i]
-		prompt := taskmention.Prompt(turn.PromptSent)
+		prompt := render(turn.PromptSent)
 		var replay []models.ExecutionReplayMessage
 		for j, message := range turn.ReplayMessages {
-			text := taskmention.Prompt(message.UserContent)
+			text := render(message.UserContent)
 			if text == message.UserContent {
 				continue
 			}
