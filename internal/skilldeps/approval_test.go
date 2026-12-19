@@ -100,6 +100,23 @@ func TestDamagedInstallationAsksBeforeRepair(t *testing.T) {
 	}
 }
 
+func TestLostExecutePermissionAsksBeforeRepair(t *testing.T) {
+	m, d, downloads := installationFixture(t)
+	root := installedRoot(t, m, d)
+	executable := filepath.Join(root, d.Packages[m.Platform].Executable)
+	if err := os.Chmod(executable, 0644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := m.ResolveWithInstallPrompt(context.Background(), testSkill(), []Dependency{d}, nil)
+	if !errors.Is(err, ErrApprovalRequired) || downloads.Load() != 1 {
+		t.Fatalf("expected approval before repair, got %v, downloads=%d", err, downloads.Load())
+	}
+	result, err := m.ResolveWithInstallPrompt(context.Background(), testSkill(), []Dependency{d}, func(context.Context, InstallationRequest) error { return nil })
+	if err != nil || result[0].Error != "" || downloads.Load() != 2 {
+		t.Fatalf("approved repair: %+v %v, downloads=%d", result, err, downloads.Load())
+	}
+}
+
 func TestLocalOverrideDoesNotAskOrDownload(t *testing.T) {
 	m, d, downloads := installationFixture(t)
 	local := filepath.Join(t.TempDir(), "tool")

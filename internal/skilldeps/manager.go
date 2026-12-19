@@ -288,6 +288,9 @@ func inside(root, name string) error {
 	}
 	return nil
 }
+
+var errHealthCheckFailed = errors.New("dependency health check failed")
+
 func health(ctx context.Context, path string, args []string) error {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -303,7 +306,7 @@ func health(ctx context.Context, path string, args []string) error {
 	cmd.Stdout = io.Discard
 	cmd.Stderr = io.Discard
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("dependency health check failed: %w", err)
+		return fmt.Errorf("%w: %w", errHealthCheckFailed, err)
 	}
 	return nil
 }
