@@ -131,6 +131,35 @@ func (h *Handler) resolveMentionTarget(ctx context.Context, projectID string, p 
 	}
 }
 
+// Validate links on the caller, then send portable project/task pairs. The
+// destination validates them again using its own connections before writing.
+func (h *Handler) peerWriteMentions(ctx context.Context, source, destination, text string) (string, error) {
+	text = taskmention.LinksFromPrompt(text)
+	if !strings.Contains(text, "](ov://task/") {
+		return text, nil
+	}
+	canonical, err := h.canonicalTaskMentions(ctx, source, text)
+	if err != nil {
+		return "", err
+	}
+	parts, _ := taskmention.Parse(canonical)
+	var b strings.Builder
+	for _, part := range parts {
+		if part.ID == "" {
+			b.WriteString(part.Text)
+			continue
+		}
+		server, id, remote := remoteid.Split(part.ID)
+		if !remote {
+			id = source + "/" + id
+		} else if remoteid.ID(server, part.Project) != destination {
+			id = part.Project + "/" + id
+		}
+		b.WriteString(taskmention.Link(part.Text, id))
+	}
+	return b.String(), nil
+}
+
 // Aliases belong to the source installation. Resolve each reference once for
 // the reader. Only a task being moved changes ownership along with its history.
 func (h *Handler) remapThreadMentions(ctx context.Context, source, destination, movingID string) func(string) string {

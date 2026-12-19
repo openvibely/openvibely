@@ -232,7 +232,35 @@ func TestPeerTaskTools(t *testing.T) {
 	require.Contains(t, rec.Body.String(), `data-task-mention="`+backID+`"`)
 	require.Contains(t, rec.Body.String(), `data-origin-project="`+local.ID+`"`)
 	require.Contains(t, call("send_to_task", `{"task_id":"`+runningID+`","message":"remote follow-up"}`), runningID)
-	t.Run("remote thread mentions use the caller's connections", func(t *testing.T) {
+	target := createTask(t, owner, peer.ID, "Remote prompt", backlog)
+	targetID := remoteid.ID(sid, target.ID)
+	write := func(name, text string) error {
+		t.Helper()
+		fields := map[string]string{"task_id": runningID, "message": text}
+		if name == "edit_task" {
+			fields = map[string]string{"id": targetID, "prompt": text}
+		}
+		input, err := json.Marshal(fields)
+		require.NoError(t, err)
+		_, err = handlers[name](ctx, input)
+		return err
+	}
+	current, err := h.taskRepo.GetByID(ctx, here.ID)
+	require.NoError(t, err)
+	want := "Review " + taskmention.Link(current.Title, local.ID+"/"+backID) + " and " + taskmention.Link(edited.Title, there.ID)
+	t.Run("remote writes translate source and destination mentions", func(t *testing.T) {
+		require.NoError(t, write("edit_task", "Review "+stored))
+		saved, err := owner.taskRepo.GetByID(ctx, target.ID)
+		require.NoError(t, err)
+		require.Equal(t, want, saved.Prompt)
+		require.NoError(t, write("send_to_task", "Review "+taskmention.Prompt(stored)))
+		queue, err := owner.threadInputRepo.ListPendingForTask(ctx, running.ID)
+		require.NoError(t, err)
+		require.NotEmpty(t, queue)
+		require.Equal(t, want, queue[len(queue)-1].Content)
+		require.Error(t, write("edit_task", taskmention.Link("Unrelated", wrong)))
+	})
+	t.Run("remote reads and writes resolve a third computer independently", func(t *testing.T) {
 		third, _, laptop := newPeer()
 		copyProject := createProject(t, third, "Laptop copy")
 		setRepoURL(t, third, copyProject.ID, repo)
@@ -271,8 +299,34 @@ func TestPeerTaskTools(t *testing.T) {
 		require.Contains(t, page, "[Task: Laptop, task_id="+laptopID+"] and @Hidden")
 		require.NotContains(t, page, foreignID)
 		require.NotContains(t, page, unrelated.ID)
+		laptopLink := taskmention.Link(linked.Title, laptopID)
+		require.Error(t, write("send_to_task", laptopLink), "Oldmac has no connection to Laptop yet")
+		rec = httptest.NewRecorder()
+		other.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Laptop from Oldmac"}, "url": {laptop.URL}, "username": {"alice"}, "password": {"secret"}}))
+		require.Equal(t, 200, rec.Code, rec.Body.String())
+		require.Eventually(t, func() bool { return len(owner.taskPeerProjects(ctx, peer.ID)) == 2 }, 5*time.Second, 20*time.Millisecond)
+		require.NoError(t, write("send_to_task", laptopLink))
+		queue, err := owner.threadInputRepo.ListPendingForTask(ctx, running.ID)
+		require.NoError(t, err)
+		require.NotEmpty(t, queue)
+		expected, err := owner.canonicalTaskMentions(ctx, peer.ID, taskmention.Link(linked.Title, copyProject.ID+"/"+linked.ID))
+		require.NoError(t, err)
+		require.Equal(t, expected, queue[len(queue)-1].Content)
 	})
+	before, err := owner.threadInputRepo.ListPendingForTask(ctx, running.ID)
+	require.NoError(t, err)
 	owner.remoteHub().Shutdown()
+	t.Run("missing return connection blocks both writes", func(t *testing.T) {
+		for _, name := range []string{"edit_task", "send_to_task"} {
+			require.Error(t, write(name, "Unavailable "+taskmention.Link(here.Title, here.ID)))
+		}
+		saved, err := owner.taskRepo.GetByID(ctx, target.ID)
+		require.NoError(t, err)
+		require.Equal(t, want, saved.Prompt)
+		after, err := owner.threadInputRepo.ListPendingForTask(ctx, running.ID)
+		require.NoError(t, err)
+		require.Len(t, after, len(before))
+	})
 	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/tasks/"+runningID+"/thread", url.Values{"message": {"Review " + back}, "agent_id": {remoteid.ID(sid, model.ID)}}).WithContext(ctx))
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
