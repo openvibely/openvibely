@@ -1558,64 +1558,81 @@ func TestExecuteTaskExecutions_ByTaskID_ExecutesOnlyTarget(t *testing.T) {
 }
 
 func TestExecuteTaskExecutions_ByTitle_ExecutesOnlyTarget(t *testing.T) {
-	env := teststores.New(t)
-	taskRepo := env.Tasks
-	attachmentRepo := env.Attachments
-	workerSvc := NewWorkerService(nil, 0, nil)
-	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
+	for _, tt := range []struct{ name, target, other, query string }{
+		{"ASCII", "Exact run target", "Different title task", "Exact run target"},
+		{"Unicode", "Écrire le rapport", "écrire le rapport annuel", "écrire le rapport"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			env := teststores.New(t)
+			taskRepo := env.Tasks
+			attachmentRepo := env.Attachments
+			workerSvc := NewWorkerService(nil, 0, nil)
+			taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 
-	projectRepo := env.Projects
-	project := &models.Project{Name: "Test Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
-		t.Fatalf("failed to create project: %v", err)
-	}
+			projectRepo := env.Projects
+			project := &models.Project{Name: "Test Project"}
+			if err := projectRepo.Create(context.Background(), project); err != nil {
+				t.Fatalf("failed to create project: %v", err)
+			}
 
-	target := &models.Task{
-		ProjectID: project.ID,
-		Title:     "Exact run target",
-		Prompt:    "Run this by name",
-		Category:  models.CategoryBacklog,
-		Status:    models.StatusPending,
-		Priority:  2,
-	}
-	if err := taskRepo.Create(context.Background(), target); err != nil {
-		t.Fatalf("failed to create target task: %v", err)
-	}
+			target := &models.Task{
+				ProjectID: project.ID,
+				Title:     tt.target,
+				Prompt:    "Run this by name",
+				Category:  models.CategoryBacklog,
+				Status:    models.StatusPending,
+				Priority:  2,
+			}
+			if err := taskRepo.Create(context.Background(), target); err != nil {
+				t.Fatalf("failed to create target task: %v", err)
+			}
 
-	other := &models.Task{
-		ProjectID: project.ID,
-		Title:     "Different title task",
-		Prompt:    "Do not run this one",
-		Category:  models.CategoryBacklog,
-		Status:    models.StatusPending,
-		Priority:  2,
-	}
-	if err := taskRepo.Create(context.Background(), other); err != nil {
-		t.Fatalf("failed to create other task: %v", err)
-	}
+			other := &models.Task{
+				ProjectID: project.ID,
+				Title:     tt.other,
+				Prompt:    "Do not run this one",
+				Category:  models.CategoryBacklog,
+				Status:    models.StatusPending,
+				Priority:  2,
+			}
+			if err := taskRepo.Create(context.Background(), other); err != nil {
+				t.Fatalf("failed to create other task: %v", err)
+			}
 
-	requests := []TaskExecutionRequest{
-		{Title: "Exact run target"},
-	}
+			requests := []TaskExecutionRequest{
+				{Title: tt.query},
+			}
 
-	summary := ExecuteTaskExecutions(context.Background(), requests, project.ID, taskSvc)
-	if !strings.Contains(summary, "Executed 1 task(s)") {
-		t.Fatalf("expected summary to contain Executed 1 task(s), got %q", summary)
-	}
-	if !strings.Contains(summary, "Exact run target") {
-		t.Fatalf("expected summary to contain target task title, got %q", summary)
-	}
-	if strings.Contains(summary, "Different title task") {
-		t.Fatalf("expected summary to exclude non-target task, got %q", summary)
-	}
+			summary := ExecuteTaskExecutions(context.Background(), requests, project.ID, taskSvc)
+			if !strings.Contains(summary, "Executed 1 task(s)") {
+				t.Fatalf("expected summary to contain Executed 1 task(s), got %q", summary)
+			}
+			if !strings.Contains(summary, tt.target) {
+				t.Fatalf("expected summary to contain target task title, got %q", summary)
+			}
+			if strings.Contains(summary, tt.other) {
+				t.Fatalf("expected summary to exclude non-target task, got %q", summary)
+			}
 
-	targetUpdated, _ := taskRepo.GetByID(context.Background(), target.ID)
-	if targetUpdated.Category != models.CategoryActive {
-		t.Errorf("expected title-targeted task to move to active, got %q", targetUpdated.Category)
-	}
-	otherUpdated, _ := taskRepo.GetByID(context.Background(), other.ID)
-	if otherUpdated.Category != models.CategoryBacklog {
-		t.Errorf("expected non-target task to remain backlog, got %q", otherUpdated.Category)
+			targetUpdated, err := taskRepo.GetByID(context.Background(), target.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if targetUpdated.Category != models.CategoryActive {
+				t.Errorf("expected title-targeted task to move to active, got %q", targetUpdated.Category)
+			}
+			otherUpdated, err := taskRepo.GetByID(context.Background(), other.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if otherUpdated.Category != models.CategoryBacklog {
+				t.Errorf("expected non-target task to remain backlog, got %q", otherUpdated.Category)
+			}
+
+			if otherUpdated.Status != models.StatusPending {
+				t.Errorf("expected non-target task to remain pending, got %q", otherUpdated.Status)
+			}
+		})
 	}
 }
 
