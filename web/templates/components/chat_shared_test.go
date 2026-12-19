@@ -4865,7 +4865,7 @@ func TestTaskThreadView_ReconnectSkipsUnchangedDOMAndKeepsActiveStreams(t *testi
 		"window.openVibelyThreadController.hasStreams(view)",
 		"function waitForActiveCatchup()",
 		"window.reconcileTaskThreadState(reconnectTaskId);",
-		"window.reconcileTaskThreadState = function(reconnectTaskId)",
+		"window.reconcileTaskThreadState = function(reconnectTaskId, statusHint, stalledPair)",
 		"preserved_exec_ids",
 	} {
 		if !strings.Contains(content, required) {
