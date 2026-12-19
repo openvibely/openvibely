@@ -281,6 +281,9 @@ templ TaskThreadLiveEventsScript(taskID string) {
  };
  window.applyTaskThreadSnapshot = function(target, html, style) {
   if (!target.isConnected || !html) return;
+  // Parked panes are connected, but HTMX cannot find preserved rows or the
+  // composer in their shadow root. Reopening subscribes and reconciles again.
+  if (target.closest('[data-retained-thread], [data-task-pane-slot][hidden]')) return;
   // htmx.swap alone skips beforeSwap. Run the same preservation and duplicate
   // checks for socket snapshots as for user-initiated form responses.
   var detail = {target:target, shouldSwap:true, serverResponse:html, swapOverride:style, threadSnapshot:true};
