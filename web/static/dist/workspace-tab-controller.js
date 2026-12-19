@@ -804,7 +804,9 @@
                 rememberMove(taskID, targetID, projectID);
                 host?.discard(taskID);
                 if (sidebarID !== taskID) return true;
-                return selectSidebar(targetID, projectID, '/tasks/' + encodeURIComponent(targetID) + '?from=tasks', false);
+                const scope = window.openVibelyProjectInScope(projectID, select.value)
+                    ? select.value : window.openVibelyProjectPage(window.openVibelyProjectTab(projectID));
+                return selectSidebar(targetID, projectID, '/tasks/' + encodeURIComponent(targetID) + '?from=tasks&project_id=' + encodeURIComponent(scope), false);
             }
             const alreadyOpen = model.owner(targetID);
             const wasSelected = selected().id === source.id;
