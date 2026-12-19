@@ -68,6 +68,36 @@ func watchTaskState(t *testing.T, h *Handler, project string) (*liveTestClient, 
 	}
 }
 
+func TestLiveTasksPaneInspectorSettings(t *testing.T) {
+	b := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	tc := testContextFromHandler(t, wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: b}), stores)
+	task := createAutomationLiveBoardTask(t, t.Context(), tc.taskRepo, "default", "Inspector", models.CategoryBacklog)
+	client, next := watchTaskState(t, tc.handler, "default")
+	next()
+	client.send(t, liveCommand{ID: "pane", Op: "live", TaskPane: true, TaskID: task.ID, ProjectID: "default"})
+	client.next(t, "pane", "task_inspector")
+
+	task.Prompt = "Revised prompt"
+	task.GitAutoAction, task.GitAutoTrigger, task.MergeTargetBranch = models.GitCreatePR, models.GitGoal, "release"
+	require.NoError(t, tc.taskRepo.Update(t.Context(), task))
+	fields := client.next(t, "pane", "task_inspector").Data.(map[string]any)
+	require.Equal(t, task.Prompt, fields["prompt"])
+	require.Equal(t, false, fields["prompt_preview"])
+	require.Equal(t, models.GitCreatePR, fields["git_auto_action"])
+	require.Equal(t, models.GitGoal, fields["git_auto_trigger"])
+	require.Equal(t, "release", fields["merge_target_branch"])
+
+	task.Prompt = "Review [Tab expansion](ov://task/task_123)"
+	task.GitAutoAction, task.GitAutoTrigger, task.MergeTargetBranch = models.GitOff, models.GitCompletion, ""
+	require.NoError(t, tc.taskRepo.Update(t.Context(), task))
+	fields = client.next(t, "pane", "task_inspector").Data.(map[string]any)
+	require.Equal(t, "Review @Tab expansion", fields["prompt"])
+	require.Equal(t, true, fields["prompt_preview"])
+	require.Equal(t, models.GitOff, fields["git_auto_action"])
+	require.Equal(t, "", fields["merge_target_branch"])
+}
+
 func TestLiveTasksInspectorSave(t *testing.T) {
 	b := events.NewBroadcaster()
 	stores := teststores.New(t, teststores.WithBroadcaster(b))

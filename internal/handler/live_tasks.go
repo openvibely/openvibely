@@ -344,6 +344,10 @@ func (h *Handler) streamTasks(ctx context.Context, cmd liveCommand, send func(li
 					"task_id": cmd.TaskID, "project_id": t.Project, "status": t.Status, "category": t.Category, "priority": t.Priority,
 					"model_id": t.ModelID, "model": t.Model, "agent_id": t.AgentID, "agent": t.Agent,
 					"tag_value": t.TagValue, "tag": t.Tag, "tag_class": t.TagClass,
+					"prompt": t.Prompt, "prompt_preview": t.PreviewOnly,
+					"git_auto_action": t.GitAutoAction, "git_auto_trigger": t.GitAutoTrigger,
+					"merge_target_branch": t.Target, "git_auto_error": t.GitAutoError,
+					"auto_merge": t.AutoMerge, "auto_merge_on_goal_achieved": t.GoalMerge,
 				}
 				if !send(liveFrame{Event: "task_inspector", Data: fields}) {
 					return

@@ -562,7 +562,7 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 					if r.URL.Query().Has("chain") {
 						task.ChainConfig = `{"enabled":true,"trigger":"on_planning_complete"}`
 						task.Prompt = "Revised prompt"
-						task.AutoMerge = true
+						task.GitAutoAction = models.GitMerge
 					}
 					goal.Objective, goal.Status = "Updated goal", models.TaskGoalStatusPaused
 					schedules = []models.Schedule{{ID: "weekly", TaskID: task.ID, RepeatType: "weekly", RepeatInterval: 1, RunAt: time.Unix(1, 0)}}
@@ -704,8 +704,17 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
                 promptEditor.value='Unsaved edit';resumePane();'resume'`)
 			b.waitFor("new follow-up", `String(!!thirdPane().querySelector('[data-chain-card]:not([hidden]) [data-chain-toggle]:checked'))`, "true")
 			require.Equal(t, "Unsaved edit", b.evaluate(`promptEditor.closest('dialog').open && promptEditor.value`))
-			require.Equal(t, "true", b.evaluate(`String(thirdPane().querySelector('[name=auto_merge]').checked)`))
+			require.Equal(t, models.GitMerge, b.evaluate(`thirdPane().querySelector('[data-detail-property=git_auto_action]').dataset.value`))
 			require.Equal(t, "Revised prompt", b.evaluate(`promptEditor.closest('dialog').close();editPrompt();promptEditor.value`))
+			// A retained pane outside the active board gets inspector events directly.
+			b.evaluate(`promptEditor.value='Still editing';thirdPane().dispatchEvent(new CustomEvent('task-pane-inspector',{detail:{
+                task_id:'third',project_id:'p1',priority:4,status:'completed',category:'completed',
+                prompt_preview:false,prompt:'Updated outside board',auto_merge:false,auto_merge_on_goal_achieved:false,
+                git_auto_action:'create_pr',git_auto_trigger:'goal_achieved',merge_target_branch:'release'
+            }}));'updated'`)
+			require.Equal(t, "Still editing", b.evaluate(`promptEditor.closest('dialog').open && promptEditor.value`))
+			require.Equal(t, "create_pr|goal_achieved|release", b.evaluate(`['git_auto_action','git_auto_trigger','merge_target_branch'].map(name=>thirdPane().querySelector('[data-detail-property='+name+']').dataset.value).join('|')`))
+			require.Equal(t, "Updated outside board", b.evaluate(`promptEditor.closest('dialog').close();editPrompt();promptEditor.value`))
 			b.evaluate(`promptEditor.closest('dialog').close();'closed'`)
 			require.Equal(t, "true", b.evaluate(`String(savedGoal===goalButton() && savedThread.isConnected)`))
 			b.click(`[data-workspace-tab="task:left"]`)
@@ -727,11 +736,12 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			// A newer board event owns prompt and merge settings even when an older refresh arrives last.
 			b.evaluate(`window.dispatchEvent(new CustomEvent('live-task-state',{detail:{tasks:{third:{
                 task_id:'third',project_id:'p1',title:'Third',priority:2,status:'completed',category:'completed',
-                prompt_preview:false,prompt:'Live prompt',auto_merge:true,auto_merge_on_goal_achieved:true
+                prompt_preview:false,prompt:'Live prompt',auto_merge:false,auto_merge_on_goal_achieved:false,
+                git_auto_action:'create_pr',git_auto_trigger:'goal_achieved',merge_target_branch:'feature'
             }}}}));resumePane();'retry'`)
 			b.waitFor("follow-up cleared in place", `String(thirdPane().querySelector('[data-chain-card]').hidden && retryEditor.offsetWidth>0 && retryEditor.value==='draft!')`, "true")
 			require.Equal(t, "Live prompt", b.evaluate(`thirdPane().querySelector('[data-detail-editor=prompt]').dataset.value`))
-			require.Equal(t, "true", b.evaluate(`String(thirdPane().querySelector('[name=auto_merge_on_goal_achieved]').checked)`))
+			require.Equal(t, models.GitGoal, b.evaluate(`thirdPane().querySelector('[data-detail-property=git_auto_trigger]').dataset.value`))
 			require.Equal(t, "120", b.evaluate(`String(retryTranscript.scrollTop)`))
 			b.click(`[data-workspace-tab="task:left"]`)
 			b.evaluate(`openVibelyThreadCache.clear();delete window.resumePane;'clear'`)
