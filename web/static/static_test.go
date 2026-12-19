@@ -120,6 +120,16 @@ func TestHandlerGzipsForClientsThatAcceptIt(t *testing.T) {
 	}
 }
 
+func TestGzippedDoesNotCacheMissingAsset(t *testing.T) {
+	const name = "missing-asset.css"
+	if _, ok := gzipped(name); ok {
+		t.Fatal("unexpected gzip body for missing asset")
+	}
+	if _, cached := gzipCache.Load(name); cached {
+		t.Fatal("missing asset remained in gzip cache")
+	}
+}
+
 func TestHandlerGzipNegotiationEdgeCases(t *testing.T) {
 	u := URL("app.css")
 	serve := func(method string, headers map[string]string, target string) *httptest.ResponseRecorder {
@@ -132,14 +142,15 @@ func TestHandlerGzipNegotiationEdgeCases(t *testing.T) {
 		return rec
 	}
 
-	// q=0 refuses gzip, so the identity representation is sent.
-	rec := serve(http.MethodGet, map[string]string{"Accept-Encoding": "gzip;q=0, identity"}, u)
-	if ce := rec.Header().Get("Content-Encoding"); ce != "" {
-		t.Errorf("q=0 gzip got Content-Encoding %q, want identity", ce)
+	for _, encoding := range []string{"gzip;q=0, identity", "gzip;Q=0, identity"} {
+		rec := serve(http.MethodGet, map[string]string{"Accept-Encoding": encoding}, u)
+		if ce := rec.Header().Get("Content-Encoding"); ce != "" {
+			t.Errorf("Accept-Encoding %q got Content-Encoding %q, want identity", encoding, ce)
+		}
 	}
 
 	// HEAD gets the gzip headers with no body.
-	rec = serve(http.MethodHead, map[string]string{"Accept-Encoding": "gzip"}, u)
+	rec := serve(http.MethodHead, map[string]string{"Accept-Encoding": "gzip"}, u)
 	if rec.Code != http.StatusOK || rec.Header().Get("Content-Encoding") != "gzip" {
 		t.Errorf("HEAD: status %d, Content-Encoding %q", rec.Code, rec.Header().Get("Content-Encoding"))
 	}
