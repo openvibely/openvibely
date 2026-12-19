@@ -640,6 +640,32 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 				t.Fatalf("rapid shortcut previews: %s", got)
 			}
 			b.waitFor("final tab after shortcuts", tab, "true")
+			// A tab already hidden when the workspace leaves the document cannot
+			// be measured again until it is selected.
+			b.evaluateAwait(`(async()=>{
+                window.reading=originalPane.querySelector('[data-chat-transcript]');
+                reading.dispatchEvent(new WheelEvent('wheel',{deltaY:-280,bubbles:true}));
+                reading.scrollTop-=280;
+                await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+                window.readingTop=reading.scrollTop;
+                return 'saved';
+            })()`)
+			b.waitFor("reading above bottom", `String(readingTop>0 && reading.scrollHeight-reading.clientHeight-readingTop>250)`, "true")
+			right := `String(!!document.querySelector('[data-task-pane][data-task-id=right]')?.offsetWidth && !document.querySelector('.htmx-settling'))`
+			b.click(`[data-workspace-tab="task:right"]`)
+			b.waitFor("right tab before sidebar", right, "true")
+			b.click(`[data-task-list-row=third]`)
+			b.waitFor("sidebar with left tab hidden", ordinary, "true")
+			b.click(`[data-workspace-tab="task:right"]`)
+			b.waitFor("right tab after sidebar", right, "true")
+			b.click(`[data-workspace-tab="task:left"]`)
+			b.waitFor("left tab selected again", tab, "true")
+			if got := b.evaluateAwait(`(async()=>{
+                await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+                return reading.clientHeight && Math.abs(reading.scrollTop-readingTop)<=2 ? 'restored' : JSON.stringify([readingTop,reading.scrollTop]);
+            })()`); got != "restored" {
+				t.Fatalf("background tab lost reading position [before, after]: %s", got)
+			}
 			// Closing a parked pane must deliver normal HTMX cleanup without
 			// disposing its sibling or the active sidebar conversation.
 			b.evaluate(`window.parkedRoot=id=>document.querySelector('[data-task-pane-slot='+id+'] [data-task-workspace-root]');

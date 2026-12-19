@@ -292,13 +292,19 @@
                     if (new Set(tab.tasks.map(ref => ref.task_id)).size !== tab.tasks.length || tab.tasks.some(ref => !ref.task_id || !ref.project_id)) return false;
                     const nextSelection = JSON.stringify([tab.id || null, tab.tasks.map(ref => ref.task_id).sort()]);
                     const changedSelection = nextSelection !== selection;
+                    // Measure both outgoing panes before hiding either one changes the split width.
+                    const visibleIDs = new Set(tab.tasks.map(ref => ref.task_id));
+                    for (const pane of panes.values()) {
+                        if (!pane.element.hidden && !visibleIDs.has(pane.ref.task_id)) {
+                            window.openVibelyThreadPositions?.remember(pane.element);
+                        }
+                    }
                     if (changedSelection || restoreViews) {
                         window.openVibelyTaskWorkspaces.beginSelection(host);
                         selection = nextSelection;
                     }
                     viewStates = views || {};
                     focusedTaskID = tab.focused_task_id || tab.tasks[0].task_id;
-                    const visibleIDs = new Set(tab.tasks.map(ref => ref.task_id));
                     for (const pane of panes.values()) {
                         if (visibleIDs.has(pane.ref.task_id)) continue;
                         stopNotifications(pane);
@@ -350,6 +356,7 @@
                         if (root && (changedSelection || restoreViews) && views?.[ref.task_id]) window.openVibelyTaskWorkspaces.get(root)?.applyView(views[ref.task_id], ref.task_id === focusedTaskID);
                     }
                     window.openVibelyTaskWorkspaces.syncToggle(host);
+                    for (const id of visibleIDs) window.openVibelyThreadPositions?.restore(panes.get(id).element);
                     return true;
                 },
                 suspend() {
