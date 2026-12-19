@@ -189,6 +189,7 @@ window.fetch=async (url,opts)=>{
  if(!u.searchParams.has('task_pane')) return result;
  const id=u.pathname.split('/').pop();
  if(++requests[id]>(id==='left'?1:2)) return result;
+ if(id==='right' && requests[id]===1) return new Response('');
  const html=await result.text();
  const cut=id==='left'?html.indexOf('</textarea>',html.indexOf('name="message"'))+11:html.indexOf('data-task-thread-view');
  return new Response(html.slice(0,cut));
