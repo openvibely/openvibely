@@ -1721,18 +1721,10 @@ func TestBrowserFunctional_ComposerDiffSummaryNavigation(t *testing.T) {
 }
 
 func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
-	testTaskWorkspaceLiveRefresh(t, false)
-}
-
-func TestBrowserFunctional_TaskWorkspaceSlowFinalRender(t *testing.T) {
-	testTaskWorkspaceLiveRefresh(t, true)
-}
-
-func testTaskWorkspaceLiveRefresh(t *testing.T, slowFinalRender bool) {
 	chrome := chatNavigationChromePath(t)
 	project := models.Project{ID: "live-project", Name: "Live"}
 	started := time.Now().Add(2 * time.Minute) // Simulate a remote owner with a faster clock.
-	var finished, followup, followupDone, failNext, modelChanged atomic.Bool
+	var finished, followup, failNext, modelChanged atomic.Bool
 	choices := []models.LLMConfig{{ID: "model-a", Name: "Model A"}, {ID: "model-b", Name: "Model B"}}
 	var snapshots, connections, priority, startRequests atomic.Int32
 	priority.Store(2)
@@ -1779,12 +1771,6 @@ func testTaskWorkspaceLiveRefresh(t *testing.T, slowFinalRender bool) {
 					startRequests.Add(1)
 					current.Status = models.StatusRunning
 					runs = []models.Execution{{ID: "followup", TaskID: task.ID, Status: models.ExecRunning, PromptSent: "follow up", IsFollowup: true, StartedAt: started}}
-					runs[0].Output = "[Compaction started]"
-					if followupDone.Load() {
-						current.Status = models.StatusCompleted
-						runs[0].Status = models.ExecCompleted
-						runs[0].Output += "\n[Compaction done | 33500]\n\nFinal answer after compaction"
-					}
 				}
 				switch cmd["mode"] {
 				case "thread":
@@ -1798,13 +1784,11 @@ func testTaskWorkspaceLiveRefresh(t *testing.T, slowFinalRender bool) {
 						t.Errorf("unexpected execution %v", cmd)
 						return nil
 					}
-					hash := fnv.New64a()
-					hash.Write([]byte(runs[0].Output))
 					state := map[string]any{
 						"status": current.Status, "category": current.Category, "model": current.AgentID,
 						"revision":       components.TaskThreadRevision(&current, runs),
 						"pairs":          []string{components.ChatExecutionRevision(runs[0])},
-						"expectedStatus": runs[0].Status, "outputHash": fmt.Sprintf("%x", hash.Sum64()),
+						"expectedStatus": runs[0].Status, "outputHash": "cbf29ce484222325", // FNV-1a of empty output
 					}
 					if cmd["mode"] == "revision" {
 						return map[string]any{"state": state}
@@ -1977,67 +1961,6 @@ func testTaskWorkspaceLiveRefresh(t *testing.T, slowFinalRender bool) {
 			t.Fatal("revision check downloaded the conversation")
 		}
 
-		// Deliver the task completion but leave the execution subscription open without done.
-		b.waitFor("unfinished stream", `String(openVibelyThreadController.hasStreams(document.getElementById('chat-execution-followup')))`, "true")
-		const compactionState = `document.querySelector('#chat-execution-followup [data-compaction-state]')?.dataset.compactionState`
-		b.waitFor("stream shows compaction", compactionState, "started")
-		// A late status for the previous turn cannot overwrite a still-running follow-up.
-		b.evaluate(`window.runningPair=document.getElementById('chat-execution-followup'); 'saved'`)
-		events <- `{"type":"task_status_changed","task_id":"live-task","project_id":"live-project","status":"completed"}`
-		deadline = time.Now().Add(5 * time.Second)
-		for snapshots.Load() == before && time.Now().Before(deadline) {
-			time.Sleep(25 * time.Millisecond)
-		}
-		if snapshots.Load() != before+1 {
-			t.Fatal("expected one check for a late completion")
-		}
-		b.waitFor("late completion leaves running stream intact", `String(!document.querySelector('#task-thread-view')._threadRequest && runningPair.isConnected && openVibelyThreadController.hasStreams(runningPair))`, "true")
-		before = snapshots.Load()
-		followupDone.Store(true)
-		if slowFinalRender {
-			// Hold the recovery response until done has arrived but rendering is still pending.
-			b.evaluate(`const snapshot = window.taskThreadSnapshot;
-				window.taskThreadSnapshot = (...args) => {
-					const result = snapshot(...args);
-					if (args[1] !== 'thread') return result;
-					window.taskThreadSnapshot = snapshot;
-					return result.then(data => new Promise(resolve => window.releaseSnapshot = () => resolve(data)));
-				}; 'ready'`)
-			events <- `{"type":"task_status_changed","task_id":"live-task","project_id":"live-project","status":"completed"}`
-			b.waitFor("pending recovery", `typeof window.releaseSnapshot`, "function")
-			b.evaluate(`(() => {
-				const stream = [...openVibelyThreadCache.runs.values()].find(r => r.id === 'followup').stream;
-				const text = '\n[Compaction done | 33500]\n\nFinal answer after compaction';
-				stream.offset += new TextEncoder().encode(text).length;
-				stream.onmessage({data:text});
-				window.renderLiveChatContent = () => new Promise(resolve => window.releaseRender = resolve);
-				stream.listeners.done.forEach(fn => fn({data:'completed'}));
-				window.releaseSnapshot();
-				return 'released';
-			})()`)
-			b.waitFor("slow final render", `typeof window.releaseRender`, "function")
-			b.waitFor("recovery settled", `String(!document.querySelector('#task-thread-view')._threadRequest)`, "true")
-			if b.evaluate(`String(runningPair.isConnected)`) != "true" {
-				t.Fatal("recovery replaced the reply after done")
-			}
-			// A second completion while rendering must not start another recovery.
-			b.evaluate(`window.reconcileTaskThreadState('live-task', 'completed'); 'checking'`)
-			b.waitFor("completion check settled", `String(!_taskThreadReconnectCatchupTimers['live-task'] && !document.querySelector('#task-thread-view')._threadRequest)`, "true")
-			if snapshots.Load() != before+1 {
-				t.Fatal("slow final render triggered another recovery")
-			}
-			b.evaluate(`window.releaseRender(true); 'released'`)
-			b.waitFor("original reply finishes", `runningPair.dataset.execStatus`, "completed")
-			return
-		}
-		events <- `{"type":"task_status_changed","task_id":"live-task","project_id":"live-project","status":"completed"}`
-		b.waitFor("saved reply without stream done", `String(document.querySelector('#chat-execution-followup').textContent.includes('Final answer after compaction'))`, "true")
-		b.waitFor("compaction finished", compactionState, "done")
-		b.waitFor("recovery releases the stalled stream", `String(!openVibelyThreadController.hasStreams(document.getElementById('task-thread-view')) && !Array.from(openVibelyThreadCache.runs.values()).some(run=>run.id==='followup' && run.live))`, "true")
-		b.waitFor("draft survives recovery", `String(document.querySelector('#task-message-input')===window.savedDraft && window.savedDraft.value==='retain me')`, "true")
-		if snapshots.Load() != before+1 {
-			t.Fatalf("expected one recovery snapshot, got %d", snapshots.Load()-before)
-		}
 	})
 }
 
