@@ -38,7 +38,11 @@ func TestAutomaticMergeBroadcast(t *testing.T) {
 				require.NoError(t, os.WriteFile(filepath.Join(repo, "README.md"), []byte("target edit\n"), 0644))
 				runGit(t, repo, "commit", "-am", "Target edit")
 			}
-			require.NoError(t, h.taskRepo.UpdateStatus(ctx, task.ID, models.StatusCompleted))
+			status := models.StatusRunning
+			if goal {
+				status = models.StatusCompleted
+			}
+			require.NoError(t, h.taskRepo.UpdateStatus(ctx, task.ID, status))
 			task, err = h.taskRepo.GetByID(ctx, task.ID)
 			require.NoError(t, err)
 			peer, err := h.broadcaster.SubscribeProject(project.ID)
@@ -54,7 +58,14 @@ func TestAutomaticMergeBroadcast(t *testing.T) {
 				require.NoError(t, err)
 				ws.ReconcileGoalAutoMerge(ctx, task.ID)
 			} else {
-				ws.HandlePostExecution(ctx, task, &models.Execution{}, repo)
+				execution := &models.Execution{TaskID: task.ID, Status: models.ExecRunning, PromptSent: task.Prompt}
+				require.NoError(t, h.execRepo.Create(ctx, execution))
+				err = ws.FinalizeGit(ctx, task.ID, execution, nil)
+				if scenario == "conflict" {
+					require.Error(t, err)
+				} else {
+					require.NoError(t, err)
+				}
 			}
 			stored, err := h.taskRepo.GetByID(ctx, task.ID)
 			require.NoError(t, err)
@@ -78,10 +89,9 @@ func TestAutomaticMergeBroadcast(t *testing.T) {
 			require.NoError(t, err)
 			var fields map[string]any
 			require.NoError(t, json.Unmarshal(payload, &fields))
-			require.Equal(t, goal, fields["has_worktree"])
-			if goal {
-				require.Equal(t, branch, event.Merge.WorktreeBranch)
-			}
+			// Completion-triggered merges broadcast before terminal status and cleanup.
+			require.Equal(t, true, fields["has_worktree"])
+			require.Equal(t, branch, event.Merge.WorktreeBranch)
 		})
 	}
 }
