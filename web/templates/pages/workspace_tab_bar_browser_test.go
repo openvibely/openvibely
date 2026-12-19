@@ -189,6 +189,10 @@ func TestBrowserFunctional_WorkspaceTabKeyboardClose(t *testing.T) {
 	}
 }
 
+func TestBrowserFunctional_WorkspaceTabSidebarEdit(t *testing.T) {
+	runWorkspaceTabBar(t, "sidebar-edit")
+}
+
 func TestBrowserFunctional_WorkspaceTabSidebarHover(t *testing.T) {
 	runWorkspaceTabBar(t, "sidebar-hover")
 }
@@ -468,7 +472,11 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 				project = "p2"
 				rows = []models.Task{{ID: "other", ProjectID: "p2", Title: "Other project", Category: models.CategoryActive, Status: models.StatusCompleted}}
 			}
-			if err := layout.TaskListPanelContent(project, layout.TaskListGroups(rows)).Render(r.Context(), w); err != nil {
+			var menus map[string]templ.Component
+			if deletedSide == "sidebar-edit" {
+				menus = map[string]templ.Component{tasks[0].ID: components.TaskListMenuItems(tasks[0])}
+			}
+			if err := layout.TaskListPanelContent(project, layout.TaskListGroups(rows), menus).Render(r.Context(), w); err != nil {
 				t.Error(err)
 			}
 			return
@@ -670,6 +678,18 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	runComposerFocusCDP(t, chrome, server.URL+startURL, "workspace-tab-bar", func(b *composerFocusCDP) {
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1800, "height": 1000, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.waitFor("sidebar and typed strip ready", `String(!!window.openVibelyTaskTabs && document.querySelectorAll('[data-task-list-row]').length===3)`, "true")
+		if deletedSide == "sidebar-edit" {
+			b.click(`[data-task-list-row=third]`)
+			b.waitFor("third task", `location.pathname`, "/tasks/third")
+			b.evaluate(`document.querySelector('[data-task-list-row=left]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:100,clientY:140}));'open'`)
+			const edit = `[data-task-list-context-menu] a[href*="tab=details"]`
+			b.waitFor("Edit visible", `String(!!document.querySelector('`+edit+`')?.offsetWidth)`, "true")
+			b.click(edit)
+			b.waitFor("left task details", `String(location.pathname === '/tasks/left' && !!document.querySelector('[data-task-pane-slot=left] [data-side-panel]:not([hidden])'))`, "true")
+			require.Equal(t, "false", b.evaluate(`String(document.querySelector('[data-task-list-context-menu]').hasAttribute('data-kanban-menu-open'))`))
+			b.waitFor("menu backdrop released", `String(!!document.querySelector('#ov-menu-backdrop')?.offsetWidth)`, "false")
+			return
+		}
 		if deletedSide == "sidebar-hover" {
 			const hidden = `String(document.querySelector('.task-list-hovercard').hidden)`
 			// A quick click must cancel the 450ms preview even if the pointer stays put.
@@ -2514,7 +2534,7 @@ lastVisited(movedInput);'previous task'`)
 		}
 		return
 	}
-	if deletedSide == "evicted-pane" || deletedSide == "project-visit" || deletedSide == "single-sidebar" || sidebarHandoff || sidebarDeletion || deletedSide == "sidebar-hover" || deletedSide == "panel-retry" || shortcutDuringSwitch || strings.HasPrefix(deletedSide, "delayed-title") || deletedSide == "new-task-drop" || deletedSide == "last-visited" || deletedSide == "navigation" || strings.HasPrefix(deletedSide, "settings-") {
+	if deletedSide == "evicted-pane" || deletedSide == "project-visit" || deletedSide == "single-sidebar" || sidebarHandoff || sidebarDeletion || deletedSide == "sidebar-edit" || deletedSide == "sidebar-hover" || deletedSide == "panel-retry" || shortcutDuringSwitch || strings.HasPrefix(deletedSide, "delayed-title") || deletedSide == "new-task-drop" || deletedSide == "last-visited" || deletedSide == "navigation" || strings.HasPrefix(deletedSide, "settings-") {
 		return
 	}
 	if deletedSide == "handoff" || external {
