@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"runtime"
 )
@@ -38,7 +39,12 @@ func installedNow(ctx context.Context, root, executable string, args []string) (
 		return false, err
 	}
 	defer unlock()
-	return cachedHealth(ctx, root, executable, args) == nil, nil
+	err = cachedHealth(ctx, root, executable, args)
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	return err == nil, nil
 }
 
 // ResolveWithInstallPrompt uses installed executables normally. Only a missing
