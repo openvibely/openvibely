@@ -761,6 +761,11 @@ func TestLiveWebSocketBrowserInspectorRemoteEdits(t *testing.T) {
    await edit(field,false);
    await wait(()=>action.dataset.value==='off'&&trigger.dataset.value==='completion'&&settings.hidden);
   }
+  for(const [field,values] of [['git_auto_action',['merge','create_pr','off']],['git_auto_trigger',['goal_achieved','completion']]]){
+   const property=document.querySelector('[data-detail-property="'+field+'"]');
+   if(!property)throw Error('missing Git property '+field);
+   for(const value of values){await edit(field,value);await wait(()=>property.dataset.value===value)}
+  }
   const prefix='🙂'.repeat(300);
   for(const suffix of ['first','second']){
    await edit('prompt',prefix+suffix);
