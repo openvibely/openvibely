@@ -87,7 +87,7 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 			fmt.Fprint(w, `["task/example","release"]`)
 			return
 		case "/tasks/details-task/worktree":
-			component = WorktreeInfoPanel(task, nil)
+			component = WorktreeInfoPanel(task)
 		case "/tasks/details-task/detail-status":
 			component = TaskDetailMetrics(task, models.TaskExecutionMetrics{}, agents, "")
 		case "/tasks/details-task/details/property":

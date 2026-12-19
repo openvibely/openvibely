@@ -202,11 +202,11 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 							hx-swap="innerHTML"
 						>
 							if hasWorktree {
-								@WorktreeInfoPanel(task, nil)
+								@WorktreeInfoPanel(task)
 							}
 						</div>
 						<template data-worktree-template>
-							@worktreeInfoPanel(&models.Task{ID: task.ID}, nil, true)
+							@worktreeInfoPanel(&models.Task{ID: task.ID}, true)
 						</template>
 						<!-- Delete Confirmation Modal -->
 						<dialog id={ components.TaskPaneDOMID(ctx, task.ID, "delete-task-modal") } class="modal">

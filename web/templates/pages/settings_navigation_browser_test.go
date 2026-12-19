@@ -637,8 +637,6 @@ func TestBrowserFunctional_UnmarkedDropdownsConsumeOutsideClick(t *testing.T) {
 			content = AutomationsContent(nil, "project")
 		case "/fixture/chat":
 			content = ChatContent(nil, nil, "project", nil, nil, nil, false, false, 20)
-		case "/fixture/merge":
-			content = WorktreeInfoPanel(&models.Task{ID: "task", WorktreeBranch: "feature", MergeTargetBranch: "main"}, nil)
 		default:
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -654,7 +652,6 @@ func TestBrowserFunctional_UnmarkedDropdownsConsumeOutsideClick(t *testing.T) {
 		{"automations", "automations", "", `[aria-label="New Automation"]`, `[data-automation-new-menu]`},
 		{"chat", "chat", "", `[aria-controls="chat-actions-menu"]`, `#chat-actions-menu`},
 		{"filters", "skills", "", `[data-card-filters-button]`, `[data-card-filters-popover]`},
-		{"merge", "merge", `document.querySelector('#worktree-info-panel details').open=true`, `#merge-dropdown > [role="button"]`, `#merge-dropdown > ul`},
 		{"user", "skills", `document.getElementById('sidebar-auth-user').classList.remove('hidden');document.getElementById('sidebar-toggle').checked=true`, `#sidebar-user-menu-trigger`, `#sidebar-user-menu`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
