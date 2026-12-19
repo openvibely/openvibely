@@ -373,6 +373,21 @@ document.querySelector('[data-detail-property="merge_target_branch"]').click();'
 				b.evaluate(`document.activeElement.click(); document.activeElement.value='default'; document.activeElement.dispatchEvent(new Event('input')); 'search'`)
 				b.waitFor("branch load preserves search and filters saved branch", `document.activeElement.value + ':' + document.querySelector('[data-options="merge_target_branch"] [data-value="release"]')?.hidden`, "default:true")
 				b.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));'close'`)
+				b.evaluate(`window.fetch=(url,...args)=>{
+ if(String(url).includes('/api/tasks/git-branches?')) return Promise.resolve(new Response(null,{status:503}));
+ if(String(url).includes('/details/property')) window.branchSaves++;
+ return window.originalBranchFetch(url,...args);
+};
+document.querySelector('[data-detail-property="merge_target_branch"]').click();'open'`)
+				b.waitFor("branch load failure shown", `document.querySelector('#task-property-picker [data-property-error]').textContent`, "Could not load local branches.")
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter"}, nil)
+				if saves := b.evaluate(`String(window.branchSaves)`); saves != "0" {
+					t.Fatalf("Enter submitted %s updates after branch loading failed", saves)
+				}
+				b.evaluate(`window.fetch=window.originalBranchFetch;'restored'`)
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "ArrowDown"}, nil)
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter"}, nil)
+				b.waitFor("explicit Default branch selection still works", `document.activeElement.dataset.detailProperty + ':' + document.activeElement.dataset.value`, "merge_target_branch:")
 			}
 		}
 
