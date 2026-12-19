@@ -490,7 +490,9 @@
         function taskLinkID(url) {
             if (url.origin !== location.origin || url.hash) return false;
             const match = /^\/tasks\/([\w-]+)$/.exec(url.pathname);
-            if (!match || [...url.searchParams.keys()].some(key => key !== 'project_id' && key !== 'from' && key !== 'tab')) return false;
+            const allowed = ['project_id', 'from', 'tab'];
+            if (url.searchParams.get('from') === 'automation') allowed.push('automation_id', 'automation_name');
+            if (!match || [...url.searchParams.keys()].some(key => !allowed.includes(key))) return false;
             // Kanban child-task Logs links use the legacy name for Chat.
             if (url.searchParams.get('tab') === 'thread') url.searchParams.set('tab', 'chat');
             if (url.searchParams.has('tab') && !viewNames.has(url.searchParams.get('tab'))) return false;
@@ -510,14 +512,20 @@
             return selectSidebar(id, project, url.href, true);
         }
         function selectSidebar(id, project, href, push, historyView = null) {
-            const linkView = new URL(href, location.href).searchParams.get('tab') || historyView;
+            const params = new URL(href, location.href).searchParams;
+            const linkView = params.get('tab') || historyView;
             const owner = model.owner(id);
-            if (owner) return activate(owner.id, id, push, linkView);
+            if (owner) {
+                const shown = activate(owner.id, id, push, linkView);
+                if (shown) host.setOrigin(id, params);
+                return shown;
+            }
             if (!project || !id || moves.has(id) || deletedTasks.has(id)) return false;
             if (hostElement?.isConnected) window.workspaceNavigation?.reveal?.(hostElement);
             if (selected().kind !== 'project' || selected().project_id !== options.project()) model.openProject(options.project());
             const ref = {task_id:id, project_id:project};
             const shown = show(push, {linkView, sidebar:{id:'sidebar:'+id, tasks:[ref], href}});
+            if (shown) host.setOrigin(id, params);
             const input = hostElement?.querySelector('[data-task-pane-slot]:not([hidden]) textarea[name=message]');
             (input?.mentionEditor || input)?.focus({preventScroll:true});
             return shown;
