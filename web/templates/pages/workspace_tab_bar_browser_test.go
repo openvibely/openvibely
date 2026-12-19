@@ -262,7 +262,54 @@ func TestBrowserFunctional_WorkspaceTabExternalMove(t *testing.T) {
 	}
 }
 
+func TestBrowserFunctional_WorkspaceTabFollowupResume(t *testing.T) {
+	runWorkspaceTabBar(t, "split-stream")
+}
+
+func checkWorkspaceFollowupResume(b *composerFocusCDP) {
+	// Keep the actual cache and pane lifecycle. Only replace the wire so we can
+	// finish the reply at an exact point while its DOM is parked.
+	b.evaluate(`window.replyStreams=[];
+		window.openVibelyLive.execution=(id,offset)=>{
+			const stream=Object.assign(new EventTarget(),{id,offset,close(){this.closed=true}});
+			replyStreams.push(stream);
+			return stream;
+		};
+		window.replyChunk=(text,done=false)=>{
+			const stream=replyStreams[0];
+			if(stream.closed) throw Error('stream closed while hidden');
+			stream.offset+=new TextEncoder().encode(text).length;
+			stream.onmessage({data:text});
+			if(done) stream.dispatchEvent(new MessageEvent('done',{data:'completed'}));
+			return 'sent';
+		};
+		window.replyText=()=>document.getElementById('streaming-message-followup')?.innerText.trim();
+		htmx.ajax('POST','/tasks/left/thread',{target:document.querySelector('[data-exec-id=exec-left]').parentElement,swap:'beforeend'});'sent'`)
+	b.waitFor("follow-up subscribed", `replyStreams[0]?.id`, "followup")
+	b.evaluate(`replyChunk('first ✓')`)
+	b.waitFor("partial reply", `replyText()`, "first ✓")
+	away := func() {
+		b.evaluate(`sessionStorage.setItem('openvibely.project-location.p2','/tasks?project_id=p2');document.querySelector('[data-project-tab=p2]').click();'switch'`)
+		b.waitFor("thread parked", `String(!!document.querySelector('[data-task-list-row=other]') && !document.getElementById('chat-execution-followup'))`, "true")
+	}
+	away()
+	b.evaluate(`replyChunk(' second')`)
+	b.click(`[data-workspace-tab="task:left"]`)
+	b.waitFor("replay missed bytes", `replyText()`, "first ✓ second")
+	b.evaluate(`replyChunk(' third')`)
+	b.waitFor("continue streaming", `replyText()`, "first ✓ second third")
+	away()
+	b.evaluate(`replyChunk(' final',true)`)
+	b.click(`[data-workspace-tab="task:left"]`)
+	b.waitFor("completed while away", `replyText()`, "first ✓ second third final")
+	b.waitFor("terminal state without a second subscription", `String(replyStreams.length===1 && document.getElementById('chat-execution-followup')?.dataset.execStatus==='completed' && document.getElementById('streaming-dots-resume-followup')?.classList.contains('hidden'))`, "true")
+}
+
 func runWorkspaceTabBar(t *testing.T, deletedSide string) {
+	resumeFollowup := deletedSide == "split-stream"
+	if resumeFollowup {
+		deletedSide = "split-sidebar"
+	}
 	chrome := chatNavigationChromePath(t)
 	var mu sync.Mutex
 	saved := ""
@@ -399,6 +446,12 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 		}
 		if deletedSide == "failed-switch" && r.URL.Path == "/tasks" && r.URL.Query().Get("project_id") == "p2" {
 			http.Error(w, "Project unavailable", 503)
+			return
+		}
+		if resumeFollowup && r.Method == http.MethodPost && r.URL.Path == "/tasks/left/thread" {
+			if err := components.TaskThreadFollowupResponse("Question", "followup", nil, "p1", models.Execution{ID: "followup", TaskID: "left", Status: models.ExecRunning}).Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
 			return
 		}
 		if settingsMove && r.URL.Path == "/events/ws" {
@@ -1457,6 +1510,10 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
 		if deletedSide == "split-sidebar" {
 			b.click(`[data-workspace-tab="task:left"]`)
 			b.waitFor("split in project one", `String(document.querySelectorAll('[data-task-pane]').length===2)`, "true")
+			if resumeFollowup {
+				checkWorkspaceFollowupResume(b)
+				return
+			}
 			b.evaluate(`sessionStorage.setItem('openvibely.project-location.p2','/tasks?project_id=p2');document.querySelector('[data-project-tab=p2]').click();'switch'`)
 			b.waitFor("project two list", `String(!!document.querySelector('[data-project-page]') && !!document.querySelector('[data-task-list-row=other]'))`, "true")
 			b.evaluate(`document.querySelector('[data-close-project=p1]').click();'close background project'`)
