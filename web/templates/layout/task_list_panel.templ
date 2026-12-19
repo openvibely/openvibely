@@ -400,6 +400,11 @@ templ TaskListPanel(currentProjectID string) {
                 if (!localTask) return false;
                 if (settingsRequest && settingsRequest.readyState !== 4) settingsRequest.abort();
                 if (push) commitURL(next.href);
+                // A sidebar visit can restore Changes without a tab in the address bar.
+                const saved = !push && history.state?.sidebarTask;
+                if (saved?.view && next.pathname === '/tasks/' + encodeURIComponent(saved.task_id) && !next.searchParams.has('tab')) {
+                    next.searchParams.set('tab', saved.view);
+                }
                 taskView.show(next);
                 if (window.syncAppearanceSettings) window.syncAppearanceSettings();
                 if (window.syncOpenVibelyPageTitle) window.syncOpenVibelyPageTitle(document.getElementById('main-content'));
