@@ -174,6 +174,10 @@ func TestBrowserFunctional_WorkspaceTabLastVisited(t *testing.T) {
 	runWorkspaceTabBar(t, "last-visited")
 }
 
+func TestBrowserFunctional_WorkspaceTabEvictedPane(t *testing.T) {
+	runWorkspaceTabBar(t, "evicted-pane")
+}
+
 func TestBrowserFunctional_WorkspaceTabLastVisitedFromProject(t *testing.T) {
 	runWorkspaceTabBar(t, "project-visit")
 }
@@ -291,11 +295,11 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	retired := false
 	thirdStarted, thirdCanceled := make(chan struct{}), make(chan struct{})
 	tasks := []models.Task{{ID: "left", ProjectID: "p1", Title: "Left conversation", Status: models.StatusCompleted, Category: models.CategoryActive}, {ID: "right", ProjectID: "p2", Title: "Right conversation", Status: models.StatusCompleted, Category: models.CategoryActive}, {ID: "third", ProjectID: "p2", Title: "Third conversation", Status: models.StatusCompleted, Category: models.CategoryActive}}
-	if deletedSide == "project-visit" {
+	if deletedSide == "evicted-pane" || deletedSide == "project-visit" {
 		tasks[0].Prompt = "An earlier prompt"
 		tasks[2].ProjectID = "p1"
 	}
-	if deletedSide == "single-sidebar" || deletedSide == "project-visit" {
+	if deletedSide == "single-sidebar" || deletedSide == "project-visit" || deletedSide == "evicted-pane" {
 		saved = `{"version":1,"selected":"project:p1","tabs":[{"id":"project:p1","kind":"project","project_id":"p1"},{"id":"project:p2","kind":"project","project_id":"p2"},{"id":"task:left","kind":"task","tasks":[{"task_id":"left","project_id":"p1"}]},{"id":"task:right","kind":"task","tasks":[{"task_id":"right","project_id":"p2"}]}]}`
 	}
 	if deletedSide == "split-sidebar" {
@@ -453,7 +457,7 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 				}
 				return
 			}
-			if r.URL.Path == "/tasks/"+tasks[i].ID {
+			if r.URL.Path == "/tasks/"+tasks[i].ID || (deletedSide == "evicted-pane" && tasks[i].ID == "third" && r.URL.Path == "/tasks/third/thread") {
 				task = &tasks[i]
 			}
 		}
@@ -523,8 +527,26 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 				ctx = components.WithTaskPane(ctx)
 			}
 			var executions []models.Execution
-			if deletedSide == "project-visit" || deletedSide == "split-sidebar" {
+			if deletedSide == "evicted-pane" || deletedSide == "project-visit" || deletedSide == "split-sidebar" {
 				executions = []models.Execution{{ID: "exec-" + task.ID, TaskID: task.ID, Status: models.ExecCompleted, PromptSent: "Prompt", Output: "Answer for " + task.ID, StartedAt: time.Unix(1, 0)}}
+			}
+			if deletedSide == "evicted-pane" && task.ID == "third" {
+				if r.URL.Query().Has("updated") || r.URL.Path == "/tasks/third/thread" {
+					executions[0].ID = "new-answer"
+					executions[0].Output = "Updated answer"
+				}
+				if r.URL.Path == "/tasks/third/thread" {
+					if err := components.TaskThreadSocketView(task, executions, nil, nil, nil, false, 5, map[string]bool{}).Render(ctx, w); err != nil {
+						t.Error(err)
+					}
+					return
+				}
+				for i := 1; i <= 6; i++ {
+					earlier := executions[0]
+					earlier.ID = fmt.Sprintf("earlier-%d", i)
+					earlier.Output = fmt.Sprintf("Earlier answer %d", i)
+					executions = append([]models.Execution{earlier}, executions...)
+				}
 			}
 			if deletedSide == "split-sidebar" {
 				executions[0].Output = strings.Repeat("Long paragraph.\n\n", 60) + executions[0].Output
@@ -566,6 +588,48 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	runComposerFocusCDP(t, chrome, server.URL+startURL, "workspace-tab-bar", func(b *composerFocusCDP) {
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1800, "height": 1000, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.waitFor("sidebar and typed strip ready", `String(!!window.openVibelyTaskTabs && document.querySelectorAll('[data-task-list-row]').length===3)`, "true")
+		if deletedSide == "evicted-pane" {
+			b.click(`[data-task-list-row=third]`)
+			b.evaluate(`window.thirdPane=()=>document.querySelector('[data-task-pane-slot=third] [data-task-pane]');'ready'`)
+			b.waitFor("initial pane", `String(!!thirdPane()?.querySelector('textarea[name=message]')?.offsetWidth)`, "true")
+			b.evaluate(`window.oldEditor=thirdPane().querySelector('textarea[name=message]');oldEditor.focus();'edit'`)
+			b.typeText("draft")
+			b.click(`[data-workspace-tab="task:left"]`)
+			b.waitFor("pinned sibling", `String(!!document.querySelector('[data-task-pane-slot=left] textarea[name=message]')?.offsetWidth)`, "true")
+			b.evaluate(`clearRenderedThreads();const realFetch=window.fetch;
+                window.fetch=(input,options)=>{
+                    const url=new URL(input,location.href);
+                    if(url.pathname==='/tasks/third' && url.searchParams.has('task_pane')){
+                        url.searchParams.set('updated','1');
+                        return new Promise(resolve=>window.resumePane=()=>resolve(realFetch(url,options)));
+                    }
+                    return realFetch(input,options);
+                };'hold'`)
+			require.Equal(t, "false", b.evaluate(`String(oldEditor.isConnected)`))
+			b.click(`[data-task-list-row=third]`)
+			b.waitFor("background request", `typeof window.resumePane`, "function")
+			require.Equal(t, "draft", b.evaluate(`window.rebuilt=thirdPane()?.querySelector('textarea[name=message]');rebuilt?.value || 'missing'`))
+			b.waitFor("cached output before network", `String(thirdPane().querySelector('[data-chat-transcript]').innerText.includes('Answer for third'))`, "true")
+			require.Equal(t, "5", b.evaluate(`String(thirdPane().querySelectorAll('[data-chat-transcript] > [data-execution-pair]').length)`))
+			require.Equal(t, "true", b.evaluate(`String(thirdPane().querySelector('[data-earlier-loader]')?.getAttribute('hx-get').includes('before=earlier-4'))`))
+			b.evaluate(`rebuilt.focus();rebuilt.setSelectionRange(5,5);'edit'`)
+			b.typeText("!")
+			b.evaluate(`const snapshot=openVibelyLive.taskSnapshot;
+                openVibelyLive.taskSnapshot=(view,mode,...args)=>mode==='thread' && view.dataset.taskId==='third'
+                    ? realFetch('/tasks/third/thread?task_pane=1').then(async response=>({html:await response.text()}))
+                    : snapshot.call(openVibelyLive,view,mode,...args);
+                resumePane();'resume'`)
+			b.waitFor("refreshed answer", `String(thirdPane()?.querySelector('[data-chat-transcript]')?.innerText.includes('Updated answer'))`, "true")
+			require.Equal(t, "true", b.evaluate(`String(rebuilt.offsetWidth>0 && rebuilt.value==='draft!' && window._taskThreadDrafts['task-thread-draft-third']==='draft!')`))
+			b.click(`[data-workspace-tab="task:left"]`)
+			b.evaluate(`openVibelyThreadCache.clear();delete window.resumePane;'clear'`)
+			b.click(`[data-task-list-row=third]`)
+			b.waitFor("cold request", `typeof window.resumePane`, "function")
+			require.Equal(t, "true", b.evaluate(`String(!thirdPane() && !!document.querySelector('[data-task-pane-slot=third] .task-pane-loading'))`))
+			b.evaluate(`resumePane();'resume'`)
+			b.waitFor("cold reply", `String(thirdPane()?.querySelector('textarea[name=message]')?.value==='draft!')`, "true")
+			return
+		}
 		if deletedSide == "project-visit" {
 			b.click(`[data-task-list-row=third]`)
 			ordinary := `String(!!document.querySelector('[data-task-pane-slot=third]:not([hidden]) [data-task-pane]') && !document.querySelector('.htmx-settling'))`
@@ -2087,7 +2151,7 @@ lastVisited(movedInput);'previous task'`)
 		}
 		return
 	}
-	if deletedSide == "project-visit" || deletedSide == "single-sidebar" || shortcutDuringSwitch || strings.HasPrefix(deletedSide, "delayed-title") || deletedSide == "new-task-drop" || deletedSide == "last-visited" || deletedSide == "navigation" || strings.HasPrefix(deletedSide, "settings-") {
+	if deletedSide == "evicted-pane" || deletedSide == "project-visit" || deletedSide == "single-sidebar" || shortcutDuringSwitch || strings.HasPrefix(deletedSide, "delayed-title") || deletedSide == "new-task-drop" || deletedSide == "last-visited" || deletedSide == "navigation" || strings.HasPrefix(deletedSide, "settings-") {
 		return
 	}
 	if deletedSide == "handoff" || external {

@@ -112,7 +112,10 @@
             host.addEventListener('task-pane-history', onFocus);
             function setPaneHidden(pane, hidden) {
                 if (pane.element.hidden === hidden) return;
-                if (hidden) window.openVibelyThreadController?.detachWithin(pane.element);
+                if (hidden) {
+                    if (pane.loaded) pane.request?.abort();
+                    window.openVibelyThreadController?.detachWithin(pane.element);
+                }
                 pane.element.hidden = hidden;
                 if (!hidden && pane.loaded) window._initThreadStreaming?.();
                 pane.element.querySelector('[data-task-pane]')?.dispatchEvent(new Event('task-pane-visibility'));
@@ -206,28 +209,83 @@
                     if (shadow) shadow.append(slot);
                 }
             }
+            function mount(pane, html) {
+                window.htmx.swap(pane.element, html, {swapStyle: 'innerHTML', settleDelay: 0});
+                pane.loaded = true;
+                startNotifications(pane);
+                if (!pane.element.hidden && focusedTaskID === pane.ref.task_id) window.openVibelyTaskWorkspaces.activate(pane.element.querySelector('[data-task-workspace-root]'));
+                const controller = window.openVibelyTaskWorkspaces.get(pane.element.querySelector('[data-task-workspace-root]'));
+                // A rename received during the fetch supersedes the initial HTML.
+                if (pane.pendingTitle) {
+                    controller?.applyTabTitle(pane.pendingTitle);
+                    pane.pendingTitle = null;
+                }
+                if (viewStates[pane.ref.task_id]) controller?.applyView(viewStates[pane.ref.task_id], focusedTaskID === pane.ref.task_id);
+                window.openVibelyTaskWorkspaces.syncToggle(host);
+                host.dispatchEvent(new CustomEvent('task-pane-loaded', {bubbles: true, detail: {task: pane.ref, root: pane.element.querySelector('[data-task-pane]')}}));
+            }
+            // Keep only server markup, never a serialized live editor or upload state.
+            // An absolute URL distinguishes pane markup from standalone page entries.
+            function savePane(cache, key, ref, template, html) {
+                const messages = template.content.querySelector('[data-chat-transcript]');
+                if (!messages || messages.hasAttribute('data-prompt-history')) {
+                    cache.pages.delete(key);
+                    return;
+                }
+                if (messages.querySelectorAll(':scope > [data-execution-pair]').length > 5) {
+                    if (!window.pruneChatExecutionWindow) return;
+                    messages.dataset.windowLimit = '5';
+                    window.pruneChatExecutionWindow(messages);
+                    html = template.innerHTML;
+                }
+                const executionIDs = Array.from(messages.querySelectorAll('[data-execution-pair]'), pair => pair.dataset.execId);
+                cache.pages.set(key, {html, time:Date.now(), sources:[], virtual:[], executionIDs,
+                    threadKey:cache.threadKey(ref.project_id, ref.task_id),
+                    runKeys:executionIDs.map(id => cache.runKey(ref.project_id, id))});
+                cache.sweep();
+            }
             async function load(pane) {
                 pane.request?.abort();
                 const request = new AbortController();
                 pane.request = request;
                 pane.pendingTitle = null;
                 pane.element.setAttribute('aria-busy', 'true');
-                const loading = document.createElement('div');
-                loading.className = 'task-pane-loading';
-                loading.setAttribute('role', 'status');
-                loading.setAttribute('aria-label', 'Loading conversation');
-                pane.element.replaceChildren(loading);
+                const url = new URL('/tasks/' + encodeURIComponent(pane.ref.task_id), location.origin);
+                url.searchParams.set('project_id', pane.ref.project_id);
+                url.searchParams.set('task_pane', '1');
+                const key = url.href;
+                const cache = window.openVibelyThreadCache;
+                if (cache?.pages.has(key)) cache.sweep();
+                const cached = cache?.pages.get(key);
                 try {
-                    const url = new URL('/tasks/' + encodeURIComponent(pane.ref.task_id), location.origin);
-                    url.searchParams.set('project_id', pane.ref.project_id);
-                    url.searchParams.set('task_pane', '1');
-                    const response = await fetch(url, {signal: request.signal, headers: {'HX-Request': 'true', 'X-Task-Pane': '1'}, credentials: 'same-origin'});
-                    if (!response.ok) throw new Error('Conversation unavailable');
+                    if (cached) {
+                        cached.time = Date.now();
+                        mount(pane, cached.html);
+                    } else {
+                        const loading = document.createElement('div');
+                        loading.className = 'task-pane-loading';
+                        loading.setAttribute('role', 'status');
+                        loading.setAttribute('aria-label', 'Loading conversation');
+                        pane.element.replaceChildren(loading);
+                    }
+                    let response;
+                    try {
+                        response = await fetch(url, {signal: request.signal, headers: {'HX-Request': 'true', 'X-Task-Pane': '1'}, credentials: 'same-origin'});
+                    } catch (error) {
+                        // A transport failure need not displace an already usable draft.
+                        if (cached) return;
+                        throw error;
+                    }
+                    if (disposed || request.signal.aborted || !pane.element.isConnected) return;
+                    if (!response.ok) {
+                        if (cached && response.status >= 500) return;
+                        throw new Error('Conversation unavailable');
+                    }
                     // A saved tab may have moved before its first mount. This fetch
                     // has no composer or HTMX afterRequest listener to follow it.
                     const moved = response.headers.get('X-Task-Location');
                     if (moved) {
-                        if (disposed || request.signal.aborted || !pane.element.isConnected) return;
+                        cache?.pages.delete(key);
                         const target = /^\/tasks\/((?:r-[0-9a-f]{16}-)?[0-9a-f]{32})\?/.exec(moved)?.[1];
                         const source = response.headers.get('X-Task-Location-Source');
                         const project = response.headers.get('X-Task-Handoff-Project');
@@ -241,21 +299,25 @@
                     template.innerHTML = html;
                     const root = template.content.querySelector('[data-task-pane][data-task-id]');
                     if (!root || root.dataset.taskId !== pane.ref.task_id || root.dataset.projectId !== pane.ref.project_id) throw new Error('Conversation owner does not match');
-                    window.htmx.swap(pane.element, html, {swapStyle: 'innerHTML', settleDelay: 0});
-                    pane.loaded = true;
-                    startNotifications(pane);
-                    if (!pane.element.hidden && focusedTaskID === pane.ref.task_id) window.openVibelyTaskWorkspaces.activate(pane.element.querySelector('[data-task-workspace-root]'));
-                    const controller = window.openVibelyTaskWorkspaces.get(pane.element.querySelector('[data-task-workspace-root]'));
-                    // A rename received during the fetch supersedes the initial HTML.
-                    if (pane.pendingTitle) {
-                        controller?.applyTabTitle(pane.pendingTitle);
-                        pane.pendingTitle = null;
+                    // A send or cache clear during the request invalidates this snapshot.
+                    if (cached && cache.pages.get(key) !== cached) return;
+                    // First mount installs the transcript window helpers used by savePane.
+                    if (!cached) mount(pane, html);
+                    if (cache) savePane(cache, key, pane.ref, template, html);
+                    if (!cached || pane.element.hidden) return;
+                    const current = pane.element.querySelector('[data-task-thread-view]');
+                    const fresh = root.querySelector('[data-task-thread-view]');
+                    if (fresh?.dataset.threadRevision !== current?.dataset.threadRevision) {
+                        // Reconcile in place so the refresh never replaces edits made during the fetch.
+                        window.reconcileTaskThreadState?.(pane.ref.task_id);
                     }
-                    if (viewStates[pane.ref.task_id]) controller?.applyView(viewStates[pane.ref.task_id], focusedTaskID === pane.ref.task_id);
-                    window.openVibelyTaskWorkspaces.syncToggle(host);
-                    host.dispatchEvent(new CustomEvent('task-pane-loaded', {bubbles: true, detail: {task: pane.ref, root: pane.element.querySelector('[data-task-pane]')}}));
                 } catch (error) {
                     if (disposed || request.signal.aborted || !pane.element.isConnected) return;
+                    cache?.pages.delete(key);
+                    if (pane.loaded) {
+                        clearPane(pane);
+                        pane.loaded = false;
+                    }
                     const message = document.createElement('p');
                     message.className = 'text-sm p-6';
                     message.setAttribute('role', 'alert');
@@ -400,7 +462,7 @@
                 suspend() {
                     for (const pane of panes.values()) {
                         stopNotifications(pane);
-                        if (!pane.loaded) pane.request?.abort();
+                        pane.request?.abort();
                     }
                 },
                 retain(taskIDs, activeSidebarID) {
