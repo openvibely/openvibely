@@ -177,6 +177,10 @@
     });
     window.openVibelyNavigate = function(url, historyURL, signal, restoreWorkspace, options) {
         if (signal?.aborted) return Promise.reject(new DOMException('Navigation cancelled', 'AbortError'));
+        // Only ordinary links can reuse a pane. Project restores, redirects and
+        // explicit reloads still need the HTTP response from page navigation.
+        if (!historyURL && !signal && !restoreWorkspace && !options &&
+            window.openVibelyTaskTabs?.openTaskLink?.(url)) return Promise.resolve();
         var source = document.createElement('a');
         source.className = 'hidden';
         source.setAttribute('aria-hidden', 'true');
