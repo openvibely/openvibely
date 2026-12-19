@@ -606,11 +606,12 @@
     btn.removeAttribute('aria-label');
     btn.removeAttribute('data-model-skeleton');
   }
-  function save(btn, kind) {
+  function save(btn, kind, fromInspector = false) {
     const s = state(btn);
     sync(btn);
     const endpoint = settingsEndpoint(btn);
     const change = kind && taskChange(btn, kind);
+    if (change && fromInspector) change.fromInspector = true;
     if (!endpoint) {
       if (change) {
         scheduleTaskChange(change, '', null).promise.catch(() => {});
@@ -668,6 +669,16 @@
       },
       (err) => {
         if (s.pending !== saved) return;
+        // Every picker observing a Details save, including a reopened one,
+        // must accept the inspector's rollback instead of retrying on Send.
+        if (job?.model?.fromInspector) {
+          s.failedSave = false;
+          s.failedJob = null;
+          s.error = '';
+          s.permissionError = false;
+          s.pending = Promise.resolve();
+          return;
+        }
         s.error = err.message;
         s.permissionError = !!err.toastOnly;
         s.failedSave = true;
@@ -1739,20 +1750,10 @@
           !options(btn).some(model => model.id === value)) return;
       window._setChatCustomSelectValue(btn, value);
       btn.closest('form').querySelector('[name="agent_id"]').value = value;
-      this.changed(btn, true);
-      const s = state(btn), pending = s.pending;
-      return pending.catch(error => {
-        // The inspector rolls back this selection. Don't retry it on Send.
-        if (s.pending === pending && s.failedJob?.body.get('agent_id') === value) {
-          s.failedSave = false;
-          s.failedJob = null;
-          s.error = '';
-          s.pending = Promise.resolve();
-        }
-        throw error;
-      });
+      this.changed(btn, true, true);
+      return state(btn).pending;
     },
-    changed(btn, manual = false) {
+    changed(btn, manual = false, fromInspector = false) {
       init(btn);
       const s = state(btn);
       if (s.catalogError && !s.catalogLoading && !btn._ovModelsStale && current(btn)) {
@@ -1769,7 +1770,7 @@
 
       if (manual && btn.hasAttribute('data-remember-task-model') && current(btn)) {
         applyRememberedSettings(btn, current(btn), taskScope(modelProject(btn)));
-        s.ready = save(btn, 'model').catch(() => {});
+        s.ready = save(btn, 'model', fromInspector).catch(() => {});
       } else if (settingsEndpoint(btn)) {
         s.selectionPending = btn.dataset.currentValue;
         s.ready = loadSelection(btn, manual);
