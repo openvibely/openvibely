@@ -86,16 +86,23 @@ type taskDiscoveryFilterSummary struct {
 	MergeStatus string `json:"merge_status,omitempty"`
 }
 
+// TaskDiscoveryPeer identifies a project copy and its user-visible computer name.
+type TaskDiscoveryPeer struct {
+	ProjectID string
+	Machine   string
+}
+
 type taskDiscoveryResult struct {
-	OK      bool                       `json:"ok"`
-	Tasks   []taskDiscoverySummary     `json:"tasks"`
-	Count   int                        `json:"count"`
-	Total   int                        `json:"total"`
-	Limit   int                        `json:"limit"`
-	Offset  int                        `json:"offset"`
-	HasMore bool                       `json:"has_more"`
-	Filter  taskDiscoveryFilterSummary `json:"filter"`
-	Note    string                     `json:"note,omitempty"`
+	OK                 bool                       `json:"ok"`
+	Tasks              []taskDiscoverySummary     `json:"tasks"`
+	Count              int                        `json:"count"`
+	Total              int                        `json:"total"`
+	Limit              int                        `json:"limit"`
+	Offset             int                        `json:"offset"`
+	HasMore            bool                       `json:"has_more"`
+	Filter             taskDiscoveryFilterSummary `json:"filter"`
+	Note               string                     `json:"note,omitempty"`
+	UnavailableServers []string                   `json:"unavailable_servers,omitempty"`
 }
 
 type swarmTaskSummary struct {
@@ -134,7 +141,7 @@ func ExecuteListTasksTool(ctx context.Context, taskRepo persistence.TaskStore, p
 }
 
 // ListTasksAcrossCopies pages through the current checkout followed by authorized peers.
-func ListTasksAcrossCopies(ctx context.Context, taskRepo persistence.TaskStore, projectID string, peers []string, input json.RawMessage) (string, error) {
+func ListTasksAcrossCopies(ctx context.Context, taskRepo persistence.TaskStore, projectID string, peers []TaskDiscoveryPeer, input json.RawMessage) (string, error) {
 	if taskRepo == nil {
 		return "", fmt.Errorf("list_tasks: task repository unavailable")
 	}
@@ -175,11 +182,19 @@ func ListTasksAcrossCopies(ctx context.Context, taskRepo persistence.TaskStore, 
 
 	summaries := make([]taskDiscoverySummary, 0, limit)
 	total := 0
-	for _, id := range append([]string{projectID}, peers...) {
+	var unavailable []string
+	for i, peer := range append([]TaskDiscoveryPeer{{ProjectID: projectID}}, peers...) {
 		// Even a full page needs the remaining counts to report has_more.
-		tasks, count, err := taskRepo.ListTasksForDiscovery(ctx, id, persistence.TaskDiscoveryFilter{Query: query, Category: category, Status: status, MergeStatus: mergeStatus, Limit: max(1, limit-len(summaries)), Offset: max(0, offset-total)})
+		tasks, count, err := taskRepo.ListTasksForDiscovery(ctx, peer.ProjectID, persistence.TaskDiscoveryFilter{Query: query, Category: category, Status: status, MergeStatus: mergeStatus, Limit: max(1, limit-len(summaries)), Offset: max(0, offset-total)})
 		if err != nil {
-			return "", err
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			if i == 0 {
+				return "", err
+			}
+			unavailable = append(unavailable, peer.Machine)
+			continue
 		}
 		total += count
 		for _, task := range tasks {
@@ -187,7 +202,7 @@ func ListTasksAcrossCopies(ctx context.Context, taskRepo persistence.TaskStore, 
 				break
 			}
 			summary := buildTaskDiscoverySummary(task)
-			summary.ProjectID = id
+			summary.ProjectID = peer.ProjectID
 			summaries = append(summaries, summary)
 		}
 	}
@@ -207,7 +222,10 @@ func ListTasksAcrossCopies(ctx context.Context, taskRepo persistence.TaskStore, 
 			MergeStatus: mergeStatus,
 		},
 	}
-	if result.Total == 0 && !result.HasMore {
+	if len(unavailable) > 0 {
+		result.UnavailableServers = unavailable
+		result.Note = "Partial results. Tasks, totals and pagination cover only reachable computers. Retry from offset 0 when the unavailable servers reconnect."
+	} else if result.Total == 0 && !result.HasMore {
 		result.Note = "No tasks matched this exact list_tasks query/filter in the current project; has_more=false means there are no further pages for these parameters. The filter object echoes the parameters you sent; category/status values in it are not runtime defaults and are not a reason to retry the same query. If you accidentally supplied category/status, do not immediately repeat the same query just to get an unfiltered echo."
 	}
 	b, err := json.Marshal(result)

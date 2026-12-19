@@ -16,7 +16,7 @@ import (
 
 // Use the same one-copy-per-machine rule as the mention picker. A connected
 // server alone is never sufficient authority to address an arbitrary task.
-func (h *Handler) taskPeerProjects(ctx context.Context, project string) []string {
+func (h *Handler) taskPeerProjects(ctx context.Context, project string) []service.TaskDiscoveryPeer {
 	if project == "" || models.IsAggregateProject(project) || h.remoteHub() == nil || h.projectSvc == nil {
 		return nil
 	}
@@ -31,13 +31,17 @@ func (h *Handler) taskPeerProjects(ctx context.Context, project string) []string
 		if !sharedHasMember(&group, project) {
 			continue
 		}
-		var ids []string
+		names := make(map[string]string, len(servers))
+		for _, server := range servers {
+			names[server.ID] = server.Name
+		}
+		var peers []service.TaskDiscoveryPeer
 		for _, id := range group.MachineProjectIDs() {
-			if _, ok := remoteid.ServerOf(id); ok {
-				ids = append(ids, id)
+			if server, ok := remoteid.ServerOf(id); ok {
+				peers = append(peers, service.TaskDiscoveryPeer{ProjectID: id, Machine: names[server]})
 			}
 		}
-		return ids
+		return peers
 	}
 	return nil
 }
@@ -45,7 +49,8 @@ func (h *Handler) taskPeerProjects(ctx context.Context, project string) []string
 func (h *Handler) peerTask(ctx context.Context, project, id string) (*models.Task, error) {
 	server, raw, ok := remoteid.Split(id)
 	if ok && remoteid.IsEntityID(raw) {
-		for _, copyID := range h.taskPeerProjects(ctx, project) {
+		for _, peer := range h.taskPeerProjects(ctx, project) {
+			copyID := peer.ProjectID
 			if owner, _ := remoteid.ServerOf(copyID); owner != server {
 				continue
 			}

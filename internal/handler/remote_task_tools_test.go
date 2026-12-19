@@ -260,7 +260,7 @@ func TestPeerTaskTools(t *testing.T) {
 		var laptopID string
 		require.Eventually(t, func() bool {
 			for _, project := range h.taskPeerProjects(ctx, local.ID) {
-				if server, raw, ok := remoteid.Split(project); ok && raw == copyProject.ID {
+				if server, raw, ok := remoteid.Split(project.ProjectID); ok && raw == copyProject.ID {
 					laptopID = remoteid.ID(server, linked.ID)
 					return true
 				}

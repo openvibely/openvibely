@@ -97,8 +97,8 @@ func (h *Handler) resolveMentionTarget(ctx context.Context, projectID string, p 
 		// never on the browser's behalf using an arbitrary machine name.
 		id := p.ID
 		if !remote {
-			for _, copyID := range h.taskPeerProjects(ctx, projectID) {
-				server, raw, _ := remoteid.Split(copyID)
+			for _, peer := range h.taskPeerProjects(ctx, projectID) {
+				server, raw, _ := remoteid.Split(peer.ProjectID)
 				if raw == p.Project {
 					if id != p.ID {
 						return "", "", statusErr(http.StatusBadRequest, "Remote task unavailable in this project")
