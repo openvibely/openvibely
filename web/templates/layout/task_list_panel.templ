@@ -843,19 +843,37 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
 				});
                 layoutTaskPreviews();
 			}
-			function focusedTaskID() {
+			function focusedTaskID(state = window.openVibelyTaskTabs?.snapshot()) {
                 var selectionURL = window.openVibelyNavigationSelectionURL?.();
-                var tabs = window.openVibelyTaskTabs;
-                var state = tabs && tabs.snapshot();
                 var tab = state && state.tabs.find(function(tab) { return tab.id === state.selected; });
                 if (!selectionURL && tab && tab.tasks) return tab.focused_task_id || tab.tasks[0].task_id;
                 var url = new URL(selectionURL || (window.openVibelyDisplayedURL ? window.openVibelyDisplayedURL() : location.href), location.href);
                 var match = url.pathname.match(/^\/tasks\/([^/]+)$/);
                 return match ? match[1] : '';
             }
+            const splitPartners = new Map();
+            function syncSplitHover(row) {
+                groups.querySelector('[data-split-hover]')?.removeAttribute('data-split-hover');
+                const partner = splitPartners.get(row?.dataset.taskListRow);
+                if (partner) groups.querySelector('[data-task-list-row="' + CSS.escape(partner) + '"]')?.setAttribute('data-split-hover', '');
+            }
             function syncActiveRow() {
-                var id = focusedTaskID();
+                const state = window.openVibelyTaskTabs?.snapshot();
+                const id = focusedTaskID(state);
+                let partner;
+                splitPartners.clear();
+                for (const tab of state?.tabs || []) {
+                    if (tab.kind !== 'split') continue;
+                    const [left, right] = tab.tasks;
+                    if (left.project_id !== right.project_id) continue;
+                    splitPartners.set(left.task_id, right.task_id);
+                    splitPartners.set(right.task_id, left.task_id);
+                    if (tab.id === state.selected) partner = splitPartners.get(id);
+                }
+                syncSplitHover(groups.querySelector('[data-task-list-row]:hover'));
+                // Only the focused row is current for keyboard navigation.
 				groups.querySelectorAll('[data-task-list-row]').forEach(function(row) {
+					row.toggleAttribute('data-split-selected', row.dataset.taskListRow === partner);
 					if (row.getAttribute('data-task-list-row') === id) row.setAttribute('aria-current', 'page');
 					else row.removeAttribute('aria-current');
 				});
@@ -1103,15 +1121,16 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 else showHoverCard(hoverRow);
             });
 			groups.addEventListener('mouseover', function(e) {
+                var row = e.target.closest('[data-task-list-row]');
+                syncSplitHover(row);
                 if (window.isDragging) { hideHoverCard(); return; }
-				var row = e.target.closest('[data-task-list-row]');
 				if (row === hoverRow) return;
 				clearTimeout(hoverTimer);
 				hoverRow = row;
 				if (!row) { hoverCard.hidden = true; return; }
 				hoverTimer = setTimeout(function() { if (hoverRow === row && row.isConnected) showHoverCard(row); }, hoverCard.hidden ? 450 : 60);
 			});
-			groups.addEventListener('mouseleave', hideHoverCard);
+			groups.addEventListener('mouseleave', function() { syncSplitHover(null); hideHoverCard(); });
 			groups.addEventListener('scroll', function(e) {
                 hideHoverCard();
                 if (e.target.matches('.task-list-rows')) {

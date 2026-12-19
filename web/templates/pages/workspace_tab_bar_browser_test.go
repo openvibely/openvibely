@@ -1508,6 +1508,16 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
 			return
 		}
 		if deletedSide == "split-sidebar" {
+			b.evaluate(`window.sidebarRow=id=>document.querySelector('[data-task-list-row='+id+']');
+window.pairHighlighted=()=>{const color=id=>getComputedStyle(sidebarRow(id)).backgroundColor;return color('left')===color('right') && color('left')!==color('third')};'ready'`)
+			for _, id := range []string{"left", "right"} {
+				var center struct{ X, Y float64 }
+				require.NoError(t, json.Unmarshal([]byte(b.evaluate(`(()=>{const r=sidebarRow('`+id+`').getBoundingClientRect();return JSON.stringify({X:r.left+r.width/2,Y:r.top+r.height/2})})()`)), &center))
+				b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": center.X, "y": center.Y}, nil)
+				b.waitFor("hover highlights both from "+id, `String(sidebarRow('`+id+`').matches(':hover') && pairHighlighted())`, "true")
+			}
+			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 0, "y": 0}, nil)
+			b.waitFor("leaving clears both highlights", `String(['left','right'].every(id=>getComputedStyle(sidebarRow(id)).backgroundColor===getComputedStyle(sidebarRow('third')).backgroundColor))`, "true")
 			b.click(`[data-workspace-tab="task:left"]`)
 			b.waitFor("split in project one", `String(document.querySelectorAll('[data-task-pane]').length===2)`, "true")
 			if resumeFollowup {
@@ -1530,6 +1540,7 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
 					t.Fatal("restoring the split sidebar reopened project one")
 				}
 			}
+			b.waitFor("both split rows selected after sidebar restore", `String(pairHighlighted() && sidebarRow('right').matches('[aria-current=page]') && !sidebarRow('left').hasAttribute('aria-current'))`, "true")
 			assertClosed()
 			b.evaluate(`history.back();'back'`)
 			b.waitFor("back restores project two", `String(!!document.querySelector('[data-project-page]') && !!document.querySelector('[data-task-list-row=other]'))`, "true")
@@ -2557,6 +2568,7 @@ lastVisited(movedInput);'previous task'`)
 		b.waitFor("composer focus updates task-list highlight", `String(document.querySelector('[data-task-list-row=right]').getAttribute('aria-current')==='page')`, "true")
 		b.evaluate(`paneElement('left','task-message-input').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));'focus left composer'`)
 		b.waitFor("focused task highlighted", `String(document.querySelector('[data-task-list-row=left]').getAttribute('aria-current')==='page')`, "true")
+		require.Equal(t, "false", b.evaluate(`String(!!document.querySelector('[data-split-selected]'))`), "mixed-project split should only highlight the focused task")
 		b.evaluate(`taskListStep('left','ArrowDown');'next'`)
 		b.waitFor("composer shortcut selects existing paired member", `String(openVibelyTaskTabs.snapshot().tabs.find(t=>t.kind==='split').focused_task_id==='right' && document.querySelector('[data-task-list-row=right]').getAttribute('aria-current')==='page')`, "true")
 		b.evaluate(`taskListStep('right','ArrowUp');'previous'`)
