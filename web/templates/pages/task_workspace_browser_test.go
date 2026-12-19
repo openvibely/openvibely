@@ -852,6 +852,15 @@ func TestBrowserFunctional_TaskWorkspacePanelAndDiff(t *testing.T) {
 		b.waitFor("panel opened", `document.getElementById('task-details-opener').getAttribute('aria-expanded')`, "true")
 		b.waitFor("shared tab to heading spacing", `String(Math.round(document.querySelector('#task-detail-metrics h3').getBoundingClientRect().top-document.querySelector('#task-details-panel [role="tablist"]').getBoundingClientRect().bottom))`, "28")
 		b.waitFor("inspector below project titlebar with shell inset", `(function(){var r=document.getElementById('task-details-panel').getBoundingClientRect();return [Math.round(r.top-document.getElementById('desktop-project-titlebar').getBoundingClientRect().bottom),Math.round(innerWidth-r.right),Math.round(innerHeight-r.bottom)].join(':')})()`, "0:10:10")
+		b.waitFor("task divider fades span the panel below the project tabs", `(function(){
+			const panel = document.getElementById('task-details-panel');
+			const handle = document.getElementById('task-panel-divider');
+			const line = getComputedStyle(handle, '::after');
+			const border = getComputedStyle(panel, '::before');
+			return String(handle.getBoundingClientRect().top === document.getElementById('desktop-project-titlebar').getBoundingClientRect().bottom &&
+				handle.offsetHeight === panel.offsetHeight && line.width === '2px' && border.borderLeftWidth === '1px' &&
+				line.maskImage === border.maskImage && line.maskImage.includes('18%') && line.maskImage.includes('82%'));
+		})()`, "true")
 		b.waitFor("task outer shell cannot rubber-band away from fixed inspector", `(function(){return String([document.documentElement,document.body,document.getElementById('main-content')].every(function(el){return getComputedStyle(el).overscrollBehaviorY==='none'}))})()`, "true")
 		b.waitFor("single toggle and no panel heading", `String(document.querySelector('#task-details-panel h2')===null && document.querySelector('#task-details-panel [aria-label="Collapse details panel"]')===null && document.querySelector('#task-details-opener line').getAttribute('x1')==='15')`, "true")
 		b.waitFor("symmetric thread gutters", `(function(){var chat=document.getElementById('tab-chat').getBoundingClientRect(),main=document.getElementById('main-content').getBoundingClientRect(),panel=document.getElementById('task-details-panel').getBoundingClientRect();return String(Math.abs((panel.left-chat.right)-(chat.left-main.left))<1)})()`, "true")
