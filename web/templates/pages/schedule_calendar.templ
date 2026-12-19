@@ -313,7 +313,10 @@ templ ScheduleCalendarScript() {
   }, {capture: true, signal: signal});
   root.addEventListener('keydown', function(event) {
    var day = event.target.closest('[data-calendar-day], [data-calendar-hour]');
-   if (day && (event.key === ' ' || event.key === 'Enter')) { event.preventDefault(); selectDay(day,event); }
+   if (day && (event.key === ' ' || event.key === 'Enter')) {
+    event.preventDefault();
+    if (!event.repeat) selectDay(day,event);
+   }
   }, {signal: signal});
   document.addEventListener('keydown', function(event) {
    if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && event.keyCode!==229) { cancelGesture(); closeMenus(); window.clearScheduleDates(); clearScheduleSelection(); }

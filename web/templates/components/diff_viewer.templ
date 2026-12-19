@@ -948,6 +948,7 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, 
 						closeReviewForm(formRow);
 					} else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
 						e.preventDefault();
+						if (e.repeat) return;
 						if (formRow.dataset.mode === 'edit') {
 							updateReviewComment(formRow);
 						} else {
@@ -1382,7 +1383,12 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, 
 			}
 
 			function submitReviewComment(taskId, filePath, lineNum, lineType, text, formRow) {
-				if (!text.trim()) return;
+				if (!formRow || formRow.dataset.saving === 'true' || !text.trim()) return;
+
+				// Claim this editor before fetch so keyboard and button events share one save.
+				formRow.dataset.saving = 'true';
+				var submitButton = formRow.querySelector('.review-submit-btn');
+				submitButton.disabled = true;
 
 				var formData = new URLSearchParams();
 				formData.append('file_path', filePath);
@@ -1424,6 +1430,10 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, 
 				})
 				.catch(function(err) {
 					console.error(err);
+				})
+				.finally(function() {
+					delete formRow.dataset.saving;
+					submitButton.disabled = false;
 				});
 			}
 

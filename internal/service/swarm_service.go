@@ -780,7 +780,8 @@ func (s *SwarmService) onChildCompletedLocked(ctx context.Context, childTaskID s
 	} else if allRequiredWorkersCompleted(children, parentCfg.Generation) {
 		integrationTargetGeneration = parentCfg.Generation
 	}
-	if parentCfg.MergerEnabled && integrationTargetGeneration > parentCfg.MergedGeneration && !(isMergerRole(child.SwarmRole) && child.Status == models.StatusCompleted) {
+	// An old review must not dispatch the merger while a fresh review is pending.
+	if parentCfg.MergerEnabled && integrationTargetGeneration == parentCfg.Generation && integrationTargetGeneration > parentCfg.MergedGeneration && !(isMergerRole(child.SwarmRole) && child.Status == models.StatusCompleted) {
 		if merger := findMergerChild(children); merger != nil {
 			intCfg, _ := models.ParseSwarmConfig(merger.SwarmConfig)
 			if merger.Status != models.StatusRunning && merger.Status != models.StatusPending && (merger.Status != models.StatusCompleted || intCfg.RerunGeneration < integrationTargetGeneration || intCfg.MergedGeneration >= integrationTargetGeneration) {
