@@ -260,7 +260,11 @@
                 const cached = cache?.pages.get(key);
                 let reconcilePanels;
                 try {
-                    if (cached) {
+                    if (pane.loaded) {
+                        // Retry an interrupted refresh without remounting the editor.
+                        const root = pane.element.querySelector('[data-task-workspace-root]');
+                        reconcilePanels = window.openVibelyTaskWorkspaces.get(root)?.preparePanelRefresh();
+                    } else if (cached) {
                         cached.time = Date.now();
                         reconcilePanels = mount(pane, cached.html)?.preparePanelRefresh();
                     } else {
@@ -275,12 +279,12 @@
                         response = await fetch(url, {signal: request.signal, headers: {'HX-Request': 'true', 'X-Task-Pane': '1'}, credentials: 'same-origin'});
                     } catch (error) {
                         // A transport failure need not displace an already usable draft.
-                        if (cached) return;
+                        if (pane.loaded) return;
                         throw error;
                     }
                     if (disposed || request.signal.aborted || !pane.element.isConnected) return;
                     if (!response.ok) {
-                        if (cached && response.status >= 500) return;
+                        if (pane.loaded && response.status >= 500) return;
                         throw new Error('Conversation unavailable');
                     }
                     // A saved tab may have moved before its first mount. This fetch
@@ -304,10 +308,11 @@
                     // A send or cache clear during the request invalidates this snapshot.
                     if (cached && cache.pages.get(key) !== cached) return;
                     // First mount installs the transcript window helpers used by savePane.
-                    if (!cached) mount(pane, html);
+                    const refreshing = pane.loaded;
+                    if (!refreshing) mount(pane, html);
                     if (cache) savePane(cache, key, pane.ref, template, html);
-                    if (!cached || pane.element.hidden) return;
-                    reconcilePanels?.(cached.html, root);
+                    if (!refreshing || pane.element.hidden) return;
+                    reconcilePanels?.(cached?.html || '', root);
                     const current = pane.element.querySelector('[data-task-thread-view]');
                     const fresh = root.querySelector('[data-task-thread-view]');
                     if (fresh?.dataset.threadRevision !== current?.dataset.threadRevision) {
@@ -331,7 +336,11 @@
                     retry.addEventListener('click', () => load(pane));
                     pane.element.replaceChildren(message, retry);
                 } finally {
-                    if (pane.request === request) pane.element.removeAttribute('aria-busy');
+                    if (pane.request === request) {
+                        pane.element.removeAttribute('aria-busy');
+                        // Only interrupted loads should be retried on the next selection.
+                        if (pane.loaded && !request.signal.aborted) pane.request = null;
+                    }
                 }
             }
             function destroy() {
@@ -429,7 +438,7 @@
                             pane.parked = null;
                             window.initPromptNavigation?.(pane.element);
                         }
-                        if (!pane.loaded && (!pane.request || pane.request.signal.aborted)) {
+                        if (pane.request?.signal.aborted || (!pane.loaded && !pane.request)) {
                             load(pane);
                         }
                         setPaneHidden(pane, false);
