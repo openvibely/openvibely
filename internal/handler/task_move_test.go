@@ -23,6 +23,7 @@ import (
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service"
+	"github.com/openvibely/openvibely/internal/taskmention"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
@@ -758,8 +759,13 @@ func testTaskMoveSend(t *testing.T, reject, auto bool) {
 	require.NoError(t, snapshotTaskGit(ctx, source, bundleDir, &snapshot))
 	require.NoError(t, restoreTaskGit(ctx, source, filepath.Join(bundleDir, "code.bundle"), path, branch, snapshot))
 	require.NoError(t, owner.taskRepo.UpdateWorktreeInfo(ctx, task.ID, path, branch))
-	previousTurn := &models.Execution{TaskID: task.ID, Status: models.ExecCompleted, PromptSent: "Remote work", Output: "Remember this"}
+	sibling := createTask(t, owner, remoteProject.ID, "Sibling", backlog)
+	local := createTask(t, h, localProject.ID, "Local target", backlog)
+	oldID := remoteid.ID("1234567890abcdef", local.ID)
+	oldPrompt := "Remote work " + taskmention.Link("Earlier name", sibling.ID) + " and " + taskmention.Link("Local", localProject.ID+"/"+oldID) + " and " + taskmention.Link("Self", task.ID)
+	previousTurn := &models.Execution{TaskID: task.ID, Status: models.ExecCompleted, PromptSent: oldPrompt, Output: "Remember this"}
 	require.NoError(t, owner.execRepo.Create(ctx, previousTurn))
+	require.NoError(t, owner.execRepo.ReplaceReasoningReplay(ctx, previousTurn.ID, "", []models.ExecutionReplayMessage{{UserContent: oldPrompt, AssistantContent: "Remember this"}}))
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Cloud"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}))
 	require.Equal(t, 200, rec.Code, rec.Body.String())
@@ -872,7 +878,20 @@ func testTaskMoveSend(t *testing.T, reject, auto bool) {
 	require.Equal(t, imported.WorktreePath, mock.LastCall().WorkDir)
 	select {
 	case prompt := <-historyPrompt:
-		require.Equal(t, "Remote work", prompt[0])
+		expected := "Remote work " + taskmention.Link("Earlier name", remoteProject.ID+"/"+remoteid.ID(sid, sibling.ID)) + " and " + taskmention.Link("Local", local.ID) + " and " + taskmention.Link("Self", task.ID)
+		require.Equal(t, taskmention.Prompt(expected), prompt[0])
+		turns, err := h.execRepo.ListByTaskChronologicalPage(ctx, task.ID, 0, 2)
+		require.NoError(t, err)
+		require.Len(t, turns, 2)
+		original := turns[0]
+		if original.IsFollowup {
+			original = turns[1]
+		}
+		require.Equal(t, expected, original.PromptSent)
+		replay, err := h.execRepo.ReplayMessagesByExecutionIDs(ctx, []string{original.ID})
+		require.NoError(t, err)
+		require.Len(t, replay[original.ID], 1)
+		require.Equal(t, expected, replay[original.ID][0].UserContent)
 		if auto {
 			require.Contains(t, prompt[1], "[Task: Remote-first task, task_id="+task.ID+"]")
 		}
