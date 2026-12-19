@@ -119,13 +119,25 @@ templ ThreadControllerScript() {
 				var state = options.state || window.getChatTranscriptScrollState(options.stateKey);
 				var pinned = state ? state.pinned !== false && !state.userScrolledUp : options.defaultPinned !== false;
 				var initialIntentRevision = tracker ? tracker.intentRevision : 0;
+				function restoreReadingPosition() {
+					var anchor = state.rowAnchor;
+					if (anchor) {
+						var pair = messages.querySelector('#' + CSS.escape(anchor.pair));
+						var row = pair && pair.querySelector('[data-chat-lazy-row="' + CSS.escape(anchor.index) + '"]');
+						if (row) {
+							messages.scrollTop += row.getBoundingClientRect().top - messages.getBoundingClientRect().top - anchor.offset;
+							return;
+						}
+					}
+					messages.scrollTop = Math.max(0, state.scrollTop || 0);
+				}
 				if (tracker) tracker.userScrolledUp = !pinned;
 				// Keep an already-rendered cached transcript visible. Cold history is
 				// revealed as one batch after rendering, before images or fonts settle.
 				// Visibility is controlled by a data attribute, not an inline style:
 				// HTMX's delayed style settling must not hide it again after this reveal.
 				if (pinned) messages.scrollTop = messages.scrollHeight;
-				else if (state) messages.scrollTop = Math.max(0, state.scrollTop || 0);
+				else if (state) restoreReadingPosition();
 				window.observeChatTranscriptLayout({
 					messages: messages, tracker: tracker, getTracker: options.getTracker, stateKey: options.stateKey
 				});
@@ -137,7 +149,7 @@ templ ThreadControllerScript() {
 						if (tracker && tracker.flushPendingScrollIntent) tracker.flushPendingScrollIntent();
 						var intentChanged = tracker && tracker.intentRevision !== initialIntentRevision;
 						if (intentChanged ? !tracker.userScrolledUp : pinned) messages.scrollTop = messages.scrollHeight;
-						else if (state && !intentChanged) messages.scrollTop = Math.max(0, state.scrollTop || 0);
+						else if (state && !intentChanged) restoreReadingPosition();
 						if (window.renderVisibleChatRows) await window.renderVisibleChatRows(messages);
 						// Live controls and row measurements settle on the next layout frames.
 						// Keep cold history hidden until its final scroll position is ready.
@@ -150,7 +162,7 @@ templ ThreadControllerScript() {
 					if (tracker && tracker.flushPendingScrollIntent) tracker.flushPendingScrollIntent();
 					var intentChanged = tracker && tracker.intentRevision !== initialIntentRevision;
 					if (intentChanged ? !tracker.userScrolledUp : pinned) messages.scrollTop = messages.scrollHeight;
-					else if (state && !intentChanged) messages.scrollTop = Math.max(0, state.scrollTop || 0);
+					else if (state && !intentChanged) restoreReadingPosition();
 					messages.style.visibility = '';
 					messages.removeAttribute('data-transcript-hydrating');
 					if (window.refreshVirtualChatRows) window.refreshVirtualChatRows(messages);
@@ -212,7 +224,7 @@ templ ThreadControllerScript() {
 					var intentChanged = tracker && tracker.intentRevision !== initialIntentRevision;
 					if (intentChanged) pinned = !tracker.userScrolledUp;
 					if (pinned) messages.scrollTop = messages.scrollHeight;
-					else if (state && !intentChanged) messages.scrollTop = Math.max(0, state.scrollTop || 0);
+					else if (state && !intentChanged) restoreReadingPosition();
 					if (tracker && !intentChanged) tracker.userScrolledUp = !pinned;
 					messages.style.visibility = '';
 					messages.removeAttribute('data-transcript-hydrating');

@@ -145,6 +145,16 @@
     // Keep mounted controllers connected without exposing duplicate document IDs
     // to selectors, forms, shortcuts, or HTMX out-of-band swaps.
     const rendered = new Map();
+    // A cache miss hides the outgoing page before the response can park it.
+    // Keep its last visible measurements through redirects and superseded requests.
+    const readingPositions = new WeakMap();
+    function rememberPositions(main) {
+        for (const node of main.querySelectorAll('[data-chat-transcript]')) {
+            if (!node.clientHeight) continue;
+            const top = node.scrollTop;
+            readingPositions.set(node, {top, bottom:node.scrollHeight - node.clientHeight - top <= 2});
+        }
+    }
     function park(main) {
         const host = document.createElement('div');
         host.hidden = true;
@@ -153,8 +163,7 @@
         slot.dataset.retainedThread = '';
         slot.addEventListener('htmx:beforeRequest', event => event.preventDefault());
         host.attachShadow({mode:'closed'}).append(slot);
-        const positions = Array.from(main.querySelectorAll('[data-chat-transcript]'), node =>
-            ({node, top:node.scrollTop, bottom:node.scrollHeight - node.clientHeight - node.scrollTop <= 2}));
+        rememberPositions(main);
         document.body.append(host);
         window.openVibelyThreadController?.detachWithin(main);
         slot.append(...main.childNodes);
@@ -163,7 +172,12 @@
             restore() {
                 main.append(...slot.childNodes);
                 host.remove();
-                for (const {node, top, bottom} of positions) node.scrollTop = bottom ? node.scrollHeight : top;
+                for (const node of main.querySelectorAll('[data-chat-transcript]')) {
+                    const position = readingPositions.get(node);
+                    if (!position) continue;
+                    node.scrollTop = position.bottom ? node.scrollHeight : position.top;
+                    readingPositions.delete(node);
+                }
                 window._initThreadStreaming?.();
                 main.querySelectorAll('[data-task-workspace-root]').forEach(root => root.dispatchEvent(new Event('task-pane-visibility')));
             },
@@ -519,7 +533,10 @@
         const entry = id && entries.get(id);
         const page = rendered.get(id);
         pending = { xhr: detail.xhr, url, threadKey: page?.threadKey || entry?.threadKey, cached: false, source: detail.elt, pushURL: detail.elt?.getAttribute('hx-push-url') ?? null };
-        if (detail.elt?.dataset?.settingsReturn || (!entry && !page) || key(activeURL) === id) return;
+        if (detail.elt?.dataset?.settingsReturn || (!entry && !page) || key(activeURL) === id) {
+            rememberPositions(main);
+            return;
+        }
         // Non-thread tabs return a lazy shell; ask for the embedded transcript so
         // the refresh never replaces the preview with a loading placeholder.
         if (new URL(url, location.href).pathname.startsWith('/tasks/')) {
@@ -545,6 +562,8 @@
                 if (main.childNodes.length) htmx.swap(main, '', {swapStyle:'innerHTML', settleDelay:0});
                 page.restore();
                 window.openVibelyTaskWorkspaces?.activate(main.querySelector('[data-task-workspace-root]'));
+                // An existing transcript has already been positioned. Skip fresh-open pinning.
+                swap._ovThreadRefresh = true;
                 htmx.trigger(main, 'htmx:afterSwap', swap);
                 const input = main.querySelector('#task-thread-form [name=message]');
                 (input?.mentionEditor || input)?.focus({preventScroll:true});

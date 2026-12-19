@@ -1436,6 +1436,20 @@ templ TaskThreadTranscriptScript() {
 					? tracker.snapshot()
 					: { scrollTop: messages.scrollTop || 0, userScrolledUp: userScrolledUp, pinned: !userScrolledUp };
 				window._taskThreadScrollStates = window._taskThreadScrollStates || {};
+				// A refreshed streaming reply can have different estimated row heights.
+				// Keep the visible row at its viewport offset as those estimates settle.
+				if (snapshot.userScrolledUp && messages.hasAttribute('data-thread-transcript-handoff')) {
+					var top = messages.getBoundingClientRect().top;
+					for (var row of messages.querySelectorAll('[data-chat-lazy-row]:not([data-virtual-chat-row])')) {
+						var rect = row.getBoundingClientRect();
+						if (rect.bottom <= top) continue;
+						var pair = row.closest('[data-execution-pair]');
+						if (pair && pair.id && rect.top < top + messages.clientHeight) {
+							snapshot.rowAnchor = {pair:pair.id, index:row.dataset.chatLazyRow, offset:rect.top - top};
+						}
+						break;
+					}
+				}
 				window._taskThreadScrollStates[key] = snapshot;
 				threadState.userScrolledUp = !!snapshot.userScrolledUp;
 			}
