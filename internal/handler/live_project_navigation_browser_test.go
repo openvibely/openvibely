@@ -752,9 +752,14 @@ func TestLiveWebSocketBrowserInspectorRemoteEdits(t *testing.T) {
   if(!dialog.open||text.value!=='unsaved draft')throw Error('lost draft');
   dialog.close(); prompt.click();
   await wait(()=>dialog.open&&text.value==='Remote prompt'); dialog.close();
-  for(const field of ['auto_merge','auto_merge_on_goal_achieved']){
-   const toggle=document.querySelector('[data-auto-merge-toggle][name='+field+']');
-   for(const value of [true,false]){await edit(field,value);await wait(()=>toggle.checked===value)}
+  const action=document.querySelector('[data-detail-property="git_auto_action"]');
+  const trigger=document.querySelector('[data-detail-property="git_auto_trigger"]');
+  const settings=document.querySelector('[data-git-settings]');
+  for(const [field,when] of [['auto_merge','completion'],['auto_merge_on_goal_achieved','goal_achieved']]){
+   await edit(field,true);
+   await wait(()=>action.dataset.value==='merge'&&trigger.dataset.value===when&&!settings.hidden);
+   await edit(field,false);
+   await wait(()=>action.dataset.value==='off'&&trigger.dataset.value==='completion'&&settings.hidden);
   }
   const prefix='🙂'.repeat(300);
   for(const suffix of ['first','second']){

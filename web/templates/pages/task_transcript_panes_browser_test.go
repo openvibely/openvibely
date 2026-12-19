@@ -37,6 +37,8 @@ func TestBrowserFunctional_TaskTranscriptRuntimeIsolation(t *testing.T) {
 		b.waitFor("both transcript runtimes initialize", `String(!!document.getElementById('task-thread-runtime-left')?._transcript?.tracker && !!document.getElementById('task-thread-runtime-right')?._transcript?.tracker)`, "true")
 		b.evaluate(`window.lr=document.getElementById('task-thread-runtime-left');window.rr=document.getElementById('task-thread-runtime-right');window.ls=lr._transcript;window.rs=rr._transcript;window.lt=ls.tracker;window.rt=rs.tracker;'ready'`)
 		b.waitFor("trackers have separate owners", `String(lt!==rt && lt.element.closest('[data-pane]').dataset.pane==='left' && rt.element.closest('[data-pane]').dataset.pane==='right')`, "true")
+		// Initial scroll restoration can still pin either tracker until it saves its first snapshot.
+		b.waitFor("both transcripts restored", `String(['left','right'].every(id => !!window._taskThreadScrollStates?.['task-thread-scroll-' + id]))`, "true")
 		b.evaluate(`lt.userScrolledUp=true;rt.userScrolledUp=true;document.body.dispatchEvent(new CustomEvent('htmx:beforeSwap',{detail:{target:lr.closest('#task-thread-view'),shouldSwap:false}}));'failed-swap'`)
 		b.waitFor("rejected swap retains both runtimes", `String(lr._transcript===ls && rr._transcript===rs && ls.tracker===lt && rs.tracker===rt)`, "true")
 		b.evaluate(`const view=rr.closest('#task-thread-view');const replacement=view.cloneNode(true);document.body.dispatchEvent(new CustomEvent('htmx:beforeSwap',{detail:{target:view,shouldSwap:true}}));replacement.querySelector('#task-thread-runtime-right').replaceWith(rr);view.replaceWith(replacement);document.body.dispatchEvent(new CustomEvent('htmx:afterSwap',{detail:{target:replacement}}));window.rt=rs.tracker;'preserved'`)
