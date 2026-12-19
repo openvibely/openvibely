@@ -762,7 +762,7 @@ func (r *ExecutionRepo) CancelActiveByTaskThroughHistoryOrderReturningIDs(ctx co
 // check. The execution remains running while its changes are committed and published.
 func (r *ExecutionRepo) SuccessCompletionReadiness(ctx context.Context, id string) (persistence.CompleteSuccessOutcome, error) {
 	var closed bool
-	err := r.db.QueryRowContext(ctx, `UPDATE executions SET steering_closed = NOT EXISTS (
+	err := queryRowBoundSQLite(ctx, r.db, `UPDATE executions SET steering_closed = NOT EXISTS (
 		SELECT 1 FROM thread_inputs
 		WHERE run_execution_id = executions.id AND turn_id = executions.id
 		  AND input_mode = 'steering' AND input_status = 'pending'
