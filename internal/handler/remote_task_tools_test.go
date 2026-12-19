@@ -13,6 +13,7 @@ import (
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service"
@@ -21,6 +22,16 @@ import (
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
+
+type countingPeerTaskStore struct {
+	persistence.TaskStore
+	lookups int
+}
+
+func (s *countingPeerTaskStore) GetByIDForProject(ctx context.Context, projectID, taskID string) (*models.Task, error) {
+	s.lookups++
+	return s.TaskStore.GetByIDForProject(ctx, projectID, taskID)
+}
 
 func TestPeerTaskTools(t *testing.T) {
 	newPeer := func() (*Handler, *echo.Echo, *httptest.Server) {
@@ -110,6 +121,22 @@ func TestPeerTaskTools(t *testing.T) {
 	for _, exec := range executors {
 		require.Contains(t, search(exec), id)
 	}
+	t.Run("one remote task lookup per thread read", func(t *testing.T) {
+		store := &countingPeerTaskStore{TaskStore: h.taskRepo}
+		h.taskRepo = store
+		defer func() { h.taskRepo = store.TaskStore }()
+		input := json.RawMessage(`{"task_id":"` + id + `"}`)
+		for _, exec := range executors {
+			for range 2 {
+				store.lookups = 0
+				out, handled, failed, err := exec(ctx, "view_task_thread", input)
+				require.NoError(t, err)
+				require.True(t, handled && !failed, out)
+				require.Contains(t, out, "Remote conversation text")
+				require.Equal(t, 1, store.lookups)
+			}
+		}
+	})
 	t.Run("history transferred offline recovers after connecting", func(t *testing.T) {
 		render := h.mentionRenderer(ctx, local.ID)
 		want := "[Task: Remote task, task_id=" + id + "]"
