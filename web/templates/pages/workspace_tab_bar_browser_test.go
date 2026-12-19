@@ -847,6 +847,7 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
 			ordinary := `String(!!document.querySelector('[data-task-pane-slot=third]:not([hidden]) [data-task-pane]') && !document.querySelector('.htmx-settling'))`
 			tab := `String(!!document.querySelector('[data-task-pane][data-task-id=left] textarea[name=message]')?.offsetWidth && !document.querySelector('.htmx-settling'))`
 			b.waitFor("ordinary task", ordinary, "true")
+			b.waitFor("initial sidebar transcript ready", `String(document.querySelector('[data-task-pane-slot=third]:not([hidden]) [data-chat-transcript]:not([data-transcript-hydrating])')?.innerText.includes('Answer for third'))`, "true")
 			b.click(`[data-workspace-tab="task:left"]`)
 			b.waitFor("task tab", tab, "true")
 			b.waitFor("tab transcript ready", `String(document.querySelector('[data-task-pane-slot=left] [data-chat-transcript]:not([data-transcript-hydrating])')?.innerText.includes('Answer for left'))`, "true")
