@@ -566,6 +566,12 @@ templ ChatBubbleStreaming(role, execID, messagesContainerID, pausePollingTargetI
 							}
 							if (!force && renderScheduled) return;
 							var runRender = function() {
+								// Delayed frames can outlive navigation. Do not rebind the shared
+								// scroll tracker or render output into the removed transcript.
+								if (container.isConnected === false) {
+									renderScheduled = false;
+									return;
+								}
 							var sourceLength = textBuffer.length;
 							var renderText = textBuffer;
 							if (Object.prototype.hasOwnProperty.call(container, '_authoritativeTerminalContent')) {
@@ -1083,6 +1089,12 @@ templ ChatStreamingResumeInitScript() {
 					}
 					if (!force && renderScheduled) return;
 						var runRender = function() {
+								// Delayed frames can outlive navigation. Do not rebind the shared
+								// scroll tracker or render output into the removed transcript.
+								if (container.isConnected === false) {
+									renderScheduled = false;
+									return;
+								}
 							var sourceLength = cumulativeContent.length;
 							var renderText = cumulativeContent;
 							if (Object.prototype.hasOwnProperty.call(container, '_authoritativeTerminalContent')) {

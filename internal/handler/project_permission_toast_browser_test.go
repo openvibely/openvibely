@@ -40,8 +40,9 @@ func TestViewerPermissionToastsInChrome(t *testing.T) {
 	runner := `<script>(async function(){
  const wait=(p)=>new Promise((resolve,reject)=>{const end=Date.now()+10000;(function poll(){if(p())return resolve();if(Date.now()>end)return reject(Error('timeout: '+p));setTimeout(poll,30)})();});
  try {
-  // Let HTMX finish scanning the page before processing the test form ourselves.
-  if(document.readyState==='loading') await new Promise(resolve=>document.addEventListener('DOMContentLoaded',resolve,{once:true}));
+  // HTMX defers listener removal until DOMContentLoaded. Finish page startup
+  // before changing hx-post and reprocessing this form between submissions.
+  if(document.readyState!=='complete')await new Promise(resolve=>window.addEventListener('load',resolve,{once:true}));
   const target=document.createElement('div');target.id='permission-test-target';target.textContent='Keep existing thread';document.body.appendChild(target);
   const form=document.createElement('form');form.innerHTML='<textarea name="message">Keep my draft</textarea>';document.body.appendChild(form);
   for(const path of ['/tasks?project_id=` + project.ID + `','/tasks/` + task.ID + `/thread?project_id=` + project.ID + `']) {

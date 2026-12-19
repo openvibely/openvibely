@@ -455,6 +455,8 @@ func TestBrowserFunctional_SettingsClosesConversationModelPicker(t *testing.T) {
 		}
 		var content templ.Component
 		switch r.URL.Path {
+		case "/tasks/sidebar":
+			content = templ.Raw(`<div id="picker-sidebar-ready"></div>`)
 		case "/conversation/model-options":
 			if err := components.ComposerModelOptions([]models.LLMConfig{
 				{ID: "model", Name: "Test model", Provider: models.ProviderOpenAI, Model: "test"},
@@ -493,6 +495,8 @@ func TestBrowserFunctional_SettingsClosesConversationModelPicker(t *testing.T) {
 			runComposerFocusCDP(t, chrome, server.URL+route, "settings-picker", func(b *composerFocusCDP) {
 				b.waitFor("picker ready", `String(document.readyState==='complete' && !!window.ovModelPicker && !!window.workspaceNavigation && !!document.querySelector('.chat-model-select'))`, "true")
 				b.waitFor("shared selector chevron spacing", `String(Array.from(document.querySelectorAll('.chat-model-select,.chat-mode-select')).every(b=>{const label=b.querySelector('.chat-custom-select-label').getBoundingClientRect(),arrow=b.querySelector('svg').getBoundingClientRect(),rect=b.getBoundingClientRect();return Math.abs(arrow.left-label.right-10)<.1&&Math.abs(rect.right-arrow.right-4)<.1}))`, "true")
+				// Let the delayed sidebar fallback finish before counting HTMX requests during dismissal.
+				b.waitFor("sidebar loaded", `String(!!document.querySelector('#task-list-groups #picker-sidebar-ready'))`, "true")
 				b.evaluate(`window.originalPickerButton=document.querySelector('.chat-model-select');window.ovModelPicker.open(window.originalPickerButton);'opened'`)
 				b.waitFor("picker visible", `String(!document.getElementById('conversation-model-picker').hidden)`, "true")
 				b.click(`#conversation-model-picker .ov-mp-provider`)
