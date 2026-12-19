@@ -395,3 +395,37 @@ func TestAutoMergeRestartBeforeTaskCompletion(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, models.ExecCompleted, exec.Status)
 }
+
+func TestAutoPRRestartAfterExecutionFailure(t *testing.T) {
+	ctx := t.Context()
+	db := teststores.New(t).Stores
+	p := &models.Project{Name: "Restart", RepoPath: createTestGitRepo(t)}
+	require.NoError(t, db.Projects.Create(ctx, p))
+	task := &models.Task{ProjectID: p.ID, Title: "Interrupted publication", Category: models.CategoryActive, Status: models.StatusRunning, Priority: 2, GitAutoAction: models.GitCreatePR}
+	require.NoError(t, db.Tasks.Create(ctx, task))
+	ws := NewWorktreeService(db.Tasks, db.Projects, db.Settings)
+	_, _, err := ws.SetupWorktree(ctx, task, p.RepoPath)
+	require.NoError(t, err)
+	e := &models.Execution{TaskID: task.ID, Status: models.ExecRunning, PromptSent: "update"}
+	require.NoError(t, db.Executions.Create(ctx, e))
+	const reason = "GitHub publication failed"
+	require.NoError(t, db.Tasks.BeginGitAction(ctx, task.ID, e.ID, "", 0, 1, false))
+	require.NoError(t, db.Tasks.FinishGitPublication(ctx, task.ID, e.ID, reason))
+	require.NoError(t, db.Executions.Complete(ctx, e.ID, models.ExecFailed, "", reason, 0, 1))
+
+	// Restart after the execution failed but before the task status was saved.
+	ws.SetLLMService(&LLMService{execRepo: db.Executions})
+	require.NoError(t, ws.RecoverGitActions(ctx))
+	_, err = db.Tasks.ResetOrphanedRunning(ctx)
+	require.NoError(t, err)
+	current, err := db.Tasks.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.StatusFailed, current.Status)
+	require.Equal(t, models.CategoryCompleted, current.Category)
+	require.Equal(t, reason, current.GitAutoError)
+	require.Empty(t, current.GitAutoRun)
+	exec, err := db.Executions.GetByID(ctx, e.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.ExecFailed, exec.Status)
+	require.Equal(t, reason, exec.ErrorMessage)
+}

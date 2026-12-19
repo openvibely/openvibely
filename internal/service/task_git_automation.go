@@ -196,17 +196,24 @@ func (ws *WorktreeService) RecoverGitActions(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if e == nil || e.TaskID != t.ID || (e.Status != models.ExecRunning && e.Status != models.ExecCompleted) {
+		if e == nil || e.TaskID != t.ID {
 			continue
 		}
 		reason := t.GitAutoError
-		if reason == "" {
-			if err = ws.FinalizeGit(ctx, t.ID, e, nil); err != nil {
-				reason = err.Error()
+		switch e.Status {
+		case models.ExecFailed:
+			// The worker already saved the failure. Only finish the task status update.
+		case models.ExecRunning, models.ExecCompleted:
+			if reason == "" {
+				if err = ws.FinalizeGit(ctx, t.ID, e, nil); err != nil {
+					reason = err.Error()
+				}
 			}
+		default:
+			continue
 		}
 		status, execStatus := models.StatusCompleted, models.ExecCompleted
-		if reason != "" {
+		if e.Status == models.ExecFailed || reason != "" {
 			status, execStatus = models.StatusFailed, models.ExecFailed
 		}
 		if e.Status == models.ExecRunning {
