@@ -13,6 +13,20 @@ templ TaskDetailPanel(taskIDs ...string) {
 		</div>
 	}
 	<style>
+		/* Paint the theme's border separately so only the line fades, not the panel contents. */
+		html[data-shell-frame] :is(#task-details-panel,[id^=task-details-panel--]) {
+			border-left-width:0; padding-left:1px;
+		}
+		html[data-shell-frame] :is(#task-details-panel,[id^=task-details-panel--])::before {
+			content:""; position:absolute; inset:0 auto 0 0; pointer-events:none;
+			border-left:1px solid; border-left-color:inherit; mask-image:var(--task-divider-mask);
+		}
+		html[data-shell-frame] :is(#task-panel-divider,[id^=task-panel-divider--]) {
+			left:1px;
+		}
+		html[data-shell-frame] :is(#task-panel-divider,[id^=task-panel-divider--])::after {
+			mask-image:var(--task-divider-mask);
+		}
   :is(#task-details-panel,[id^=task-details-panel--]) .task-tag-row:hover { background:transparent; }
   .task-tag-row [data-tag-badge] { display:inline-flex; align-items:center; justify-self:start; max-width:100%; gap:0; }
   .task-tag-row [data-tag-badge].badge { padding-inline:8px 2px; height:auto; min-height:22px; border-radius:999px; }
