@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -31,11 +32,12 @@ import (
 // A subscription ID belongs to one view generation, not to an execution. Late
 // frames from an unsubscribed view can therefore never modify its replacement.
 type liveCommand struct {
-	PromptReferences bool       `json:"prompt_references,omitempty"`
-	ChatWindow       int        `json:"chat_window,omitempty"`
-	Fields           url.Values `json:"fields,omitempty"`
-	InputID          string     `json:"input_id,omitempty"`
-	Inputs           bool       `json:"inputs,omitempty"`
+	chatWindow       *atomic.Int64 // Shared by the connection reader and project event loop.
+	PromptReferences bool          `json:"prompt_references,omitempty"`
+	ChatWindow       int           `json:"chat_window,omitempty"`
+	Fields           url.Values    `json:"fields,omitempty"`
+	InputID          string        `json:"input_id,omitempty"`
+	Inputs           bool          `json:"inputs,omitempty"`
 	inputReads       *executionInputReads
 	AlertBadge       bool `json:"alert_badge,omitempty"`
 	badgeChanged     chan struct{}
@@ -666,6 +668,12 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				}
 				continue
 			}
+			if cmd.Op == "set_chat_window" {
+				if sub := subscriptions[cmd.ID]; sub != nil && sub.command.chatWindow != nil && cmd.ChatWindow >= 0 && cmd.ChatWindow <= chatUIWindowLimitMax {
+					sub.command.chatWindow.Store(int64(cmd.ChatWindow))
+				}
+				continue
+			}
 			if cmd.Op == "refresh_tasks" {
 				if sub := subscriptions[cmd.ID]; sub != nil && sub.command.resync != nil {
 					ch := sub.command.resync
@@ -744,6 +752,10 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				}
 			} else if cmd.Op != "account_usage" && !cmd.oneShotRead() {
 				visible[cmd.ProjectID] = true
+			}
+			if cmd.Op == "live" && cmd.TaskState && !cmd.LocalOnly {
+				cmd.chatWindow = new(atomic.Int64)
+				cmd.chatWindow.Store(int64(cmd.ChatWindow))
 			}
 			if cmd.Op == "live" && (cmd.TaskState || cmd.paneInspector()) && !cmd.LocalOnly && h.taskSvc != nil {
 				cmd.changed = make(chan struct{}, 1)
@@ -1297,12 +1309,16 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 				if cmd.PromptReferences && ev.Type == events.ChatNewMessage && !ev.Queued {
 					frame.PromptReference = h.livePromptReference(ctx, ev.ProjectID, "", ev.ExecID)
 				}
-				if ev.Type == events.ChatResponseDone && cmd.ChatWindow > 0 && cmd.ChatWindow <= chatUIWindowLimitMax {
+				window := cmd.ChatWindow
+				if cmd.chatWindow != nil {
+					window = int(cmd.chatWindow.Load())
+				}
+				if ev.Type == events.ChatResponseDone && window > 0 && window <= chatUIWindowLimitMax {
 					readCtx, cancel := context.WithTimeout(ctx, time.Second)
-					snapshot, err := h.readChatSnapshot(readCtx, liveCommand{ProjectID: ev.ProjectID, ExecID: ev.ExecID, Mode: "revision", Limit: cmd.ChatWindow})
+					snapshot, err := h.readChatSnapshot(readCtx, liveCommand{ProjectID: ev.ProjectID, ExecID: ev.ExecID, Mode: "revision", Limit: window})
 					cancel()
 					if err == nil {
-						frame.ChatState, frame.ChatWindow = snapshot.State, cmd.ChatWindow
+						frame.ChatState, frame.ChatWindow = snapshot.State, window
 					}
 				}
 			}

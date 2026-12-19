@@ -674,14 +674,33 @@
         if (entry['on' + type]) callbacks.push(entry['on' + type]);
         callbacks.forEach(function (fn) { try { fn(event); } catch (error) { console.error('[live] subscriber callback', error); } });
     }
+    function chatWindow(projectID) {
+        const chat = document.getElementById('chat-page-root');
+        return chat?.dataset.projectId === projectID ? Number(chat.querySelector('#chat-messages')?.dataset.windowLimit) || 0 : 0;
+    }
     function command(entry) {
         const cmd = Object.assign({}, entry.command, {offset: entry.offset});
         if (cmd.task_state) {
-            const chat = document.getElementById('chat-page-root');
-            if (chat && chat.dataset.projectId === cmd.project_id) cmd.chat_window = Number(chat.querySelector('#chat-messages')?.dataset.windowLimit) || 0;
+            entry.chatWindow = chatWindow(cmd.project_id);
+            if (entry.chatWindow) cmd.chat_window = entry.chatWindow;
         }
         return cmd;
     }
+    // Navigation within a project keeps its board subscription and sequence.
+    function syncChatWindow() {
+        if (!connected) return;
+        subscriptions.forEach(entry => {
+            if (!entry.command.task_state) return;
+            const limit = chatWindow(entry.command.project_id);
+            if (limit === entry.chatWindow) return;
+            entry.chatWindow = limit;
+            send({op:'set_chat_window', id:entry.command.id, chat_window:limit});
+        });
+    }
+    document.addEventListener('htmx:afterSwap', event => {
+        if (event.detail?.target?.id === 'main-content') syncChatWindow();
+    });
+    document.addEventListener('htmx:historyRestore', syncChatWindow);
     async function nativeTicket() {
         var controller = new AbortController();
         var deadline;

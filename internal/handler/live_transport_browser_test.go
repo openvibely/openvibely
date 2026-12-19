@@ -104,6 +104,22 @@ frame(socket,{id,event:'retry'});sub.close();
 assert(timers.size===0,'closed subscription retained retry');
 `},
 
+		{name: "chat_window_navigation", script: `
+const socket=sockets[0];
+const main=document.createElement('main');main.id='main-content';document.body.append(main);
+openVibelyLive.live('p','',{taskState:true});
+frame(socket,{event:'ready'});
+const cmd=socket.sent.find(c=>c.op==='live');
+assert(!cmd.chat_window,'Tasks requested Chat revisions');
+socket.sent=[];
+main.innerHTML='<section id="chat-page-root" data-project-id="p"><div id="chat-messages" data-window-limit="5"></div></section>';
+const swap=()=>document.dispatchEvent(new CustomEvent('htmx:afterSwap',{detail:{target:main}}));
+swap();swap();
+main.replaceChildren();
+document.dispatchEvent(new Event('htmx:historyRestore'));
+assert(socket.sent.length===2 && socket.sent.every(c=>c.op==='set_chat_window' && c.id===cmd.id),'restarted or missed project subscription');
+assert(socket.sent[0].chat_window===5 && socket.sent[1].chat_window===0,'wrong Chat window');
+`},
 		{name: "push_prompt_and_revision", script: `
 document.body.insertAdjacentHTML('beforeend','<section id="chat-page-root" data-project-id="p"><div id="chat-messages" data-window-limit="5"></div></section>');
 const socket=sockets[0];

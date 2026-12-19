@@ -120,7 +120,7 @@ func TestLiveWebSocketTaskQuestions(t *testing.T) {
 func TestLiveJSONEventUpdates(t *testing.T) {
 	tc, s := liveTestServer(t)
 	c := dialLive(t, s.URL)
-	c.send(t, liveCommand{ID: "view", Op: "live", ProjectID: "default", PromptReferences: true, ChatWindow: 5})
+	c.send(t, liveCommand{ID: "view", Op: "live", ProjectID: "default", PromptReferences: true, TaskState: true, ChatWindow: 5})
 	c.next(t, "view", "subscribed")
 	agent, err := tc.llmConfigRepo.GetDefault(t.Context())
 	require.NoError(t, err)
@@ -144,6 +144,18 @@ func TestLiveJSONEventUpdates(t *testing.T) {
 	require.NotNil(t, frame.ChatState)
 	require.NotEmpty(t, frame.ChatState.Revision)
 	require.Len(t, frame.ChatState.Pairs, 1)
+	// Wait for a subsequent subscription to confirm the command was processed
+	// before publishing the next completion on the original subscription.
+	for _, limit := range []int{0, 10} {
+		c.send(t, liveCommand{ID: "view", Op: "set_chat_window", ChatWindow: limit})
+		c.send(t, liveCommand{ID: "barrier", Op: "live", ProjectID: "default"})
+		c.next(t, "barrier", "subscribed")
+		c.send(t, liveCommand{ID: "barrier", Op: "unsubscribe"})
+		tc.handler.chatBroadcaster.Publish(ev)
+		frame = c.next(t, "view", string(ev.Type))
+		require.Equal(t, limit, frame.ChatWindow)
+		require.Equal(t, limit > 0, frame.ChatState != nil)
+	}
 	ev.IsTaskFollowup = true
 	tc.handler.chatBroadcaster.Publish(ev)
 	require.Nil(t, c.next(t, "view", string(ev.Type)).ChatState)
