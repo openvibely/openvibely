@@ -1487,6 +1487,22 @@ func (s *TaskService) ExecuteTasksByTags(ctx context.Context, tags []models.Task
 		if task.Status == models.StatusBlocked && task.SwarmRole != models.SwarmRoleParent {
 			continue
 		}
+		// A completed swarm needs a new generation before any activation writes.
+		// Starting its existing planner would retain the applied-plan marker and
+		// allow completed children from the previous run to finish the parent.
+		if task.SwarmRole == models.SwarmRoleParent && task.Status == models.StatusCompleted {
+			if s.swarmSvc == nil {
+				applog.Infof("[task-svc] ExecuteTasksByTags cannot rerun swarm %s: swarm service unavailable", task.ID)
+				continue
+			}
+			if err := s.swarmSvc.HandleParentFollowup(ctx, task.ID, "Rerun the swarm against the current inputs. Require fresh execution of all workers and enabled review and merge stages."); err != nil {
+				applog.Infof("[task-svc] ExecuteTasksByTags error rerunning swarm %s: %v", task.ID, err)
+				continue
+			}
+			s.resumeGoalStoppedByUser(ctx, task.ID, "user")
+			submitted++
+			continue
+		}
 		needsStatusUpdate := task.Status != models.StatusPending
 		needsCategoryUpdate := task.Category != models.CategoryActive
 
