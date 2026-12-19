@@ -345,3 +345,12 @@ func TestGitActionInheritancePerUser(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "ff", got.Preferences.Method)
 }
+
+func TestLocalChangesBranchesIgnoresMatchingTag(t *testing.T) {
+	dir := createHandlerTestGitRepo(t)
+	runGit(t, dir, "branch", "release")
+	runGit(t, dir, "tag", "release")
+	branches, err := localChangesBranches(t.Context(), dir)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"main", "release"}, branches)
+}

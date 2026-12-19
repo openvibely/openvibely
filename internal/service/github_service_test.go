@@ -4486,3 +4486,25 @@ func TestProjectCloneLockCancellationAndIndependentProjects(t *testing.T) {
 		t.Fatal("waiting requests touched the checkout")
 	}
 }
+
+func TestCollectGitHubBranchChangesIgnoresMatchingTag(t *testing.T) {
+	dir := createTestGitRepo(t)
+	runGitTest(t, dir, "branch", "release")
+	runGitTest(t, dir, "switch", "-c", "task/login")
+	writeAndCommitTestFile(t, dir, "login.go", "implementation", "add login")
+	runGitTest(t, dir, "tag", "release")
+	writeAndCommitTestFile(t, dir, "login_test.go", "tests", "test login")
+
+	for _, warnings := range []string{"true", "false"} {
+		t.Run("warnAmbiguousRefs="+warnings, func(t *testing.T) {
+			runGitTest(t, dir, "config", "core.warnAmbiguousRefs", warnings)
+			changes, err := collectGitHubBranchChanges(t.Context(), dir, "release")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(changes) != 2 || changes[0].Path != "login.go" || changes[1].Path != "login_test.go" {
+				t.Fatalf("expected both task files relative to the release branch, got %#v", changes)
+			}
+		})
+	}
+}
