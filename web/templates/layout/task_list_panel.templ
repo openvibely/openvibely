@@ -1120,6 +1120,8 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                     browseScroll[taskListGroupKey(group)] = e.target.scrollTop;
                 }
             }, { passive: true, capture: true });
+			// Shared pane navigation intercepts clicks before they reach the list.
+			groups.addEventListener('pointerdown', hideHoverCard);
 			groups.addEventListener('click', hideHoverCard);
             groups.addEventListener('wheel', function(event) {
                 var control = event.target.closest('.task-list-group[data-browsing]:not([data-searching]) :is(.task-list-browse-controls, .task-list-scroll-rail)');

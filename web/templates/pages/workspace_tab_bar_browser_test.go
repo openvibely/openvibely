@@ -189,6 +189,10 @@ func TestBrowserFunctional_WorkspaceTabKeyboardClose(t *testing.T) {
 	}
 }
 
+func TestBrowserFunctional_WorkspaceTabSidebarHover(t *testing.T) {
+	runWorkspaceTabBar(t, "sidebar-hover")
+}
+
 func TestBrowserFunctional_WorkspaceTabSidebarDeletion(t *testing.T) {
 	for _, origin := range []string{"schedule", "tasks"} {
 		t.Run(origin, func(t *testing.T) { runWorkspaceTabBar(t, "sidebar-delete-"+origin) })
@@ -666,6 +670,23 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	runComposerFocusCDP(t, chrome, server.URL+startURL, "workspace-tab-bar", func(b *composerFocusCDP) {
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1800, "height": 1000, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.waitFor("sidebar and typed strip ready", `String(!!window.openVibelyTaskTabs && document.querySelectorAll('[data-task-list-row]').length===3)`, "true")
+		if deletedSide == "sidebar-hover" {
+			const hidden = `String(document.querySelector('.task-list-hovercard').hidden)`
+			// A quick click must cancel the 450ms preview even if the pointer stays put.
+			b.click(`[data-task-list-row=left]`)
+			b.waitFor("left task", `location.pathname`, "/tasks/left")
+			require.Equal(t, "true", b.evaluateAwait(`new Promise(resolve => setTimeout(() => resolve(`+hidden+`), 650))`))
+
+			// Let the next preview open before clicking the same spot.
+			var center struct{ X, Y float64 }
+			require.NoError(t, json.Unmarshal([]byte(b.evaluate(`(() => {const r = document.querySelector('[data-task-list-row=third]').getBoundingClientRect(); return JSON.stringify({X:r.left+r.width/2, Y:r.top+r.height/2})})()`)), &center))
+			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": center.X, "y": center.Y}, nil)
+			b.waitFor("visible task preview", hidden, "false")
+			b.click(`[data-task-list-row=third]`)
+			b.waitFor("third task", `location.pathname`, "/tasks/third")
+			require.Equal(t, "true", b.evaluate(hidden))
+			return
+		}
 		if sidebarDeletion {
 			b.click(`[data-task-list-row=left]`)
 			b.waitFor("sidebar task", `String(!!document.querySelector('[data-task-pane-slot=left] [data-task-pane]'))`, "true")
@@ -2493,7 +2514,7 @@ lastVisited(movedInput);'previous task'`)
 		}
 		return
 	}
-	if deletedSide == "evicted-pane" || deletedSide == "project-visit" || deletedSide == "single-sidebar" || sidebarHandoff || sidebarDeletion || deletedSide == "panel-retry" || shortcutDuringSwitch || strings.HasPrefix(deletedSide, "delayed-title") || deletedSide == "new-task-drop" || deletedSide == "last-visited" || deletedSide == "navigation" || strings.HasPrefix(deletedSide, "settings-") {
+	if deletedSide == "evicted-pane" || deletedSide == "project-visit" || deletedSide == "single-sidebar" || sidebarHandoff || sidebarDeletion || deletedSide == "sidebar-hover" || deletedSide == "panel-retry" || shortcutDuringSwitch || strings.HasPrefix(deletedSide, "delayed-title") || deletedSide == "new-task-drop" || deletedSide == "last-visited" || deletedSide == "navigation" || strings.HasPrefix(deletedSide, "settings-") {
 		return
 	}
 	if deletedSide == "handoff" || external {
