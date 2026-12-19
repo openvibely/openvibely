@@ -84,3 +84,30 @@ func TestGitFinalizationMigration(t *testing.T) {
 	require.Equal(t, `Include test results. After validation, OpenVibely publishes the PR automatically using base "develop" and draft=false. Opening a PR requests human review; it must not approve, merge, release, or deploy anything. Keep approval gates.`, updated.Prompt)
 	require.Equal(t, models.GitOff, updated.GitAutoAction)
 }
+
+func TestSwarmGitAutomationRequiresMerger(t *testing.T) {
+	ctx := t.Context()
+	tasks := NewTaskRepo(testutil.NewTestDB(t), events.NewBroadcaster())
+	parent := models.Task{ProjectID: "default", Title: "Swarm", Prompt: "test", Category: models.CategoryBacklog, Status: models.StatusBlocked, SwarmRole: models.SwarmRoleParent, SwarmConfig: `{"generation":1}`}
+	for _, action := range []string{models.GitMerge, models.GitCreatePR} {
+		invalid := parent
+		invalid.GitAutoAction = action
+		require.ErrorContains(t, tasks.Create(ctx, &invalid), "requires the swarm Merger")
+	}
+	require.NoError(t, tasks.Create(ctx, &parent))
+	for _, field := range []string{"auto_merge", "auto_merge_on_goal_achieved", "git_auto_action"} {
+		value := "true"
+		if field == "git_auto_action" {
+			value = models.GitCreatePR
+		}
+		require.ErrorContains(t, tasks.UpdateDetailProperty(ctx, parent.ID, field, value), "requires the swarm Merger")
+	}
+	require.ErrorContains(t, tasks.UpdateAutoMergeSettings(ctx, parent.ID, true, nil, "main"), "requires the swarm Merger")
+	parent.GitAutoAction = models.GitCreatePR
+	require.ErrorContains(t, tasks.Update(ctx, &parent), "requires the swarm Merger")
+	stored, err := tasks.GetByID(ctx, parent.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.GitOff, stored.GitAutoAction)
+	parent.SwarmConfig = `{"generation":1,"merger_enabled":true}`
+	require.NoError(t, tasks.Update(ctx, &parent))
+}
