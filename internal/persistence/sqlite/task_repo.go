@@ -2163,20 +2163,20 @@ func (r *TaskRepo) ClaimReservedTaskForDispatch(ctx context.Context, id, executi
 }
 
 // SearchByTitle searches for non-chat tasks matching a literal title substring within a project.
-// Returns tasks ordered by relevance: exact match first, then prefix match, then contains.
-// Excludes chat tasks (CategoryChat) since those are internal chat messages, not user tasks.
+// Unicode case folding is shared by filtering and relevance ranking before limiting
+// results: exact match first, then prefix match, then contains. Display titles are unchanged.
 func (r *TaskRepo) SearchByTitle(ctx context.Context, projectID string, titleQuery string) ([]models.Task, error) {
-	queryPattern := escapeSQLLikePatternLiteral(titleQuery)
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT `+taskSelectColumns+`
-		 FROM tasks WHERE project_id = ? AND category != 'chat' AND category != 'page_chat' AND title LIKE ? ESCAPE '\'
+		 FROM tasks WHERE project_id = ? AND category != 'chat' AND category != 'page_chat'
+		 AND instr(task_title_casefold(title), task_title_casefold(?)) > 0
 		 ORDER BY
-		   CASE WHEN LOWER(title) = LOWER(?) THEN 0
-		        WHEN LOWER(title) LIKE LOWER(? || '%') ESCAPE '\' THEN 1
+		   CASE WHEN task_title_casefold(title) = task_title_casefold(?) THEN 0
+		        WHEN instr(task_title_casefold(title), task_title_casefold(?)) = 1 THEN 1
 		        ELSE 2 END,
 		   updated_at DESC
 		 LIMIT 10`,
-		projectID, "%"+queryPattern+"%", titleQuery, queryPattern)
+		projectID, titleQuery, titleQuery, titleQuery)
 	if err != nil {
 		return nil, fmt.Errorf("searching tasks by title: %w", err)
 	}
