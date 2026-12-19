@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"runtime"
 )
 
@@ -87,7 +86,7 @@ func (m *Manager) ResolveWithInstallPrompt(ctx context.Context, identity SkillId
 		if err != nil {
 			return nil, err
 		}
-		executable := filepath.Join(root, filepath.FromSlash(p.Executable))
+		executable := cachedExecutable(root, p)
 		if cachedHealth(ctx, root, executable, d.HealthCheck) == nil {
 			results[i] = Result{Name: d.Name, Version: d.Version, EnvironmentVariable: d.EnvironmentVariable, OverrideVariable: OverrideVariable(d.Name), Status: "cached", Executable: executable}
 			manager.notify(d.Name, "ready")
