@@ -47,7 +47,7 @@ func TestTaskMentionScopeAndDelivery(t *testing.T) {
 			form.Set("message", "Review "+taskmention.Link("stale", target.ID))
 			rec := htmxPost(e, route, form)
 			require.Equal(t, http.StatusOK, rec.Code, route+rec.Body.String())
-			require.Contains(t, rec.Body.String(), `data-task-mention="`+target.ID+`">@Tab expansion</button>`)
+			require.Contains(t, rec.Body.String(), `data-task-mention="`+target.ID+`">Tab expansion</button>`)
 			require.NotContains(t, rec.Body.String(), "stale")
 		}
 	}
@@ -113,7 +113,7 @@ func TestPageSideChatTaskMentions(t *testing.T) {
 	rec := htmxPost(env.e, endpoint, form)
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Contains(t, rec.Body.String(), `data-task-mention="`+target.ID+`"`)
-	require.Contains(t, rec.Body.String(), "@Tab expansion")
+	require.Contains(t, rec.Body.String(), ">Tab expansion</button>")
 	require.Len(t, env.starts, 1)
 	want := taskmention.Link(target.Title, target.ID)
 	require.Equal(t, want, env.starts[0].Message)

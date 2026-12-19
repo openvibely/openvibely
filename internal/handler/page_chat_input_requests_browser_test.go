@@ -79,7 +79,7 @@ func testPageSideChatQuestion(t *testing.T, analyze bool) {
                 const row = await waitFor(() => document.querySelector('#task-mention-dialog[open] [data-selector-active]'), 'page mention picker missing');
                 row.click();
                 const badge = await waitFor(() => composer.querySelector('[data-task-mention]'), 'page mention missing');
-                if (badge.textContent !== '@Side chat reference') throw new Error('wrong page mention '+badge.textContent);
+                if (badge.textContent !== 'Side chat reference') throw new Error('wrong page mention '+badge.textContent);
                 input.value = '';
                 input.dispatchEvent(new Event('input', {bubbles:true}));
             }

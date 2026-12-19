@@ -228,7 +228,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
                             if(!e.defaultPrevented)window.outgoing=e.detail.parameters.message.trim();e.preventDefault();
                         });document.getElementById('shared-chat-form').requestSubmit();'submitted'`)
 						b.waitFor("cross-server send retains origin", `window.outgoing`, "Review ["+choice.title+"](ov://task/"+path+")")
-						b.waitFor("draft retained", `document.querySelector('#shared-chat-form [data-task-mention]').textContent`, "@"+choice.title)
+						b.waitFor("draft retained", `document.querySelector('#shared-chat-form [data-task-mention]').textContent`, choice.title)
 						b.evaluate(`var input=document.getElementById('shared-chat-input');input.value='Review ';
                             input.dispatchEvent(new Event('input',{bubbles:true}));'reset'`)
 					}

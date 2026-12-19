@@ -31,7 +31,7 @@
             button.contentEditable = 'false';
             button.dataset.taskMention = ref.id;
             if (ref.project) button.dataset.originProject = ref.project;
-            button.textContent = '@' + ref.title;
+            button.textContent = ref.title;
             fragment.append(text.slice(start, ref.start), button);
             start = ref.end;
         }
@@ -47,7 +47,7 @@
 
     function serialize(node) {
         if (node.nodeType === Node.TEXT_NODE) return node.data;
-        if (node.matches?.(badge)) return link(node.textContent.slice(1), node.dataset.taskMention, node.dataset.originProject);
+        if (node.matches?.(badge)) return link(node.textContent, node.dataset.taskMention, node.dataset.originProject);
         if (node.nodeName === 'BR') return node.hasAttribute('data-mention-placeholder') ? '' : '\n';
         return Array.from(node.childNodes, serialize).join('');
     }
