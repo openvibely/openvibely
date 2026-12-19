@@ -21,6 +21,9 @@ templ TaskWorkspaceScript() {
 		var signal = abort.signal;
 		var allTabNames = ['details', 'computer', 'schedules', 'chaining', 'attachments', 'lifecycle'];
         var tabNames = allTabNames.slice();
+        // Remember only the tab layout across tasks. Each pane checks access independently.
+        var computerTabProjects = window.ovComputerTabProjects ??= new Set();
+        var keepComputerTab = false;
         var computerPermissionVersion = 0, computerPermissionStream = null, computerAllowed = null;
 		var selected = 'details', scrollState = null, returnFocus = null, composerFocus = null;
 		// Restore display counts only. Git actions and merge state still require fresh data.
@@ -69,7 +72,7 @@ templ TaskWorkspaceScript() {
 			selected = name;
  root.dispatchEvent(new CustomEvent('computer-tab-change',{bubbles:true}));
 			if (taskID) store('task-inspector-tab-' + taskID, name);
-            panel.querySelector('[data-tab="computer"]').toggleAttribute('data-computer-pending', computerAllowed === null && name === 'computer');
+            panel.querySelector('[data-tab="computer"]').toggleAttribute('data-computer-pending', computerAllowed === null && (keepComputerTab || name === 'computer'));
 			panel.querySelectorAll('[role="tab"]').forEach(function(tab) {
 				var active = !panel.hidden && tab.dataset.tab === name;
 				tab.classList.toggle('tab-active', active);
@@ -828,18 +831,23 @@ templ TaskWorkspaceScript() {
             var button = panel.querySelector('[data-tab="computer"]');
             // Cached presentation is not authorization. Keep its layout while
             // waiting for a fresh snapshot, but do not allow computer interaction.
+            keepComputerTab = computerTabProjects.has(project);
             computerAllowed = null;
             root.setAttribute('data-computer-permission-pending', '');
             section.inert = true;
             button.removeAttribute('data-computer-allowed');
             button.hidden = false;
-            button.toggleAttribute('data-computer-pending', selected === 'computer');
+            button.disabled = true;
+            button.toggleAttribute('data-computer-pending', keepComputerTab || selected === 'computer');
             tabNames = allTabNames.slice();
             root.dispatchEvent(new CustomEvent('computer-tab-change', {bubbles:true}));
             function apply(allowed) {
                 if (signal.aborted || version !== computerPermissionVersion) return;
                 var wasAllowed = computerAllowed;
                 computerAllowed = allowed;
+                if (allowed) computerTabProjects.add(project);
+                else computerTabProjects.delete(project);
+                button.disabled = !allowed;
                 root.removeAttribute('data-computer-permission-pending');
                 section.inert = !allowed;
                 button.removeAttribute('data-computer-pending');
