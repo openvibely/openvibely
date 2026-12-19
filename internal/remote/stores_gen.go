@@ -810,6 +810,7 @@ var paramNames = map[string]map[string][]string{
 		"ClaimQueuedForPageExecution":              {"inputID", "exec"},
 		"ClaimQueuedForTaskExecutionWithModel":     {"inputID", "exec", "expectedAgentID", "agent"},
 		"ClearProviderSteering":                    {"steeringIDs"},
+		"CloseWorkerSteering":                      {"runExecutionID"},
 		"CommitLocalSteering":                      {"commit"},
 		"ConvertQueuedToSteering":                  {"id", "runExecutionID", "expectedTurnID"},
 		"CreateQueued":                             {"input"},
@@ -5954,6 +5955,13 @@ func (s *ThreadInputStore) ClearProviderSteering(ctx context.Context, a1 []strin
 		return
 	}
 	return s.local.ClearProviderSteering(ctx, a1)
+}
+
+func (s *ThreadInputStore) CloseWorkerSteering(ctx context.Context, a1 string) (r0 []models.ThreadInput, r1 error) {
+	if s.r.Remote(ctx, "ThreadInputs", "CloseWorkerSteering", []any{a1}, func() []any { r0, r1 = s.local.CloseWorkerSteering(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.CloseWorkerSteering(ctx, a1)
 }
 
 func (s *ThreadInputStore) CommitLocalSteering(ctx context.Context, a1 persistence.LocalSteeringCommit) (r0 error) {

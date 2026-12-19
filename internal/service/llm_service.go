@@ -1798,7 +1798,7 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		return completeCancelled()
 	}
 
-	if err := s.commitPreparedTaskSteering(ctx, exec.ID, preparedSteering); err != nil {
+	if err := s.finishWorkerSteering(ctx, exec.ID, preparedSteering); err != nil {
 		s.requeuePendingTaskSteeringForExecution(finalizeCtx, exec.ID)
 		applog.Infof("[agent-svc] ExecuteTaskWithAgent error committing steering task=%s exec=%s: %v", task.ID, exec.ID, err)
 		if completeErr := s.execRepo.Complete(finalizeCtx, exec.ID, models.ExecFailed, output, err.Error(), tokensUsed, durationMs); completeErr != nil {
@@ -1956,10 +1956,6 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		applog.Infof("[agent-svc] ExecuteTaskWithAgent error completing execution: %v", completeErr)
 	} else {
 		completedExecution = true
-		// Closing the execution first makes steering admission and recovery
-		// ordered so input accepted before the terminal
-		// boundary is queued for the next turn; input after it is rejected.
-		s.requeuePendingTaskSteeringForExecution(finalizeCtx, exec.ID)
 	}
 	RecordUsageFromResult(finalizeCtx, s.usageRepo, UsageCapture{ProjectID: task.ProjectID, TaskID: task.ID, ExecutionID: exec.ID, TurnID: exec.ID, Operation: string(llmcontracts.OperationTask), Status: string(models.ExecCompleted), LatencyMs: durationMs, OccurredAt: time.Now().UTC()}, agent, result)
 
@@ -2084,8 +2080,8 @@ func (s *LLMService) publishTaskThreadInputQueuedEvents(inputs []models.ThreadIn
 	}
 }
 
-func (s *LLMService) commitPreparedTaskSteering(ctx context.Context, execID string, inputs []models.ThreadInput) error {
-	if s.threadInputRepo == nil || len(inputs) == 0 {
+func (s *LLMService) finishWorkerSteering(ctx context.Context, execID string, inputs []models.ThreadInput) error {
+	if s.threadInputRepo == nil {
 		return nil
 	}
 	for _, input := range inputs {
@@ -2093,6 +2089,13 @@ func (s *LLMService) commitPreparedTaskSteering(ctx context.Context, execID stri
 			return err
 		}
 	}
+	// Workers have no further model turn. Queue undelivered input and close
+	// steering before Git runs, even if publication subsequently fails.
+	queued, err := s.threadInputRepo.CloseWorkerSteering(context.WithoutCancel(ctx), execID)
+	if err != nil {
+		return err
+	}
+	s.publishTaskThreadInputQueuedEvents(queued)
 	return nil
 }
 
