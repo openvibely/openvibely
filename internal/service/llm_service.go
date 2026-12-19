@@ -1963,8 +1963,7 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 	}
 	RecordUsageFromResult(finalizeCtx, s.usageRepo, UsageCapture{ProjectID: task.ProjectID, TaskID: task.ID, ExecutionID: exec.ID, TurnID: exec.ID, Operation: string(llmcontracts.OperationTask), Status: string(models.ExecCompleted), LatencyMs: durationMs, OccurredAt: time.Now().UTC()}, agent, result)
 
-	// Keep the task non-terminal until all managed-worktree commit, diff, merge,
-	// and cleanup writers have left the shared repository mutation boundary.
+	// Persist completion before automatic cleanup clears the Git recovery checkpoint.
 	// Card/manual actions gate on this status and cannot enter finalization early.
 	var statusErr error
 	// Completion reads the current Git settings in the status transaction.

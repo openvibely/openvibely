@@ -261,6 +261,7 @@ func TestScheduledGitAutoMergeFinalization(t *testing.T) {
 			require.NoError(t, ws.FinalizeGit(ctx, task.ID, e, nil))
 			require.NoError(t, db.Executions.Complete(ctx, e.ID, models.ExecCompleted, "done", "", 0, 1))
 			require.NoError(t, db.Tasks.CompleteManagedGitRun(ctx, task.ID, e.ID))
+			ws.ReconcilePendingGit(ctx, task.ID)
 			if trigger == models.GitGoal {
 				require.Zero(t, merges)
 				_, err = goals.MarkAchieved(ctx, task.ID, goal.GoalID, "checked")
@@ -272,6 +273,8 @@ func TestScheduledGitAutoMergeFinalization(t *testing.T) {
 			require.Equal(t, models.StatusCompleted, current.Status, current.GitAutoError)
 			require.Equal(t, models.CategoryScheduled, current.Category)
 			require.Equal(t, models.MergeStatusMerged, current.MergeStatus)
+			require.Empty(t, current.WorktreePath)
+			require.NoDirExists(t, dir)
 		})
 	}
 }
@@ -340,4 +343,42 @@ func TestAutomaticGitPublicationInterruptedFirstPR(t *testing.T) {
 	pending, err := db.TaskPullRequests.GetPendingHead(ctx, task.ID, record.HeadRepoURL, branch)
 	require.NoError(t, err)
 	require.Empty(t, pending)
+}
+
+func TestAutoMergeRestartBeforeTaskCompletion(t *testing.T) {
+	ctx := t.Context()
+	db := teststores.New(t).Stores
+	p := &models.Project{Name: "Restart", RepoPath: createTestGitRepo(t)}
+	require.NoError(t, db.Projects.Create(ctx, p))
+	task := &models.Task{ProjectID: p.ID, Title: "Merge before restart", Category: models.CategoryActive, Status: models.StatusRunning, Priority: 2, GitAutoAction: models.GitMerge, MergeTargetBranch: GetDefaultBranch(p.RepoPath)}
+	require.NoError(t, db.Tasks.Create(ctx, task))
+	ws := NewWorktreeService(db.Tasks, db.Projects, db.Settings)
+	dir, _, err := ws.SetupWorktree(ctx, task, p.RepoPath)
+	require.NoError(t, err)
+	writeAndCommitTestFile(t, dir, "change.txt", "content", "change")
+	e := &models.Execution{TaskID: task.ID, Status: models.ExecRunning, PromptSent: "update"}
+	require.NoError(t, db.Executions.Create(ctx, e))
+	require.NoError(t, ws.FinalizeGit(ctx, task.ID, e, nil))
+	current, err := db.Tasks.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.StatusRunning, current.Status)
+	require.Equal(t, models.MergeStatusMerged, current.MergeStatus)
+	require.Equal(t, e.ID, current.GitAutoRun)
+	require.DirExists(t, dir)
+	head := gitRevParseTest(t, p.RepoPath, "HEAD")
+
+	// Simulate restart before the worker saves either completion record.
+	ws = NewWorktreeService(db.Tasks, db.Projects, db.Settings)
+	ws.SetLLMService(&LLMService{execRepo: db.Executions})
+	require.NoError(t, ws.RecoverGitActions(ctx))
+	current, err = db.Tasks.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.StatusCompleted, current.Status, current.GitAutoError)
+	require.Empty(t, current.GitAutoRun)
+	require.Empty(t, current.WorktreePath)
+	require.NoDirExists(t, dir)
+	require.Equal(t, head, gitRevParseTest(t, p.RepoPath, "HEAD"))
+	exec, err := db.Executions.GetByID(ctx, e.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.ExecCompleted, exec.Status)
 }
