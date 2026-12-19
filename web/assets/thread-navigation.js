@@ -196,6 +196,7 @@
             }
         };
     }
+    window.parkThreadContent = park;
     function drop(id) {
         const page = rendered.get(id);
         rendered.delete(id);
@@ -216,7 +217,7 @@
         }
         const view = main.querySelector('#task-thread-view');
         const id = key(activeURL);
-        if (!view || !id || new URL(id, location.href).pathname !== '/tasks/' + encodeURIComponent(view.dataset.taskId) ||
+        if (!view || !id || window.openVibelyTaskTabs?.ownsPane?.(view.dataset.taskId) || new URL(id, location.href).pathname !== '/tasks/' + encodeURIComponent(view.dataset.taskId) ||
             invalidatedViews.has(view) || view.closest('#settings-retained-workspace') ||
             main.querySelector('[data-transcript-hydrating], [data-prompt-history], dialog[open], [aria-busy=true].chat-input-container')) return;
         if (saveHistory) keepOutgoingHistory(main);
@@ -226,7 +227,16 @@
         trimRendered();
     }
     setInterval(trimRendered, 60000);
-    window.clearRenderedThreads = () => rendered.forEach((_, id) => drop(id));
+    // Standalone project URLs still render full pages. Never restore a second
+    // editor for a task that has entered the shared pane host.
+    window.releaseStandaloneThread = taskID => {
+        const path = '/tasks/' + encodeURIComponent(taskID);
+        for (const id of rendered.keys()) if (new URL(id, location.href).pathname === path) drop(id);
+    };
+    window.clearRenderedThreads = () => {
+        rendered.forEach((_, id) => drop(id));
+        window.openVibelyTaskTabs?.clearInactive?.();
+    };
     document.addEventListener('htmx:historyRestore', () => drop(key(location.href)));
     document.addEventListener('workspace-task-removed', event => {
         const task = event.detail?.task_id;
@@ -700,7 +710,9 @@
         const detail = event.detail;
         if (!pending || pending.cached || pending.xhr !== detail.xhr || detail._ovCachedPreview ||
             detail.target?.id !== 'main-content' || !detail.shouldSwap || detail.xhr.status !== 200 ||
-            event.defaultPrevented || key(activeURL) === key(pending.url) ||
+            event.defaultPrevented ||
+            // Workspace URLs and the task list both have no thread cache key.
+            (key(activeURL) === key(pending.url) && !detail.target.querySelector(':scope > [data-workspace-tab-host]')) ||
             window.isSettingsWorkspaceURL?.(detail.xhr.responseURL || pending.url)) return;
         parkOutgoing(detail.target, true);
     }, true);

@@ -617,6 +617,7 @@ templ TaskWorkspaceScript() {
         }
         function applyLiveTask(task, merges) {
             if (!task || !root.isConnected) return;
+            pendingTitle = null;
             titleVersion++;
             applyTitle(task.title);
             // The board projection owns execution and merge state. Git-only
@@ -636,10 +637,11 @@ templ TaskWorkspaceScript() {
         // closes it, then read the latest state, including any intervening edits.
         var reviewVersion = 0;
         var dirtyPanels = new Set(), readingPanels = new Set();
+        function paneHidden() { return root.closest('[data-retained-thread], [data-task-pane-slot][hidden]'); }
         function refreshPanel(name) {
             if (!taskID || signal.aborted || !root.isConnected || !window.openVibelyLive?.taskSnapshot) return;
             dirtyPanels.add(name);
-            if (readingPanels.has(name)) return;
+            if (readingPanels.has(name) || paneHidden()) return;
             var reviews = name === 'reviews';
             var target = reviews ? root : root.querySelector('#task-' + name + '-panel' + (root.dataset.taskPaneSuffix || ''));
             if (!target || (!reviews && target.querySelector('dialog[open], .htmx-request'))) return;
@@ -683,20 +685,34 @@ templ TaskWorkspaceScript() {
         on(window, 'sse-live-connected', function(event) {
             if (event.detail?.reconnected) ['goal','chain','schedule','reviews'].forEach(refreshPanel);
         });
-        on(window, 'sse-task-event', function(event) {
+        // Inactive panes keep invalidations, with no panel requests until shown.
+        var pendingTitle;
+        on(root, 'task-pane-visibility', function() {
+            if (paneHidden()) return;
+            if (pendingTitle) { applyTitle(pendingTitle); pendingTitle = null; }
+            flushPanels();
+        });
+        window.addEventListener('sse-task-event', function(event) {
             const board = window.openVibelyTasks, data = event.detail || {};
             if (data.task_id !== taskID) return;
             if (data.type === 'task_reviews_changed') refreshPanel('reviews');
             if (data.type === 'task_chain_changed') refreshPanel('chain');
             if (data.type === 'task_schedule_changed') refreshPanel('schedule');
             if (data.type?.startsWith('task_goal_')) refreshPanel('goal');
+            if (paneHidden()) {
+                if (data.type === 'task_board_updated' && data.task_name && data.project_id === root.dataset.projectId) {
+                    titleVersion++;
+                    pendingTitle = data.task_name;
+                }
+                return;
+            }
             if (data.type === 'task_status_changed') refreshThread(data.status);
             if (data.type === 'task_category_changed') refreshThread();
             // The sidebar's ordered task updates only cover tasks in its own scope.
             const outsideRename = data?.type === 'task_board_updated' && data.task_name &&
                 data.task_id === taskID && data.project_id === root.dataset.projectId && !board?.tasks.has(taskID);
             if (!board?.enabled || data?.type === 'task_files_changed' || outsideRename) invalidation(event);
-        });
+        }, {signal:signal});
 		on(root, 'task-pane-connected', scheduleSummary);
 		on(window, 'sse-live-connected', event => { if (!event.detail?.task_id || event.detail.task_id === taskID) scheduleSummary(); });
 		on(document, 'htmx:afterSettle', function(event) {
@@ -739,7 +755,7 @@ templ TaskWorkspaceScript() {
 		var controller = {
             root: root,
             changesView: changes,
-            applyTabTitle: function(title) { titleVersion++; applyTitle(title, false); },
+            applyTabTitle: function(title) { pendingTitle = null; titleVersion++; applyTitle(title, false); },
 			applyView: function(tab, restorePanel) { var url = new URL(location.href); url.searchParams.set('tab', tab); applyURL(url, restorePanel); },
             recordView: function() { historyView(changes.classList.contains('hidden') ? (panel.hidden ? 'chat' : selected) : 'changes'); },
             panelPreference: function() { return !!panelOpenKey && read(panelOpenKey) === 'true'; },

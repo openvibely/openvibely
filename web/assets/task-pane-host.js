@@ -1,4 +1,4 @@
-// Owns the lifetime of explicitly opened task views. Navigation supplies owner
+// Owns the lifetime of sidebar and explicitly opened task views. Navigation supplies owner
 // references; this layer never derives ownership from the browsing project.
 (function () {
     'use strict';
@@ -27,6 +27,25 @@
         },
         create(host) {
             const panes = new Map();
+            // Only inactive, unpinned panes count against the rendered-page budget.
+            const inactive = new Map();
+            const expiry = 30 * 60 * 1000;
+            function discard(id) {
+                inactive.delete(id);
+                const pane = panes.get(id);
+                if (!pane) return;
+                panes.delete(id);
+                cleanup(pane);
+            }
+            function trim() {
+                const cutoff = Date.now() - expiry;
+                for (const [id, time] of inactive) {
+                    if (inactive.size <= 20 && time > cutoff) break;
+                    discard(id);
+                }
+            }
+            const sweep = setInterval(trim, 60000);
+            function clearInactive() { for (const id of inactive.keys()) discard(id); }
             let disposed = false, focusedTaskID = null, selection = null, viewStates = {};
             host.setAttribute('data-task-pane-group', '');
             host._taskPaneSelectionManaged = true;
@@ -93,7 +112,9 @@
             host.addEventListener('task-pane-history', onFocus);
             function setPaneHidden(pane, hidden) {
                 if (pane.element.hidden === hidden) return;
+                if (hidden) window.openVibelyThreadController?.detachWithin(pane.element);
                 pane.element.hidden = hidden;
+                if (!hidden && pane.loaded) window._initThreadStreaming?.();
                 pane.element.querySelector('[data-task-pane]')?.dispatchEvent(new Event('task-pane-visibility'));
             }
             function stopNotifications(pane) {
@@ -167,6 +188,11 @@
                 window.htmx.swap(pane.element, '', {swapStyle: 'innerHTML', settleDelay: 0});
             }
             function cleanup(pane) {
+                if (pane.parked) {
+                    pane.parked.dispose();
+                    pane.element.remove();
+                    return;
+                }
                 // HTMX cleanup events cannot cross the parked workspace's shadow
                 // boundary. Keep the group hidden and intact during teardown so
                 // document listeners can unregister the pane and its inspector.
@@ -246,6 +272,8 @@
             function destroy() {
                 if (disposed) return;
                 disposed = true;
+                clearInterval(sweep);
+                inactive.clear();
                 host.removeEventListener('task-workspace-focus', onFocus);
                 host.removeEventListener('task-pane-history', onFocus);
                 document.removeEventListener('htmx:beforeCleanupElement', onCleanup);
@@ -261,6 +289,7 @@
             }
             document.addEventListener('htmx:beforeCleanupElement', onCleanup);
             return {
+                clearInactive, discard, reference: id => panes.get(id)?.ref,
                 applyTitles(titles) {
                     for (const [id, title] of titles) {
                         const pane = panes.get(id);
@@ -273,6 +302,7 @@
                     const pane = panes.get(taskID);
                     if (disposed || !pane) return;
                     panes.delete(taskID);
+                    discard(ref.task_id);
                     if (pane.element.hidden) { cleanup(pane); return; }
                     // Reuse the slot without hiding or reparenting its neighbor.
                     clearPane(pane);
@@ -290,6 +320,7 @@
                     if (disposed || !tab?.tasks?.length || tab.tasks.length > 2) return false;
                     // Validate all refs before changing any mounted view.
                     if (new Set(tab.tasks.map(ref => ref.task_id)).size !== tab.tasks.length || tab.tasks.some(ref => !ref.task_id || !ref.project_id)) return false;
+                    trim();
                     const nextSelection = JSON.stringify([tab.id || null, tab.tasks.map(ref => ref.task_id).sort()]);
                     const changedSelection = nextSelection !== selection;
                     // Measure both outgoing panes before hiding either one changes the split width.
@@ -311,6 +342,7 @@
                         setPaneHidden(pane, true);
                     }
                     for (const ref of tab.tasks) {
+                        inactive.delete(ref.task_id);
                         let pane = panes.get(ref.task_id);
                         if (pane && pane.ref.project_id !== ref.project_id) {
                             cleanup(pane);
@@ -318,6 +350,7 @@
                             pane = null;
                         }
                         if (!pane) {
+                            window.releaseStandaloneThread?.(ref.task_id);
                             const element = document.createElement('div');
                             element.className = 'task-pane-slot';
                             element.style.cssText = 'flex:1;min-width:0;height:100%';
@@ -325,6 +358,11 @@
                             pane = {element, ref: {...ref}, loaded: false};
                             panes.set(ref.task_id, pane);
                             host.append(element);
+                        }
+                        if (pane.parked) {
+                            pane.parked.restore();
+                            pane.parked = null;
+                            window.initPromptNavigation?.(pane.element);
                         }
                         if (!pane.loaded && (!pane.request || pane.request.signal.aborted)) {
                             load(pane);
@@ -365,12 +403,22 @@
                         if (!pane.loaded) pane.request?.abort();
                     }
                 },
-                retain(taskIDs) {
-                    const keep = new Set(taskIDs);
-                    for (const [id, pane] of panes) if (!keep.has(id)) {
-                        cleanup(pane);
-                        panes.delete(id);
+                retain(taskIDs, activeSidebarID) {
+                    const pinned = new Set(taskIDs);
+                    for (const [id, pane] of panes) {
+                        if (pinned.has(id) || id === activeSidebarID) {
+                            inactive.delete(id);
+                            continue;
+                        }
+                        if (inactive.has(id)) continue;
+                        if (!pane.loaded) { discard(id); continue; }
+                        if (!pane.element.hidden) window.openVibelyThreadPositions?.remember(pane.element);
+                        stopNotifications(pane);
+                        setPaneHidden(pane, true);
+                        pane.parked = window.parkThreadContent(pane.element);
+                        inactive.set(id, Date.now());
                     }
+                    trim();
                 },
                 destroy
             };
