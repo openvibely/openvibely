@@ -462,6 +462,14 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 				task = &tasks[i]
 			}
 		}
+		if deletedSide == "evicted-pane" && r.URL.Query().Has("truncated") {
+			w.Header().Set("Content-Length", "50000")
+			w.WriteHeader(http.StatusOK)
+			fmt.Fprint(w, "<div>")
+			w.(http.Flusher).Flush()
+			time.Sleep(100 * time.Millisecond)
+			return
+		}
 		if moveDuringDrag && r.URL.Path == "/tasks/"+remoteID {
 			moved := moving
 			moved.ID, moved.ProjectID = remoteID, remoteProject
@@ -619,7 +627,10 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
                         if(window.updateChain) url.searchParams.set('chain','1');
                         window.paneRequests=(window.paneRequests||0)+1;
                         window.paneSignal=options.signal;
-                        return new Promise(resolve=>window.resumePane=status=>resolve(status ? new Response(null,{status}) : realFetch(url,options)));
+                        return new Promise(resolve=>window.resumePane=status=>{
+                            if(status==='truncated') url.searchParams.set('truncated','1');
+                            resolve(status===503 ? new Response(null,{status}) : realFetch(url,options));
+                        });
                     }
                     return realFetch(input,options);
                 };'hold'`)
@@ -640,14 +651,17 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.waitFor("rebuilt editor returns", `String(!!rebuilt.offsetWidth)`, "true")
 			require.Equal(t, "2", b.evaluate(`String(paneRequests)`))
 			require.Equal(t, "draft!", b.evaluate(`rebuilt.value`))
-			// Temporary failure leaves the cached editor usable until the next visit.
-			b.evaluate(`resumePane(503);'unavailable'`)
-			b.waitFor("failed refresh settled", `String(!rebuilt.closest('[data-task-pane-slot]').hasAttribute('aria-busy'))`, "true")
-			require.Equal(t, "2", b.evaluate(`String(paneRequests)`))
-			b.click(`[data-workspace-tab="task:left"]`)
-			b.click(`[data-task-list-row=third]`)
-			b.waitFor("retry keeps editor", `String(rebuilt.offsetWidth>0 && rebuilt.value==='draft!')`, "true")
-			require.Equal(t, "3", b.evaluate(`String(paneRequests)`))
+			// Both an unavailable server and a broken body after successful headers must preserve the editor.
+			for i, failure := range []string{"503", "'truncated'"} {
+				b.evaluate(`resumePane(` + failure + `);'unavailable'`)
+				b.waitFor("failed refresh settled", `String(!document.querySelector('[data-task-pane-slot=third]').hasAttribute('aria-busy'))`, "true")
+				require.Equal(t, "true", b.evaluate(`String(rebuilt.offsetWidth>0 && rebuilt.value==='draft!' && thirdPane().querySelector('[data-chat-transcript]').innerText.includes('Answer for third'))`))
+				require.Equal(t, fmt.Sprint(2+i), b.evaluate(`String(paneRequests)`))
+				b.click(`[data-workspace-tab="task:left"]`)
+				b.click(`[data-task-list-row=third]`)
+				b.waitFor("retry keeps editor", `String(rebuilt.offsetWidth>0 && rebuilt.value==='draft!')`, "true")
+				require.Equal(t, fmt.Sprint(3+i), b.evaluate(`String(paneRequests)`))
+			}
 			b.evaluate(`window.originalChain=thirdPane().querySelector('[data-workspace-role=task-chain-panel]');
                 thirdPane().querySelector('[data-schedule-open]').click();'open'`)
 			b.waitFor("schedule editor open", `String(!!thirdPane().querySelector('[data-task-schedule-panel] dialog[open]'))`, "true")
@@ -666,7 +680,7 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.click(`[data-workspace-tab="task:left"]`)
 			b.click(`[data-task-list-row=third]`)
 			b.waitFor("refreshed pane returns", `String(!!rebuilt.offsetWidth)`, "true")
-			require.Equal(t, "3", b.evaluate(`String(paneRequests)`))
+			require.Equal(t, "4", b.evaluate(`String(paneRequests)`))
 			b.click(`[data-workspace-tab="task:left"]`)
 			// A panel-only change must apply even when the transcript revision stays the same.
 			b.evaluate(`clearRenderedThreads();delete window.resumePane;window.updateChain=true;'evict'`)
@@ -685,14 +699,14 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.evaluate(`window.retryEditor=thirdPane().querySelector('textarea[name=message]');
                 openVibelyThreadCache.execution('new-run','p1','',retryEditor).close();resumePane();'invalidate'`)
 			b.waitFor("invalidated refresh settled", `String(!retryEditor.closest('[data-task-pane-slot]').hasAttribute('aria-busy'))`, "true")
-			require.Equal(t, "5", b.evaluate(`String(paneRequests)`))
+			require.Equal(t, "6", b.evaluate(`String(paneRequests)`))
 			b.evaluate(`window.retryTranscript=thirdPane().querySelector('[data-chat-transcript]');
                 retryTranscript.insertAdjacentHTML('afterbegin','<div style="height:3000px;flex:none"></div>');'extend'`)
 			b.waitFor("retry transcript scrollable", `String(retryTranscript.scrollTop>120)`, "true")
 			b.evaluate(`retryTranscript.dispatchEvent(new WheelEvent('wheel',{deltaY:-100}));retryTranscript.scrollTop=120;'read'`)
 			b.click(`[data-workspace-tab="task:left"]`)
 			b.click(`[data-task-list-row=third]`)
-			require.Equal(t, "6", b.evaluate(`String(paneRequests)`))
+			require.Equal(t, "7", b.evaluate(`String(paneRequests)`))
 			b.evaluate(`resumePane();'retry'`)
 			b.waitFor("follow-up cleared in place", `String(thirdPane().querySelector('[data-chain-card]').hidden && retryEditor.offsetWidth>0 && retryEditor.value==='draft!')`, "true")
 			require.Equal(t, "120", b.evaluate(`String(retryTranscript.scrollTop)`))
