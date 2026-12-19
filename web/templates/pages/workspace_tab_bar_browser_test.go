@@ -944,21 +944,29 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.waitFor("third transcript scrollable", `String(savedTranscript.scrollTop>120)`, "true")
 			b.evaluate(`savedTranscript.dispatchEvent(new WheelEvent('wheel',{deltaY:-100}));savedTranscript.scrollTop=120;'read'`)
 			b.waitFor("reading third", `String(savedTranscript.scrollTop===120)`, "true")
-			b.evaluate(`sessionStorage.setItem('openvibely.project-location.p2','/tasks?project_id=p2');document.querySelector('[data-project-tab=p2]').click();'switch'`)
-			b.waitFor("other project", `String(location.search==='?project_id=p2' && !!document.querySelector('[data-project-page]'))`, "true")
-			b.evaluate(`history.back();'back'`)
-			b.waitFor("original project restored", `String(location.pathname==='/tasks/third' && document.querySelector('#project-selector').value==='p1' && !!document.querySelector('[data-task-list-row=third]') && !document.querySelector('.htmx-settling'))`, "true")
-			require.Equal(t, "true", b.evaluate(`String(editor.offsetWidth>0 && taskWorkspaceFor(sidebarRoot)===sidebarController)`))
-			require.Equal(t, "120", b.evaluate(`String(savedTranscript.scrollTop)`))
-			b.evaluate(`editor.focus();editor.setSelectionRange(editor.value.length,editor.value.length);'edit'`)
-			b.typeText("A")
-			b.click(`[data-task-list-row=left]`)
-			b.waitFor("leave after Back", tab, "true")
-			b.click(`[data-task-list-row=third]`)
-			b.waitFor("return after Back", `String(editor.offsetWidth>0)`, "true")
-			b.evaluate(`editor.focus();editor.setSelectionRange(editor.value.length,editor.value.length);'edit'`)
-			b.typeText("B")
-			require.Equal(t, draft+"!?AB", b.evaluate(`window._taskThreadDrafts['task-thread-draft-third']`))
+			// Back and project-tab clicks both restore the project's last sidebar task.
+			expectedDraft := draft + "!?"
+			for _, visit := range []struct{ restore, first, second string }{
+				{`history.back();'back'`, "A", "B"},
+				{`document.querySelector('[data-project-tab=p1]').click();'return'`, "C", "D"},
+			} {
+				b.evaluate(`sessionStorage.setItem('openvibely.project-location.p2','/tasks?project_id=p2');document.querySelector('[data-project-tab=p2]').click();'switch'`)
+				b.waitFor("other project", `String(location.search==='?project_id=p2' && !!document.querySelector('[data-project-page]'))`, "true")
+				b.evaluate(visit.restore)
+				b.waitFor("original project restored", `String(location.pathname==='/tasks/third' && document.querySelector('#project-selector').value==='p1' && !!document.querySelector('[data-task-list-row=third]') && !document.querySelector('.htmx-settling'))`, "true")
+				require.Equal(t, "true", b.evaluate(`String(editor.offsetWidth>0 && taskWorkspaceFor(sidebarRoot)===sidebarController)`))
+				require.Equal(t, "120", b.evaluate(`String(savedTranscript.scrollTop)`))
+				b.evaluate(`editor.focus();editor.setSelectionRange(editor.value.length,editor.value.length);'edit'`)
+				b.typeText(visit.first)
+				b.click(`[data-task-list-row=left]`)
+				b.waitFor("leave after project return", tab, "true")
+				b.click(`[data-task-list-row=third]`)
+				b.waitFor("return after project return", `String(editor.offsetWidth>0)`, "true")
+				b.evaluate(`editor.focus();editor.setSelectionRange(editor.value.length,editor.value.length);'edit'`)
+				b.typeText(visit.second)
+				expectedDraft += visit.first + visit.second
+				require.Equal(t, expectedDraft, b.evaluate(`window._taskThreadDrafts['task-thread-draft-third']`))
+			}
 			b.click(`[data-task-list-row=left]`)
 			b.waitFor("unpinned draft inactive", `String(!!editor.closest('[data-retained-thread]'))`, "true")
 			b.evaluate(`const now=Date.now;try {Date.now=()=>now()+31*60000;openVibelyTaskTabs.activate(openVibelyTaskTabs.snapshot().selected,'left')}finally{Date.now=now};'expire'`)

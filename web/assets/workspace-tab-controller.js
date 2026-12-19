@@ -205,6 +205,7 @@
             if (sidebar) {
                 const url = new URL(sidebar.href, location.href);
                 if (!url.searchParams.has('project_id')) url.searchParams.set('project_id', select.value);
+                const previousProject = new URLSearchParams(location.search).get('project_id');
                 const state = {htmx:false, sidebarTask:{...sidebar.tasks[0], view:views[sidebarID]}};
                 if (push && url.href !== location.href) {
                     // The initial full document has no HTMX state until its first navigation.
@@ -212,8 +213,9 @@
                     history.pushState(state, '', url);
                 }
                 else history.replaceState(state, '', url);
-                if (url.searchParams.get('project_id') !== select.value) {
-                    window.openVibelyRestoreWorkspaceProject();
+                const resync = url.searchParams.get('project_id') !== select.value;
+                if (resync) window.openVibelyRestoreWorkspaceProject();
+                if (resync || previousProject !== select.value) {
                     window.dispatchEvent(new Event('openvibely-task-tabs-restored'));
                 }
                 projectPages.set(options.project(), url.pathname + url.search);
@@ -641,13 +643,11 @@
         }
         function restoreSidebarPage(path, push) {
             const url = new URL(path, location.href);
-            const match = /^\/tasks\/([^/]+)$/.exec(url.pathname);
-            if (match && url.searchParams.get('project_id') === select.value) {
-                const id = decodeURIComponent(match[1]);
-                const ref = host?.reference(id);
-                if (ref && !model.owner(id)) return selectSidebar(id, ref.project_id, url.href, push);
-            }
-            return false;
+            const id = taskLinkID(url);
+            const ref = id && host?.reference(id);
+            if (!ref || model.owner(id) || url.searchParams.get('project_id') !== select.value ||
+                !window.openVibelyProjectInScope(ref.project_id, select.value)) return false;
+            return selectSidebar(id, ref.project_id, url.href, push);
         }
         function returnToPage(path) {
             if (restoreSidebarPage(path, false)) return;
@@ -822,7 +822,7 @@
             return true;
         }
         const api = {
-            moveTask, setTaskTitle, openSidebar, openTaskLink, rememberSidebarView,
+            moveTask, setTaskTitle, openSidebar, openTaskLink, restoreSidebarPage, rememberSidebarView,
             ownsPane: id => !!host?.reference(id),
             clearInactive() { host?.clearInactive(); },
             hasTask: id => !!model.owner(id),

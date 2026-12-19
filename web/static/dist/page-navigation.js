@@ -260,6 +260,8 @@
 
     // Project and conversation pickers roll back to the current page on failure.
     window.openVibelyNavigateProject = function(url, restoreWorkspace = false) {
+        // A project's last URL can belong to an editor still mounted in the pane host.
+        if (window.openVibelyTaskTabs?.restoreSidebarPage?.(url, true)) return Promise.resolve();
         return window.openVibelyNavigate(url, undefined, undefined, restoreWorkspace, {preserveOnError: true});
     };
 
