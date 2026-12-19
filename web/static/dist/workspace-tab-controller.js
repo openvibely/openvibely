@@ -622,6 +622,8 @@
             const move = moves.get(oldID);
             const taskID = move?.task_id || oldID;
             const projectID = move?.project_id || params.get('task_project');
+            const saved = history.state?.taskOrigin;
+            const origin = new URLSearchParams(saved?.id === oldID ? saved.params : '');
             // A task may have been separated, paired elsewhere or moved since this visit.
             const owner = taskID && model.owner(taskID);
             if (owner) model.select(owner.id, taskID);
@@ -634,6 +636,10 @@
                 if (!projectID || /[\/?#]/.test(taskID) || /^\.{1,2}$/.test(taskID)) return;
                 const url = new URL('/tasks/' + encodeURIComponent(taskID), location.origin);
                 url.searchParams.set('project_id', projectID);
+                // Restore only breadcrumb fields. The destination owns its project and view.
+                for (const key of ['from', 'automation_id', 'automation_name']) {
+                    if (origin.has(key)) url.searchParams.set(key, origin.get(key));
+                }
                 let view;
                 try { view = JSON.parse(params.get('pane_views'))?.[oldID]; } catch (_) {}
                 if (viewNames.has(view)) url.searchParams.set('tab', view);
@@ -646,9 +652,7 @@
                 return returnToPage(url.pathname + url.search);
             }
             window.openVibelyRestoreWorkspaceProject?.();
-            const saved = history.state?.taskOrigin;
-            const origin = owner ? new URLSearchParams(saved?.id === oldID ? saved.params : '') : null;
-            show(false, {restoreViews: true, origin});
+            show(false, {restoreViews: true, origin: owner ? origin : null});
             window.dispatchEvent(new CustomEvent('openvibely-task-tabs-restored'));
         }
         function restoreSidebarPage(path, push) {

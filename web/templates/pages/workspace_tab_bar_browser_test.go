@@ -930,7 +930,11 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
                 openVibelyLive.taskSnapshot=function(root,name,...args){if(root===sidebarRoot && name==='goal'){goalsRead++;return Promise.resolve({html:''})}return snapshot.call(this,root,name,...args)};
                 for(const type of ['task_goal_updated','task_board_updated'])window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type,task_id:'third',project_id:'p1',task_name:'Updated third'}}));'unpin'`)
 			require.Equal(t, "0", b.evaluate(`String(goalsRead)`))
-			b.click(`[data-task-list-row=third]`)
+			// Go back past left → third → left to the automation visit after closing its tab.
+			b.evaluate(`history.go(-3);'back'`)
+			b.waitFor("automation visit returns as sidebar task", `String(location.pathname==='/tasks/third' && editor.offsetWidth>0 && !openVibelyTaskTabs.hasTask('third'))`, "true")
+			require.Equal(t, "Build & review", b.evaluate(`sidebarRoot.querySelector('[data-automation-url-base]').textContent.trim()`))
+			require.Equal(t, "/automations/origin?project_id=p1", b.evaluate(`sidebarRoot.querySelector('[data-automation-url-base]').getAttribute('hx-get')`))
 			b.waitFor("unpinned pane applies missed changes", `String(goalsRead===1 && sidebarRoot.querySelector('[id^=task-breadcrumb-title]').textContent==='Updated third')`, "true")
 			b.waitFor("same unpinned editor and draft", `String(!openVibelyTaskTabs.hasTask('third') && location.pathname==='/tasks/third' && !location.search.includes('workspace_tab') && editor.offsetWidth>0 && editor.value==='helloworld' && document.activeElement===(editor.mentionEditor||editor) && taskWorkspaceFor(sidebarRoot)===sidebarController)`, "true")
 			// Multiple reconnects while parked should cause one refresh per panel on return.
