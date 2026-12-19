@@ -84,8 +84,16 @@ func TestAutomaticGitPublication(t *testing.T) {
 				check(db.Tasks.UpdateStatus(ctx, task.ID, models.StatusRunning))
 				require.Empty(t, read().GitAutoRun)
 				check(run())
-				require.NotEmpty(t, read().GitAutoRun)
-				require.NotEqual(t, pending, read().GitAutoRun)
+				edited := read()
+				require.NotEmpty(t, edited.GitAutoRun)
+				require.NotEqual(t, pending, edited.GitAutoRun)
+				// A full task save writes status even when only priority changed.
+				edited.Priority = 3
+				check(db.Tasks.Update(ctx, edited))
+				saved := read()
+				require.Equal(t, edited.Priority, saved.Priority)
+				require.Equal(t, edited.GitAutoRun, saved.GitAutoRun)
+				require.Zero(t, calls)
 				_, err = goals.MarkAchieved(ctx, task.ID, goal.GoalID, "verified")
 				check(err)
 				check(ws.ReconcileGoalAutoMerges(ctx))
