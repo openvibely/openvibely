@@ -610,7 +610,8 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 					goal.Objective, goal.Status = "Updated goal", models.TaskGoalStatusPaused
 					schedules = []models.Schedule{{ID: "weekly", TaskID: task.ID, RepeatType: "weekly", RepeatInterval: 1, RunAt: time.Unix(1, 0)}}
 					executions[0].ID = "new-answer"
-					executions[0].Output = "Updated answer"
+					// Keep the transcript scrollable even when a refresh rebuilds its rows.
+					executions[0].Output = "Updated answer" + strings.Repeat("\n\nA long paragraph in the same conversation.", 70)
 				}
 				if r.URL.Path == "/tasks/third/thread" {
 					if err := components.TaskThreadSocketView(task, executions, nil, nil, nil, false, 5, map[string]bool{}).Render(ctx, w); err != nil {
@@ -838,9 +839,8 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
                 openVibelyThreadCache.execution('new-run','p1','',retryEditor).close();resumePane();'invalidate'`)
 			b.waitFor("invalidated refresh settled", `String(!retryEditor.closest('[data-task-pane-slot]').hasAttribute('aria-busy'))`, "true")
 			require.Equal(t, "6", b.evaluate(`String(paneRequests)`))
-			b.evaluate(`window.retryTranscript=thirdPane().querySelector('[data-chat-transcript]');
-                retryTranscript.insertAdjacentHTML('afterbegin','<div style="height:3000px;flex:none"></div>');'extend'`)
-			b.waitFor("retry transcript scrollable", `String(retryTranscript.scrollTop>120)`, "true")
+			b.evaluate(`window.retryTranscript=thirdPane().querySelector('[data-chat-transcript]');'ready'`)
+			b.waitFor("retry transcript rendered and scrollable", `String(!retryTranscript.hasAttribute('data-transcript-hydrating') && retryTranscript.scrollTop>120)`, "true")
 			b.evaluate(`retryTranscript.dispatchEvent(new WheelEvent('wheel',{deltaY:-100}));retryTranscript.scrollTop=120;'read'`)
 			b.click(`[data-workspace-tab="task:left"]`)
 			b.click(`[data-task-list-row=third]`)
