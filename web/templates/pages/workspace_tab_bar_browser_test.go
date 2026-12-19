@@ -743,7 +743,16 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.typeText("!")
 			b.click(`[data-task-list-row=left]`)
 			b.waitFor("leave mentioned task", tab, "true")
-			b.click(`[data-task-list-row=third]`)
+			// A parked inspector skips board updates but must catch up before the first paint.
+			require.Equal(t, "true", b.evaluate(`(()=>{
+                const priority=sidebarRoot.querySelector('[data-detail-property=priority]');
+                const before=priority.dataset.value;
+                const task={id:'third',project_id:'p1',title:'Updated third',category:'active',status:'completed',priority:4};
+                openVibelyTasks.tasks.set('third',task);
+                window.dispatchEvent(new CustomEvent('live-task-state',{detail:{tasks:{third:task}}}));
+                return String(before!=='4' && priority.dataset.value===before);
+            })()`))
+			require.Equal(t, "4", b.evaluate(`document.querySelector('[data-task-list-row=third]').click();sidebarRoot.querySelector('[data-detail-property=priority]').dataset.value`))
 			b.waitFor("sidebar sees mention edit", `String(editor.offsetWidth>0 && editor.value==='helloworld!')`, "true")
 			b.evaluate(`editor.focus();editor.setSelectionRange(11,11);'edit'`)
 			b.typeText("?")
