@@ -562,6 +562,9 @@
             } else {
                 const link = event.target.closest('a[hx-get^="/tasks/"][hx-target="#main-content"]:not([target]):not([download])');
                 if (!link || link.getAttribute('hx-get') !== link.getAttribute('href') || !openTaskLink(link.href)) return;
+                // The intercepted click never reaches the menu's normal dismissal handler.
+                const menu = window.kanbanDropdownForTarget?.(link);
+                if (menu) window.closeKanbanMenu(menu, false);
             }
             event.preventDefault(); event.stopImmediatePropagation();
         }, true);
