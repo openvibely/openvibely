@@ -58,7 +58,7 @@ func TestEveryToolOptionalArgumentContract(t *testing.T) {
 	}
 	defs = append(defs, scopedFileDefinitions...)
 	// Scheduled tasks intentionally omit project/read filters from list_alerts.
-	for _, d := range (&LLMService{}).taskControlRuntimeTools(t.Context(), models.Task{ProjectID: "project", Category: models.CategoryScheduled}).Definitions {
+	for _, d := range (&LLMService{}).taskControlRuntimeTools(models.Task{ProjectID: "project", Category: models.CategoryScheduled}).Definitions {
 		if d.Name == "list_alerts" {
 			defs = append(defs, d)
 		}

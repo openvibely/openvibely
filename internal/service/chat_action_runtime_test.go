@@ -1087,7 +1087,7 @@ func TestTaskControlRuntimeOmitsImplementationTaskToolsForLoopAuditor(t *testing
 		CreatedVia: "automation:github-sdlc:auditor",
 	}
 
-	runtime := (&LLMService{}).taskControlRuntimeTools(t.Context(), loopAuditor)
+	runtime := (&LLMService{}).taskControlRuntimeTools(loopAuditor)
 	require.NotNil(t, runtime)
 	for _, tool := range []string{
 		"create_task",
@@ -1130,7 +1130,7 @@ func TestTaskControlRuntimeScheduledAutomationTaskRemainsGenericAndExposesExisti
 		CreatedVia: "automation:native:optimization_finder",
 	}
 
-	runtime := (&LLMService{}).taskControlRuntimeTools(t.Context(), finder)
+	runtime := (&LLMService{}).taskControlRuntimeTools(finder)
 	require.NotNil(t, runtime)
 	for _, tool := range []string{
 		"create_notification",
@@ -1155,7 +1155,7 @@ func TestTaskControlRuntimeNativeInboxKeepsApprovalProcessingTools(t *testing.T)
 		CreatedVia: "automation:native:inbox",
 	}
 
-	runtime := (&LLMService{}).taskControlRuntimeTools(t.Context(), inbox)
+	runtime := (&LLMService{}).taskControlRuntimeTools(inbox)
 	require.NotNil(t, runtime)
 	for _, tool := range []string{"list_alerts", "claim_alert", "create_alert_implementation_task", "execute_tasks"} {
 		require.Truef(t, runtime.HasDefinition(tool), "Native inbox must retain %s", tool)
@@ -1178,7 +1178,7 @@ func TestTaskControlRuntimeExposesExecuteTasksAndStartsExactBacklogTask(t *testi
 	taskSvc := NewTaskService(taskRepo, nil, workerSvc)
 	svc := &LLMService{taskRepo: taskRepo, taskSvc: taskSvc}
 
-	runtime := svc.taskControlRuntimeTools(t.Context(), *inboxTask)
+	runtime := svc.taskControlRuntimeTools(*inboxTask)
 	require.NotNil(t, runtime)
 	require.True(t, runtime.HasDefinition("execute_tasks"))
 	payload, err := json.Marshal(TaskExecutionRequest{TaskID: implementationTask.ID})
@@ -1225,7 +1225,7 @@ func TestTaskControlRuntimeListAlertsUsesPersistedProjectAcrossReadStates(t *tes
 	unreadNotification := createNotification("Unread approval", false)
 	svc := &LLMService{taskRepo: taskRepo, alertSvc: alertSvc}
 
-	runtime := svc.taskControlRuntimeTools(t.Context(), *inboxTask)
+	runtime := svc.taskControlRuntimeTools(*inboxTask)
 	require.NotNil(t, runtime)
 	var listSchema struct {
 		Properties map[string]json.RawMessage `json:"properties"`
@@ -1248,7 +1248,7 @@ func TestTaskControlRuntimeListAlertsUsesPersistedProjectAcrossReadStates(t *tes
 	require.Contains(t, output, unreadNotification.ID)
 	require.Contains(t, output, `"project_id":"`+project.ID+`"`)
 
-	ordinaryRuntime := svc.taskControlRuntimeTools(t.Context(), models.Task{ProjectID: project.ID, Category: models.CategoryActive})
+	ordinaryRuntime := svc.taskControlRuntimeTools(models.Task{ProjectID: project.ID, Category: models.CategoryActive})
 	require.NotNil(t, ordinaryRuntime)
 	for _, definition := range ordinaryRuntime.Definitions {
 		if definition.Name != "list_alerts" {
@@ -1277,7 +1277,7 @@ func TestTaskControlRuntimeExposesCreateNotificationForScheduledTask(t *testing.
 	alertSvc := NewAlertService(env.Alerts, nil)
 	svc := &LLMService{taskRepo: taskRepo, alertSvc: alertSvc}
 
-	runtime := svc.taskControlRuntimeTools(t.Context(), *task)
+	runtime := svc.taskControlRuntimeTools(*task)
 	require.NotNil(t, runtime)
 	require.True(t, runtime.HasDefinition("create_notification"))
 	output, handled, isErr, err := runtime.Executor(ctx, "create_notification", json.RawMessage(`{"type":"maintenance_suggestion","title":"Review maintenance"}`))
@@ -3899,7 +3899,7 @@ func TestBackgroundGoalToolsResolveCallerTask(t *testing.T) {
 	require.NoError(t, tasks.Create(ctx, task))
 	goals := NewTaskGoalService(env.TaskGoals, tasks, nil)
 	svc := &LLMService{taskRepo: tasks, taskGoalSvc: goals}
-	runtime := svc.taskControlRuntimeTools(t.Context(), *task)
+	runtime := svc.taskControlRuntimeTools(*task)
 	for _, reference := range []string{`{}`, `{"task_id":null,"title":null}`, `{"task_id":"current"}`, `{"title":"Caller"}`} {
 		for _, name := range []string{"set_task_goal", "get_task_goal", "pause_task_goal", "resume_task_goal", "clear_task_goal"} {
 			t.Run(name+reference, func(t *testing.T) {
