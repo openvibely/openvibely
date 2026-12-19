@@ -294,6 +294,7 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	}
 	holdThird := false
 	retired := false
+	releaseChanges := make(chan struct{})
 	thirdStarted, thirdCanceled := make(chan struct{}), make(chan struct{})
 	tasks := []models.Task{{ID: "left", ProjectID: "p1", Title: "Left conversation", Status: models.StatusCompleted, Category: models.CategoryActive}, {ID: "right", ProjectID: "p2", Title: "Right conversation", Status: models.StatusCompleted, Category: models.CategoryActive}, {ID: "third", ProjectID: "p2", Title: "Third conversation", Status: models.StatusCompleted, Category: models.CategoryActive}}
 	if deletedSide == "evicted-pane" || deletedSide == "project-visit" {
@@ -444,8 +445,15 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 		var task *models.Task
 		for i := range tasks {
 			changesPath := "/tasks/" + tasks[i].ID + "/changes"
-			if (deletedSide == "explorer" || deletedSide == "settings" || deletedSide == "settings-move-retained") && (r.URL.Path == changesPath || r.URL.Path == changesPath+"/file") {
+			if (deletedSide == "project-visit" || deletedSide == "explorer" || deletedSide == "settings" || deletedSide == "settings-move-retained") && (r.URL.Path == changesPath || r.URL.Path == changesPath+"/file") {
 				id := tasks[i].ID
+				if deletedSide == "project-visit" && id == "third" && r.URL.Path == changesPath {
+					select {
+					case <-releaseChanges:
+					case <-r.Context().Done():
+						return
+					}
+				}
 				diff := fmt.Sprintf("diff --git a/%[1]s.go b/%[1]s.go\n--- a/%[1]s.go\n+++ b/%[1]s.go\n@@ -0,0 +1,100 @@\n%s", id, strings.Repeat("+added\n", 100))
 				var changes templ.Component = TaskChangesContent(diff, id, nil)
 				if r.URL.Path == changesPath+"/file" {
@@ -890,6 +898,36 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			// viewing another task. The original editor must own the latest draft.
 			b.evaluate(`window.editor=sidebarRoot.querySelector('textarea[name=message]');editor.focus();'ready'`)
 			b.typeText("hello")
+			// Finish the initial diff request while the sidebar pane is parked.
+			// There is no live reconnect in this fixture to reload the missing diff.
+			b.evaluate(`window.diffRequests=0;window.diffFinished=false;
+                sidebarRoot.addEventListener('htmx:beforeRequest',e=>{
+                    if(e.detail.requestConfig.path.split('?')[0]!=='/tasks/third/changes') return;
+                    diffRequests++;
+                    e.detail.xhr.addEventListener('loadend',()=>{diffFinished=true});
+                });sidebarController.openChanges();'open'`)
+			b.waitFor("initial diff request", `String(diffRequests)`, "1")
+			visitLeft := func() {
+				b.evaluate(`document.querySelector('[data-task-list-row=left]').click();'left'`)
+				b.waitFor("away from Changes", tab, "true")
+			}
+			returnToChanges := func(want string) {
+				b.click(`[data-task-list-row=third]`)
+				b.waitFor("restored Changes", `String(sidebarController.changesView.offsetWidth>0)`, "true")
+				if got := b.evaluate(`String(diffRequests)`); got != want {
+					t.Fatalf("Changes requests on return: got %s, want %s", got, want)
+				}
+			}
+			visitLeft()
+			returnToChanges("1") // The original request is still in flight.
+			visitLeft()
+			close(releaseChanges)
+			b.waitFor("parked diff response finished", `String(diffFinished)`, "true")
+			returnToChanges("2")
+			b.waitFor("missing diff loaded", `String(sidebarController.changesView.innerText.includes('third.go'))`, "true")
+			visitLeft()
+			returnToChanges("2") // The loaded diff is retained.
+			b.evaluate(`sidebarController.openThread();'chat'`)
 			b.evaluate(`sidebarController.openChanges();const r=document.querySelector('#desktop-project-titlebar').getBoundingClientRect();openVibelyTaskTabs.drop({task_id:'third',project_id:'p1'},r.x+20,r.y+10);'pin'`)
 			b.waitFor("promotion retains Changes", `String(openVibelyTaskTabs.hasTask('third') && sidebarController.changesView.offsetWidth>0)`, "true")
 			b.evaluate(`sidebarController.openThread();'chat'`)
