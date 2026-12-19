@@ -148,6 +148,24 @@ func TestTaskChecklistBrowser(t *testing.T) {
    check(await hover(list,b.top-2)===bottom,'direct gap entry must choose nearest bullet');
    document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));
    lower.style.marginTop='';
+   const plain=$('.chat-markdown p');
+   await hover(plain,plain.getBoundingClientRect().top+4);
+   const plainLeft=spark.style.left;
+   const quote=document.createElement('blockquote');
+   quote.style.paddingLeft='16px';
+   quote.innerHTML='<p>Review @Tab expansion</p>';
+   plain.after(quote);
+   const inner=quote.firstChild, y=inner.getBoundingClientRect().top+4;
+   for(const target of [quote,inner]) {
+     check(await hover(target,y) && spark.style.left===plainLeft,'sparkle shifted over a blockquote');
+   }
+   check(gutter===plainLeft,'list and paragraph gutters differ');
+   getSelection().setBaseAndExtent(inner.firstChild,3,inner.firstChild,9);
+   inner.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
+   check(spark.style.left===plainLeft && centeredOnSelection(),'indented selection left the gutter');
+   getSelection().removeAllRanges();
+   document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));
+   quote.remove();
  }
  const p=$('.chat-markdown p'),rect=p.getBoundingClientRect();
  log.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,clientX:rect.left-48,clientY:rect.top+6}));
