@@ -155,6 +155,17 @@
             readingPositions.set(node, {top, bottom:node.scrollHeight - node.clientHeight - top <= 2});
         }
     }
+    function restorePositions(root) {
+        for (const node of root.querySelectorAll('[data-chat-transcript]')) {
+            const position = readingPositions.get(node);
+            // A background tab stays hidden when the workspace returns. Keep its
+            // position until the pane host has laid out that tab again.
+            if (!position || !node.clientHeight) continue;
+            node.scrollTop = position.bottom ? node.scrollHeight : position.top;
+            readingPositions.delete(node);
+        }
+    }
+    window.openVibelyThreadPositions = {remember:rememberPositions, restore:restorePositions};
     function park(main) {
         const host = document.createElement('div');
         host.hidden = true;
@@ -172,12 +183,7 @@
             restore() {
                 main.append(...slot.childNodes);
                 host.remove();
-                for (const node of main.querySelectorAll('[data-chat-transcript]')) {
-                    const position = readingPositions.get(node);
-                    if (!position) continue;
-                    node.scrollTop = position.bottom ? node.scrollHeight : position.top;
-                    readingPositions.delete(node);
-                }
+                restorePositions(main);
                 window._initThreadStreaming?.();
                 main.querySelectorAll('[data-task-workspace-root]').forEach(root => root.dispatchEvent(new Event('task-pane-visibility')));
             },
