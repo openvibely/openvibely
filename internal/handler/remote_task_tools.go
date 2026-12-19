@@ -147,6 +147,23 @@ func (h *Handler) installPeerTaskTools(params streamingResponseParams, collector
 					return "", err
 				}
 			}
+			if name == "edit_task" || name == "send_to_task" {
+				key := "message"
+				if name == "edit_task" {
+					key = "prompt"
+				}
+				if value, ok := fields[key]; ok {
+					var text string
+					if err := json.Unmarshal(value, &text); err != nil {
+						return "", err
+					}
+					text, err = h.peerWriteMentions(ctx, params.ProjectID, task.ProjectID, text)
+					if err != nil {
+						return "", err
+					}
+					fields[key], _ = json.Marshal(text)
+				}
+			}
 			forwarded, err := json.Marshal(fields)
 			if err != nil {
 				return "", err

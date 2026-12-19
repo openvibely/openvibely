@@ -77,6 +77,16 @@ func Readable(s string) string {
 	return b.String()
 }
 
+// A tool message may quote the exact task marker it received from Prompt.
+var promptMarker = regexp.MustCompile(`\[Task: ([^\[\]\r\n]{1,256}), task_id=((?:r-[0-9a-f]{16}-)?[0-9a-f]{32})\]`)
+
+func LinksFromPrompt(text string) string {
+	if !strings.Contains(text, "[Task: ") {
+		return text
+	}
+	return promptMarker.ReplaceAllString(text, "[$1](ov://task/$2)")
+}
+
 // Prompt is only used on the model-facing copy. Keep the link in storage.
 func Prompt(s string) string { return PromptWithResolver(s, nil) }
 
