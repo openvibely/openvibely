@@ -452,6 +452,7 @@
             const style = getComputedStyle(node);
             const part = document.createElement('div');
             const hint = node.matches('textarea') && getComputedStyle(node, '::placeholder');
+            if (node.matches('.chat-input-container')) part.dataset.previewComposer = '';
             if (hint) part.textContent = node.placeholder;
             else if (node instanceof SVGSVGElement) part.appendChild(paneIcon(node));
             else if (!node.matches('.chat-input-container, .chat-send-button')) part.textContent = node.textContent.trim();
@@ -746,6 +747,40 @@
         detail.shouldSwap = true;
         setTimeout(() => target.remove(), 0);
     }
+    function mountCachedPage(main, entry, preview, detail) {
+        restoringEntry = entry;
+        try {
+            htmx.swap(main, entry.html, { swapStyle: 'innerHTML', settleDelay: 0 }, { eventInfo: preview });
+            const messages = transcript(main)?.querySelector('[data-chat-transcript][data-transcript-hydrating]');
+            if (entry.preview && messages) {
+                pending.preview = entry.preview;
+                if (holdRefreshPreview(messages, detail.xhr, entry.preview, true)) return previewPaint();
+            }
+        } finally {
+            restoringEntry = null;
+        }
+    }
+    function focusStepComposer(main, event) {
+        const input = main.querySelector('#task-thread-form [name="message"]');
+        if (!input || input.disabled || input.readOnly || !(input.mentionEditor || input).getClientRects().length) return;
+        event.preventDefault();
+        if (event.type === 'keydown') {
+            // The original key targeted the body. Insert it once into the
+            // restored draft, using the same input path as ordinary edits.
+            input.setRangeText(event.key, input.value.length, input.value.length, 'end');
+            input.dispatchEvent(new InputEvent('input', {bubbles:true, inputType:'insertText', data:event.key}));
+        }
+        if (input.mentionEditor) window.ovTaskMentions.focus(input, input.value.length);
+        else input.focus({preventScroll:true});
+    }
+    document.addEventListener('keydown', event => {
+        if (event.target !== document.body || event.defaultPrevented || event.isComposing ||
+            event.ctrlKey || event.metaKey || event.altKey || event.key.length !== 1) return;
+        pending?.restoreStep?.(event);
+    }, true);
+    document.addEventListener('pointerdown', event => {
+        if (event.button === 0) pending?.restoreStep?.(event);
+    }, true);
     let lastStep = -Infinity;
     window.showCachedThreadNavigation = function (detail) {
         if (detail.requestConfig?.verb !== 'get') return;
@@ -777,34 +812,39 @@
         activeURL = url;
         entries.delete(id);
         entries.set(id, entry);
-        restoringEntry = entry;
-        try {
-            // During a keyboard burst only the destination needs a live page.
-            // Clean up the outgoing HTMX page once. Subsequent frames contain
-            // no bindings, scripts or inputs and can be replaced directly.
-            const snapshot = entry.preview;
-            if (rapid && !host && snapshot?.frame && snapshot.windowHeight === window.innerHeight &&
-                Math.abs(main.getBoundingClientRect().width - snapshot.slotWidth) <= 1) {
-                if (!main.querySelector(':scope > [data-task-pane-preview]')) {
-                    htmx.swap(main, '', { swapStyle: 'innerHTML', settleDelay: 0 }, { eventInfo: preview });
+        // Only the destination needs a live page. Intermediate frames have no
+        // HTMX bindings, so clean up the outgoing page just once per burst.
+        const snapshot = entry.preview;
+        if (rapid && !host && snapshot?.frame && snapshot.windowHeight === window.innerHeight &&
+            Math.abs(main.getBoundingClientRect().width - snapshot.slotWidth) <= 1) {
+            if (!main.querySelector(':scope > [data-task-pane-preview]')) {
+                htmx.swap(main, '', { swapStyle: 'innerHTML', settleDelay: 0 }, { eventInfo: preview });
+            }
+            const frame = mountFrame(main, snapshot);
+            const style = getComputedStyle(main);
+            frame.style.marginLeft = '-' + style.paddingLeft;
+            frame.style.marginRight = '-' + style.paddingRight;
+            const request = pending;
+            request.stepFrame = snapshot;
+            request.restoreStep = event => {
+                if (pending !== request || request.superseded || !frame.isConnected) return;
+                if (event?.type === 'pointerdown') {
+                    const box = frame.querySelector('[data-preview-composer]')?.getBoundingClientRect();
+                    if (!box || !main.contains(event.target) || event.clientX < box.left || event.clientX > box.right ||
+                        event.clientY < box.top || event.clientY > box.bottom) return;
                 }
-                const frame = mountFrame(main, snapshot);
-                // Main snapshots use the outer bounds, including page padding.
-                const style = getComputedStyle(main);
-                frame.style.marginLeft = '-' + style.paddingLeft;
-                frame.style.marginRight = '-' + style.paddingRight;
-                pending.stepFrame = snapshot;
-                detail.previewPaint = new Promise(resolve => setTimeout(resolve, 110));
-                return true;
-            }
-            htmx.swap(main, entry.html, { swapStyle: 'innerHTML', settleDelay: 0 }, { eventInfo: preview });
-            const messages = transcript(main)?.querySelector('[data-chat-transcript][data-transcript-hydrating]');
-            if (entry.preview && messages) {
-                pending.preview = entry.preview;
-                if (holdRefreshPreview(messages, detail.xhr, entry.preview, true)) detail.previewPaint = previewPaint();
-            }
-        } finally {
-            restoringEntry = null;
+                request.restoreStep = request.stepFrame = null;
+                const paint = mountCachedPage(main, entry, preview, detail);
+                if (event) focusStepComposer(main, event);
+                return paint;
+            };
+            // Fast replies can go straight to the live page. A slow reply must
+            // not keep the composer inert after the keyboard burst ends.
+            detail.previewPaint = new Promise(resolve => setTimeout(() => {
+                resolve(detail.xhr.readyState === 4 ? undefined : request.restoreStep?.());
+            }, 110));
+        } else {
+            detail.previewPaint = mountCachedPage(main, entry, preview, detail);
         }
         return true;
     };
@@ -914,6 +954,7 @@
             });
             composers.push({
                 form: live,
+                focusedEditor: live.querySelector('[name=message]:focus, .ov-mention-editor:focus'),
                 regions: ['pending-thread-inputs', id + '-primary-action'].map(regionID => ({
                     id: regionID, html: form.querySelector('#' + regionID)?.outerHTML
                 })),
@@ -1063,6 +1104,11 @@
             composerRefreshes.delete(event.detail.xhr);
             composers.forEach(update => {
                 if (!update.form.isConnected) return;
+                // WebKit can blur the editor when HTMX temporarily detaches
+                // the preserved form. Never steal focus from another control.
+                if (update.focusedEditor && document.activeElement === document.body) {
+                    update.focusedEditor.focus({preventScroll:true});
+                }
                 const handoff = update.form.querySelector('[data-task-server-switch]');
                 if (handoff) handoff._followingMove = false;
                 update.regions.forEach(region => {

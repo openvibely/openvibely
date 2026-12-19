@@ -73,6 +73,13 @@ func runThreadSendNavigation(t *testing.T, script string) {
 		fragment := fmt.Sprintf(`<div id="task-thread-view" data-task-thread-view data-project-id="p" data-task-id="%s" data-task-status="%s" data-version="%d"><div id="task-thread-messages" data-chat-transcript><div data-execution-pair data-exec-id="run-%s">Task %s</div></div><form id="task-thread-form" hx-post="/tasks/%s/thread?project_id=p" hx-target="#task-thread-messages" hx-swap="beforeend"><input name="message" value="send"><button id="task-thread-form-primary-action">Send</button></form></div>`, task, status, revision.Add(1), task, task, task)
 		w.Header().Set("Content-Type", "text/html")
 		if r.Header.Get("HX-Request") == "true" {
+			if task == "slow" && r.Header.Get("X-OpenVibely-Thread-Refresh") == "true" {
+				select {
+				case <-release:
+				case <-r.Context().Done():
+					return
+				}
+			}
 			if task == "b" || task == "a" {
 				time.Sleep(120 * time.Millisecond)
 			}
@@ -265,6 +272,41 @@ func TestBrowserFunctional_RapidTaskSteps(t *testing.T) {
  assert(document.activeElement.name==='message','composer unavailable');
  await report('pass');
  `)
+}
+
+func TestBrowserFunctional_RapidStepComposer(t *testing.T) {
+	for _, mode := range []string{"pause", "typing", "click"} {
+		t.Run(mode, func(t *testing.T) {
+			runThreadSendNavigation(t, `
+ const mode='`+mode+`';
+ document.querySelector('main').style.height='350px';
+ await nav('slow');
+ root().querySelector('form').className='chat-input-container';
+ root().querySelector('[data-chat-transcript]').style.height='120px';
+ root().querySelector('[data-execution-pair]').innerHTML='<div data-raw-content="source">Saved answer</div>';
+ const box=root().querySelector('form').getBoundingClientRect();
+ await nav('other');
+ const step=id=>openVibelyNavigate('/tasks/'+id,null,null,false,{taskStep:true});
+ const first=step('b').catch(e=>e.name);
+ const last=step('slow');
+ assert(document.querySelector('[data-task-pane-preview]')?.inert && !root(),'expected inert destination');
+ if(mode==='typing'){
+  document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'X',bubbles:true,cancelable:true}));
+ }else if(mode==='click'){
+  const clientX=box.left+5,clientY=box.top+5;
+  document.elementFromPoint(clientX,clientY).dispatchEvent(new PointerEvent('pointerdown',{clientX,clientY,bubbles:true,cancelable:true}));
+ }else await new Promise(resolve=>setTimeout(resolve,170));
+ const input=root()?.querySelector('[name=message]');
+ assert(input && root().dataset.taskId==='slow','composer still inert before response');
+ if(mode!=='pause')assert(document.activeElement===input,'composer did not receive focus');
+ assert(input.value===(mode==='typing'?'sendX':'send'),'first key or existing draft lost');
+ input.value+=' more';const draft=input.value;
+ await fetch('/release');await last;
+ assert(await first==='AbortError' && input.isConnected && input.value===draft,'refresh replaced draft');
+ if(mode!=='pause')assert(document.activeElement===input,'refresh lost focus');
+ await report('pass');`)
+		})
+	}
 }
 
 func TestBrowserFunctional_SupersededCachedRefreshCannotSwap(t *testing.T) {
