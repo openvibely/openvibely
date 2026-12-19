@@ -403,18 +403,48 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
     }catch(_){window.showToast?.('Could not copy to clipboard','error');}
    }
   });
+  let pendingBranches=null, branchLoadFailed=false;
+  picker.addEventListener('keydown',function(event){
+   if(field!=='merge_target_branch' || event.key!=='Enter' || event.isComposing || event.keyCode===229) return;
+   // After a failed load, require explicit focus on Default branch before accepting Enter.
+   if(pendingBranches || (branchLoadFailed && event.target===search)) event.preventDefault();
+  },{capture:true,signal:requests.signal});
   async function refreshBranches(row){
+   branchLoadFailed=false;
+   const request=pendingBranches={};
    var group=picker.querySelector('[data-options="merge_target_branch"]');
    group.replaceChildren(group.firstElementChild);
    try {
     var response=await fetch('/api/tasks/git-branches?project_id='+encodeURIComponent(destination?.value||projectID),{signal:requests.signal});
     if(!response.ok) throw new Error();
     var branches=await response.json();
-    if(current!==row||!pickerOpen()) return;
+    if(pendingBranches!==request||current!==row||!pickerOpen()) return;
     var source=root.querySelector('[data-worktree-branch]')?.textContent;
-    branches.filter(branch=>branch!==source).forEach(function(branch){var item=group.firstElementChild.cloneNode(false);item.dataset.value=branch;item.textContent=branch;item.setAttribute('aria-pressed',String(branch===row.dataset.value));group.appendChild(item);});
+    branches.filter(branch=>branch!==source).forEach(function(branch){
+     var item=document.createElement('button');
+     item.type='button';
+     item.className='ov-menu-option w-full';
+     item.dataset.value=branch;
+     item.textContent=branch;
+     item.setAttribute('aria-pressed',String(branch===row.dataset.value));
+     group.appendChild(item);
+    });
     search.dispatchEvent(new Event('input'));
-   }catch(_){if(current===row) picker.querySelector('[data-property-error]').textContent='Could not load local branches.';}
+    if(row.dataset.value && !search.value.trim() && document.activeElement===search){
+     const saved=group.querySelector('button[aria-pressed="true"]:not([hidden])');
+     if(saved){
+      saved.focus({preventScroll:true});
+      search.focus({preventScroll:true});
+     }
+    }
+   }catch(_){
+    if(pendingBranches===request && current===row && pickerOpen()){
+     branchLoadFailed=true;
+     picker.querySelector('[data-property-error]').textContent='Could not load local branches.';
+    }
+   }finally{
+    if(pendingBranches===request) pendingBranches=null;
+   }
   }
   function updateTagRow(value, label, badgeClass) {
    var button = root.querySelector(':is(#task-tag-picker-trigger,[id^="task-tag-picker-trigger--"])') || root.querySelector('[data-detail-property="tag"]');
