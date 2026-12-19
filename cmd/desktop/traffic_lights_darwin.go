@@ -97,6 +97,13 @@ package main
 static char ovTrafficLightsKey;
 static NSAppearanceName ovTrafficLightsAppearanceName;
 static BOOL ovTrafficLightsHidden;
+static CGFloat ovTitlebarHeight = 54.0;
+static void ovAttachTrafficLights(NSWindow *window);
+static void ovSetTitlebarHeight(double height) {
+    if (height < 40.0 || height > 64.0) return;
+    ovTitlebarHeight = (CGFloat)height;
+    for (NSWindow *window in NSApp.windows) ovAttachTrafficLights(window);
+}
 static void ovSetTrafficLightsHidden(int hidden) {
     ovTrafficLightsHidden = hidden != 0;
     for (NSWindow *window in NSApp.windows) {
@@ -126,8 +133,8 @@ static void ovAttachTrafficLights(NSWindow *window) {
     if (controls.superview != content) [content addSubview:controls positioned:NSWindowAbove relativeTo:nil];
     controls.hidden = ovTrafficLightsHidden;
     if (ovTrafficLightsAppearanceName) controls.appearance = [NSAppearance appearanceNamed:ovTrafficLightsAppearanceName];
-    CGFloat y = content.isFlipped ? (54 - NSHeight(controls.frame)) / 2 :
-        NSHeight(content.bounds) - (54 + NSHeight(controls.frame)) / 2;
+    CGFloat y = content.isFlipped ? (ovTitlebarHeight - NSHeight(controls.frame)) / 2 :
+        NSHeight(content.bounds) - (ovTitlebarHeight + NSHeight(controls.frame)) / 2;
     [controls setFrameOrigin:NSMakePoint(16, y)];
     [controls refresh];
 }
@@ -179,6 +186,22 @@ func registerPlatformWindowControls(app *application.App, window *application.We
 				value = 1
 			}
 			C.ovSetTrafficLightsDark(value)
+		})
+	})
+	app.Event.On("desktop:titlebar-height", func(event *application.CustomEvent) {
+		if event.Sender != "main" {
+			return
+		}
+		data, ok := event.Data.(map[string]any)
+		if !ok {
+			return
+		}
+		height, ok := data["height"].(float64)
+		if !ok {
+			return
+		}
+		application.InvokeAsync(func() {
+			C.ovSetTitlebarHeight(C.double(height))
 		})
 	})
 }

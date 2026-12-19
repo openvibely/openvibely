@@ -102,9 +102,9 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
  @media (min-width: 1024px) {
   html[data-openvibely-runtime="web"] { --project-titlebar-height: 54px; }
   [data-openvibely-runtime="web"] #desktop-project-titlebar { display: flex; }
-  [data-openvibely-runtime="web"] body > .drawer { height: calc(100% - 54px); }
-  [data-openvibely-runtime="web"] #sidebar { height: calc(100dvh - 54px); }
-  [data-openvibely-runtime="web"] .drawer-side { height: calc(100dvh - 54px); }
+  [data-openvibely-runtime="web"] body > .drawer { height: calc(100% - var(--project-titlebar-height)); }
+  [data-openvibely-runtime="web"] #sidebar { height: calc(100dvh - var(--project-titlebar-height)); }
+  [data-openvibely-runtime="web"] .drawer-side { height: calc(100dvh - var(--project-titlebar-height)); }
   [data-openvibely-runtime="web"] .sidebar-header { display: none; }
  }
 
