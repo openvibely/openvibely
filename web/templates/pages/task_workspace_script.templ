@@ -593,9 +593,9 @@ templ TaskWorkspaceScript() {
             updateClock();
         });
         var needsThread, pendingStatus;
-        function refreshThread(status) {
-            if (!status) needsThread = true;
-            else pendingStatus = status;
+        function refreshThread(status, metadataChanged) {
+            if (!status || metadataChanged) needsThread = true;
+            if (status) pendingStatus = status;
             if (!taskID || !root.isConnected || refreshTimer) return;
             refreshTimer = setTimeout(function() {
                 refreshTimer = null;
@@ -604,7 +604,9 @@ templ TaskWorkspaceScript() {
                 var covered = !needsThread && view && ['running','queued'].includes(pendingStatus) &&
                     (view._pendingStart || view.dataset.taskStatus === pendingStatus);
                 needsThread = false;
-                if (!covered && root.isConnected) window.reconcileTaskThreadState?.(taskID);
+                var statusHint = pendingStatus;
+                pendingStatus = null;
+                if (!covered && root.isConnected) window.reconcileTaskThreadState?.(taskID, statusHint);
             }, 60);
         }
         var previousTask;
@@ -618,7 +620,7 @@ templ TaskWorkspaceScript() {
                     (metrics && (metrics.querySelector('[data-detail-property="agent_id"]')?.dataset.value !== (task.model_id || '') ||
                     metrics.querySelector('[data-detail-property="agent_definition_id"]')?.dataset.value !== (task.agent_id || ''))));
             root.dispatchEvent(new CustomEvent('task-inspector-changed', {detail:task}));
-            if (changed) refreshThread();
+            if (changed) refreshThread(task.status, true);
             else if ((previous ? previous.status : view?.dataset.taskStatus) !== task.status) refreshThread(task.status);
             root.dispatchEvent(new CustomEvent('task-live-status', {detail:{type:'task_status_changed',task_id:taskID,status:task.status}}));
         }
