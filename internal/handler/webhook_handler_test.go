@@ -261,6 +261,113 @@ func TestWebhookInbound_CreatesOneActiveTask(t *testing.T) {
 	}
 }
 
+func TestBuildWebhookTaskTitle_NormalizesWhitespace(t *testing.T) {
+	tests := []struct {
+		name, endpointName, template, eventType, summary, want string
+	}{
+		{"missing both fields", "Ops", "{{event_type}} {{summary}}", "", "", "Ops"},
+		{"event only", "Ops", "{{event_type}} {{summary}}", "alert", "", "alert"},
+		{"summary only", "Ops", "{{event_type}} {{summary}}", "", "CPU high", "CPU high"},
+		{"whitespace fields", "Ops", "{{event_type}} {{summary}}", " \t", "\n\t ", "Ops"},
+		{"whitespace template", "Ops", " \t\n", "", "", "Ops"},
+		{"default whitespace fields", "Ops", "", "\t ", " \n", "Ops"},
+		{"default event only", "Ops", "", " alert ", "\t", "Ops: alert"},
+		{"default summary only", "Ops", "", "\t", " CPU  high ", "Ops: CPU  high"},
+		{"unnamed fallback", "", "{{event_type}} {{summary}}", "\t", " ", "Webhook"},
+		{"whitespace name fallback", " \t", "{{name}}", "", "", "Webhook"},
+		{"interior spacing", "Ops", " \t{{event_type}}  \t {{summary}}\n", "alert", "CPU  high", "alert  \t CPU  high"},
+		{"field spacing preserved in template", "Ops", "{{event_type}} {{summary}}", " alert ", " CPU  high ", "alert   CPU  high"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			endpoint := &models.WebhookEndpoint{Name: tt.endpointName, TitleTemplate: tt.template}
+			if got := buildWebhookTaskTitle(endpoint, tt.eventType, tt.summary); got != tt.want {
+				t.Fatalf("title = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestWebhookInbound_NormalizesTitlesBeforeSuffixing(t *testing.T) {
+	tests := []struct {
+		name, template, payload, existingTitle string
+		wantTitles                             []string
+	}{
+		{"missing fields", "{{event_type}} {{summary}}", `{"build":42}`, "", []string{"Ops", "Ops (2)"}},
+		{"event only collides", "{{event_type}} {{summary}}", `{"event_type":"alert"}`, "alert", []string{"alert (2)"}},
+		{"summary only", "{{event_type}} {{summary}}", `{"summary":"CPU high"}`, "", []string{"CPU high"}},
+		{"whitespace fields", "{{event_type}} {{summary}}", `{"event_type":" \t","summary":"\t  "}`, "", []string{"Ops", "Ops (2)"}},
+		{"default whitespace fields", "", `{"event_type":" \t","summary":"\t  "}`, "", []string{"Ops"}},
+		{"interior spacing", "{{event_type}}  \t {{summary}}", `{"event_type":"alert","summary":"CPU  high"}`, "", []string{"alert  \t CPU  high"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			wtc := newWebhookTestContext(t)
+			ctx := context.Background()
+			project := wtc.CreateProject().WithName("WH Titles").Build()
+			endpoint := wtc.createEndpoint(t, project.ID, "Ops", true)
+			endpoint.TitleTemplate = tt.template
+			endpoint.PromptTemplate = "Event: {{event_type}}; Summary: {{summary}}"
+			if err := wtc.webhookRepo.Update(ctx, endpoint); err != nil {
+				t.Fatalf("update endpoint: %v", err)
+			}
+			if tt.existingTitle != "" {
+				task := &models.Task{ProjectID: project.ID, Title: tt.existingTitle, Category: models.CategoryActive, Status: models.StatusPending, Priority: 2}
+				if err := wtc.taskRepo.Create(ctx, task); err != nil {
+					t.Fatalf("create existing task: %v", err)
+				}
+			}
+			for _, want := range tt.wantTitles {
+				rec := wtc.jsonRequest(http.MethodPost, "/webhooks/inbound/"+endpoint.PathToken, tt.payload,
+					map[string]string{"X-Webhook-Secret": endpoint.Secret})
+				if rec.Code != http.StatusAccepted {
+					t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+				}
+				var response struct {
+					TaskID string `json:"task_id"`
+					Title  string `json:"title"`
+				}
+				if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+					t.Fatal(err)
+				}
+				if response.Title != want {
+					t.Fatalf("response title = %q, want %q", response.Title, want)
+				}
+				tasks, err := wtc.taskRepo.ListByProject(ctx, project.ID, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				found := false
+				for _, task := range tasks {
+					if task.ID != response.TaskID {
+						continue
+					}
+					found = true
+					if task.Title != want {
+						t.Errorf("saved title = %q, want %q", task.Title, want)
+					}
+					var payload map[string]interface{}
+					if err := json.Unmarshal([]byte(tt.payload), &payload); err != nil {
+						t.Fatal(err)
+					}
+					wantPrompt := "Event: " + extractStringField(payload, "event_type") + "; Summary: " + extractStringField(payload, "summary") + "\n\n"
+					pretty, err := json.MarshalIndent(json.RawMessage(tt.payload), "", "  ")
+					if err != nil {
+						t.Fatal(err)
+					}
+					wantPrompt += "--- Webhook Payload (Raw JSON) ---\n```json\n" + string(pretty) + "\n```\n"
+					if task.Prompt != wantPrompt {
+						t.Errorf("prompt = %q, want %q", task.Prompt, wantPrompt)
+					}
+				}
+				if !found {
+					t.Fatal("response task was not persisted")
+				}
+			}
+		})
+	}
+}
+
 func TestBuildWebhookTaskTitleTruncatesAtUTF8Boundary(t *testing.T) {
 	tests := []struct {
 		name    string
