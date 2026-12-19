@@ -345,20 +345,20 @@
     function reveal(node, range, selectedText) {
         const root = node?.closest(threadSelector);
         const host = root?.querySelector('ov-task-checklist');
-        if (!host || !node.closest('.chat-bubble-assistant-msg .chat-markdown')) return close();
+        const markdown = node?.closest('.chat-bubble-assistant-msg .chat-markdown');
+        if (!host || !markdown) return close();
         if (hovered?.node === node && !range && !hovered.range) return;
         if (moving(host.nextElementSibling)) return close();
-        // Use the hover gutter even when the selection starts mid-line or inside bold text.
-        const block = node.getBoundingClientRect();
         // Center the 24px button on the first text line in either state.
         const text = range || document.createRange();
         if (!range) text.selectNodeContents(node);
         const bounds = root.querySelector(messagesSelector).getBoundingClientRect();
-        const rect = range ? range.getBoundingClientRect() : block;
+        const rect = (range || node).getBoundingClientRect();
         if (rect.bottom < bounds.top || rect.top > bounds.bottom) return close();
         const line = text.getClientRects()[0] || rect;
         hovered = {node, range, selectedText, host};
-        const left = block.left - (node.matches('li') ? 54 : 34);
+        // Keep the 24px button 10px outside the message, even for indented content.
+        const left = markdown.getBoundingClientRect().left - 34;
         spark.style.left = Math.max(bounds.left, left) + 'px';
         const top = left < bounds.left ? line.top - 25 : line.top + (line.height - 24) / 2;
         spark.style.top = Math.max(bounds.top, Math.min(bounds.bottom-24, top)) + 'px';
