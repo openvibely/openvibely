@@ -66,6 +66,23 @@ func TestPeerTaskTools(t *testing.T) {
 	require.Equal(t, pending, moved.Task.Prompt)
 	require.Equal(t, "@Remote task", taskmention.Prompt(pending))
 	require.Equal(t, "@Remote task", h.mentionRenderer(ctx, local.ID)(pending))
+	handlers := h.chatActionHandlers(streamingResponseParams{ProjectID: local.ID, IsTaskFollowup: true, TaskID: here.ID}, nil, models.ChatModeOrchestrate, chatcontrol.SurfaceWeb)
+	call := func(name, body string) string {
+		t.Helper()
+		out, err := handlers[name](ctx, json.RawMessage(body))
+		require.NoError(t, err, name)
+		return out
+	}
+	localModel := createAgent(t, h.llmConfigRepo)
+	createExec(t, h, here.ID, localModel.ID, func(x *models.Execution) {
+		x.IsFollowup = true
+		x.Status = models.ExecCompleted
+		x.PromptSent = "Review " + moved.Executions[0].Execution.PromptSent
+	})
+	localThread := `{"task_id":"` + here.ID + `"}`
+	offline := call("view_task_thread", localThread)
+	require.Contains(t, offline, "Review @Remote task")
+	require.NotContains(t, offline, there.ID)
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Oldmac"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}))
 	require.Equal(t, 200, rec.Code, rec.Body.String())
@@ -77,6 +94,7 @@ func TestPeerTaskTools(t *testing.T) {
 	t.Run("history transferred offline recovers after connecting", func(t *testing.T) {
 		render := h.mentionRenderer(ctx, local.ID)
 		want := "[Task: Remote task, task_id=" + id + "]"
+		require.Contains(t, call("view_task_thread", localThread), "Review "+want)
 		require.Equal(t, want, render(moved.Task.Prompt))
 		saved, err := h.canonicalTaskMentions(ctx, local.ID, moved.Task.Prompt)
 		require.NoError(t, err)
@@ -126,13 +144,6 @@ func TestPeerTaskTools(t *testing.T) {
 	require.Contains(t, taskmention.Prompt(stored), "task_id="+id)
 	_, err = h.canonicalTaskMentions(ctx, local.ID, taskmention.Link("bad", wrong))
 	require.Error(t, err)
-	handlers := h.chatActionHandlers(streamingResponseParams{ProjectID: local.ID, IsTaskFollowup: true, TaskID: here.ID}, nil, models.ChatModeOrchestrate, chatcontrol.SurfaceWeb)
-	call := func(name, body string) string {
-		t.Helper()
-		out, err := handlers[name](ctx, json.RawMessage(body))
-		require.NoError(t, err, name)
-		return out
-	}
 	denied := models.WithPrincipal(ctx, models.Principal{UserID: "no-project-access"})
 	_, err = handlers["list_tasks"](denied, json.RawMessage(`{}`))
 	require.Error(t, err)

@@ -3742,7 +3742,7 @@ func (h *Handler) executeViewTaskThreadRequest(ctx context.Context, params strea
 	if err != nil {
 		return "", err
 	}
-	return h.readTaskThread(ctx, task, req, nil)
+	return h.readTaskThread(ctx, task, req, h.mentionRenderer(ctx, task.ProjectID))
 }
 
 func (h *Handler) readTaskThread(ctx context.Context, task *models.Task, req service.ViewThreadRequest, render func(string) string) (string, error) {
