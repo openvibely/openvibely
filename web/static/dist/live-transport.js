@@ -463,7 +463,7 @@
     var connectionRetry = window.openVibelyRetry(connect, {initialDelay:250, jitter:250});
     // The connection owns these requests. Unlike subscriptions they are never
     // reissued when a connection is lost, even if the reply never arrived.
-    let uiCommands = false, gitActions = false, initialConnection;
+    let uiCommands = false, gitProperties = false, gitActions = false, initialConnection;
     const uiPending = new Map();
     function uiReady() { return connected && uiCommands && socket?.readyState === WebSocket.OPEN; }
     function uiFields(params) {
@@ -510,6 +510,7 @@
             });
             await initialConnection;
         }
+        if (mode === 'property' && !gitProperties && ['git_auto_action','git_auto_trigger','merge_target_branch'].includes(options.body.get('field'))) return fetch(path, options);
         if (mode.startsWith('git_')) {
             // Never replay a write on a different transport after a disconnect.
             if (gitActions && !uiReady()) throw Error('Connection interrupted. Reconnect and try again.');
@@ -749,6 +750,7 @@
             if (frame.event === 'ui_result') { uiPending.get(frame.id)?.(frame.data); return; }
             if (frame.event === 'ready') {
                 uiCommands = frame.data?.ui_commands === '1';
+                gitProperties = frame.data?.git_properties === '1';
                 gitActions = frame.data?.git_actions === '1';
                 window.openVibelyLive.executionDiscovery = frame.data?.execution_discovery === '1';
                 window.openVibelyLive.executionInputs = frame.data?.execution_inputs === '1';

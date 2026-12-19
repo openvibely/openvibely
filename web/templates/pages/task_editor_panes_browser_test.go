@@ -14,7 +14,7 @@ func TestBrowserFunctional_TaskEditorPaneIsolation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, `<!doctype html><body><script>window.saves=[];window.fetch=(url,options)=>new Promise((resolve,reject)=>{saves.push({url,options,resolve});options.signal.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')));});</script>`)
+		fmt.Fprint(w, `<!doctype html><body><script>window.saves=[];window.fetch=(url,options)=>new Promise((resolve,reject)=>{saves.push({url,options,resolve,reject});options.signal?.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')));});</script>`)
 		ctx := components.WithTaskPane(r.Context())
 		for _, id := range []string{"left", "right"} {
 			task := &models.Task{ID: id, ProjectID: "project-" + id, Prompt: "prompt-" + id}
@@ -54,5 +54,22 @@ func TestBrowserFunctional_TaskEditorPaneIsolation(t *testing.T) {
 		b.waitFor("right editor accepts its response after neighbor closes", `String(right.querySelector('[data-workspace-role=task-prompt-panel] [data-detail-editor]').dataset.value==='accepted-right' && !right.querySelector('dialog').open && !right.querySelector('[data-editor-error]').textContent)`, "true")
 		b.evaluate(`right.querySelector('[data-detail-property="git_auto_action"]').click();right.querySelector('[data-options="git_auto_action"] [data-value="merge"]').click();'saving auto-merge'`)
 		b.waitFor("auto-merge save keeps the right pane context", `String(saves.length===3 && saves[2].url===saves[1].url && saves[2].options.body.get('field')==='git_auto_action' && saves[2].options.headers['X-Task-Pane']==='1')`, "true")
+		b.evaluate(`window.pick=(field,value)=>{
+   right.querySelector('[data-detail-property="'+field+'"]').click();
+   right.querySelector('[data-options="'+field+'"] [data-value="'+value+'"]').click();
+  };
+  pick('priority','1');pick('priority','4');pick('git_auto_action','create_pr');'changed'`)
+		b.waitFor("another dropdown saves while Git is pending", `String(saves.length===4 && saves[3].options.body.get('field')==='priority' && saves[3].options.body.get('value')==='4')`, "true")
+		b.evaluate(`saves[2].resolve(new Response(null,{status:200})); 'released'`)
+		b.waitFor("newer selection saves after the older one", `saves[4]?.options.body.get('value') || ''`, "create_pr")
+		b.waitFor("late response preserves newer selection", `right.querySelector('[data-detail-property="git_auto_action"]').dataset.value`, "create_pr")
+		b.evaluate(`right.dispatchEvent(new CustomEvent('task-inspector-changed',{detail:{priority:2,git_auto_action:'merge'}}));'remote'`)
+		b.waitFor("unrelated event preserves pending priority", `right.querySelector('[data-detail-property="priority"]').dataset.value`, "4")
+		b.evaluate(`saves[3].reject(new Error('offline'));saves[4].resolve(new Response(null,{status:200}));'settled'`)
+		b.waitFor("connection loss restores latest server value", `right.querySelector('[data-detail-property="priority"]').dataset.value`, "2")
+		b.evaluate(`pick('priority','3');right.dispatchEvent(new CustomEvent('htmx:beforeCleanupElement',{detail:{elt:right}}));right.remove();'closed'`)
+		b.waitFor("save survives closing its task during debounce", `String(saves.length===6 && saves[5].url===saves[1].url && saves[5].options.body.get('value')==='3')`, "true")
+		b.evaluate(`saves[5].resolve(new Response(null,{status:200}));'done'`)
+
 	})
 }

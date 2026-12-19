@@ -727,6 +727,8 @@ func TestLiveWebSocketBrowserInspectorRemoteEdits(t *testing.T) {
 	b := events.NewBroadcaster()
 	stores := teststores.New(t, teststores.WithBroadcaster(b))
 	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: b})
+	env.Handler.SetAgentRepo(stores.Agents)
+	agent := createRichTaskUIAgent(t, stores.Agents, "Inspector runner")
 	task := createTask(t, env.Handler, "default", "Remote inspector edits", func(tk *models.Task) { tk.Category = models.CategoryBacklog })
 	path := "/tasks/" + task.ID
 	// Use a separate HTTP client so the browser only sees the task feed.
@@ -745,7 +747,24 @@ func TestLiveWebSocketBrowserInspectorRemoteEdits(t *testing.T) {
   const priority=document.querySelector('[data-detail-property="priority"]');
   priority.click();
   document.querySelector('[data-options="priority"] button[data-value="4"]').click();
-  await wait(()=>priority.dataset.value==='4');
+  if(priority.dataset.value!=='4')throw Error('priority did not change immediately');
+  const chooseProperty=(field,value)=>{
+   const row=document.querySelector('[data-detail-property="'+field+'"]');
+   row.click();
+   const option=document.querySelector('[data-options="'+field+'"] button[data-value="'+value+'"]');
+   if(!option)throw Error('missing '+field+' option '+value);
+   option.click();
+   if(row.dataset.value!==value)throw Error('delayed '+field);
+  };
+  chooseProperty('agent_definition_id','` + agent.ID + `');
+  chooseProperty('category','active');
+  chooseProperty('git_auto_action','merge');
+  chooseProperty('git_auto_trigger','goal_achieved');
+  const feed=()=>window.openVibelyTasks.tasks.get(document.getElementById('task-detail-content').dataset.taskId);
+  await wait(()=>feed()?.agent_id==='` + agent.ID + `' && feed().category==='active');
+  await wait(()=>feed()?.priority===4&&feed().git_auto_trigger==='goal_achieved'&&feed().git_auto_action==='merge');
+  chooseProperty('git_auto_trigger','completion');chooseProperty('git_auto_action','off');
+  await wait(()=>feed()?.git_auto_action==='off'&&feed().git_auto_trigger==='completion');
   prompt.click(); text.value='unsaved draft';
   await edit('prompt','Remote prompt');
   await wait(()=>prompt.dataset.value==='Remote prompt');

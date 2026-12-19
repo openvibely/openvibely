@@ -26,6 +26,9 @@ func (h *Handler) UpdateTaskDetailProperty(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	if c.Get("liveUI") == true {
+		return c.NoContent(http.StatusOK)
+	}
 	switch field {
 	case "git_auto_action", "git_auto_trigger", "merge_target_branch", "auto_merge", "auto_merge_on_goal_achieved":
 		return render(c, http.StatusOK, pages.TaskAutoMergePanel(task))

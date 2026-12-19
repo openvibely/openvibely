@@ -63,6 +63,25 @@ func TestLiveUICommands(t *testing.T) {
 	require.Equal(t, execution.ID, client.ui(t, cmd, 200).(map[string]any)["id"])
 }
 
+func TestLiveUIGitProperties(t *testing.T) {
+	tc, server := liveTestServer(t)
+	task := createTask(t, tc.handler, "default", "Inspector Git", func(tk *models.Task) { tk.Category = models.CategoryBacklog })
+	client := dialLive(t, server.URL)
+	save := func(id, field, value string, status int) {
+		t.Helper()
+		client.ui(t, liveCommand{ID: id, Mode: "property", ProjectID: task.ProjectID, TaskID: task.ID, Fields: url.Values{"field": {field}, "value": {value}}}, status)
+	}
+	save("ui-1", "git_auto_action", "create_pr", 200)
+	save("ui-2", "git_auto_trigger", "goal_achieved", 200)
+	save("ui-3", "merge_target_branch", "release", 200)
+	save("ui-4", "git_auto_action", "invalid", 400)
+	saved, err := tc.handler.taskRepo.GetByID(t.Context(), task.ID)
+	require.NoError(t, err)
+	require.Equal(t, "create_pr", saved.GitAutoAction)
+	require.Equal(t, "goal_achieved", saved.GitAutoTrigger)
+	require.Equal(t, "release", saved.MergeTargetBranch)
+}
+
 func TestLiveUIRunCancel(t *testing.T) {
 	tc, server := liveTestServer(t)
 	model := createAgent(t, tc.handler.llmConfigRepo)

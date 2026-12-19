@@ -1187,3 +1187,35 @@ func TestTaskModelUnsupportedFallback(t *testing.T) {
 	require.Equal(t, good.ID, resolved.ID)
 	runTaskModelScenario(t, e, "/tasks/new?project_id="+p.ID, `const p=document.getElementById('task-thread-form-agent-select');await wait(()=>p?._ovModelState && !p.disabled);assert(new FormData(p.form).get('agent_id')==='`+good.ID+`','expected supported fallback, got '+p.innerText);`)
 }
+
+func TestInspectorModelSelectionInChrome(t *testing.T) {
+	h, e, repo := setupTestHandler(t)
+	e.GET("/events/ws", h.LiveWebSocket)
+	a := createAgent(t, repo)
+	b := createAgent(t, repo, func(m *models.LLMConfig) { m.Name = "Second model"; m.Model = "second" })
+	task := createTask(t, h, "default", "Immediate model", func(tk *models.Task) { tk.AgentID = &a.ID; tk.Category = models.CategoryBacklog })
+	runTaskModelScenario(t, e, "/tasks/"+task.ID+"?project_id=default", `
+ const first='`+a.ID+`',second='`+b.ID+`';
+ const picker=document.getElementById('task-thread-form-agent-select');
+ const row=document.querySelector('[data-detail-property="agent_id"]');
+ await wait(()=>picker?._ovModelState && !picker.disabled);
+ await picker._ovModelState.ready;
+ const original=window.saveTaskModel, writes=[];
+ window.saveTaskModel=(cmd,...args)=>new Promise((resolve,reject)=>writes.push({cmd,reject,accept:()=>resolve(original(cmd,...args))}));
+ const select=id=>{
+  row.click();document.querySelector('#task-property-picker [data-options="agent_id"] [data-value="'+id+'"]').click();
+  assert(picker.dataset.currentValue===id&&row.dataset.value===id&&picker.form.elements.agent_id.value===id,'model mismatch '+picker.dataset.currentValue+' '+row.dataset.value);
+ };
+ select(second);select(first);select(second);
+ await wait(()=>writes.length);
+ assert(writes.length===1&&writes[0].cmd.model_save.agent_id===second,'coalescing failed');
+ writes[0].accept();await wait(()=>!window.ovTaskPropertyEdits.size);
+ select(first);await wait(()=>writes.length===2);
+ writes[1].reject(new Error('rejected'));
+ await wait(()=>!window.ovTaskPropertyEdits.size);
+ assert(picker.dataset.currentValue===second&&row.dataset.value===second&&!picker._ovModelState.failedSave,'failed to restore saved model');
+ `)
+	saved, err := h.taskRepo.GetByID(t.Context(), task.ID)
+	require.NoError(t, err)
+	require.Equal(t, b.ID, *saved.AgentID)
+}
