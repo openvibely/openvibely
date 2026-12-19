@@ -304,16 +304,19 @@ func renderWebhookTemplate(tmpl, eventType, summary, name string) string {
 
 func buildWebhookTaskTitle(endpoint *models.WebhookEndpoint, eventType, summary string) string {
 	if endpoint.TitleTemplate != "" {
-		title := renderWebhookTemplate(endpoint.TitleTemplate, eventType, summary, endpoint.Name)
+		title := strings.TrimSpace(renderWebhookTemplate(endpoint.TitleTemplate, eventType, summary, endpoint.Name))
 		if title != "" {
 			return title
 		}
 	}
 
-	// Default title generation
+	// Default title generation. Normalize only title inputs so prompts retain
+	// the original event fields and payload.
+	eventType = strings.TrimSpace(eventType)
+	summary = strings.TrimSpace(summary)
 	parts := []string{"Webhook"}
-	if endpoint.Name != "" {
-		parts = []string{endpoint.Name}
+	if name := strings.TrimSpace(endpoint.Name); name != "" {
+		parts = []string{name}
 	}
 	if eventType != "" {
 		parts = append(parts, eventType)
