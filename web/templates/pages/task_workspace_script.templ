@@ -619,6 +619,9 @@ templ TaskWorkspaceScript() {
             else if ((previous ? previous.status : view?.dataset.taskStatus) !== task.status) refreshThread(task.status);
             root.dispatchEvent(new CustomEvent('task-live-status', {detail:{type:'task_status_changed',task_id:taskID,status:task.status}}));
         }
+        // Inspector-only edits (priority, tag, title, etc.) don't change Git state.
+        // File events and reconnects independently invalidate the summary.
+        var summaryTask;
         function applyLiveTask(task, merges) {
             if (!task || !root.isConnected || paneHidden()) return;
             pendingTitle = null;
@@ -632,7 +635,11 @@ templ TaskWorkspaceScript() {
                 window.ovChangesSplit?.syncMerged?.(changesContent);
                 clearChangesConflictControls();
             }
-            if (!merges?.some(m => m.task_id === taskID)) scheduleSummary();
+            const changed = !summaryTask || ['status','category','worktree_branch','merge_status','merge_target_branch',
+                'git_auto_action','git_auto_trigger','git_auto_error','auto_merge','auto_merge_on_goal_achieved']
+                .some(key => task[key] !== summaryTask[key]);
+            summaryTask = task;
+            if (changed && !merges?.some(m => m.task_id === taskID)) scheduleSummary();
         }
         on(root, 'task-pane-inspector', event => applyInspectorState(event.detail));
         on(window, 'live-task-state', event => applyLiveTask(event.detail.tasks[taskID], event.detail.merges));

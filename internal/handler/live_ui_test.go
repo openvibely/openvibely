@@ -100,6 +100,9 @@ func TestLiveGitActionPreferences(t *testing.T) {
 	event := reader.next(t, "watch", "git_action_changed").Data.(map[string]any)
 	require.Equal(t, task.ID, event["task_id"])
 	require.Equal(t, "abcd1234abcd1234abcd1234abcd1234", event["picker_id"])
+	prefs := event["preferences"].(map[string]any)
+	require.Equal(t, "squash", prefs["method"])
+	require.Equal(t, "main", prefs["local_branch"])
 	cmd.ID = "ui-1"
 	cmd.Mode = "git_settings"
 	cmd.Fields = nil

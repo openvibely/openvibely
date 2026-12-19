@@ -11,6 +11,18 @@ import (
 	"testing"
 )
 
+func TestBrowserFunctional_ChangesSplitActionPush(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := worktreeActionsFixtureForTask(t, "", nil, &models.Task{ID: "layer-task", ProjectID: "remote-owner", WorktreeBranch: "task/layer", MergeStatus: models.MergeStatusPending})
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/", "changes-push", func(b *composerFocusCDP) {
+		b.waitFor("ready", `String(document.querySelector('[data-changes-primary]')?.textContent==='Create PR')`, "true")
+		b.evaluate(`window.reads=[];window.openVibelyJSON=async mode=>{reads.push(mode);throw Error(mode)};
+ window.dispatchEvent(new CustomEvent('git-action-changed',{detail:{task_id:'layer-task',preferences:{mode:'pr',method:'merge',repository:'https://github.com/upstream/repo',branch:'feature'}}}));'ok'`)
+		b.waitFor("pushed branch selected without another read", `JSON.stringify([document.querySelector('[data-changes-branch]').value,reads])`, `["feature",[]]`)
+	})
+}
+
 func TestBrowserFunctional_ChangesSplitActionPreferencesAndOneClick(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	server := worktreeActionsFixtureForTask(t, "", nil, &models.Task{ID: "layer-task", ProjectID: "remote-owner", WorktreeBranch: "task/layer", MergeStatus: models.MergeStatusPending})

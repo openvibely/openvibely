@@ -104,6 +104,22 @@ frame(socket,{id,event:'retry'});sub.close();
 assert(timers.size===0,'closed subscription retained retry');
 `},
 
+		{name: "push_prompt_and_revision", script: `
+document.body.insertAdjacentHTML('beforeend','<section id="chat-page-root" data-project-id="p"><div id="chat-messages" data-window-limit="5"></div></section>');
+const socket=sockets[0];
+let prompt,state;
+const sub=openVibelyLive.live('p','',{taskState:true,promptReferences:true,listeners:{
+ chat_new_message:e=>prompt=JSON.parse(e.data).prompt_reference,
+ chat_response_done:e=>state=JSON.parse(e.data).chat_state
+}});
+frame(socket,{event:'ready'});
+const cmd=socket.sent.find(c=>c.op==='live');
+assert(cmd.chat_window===5 && cmd.prompt_references,'missing viewer scope');
+socket.sent=[];
+frame(socket,{id:cmd.id,event:'chat_new_message',data:{exec_id:'one'},prompt_reference:{id:'one'}});
+frame(socket,{id:cmd.id,event:'chat_response_done',data:{exec_id:'one'},chat_window:5,chat_state:{revision:'final'}});
+assert(prompt?.id==='one' && state?.revision==='final' && !socket.sent.length,'missing inline payload');
+`},
 		{name: "prompt_requests_use_shared_socket", script: `
 frame(sockets[0],{event:'ready'});
 const socket=sockets[0], scope={project_id:'p',task_id:'t'};
@@ -205,6 +221,11 @@ frame(socket,{event:'reconcile'});
 assert(socket.sent.length===0,'duplicate recovery request');
 frame(socket,{event:'servers_changed'});
 assert(socket.sent.length===1 && socket.sent[0].op==='refresh_tasks','server changes must still refresh');
+socket.sent=[];
+let status;
+window.addEventListener('openvibely-servers-changed', e=>status=e.detail.statuses[0].status);
+frame(socket,{event:'servers_changed',data:{board_refresh:true,statuses:[{status:'connected'}]}});
+assert(status==='connected' && !socket.sent.length,'pushed server update caused a second read');
 `},
 		{name: "thread_recovers_after_loss", script: `
 const socket=sockets[0];

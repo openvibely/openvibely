@@ -675,7 +675,12 @@
         callbacks.forEach(function (fn) { try { fn(event); } catch (error) { console.error('[live] subscriber callback', error); } });
     }
     function command(entry) {
-        return Object.assign({}, entry.command, {offset: entry.offset});
+        const cmd = Object.assign({}, entry.command, {offset: entry.offset});
+        if (cmd.task_state) {
+            const chat = document.getElementById('chat-page-root');
+            if (chat && chat.dataset.projectId === cmd.project_id) cmd.chat_window = Number(chat.querySelector('#chat-messages')?.dataset.windowLimit) || 0;
+        }
+        return cmd;
     }
     async function nativeTicket() {
         var controller = new AbortController();
@@ -775,9 +780,9 @@
                 window.dispatchEvent(new CustomEvent('live-system-update', {detail: frame.data}));
                 return;
             }
-            if (frame.event === 'servers_changed') window.dispatchEvent(new CustomEvent('openvibely-servers-changed'));
+            if (frame.event === 'servers_changed') window.dispatchEvent(new CustomEvent('openvibely-servers-changed', {detail:frame.data}));
             if (frame.event === 'reconcile' || frame.event === 'servers_changed') {
-                if (frame.event === 'servers_changed' || !window._sidebarSSE?.taskRecovery) taskState.refresh();
+                if (frame.event === 'servers_changed' ? !frame.data?.board_refresh : !window._sidebarSSE?.taskRecovery) taskState.refresh();
                 // Renew thread access after notification loss so the owner can confirm
                 // a missed deletion. Absence from the project snapshot isn't proof.
                 if (frame.event === 'reconcile') subscriptions.forEach(function (entry, id) {
@@ -846,6 +851,11 @@
                 subscriptions.delete(frame.id);
                 entry.retry.dispose();
                 entry.readyState = 2;
+            }
+            if (frame.prompt_reference) frame.data.prompt_reference = frame.prompt_reference;
+            if (frame.chat_state) {
+                frame.data.chat_state = frame.chat_state;
+                frame.data.chat_window = frame.chat_window;
             }
             notify(entry, frame.event, typeof frame.data === 'string' ? frame.data : JSON.stringify(frame.data));
         };
@@ -1008,7 +1018,7 @@
         live: function (projectID, taskID, handlers) {
             // Notification scope is independent of execution subscriptions, which
             // may stay live in the thread snapshot owner after navigation.
-            return subscribe({op: 'live', project_id: projectID, task_id: taskID || '', ...(handlers?.alertBadge ? {alert_badge:true} : {}), ...(handlers?.taskPane ? {task_pane:true, checklist:true} : {}), ...(handlers?.timing ? {timing:true} : {}), ...(handlers?.taskState ? {task_state:true, ...sortOptions} : {})}, handlers);
+            return subscribe({op: 'live', project_id: projectID, task_id: taskID || '', ...(handlers?.promptReferences ? {prompt_references:true} : {}), ...(handlers?.alertBadge ? {alert_badge:true} : {}), ...(handlers?.taskPane ? {task_pane:true, checklist:true} : {}), ...(handlers?.timing ? {timing:true} : {}), ...(handlers?.taskState ? {task_state:true, ...sortOptions} : {})}, handlers);
         }
     };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { connectionRetry.start(); }, {once: true});

@@ -6242,7 +6242,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					refreshGlobalSystemUpdateIndicators();
 					window.addEventListener('live-system-update', function(event) { handleGlobalSystemUpdateSnapshot(event.detail); });
                         window.addEventListener('live-transport-connected', function() { refreshGlobalSystemUpdateIndicators(); });
-					document.body.addEventListener('alertUpdate', refreshGlobalSystemUpdateIndicators);
 				}
 			</script>
 			<!-- Card Search Helper -->
