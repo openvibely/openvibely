@@ -301,6 +301,7 @@ templ ScheduleCalendarScript() {
    var request = {action: action};
    if (action === 'pause' || action === 'resume') request.schedule_ids = Array.from(new Set(eligibleCards(action).map(function(card) { return card.dataset.scheduleId; })));
    if (action === 'skip' || action === 'restore') request.skips = dates.size || hours.size ? selectedIntervals().filter(function(run) { return dateIntervalEligible(run, action); }) : eligibleCards(action).map(interval);
+   if ((action === 'skip' || action === 'restore') && !request.skips.length) return;
    apply(request, false);
   }, {signal: signal});
   root.addEventListener('contextmenu', function(event) {
@@ -329,7 +330,7 @@ templ ScheduleCalendarScript() {
     gesture = {day: day, pointer: event.pointerId};
    } else if (event.pointerType !== 'touch' && event.target.closest('.drop-zone')) {
     window.clearScheduleDates();
-    if (!event.metaKey && !event.ctrlKey) clearScheduleSelection();
+    if (!event.metaKey && !event.ctrlKey) clearScheduleSelection(); window.updateScheduleSelection();
     gesture = {x: event.clientX, y: event.clientY, pointer: event.pointerId, previous: new Set(selectedScheduleCards)};
    } else return;
    event.preventDefault();
