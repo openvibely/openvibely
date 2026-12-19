@@ -175,6 +175,51 @@ func installedRoot(t *testing.T, m *Manager, d Dependency) string {
 	return root
 }
 
+func TestPreflightReturnsCacheReadError(t *testing.T) {
+	m, d, downloads := installationFixture(t)
+	root := installedRoot(t, m, d)
+	marker := filepath.Join(root, ".ready")
+	// A directory makes ReadFile fail even when tests run as root.
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(marker, 0700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := m.ResolveWithInstallPrompt(context.Background(), testSkill(), []Dependency{d}, nil)
+	var pathErr *os.PathError
+	if !errors.As(err, &pathErr) || pathErr.Path != marker || downloads.Load() != 1 {
+		t.Fatalf("expected cache read error, got %v, downloads=%d", err, downloads.Load())
+	}
+}
+
+// With the cache moved aside, the gate select is the first use of Done.
+// Signal when the resolver reaches that select, before releasing or cancelling.
+type gateWaitContext struct {
+	context.Context
+	waiting chan struct{}
+}
+
+func (c gateWaitContext) Done() <-chan struct{} {
+	select {
+	case c.waiting <- struct{}{}:
+	default:
+	}
+	return c.Context.Done()
+}
+
+func (c gateWaitContext) waitForGate(t *testing.T, asked *atomic.Int32) {
+	t.Helper()
+	select {
+	case <-c.waiting:
+		if asked.Load() != 0 {
+			t.Error("preflight prompted before waiting for repair")
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("preflight did not reach the repair gate")
+	}
+}
+
 func TestPreflightWaitsForConcurrentRepair(t *testing.T) {
 	m, d, downloads := installationFixture(t)
 	root := installedRoot(t, m, d)
@@ -186,29 +231,20 @@ func TestPreflightWaitsForConcurrentRepair(t *testing.T) {
 		t.Fatal(err)
 	}
 	asked := new(atomic.Int32)
-	prompted := make(chan struct{}, 1)
 	type outcome struct {
 		results []Result
 		err     error
 	}
+	ctx := gateWaitContext{context.Background(), make(chan struct{}, 1)}
 	done := make(chan outcome, 1)
 	go func() {
-		res, err := m.ResolveWithInstallPrompt(context.Background(), testSkill(), []Dependency{d}, func(context.Context, InstallationRequest) error {
+		res, err := m.ResolveWithInstallPrompt(ctx, testSkill(), []Dependency{d}, func(context.Context, InstallationRequest) error {
 			asked.Add(1)
-			select {
-			case prompted <- struct{}{}:
-			default:
-			}
 			return errors.New("declined")
 		})
 		done <- outcome{res, err}
 	}()
-	// A fixed preflight blocks on the repair lock and never prompts, so this wait
-	// normally runs to the timeout. Without the lock, a prompt arrives during the gap.
-	select {
-	case <-prompted:
-	case <-time.After(2 * time.Second):
-	}
+	ctx.waitForGate(t, asked)
 	// Publish the replacement and release the repair lock.
 	if err := os.Rename(saved, root); err != nil {
 		t.Fatal(err)
@@ -237,14 +273,16 @@ func TestPreflightPromptsAfterFailedConcurrentRepair(t *testing.T) {
 		results []Result
 		err     error
 	}
+	ctx := gateWaitContext{context.Background(), make(chan struct{}, 1)}
 	done := make(chan outcome, 1)
 	go func() {
-		res, err := m.ResolveWithInstallPrompt(context.Background(), testSkill(), []Dependency{d}, func(context.Context, InstallationRequest) error {
+		res, err := m.ResolveWithInstallPrompt(ctx, testSkill(), []Dependency{d}, func(context.Context, InstallationRequest) error {
 			asked.Add(1)
 			return nil
 		})
 		done <- outcome{res, err}
 	}()
+	ctx.waitForGate(t, asked)
 	unlock()
 	select {
 	case out := <-done:
@@ -260,7 +298,12 @@ func TestCancelWhileWaitingForRepairDoesNotPromptOrLeakLock(t *testing.T) {
 	m, d, downloads := installationFixture(t)
 	root := installedRoot(t, m, d)
 	unlock := holdCacheLock(t, root)
-	ctx, cancel := context.WithCancel(context.Background())
+	saved := root + ".saved"
+	if err := os.Rename(root, saved); err != nil {
+		t.Fatal(err)
+	}
+	parent, cancel := context.WithCancel(context.Background())
+	ctx := gateWaitContext{parent, make(chan struct{}, 1)}
 	asked := new(atomic.Int32)
 	done := make(chan error, 1)
 	go func() {
@@ -270,6 +313,7 @@ func TestCancelWhileWaitingForRepairDoesNotPromptOrLeakLock(t *testing.T) {
 		})
 		done <- err
 	}()
+	ctx.waitForGate(t, asked)
 	cancel()
 	select {
 	case err := <-done:
@@ -281,6 +325,9 @@ func TestCancelWhileWaitingForRepairDoesNotPromptOrLeakLock(t *testing.T) {
 	}
 	// The cancelled waiter must not hold the gate: once the repair releases it, a
 	// later preflight finds the healthy cache without prompting.
+	if err := os.Rename(saved, root); err != nil {
+		t.Fatal(err)
+	}
 	unlock()
 	result, err := m.ResolveWithInstallPrompt(context.Background(), testSkill(), []Dependency{d}, nil)
 	if err != nil || result[0].Status != "cached" || downloads.Load() != 1 {
