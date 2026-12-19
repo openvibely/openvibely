@@ -40,6 +40,10 @@ func installedNow(ctx context.Context, root, executable string, args []string) (
 	}
 	defer unlock()
 	err = cachedHealth(ctx, root, executable, args)
+	// Starting a damaged executable can itself return a PathError.
+	if errors.Is(err, errHealthCheckFailed) {
+		return false, nil
+	}
 	var pathErr *os.PathError
 	if errors.As(err, &pathErr) && !errors.Is(err, os.ErrNotExist) {
 		return false, err
