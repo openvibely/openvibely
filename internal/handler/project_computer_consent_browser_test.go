@@ -92,6 +92,11 @@ func testComputerChromeConsent(t *testing.T, expanded bool) {
  // Observe the queued snapshot being applied before checking the saved destination.
  await wait(()=>q('[data-computer-login-site]').textContent.includes('Status queued before target save'));
  await wait(()=>q('[data-computer-target]').dataset.value==='computer');
+ // Reselecting the displayed value must not invalidate an incoming remote change.
+ window.queueRemoteTarget();
+ choose('computer');
+ await wait(()=>q('[data-computer-login-site]').textContent.includes('Remote target changed'));
+ if(writes.length!==2||target.dataset.value!=='worktree'||target.querySelector('[data-property-label]').textContent!=='Task worktree')throw Error('Reselection overwrote remote destination');
  finish('pass','Selected cookies across two profiles and tool destination saved');
  }catch(error){finish('fail',error.message);}
  })();</script>`
@@ -100,6 +105,7 @@ func testComputerChromeConsent(t *testing.T, expanded bool) {
  window.openVibelyLive={computer:(project,task,options,handlers)=>{
   const emit=reason=>handlers.listeners.computer_status({data:JSON.stringify({project_id:project,task_id:task,viewer_mode:options.viewer_mode,enabled:false,ready:false,held:true,handoff_kind:'request_chrome_login',handoff_reason:reason,handoff_url:'https://example.test',chrome_available:true,tool_target:'worktree'})});
   window.queueStaleComputerStatus=()=>emit('Status queued before target save');
+  window.queueRemoteTarget=()=>emit('Remote target changed');
   setTimeout(()=>{handlers.onopen?.();emit('');},0);
   return {close(){}};
  }};
