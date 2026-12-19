@@ -807,7 +807,7 @@ func testTaskMoveSend(t *testing.T, reject, auto bool) {
 	pending := filepath.Join(uploadsDir, "chat", "pending", session)
 	form := url.Values{"message": {"Continue locally"}, "server_id": {"local"}, "agent_id": {choice}, "attachment_session_id": {remoteid.ID(sid, session)}}
 	if auto {
-		form.Set("message", "Continue [myself](ov://task/"+task.ID+")")
+		form.Set("message", "Continue [myself](ov://task/"+task.ID+") with "+taskmention.Link("Sibling", remoteProject.ID+"/"+remoteid.ID(sid, sibling.ID)))
 	}
 	// A missing upload must not admit a follow-up or remove the source task.
 	rec = httptest.NewRecorder()
@@ -894,6 +894,7 @@ func testTaskMoveSend(t *testing.T, reject, auto bool) {
 		require.Equal(t, expected, replay[original.ID][0].UserContent)
 		if auto {
 			require.Contains(t, prompt[1], "[Task: Remote-first task, task_id="+task.ID+"]")
+			require.Contains(t, prompt[1], "[Task: Sibling, task_id="+remoteid.ID(sid, sibling.ID)+"]")
 		}
 	default:
 		t.Fatal("remote history missing from follow-up")
