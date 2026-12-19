@@ -487,9 +487,8 @@ templ TaskWorkspaceScript() {
             if (!changes.classList.contains('hidden')) root._taskPageAdapter?.updateDiff();
         });
         function refreshSummary() {
-            if (root.closest('[data-retained-thread]')) { timer = null; return; }
 			timer = null;
-			if (!taskID || signal.aborted || !root.isConnected) return;
+			if (!taskID || signal.aborted || !root.isConnected || paneHidden()) return;
 			if (pending) { dirty = true; return; }
 			pending = true;
 			var requestedReviews = reviewVersion, requestedTitleVersion = titleVersion, requestedMerge = changesContent._lastMerge;
@@ -528,7 +527,7 @@ templ TaskWorkspaceScript() {
 				if (dirty && !signal.aborted) { dirty = false; scheduleSummary(); }
 			});
 		}
-		function scheduleSummary() { if (!timer) timer = setTimeout(refreshSummary, 350); }
+		function scheduleSummary() { if (!timer && !paneHidden()) timer = setTimeout(refreshSummary, 350); }
 		function invalidation(event) {
 			var data = event.detail;
 			if (!data || data.task_id !== taskID) return;
@@ -621,7 +620,7 @@ templ TaskWorkspaceScript() {
             root.dispatchEvent(new CustomEvent('task-live-status', {detail:{type:'task_status_changed',task_id:taskID,status:task.status}}));
         }
         function applyLiveTask(task, merges) {
-            if (!task || !root.isConnected) return;
+            if (!task || !root.isConnected || paneHidden()) return;
             pendingTitle = null;
             titleVersion++;
             applyTitle(task.title);
@@ -729,7 +728,7 @@ templ TaskWorkspaceScript() {
             if (paneHidden()) return;
             // A parked pane discards late HTMX responses. Recover an empty Changes view even without a live reconnect.
             if (!changes.classList.contains('hidden') && !changesContent.querySelector('[data-changes-metadata]')) loadInitialChanges();
-            // Parked panes skip live-task-state. The board replaces changed task records.
+            // Hidden panes skip live-task-state. The board replaces changed task records.
             const task = window.openVibelyTasks?.tasks.get(taskID);
             if (task && task.project_id === root.dataset.projectId && task !== previousTask) applyLiveTask(task);
             if (pendingTitle) { applyTitle(pendingTitle); pendingTitle = null; }

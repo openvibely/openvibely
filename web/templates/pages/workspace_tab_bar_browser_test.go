@@ -975,6 +975,19 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
 			b.evaluate(`window.rightElapsed=startElapsed('right');'started'`)
 			b.click(`[data-task-list-row=third]`)
 			b.waitFor("sidebar with left tab hidden", ordinary, "true")
+			// A pinned tab remains in the document while hidden. Defer its board
+			// update and the debounced Git summary until the tab is selected.
+			b.evaluate(`window.leftPriority=originalPane.querySelector('[data-detail-property=priority]');
+                window.oldPriority=leftPriority.dataset.value;
+                window.leftSummaries=0;
+                window.originalJSON=window.openVibelyJSON;
+                window.openVibelyJSON=(kind,path,...args)=>{
+                    if(kind==='summary' && path.startsWith('/tasks/left/')) leftSummaries++;
+                    return originalJSON(kind,path,...args);
+                };
+                const leftUpdate={id:'left',project_id:'p1',title:'Left conversation',category:'active',status:'completed',priority:4};
+                openVibelyTasks.tasks.set('left',leftUpdate);
+                window.dispatchEvent(new CustomEvent('live-task-state',{detail:{tasks:{left:leftUpdate}}}));'updated'`)
 			if got := b.evaluateAwait(`(async()=>{
                 const times=()=>[leftElapsed.textContent,rightElapsed.textContent].join(',');
                 const before=times();
@@ -986,11 +999,15 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
 			}
 			b.click(`[data-workspace-tab="task:right"]`)
 			b.waitFor("right tab after sidebar", right, "true")
+			require.Equal(t, "true,0", b.evaluate(`[oldPriority!=='4' && leftPriority.dataset.value===oldPriority,leftSummaries].join(',')`))
 			if got := b.evaluate(`String(leftElapsed.textContent===pausedLeft && parseInt(rightElapsed.textContent)>=6)`); got != "true" {
 				t.Fatal("only the visible tab should catch up after sidebar navigation")
 			}
 			b.click(`[data-workspace-tab="task:left"]`)
 			b.waitFor("left tab selected again", tab, "true")
+			require.Equal(t, "4", b.evaluate(`leftPriority.dataset.value`))
+			b.waitFor("Git summary on return", `String(leftSummaries>0)`, "true")
+			b.evaluate(`window.openVibelyJSON=originalJSON;'restored'`)
 			if got := b.evaluate(`String(parseInt(leftElapsed.textContent)>=6)`); got != "true" {
 				t.Fatal("background tab timer did not catch up on selection")
 			}
