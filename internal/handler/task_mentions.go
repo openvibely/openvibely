@@ -131,9 +131,9 @@ func (h *Handler) resolveMentionTarget(ctx context.Context, projectID string, p 
 	}
 }
 
-// Server aliases belong to the exporting installation. Resolve each historical
-// reference once on the importing host, before replacing the source project ID.
-func (h *Handler) remapMovedMentions(ctx context.Context, destination string, snapshot *models.TaskMoveSnapshot) {
+// Aliases belong to the source installation. Resolve each reference once for
+// the reader. Only a task being moved changes ownership along with its history.
+func (h *Handler) remapThreadMentions(ctx context.Context, source, destination, movingID string) func(string) string {
 	ctx = withProjectLookups(ctx)
 	resolved := make(map[string]string)
 	resolve := func(part taskmention.Part) string {
@@ -146,12 +146,12 @@ func (h *Handler) remapMovedMentions(ctx context.Context, destination string, sn
 			if remote { // A legacy alias alone is not portable.
 				return ""
 			}
-			part.Project = snapshot.Task.ProjectID
+			part.Project = source
 		}
 		if part.Project == "" {
 			return ""
 		}
-		if id == snapshot.Task.ID && part.Project == snapshot.Task.ProjectID {
+		if id == movingID && part.Project == source {
 			return id
 		}
 		key := part.Project + "/" + id
@@ -170,7 +170,7 @@ func (h *Handler) remapMovedMentions(ctx context.Context, destination string, sn
 		resolved[key] = target
 		return target
 	}
-	rewrite := func(text string) string {
+	return func(text string) string {
 		if !strings.Contains(text, "](ov://task/") {
 			return text
 		}
@@ -187,6 +187,10 @@ func (h *Handler) remapMovedMentions(ctx context.Context, destination string, sn
 		}
 		return b.String()
 	}
+}
+
+func (h *Handler) remapMovedMentions(ctx context.Context, destination string, snapshot *models.TaskMoveSnapshot) {
+	rewrite := h.remapThreadMentions(ctx, snapshot.Task.ProjectID, destination, snapshot.Task.ID)
 	snapshot.Task.Prompt = rewrite(snapshot.Task.Prompt)
 	for i := range snapshot.Executions {
 		turn := &snapshot.Executions[i]

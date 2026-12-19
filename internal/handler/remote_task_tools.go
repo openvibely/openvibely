@@ -11,6 +11,7 @@ import (
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
+	"github.com/openvibely/openvibely/internal/taskmention"
 )
 
 // Use the same one-copy-per-machine rule as the mention picker. A connected
@@ -108,16 +109,20 @@ func (h *Handler) installPeerTaskTools(params streamingResponseParams, collector
 			if err != nil {
 				return "", err
 			}
-			scoped := params
-			scoped.ProjectID = task.ProjectID
 			switch name {
 			case "view_task_thread":
 				var req service.ViewThreadRequest
 				if err := chatcontrol.DecodeRuntimeToolInput(input, &req); err != nil {
 					return "", err
 				}
-				return h.executeViewTaskThreadRequest(ctx, scoped, req)
+				_, source, _ := remoteid.Split(task.ProjectID)
+				rewrite := h.remapThreadMentions(ctx, source, params.ProjectID, "")
+				return h.readTaskThread(ctx, task, req, func(text string) string {
+					return taskmention.Prompt(rewrite(text))
+				})
 			case "view_swarm":
+				scoped := params
+				scoped.ProjectID = task.ProjectID
 				return h.executeViewSwarmTool(ctx, scoped, input)
 			case "send_to_task":
 				if err := h.rejectStaleLifecycleSendToTask(ctx); err != nil {
