@@ -248,6 +248,9 @@ func launchNativeWindow(baseURL string, onShutdown func(), coordinator *update.C
 			commands.AddRole(role)
 			commands.FindByRole(role).SetHidden(true)
 		}
+		commands.FindByRole(application.ZoomOut).SetRole(application.NoRole).OnClick(func(*application.Context) {
+			application.InvokeAsync(zoomOutDesktopWindow)
+		})
 		// The native About role reads bundle metadata, which is absent when
 		// running the executable directly. Use our explicit app identity instead.
 		if about := menu.FindByRole(application.About); about != nil {
