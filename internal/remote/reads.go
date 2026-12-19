@@ -99,7 +99,8 @@ var readMethods = map[string]map[string]bool{
 		"GetByTaskID": true,
 	},
 	"TaskPullRequests": {
-		"GetByTaskID": true, "ListOpenByProjectID": true,
+		"GetPendingHead": true,
+		"GetByTaskID":    true, "ListOpenByProjectID": true,
 	},
 	"Tasks": {
 		"GetTaskChecklist":       true,

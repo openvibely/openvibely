@@ -255,7 +255,7 @@ func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Proj
 	if err != nil {
 		return errors.New("Could not check the linked PR.")
 	}
-	opts := OpenTaskPullRequestOptions{Base: t.MergeTargetBranch, preserveExistingBody: true}
+	opts := OpenTaskPullRequestOptions{Base: t.MergeTargetBranch, automatic: true}
 	runtime := githubIssueRuntimeOptions{GitHub: s.githubIssueRuntime, WorkerSvc: ws.gitWorker, ProjectID: p.ID, TaskRepo: ws.taskRepo, TaskID: t.ID, ExecutionID: t.GitAutoRun, AutomationRepo: s.automationRepo, ProjectRepo: ws.projectRepo}
 	runtime.GitHub = guardGitHubRuntimeProvider(runtime)
 	var req GitHubIssueActionRequest

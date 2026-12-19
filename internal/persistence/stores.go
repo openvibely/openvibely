@@ -624,6 +624,8 @@ type TaskGoalStore interface {
 
 // TaskPullRequestStore persists task pull request records.
 type TaskPullRequestStore interface {
+	GetPendingHead(ctx context.Context, taskID, repoURL, branch string) (string, error)
+	SavePendingHead(ctx context.Context, taskID, repoURL, branch, sha string) error
 	GetByTaskID(ctx context.Context, taskID string) (*models.TaskPullRequest, error)
 	ListOpenByProjectID(ctx context.Context, projectID string) ([]models.TaskPullRequest, error)
 	SetNeedsRepublish(ctx context.Context, taskID string, needsRepublish bool) error

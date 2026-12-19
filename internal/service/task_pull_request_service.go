@@ -54,7 +54,7 @@ type OpenTaskPullRequestOptions struct {
 	RequireExistingOpenPR int
 	expectedHeadSHA       string
 	// An automatic retry can discover a published PR before its local record was saved.
-	preserveExistingBody bool
+	automatic bool
 }
 
 type OpenTaskPullRequestResult struct {
@@ -440,6 +440,15 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 	if commitMessage == "" {
 		commitMessage = "Publish branch " + task.WorktreeBranch
 	}
+	// A previous push may have succeeded without a PR record. Resolve the
+	// actual push destination first, since a project can publish to a fork.
+	firstAutomaticPR := opts.automatic && existingPR == nil
+	if firstAutomaticPR {
+		opts.expectedHeadSHA, err = s.repo.GetPendingHead(ctx, task.ID, headRepo.HTMLURL, task.WorktreeBranch)
+		if err != nil {
+			return nil, fmt.Errorf("checking the last branch push: %w", err)
+		}
+	}
 	publishResult, err := s.github.PublishBranch(ctx, headRepo, GitHubPublishBranchRequest{
 		RepoPath:             project.RepoPath,
 		WorktreePath:         task.WorktreePath,
@@ -461,6 +470,12 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 	}
 	if publishedHeadSHA == "" {
 		return nil, fmt.Errorf("publishing branch did not return a remote head sha")
+	}
+	if firstAutomaticPR {
+		// The push is already visible on GitHub, even if this run was cancelled.
+		if err := s.repo.SavePendingHead(context.WithoutCancel(ctx), task.ID, headRepo.HTMLURL, task.WorktreeBranch, publishedHeadSHA); err != nil {
+			return nil, fmt.Errorf("saving the published branch head: %w", err)
+		}
 	}
 	if publishResult != nil && publishResult.CreatedCommit {
 		s.recordPublishedCommitStat(ctx, task, publishResult, createReq.Base, commitMessage)
@@ -663,7 +678,7 @@ func qualifyIssueClosingReferences(body string, opts OpenTaskPullRequestOptions)
 }
 
 func reusedPullRequestBody(existingBody, defaultBody string, previousIssueNumber *int, opts OpenTaskPullRequestOptions) (string, bool) {
-	if opts.preserveExistingBody {
+	if opts.automatic {
 		return "", false
 	}
 	if body := strings.TrimSpace(opts.Body); body != "" {

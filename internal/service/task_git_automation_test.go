@@ -267,3 +267,69 @@ func TestScheduledGitAutoMergeFinalization(t *testing.T) {
 		})
 	}
 }
+
+func TestAutomaticGitPublicationInterruptedFirstPR(t *testing.T) {
+	ctx := t.Context()
+	db := teststores.New(t).Stores
+	p := &models.Project{Name: "Interrupted PR", RepoPath: createTestGitRepo(t), RepoURL: "https://github.com/openvibely/openvibely"}
+	require.NoError(t, db.Projects.Create(ctx, p))
+	task := &models.Task{ProjectID: p.ID, Title: "Publish", Category: models.CategoryActive, Status: models.StatusRunning, Priority: 2, GitAutoAction: models.GitCreatePR, MergeTargetBranch: GetDefaultBranch(p.RepoPath)}
+	require.NoError(t, db.Tasks.Create(ctx, task))
+	ws := NewWorktreeService(db.Tasks, db.Projects, db.Settings)
+	dir, branch, err := ws.SetupWorktree(ctx, task, p.RepoPath)
+	require.NoError(t, err)
+	writeAndCommitTestFile(t, dir, "change.txt", "change", "Add change")
+	pushed := strings.Repeat("a", 40)
+	remote := ""
+	pushes, creates := 0, 0
+	provider := &fakeGitHubIssueRuntimeProvider{
+		publishBranchFn: func(_ context.Context, _ *GitHubRepoRef, r GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
+			if remote != "" {
+				require.Equal(t, pushed, r.ExpectedHeadSHA)
+			}
+			if r.ExpectedHeadSHA != "" && r.ExpectedHeadSHA != remote {
+				return nil, errRemotePRChanged
+			}
+			pushes++
+			remote = pushed
+			return &GitHubPublishBranchResult{HeadSHA: pushed}, nil
+		}, createPRFn: func(context.Context, *GitHubRepoRef, GitHubCreatePullRequestRequest) (*GitHubPullRequest, error) {
+			creates++
+			if creates == 1 {
+				return nil, errors.New("GitHub unavailable after push")
+			}
+			return &GitHubPullRequest{Number: 7, State: "open", URL: p.RepoURL + "/pull/7", HeadRef: branch, HeadRepoFullName: "openvibely/openvibely", HeadSHA: remote}, nil
+		}}
+	run := func() error {
+		ws := NewWorktreeService(db.Tasks, db.Projects, db.Settings)
+		ws.SetLLMService(&LLMService{execRepo: db.Executions, githubIssueRuntime: provider, taskPullRequestRepo: db.TaskPullRequests})
+		require.NoError(t, db.Tasks.UpdateStatus(ctx, task.ID, models.StatusRunning))
+		e := &models.Execution{TaskID: task.ID, Status: models.ExecRunning, PromptSent: "publish"}
+		require.NoError(t, db.Executions.Create(ctx, e))
+		if err := ws.FinalizeGit(ctx, task.ID, e, nil); err != nil {
+			require.NoError(t, db.Executions.Complete(ctx, e.ID, models.ExecFailed, "", err.Error(), 0, 1))
+			require.NoError(t, db.Tasks.UpdateStatus(ctx, task.ID, models.StatusFailed))
+			return err
+		}
+		_, err := db.Tasks.CompleteExecutionSuccess(ctx, e.ID, "done", 0, 1)
+		return err
+	}
+	require.Error(t, run())
+	require.Equal(t, 1, creates)
+	record, err := db.TaskPullRequests.GetByTaskID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Nil(t, record)
+	remote = strings.Repeat("b", 40)
+	require.ErrorIs(t, run(), errRemotePRChanged)
+	require.Equal(t, 1, pushes)
+	require.Equal(t, 1, creates)
+	remote = pushed
+	require.NoError(t, run())
+	require.Equal(t, 2, creates)
+	record, err = db.TaskPullRequests.GetByTaskID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, pushed, record.PublishedHeadSHA)
+	pending, err := db.TaskPullRequests.GetPendingHead(ctx, task.ID, record.HeadRepoURL, branch)
+	require.NoError(t, err)
+	require.Empty(t, pending)
+}
