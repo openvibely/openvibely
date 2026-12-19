@@ -53,10 +53,12 @@ templ AttachmentList(attachments []models.Attachment, projectID string, taskID s
  </div>
 }
 
-// Keep the play affordance even when a server cannot decode this clip.
+// Load on first view, then keep the thumbnail ready when a transcript refresh
+// moves the message. WebKit otherwise briefly blanks the lazy image.
 templ VideoAttachmentThumbnail(downloadURL string) {
  <span class="attachment-video-thumbnail" aria-hidden="true">
   <img loading="lazy" decoding="async" alt="" src={ templ.SafeURL(FileURLMode(downloadURL, "thumbnail")) }
+   onload="if (this.loading === 'lazy' && this.closest('.thread-video-attachment')) this.loading = 'eager'"
    onerror="this.style.visibility='hidden'"/>
   <span class="attachment-video-play">▶</span>
  </span>

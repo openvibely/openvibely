@@ -94,6 +94,14 @@ func TestBrowserFunctional_VideoAttachmentPreviewStableLayout(t *testing.T) {
 		b.evaluate(`window.card=document.querySelector('.thread-video-attachment');window.thumb=card.querySelector('img');window.before=card.getBoundingClientRect().toJSON();fetch('/release');'released'`)
 		b.waitFor("loaded JPEG", `String(thumb.complete && thumb.naturalWidth===120)`, "true")
 		b.waitFor("JPEG does not resize card", `String(Math.abs(card.getBoundingClientRect().height-before.height)<1 && Math.abs(card.getBoundingClientRect().width-before.width)<1 && thumb.getBoundingClientRect().height===48)`, "true")
+		// A transcript refresh can move a preserved message through a detached fragment.
+		// WebKit defers even a cached JPEG on reinsertion if it still uses lazy loading.
+		require.Equal(t, "true", b.evaluate(`(()=>{
+            const parent=card.parentNode, next=card.nextSibling;
+            document.createDocumentFragment().append(card);
+            parent.insertBefore(card,next);
+            return String(thumb.loading==='eager' && thumb.complete && thumb.naturalWidth===120);
+        })()`))
 		b.evaluate(`card.click();'opened'`)
 		b.waitFor("video opens in viewer", `String(!!document.querySelector('#image-gallery[open] video[controls]'))`, "true")
 		b.evaluate(`document.getElementById('image-gallery').close();thumb.src='/broken';'failed'`)
