@@ -742,6 +742,20 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.click(`[data-task-list-row=third]`)
 			b.waitFor("unpinned pane applies missed changes", `String(goalsRead===1 && sidebarRoot.querySelector('[id^=task-breadcrumb-title]').textContent==='Updated third')`, "true")
 			b.waitFor("same unpinned editor and draft", `String(!openVibelyTaskTabs.hasTask('third') && location.pathname==='/tasks/third' && !location.search.includes('workspace_tab') && editor.offsetWidth>0 && editor.value==='helloworld' && document.activeElement===(editor.mentionEditor||editor) && taskWorkspaceFor(sidebarRoot)===sidebarController)`, "true")
+			// Multiple reconnects while parked should cause one refresh per panel on return.
+			b.click(`[data-task-list-row=left]`)
+			b.waitFor("sidebar pane parked", tab, "true")
+			b.evaluate(`window.panelReads=[];
+                openVibelyLive.taskSnapshot=function(root,name,...args){
+                    if(root!==sidebarRoot || !['goal','chain','schedule','reviews'].includes(name)) return snapshot.call(this,root,name,...args);
+                    panelReads.push(name);
+                    return Promise.resolve({html:name==='reviews'?'<div data-comment-count="0"></div>':''});
+                };
+                for(let i=0;i<2;i++) window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'reconnected'`)
+			require.Equal(t, "0", b.evaluate(`String(panelReads.length)`))
+			b.click(`[data-task-list-row=third]`)
+			b.waitFor("sidebar draft after reconnect", `String(editor.offsetWidth>0 && editor.value==='helloworld')`, "true")
+			require.Equal(t, "chain,goal,reviews,schedule", b.evaluate(`openVibelyLive.taskSnapshot=snapshot;panelReads.sort().join(',')`))
 			// Following a mention from another task must edit the retained draft.
 			b.click(`[data-task-list-row=left]`)
 			b.waitFor("mention source", tab, "true")
