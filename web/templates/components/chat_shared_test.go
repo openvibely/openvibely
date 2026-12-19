@@ -4775,7 +4775,9 @@ func TestTaskThreadView_RunningThreadCanSteerFromPendingRowsOnly(t *testing.T) {
 	if !strings.Contains(content, "window._pendingTaskThreadLiveEvents = window._pendingTaskThreadLiveEvents || {};") || !strings.Contains(content, "rememberPendingExecutionEvent(data)") || !strings.Contains(content, "consumePendingExecutionEvent();") {
 		t.Fatal("task-thread UI must remember execution-start events that arrive before lazy thread DOM exists")
 	}
-	if !strings.Contains(content, "if (!currentTaskThreadView()) return;") {
+	const fragmentGuard = "function ensureStreamingFragment(data, attempt) { attempt = attempt || 0; " +
+		"var owner = currentTaskThreadView(); if (!owner || !data || data.task_id !== taskId || !data.exec_id) return;"
+	if !strings.Contains(strings.Join(strings.Fields(content), " "), fragmentGuard) {
 		t.Fatal("promoted execution fragments must not append after the visible task thread has changed")
 	}
 	if !strings.Contains(content, "getAttribute('data-task-id')") {
