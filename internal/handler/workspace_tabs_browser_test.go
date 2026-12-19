@@ -319,8 +319,8 @@ const workspaceTabsRealBrowserScript = `
  await wait(()=>window.openVibelyTaskTabs,'tab controller');
  const subscriptions=[], nativeLive=window.openVibelyLive.live;
  window.openVibelyLive.live=function(project,task,handlers){
-  const source=nativeLive(project,task,handlers), close=source.close;
-  const record={project,task,handlers,closed:false};if(handlers?.listeners?.alert_created)subscriptions.push(record);
+  const record={project,task,handlers,closed:false,opened:false};if(handlers?.listeners?.alert_created)subscriptions.push(record);
+  const source=nativeLive(project,task,{...handlers,onopen:function(...args){record.opened=true;return handlers.onopen?.apply(this,args);}}), close=source.close;
   source.close=function(){record.closed=true;return close.call(source);};return source;
  };
  if(!sessionStorage.getItem('workspace-reload-check')) {
@@ -459,7 +459,17 @@ const workspaceTabsRealBrowserScript = `
  });
  // Keep Chrome virtual time from running past the server while SQLite saves.
  const waitForQueued=i=>wait(()=>queued.has(refs[i].task_id),'live queued row '+i);
- const sends=[0,1].map(i=>new Promise(resolve=>form(i).addEventListener('htmx:afterRequest',event=>resolve(event.detail.xhr),{once:true})));
+ // Composer action refreshes also bubble afterRequest through the form.
+ // Resolve only the send itself, not a descendant's unrelated response.
+ const sends=[0,1].map(i=>new Promise(resolve=>{
+  const sender=form(i);
+  const completed=event=>{
+   if(event.detail.elt!==sender)return;
+   sender.removeEventListener('htmx:afterRequest',completed);
+   resolve(event.detail.xhr);
+  };
+  sender.addEventListener('htmx:afterRequest',completed);
+ }));
  form(0).requestSubmit();
  await waitForQueued(0);
  if(input(1).value!=='follow-up-1'||!form(1).querySelector('[name=attachment_session_id]').value)throw Error('left send changed right composer');
@@ -638,12 +648,17 @@ const workspaceTabsRealBrowserScript = `
  window.openVibelyNavigate('/tasks?project_id='+encodeURIComponent(refs[0].project_id));
  await wait(()=>!root(1)&&!root(0),'hide edited task');
  const browsingURL=location.href;
+ // Navigation replaces the active feed with an inactive project subscription.
+ // Publish only after the server has acknowledged that subscription.
+ await wait(()=>subscriptions.some(s=>s.project===refs[1].project_id&&!s.task&&!s.closed&&s.opened&&!s.handlers.taskState),'inactive project subscription ready for deletion');
  await fetch('/test/notification-delete');
  await wait(()=>!root(1)&&!openVibelyTaskTabs.snapshot().tabs.some(tab=>tab.tasks?.some(ref=>ref.task_id===refs[1].task_id)),'remote deletion removes pane and saved tab');
  await wait(async()=>Number(await (await fetch('/test/notifications-count')).text())===0,'deletion releases remaining notifications');
  if(location.href!==browsingURL)throw Error('inactive task deletion changed current page');
  // A deletion with no notification must be reconciled after reconnecting.
  const page=document.getElementById('main-content').getBoundingClientRect();
+ // Menu backdrops reconcile on animation frames after the inspector is removed.
+ await wait(()=>document.elementFromPoint(page.x+40,page.y+40)?.closest('#main-content'),'reconnect drop surface ready');
  if(!openVibelyTaskTabs.drop({task_id:MISSED_TASK_ID,project_id:refs[1].project_id},page.x+40,page.y+40,null))throw Error('open reconnect task');
  await wait(()=>document.querySelector('[data-task-pane][data-task-id="'+MISSED_TASK_ID+'"]'),'mount task for reconnect check');
  window.openVibelyNavigate('/tasks?project_id='+encodeURIComponent(refs[0].project_id));

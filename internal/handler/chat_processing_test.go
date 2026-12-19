@@ -2989,6 +2989,15 @@ func TestQueuedTaskFollowupRoutesMemoryFromFollowupMessageAfterInitialMemoryTask
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "memory task response"
 	mock.TextOnly = "memory task response"
+	initialTurnRelease := make(chan struct{})
+	mock.OnCall = func(ctx context.Context, _ testutil.MockLLMCall) {
+		if mock.CallCount() == 1 {
+			select {
+			case <-initialTurnRelease:
+			case <-ctx.Done():
+			}
+		}
+	}
 	h.llmSvc.SetLLMCaller(mock)
 
 	agent := createAgent(t, llmConfigRepo)
@@ -3029,11 +3038,9 @@ func TestQueuedTaskFollowupRoutesMemoryFromFollowupMessageAfterInitialMemoryTask
 		Content:        "Now answer using the usage analytics memory file.",
 	}
 	require.NoError(t, h.threadInputRepo.CreateQueued(ctx, followup))
-	// The initial turn's finalization drains queued inputs through this same function and may claim
-	// the followup first on a slow runner; either path starts the same turn.
-	if err := h.startQueuedTaskThreadInput(ctx, *followup); err != nil && !errors.Is(err, persistence.ErrInputNotPending) {
-		require.NoError(t, err)
-	}
+	// Queue while the initial turn is still active, then let its completion promote
+	// the followup. A concurrent manual promotion races the active-turn transition.
+	close(initialTurnRelease)
 	require.Eventually(t, func() bool { return mock.CallCount() == 2 }, 2*time.Second, 25*time.Millisecond)
 
 	seen := invoker.Seen()

@@ -752,9 +752,19 @@ func TestLiveWebSocketBrowserInspectorRemoteEdits(t *testing.T) {
   if(!dialog.open||text.value!=='unsaved draft')throw Error('lost draft');
   dialog.close(); prompt.click();
   await wait(()=>dialog.open&&text.value==='Remote prompt'); dialog.close();
-  for(const field of ['auto_merge','auto_merge_on_goal_achieved']){
-   const toggle=document.querySelector('[data-auto-merge-toggle][name='+field+']');
-   for(const value of [true,false]){await edit(field,value);await wait(()=>toggle.checked===value)}
+  const action=document.querySelector('[data-detail-property="git_auto_action"]');
+  const trigger=document.querySelector('[data-detail-property="git_auto_trigger"]');
+  const settings=document.querySelector('[data-git-settings]');
+  for(const [field,when] of [['auto_merge','completion'],['auto_merge_on_goal_achieved','goal_achieved']]){
+   await edit(field,true);
+   await wait(()=>action.dataset.value==='merge'&&trigger.dataset.value===when&&!settings.hidden);
+   await edit(field,false);
+   await wait(()=>action.dataset.value==='off'&&trigger.dataset.value==='completion'&&settings.hidden);
+  }
+  for(const [field,values] of [['git_auto_action',['merge','create_pr','off']],['git_auto_trigger',['goal_achieved','completion']]]){
+   const property=document.querySelector('[data-detail-property="'+field+'"]');
+   if(!property)throw Error('missing Git property '+field);
+   for(const value of values){await edit(field,value);await wait(()=>property.dataset.value===value)}
   }
   const prefix='🙂'.repeat(300);
   for(const suffix of ['first','second']){
