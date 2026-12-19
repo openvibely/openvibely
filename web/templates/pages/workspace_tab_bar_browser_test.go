@@ -707,6 +707,29 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			require.Equal(t, "true", b.evaluate(hidden))
 			return
 		}
+		// Revisit the earlier sidebar entry after its task has moved or been deleted.
+		checkSidebarHistory := func(other, destination string) {
+			for _, step := range []struct{ direction, id string }{
+				{"back", other}, {"back", destination}, {"forward", other}, {"forward", destination},
+			} {
+				b.evaluate(`history.` + step.direction + `(); 'navigate'`)
+				if step.id == "" {
+					b.waitFor("deleted task returns to list", `String(location.pathname+location.search==='/tasks?project_id=p1' &&
+						!!document.querySelector('[data-project-page]') &&
+						!document.querySelector('[data-task-list-row][aria-current], [data-task-pane-slot]:not([hidden])'))`, "true")
+					continue
+				}
+				project := "p1"
+				if step.id == movedID {
+					project = remoteProject
+				}
+				b.waitFor("history selects "+step.id, `String(location.pathname==='/tasks/`+step.id+`' &&
+					new URLSearchParams(location.search).get('project_id')==='`+project+`' &&
+					document.querySelector('#project-selector').value==='`+project+`' &&
+					!!document.querySelector('[data-task-list-row="`+step.id+`"][aria-current]') &&
+					!!document.querySelector('[data-task-pane-slot]:not([hidden]) form[hx-post^="/tasks/`+step.id+`/thread"] textarea[name=message]')?.offsetWidth)`, "true")
+			}
+		}
 		if sidebarDeletion {
 			b.click(`[data-task-list-row=left]`)
 			b.waitFor("sidebar task", `String(!!document.querySelector('[data-task-pane-slot=left] [data-task-pane]'))`, "true")
@@ -714,12 +737,17 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.evaluate(`openVibelyNavigate('/tasks/left?tab=chat&from=schedule&project_id=p1');'schedule'`)
 			b.waitFor("schedule origin", `String(location.search.includes('from=schedule'))`, "true")
 			if deletedSide == "sidebar-delete-tasks" {
+				b.click(`[data-task-list-row=third]`)
+				b.waitFor("intervening task", `location.pathname`, "/tasks/third")
 				b.click(`[data-task-list-row=left]`)
 				b.waitFor("sidebar origin", `String(location.search.includes('from=tasks'))`, "true")
 			}
 			b.evaluate(`taskPaneElement(document.querySelector('[data-task-pane][data-task-id=left]'),'delete-task-confirm-button').click();'delete'`)
 			b.waitFor("return to list", `String(!!document.querySelector('[data-project-page]') && location.pathname !== '/tasks/left')`, "true")
 			require.Equal(t, "/"+strings.TrimPrefix(deletedSide, "sidebar-delete-")+"?project_id=p1", b.evaluate(`location.pathname+location.search`))
+			if deletedSide == "sidebar-delete-tasks" {
+				checkSidebarHistory("third", "")
+			}
 			return
 		}
 		if deletedSide == "panel-retry" {
@@ -749,6 +777,12 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			return
 		}
 		if sidebarHandoff {
+			if deletedSide == "sidebar-handoff" {
+				b.click(`[data-task-list-row=right]`)
+				b.waitFor("original task", `location.pathname`, "/tasks/right")
+				b.click(`[data-task-list-row=left]`)
+				b.waitFor("intervening task", `location.pathname`, "/tasks/left")
+			}
 			b.click(`[data-task-list-row=right]`)
 			b.waitFor("sidebar pane", `String(!!document.querySelector('[data-task-pane-slot=right] textarea[name=message]')?.offsetWidth)`, "true")
 			b.evaluate(`const form=document.querySelector('[data-task-server-switch][data-task-id=right]').closest('form');
@@ -774,6 +808,9 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
 			}
 			require.Equal(t, remoteProject, b.evaluate(`document.querySelector('#project-selector').value`))
 			b.waitFor("destination sidebar", `String(!!document.querySelector('[data-task-list-row="`+movedID+`"]'))`, "true")
+			if deletedSide == "sidebar-handoff" {
+				checkSidebarHistory("left", movedID)
+			}
 			return
 		}
 		if deletedSide == "evicted-pane" {
