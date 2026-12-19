@@ -189,8 +189,9 @@ window.fetch=async (url,opts)=>{
  if(!u.searchParams.has('task_pane')) return result;
  const id=u.pathname.split('/').pop();
  if(++requests[id]>(id==='left'?1:2)) return result;
- if(id==='right' && requests[id]===1) return new Response('');
+ // Finish the real download before the automatic retry aborts its request.
  const html=await result.text();
+ if(id==='right' && requests[id]===1) return new Response('');
  const cut=id==='left'?html.indexOf('</textarea>',html.indexOf('name="message"'))+11:html.indexOf('data-task-thread-view');
  return new Response(html.slice(0,cut));
 };showPane('left');'started'`)
@@ -200,7 +201,7 @@ window.fetch=async (url,opts)=>{
 			b.click(`[data-task-pane-slot=right] button`)
 			b.waitFor("manual retry", `String(requests.right===3 && !!document.querySelector('[data-task-pane-slot=right] textarea[name=message]'))`, "true")
 			b.evaluate(`document.querySelector('[data-task-pane-slot=left] textarea[name=message]').remove();showPane('left');'return'`)
-			b.waitFor("restored editor", `String(!!document.querySelector('[data-task-pane-slot=left] textarea[name=message]')?.offsetWidth)`, "true")
+			b.waitFor("restored editor after background refresh", `String(!!document.querySelector('[data-task-pane-slot=left]:not([aria-busy]) textarea[name=message]')?.offsetWidth)`, "true")
 		})
 	})
 	t.Run("late thread snapshot while workspace parked", func(t *testing.T) {
