@@ -655,7 +655,7 @@ templ TaskWorkspaceScript() {
                     if (!target?.isConnected) continue;
                     // Board updates edit these controls in place. Keep their values and any pending save.
                     if (name === 'prompt' && typeof previousTask?.prompt_preview === 'boolean') continue;
-                    if (name === 'auto-merge' && (typeof previousTask?.auto_merge === 'boolean' || target.querySelector('[data-auto-merge-toggle]:disabled'))) continue;
+                    if (name === 'auto-merge' && typeof previousTask?.auto_merge === 'boolean') continue;
                     const selector = '#' + CSS.escape(target.id);
                     const next = fresh.querySelector(selector);
                     if (!next || next.isEqualNode(previous.content.querySelector(selector))) continue;
