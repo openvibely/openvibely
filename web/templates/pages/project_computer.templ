@@ -453,7 +453,7 @@ currentState=state;if(state.handoff_kind){pauseTeaching();recording=false;render
   displayTarget(option.dataset.value);
   targetPickerUI.close();targetPickerUI.returnFocus(target);
   // Keep one write in flight. The row holds the latest choice while it saves.
-  if(savingTarget)return;
+  if(savingTarget||option.dataset.value===confirmed)return;
   savingTarget=true;
   try{
    while(target.dataset.value!==confirmed){
