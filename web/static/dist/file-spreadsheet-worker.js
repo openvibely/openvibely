@@ -1,7 +1,31 @@
 importScripts('/static/vendor/xlsx.full.min.js');
+
+// Compare logical record widths before overriding SheetJS's frequency-based guess.
+function consistentColumns(text, separator) {
+  let quoted = false, start = 0, fields = 1, width = 0, records = 0;
+  for (let i = 0; i <= text.length; i++) {
+    const c = text[i];
+    if (c === '"') {
+      if (quoted && text[i + 1] === '"') i++;
+      else quoted = !quoted;
+    } else if (!quoted && c === separator) {
+      fields++;
+    } else if (!quoted && (c === '\n' || c === '\r' || i === text.length)) {
+      if (i > start) {
+        if (fields < 2 || (width && fields !== width)) return false;
+        width = fields;
+        records++;
+      }
+      start = i + 1;
+      fields = 1;
+    }
+  }
+  return !quoted && records > 1;
+}
+
 onmessage = event => {
   try {
-    // Requests are {buffer, tsv}; a bare ArrayBuffer is still accepted and parsed with SheetJS's guessed delimiter.
+    // Requests are {buffer, tsv, csv}; a bare ArrayBuffer is still accepted and parsed with SheetJS's guessed delimiter.
     const request = event.data && event.data.buffer ? event.data : {buffer: event.data};
     const bytes = new Uint8Array(request.buffer);
     // Binary workbooks (ZIP/OLE containers, UTF-16 text) contain NUL bytes or fail strict UTF-8
@@ -15,6 +39,12 @@ onmessage = event => {
     // FS applies to every text path, including UTF-16 and NUL-containing TSV that falls through to the array path.
     const options = {bookVBA: false, cellHTML: false};
     if (request.tsv) options.FS = '\t';
+    else if (request.csv && text && !/^sep=.[\r\n]/i.test(text) && consistentColumns(text, ',') &&
+             !consistentColumns(text, ';') && !consistentColumns(text, '\t')) {
+      options.FS = ',';
+      // SheetJS ignores FS for any leading "sep=". Declare the comma so the header stays data.
+      if (text.startsWith('sep=')) text = 'sep=,\n' + text;
+    }
     const workbook = text !== null
       ? XLSX.read(text, {type: 'string', ...options})
       : XLSX.read(request.buffer, {type: 'array', ...options});

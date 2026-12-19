@@ -436,6 +436,14 @@ console.log(JSON.stringify(fixtures));`).Output()
 		if static.ServeAsset(w, r) {
 			return
 		}
+		if r.URL.Path == "/fixture/tags.csv" {
+			if r.URL.Query().Get("view") == "1" {
+				_ = components.FilePreview("tags.csv", components.FilePreviewKind("tags.csv"), "", r.URL.String()).Render(r.Context(), w)
+			} else {
+				w.Write([]byte("Name,Tags\nAda,red;blue;green;gold;pink\nBo,orange\n"))
+			}
+			return
+		}
 		if r.URL.Path == "/fixture/notes.tsv" {
 			if r.URL.Query().Get("view") == "1" {
 				_ = components.FilePreview("notes.tsv", components.FilePreviewKind("notes.tsv"), "", r.URL.String()).Render(r.Context(), w)
@@ -479,6 +487,15 @@ console.log(JSON.stringify(fixtures));`).Output()
 			b.waitFor(format+" copy all includes first row", `window.__copiedText`, "Alice\t42\nBob\t55")
 			b.click("[data-file-close]")
 		}
+		b.evaluate(`window.OVFileViewer.open('/fixture/tags.csv'); 'ok'`)
+		b.waitFor("csv A1", `document.querySelector('[data-sheet-grid] [aria-label=A1]')?.textContent || ""`, "Name")
+		b.waitFor("csv B3", `document.querySelector('[data-sheet-grid] [aria-label=B3]')?.textContent || ""`, "orange")
+		b.evaluate(`window.__copiedText=''; navigator.clipboard.writeText=text=>{window.__copiedText=text;return Promise.resolve()}; 'ok'`)
+		b.click("[data-sheet-grid] [aria-label=B2]")
+		b.click("[data-sheet-copy]")
+		b.waitFor("csv copy B2", `window.__copiedText`, "red;blue;green;gold;pink")
+		b.click("[data-file-close]")
+
 		t.Log("checking comma-rich TSV display and copy")
 		b.evaluate(`window.OVFileViewer.open('/fixture/notes.tsv'); 'ok'`)
 		b.waitFor("tsv neutral headers", `JSON.stringify(Array.from(document.querySelectorAll('[data-sheet-grid] [role=columnheader]'),c=>c.textContent))`, `["A","B"]`)
