@@ -2079,3 +2079,24 @@ func TestBrowserFunctional_AnalyticsUsageRecoveryClearsError(t *testing.T) {
  });</script>` + rendered.String()
 	runReconnectChromeFixture(t, fixture)
 }
+
+func TestAnalyticsContent_BeginDataGenerationClearsLatestUsageAnalytics(t *testing.T) {
+	project := &models.Project{ID: "project-1", Name: "Project One"}
+	var buf bytes.Buffer
+	if err := AnalyticsContent(project).Render(context.Background(), &buf); err != nil {
+		t.Fatalf("render analytics content: %v", err)
+	}
+	content := buf.String()
+	start := strings.Index(content, "function beginDataGeneration()")
+	if start == -1 {
+		t.Fatal("missing beginDataGeneration() in rendered analytics script")
+	}
+	end := strings.Index(content[start:], "async function fetchJSON")
+	if end == -1 {
+		t.Fatal("missing fetchJSON() after beginDataGeneration()")
+	}
+	body := content[start : start+end]
+	if !strings.Contains(body, "latestUsageAnalytics = null;") {
+		t.Fatal("beginDataGeneration() must clear latestUsageAnalytics so changing #usageRateModelSelect cannot restore stale data after a reload or failure")
+	}
+}

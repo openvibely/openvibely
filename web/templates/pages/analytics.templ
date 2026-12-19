@@ -455,6 +455,7 @@ templ analyticsContent(currentProject *models.Project, accountAccess ...bool) {
 										abortAnalyticsData();
 										dataAbortController = new AbortController();
 									window._analyticsDataAbortController = dataAbortController;
+									latestUsageAnalytics = null;
 									latestDashboard = null;
 									latestRunActivity = null;
 									runActivityFailed = false;
