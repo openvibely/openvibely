@@ -755,6 +755,7 @@ templ TaskWorkspaceScript() {
 		function destroy() { if (unregisterController) unregisterController(); computerPermissionStream?.close(); if (unregisterView) unregisterView(); abort.abort(); clearTimeout(timer); sidePanel.destroy(); }
 		on(document, 'htmx:beforeCleanupElement', function(event) { if (event.target === root) destroy(); });
 		var controller = {
+            root: root,
             changesView: changes,
             applyTabTitle: function(title) { titleVersion++; applyTitle(title, false); },
 			applyView: function(tab, restorePanel) { var url = new URL(location.href); url.searchParams.set('tab', tab); applyURL(url, restorePanel); },
