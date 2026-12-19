@@ -403,14 +403,20 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
     }catch(_){window.showToast?.('Could not copy to clipboard','error');}
    }
   });
+  let pendingBranches=null;
+  // Until the list arrives, Enter would select the temporary Default branch option.
+  picker.addEventListener('keydown',function(event){
+   if(field==='merge_target_branch' && pendingBranches && event.key==='Enter' && !event.isComposing && event.keyCode!==229) event.preventDefault();
+  },{capture:true,signal:requests.signal});
   async function refreshBranches(row){
+   const request=pendingBranches={};
    var group=picker.querySelector('[data-options="merge_target_branch"]');
    group.replaceChildren(group.firstElementChild);
    try {
     var response=await fetch('/api/tasks/git-branches?project_id='+encodeURIComponent(destination?.value||projectID),{signal:requests.signal});
     if(!response.ok) throw new Error();
     var branches=await response.json();
-    if(current!==row||!pickerOpen()) return;
+    if(pendingBranches!==request||current!==row||!pickerOpen()) return;
     var source=root.querySelector('[data-worktree-branch]')?.textContent;
     branches.filter(branch=>branch!==source).forEach(function(branch){
      var item=document.createElement('button');
@@ -429,7 +435,11 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
       search.focus({preventScroll:true});
      }
     }
-   }catch(_){if(current===row) picker.querySelector('[data-property-error]').textContent='Could not load local branches.';}
+   }catch(_){
+    if(pendingBranches===request && current===row && pickerOpen()) picker.querySelector('[data-property-error]').textContent='Could not load local branches.';
+   }finally{
+    if(pendingBranches===request) pendingBranches=null;
+   }
   }
   function updateTagRow(value, label, badgeClass) {
    var button = root.querySelector(':is(#task-tag-picker-trigger,[id^="task-tag-picker-trigger--"])') || root.querySelector('[data-detail-property="tag"]');
