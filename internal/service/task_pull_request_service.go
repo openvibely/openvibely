@@ -455,6 +455,7 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		Branch:               task.WorktreeBranch,
 		BaseBranch:           createReq.Base,
 		ExpectedHeadSHA:      opts.expectedHeadSHA,
+		RequireNewBranch:     firstAutomaticPR && opts.expectedHeadSHA == "",
 		PreserveLocalHistory: !strings.EqualFold(repoRef.FullName, headRepo.FullName),
 		LocalBaseBranch:      task.MergeTargetBranch,
 		CommitMessage:        commitMessage,

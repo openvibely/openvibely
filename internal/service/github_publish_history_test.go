@@ -117,3 +117,46 @@ func TestPublishForkHistoryWithoutRemoteBaseBranch(t *testing.T) {
 		t.Fatal("published from the wrong checked-out branch")
 	}
 }
+
+func TestPublishForkHistoryRequiresNewBranch(t *testing.T) {
+	ctx := t.Context()
+	settings := teststores.New(t).Stores.Settings
+	if err := settings.Set(ctx, GitHubSettingPAT, "ghp_test"); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewGitHubService(settings, "", "", "", "")
+	local := createTestGitRepo(t)
+	fork := filepath.Join(t.TempDir(), "fork.git")
+	runGitTest(t, local, "init", "--bare", fork)
+	runGitTest(t, local, "checkout", "-b", "task/first")
+	// Simulate a stale initial lookup even when the push encounters an existing ref.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		fmt.Fprint(w, `{"message":"Reference does not exist"}`)
+	}))
+	defer server.Close()
+	repo, _ := ParseGitHubRepoURL("https://github.com/contributor/fork")
+	repo.APIBaseURL = server.URL
+	svc.runGit = func(ctx context.Context, dir string, extra []string, args ...string) ([]byte, error) {
+		if args[0] == "push" {
+			args[len(args)-2] = fork
+			extra = nil
+		}
+		return defaultRunGit(ctx, dir, extra, args...)
+	}
+	req := GitHubPublishBranchRequest{PreserveLocalHistory: true, RequireNewBranch: true, WorktreePath: local, Branch: "task/first"}
+	first, err := svc.PublishBranch(ctx, &repo, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = svc.PublishBranch(ctx, &repo, req); !errors.Is(err, errRemoteBranchExists) {
+		t.Fatalf("identical branch: %v", err)
+	}
+	writeAndCommitTestFile(t, local, "change.txt", "change", "Follow-up")
+	if _, err = svc.PublishBranch(ctx, &repo, req); !errors.Is(err, errRemoteBranchExists) {
+		t.Fatalf("fast-forward: %v", err)
+	}
+	if gitRevParseTest(t, fork, "refs/heads/task/first") != first.HeadSHA {
+		t.Fatal("updated existing fork branch")
+	}
+}

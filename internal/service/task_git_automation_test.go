@@ -295,6 +295,10 @@ func TestAutomaticGitPublicationInterruptedFirstPR(t *testing.T) {
 	pushes, creates := 0, 0
 	provider := &fakeGitHubIssueRuntimeProvider{
 		publishBranchFn: func(_ context.Context, _ *GitHubRepoRef, r GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
+			require.Equal(t, r.ExpectedHeadSHA == "", r.RequireNewBranch)
+			if r.RequireNewBranch && remote != "" {
+				return nil, errRemoteBranchExists
+			}
 			if remote != "" {
 				require.Equal(t, pushed, r.ExpectedHeadSHA)
 			}
@@ -325,6 +329,15 @@ func TestAutomaticGitPublicationInterruptedFirstPR(t *testing.T) {
 		_, err := db.Tasks.CompleteExecutionSuccess(ctx, e.ID, "done", 0, 1)
 		return err
 	}
+	remote = strings.Repeat("c", 40)
+	require.ErrorIs(t, run(), errRemoteBranchExists)
+	failed, err := db.Tasks.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.StatusFailed, failed.Status)
+	require.Equal(t, errRemoteBranchExists.Error(), failed.GitAutoError)
+	require.Zero(t, pushes)
+	require.Zero(t, creates)
+	remote = ""
 	require.Error(t, run())
 	require.Equal(t, 1, creates)
 	record, err := db.TaskPullRequests.GetByTaskID(ctx, task.ID)

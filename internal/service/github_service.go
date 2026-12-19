@@ -172,7 +172,10 @@ type GitHubCreatePullRequestRequest struct {
 
 var errRemotePRChanged = errors.New("Remote PR branch changed. Review and incorporate its changes before publishing.")
 
+var errRemoteBranchExists = errors.New("This branch already exists on GitHub. Review its changes before publishing manually.")
+
 type GitHubPublishBranchRequest struct {
+	RequireNewBranch     bool   // First automatic publication without a recorded remote head.
 	ExpectedHeadSHA      string // When set, never rebuild a publication on a different remote head.
 	PreserveLocalHistory bool   // Publish the actual task commits rather than rebuilding a remote tree.
 	LocalBaseBranch      string // Local diff baseline, independent of the remote PR target.
@@ -914,6 +917,9 @@ func (s *GitHubService) PublishBranch(ctx context.Context, repo *GitHubRepoRef, 
 	} else if !isGitHubRefMissingError(err) {
 		return nil, fmt.Errorf("resolving remote publish branch %q: %w", branch, err)
 	}
+	if publishReq.RequireNewBranch && remoteBranchSHA != "" {
+		return nil, errRemoteBranchExists
+	}
 	if publishReq.ExpectedHeadSHA != "" && !strings.EqualFold(publishReq.ExpectedHeadSHA, remoteBranchSHA) {
 		return nil, errRemotePRChanged
 	}
@@ -928,12 +934,27 @@ func (s *GitHubService) PublishBranch(ctx context.Context, repo *GitHubRepoRef, 
 			return nil, err
 		}
 	}
+	// On first publication only POST a new ref. A concurrent creator must
+	// never turn this request into an update, even if it would fast-forward.
+	publish := func(sha string) error {
+		if !publishReq.RequireNewBranch {
+			return s.publishExistingLocalCommitWithToken(ctx, token, repo, branch, sha, false)
+		}
+		err := s.createGitHubBranchRef(ctx, token, repo, branch, sha)
+		if isGitHubRefAlreadyExistsError(err) {
+			return errRemoteBranchExists
+		}
+		return err
+	}
 	if len(changes) == 0 {
 		if remoteBranchSHA == remoteBaseSHA {
 			return &GitHubPublishBranchResult{HeadSHA: remoteBranchSHA}, nil
 		}
 		if remoteBranchSHA == "" {
-			if err := s.publishExistingLocalCommitWithToken(ctx, token, repo, branch, remoteBaseSHA, false); err != nil {
+			if err := publish(remoteBaseSHA); err != nil {
+				if publishReq.RequireNewBranch {
+					return nil, err
+				}
 				if !isGitHubRefAlreadyExistsError(err) && !isGitHubNonFastForwardError(err) {
 					return nil, err
 				}
@@ -987,7 +1008,10 @@ func (s *GitHubService) PublishBranch(ctx context.Context, repo *GitHubRepoRef, 
 	if err != nil {
 		return nil, err
 	}
-	if err := s.publishExistingLocalCommitWithToken(ctx, token, repo, branch, commitSHA, false); err != nil {
+	if err := publish(commitSHA); err != nil {
+		if publishReq.RequireNewBranch {
+			return nil, err
+		}
 		nonFastForward := isGitHubNonFastForwardError(err)
 		if !nonFastForward && !isGitHubRefAlreadyExistsError(err) {
 			return nil, err
@@ -1103,6 +1127,10 @@ func (s *GitHubService) publishExistingLocalCommitWithToken(ctx context.Context,
 		return err
 	}
 
+	return s.createGitHubBranchRef(ctx, token, repo, branch, sha)
+}
+
+func (s *GitHubService) createGitHubBranchRef(ctx context.Context, token string, repo *GitHubRepoRef, branch, sha string) error {
 	createPayload := map[string]any{"ref": "refs/heads/" + branch, "sha": sha}
 	createBody, _ := json.Marshal(createPayload)
 	createEndpoint := fmt.Sprintf("%s/repos/%s/%s/git/refs", githubAPIBaseURLForRepo(repo, s.apiBaseURL), url.PathEscape(repo.Owner), url.PathEscape(repo.Name))
