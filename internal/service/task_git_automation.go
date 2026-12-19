@@ -75,8 +75,9 @@ func (ws *WorktreeService) finalizeGit(ctx context.Context, id string, e *models
 			return err
 		}
 	}
-	// Goal reads also require the original principal during startup recovery.
-	if ws.gitWorker != nil && t.GitAutoTrigger == models.GitGoal {
+	// Deferred runs claim the achieved goal before checking the execution user
+	// so a revoked permission is recorded against the correct run.
+	if !deferred && ws.gitWorker != nil && t.GitAutoTrigger == models.GitGoal {
 		ctx, err = ws.gitWorker.executionPrincipalContext(ctx, *t, e.ID)
 		if err != nil {
 			return errors.New("Check Git automation permissions.")
@@ -87,7 +88,13 @@ func (ws *WorktreeService) finalizeGit(ctx context.Context, id string, e *models
 		if ws.taskGoalSvc == nil {
 			return errors.New("Goal service unavailable for Git automation.")
 		}
-		goal, err := ws.taskGoalSvc.GetGoal(ctx, id)
+		var goal *models.TaskGoal
+		if deferred {
+			// Internal eligibility check only. Re-read with authorization after claiming.
+			goal, err = ws.taskGoalSvc.repo.GetByTaskID(ctx, id)
+		} else {
+			goal, err = ws.taskGoalSvc.GetGoal(ctx, id)
+		}
 		if err != nil {
 			return err
 		}
@@ -108,11 +115,15 @@ func (ws *WorktreeService) finalizeGit(ctx context.Context, id string, e *models
 		if t.WorktreePath == "" || t.WorktreeBranch == "" {
 			return errors.New("Git automation requires a task worktree. Check the project repository.")
 		}
-		if ws.gitWorker != nil && !trigger.goalTriggered {
-			ctx, err = ws.gitWorker.executionPrincipalContext(ctx, *t, e.ID)
+		if ws.gitWorker != nil && (deferred || !trigger.goalTriggered) {
+			principalCtx, err := ws.gitWorker.executionPrincipalContext(ctx, *t, e.ID)
+			if errors.Is(err, persistence.ErrProjectDenied) {
+				return errors.New("Git automation requires Manage permission on this project.")
+			}
 			if err != nil {
 				return errors.New("Check Git automation permissions.")
 			}
+			ctx = principalCtx
 		}
 		if trigger.goalTriggered {
 			goal, err := ws.taskGoalSvc.GetGoal(ctx, id)
@@ -120,7 +131,7 @@ func (ws *WorktreeService) finalizeGit(ctx context.Context, id string, e *models
 				return errors.New("Task goal changed during Git finalization.")
 			}
 			if err = ws.taskGoalSvc.authorizeGoalRun(ctx, goal); err != nil {
-				return errors.New("Goal authorization failed. Check project permissions.")
+				return errors.New("Goal-triggered Git automation requires Manage permission for both the goal owner and the task runner.")
 			}
 		}
 		if t.GitAutoAction == models.GitMerge {
