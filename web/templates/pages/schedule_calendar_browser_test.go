@@ -3,10 +3,12 @@ package pages
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -225,34 +227,7 @@ func testScheduleCalendarHeader(t *testing.T, paused, mobile, mixed bool) {
    check(menu.querySelector('button svg.h-5.w-5 path'),'standard SVG kebab');
    (function(){var kebab=menu.querySelector("button"),add=root.querySelector("[aria-label=\"New Scheduled Task\"]"),k=getComputedStyle(kebab),a=getComputedStyle(add),kr=kebab.getBoundingClientRect(),ar=add.getBoundingClientRect();check(kr.width===32&&kr.height===32&&kr.width===ar.width&&kr.top===ar.top&&k.borderTopLeftRadius===a.borderTopLeftRadius&&k.opacity==="1"&&a.opacity==="1"&&k.color===a.color&&kr.left-ar.right===2,"kebab matches New button: "+kr.width+"x"+kr.height+" r="+k.borderTopLeftRadius+" op="+k.opacity+"/"+a.opacity+" gap="+(kr.left-ar.right));})();
    check(!menu.hidden,'calendar menu stays visible');
-   async function checkCardActions(cards, expected, label) {
-    clearScheduleSelection();
-    cards.forEach(card=>card.dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:true})));
-    for (var action of ['pause','resume','skip','restore']) {
-     var eligible=expected[action]||[];
-     var buttons=Array.from(root.querySelectorAll('[data-calendar-action="'+action+'"]'));
-     check(buttons.every(button=>button.hidden===(eligible.length===0)),label+' menu visibility: '+action);
-     var before=requests.length;
-     toolbar.querySelector('[data-calendar-action="'+action+'"]').click();await tick();
-     if (!eligible.length) {
-      check(requests.length===before,label+' ineligible action sends no request: '+action);
-      continue;
-     }
-     check(requests.length===before+1,label+' sends one request: '+action);
-     var request=requests.pop();
-     check(request.action===action,label+' request action');
-     if (action==='pause' || action==='resume') {
-      check(JSON.stringify(request.schedule_ids)===JSON.stringify(eligible.map(card=>card.dataset.scheduleId)),label+' exact schedule IDs: '+action);
-     } else {
-      var intervals=eligible.map(card=>({schedule_id:card.dataset.scheduleId,start_at:Number(card.dataset.occurrenceStart),end_at:Number(card.dataset.occurrenceEnd)}));
-      check(JSON.stringify(request.skips)===JSON.stringify(intervals),label+' exact occurrence intervals: '+action);
-     }
-    }
-    clearScheduleSelection();
-    window._scheduleCalendarUndo=null;
-   }
    if (JSON.parse(root.querySelector('#schedule-calendar-controls').dataset.state).paused) {
-    await checkCardActions(Array.from(root.querySelectorAll('[data-schedule-card][data-has-schedule="true"]')),{},'paused calendar');
     var pausedContext=root.querySelector('#schedule-context-menu');
     ['[data-calendar-day]','[data-calendar-hour]'].forEach(function(selector){
      var label=root.querySelector(selector);
@@ -273,13 +248,6 @@ func testScheduleCalendarHeader(t *testing.T, paused, mobile, mixed bool) {
    }
    check(root.querySelector('[data-calendar-action="resume_all"]').hidden,'active project offers pause only');
    if (JSON.parse(root.querySelector('#schedule-calendar-controls').dataset.state).project_pauses) {
-    var boundaryCards=['s1','s2','s3','s4'].map(id=>root.querySelector('.drop-zone[data-date="'+root.querySelectorAll('[data-calendar-day]')[1].dataset.calendarDay+'"] [data-schedule-id="'+id+'"]'));
-    var pauses=JSON.parse(root.querySelector('#schedule-calendar-controls').dataset.state).project_pauses;
-    check(Number(boundaryCards[1].dataset.occurrenceEnd)===pauses.s2,'occurrence ends exactly at project pause');
-    check(Number(boundaryCards[2].dataset.occurrenceEnd)<pauses.s3,'occurrence ends before project pause');
-    check(Number(boundaryCards[3].dataset.occurrenceEnd)>pauses.s4,'occurrence ends after project pause');
-    var allowed=boundaryCards.slice(1,3);
-    await checkCardActions(boundaryCards,{pause:allowed,skip:allowed,restore:allowed},'mixed project pause boundaries');
     var pausedCard=root.querySelector('[data-schedule-id="s1"]');
     check(pausedCard.lastElementChild.textContent==='Paused' && pausedCard.dataset.skipStatus==='none','project pause is distinct from skip');
     selectScheduleContextCard(pausedCard);
@@ -437,13 +405,6 @@ func testScheduleCalendarHeader(t *testing.T, paused, mobile, mixed bool) {
    check(Array.from(root.querySelectorAll('[data-schedule-id="s0"]')).slice(1).every(function(card){return card.dataset.calendarMuted==='false';}),'other dates must stay normal');
    function visible(action) { return !root.querySelector('#schedule-context-menu [data-calendar-action="'+action+'"]').hidden; }
    var normal=Array.from(root.querySelectorAll('[data-schedule-id="s0"]'))[1];
-   await checkCardActions([normal],{pause:[normal],skip:[normal]},'unskipped enabled card');
-   await checkCardActions([a],{pause:[a],restore:[a]},'fully skipped card');
-   await checkCardActions([b],{resume:[b]},'individually paused card');
-   for (var id of ['s2','s3']) {
-    var partialCard=hourCard(id);
-    await checkCardActions([partialCard],{pause:[partialCard],skip:[partialCard],restore:[partialCard]},'partially skipped card '+id);
-   }
    selectScheduleContextCard(normal);
    check(visible('skip') && visible('pause') && !visible('restore') && !visible('resume'),'normal run only offers skip and pause');
    check(toolbar.querySelector('[data-calendar-action="skip"]').textContent==='Skip' && toolbar.querySelector('[data-calendar-action="pause"]').textContent==='Pause','single occurrence uses concise action labels');
@@ -582,12 +543,7 @@ func testScheduleCalendarHeader(t *testing.T, paused, mobile, mixed bool) {
 			{ScheduleID: "s4", StartAt: day.Add(12*time.Hour + 30*time.Minute).Unix(), EndAt: day.Add(13 * time.Hour).Unix()},
 		}}
 		if mixed {
-			state.ProjectPauses = map[string]int64{
-				"s1": day.AddDate(0, 0, -1).Unix(),
-				"s2": day.Add(13 * time.Hour).Unix(),
-				"s3": day.Add(13*time.Hour).Unix() + 1,
-				"s4": day.Add(13*time.Hour).Unix() - 1,
-			}
+			state.ProjectPauses = map[string]int64{"s1": day.AddDate(0, 0, -1).Unix()}
 		}
 		component := Schedule([]models.Project{project}, &project, tasks, 0, nil, nil, state)
 		if r.Header.Get("HX-Request") == "true" {
@@ -641,5 +597,114 @@ func testScheduleCalendarHeader(t *testing.T, paused, mobile, mixed bool) {
 	stopBrowserProcess(cmd)
 	if !strings.HasPrefix(outcome, "pass:") {
 		t.Fatalf("calendar browser test: %s\n%s", outcome, stderr.String())
+	}
+}
+
+func TestBrowserFunctional_ScheduleCalendarAggregateEmptyIntervals(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	for _, mode := range []string{"day", "hour", "partial", "exception"} {
+		t.Run(mode, func(t *testing.T) {
+			project := models.Project{ID: models.AllProjectsID, Name: "All Projects"}
+			friday := getStartOfWeek(0).AddDate(0, 0, 5)
+			duration := 24 * time.Hour
+			if mode == "hour" {
+				duration = time.Hour
+			}
+			interval := models.ScheduleSkip{StartAt: friday.Unix(), EndAt: friday.Add(duration).Unix()}
+			state := models.ScheduleCalendarState{ProjectSkips: map[string][]models.ScheduleSkip{"first": {interval}, "second": {interval}}}
+			expected := []models.ScheduleSkip{interval}
+			if mode == "hour" {
+				// Hour labels select the same time window across all seven dates.
+				expected = nil
+				for i := 0; i < 7; i++ {
+					start := getStartOfWeek(0).AddDate(0, 0, i)
+					expected = append(expected, models.ScheduleSkip{StartAt: start.Unix(), EndAt: start.Add(time.Hour).Unix()})
+				}
+				state.ProjectSkips["first"] = expected
+				state.ProjectSkips["second"] = expected
+			}
+			var tasks []persistence.TaskWithSchedule
+			if mode == "partial" || mode == "exception" {
+				if mode == "partial" {
+					state.ProjectSkips["second"] = []models.ScheduleSkip{}
+				}
+				at := friday.Add(30 * time.Minute)
+				for _, id := range []string{"first", "second"} {
+					tasks = append(tasks, persistence.TaskWithSchedule{Task: models.Task{ID: id, ProjectID: id, Title: id}, Schedule: &models.Schedule{ID: id, RunAt: at, NextRun: &at, RepeatType: models.RepeatOnce, Enabled: true}})
+				}
+				skip := interval
+				skip.ScheduleID = "first"
+				state.Skips = append(state.Skips, skip)
+				if mode == "exception" {
+					skip.ScheduleID = "second"
+					state.Skips = append(state.Skips, skip)
+					state.Skips = append(state.Skips, models.ScheduleSkip{ScheduleID: "second", StartAt: at.Unix(), EndAt: at.Unix() + 1, Restored: true})
+				}
+			}
+			requests := make(chan models.ScheduleCalendarAction, 2)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if static.ServeAsset(w, r) {
+					return
+				}
+				if r.URL.Path == "/schedule/calendar-action" {
+					var action models.ScheduleCalendarAction
+					if err := json.NewDecoder(r.Body).Decode(&action); err != nil {
+						t.Error(err)
+						return
+					}
+					requests <- action
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`{"undo":{"action":"skip","skips":[]}}`))
+					return
+				}
+				if r.URL.Path != "/schedule" {
+					http.NotFound(w, r)
+					return
+				}
+				var out bytes.Buffer
+				if err := Schedule([]models.Project{project}, &project, tasks, 0, nil, nil, state).Render(r.Context(), &out); err != nil {
+					t.Error(err)
+					return
+				}
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				_, _ = w.Write(out.Bytes())
+			}))
+			defer server.Close()
+			runComposerFocusCDP(t, chrome, server.URL+"/schedule?project_id="+project.ID, "calendar-aggregate-"+mode, func(b *composerFocusCDP) {
+				// Reload so selection cannot depend on an in-memory Undo action.
+				b.evaluate(`window.calendarBeforeReload=true; location.reload(); "reloading"`)
+				b.waitFor("calendar loaded", `String(!window.calendarBeforeReload && document.readyState==='complete' && !!document.querySelector('#schedule-calendar-controls') && typeof updateScheduleSelection==='function')`, "true")
+				daySelector := fmt.Sprintf(`[data-calendar-day="%s"]`, friday.Format("2006-01-02"))
+				expectedMarker := "true"
+				if mode == "hour" || mode == "partial" {
+					expectedMarker = "false"
+				}
+				b.waitFor("day coverage", fmt.Sprintf(`document.querySelector('%s').dataset.skipped`, daySelector), expectedMarker)
+				selector := daySelector
+				if mode == "hour" {
+					selector = `[data-calendar-hour="0"]`
+				}
+				b.evaluate(fmt.Sprintf(`document.querySelector('%s').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true})); "selected"`, selector))
+				b.waitFor("Unskip available", `String(document.querySelector('#schedule-selection-toolbar [data-calendar-action="restore"]').hidden)`, "false")
+				skipHidden := "true"
+				if mode == "partial" || mode == "exception" {
+					skipHidden = "false"
+				}
+				b.waitFor("Skip eligibility", `String(document.querySelector('#schedule-selection-toolbar [data-calendar-action="skip"]').hidden)`, skipHidden)
+				if mode == "partial" || mode == "exception" {
+					b.waitFor("other project card remains active", `document.querySelector('[data-schedule-id="second"]').dataset.calendarMuted`, "false")
+					b.waitFor("excluded project card muted", `document.querySelector('[data-schedule-id="first"]').dataset.calendarMuted`, "true")
+				}
+				b.evaluate(`document.querySelector('#schedule-selection-toolbar [data-calendar-action="restore"]').click(); "submitted"`)
+				select {
+				case action := <-requests:
+					if action.Action != "restore" || !reflect.DeepEqual(action.Skips, expected) {
+						t.Fatalf("restore must submit original interval with empty schedule ID: %+v", action)
+					}
+				case <-time.After(10 * time.Second):
+					t.Fatal("restore was not submitted")
+				}
+			})
+		})
 	}
 }

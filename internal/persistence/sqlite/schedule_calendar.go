@@ -16,10 +16,36 @@ import (
 func (r *ScheduleRepo) CalendarState(ctx context.Context, projectID string) (models.ScheduleCalendarState, error) {
 	state := models.ScheduleCalendarState{Skips: []models.ScheduleSkip{}}
 	if models.IsAggregateProject(projectID) {
+		rows, err := r.db.QueryContext(ctx, `SELECT p.id,k.start_at,k.end_at FROM projects p
+ LEFT JOIN schedule_skips k ON k.project_id=p.id AND k.schedule_id='' AND k.restored=0
+ WHERE p.id != ? AND `+aggregateProjectPredicate(ctx, "p.id", projectID, true)+` ORDER BY p.id,k.start_at`, models.AllProjectsID)
+		if err != nil {
+			return state, err
+		}
+		state.ProjectSkips = map[string][]models.ScheduleSkip{}
+		for rows.Next() {
+			var id string
+			var start, end sql.NullInt64
+			if err := rows.Scan(&id, &start, &end); err != nil {
+				rows.Close()
+				return state, err
+			}
+			if _, ok := state.ProjectSkips[id]; !ok {
+				state.ProjectSkips[id] = []models.ScheduleSkip{}
+			}
+			if start.Valid && end.Valid {
+				state.ProjectSkips[id] = append(state.ProjectSkips[id], models.ScheduleSkip{StartAt: start.Int64, EndAt: end.Int64})
+			}
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return state, err
+		}
 		if err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM schedule_project_pauses WHERE `+aggregateProjectPredicate(ctx, "project_id", projectID, false)+`) AND NOT EXISTS(SELECT 1 FROM projects p WHERE p.id != ? AND `+aggregateProjectPredicate(ctx, "p.id", projectID, false)+` AND NOT EXISTS(SELECT 1 FROM schedule_project_pauses paused WHERE paused.project_id=p.id))`, projectID).Scan(&state.Paused); err != nil {
 			return state, err
 		}
-		rows, err := r.db.QueryContext(ctx, `SELECT s.id,k.start_at,k.end_at,k.restored,0 FROM schedule_skips k JOIN tasks t ON t.project_id=k.project_id JOIN schedules s ON s.task_id=t.id WHERE (k.schedule_id='' OR k.schedule_id=s.id) AND `+aggregateProjectPredicate(ctx, "t.project_id", projectID, false)+`
+		rows, err = r.db.QueryContext(ctx, `SELECT s.id,k.start_at,k.end_at,k.restored,0 FROM schedule_skips k JOIN tasks t ON t.project_id=k.project_id JOIN schedules s ON s.task_id=t.id WHERE (k.schedule_id='' OR k.schedule_id=s.id) AND `+aggregateProjectPredicate(ctx, "t.project_id", projectID, false)+`
  UNION ALL SELECT s.id,p.started_at,253402300799,0,1 FROM schedule_project_pauses p JOIN tasks t ON t.project_id=p.project_id JOIN schedules s ON s.task_id=t.id WHERE `+aggregateProjectPredicate(ctx, "t.project_id", projectID, false))
 		if err != nil {
 			return state, err
