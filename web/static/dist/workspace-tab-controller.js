@@ -645,7 +645,7 @@
             const url = new URL(path, location.href);
             const id = taskLinkID(url);
             const ref = id && host?.reference(id);
-            if (!ref || model.owner(id) || url.searchParams.get('project_id') !== select.value ||
+            if (!ref || url.searchParams.get('project_id') !== select.value ||
                 !window.openVibelyProjectInScope(ref.project_id, select.value)) return false;
             return selectSidebar(id, ref.project_id, url.href, push);
         }

@@ -976,14 +976,29 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.waitFor("reading third", `String(savedTranscript.scrollTop===120)`, "true")
 			// Back and project-tab clicks both restore the project's last sidebar task.
 			expectedDraft := draft + "!?"
-			for _, visit := range []struct{ restore, first, second string }{
-				{`history.back();'back'`, "A", "B"},
-				{`document.querySelector('[data-project-tab=p1]').click();'return'`, "C", "D"},
+			projectReturn := `document.querySelector('[data-project-tab=p1]').click();'return'`
+			for _, visit := range []struct {
+				restore, first, second string
+				pinned                 bool
+			}{
+				{`history.back();'back'`, "A", "B", false},
+				{projectReturn, "C", "D", false},
+				{projectReturn, "E", "F", true},
 			} {
+				if visit.pinned {
+					// The remembered sidebar URL still points to this task after promotion.
+					b.evaluate(`pinTask('third');'pin'`)
+					b.waitFor("pinned before leaving project", `String(openVibelyTaskTabs.hasTask('third') && editor.offsetWidth>0)`, "true")
+				}
 				b.evaluate(`sessionStorage.setItem('openvibely.project-location.p2','/tasks?project_id=p2');document.querySelector('[data-project-tab=p2]').click();'switch'`)
 				b.waitFor("other project", `String(location.search==='?project_id=p2' && !!document.querySelector('[data-project-page]'))`, "true")
 				b.evaluate(visit.restore)
-				b.waitFor("original project restored", `String(location.pathname==='/tasks/third' && document.querySelector('#project-selector').value==='p1' && !!document.querySelector('[data-task-list-row=third]') && !document.querySelector('.htmx-settling'))`, "true")
+				b.waitFor("original project restored", `String(new URLSearchParams(location.search).get('project_id')==='p1' && document.querySelector('#project-selector').value==='p1' && !!document.querySelector('[data-task-list-row=third]') && !document.querySelector('.htmx-settling'))`, "true")
+				if visit.pinned {
+					require.Equal(t, "third", b.evaluate(`new URLSearchParams(location.search).get('workspace_task') || 'missing'`))
+				} else {
+					require.Equal(t, "/tasks/third", b.evaluate(`location.pathname`))
+				}
 				require.Equal(t, "true", b.evaluate(`String(editor.offsetWidth>0 && taskWorkspaceFor(sidebarRoot)===sidebarController)`))
 				require.Equal(t, "120", b.evaluate(`String(savedTranscript.scrollTop)`))
 				b.evaluate(`editor.focus();editor.setSelectionRange(editor.value.length,editor.value.length);'edit'`)
@@ -998,6 +1013,7 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 				require.Equal(t, expectedDraft, b.evaluate(`window._taskThreadDrafts['task-thread-draft-third']`))
 			}
 			b.click(`[data-task-list-row=left]`)
+			b.evaluate(`document.querySelector('[data-close-workspace-task=third]').click();'unpin'`)
 			b.waitFor("unpinned draft inactive", `String(!!editor.closest('[data-retained-thread]'))`, "true")
 			b.evaluate(`const now=Date.now;try {Date.now=()=>now()+31*60000;openVibelyTaskTabs.activate(openVibelyTaskTabs.snapshot().selected,'left')}finally{Date.now=now};'expire'`)
 			b.waitFor("expiry cleans unpinned controller only", `String(!editor.isConnected && !taskWorkspaceFor(sidebarRoot) && pinnedRoot.offsetWidth>0 && !!taskWorkspaceFor(pinnedRoot))`, "true")
