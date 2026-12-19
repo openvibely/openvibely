@@ -226,8 +226,9 @@ func TestBrowserFunctional_PopoverCompatibility(t *testing.T) {
 						}
 						b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": point.X, "y": point.Y}, nil)
 						b.waitFor("light add-project hover", `getComputedStyle(document.getElementById('project-selector-trigger')).backgroundColor`, "rgb(206, 206, 206)")
+						shellHover := b.evaluate(`(()=>{const p=document.createElement("div");p.style.backgroundColor="var(--shell-row-hover)";document.body.append(p);const c=getComputedStyle(p).backgroundColor;p.remove();return c;})()`)
 						for _, hover := range []struct{ Selector, Color string }{
-							{`[data-project-tab="other-project"]`, "rgba(38, 38, 39, 0.08)"},
+							{`[data-project-tab="other-project"]`, shellHover},
 							{`[data-close-project="other-project"]`, "rgba(38, 38, 39, 0.18)"},
 						} {
 							if err := json.Unmarshal([]byte(b.evaluate(fmt.Sprintf(`JSON.stringify((function(){var r=document.querySelector(%q).getBoundingClientRect();return {X:r.left+r.width/2,Y:r.top+r.height/2}})())`, hover.Selector))), &point); err != nil {
@@ -235,10 +236,10 @@ func TestBrowserFunctional_PopoverCompatibility(t *testing.T) {
 							}
 							b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": point.X, "y": point.Y}, nil)
 							b.waitFor("inactive tab hover", fmt.Sprintf(`getComputedStyle(document.querySelector(%q)).backgroundColor`, hover.Selector), hover.Color)
-							b.waitFor("tab stays highlighted over close button", `getComputedStyle(document.querySelector('[data-project-tab="other-project"]')).backgroundColor`, "rgba(38, 38, 39, 0.08)")
+							b.waitFor("tab stays highlighted over close button", `getComputedStyle(document.querySelector('[data-project-tab="other-project"]')).backgroundColor`, shellHover)
 						}
 						b.waitFor("light task status colors", `(function(){var expected={queued:'rgb(37, 99, 235)',running:'rgb(116, 128, 255)',completed:'rgb(46, 160, 67)',failed:'rgb(248, 81, 73)',blocked:'rgb(137, 85, 3)',cancelled:'rgb(118, 118, 118)'};return String(Array.from(document.querySelectorAll('#status-color-fixture [data-task-state-icon]')).every(function(icon){return getComputedStyle(icon).color===expected[icon.dataset.taskState] && getComputedStyle(icon.querySelector('svg')).stroke===expected[icon.dataset.taskState];}))})()`, "true")
-						b.waitFor("active tab uses page color as a detached pill", `(function(){var tab=document.querySelector('[data-project-tab][aria-selected="true"]').parentElement, style=getComputedStyle(tab), bar=document.getElementById('desktop-project-titlebar');return String(style.backgroundColor===getComputedStyle(document.getElementById('main-content')).backgroundColor && style.backgroundColor!=='rgba(0, 0, 0, 0)' && getComputedStyle(tab,'::before').display==='none' && getComputedStyle(tab,'::after').display==='none' && tab.getBoundingClientRect().bottom<bar.getBoundingClientRect().bottom)})()`, "true")
+						b.waitFor("active tab uses task selection color as a detached pill", `(function(){var tab=document.querySelector('[data-project-tab][aria-selected="true"]').parentElement, style=getComputedStyle(tab), bar=document.getElementById('desktop-project-titlebar');return String(style.backgroundColor===(()=>{const p=document.createElement('div');p.style.backgroundColor='var(--shell-row-selected)';document.body.append(p);const c=getComputedStyle(p).backgroundColor;p.remove();return c;})() && style.backgroundColor!=='rgba(0, 0, 0, 0)' && getComputedStyle(tab,'::before').display==='none' && getComputedStyle(tab,'::after').display==='none' && tab.getBoundingClientRect().bottom<bar.getBoundingClientRect().bottom)})()`, "true")
 					}
 					b.waitFor("picker initially hidden", `String(document.getElementById('task-property-picker').getClientRects().length === 0)`, "true")
 					b.waitFor("tab menu initially hidden", `String(document.getElementById('project-tab-menu').getClientRects().length === 0)`, "true")
