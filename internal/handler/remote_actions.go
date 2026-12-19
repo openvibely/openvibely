@@ -11,7 +11,6 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
-	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/web/templates/components"
 )
@@ -181,8 +180,7 @@ type changesFileMeta struct {
 }
 
 type worktreeInfo struct {
-	Task      *models.Task
-	FileStats []service.WorktreeFileStat
+	Task *models.Task
 }
 
 func viewTask(h *Handler, ctx context.Context, taskID string) (string, authz.Permission, error) {
@@ -242,20 +240,8 @@ func init() {
 		if err != nil || task == nil {
 			return worktreeInfo{}, err
 		}
-		project, _ := h.projectRepo.GetByID(ctx, task.ProjectID)
-		h.recoverTaskWorktreeState(ctx, task, project)
-		info := worktreeInfo{Task: task}
-		if task.WorktreeBranch != "" {
-			h.reconcileAlreadyMergedBranch(ctx, task)
-			if project != nil && project.RepoPath != "" {
-				target := task.MergeTargetBranch
-				if target == "" {
-					target = service.GetDefaultBranch(project.RepoPath)
-				}
-				info.FileStats = service.GetWorktreeFileStats(project.RepoPath, task.WorktreeBranch, target)
-			}
-		}
-		return info, nil
+		h.prepareWorktreeInfo(ctx, task)
+		return worktreeInfo{Task: task}, nil
 	})
 	registerAction("changes.settings", viewTask, (*Handler).changesActionSettings)
 	registerAction("changes.branches", func(h *Handler, ctx context.Context, a changesBranchesArgs) (string, authz.Permission, error) {

@@ -194,7 +194,7 @@ func TestTaskWorktreeMergeActionsOnlyInChanges(t *testing.T) {
 	task := &models.Task{ID: "task-1", WorktreeBranch: "task/feature", MergeTargetBranch: "develop", MergeStatus: models.MergeStatusPending}
 
 	var worktreeBuf bytes.Buffer
-	if err := WorktreeInfoPanel(task, nil).Render(context.Background(), &worktreeBuf); err != nil {
+	if err := WorktreeInfoPanel(task).Render(context.Background(), &worktreeBuf); err != nil {
 		t.Fatalf("render worktree panel: %v", err)
 	}
 	if strings.Contains(worktreeBuf.String(), "data-merge-type") {
@@ -353,7 +353,7 @@ func TestWorktreeInfoPanel_CopyAndStatusOnly(t *testing.T) {
 		MergeStatus:       models.MergeStatusPending,
 	}
 	var buf bytes.Buffer
-	if err := WorktreeInfoPanel(task, nil).Render(context.Background(), &buf); err != nil {
+	if err := WorktreeInfoPanel(task).Render(context.Background(), &buf); err != nil {
 		t.Fatalf("render failed: %v", err)
 	}
 	out := buf.String()

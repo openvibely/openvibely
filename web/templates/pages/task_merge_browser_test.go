@@ -304,7 +304,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 							t.Error("worktree response was never released")
 						}
 					}
-					component = WorktreeInfoPanel(task, stats)
+					component = WorktreeInfoPanel(task)
 				case base + "/worktree/action-settings":
 					fmt.Fprintf(w, `{"preferences":{"mode":"local","method":"ff","local_branch":%q},"local_branches":[%q]}`, target, target)
 					return

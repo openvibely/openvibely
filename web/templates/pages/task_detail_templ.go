@@ -744,7 +744,7 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 				return templ_7745c5c3_Err
 			}
 			if hasWorktree {
-				templ_7745c5c3_Err = WorktreeInfoPanel(task, nil).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = WorktreeInfoPanel(task).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -753,7 +753,7 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = worktreeInfoPanel(&models.Task{ID: task.ID}, nil, true).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = worktreeInfoPanel(&models.Task{ID: task.ID}, true).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

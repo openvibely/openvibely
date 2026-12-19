@@ -1303,25 +1303,18 @@ func (h *Handler) renderWorktreeInfo(c echo.Context, task *models.Task) error {
 		if err != nil {
 			return err
 		}
-		return render(c, http.StatusOK, pages.WorktreeInfoPanel(info.Task, info.FileStats))
+		return render(c, http.StatusOK, pages.WorktreeInfoPanel(info.Task))
 	}
+	h.prepareWorktreeInfo(ctx, task)
+	return render(c, http.StatusOK, pages.WorktreeInfoPanel(task))
+}
+
+func (h *Handler) prepareWorktreeInfo(ctx context.Context, task *models.Task) {
 	project, _ := h.projectRepo.GetByID(ctx, task.ProjectID)
 	h.recoverTaskWorktreeState(ctx, task, project)
-	var fileStats []service.WorktreeFileStat
 	if task.WorktreeBranch != "" {
-		// Detect already-merged branches so the worktree panel does not keep
-		// rendering a "Merge to <target>" button for an already-merged branch.
 		h.reconcileAlreadyMergedBranch(ctx, task)
-
-		if project != nil && project.RepoPath != "" {
-			targetBranch := task.MergeTargetBranch
-			if targetBranch == "" {
-				targetBranch = service.GetDefaultBranch(project.RepoPath)
-			}
-			fileStats = service.GetWorktreeFileStats(project.RepoPath, task.WorktreeBranch, targetBranch)
-		}
 	}
-	return render(c, http.StatusOK, pages.WorktreeInfoPanel(task, fileStats))
 }
 
 // UpdateWorktreeSettings updates global worktree settings.

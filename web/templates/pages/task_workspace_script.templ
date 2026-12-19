@@ -360,7 +360,6 @@ templ TaskWorkspaceScript() {
             // Invalidate older control responses even if the broadcast is still in flight.
             changesContent._lastMerge = event.detail;
             actionRevision = null;
-            root.querySelectorAll(':is(#merge-dropdown,[id^=merge-dropdown--]) [data-task-worktree-merge-action]').forEach(button => { button.disabled = true; });
         });
         // A merge can invalidate composer, worktree or Changes HTML while a GET is in flight.
         var actionRequests = new WeakMap();
@@ -458,7 +457,6 @@ templ TaskWorkspaceScript() {
                 syncWorktree({...data.merge, merge_status:'merged'});
             } else if (panel) {
                 // Older owners only send the merge result.
-                panel.querySelectorAll(':is(#merge-dropdown,[id^=merge-dropdown--]), [data-worktree-conflict-action]').forEach(action => action.remove());
                 panel.dataset.mergeStatus = 'merged';
                 var badge = panel.querySelector('[data-worktree-badge]');
                 if (badge) {

@@ -18,7 +18,7 @@ import (
 )
 
 // WorktreeInfoPanel renders the worktree information panel for a task detail page.
-func WorktreeInfoPanel(task *models.Task, fileStats []service.WorktreeFileStat) templ.Component {
+func WorktreeInfoPanel(task *models.Task) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
@@ -35,7 +35,7 @@ func WorktreeInfoPanel(task *models.Task, fileStats []service.WorktreeFileStat) 
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = worktreeInfoPanel(task, fileStats, false).Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = worktreeInfoPanel(task, false).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -140,7 +140,7 @@ func worktreeBadge(status models.MergeStatus) templ.Component {
 	})
 }
 
-func worktreeInfoPanel(task *models.Task, fileStats []service.WorktreeFileStat, prototype bool) templ.Component {
+func worktreeInfoPanel(task *models.Task, prototype bool) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
@@ -671,7 +671,7 @@ func mergeStatusLabel(status models.MergeStatus) string {
 	}
 }
 
-// WorktreeFileSummary formats live branch statistics for both the panel and merge notifications.
+// WorktreeFileSummary formats live branch statistics for live task and merge updates.
 func WorktreeFileSummary(stats []service.WorktreeFileStat) string {
 	if len(stats) == 0 {
 		return ""
