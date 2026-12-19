@@ -3116,12 +3116,20 @@ func TestPublishBranchRetriesAfterConcurrentBranchCreation(t *testing.T) {
 
 	svc := NewGitHubService(settingsRepo, "", "", "", "")
 	svc.apiBaseURL = server.URL
-	if _, err := svc.PublishBranch(ctx, &GitHubRepoRef{Owner: "openvibely", Name: "openvibely"}, GitHubPublishBranchRequest{
-		RepoPath:      repoDir,
-		Branch:        "task/api-publish",
-		BaseBranch:    "main",
-		CommitMessage: "Publish after create race",
-	}); err != nil {
+	repo := &GitHubRepoRef{Owner: "openvibely", Name: "openvibely"}
+	req := GitHubPublishBranchRequest{
+		RepoPath: repoDir, Branch: "task/api-publish", BaseBranch: "main",
+		CommitMessage: "Publish after create race", RequireNewBranch: true,
+	}
+	if _, err := svc.PublishBranch(ctx, repo, req); !errors.Is(err, errRemoteBranchExists) || patches != 0 || createRefs != 1 || commitPosts != 1 {
+		t.Fatalf("automatic publication must only attempt creation: err=%v patches=%d creates=%d commits=%d", err, patches, createRefs, commitPosts)
+	}
+	if _, err := svc.PublishBranch(ctx, repo, req); !errors.Is(err, errRemoteBranchExists) || patches != 0 || createRefs != 1 || commitPosts != 1 {
+		t.Fatalf("existing remote branch must block publication before writes: %v", err)
+	}
+	branchGets, commitPosts, patches, createRefs = 0, 0, 0, 0
+	req.RequireNewBranch = false
+	if _, err := svc.PublishBranch(ctx, repo, req); err != nil {
 		t.Fatalf("PublishBranch returned error: %v", err)
 	}
 	if branchGets != 2 || commitPosts != 2 || patches != 2 || createRefs != 1 {
