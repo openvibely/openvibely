@@ -663,6 +663,9 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 			b.evaluate(`document.querySelector('[data-detail-property="` + field.name + `"]').click();'open'`)
 			option := `[data-options="` + field.name + `"] [data-value="` + field.value + `"]`
 			b.waitFor("Git option available", `String(!!document.querySelector('`+option+`')?.getClientRects().length)`, "true")
+			if field.name == "merge_target_branch" {
+				b.waitFor("only Default branch is highlighted", `Array.from(document.querySelectorAll('[data-options="merge_target_branch"] button[data-active]'), item => item.textContent).join(',')`, "Default branch")
+			}
 			b.evaluate(`document.querySelector('` + option + `').click();'choose'`)
 			b.waitFor("Git selection submitted", `new FormData(document.querySelector('#task-thread-form')).get('`+field.name+`')`, field.value)
 		}
