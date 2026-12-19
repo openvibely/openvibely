@@ -86,6 +86,23 @@ window.tabTextTop=el=>{const range=document.createRange();range.selectNodeConten
 	b.waitFor("equal composers before Details", `String(equalSplit())`, "true")
 	b.click(`[data-task-group-toggle]`)
 	b.waitFor("Details reserves space only once", `String(document.documentElement.hasAttribute('data-shell-frame') && !!document.querySelector('[data-side-panel]:not([hidden])') && equalSplit())`, "true")
+	// Check immediately, before a later auto-scroll can mask a one-frame jump.
+	if result := b.evaluate(`(()=>{
+ const left=splitBar.previousElementSibling,right=splitBar.nextElementSibling;
+ const messages=taskPaneElement(right.querySelector('[data-task-pane]'),'task-thread-messages');
+ const text=document.createElement('div');
+ text.style.flex='none';text.textContent='A long conversation that wraps when Details is open. '.repeat(180);
+ messages.prepend(text);
+ messages.scrollTop=messages.scrollHeight;
+ const gaps=[left,right].map(slot=>{
+   slot.querySelector('textarea[name=message]').focus();
+   if(!slot.querySelector('[data-side-panel]:not([hidden])'))return 'wrong owner';
+   return messages.scrollHeight-messages.clientHeight-messages.scrollTop;
+ });
+ text.remove();return gaps.join(',');
+})()`); result != "0,0" {
+		t.Fatalf("switching composers moved the right transcript away from the bottom: %s", result)
+	}
 	var center struct{ X, Y float64 }
 	if err := json.Unmarshal([]byte(b.evaluate(`JSON.stringify((()=>{const r=splitBar.getBoundingClientRect();return {X:r.x+r.width/2,Y:r.y+r.height/2}})())`)), &center); err != nil {
 		t.Fatal(err)
