@@ -3742,6 +3742,10 @@ func (h *Handler) executeViewTaskThreadRequest(ctx context.Context, params strea
 	if err != nil {
 		return "", err
 	}
+	return h.readTaskThread(ctx, task, req, nil)
+}
+
+func (h *Handler) readTaskThread(ctx context.Context, task *models.Task, req service.ViewThreadRequest, render func(string) string) (string, error) {
 	total, err := h.execRepo.CountByTask(ctx, task.ID)
 	if err != nil {
 		return "", fmt.Errorf("counting thread executions for task %q: %w", task.Title, err)
@@ -3757,14 +3761,14 @@ func (h *Handler) executeViewTaskThreadRequest(ctx context.Context, params strea
 			executions, err = h.execRepo.ListByTaskChronologicalPage(ctx, task.ID, offset, req.Limit)
 		} else {
 			executions, err = service.LoadBoundedTaskThreadExecutions(ctx, h.execRepo, task, total, offset, func(loaded []models.Execution) bool {
-				return h.formatThreadTranscriptPage(task, loaded, total, offset).budgetExceeded
+				return h.formatThreadTranscriptPage(task, loaded, total, offset, render).budgetExceeded
 			})
 		}
 		if err != nil {
 			return "", fmt.Errorf("retrieving thread for task %q: %w", task.Title, err)
 		}
 	}
-	return strings.TrimSpace(h.formatThreadTranscriptWithTotal(task, executions, total, offset)), nil
+	return strings.TrimSpace(h.formatThreadTranscriptPage(task, executions, total, offset, render).transcript), nil
 }
 
 type scheduleActionExecutor[Req any] struct {
@@ -3928,19 +3932,12 @@ const maxThreadTranscriptBytes = 80 * 1024
 // maxPerMessageBytes is a safety limit for a single message within the transcript (50KB).
 const maxPerMessageBytes = 50 * 1024
 
-// formatThreadTranscriptWithTotal formats a page that has already been bounded
-// by the repository. total is the full execution count used for pagination
-// metadata and executions starts at offset.
-func (h *Handler) formatThreadTranscriptWithTotal(task *models.Task, executions []models.Execution, total, offset int) string {
-	return h.formatThreadTranscriptPage(task, executions, total, offset).transcript
-}
-
 type threadTranscriptFormatResult struct {
 	transcript     string
 	budgetExceeded bool
 }
 
-func (h *Handler) formatThreadTranscriptPage(task *models.Task, executions []models.Execution, total, offset int) threadTranscriptFormatResult {
+func (h *Handler) formatThreadTranscriptPage(task *models.Task, executions []models.Execution, total, offset int, render func(string) string) threadTranscriptFormatResult {
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("\n\n---\n**Thread history for task: \"%s\"** [TASK_ID:%s]\n", task.Title, task.ID))
 	sb.WriteString(fmt.Sprintf("Status: %s | Category: %s | Priority: %d\n", task.Status, task.Category, task.Priority))
@@ -3970,6 +3967,9 @@ func (h *Handler) formatThreadTranscriptPage(task *models.Task, executions []mod
 			prompt = task.Prompt
 		}
 		if prompt != "" {
+			if render != nil {
+				prompt = render(prompt)
+			}
 			prompt = util.TruncateWithSuffix(prompt, maxPerMessageBytes, "\n... (message truncated at 50KB)")
 			entry.WriteString(fmt.Sprintf("**[%s] User:**\n%s\n\n", timestamp, prompt))
 		}

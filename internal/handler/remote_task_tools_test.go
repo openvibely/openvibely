@@ -232,6 +232,46 @@ func TestPeerTaskTools(t *testing.T) {
 	require.Contains(t, rec.Body.String(), `data-task-mention="`+backID+`"`)
 	require.Contains(t, rec.Body.String(), `data-origin-project="`+local.ID+`"`)
 	require.Contains(t, call("send_to_task", `{"task_id":"`+runningID+`","message":"remote follow-up"}`), runningID)
+	t.Run("remote thread mentions use the caller's connections", func(t *testing.T) {
+		third, _, laptop := newPeer()
+		copyProject := createProject(t, third, "Laptop copy")
+		setRepoURL(t, third, copyProject.ID, repo)
+		linked := createTask(t, third, copyProject.ID, "Laptop task")
+		foreignID := remoteid.ID("0123456789abcdef", linked.ID)
+		prompt := taskmention.Link("Sibling", there.ID) + " and " + taskmention.Link("Home", local.ID+"/"+backID)
+		source := createTask(t, owner, peer.ID, "References", func(task *models.Task) { task.Prompt = prompt })
+		createExec(t, owner, source.ID, model.ID, func(x *models.Execution) {
+			x.Status = models.ExecCompleted
+			x.StartedAt = time.Now().Add(-time.Minute)
+		})
+		createExec(t, owner, source.ID, model.ID, func(x *models.Execution) {
+			x.IsFollowup = true
+			x.Status = models.ExecCompleted
+			x.PromptSent = taskmention.Link("Laptop", copyProject.ID+"/"+foreignID) + " and " + taskmention.Link("Hidden", unrelated.ID)
+		})
+		ref := `{"task_id":"` + remoteid.ID(sid, source.ID) + `"`
+		first := call("view_task_thread", ref+`}`)
+		require.Contains(t, first, "[Task: Sibling, task_id="+id+"] and [Task: Home, task_id="+here.ID+"]")
+		require.Contains(t, first, "@Laptop and @Hidden")
+		require.NotContains(t, first, "ov://task/")
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Laptop"}, "url": {laptop.URL}, "username": {"alice"}, "password": {"secret"}}))
+		require.Equal(t, 200, rec.Code, rec.Body.String())
+		var laptopID string
+		require.Eventually(t, func() bool {
+			for _, project := range h.taskPeerProjects(ctx, local.ID) {
+				if server, raw, ok := remoteid.Split(project); ok && raw == copyProject.ID {
+					laptopID = remoteid.ID(server, linked.ID)
+					return true
+				}
+			}
+			return false
+		}, 5*time.Second, 20*time.Millisecond)
+		page := call("view_task_thread", ref+`,"offset":1,"limit":1}`)
+		require.Contains(t, page, "[Task: Laptop, task_id="+laptopID+"] and @Hidden")
+		require.NotContains(t, page, foreignID)
+		require.NotContains(t, page, unrelated.ID)
+	})
 	owner.remoteHub().Shutdown()
 	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/tasks/"+runningID+"/thread", url.Values{"message": {"Review " + back}, "agent_id": {remoteid.ID(sid, model.ID)}}).WithContext(ctx))
