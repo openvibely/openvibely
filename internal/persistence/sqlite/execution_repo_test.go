@@ -954,7 +954,8 @@ func TestExecutionRepo_MultiTurnOrderingWithReRuns(t *testing.T) {
 }
 
 func TestExecutionRepo_CompleteSuccessIfNoPendingSteeringReportsTerminalState(t *testing.T) {
-	db := testutil.NewTestDB(t)
+	db, writer, _ := testutil.NewFileBackedSplitStatementCountingTestDB(t)
+	t.Cleanup(RegisterDedicatedWriter(db, writer))
 	ctx := context.Background()
 	taskRepo := NewTaskRepo(db, nil)
 	agentRepo := NewLLMConfigRepo(db)
