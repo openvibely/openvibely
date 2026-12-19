@@ -412,7 +412,15 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
     var branches=await response.json();
     if(current!==row||!pickerOpen()) return;
     var source=root.querySelector('[data-worktree-branch]')?.textContent;
-    branches.filter(branch=>branch!==source).forEach(function(branch){var item=group.firstElementChild.cloneNode(false);item.dataset.value=branch;item.textContent=branch;item.setAttribute('aria-pressed',String(branch===row.dataset.value));group.appendChild(item);});
+    branches.filter(branch=>branch!==source).forEach(function(branch){
+     var item=document.createElement('button');
+     item.type='button';
+     item.className='ov-menu-option w-full';
+     item.dataset.value=branch;
+     item.textContent=branch;
+     item.setAttribute('aria-pressed',String(branch===row.dataset.value));
+     group.appendChild(item);
+    });
     search.dispatchEvent(new Event('input'));
    }catch(_){if(current===row) picker.querySelector('[data-property-error]').textContent='Could not load local branches.';}
   }
