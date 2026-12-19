@@ -2362,3 +2362,44 @@ assert.deepEqual(calls,['close',['internal','/tasks/abc'],'dismiss']);`
 		t.Fatalf("toast click: %v\n%s", err, output)
 	}
 }
+
+func TestDesktopZoomUpdatesChromeBeforePaint(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is required to run the desktop zoom script")
+	}
+	var buf bytes.Buffer
+	if err := Base("Zoom", nil, "").Render(WithDesktopMode(context.Background(), true), &buf); err != nil {
+		t.Fatal(err)
+	}
+	_, script, ok := strings.Cut(buf.String(), "const macBar =")
+	script, _, end := strings.Cut(script, "// Native visibility")
+	if !ok || !end {
+		t.Fatal("missing desktop zoom script")
+	}
+	harness := `
+const assert = require('node:assert/strict');
+const props = {}, bar = {style:{setProperty(){}}};
+const document = {querySelector:()=>bar,documentElement:{style:{setProperty:(k,v)=>props[k]=v}}};
+let resize, densityChanged;
+const window = {devicePixelRatio:2,addEventListener:(name,fn)=>{if(name==='resize')resize=fn}};
+const matchMedia = ()=>({addEventListener:(_,fn)=>densityChanged=fn});
+const runtime = {Window:{GetZoom:async()=>1}};
+const macBar =` + script + `
+setImmediate(()=>{
+ // A native reply cannot arrive before the resize handler returns.
+ runtime.Window.GetZoom = ()=>new Promise(()=>{});
+ for (const zoom of [.95,.75,.5,.55,1,1.05]) {
+   window.devicePixelRatio=2*zoom;
+   densityChanged();
+   resize();
+   const scale=Math.max(1,1/zoom);
+   assert.equal(Number(bar.style.zoom),scale);
+   assert.equal(Number(props['--chrome-scale']),scale);
+   assert.equal(parseFloat(props['--project-titlebar-height']),54*scale);
+ }
+});`
+	if out, err := exec.Command(node, "-e", harness).CombinedOutput(); err != nil {
+		t.Fatalf("desktop zoom: %v\n%s", err, out)
+	}
+}
