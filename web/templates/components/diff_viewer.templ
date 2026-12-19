@@ -1602,7 +1602,7 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, 
 				width: 1.5rem;
 				padding: 0;
 				line-height: 1;
-				color: white;
+				color: var(--fallback-bc, oklch(var(--bc)));
 				z-index: 1;
 			}
 			.review-inline-comment-box .review-edit-btn {
@@ -1610,10 +1610,11 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, 
 			}
 			.review-inline-comment-box .review-delete-btn:hover,
 			.review-inline-comment-box .review-edit-btn:hover {
-				background: rgb(255 255 255 / 0.12);
+				background: color-mix(in srgb, currentColor 12%, transparent);
 			}
+			.review-inline-comment-box .review-delete-btn:focus-visible,
 			.review-inline-comment-box .review-edit-btn:focus-visible {
-				outline: 2px solid white;
+				outline: 2px solid currentColor;
 				outline-offset: 2px;
 			}
 		</style>
