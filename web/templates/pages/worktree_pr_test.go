@@ -222,7 +222,7 @@ func TestTaskWorktreeMergeActionsOnlyInChanges(t *testing.T) {
 			t.Fatalf("expected Changes action metadata %q, body=%s", want, changes)
 		}
 	}
-	if strings.Contains(changes, `class="text-xs" data-task-worktree-merge-action`) {
+	if strings.Contains(changes, `class="text-xs" data-merge-type=`) {
 		t.Fatalf("Changes actions must retain the menu's default typography, body=%s", changes)
 	}
 }
