@@ -207,6 +207,10 @@ func TestBrowserFunctional_WorkspaceTabMoveDuringDrag(t *testing.T) {
 	}
 }
 
+func TestBrowserFunctional_WorkspaceTabSidebarHandoff(t *testing.T) {
+	runWorkspaceTabBar(t, "sidebar-handoff")
+}
+
 func TestBrowserFunctional_WorkspaceTabHandoff(t *testing.T) { runWorkspaceTabBar(t, "handoff") }
 
 func TestBrowserFunctional_WorkspaceTabMoveAlreadyOpen(t *testing.T) {
@@ -324,6 +328,10 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	remoteID, remoteProject := "r-bbbbbbbbbbbbbbbb-"+moving.ID, "r-bbbbbbbbbbbbbbbb-"+moving.ProjectID
 	projects := []models.Project{{ID: "p1", Name: "Project one"}, {ID: "p2", Name: "Project two"}}
 	pinned := []string{"p1", "p2"}
+	if deletedSide == "sidebar-handoff" {
+		tasks[1].ProjectID = "p1"
+		projects = append(projects, models.Project{ID: remoteProject, Name: "Remote project"})
+	}
 	if deletedSide == "close-project-unrelated" {
 		projects = append(projects, models.Project{ID: "p3", Name: "Project three"})
 		pinned = append(pinned, "p3")
@@ -417,6 +425,11 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 		}
 		if r.URL.Path == "/tasks/sidebar" {
 			project, rows := "p1", tasks
+			if deletedSide == "sidebar-handoff" && r.URL.Query().Get("project_id") == remoteProject {
+				project = remoteProject
+				rows = []models.Task{tasks[1]}
+				rows[0].ID, rows[0].ProjectID = movedID, remoteProject
+			}
 			if (deletedSide == "split-sidebar" || deletedSide == "single-sidebar") && r.URL.Query().Get("project_id") == "p2" {
 				project = "p2"
 				rows = []models.Task{{ID: "other", ProjectID: "p2", Title: "Other project", Category: models.CategoryActive, Status: models.StatusCompleted}}
@@ -483,7 +496,7 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			moved.ID, moved.ProjectID = remoteID, remoteProject
 			task = &moved
 		}
-		if deletedSide == "handoff" || external || settingsMove {
+		if deletedSide == "handoff" || deletedSide == "sidebar-handoff" || external || settingsMove {
 			moved := tasks[1]
 			moved.ID, moved.ProjectID = movedID, "r-bbbbbbbbbbbbbbbb-p2"
 			mu.Lock()
@@ -622,6 +635,17 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	runComposerFocusCDP(t, chrome, server.URL+startURL, "workspace-tab-bar", func(b *composerFocusCDP) {
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1800, "height": 1000, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.waitFor("sidebar and typed strip ready", `String(!!window.openVibelyTaskTabs && document.querySelectorAll('[data-task-list-row]').length===3)`, "true")
+		if deletedSide == "sidebar-handoff" {
+			b.click(`[data-task-list-row=right]`)
+			b.waitFor("sidebar pane", `String(!!document.querySelector('[data-task-pane-slot=right] textarea[name=message]')?.offsetWidth)`, "true")
+			b.evaluate(`const form=document.querySelector('[data-task-server-switch][data-task-id=right]').closest('form');
+htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'move'`)
+			b.waitFor("destination pane", `String(!!document.querySelector('[data-task-pane-slot="`+movedID+`"] textarea[name=message]')?.offsetWidth)`, "true")
+			require.Equal(t, remoteProject, b.evaluate(`new URLSearchParams(location.search).get('project_id')`))
+			require.Equal(t, remoteProject, b.evaluate(`document.querySelector('#project-selector').value`))
+			b.waitFor("destination sidebar", `String(!!document.querySelector('[data-task-list-row="`+movedID+`"]'))`, "true")
+			return
+		}
 		if deletedSide == "evicted-pane" {
 			b.click(`[data-task-list-row=third]`)
 			b.evaluate(`window.thirdPane=()=>document.querySelector('[data-task-pane-slot=third] [data-task-pane]');'ready'`)
@@ -2363,7 +2387,7 @@ lastVisited(movedInput);'previous task'`)
 		}
 		return
 	}
-	if deletedSide == "evicted-pane" || deletedSide == "project-visit" || deletedSide == "single-sidebar" || shortcutDuringSwitch || strings.HasPrefix(deletedSide, "delayed-title") || deletedSide == "new-task-drop" || deletedSide == "last-visited" || deletedSide == "navigation" || strings.HasPrefix(deletedSide, "settings-") {
+	if deletedSide == "evicted-pane" || deletedSide == "project-visit" || deletedSide == "single-sidebar" || deletedSide == "sidebar-handoff" || shortcutDuringSwitch || strings.HasPrefix(deletedSide, "delayed-title") || deletedSide == "new-task-drop" || deletedSide == "last-visited" || deletedSide == "navigation" || strings.HasPrefix(deletedSide, "settings-") {
 		return
 	}
 	if deletedSide == "handoff" || external {
