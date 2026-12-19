@@ -3626,6 +3626,9 @@ func (h *Handler) TaskThreadSteer(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	if input.InputMode == models.ThreadInputModeQueued {
+		return render(c, http.StatusOK, components.ChatQueuedInputRowForTask(input.ID, input.Content, "", input.AttachmentSessionID != "", args.TaskID, input.RunExecutionID, input.AuthorName))
+	}
 	return render(c, http.StatusOK, components.ChatSteeringInputRowForTask(input.ID, input.Content, input.AttachmentSessionID != "", args.TaskID, input.AuthorName))
 }
 
@@ -3686,6 +3689,8 @@ var actThreadSteer = defineAction("thread.steer", ownTaskRef[threadSteerArgs], f
 		Scope:               models.ThreadInputScopeTask,
 		ProjectID:           task.ProjectID,
 		TaskID:              taskID,
+		AgentConfigID:       active.AgentConfigID,
+		Source:              models.TaskOriginWeb,
 		RunExecutionID:      active.ID,
 		InputMode:           models.ThreadInputModeSteering,
 		InputStatus:         models.ThreadInputPending,
@@ -3709,8 +3714,12 @@ var actThreadSteer = defineAction("thread.steer", ownTaskRef[threadSteerArgs], f
 		return nil, echo.NewHTTPError(http.StatusInternalServerError, "failed to save steering input")
 	}
 	if h.broadcaster != nil {
+		kind := events.TaskThreadInputSteered
+		if input.InputMode == models.ThreadInputModeQueued {
+			kind = events.TaskThreadInputQueued
+		}
 		h.broadcaster.Publish(events.TaskEvent{
-			Type:           events.TaskThreadInputSteered,
+			Type:           kind,
 			ProjectID:      input.ProjectID,
 			TaskID:         input.TaskID,
 			ExecID:         input.RunExecutionID,
