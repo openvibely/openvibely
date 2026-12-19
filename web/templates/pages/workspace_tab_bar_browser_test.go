@@ -757,6 +757,19 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.evaluate(`editor.focus();editor.setSelectionRange(11,11);'edit'`)
 			b.typeText("?")
 			b.waitFor("next edit preserves draft", `String(window._taskThreadDrafts['task-thread-draft-third']==='helloworld!?')`, "true")
+			// History should change the remembered view without adding a new entry.
+			b.evaluate(`sidebarController.openChanges();history.back();'back'`)
+			b.waitFor("Back shows Chat", `String(editor.offsetWidth>0 && !location.search.includes('tab=changes'))`, "true")
+			require.Equal(t, "chat", b.evaluate(`sessionStorage.getItem('task-pane-view-p1:third')`))
+			b.evaluate(`history.forward();'forward'`)
+			b.waitFor("Forward shows Changes", `String(sidebarController.changesView.offsetWidth>0 && location.search.includes('tab=changes'))`, "true")
+			require.Equal(t, "changes", b.evaluate(`sessionStorage.getItem('task-pane-view-p1:third')`))
+			b.evaluate(`history.back();'back'`)
+			b.waitFor("Back restores editor", `String(editor.offsetWidth>0)`, "true")
+			b.click(`[data-task-list-row=left]`)
+			b.waitFor("leave restored Chat", tab, "true")
+			b.click(`[data-task-list-row=third]`)
+			b.waitFor("sidebar remembers Chat after Back", `String(editor.offsetWidth>0 && editor.value==='helloworld!?')`, "true")
 			// Both child links must reuse the same pane, even when Logs switches from Changes to Chat.
 			openChildLink := func(view string) {
 				b.click(`a[data-nav-base="/tasks"]`)
