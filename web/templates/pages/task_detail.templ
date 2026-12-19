@@ -2089,6 +2089,9 @@ var handlers = window._taskDetailFileChangesHandlers;
 		</script>
         @TaskDetailEditors(task, agents, agentDefs)
 		@TaskWorkspaceScript()
+		if components.TaskPaneDOMID(ctx, task.ID, "task-thread-view") != "task-thread-view" {
+			<span hidden data-task-pane-complete></span>
+		}
 	</div>
 }
 
