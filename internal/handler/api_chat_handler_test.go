@@ -19,8 +19,10 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
+	"github.com/openvibely/openvibely/web/templates/components"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -1391,8 +1393,13 @@ func TestAPIChatMessage_QueuesBehindActiveTurnWithAttachments(t *testing.T) {
 	require.NotEmpty(t, input.AttachmentSessionID)
 	entries, err := os.ReadDir(filepath.Join(uploadsDir, "chat", "pending", input.AttachmentSessionID))
 	require.NoError(t, err)
-	require.Len(t, entries, 1)
-	assert.Contains(t, entries[0].Name(), "queued.txt")
+	require.Len(t, entries, 2)
+	names, err := apiChatPendingNames(filepath.Join(uploadsDir, "chat", "pending", input.AttachmentSessionID))
+	require.NoError(t, err)
+	require.Len(t, names, 1)
+	for _, name := range names {
+		assert.Equal(t, "queued.txt", name)
+	}
 }
 
 func TestAPIChatMessage_QueuedAttachmentMetadataFailureRemovesPendingSession(t *testing.T) {
@@ -1478,7 +1485,7 @@ func TestAPIChatMessage_ImmediateAttachmentMetadataFailureRemovesFile(t *testing
 			rec := httptest.NewRecorder()
 			e.ServeHTTP(rec, req)
 
-			require.Equal(t, http.StatusCreated, rec.Code)
+			require.Equal(t, http.StatusInternalServerError, rec.Code)
 			var files []string
 			require.NoError(t, filepath.Walk(filepath.Join(uploadsDir, "chat"), func(path string, info os.FileInfo, walkErr error) error {
 				if walkErr != nil {
@@ -2907,4 +2914,175 @@ func TestAPIChatMessage_BypassesModelCapacity(t *testing.T) {
 
 	// Chat bypasses task worker limits — should succeed (201 Created)
 	assert.Equal(t, http.StatusCreated, rec.Code, "API chat should not be blocked by model worker capacity")
+}
+
+func postAPIChatAttachments(t *testing.T, e *echo.Echo, projectID string, names []string) *httptest.ResponseRecorder {
+	t.Helper()
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	require.NoError(t, writer.WriteField("message", "read every attached report"))
+	require.NoError(t, writer.WriteField("project_id", projectID))
+	for i, name := range names {
+		part, err := writer.CreateFormFile("attachments", name)
+		require.NoError(t, err)
+		_, err = fmt.Fprintf(part, "report payload %d", i)
+		require.NoError(t, err)
+	}
+	require.NoError(t, writer.Close())
+	req := httptest.NewRequest(http.MethodPost, "/api/chat/message", &body)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestAPIChatMessage_LongAttachmentNames(t *testing.T) {
+	for _, queued := range []bool{false, true} {
+		for _, size := range []int{246, 247, 250, 255} {
+			for _, mixed := range []bool{false, true} {
+				t.Run(fmt.Sprintf("queued=%t/bytes=%d/mixed=%t", queued, size, mixed), func(t *testing.T) {
+					h, e, configs := setupTestHandler(t)
+					ctx := context.Background()
+					agent := createAgent(t, configs)
+					project := createProject(t, h, "long attachment names")
+					names := []string{strings.Repeat("a", size-4) + ".txt"}
+					if mixed {
+						names = append([]string{"baseline.txt"}, names...)
+						// Differ only at the end of a long common prefix.
+						names = append(names, strings.Repeat("a", size-5)+"b.txt")
+					}
+					probe := t.TempDir()
+					require.NoError(t, os.WriteFile(filepath.Join(probe, names[len(names)-1]), nil, 0600))
+					require.Error(t, os.WriteFile(filepath.Join(probe, strings.Repeat("x", 256)), nil, 0600), "test requires a 255-byte component limit")
+					calls := make(chan testutil.MockLLMCall, 1)
+					mock := testutil.NewMockLLMCaller()
+					mock.OnCall = func(_ context.Context, call testutil.MockLLMCall) { calls <- call }
+					h.llmSvc.SetLLMCaller(mock)
+					var active *models.Execution
+					if queued {
+						task := createTask(t, h, project.ID, "active", func(task *models.Task) { task.Category = models.CategoryChat; task.AgentID = &agent.ID })
+						active = createExec(t, h, task.ID, agent.ID, func(exec *models.Execution) { exec.Status = models.ExecRunning })
+					}
+					rec := postAPIChatAttachments(t, e, project.ID, names)
+					require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+					var response ChatMessageAcceptedResponse
+					require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &response))
+					var sessionDir string
+					if queued {
+						require.True(t, response.Queued)
+						require.Empty(t, calls)
+						input, err := h.threadInputRepo.GetByID(ctx, response.MessageID)
+						require.NoError(t, err)
+						sessionDir = filepath.Join(uploadsDir, "chat", "pending", input.AttachmentSessionID)
+						preview, _, err := h.previewPendingAttachments(input.AttachmentSessionID)
+						require.NoError(t, err)
+						for _, name := range names {
+							require.Contains(t, preview, name)
+						}
+						require.NoError(t, h.execRepo.Complete(ctx, active.ID, models.ExecCompleted, "done", "done", 0, 0))
+						h.PromoteQueuedChatInput(project.ID)
+					} else {
+						require.Len(t, response.AttachmentURLs, len(names))
+					}
+					var call testutil.MockLLMCall
+					select {
+					case call = <-calls:
+					case <-time.After(5 * time.Second):
+						t.Fatal("model was not started")
+					}
+					records, err := h.chatAttachmentRepo.ListByExecution(ctx, call.ExecID)
+					require.NoError(t, err)
+					require.Len(t, records, len(names))
+					byName := make(map[string]models.ChatAttachment)
+					paths := make(map[string]bool)
+					for _, record := range records {
+						byName[record.FileName] = record
+						paths[record.FilePath] = true
+					}
+					require.Len(t, paths, len(names))
+					for i, name := range names {
+						record, ok := byName[name]
+						require.True(t, ok, "missing original name %s", name)
+						require.Equal(t, ".txt", filepath.Ext(record.FilePath))
+						require.LessOrEqual(t, len(filepath.Base(record.FilePath)), 255)
+						downloadURL := components.ChatAttachmentDownloadURL(record.ID, project.ID)
+						if !queued {
+							require.Contains(t, response.AttachmentURLs, downloadURL)
+						}
+						download := httptest.NewRecorder()
+						e.ServeHTTP(download, httptest.NewRequest(http.MethodGet, downloadURL, nil))
+						require.Equal(t, http.StatusOK, download.Code, download.Body.String())
+						require.Equal(t, fmt.Sprintf("report payload %d", i), download.Body.String())
+						require.Contains(t, call.Prompt, name)
+						require.Contains(t, call.Prompt, record.FilePath)
+					}
+					if queued {
+						require.NoDirExists(t, sessionDir)
+					}
+				})
+			}
+		}
+	}
+}
+
+// Remove directory write permission after the first publication to force the
+// second destination's creation to fail, while permitting rollback to clean up.
+type failSecondAPIChatDestination struct {
+	persistence.ChatAttachmentStore
+	dir string
+}
+
+func (r *failSecondAPIChatDestination) Create(ctx context.Context, att *models.ChatAttachment) error {
+	if err := r.ChatAttachmentStore.Create(ctx, att); err != nil {
+		return err
+	}
+	r.dir = filepath.Dir(att.FilePath)
+	return os.Chmod(r.dir, 0500)
+}
+func (r *failSecondAPIChatDestination) Delete(ctx context.Context, id string) error {
+	if err := os.Chmod(r.dir, 0700); err != nil {
+		return err
+	}
+	return r.ChatAttachmentStore.Delete(ctx, id)
+}
+
+func TestAPIChatMessage_SecondDestinationFailureRollsBackAndUnblocks(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("directory permissions cannot force creation failure as root")
+	}
+	h, e, configs := setupTestHandler(t)
+	createAgent(t, configs)
+	project := createProject(t, h, "second destination failure")
+	repo := &failSecondAPIChatDestination{ChatAttachmentStore: h.chatAttachmentRepo}
+	h.chatAttachmentRepo = repo
+	defer func() {
+		if repo.dir != "" {
+			_ = os.Chmod(repo.dir, 0700)
+		}
+	}()
+	var calls []streamingResponseParams
+	h.startStreamingResponseOverride = func(params streamingResponseParams) error { calls = append(calls, params); return nil }
+	rec := postAPIChatAttachments(t, e, project.ID, []string{"first.txt", "second.txt"})
+	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "failed to save attachments")
+	require.Empty(t, calls)
+	ctx := context.Background()
+	history, err := h.execRepo.ListChatHistory(ctx, project.ID, 50)
+	require.NoError(t, err)
+	require.Len(t, history, 1)
+	require.Equal(t, models.ExecFailed, history[0].Status)
+	task, err := h.taskRepo.GetByID(ctx, history[0].TaskID)
+	require.NoError(t, err)
+	require.Equal(t, models.StatusFailed, task.Status)
+	records, err := h.chatAttachmentRepo.ListByExecution(ctx, history[0].ID)
+	require.NoError(t, err)
+	require.Empty(t, records)
+	require.NoDirExists(t, repo.dir)
+	active, err := h.execRepo.FindLatestActiveChatExecution(ctx, project.ID)
+	require.NoError(t, err)
+	require.Nil(t, active)
+	h.chatAttachmentRepo = repo.ChatAttachmentStore
+	next := postAPIChatAttachments(t, e, project.ID, []string{"retry.txt"})
+	require.Equal(t, http.StatusCreated, next.Code, next.Body.String())
+	require.Len(t, calls, 1)
 }
