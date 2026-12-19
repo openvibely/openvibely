@@ -916,6 +916,9 @@ func (h *Handler) renderAutomationBuilder(c echo.Context, page models.Automation
 	// unsaved preview (or a failed save), even after replacing the whole editor.
 	page.UnsavedChanges = page.UnsavedChanges || c.Request().Method == http.MethodPost
 	projectID, _ := h.automationBuilderProjectID(c)
+	if page.AutomationID != "" {
+		page.RemoteTasksEnabled = h.automationRemoteTasksSetting(c.Request().Context(), projectID, page.AutomationID)
+	}
 	if h.channelTargetRepo != nil && !models.IsAggregateProject(projectID) {
 		page.OutboundTargets, _ = h.channelTargetRepo.ListByProject(c.Request().Context(), projectID)
 	}

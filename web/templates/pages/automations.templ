@@ -2704,6 +2704,9 @@ templ automationGraphThemeStyles() {
 templ automationLiveMoreActions(graph models.AutomationLiveGraph, currentProjectID string, deleteAvailable bool) {
 	@components.CardActionDropdown(components.CardActionDropdownConfig{WrapperClass: "dropdown dropdown-end shrink-0", TriggerClass: "sidebar-toggle-btn btn btn-ghost btn-sm btn-square", IconClass: "h-5 w-5", MenuClass: "z-[100] w-48", Label: "More actions for " + graph.Automation.Name, AutomationLiveMenu: true}) {
 		@automationViewMenuItems()
+		if graph.RemoteTasksEnabled != nil {
+			@AutomationRemoteTasks(currentProjectID, graph.Automation.ID, *graph.RemoteTasksEnabled)
+		}
 		@automationLiveDuplicateAction(graph.Automation.ID, currentProjectID, graph.Version.AdapterKey)
 				if graph.TemplateUpdateAvailable {
 					<li><button type="button" data-automation-live-update-template onclick="document.getElementById('update-automation-template-modal').showModal()">Update to latest template</button></li>
@@ -2723,6 +2726,9 @@ templ automationLiveMoreActions(graph models.AutomationLiveGraph, currentProject
 templ automationBuilderMoreActions(page models.AutomationBuilderPage, currentProjectID string) {
 	@components.CardActionDropdown(components.CardActionDropdownConfig{WrapperClass: "dropdown dropdown-end shrink-0", TriggerClass: "sidebar-toggle-btn btn btn-ghost btn-sm btn-square", IconClass: "h-5 w-5", MenuClass: "z-[100] w-48", Label: "More actions for " + page.Result.Candidate.Name, AutomationBuilderActions: true}) {
 		@automationViewMenuItems()
+		if page.RemoteTasksEnabled != nil {
+			@AutomationRemoteTasks(currentProjectID, page.AutomationID, *page.RemoteTasksEnabled)
+		}
 				if page.LifecycleState == models.AutomationActive {
 					<li><button type="submit" form="automation-builder-pause-form" data-automation-builder-pause>Disable</button></li>
 				}
@@ -2826,4 +2832,19 @@ func livePublicationInboxNode(graph models.AutomationLiveGraph, node models.Auto
         }
     }
     return false
+}
+
+templ AutomationRemoteTasks(projectID, automationID string, enabled bool) {
+	<li>
+		<button type="button" role="switch" aria-checked={ fmt.Sprint(enabled) } title="Allow this automation to read, edit, message and run tasks on connected copies of this project" hx-post={ fmt.Sprintf("/automations/%s/remote-tasks?project_id=%s&enabled=%t", url.PathEscape(automationID), url.QueryEscape(projectID), !enabled) } hx-target="closest li" hx-swap="outerHTML" hx-params="none" hx-disabled-elt="this">
+			Remote tasks
+			<span class="ml-auto text-xs" aria-hidden="true">
+				if enabled {
+					On
+				} else {
+					Off
+				}
+			</span>
+		</button>
+	</li>
 }

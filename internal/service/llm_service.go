@@ -41,7 +41,7 @@ type LLMService struct {
 	computerSvc               *ProjectComputerService
 	skillInstallationResult   func(context.Context, llmcontracts.AgentRequest) (string, error)
 	skillInstallationPrompt   func(context.Context, llmcontracts.AgentRequest, skilldeps.InstallationRequest) error
-	taskPeerRouter            func(models.Task, map[string]chatcontrol.RuntimeActionHandler)
+	taskPeerRouter            func(context.Context, models.Task, map[string]chatcontrol.RuntimeActionHandler)
 	taskRuntimeProvider       func(context.Context, models.Task, string, map[string]bool) *llmcontracts.RuntimeTools
 	llmConfigRepo             persistence.LLMConfigStore
 	execRepo                  persistence.ExecutionStore
@@ -268,7 +268,7 @@ func (s *LLMService) SetTaskRuntimeProvider(provider func(context.Context, model
 }
 
 // SetTaskPeerRouter wraps service-owned task tools before the runtime applies its role checks.
-func (s *LLMService) SetTaskPeerRouter(route func(models.Task, map[string]chatcontrol.RuntimeActionHandler)) {
+func (s *LLMService) SetTaskPeerRouter(route func(context.Context, models.Task, map[string]chatcontrol.RuntimeActionHandler)) {
 	s.taskPeerRouter = route
 }
 
@@ -553,8 +553,8 @@ func (s *LLMService) taskControlRuntimeTools(ctx context.Context, task models.Ta
 			return s.prepareAutomationAlertImplementationTask(ctx, task.ProjectID, input)
 		},
 	}))
-	if _, automation := AutomationContextFromContext(ctx); !automation && s.taskPeerRouter != nil {
-		s.taskPeerRouter(task, handlers)
+	if s.taskPeerRouter != nil {
+		s.taskPeerRouter(ctx, task, handlers)
 	}
 	handlers["list_capabilities"] = func(_ context.Context, _ json.RawMessage) (string, error) {
 		var summaries []chatcontrol.ActionSummary

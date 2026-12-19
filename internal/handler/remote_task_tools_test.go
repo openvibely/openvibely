@@ -172,6 +172,39 @@ func TestPeerTaskTools(t *testing.T) {
 		require.Error(t, err)
 		require.True(t, handled && failed)
 	})
+	t.Run("automation remote access follows the saved setting", func(t *testing.T) {
+		binding := models.AutomationBinding{AutomationID: "auto-a"}
+		ac := models.AutomationContext{ProjectID: local.ID, Bindings: []models.AutomationBinding{binding}}
+		auto := service.WithAutomationContext(ctx, ac)
+		rt := h.llmSvc.TaskActionRuntimeTools(auto, *here)
+		follow := h.chatActionHandlers(streamingResponseParams{ProjectID: local.ID, TaskID: here.ID, IsTaskFollowup: true, AutomationContext: &ac}, nil, models.ChatModeOrchestrate, chatcontrol.SurfaceWeb)
+		key := automationRemoteTasksKey(local.ID, binding.AutomationID)
+		for _, state := range []string{"", "true", "false"} {
+			if state != "" {
+				require.NoError(t, h.settingsRepo.Set(ctx, key, state))
+			}
+			output, handled, failed, err := rt.Executor(auto, "list_tasks", json.RawMessage(`{}`))
+			require.NoError(t, err)
+			require.True(t, handled && !failed)
+			require.Contains(t, output, here.ID)
+			input := json.RawMessage(`{"task_id":"` + id + `"}`)
+			thread, _, _, readErr := rt.Executor(auto, "view_task_thread", input)
+			swarm, swarmErr := follow["view_swarm"](auto, input)
+			if state == "true" {
+				require.Contains(t, output, id)
+				require.NoError(t, readErr)
+				require.Contains(t, thread, "Remote conversation text")
+				require.NoError(t, swarmErr)
+				require.Contains(t, swarm, id)
+				mixed := models.AutomationContext{ProjectID: local.ID, Bindings: []models.AutomationBinding{binding, {AutomationID: "auto-b"}}}
+				require.False(t, h.canUsePeerTasks(auto, local.ID, &mixed))
+			} else {
+				require.NotContains(t, output, id)
+				require.Error(t, readErr)
+				require.Error(t, swarmErr)
+			}
+		}
+	})
 	running := createTask(t, owner, peer.ID, "Running remote", func(task *models.Task) { task.Status = models.StatusRunning; task.AgentID = &model.ID })
 	createExec(t, owner, running.ID, model.ID, func(x *models.Execution) { x.Status = models.ExecRunning; x.IsFollowup = true })
 	runningID := remoteid.ID(sid, running.ID)

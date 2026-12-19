@@ -127,6 +127,9 @@ func (h *Handler) requireProjectRuntimeAction(ctx context.Context, projectID, na
 	if taskID != "" && taskID != "current" {
 		_, remoteProject := remoteid.ServerOf(projectID)
 		if _, remote := remoteid.ServerOf(taskID); remote && !remoteProject && peerTaskTool(name) {
+			if automation, ok := service.AutomationContextFromContext(ctx); ok && !h.canUsePeerTasks(ctx, projectID, &automation) {
+				return authz.ErrDenied
+			}
 			if _, err := h.peerTask(ctx, projectID, taskID); err != nil {
 				return authz.ErrDenied
 			}

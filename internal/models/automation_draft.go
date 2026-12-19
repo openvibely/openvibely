@@ -137,6 +137,7 @@ type AutomationChatConfirmationReceipt struct {
 }
 
 type AutomationBuilderPage struct {
+	RemoteTasksEnabled      *bool `json:"-"`
 	OutboundTargets         []ChannelTarget
 	Projects                []Project                    `json:"-"`
 	Result                  AutomationDraftResult        `json:"result"`
