@@ -1608,7 +1608,7 @@ func TestDiffViewerWithReview_InlineCommentRowsSupportEditAndDelete(t *testing.T
 	if !strings.Contains(body, `submitLabel: 'Update'`) {
 		t.Error("expected clicking yellow comment area to switch back to the review form in update mode")
 	}
-	if !strings.Contains(body, `formRow.replaceWith(buildInlineCommentRow({`) || !strings.Contains(body, `commentText: formRow.dataset.originalText || ''`) {
+	if !strings.Contains(body, `formRow.replaceWith(restoredRow)`) || !strings.Contains(body, `commentText: formRow.dataset.originalText || ''`) {
 		t.Error("expected canceling edit mode to restore the original yellow review comment without refresh")
 	}
 	if !strings.Contains(body, `method: 'PATCH'`) {
@@ -1631,6 +1631,41 @@ func TestDiffViewerWithReview_InlineCommentRowsSupportEditAndDelete(t *testing.T
 	}
 	if strings.Contains(body, `comment.ReviewedBy`) || strings.Contains(body, `comment.FilePath`) {
 		t.Error("should not show user or line metadata inside yellow comment box")
+	}
+}
+
+func TestDiffViewerWithReview_InlineCommentRowsHaveKeyboardEditButton(t *testing.T) {
+	diff := `diff --git a/main.go b/main.go
+--- a/main.go
++++ b/main.go
+@@ -1,3 +1,4 @@
+ package main
++import "fmt"
+ func main() {
+ }
+`
+	comments := []models.ReviewComment{
+		{ID: "c1", FilePath: "main.go", LineNumber: 2, LineType: "new", CommentText: "Why?", ReviewedBy: "user"},
+	}
+
+	var buf bytes.Buffer
+	if err := DiffViewer(diff, "task123", comments, "inline").Render(context.Background(), &buf); err != nil {
+		t.Fatalf("render failed: %v", err)
+	}
+	for _, view := range []string{"inline", "split"} {
+		if err := DiffChunk([]DiffFile{ParseDiffOutput(diff)[0]}, 0, view, "task123", comments, 0, "").Render(context.Background(), &buf); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body := buf.String()
+
+	serverEdit := `class="btn btn-circle btn-ghost btn-xs review-edit-btn" onclick="startEditReviewComment(event)" aria-label="Edit review comment"`
+	if strings.Count(body, serverEdit) < 2 {
+		t.Error("expected saved inline comment rows in both inline and split views to render a keyboard-focusable Edit review comment button")
+	}
+	dynamicEdit := `'<button type="button" class="btn btn-circle btn-ghost btn-xs review-edit-btn" onclick="startEditReviewComment(event)" aria-label="Edit review comment">'`
+	if !strings.Contains(body, dynamicEdit) {
+		t.Error("expected dynamically inserted comment boxes to render the same keyboard-focusable Edit review comment button")
 	}
 }
 
@@ -1721,7 +1756,7 @@ func TestDiffViewerWithReview_RendersSharedReviewCommentRows(t *testing.T) {
 		`class="review-inline-comment" data-comment-id="ctx-comment" data-file-path="main.go" data-line-num="1" data-line-type="ctx" data-review-layout="inline"`,
 		`class="review-inline-comment" data-comment-id="ctx-comment" data-file-path="main.go" data-line-num="1" data-line-type="ctx" data-review-layout="split"`,
 		`class="review-inline-comment" data-comment-id="old-comment" data-file-path="main.go" data-line-num="2" data-line-type="old" data-review-layout="inline"`,
-		`class="review-inline-comment-box p-2 pl-3 pr-8 text-xs cursor-text" data-comment-id="add-comment" onclick="startEditReviewComment(event)"`,
+		`class="review-inline-comment-box p-2 pl-3 text-xs cursor-text" data-comment-id="add-comment" onclick="startEditReviewComment(event)"`,
 		`class="btn btn-circle btn-ghost btn-xs review-delete-btn" onclick="deleteReviewComment(event)" aria-label="Delete review comment"`,
 		`class="review-comment-text whitespace-pre-wrap break-words">added line note</p>`,
 		`<td class="diff-line-num px-2 py-0 w-12 border-r border-base-300 bg-base-200"></td>`,

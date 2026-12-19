@@ -123,6 +123,18 @@ func runProgressiveDiffBrowser(t *testing.T, kind string) {
  await refreshReviewComments('chunk-task');
  assert(distant.querySelector('[data-comment-id="created"]'),'scoped comment refresh lost created comment');
 
+ const edit=()=>distant.querySelector('[data-comment-id="created"] .review-edit-btn');
+ assert(edit().getBoundingClientRect().right<=distant.querySelector('.review-delete-btn').getBoundingClientRect().left,'Edit overlaps Delete');
+ edit().click();
+ assert(document.activeElement===distant.querySelector('textarea'),'editor did not receive focus');
+ distant.querySelector('.review-cancel-btn').click();
+ assert(document.activeElement===edit(),'Cancel lost focus');
+ const beforeUpdate=document.getElementById('diff-viewer')._diffReviewComments;
+ edit().click();
+ distant.querySelector('.review-submit-btn').click();
+ await wait(()=>document.getElementById('diff-viewer')._diffReviewComments!==beforeUpdate);
+ assert(document.activeElement===edit(),'Update lost focus after refresh');
+
  fetch('/result?status=pass');
  } catch(error) {fetch('/result?status='+encodeURIComponent(error.stack||error));}
  });</script>`
@@ -271,6 +283,8 @@ func runProgressiveDiffBrowser(t *testing.T, kind string) {
 			case result <- r.URL.Query().Get("status"):
 			default:
 			}
+		case "/reviews/created":
+			w.WriteHeader(http.StatusNoContent)
 		case "/tasks/chunk-task/reviews":
 			if r.URL.Query().Get("project_id") != "task-owner" {
 				http.Error(w, "wrong project", http.StatusNotFound)
