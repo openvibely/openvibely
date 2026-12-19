@@ -477,6 +477,12 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		if err := s.repo.SavePendingHead(context.WithoutCancel(ctx), task.ID, headRepo.HTMLURL, task.WorktreeBranch, publishedHeadSHA); err != nil {
 			return nil, fmt.Errorf("saving the published branch head: %w", err)
 		}
+	} else if opts.automatic && validatedExistingPR != nil && existingPR.PublishedHeadSHA != publishedHeadSHA {
+		// Recovery must recognize our push even if the run stops before PR metadata is saved.
+		existingPR.PublishedHeadSHA = publishedHeadSHA
+		if err := s.repo.Upsert(context.WithoutCancel(ctx), existingPR); err != nil {
+			return nil, fmt.Errorf("saving the updated pull request head: %w", err)
+		}
 	}
 	if publishResult != nil && publishResult.CreatedCommit {
 		s.recordPublishedCommitStat(ctx, task, publishResult, createReq.Base, commitMessage)

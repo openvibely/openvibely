@@ -15,6 +15,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
+	"github.com/stretchr/testify/require"
 )
 
 type fakeTaskPullRequestGitHubProvider struct {
@@ -1617,4 +1618,46 @@ func TestTaskPullRequestServiceURLOnlyRelinkUpdatesExistingPR(t *testing.T) {
 	if saved.IssueURL != newURL {
 		t.Fatalf("saved issue URL = %q", saved.IssueURL)
 	}
+}
+
+func TestAutomaticPRInterruptedExistingUpdate(t *testing.T) {
+	ctx := t.Context()
+	db := teststores.New(t).Stores
+	project := &models.Project{Name: "PR update", RepoPath: t.TempDir(), RepoURL: "https://github.com/openvibely/openvibely"}
+	require.NoError(t, db.Projects.Create(ctx, project))
+	task := &models.Task{ProjectID: project.ID, Title: "Update", Category: models.CategoryActive, Status: models.StatusRunning, WorktreeBranch: "task/update"}
+	require.NoError(t, db.Tasks.Create(ctx, task))
+	remote := strings.Repeat("a", 40)
+	require.NoError(t, db.TaskPullRequests.Upsert(ctx, &models.TaskPullRequest{TaskID: task.ID, PRNumber: 42, PRState: "open", PublishedHeadSHA: remote, NeedsRepublish: true}))
+	interrupted, cancel := context.WithCancel(ctx)
+	defer cancel()
+	pushes := 0
+	provider := &fakeTaskPullRequestGitHubProvider{
+		getPullRequestFn: func(context.Context, *GitHubRepoRef, int) (*GitHubPullRequest, error) {
+			return &GitHubPullRequest{Number: 42, URL: project.RepoURL + "/pull/42", State: "open", HeadRef: task.WorktreeBranch, HeadRepoFullName: "openvibely/openvibely", HeadSHA: remote}, nil
+		},
+		publishBranchFn: func(_ context.Context, _ *GitHubRepoRef, req GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
+			require.Equal(t, remote, req.ExpectedHeadSHA)
+			pushes++
+			remote = strings.Repeat("b", 40)
+			cancel() // The push succeeded, but the run stopped before PR metadata was saved.
+			return &GitHubPublishBranchResult{HeadSHA: remote}, nil
+		},
+	}
+	publish := func(run context.Context) error {
+		record, err := db.TaskPullRequests.GetByTaskID(run, task.ID)
+		require.NoError(t, err)
+		_, err = NewTaskPullRequestService(provider, db.TaskPullRequests).OpenForAutomationTask(run, project, task, OpenTaskPullRequestOptions{automatic: true, RequireExistingOpenPR: 42, expectedHeadSHA: record.PublishedHeadSHA})
+		return err
+	}
+	require.ErrorIs(t, publish(interrupted), context.Canceled)
+	saved, err := db.TaskPullRequests.GetByTaskID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, remote, saved.PublishedHeadSHA)
+	require.True(t, saved.NeedsRepublish)
+	remote = strings.Repeat("c", 40)
+	require.ErrorIs(t, publish(ctx), errRemotePRChanged)
+	require.Equal(t, 1, pushes)
+	remote = saved.PublishedHeadSHA
+	require.NoError(t, publish(ctx))
 }
