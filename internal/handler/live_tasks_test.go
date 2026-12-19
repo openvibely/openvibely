@@ -68,6 +68,24 @@ func watchTaskState(t *testing.T, h *Handler, project string) (*liveTestClient, 
 	}
 }
 
+func TestLiveTasksPaneInspectorModelOverrides(t *testing.T) {
+	bus := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(bus))
+	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: bus})
+	model := createAgent(t, env.LLMConfigRepo, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
+	task := createTask(t, env.Handler, "default", "Inspector model", func(tk *models.Task) { tk.AgentID = &model.ID; tk.Status = models.StatusCompleted })
+	effort, tier := "high", "priority"
+	require.NoError(t, env.Handler.taskRepo.SetModelOverrides(t.Context(), task.ID, *model, &effort, &tier))
+
+	client, next := watchTaskState(t, env.Handler, "default")
+	next()
+	client.send(t, liveCommand{ID: "pane", Op: "live", TaskPane: true, TaskID: task.ID, ProjectID: "default"})
+	fields := client.next(t, "pane", "task_inspector").Data.(map[string]any)
+	require.Equal(t, model.ID, fields["model_id"])
+	require.Equal(t, effort, fields["reasoning_effort"])
+	require.Equal(t, tier, fields["service_tier"])
+}
+
 func TestLiveTasksPaneInspectorSettings(t *testing.T) {
 	b := events.NewBroadcaster()
 	stores := teststores.New(t, teststores.WithBroadcaster(b))

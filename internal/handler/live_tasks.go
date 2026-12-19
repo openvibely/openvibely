@@ -343,6 +343,7 @@ func (h *Handler) streamTasks(ctx context.Context, cmd liveCommand, send func(li
 				fields := map[string]any{
 					"task_id": cmd.TaskID, "project_id": t.Project, "status": t.Status, "category": t.Category, "priority": t.Priority,
 					"model_id": t.ModelID, "model": t.Model, "agent_id": t.AgentID, "agent": t.Agent,
+					"reasoning_effort": t.ModelEffort, "service_tier": t.ModelTier,
 					"tag_value": t.TagValue, "tag": t.Tag, "tag_class": t.TagClass,
 					"prompt": t.Prompt, "prompt_preview": t.PreviewOnly,
 					"git_auto_action": t.GitAutoAction, "git_auto_trigger": t.GitAutoTrigger,
