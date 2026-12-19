@@ -15,6 +15,7 @@
         document.addEventListener('htmx:historyCacheMiss', event => { historyRequest = event.detail.xhr; });
         let parkedTabs = null;
         let sidebarID = null;
+        let pendingSidebarProject = null;
         function retainPanes(state = model.snapshot()) {
             host?.retain(state.tabs.flatMap(tab => (tab.tasks || []).map(ref => ref.task_id)), sidebarID);
         }
@@ -107,7 +108,7 @@
             });
         }
         function rememberProject() {
-            if (hostElement?.isConnected && !sidebarID) return;
+            if (hostElement?.isConnected && (!sidebarID || pendingSidebarProject)) return;
             let page = new URL(location.href);
             if (window.isSettingsWorkspaceURL?.(page.href)) {
                 // Settings already remembers the page underneath it, even on the first tab visit.
@@ -196,6 +197,7 @@
                     }
                 } finally { mounting = false; }
             }
+            pendingSidebarProject = null;
             sidebarID = sidebar?.tasks[0].task_id || null;
             const views = viewsFor(entry, restoreViews);
             if (viewNames.has(linkView)) views[sidebarID || entry.focused_task_id || entry.tasks[0].task_id] = linkView;
@@ -214,14 +216,7 @@
                     history.pushState(state, '', url);
                 }
                 else history.replaceState(state, '', url);
-                const resync = url.searchParams.get('project_id') !== select.value;
-                if (resync) window.openVibelyRestoreWorkspaceProject();
-                if (resync || previousProject !== select.value) {
-                    window.dispatchEvent(new Event('openvibely-task-tabs-restored'));
-                }
-                projectPages.set(options.project(), url.pathname + url.search);
-                window.openVibelyProjectTabsSync?.(false, true);
-                window.syncSidebarActiveNavigation?.();
+                syncSidebarProject(url, previousProject);
                 window.dispatchEvent(new Event('openvibely-task-tab-selection'));
                 return true;
             }
@@ -231,6 +226,32 @@
             if (activeTab) window.openVibelyScrollIntoPanel(activeTab, {container: list});
             return shown;
         }
+        function syncSidebarProject(url, previousProject) {
+            const project = url.searchParams.get('project_id');
+            const resync = project !== select.value;
+            if (resync) window.openVibelyRestoreWorkspaceProject();
+            // A handoff can precede its catalog entry. Don't save the remote URL under the source project.
+            if (!window.openVibelyProjectInScope(project, select.value)) {
+                pendingSidebarProject = project;
+                return;
+            }
+            pendingSidebarProject = null;
+            if (resync || previousProject !== select.value) {
+                window.dispatchEvent(new Event('openvibely-task-tabs-restored'));
+            }
+            projectPages.set(options.project(), url.pathname + url.search);
+            window.openVibelyProjectTabsSync?.(false, true);
+            window.syncSidebarActiveNavigation?.();
+        }
+        window.addEventListener('openvibely-project-catalog-updated', () => {
+            // Let the catalog finish updating shared project groups first.
+            queueMicrotask(() => {
+                if (!pendingSidebarProject || !sidebarID || window.openVibelyNavigationSelectionURL?.()) return;
+                const url = new URL(location.href);
+                if (url.pathname !== '/tasks/' + encodeURIComponent(sidebarID) || url.searchParams.get('project_id') !== pendingSidebarProject) return;
+                syncSidebarProject(url, select.value);
+            });
+        });
         function writeTabHistory(entry, views, push, followTask = false) {
             const focused = entry.tasks.find(ref => ref.task_id === entry.focused_task_id) || entry.tasks[0];
             // Explicit task selection follows its owner. Background changes keep the browsing project.
