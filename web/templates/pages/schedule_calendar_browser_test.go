@@ -708,3 +708,83 @@ func TestBrowserFunctional_ScheduleCalendarAggregateEmptyIntervals(t *testing.T)
 		})
 	}
 }
+
+// Regression for #2113: a modified press on empty grid space must refresh the toolbar when it clears the selection.
+func TestBrowserFunctional_ScheduleCalendarModifiedEmptyPressClearsToolbar(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	project := models.Project{ID: "calendar-empty-press", Name: "Calendar"}
+	week := 8
+	for start := getStartOfWeek(week); start.AddDate(0, 0, 7).Sub(start) != 7*24*time.Hour; start = getStartOfWeek(week) {
+		week++
+	}
+	monday := getStartOfWeek(week)
+	requests := make(chan models.ScheduleCalendarAction, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path == "/schedule/calendar-action" {
+			var action models.ScheduleCalendarAction
+			if err := json.NewDecoder(r.Body).Decode(&action); err != nil {
+				t.Error(err)
+				return
+			}
+			requests <- action
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"undo":{"action":"skip","skips":[]}}`))
+			return
+		}
+		if r.URL.Path != "/schedule" {
+			http.NotFound(w, r)
+			return
+		}
+		var out bytes.Buffer
+		if err := Schedule([]models.Project{project}, &project, nil, week, nil, nil, models.ScheduleCalendarState{}).Render(r.Context(), &out); err != nil {
+			t.Error(err)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write(out.Bytes())
+	}))
+	defer server.Close()
+
+	for _, modifier := range []string{"ctrlKey", "metaKey"} {
+		for _, target := range []string{"day", "hour"} {
+			for _, move := range []float64{0, 2} {
+				name := fmt.Sprintf("%s-%s-move%g", modifier, target, move)
+				t.Run(name, func(t *testing.T) {
+					runComposerFocusCDP(t, chrome, server.URL+"/schedule?project_id="+project.ID, "calendar-empty-press-"+name, func(b *composerFocusCDP) {
+						b.evaluate(`window.calendarBeforeReload=true; location.reload(); "reloading"`)
+						b.waitFor("calendar loaded", `String(!window.calendarBeforeReload && document.readyState==='complete' && !!document.querySelector('#schedule-calendar-controls') && typeof updateScheduleSelection==='function')`, "true")
+						selector := fmt.Sprintf(`[data-calendar-day="%s"]`, monday.Format("2006-01-02"))
+						if target == "hour" {
+							selector = `[data-calendar-hour="0"]`
+						}
+						b.evaluate(fmt.Sprintf(`document.querySelector('%s').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true})); "selected"`, selector))
+						b.waitFor("selection visible", `document.querySelector('#schedule-selection-toolbar').getAttribute('aria-hidden')`, "false")
+						// Modified press on an empty drop zone, optionally moving less than the 4px drag threshold, then release.
+						b.evaluate(fmt.Sprintf(`(function() {
+							var zone = Array.from(document.querySelectorAll('#schedule-content .drop-zone')).find(function(z) { return !z.querySelector('[data-schedule-card]'); });
+							var rect = zone.getBoundingClientRect();
+							var x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+							zone.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true, cancelable:true, button:0, pointerId:1, clientX:x, clientY:y, %s:true}));
+							if (%v) window.dispatchEvent(new PointerEvent('pointermove', {bubbles:true, cancelable:true, pointerId:1, clientX:x+%v, clientY:y}));
+							window.dispatchEvent(new PointerEvent('pointerup', {bubbles:true, cancelable:true, pointerId:1, clientX:x, clientY:y}));
+							return 'released';
+						})()`, modifier, move != 0, move))
+						b.waitFor("day unpressed after modified empty press", fmt.Sprintf(`document.querySelector('%s').getAttribute('aria-pressed')`, selector), "false")
+						b.waitFor("toolbar hidden after modified empty press cleared selection", `document.querySelector('#schedule-selection-toolbar').getAttribute('aria-hidden')`, "true")
+						b.waitFor("toolbar inert after modified empty press", `String(document.querySelector('#schedule-selection-toolbar').inert)`, "true")
+						b.waitFor("zero selected", `document.querySelector('[data-selection-count]').textContent`, "0 selected")
+						b.evaluate(`document.querySelector('#schedule-selection-toolbar [data-calendar-action="skip"]').click(); "clicked"`)
+						select {
+						case action := <-requests:
+							t.Fatalf("empty calendar action submitted after selection cleared: %+v", action)
+						case <-time.After(time.Second):
+						}
+					})
+				})
+			}
+		}
+	}
+}
