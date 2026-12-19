@@ -287,18 +287,26 @@ func TestLiveWebSocketBrowserTaskNavigationKeepsProjectStream(t *testing.T) {
    await fetch('/reset-reads',{method:'POST'});
    const project=window._sidebarSSE;
    const epoch=state.epoch;
+   const live=window.openVibelyLive.live;
+   const subscriptions=[];
+   window.openVibelyLive.live=function(...args){
+     const source=live.apply(this,args);
+     if(source.command.task_pane) subscriptions.push(source);
+     return source;
+   };
+   const activePanes=()=>subscriptions.filter(source=>source.readyState!==2);
    let received=0;
    window.addEventListener('live-task-state',e=>{received+=Object.keys(e.detail.tasks).length;});
    for(const id of Array.from(state.tasks.keys()).slice(0,2)){
      document.querySelector('.task-list-row[data-task-list-row="'+id+'"]').click();
-     await wait(()=>document.querySelector('#main-content #task-detail-content')?.dataset.taskId===id &&
-       window._taskSSE?.command.task_project_id===state.scope);
-     await wait(()=>document.querySelector('#main-content form.chat-input-container')?._chatInputInitialized && window.ovModelPicker && window.cleanAssistantMessages);
+     const pane=()=>document.querySelector('#main-content [data-task-pane-slot]:not([hidden]) [data-task-pane]');
+     await wait(()=>pane()?.dataset.taskId===id && activePanes().length===1 && activePanes()[0].command.project_id===state.scope);
+     await wait(()=>pane()?.querySelector('form.chat-input-container')?._chatInputInitialized && window.ovModelPicker && window.cleanAssistantMessages);
      if(project!==window._sidebarSSE) throw Error('project stream restarted on task navigation');
-     if(window._taskSSE.command.task_id!==id) throw Error('wrong task subscription');
+     if(activePanes()[0].command.task_id!==id) throw Error('wrong task subscription');
    }
    await window.openVibelyNavigate('/tasks?project_id='+encodeURIComponent(state.scope));
-   await wait(()=>state.isLiveView(document.querySelector('#kanban-board')) && !window._taskSSE);
+   await wait(()=>state.isLiveView(document.querySelector('#kanban-board')) && !window._taskSSE && !activePanes().length);
    if(document.querySelectorAll('#kanban-board .card[data-task-id]').length!==20) throw Error('missing cards on return');
    if(project!==window._sidebarSSE || epoch!==state.epoch || received) throw Error('project restarted or received '+received+' task records');
    await fetch('/browser-result',{method:'POST',body:'pass'});
@@ -761,10 +769,17 @@ func TestLiveWebSocketBrowserInspectorRemoteEdits(t *testing.T) {
    await edit(field,false);
    await wait(()=>action.dataset.value==='off'&&trigger.dataset.value==='completion'&&settings.hidden);
   }
-  for(const [field,values] of [['git_auto_action',['merge','create_pr','off']],['git_auto_trigger',['goal_achieved','completion']]]){
-   const property=document.querySelector('[data-detail-property="'+field+'"]');
-   if(!property)throw Error('missing Git property '+field);
-   for(const value of values){await edit(field,value);await wait(()=>property.dataset.value===value)}
+  for(const [field,value,label] of [
+   ['git_auto_action','merge','Auto-merge'],
+   ['git_auto_trigger','goal_achieved','Goal achieved'],
+   ['git_auto_trigger','completion','Successful completion'],
+   ['git_auto_action','create_pr','Create PR'],
+   ['git_auto_action','off','Off']
+  ]){
+   const row=document.querySelector('[data-detail-property="'+field+'"]');
+   if(!row)throw Error('missing Git property '+field);
+   await edit(field,value);
+   await wait(()=>row.dataset.value===value&&row.querySelector('[data-property-label]').textContent===label);
   }
   const prefix='🙂'.repeat(300);
   for(const suffix of ['first','second']){

@@ -253,7 +253,7 @@
                 pane.pendingTitle = null;
                 pane.element.setAttribute('aria-busy', 'true');
                 const url = new URL('/tasks/' + encodeURIComponent(pane.ref.task_id), location.origin);
-                url.searchParams.set('project_id', pane.ref.project_id);
+                url.searchParams.set('project_id', pane.workspace || pane.ref.project_id);
                 url.searchParams.set('task_pane', '1');
                 const key = url.href;
                 const cache = window.openVibelyThreadCache;
@@ -433,6 +433,8 @@
                         stopNotifications(pane);
                         setPaneHidden(pane, true);
                     }
+                    // Sidebar links retain the browsing scope for Details. Live events still use the task owner.
+                    const workspace = tab.href && new URL(tab.href, location.href).searchParams.get('project_id');
                     for (const ref of tab.tasks) {
                         inactive.delete(ref.task_id);
                         let pane = panes.get(ref.task_id);
@@ -447,7 +449,7 @@
                             element.className = 'task-pane-slot';
                             element.style.cssText = 'flex:1;min-width:0;height:100%';
                             element.dataset.taskPaneSlot = ref.task_id;
-                            pane = {element, ref: {...ref}, loaded: false};
+                            pane = {element, ref: {...ref}, workspace, loaded: false};
                             panes.set(ref.task_id, pane);
                             host.append(element);
                         }
