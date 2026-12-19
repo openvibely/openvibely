@@ -209,6 +209,10 @@
                     if (shadow) shadow.append(slot);
                 }
             }
+            function hasConversation(root) {
+                const view = root.querySelector('[data-task-thread-view]');
+                return !!(view?.querySelector('[data-chat-transcript]') && view.querySelector('textarea[name="message"]'));
+            }
             function mount(pane, html) {
                 window.htmx.swap(pane.element, html, {swapStyle: 'innerHTML', settleDelay: 0});
                 pane.loaded = true;
@@ -246,7 +250,7 @@
                     runKeys:executionIDs.map(id => cache.runKey(ref.project_id, id))});
                 cache.sweep();
             }
-            async function load(pane) {
+            async function load(pane, retryIncomplete = true) {
                 pane.request?.abort();
                 const request = new AbortController();
                 pane.request = request;
@@ -315,6 +319,12 @@
                     template.innerHTML = html;
                     const root = template.content.querySelector('[data-task-pane][data-task-id]');
                     if (!root || root.dataset.taskId !== pane.ref.task_id || root.dataset.projectId !== pane.ref.project_id) throw new Error('Conversation owner does not match');
+                    // The server may have sent a 200 and the header before rendering stopped.
+                    if (!hasConversation(root)) {
+                        if (retryIncomplete) return load(pane, false);
+                        if (pane.loaded) return; // Keep the working editor and retry on the next visit.
+                        throw new Error('Incomplete conversation');
+                    }
                     // A send or cache clear during the request invalidates this snapshot.
                     if (cached && cache.pages.get(key) !== cached) return;
                     // First mount installs the transcript window helpers used by savePane.
@@ -455,6 +465,10 @@
                             pane.parked.restore();
                             pane.parked = null;
                             window.initPromptNavigation?.(pane.element);
+                        }
+                        if (pane.loaded && !hasConversation(pane.element)) {
+                            clearPane(pane);
+                            pane.loaded = false;
                         }
                         const resumeRefresh = pane.refreshPending && !pane.live;
                         if (pane.request?.signal.aborted || (!pane.request && (!pane.loaded || resumeRefresh))) {

@@ -23,6 +23,14 @@ func TestBrowserFunctional_TaskWorkspacePanes(t *testing.T) {
 		if static.ServeAsset(w, r) {
 			return
 		}
+		if r.URL.Path == "/tasks/right/thread" {
+			task := &models.Task{ID: "right", ProjectID: "project-right", Status: models.StatusCompleted, Category: models.CategoryCompleted}
+			executions := []models.Execution{{ID: "right", TaskID: "right", Status: models.ExecCompleted, PromptSent: "Prompt", Output: "Updated answer"}}
+			if err := components.TaskThreadSocketView(task, executions, nil, nil, nil, false, 30, map[string]bool{}).Render(components.WithTaskPane(r.Context()), w); err != nil {
+				t.Error(err)
+			}
+			return
+		}
 		if r.URL.Path == "/chat/input-requests" {
 			id := r.URL.Query().Get("execution_id")
 			project := r.URL.Query().Get("project_id")
@@ -168,6 +176,53 @@ host.show(pair);'mount'`)
 			}
 			b.evaluate(`host.show(pair);'resume'`)
 			b.waitFor("neither pane reinstalls a polling timer", `String(document.querySelectorAll('[data-task-thread-view][hx-trigger*="every"],[data-workspace-role="task-detail-metrics"][hx-trigger*="every"]').length)`, "0")
+		})
+	})
+	t.Run("incomplete pane retries once and damaged pane rebuilds", func(t *testing.T) {
+		runComposerFocusCDP(t, chrome, server.URL, "pane-incomplete", func(b *composerFocusCDP) {
+			b.waitFor("pane host", `String(!!window.openVibelyTaskPaneHost && !!document.getElementById('pane-host'))`, "true")
+			b.evaluate(`window.host=openVibelyTaskPaneHost.create(document.getElementById('pane-host'));
+window.showPane=id=>host.show({tasks:[{task_id:id,project_id:'project-'+id}]});
+window.requests={left:0,right:0};const realFetch=window.fetch;
+window.fetch=async (url,opts)=>{
+ const result=await realFetch(url,opts), u=new URL(url,location.href);
+ if(!u.searchParams.has('task_pane')) return result;
+ const id=u.pathname.split('/').pop();
+ if(++requests[id]>(id==='left'?1:2)) return result;
+ const html=await result.text();
+ return new Response(html.slice(0,html.indexOf('data-task-thread-view')));
+};showPane('left');'started'`)
+			b.waitFor("automatic recovery", `String(requests.left===2 && !!document.querySelector('[data-task-pane-slot=left] textarea[name=message]'))`, "true")
+			b.evaluate(`showPane('right');'started'`)
+			b.waitFor("bounded retry", `String(requests.right===2 && !!document.querySelector('[data-task-pane-slot=right] [role=alert]'))`, "true")
+			b.click(`[data-task-pane-slot=right] button`)
+			b.waitFor("manual retry", `String(requests.right===3 && !!document.querySelector('[data-task-pane-slot=right] textarea[name=message]'))`, "true")
+			b.evaluate(`document.querySelector('[data-task-pane-slot=left] textarea[name=message]').remove();showPane('left');'return'`)
+			b.waitFor("restored editor", `String(!!document.querySelector('[data-task-pane-slot=left] textarea[name=message]')?.offsetWidth)`, "true")
+		})
+	})
+	t.Run("late thread snapshot while workspace parked", func(t *testing.T) {
+		runComposerFocusCDP(t, chrome, server.URL, "pane-parked", func(b *composerFocusCDP) {
+			b.waitFor("pane host", `String(!!window.openVibelyTaskPaneHost && !!document.getElementById('pane-host'))`, "true")
+			b.evaluate(`window.connections={};openVibelyLive.live=(project,id,handlers)=>{connections[id]=handlers;return {close(){delete connections[id]}}};
+window.host=openVibelyTaskPaneHost.create(document.getElementById('pane-host'));
+window.pair={tasks:[{task_id:'left',project_id:'project-left'},{task_id:'right',project_id:'project-right'}]};host.show(pair);'mount'`)
+			b.waitFor("both panes", `String(!!connections.left && !!connections.right)`, "true")
+			b.evaluate(`window.rightView=()=>document.querySelector('[data-task-pane-slot=right] [data-task-thread-view]');
+window.editor=rightView().querySelector('textarea[name=message]');editor.value='keep my draft';
+window.replies=[];openVibelyLive.taskSnapshot=(view,mode)=>mode==='thread'?new Promise(resolve=>replies.push(resolve)):new Promise(()=>{});
+connections.right.onopen();'start'`)
+			b.waitFor("pending snapshot", `String(replies.length)`, "1")
+			b.evaluateAwait(`(async()=>{const view=rightView(), res=await fetch('/tasks/right/thread');window.snapshotHTML=await res.text();
+host.suspend();window.parked=parkThreadContent(document.getElementById('pane-host'));replies.shift()({html:snapshotHTML});await view._threadRequest;
+parked.restore();host.show(pair);return 'restored'})()`)
+			if got := b.evaluate(`String(editor.isConnected && rightView().contains(editor) && editor.value==='keep my draft')`); got != "true" {
+				t.Fatal("late snapshot removed the retained editor")
+			}
+			b.evaluate(`connections.right.onopen();'connected'`)
+			b.waitFor("fresh snapshot", `String(replies.length)`, "1")
+			b.evaluate(`replies.shift()({html:snapshotHTML});'answered'`)
+			b.waitFor("new answer with original editor", `String(rightView().innerText.includes('Updated answer') && rightView().contains(editor) && editor.value==='keep my draft')`, "true")
 		})
 	})
 	t.Run("connection isolation", func(t *testing.T) {
