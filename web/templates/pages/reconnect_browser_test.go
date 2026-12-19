@@ -540,7 +540,7 @@ window.addEventListener('DOMContentLoaded', async function() {
         window.__ajaxCalls.push({method: method, url: url, options: options});
         var holder = document.createElement('template');
         holder.innerHTML = ` + string(promotedJSON) + `;
-        var target = document.querySelector(options.target);
+        var target = options.target;
         Array.prototype.slice.call(holder.content.children).forEach(function(node) {
           var clone = node.cloneNode(true);
           target.appendChild(clone);
