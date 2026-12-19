@@ -3086,3 +3086,99 @@ func TestAPIChatMessage_SecondDestinationFailureRollsBackAndUnblocks(t *testing.
 	require.Equal(t, http.StatusCreated, next.Code, next.Body.String())
 	require.Len(t, calls, 1)
 }
+
+// Fail a later metadata publication after its file has been written, then
+// optionally fail deletion of the first record during request rollback.
+type failAPIChatAttachmentRollback struct {
+	persistence.ChatAttachmentStore
+	creates         int
+	retainedID      string
+	failDelete      bool
+	unpublishedPath string
+}
+
+func (r *failAPIChatAttachmentRollback) Create(ctx context.Context, att *models.ChatAttachment) error {
+	r.creates++
+	if r.creates == 3 {
+		r.unpublishedPath = att.FilePath
+		return fmt.Errorf("injected later attachment metadata failure")
+	}
+	if err := r.ChatAttachmentStore.Create(ctx, att); err != nil {
+		return err
+	}
+	if r.creates == 1 {
+		r.retainedID = att.ID
+	}
+	return nil
+}
+
+func (r *failAPIChatAttachmentRollback) Delete(ctx context.Context, id string) error {
+	if r.failDelete && id == r.retainedID {
+		return fmt.Errorf("injected metadata deletion failure")
+	}
+	return r.ChatAttachmentStore.Delete(ctx, id)
+}
+
+func TestAPIChatMessage_LaterAttachmentFailurePreservesReferencedFiles(t *testing.T) {
+	for _, failDelete := range []bool{false, true} {
+		t.Run(fmt.Sprintf("metadataDeletionFails=%t", failDelete), func(t *testing.T) {
+			h, e, configs := setupTestHandler(t)
+			createAgent(t, configs)
+			project := createProject(t, h, "attachment rollback retention")
+			repo := &failAPIChatAttachmentRollback{ChatAttachmentStore: h.chatAttachmentRepo, failDelete: failDelete}
+			h.chatAttachmentRepo = repo
+			var calls []streamingResponseParams
+			h.startStreamingResponseOverride = func(params streamingResponseParams) error { calls = append(calls, params); return nil }
+
+			rec := postAPIChatAttachments(t, e, project.ID, []string{"retained.txt", "removed.txt", "unpublished.txt"})
+			require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+			require.Contains(t, rec.Body.String(), "failed to save attachment metadata")
+			require.Empty(t, calls, "a failed attachment batch must not start the model")
+			require.Equal(t, 3, repo.creates)
+			require.NotEmpty(t, repo.unpublishedPath)
+			require.NoFileExists(t, repo.unpublishedPath)
+
+			ctx := context.Background()
+			history, err := h.execRepo.ListChatHistory(ctx, project.ID, 50)
+			require.NoError(t, err)
+			require.Len(t, history, 1)
+			require.Equal(t, models.ExecFailed, history[0].Status)
+			task, err := h.taskRepo.GetByID(ctx, history[0].TaskID)
+			require.NoError(t, err)
+			require.Equal(t, models.StatusFailed, task.Status)
+			active, err := h.execRepo.FindLatestActiveChatExecution(ctx, project.ID)
+			require.NoError(t, err)
+			require.Nil(t, active)
+			records, err := h.chatAttachmentRepo.ListByExecution(ctx, history[0].ID)
+			require.NoError(t, err)
+			execDir := filepath.Dir(repo.unpublishedPath)
+			if failDelete {
+				require.Len(t, records, 1)
+				require.Equal(t, repo.retainedID, records[0].ID)
+				require.Equal(t, "retained.txt", records[0].FileName)
+				entries, err := os.ReadDir(execDir)
+				require.NoError(t, err)
+				require.Len(t, entries, 1, "only the still-referenced file may remain")
+				require.Equal(t, filepath.Base(records[0].FilePath), entries[0].Name())
+				download := httptest.NewRecorder()
+				e.ServeHTTP(download, httptest.NewRequest(http.MethodGet, components.ChatAttachmentDownloadURL(records[0].ID, project.ID), nil))
+				require.Equal(t, http.StatusOK, download.Code, download.Body.String())
+				require.Equal(t, "report payload 0", download.Body.String())
+			} else {
+				require.Empty(t, records)
+				require.NoDirExists(t, execDir)
+			}
+
+			h.chatAttachmentRepo = repo.ChatAttachmentStore
+			next := postAPIChatAttachments(t, e, project.ID, []string{"retry.txt"})
+			require.Equal(t, http.StatusCreated, next.Code, next.Body.String())
+			var response ChatMessageAcceptedResponse
+			require.NoError(t, json.Unmarshal(next.Body.Bytes(), &response))
+			require.False(t, response.Queued)
+			require.Equal(t, "processing", response.Status)
+			require.Len(t, response.AttachmentURLs, 1)
+			require.Len(t, calls, 1)
+			require.Equal(t, response.MessageID, calls[0].ExecID)
+		})
+	}
+}
