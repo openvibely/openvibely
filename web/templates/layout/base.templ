@@ -633,6 +633,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 							if (current !== request || !(zoom > 0)) return;
 							const scale = Math.max(1, 1 / zoom);
 							macBar.style.zoom = scale;
+							macBar.style.setProperty('--titlebar-scale', scale);
 							// Reserve the scaled height in the surrounding page layout.
 							macBar.style.setProperty('--project-titlebar-height', '54px');
 							document.documentElement.style.setProperty('--project-titlebar-height', `${54 * scale}px`);
@@ -3647,7 +3648,15 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				/* Center the toggle above the icon rail; keep the actions at the task list's right edge. */
 				#task-list-header { display: none; }
 				html[data-shell-frame] #task-list-header { display: flex; align-items: center; gap: 4px; position: absolute; left: calc((var(--rail-width) - 32px) / 2); width: calc(var(--task-list-width, 300px) + var(--rail-width) / 2 + 16px); top: 0; height: 100%; padding: 0; --wails-draggable: drag; }
-				html[data-shell-frame] #desktop-project-titlebar[data-platform="darwin"] #task-list-header { left: 80px; width: calc(var(--rail-width) + var(--task-list-width, 300px) - 80px); }
+				html[data-shell-frame] #desktop-project-titlebar[data-platform="darwin"] #task-list-header { left: 80px; width: calc(var(--header-sidebar-width) - 80px); }
+				html[data-shell-frame]:not(.task-list-collapsed) #desktop-project-titlebar[data-platform="darwin"] #task-list-header { container: task-header / inline-size; }
+				/* Keep all three actions available between the window buttons and tabs. */
+				@container task-header (width < 150px) {
+					#task-list-header .task-list-brand { display: none; }
+					#task-list-header .task-list-actions { display: contents; }
+					#task-list-header .sidebar-toggle-btn { flex: 1; min-width: 0; padding: 0; }
+					#task-list-header .sidebar-toggle-btn svg { max-width: 100%; }
+				}
 				/* Web has no native window buttons: center the toggle above the icon rail. */
 				html[data-shell-frame][data-openvibely-runtime="web"] #task-list-header { left: calc((var(--rail-width) - 32px) / 2); width: calc(var(--task-list-width, 300px) + var(--rail-width) / 2 + 16px); }
 				/* GTK can place caption buttons on either side; reserve any occupied left space. */
@@ -3736,10 +3745,12 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-shell-frame] #desktop-project-titlebar {
 					background-color: var(--shell-chrome) !important;
 					box-shadow: none !important;
-					padding-left: calc(var(--rail-width) + var(--task-list-width, 300px)) !important;
+					/* The sidebar scales with the page, even when the title bar stays full size. */
+					--header-sidebar-width: calc((var(--rail-width) + var(--task-list-width, 300px)) / var(--titlebar-scale, 1));
+					padding-left: var(--header-sidebar-width) !important;
 					--project-tab-selected: var(--shell-page);
 				}
-				html[data-shell-frame][data-layout="floating"] #desktop-project-titlebar { padding-left: calc(var(--rail-width) + var(--task-list-width, 300px) + var(--shell-gap)) !important; }
+				html[data-shell-frame][data-layout="floating"] #desktop-project-titlebar { padding-left: calc(var(--header-sidebar-width) + var(--shell-gap) / var(--titlebar-scale, 1)) !important; }
 				html[data-shell-frame].task-list-collapsed #desktop-project-titlebar { padding-left: var(--rail-width) !important; }
 				html[data-shell-frame].task-list-collapsed #desktop-project-titlebar[data-platform="darwin"] { padding-left: 128px !important; }
 				html[data-shell-frame][data-native-linux-controls].task-list-collapsed #desktop-project-titlebar { padding-left: max(var(--rail-width), calc(var(--native-controls-left, 0px) + min(var(--native-controls-left, 0px) * 48, 48px))) !important; }
