@@ -207,6 +207,35 @@ func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string
  }
  requestAnimationFrame(frame);
  try {
+  // Leave while reading, first for an uncached destination, then a retained one.
+  if(messages().id==='task-thread-messages'&&!` + earlierJS + `){
+   for(const warm of [false,true]){
+    const original=messages();
+    original.dispatchEvent(new WheelEvent('wheel',{deltaY:-280,bubbles:true}));
+    original.scrollTop-=280;
+    resolveScrollTracker('scrollTracker_'+original.id,original).flushPendingScrollIntent();
+    await paint();
+    const top=original.scrollTop;
+    const offset=(m,row)=>row.getBoundingClientRect().top-m.getBoundingClientRect().top;
+    const row=Array.from(original.querySelectorAll('[data-chat-lazy-row]:not([data-virtual-chat-row])')).find(n=>offset(original,n)>=0);
+    const rowTop=row&&offset(original,row);
+    if(original.scrollHeight-original.clientHeight-top<275)throw Error('Failed to scroll up');
+    await switchTo('two');
+    if(warm)await fetch('/advance');
+    const returning=switchTo('one');
+    await paint();
+    if(messages()!==original||Math.abs(original.scrollTop-top)>3)throw Error('Reading position lost on restore '+JSON.stringify({warm,top,actual:original.scrollTop}));
+    await returning;
+    const current=messages();
+    const sameRow=row&&current.querySelector('[data-chat-lazy-row="'+row.dataset.chatLazyRow+'"]');
+    const drift=row?(sameRow?offset(current,sameRow)-rowTop:Infinity):current.scrollTop-top;
+    if(Math.abs(drift)>3)throw Error('Reading position lost on refresh '+JSON.stringify({warm,top,actual:current.scrollTop,drift}));
+    current.dispatchEvent(new WheelEvent('wheel',{deltaY:500,bubbles:true}));
+    current.scrollTop=current.scrollHeight;
+    resolveScrollTracker('scrollTracker_'+current.id,current).flushPendingScrollIntent();
+    await paint();
+   }
+  }
   for(let i=0;i<3;i++){
    const rail=messages().parentElement.querySelector('[data-prompt-navigation][data-rail=true] .ov-prompt-rail');
    expectedRail=rail && {mask:getComputedStyle(rail).maskImage,scroll:rail.scrollTop,top:rail.getBoundingClientRect().top};

@@ -181,7 +181,7 @@
                         hostElement = parkedTabs.element;
                         parkedTabs.page.restore();
                         parkedTabs = null;
-                        window.htmx.trigger(main, 'htmx:afterSwap', {target:main});
+                        window.htmx.trigger(main, 'htmx:afterSwap', {target:main, _ovThreadRefresh:true});
                     } else {
                         window.htmx.swap(main, '<div data-workspace-tab-host hx-history="false"></div>', {swapStyle:'innerHTML', settleDelay:0});
                         hostElement = main.querySelector('[data-workspace-tab-host]');
