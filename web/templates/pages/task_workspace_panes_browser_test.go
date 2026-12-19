@@ -75,6 +75,41 @@ func TestBrowserFunctional_TaskWorkspacePanes(t *testing.T) {
 		}
 	}))
 	defer server.Close()
+	t.Run("breadcrumb shortcut follows focus", func(t *testing.T) {
+		runComposerFocusCDP(t, chrome, server.URL, "pane-shortcuts", func(b *composerFocusCDP) {
+			b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1800, "height": 1000, "deviceScaleFactor": 1, "mobile": false}, nil)
+			b.waitFor("pane host loaded", `String(!!window.openVibelyTaskPaneHost && !!document.getElementById('pane-host'))`, "true")
+			b.evaluate(`openVibelyTaskPaneHost.create(document.getElementById('pane-host')).show({kind:'split', tasks:[{task_id:'left',project_id:'project-left'},{task_id:'right',project_id:'project-right'}]});
+window.pane=id=>document.querySelector('[data-task-workspace-root][data-task-id="'+id+'"]');
+window.trigger=id=>pane(id).querySelector('[data-breadcrumb-selector-button]');
+window.togglePicker=()=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{
+ key:'k',code:'KeyK',bubbles:true,cancelable:true,...(/Mac|iPhone|iPad/.test(navigator.platform)?{metaKey:true}:{ctrlKey:true})
+}));'mount'`)
+			b.waitFor("both triggers visible", `String(['left','right'].every(id=>pane(id) && trigger(id).getClientRects().length))`, "true")
+			for _, id := range []string{"right", "left"} {
+				b.evaluate(`window.targetID='` + id + `';window.composer=taskPaneElement(pane(targetID),'task-message-input');
+composer.focus();'focus'`)
+				b.waitFor(id+" composer focused", `String(document.activeElement===composer)`, "true")
+				b.evaluate(`togglePicker();'open'`)
+				if got := b.evaluate(`document.activeElement.closest('[data-task-workspace-root]')?.dataset.taskId`); got != id {
+					t.Fatalf("shortcut from %s focused %s", id, got)
+				}
+				b.waitFor(id+" search focused alone", `String(document.querySelectorAll('dialog[open]').length===1 && document.activeElement===pane(targetID).querySelector('dialog[open] [data-searchable-selector-search]'))`, "true")
+				b.waitFor(id+" search request", `String(performance.getEntriesByType('resource').some(entry=>{
+ const url=new URL(entry.name);return url.pathname==='/breadcrumb-selectors/tasks' && url.searchParams.get('current_id')===targetID;
+}))`, "true")
+				b.evaluate(`togglePicker();'close'`)
+				const closed = `String(!document.querySelector('dialog[open]') && document.activeElement===trigger(targetID))`
+				b.waitFor(id+" trigger regains focus", closed, "true")
+				b.evaluate(`trigger(targetID).click();'click'`)
+				b.waitFor(id+" click opens picker", `String(!!pane(targetID).querySelector('dialog[open]'))`, "true")
+				b.evaluate(`togglePicker();'close'`)
+				b.waitFor(id+" shortcut closes clicked picker", closed, "true")
+			}
+			b.evaluate(`window.other=document.body.appendChild(document.createElement('dialog'));other.showModal();togglePicker();'modal'`)
+			b.waitFor("unrelated modal stays open", `String(other.open && document.querySelectorAll('dialog[open]').length===1)`, "true")
+		})
+	})
 	t.Run("questions follow pane ownership", func(t *testing.T) {
 		runComposerFocusCDP(t, chrome, server.URL+"/?project_id=sidebar", "pane-questions", func(b *composerFocusCDP) {
 			b.waitFor("host ready", `String(!!window.openVibelyTaskPaneHost && !!window.openVibelyLive && !!document.getElementById('pane-host'))`, "true")
