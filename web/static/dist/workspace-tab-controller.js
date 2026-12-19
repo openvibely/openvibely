@@ -701,10 +701,23 @@
             if (!ref && event.state?.htmx && project) {
                 const id = taskLinkID(url);
                 const retained = id && host?.reference(id);
-                if (retained && window.openVibelyProjectInScope(retained.project_id, project)) ref = retained;
+                if (id && (moves.has(id) || deletedTasks.has(id))) ref = {task_id:id};
+                else if (retained && window.openVibelyProjectInScope(retained.project_id, project)) ref = retained;
             }
             if (ref && project && location.pathname === '/tasks/' + encodeURIComponent(ref.task_id) &&
                 !hostElement?.closest('#settings-retained-workspace')) {
+                // Resolve older visits before selecting a pane. The original task may no longer exist.
+                const move = moves.get(ref.task_id);
+                if (deletedTasks.has(move?.task_id || ref.task_id)) {
+                    event.stopImmediatePropagation();
+                    return returnToPage('/tasks?project_id=' + encodeURIComponent(project));
+                }
+                if (move) {
+                    event.stopImmediatePropagation();
+                    url.pathname = '/tasks/' + encodeURIComponent(move.task_id);
+                    params.set('project_id', movedProjectScope(move.project_id, project));
+                    return selectSidebar(move.task_id, move.project_id, url.href, false, ref.view);
+                }
                 // Restore the browsing scope before selecting the pane so Back and
                 // Forward don't fall through to a second, standalone composer.
                 const switching = project !== select.value;
@@ -821,6 +834,10 @@
             } catch (_) { /* In-memory drafts still work when session storage is unavailable. */ }
             destination?._refreshPastedTextDraft?.();
         }
+        function movedProjectScope(projectID, scope) {
+            return window.openVibelyProjectInScope(projectID, scope)
+                ? scope : window.openVibelyProjectPage(window.openVibelyProjectTab(projectID));
+        }
         function moveTask(taskID, targetID, projectID) {
             if (!taskID || !targetID || !projectID || taskID === targetID) return false;
             const source = model.owner(taskID);
@@ -829,8 +846,7 @@
                 rememberMove(taskID, targetID, projectID);
                 host?.discard(taskID);
                 if (sidebarID !== taskID) return true;
-                const scope = window.openVibelyProjectInScope(projectID, select.value)
-                    ? select.value : window.openVibelyProjectPage(window.openVibelyProjectTab(projectID));
+                const scope = movedProjectScope(projectID, select.value);
                 return selectSidebar(targetID, projectID, '/tasks/' + encodeURIComponent(targetID) + '?from=tasks&project_id=' + encodeURIComponent(scope), false);
             }
             const alreadyOpen = model.owner(targetID);
