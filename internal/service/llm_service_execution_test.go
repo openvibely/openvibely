@@ -3865,6 +3865,47 @@ func TestLLMService_ExecuteTaskWithAgent_CommitsWorktreeEditsAndPersistsDiff(t *
 	}
 }
 
+func TestGoalGitCommitFailureBeforeAchievement(t *testing.T) {
+	for _, action := range []string{models.GitCreatePR, models.GitMerge} {
+		t.Run(action, func(t *testing.T) {
+			ctx := t.Context()
+			env := teststores.New(t)
+			project := &models.Project{Name: "Pending goal", RepoPath: createTestGitRepo(t)}
+			require.NoError(t, env.Projects.Create(ctx, project))
+			agent := ensureDefaultAgent(t, env.LLMConfigs)
+			task := &models.Task{ProjectID: project.ID, Title: "Add a file", Prompt: "Create a file.", AgentID: &agent.ID,
+				Category: models.CategoryActive, Status: models.StatusPending, GitAutoAction: action, GitAutoTrigger: models.GitGoal}
+			require.NoError(t, env.Tasks.Create(ctx, task))
+			goals := NewTaskGoalService(env.TaskGoals, env.Tasks, nil)
+			_, err := goals.SetGoal(ctx, task.ID, "Check work", GoalOptions{})
+			require.NoError(t, err)
+			ws := NewWorktreeService(env.Tasks, env.Projects, env.Settings)
+			ws.SetTaskGoalService(goals)
+			mock := testutil.NewMockLLMCaller()
+			mock.Response = "Created a file."
+			mock.TextOnly = mock.Response
+			mock.OnCall = func(ctx context.Context, call testutil.MockLLMCall) {
+				if call.ExecID != "" {
+					require.NoError(t, os.WriteFile(filepath.Join(call.WorkDir, "feature.txt"), []byte("feature\n"), 0644))
+					gitDir := runGitTest(t, call.WorkDir, "rev-parse", "--absolute-git-dir")
+					require.NoError(t, os.WriteFile(filepath.Join(gitDir, "index.lock"), nil, 0600))
+				}
+			}
+			svc := NewLLMService(env.LLMConfigs, env.Executions, env.Tasks, env.Projects, env.Schedules, env.Attachments)
+			svc.SetLLMCaller(mock)
+			svc.SetWorktreeService(ws)
+			execution, err := svc.ExecuteTaskWithAgent(ctx, *task, *agent)
+			require.NoError(t, err)
+			updated, err := env.Tasks.GetByID(ctx, task.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.ExecFailed, execution.Status)
+			require.Equal(t, models.StatusFailed, updated.Status)
+			require.Empty(t, updated.GitAutoRun)
+			require.Contains(t, updated.GitAutoError, "Could not commit task changes")
+		})
+	}
+}
+
 func TestLLMService_ExecuteTaskWithAgent_AutoPREnabledDuringRun(t *testing.T) {
 	ctx := context.Background()
 	env := teststores.New(t)
