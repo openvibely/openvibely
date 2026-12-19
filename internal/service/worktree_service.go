@@ -461,7 +461,7 @@ func (ws *WorktreeService) isBranchTipMergedIntoTarget(repoDir, branchName, targ
 	if models.IsSelfTarget(branchName, targetBranch) {
 		return false
 	}
-	cmd := exec.Command("git", "merge-base", "--is-ancestor", branchName, targetBranch)
+	cmd := exec.Command("git", "merge-base", "--is-ancestor", "refs/heads/"+branchName, "refs/heads/"+targetBranch)
 	cmd.Dir = repoDir
 	return cmd.Run() == nil
 }
@@ -473,7 +473,7 @@ func (ws *WorktreeService) branchHasCommitsBeyondTarget(repoDir, branchName, tar
 	if targetBranch == "" {
 		targetBranch = GetDefaultBranch(repoDir)
 	}
-	cmd := exec.Command("git", "rev-list", "--count", fmt.Sprintf("%s..%s", targetBranch, branchName))
+	cmd := exec.Command("git", "rev-list", "--count", fmt.Sprintf("refs/heads/%s..refs/heads/%s", targetBranch, branchName))
 	cmd.Dir = repoDir
 	out, err := cmd.Output()
 	if err != nil {
@@ -1447,14 +1447,15 @@ func (ws *WorktreeService) mergeBranchLocked(ctx context.Context, task *models.T
 	targetBeforeMerge, _ := gitCommitSHA(repoDir, "HEAD")
 
 	// Build merge command based on type
+	sourceRef := "refs/heads/" + task.WorktreeBranch
 	var mergeArgs []string
 	switch mergeType {
 	case "ff":
-		mergeArgs = []string{"merge", "--ff-only", task.WorktreeBranch}
+		mergeArgs = []string{"merge", "--ff-only", sourceRef}
 	case "squash":
-		mergeArgs = []string{"merge", "--squash", task.WorktreeBranch}
+		mergeArgs = []string{"merge", "--squash", sourceRef}
 	default:
-		mergeArgs = []string{"merge", "--no-ff", "-m", fmt.Sprintf("Merge task: %s", task.Title), task.WorktreeBranch}
+		mergeArgs = []string{"merge", "--no-ff", "-m", fmt.Sprintf("Merge task: %s", task.Title), sourceRef}
 	}
 
 	mergeCmd := gitidentity.Command(ctx, mergeArgs...)

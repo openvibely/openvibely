@@ -558,6 +558,29 @@ func TestParseWorktreeNameStatusProjections(t *testing.T) {
 	}
 }
 
+func TestBranchAncestryIgnoresMatchingTags(t *testing.T) {
+	for _, tag := range []string{"main", "feature"} {
+		t.Run(tag, func(t *testing.T) {
+			repoDir := createTestGitRepo(t)
+			ws := &WorktreeService{}
+			runGitTest(t, repoDir, "checkout", "-b", "feature")
+			writeAndCommitTestFile(t, repoDir, "feature.txt", "feature", "add feature")
+			// Each tag points at the opposite branch, making a short ref look merged.
+			other := "feature"
+			if tag == "feature" {
+				other = "main"
+			}
+			runGitTest(t, repoDir, "tag", tag, "refs/heads/"+other)
+			if ws.isBranchTipMergedIntoTarget(repoDir, "feature", "main") {
+				t.Error("unmerged feature branch reported merged")
+			}
+			if !ws.branchHasCommitsBeyondTarget(repoDir, "feature", "main") {
+				t.Error("feature commit hidden by tag")
+			}
+		})
+	}
+}
+
 func TestWorktreeGitStateHelpersDetectMergedBranchesAndConflicts(t *testing.T) {
 	repoDir := createTestGitRepo(t)
 	ws := &WorktreeService{}
@@ -2801,6 +2824,9 @@ func TestMergeBranch(t *testing.T) {
 	// Make changes in worktree
 	os.WriteFile(filepath.Join(wtPath, "feature.txt"), []byte("new feature\n"), 0644)
 	CommitWorktreeChanges(wtPath, "add feature")
+
+	// A tag matching the task branch must not redirect the merge to the old tip.
+	runGitTest(t, repoDir, "tag", branchName, "HEAD")
 
 	// Merge
 	result, err := ws.MergeBranch(ctx, task, repoDir, "merge")
