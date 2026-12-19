@@ -127,7 +127,7 @@ func (h *Handler) requireProjectRuntimeAction(ctx context.Context, projectID, na
 	if taskID != "" && taskID != "current" {
 		_, remoteProject := remoteid.ServerOf(projectID)
 		if _, remote := remoteid.ServerOf(taskID); remote && !remoteProject && peerTaskTool(name) {
-			if _, err := h.peerTask(ctx, projectID, taskID); err != nil {
+			if _, err := h.runtimePeerTask(ctx, projectID, taskID); err != nil {
 				return authz.ErrDenied
 			}
 			return nil
@@ -158,6 +158,9 @@ func (h *Handler) authorizeProjectRuntimeExecutor(projectID string, next llmcont
 		ctx = h.projectRuntimePrincipalContext(ctx)
 		name = strings.ToLower(strings.TrimSpace(name))
 		if permission, protected := projectRuntimePermission(name); protected && h.projectAccessSvc != nil {
+			if peerTaskTool(name) {
+				ctx = context.WithValue(ctx, peerTaskLookupKey{}, &peerTaskLookup{user: principalUserID(ctx), project: projectID})
+			}
 			if err := h.requireProjectRuntimeAction(ctx, projectID, name, permission, input); err != nil {
 				return "", true, true, err
 			}

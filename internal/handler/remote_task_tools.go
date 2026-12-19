@@ -56,6 +56,30 @@ func (h *Handler) taskPeerProjects(ctx context.Context, project string) []servic
 	return nil
 }
 
+// The executor and handler authorize independently before routing the same
+// tool call. Share only its validated target, never a whole conversation's cache.
+type peerTaskLookupKey struct{}
+
+type peerTaskLookup struct {
+	user, project string
+	task          *models.Task
+}
+
+func (h *Handler) runtimePeerTask(ctx context.Context, project, id string) (*models.Task, error) {
+	lookup, _ := ctx.Value(peerTaskLookupKey{}).(*peerTaskLookup)
+	if lookup == nil || lookup.project != project || lookup.user != principalUserID(ctx) {
+		return h.peerTask(ctx, project, id)
+	}
+	if lookup.task != nil && lookup.task.ID == id {
+		return lookup.task, nil
+	}
+	task, err := h.peerTask(ctx, project, id)
+	if err == nil && lookup.task == nil {
+		lookup.task = task
+	}
+	return task, err
+}
+
 func (h *Handler) peerTask(ctx context.Context, project, id string) (*models.Task, error) {
 	server, raw, ok := remoteid.Split(id)
 	if ok && remoteid.IsEntityID(raw) {
@@ -120,7 +144,7 @@ func (h *Handler) installPeerTaskTools(params streamingResponseParams, collector
 			if !ok {
 				return local(ctx, input)
 			}
-			task, err := h.peerTask(ctx, params.ProjectID, id)
+			task, err := h.runtimePeerTask(ctx, params.ProjectID, id)
 			if err != nil {
 				return "", err
 			}
