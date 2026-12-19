@@ -67,6 +67,13 @@ templ TaskWorkspaceScript() {
 			var context = root.querySelector('[data-breadcrumb-selector-context][name="tab"]');
 			if (context) context.value = tab;
 		}
+		function syncTabStop() {
+			// Keep the saved Computer selection while its permission check disables the button.
+			var target = selected === 'computer' && computerAllowed === null ? 'details' : selected;
+			panel.querySelectorAll('[role="tab"]').forEach(function(tab) {
+				tab.tabIndex = !panel.hidden && tab.dataset.tab === target ? 0 : -1;
+			});
+		}
 		function selectTab(name, push) {
 			if (tabNames.indexOf(name) < 0) name = tabNames.includes(selected) ? selected : 'details';
 			selected = name;
@@ -77,12 +84,12 @@ templ TaskWorkspaceScript() {
 				var active = !panel.hidden && tab.dataset.tab === name;
 				tab.classList.toggle('tab-active', active);
 				tab.setAttribute('aria-selected', String(active));
-				tab.tabIndex = active ? 0 : -1;
 				var section = window.taskPaneElement(root, 'tab-' + tab.dataset.tab);
 				section.classList.toggle('hidden', !active);
 				section.setAttribute('role', 'tabpanel');
 				section.setAttribute('aria-labelledby', tab.id);
 			});
+			syncTabStop();
 			if (!panel.hidden && name === 'lifecycle' && window.refreshLifecycleActivity) {
 				var list = root.querySelector(':is(#lifecycle-activity-list,[id^=lifecycle-activity-list--])');
 				if (list) window.refreshLifecycleActivity(taskID, list.dataset.projectId || '');
@@ -104,7 +111,7 @@ templ TaskWorkspaceScript() {
             registry.panelChanged(root, true);
 			selectTab(name || selected, push !== false);
 			resize();
-			if (focus !== false || panel.dataset.overlay === 'true') panel.querySelector('[aria-selected="true"]').focus({preventScroll:true});
+			if (focus !== false || panel.dataset.overlay === 'true') panel.querySelector('[role="tab"][tabindex="0"]')?.focus({preventScroll:true});
 		}
         function loadInitialChanges() {
             if (!window.htmx || changesContent._diffRefreshState?.pending || changesContent.classList.contains('htmx-request') ||
@@ -801,7 +808,7 @@ templ TaskWorkspaceScript() {
 					return !button.hidden && !button.disabled && button.getClientRects().length > 0 && getComputedStyle(button).visibility !== 'hidden';
 				}).map(function(button) { return button.dataset.tab; });
 				if (!visibleTabs.length) return;
-				var index = visibleTabs.indexOf(selected);
+				var index = visibleTabs.indexOf(tab.dataset.tab);
 				index = event.key === 'Home' ? 0 : event.key === 'End' ? visibleTabs.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : visibleTabs.length - 1)) % visibleTabs.length;
 				selectTab(visibleTabs[index], true);
 				panel.querySelector('[aria-selected="true"]').focus();
@@ -838,6 +845,7 @@ templ TaskWorkspaceScript() {
             button.removeAttribute('data-computer-allowed');
             button.hidden = false;
             button.disabled = true;
+            syncTabStop();
             button.toggleAttribute('data-computer-pending', keepComputerTab || selected === 'computer');
             tabNames = allTabNames.slice();
             root.dispatchEvent(new CustomEvent('computer-tab-change', {bubbles:true}));
@@ -856,6 +864,7 @@ templ TaskWorkspaceScript() {
                 tabNames = allTabNames.filter(name => name !== 'computer' || allowed);
                 if (wasAllowed === allowed) return;
                 if (!allowed && selected === 'computer') selectTab('details', false);
+                else syncTabStop();
                 root.dispatchEvent(new CustomEvent('computer-tab-change', {bubbles:true}));
             }
             if (root.closest('[data-retained-thread], [data-task-pane-slot][hidden]')) return;
