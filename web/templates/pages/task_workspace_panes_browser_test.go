@@ -288,6 +288,11 @@ right.querySelector('[data-task-change-activity]').hidden=false;'show right summ
 		b.evaluate(`window.originalLeft=left;window.splitHandle=document.querySelector('[data-task-split-divider]');
 splitHandle.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft'}));
 host.show({tasks:[pair.tasks[1]]});window.singleWithoutDivider=!splitHandle.isConnected;host.show(pair);'restored'`)
+		b.waitFor("split divider uses crisp 1px core and 6px faded halo", `(() => {
+			const line = getComputedStyle(splitHandle, '::after');
+			const halo = getComputedStyle(splitHandle, '::before');
+			return String(line.width === '1px' && halo.width === '6px' && line.maskImage.includes('18%') && line.maskImage.includes('82%') && halo.maskImage === line.maskImage);
+		})()`, "true")
 		b.waitFor("only the pair restores its resized divider", `String(singleWithoutDivider && splitHandle.isConnected && splitHandle.getAttribute('aria-valuenow')==='45' && left.offsetWidth<right.offsetWidth)`, "true")
 		b.evaluate(`splitHandle.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));'reset split'`)
 		b.waitFor("selection restores the mounted draft without reloading", `String(document.querySelector('[data-task-pane][data-task-id=left]')===originalLeft && control(left,'task-message-input').value==='left draft')`, "true")

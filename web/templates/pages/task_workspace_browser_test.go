@@ -304,11 +304,11 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		b.waitFor("details keyboard navigation retained", `document.activeElement.id`, "inspector-tab-details")
 		b.click("#task-panel-divider")
 		b.waitFor("thin tab baseline and stronger selected underline", `(function(){var row=document.querySelector('#task-details-panel [role="tablist"]'),active=getComputedStyle(row.querySelector('[aria-selected="true"]')),inactive=getComputedStyle(row.querySelector('[aria-selected="false"]'));return String(getComputedStyle(row).boxShadow.includes('0px -1px') && active.borderBottomWidth==='2px' && active.borderBottomColor===active.color && inactive.borderBottomColor==='rgba(0, 0, 0, 0)')})()`, "true")
-		b.waitFor("muted resize hover line", `getComputedStyle(document.getElementById('task-panel-divider'),'::after').opacity`, "0.45")
+		b.waitFor("muted resize hover line", `getComputedStyle(document.getElementById('task-panel-divider'),'::after').opacity`, "0.18")
 		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 10, "y": 10}, nil)
 		b.waitFor("resize line fades after leaving", `getComputedStyle(document.getElementById('task-panel-divider'),'::after').opacity`, "0")
 		b.evaluate(`document.getElementById('task-panel-divider').dispatchEvent(new PointerEvent('pointerdown',{button:0,pointerId:1})); 'drag'`)
-		b.waitFor("resize line persists during drag", `getComputedStyle(document.getElementById('task-panel-divider'),'::after').opacity`, "0.45")
+		b.waitFor("resize line persists during drag", `getComputedStyle(document.getElementById('task-panel-divider'),'::after').opacity`, "0.18")
 		b.evaluate(`document.getElementById('task-panel-divider').dispatchEvent(new PointerEvent('pointercancel')); 'cancel'`)
 		b.waitFor("resize line clears on cancel", `getComputedStyle(document.getElementById('task-panel-divider'),'::after').opacity`, "0")
 
@@ -921,10 +921,11 @@ func TestBrowserFunctional_TaskWorkspacePanelAndDiff(t *testing.T) {
 			const panel = document.getElementById('task-details-panel');
 			const handle = document.getElementById('task-panel-divider');
 			const line = getComputedStyle(handle, '::after');
+			const halo = getComputedStyle(handle, '::before');
 			const border = getComputedStyle(panel, '::before');
 			return String(handle.getBoundingClientRect().top === document.getElementById('desktop-project-titlebar').getBoundingClientRect().bottom &&
-				handle.offsetHeight === panel.offsetHeight && line.width === '2px' && border.borderLeftWidth === '1px' &&
-				line.maskImage === border.maskImage && line.maskImage.includes('18%') && line.maskImage.includes('82%'));
+				handle.offsetHeight === panel.offsetHeight && line.width === '1px' && halo.width === '6px' && border.borderLeftWidth === '1px' &&
+				line.maskImage === border.maskImage && halo.maskImage === border.maskImage && line.maskImage.includes('18%') && line.maskImage.includes('82%'));
 		})()`, "true")
 		b.waitFor("task outer shell cannot rubber-band away from fixed inspector", `(function(){return String([document.documentElement,document.body,document.getElementById('main-content')].every(function(el){return getComputedStyle(el).overscrollBehaviorY==='none'}))})()`, "true")
 		b.waitFor("single toggle and no panel heading", `String(document.querySelector('#task-details-panel h2')===null && document.querySelector('#task-details-panel [aria-label="Collapse details panel"]')===null && document.querySelector('#task-details-opener line').getAttribute('x1')==='15')`, "true")
