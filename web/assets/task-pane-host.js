@@ -302,7 +302,14 @@
                             window.openVibelyTaskTabs?.moveTask(source, target, project)) return;
                         throw new Error('Conversation move could not be verified');
                     }
-                    const html = await response.text();
+                    let html;
+                    try {
+                        html = await response.text();
+                    } catch (error) {
+                        // A download can fail after successful headers. Leave the refresh pending.
+                        if (pane.loaded) return;
+                        throw error;
+                    }
                     if (disposed || request.signal.aborted || !pane.element.isConnected) return;
                     const template = document.createElement('template');
                     template.innerHTML = html;
