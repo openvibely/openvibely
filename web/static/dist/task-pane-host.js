@@ -318,9 +318,10 @@
                     const template = document.createElement('template');
                     template.innerHTML = html;
                     const root = template.content.querySelector('[data-task-pane][data-task-id]');
-                    if (!root || root.dataset.taskId !== pane.ref.task_id || root.dataset.projectId !== pane.ref.project_id) throw new Error('Conversation owner does not match');
-                    // The server may have sent a 200 and the header before rendering stopped.
-                    if (!hasConversation(root)) {
+                    if (!root && html.trim()) throw new Error('Invalid conversation response');
+                    if (root && (root.dataset.taskId !== pane.ref.task_id || root.dataset.projectId !== pane.ref.project_id)) throw new Error('Conversation owner does not match');
+                    // A 200 response may be empty or only partially rendered.
+                    if (!root || !hasConversation(root)) {
                         if (retryIncomplete) return load(pane, false);
                         if (pane.loaded) return; // Keep the working editor and retry on the next visit.
                         throw new Error('Incomplete conversation');
