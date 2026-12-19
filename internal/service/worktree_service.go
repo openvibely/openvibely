@@ -3159,6 +3159,20 @@ func (ws *WorktreeService) autoMergeTask(ctx context.Context, taskID string, tri
 }
 
 func (ws *WorktreeService) reconcileVerifiedMergedTask(ctx context.Context, taskID, projectID, repoDir string) {
+	ws.reconcileMergedWorktree(ctx, taskID, projectID, repoDir, false)
+}
+
+func (ws *WorktreeService) cleanupCompletedMerge(ctx context.Context, task *models.Task) {
+	if task == nil || task.GitAutoAction != models.GitMerge || task.MergeStatus != models.MergeStatusMerged || task.WorktreeBranch == "" {
+		return
+	}
+	project, err := ws.projectRepo.GetByID(ctx, task.ProjectID)
+	if err == nil && project != nil && project.RepoPath != "" {
+		ws.reconcileMergedWorktree(ctx, task.ID, task.ProjectID, project.RepoPath, true)
+	}
+}
+
+func (ws *WorktreeService) reconcileMergedWorktree(ctx context.Context, taskID, projectID, repoDir string, cleanupOnly bool) {
 	_ = ws.WithRepositoryMutation(repoDir, func() error {
 		fresh, err := ws.taskRepo.GetByID(ctx, taskID)
 		if err != nil || fresh == nil || fresh.ProjectID != projectID || fresh.WorktreeBranch == "" {
@@ -3175,14 +3189,20 @@ func (ws *WorktreeService) reconcileVerifiedMergedTask(ctx context.Context, task
 		if !ws.isBranchTipMergedIntoTarget(repoDir, fresh.WorktreeBranch, target) {
 			return fmt.Errorf("%w: task branch is not merged", ErrMergeEligibilityChanged)
 		}
-		if err := ws.taskRepo.UpdateMergeStatus(ctx, taskID, models.MergeStatusMerged); err != nil {
-			return err
+		if cleanupOnly {
+			if fresh.MergeStatus != models.MergeStatusMerged || fresh.GitAutoAction != models.GitMerge {
+				return nil
+			}
+		} else {
+			if err := ws.taskRepo.UpdateMergeStatus(ctx, taskID, models.MergeStatusMerged); err != nil {
+				return err
+			}
+			if ws.onAutoMerge != nil {
+				defer ws.onAutoMerge(ctx, taskID, repoDir, target)
+			}
 		}
-		// Publish the final worktree state even when optional cleanup fails.
-		if ws.onAutoMerge != nil {
-			defer ws.onAutoMerge(ctx, taskID, repoDir, target)
-		}
-		if ws.GetCleanupPolicy(ctx) != "after_merge" {
+		// Clearing worktree metadata also clears the execution needed by restart recovery.
+		if fresh.Status != models.StatusCompleted || fresh.GitAutoRun != "" || ws.GetCleanupPolicy(ctx) != "after_merge" {
 			return nil
 		}
 		if !matchesTaskWorktree(repoDir, fresh) {

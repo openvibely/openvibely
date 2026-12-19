@@ -152,6 +152,10 @@ func (ws *WorktreeService) finalizeGit(ctx context.Context, id string, e *models
 		if statusErr := ws.taskRepo.UpdateStatus(ctx, id, status); statusErr != nil {
 			return statusErr
 		}
+		if err == nil && t.GitAutoAction == models.GitMerge {
+			fresh, _ := ws.taskRepo.GetByID(ctx, id)
+			ws.cleanupCompletedMerge(ctx, fresh)
+		}
 	}
 	return err
 }
@@ -160,7 +164,11 @@ func (ws *WorktreeService) finalizeGit(ctx context.Context, id string, e *models
 // pending execution. Only the transaction that claims that execution can act.
 func (ws *WorktreeService) ReconcilePendingGit(ctx context.Context, id string) {
 	t, err := ws.taskRepo.GetByID(ctx, id)
-	if err == nil && t != nil {
+	if err == nil && t != nil && t.Status == models.StatusCompleted {
+		if t.GitAutoRun == "" {
+			ws.cleanupCompletedMerge(ctx, t)
+			return
+		}
 		ws.finishDeferredGit(ctx, t)
 	}
 }
@@ -212,6 +220,9 @@ func (ws *WorktreeService) RecoverGitActions(ctx context.Context) error {
 		fresh, err := ws.taskRepo.GetByID(ctx, t.ID)
 		if err != nil {
 			return err
+		}
+		if status == models.StatusCompleted {
+			ws.cleanupCompletedMerge(ctx, fresh)
 		}
 		if fresh != nil && fresh.Category == models.CategoryActive {
 			if err = ws.taskRepo.UpdateCategory(ctx, t.ID, models.CategoryCompleted); err != nil {

@@ -2548,7 +2548,7 @@ func (h *Handler) completeTaskSuccess(ctx context.Context, execID, taskID, outpu
 			}
 		}
 	}
-	if h.worktreeSvc != nil && task != nil && task.GitAutoTrigger == models.GitGoal {
+	if h.worktreeSvc != nil && task != nil && (task.HasGitAutomation() || task.WorktreePath != "") {
 		h.worktreeSvc.ReconcilePendingGit(ctx, taskID)
 	}
 	h.publishExecutionTerminal(execID, models.ExecCompleted, "")
