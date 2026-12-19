@@ -861,9 +861,10 @@ modelLoop:
 		}
 		// Steering is owned by the active agentic turn. Active model
 		// sampling and its completed tools finish before pending input is drained.
+		render := h.mentionRenderer(requestCtx, params.ProjectID)
 		result, err = h.llmSvc.CallAgentDirectStreamingDetailed(
-			requestCtx, taskmention.Prompt(params.Message), requestImageAttachments, params.Agent,
-			params.ExecID, historyForModel(params.ChatHistory), params.SystemContext,
+			requestCtx, render(params.Message), requestImageAttachments, params.Agent,
+			params.ExecID, historyForModel(params.ChatHistory, render), params.SystemContext,
 			params.WorkDir, agentDef, params.IsTaskFollowup,
 		)
 		firstModelCall = false

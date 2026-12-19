@@ -368,10 +368,12 @@
     // Server aliases are local to each installation. When viewing another
     // computer's history, find the source by project, never by its alias there.
     function sourceProject(project, origin, id) {
-        if (projectServer(id) === 'local') return origin || project;
+        const pending = origin?.startsWith('pending-');
+        if (pending) origin = origin.slice('pending-'.length);
+        else if (projectServer(id) === 'local') return origin || project;
         const copies = window.openVibelySharedProjects?.[searchScope(project)] || [];
         const matches = copies.filter(copy => projectServer(copy) !== projectServer(project) &&
-            rawID(copy) === origin && (projectServer(project) !== 'local' || projectServer(copy) === projectServer(id)));
+            rawID(copy) === origin && (pending || projectServer(project) !== 'local' || projectServer(copy) === projectServer(id)));
         return matches.length === 1 ? matches[0] : null;
     }
 

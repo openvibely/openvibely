@@ -41,6 +41,7 @@ type LLMService struct {
 	computerSvc               *ProjectComputerService
 	skillInstallationResult   func(context.Context, llmcontracts.AgentRequest) (string, error)
 	skillInstallationPrompt   func(context.Context, llmcontracts.AgentRequest, skilldeps.InstallationRequest) error
+	mentionRenderer           func(context.Context, string) func(string) string
 	taskPeerRouter            func(models.Task, map[string]chatcontrol.RuntimeActionHandler)
 	taskRuntimeProvider       func(context.Context, models.Task, string, map[string]bool) *llmcontracts.RuntimeTools
 	llmConfigRepo             persistence.LLMConfigStore
@@ -265,6 +266,10 @@ func (s *LLMService) taskSendMessageRuntimeTools(task models.Task) *llmcontracts
 // SetTaskRuntimeProvider supplies application handlers missing from the service-only runtime.
 func (s *LLMService) SetTaskRuntimeProvider(provider func(context.Context, models.Task, string, map[string]bool) *llmcontracts.RuntimeTools) {
 	s.taskRuntimeProvider = provider
+}
+
+func (s *LLMService) SetMentionRenderer(renderer func(context.Context, string) func(string) string) {
+	s.mentionRenderer = renderer
 }
 
 // SetTaskPeerRouter wraps service-owned task tools before the runtime applies its role checks.
@@ -1645,7 +1650,11 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		callCtx = llmcontracts.WithoutRuntimeTools(callCtx)
 	}
 	start := time.Now()
-	result, err := s.callLLMDetailed(callCtx, taskmention.Prompt(task.Prompt), attachments, agent, exec.ID, workDir, projectInstructions, agentDef)
+	render := taskmention.Prompt
+	if s.mentionRenderer != nil {
+		render = s.mentionRenderer(callCtx, task.ProjectID)
+	}
+	result, err := s.callLLMDetailed(callCtx, render(task.Prompt), attachments, agent, exec.ID, workDir, projectInstructions, agentDef)
 	if unsubscribeSteeringWakeup != nil {
 		unsubscribeSteeringWakeup()
 	}

@@ -78,7 +78,13 @@ func Readable(s string) string {
 }
 
 // Prompt is only used on the model-facing copy. Keep the link in storage.
-func Prompt(s string) string {
+func Prompt(s string) string { return PromptWithResolver(s, nil) }
+
+// PendingProject marks a transferred link whose owning computer was unavailable.
+// Its raw task ID must never be presented as a local tool target.
+const PendingProject = "pending-"
+
+func PromptWithResolver(s string, resolve func(Part) string) string {
 	if !strings.Contains(s, "](ov://task/") {
 		return s
 	}
@@ -87,6 +93,17 @@ func Prompt(s string) string {
 	for _, p := range parts {
 		if p.ID == "" {
 			b.WriteString(p.Text)
+			continue
+		}
+		if strings.HasPrefix(p.Project, PendingProject) {
+			if resolve == nil {
+				p.ID = ""
+			} else {
+				p.ID = resolve(p)
+			}
+		}
+		if p.ID == "" {
+			b.WriteString("@" + p.Text)
 		} else {
 			b.WriteString("[Task: " + Label(p.Text) + ", task_id=" + p.ID + "]")
 		}
