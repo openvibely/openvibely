@@ -451,3 +451,89 @@ func TestBrowserFunctional_ConversationHeaderFade(t *testing.T) {
 		b.waitFor("hiding thread tab removes scrim", `getComputedStyle(document.getElementById('task-thread-messages').parentElement, '::after').content`, "none")
 	})
 }
+
+func TestBrowserFunctional_AppearanceChromeStyleOption(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	projects := []models.Project{
+		{ID: "project-a", Name: "Alpha"},
+		{ID: "project-b", Name: "Beta"},
+		{ID: "project-c", Name: "Gamma"},
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path != "/" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if err := Themes(projects, "project-a", nil).Render(r.Context(), w); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL, "appearance-chrome-style", func(b *composerFocusCDP) {
+		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil)
+		b.waitFor("appearance ready", `String(!!window.selectOpenVibelyDisplay && document.documentElement.hasAttribute('data-shell-frame') && !!document.querySelector('.desktop-project-tab[data-selected="true"]') && !!document.querySelector('.desktop-project-tab[data-selected="false"]'))`, "true")
+		b.waitFor("default current frame metrics", `(()=>{
+			const bar = document.getElementById('desktop-project-titlebar');
+			const rail = document.getElementById('sidebar');
+			const inactiveTab = document.querySelector('.desktop-project-tab[data-selected="false"]');
+			const sep = getComputedStyle(inactiveTab, '::after');
+			return JSON.stringify({
+				pref: openVibelyDisplay.get('chrome'),
+				barH: Math.round(bar.getBoundingClientRect().height),
+				railW: Math.round(rail.getBoundingClientRect().width),
+				gap: getComputedStyle(document.documentElement).getPropertyValue('--shell-gap').trim(),
+				sepW: sep.width,
+			});
+		})()`, `{"pref":"current","barH":54,"railW":54,"gap":"10px","sepW":"2px"}`)
+
+		b.evaluate(`selectOpenVibelyDisplay('chrome','new'); 'selected'`)
+		b.waitFor("new frame applies 48px bar, 52px rail, 8px gap, 1px faded tab divider", `(()=>{
+			const bar = document.getElementById('desktop-project-titlebar');
+			const rail = document.getElementById('sidebar');
+			const activeTab = document.querySelector('.desktop-project-tab[data-selected="true"]');
+			const inactiveTab = document.querySelector('.desktop-project-tab[data-selected="false"]');
+			const sep = getComputedStyle(inactiveTab, '::after');
+			const mask = sep.maskImage && sep.maskImage !== 'none' ? sep.maskImage : sep.webkitMaskImage;
+			return JSON.stringify({
+				pref: openVibelyDisplay.get('chrome'),
+				stored: localStorage.getItem('openvibely.chromeStyle'),
+				barH: Math.round(bar.getBoundingClientRect().height),
+				railW: Math.round(rail.getBoundingClientRect().width),
+				tabH: Math.round(activeTab.getBoundingClientRect().height),
+				gap: getComputedStyle(document.documentElement).getPropertyValue('--shell-gap').trim(),
+				sepW: sep.width,
+				hasFade: mask.includes('linear-gradient'),
+				pressed: document.querySelector('[data-display-pref="chrome"][data-display-option="new"]').getAttribute('aria-pressed'),
+			});
+		})()`, `{"pref":"new","stored":"new","barH":48,"railW":52,"tabH":32,"gap":"8px","sepW":"1px","hasFade":true,"pressed":"true"}`)
+
+		b.evaluate(`selectOpenVibelyDisplay('tabs','attached'); 'attached'`)
+		b.waitFor("new frame applies cleanly with attached tabs", `(()=>{
+			const bar = document.getElementById('desktop-project-titlebar');
+			const tabs = document.getElementById('desktop-project-tabs');
+			const activeTab = document.querySelector('.desktop-project-tab[data-selected="true"]');
+			const inactiveTab = document.querySelector('.desktop-project-tab[data-selected="false"]');
+			const sep = getComputedStyle(inactiveTab, '::after');
+			const mask = sep.maskImage && sep.maskImage !== 'none' ? sep.maskImage : sep.webkitMaskImage;
+			return JSON.stringify({
+				barH: Math.round(bar.getBoundingClientRect().height),
+				padTop: getComputedStyle(tabs).paddingTop,
+				tabH: Math.round(activeTab.getBoundingClientRect().height),
+				sepW: sep.width,
+				hasFade: mask.includes('linear-gradient'),
+				hoverClipH: /32\.00px/.test(inactiveTab.style.getPropertyValue('--attached-tab-hover-clip')),
+			});
+		})()`, `{"barH":48,"padTop":"8px","tabH":40,"sepW":"1px","hasFade":true,"hoverClipH":true}`)
+		b.evaluate(`selectOpenVibelyDisplay('tabs','detached'); 'detached'`)
+
+		b.evaluate(`window.chromeReloadMarker=true; 'before reload'`)
+		b.reload()
+		b.waitFor("new frame survives reload", `String(!window.chromeReloadMarker && window.openVibelyDisplay?.get('chrome')==='new' && Math.round(document.getElementById('desktop-project-titlebar').getBoundingClientRect().height)===48 && Math.round(document.getElementById('sidebar').getBoundingClientRect().width)===52)`, "true")
+
+		b.evaluate(`selectOpenVibelyDisplay('chrome','current'); 'reset'`)
+		b.waitFor("current frame restored", `String(window.openVibelyDisplay?.get('chrome')==='current' && Math.round(document.getElementById('desktop-project-titlebar').getBoundingClientRect().height)===54 && Math.round(document.getElementById('sidebar').getBoundingClientRect().width)===54)`, "true")
+	})
+}
