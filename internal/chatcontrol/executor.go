@@ -164,12 +164,13 @@ func canonicalListTasksRuntimeInput(input json.RawMessage) string {
 
 func isEmptyExhaustedDiscoveryOutput(output string) bool {
 	var result struct {
-		OK      bool            `json:"ok"`
-		Tasks   json.RawMessage `json:"tasks"`
-		Total   int             `json:"total"`
-		HasMore bool            `json:"has_more"`
+		UnavailableServers []string        `json:"unavailable_servers"`
+		OK                 bool            `json:"ok"`
+		Tasks              json.RawMessage `json:"tasks"`
+		Total              int             `json:"total"`
+		HasMore            bool            `json:"has_more"`
 	}
-	if err := json.Unmarshal([]byte(output), &result); err != nil || !result.OK || result.Total != 0 || result.HasMore {
+	if err := json.Unmarshal([]byte(output), &result); err != nil || !result.OK || result.Total != 0 || result.HasMore || len(result.UnavailableServers) > 0 {
 		return false
 	}
 	var tasks []json.RawMessage
