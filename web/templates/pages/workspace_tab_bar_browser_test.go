@@ -1463,6 +1463,13 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
 			b.waitFor("forward restores the split and its list", `String(document.querySelectorAll('[data-task-pane]').length===2 && !!document.querySelector('[data-task-list-row=right]') && !document.querySelector('[data-task-list-row=other]'))`, "true")
 			assertClosed()
 			b.waitFor("both transcripts rendered", `String(['left','right'].every(id=>document.querySelector('[data-task-pane-slot='+id+'] [data-chat-transcript]:not([data-transcript-hydrating])')?.innerText.includes('Answer for '+id)) && !document.querySelector('[data-thread-refresh-preview]'))`, "true")
+			b.waitFor("passage actions ready", `String(!!customElements.get('ov-task-checklist'))`, "true")
+			hoverAnswer := func(id string) {
+				t.Helper()
+				b.evaluate(`document.querySelector('[data-task-pane-slot=` + id + `] .chat-bubble-assistant-msg .chat-markdown p:last-child').dispatchEvent(new PointerEvent('pointermove',{bubbles:true,pointerType:'mouse'}));'hover'`)
+				b.waitFor("sparkle over "+id+" answer", `String(!!document.querySelector('.ov-spark'))`, "true")
+			}
+			hoverAnswer("right")
 			b.evaluate(`window.splitPreviews={};
                 const left=document.querySelector('[data-task-pane-slot=left]');
                 left.querySelector('[data-task-change-activity]').hidden=false;
@@ -1490,9 +1497,15 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
 			} {
 				b.evaluate(fmt.Sprintf(`document.querySelector(%q).click();'open project page'`, page.link))
 				b.waitFor(page.name+" selects its reopened project", fmt.Sprintf(`String(!!document.querySelector(%q) && !!document.querySelector('[data-project-tab=p1][aria-selected=true]') && openVibelyTaskTabs.snapshot().selected==='project:p1')`, page.content), "true")
+				if page.name == "ordinary task" {
+					require.Equal(t, "false", b.evaluate(`String(!!document.querySelector('.ov-spark'))`))
+					b.waitFor("third answer rendered", `String(document.querySelector('[data-task-pane-slot=third] [data-chat-transcript]:not([data-transcript-hydrating])')?.innerText.includes('Answer for third'))`, "true")
+					hoverAnswer("third")
+				}
 				b.evaluate(`document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',metaKey:true,shiftKey:true,bubbles:true}));'previous tab'`)
 				b.waitFor("keyboard returns to intact split", `String(!!document.querySelector('[data-workspace-tab="task:left"][aria-selected=true]') && document.querySelectorAll('[data-task-pane]').length===2)`, "true")
 				if page.name == "ordinary task" {
+					require.Equal(t, "false", b.evaluate(`String(!!document.querySelector('.ov-spark'))`), "sparkle followed keyboard switch")
 					if got := b.evaluate(`JSON.stringify(splitPreviews)`); got != `{"left":true,"right":true}` {
 						t.Fatalf("split previews: %s", got)
 					}
