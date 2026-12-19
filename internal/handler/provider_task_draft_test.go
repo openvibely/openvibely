@@ -290,12 +290,12 @@ func TestTaskDetailsReplacesUnavailableModelInChrome(t *testing.T) {
  assert(!detailOptions.querySelector('[data-value="` + personal + `"]'),'Details still offers the removed model');
  assert(detailOptions.querySelector('[data-value="new-model"]')?.textContent==='New model','Details omitted the new model');
  assert(detailOptions.querySelector('[data-value=""]')?.textContent==='Auto','Details lost Auto');
- const replacement=menu.querySelector('[data-options="agent_id"] button[data-value=""]');
  assert(!detailOptions.querySelector('button:disabled'),'prompt save left model choices disabled');
  detailOptions.querySelector('[data-value="new-model"]').click();
- await wait(()=>menu.querySelector('[data-property-error]').textContent==='invalid model selection');
+ await wait(()=>Array.from(document.querySelectorAll('.toast-notification.alert-error .toast-message-container span')).some(span=>span.textContent==='Could not save model settings. Try again.'));
  assert(picker.dataset.currentValue==='` + personal + `' && form.dataset.modelCatalogPending==='true','failed save changed selection or unblocked Send');
- replacement.click();
+ document.querySelector('#tab-details [data-detail-property="agent_id"]').click();
+ detailOptions.querySelector('button[data-value=""]').click();
  await wait(()=>picker.dataset.currentValue==='auto');
  await picker._ovModelState.ready;
  assert(!picker._ovModelState.catalogError && form.dataset.modelCatalogPending!=='true','saved replacement left Send blocked');

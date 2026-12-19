@@ -1701,6 +1701,7 @@
     applyTaskModel(btn, value, label, effort = "", tier = "") {
       const s = state(btn), form = btn.closest("form");
       if (!s || s.selectionPending || s.failedSave || form.dataset.handoffDestination === "true") return;
+      const restoringSavedModel = btn.dataset.savedAgent === value;
       if (btn.hasAttribute('data-remember-task-model')) {
         // A board update can arrive while a newer local edit is debouncing or saving.
         const scope = taskChoices.get(cacheKey(modelProject(btn)));
@@ -1723,7 +1724,8 @@
       btn.dataset.currentValue = value;
       form.querySelector('[name="agent_id"]').value = value;
       const model = current(btn);
-      if (needsReplacement(btn)) {
+      // Rolling back a rejected replacement must block Send again.
+      if (needsReplacement(btn) || (restoringSavedModel && !model)) {
         requireReplacement(btn);
       } else if (model) {
         if (s.catalogError && !s.catalogLoading && !btn._ovModelsStale) {

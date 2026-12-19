@@ -174,9 +174,11 @@ const desktopAlignmentScenario = `<script>
     const hit=document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2);
     assert(hit && toggle.contains(hit),'toggle covered by another element '+label);
     if(!collapsed){
-     const actions=document.querySelector('#task-list-header .task-list-actions').getBoundingClientRect();
+     // The narrow macOS header uses display: contents on the actions wrapper.
+     const search=document.getElementById('task-list-search-toggle').getBoundingClientRect();
+     const create=document.getElementById('task-list-new').getBoundingClientRect();
      const list=panel.getBoundingClientRect();
-     assert(actions.left>=list.left && Math.abs(actions.right-list.right)<1,'header actions moved outside task list '+label);
+     assert(search.width>0 && create.width>0 && search.left>=list.left && search.right<=create.left && Math.abs(create.right-list.right)<1,'header actions moved outside task list '+label);
     }
    }
   }
