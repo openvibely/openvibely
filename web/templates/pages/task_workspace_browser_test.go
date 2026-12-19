@@ -1907,17 +1907,17 @@ func TestBrowserFunctional_TaskThreadRepairsIncompleteOutput(t *testing.T) {
 	}))
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL+"/tasks/repair-task?project_id=repair-project", "repair-output", func(b *composerFocusCDP) {
+		b.waitFor("active stream", `String(document.readyState==='complete' && openVibelyThreadController.hasStreams(document.getElementById('chat-execution-latest')))`, "true")
 		b.waitFor("partial stream", `String(document.querySelector('#chat-execution-latest [data-raw-content]')?.dataset.rawContent)`, "partial")
 		b.evaluate(`window.previousPair=document.getElementById('chat-execution-previous');
  document.getElementById('task-thread-form-session-id').value='pending-upload';
  window.draft=document.getElementById('task-message-input');draft.value='unsent';draft.dispatchEvent(new Event('input',{bubbles:true}));
- window._taskThreadStreamingActive=false;
  window.applyChatExecutionTerminalStatus(document.getElementById('chat-execution-latest'),'completed');
  window.syncTaskThreadTranscriptRevision('latest').then(ok=>window.matched=ok); 'checking'`)
 		b.waitFor("detected incomplete output", `String(window.matched)`, "false")
 		b.waitFor("only intact output can be preserved", `window.taskThreadPreservedExecutionIDs()`, "previous")
 		b.waitFor("partial output remains while deferred", `String(document.querySelector('#chat-execution-latest [data-raw-content]')?.dataset.rawContent)`, "partial")
-		b.evaluate(`document.getElementById('task-thread-form-session-id').value='';'removed'`)
+		b.evaluate(`document.getElementById('task-thread-form-session-id').value='';openVibelyThreadController.detachWithin(document.getElementById('chat-execution-latest'));'removed'`)
 		b.waitFor("completed thread", `document.getElementById('task-thread-view').dataset.taskStatus`, "completed")
 		b.waitFor("repaired visible output", `String(document.querySelector('#chat-execution-latest').textContent.includes('partial and final output'))`, "true")
 		b.waitFor("unchanged message and draft", `String(previousPair===document.getElementById('chat-execution-previous') && draft===document.getElementById('task-message-input') && draft.value==='unsent')`, "true")

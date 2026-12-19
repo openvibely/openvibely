@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -518,7 +520,8 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			return
 		}
 		if r.Header.Get("HX-Request") == "true" {
-			if err := content.Render(ctx, w); err != nil {
+			// Navigation can abort an obsolete HTMX response while it is being written.
+			if err := content.Render(ctx, w); err != nil && !errors.Is(err, syscall.EPIPE) && !errors.Is(err, syscall.ECONNRESET) {
 				t.Error(err)
 			}
 			return
@@ -961,6 +964,12 @@ openVibelyTaskTabs.drop({task_id:newTask,project_id:'r-bbbbbbbbbbbbbbbb-p2'},bar
 				} else {
 					b.waitFor("switch wins over move", `String(switched==='true' && location.search==='?project_id=p2' && !!document.querySelector('[data-project-page]') && !document.querySelector('[data-task-pane]'))`, "true")
 				}
+				// The switch can finish before the queued workspace save reaches the server.
+				require.Eventually(t, func() bool {
+					mu.Lock()
+					defer mu.Unlock()
+					return strings.Contains(saved, `"task_id":"`+movedID+`"`) && !strings.Contains(saved, `"task_id":"`+rightID+`"`)
+				}, 5*time.Second, 20*time.Millisecond, "persist moved task before closing the browser")
 				return
 			}
 			pending := b.evaluate(`openVibelyTaskTabs.deleteTask({task_id:'left',project_id:'p1'}); String(!!openVibelyNavigationSelectionURL()?.includes('project_id=p2') && !openVibelyTaskTabs.hasTask('left'))`)
@@ -1432,8 +1441,8 @@ selectPane('left').openChanges();'left changes'`)
 window.leftInput=taskPaneElement(leftPane,'task-message-input');leftInput.value='draft stays';leftInput.dispatchEvent(new Event('input',{bubbles:true}));
 window.leftScroll=taskPaneElement(leftPane,'task-thread-messages');leftScroll.insertAdjacentHTML('afterbegin','<div style="height:3000px;flex:none"></div>');'prepare transcript'`)
 			b.waitFor("transcript initially pinned", `String(leftScroll.scrollTop>120)`, "true")
-			b.evaluate(`leftScroll.scrollTop=120;'scroll up'`)
-			b.waitFor("partner scrolled up", `String(leftScroll.scrollTop===120)`, "true")
+			b.evaluate(`leftScroll.dispatchEvent(new WheelEvent('wheel',{deltaY:-100}));leftScroll.scrollTop=120;'scroll up'`)
+			b.waitFor("partner scrolled up", `String(leftScroll.scrollTop===120 && resolveScrollTracker('scrollTracker_task-thread-messages',leftScroll).userScrolledUp)`, "true")
 			b.evaluate(`history.pushState({...history.state},'',location.href+'#before-move');
 window.oldTask='` + rightID + `';window.newTask='` + movedID + `';'ready'`)
 			if external {

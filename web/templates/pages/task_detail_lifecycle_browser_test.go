@@ -1993,7 +1993,7 @@ window.addEventListener('DOMContentLoaded', function() {
       '</div></div></div>';
     var reboundScript = document.createElement('script');
     reboundScript.textContent = lifecycleScriptSource;
-    document.body.appendChild(reboundScript);
+    document.getElementById('task-detail-content').appendChild(reboundScript);
 
     window.dispatchEvent(new CustomEvent('sse-live-connected', {detail:{reconnected:true}}));
     await new Promise(function(resolve) { setTimeout(resolve, 250); });
@@ -2206,7 +2206,7 @@ window.addEventListener('DOMContentLoaded', function() {
       '</div></div></div>';
     var reboundScript = document.createElement('script');
     reboundScript.textContent = lifecycleScriptSource;
-    document.body.appendChild(reboundScript);
+    document.getElementById('task-detail-content').appendChild(reboundScript);
 
     await waitFor(function() { return !!row('event-new'); }, 'lifecycle rebound anchor refresh', 4000);
     var replacementPortRect = port().getBoundingClientRect();
