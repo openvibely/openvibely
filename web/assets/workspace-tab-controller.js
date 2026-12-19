@@ -165,7 +165,7 @@
             hostElement = null;
         };
         let pendingRefreshHost = null;
-        function show(push, {restoreViews = false, followTask = false, sidebar = null, linkView = null} = {}) {
+        function show(push, {restoreViews = false, followTask = false, sidebar = null, linkView = null, origin = null} = {}) {
             pendingRefreshHost = null;
             const entry = sidebar || selected();
             if (entry.kind === 'project') return false;
@@ -201,6 +201,7 @@
             if (viewNames.has(linkView)) views[sidebarID || entry.focused_task_id || entry.tasks[0].task_id] = linkView;
             for (const ref of entry.tasks) rememberView(ref, views[ref.task_id]);
             host.show(entry, views, restoreViews || viewNames.has(linkView));
+            if (origin) host.setOrigin(sidebarID || entry.focused_task_id || entry.tasks[0].task_id, origin);
             retainPanes();
             if (sidebar) {
                 const url = new URL(sidebar.href, location.href);
@@ -254,6 +255,10 @@
             const historyState = {...history.state, htmx: false};
             delete historyState.workspaceTabs;
             delete historyState.sidebarTask;
+            // The same pinned task can be visited from different breadcrumbs.
+            const origin = host.origin(focused.task_id);
+            if (origin?.has('from')) historyState.taskOrigin = {id: focused.task_id, params: origin.toString()};
+            else delete historyState.taskOrigin;
             if (push && !restoring && location.pathname + location.search !== url.pathname + url.search) history.pushState(historyState, '', url);
             else history.replaceState(historyState, '', url);
             if (scope !== select.value) {
@@ -263,11 +268,11 @@
             sync();
             return true;
         }
-        function activate(id, taskID, push = true, linkView = null) {
+        function activate(id, taskID, push = true, linkView = null, origin = null) {
             if (!model.select(id, taskID)) return false;
             // Settings keeps the pane host connected inside a hidden workspace.
             if (hostElement?.isConnected) window.workspaceNavigation?.reveal?.(hostElement);
-            return show(push, {followTask: true, linkView});
+            return show(push, {followTask: true, linkView, origin});
         }
         function projectPath(id) {
             const path = projectPages.get(id);
@@ -515,17 +520,12 @@
             const params = new URL(href, location.href).searchParams;
             const linkView = params.get('tab') || historyView;
             const owner = model.owner(id);
-            if (owner) {
-                const shown = activate(owner.id, id, push, linkView);
-                if (shown) host.setOrigin(id, params);
-                return shown;
-            }
+            if (owner) return activate(owner.id, id, push, linkView, params);
             if (!project || !id || moves.has(id) || deletedTasks.has(id)) return false;
             if (hostElement?.isConnected) window.workspaceNavigation?.reveal?.(hostElement);
             if (selected().kind !== 'project' || selected().project_id !== options.project()) model.openProject(options.project());
             const ref = {task_id:id, project_id:project};
-            const shown = show(push, {linkView, sidebar:{id:'sidebar:'+id, tasks:[ref], href}});
-            if (shown) host.setOrigin(id, params);
+            const shown = show(push, {linkView, origin:params, sidebar:{id:'sidebar:'+id, tasks:[ref], href}});
             const input = hostElement?.querySelector('[data-task-pane-slot]:not([hidden]) textarea[name=message]');
             (input?.mentionEditor || input)?.focus({preventScroll:true});
             return shown;
@@ -646,7 +646,9 @@
                 return returnToPage(url.pathname + url.search);
             }
             window.openVibelyRestoreWorkspaceProject?.();
-            show(false, {restoreViews: true});
+            const saved = history.state?.taskOrigin;
+            const origin = owner ? new URLSearchParams(saved?.id === oldID ? saved.params : '') : null;
+            show(false, {restoreViews: true, origin});
             window.dispatchEvent(new CustomEvent('openvibely-task-tabs-restored'));
         }
         function restoreSidebarPage(path, push) {
