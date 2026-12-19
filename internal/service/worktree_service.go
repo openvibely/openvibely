@@ -153,7 +153,7 @@ func GetDefaultBranchContext(ctx context.Context, repoDir string) string {
 	}
 	// Fallback: check if main or master branch exists
 	for _, name := range []string{"main", "master"} {
-		checkCmd := exec.CommandContext(ctx, "git", "rev-parse", "--verify", name)
+		checkCmd := exec.CommandContext(ctx, "git", "rev-parse", "--verify", "refs/heads/"+name)
 		checkCmd.Dir = repoDir
 		if checkCmd.Run() == nil {
 			return name
@@ -247,7 +247,7 @@ func TaskWorktreePath(repoDir, taskID string) string {
 // branch. Callers serialize repository mutations and validate checkout ownership.
 func CreateTaskCheckout(ctx context.Context, repoDir, worktreePath, branchName, baseRef string) error {
 	// Check if branch already exists
-	checkBranch := exec.Command("git", "rev-parse", "--verify", branchName)
+	checkBranch := exec.Command("git", "rev-parse", "--verify", "refs/heads/"+branchName)
 	checkBranch.Dir = repoDir
 	branchExists := checkBranch.Run() == nil
 
@@ -335,7 +335,12 @@ func (ws *WorktreeService) setupWorktreeUnlocked(ctx context.Context, task *mode
 		}
 	}
 
-	if err := CreateTaskCheckout(ctx, repoDir, worktreePath, branchName, baseRef); err != nil {
+	// Keep lineage commits intact and disambiguate named bases from tags.
+	checkoutRef := baseRef
+	if continueFromCurrentTarget || baseRef != task.BaseCommitSHA {
+		checkoutRef = "refs/heads/" + baseRef
+	}
+	if err := CreateTaskCheckout(ctx, repoDir, worktreePath, branchName, checkoutRef); err != nil {
 		return "", "", err
 	}
 
@@ -388,7 +393,7 @@ func (ws *WorktreeService) resolveWorktreeBaseRef(ctx context.Context, task *mod
 	}
 	if baseRef == "" && task.BaseBranch != "" {
 		// Verify the branch exists
-		checkBr := exec.Command("git", "rev-parse", "--verify", task.BaseBranch)
+		checkBr := exec.Command("git", "rev-parse", "--verify", "refs/heads/"+task.BaseBranch)
 		checkBr.Dir = repoDir
 		if checkBr.Run() == nil {
 			baseRef = task.BaseBranch
@@ -678,7 +683,7 @@ func (ws *WorktreeService) syncWorktreeFromMainAtStartUnlocked(ctx context.Conte
 	mergeSource := syncBranch
 	applog.Infof("[worktree] startup auto-merge task=%s using local %s", task.ID, mergeSource)
 
-	mergeOut, mergeErr := runGit(task.WorktreePath, "merge", "--no-edit", mergeSource)
+	mergeOut, mergeErr := runGit(task.WorktreePath, "merge", "--no-edit", "refs/heads/"+mergeSource)
 	mergeMsg := strings.TrimSpace(string(mergeOut))
 	if mergeErr != nil {
 		conflictFiles := detectConflicts(task.WorktreePath)
