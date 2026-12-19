@@ -504,6 +504,11 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 		}
 		var content templ.Component = templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
 			_, err := fmt.Fprint(w, `<div data-project-page>Project task board</div>`)
+			if err == nil && deletedSide == "project-visit" && r.URL.Path == "/tasks" {
+				return components.SwarmDetails(models.Task{SwarmChildren: []models.Task{{
+					ID: "third", Title: "Third", ProjectID: "p1", Status: models.StatusCompleted, WorktreeBranch: "worker",
+				}}}).Render(ctx, w)
+			}
 			return err
 		})
 		ctx := r.Context()
@@ -743,17 +748,28 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.evaluate(`editor.focus();editor.setSelectionRange(11,11);'edit'`)
 			b.typeText("?")
 			b.waitFor("next edit preserves draft", `String(window._taskThreadDrafts['task-thread-draft-third']==='helloworld!?')`, "true")
-			b.click(`[data-task-list-row=left]`)
-			b.waitFor("parent task", tab, "true")
-			b.evaluate(`const link=document.createElement('a');link.setAttribute('href','/tasks/third?tab=changes&project_id=p1');link.setAttribute('hx-get',link.getAttribute('href'));link.setAttribute('hx-target','#main-content');parkedRoot('left').append(link);htmx.process(link);link.click();'diff'`)
+			// Both child links must reuse the same pane, even when Logs switches from Changes to Chat.
+			openChildLink := func(view string) {
+				b.click(`a[data-nav-base="/tasks"]`)
+				b.waitFor("swarm board", `String(!!document.querySelector('[data-project-page]') && !document.querySelector('.htmx-settling'))`, "true")
+				b.click(`#main-content details summary`)
+				b.click(`#main-content a[href*="tab=` + view + `"]`)
+			}
+			openChildLink("changes")
 			b.waitFor("diff link reuses existing pane", `String(sidebarController.changesView.offsetWidth>0 && taskWorkspaceFor(sidebarRoot)===sidebarController)`, "true")
-			b.evaluate(`sidebarController.openThread();'chat'`)
-			b.waitFor("draft after diff link", `String(editor.offsetWidth>0 && editor.value==='helloworld!?')`, "true")
+			openChildLink("thread")
+			b.waitFor("Logs returns to original editor", `String(editor.offsetWidth>0 && editor.value==='helloworld!?' && taskWorkspaceFor(sidebarRoot)===sidebarController)`, "true")
+			b.evaluate(`editor.focus();editor.setSelectionRange(12,12);'edit'`)
+			b.typeText("X")
+			b.click(`[data-task-list-row=left]`)
+			b.waitFor("leave child task", tab, "true")
+			b.click(`[data-task-list-row=third]`)
+			b.waitFor("sidebar keeps Logs edit", `String(editor.offsetWidth>0 && editor.value==='helloworld!?X')`, "true")
 			b.evaluate(`window.pinTask=id=>{const r=document.querySelector('#desktop-project-titlebar').getBoundingClientRect();return openVibelyTaskTabs.drop({task_id:id,project_id:'p1'},r.x+20,r.y+10)};
                 pinTask('left');window.pinnedRoot=parkedRoot('left');pinTask('third');document.querySelector('[data-close-workspace-task=third]').click();'close selected'`)
 			b.waitFor("selected tab demoted behind pinned sibling", `String(!!pinnedRoot?.offsetWidth && !openVibelyTaskTabs.hasTask('third') && !!editor.closest('[data-retained-thread]'))`, "true")
 			b.click(`[data-task-list-row=third]`)
-			b.waitFor("selected close kept original draft", `String(editor.offsetWidth>0 && editor.value==='helloworld!?')`, "true")
+			b.waitFor("selected close kept original draft", `String(editor.offsetWidth>0 && editor.value==='helloworld!?X')`, "true")
 			b.click(`[data-task-list-row=left]`)
 			b.waitFor("unpinned draft inactive", `String(!!editor.closest('[data-retained-thread]'))`, "true")
 			b.evaluate(`const now=Date.now;try {Date.now=()=>now()+31*60000;openVibelyTaskTabs.activate(openVibelyTaskTabs.snapshot().selected,'left')}finally{Date.now=now};'expire'`)

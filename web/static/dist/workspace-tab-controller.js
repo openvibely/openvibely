@@ -490,6 +490,8 @@
             if (url.origin !== location.origin || url.hash) return false;
             const match = /^\/tasks\/([\w-]+)$/.exec(url.pathname);
             if (!match || [...url.searchParams.keys()].some(key => key !== 'project_id' && key !== 'from' && key !== 'tab')) return false;
+            // Kanban child-task Logs links use the legacy name for Chat.
+            if (url.searchParams.get('tab') === 'thread') url.searchParams.set('tab', 'chat');
             if (url.searchParams.has('tab') && !viewNames.has(url.searchParams.get('tab'))) return false;
             const id = match[1];
             const ref = host?.reference(id) || model.owner(id)?.tasks.find(task => task.task_id === id);
