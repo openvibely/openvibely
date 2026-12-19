@@ -75,16 +75,19 @@ func (ws *WorktreeService) finalizeGit(ctx context.Context, id string, e *models
 			return err
 		}
 	}
+	// Only a successful commit can wait for a goal. Record commit failures
+	// through the normal Git failure path even when the goal is still pending.
+	checkGoal := t.GitAutoTrigger == models.GitGoal && commitErr == nil
 	// Deferred runs claim the achieved goal before checking the execution user
 	// so a revoked permission is recorded against the correct run.
-	if !deferred && ws.gitWorker != nil && t.GitAutoTrigger == models.GitGoal {
+	if !deferred && ws.gitWorker != nil && checkGoal {
 		ctx, err = ws.gitWorker.executionPrincipalContext(ctx, *t, e.ID)
 		if err != nil {
 			return errors.New("Check Git automation permissions.")
 		}
 	}
 	trigger := automaticMergeTrigger{executionID: e.ID}
-	if t.GitAutoTrigger == models.GitGoal {
+	if checkGoal {
 		if ws.taskGoalSvc == nil {
 			return errors.New("Goal service unavailable for Git automation.")
 		}
