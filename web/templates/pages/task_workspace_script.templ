@@ -689,6 +689,9 @@ templ TaskWorkspaceScript() {
         var pendingTitle;
         on(root, 'task-pane-visibility', function() {
             if (paneHidden()) return;
+            // Parked panes skip live-task-state. The board replaces changed task records.
+            const task = window.openVibelyTasks?.tasks.get(taskID);
+            if (task && task.project_id === root.dataset.projectId && task !== previousTask) applyLiveTask(task);
             if (pendingTitle) { applyTitle(pendingTitle); pendingTitle = null; }
             flushPanels();
         });
