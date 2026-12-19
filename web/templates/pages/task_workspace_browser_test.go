@@ -354,7 +354,18 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 				t.Fatal("Git action was not saved")
 			}
 			if action == "merge" {
-				b.evaluate(`document.querySelector('[data-detail-property="merge_target_branch"]').click();'open'`)
+				b.evaluate(`window.originalBranchFetch=window.fetch; window.branchSaves=0;
+window.fetch=(url,...args)=>{
+ if(String(url).includes('/api/tasks/git-branches?')) return new Promise(resolve=>window.loadBranches=()=>resolve(window.originalBranchFetch(url,...args)));
+ if(String(url).includes('/details/property')) window.branchSaves++;
+ return window.originalBranchFetch(url,...args);
+};
+document.querySelector('[data-detail-property="merge_target_branch"]').click();'open'`)
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter"}, nil)
+				if saves := b.evaluate(`String(window.branchSaves)`); saves != "0" {
+					t.Fatalf("Enter submitted %s updates before branches loaded", saves)
+				}
+				b.evaluate(`window.fetch=window.originalBranchFetch; window.loadBranches(); 'loaded'`)
 				b.waitFor("exclude task branch", `Array.from(document.querySelectorAll('[data-options="merge_target_branch"] button'), item=>item.dataset.value).join(',')`, ",release")
 				b.waitFor("saved branch highlighted with search focused", `document.activeElement.tagName + ':' + Array.from(document.querySelectorAll('[data-options="merge_target_branch"] button[data-active]'), item=>item.dataset.value).join(',')`, "INPUT:release")
 				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter"}, nil)
