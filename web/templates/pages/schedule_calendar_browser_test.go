@@ -116,7 +116,34 @@ func testScheduleCalendarHeader(t *testing.T, paused, mobile, mixed bool) {
    check(menu.querySelector('button svg.h-5.w-5 path'),'standard SVG kebab');
    (function(){var kebab=menu.querySelector("button"),add=root.querySelector("[aria-label=\"New Scheduled Task\"]"),k=getComputedStyle(kebab),a=getComputedStyle(add),kr=kebab.getBoundingClientRect(),ar=add.getBoundingClientRect();check(kr.width===32&&kr.height===32&&kr.width===ar.width&&kr.top===ar.top&&k.borderTopLeftRadius===a.borderTopLeftRadius&&k.opacity==="1"&&a.opacity==="1"&&k.color===a.color&&kr.left-ar.right===2,"kebab matches New button: "+kr.width+"x"+kr.height+" r="+k.borderTopLeftRadius+" op="+k.opacity+"/"+a.opacity+" gap="+(kr.left-ar.right));})();
    check(!menu.hidden,'calendar menu stays visible');
+   async function checkCardActions(cards, expected, label) {
+    clearScheduleSelection();
+    cards.forEach(card=>card.dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:true})));
+    for (var action of ['pause','resume','skip','restore']) {
+     var eligible=expected[action]||[];
+     var buttons=Array.from(root.querySelectorAll('[data-calendar-action="'+action+'"]'));
+     check(buttons.every(button=>button.hidden===(eligible.length===0)),label+' menu visibility: '+action);
+     var before=requests.length;
+     toolbar.querySelector('[data-calendar-action="'+action+'"]').click();await tick();
+     if (!eligible.length) {
+      check(requests.length===before,label+' ineligible action sends no request: '+action);
+      continue;
+     }
+     check(requests.length===before+1,label+' sends one request: '+action);
+     var request=requests.pop();
+     check(request.action===action,label+' request action');
+     if (action==='pause' || action==='resume') {
+      check(JSON.stringify(request.schedule_ids)===JSON.stringify(eligible.map(card=>card.dataset.scheduleId)),label+' exact schedule IDs: '+action);
+     } else {
+      var intervals=eligible.map(card=>({schedule_id:card.dataset.scheduleId,start_at:Number(card.dataset.occurrenceStart),end_at:Number(card.dataset.occurrenceEnd)}));
+      check(JSON.stringify(request.skips)===JSON.stringify(intervals),label+' exact occurrence intervals: '+action);
+     }
+    }
+    clearScheduleSelection();
+    window._scheduleCalendarUndo=null;
+   }
    if (JSON.parse(root.querySelector('#schedule-calendar-controls').dataset.state).paused) {
+    await checkCardActions(Array.from(root.querySelectorAll('[data-schedule-card][data-has-schedule="true"]')),{},'paused calendar');
     var pausedContext=root.querySelector('#schedule-context-menu');
     ['[data-calendar-day]','[data-calendar-hour]'].forEach(function(selector){
      var label=root.querySelector(selector);
@@ -137,6 +164,13 @@ func testScheduleCalendarHeader(t *testing.T, paused, mobile, mixed bool) {
    }
    check(root.querySelector('[data-calendar-action="resume_all"]').hidden,'active project offers pause only');
    if (JSON.parse(root.querySelector('#schedule-calendar-controls').dataset.state).project_pauses) {
+    var boundaryCards=['s1','s2','s3','s4'].map(id=>root.querySelector('.drop-zone[data-date="'+root.querySelectorAll('[data-calendar-day]')[1].dataset.calendarDay+'"] [data-schedule-id="'+id+'"]'));
+    var pauses=JSON.parse(root.querySelector('#schedule-calendar-controls').dataset.state).project_pauses;
+    check(Number(boundaryCards[1].dataset.occurrenceEnd)===pauses.s2,'occurrence ends exactly at project pause');
+    check(Number(boundaryCards[2].dataset.occurrenceEnd)<pauses.s3,'occurrence ends before project pause');
+    check(Number(boundaryCards[3].dataset.occurrenceEnd)>pauses.s4,'occurrence ends after project pause');
+    var allowed=boundaryCards.slice(1,3);
+    await checkCardActions(boundaryCards,{pause:allowed,skip:allowed,restore:allowed},'mixed project pause boundaries');
     var pausedCard=root.querySelector('[data-schedule-id="s1"]');
     check(pausedCard.lastElementChild.textContent==='Paused' && pausedCard.dataset.skipStatus==='none','project pause is distinct from skip');
     selectScheduleContextCard(pausedCard);
@@ -294,6 +328,13 @@ func testScheduleCalendarHeader(t *testing.T, paused, mobile, mixed bool) {
    check(Array.from(root.querySelectorAll('[data-schedule-id="s0"]')).slice(1).every(function(card){return card.dataset.calendarMuted==='false';}),'other dates must stay normal');
    function visible(action) { return !root.querySelector('#schedule-context-menu [data-calendar-action="'+action+'"]').hidden; }
    var normal=Array.from(root.querySelectorAll('[data-schedule-id="s0"]'))[1];
+   await checkCardActions([normal],{pause:[normal],skip:[normal]},'unskipped enabled card');
+   await checkCardActions([a],{pause:[a],restore:[a]},'fully skipped card');
+   await checkCardActions([b],{resume:[b]},'individually paused card');
+   for (var id of ['s2','s3']) {
+    var partialCard=hourCard(id);
+    await checkCardActions([partialCard],{pause:[partialCard],skip:[partialCard],restore:[partialCard]},'partially skipped card '+id);
+   }
    selectScheduleContextCard(normal);
    check(visible('skip') && visible('pause') && !visible('restore') && !visible('resume'),'normal run only offers skip and pause');
    check(toolbar.querySelector('[data-calendar-action="skip"]').textContent==='Skip' && toolbar.querySelector('[data-calendar-action="pause"]').textContent==='Pause','single occurrence uses concise action labels');
@@ -432,7 +473,12 @@ func testScheduleCalendarHeader(t *testing.T, paused, mobile, mixed bool) {
 			{ScheduleID: "s4", StartAt: day.Add(12*time.Hour + 30*time.Minute).Unix(), EndAt: day.Add(13 * time.Hour).Unix()},
 		}}
 		if mixed {
-			state.ProjectPauses = map[string]int64{"s1": day.AddDate(0, 0, -1).Unix()}
+			state.ProjectPauses = map[string]int64{
+				"s1": day.AddDate(0, 0, -1).Unix(),
+				"s2": day.Add(13 * time.Hour).Unix(),
+				"s3": day.Add(13*time.Hour).Unix() + 1,
+				"s4": day.Add(13*time.Hour).Unix() - 1,
+			}
 		}
 		component := Schedule([]models.Project{project}, &project, tasks, 0, nil, nil, state)
 		if r.Header.Get("HX-Request") == "true" {
