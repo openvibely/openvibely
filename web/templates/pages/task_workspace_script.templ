@@ -642,12 +642,15 @@ templ TaskWorkspaceScript() {
         // Compare server markup, since initializing a schedule or chain changes its DOM.
         // A live update or save that replaces a panel during the fetch wins.
         function preparePanelRefresh() {
-            const targets = ['goal','schedule','chain'].map(name => [name, window.taskPaneElement(root, 'task-' + name + '-panel')]);
+            const targets = ['goal','schedule','chain','prompt','auto-merge'].map(name => [name, window.taskPaneElement(root, 'task-' + name + '-panel')]);
             return function(cachedHTML, fresh) {
                 const previous = document.createElement('template');
                 previous.innerHTML = cachedHTML;
                 for (const [name, target] of targets) {
                     if (!target?.isConnected) continue;
+                    // Board updates edit these controls in place. Keep their values and any pending save.
+                    if (name === 'prompt' && typeof previousTask?.prompt_preview === 'boolean') continue;
+                    if (name === 'auto-merge' && (typeof previousTask?.auto_merge === 'boolean' || target.querySelector('[data-auto-merge-toggle]:disabled'))) continue;
                     const selector = '#' + CSS.escape(target.id);
                     const next = fresh.querySelector(selector);
                     if (!next || next.isEqualNode(previous.content.querySelector(selector))) continue;
