@@ -958,19 +958,14 @@ func TestSyncWorktreeFromMainAtStart_CleanWorktreeAutoMergeSuccess(t *testing.T)
 		t.Fatalf("git commit on main: %v\n%s", err, out)
 	}
 
-	changed, err := ws.SyncWorktreeFromMainAtStartWithResult(ctx, task, repoDir)
-	if err != nil {
-		t.Fatalf("SyncWorktreeFromMainAtStart: %v", err)
-	}
-	if !changed {
-		t.Fatal("expected startup sync to report an advanced worktree HEAD")
-	}
-	changed, err = ws.SyncWorktreeFromMainAtStartWithResult(ctx, task, repoDir)
-	if err != nil {
-		t.Fatalf("second SyncWorktreeFromMainAtStart: %v", err)
-	}
-	if changed {
-		t.Fatal("expected already-up-to-date startup sync to report no HEAD change")
+	want := runGitTest(t, repoDir, "rev-parse", "HEAD")
+	for attempt := 1; attempt <= 2; attempt++ {
+		if err := ws.SyncWorktreeFromMainAtStart(ctx, task, repoDir); err != nil {
+			t.Fatalf("startup sync %d: %v", attempt, err)
+		}
+		if got := runGitTest(t, wtPath, "rev-parse", "HEAD"); got != want {
+			t.Fatalf("startup sync %d: HEAD = %s, want %s", attempt, got, want)
+		}
 	}
 
 	if _, err := os.Stat(filepath.Join(wtPath, "main_update.txt")); err != nil {
@@ -4950,7 +4945,7 @@ func TestGoalAutoMergeIntegratesDirtyAlreadyReachableWorktreeBeforeReconciliatio
 	}
 }
 
-func TestHandlePostExecutionAutoMergeUsesRunningFinalizationState(t *testing.T) {
+func TestFinalizeGitAutoMergeUsesRunningFinalizationState(t *testing.T) {
 	for _, scenario := range []struct {
 		name    string
 		initial bool
@@ -4991,14 +4986,31 @@ func TestHandlePostExecutionAutoMergeUsesRunningFinalizationState(t *testing.T) 
 					t.Fatal(err)
 				}
 			}
-			ws.HandlePostExecution(ctx, task, &models.Execution{}, repoDir)
+			execution := &models.Execution{TaskID: task.ID, Status: models.ExecRunning, PromptSent: "merge changes"}
+			if err := storeEnv.Stores.Executions.Create(ctx, execution); err != nil {
+				t.Fatal(err)
+			}
+			output := ws.FinalizeTaskOutputChanges(ctx, task, execution, repoDir, WorktreeTaskOutputFinalizationOptions{})
+			if output.CommitError != nil {
+				t.Fatal(output.CommitError)
+			}
+			// The worker records pending changes before handing off to FinalizeGit.
+			if output.DiffOutput == "" {
+				t.Fatal("expected a diff for the new file")
+			}
+			if err := taskRepo.UpdateMergeStatus(ctx, task.ID, models.MergeStatusPending); err != nil {
+				t.Fatal(err)
+			}
+			if err := ws.FinalizeGit(ctx, task.ID, execution, nil); err != nil {
+				t.Fatal(err)
+			}
 
 			persisted, err := taskRepo.GetByID(ctx, task.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if persisted.Status != models.StatusRunning {
-				t.Fatalf("HandlePostExecution changed status = %q, want running until caller finalizes", persisted.Status)
+				t.Fatalf("FinalizeGit changed status = %q, want running until caller finalizes", persisted.Status)
 			}
 			if scenario.action == models.GitOff {
 				if persisted.MergeStatus != models.MergeStatusPending || IsBranchMerged(repoDir, branch, target) {

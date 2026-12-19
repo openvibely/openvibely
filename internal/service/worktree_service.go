@@ -579,43 +579,17 @@ func StartupSyncConflictContext(conflict *StartupSyncConflictError) string {
 // merge target/default branch before task execution begins. It only runs when
 // the worktree is clean and does not implicitly fetch or merge remote branches.
 func (ws *WorktreeService) SyncWorktreeFromMainAtStart(ctx context.Context, task *models.Task, repoDir string) error {
-	_, err := ws.SyncWorktreeFromMainAtStartWithResult(ctx, task, repoDir)
-	return err
-}
-
-// SyncWorktreeFromMainAtStartWithResult performs the startup sync and reports
-// whether it advanced the task worktree HEAD. Callers use this to ensure an
-// already-open pull request is republished after the reconciled turn succeeds.
-func (ws *WorktreeService) SyncWorktreeFromMainAtStartWithResult(ctx context.Context, task *models.Task, repoDir string) (changed bool, err error) {
-	err = ws.WithRepositoryMutation(repoDir, func() error {
-		var syncErr error
-		changed, syncErr = ws.syncWorktreeFromMainAtStartUnlocked(ctx, task, repoDir)
-		return syncErr
+	return ws.WithRepositoryMutation(repoDir, func() error {
+		return ws.syncWorktreeFromMainAtStartUnlocked(ctx, task, repoDir)
 	})
-	return changed, err
 }
 
-func worktreeHeadSHA(ctx context.Context, task *models.Task) (string, error) {
-	if task == nil || strings.TrimSpace(task.WorktreePath) == "" {
-		return "", nil
-	}
-	cmdCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(cmdCtx, "git", "rev-parse", "--verify", "HEAD^{commit}")
-	cmd.Dir = task.WorktreePath
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return "", fmt.Errorf("resolving worktree HEAD in %s: %w: %s", task.WorktreePath, err, strings.TrimSpace(string(out)))
-	}
-	return strings.TrimSpace(string(out)), nil
-}
-
-func (ws *WorktreeService) syncWorktreeFromMainAtStartUnlocked(ctx context.Context, task *models.Task, repoDir string) (bool, error) {
+func (ws *WorktreeService) syncWorktreeFromMainAtStartUnlocked(ctx context.Context, task *models.Task, repoDir string) error {
 	if ws.llmSvc != nil {
 		ctx = ws.llmSvc.gitContext(ctx)
 	}
 	if task == nil || task.WorktreePath == "" {
-		return false, nil
+		return nil
 	}
 
 	runGit := func(dir string, args ...string) ([]byte, error) {
@@ -658,18 +632,13 @@ func (ws *WorktreeService) syncWorktreeFromMainAtStartUnlocked(ctx context.Conte
 	statusOut, statusErr := runGit(task.WorktreePath, "status", "--porcelain")
 	if statusErr != nil {
 		applog.Infof("[worktree] startup auto-merge failed task=%s unable to read git status: %v", task.ID, statusErr)
-		return false, fmt.Errorf("could not check worktree status in %s: %w: %s", task.WorktreePath, statusErr, strings.TrimSpace(string(statusOut)))
+		return fmt.Errorf("could not check worktree status in %s: %w: %s", task.WorktreePath, statusErr, strings.TrimSpace(string(statusOut)))
 	}
 	if strings.TrimSpace(string(statusOut)) != "" {
 		applog.Infof("[worktree] startup auto-merge skipped task=%s branch=%s reason=dirty_worktree", task.ID, currentBranch)
-		return false, nil
+		return nil
 	}
 	ws.clearStaleConflictStatusIfClean(ctx, task)
-
-	before, beforeErr := worktreeHeadSHA(ctx, task)
-	if beforeErr != nil {
-		return false, beforeErr
-	}
 
 	syncBranch := task.MergeTargetBranch
 	if syncBranch == "" {
@@ -699,28 +668,24 @@ func (ws *WorktreeService) syncWorktreeFromMainAtStartUnlocked(ctx context.Conte
 			if abortErr != nil {
 				err := fmt.Errorf("%s; additionally, git merge --abort failed: %v", conflictErr, abortErr)
 				applog.Infof("[worktree] startup auto-merge failed task=%s reason=conflict details=%s", task.ID, err)
-				return false, err
+				return err
 			}
 			applog.Infof("[worktree] startup auto-merge failed task=%s reason=conflict details=%s", task.ID, conflictErr)
-			return false, conflictErr
+			return conflictErr
 		}
 
 		if mergeMsg == "" {
 			mergeMsg = mergeErr.Error()
 		}
 		applog.Infof("[worktree] startup auto-merge failed task=%s branch=%s source=%s error=%s", task.ID, currentBranch, mergeSource, mergeMsg)
-		return false, fmt.Errorf("startup auto-merge failed while merging %s into %s: %s", mergeSource, currentBranch, mergeMsg)
+		return fmt.Errorf("startup auto-merge failed while merging %s into %s: %s", mergeSource, currentBranch, mergeMsg)
 	}
 
 	if mergeMsg == "" {
 		mergeMsg = "already up to date"
 	}
 	applog.Infof("[worktree] startup auto-merge ran task=%s branch=%s source=%s result=%s", task.ID, currentBranch, mergeSource, mergeMsg)
-	after, afterErr := worktreeHeadSHA(ctx, task)
-	if afterErr != nil {
-		return false, afterErr
-	}
-	return before != after, nil
+	return nil
 }
 
 type WorktreeCommitPhase string
@@ -3276,49 +3241,6 @@ func (ws *WorktreeService) finalizeTaskOutputChangesUnlocked(ctx context.Context
 		result.DiffOutput = GetWorktreeDiffWithUncommitted(repoDir, result.WorktreeBranch, result.TargetBranch, task.WorktreePath)
 	}
 	return result
-}
-
-// HandlePostExecution handles worktree operations after task execution completes.
-// Called by the LLM service after a task finishes successfully.
-func (ws *WorktreeService) HandlePostExecution(ctx context.Context, task *models.Task, execModel *models.Execution, repoDir string) {
-	result := ws.FinalizeTaskOutputChanges(ctx, task, execModel, repoDir, WorktreeTaskOutputFinalizationOptions{})
-	ws.HandlePostExecutionWithFinalizedTaskOutput(ctx, task, execModel, repoDir, result)
-}
-
-func (ws *WorktreeService) HandlePostExecutionWithFinalizedTaskOutput(ctx context.Context, task *models.Task, execModel *models.Execution, repoDir string, result WorktreeTaskOutputFinalizationResult) {
-	if task == nil || task.WorktreePath == "" || task.WorktreeBranch == "" {
-		return
-	}
-	if !result.Finalized {
-		result = ws.FinalizeTaskOutputChanges(ctx, task, execModel, repoDir, WorktreeTaskOutputFinalizationOptions{})
-	}
-	if result.CommitError != nil {
-		applog.Infof("[worktree] error committing changes for task %s: %v", task.ID, result.CommitError)
-		if ws.taskRepo != nil {
-			_ = ws.taskRepo.UpdateMergeStatus(ctx, task.ID, models.MergeStatusFailed)
-		}
-		return
-	}
-	if ws.taskRepo == nil || strings.TrimSpace(result.DiffOutput) == "" {
-		return
-	}
-
-	// The worker's task snapshot predates any Git settings edited during the run.
-	current, err := ws.taskRepo.GetByID(ctx, task.ID)
-	if err != nil || current == nil {
-		applog.Infof("[worktree] cannot refresh merge settings for task %s: %v", task.ID, err)
-		return
-	}
-	if current.AutoMerge {
-		var executionID string
-		if execModel != nil {
-			executionID = execModel.ID
-		}
-		ws.autoMergeTask(ctx, task.ID, automaticMergeTrigger{executionID: executionID})
-	} else {
-		// Set merge status to pending for manual merge.
-		_ = ws.taskRepo.UpdateMergeStatus(ctx, task.ID, models.MergeStatusPending)
-	}
 }
 
 // ReconcileGoalAutoMerges retries completed tasks whose durable achieved goals
