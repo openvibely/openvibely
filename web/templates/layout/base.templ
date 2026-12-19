@@ -3825,17 +3825,17 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-shell-frame][data-chrome-style="new"]:not([data-tab-style="attached"]) .desktop-project-tab:not([data-selected="true"]):hover [role="tab"] { padding: 0 36px 0 14px; font-size: 13px; }
 				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] #desktop-project-tabs { padding-top: 8px; }
 				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] .desktop-project-tab [role="tab"] { padding-bottom: 8px; font-size: 13px; }
-				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] .desktop-project-tab:not([data-selected="true"]) [role="tab"] { padding-bottom: 4px; }
-				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] #desktop-project-tabs .desktop-project-tab:not([data-selected="true"]):hover [role="tab"] { height: 32px; }
+				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] .desktop-project-tab:not([data-selected="true"]):not(:hover) [role="tab"] { padding-bottom: 4px; }
 				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] .desktop-project-tab :is([data-close-project],[data-close-workspace-task]),
 				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] .desktop-project-tab:not([data-selected="true"])::after { top: calc(50% - 4px); }
 				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] #desktop-project-titlebar #project-selector-trigger { transform: translateY(-4px); }
 				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] #desktop-project-titlebar[data-platform="darwin"] #desktop-project-tabs { padding-top: 7px; }
 				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] #desktop-project-titlebar[data-platform="darwin"] .desktop-project-tab [role="tab"] { padding-bottom: 7px; }
-				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] #desktop-project-titlebar[data-platform="darwin"] .desktop-project-tab:not([data-selected="true"]) [role="tab"] { padding-bottom: 3px; }
+				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] #desktop-project-titlebar[data-platform="darwin"] .desktop-project-tab:not([data-selected="true"]):not(:hover) [role="tab"] { padding-bottom: 3px; }
 				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] #desktop-project-titlebar[data-platform="darwin"] .desktop-project-tab :is([data-close-project],[data-close-workspace-task]),
 				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] #desktop-project-titlebar[data-platform="darwin"] .desktop-project-tab:not([data-selected="true"])::after { top: calc(50% - 3.5px); }
 				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] #desktop-project-titlebar[data-platform="darwin"] #project-selector-trigger { transform: translateY(-3.5px); }
+				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] #desktop-project-titlebar #desktop-project-tabs .desktop-project-tab:not([data-selected="true"]):hover [role="tab"] { height: 32px; margin-top: 0; padding-bottom: 0; }
 				html[data-shell-frame][data-chrome-style="new"] .desktop-project-tab:not([data-selected="true"], [data-task-tab-drag-ghost])::after {
 					width: 1px;
 					height: 20px;

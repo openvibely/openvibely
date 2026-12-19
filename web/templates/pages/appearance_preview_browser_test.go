@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -527,6 +528,34 @@ func TestBrowserFunctional_AppearanceChromeStyleOption(t *testing.T) {
 				hoverClipH: /32\.00px/.test(inactiveTab.style.getPropertyValue('--attached-tab-hover-clip')),
 			});
 		})()`, `{"barH":48,"padTop":"8px","tabH":40,"sepW":"1px","hasFade":true,"hoverClipH":true}`)
+		b.evaluate(`(()=>{
+			const bar = document.getElementById('desktop-project-titlebar');
+			window._origBarPlatform = bar.getAttribute('data-platform');
+			bar.setAttribute('data-platform', 'darwin');
+			return 'darwin';
+		})()`)
+		hoverCoords := b.evaluate(`(()=>{
+			const r = document.querySelector('.desktop-project-tab[data-selected="false"]').getBoundingClientRect();
+			return JSON.stringify({x: r.left + r.width / 2, y: r.top + r.height / 2});
+		})()`)
+		var pt struct{ X, Y float64 }
+		if err := json.Unmarshal([]byte(hoverCoords), &pt); err != nil {
+			t.Fatalf("parse hover coords %q: %v", hoverCoords, err)
+		}
+		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": pt.X, "y": pt.Y}, nil)
+		b.waitFor("hovered inactive attached tab keeps centered text with zero jump on macOS", `(()=>{
+			const btn = document.querySelector('.desktop-project-tab[data-selected="false"] [role="tab"]');
+			const s = getComputedStyle(btn);
+			return JSON.stringify({h: s.height, mt: s.marginTop, pb: s.paddingBottom});
+		})()`, `{"h":"32px","mt":"0px","pb":"0px"}`)
+		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 10, "y": 400}, nil)
+		b.evaluate(`(()=>{
+			const bar = document.getElementById('desktop-project-titlebar');
+			if (window._origBarPlatform === null) bar.removeAttribute('data-platform');
+			else bar.setAttribute('data-platform', window._origBarPlatform);
+			delete window._origBarPlatform;
+			return 'restored';
+		})()`)
 		b.evaluate(`selectOpenVibelyDisplay('tabs','detached'); 'detached'`)
 
 		b.evaluate(`window.chromeReloadMarker=true; 'before reload'`)
