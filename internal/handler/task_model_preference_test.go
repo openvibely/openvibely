@@ -1254,3 +1254,43 @@ func TestInspectorIgnoresHandoffModelInChrome(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, a.ID, *saved.AgentID)
 }
+
+func TestInspectorComposerRollbackInChrome(t *testing.T) {
+	h, e, repo := setupTestHandler(t)
+	e.GET("/events/ws", h.LiveWebSocket)
+	a := createAgent(t, repo)
+	b := createAgent(t, repo, func(m *models.LLMConfig) { m.Name = "Second model"; m.Model = "second" })
+	task := createTask(t, h, "default", "Composer rollback", func(tk *models.Task) { tk.AgentID = &a.ID; tk.Category = models.CategoryBacklog })
+	runTaskModelScenario(t, e, "/tasks/"+task.ID+"?project_id=default", `
+ const first='`+a.ID+`',second='`+b.ID+`';
+ const picker=document.getElementById('task-thread-form-agent-select');
+ const row=document.querySelector('[data-detail-property="agent_id"]');
+ await wait(()=>picker?._ovModelState && !picker.disabled);
+ await picker._ovModelState.ready;
+ const originalLabel=row.querySelector('[data-property-label]').textContent;
+ const writes=[];
+ window.saveTaskModel=()=>new Promise((resolve,reject)=>writes.push({resolve,reject}));
+ async function choose(id) {
+  picker.click();
+  const option=()=>document.querySelector('[data-model="'+id+'"]');
+  await wait(()=>option());option().click();window.ovModelPicker.close();
+  assert(row.dataset.value===id,'Details did not follow composer');
+ }
+ await choose(second);await wait(()=>writes.length===1);
+ writes[0].reject(new Error('rejected'));
+ await wait(()=>picker._ovModelState.failedSave && !window.ovTaskPropertyEdits.size);
+ assert(row.dataset.value===first && row.querySelector('[data-property-label]').textContent===originalLabel,'Details kept rejected model');
+ assert(picker.dataset.currentValue===second && picker._ovModelState.failedJob,'lost composer retry');
+ await choose(first);await wait(()=>writes.length===2);
+ await choose(second);
+ writes[1].reject(new Error('late failure'));
+ await wait(()=>writes.length===3);
+ assert(row.dataset.value===second,'old failure replaced newer model');
+ writes[2].reject(new Error('rejected'));
+ await wait(()=>picker._ovModelState.failedSave && !window.ovTaskPropertyEdits.size);
+ assert(row.dataset.value===first,'latest rejection did not restore confirmed model');
+ `)
+	saved, err := h.taskRepo.GetByID(t.Context(), task.ID)
+	require.NoError(t, err)
+	require.Equal(t, a.ID, *saved.AgentID)
+}
