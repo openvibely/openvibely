@@ -232,7 +232,9 @@
         disconnectedCallback() {
             this.store?.hosts.delete(this);
             // HTMX temporarily detaches preserved children during a morph.
-            queueMicrotask(() => { if (!this.isConnected && hovered?.host === this) close(); });
+            queueMicrotask(() => {
+                if (hovered?.host === this && (!this.isConnected || this.closest('[data-retained-thread]'))) close();
+            });
         }
         render() {
             const s = this.store, {items, collapsed} = s.view, selected = s.selected;
@@ -354,7 +356,7 @@
         if (!range) text.selectNodeContents(node);
         const bounds = root.querySelector(messagesSelector).getBoundingClientRect();
         const rect = (range || node).getBoundingClientRect();
-        if (rect.bottom < bounds.top || rect.top > bounds.bottom) return close();
+        if (!bounds.height || rect.bottom < bounds.top || rect.top > bounds.bottom) return close();
         const line = text.getClientRects()[0] || rect;
         hovered = {node, range, selectedText, host};
         // Keep the 24px button 10px outside the message, even for indented content.
@@ -443,6 +445,10 @@
         const anchor = pointer?.target ?? hovered?.node;
         if (anchor && e.target.contains(anchor)) close();
     }, {capture:true,passive:true});
+    // The floating control lives on body, outside the tab that owns its text.
+    document.addEventListener('task-pane-visibility', e => {
+        if (hovered && e.target.contains(hovered.host) && e.target.closest('[data-task-pane-slot][hidden]')) close();
+    }, true);
     document.addEventListener('htmx:afterSwap', () => {
         if (hovered && (!hovered.host.isConnected || !hovered.node.isConnected)) close();
     });
