@@ -1271,6 +1271,32 @@ func TestExecutionRepo_RecoverPreRestartRunningTaskExecutionsTerminalizesDirectF
 	}
 }
 
+func TestExecutionRepo_RecoverPreRestartRunningTaskExecutionsRecordsDuration(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	project := createThreadInputProject(t, ctx, db)
+	task := createThreadInputTask(t, ctx, db, project.ID)
+	agent := createThreadInputLLMConfig(t, ctx, db)
+	taskRepo := NewTaskRepo(db, nil)
+	execRepo := NewExecutionRepo(db)
+
+	active := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: "interrupted direct follow-up", IsFollowup: true}
+	require.NoError(t, execRepo.Create(ctx, active))
+	require.NoError(t, taskRepo.UpdateStatus(ctx, task.ID, models.StatusQueued))
+	_, err := db.ExecContext(ctx, `UPDATE executions SET started_at = datetime('now', '-5 minutes') WHERE id = ?`, active.ID)
+	require.NoError(t, err)
+
+	recovered, err := execRepo.RecoverPreRestartRunningTaskExecutions(ctx)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, recovered)
+	stored, err := execRepo.GetByID(ctx, active.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.ExecFailed, stored.Status)
+	require.NotNil(t, stored.CompletedAt)
+	require.GreaterOrEqual(t, stored.DurationMs, int64(295000), "recovered execution duration must cover the time it ran before restart")
+	require.LessOrEqual(t, stored.DurationMs, int64(310000), "recovered execution duration must not exceed the time since it started")
+}
+
 func TestExecutionRepo_RecoverPreRestartRunningTaskExecutionsTerminalizesQueuedFollowupAndPreservesFIFO(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	ctx := context.Background()
