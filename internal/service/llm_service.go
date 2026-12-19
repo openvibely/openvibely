@@ -42,6 +42,7 @@ type LLMService struct {
 	skillInstallationResult   func(context.Context, llmcontracts.AgentRequest) (string, error)
 	skillInstallationPrompt   func(context.Context, llmcontracts.AgentRequest, skilldeps.InstallationRequest) error
 	mentionRenderer           func(context.Context, string) func(string) string
+	taskDiscoveryScope        func(context.Context, string) context.Context
 	taskPeerRouter            func(models.Task, map[string]chatcontrol.RuntimeActionHandler)
 	taskRuntimeProvider       func(context.Context, models.Task, string, map[string]bool) *llmcontracts.RuntimeTools
 	llmConfigRepo             persistence.LLMConfigStore
@@ -273,8 +274,9 @@ func (s *LLMService) SetMentionRenderer(renderer func(context.Context, string) f
 }
 
 // SetTaskPeerRouter wraps service-owned task tools before the runtime applies its role checks.
-func (s *LLMService) SetTaskPeerRouter(route func(models.Task, map[string]chatcontrol.RuntimeActionHandler)) {
+func (s *LLMService) SetTaskPeerRouter(route func(models.Task, map[string]chatcontrol.RuntimeActionHandler), scope func(context.Context, string) context.Context) {
 	s.taskPeerRouter = route
+	s.taskDiscoveryScope = scope
 }
 
 // TaskActionRuntimeTools builds the policy-filtered tools for an initial task execution.
@@ -340,6 +342,9 @@ func (s *LLMService) TaskActionRuntimeTools(ctx context.Context, task models.Tas
 			normalized := strings.ToLower(strings.TrimSpace(name))
 			if chatcontrol.Get(normalized) != nil && !policy[normalized] {
 				return "", false, false, nil
+			}
+			if normalized == "list_tasks" && s.taskDiscoveryScope != nil {
+				ctx = s.taskDiscoveryScope(ctx, task.ProjectID)
 			}
 			return base(ctx, name, input)
 		}

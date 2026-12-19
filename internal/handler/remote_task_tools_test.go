@@ -11,6 +11,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/chatcontrol"
+	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
@@ -83,6 +84,21 @@ func TestPeerTaskTools(t *testing.T) {
 	offline := call("view_task_thread", localThread)
 	require.Contains(t, offline, "Review @Remote task")
 	require.NotContains(t, offline, there.ID)
+	// Both executors stay alive while a project copy comes online.
+	initial := h.llmSvc.TaskActionRuntimeTools(ctx, *here)
+	follow := h.chatActionExecutor(streamingResponseParams{ProjectID: local.ID, TaskID: here.ID, IsTaskFollowup: true}, nil, models.ChatModeOrchestrate, chatcontrol.SurfaceWeb)
+	executors := []llmcontracts.RuntimeToolExecutor{initial.Executor, follow}
+	search := func(exec llmcontracts.RuntimeToolExecutor) string {
+		t.Helper()
+		out, handled, failed, err := exec(ctx, "list_tasks", json.RawMessage(`{"query":"Remote task"}`))
+		require.NoError(t, err)
+		require.True(t, handled && !failed, out)
+		return out
+	}
+	for _, exec := range executors {
+		require.Contains(t, search(exec), `"total":0`)
+		require.Contains(t, search(exec), `"duplicate_noop":true`)
+	}
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Oldmac"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}))
 	require.Equal(t, 200, rec.Code, rec.Body.String())
@@ -91,6 +107,9 @@ func TestPeerTaskTools(t *testing.T) {
 	wrong := remoteid.ID(sid, unrelated.ID)
 
 	require.Eventually(t, func() bool { return len(h.taskPeerProjects(ctx, local.ID)) == 1 }, 5*time.Second, 20*time.Millisecond)
+	for _, exec := range executors {
+		require.Contains(t, search(exec), id)
+	}
 	t.Run("history transferred offline recovers after connecting", func(t *testing.T) {
 		render := h.mentionRenderer(ctx, local.ID)
 		want := "[Task: Remote task, task_id=" + id + "]"

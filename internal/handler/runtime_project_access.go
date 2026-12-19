@@ -151,16 +151,19 @@ func (h *Handler) requireRuntimeTaskProject(ctx context.Context, taskID, project
 // The executor may return cached discovery results without invoking a handler.
 // Authorize before that cache as well as at direct handler entry points.
 func (h *Handler) authorizeProjectRuntimeExecutor(projectID string, next llmcontracts.RuntimeToolExecutor) llmcontracts.RuntimeToolExecutor {
-	if h.projectAccessSvc == nil {
+	if h.projectAccessSvc == nil && h.remoteHub() == nil {
 		return next
 	}
 	return func(ctx context.Context, name string, input json.RawMessage) (string, bool, bool, error) {
 		ctx = h.projectRuntimePrincipalContext(ctx)
 		name = strings.ToLower(strings.TrimSpace(name))
-		if permission, protected := projectRuntimePermission(name); protected {
+		if permission, protected := projectRuntimePermission(name); protected && h.projectAccessSvc != nil {
 			if err := h.requireProjectRuntimeAction(ctx, projectID, name, permission, input); err != nil {
 				return "", true, true, err
 			}
+		}
+		if name == "list_tasks" {
+			ctx = h.withTaskDiscoveryScope(ctx, projectID)
 		}
 		return next(ctx, name, input)
 	}
