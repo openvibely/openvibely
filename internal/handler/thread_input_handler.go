@@ -192,6 +192,9 @@ func (h *Handler) TaskThreadQueuedInputSteer(c echo.Context) error {
 	if steering.InputStatus == models.ThreadInputApplied {
 		return c.NoContent(http.StatusOK)
 	}
+	if steering.InputMode == models.ThreadInputModeQueued {
+		return render(c, http.StatusOK, components.ChatQueuedInputRowForTask(steering.ID, steering.Content, "", steering.AttachmentSessionID != "", a.TaskID, steering.RunExecutionID, steering.AuthorName))
+	}
 	return render(c, http.StatusOK, components.ChatSteeringInputRowForTask(steering.ID, steering.Content, steering.AttachmentSessionID != "", a.TaskID, steering.AuthorName))
 }
 
@@ -319,7 +322,7 @@ var actQueuedTaskSteer = defineAction("thread.input.steer", ownQueuedSteer, func
 	steering, err := h.steerOrSendQueuedInput(ctx, input, expectedTurnID, func() (*models.Execution, error) {
 		return h.activeConversationTaskExecution(ctx, taskID)
 	})
-	if err != nil || steering.InputStatus == models.ThreadInputApplied {
+	if err != nil || steering.InputStatus == models.ThreadInputApplied || steering.InputMode == models.ThreadInputModeQueued {
 		return steering, err
 	}
 	if h.broadcaster != nil {

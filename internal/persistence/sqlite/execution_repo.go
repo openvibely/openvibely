@@ -758,30 +758,22 @@ func (r *ExecutionRepo) CancelActiveByTaskThroughHistoryOrderReturningIDs(ctx co
 	return ids, nil
 }
 
-// SuccessCompletionReadiness reports whether an execution can currently be
-// completed without mutating execution or automation state. The subsequent
-// completeSuccessIfNoPendingSteering call remains the atomic authority if
-// steering arrives after this check.
+// SuccessCompletionReadiness closes steering atomically with the last input
+// check. The execution remains running while its changes are committed and published.
 func (r *ExecutionRepo) SuccessCompletionReadiness(ctx context.Context, id string) (persistence.CompleteSuccessOutcome, error) {
-	var status models.ExecutionStatus
-	var hasPendingSteering bool
-	err := r.db.QueryRowContext(ctx, `SELECT status, EXISTS (
+	var closed bool
+	err := r.db.QueryRowContext(ctx, `UPDATE executions SET steering_closed = NOT EXISTS (
 		SELECT 1 FROM thread_inputs
-		WHERE run_execution_id = executions.id
-		  AND turn_id = executions.id
-		  AND input_mode = 'steering'
-		  AND input_status = 'pending'
-	) FROM executions WHERE id = ?`, id).Scan(&status, &hasPendingSteering)
+		WHERE run_execution_id = executions.id AND turn_id = executions.id
+		  AND input_mode = 'steering' AND input_status = 'pending'
+	) WHERE id = ? AND status = 'running' RETURNING steering_closed`, id).Scan(&closed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return persistence.CompleteSuccessAlreadyTerminal, nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("checking execution completion readiness: %w", err)
+		return "", fmt.Errorf("closing execution steering: %w", err)
 	}
-	if status != models.ExecRunning {
-		return persistence.CompleteSuccessAlreadyTerminal, nil
-	}
-	if hasPendingSteering {
+	if !closed {
 		return persistence.CompleteSuccessPendingSteering, nil
 	}
 	return persistence.CompleteSuccessCompleted, nil

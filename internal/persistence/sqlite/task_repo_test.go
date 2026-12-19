@@ -3881,7 +3881,7 @@ func TestTaskRepo_ListBoardByProjectWithCategorySorts_PreservesOrderingAndMetada
 			ChainConfig:             `{"enabled":true,"trigger":"on_completion"}`,
 			SwarmRole:               models.SwarmRoleParent,
 			SwarmStatus:             "planning",
-			SwarmConfig:             `{"mode":"autonomous","max_workers":2}`,
+			SwarmConfig:             `{"mode":"autonomous","max_workers":2,"merger_enabled":true}`,
 			SwarmSequence:           3,
 			WorktreePath:            "/tmp/worktree",
 			WorktreeBranch:          "task/branch",

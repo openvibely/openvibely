@@ -228,6 +228,23 @@ func (r *ThreadInputRepo) CreateSteeringForActiveExecution(ctx context.Context, 
 			return persistence.ErrProjectDenied
 		}
 		input.RunExecutionID = activeExecutionID
+		// Keep the active execution binding for queue promotion, but never
+		// deliver a late message to a turn already finalizing its Git changes.
+		if input.Scope == models.ThreadInputScopeTask {
+			var closed bool
+			err := tx.QueryRowContext(ctx, `SELECT steering_closed FROM executions WHERE id=? AND task_id=? AND status='running'`, activeExecutionID, input.TaskID).Scan(&closed)
+			if errors.Is(err, sql.ErrNoRows) {
+				return persistence.ErrNoActiveTurn
+			}
+			if err != nil {
+				return err
+			}
+			if closed {
+				input.InputMode, input.InputStatus = models.ThreadInputModeQueued, models.ThreadInputPending
+				input.TurnID, input.ExpectedTurnID = "", ""
+				return r.createQueuedWithExecutor(ctx, tx, input)
+			}
+		}
 		input.TurnID = activeExecutionID
 		input.InputMode = models.ThreadInputModeSteering
 		input.InputStatus = models.ThreadInputPending
@@ -321,7 +338,7 @@ func (r *ThreadInputRepo) CreateSteeringForActiveExecution(ctx context.Context, 
 		}
 		return snapshotSlackInput(ctx, tx, input)
 	})
-	if err == nil {
+	if err == nil && input.InputMode == models.ThreadInputModeSteering {
 		r.notifySteeringWakeups(activeExecutionID)
 	}
 	return err
@@ -885,7 +902,7 @@ func (r *ThreadInputRepo) ConvertQueuedToSteering(ctx context.Context, id, runEx
 				UPDATE thread_inputs
 				SET input_mode = 'steering', run_execution_id = ?, turn_id = ?, expected_turn_id = ?, updated_at = datetime('now')
 				WHERE id = ? AND input_mode = 'queued' AND input_status = 'pending' AND edit_hold = 0 AND run_execution_id = ?
-				  AND EXISTS (SELECT 1 FROM executions WHERE id = ? AND status = 'running')`, runExecutionID, expectedTurnID, expectedTurnID, id, expectedTurnID, runExecutionID)
+				  AND EXISTS (SELECT 1 FROM executions WHERE id = ? AND status = 'running' AND steering_closed = 0)`, runExecutionID, expectedTurnID, expectedTurnID, id, expectedTurnID, runExecutionID)
 		if err != nil {
 			return fmt.Errorf("converting queued input to steering: %w", err)
 		}
@@ -896,12 +913,17 @@ func (r *ThreadInputRepo) ConvertQueuedToSteering(ctx context.Context, id, runEx
 				return fmt.Errorf("checking queued input guard: %w", checkErr)
 			}
 			if pendingQueued > 0 {
-				var stillRunning int
-				if runErr := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM executions WHERE id = ? AND status = 'running'`, runExecutionID).Scan(&stillRunning); runErr != nil {
+				var closed bool
+				runErr := tx.QueryRowContext(ctx, `SELECT steering_closed FROM executions WHERE id = ? AND status = 'running'`, runExecutionID).Scan(&closed)
+				if errors.Is(runErr, sql.ErrNoRows) {
+					return persistence.ErrNoActiveTurn
+				}
+				if runErr != nil {
 					return fmt.Errorf("checking active turn guard: %w", runErr)
 				}
-				if stillRunning == 0 {
-					return persistence.ErrNoActiveTurn
+				if closed && queued.RunExecutionID == activeID {
+					converted = &queued
+					return nil
 				}
 				return persistence.ErrActiveTurnChanged
 			}
@@ -922,7 +944,9 @@ func (r *ThreadInputRepo) ConvertQueuedToSteering(ctx context.Context, id, runEx
 	if err != nil {
 		return nil, err
 	}
-	r.notifySteeringWakeups(runExecutionID)
+	if converted.InputMode == models.ThreadInputModeSteering {
+		r.notifySteeringWakeups(runExecutionID)
+	}
 	return converted, nil
 }
 
