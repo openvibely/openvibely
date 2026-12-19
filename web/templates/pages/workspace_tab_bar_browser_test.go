@@ -546,12 +546,15 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			var goal *models.TaskGoal
 			var schedules []models.Schedule
 			if deletedSide == "evicted-pane" && task.ID == "third" {
+				paneTask := *task
+				task = &paneTask
+				task.Prompt = "Original prompt"
 				goal = &models.TaskGoal{TaskID: task.ID, GoalID: "g", Objective: "Original goal", Status: models.TaskGoalStatusActive}
 				if r.URL.Query().Has("updated") || r.URL.Path == "/tasks/third/thread" {
 					if r.URL.Query().Has("chain") {
-						updated := *task
-						updated.ChainConfig = `{"enabled":true,"trigger":"on_planning_complete"}`
-						task = &updated
+						task.ChainConfig = `{"enabled":true,"trigger":"on_planning_complete"}`
+						task.Prompt = "Revised prompt"
+						task.AutoMerge = true
 					}
 					goal.Objective, goal.Status = "Updated goal", models.TaskGoalStatusPaused
 					schedules = []models.Schedule{{ID: "weekly", TaskID: task.ID, RepeatType: "weekly", RepeatInterval: 1, RunAt: time.Unix(1, 0)}}
@@ -688,8 +691,14 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.waitFor("second background request", `typeof window.resumePane`, "function")
 			require.Equal(t, "true", b.evaluate(`window.savedGoal=goalButton();window.savedThread=thirdPane().querySelector('[data-chat-transcript]');
                 String(thirdPane().querySelector('[data-chain-card]').hidden)`))
-			b.evaluate(`resumePane();'resume'`)
+			b.evaluate(`window.editPrompt=()=>thirdPane().querySelector('[data-detail-editor=prompt]').click();
+                editPrompt();window.promptEditor=thirdPane().querySelector('dialog[open] textarea');
+                promptEditor.value='Unsaved edit';resumePane();'resume'`)
 			b.waitFor("new follow-up", `String(!!thirdPane().querySelector('[data-chain-card]:not([hidden]) [data-chain-toggle]:checked'))`, "true")
+			require.Equal(t, "Unsaved edit", b.evaluate(`promptEditor.closest('dialog').open && promptEditor.value`))
+			require.Equal(t, "true", b.evaluate(`String(thirdPane().querySelector('[name=auto_merge]').checked)`))
+			require.Equal(t, "Revised prompt", b.evaluate(`promptEditor.closest('dialog').close();editPrompt();promptEditor.value`))
+			b.evaluate(`promptEditor.closest('dialog').close();'closed'`)
 			require.Equal(t, "true", b.evaluate(`String(savedGoal===goalButton() && savedThread.isConnected)`))
 			b.click(`[data-workspace-tab="task:left"]`)
 			// A newly discovered execution invalidates the snapshot while its refresh is in flight.
@@ -707,8 +716,14 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.click(`[data-workspace-tab="task:left"]`)
 			b.click(`[data-task-list-row=third]`)
 			require.Equal(t, "7", b.evaluate(`String(paneRequests)`))
-			b.evaluate(`resumePane();'retry'`)
+			// A newer board event owns prompt and merge settings even when an older refresh arrives last.
+			b.evaluate(`window.dispatchEvent(new CustomEvent('live-task-state',{detail:{tasks:{third:{
+                task_id:'third',project_id:'p1',title:'Third',priority:2,status:'completed',category:'completed',
+                prompt_preview:false,prompt:'Live prompt',auto_merge:true,auto_merge_on_goal_achieved:true
+            }}}}));resumePane();'retry'`)
 			b.waitFor("follow-up cleared in place", `String(thirdPane().querySelector('[data-chain-card]').hidden && retryEditor.offsetWidth>0 && retryEditor.value==='draft!')`, "true")
+			require.Equal(t, "Live prompt", b.evaluate(`thirdPane().querySelector('[data-detail-editor=prompt]').dataset.value`))
+			require.Equal(t, "true", b.evaluate(`String(thirdPane().querySelector('[name=auto_merge_on_goal_achieved]').checked)`))
 			require.Equal(t, "120", b.evaluate(`String(retryTranscript.scrollTop)`))
 			b.click(`[data-workspace-tab="task:left"]`)
 			b.evaluate(`openVibelyThreadCache.clear();delete window.resumePane;'clear'`)
