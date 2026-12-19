@@ -64,18 +64,22 @@
         if (!record.listeners.size || record.timer) return;
         record.timer = setTimeout(() => { record.timer = null; loadIndex(record); }, 0);
     }
+    function promptTaskIDs(watcher) {
+        // Page conversations require their instance-specific authorization.
+        return Array.from(watcher.records).filter(r => !r.scope.instance_id).map(r => r.scope.task_id);
+    }
     function watch(record) {
         if (!window.openVibelyLive.live) return;
         const project = record.projectID;
         let watcher = watches.get(project);
         if (!watcher) {
-            watcher = {records: new Set(), opened: false};
+            watcher = {records: new Set([record]), opened: false};
             watches.set(project, watcher);
             const listeners = Object.fromEntries([...promptEvents].map(type => [type, event => {
                 try { refreshFromEvent({detail: JSON.parse(event.data)}); } catch { /* Invalid frames are ignored. */ }
             }]));
             watcher.stream = window.openVibelyLive.live(project, '', {
-                listeners, promptReferences: true,
+                listeners, promptTaskIDs: promptTaskIDs(watcher),
                 onopen() {
                     // On first admission, fetch only after subscription is ready.
                     // Subsequent opens imply a gap in the event stream.
@@ -86,11 +90,14 @@
                     watcher.opened = true;
                 }
             });
+        } else {
+            watcher.records.add(record);
+            if (!record.scope.instance_id) watcher.stream.setPromptTasks(promptTaskIDs(watcher));
         }
-        watcher.records.add(record);
         record.controller.signal.addEventListener('abort', () => {
             watcher.records.delete(record);
             if (!watcher.records.size) { watcher.stream.close(); watches.delete(project); }
+            else if (!record.scope.instance_id) watcher.stream.setPromptTasks(promptTaskIDs(watcher));
         }, {once:true});
         record.watcher = watcher;
     }

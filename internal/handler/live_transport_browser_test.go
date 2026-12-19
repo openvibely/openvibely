@@ -124,17 +124,20 @@ assert(socket.sent[0].chat_window===5 && socket.sent[1].chat_window===0,'wrong C
 document.body.insertAdjacentHTML('beforeend','<section id="chat-page-root" data-project-id="p"><div id="chat-messages" data-window-limit="5"></div></section>');
 const socket=sockets[0];
 let prompt,state;
-const sub=openVibelyLive.live('p','',{taskState:true,promptReferences:true,listeners:{
+const sub=openVibelyLive.live('p','',{taskState:true,promptTaskIDs:[''],listeners:{
  chat_new_message:e=>prompt=JSON.parse(e.data).prompt_reference,
  chat_response_done:e=>state=JSON.parse(e.data).chat_state
 }});
 frame(socket,{event:'ready'});
 const cmd=socket.sent.find(c=>c.op==='live');
-assert(cmd.chat_window===5 && cmd.prompt_references,'missing viewer scope');
+assert(cmd.chat_window===5 && cmd.prompt_task_ids[0]==='','missing viewer scope');
 socket.sent=[];
 frame(socket,{id:cmd.id,event:'chat_new_message',data:{exec_id:'one'},prompt_reference:{id:'one'}});
 frame(socket,{id:cmd.id,event:'chat_response_done',data:{exec_id:'one'},chat_window:5,chat_state:{revision:'final'}});
 assert(prompt?.id==='one' && state?.revision==='final' && !socket.sent.length,'missing inline payload');
+sub.setPromptTasks(['t']);
+assert(socket.sent.length===1 && socket.sent[0].op==='set_prompt_tasks' && socket.sent[0].id===cmd.id && socket.sent[0].prompt_task_ids[0]==='t','wrong updated scope');
+assert(sub.command.prompt_task_ids[0]==='t','reconnect lost updated scope');
 `},
 		{name: "prompt_requests_use_shared_socket", script: `
 frame(sockets[0],{event:'ready'});

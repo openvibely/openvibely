@@ -120,11 +120,11 @@ func TestLiveWebSocketTaskQuestions(t *testing.T) {
 func TestLiveJSONEventUpdates(t *testing.T) {
 	tc, s := liveTestServer(t)
 	c := dialLive(t, s.URL)
-	c.send(t, liveCommand{ID: "view", Op: "live", ProjectID: "default", PromptReferences: true, TaskState: true, ChatWindow: 5})
-	c.next(t, "view", "subscribed")
 	agent, err := tc.llmConfigRepo.GetDefault(t.Context())
 	require.NoError(t, err)
 	task := tc.CreateTask("default").WithCategory(models.CategoryCompleted).Build()
+	c.send(t, liveCommand{ID: "view", Op: "live", ProjectID: "default", PromptTaskIDs: []string{task.ID}, TaskState: true, ChatWindow: 5})
+	c.next(t, "view", "subscribed")
 	run := tc.CreateExecution(task.ID, agent.ID).WithPromptSent("task prompt").WithStatus(models.ExecRunning).Build()
 	tc.handler.broadcaster.Publish(events.TaskEvent{Type: events.TaskThreadExecutionStarted, ProjectID: "default", TaskID: task.ID, ExecID: run.ID})
 	ref := c.next(t, "view", string(events.TaskThreadExecutionStarted)).PromptReference
@@ -133,6 +133,14 @@ func TestLiveJSONEventUpdates(t *testing.T) {
 	chat := tc.CreateTask("default").WithTitle("Chat prompts").WithCategory(models.CategoryChat).Build()
 	turn := tc.CreateExecution(chat.ID, agent.ID).WithPromptSent("chat prompt").WithStatus(models.ExecCompleted).Build()
 	ev := events.ChatEvent{Type: events.ChatNewMessage, ProjectID: "default", TaskID: chat.ID, ExecID: turn.ID}
+	tc.handler.chatBroadcaster.Publish(ev)
+	require.Nil(t, c.next(t, "view", string(ev.Type)).PromptReference, "uncached Chat")
+	c.send(t, liveCommand{ID: "view", Op: "set_prompt_tasks", PromptTaskIDs: []string{""}})
+	c.send(t, liveCommand{ID: "barrier", Op: "live", ProjectID: "default"})
+	c.next(t, "barrier", "subscribed")
+	c.send(t, liveCommand{ID: "barrier", Op: "unsubscribe"})
+	tc.handler.broadcaster.Publish(events.TaskEvent{Type: events.TaskThreadExecutionStarted, ProjectID: "default", TaskID: task.ID, ExecID: run.ID})
+	require.Nil(t, c.next(t, "view", string(events.TaskThreadExecutionStarted)).PromptReference, "evicted task")
 	tc.handler.chatBroadcaster.Publish(ev)
 	ref = c.next(t, "view", string(ev.Type)).PromptReference
 	require.NotNil(t, ref)

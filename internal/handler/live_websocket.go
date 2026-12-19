@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,38 +33,40 @@ import (
 // A subscription ID belongs to one view generation, not to an execution. Late
 // frames from an unsubscribed view can therefore never modify its replacement.
 type liveCommand struct {
-	chatWindow       *atomic.Int64 // Shared by the connection reader and project event loop.
-	PromptReferences bool          `json:"prompt_references,omitempty"`
-	ChatWindow       int           `json:"chat_window,omitempty"`
-	Fields           url.Values    `json:"fields,omitempty"`
-	InputID          string        `json:"input_id,omitempty"`
-	Inputs           bool          `json:"inputs,omitempty"`
-	inputReads       *executionInputReads
-	AlertBadge       bool `json:"alert_badge,omitempty"`
-	badgeChanged     chan struct{}
-	TaskPane         bool           `json:"task_pane,omitempty"`
-	ModelSave        *liveModelSave `json:"model_save,omitempty"`
-	FollowUpIDs      [2]string      `json:"follow_up_ids,omitempty"` // Saved draft and open editor.
-	CurrentID        string         `json:"current_id,omitempty"`
-	DefaultID        string         `json:"default_id,omitempty"`
-	ServerID         string         `json:"server_id,omitempty"`
-	Limit            int            `json:"limit,omitempty"`
-	Preserved        string         `json:"preserved,omitempty"`
-	Timing           bool           `json:"timing,omitempty"`
-	Chat             bool           `json:"chat,omitempty"`
-	timingChanged    chan struct{}
-	TaskState        bool   `json:"task_state,omitempty"`
-	Checklist        bool   `json:"checklist,omitempty"`
-	TaskOnly         bool   `json:"task_only,omitempty"` // Watch thread files independently of project notifications.
-	BacklogSort      string `json:"backlog_sort,omitempty"`
-	CompletedSort    string `json:"completed_sort,omitempty"`
-	changed          chan struct{}
-	taskLoss         chan struct{}
-	updates          chan events.TaskEvent
-	resync           chan taskSortPreferences
-	AccessToken      string `json:"access_token,omitempty"`
-	Mode             string `json:"mode,omitempty"`
-	Anchor           string `json:"anchor,omitempty"`
+	chatWindow *atomic.Int64 // Shared by the connection reader and project event loop.
+	// An empty task ID denotes standalone Chat, as in prompt_navigation.
+	PromptTaskIDs []string `json:"prompt_task_ids,omitempty"`
+	promptTasks   *atomic.Pointer[[]string]
+	ChatWindow    int        `json:"chat_window,omitempty"`
+	Fields        url.Values `json:"fields,omitempty"`
+	InputID       string     `json:"input_id,omitempty"`
+	Inputs        bool       `json:"inputs,omitempty"`
+	inputReads    *executionInputReads
+	AlertBadge    bool `json:"alert_badge,omitempty"`
+	badgeChanged  chan struct{}
+	TaskPane      bool           `json:"task_pane,omitempty"`
+	ModelSave     *liveModelSave `json:"model_save,omitempty"`
+	FollowUpIDs   [2]string      `json:"follow_up_ids,omitempty"` // Saved draft and open editor.
+	CurrentID     string         `json:"current_id,omitempty"`
+	DefaultID     string         `json:"default_id,omitempty"`
+	ServerID      string         `json:"server_id,omitempty"`
+	Limit         int            `json:"limit,omitempty"`
+	Preserved     string         `json:"preserved,omitempty"`
+	Timing        bool           `json:"timing,omitempty"`
+	Chat          bool           `json:"chat,omitempty"`
+	timingChanged chan struct{}
+	TaskState     bool   `json:"task_state,omitempty"`
+	Checklist     bool   `json:"checklist,omitempty"`
+	TaskOnly      bool   `json:"task_only,omitempty"` // Watch thread files independently of project notifications.
+	BacklogSort   string `json:"backlog_sort,omitempty"`
+	CompletedSort string `json:"completed_sort,omitempty"`
+	changed       chan struct{}
+	taskLoss      chan struct{}
+	updates       chan events.TaskEvent
+	resync        chan taskSortPreferences
+	AccessToken   string `json:"access_token,omitempty"`
+	Mode          string `json:"mode,omitempty"`
+	Anchor        string `json:"anchor,omitempty"`
 	// LocalOnly keeps server-to-server subscriptions from exporting imported events.
 	LocalOnly  bool   `json:"local_only,omitempty"`
 	InstanceID string `json:"instance_id,omitempty"`
@@ -106,6 +109,10 @@ type liveFrame struct {
 	Data         any    `json:"data,omitempty"`
 	Start        int    `json:"start,omitempty"`
 	Offset       int    `json:"offset,omitempty"`
+}
+
+func (cmd liveCommand) watchesPrompts(taskID string) bool {
+	return cmd.promptTasks != nil && slices.Contains(*cmd.promptTasks.Load(), taskID)
 }
 
 type liveSubscription struct {
@@ -668,6 +675,13 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				}
 				continue
 			}
+			if cmd.Op == "set_prompt_tasks" {
+				if sub := subscriptions[cmd.ID]; sub != nil && sub.command.promptTasks != nil {
+					ids := cmd.PromptTaskIDs
+					sub.command.promptTasks.Store(&ids)
+				}
+				continue
+			}
 			if cmd.Op == "set_chat_window" {
 				if sub := subscriptions[cmd.ID]; sub != nil && sub.command.chatWindow != nil && cmd.ChatWindow >= 0 && cmd.ChatWindow <= chatUIWindowLimitMax {
 					sub.command.chatWindow.Store(int64(cmd.ChatWindow))
@@ -752,6 +766,11 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				}
 			} else if cmd.Op != "account_usage" && !cmd.oneShotRead() {
 				visible[cmd.ProjectID] = true
+			}
+			if cmd.Op == "live" && !cmd.LocalOnly && cmd.PromptTaskIDs != nil {
+				cmd.promptTasks = new(atomic.Pointer[[]string])
+				ids := cmd.PromptTaskIDs
+				cmd.promptTasks.Store(&ids)
 			}
 			if cmd.Op == "live" && cmd.TaskState && !cmd.LocalOnly {
 				cmd.chatWindow = new(atomic.Int64)
@@ -1280,8 +1299,8 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 				continue
 			}
 			frame := liveFrame{Event: string(ev.Type), Data: ev}
-			if cmd.PromptReferences && !cmd.LocalOnly && cmd.ProjectID == ev.ProjectID && ev.TaskID != "" && ev.ExecID != "" &&
-				(ev.RemoteUserID == "" || ev.RemoteUserID == principalUserID(ctx)) && (ev.Type == events.TaskThreadExecutionStarted || ev.Type == events.TaskThreadInputApplied) {
+			if cmd.ProjectID == ev.ProjectID && ev.TaskID != "" && ev.ExecID != "" &&
+				(ev.RemoteUserID == "" || ev.RemoteUserID == principalUserID(ctx)) && (ev.Type == events.TaskThreadExecutionStarted || ev.Type == events.TaskThreadInputApplied) && cmd.watchesPrompts(ev.TaskID) {
 				frame.PromptReference = h.livePromptReference(ctx, ev.ProjectID, ev.TaskID, ev.ExecID)
 			}
 			if !send(frame) {
@@ -1306,7 +1325,7 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 			}
 			frame := liveFrame{Event: string(ev.Type), Data: ev}
 			if !cmd.LocalOnly && cmd.ProjectID == ev.ProjectID && !ev.IsTaskFollowup && ev.ExecID != "" && (ev.RemoteUserID == "" || ev.RemoteUserID == principalUserID(ctx)) {
-				if cmd.PromptReferences && ev.Type == events.ChatNewMessage && !ev.Queued {
+				if ev.Type == events.ChatNewMessage && !ev.Queued && cmd.watchesPrompts("") {
 					frame.PromptReference = h.livePromptReference(ctx, ev.ProjectID, "", ev.ExecID)
 				}
 				window := cmd.ChatWindow
