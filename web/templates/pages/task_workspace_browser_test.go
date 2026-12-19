@@ -42,7 +42,7 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		task := &models.Task{ID: "details-task", ProjectID: project.ID, Title: "Task", Prompt: "Original prompt", Status: models.StatusCompleted, Category: models.CategoryCompleted, Tag: models.TaskTag(tag.Load().(string)), Priority: int(priority.Load()), AutoMerge: autoMerge.Load(), WorktreeBranch: "task/example"}
+		task := &models.Task{ID: "details-task", ProjectID: project.ID, Title: "Task", Prompt: "Original prompt", Status: models.StatusCompleted, Category: models.CategoryCompleted, Tag: models.TaskTag(tag.Load().(string)), Priority: int(priority.Load()), AutoMerge: autoMerge.Load(), MergeTargetBranch: "release", WorktreeBranch: "task/example"}
 		var component templ.Component
 		switch r.URL.Path {
 		case "/events/ws":
@@ -105,6 +105,9 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 			} else if r.FormValue("field") == "git_auto_action" {
 				autoMerge.Store(r.FormValue("value") == "merge")
 				task.AutoMerge = autoMerge.Load()
+				component = TaskAutoMergePanel(task)
+			} else if r.FormValue("field") == "merge_target_branch" {
+				task.MergeTargetBranch = r.FormValue("value")
 				component = TaskAutoMergePanel(task)
 			} else if r.FormValue("field") == "prompt" {
 				task.Prompt = strings.TrimSpace(r.FormValue("value"))
@@ -353,6 +356,11 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 			if action == "merge" {
 				b.evaluate(`document.querySelector('[data-detail-property="merge_target_branch"]').click();'open'`)
 				b.waitFor("exclude task branch", `Array.from(document.querySelectorAll('[data-options="merge_target_branch"] button'), item=>item.dataset.value).join(',')`, ",release")
+				b.waitFor("saved branch highlighted with search focused", `document.activeElement.tagName + ':' + Array.from(document.querySelectorAll('[data-options="merge_target_branch"] button[data-active]'), item=>item.dataset.value).join(',')`, "INPUT:release")
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter"}, nil)
+				b.waitFor("Enter preserves saved branch", `document.activeElement.dataset.detailProperty + ':' + document.activeElement.dataset.value`, "merge_target_branch:release")
+				b.evaluate(`document.activeElement.click(); document.activeElement.value='default'; document.activeElement.dispatchEvent(new Event('input')); 'search'`)
+				b.waitFor("branch load preserves search and filters saved branch", `document.activeElement.value + ':' + document.querySelector('[data-options="merge_target_branch"] [data-value="release"]')?.hidden`, "default:true")
 				b.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));'close'`)
 			}
 		}

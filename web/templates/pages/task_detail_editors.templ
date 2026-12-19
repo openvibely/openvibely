@@ -422,6 +422,13 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
      group.appendChild(item);
     });
     search.dispatchEvent(new Event('input'));
+    if(row.dataset.value && !search.value.trim() && document.activeElement===search){
+     const saved=group.querySelector('button[aria-pressed="true"]:not([hidden])');
+     if(saved){
+      saved.focus({preventScroll:true});
+      search.focus({preventScroll:true});
+     }
+    }
    }catch(_){if(current===row) picker.querySelector('[data-property-error]').textContent='Could not load local branches.';}
   }
   function updateTagRow(value, label, badgeClass) {
