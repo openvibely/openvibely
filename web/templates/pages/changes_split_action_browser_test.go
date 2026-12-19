@@ -20,6 +20,15 @@ func TestBrowserFunctional_ChangesSplitActionPush(t *testing.T) {
 		b.evaluate(`window.reads=[];window.openVibelyJSON=async mode=>{reads.push(mode);throw Error(mode)};
  window.dispatchEvent(new CustomEvent('git-action-changed',{detail:{task_id:'layer-task',preferences:{mode:'pr',method:'merge',repository:'https://github.com/upstream/repo',branch:'feature'}}}));'ok'`)
 		b.waitFor("pushed branch selected without another read", `JSON.stringify([document.querySelector('[data-changes-branch]').value,reads])`, `["feature",[]]`)
+		b.evaluate(`window.openVibelyJSON=async mode=>{
+ reads.push(mode);
+ return new Response(JSON.stringify({merge_available:false,reason:'Target unavailable'}));
+};
+window.pushLocal=method=>window.dispatchEvent(new CustomEvent('git-action-changed',{detail:{task_id:'layer-task',preferences:{mode:'local',method,local_branch:'develop'}}}));
+pushLocal('merge');'ok'`)
+		b.waitFor("merge unavailable", `document.querySelector('[data-changes-error]').textContent`, "Target unavailable")
+		b.evaluate(`pushLocal('squash');'ok'`)
+		b.waitFor("method change preserves the warning without another read", `JSON.stringify([document.querySelector('[data-changes-primary]').textContent,document.querySelector('[data-changes-primary]').disabled,document.querySelector('[data-changes-error]').hidden,document.querySelector('[data-changes-error]').textContent,reads])`, `["Squash merge",true,false,"Target unavailable",["git_local"]]`)
 	})
 }
 

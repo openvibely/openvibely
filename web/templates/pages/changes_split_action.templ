@@ -147,7 +147,7 @@ templ changesSplitActionScript() {
    const find=s=>root.querySelector(s),primary=find('[data-changes-primary]'),toggle=find('[data-changes-settings-toggle]'),panel=find('[data-changes-settings]');
    const repo=find('[data-changes-repo]'),branch=find('[data-changes-branch]'),localBranch=find('[data-changes-local-branch]'),method=find('[data-changes-method]'),error=find('[data-changes-error]'),saveState=find('[data-changes-save-state]'),more=find('[data-changes-more]'),retry=find('[data-changes-retry]');
    const endpoint='/tasks/'+encodeURIComponent(root.dataset.taskId)+'/worktree/';
-   let settingsLoading=true,prefs=null,linkedTarget=null,choices=[],pending=Promise.resolve(),saveFailed=false,busy=false,saveCount=0,page=0,branchVersion=0,githubError='',localVersion=0,localChecked='',localLoading=false,mergeAllowed=false,rebaseAllowed=false;
+   let settingsLoading=true,prefs=null,linkedTarget=null,choices=[],pending=Promise.resolve(),saveFailed=false,busy=false,saveCount=0,page=0,branchVersion=0,githubError='',localError='',localVersion=0,localChecked='',localLoading=false,mergeAllowed=false,rebaseAllowed=false;
    const linked=root.dataset.linkedPr==='true',canLocal=root.dataset.localAvailable==='true';
    const composer=root.dataset.composerAction==='true';
    const projectKey=scope(root.dataset.projectId),cacheKey=projectKey+':'+root.dataset.taskId;
@@ -231,7 +231,7 @@ templ changesSplitActionScript() {
      cache(remembered,projectKey,{task:root.dataset.taskId,label:actionName(snapshot)});
      if(!root.isConnected)snapshots.delete(cacheKey);
      saveFailed=false;
-     showError(prefs.mode==='pr'?githubError:'');
+     showError(prefs.mode==='pr'?githubError:localError);
     }).catch(err=>{
      saveFailed=true;showError(err.message);
     }).finally(()=>{saveCount--;render();});
@@ -245,11 +245,18 @@ templ changesSplitActionScript() {
     finally{if(version===branchVersion)more.disabled=false;position();}
    }
    async function loadLocalEligibility(){
-    const target=prefs.local_branch,version=++localVersion;localChecked='';mergeAllowed=false;rebaseAllowed=false;localLoading=canLocal&&!!target;render();
+    const target=prefs.local_branch,version=++localVersion;
+    localChecked='';localError='';
+    if(prefs.mode==='local')showError('');
+    mergeAllowed=false;rebaseAllowed=false;localLoading=canLocal&&!!target;render();
     if(!localLoading)return;
-    try{const data=await request('git_local',endpoint+'action-local?target='+encodeURIComponent(target));if(version!==localVersion||!root.isConnected)return;localChecked=target;mergeAllowed=data.merge_available===true;rebaseAllowed=data.rebase_available===true;if(prefs.mode==='local')showError(mergeAllowed?'':data.reason||'Local merge is unavailable.');}
-    catch(err){if(version===localVersion)showError(err.message);}
-    finally{if(version===localVersion){localLoading=false;render();}}
+    try{
+     const data=await request('git_local',endpoint+'action-local?target='+encodeURIComponent(target));
+     if(version!==localVersion||!root.isConnected)return;
+     localChecked=target;mergeAllowed=data.merge_available===true;rebaseAllowed=data.rebase_available===true;
+     localError=mergeAllowed?'':data.reason||'Local merge is unavailable.';
+    }catch(err){if(version===localVersion)localError=err.message;}
+    finally{if(version===localVersion){localLoading=false;if(prefs?.mode==='local'&&!saveFailed)showError(localError);render();}}
    }
    root.querySelectorAll('[data-changes-mode]').forEach(button=>button.addEventListener('click',()=>{if(!prefs)return;prefs.mode=button.dataset.changesMode;render();save();if(prefs.mode==='pr')loadBranches(true);else loadLocalEligibility();}));
    repo.addEventListener('change',()=>{prefs.repository=repo.value;prefs.branch=choices.find(c=>c.url===repo.value)?.default_branch||'';render();save();loadBranches(true);});
@@ -286,7 +293,7 @@ templ changesSplitActionScript() {
     fill(repo,choices.map(c=>({value:c.url,label:c.name})));
     if(prefs.repository&&!choices.some(c=>c.url===prefs.repository)){const option=document.createElement('option');option.value=prefs.repository;option.textContent=prefs.repository.replace(/^https:\/\//,'')+' · Unavailable';option.disabled=true;repo.append(option);}
     fill(localBranch,data.local_branches.map(name=>({value:name,label:name})));
-    showError(prefs.mode==='pr'?githubError:'');retry.hidden=!githubError;settingsLoading=false;loadLocalEligibility();if(prefs.mode==='pr')loadBranches(true);
+    showError(prefs.mode==='pr'?githubError:localError);retry.hidden=!githubError;settingsLoading=false;loadLocalEligibility();if(prefs.mode==='pr')loadBranches(true);
    }catch(err){
     if(version!==loadVersion||!root.isConnected)return;
     delete root.dataset.revalidating;snapshots.delete(cacheKey);labels.delete(root.dataset.taskId);
@@ -304,7 +311,7 @@ templ changesSplitActionScript() {
     prefs={...prefs,mode:next.mode,method:next.method};
     if(next.mode==='local')prefs.local_branch=next.local_branch;
     else {prefs.repository=next.repository;prefs.branch=next.branch;}
-    saveFailed=false;showError(prefs.mode==='pr'?githubError:'');
+    saveFailed=false;showError(prefs.mode==='pr'?githubError:localError);
     if(prefs.mode==='local'&&(previous.local_branch!==prefs.local_branch||previous.mode!=='local'))loadLocalEligibility();
     else if(prefs.mode==='pr'&&(previous.repository!==prefs.repository||previous.mode!=='pr'))loadBranches(true);
     render();
