@@ -254,6 +254,7 @@
                 pane.request?.abort();
                 const request = new AbortController();
                 pane.request = request;
+                pane.waitingForServer = false;
                 pane.pendingTitle = null;
                 pane.element.setAttribute('aria-busy', 'true');
                 const url = new URL('/tasks/' + encodeURIComponent(pane.ref.task_id), location.origin);
@@ -318,6 +319,11 @@
                     const template = document.createElement('template');
                     template.innerHTML = html;
                     const root = template.content.querySelector('[data-task-pane][data-task-id]');
+                    // Offline servers return a waiting page with HTTP 200. Keep the cached editor mounted.
+                    if (!root && pane.loaded && template.content.querySelector('[data-server-waiting]')) {
+                        pane.waitingForServer = true;
+                        return;
+                    }
                     if (!root && html.trim()) throw new Error('Invalid conversation response');
                     if (root && (root.dataset.taskId !== pane.ref.task_id || root.dataset.projectId !== pane.ref.project_id)) throw new Error('Conversation owner does not match');
                     // A 200 response may be empty or only partially rendered.
@@ -364,10 +370,18 @@
                     }
                 }
             }
+            function onServersChanged() {
+                for (const pane of panes.values()) {
+                    // Hidden panes already retry pending refreshes on their next visit.
+                    if (pane.waitingForServer && pane.live && !pane.request) load(pane);
+                }
+            }
+            window.addEventListener('openvibely-servers-changed', onServersChanged);
             function destroy() {
                 if (disposed) return;
                 disposed = true;
                 clearInterval(sweep);
+                window.removeEventListener('openvibely-servers-changed', onServersChanged);
                 inactive.clear();
                 host.removeEventListener('task-workspace-focus', onFocus);
                 host.removeEventListener('task-pane-history', onFocus);
