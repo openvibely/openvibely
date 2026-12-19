@@ -533,7 +533,7 @@
             const project = ref?.project_id || document.querySelector('[data-task-list-row="' + CSS.escape(id) + '"]')?.dataset.taskOwnerProject;
             if (!project) return false;
             const scope = url.searchParams.get('project_id');
-            if (scope && !window.openVibelyProjectInScope(project, scope)) return false;
+            if (scope && (scope !== select.value || !window.openVibelyProjectInScope(project, scope))) return false;
             if (!canLeavePage()) return true;
             url.searchParams.set('project_id', window.openVibelyProjectInScope(project, select.value) ? select.value : project);
             return selectSidebar(id, project, url.href, true);
