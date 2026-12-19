@@ -11,6 +11,7 @@ import (
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
@@ -124,6 +125,13 @@ func (h *Handler) requireProjectRuntimeAction(ctx context.Context, projectID, na
 	// "current" and title resolution are performed by the existing scoped
 	// handlers. Explicit IDs must never cross the runtime's project boundary.
 	if taskID != "" && taskID != "current" {
+		_, remoteProject := remoteid.ServerOf(projectID)
+		if _, remote := remoteid.ServerOf(taskID); remote && !remoteProject && peerTaskTool(name) {
+			if _, err := h.runtimePeerTask(ctx, projectID, taskID); err != nil {
+				return authz.ErrDenied
+			}
+			return nil
+		}
 		return h.requireRuntimeTaskProject(ctx, taskID, projectID)
 	}
 	return nil
@@ -143,16 +151,22 @@ func (h *Handler) requireRuntimeTaskProject(ctx context.Context, taskID, project
 // The executor may return cached discovery results without invoking a handler.
 // Authorize before that cache as well as at direct handler entry points.
 func (h *Handler) authorizeProjectRuntimeExecutor(projectID string, next llmcontracts.RuntimeToolExecutor) llmcontracts.RuntimeToolExecutor {
-	if h.projectAccessSvc == nil {
+	if h.projectAccessSvc == nil && h.remoteHub() == nil {
 		return next
 	}
 	return func(ctx context.Context, name string, input json.RawMessage) (string, bool, bool, error) {
 		ctx = h.projectRuntimePrincipalContext(ctx)
 		name = strings.ToLower(strings.TrimSpace(name))
-		if permission, protected := projectRuntimePermission(name); protected {
+		if permission, protected := projectRuntimePermission(name); protected && h.projectAccessSvc != nil {
+			if peerTaskTool(name) {
+				ctx = context.WithValue(ctx, peerTaskLookupKey{}, &peerTaskLookup{user: principalUserID(ctx), project: projectID})
+			}
 			if err := h.requireProjectRuntimeAction(ctx, projectID, name, permission, input); err != nil {
 				return "", true, true, err
 			}
+		}
+		if name == "list_tasks" {
+			ctx = h.withTaskDiscoveryScope(ctx, projectID)
 		}
 		return next(ctx, name, input)
 	}

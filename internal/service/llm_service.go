@@ -41,6 +41,9 @@ type LLMService struct {
 	computerSvc               *ProjectComputerService
 	skillInstallationResult   func(context.Context, llmcontracts.AgentRequest) (string, error)
 	skillInstallationPrompt   func(context.Context, llmcontracts.AgentRequest, skilldeps.InstallationRequest) error
+	mentionRenderer           func(context.Context, string) func(string) string
+	taskDiscoveryScope        func(context.Context, string) context.Context
+	taskPeerRouter            func(models.Task, map[string]chatcontrol.RuntimeActionHandler)
 	taskRuntimeProvider       func(context.Context, models.Task, string, map[string]bool) *llmcontracts.RuntimeTools
 	llmConfigRepo             persistence.LLMConfigStore
 	execRepo                  persistence.ExecutionStore
@@ -266,7 +269,25 @@ func (s *LLMService) SetTaskRuntimeProvider(provider func(context.Context, model
 	s.taskRuntimeProvider = provider
 }
 
-func (s *LLMService) taskActionRuntimeTools(ctx context.Context, task models.Task, executionIDs ...string) *llmcontracts.RuntimeTools {
+func (s *LLMService) SetMentionRenderer(renderer func(context.Context, string) func(string) string) {
+	s.mentionRenderer = renderer
+}
+
+func (s *LLMService) taskMentionRenderer(ctx context.Context, projectID string) func(string) string {
+	if s.mentionRenderer != nil {
+		return s.mentionRenderer(ctx, projectID)
+	}
+	return taskmention.Prompt
+}
+
+// SetTaskPeerRouter wraps service-owned task tools before the runtime applies its role checks.
+func (s *LLMService) SetTaskPeerRouter(route func(models.Task, map[string]chatcontrol.RuntimeActionHandler), scope func(context.Context, string) context.Context) {
+	s.taskPeerRouter = route
+	s.taskDiscoveryScope = scope
+}
+
+// TaskActionRuntimeTools builds the policy-filtered tools for an initial task execution.
+func (s *LLMService) TaskActionRuntimeTools(ctx context.Context, task models.Task, executionIDs ...string) *llmcontracts.RuntimeTools {
 	if s == nil || strings.TrimSpace(task.ProjectID) == "" {
 		return nil
 	}
@@ -328,6 +349,9 @@ func (s *LLMService) taskActionRuntimeTools(ctx context.Context, task models.Tas
 			normalized := strings.ToLower(strings.TrimSpace(name))
 			if chatcontrol.Get(normalized) != nil && !policy[normalized] {
 				return "", false, false, nil
+			}
+			if normalized == "list_tasks" && s.taskDiscoveryScope != nil {
+				ctx = s.taskDiscoveryScope(ctx, task.ProjectID)
 			}
 			return base(ctx, name, input)
 		}
@@ -546,6 +570,9 @@ func (s *LLMService) taskControlRuntimeTools(task models.Task) *llmcontracts.Run
 			return s.prepareAutomationAlertImplementationTask(ctx, task.ProjectID, input)
 		},
 	}))
+	if s.taskPeerRouter != nil {
+		s.taskPeerRouter(task, handlers)
+	}
 	handlers["list_capabilities"] = func(_ context.Context, _ json.RawMessage) (string, error) {
 		var summaries []chatcontrol.ActionSummary
 		for _, summary := range chatcontrol.ListForContext(models.ChatModeOrchestrate, chatcontrol.SurfaceWeb) {
@@ -1549,7 +1576,8 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 			}
 			preparedSteering = append(preparedSteering, inputs...)
 			s.publishTaskThreadInputAppliedEvents(exec.ID, inputs)
-			return FormatQueuedSteeringText(inputs), nil
+			render := s.taskMentionRenderer(callbackCtx, task.ProjectID)
+			return render(FormatQueuedSteeringText(inputs)), nil
 		})
 		callCtx = llmcontracts.WithLocalSteeringCallback(callCtx, func(callbackCtx context.Context) (llmcontracts.LocalSteeringInput, error) {
 			inputs, steeringErr := s.threadInputRepo.PreparePendingSteering(callbackCtx, exec.ID, exec.ID)
@@ -1560,6 +1588,10 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 			messages, steeringErr := s.hydrateTaskSteeringMessages(inputs, exec.ID)
 			if steeringErr != nil {
 				return llmcontracts.LocalSteeringInput{}, steeringErr
+			}
+			render := s.taskMentionRenderer(callbackCtx, task.ProjectID)
+			for i := range messages {
+				messages[i].Text = render(messages[i].Text)
 			}
 			s.publishTaskThreadInputAppliedEvents(exec.ID, inputs)
 			// Delivery publishes files and atomically records the applied inputs with
@@ -1615,7 +1647,7 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 	runtimeToolsSupported := SupportsRuntimeChatActionTools(callCtx, s.llmConfigRepo, agent)
 	var taskActionTools *llmcontracts.RuntimeTools
 	if runtimeToolsSupported {
-		taskActionTools = s.taskActionRuntimeTools(llmcontracts.WithArtifactExecutionID(callCtx, exec.ID), task, exec.ID)
+		taskActionTools = s.TaskActionRuntimeTools(llmcontracts.WithArtifactExecutionID(callCtx, exec.ID), task, exec.ID)
 	}
 	if runtimeToolsSupported || agent.Provider != models.ProviderMixture {
 		if ctxTools := llmcontracts.RuntimeToolsFromContext(callCtx); ctxTools != nil || runtimeTools != nil || taskActionTools != nil {
@@ -1635,7 +1667,8 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		callCtx = llmcontracts.WithoutRuntimeTools(callCtx)
 	}
 	start := time.Now()
-	result, err := s.callLLMDetailed(callCtx, taskmention.Prompt(task.Prompt), attachments, agent, exec.ID, workDir, projectInstructions, agentDef)
+	render := s.taskMentionRenderer(callCtx, task.ProjectID)
+	result, err := s.callLLMDetailed(callCtx, render(task.Prompt), attachments, agent, exec.ID, workDir, projectInstructions, agentDef)
 	if unsubscribeSteeringWakeup != nil {
 		unsubscribeSteeringWakeup()
 	}

@@ -1167,15 +1167,23 @@ templ TaskThreadDraftScript() {
    });
   }
  }
- function _restoreTaskThreadDraftToTextarea() {
+ function _restoreTaskThreadDraftToTextarea(swapTarget) {
   var drafts = window._taskThreadDrafts = window._taskThreadDrafts || {};
   document.querySelectorAll(':is(#task-thread-view,[data-task-thread-view]) :is(#task-message-input,textarea[id^="task-message-input--"])').forEach(function(textarea) {
-   var taskID = textarea.closest(':is(#task-thread-view,[data-task-thread-view])').dataset.taskId;
+   var view = textarea.closest(':is(#task-thread-view,[data-task-thread-view])');
+   var taskID = view.dataset.taskId;
    if (!taskID) return;
    var key = 'task-thread-draft-' + taskID;
    // Already bound composers own their current value. Mounting or refreshing
    // another pane must not reset their in-progress edits.
-   if (textarea._taskDraftSyncBound) return;
+   if (textarea._taskDraftSyncBound) {
+    // A thread morph can clear the value while retaining the bound textarea.
+    if (swapTarget === view && !textarea.value && textarea._taskDraftValue) {
+     textarea.value = textarea._taskDraftValue;
+     if (window.syncChatComposerHeight) window.syncChatComposerHeight(textarea);
+    }
+    return;
+   }
    if (Object.prototype.hasOwnProperty.call(drafts, key)) { textarea.value = drafts[key]; if (window.syncChatComposerHeight) window.syncChatComposerHeight(textarea); }
    textarea._taskDraftValue = textarea.value;
    textarea._taskDraftSyncBound = true;
@@ -1742,7 +1750,7 @@ templ TaskThreadTranscriptScript() {
 								_initializeFreshTaskThreadOpen();
 							}
 							// Restore textarea value after morph polling or full page refresh
-							_restoreTaskThreadDraftToTextarea();
+							_restoreTaskThreadDraftToTextarea(target);
 						});
 
 						listen('htmx:historyRestore', function() {

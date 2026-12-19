@@ -57,7 +57,7 @@ func TestTaskMentionScopeAndDelivery(t *testing.T) {
 	stored := "Review " + taskmention.Link(target.Title, target.ID)
 	require.Equal(t, stored, queued[0].Content)
 	history := []models.Execution{{PromptSent: stored}}
-	require.Equal(t, "Review [Task: Tab expansion, task_id="+target.ID+"]", historyForModel(history)[0].PromptSent)
+	require.Equal(t, "Review [Task: Tab expansion, task_id="+target.ID+"]", historyForModel(history, taskmention.Prompt)[0].PromptSent)
 	require.Equal(t, stored, history[0].PromptSent)
 }
 
@@ -67,7 +67,7 @@ func TestTaskMentionReplayHistory(t *testing.T) {
 		{UserContent: "Review " + link, AssistantContent: link},
 		{UserContent: "`" + link + "`"},
 	}}}
-	result := historyForModel(history)
+	result := historyForModel(history, taskmention.Prompt)
 	require.Equal(t, "Review [Task: Tab expansion, task_id=t1]", result[0].ReplayMessages[0].UserContent)
 	require.Equal(t, link, result[0].ReplayMessages[0].AssistantContent)
 	require.Equal(t, "`[Task: Tab expansion, task_id=t1]`", result[0].ReplayMessages[1].UserContent)
@@ -98,7 +98,7 @@ func TestNewTaskMention(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, execs, 1)
 	require.Equal(t, task.Prompt, execs[0].PromptSent)
-	require.Equal(t, "Review [Task: Tab expansion, task_id="+target.ID+"]", historyForModel(execs)[0].PromptSent)
+	require.Equal(t, "Review [Task: Tab expansion, task_id="+target.ID+"]", historyForModel(execs, taskmention.Prompt)[0].PromptSent)
 }
 
 func TestPageSideChatTaskMentions(t *testing.T) {

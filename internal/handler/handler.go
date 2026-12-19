@@ -399,6 +399,8 @@ func New(
 	}
 	if llmSvc != nil {
 		llmSvc.SetTaskRuntimeProvider(h.initialTaskRuntimeTools)
+		llmSvc.SetTaskPeerRouter(h.routeInitialTaskPeers, h.withTaskDiscoveryScope)
+		llmSvc.SetMentionRenderer(h.mentionRenderer)
 	}
 
 	return h

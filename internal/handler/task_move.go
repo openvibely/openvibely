@@ -545,6 +545,7 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 	if repokey.Normalize(s.RepoURL) == "" || repokey.Normalize(s.RepoURL) != repokey.For(project.RepoURL, project.RepoPath) {
 		return result, fmt.Errorf("Transfer repository does not match the destination project")
 	}
+	h.remapMovedMentions(ctx, a.ProjectID, &s)
 	s.Task.ProjectID = a.ProjectID
 	destDir, err := filepath.Abs(filepath.Join(uploadsDir, "task-move-files", s.TransferID))
 	if err != nil {

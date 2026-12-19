@@ -238,6 +238,8 @@ func TestBrowserFunctional_QueuedSteerUsesRowTurn(t *testing.T) {
 		case "/htmx.js":
 			w.Header().Set("Content-Type", "text/javascript")
 			_, _ = w.Write(htmx2011)
+		case "/task-mentions.js":
+			http.ServeFile(w, r, "../../assets/task-mentions.js")
 		case "/submit":
 			fmt.Fprint(w, submitted.String())
 		case "/promoted":
@@ -256,7 +258,7 @@ func TestBrowserFunctional_QueuedSteerUsesRowTurn(t *testing.T) {
 			}
 			w.WriteHeader(http.StatusNoContent)
 		case "/":
-			fmt.Fprint(w, `<!doctype html><script src="/htmx.js"></script><body data-test-result="pending">
+			fmt.Fprint(w, `<!doctype html><script src="/htmx.js"></script><script src="/task-mentions.js"></script><body data-test-result="pending">
 <div id="task-thread-view" data-task-id="task"><form id="task-thread-form">
 <input type="hidden" name="expected_turn_id" value="previous"><textarea name="message">draft</textarea>`+rows.String()+`</form></div>
 <script>window.appendPendingThreadInputEditButton = () => {}; window.setPendingInputPreview = function`+editor+`</script>`+live.String()+`
@@ -470,15 +472,25 @@ window.addEventListener('load', async () => {
     };
     const editedRefresh = waitForQueue(editQueue);
     window.dispatchEvent(new CustomEvent('sse-task-event', {detail:{type:'task_status_changed', task_id:'task'}}));
+    const project = document.createElement('input');
+    project.type = 'hidden'; project.name = '_project_id'; project.value = 'local';
+    document.getElementById('task-thread-form').append(project);
     await window.editPendingThreadInput(document.querySelector('#thread-input-late [aria-label="Edit message"]'));
     const dialog = document.getElementById('pending-input-editor');
-    dialog.querySelector('textarea').value = 'revised';
+    const draft = 'revised [Remote](ov://task/r-1234567890abcdef-peer/t3)';
+    const textarea = dialog.querySelector('textarea');
+    textarea.value = draft;
+    window.ovTaskMentions.sync(textarea);
+    window.openVibelySharedProjects = {local:['local']};
     await dialog.querySelector('form').onsubmit({preventDefault(){}});
-    if (preview().textContent !== 'revised') throw Error('Edit was not saved');
+    if (!dialog.open || saved !== 'original' || textarea.value !== draft) throw Error('Disconnected edit lost the draft or submitted it');
+    window.openVibelySharedProjects.local.push('r-1234567890abcdef-peer');
+    await dialog.querySelector('form').onsubmit({preventDefault(){}});
+    if (saved !== 'revised [Remote](ov://task/peer/r-1234567890abcdef-t3)') throw Error('Incorrect queued mention: ' + saved);
     releaseEditSnapshot();
     await editedRefresh;
     window.fetch = originalFetch;
-    if (preview().textContent !== 'revised' || editReads !== 2) throw Error('Stale refresh overwrote edit: ' + preview().textContent + ', reads=' + editReads);
+    if (preview().textContent !== 'revised @Remote' || editReads !== 2) throw Error('Stale refresh overwrote edit: ' + preview().textContent + ', reads=' + editReads);
     await clickSteer('late');
     // Promotion changes the turn before the worker is ready. The queue still
     // returns a disabled row until the running event triggers a fresh lookup.

@@ -4,8 +4,8 @@
     const source = 'textarea[data-mention-project]';
     const badge = '[data-task-mention]';
     const clipboardType = 'application/x-openvibely-task-mentions';
-    // Only drafts with a destination picker carry the originating project.
-    // Its remote prefix identifies the computer. Strip it from the request only.
+    // Drafts carry the picker project. Stored peer links pair the source project
+    // with the task ID qualified by the execution host.
     const token = /\[([^\[\]\r\n]{1,512})\]\(ov:\/\/task\/(?:([a-zA-Z0-9_-]{1,128})\/)?([a-zA-Z0-9_-]{1,128})\)/gu;
     function link(title, id, project) {
         // Match taskmention.Label, counting Unicode code points rather than UTF-16 units.
@@ -295,9 +295,7 @@
         const initial = input.value;
         if (dialog.open || !/(^|\s)@$/.test(initial.slice(0,start+1))) return;
         root.mentionAnchor = input.form;
-        // Search sibling copies only where the user can change computers.
-        const switchable = !input.dataset.mentionProject || input.form.querySelector('[data-task-server-switch]');
-        root.querySelector('[name=project_id]').value = switchable ? searchScope(project) : project;
+        root.querySelector('[name=project_id]').value = searchScope(project);
         search.value = '';
         results.replaceChildren();
         const events = new AbortController();
@@ -365,45 +363,68 @@
         root.querySelector('[data-searchable-selector-trigger]').click();
     }
 
-    // Compare a draft with the server copy only within its original project.
+    const rawID = id => id.replace(/^r-[0-9a-f]{16}-/, '');
+
+    // Server aliases are local to each installation. When viewing another
+    // computer's history, find the source by project, never by its alias there.
+    function sourceProject(project, origin, id) {
+        const pending = origin?.startsWith('pending-');
+        if (pending) origin = origin.slice('pending-'.length);
+        else if (projectServer(id) === 'local') return origin || project;
+        const copies = window.openVibelySharedProjects?.[searchScope(project)] || [];
+        const matches = copies.filter(copy => projectServer(copy) !== projectServer(project) &&
+            rawID(copy) === origin && (pending || projectServer(project) !== 'local' || projectServer(copy) === projectServer(id)));
+        return matches.length === 1 ? matches[0] : null;
+    }
+
     function historyKey(input, text) {
         if (!text.includes('](ov://task/')) return text;
         const project = mentionProject(input);
-        return text.replace(token, (raw, title, origin, id) => origin && origin === project ? link(title, id) : raw);
+        return text.replace(token, (raw, title, origin, id) => {
+            const owner = sourceProject(project, origin, id);
+            return owner ? link(title, rawID(id), owner === project ? null : owner) : raw;
+        });
     }
 
-    function forDestination(text, project, moveServer) {
-        // The move handler checks unqualified source references, including self-mentions.
+    function forDestination(text, project, moveServer, taskID) {
         const destination = destinationProject(project, moveServer);
-        const mismatch = parse(text).find(ref => ref.project && ref.project !== destination);
-        if (mismatch) {
-            const copies = window.openVibelySharedProjectMachines?.[searchScope(project)];
-            const machine = copies?.find(copy => copy.ID === mismatch.project)?.Machine;
-            if (projectServer(mismatch.project) === (moveServer || projectServer(project))) {
-                window.showToast?.(`@${mismatch.title} belongs to a different project on this computer. Remove the mention or select another task.`, 'error');
-                return null;
+        let invalid;
+        const message = text.replace(token, (raw, title, origin, id) => {
+            const owner = sourceProject(project, origin, id);
+            // Only the moving task follows the composer. Sibling tasks stay on the source.
+            const self = taskID && owner === project && rawID(id) === rawID(taskID);
+            if (self || (owner && owner === destination)) return link(title, rawID(id));
+            if (!owner || !destination || projectServer(owner) === projectServer(destination) ||
+                destinationProject(project, projectServer(owner)) !== owner) {
+                invalid = title;
+                return raw;
             }
-            window.showToast?.(machine
-                ? `@${mismatch.title} is on ${machine}. Select ${machine} or remove the mention.`
-                : `@${mismatch.title} belongs to another project or computer. Switch back or remove the mention.`, 'error');
-            return null;
-        }
-        return text.replace(token, (raw, title, origin, id) => origin ? link(title, id) : raw);
+            // Let a remote execution host resolve its own authenticated connection.
+            const prefix = projectServer(destination) === 'local' ? `r-${projectServer(owner)}-` : '';
+            return link(title, prefix + rawID(id), rawID(owner));
+        });
+        if (!invalid) return message;
+        window.showToast?.(`@${invalid} is unavailable in this project. Check the computer connection or remove the mention.`, 'error');
+        return null;
     }
     document.addEventListener('htmx:configRequest', event => {
         const {elt, parameters} = event.detail;
         const input = elt?.querySelector?.(source);
-        if (!input || event.defaultPrevented || !parameters.message?.includes('](ov://task/')) return;
+        if (!input || event.defaultPrevented) return;
+        const field = input.name;
+        if (!parameters[field]?.includes('](ov://task/')) return;
         const server = elt.querySelector('[data-task-server-switch] [name="server_id"]')?.value;
-        const text = forDestination(parameters.message, mentionProject(input), server);
+        const text = forDestination(parameters[field], mentionProject(input), server, elt.dataset.conversationTaskId);
         if (text === null) event.preventDefault();
-        else parameters.message = text;
+        else parameters[field] = text;
     });
     document.addEventListener('htmx:responseError', event => {
         const xhr = event.detail.xhr;
         if (xhr?.status !== 400 || !window.showToast) return;
         let message;
-        if (xhr.responseText.includes('Task unavailable in this project')) {
+        if (xhr.responseText.includes('Remote task unavailable in this project')) {
+            message = 'A remote task is unavailable. Check the connection and project permissions on the sending computer.';
+        } else if (xhr.responseText.includes('Task unavailable in this project')) {
             message = 'A mentioned task is unavailable in this project. Remove it or select another task.';
         } else if (xhr.responseText.includes('Too many distinct task references')) {
             message = 'You can mention up to 100 different tasks per message.';
@@ -443,7 +464,12 @@
         // The copy event can target the body. Resolve the selection before losing its pane context.
         const project = originProject(range.commonAncestorContainer);
         if (project) {
-            fragment.querySelectorAll(badge).forEach(button => button.dataset.originProject ||= project);
+            for (const button of fragment.querySelectorAll(badge)) {
+                const owner = sourceProject(project, button.dataset.originProject, button.dataset.taskMention);
+                if (!owner) return;
+                button.dataset.originProject = owner;
+                button.dataset.taskMention = rawID(button.dataset.taskMention);
+            }
         }
         event.clipboardData.setData(clipboardType, serialize(fragment));
         if (cursor) replace(input, ...cursor, '');
@@ -466,19 +492,22 @@
             // Match picker insertion. Keep sibling copies qualified until Send checks the destination.
             pasted = historyKey(input, text);
         } else {
-            pasted = forDestination(text, project);
+            pasted = forDestination(text, project) === null ? null : historyKey(input, text);
         }
         if (pasted !== null) replace(input, input.selectionStart, input.selectionEnd, pasted);
     }, true);
     document.addEventListener('click', event => {
         const button = event.target.closest(badge);
         if (!button || event.defaultPrevented) return;
-        const project = button.dataset.originProject || originProject(button);
-        if (!project) return;
+        const project = sourceProject(originProject(button), button.dataset.originProject, button.dataset.taskMention);
+        if (!project) {
+            window.showToast?.('The computer hosting this task is unavailable.', 'error');
+            return;
+        }
         event.preventDefault();
         const prefix = project.match(/^r-[0-9a-f]{16}-/)?.[0] || '';
-        const id = button.dataset.taskMention;
+        const id = rawID(button.dataset.taskMention);
         window.openVibelyNavigate('/tasks/' + encodeURIComponent(id.startsWith(prefix) ? id : prefix + id) + '?project_id=' + encodeURIComponent(project));
     });
-    window.ovTaskMentions = {render, sync, serialize, focus, historyKey};
+    window.ovTaskMentions = {render, sync, serialize, focus, historyKey, forDestination};
 })();
