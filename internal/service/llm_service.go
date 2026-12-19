@@ -311,7 +311,7 @@ func (s *LLMService) TaskActionRuntimeTools(ctx context.Context, task models.Tas
 		AfterPRFeedbackForwarded: s.promoteQueuedTaskThreadAfterCompletion,
 		SuppressIssueComments:    automationBound,
 	})
-	runtime := llmcontracts.CompositeRuntimeTools(s.taskSendMessageRuntimeTools(task), s.taskControlRuntimeTools(ctx, task), githubTools, s.automationBootstrapRuntimeTools(ctx, task), s.computerSvc.RuntimeTools(ctx, task.ProjectID, task.ID))
+	runtime := llmcontracts.CompositeRuntimeTools(s.taskSendMessageRuntimeTools(task), s.taskControlRuntimeTools(task), githubTools, s.automationBootstrapRuntimeTools(ctx, task), s.computerSvc.RuntimeTools(ctx, task.ProjectID, task.ID))
 	if s.taskRuntimeProvider != nil {
 		missing := chatcontrol.TaskToolNames(task.CreatedVia)
 		// Automation deliberately suppresses status comments; the application fallback
@@ -506,7 +506,7 @@ func (s *LLMService) automationBootstrapRuntimeTools(ctx context.Context, task m
 	}}
 }
 
-func (s *LLMService) taskControlRuntimeTools(ctx context.Context, task models.Task) *llmcontracts.RuntimeTools {
+func (s *LLMService) taskControlRuntimeTools(task models.Task) *llmcontracts.RuntimeTools {
 	if s == nil || strings.TrimSpace(task.ProjectID) == "" {
 		return nil
 	}
