@@ -14,6 +14,16 @@ import (
 	"github.com/openvibely/openvibely/internal/taskmention"
 )
 
+// Share one fresh project lookup between the cache check and the actual search.
+func (h *Handler) withTaskDiscoveryScope(ctx context.Context, projectID string) context.Context {
+	ctx = withProjectLookups(h.projectRuntimePrincipalContext(ctx))
+	ids := []string{principalUserID(ctx), projectID}
+	for _, peer := range h.taskPeerProjects(ctx, projectID) {
+		ids = append(ids, peer.ProjectID)
+	}
+	return chatcontrol.WithDiscoveryScope(ctx, ids)
+}
+
 // Use the same one-copy-per-machine rule as the mention picker. A connected
 // server alone is never sufficient authority to address an arbitrary task.
 func (h *Handler) taskPeerProjects(ctx context.Context, project string) []service.TaskDiscoveryPeer {
