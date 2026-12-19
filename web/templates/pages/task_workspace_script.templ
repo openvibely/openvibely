@@ -642,6 +642,8 @@ templ TaskWorkspaceScript() {
         // closes it, then read the latest state, including any intervening edits.
         var reviewVersion = 0;
         var dirtyPanels = new Set(), readingPanels = new Set();
+        // Keep exhausted requests out of the immediate dirty-panel flush loop.
+        var failedPanels = new Set();
         function paneHidden() { return root.closest('[data-retained-thread], [data-task-pane-slot][hidden]'); }
         // Compare server markup, since initializing a schedule or chain changes its DOM.
         // A live update or save that replaces a panel during the fetch wins.
@@ -678,6 +680,7 @@ templ TaskWorkspaceScript() {
             var reviews = name === 'reviews';
             var target = reviews ? root : root.querySelector('#task-' + name + '-panel' + (root.dataset.taskPaneSuffix || ''));
             if (!target || (!reviews && target.querySelector('dialog[open], .htmx-request'))) return;
+            failedPanels.delete(name);
             dirtyPanels.delete(name);
             readingPanels.add(name);
             window.openVibelyLive.taskSnapshot(root, name, {}, signal).then(function(snapshot) {
@@ -697,7 +700,9 @@ templ TaskWorkspaceScript() {
                 }
                 if (snapshot.html) htmx.swap(target, snapshot.html, {swapStyle:'outerHTML', settleDelay:0});
             }).catch(function(error) {
-                if (!signal.aborted) console.warn('Task panel refresh failed', name, error);
+                if (signal.aborted) return;
+                failedPanels.add(name);
+                console.warn('Task panel refresh failed', name, error);
             }).finally(function() {
                 readingPanels.delete(name);
                 if (dirtyPanels.has(name)) refreshPanel(name);
@@ -728,6 +733,7 @@ templ TaskWorkspaceScript() {
             const task = window.openVibelyTasks?.tasks.get(taskID);
             if (task && task.project_id === root.dataset.projectId && task !== previousTask) applyLiveTask(task);
             if (pendingTitle) { applyTitle(pendingTitle); pendingTitle = null; }
+            failedPanels.forEach(name => dirtyPanels.add(name));
             flushPanels();
         });
         window.addEventListener('sse-task-event', function(event) {
