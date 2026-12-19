@@ -70,7 +70,7 @@ templ changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, 
   <div hidden data-changes-transports>
    if !localUnavailable && task.MergeStatus != models.MergeStatusMerged {
     for _, action := range components.TaskWorktreeMergeActions() {
-      @components.TaskWorktreeMergeActionItem(task, action, "changes", "#" + components.TaskPaneDOMID(ctx, task.ID, "changes-content"), "innerHTML", "[data-changes-split] button", "changes_tab")
+      @components.TaskWorktreeMergeActionItem(task, action)
     }
    }
    if taskPR == nil {

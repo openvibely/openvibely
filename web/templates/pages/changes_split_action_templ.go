@@ -540,7 +540,7 @@ func changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, l
 		}
 		if !localUnavailable && task.MergeStatus != models.MergeStatusMerged {
 			for _, action := range components.TaskWorktreeMergeActions() {
-				templ_7745c5c3_Err = components.TaskWorktreeMergeActionItem(task, action, "changes", "#"+components.TaskPaneDOMID(ctx, task.ID, "changes-content"), "innerHTML", "[data-changes-split] button", "changes_tab").Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = components.TaskWorktreeMergeActionItem(task, action).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
