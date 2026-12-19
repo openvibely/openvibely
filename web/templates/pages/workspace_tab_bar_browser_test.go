@@ -212,7 +212,9 @@ func TestBrowserFunctional_WorkspaceTabPanelRetry(t *testing.T) {
 }
 
 func TestBrowserFunctional_WorkspaceTabSidebarHandoff(t *testing.T) {
-	runWorkspaceTabBar(t, "sidebar-handoff")
+	for _, mode := range []string{"sidebar-handoff", "sidebar-handoff-delayed", "sidebar-handoff-navigated"} {
+		t.Run(mode, func(t *testing.T) { runWorkspaceTabBar(t, mode) })
+	}
 }
 
 func TestBrowserFunctional_WorkspaceTabHandoff(t *testing.T) { runWorkspaceTabBar(t, "handoff") }
@@ -332,9 +334,13 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	remoteID, remoteProject := "r-bbbbbbbbbbbbbbbb-"+moving.ID, "r-bbbbbbbbbbbbbbbb-"+moving.ProjectID
 	projects := []models.Project{{ID: "p1", Name: "Project one"}, {ID: "p2", Name: "Project two"}}
 	pinned := []string{"p1", "p2"}
-	if deletedSide == "sidebar-handoff" {
+	sidebarHandoff := strings.HasPrefix(deletedSide, "sidebar-handoff")
+	var catalogReady bool
+	if sidebarHandoff {
 		tasks[1].ProjectID = "p1"
-		projects = append(projects, models.Project{ID: remoteProject, Name: "Remote project"})
+		if deletedSide == "sidebar-handoff" {
+			projects = append(projects, models.Project{ID: remoteProject, Name: "Remote project"})
+		}
 	}
 	if deletedSide == "close-project-unrelated" {
 		projects = append(projects, models.Project{ID: "p3", Name: "Project three"})
@@ -402,6 +408,19 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if sidebarHandoff && r.URL.Path == "/ui/project-catalog" {
+			mu.Lock()
+			ready := catalogReady
+			mu.Unlock()
+			catalog := projects
+			if ready {
+				catalog = append(catalog, models.Project{ID: remoteProject, Name: "Remote project"})
+			}
+			if err := layout.ProjectCatalog(catalog, r.URL.Query().Get("current")).Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
+			return
+		}
 		if r.URL.Path == "/ui/preferences" {
 			var data struct {
 				Workspace json.RawMessage `json:"workspace_tabs"`
@@ -429,7 +448,7 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 		}
 		if r.URL.Path == "/tasks/sidebar" {
 			project, rows := "p1", tasks
-			if deletedSide == "sidebar-handoff" && r.URL.Query().Get("project_id") == remoteProject {
+			if sidebarHandoff && r.URL.Query().Get("project_id") == remoteProject {
 				project = remoteProject
 				rows = []models.Task{tasks[1]}
 				rows[0].ID, rows[0].ProjectID = movedID, remoteProject
@@ -500,7 +519,7 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			moved.ID, moved.ProjectID = remoteID, remoteProject
 			task = &moved
 		}
-		if deletedSide == "handoff" || deletedSide == "sidebar-handoff" || external || settingsMove {
+		if deletedSide == "handoff" || sidebarHandoff || external || settingsMove {
 			moved := tasks[1]
 			moved.ID, moved.ProjectID = movedID, "r-bbbbbbbbbbbbbbbb-p2"
 			mu.Lock()
@@ -665,13 +684,30 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			}
 			return
 		}
-		if deletedSide == "sidebar-handoff" {
+		if sidebarHandoff {
 			b.click(`[data-task-list-row=right]`)
 			b.waitFor("sidebar pane", `String(!!document.querySelector('[data-task-pane-slot=right] textarea[name=message]')?.offsetWidth)`, "true")
 			b.evaluate(`const form=document.querySelector('[data-task-server-switch][data-task-id=right]').closest('form');
 htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'move'`)
 			b.waitFor("destination pane", `String(!!document.querySelector('[data-task-pane-slot="`+movedID+`"] textarea[name=message]')?.offsetWidth)`, "true")
 			require.Equal(t, remoteProject, b.evaluate(`new URLSearchParams(location.search).get('project_id')`))
+			if deletedSide != "sidebar-handoff" {
+				require.Equal(t, "p1", b.evaluate(`document.querySelector('#project-selector').value`))
+				if deletedSide == "sidebar-handoff-navigated" {
+					b.click(`[data-task-list-row=left]`)
+					b.waitFor("different task", `location.pathname`, "/tasks/left")
+				}
+				mu.Lock()
+				catalogReady = true
+				mu.Unlock()
+				b.evaluate(`window.dispatchEvent(new Event('openvibely-servers-changed'));'refresh'`)
+				b.waitFor("destination in catalog", `String(!!document.querySelector('#project-selector option[value="`+remoteProject+`"]'))`, "true")
+				if deletedSide == "sidebar-handoff-navigated" {
+					require.Equal(t, "p1", b.evaluate(`document.querySelector('#project-selector').value`))
+					require.Equal(t, "/tasks/left", b.evaluate(`location.pathname`))
+					return
+				}
+			}
 			require.Equal(t, remoteProject, b.evaluate(`document.querySelector('#project-selector').value`))
 			b.waitFor("destination sidebar", `String(!!document.querySelector('[data-task-list-row="`+movedID+`"]'))`, "true")
 			return
@@ -2417,7 +2453,7 @@ lastVisited(movedInput);'previous task'`)
 		}
 		return
 	}
-	if deletedSide == "evicted-pane" || deletedSide == "project-visit" || deletedSide == "single-sidebar" || deletedSide == "sidebar-handoff" || deletedSide == "panel-retry" || shortcutDuringSwitch || strings.HasPrefix(deletedSide, "delayed-title") || deletedSide == "new-task-drop" || deletedSide == "last-visited" || deletedSide == "navigation" || strings.HasPrefix(deletedSide, "settings-") {
+	if deletedSide == "evicted-pane" || deletedSide == "project-visit" || deletedSide == "single-sidebar" || sidebarHandoff || deletedSide == "panel-retry" || shortcutDuringSwitch || strings.HasPrefix(deletedSide, "delayed-title") || deletedSide == "new-task-drop" || deletedSide == "last-visited" || deletedSide == "navigation" || strings.HasPrefix(deletedSide, "settings-") {
 		return
 	}
 	if deletedSide == "handoff" || external {
