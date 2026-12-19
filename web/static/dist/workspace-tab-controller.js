@@ -198,7 +198,6 @@
             }
             sidebarID = sidebar?.tasks[0].task_id || null;
             const views = viewsFor(entry, restoreViews);
-            if (sidebar) linkView = new URL(sidebar.href, location.href).searchParams.get('tab');
             if (viewNames.has(linkView)) views[sidebarID || entry.focused_task_id || entry.tasks[0].task_id] = linkView;
             for (const ref of entry.tasks) rememberView(ref, views[ref.task_id]);
             host.show(entry, views, restoreViews || viewNames.has(linkView));
@@ -206,7 +205,7 @@
             if (sidebar) {
                 const url = new URL(sidebar.href, location.href);
                 if (!url.searchParams.has('project_id')) url.searchParams.set('project_id', select.value);
-                const state = {htmx:false, sidebarTask:sidebar.tasks[0]};
+                const state = {htmx:false, sidebarTask:{...sidebar.tasks[0], view:views[sidebarID]}};
                 if (push && url.href !== location.href) {
                     // The initial full document has no HTMX state until its first navigation.
                     if (!history.state) history.replaceState({htmx:true}, '', location.href);
@@ -504,14 +503,15 @@
             url.searchParams.set('project_id', window.openVibelyProjectInScope(project, select.value) ? select.value : project);
             return selectSidebar(id, project, url.href, true);
         }
-        function selectSidebar(id, project, href, push) {
+        function selectSidebar(id, project, href, push, historyView = null) {
+            const linkView = new URL(href, location.href).searchParams.get('tab') || historyView;
             const owner = model.owner(id);
-            if (owner) return activate(owner.id, id, push, new URL(href, location.href).searchParams.get('tab'));
+            if (owner) return activate(owner.id, id, push, linkView);
             if (!project || !id || moves.has(id) || deletedTasks.has(id)) return false;
             if (hostElement?.isConnected) window.workspaceNavigation?.reveal?.(hostElement);
             if (selected().kind !== 'project' || selected().project_id !== options.project()) model.openProject(options.project());
             const ref = {task_id:id, project_id:project};
-            const shown = show(push, {sidebar:{id:'sidebar:'+id, tasks:[ref], href}});
+            const shown = show(push, {linkView, sidebar:{id:'sidebar:'+id, tasks:[ref], href}});
             const input = hostElement?.querySelector('[data-task-pane-slot]:not([hidden]) textarea[name=message]');
             (input?.mentionEditor || input)?.focus({preventScroll:true});
             return shown;
@@ -654,7 +654,7 @@
             const ref = event.state?.sidebarTask;
             if (ref && location.pathname === '/tasks/' + encodeURIComponent(ref.task_id) &&
                 params.get('project_id') === select.value && !hostElement?.closest('#settings-retained-workspace')) {
-                if (selectSidebar(ref.task_id, ref.project_id, location.href, false)) {
+                if (selectSidebar(ref.task_id, ref.project_id, location.href, false, ref.view)) {
                     event.stopImmediatePropagation();
                     return;
                 }

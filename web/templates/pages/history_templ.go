@@ -1202,11 +1202,12 @@ func limitFileTypes(fts []models.FileTypeCount, max int) []models.FileTypeCount 
 
 func openHistoryTaskDialog(taskID string) templ.ComponentScript {
 	return templ.ComponentScript{
-		Name: `__templ_openHistoryTaskDialog_be58`,
-		Function: `function __templ_openHistoryTaskDialog_be58(taskID){window.openVibelyNavigate('/tasks/' + taskID + '?tab=history', '/tasks/' + taskID)
+		Name: `__templ_openHistoryTaskDialog_e0a1`,
+		Function: `function __templ_openHistoryTaskDialog_e0a1(taskID){if (window.openVibelyTaskTabs?.openTaskLink?.('/tasks/' + taskID + '?tab=chat')) return;
+	window.openVibelyNavigate('/tasks/' + taskID + '?tab=history', '/tasks/' + taskID)
 }`,
-		Call:       templ.SafeScript(`__templ_openHistoryTaskDialog_be58`, taskID),
-		CallInline: templ.SafeScriptInline(`__templ_openHistoryTaskDialog_be58`, taskID),
+		Call:       templ.SafeScript(`__templ_openHistoryTaskDialog_e0a1`, taskID),
+		CallInline: templ.SafeScriptInline(`__templ_openHistoryTaskDialog_e0a1`, taskID),
 	}
 }
 

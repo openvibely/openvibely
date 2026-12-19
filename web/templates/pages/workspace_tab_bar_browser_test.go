@@ -505,6 +505,12 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 		var content templ.Component = templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
 			_, err := fmt.Fprint(w, `<div data-project-page>Project task board</div>`)
 			if err == nil && deletedSide == "project-visit" && r.URL.Path == "/tasks" {
+				if err := historyExecutionCard(models.HistoryExecution{ProjectID: "p1", Execution: models.Execution{TaskID: "third", Status: models.ExecCompleted}, TaskTitle: "Third"}, "p1").Render(ctx, w); err != nil {
+					return err
+				}
+				if err := upcomingTaskCard(models.UpcomingTask{Task: models.Task{ID: "third", ProjectID: "p1", Title: "Third", Category: models.CategoryActive}}, "p1").Render(ctx, w); err != nil {
+					return err
+				}
 				return components.SwarmDetails(models.Task{SwarmChildren: []models.Task{{
 					ID: "third", Title: "Third", ProjectID: "p1", Status: models.StatusCompleted, WorktreeBranch: "worker",
 				}}}).Render(ctx, w)
@@ -770,6 +776,20 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.waitFor("leave restored Chat", tab, "true")
 			b.click(`[data-task-list-row=third]`)
 			b.waitFor("sidebar remembers Chat after Back", `String(editor.offsetWidth>0 && editor.value==='helloworld!?')`, "true")
+			// A bare sidebar URL must restore the view of that visit, even after a later diff link.
+			b.click(`[data-task-list-row=left]`)
+			b.waitFor("intermediate task", tab, "true")
+			b.evaluate(`openVibelyNavigate('/tasks/third?tab=changes&project_id=p1');'diff'`)
+			b.waitFor("later visit to Changes", `String(sidebarController.changesView.offsetWidth>0)`, "true")
+			b.evaluate(`history.back();'back'`)
+			b.waitFor("Back through intermediate task", tab, "true")
+			b.evaluate(`history.back();'back'`)
+			b.waitFor("original visit", `String(location.pathname==='/tasks/third' && !!sidebarRoot.offsetWidth)`, "true")
+			require.Equal(t, "true", b.evaluate(`String(editor.offsetWidth>0)`))
+			b.evaluate(`history.forward();'forward'`)
+			b.waitFor("Forward through intermediate task", tab, "true")
+			b.evaluate(`history.forward();'forward'`)
+			b.waitFor("Forward restores diff", `String(sidebarController.changesView.offsetWidth>0)`, "true")
 			// Both child links must reuse the same pane, even when Logs switches from Changes to Chat.
 			openChildLink := func(view string) {
 				b.click(`a[data-nav-base="/tasks"]`)
@@ -792,6 +812,25 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.waitFor("selected tab demoted behind pinned sibling", `String(!!pinnedRoot?.offsetWidth && !openVibelyTaskTabs.hasTask('third') && !!editor.closest('[data-retained-thread]'))`, "true")
 			b.click(`[data-task-list-row=third]`)
 			b.waitFor("selected close kept original draft", `String(editor.offsetWidth>0 && editor.value==='helloworld!?X')`, "true")
+			draft := "helloworld!?X"
+			for _, card := range []string{`[onclick*="openHistoryTaskDialog"]`, `[data-upcoming-task-id=third]`} {
+				b.click(`a[data-nav-base="/tasks"]`)
+				b.waitFor("cards rendered", `String(!!document.querySelector('[data-project-page]') && !document.querySelector('.htmx-settling'))`, "true")
+				b.click(card)
+				b.waitFor("card opened", `String(location.pathname==='/tasks/third' && !document.querySelector('.htmx-settling'))`, "true")
+				require.Equal(t, "true", b.evaluate(`String(editor.offsetWidth>0 && taskWorkspaceFor(sidebarRoot)===sidebarController)`), card)
+				if strings.Contains(card, "upcoming") {
+					require.Equal(t, "true", b.evaluate(`String(sidebarController.isPanelOpen())`))
+				}
+				b.evaluate(`editor.focus();editor.setSelectionRange(100,100);'edit'`)
+				b.typeText("!")
+				draft += "!"
+				b.click(`[data-task-list-row=left]`)
+				b.waitFor("leave card task", tab, "true")
+				b.click(`[data-task-list-row=third]`)
+				b.waitFor("return to card draft", `String(editor.offsetWidth>0)`, "true")
+				require.Equal(t, draft, b.evaluate(`editor.value`))
+			}
 			b.click(`[data-task-list-row=left]`)
 			b.waitFor("unpinned draft inactive", `String(!!editor.closest('[data-retained-thread]'))`, "true")
 			b.evaluate(`const now=Date.now;try {Date.now=()=>now()+31*60000;openVibelyTaskTabs.activate(openVibelyTaskTabs.snapshot().selected,'left')}finally{Date.now=now};'expire'`)
