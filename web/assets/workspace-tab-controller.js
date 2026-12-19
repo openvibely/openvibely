@@ -137,14 +137,15 @@
             paneViews.set(viewKey(ref), view);
             try { sessionStorage.setItem(viewKey(ref), view); } catch (_) {}
         }
+        function rememberSidebarView(root, tab) {
+            if (!sidebarID || sidebarID !== root.dataset.taskId || !hostElement?.contains(root) || !viewNames.has(tab)) return;
+            rememberView(host.reference(sidebarID), tab);
+            return true;
+        }
         document.addEventListener('task-pane-history', event => {
             const entry = selected(), root = event.detail.root;
             if (!hostElement?.contains(root) || !viewNames.has(event.detail.tab)) return;
-            if (sidebarID && sidebarID === root.dataset.taskId) {
-                // Keep the pane view current while ordinary page history owns the URL.
-                rememberView(host.reference(sidebarID), event.detail.tab);
-                return;
-            }
+            if (rememberSidebarView(root, event.detail.tab)) return;
             if (!entry.tasks?.some(ref => ref.task_id === root.dataset.taskId)) return;
             event.preventDefault();
             if (restoring) return;
@@ -804,7 +805,7 @@
             return true;
         }
         const api = {
-            moveTask, setTaskTitle, openSidebar, openTaskLink,
+            moveTask, setTaskTitle, openSidebar, openTaskLink, rememberSidebarView,
             ownsPane: id => !!host?.reference(id),
             clearInactive() { host?.clearInactive(); },
             hasTask: id => !!model.owner(id),

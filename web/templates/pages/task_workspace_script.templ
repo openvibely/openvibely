@@ -169,6 +169,7 @@ templ TaskWorkspaceScript() {
             }
 			else if (panelOpenKey && read(panelOpenKey) === 'true') openPanel(selected, false, false);
 			else closePanel(false, false);
+			return tab;
 		}
 		// Last visited spans project pages and tabs. Previous/next use the current project's breadcrumb order.
 		var pane = root.closest('[data-task-pane-group]');
@@ -734,7 +735,11 @@ templ TaskWorkspaceScript() {
                 return root.isConnected && url.pathname === '/tasks/' + taskID &&
                     (!url.searchParams.has('project_id') || url.searchParams.get('project_id') === root.dataset.projectId);
             },
-            show: applyURL
+            show: function(url) {
+                const tab = applyURL(url);
+                // Back and Forward apply the view without pushing another history entry.
+                window.openVibelyTaskTabs?.rememberSidebarView?.(root, tab);
+            }
         });
 		on(panel, 'click', function(event) { var tab = event.target.closest('[role="tab"]'); if (tab) selectTab(tab.dataset.tab, true); });
 		on(panel, 'keydown', function(event) {
