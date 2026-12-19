@@ -186,10 +186,10 @@ templ ScheduleCalendarScript() {
    return selectedCards().filter(function(card) {
     if (projectPaused(card)) return false;
     var paused = card.dataset.scheduleEnabled === 'false';
-    if (action === 'pause') return !state.paused && !paused;
-    if (action === 'resume') return !state.paused && paused;
-    if (action === 'skip') return !state.paused && !paused && card.dataset.skipStatus !== 'full';
-    return !state.paused && !paused && card.dataset.skipStatus !== 'none';
+    if (action === 'pause') return !paused;
+    if (action === 'resume') return paused;
+    if (action === 'skip') return !paused && card.dataset.skipStatus !== 'full';
+    return !paused && card.dataset.skipStatus !== 'none';
    });
   }
   function dateIntervalEligible(run, action) {
