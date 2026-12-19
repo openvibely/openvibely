@@ -375,10 +375,11 @@
             invalidateDrag(data.task_id, owner?.id);
             try { sessionStorage.setItem('workspace-deleted-tasks', JSON.stringify([...deletedTasks])); } catch (_) {}
             if (!owner) {
+                const fromSchedule = host?.origin(data.task_id)?.get('from') === 'schedule';
                 host?.discard(data.task_id);
                 if (data.task_id === sidebarID) {
                     sidebarID = null;
-                    const path = '/tasks?project_id=' + encodeURIComponent(select.value);
+                    const path = (fromSchedule ? '/schedule' : '/tasks') + '?project_id=' + encodeURIComponent(select.value);
                     if (!window.openVibelyNavigationSelectionURL?.() && !window.workspaceNavigation?.updateRetainedURL?.(hostElement, path)) returnToPage(path);
                     return true;
                 }

@@ -189,6 +189,12 @@ func TestBrowserFunctional_WorkspaceTabKeyboardClose(t *testing.T) {
 	}
 }
 
+func TestBrowserFunctional_WorkspaceTabSidebarDeletion(t *testing.T) {
+	for _, origin := range []string{"schedule", "tasks"} {
+		t.Run(origin, func(t *testing.T) { runWorkspaceTabBar(t, "sidebar-delete-"+origin) })
+	}
+}
+
 func TestBrowserFunctional_WorkspaceTabDeletion(t *testing.T) {
 	for _, side := range []string{"left", "right", "hidden", "history-project", "drag-tab", "drag-row", "drag-target"} {
 		t.Run(side, func(t *testing.T) { runWorkspaceTabBar(t, side) })
@@ -334,6 +340,7 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	remoteID, remoteProject := "r-bbbbbbbbbbbbbbbb-"+moving.ID, "r-bbbbbbbbbbbbbbbb-"+moving.ProjectID
 	projects := []models.Project{{ID: "p1", Name: "Project one"}, {ID: "p2", Name: "Project two"}}
 	pinned := []string{"p1", "p2"}
+	sidebarDeletion := strings.HasPrefix(deletedSide, "sidebar-delete-")
 	sidebarHandoff := strings.HasPrefix(deletedSide, "sidebar-handoff")
 	var catalogReady bool
 	if sidebarHandoff {
@@ -635,7 +642,7 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			content = AlertsContent([]models.AlertSummary{{ID: "linked", ProjectID: "p1", TaskID: &id, Title: "Follow up", Type: models.AlertTaskNeedsFollowup, Severity: models.SeverityWarning}}, "p1", 1)
 		} else if r.URL.Path == "/themes" {
 			content = ThemesContent(nil)
-		} else if r.URL.Path != "/tasks" && r.URL.Path != "/analytics" && r.URL.Path != "/" {
+		} else if r.URL.Path != "/schedule" && r.URL.Path != "/tasks" && r.URL.Path != "/analytics" && r.URL.Path != "/" {
 			w.WriteHeader(204)
 			return
 		}
@@ -658,6 +665,21 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	runComposerFocusCDP(t, chrome, server.URL+startURL, "workspace-tab-bar", func(b *composerFocusCDP) {
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1800, "height": 1000, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.waitFor("sidebar and typed strip ready", `String(!!window.openVibelyTaskTabs && document.querySelectorAll('[data-task-list-row]').length===3)`, "true")
+		if sidebarDeletion {
+			b.click(`[data-task-list-row=left]`)
+			b.waitFor("sidebar task", `String(!!document.querySelector('[data-task-pane-slot=left] [data-task-pane]'))`, "true")
+			// Reuse the mounted pane, so the current origin must win over its initial URL.
+			b.evaluate(`openVibelyNavigate('/tasks/left?tab=chat&from=schedule&project_id=p1');'schedule'`)
+			b.waitFor("schedule origin", `String(location.search.includes('from=schedule'))`, "true")
+			if deletedSide == "sidebar-delete-tasks" {
+				b.click(`[data-task-list-row=left]`)
+				b.waitFor("sidebar origin", `String(location.search.includes('from=tasks'))`, "true")
+			}
+			b.evaluate(`taskPaneElement(document.querySelector('[data-task-pane][data-task-id=left]'),'delete-task-confirm-button').click();'delete'`)
+			b.waitFor("return to list", `String(!!document.querySelector('[data-project-page]') && location.pathname !== '/tasks/left')`, "true")
+			require.Equal(t, "/"+strings.TrimPrefix(deletedSide, "sidebar-delete-")+"?project_id=p1", b.evaluate(`location.pathname+location.search`))
+			return
+		}
 		if deletedSide == "panel-retry" {
 			b.click(`[data-task-list-row=left]`)
 			b.waitFor("goal panel", `String(!!document.querySelector('[data-task-pane-slot=left] [id^=task-goal-panel]'))`, "true")
@@ -2454,7 +2476,7 @@ lastVisited(movedInput);'previous task'`)
 		}
 		return
 	}
-	if deletedSide == "evicted-pane" || deletedSide == "project-visit" || deletedSide == "single-sidebar" || sidebarHandoff || deletedSide == "panel-retry" || shortcutDuringSwitch || strings.HasPrefix(deletedSide, "delayed-title") || deletedSide == "new-task-drop" || deletedSide == "last-visited" || deletedSide == "navigation" || strings.HasPrefix(deletedSide, "settings-") {
+	if deletedSide == "evicted-pane" || deletedSide == "project-visit" || deletedSide == "single-sidebar" || sidebarHandoff || sidebarDeletion || deletedSide == "panel-retry" || shortcutDuringSwitch || strings.HasPrefix(deletedSide, "delayed-title") || deletedSide == "new-task-drop" || deletedSide == "last-visited" || deletedSide == "navigation" || strings.HasPrefix(deletedSide, "settings-") {
 		return
 	}
 	if deletedSide == "handoff" || external {
