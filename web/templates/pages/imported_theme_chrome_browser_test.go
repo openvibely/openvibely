@@ -194,7 +194,7 @@ func TestBrowserFunctional_ImportedThemeStylesTitlebarMenusAndSchedulePickers(t 
 		browser.evaluate(`window.openVibelyThemes.apply('vscode-kimbie-dark');'ok'`)
 		checks := []struct{ label, selector, property, value string }{
 			{"title bar uses default frame color", "#desktop-project-titlebar", "backgroundColor", "var(--surface-default-frame)"},
-			{"selected project tab matches content", ".desktop-project-tab[data-selected=\"true\"]", "backgroundColor", "var(--ov-content-bg)"},
+			{"selected project tab matches task selection", ".desktop-project-tab[data-selected=\"true\"]", "backgroundColor", "var(--shell-row-selected)"},
 			{"selected project tab text", ".desktop-project-tab [aria-selected=\"true\"]", "color", "var(--ov-text)"},
 			{"unselected project tab text", ".desktop-project-tab:not([data-selected=\"true\"]) [role=\"tab\"]", "color", "var(--ov-text-muted)"},
 			{"task column matches title bar", "#fixture-column", "backgroundColor", "var(--shell-chrome)"},
