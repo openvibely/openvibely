@@ -612,6 +612,8 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
                     if(url.pathname==='/tasks/third' && url.searchParams.has('task_pane')){
                         url.searchParams.set('updated','1');
                         if(window.updateChain) url.searchParams.set('chain','1');
+                        window.paneRequests=(window.paneRequests||0)+1;
+                        window.paneSignal=options.signal;
                         return new Promise(resolve=>window.resumePane=()=>resolve(realFetch(url,options)));
                     }
                     return realFetch(input,options);
@@ -626,6 +628,13 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.evaluate(`rebuilt.focus();rebuilt.setSelectionRange(5,5);'edit'`)
 			b.typeText("!")
 			require.Equal(t, "Original goal", b.evaluate(`window.goalButton=()=>thirdPane().querySelector('[data-detail-editor=goal]');goalButton().dataset.value`))
+			// Leaving during the refresh cancels it. Returning must retry in place.
+			b.click(`[data-workspace-tab="task:left"]`)
+			require.Equal(t, "true", b.evaluate(`resumePane();delete window.resumePane;String(paneSignal.aborted)`))
+			b.click(`[data-task-list-row=third]`)
+			b.waitFor("rebuilt editor returns", `String(!!rebuilt.offsetWidth)`, "true")
+			require.Equal(t, "2", b.evaluate(`String(paneRequests)`))
+			require.Equal(t, "draft!", b.evaluate(`rebuilt.value`))
 			b.evaluate(`window.originalChain=thirdPane().querySelector('[data-workspace-role=task-chain-panel]');
                 thirdPane().querySelector('[data-schedule-open]').click();'open'`)
 			b.waitFor("schedule editor open", `String(!!thirdPane().querySelector('[data-task-schedule-panel] dialog[open]'))`, "true")
@@ -641,6 +650,10 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.evaluate(`scheduleEditor.close();'close'`)
 			b.waitFor("new schedule after closing editor", `String(!!thirdPane().querySelector('[data-task-schedule-panel] [aria-label="Schedule enabled"]'))`, "true")
 			require.Equal(t, "true", b.evaluate(`String(rebuilt.offsetWidth>0 && rebuilt.value==='draft!' && window._taskThreadDrafts['task-thread-draft-third']==='draft!')`))
+			b.click(`[data-workspace-tab="task:left"]`)
+			b.click(`[data-task-list-row=third]`)
+			b.waitFor("refreshed pane returns", `String(!!rebuilt.offsetWidth)`, "true")
+			require.Equal(t, "2", b.evaluate(`String(paneRequests)`))
 			b.click(`[data-workspace-tab="task:left"]`)
 			// A panel-only change must apply even when the transcript revision stays the same.
 			b.evaluate(`clearRenderedThreads();delete window.resumePane;window.updateChain=true;'evict'`)
