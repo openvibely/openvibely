@@ -458,17 +458,6 @@ func TestRemoteAutomationActions(t *testing.T) {
 	require.NotNil(t, saved.Definition)
 	require.Equal(t, "Nightly", saved.Definition.Automation.Name)
 
-	setting := automationRemoteTasksArgs{ProjectID: e.project.ID, AutomationID: saved.Definition.Automation.ID}
-	for _, enabled := range []bool{true, false} {
-		setting.Write, setting.Enabled = true, enabled
-		_, res = runAction[bool](t, e.h, e.ctx, "automation.remote_tasks", setting)
-		requireOK(t, res)
-		setting.Write = false
-		got, res := runAction[bool](t, e.h, e.ctx, "automation.remote_tasks", setting)
-		requireOK(t, res)
-		require.Equal(t, enabled, got)
-	}
-
 	_, res = runAction[*models.AutomationDraftResult](t, e.h, e.ctx, "automation.describe", automationDescriptionArgs{ProjectID: e.project.ID, Description: "every night"})
 	require.Contains(t, res.Error, "unavailable", "describing needs a model-backed draft service")
 	_, res = runAction[struct{}](t, e.h, e.ctx, "automation.refresh", automationMutationArgs{ProjectID: e.project.ID, AutomationID: saved.Definition.Automation.ID})

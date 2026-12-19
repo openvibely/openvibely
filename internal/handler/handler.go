@@ -939,7 +939,6 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.GET("/automations/:automationId/builder", h.EditAutomationBuilder)
 	e.POST("/automations/:automationId/builder", h.EditAutomationBuilder)
 	e.POST("/automations/:automationId/run-now", h.RunAutomationNow)
-	e.POST("/automations/:automationId/remote-tasks", h.SetAutomationRemoteTasks)
 	e.POST("/automations/:automationId/pause", h.PauseAutomation)
 	e.POST("/automations/:automationId/resume", h.ResumeAutomation)
 	e.POST("/automations/:automationId/refresh-external", h.RefreshAutomationExternalState)

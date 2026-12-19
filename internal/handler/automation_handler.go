@@ -184,7 +184,6 @@ func (h *Handler) GetAutomationLive(c echo.Context) error {
 			graph.Nodes[i].ModelLabel = labels[id]
 		}
 	}
-	graph.RemoteTasksEnabled = h.automationRemoteTasksSetting(ctx, projectID, graph.Automation.ID)
 	h.automationLiveViewTracker.MarkViewed(projectID, graph.Automation.ID)
 	deleteAvailable := true
 	currentTemplateRevision := service.CurrentAutomationTemplateRevision(graph.Version.AdapterKey)

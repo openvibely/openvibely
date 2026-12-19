@@ -160,50 +160,31 @@ func TestPeerTaskTools(t *testing.T) {
 		require.Contains(t, invoke("execute_tasks", `{"task_id":"`+targetID+`"}`), "[TASK_ID:"+targetID+"]")
 		require.Contains(t, invoke("edit_task", `{"id":"`+here.ID+`","title":"Local edit"}`), here.ID)
 	})
-	t.Run("automation stays local", func(t *testing.T) {
-		auto := service.WithAutomationContext(ctx, models.AutomationContext{ProjectID: local.ID, OriginTask: true})
+	t.Run("automation can use authorized project copies", func(t *testing.T) {
+		ac := models.AutomationContext{ProjectID: local.ID, Bindings: []models.AutomationBinding{{AutomationID: "auto-a"}}}
+		auto := service.WithAutomationContext(ctx, ac)
 		rt := h.llmSvc.TaskActionRuntimeTools(auto, *here)
 		output, handled, failed, err := rt.Executor(auto, "list_tasks", json.RawMessage(`{}`))
 		require.NoError(t, err)
 		require.True(t, handled && !failed)
 		require.Contains(t, output, here.ID)
-		require.NotContains(t, output, id)
-		_, handled, failed, err = rt.Executor(auto, "view_task_thread", json.RawMessage(`{"task_id":"`+id+`"}`))
-		require.Error(t, err)
-		require.True(t, handled && failed)
-	})
-	t.Run("automation remote access follows the saved setting", func(t *testing.T) {
-		binding := models.AutomationBinding{AutomationID: "auto-a"}
-		ac := models.AutomationContext{ProjectID: local.ID, Bindings: []models.AutomationBinding{binding}}
-		auto := service.WithAutomationContext(ctx, ac)
-		rt := h.llmSvc.TaskActionRuntimeTools(auto, *here)
+		require.Contains(t, output, id)
+		require.NotContains(t, output, unrelated.Title)
+		thread, _, _, err := rt.Executor(auto, "view_task_thread", json.RawMessage(`{"task_id":"`+id+`"}`))
+		require.NoError(t, err)
+		require.Contains(t, thread, "Remote conversation text")
+
 		follow := h.chatActionHandlers(streamingResponseParams{ProjectID: local.ID, TaskID: here.ID, IsTaskFollowup: true, AutomationContext: &ac}, nil, models.ChatModeOrchestrate, chatcontrol.SurfaceWeb)
-		key := automationRemoteTasksKey(local.ID, binding.AutomationID)
-		for _, state := range []string{"", "true", "false"} {
-			if state != "" {
-				require.NoError(t, h.settingsRepo.Set(ctx, key, state))
-			}
-			output, handled, failed, err := rt.Executor(auto, "list_tasks", json.RawMessage(`{}`))
-			require.NoError(t, err)
-			require.True(t, handled && !failed)
-			require.Contains(t, output, here.ID)
-			input := json.RawMessage(`{"task_id":"` + id + `"}`)
-			thread, _, _, readErr := rt.Executor(auto, "view_task_thread", input)
-			swarm, swarmErr := follow["view_swarm"](auto, input)
-			if state == "true" {
-				require.Contains(t, output, id)
-				require.NoError(t, readErr)
-				require.Contains(t, thread, "Remote conversation text")
-				require.NoError(t, swarmErr)
-				require.Contains(t, swarm, id)
-				mixed := models.AutomationContext{ProjectID: local.ID, Bindings: []models.AutomationBinding{binding, {AutomationID: "auto-b"}}}
-				require.False(t, h.canUsePeerTasks(auto, local.ID, &mixed))
-			} else {
-				require.NotContains(t, output, id)
-				require.Error(t, readErr)
-				require.Error(t, swarmErr)
-			}
+		target := createTask(t, owner, peer.ID, "Automation target", backlog)
+		edit := func(taskID string) error {
+			_, err := follow["edit_task"](auto, json.RawMessage(`{"id":"`+taskID+`","title":"Edited by automation"}`))
+			return err
 		}
+		require.Error(t, edit(wrong))
+		require.NoError(t, edit(remoteid.ID(sid, target.ID)))
+		updated, err := owner.taskRepo.GetByID(ctx, target.ID)
+		require.NoError(t, err)
+		require.Equal(t, "Edited by automation", updated.Title)
 	})
 	running := createTask(t, owner, peer.ID, "Running remote", func(task *models.Task) { task.Status = models.StatusRunning; task.AgentID = &model.ID })
 	createExec(t, owner, running.ID, model.ID, func(x *models.Execution) { x.Status = models.ExecRunning; x.IsFollowup = true })
