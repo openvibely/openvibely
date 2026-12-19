@@ -160,9 +160,39 @@
         });
     }
 
+    // Hidden transcripts and inert frames don't receive wheel events. Match
+    // the painted bounds and carry input with this navigation, never the cache.
+    function bufferPreviewScroll(viewport, state, host = document) {
+        function wheel(event) {
+            if (event.defaultPrevented || event.target.closest?.('dialog,[role=dialog]') || event.ctrlKey || event.metaKey || event.shiftKey ||
+                !event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+            const box = viewport.getBoundingClientRect();
+            if (!box.height || event.clientX < box.left || event.clientX >= box.right ||
+                event.clientY < box.top || event.clientY >= box.bottom) return;
+            event.preventDefault();
+            const unit = event.deltaMode === 1 ? (parseFloat(getComputedStyle(viewport).lineHeight) || 16) :
+                event.deltaMode === 2 ? box.height : 1;
+            state.scrollDelta = (state.scrollDelta || 0) + event.deltaY * unit;
+        }
+        host.addEventListener('wheel', wheel, {capture:true, passive:false});
+        return () => host.removeEventListener('wheel', wheel, true);
+    }
+    function applyPreviewScroll(messages, state, fromBottom = null) {
+        let deltaY = state.scrollDelta || 0;
+        if (fromBottom !== null) deltaY += messages.scrollHeight - messages.clientHeight - messages.scrollTop - fromBottom;
+        if (!deltaY || !messages?.isConnected) return;
+        state.scrollDelta = 0;
+        state.scrolledPreview = true;
+        // Let the live scroll tracker and earlier-message loader see the gesture.
+        // Synthetic wheel events don't perform the browser's default scroll.
+        messages.dispatchEvent(new WheelEvent('wheel', {deltaY}));
+        messages.scrollTop += deltaY;
+        window.resolveScrollTracker?.('scrollTracker_' + messages.id, messages)?.flushPendingScrollIntent();
+    }
+
     // Hold only the already-mounted view during hydration of a changed snapshot.
     // This is a visual handoff, never a source of conversation or streaming state.
-    function holdRefreshPreview(messages, xhr, snapshot, mounted = false, slot = null) {
+    function holdRefreshPreview(messages, xhr, snapshot, mounted = false, slot = null, scroll = pending) {
         if (slot) refreshPreviews.get(slot)?.();
         else clearRefreshPreview();
         if (!messages?.clientHeight || (!snapshot && !messages.checkVisibility?.({visibilityProperty: true}))) return;
@@ -256,7 +286,13 @@
         handoffStyle.textContent = '[data-thread-transcript-handoff] { opacity: 0 !important; } [data-thread-rail-handoff] > [data-prompt-navigation] { visibility: hidden; }';
         preview.appendChild(handoffStyle);
         messages.setAttribute('data-thread-transcript-handoff', '');
+        // A server refresh can remeasure virtual rows after the cached page
+        // has accepted the scroll. Carry the current offset across that swap.
+        const fromBottom = !snapshot && scroll.scrolledPreview ?
+            messages.scrollHeight - messages.clientHeight - messages.scrollTop : null;
+        const stopScroll = bufferPreviewScroll(preview, scroll);
         const cleanup = () => {
+            stopScroll();
             observer?.disconnect();
             clearTimeout(timer);
             preview.remove();
@@ -268,6 +304,10 @@
             cancelAnimationFrame(handoffFrame);
             document.removeEventListener('htmx:afterSwap', swapped, true);
             refreshPreviews.delete(slot);
+        };
+        const reveal = () => {
+            cleanup();
+            applyPreviewScroll(replacementTranscript, scroll, fromBottom);
         };
         const swapped = event => {
             if (event.detail.xhr !== xhr || event.detail.target?.id !== 'main-content') return;
@@ -283,11 +323,14 @@
             const ready = () => {
                 if (!next?.isConnected) { cleanup(); return; }
                 if (!next.hasAttribute('data-transcript-hydrating') && handoffFrame === null) {
-                    if (snapshot && !railPreview) { cleanup(); return; }
+                    // Let virtual rows settle at the intended reading position
+                    // before the rail frames and final adjustment.
+                    if (fromBottom !== null) next.scrollTop = next.scrollHeight - next.clientHeight - fromBottom;
+                    if (snapshot && !railPreview) { reveal(); return; }
                     // The rail schedules positioning after the hydration mutation.
                     // Let that frame finish before removing the visual handoff.
                     handoffFrame = requestAnimationFrame(() => {
-                        handoffFrame = requestAnimationFrame(cleanup);
+                        handoffFrame = requestAnimationFrame(reveal);
                     });
                 }
             };
@@ -306,9 +349,8 @@
     }
     window.addEventListener('pagehide', () => clearRefreshPreview());
     window.addEventListener('resize', () => clearRefreshPreview());
-    // If the reader interacts during hydration, yield to the live page rather
-    // than leaving a static view over a moving or hidden viewport.
-    ['pointerdown', 'wheel', 'keydown'].forEach(type => {
+    // Clicks and keys still need immediate access to the live controls.
+    ['pointerdown', 'keydown'].forEach(type => {
         document.addEventListener(type, () => clearRefreshPreview(), {capture: true, passive: true});
     });
 
@@ -502,7 +544,7 @@
         entries.set(id, {threadKey, preview, html: '', sources: [], time: Date.now(), bytes: preview.bytes});
         forgetExpired();
     }
-    function mountFrame(slot, snapshot) {
+    function mountFrame(slot, snapshot, scroll) {
         // A second shortcut can tear down this pane before its fetch finishes.
         // Keep the saved frame intact until we can capture a replacement.
         const frame = snapshot.frame.cloneNode(true);
@@ -527,6 +569,13 @@
             frame.appendChild(nav);
         }
         slot.replaceChildren(frame);
+        const stopScroll = bufferPreviewScroll(preview, scroll, slot);
+        const observer = new MutationObserver(() => {
+            if (frame.parentElement === slot) return;
+            observer.disconnect();
+            stopScroll();
+        });
+        observer.observe(slot, {childList:true});
         if (ticks) ticks.scrollTop = rail.scrollTop;
         return frame;
     }
@@ -541,15 +590,17 @@
         if (!snapshot) return;
         const bounds = slot.getBoundingClientRect();
         if (Math.abs(bounds.width - snapshot.slotWidth) > 1 || window.innerHeight !== snapshot.windowHeight) return;
-        mountFrame(slot, snapshot);
+        const scroll = {};
+        mountFrame(slot, snapshot, scroll);
         return {
             paint: previewPaint(),
             discard() { if (entries.get(id) === entry) entries.delete(id); },
             handoff() {
-                const messages = slot.querySelector('[data-chat-transcript][data-transcript-hydrating]');
-                if (messages && !slot.hidden) {
-                    holdRefreshPreview(messages, null, snapshot, true, slot);
-                }
+                const messages = slot.querySelector('[data-chat-transcript]');
+                if (!messages || slot.hidden) return;
+                if (messages.hasAttribute('data-transcript-hydrating') &&
+                    holdRefreshPreview(messages, null, snapshot, true, slot, scroll)) return;
+                applyPreviewScroll(messages, scroll);
             }
         };
     };
@@ -751,11 +802,12 @@
         restoringEntry = entry;
         try {
             htmx.swap(main, entry.html, { swapStyle: 'innerHTML', settleDelay: 0 }, { eventInfo: preview });
-            const messages = transcript(main)?.querySelector('[data-chat-transcript][data-transcript-hydrating]');
-            if (entry.preview && messages) {
+            const messages = transcript(main)?.querySelector('[data-chat-transcript]');
+            if (entry.preview && messages?.hasAttribute('data-transcript-hydrating')) {
                 pending.preview = entry.preview;
                 if (holdRefreshPreview(messages, detail.xhr, entry.preview, true)) return previewPaint();
             }
+            if (pending?.scrollDelta) applyPreviewScroll(messages, pending);
         } finally {
             restoringEntry = null;
         }
@@ -820,7 +872,7 @@
             if (!main.querySelector(':scope > [data-task-pane-preview]')) {
                 htmx.swap(main, '', { swapStyle: 'innerHTML', settleDelay: 0 }, { eventInfo: preview });
             }
-            const frame = mountFrame(main, snapshot);
+            const frame = mountFrame(main, snapshot, pending);
             const style = getComputedStyle(main);
             frame.style.marginLeft = '-' + style.paddingLeft;
             frame.style.marginRight = '-' + style.paddingRight;
@@ -1093,9 +1145,11 @@
             activeURL = pending?.url || location.pathname + location.search;
             if (pending?.stepFrame && pending.xhr === event.detail.xhr && !pending.superseded) {
                 const root = transcript(event.detail.target);
-                const messages = root?.querySelector('[data-chat-transcript][data-transcript-hydrating]');
+                const messages = root?.querySelector('[data-chat-transcript]');
                 if (messages && cache?.threadKey(root.dataset.projectId, root.dataset.taskId) === pending.threadKey) {
-                    holdRefreshPreview(messages, null, pending.stepFrame, true);
+                    if (!messages.hasAttribute('data-transcript-hydrating') || !holdRefreshPreview(messages, null, pending.stepFrame, true)) {
+                        applyPreviewScroll(messages, pending);
+                    }
                 }
             }
             // HTMX copies only selected beforeSwap fields into afterSwap detail.

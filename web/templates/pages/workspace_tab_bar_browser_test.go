@@ -515,6 +515,9 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			if deletedSide == "project-visit" || deletedSide == "split-sidebar" {
 				executions = []models.Execution{{ID: "exec-" + task.ID, TaskID: task.ID, Status: models.ExecCompleted, PromptSent: "Prompt", Output: "Answer for " + task.ID, StartedAt: time.Unix(1, 0)}}
 			}
+			if deletedSide == "split-sidebar" {
+				executions[0].Output = strings.Repeat("Long paragraph.\n\n", 60) + executions[0].Output
+			}
 			if deletedSide == "project-visit" && task.ID == "left" {
 				// Enough rows to virtualize the prompt above the visible answer.
 				executions[0].Output = strings.Repeat("Earlier answer.\n\n[Using tool: shell | echo example]\n[Tool shell done]\nresult\n[/Tool]\n", 60) + strings.Repeat("Long response paragraph.\n\n", 70) + executions[0].Output
@@ -696,6 +699,10 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
                 new MutationObserver(()=>{
                     for(const slot of document.querySelectorAll('[data-task-pane-slot]')){
                         const pane=slot.querySelector('[data-task-pane-preview]'), id=slot.dataset.taskPaneSlot;
+                        if(pane && id==='left' && !splitPreviews.left){
+                            const box=pane.querySelector('[data-pane-transcript]').getBoundingClientRect();
+                            document.elementFromPoint(box.left+50,box.top+80).dispatchEvent(new WheelEvent('wheel',{clientX:box.left+50,clientY:box.top+80,deltaY:-99,bubbles:true,cancelable:true}));
+                        }
                         if(slot.querySelector('.task-pane-loading'))splitPreviews.spinner=true;
                         if(pane && pane.inert && pane.innerText.includes('Answer for '+id) &&
                             pane.innerText.includes('37 files')===(id==='left') && pane.innerText.includes('Fast-forward')===(id==='left') &&
@@ -716,6 +723,10 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 						t.Fatalf("split previews: %s", got)
 					}
 					b.waitFor("split preview handoff", `String(!document.querySelector('[data-thread-refresh-preview],[data-task-pane-preview],[data-transcript-hydrating]'))`, "true")
+					require.Equal(t, "[99,0]", b.evaluate(`JSON.stringify(['left','right'].map(id=>{
+                        const m=document.querySelector('[data-task-pane-slot='+id+'] [data-chat-transcript]');
+                        return Math.round(m.scrollHeight-m.scrollTop-m.clientHeight);
+                    }))`))
 				}
 				b.evaluate(`document.querySelector('[data-close-project=p1]').click();'close project again'`)
 				b.waitFor("project closed again", `String(!document.querySelector('[data-project-tab=p1]'))`, "true")

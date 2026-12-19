@@ -265,6 +265,25 @@ func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string
    if(performance.now()>deadline)throw Error('Destination preview did not finish');
    await paint();
   }
+  // Scroll twice before the live transcript is ready. Keep the preview
+  // painted and transfer the total movement once, through the server refresh.
+  if(messages().id==='task-thread-messages'&&!` + earlierJS + `){
+   const returning=switchTo('one');
+   const until=performance.now()+4000;
+   while(!document.querySelector('[data-thread-cached-preview]')){
+    if(performance.now()>until)throw Error('Missing cached preview for scroll');
+    await new Promise(resolve=>setTimeout(resolve,2));
+   }
+   const preview=document.querySelector('[data-thread-cached-preview]');
+   const box=preview.getBoundingClientRect(),clientX=box.left+50,clientY=box.top+80;
+   for(const deltaY of [-60,-90]){
+    document.elementFromPoint(clientX,clientY).dispatchEvent(new WheelEvent('wheel',{clientX,clientY,bubbles:true,cancelable:true,deltaY}));
+    if(!preview.isConnected)throw Error('Scroll dropped the preview before hydration');
+   }
+   await returning;
+   const m=messages(),distance=m.scrollHeight-m.scrollTop-m.clientHeight;
+   if(Math.abs(distance-150)>3)throw Error('Unexpected scroll distance '+distance);
+  }
   return 'pass';
  } finally {stopped=true;window.renderVisibleChatRows=renderVisible;}
 })()`)

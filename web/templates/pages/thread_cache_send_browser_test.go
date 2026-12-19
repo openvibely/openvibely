@@ -204,10 +204,21 @@ func TestBrowserFunctional_CachedViewportSurvivesEarlyRefresh(t *testing.T) {
  assert(preview().querySelector('.ov-preview-mention')?.textContent==='One'&&!preview().querySelector('[data-task-mention]'),'missing mention styling or retained link');
  assert(preview().querySelector('.stream-tool-summary > svg.tool-status-done path'),'missing compaction check');
  assert(!preview().querySelector('[id],[onclick],[data-raw-content],input')&&!/private|closed body|Offscreen answer|source only/.test(preview().innerText),'preview retained offscreen or hidden data');
+ function scroll(deltaY){
+  const box=preview().getBoundingClientRect();
+  document.body.dispatchEvent(new WheelEvent('wheel',{clientX:box.left+10,clientY:box.top+10,deltaY,bubbles:true,cancelable:true}));
+  assert(preview()?.isConnected,'scroll removed pending preview');
+ }
+ scroll(-40);
  const first=messages();await returning;
  assert(messages()!==first && preview()?.innerText.includes('Visible answer'),'fast refresh cleared preview');
+ messages().style.cssText='height:120px;overflow:auto';
+ messages().firstElementChild.style.height='500px';
+ messages().scrollTop=300;
+ scroll(-30);
  messages().removeAttribute('data-transcript-hydrating');await Promise.resolve();
  assert(!preview() && messages().textContent.includes('Task a'),'stale preview survived reveal');
+ assert(messages().scrollTop===230,'lost or repeated scroll across early refresh: '+messages().scrollTop);
  const output=messages().firstElementChild;
  output.dataset.rawContent='big';output.textContent='x'.repeat(150000);
  await nav('b');assert(pages.get('/tasks/a')&&!pages.get('/tasks/a').preview,'oversized snapshot retained');
