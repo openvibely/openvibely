@@ -259,6 +259,8 @@
                 const cache = window.openVibelyThreadCache;
                 if (cache?.pages.has(key)) cache.sweep();
                 const cached = cache?.pages.get(key);
+                // Retry incomplete refreshes on the next visit, keeping the editor mounted.
+                pane.refreshPending = pane.loaded || !!cached;
                 let reconcilePanels;
                 try {
                     if (pane.loaded) {
@@ -320,6 +322,7 @@
                         // Reconcile in place so the refresh never replaces edits made during the fetch.
                         window.reconcileTaskThreadState?.(pane.ref.task_id);
                     }
+                    pane.refreshPending = false;
                 } catch (error) {
                     if (disposed || request.signal.aborted || !pane.element.isConnected) return;
                     cache?.pages.delete(key);
@@ -339,7 +342,6 @@
                 } finally {
                     if (pane.request === request) {
                         pane.element.removeAttribute('aria-busy');
-                        // Only interrupted loads should be retried on the next selection.
                         if (pane.loaded && !request.signal.aborted) pane.request = null;
                     }
                 }
@@ -446,7 +448,8 @@
                             pane.parked = null;
                             window.initPromptNavigation?.(pane.element);
                         }
-                        if (pane.request?.signal.aborted || (!pane.loaded && !pane.request)) {
+                        const resumeRefresh = pane.refreshPending && !pane.live;
+                        if (pane.request?.signal.aborted || (!pane.request && (!pane.loaded || resumeRefresh))) {
                             load(pane);
                         }
                         setPaneHidden(pane, false);
