@@ -193,6 +193,10 @@ func TestRemoteOpenTaskPanelChanges(t *testing.T) {
 	require.NoError(t, readErr)
 	require.Equal(t, models.TaskTag("live"), saved.Tag)
 	client.ui(t, liveCommand{ID: "ui-2", Mode: "presence", ProjectID: projectID, Fields: url.Values{"task_id": {taskID}}}, 200)
+	client.ui(t, liveCommand{ID: "ui-3", Mode: "property", TaskID: taskID, ProjectID: projectID, Fields: url.Values{"field": {"merge_target_branch"}, "value": {"release"}}}, 200)
+	saved, readErr = owner.taskRepo.GetByID(ctx, task.ID)
+	require.NoError(t, readErr)
+	require.Equal(t, "release", saved.MergeTargetBranch)
 	client.send(t, liveCommand{Op: "live", ID: "project", ProjectID: projectID, TaskState: true})
 	client.next(t, "project", "subscribed")
 	check := func(event events.TaskEventType, mode, expected string) {

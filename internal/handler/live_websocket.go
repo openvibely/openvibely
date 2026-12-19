@@ -544,7 +544,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 		writeFrame(liveFrame{Event: "servers_changed", Data: data})
 	}
 	catalogChanged, catalogRevision := h.providerCatalogWatch()
-	writeFrame(liveFrame{Event: "ready", Data: map[string]string{"ui_commands": "1", "git_actions": "1", "execution_discovery": "1", "execution_inputs": "1", "task_catalog": "1", "chat_snapshots": "1", "task_questions": "1", "version": h.buildIdentity.Version, "machine_type": machinetype.Local(), "provider_catalog_revision": catalogRevision}})
+	writeFrame(liveFrame{Event: "ready", Data: map[string]string{"ui_commands": "1", "git_properties": "1", "git_actions": "1", "execution_discovery": "1", "execution_inputs": "1", "task_catalog": "1", "chat_snapshots": "1", "task_questions": "1", "version": h.buildIdentity.Version, "machine_type": machinetype.Local(), "provider_catalog_revision": catalogRevision}})
 	for {
 		select {
 		case <-ctx.Done():

@@ -337,7 +337,8 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
  window.fetch=async()=>new Response(JSON.stringify({message:'Editor access required'}),{status:403,headers:{'X-OpenVibely-Permission-Denied':'true'}});window.showToast=m=>toasts.push(m);
  const row=document.querySelector('[data-detail-property="git_auto_action"]'),value=row.dataset.value;row.click();
  const option=document.querySelector('[data-options="git_auto_action"] [data-value="merge"]');option.click();
- for(let i=0;i<100&&option.disabled;i++)await new Promise(r=>setTimeout(r,10));
+ if(row.dataset.value!=='merge'||option.disabled||document.querySelector('#task-property-picker').matches(':popover-open'))return 'selection was not immediate';
+ for(let i=0;i<150&&row.dataset.value!==value;i++)await new Promise(r=>setTimeout(r,10));
  if(row.dataset.value!==value)return 'action changed';
  document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
  document.querySelector('[data-detail-editor="prompt"]').click();const dialog=document.getElementById('task-detail-text-editor');dialog.querySelector('textarea').value='Keep draft';dialog.querySelector('[type="submit"]').click();
@@ -350,6 +351,9 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		for _, action := range []string{"merge", "off"} {
 			b.evaluate(`document.querySelector('[data-detail-property="git_auto_action"]').click();document.querySelector('[data-options="git_auto_action"] [data-value="` + action + `"]').click();'select'`)
 			b.waitFor("git action saved", `document.querySelector('[data-detail-property="git_auto_action"]').dataset.value`, action)
+			for deadline := time.Now().Add(3 * time.Second); autoMerge.Load() != (action == "merge") && time.Now().Before(deadline); {
+				time.Sleep(10 * time.Millisecond)
+			}
 			if autoMerge.Load() != (action == "merge") {
 				t.Fatal("Git action was not saved")
 			}
@@ -412,15 +416,17 @@ document.querySelector('[data-detail-property="merge_target_branch"]').click();'
 		b.click(`[data-custom-tag]`)
 		b.waitFor("saved custom tag", `document.querySelector('[data-detail-property="tag"]').dataset.value`, "Docs/Security")
 		b.waitFor("custom tag uses primary badge", `document.querySelector('[data-tag-badge].badge-primary [data-property-label]').textContent`, "Docs/Security")
+		b.waitFor("first tag persisted", `String(window.ovTaskPropertyEdits.size===0)`, "true")
+		b.evaluate(`window.tagError='';window.savedToast=window.showToast;window.showToast=m=>window.tagError=m;'ready'`)
 		b.click(tagArrow)
 		setSearch(strings.Repeat("x", 65))
 		b.waitFor("new tag can be added after refresh", addVisible, "true")
 		b.waitFor("no divider below lone Add action", `getComputedStyle(document.querySelector('#task-property-picker .ov-menu-create-row')).borderBottomWidth`, "0px")
 
 		b.click(`[data-custom-tag]`)
-		b.waitFor("tag validation visible", `String(document.querySelector('#task-property-picker [data-property-error]').textContent.includes('64 characters'))`, "true")
-		setSearch("")
-		b.clickMenuBackdrop(`[data-detail-property="tag"]`)
+		b.waitFor("tag validation visible", `String(window.tagError.includes('64 characters'))`, "true")
+		b.waitFor("rejected tag restored", `document.querySelector('[data-detail-property="tag"]').dataset.value`, "Docs/Security")
+		b.evaluate(`window.showToast=window.savedToast;'ok'`)
 		b.evaluate(`const originalRemoveFetch = window.fetch;
 window.fetch = (url, ...args) => {
  if (!String(url).includes('/details/property')) return originalRemoveFetch(url, ...args);
@@ -2093,9 +2099,9 @@ func TestBrowserFunctional_TaskInspectorDeferredTagDuringPrioritySave(t *testing
 		open()
 		events <- `{"type":"task_state","scope":"details-project","sequence":1,"snapshot":true,"tasks":{"details-task":{"project_id":"details-project","priority":2,"tag":"Bug","tag_value":"bug","title":"Task","category":"active","status":"running","status_label":"In Progress"}}}`
 		b.waitFor("remote tag received", `String(window.openVibelyTasks.tasks.get('details-task')?.tag)`, "Bug")
-		b.evaluate(save)
-		b.waitFor("save failed", `String(document.querySelector('#task-property-picker [data-property-error]').textContent.includes('save failed'))`, "true")
-		b.evaluate(`document.querySelector('#task-property-picker').hidePopover();'closed'`)
+		b.evaluate(`window.saveErrors=[];window.showToast=message=>saveErrors.push(message);` + save)
+		b.waitFor("save failed", `String(saveErrors.some(message=>message.includes('save failed')))`, "true")
+		b.waitFor("rejected priority restored", `document.querySelector('[data-detail-property="priority"]').dataset.value`, "2")
 		b.waitFor("deferred tag after failure", tag, "bug")
 		// The execution can finish before the priority acknowledgment arrives.
 		open()

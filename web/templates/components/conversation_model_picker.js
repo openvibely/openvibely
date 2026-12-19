@@ -1733,6 +1733,25 @@
       }
       if (active === btn) render();
     },
+    // Details and the composer share one debounce, including remembered effort and tier.
+    selectFromInspector(btn, value) {
+      if (!btn?.hasAttribute('data-remember-task-model') || !settingsEndpoint(btn) ||
+          !options(btn).some(model => model.id === value)) return;
+      window._setChatCustomSelectValue(btn, value);
+      btn.closest('form').querySelector('[name="agent_id"]').value = value;
+      this.changed(btn, true);
+      const s = state(btn), pending = s.pending;
+      return pending.catch(error => {
+        // The inspector rolls back this selection. Don't retry it on Send.
+        if (s.pending === pending && s.failedJob?.body.get('agent_id') === value) {
+          s.failedSave = false;
+          s.failedJob = null;
+          s.error = '';
+          s.pending = Promise.resolve();
+        }
+        throw error;
+      });
+    },
     changed(btn, manual = false) {
       init(btn);
       const s = state(btn);
