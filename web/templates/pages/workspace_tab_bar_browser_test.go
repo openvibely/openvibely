@@ -807,6 +807,16 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.waitFor("Forward through intermediate task", tab, "true")
 			b.evaluate(`history.forward();'forward'`)
 			b.waitFor("Forward restores diff", `String(sidebarController.changesView.offsetWidth>0)`, "true")
+			// Revisiting via the sidebar remembers Changes without adding a tab query parameter.
+			b.evaluate(`document.querySelector('[data-task-list-row=left]').click();"clicked"`)
+			b.waitFor("leave Changes", tab, "true")
+			b.evaluate(`document.querySelector('[data-task-list-row=third]').click();"clicked"`)
+			b.waitFor("bare sidebar visit in Changes", `String(sidebarController.changesView.offsetWidth>0 && !new URLSearchParams(location.search).has('tab') && history.state?.sidebarTask?.view==='changes')`, "true")
+			b.evaluate(`sidebarController.openThread();history.back();'back'`)
+			b.waitFor("Back to bare sidebar URL", `String(!new URLSearchParams(location.search).has('tab'))`, "true")
+			require.Equal(t, "true", b.evaluate(`String(sidebarController.changesView.offsetWidth>0 && sessionStorage.getItem('task-pane-view-p1:third')==='changes')`))
+			b.evaluate(`history.forward();'forward'`)
+			b.waitFor("Forward returns to Chat with draft", `String(editor.offsetWidth>0 && editor.value==='helloworld!?' && location.search.includes('tab=chat'))`, "true")
 			// Both child links must reuse the same pane, even when Logs switches from Changes to Chat.
 			openChildLink := func(view string) {
 				b.click(`a[data-nav-base="/tasks"]`)
