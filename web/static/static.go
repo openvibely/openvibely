@@ -122,7 +122,7 @@ func acceptsGzip(r *http.Request) bool {
 			continue
 		}
 		q := strings.TrimSpace(params)
-		if v, ok := strings.CutPrefix(q, "q="); ok {
+		if v, ok := strings.CutPrefix(strings.ToLower(q), "q="); ok {
 			weight, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
 			return err != nil || weight > 0
 		}
@@ -153,6 +153,7 @@ func gzipped(name string) ([]byte, bool) {
 	e.once.Do(func() {
 		data, err := fs.ReadFile(dist, name)
 		if err != nil {
+			gzipCache.Delete(name)
 			return
 		}
 		var buf bytes.Buffer
