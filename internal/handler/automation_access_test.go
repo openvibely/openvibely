@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +12,6 @@ import (
 	"github.com/openvibely/openvibely/internal/auth"
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/models"
-	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/stretchr/testify/require"
@@ -129,38 +127,6 @@ func TestAutomationHTTPAndRuntimePermissions(t *testing.T) {
 	stored, err := tc.stores.Automations.GetDefinition(ctx, project.ID, id)
 	require.NoError(t, err)
 	require.Equal(t, definition.Automation.LifecycleState, stored.Automation.LifecycleState)
-	hub := &remote.Hub{}
-	h.SetRemote(hub, nil)
-	t.Cleanup(hub.Shutdown)
-	e.GET("/automations/:automationId", h.GetAutomationLive)
-	e.POST("/automations/:automationId/remote-tasks", h.SetAutomationRemoteTasks)
-	for _, test := range []struct {
-		principal models.Principal
-		enabled   string
-		code      int
-		stored    string
-	}{
-		{bob.Principal, "true", 403, ""},
-		{models.Principal{UserID: models.BootstrapUserID}, "true", 200, "true"},
-		{bob.Principal, "false", 403, "true"},
-		{models.Principal{UserID: models.BootstrapUserID}, "false", 200, "false"},
-	} {
-		rec := httptest.NewRecorder()
-		e.ServeHTTP(rec, httptest.NewRequest("POST", "/automations/"+id+"/remote-tasks?project_id="+project.ID+"&enabled="+test.enabled, nil).WithContext(models.WithPrincipal(ctx, test.principal)))
-		require.Equal(t, test.code, rec.Code, rec.Body.String())
-		if test.code == 200 {
-			require.Contains(t, rec.Body.String(), `aria-checked="`+test.enabled+`"`)
-		}
-		page := httptest.NewRecorder()
-		req := httptest.NewRequest("GET", "/automations/"+id+"?project_id="+project.ID, nil).WithContext(ownerCtx)
-		req.Header.Set("HX-Request", "true")
-		e.ServeHTTP(page, req)
-		require.Equal(t, 200, page.Code)
-		require.Contains(t, page.Body.String(), `role="switch" aria-checked="`+strconv.FormatBool(test.stored == "true")+`"`)
-		value, err := h.settingsRepo.Get(ctx, automationRemoteTasksKey(project.ID, id))
-		require.NoError(t, err)
-		require.Equal(t, test.stored, value)
-	}
 	// Auth-off tools retain the local owner's ability to manage automations.
 	h.SetAuthMode(auth.AuthModeDisabled)
 	executor := h.chatActionExecutor(streamingResponseParams{ProjectID: project.ID}, nil, models.ChatModeOrchestrate, chatcontrol.SurfaceAPI)

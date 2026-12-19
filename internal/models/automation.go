@@ -400,8 +400,7 @@ type AutomationExternalState struct {
 }
 
 type AutomationLiveGraph struct {
-	RemoteTasksEnabled *bool                                 `json:"-"`
-	ScheduleBaseline   map[string]AutomationScheduleBaseline `json:"-"`
+	ScheduleBaseline map[string]AutomationScheduleBaseline `json:"-"`
 
 	Automation              Automation                  `json:"automation"`
 	Version                 AutomationVersion           `json:"version"`
