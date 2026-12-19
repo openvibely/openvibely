@@ -374,6 +374,7 @@
             document.addEventListener('htmx:beforeCleanupElement', onCleanup);
             return {
                 clearInactive, discard, reference: id => panes.get(id)?.ref,
+                origin: id => panes.get(id)?.origin,
                 setOrigin(id, params) {
                     const pane = panes.get(id);
                     if (!pane) return;
