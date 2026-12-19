@@ -433,7 +433,9 @@ var actAPIChatSend = defineAction("chat.api.send", func(h *Handler, ctx context.
 			for _, cleanupErr := range rollbackAttachmentPublications(cleanupCtx, published, h.chatAttachmentRepo.Delete) {
 				applog.Infof("[handler] APIChatMessage attachment rollback: %v", cleanupErr)
 			}
-			if cleanupErr := os.RemoveAll(execDir); cleanupErr != nil {
+			// Remove only an empty directory: rollback retains files whose metadata
+			// could not be deleted. Unpublished and partial files are tracked too.
+			if cleanupErr := os.Remove(execDir); cleanupErr != nil && !os.IsNotExist(cleanupErr) {
 				applog.Infof("[handler] APIChatMessage removing failed upload directory: %v", cleanupErr)
 			}
 			h.completeWithFailure(cleanupCtx, exec.ID, task.ID, fmt.Sprintf("%s: %v", errorMessage, cause), 0)
@@ -454,7 +456,11 @@ var actAPIChatSend = defineAction("chat.api.send", func(h *Handler, ctx context.
 			uniqueName := apiChatStorageName(filename)
 			destPath := filepath.Join(execDir, uniqueName)
 
-			if err := saveAPIChatFile(sf, destPath); err != nil {
+			created, err := saveAPIChatFile(sf, destPath)
+			if created {
+				published = append(published, attachmentPublication{path: destPath})
+			}
+			if err != nil {
 				return failAttachments("failed to save attachments", err)
 			}
 
@@ -472,7 +478,7 @@ var actAPIChatSend = defineAction("chat.api.send", func(h *Handler, ctx context.
 			if err := h.chatAttachmentRepo.Create(ctx, chatAtt); err != nil {
 				return failAttachments("failed to save attachment metadata", err)
 			}
-			published = append(published, attachmentPublication{id: chatAtt.ID, path: destPath})
+			published[len(published)-1].id = chatAtt.ID
 
 			attachmentURLs = append(attachmentURLs, components.ChatAttachmentDownloadURL(chatAtt.ID, projectID))
 
@@ -699,7 +705,7 @@ func saveAPIChatFilesToPendingSession(savedFiles []apiSavedFile) (string, error)
 	for _, sf := range savedFiles {
 		filename := filepath.Base(sf.name())
 		storageName := apiChatStorageName(filename)
-		if err := saveAPIChatFile(sf, filepath.Join(sessionDir, storageName)); err != nil {
+		if _, err := saveAPIChatFile(sf, filepath.Join(sessionDir, storageName)); err != nil {
 			return "", err
 		}
 		names[storageName] = filename
@@ -726,19 +732,21 @@ func apiChatStorageName(filename string) string {
 	return persistence.NewID() + filepath.Ext(filename)
 }
 
-func saveAPIChatFile(sf apiSavedFile, destPath string) error {
+// saveAPIChatFile reports whether this call created the destination, including
+// when copying or closing fails, so callers can roll back only files they own.
+func saveAPIChatFile(sf apiSavedFile, destPath string) (created bool, err error) {
 	src, err := sf.open()
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer src.Close()
 	dst, err := os.OpenFile(destPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
-		return err
+		return false, err
 	}
 	_, copyErr := io.Copy(dst, src)
 	closeErr := dst.Close()
-	return errors.Join(copyErr, closeErr)
+	return true, errors.Join(copyErr, closeErr)
 }
 
 func apiChatPendingNames(sessionDir string) (map[string]string, error) {
