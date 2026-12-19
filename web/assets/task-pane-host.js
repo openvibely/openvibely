@@ -223,6 +223,7 @@
                 if (viewStates[pane.ref.task_id]) controller?.applyView(viewStates[pane.ref.task_id], focusedTaskID === pane.ref.task_id);
                 window.openVibelyTaskWorkspaces.syncToggle(host);
                 host.dispatchEvent(new CustomEvent('task-pane-loaded', {bubbles: true, detail: {task: pane.ref, root: pane.element.querySelector('[data-task-pane]')}}));
+                return controller;
             }
             // Keep only server markup, never a serialized live editor or upload state.
             // An absolute URL distinguishes pane markup from standalone page entries.
@@ -257,10 +258,11 @@
                 const cache = window.openVibelyThreadCache;
                 if (cache?.pages.has(key)) cache.sweep();
                 const cached = cache?.pages.get(key);
+                let reconcilePanels;
                 try {
                     if (cached) {
                         cached.time = Date.now();
-                        mount(pane, cached.html);
+                        reconcilePanels = mount(pane, cached.html)?.preparePanelRefresh();
                     } else {
                         const loading = document.createElement('div');
                         loading.className = 'task-pane-loading';
@@ -305,6 +307,7 @@
                     if (!cached) mount(pane, html);
                     if (cache) savePane(cache, key, pane.ref, template, html);
                     if (!cached || pane.element.hidden) return;
+                    reconcilePanels?.(cached.html, root);
                     const current = pane.element.querySelector('[data-task-thread-view]');
                     const fresh = root.querySelector('[data-task-thread-view]');
                     if (fresh?.dataset.threadRevision !== current?.dataset.threadRevision) {

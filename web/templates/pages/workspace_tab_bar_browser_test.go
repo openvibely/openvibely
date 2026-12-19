@@ -530,8 +530,18 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			if deletedSide == "evicted-pane" || deletedSide == "project-visit" || deletedSide == "split-sidebar" {
 				executions = []models.Execution{{ID: "exec-" + task.ID, TaskID: task.ID, Status: models.ExecCompleted, PromptSent: "Prompt", Output: "Answer for " + task.ID, StartedAt: time.Unix(1, 0)}}
 			}
+			var goal *models.TaskGoal
+			var schedules []models.Schedule
 			if deletedSide == "evicted-pane" && task.ID == "third" {
+				goal = &models.TaskGoal{TaskID: task.ID, GoalID: "g", Objective: "Original goal", Status: models.TaskGoalStatusActive}
 				if r.URL.Query().Has("updated") || r.URL.Path == "/tasks/third/thread" {
+					if r.URL.Query().Has("chain") {
+						updated := *task
+						updated.ChainConfig = `{"enabled":true,"trigger":"on_planning_complete"}`
+						task = &updated
+					}
+					goal.Objective, goal.Status = "Updated goal", models.TaskGoalStatusPaused
+					schedules = []models.Schedule{{ID: "weekly", TaskID: task.ID, RepeatType: "weekly", RepeatInterval: 1, RunAt: time.Unix(1, 0)}}
 					executions[0].ID = "new-answer"
 					executions[0].Output = "Updated answer"
 				}
@@ -556,7 +566,7 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 				executions[0].Output = strings.Repeat("Earlier answer.\n\n[Using tool: shell | echo example]\n[Tool shell done]\nresult\n[/Tool]\n", 60) + strings.Repeat("Long response paragraph.\n\n", 70) + executions[0].Output
 			}
 			thread := components.TaskThreadView(task, executions, nil, nil, nil, nil, false, 30)
-			content = TaskDetailContent(task, nil, nil, nil, nil, nil, nil, "chat", nil, thread)
+			content = TaskDetailContent(task, goal, nil, schedules, nil, nil, nil, "chat", nil, thread)
 		} else if r.URL.Path == "/tasks/new" {
 			ctx = layout.WithDesktopMode(ctx, desktop)
 			content = NewTaskContent(&projects[0], nil, nil, projects...)
@@ -601,6 +611,7 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
                     const url=new URL(input,location.href);
                     if(url.pathname==='/tasks/third' && url.searchParams.has('task_pane')){
                         url.searchParams.set('updated','1');
+                        if(window.updateChain) url.searchParams.set('chain','1');
                         return new Promise(resolve=>window.resumePane=()=>resolve(realFetch(url,options)));
                     }
                     return realFetch(input,options);
@@ -614,13 +625,32 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			require.Equal(t, "true", b.evaluate(`String(thirdPane().querySelector('[data-earlier-loader]')?.getAttribute('hx-get').includes('before=earlier-4'))`))
 			b.evaluate(`rebuilt.focus();rebuilt.setSelectionRange(5,5);'edit'`)
 			b.typeText("!")
+			require.Equal(t, "Original goal", b.evaluate(`window.goalButton=()=>thirdPane().querySelector('[data-detail-editor=goal]');goalButton().dataset.value`))
+			b.evaluate(`window.originalChain=thirdPane().querySelector('[data-workspace-role=task-chain-panel]');
+                thirdPane().querySelector('[data-schedule-open]').click();'open'`)
+			b.waitFor("schedule editor open", `String(!!thirdPane().querySelector('[data-task-schedule-panel] dialog[open]'))`, "true")
+			b.evaluate(`window.scheduleEditor=thirdPane().querySelector('[data-task-schedule-panel] dialog[open]');'ready'`)
 			b.evaluate(`const snapshot=openVibelyLive.taskSnapshot;
                 openVibelyLive.taskSnapshot=(view,mode,...args)=>mode==='thread' && view.dataset.taskId==='third'
                     ? realFetch('/tasks/third/thread?task_pane=1').then(async response=>({html:await response.text()}))
                     : snapshot.call(openVibelyLive,view,mode,...args);
                 resumePane();'resume'`)
 			b.waitFor("refreshed answer", `String(thirdPane()?.querySelector('[data-chat-transcript]')?.innerText.includes('Updated answer'))`, "true")
+			require.Equal(t, "Updated goal:paused", b.evaluate(`goalButton().dataset.value+':'+goalButton().dataset.goalStatus`))
+			require.Equal(t, "true", b.evaluate(`String(scheduleEditor.isConnected && scheduleEditor.open && originalChain.isConnected)`))
+			b.evaluate(`scheduleEditor.close();'close'`)
+			b.waitFor("new schedule after closing editor", `String(!!thirdPane().querySelector('[data-task-schedule-panel] [aria-label="Schedule enabled"]'))`, "true")
 			require.Equal(t, "true", b.evaluate(`String(rebuilt.offsetWidth>0 && rebuilt.value==='draft!' && window._taskThreadDrafts['task-thread-draft-third']==='draft!')`))
+			b.click(`[data-workspace-tab="task:left"]`)
+			// A panel-only change must apply even when the transcript revision stays the same.
+			b.evaluate(`clearRenderedThreads();delete window.resumePane;window.updateChain=true;'evict'`)
+			b.click(`[data-task-list-row=third]`)
+			b.waitFor("second background request", `typeof window.resumePane`, "function")
+			require.Equal(t, "true", b.evaluate(`window.savedGoal=goalButton();window.savedThread=thirdPane().querySelector('[data-chat-transcript]');
+                String(thirdPane().querySelector('[data-chain-card]').hidden)`))
+			b.evaluate(`resumePane();'resume'`)
+			b.waitFor("new follow-up", `String(!!thirdPane().querySelector('[data-chain-card]:not([hidden]) [data-chain-toggle]:checked'))`, "true")
+			require.Equal(t, "true", b.evaluate(`String(savedGoal===goalButton() && savedThread.isConnected)`))
 			b.click(`[data-workspace-tab="task:left"]`)
 			b.evaluate(`openVibelyThreadCache.clear();delete window.resumePane;'clear'`)
 			b.click(`[data-task-list-row=third]`)
