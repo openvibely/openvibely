@@ -60,6 +60,13 @@ func TestPeerTaskTools(t *testing.T) {
 	wrong := remoteid.ID(sid, unrelated.ID)
 	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID})
 	require.Eventually(t, func() bool { return len(h.taskPeerProjects(ctx, local.ID)) == 1 }, 5*time.Second, 20*time.Millisecond)
+	t.Run("moved history uses the receiving computer's alias", func(t *testing.T) {
+		oldID := remoteid.ID("0123456789abcdef", there.ID)
+		prompt := taskmention.Link("Old title", peer.ID+"/"+oldID) + " " + taskmention.Link("Unknown", oldID) + " " + taskmention.Link("Unrelated", unrelated.ProjectID+"/"+wrong)
+		snapshot := models.TaskMoveSnapshot{Task: models.Task{ProjectID: "other-source", Prompt: prompt}}
+		h.remapMovedMentions(ctx, local.ID, &snapshot)
+		require.Equal(t, taskmention.Link("Old title", peer.ID+"/"+id)+" @Unknown @Unrelated", snapshot.Task.Prompt)
+	})
 	mixed := taskmention.Link(here.Title, here.ID) + " and " + taskmention.Link("stale", id)
 	stored, err := h.canonicalTaskMentions(ctx, local.ID, mixed)
 	require.NoError(t, err)

@@ -71,50 +71,123 @@ func (h *Handler) resolveTaskMentions(ctx context.Context, projectID, message, i
 			if len(links) >= 100 {
 				return "", statusErr(http.StatusBadRequest, "Too many distinct task references")
 			}
-			if projectID == "" {
-				return "", statusErr(http.StatusBadRequest, "Task unavailable in this project")
+			title, target, err := h.resolveMentionTarget(ctx, projectID, p, incomingID)
+			if err != nil {
+				return "", err
 			}
-			if _, remote := remoteid.ServerOf(p.ID); remote || p.Project != "" {
-				// Project IDs travel between machines. Resolve the alias on this host,
-				// never on the browser's behalf using an arbitrary machine name.
-				id := p.ID
-				if !remote {
-					for _, copyID := range h.taskPeerProjects(ctx, projectID) {
-						server, raw, _ := remoteid.Split(copyID)
-						if raw == p.Project {
-							if id != p.ID {
-								return "", statusErr(http.StatusBadRequest, "Remote task unavailable in this project")
-							}
-							id = remoteid.ID(server, p.ID)
-						}
-					}
-				}
-				task, err := h.peerTask(ctx, projectID, id)
-				if err != nil {
-					return "", statusErr(http.StatusBadRequest, "Remote task unavailable in this project")
-				}
-				_, origin, _ := remoteid.Split(task.ProjectID)
-				if p.Project != "" && p.Project != origin {
-					return "", statusErr(http.StatusBadRequest, "Remote task unavailable in this project")
-				}
-				links[key] = taskmention.Link(task.Title, origin+"/"+id)
-			} else if p.ID == incomingID {
-				links[key] = taskmention.Link(p.Text, p.ID)
-			} else {
-				id := p.ID
-				if server, remote := remoteid.ServerOf(projectID); remote {
-					id = remoteid.ID(server, id)
-				}
-				task, err := h.taskRepo.GetByIDForProject(ctx, projectID, id)
-				if err != nil || task == nil || task.ProjectID != projectID || task.Category == models.CategoryPageChat || task.Category == models.CategoryChat {
-					return "", statusErr(http.StatusBadRequest, "Task unavailable in this project")
-				}
-				links[key] = taskmention.Link(task.Title, p.ID)
-			}
+			links[key] = taskmention.Link(title, target)
 		}
 		b.WriteString(links[key])
 	}
 	return b.String(), nil
+}
+
+func (h *Handler) resolveMentionTarget(ctx context.Context, projectID string, p taskmention.Part, incomingID string) (title, target string, err error) {
+	if projectID == "" {
+		return "", "", statusErr(http.StatusBadRequest, "Task unavailable in this project")
+	}
+	if _, remote := remoteid.ServerOf(p.ID); remote || p.Project != "" {
+		// Project IDs travel between machines. Resolve the alias on this host,
+		// never on the browser's behalf using an arbitrary machine name.
+		id := p.ID
+		if !remote {
+			for _, copyID := range h.taskPeerProjects(ctx, projectID) {
+				server, raw, _ := remoteid.Split(copyID)
+				if raw == p.Project {
+					if id != p.ID {
+						return "", "", statusErr(http.StatusBadRequest, "Remote task unavailable in this project")
+					}
+					id = remoteid.ID(server, p.ID)
+				}
+			}
+		}
+		task, err := h.peerTask(ctx, projectID, id)
+		if err != nil {
+			return "", "", statusErr(http.StatusBadRequest, "Remote task unavailable in this project")
+		}
+		_, origin, _ := remoteid.Split(task.ProjectID)
+		if p.Project != "" && p.Project != origin {
+			return "", "", statusErr(http.StatusBadRequest, "Remote task unavailable in this project")
+		}
+		return task.Title, origin + "/" + id, nil
+	} else if p.ID == incomingID {
+		return p.Text, p.ID, nil
+	} else {
+		id := p.ID
+		if server, remote := remoteid.ServerOf(projectID); remote {
+			id = remoteid.ID(server, id)
+		}
+		task, err := h.taskRepo.GetByIDForProject(ctx, projectID, id)
+		if err != nil || task == nil || task.ProjectID != projectID || task.Category == models.CategoryPageChat || task.Category == models.CategoryChat {
+			return "", "", statusErr(http.StatusBadRequest, "Task unavailable in this project")
+		}
+		return task.Title, p.ID, nil
+	}
+}
+
+// Server aliases belong to the exporting installation. Resolve each historical
+// reference once on the importing host, before replacing the source project ID.
+func (h *Handler) remapMovedMentions(ctx context.Context, destination string, snapshot *models.TaskMoveSnapshot) {
+	ctx = withProjectLookups(ctx)
+	resolved := make(map[string]string)
+	resolve := func(part taskmention.Part) string {
+		_, id, remote := remoteid.Split(part.ID)
+		if !remoteid.IsEntityID(id) {
+			return ""
+		}
+		if part.Project == "" {
+			if remote { // A legacy alias alone is not portable.
+				return ""
+			}
+			part.Project = snapshot.Task.ProjectID
+		}
+		if part.Project == "" {
+			return ""
+		}
+		if id == snapshot.Task.ID && part.Project == snapshot.Task.ProjectID {
+			return id
+		}
+		key := part.Project + "/" + id
+		if target, ok := resolved[key]; ok {
+			return target
+		}
+		part.ID = id
+		if part.Project == destination {
+			part.Project = ""
+		}
+		// Unavailable references stay readable without giving the model a stale ID.
+		_, target, err := h.resolveMentionTarget(ctx, destination, part, "")
+		if err != nil {
+			target = ""
+		}
+		resolved[key] = target
+		return target
+	}
+	rewrite := func(text string) string {
+		if !strings.Contains(text, "](ov://task/") {
+			return text
+		}
+		parts, _ := taskmention.Parse(text)
+		var b strings.Builder
+		for _, part := range parts {
+			if part.ID == "" {
+				b.WriteString(part.Text)
+			} else if target := resolve(part); target != "" {
+				b.WriteString(taskmention.Link(part.Text, target))
+			} else {
+				b.WriteString("@" + part.Text)
+			}
+		}
+		return b.String()
+	}
+	snapshot.Task.Prompt = rewrite(snapshot.Task.Prompt)
+	for i := range snapshot.Executions {
+		turn := &snapshot.Executions[i]
+		turn.Execution.PromptSent = rewrite(turn.Execution.PromptSent)
+		for j := range turn.Replay {
+			turn.Replay[j].UserContent = rewrite(turn.Replay[j].UserContent)
+		}
+	}
 }
 
 func historyForModel(history []models.Execution) []models.Execution {
