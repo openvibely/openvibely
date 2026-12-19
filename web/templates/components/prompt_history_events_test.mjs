@@ -18,7 +18,7 @@ window.openVibelyLive = {promptNavigation: async (scope, mode, anchor, signal) =
     assert.equal(task,'');
     watches.set(project,handlers);
     setTimeout(()=>handlers.onopen(),0);
-    return {close(){watches.delete(project);}};
+    return {setPromptTasks(ids){handlers.promptTaskIDs=ids;},close(){watches.delete(project);}};
 }};
 const context = vm.createContext({window, document, URL, URLSearchParams, AbortController, TextEncoder, TextDecoder,
     location: {origin: 'http://localhost', search:''}, setTimeout, clearTimeout, setInterval:()=>0, clearInterval,
@@ -40,6 +40,8 @@ let remote = create('remote:p', 'remote:task');
 const chat = create('p'), remoteChat = create('remote:p'), sideChat = create('p', 'page-task', 'example');
 await settle();
 assert.equal(calls.length, 5);
+assert.deepEqual([...watches.get('p').promptTaskIDs], ['local','']);
+assert.deepEqual([...watches.get('remote:p').promptTaskIDs], ['remote:task','']);
 assert.equal(task.ready, true);
 calls.length = 0;
 await Promise.all([task.preview('one'), task.preview('one')]);
@@ -119,6 +121,8 @@ for(const history of [task,remote,chat,remoteChat,sideChat,slow]) history.destro
 for(let i=0;i<25;i++){const h=create('p','idle-'+i); await settle(); h.destroy();}
 window.openVibelyThreadCache.sweep();
 assert.ok(window.openVibelyThreadCache.prompts.size<=20);
+const cached = [...window.openVibelyThreadCache.prompts.values()].filter(r=>r.projectID==='p' && !r.scope.instance_id);
+assert.deepEqual([...watches.get('p').promptTaskIDs], cached.map(r=>r.scope.task_id), 'subscription follows eviction');
 delay=true;
 const evicted=create('p','evicted'); await settle();
 window.openVibelyThreadCache.clear();

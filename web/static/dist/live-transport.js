@@ -907,6 +907,10 @@
             if (connected && subscriptions.get(id) === entry) send(command(entry));
             else entry.retry.cancel();
         });
+        if (cmd.prompt_task_ids) entry.setPromptTasks = function (ids) {
+            cmd.prompt_task_ids = ids; // Also used on reconnect.
+            if (connected && subscriptions.has(id)) send({op:'set_prompt_tasks', id, prompt_task_ids:ids});
+        };
         entry.addEventListener = function (name, fn) { (entry.listeners[name] || (entry.listeners[name] = [])).push(fn); };
         entry.close = function () {
             if (!subscriptions.has(id)) return;
@@ -1037,7 +1041,7 @@
         live: function (projectID, taskID, handlers) {
             // Notification scope is independent of execution subscriptions, which
             // may stay live in the thread snapshot owner after navigation.
-            return subscribe({op: 'live', project_id: projectID, task_id: taskID || '', ...(handlers?.promptReferences ? {prompt_references:true} : {}), ...(handlers?.alertBadge ? {alert_badge:true} : {}), ...(handlers?.taskPane ? {task_pane:true, checklist:true} : {}), ...(handlers?.timing ? {timing:true} : {}), ...(handlers?.taskState ? {task_state:true, ...sortOptions} : {})}, handlers);
+            return subscribe({op: 'live', project_id: projectID, task_id: taskID || '', ...(handlers?.promptTaskIDs ? {prompt_task_ids:handlers.promptTaskIDs} : {}), ...(handlers?.alertBadge ? {alert_badge:true} : {}), ...(handlers?.taskPane ? {task_pane:true, checklist:true} : {}), ...(handlers?.timing ? {timing:true} : {}), ...(handlers?.taskState ? {task_state:true, ...sortOptions} : {})}, handlers);
         }
     };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { connectionRetry.start(); }, {once: true});
