@@ -514,3 +514,74 @@ func TestScheduleCalendarClaimPersistsMonthlySpringForwardNextRun(t *testing.T) 
 	want := time.Date(2024, time.March, 10, 3, 30, 0, 0, loc) // 03:30 EDT, not 01:30 EST
 	require.True(t, persisted.NextRun.Equal(want), "next_run = %v, want %v", persisted.NextRun.In(loc), want)
 }
+
+func TestScheduleCalendarAggregateEmptyIntervalCoverage(t *testing.T) {
+	for _, duration := range []time.Duration{24 * time.Hour, time.Hour} {
+		t.Run(duration.String(), func(t *testing.T) {
+			db := testutil.NewTestDB(t)
+			repo := NewScheduleRepo(db)
+			tasks := NewTaskRepo(db, nil)
+			ctx := t.Context()
+			_, err := db.Exec(`INSERT INTO projects(id,name) VALUES ('second','Second'),('readonly','Read only');
+INSERT INTO users(id,username) VALUES('calendar-editor','calendar-editor');
+INSERT INTO org_memberships VALUES('default','calendar-editor','member');
+INSERT INTO project_members VALUES('default','calendar-editor','editor'),('second','calendar-editor','editor'),('readonly','calendar-editor','viewer')`)
+			require.NoError(t, err)
+			actor := models.WithPrincipal(ctx, models.Principal{UserID: "calendar-editor"})
+			friday := time.Date(2030, 1, 11, 0, 0, 0, 0, time.UTC)
+			now := friday.AddDate(0, 0, -7)
+			create := func(project string, at time.Time, repeat models.RepeatType) string {
+				task := &models.Task{ProjectID: project, Title: project + at.String(), Category: models.CategoryScheduled, Status: models.StatusPending, Priority: 2}
+				require.NoError(t, tasks.Create(ctx, task))
+				schedule := &models.Schedule{TaskID: task.ID, RunAt: at, RepeatType: repeat, RepeatInterval: 1, Enabled: true}
+				require.NoError(t, repo.Create(ctx, schedule))
+				return schedule.ID
+			}
+			create("default", friday.AddDate(0, 0, -4), models.RepeatWeekly)
+			interval := models.ScheduleSkip{StartAt: friday.Unix(), EndAt: friday.Add(duration).Unix()}
+			_, err = repo.ApplyCalendarAction(actor, models.AllProjectsID, models.ScheduleCalendarAction{Action: "skip", Skips: []models.ScheduleSkip{interval}}, now)
+			require.NoError(t, err)
+			repo = NewScheduleRepo(db)
+			state, err := repo.CalendarState(actor, models.AllProjectsID)
+			require.NoError(t, err)
+			require.Equal(t, map[string][]models.ScheduleSkip{"default": {interval}, "second": {interval}}, state.ProjectSkips)
+			readonly, err := repo.CalendarState(ctx, "readonly")
+			require.NoError(t, err)
+			require.Empty(t, readonly.Skips)
+			at := friday.Add(30 * time.Minute)
+			ids := []string{create("default", at, models.RepeatOnce), create("second", at, models.RepeatOnce)}
+			for _, id := range ids {
+				suppressed, _, err := repo.SuppressedOccurrence(ctx, id, at)
+				require.NoError(t, err)
+				require.True(t, suppressed)
+			}
+			exception := models.ScheduleSkip{ScheduleID: ids[0], StartAt: at.Unix(), EndAt: at.Unix() + 1}
+			_, err = repo.ApplyCalendarAction(actor, models.AllProjectsID, models.ScheduleCalendarAction{Action: "restore", Skips: []models.ScheduleSkip{exception}}, now)
+			require.NoError(t, err)
+			state, err = repo.CalendarState(actor, models.AllProjectsID)
+			require.NoError(t, err)
+			exception.Restored = true
+			require.Contains(t, state.Skips, exception)
+			require.Equal(t, []models.ScheduleSkip{interval}, state.ProjectSkips["default"])
+			_, err = repo.ApplyCalendarAction(actor, models.AllProjectsID, models.ScheduleCalendarAction{Action: "restore", Skips: []models.ScheduleSkip{interval}}, now)
+			require.NoError(t, err)
+			state, err = repo.CalendarState(actor, models.AllProjectsID)
+			require.NoError(t, err)
+			require.Equal(t, map[string][]models.ScheduleSkip{"default": {}, "second": {}}, state.ProjectSkips)
+			require.Empty(t, state.Skips)
+			for _, id := range ids {
+				suppressed, _, err := repo.SuppressedOccurrence(ctx, id, at)
+				require.NoError(t, err)
+				require.False(t, suppressed)
+			}
+			_, err = repo.ApplyCalendarAction(actor, "default", models.ScheduleCalendarAction{Action: "skip", Skips: []models.ScheduleSkip{interval}}, now)
+			require.NoError(t, err)
+			state, err = repo.CalendarState(actor, models.AllProjectsID)
+			require.NoError(t, err)
+			require.Equal(t, map[string][]models.ScheduleSkip{"default": {interval}, "second": {}}, state.ProjectSkips)
+			for _, skip := range state.Skips {
+				require.NotEqual(t, ids[1], skip.ScheduleID)
+			}
+		})
+	}
+}

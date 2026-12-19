@@ -162,7 +162,7 @@ templ ScheduleCalendarScript() {
   });
   days.forEach(function(day) { day.title = 'Select or deselect a day (Click)\nSelect multiple days (' + selectionModifier + '+click)\nSelect days across headers (Click and drag)'; });
   timeLabels.forEach(function(label) { label.title = 'Select or deselect an hour (Click)\nSelect multiple hours (' + selectionModifier + '+click)\nSelect hours down column (Click and drag)'; });
-  days.forEach(function(day) { day.dataset.skipped = String(skips.some(function(skip) { return !skip.restored && !skip.schedule_id && skip.start_at <= Number(day.dataset.start) && skip.end_at >= Number(day.dataset.end); })); });
+  days.forEach(function(day) { day.dataset.skipped = String(projectCoverage({start_at: Number(day.dataset.start), end_at: Number(day.dataset.end)}).full); });
   root.querySelector('[data-calendar-action="pause_all"]').hidden = !!state.paused;
   root.querySelector('[data-calendar-action="resume_all"]').hidden = !state.paused;
   var feedbackTimer;
@@ -192,13 +192,24 @@ templ ScheduleCalendarScript() {
     return !state.paused && !paused && card.dataset.skipStatus !== 'none';
    });
   }
+  function projectCoverage(run) {
+   var groups = state.project_skips ? Object.values(state.project_skips) : [skips];
+   var any = false;
+   var full = groups.length > 0;
+   groups.forEach(function(group) {
+    var covering = group.filter(function(skip) { return !skip.restored && !skip.schedule_id && intersects(skip, run); }).sort(function(a,b) { return a.start_at-b.start_at; });
+    var until = run.start_at;
+    covering.forEach(function(skip) { if (skip.start_at <= until) until = Math.max(until, skip.end_at); });
+    any = any || covering.length > 0;
+    full = full && until >= run.end_at;
+   });
+   return {any: any, full: full};
+  }
   function dateIntervalEligible(run, action) {
-   var covering = skips.filter(function(skip) { return !skip.restored && !skip.schedule_id && intersects(skip, run); }).sort(function(a,b) { return a.start_at-b.start_at; });
-   var until = run.start_at;
-   covering.forEach(function(skip) { if (skip.start_at <= until) until = Math.max(until, skip.end_at); });
+   var coverage = projectCoverage(run);
    var affected = selectedCards().filter(function(card) { return intersects(interval(card), run); });
-   if (action === 'restore') return covering.length > 0 || affected.some(function(card) { return card.dataset.skipStatus !== 'none'; });
-   return until < run.end_at || affected.some(function(card) { return card.dataset.skipStatus !== 'full'; });
+   if (action === 'restore') return coverage.any || affected.some(function(card) { return card.dataset.skipStatus !== 'none'; });
+   return !coverage.full || affected.some(function(card) { return card.dataset.skipStatus !== 'full'; });
   }
   window.updateScheduleSelection = function() {
    var selected = selectedCards();
