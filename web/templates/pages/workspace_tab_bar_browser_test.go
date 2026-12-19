@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -515,6 +516,10 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 				if err := upcomingTaskCard(models.UpcomingTask{Task: models.Task{ID: "third", ProjectID: "p1", Title: "Third", Category: models.CategoryActive}}, "p1").Render(ctx, w); err != nil {
 					return err
 				}
+				taskURL := automationLiveNodeTaskURL(models.AutomationLiveNode{ID: "n", NodeType: models.AutomationNodeAgentTask}, []models.AutomationResourceSummary{{NodeID: "n", ResourceType: "task", ResourceID: "third"}}, "p1", "origin", "Build & review")
+				if _, err := fmt.Fprintf(w, `<a href="%[1]s" hx-get="%[1]s" hx-target="#main-content" hx-push-url="true" onclick="event.preventDefault();event.stopImmediatePropagation();window.openVibelyNavigate(this.getAttribute('href'));return false;" data-automation-node-task>Open task</a>`, html.EscapeString(taskURL)); err != nil {
+					return err
+				}
 				return components.SwarmDetails(models.Task{SwarmChildren: []models.Task{{
 					ID: "third", Title: "Third", ProjectID: "p1", Status: models.StatusCompleted, WorktreeBranch: "worker",
 				}}}).Render(ctx, w)
@@ -835,6 +840,10 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.waitFor("promotion reuses editor", `String(openVibelyTaskTabs.hasTask('third') && editor.isConnected && editor.offsetWidth>0 && editor.value==='hello')`, "true")
 			b.click(`[data-project-tab=p1]`)
 			b.waitFor("project does not duplicate a promoted task", `String(location.pathname==='/tasks' && !!document.querySelector('[data-project-page]') && editor.isConnected)`, "true")
+			b.click(`[data-automation-node-task]`)
+			b.waitFor("automation reuses pinned pane", `String(location.search.includes('workspace_tab=') && editor.offsetWidth>0 && editor.value==='hello' && sidebarRoot.querySelector('[data-automation-url-base]').textContent.trim()==='Build & review')`, "true")
+			b.click(`[data-project-tab=p1]`)
+			b.waitFor("return to project list", `String(!!document.querySelector('[data-project-page]') && !document.querySelector('.htmx-settling'))`, "true")
 			b.evaluate(`openVibelyNavigate('/tasks/third');'direct link'`)
 			b.waitFor("project returns to original pinned draft", `String(location.search.includes('workspace_tab=') && editor.offsetWidth>0 && editor.value==='hello' && taskWorkspaceFor(sidebarRoot)===sidebarController)`, "true")
 			b.evaluate(`editor.focus();editor.setSelectionRange(5,5);'edit'`)
@@ -947,12 +956,15 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.click(`[data-task-list-row=third]`)
 			b.waitFor("selected close kept original draft", `String(editor.offsetWidth>0 && editor.value==='helloworld!?X')`, "true")
 			draft := "helloworld!?X"
-			for _, card := range []string{`[onclick*="openHistoryTaskDialog"]`, `[data-upcoming-task-id=third]`} {
+			for _, card := range []string{`[onclick*="openHistoryTaskDialog"]`, `[data-upcoming-task-id=third]`, `[data-automation-node-task]`} {
 				b.click(`a[data-nav-base="/tasks"]`)
 				b.waitFor("cards rendered", `String(!!document.querySelector('[data-project-page]') && !document.querySelector('.htmx-settling'))`, "true")
 				b.click(card)
 				b.waitFor("card opened", `String(location.pathname==='/tasks/third' && !document.querySelector('.htmx-settling'))`, "true")
 				require.Equal(t, "true", b.evaluate(`String(editor.offsetWidth>0 && taskWorkspaceFor(sidebarRoot)===sidebarController)`), card)
+				if strings.Contains(card, "automation") {
+					require.Equal(t, "true", b.evaluate(`window.backLink=()=>sidebarRoot.querySelector('[data-automation-url-base]');String(backLink().textContent.trim()==='Build & review' && backLink().getAttribute('hx-get')==='/automations/origin?project_id=p1' && !sidebarRoot.querySelector('[data-automations-url]').hidden && sidebarRoot.querySelector('[name=automation_id]')?.value==='origin')`))
+				}
 				if strings.Contains(card, "upcoming") {
 					require.Equal(t, "true", b.evaluate(`String(sidebarController.isPanelOpen())`))
 				}
@@ -963,6 +975,12 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 				b.waitFor("leave card task", tab, "true")
 				b.click(`[data-task-list-row=third]`)
 				b.waitFor("return to card draft", `String(editor.offsetWidth>0)`, "true")
+				if strings.Contains(card, "automation") {
+					require.Equal(t, "true", b.evaluate(`String(backLink().textContent.trim()==='Tasks' && sidebarRoot.querySelector('[data-automations-url]').hidden && !sidebarRoot.querySelector('[name=automation_id]'))`))
+					b.evaluate(`editor.focus();editor.setSelectionRange(100,100);'edit'`)
+					b.typeText("B")
+					draft += "B"
+				}
 				require.Equal(t, draft, b.evaluate(`editor.value`))
 			}
 			// Alerts must return to the same composer, including after a subsequent sidebar edit.

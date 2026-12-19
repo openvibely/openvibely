@@ -212,6 +212,7 @@
             function mount(pane, html) {
                 window.htmx.swap(pane.element, html, {swapStyle: 'innerHTML', settleDelay: 0});
                 pane.loaded = true;
+                if (pane.origin) pane.element.querySelector('[data-task-pane]')?.updateTaskBreadcrumb?.(pane.origin);
                 startNotifications(pane);
                 if (!pane.element.hidden && focusedTaskID === pane.ref.task_id) window.openVibelyTaskWorkspaces.activate(pane.element.querySelector('[data-task-workspace-root]'));
                 const controller = window.openVibelyTaskWorkspaces.get(pane.element.querySelector('[data-task-workspace-root]'));
@@ -364,6 +365,13 @@
             document.addEventListener('htmx:beforeCleanupElement', onCleanup);
             return {
                 clearInactive, discard, reference: id => panes.get(id)?.ref,
+                setOrigin(id, params) {
+                    const pane = panes.get(id);
+                    if (!pane) return;
+                    // A cold pane may finish mounting after navigation has returned.
+                    pane.origin = params;
+                    pane.element.querySelector('[data-task-pane]')?.updateTaskBreadcrumb?.(params);
+                },
                 applyTitles(titles) {
                     for (const [id, title] of titles) {
                         const pane = panes.get(id);

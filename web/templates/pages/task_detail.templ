@@ -115,13 +115,10 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 			@components.SidePanelToggle(components.TaskPaneDOMID(ctx, task.ID, "task-details-opener"), components.TaskPaneDOMID(ctx, task.ID, "task-details-panel"), templ.Attributes{"onclick": templ.ComponentScript{Call: "window.taskWorkspaceFor(this).togglePanel()"}})
 			<script>
 				(function() {
-					var params = new URLSearchParams(window.location.search);
-					var from = params.get('from');
 					var breadcrumbOwner = document.currentScript.closest(':is(#task-detail-content,[id^=task-detail-content--])');
-                    var selectorRoot = breadcrumbOwner.querySelector('[data-breadcrumb-selector][data-searchable-selector-kind="Task"]');
+					var selectorRoot = breadcrumbOwner.querySelector('[data-breadcrumb-selector][data-searchable-selector-kind="Task"]');
 					var selectorOrigin = selectorRoot && selectorRoot.querySelector('[data-breadcrumb-selector-origin][name="from"]');
 					var safeOrigins = {schedule: true, chat: true, alerts: true, automation: true};
-					if (selectorOrigin) selectorOrigin.value = safeOrigins[from] ? from : '';
 					function setSelectorHidden(name, value) {
 						if (!selectorRoot || !value) return;
 						var input = selectorRoot.querySelector('input[type="hidden"][name="' + name + '"]');
@@ -137,8 +134,14 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 					var btn = breadcrumbOwner.querySelector(':is(#task-back-btn,[id^=task-back-btn--])');
 					var automationsBtn = breadcrumbOwner.querySelector(':is(#task-automations-back-btn,[id^=task-automations-back-btn--])');
 					var automationsSeparator = breadcrumbOwner.querySelector(':is(#task-automations-separator,[id^=task-automations-separator--])');
-					if (btn) {
-						var url = null;
+					breadcrumbOwner.updateTaskBreadcrumb = function(params) {
+						var from = params.get('from');
+						if (selectorOrigin) selectorOrigin.value = safeOrigins[from] ? from : '';
+						selectorRoot?.querySelectorAll('[data-breadcrumb-selector-automation-context]').forEach(input => input.remove());
+						if (automationsBtn) automationsBtn.hidden = true;
+						if (automationsSeparator) automationsSeparator.hidden = true;
+						if (!btn) return;
+						var url = btn.dataset.tasksUrl;
 						var text = 'Tasks';
 						if (from === 'schedule') {
 							url = btn.dataset.scheduleUrl;
@@ -163,7 +166,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 								}
 							}
 						}
-						if (url) {
+						if (url && (btn.getAttribute('href') !== url || btn.textContent.trim() !== text)) {
 							btn.setAttribute('href', url);
 							btn.setAttribute('hx-get', url);
 							btn.textContent = text;
@@ -171,7 +174,8 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 								htmx.process(btn);
 							}
 						}
-					}
+					};
+					breadcrumbOwner.updateTaskBreadcrumb(new URLSearchParams(window.location.search));
 				})();
 			</script>
 		</div>
