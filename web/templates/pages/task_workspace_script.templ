@@ -639,6 +639,31 @@ templ TaskWorkspaceScript() {
         var reviewVersion = 0;
         var dirtyPanels = new Set(), readingPanels = new Set();
         function paneHidden() { return root.closest('[data-retained-thread], [data-task-pane-slot][hidden]'); }
+        // Compare server markup, since initializing a schedule or chain changes its DOM.
+        // A live update or save that replaces a panel during the fetch wins.
+        function preparePanelRefresh() {
+            const targets = ['goal','schedule','chain'].map(name => [name, window.taskPaneElement(root, 'task-' + name + '-panel')]);
+            return function(cachedHTML, fresh) {
+                const previous = document.createElement('template');
+                previous.innerHTML = cachedHTML;
+                for (const [name, target] of targets) {
+                    if (!target?.isConnected) continue;
+                    const selector = '#' + CSS.escape(target.id);
+                    const next = fresh.querySelector(selector);
+                    if (!next || next.isEqualNode(previous.content.querySelector(selector))) continue;
+                    applyPanel(name, target, next.outerHTML);
+                }
+            };
+        }
+        function applyPanel(name, target, html) {
+            if (signal.aborted || !target.isConnected || dirtyPanels.has(name) || readingPanels.has(name)) return;
+            const editor = target.querySelector('dialog[open]');
+            if (editor) {
+                editor.addEventListener('close', () => applyPanel(name, target, html), {once:true, signal});
+            } else if (!target.querySelector('.htmx-request')) {
+                htmx.swap(target, html, {swapStyle:'outerHTML', settleDelay:0});
+            }
+        }
         function refreshPanel(name) {
             if (!taskID || signal.aborted || !root.isConnected || !window.openVibelyLive?.taskSnapshot) return;
             dirtyPanels.add(name);
@@ -763,6 +788,7 @@ templ TaskWorkspaceScript() {
 		var controller = {
             root: root,
             changesView: changes,
+            preparePanelRefresh,
             applyTabTitle: function(title) { pendingTitle = null; titleVersion++; applyTitle(title, false); },
 			applyView: function(tab, restorePanel) { var url = new URL(location.href); url.searchParams.set('tab', tab); applyURL(url, restorePanel); },
             recordView: function() { historyView(changes.classList.contains('hidden') ? (panel.hidden ? 'chat' : selected) : 'changes'); },

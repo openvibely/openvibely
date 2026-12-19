@@ -197,6 +197,8 @@ refreshes.clear();connections.right.onopen();'resume right'`)
 		// Hold the initially selected pane's HTTP response while the other pane
 		// becomes interactive. Completing the request must respect later intent.
 		for _, action := range []string{"unchanged", "composer", "toggle"} {
+			// Each delayed-load case needs a cold pane, even after the prior host was destroyed.
+			b.evaluate(`openVibelyThreadCache.pages.clear();'cold'`)
 			b.evaluate(`localStorage.removeItem('task-inspector-open-left');localStorage.removeItem('task-inspector-open-right');window.originalFetch=window.fetch;window.leftResponseReady=false;window.leftGate=new Promise(resolve=>window.releaseLeft=resolve);window.fetch=async function(input,options){const response=await originalFetch(input,options);if(new URL(input,location.href).pathname==='/tasks/left'){leftResponseReady=true;await leftGate;}return response;};window.loadingHost=openVibelyTaskPaneHost.create(document.getElementById('pane-host'));loadingHost.show({id:'delayed-pair',tasks:[{task_id:'left',project_id:'project-left'},{task_id:'right',project_id:'project-right'}],focused_task_id:'left'},{left:'details',right:'chat'});
 window.initialToggleTop=sharedToggle().getBoundingClientRect().top;
 window.initialDividerOpacity=getComputedStyle(document.querySelector('[data-task-split-divider]'),'::after').opacity;'loading'`)
@@ -361,7 +363,9 @@ host.show({tasks:[pair.tasks[1]]});window.singleWithoutDivider=!splitHandle.isCo
 		b.evaluate(`host.show({tasks:[{task_id:'wrong',project_id:'project-wrong'}]});'wrong owner'`)
 		b.waitFor("owner mismatch never executes another task's runtime", `String(!!document.querySelector('[data-task-pane-slot=wrong] [role=alert]') && !document.getElementById('task-thread-runtime-wrong') && !document.querySelector('[data-task-pane][data-task-id=wrong]'))`, "true")
 		b.evaluate(`host.show({tasks:[pair.tasks[1]]});host.retain(['right']);'closed left'`)
-		b.waitFor("closing left releases only its runtime", `String(!left.isConnected && !window.openVibelyTaskWorkspaces.get(left) && !!window.openVibelyTaskWorkspaces.get(right) && !!document.getElementById('task-thread-runtime-right')?._transcript && control(right,'task-message-input').value==='right draft')`, "true")
+		b.waitFor("closing left parks its workspace", `String(!!left.closest('[data-retained-thread]') && !!window.openVibelyTaskWorkspaces.get(left))`, "true")
+		b.evaluate(`host.clearInactive();'evict unpinned panes'`)
+		b.waitFor("evicting left releases only its runtime", `String(!left.isConnected && !window.openVibelyTaskWorkspaces.get(left) && !!window.openVibelyTaskWorkspaces.get(right) && !!document.getElementById('task-thread-runtime-right')?._transcript && control(right,'task-message-input').value==='right draft')`, "true")
 		b.evaluate(`htmx.swap(document.getElementById('main-content'),'<p>Another page</p>',{swapStyle:'innerHTML',settleDelay:0});'navigated'`)
 		b.waitFor("navigation releases both controllers", `String(!window.openVibelyTaskWorkspaces.get(right) && !document.querySelector('[data-task-pane]'))`, "true")
 		b.reload()
