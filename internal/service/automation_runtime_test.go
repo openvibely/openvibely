@@ -2528,7 +2528,7 @@ func TestAutomationRuntimeGitHubIssueTaskCreationAllowsLaterInboxInvocation(t *t
 			taskSvc := NewTaskService(fixture.taskRepo, nil, workerSvc)
 			llmSvc := &LLMService{automationRepo: fixture.repo, githubIssueRuntime: provider, projectRepo: projectRepo,
 				taskRepo: fixture.taskRepo, taskSvc: taskSvc}
-			runtime := llmSvc.taskControlRuntimeTools(fixture.task)
+			runtime := llmSvc.taskControlRuntimeTools(t.Context(), fixture.task)
 			require.NotNil(t, runtime)
 			wrongExecution := models.Execution{TaskID: fixture.task.ID, Status: models.ExecRunning, PromptSent: "wrong inbox execution"}
 			require.NoError(t, fixture.stores.Executions.Create(ctx, &wrongExecution))
@@ -2690,7 +2690,7 @@ func TestAutomationRuntimeGitHubIssueInboxAndPRProvenance(t *testing.T) {
 	require.NoError(t, fixture.stores.Fixtures.SetAutomationNodeConfig(ctx, implementationNode.ID, string(updatedImplementationConfig)))
 	llmSvc := &LLMService{automationRepo: fixture.repo, githubIssueRuntime: provider, projectRepo: projectRepo,
 		taskRepo: fixture.taskRepo, taskSvc: taskSvc}
-	runtime := llmSvc.taskControlRuntimeTools(fixture.task)
+	runtime := llmSvc.taskControlRuntimeTools(t.Context(), fixture.task)
 	require.NotNil(t, runtime)
 
 	resolvedRepoURLs = nil
@@ -2991,7 +2991,7 @@ func TestAutomationGitHubPRPublicationUsesDurableTaskProvenanceAfterGraphReplace
 	workerSvc := newTestWorkerService(t)
 	llmSvc := &LLMService{automationRepo: fixture.repo, githubIssueRuntime: provider, projectRepo: projectRepo,
 		taskRepo: fixture.taskRepo, taskSvc: NewTaskService(fixture.taskRepo, nil, workerSvc)}
-	createRuntime := llmSvc.taskControlRuntimeTools(fixture.task)
+	createRuntime := llmSvc.taskControlRuntimeTools(t.Context(), fixture.task)
 	createOutput, handled, isErr, err := createRuntime.Executor(inboxCtx, "create_task", json.RawMessage(`{
 		"title":"Implement issue 42 after graph replacement","prompt":"implement issue 42","category":"backlog",
 		"source_github_issue_number":42
@@ -3353,7 +3353,7 @@ func TestAutomationGitHubIssueRuntimeAssignedIssuesWithPRsRecordsTaskCreationPro
 	workerSvc := newTestWorkerService(t)
 	llmSvc := &LLMService{automationRepo: fixture.repo, githubIssueRuntime: provider, projectRepo: projectRepo,
 		taskRepo: fixture.taskRepo, taskSvc: NewTaskService(fixture.taskRepo, nil, workerSvc)}
-	runtime := llmSvc.taskControlRuntimeTools(fixture.task)
+	runtime := llmSvc.taskControlRuntimeTools(t.Context(), fixture.task)
 	require.NotNil(t, runtime)
 	taskInput := json.RawMessage(`{
 		"title":"Review issue 91","prompt":"Review the implementation linked to issue 91","category":"active",
@@ -4990,7 +4990,7 @@ func TestAutomationRuntimeNativeInboxUsesConfiguredImplementationGoal(t *testing
 	inbox := automationNodeByKey(t, saved.Definition, "custom_approved_inbox")
 	inboxTask, err := h.taskRepo.GetByID(ctx, automationResourceID(t, saved.Definition, "custom_approved_inbox", "task"))
 	require.NoError(t, err)
-	runtime := (&LLMService{automationRepo: h.automationRepo, taskRepo: h.taskRepo, alertSvc: alertSvc}).taskControlRuntimeTools(*inboxTask)
+	runtime := (&LLMService{automationRepo: h.automationRepo, taskRepo: h.taskRepo, alertSvc: alertSvc}).taskControlRuntimeTools(t.Context(), *inboxTask)
 	require.NotNil(t, runtime)
 	inboxCtx := WithAutomationContext(ctx, models.AutomationContext{ProjectID: h.project.ID, Bindings: []models.AutomationBinding{{
 		AutomationID: saved.Definition.Automation.ID, VersionID: saved.Definition.Version.ID, NodeID: inbox.ID,
