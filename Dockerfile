@@ -1,7 +1,7 @@
 # =============================================================================
 # Stage 1: Builder — compile Go binary with all generated assets
 # =============================================================================
-FROM golang:1.27.4-alpine AS builder
+FROM golang:1.27.5-alpine AS builder
 
 RUN apk add --no-cache git ca-certificates tzdata
 
@@ -66,6 +66,7 @@ RUN dnf -y upgrade --refresh --setopt=install_weak_deps=False \
       coreutils \
       curl \
       diffutils \
+      ffmpeg-free \
       file \
       findutils \
       gawk \

@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -11,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -176,13 +178,8 @@ func (h *Handler) createWebhookTaskFromEndpoint(ctx context.Context, endpoint *m
 		task.AgentDefinitionID = &agentIDs[0]
 	}
 
-	if err := h.createWebhookTaskWithUniqueTitle(ctx, task); err != nil {
+	if err := h.createWebhookTaskWithUniqueTitle(ctx, task, agentIDs); err != nil {
 		return nil, err
-	}
-	if len(agentIDs) > 0 {
-		if err := h.webhookRepo.SetTaskAgentAssignments(ctx, task.ID, agentIDs); err != nil {
-			return nil, fmt.Errorf("saving task agent assignments: %w", err)
-		}
 	}
 	if h.workerSvc != nil {
 		h.workerSvc.Submit(*task)
@@ -190,15 +187,47 @@ func (h *Handler) createWebhookTaskFromEndpoint(ctx context.Context, endpoint *m
 	return task, nil
 }
 
-func (h *Handler) createWebhookTaskWithUniqueTitle(ctx context.Context, task *models.Task) error {
-	if err := h.taskRepo.Create(ctx, task); err != nil {
+// createWebhookTaskWithUniqueTitle persists the task and its ordered Agent
+// assignments in one transaction, so a failed assignment save leaves no
+// schedulable task behind.
+func (h *Handler) createWebhookTaskWithUniqueTitle(ctx context.Context, task *models.Task, agentIDs []string) error {
+	create := func() error {
+		if len(agentIDs) == 0 {
+			return h.taskRepo.Create(ctx, task)
+		}
+		return h.taskRepo.CreateWithGoalAndCallback(ctx, task, nil, func(tx persistence.Tx) error {
+			if err := h.webhookRepo.SetTaskAgentAssignmentsInTx(ctx, tx, task.ID, agentIDs); err != nil {
+				return fmt.Errorf("saving task agent assignments: %w", err)
+			}
+			return nil
+		})
+	}
+	if err := create(); err != nil {
 		if !errors.Is(err, persistence.ErrDuplicateTask) {
 			return err
 		}
 		baseTitle := task.Title
-		for i := 2; i <= 100; i++ {
+		// Probe sequential suffixes first so ordinary collisions keep their
+		// familiar "(n)" titles. The probe count is fixed, so the cost of a
+		// collision does not grow with the project's task history.
+		for i := 2; i <= webhookTitleSequentialSuffixLimit; i++ {
 			task.Title = fmt.Sprintf("%s (%d)", baseTitle, i)
-			if retryErr := h.taskRepo.Create(ctx, task); retryErr == nil {
+			if retryErr := create(); retryErr == nil {
+				return nil
+			} else if !errors.Is(retryErr, persistence.ErrDuplicateTask) {
+				return retryErr
+			}
+		}
+		// Sequential titles are exhausted for this base title. Fall back to
+		// random suffixes, which are collision-resistant. The database
+		// uniqueness constraint still resolves any concurrent collision.
+		for i := 0; i < webhookTitleRandomSuffixAttempts; i++ {
+			suffix, randErr := randomWebhookTitleSuffix()
+			if randErr != nil {
+				return randErr
+			}
+			task.Title = fmt.Sprintf("%s (%s)", baseTitle, suffix)
+			if retryErr := create(); retryErr == nil {
 				return nil
 			} else if !errors.Is(retryErr, persistence.ErrDuplicateTask) {
 				return retryErr
@@ -207,6 +236,19 @@ func (h *Handler) createWebhookTaskWithUniqueTitle(ctx context.Context, task *mo
 		return err
 	}
 	return nil
+}
+
+const (
+	webhookTitleSequentialSuffixLimit = 100
+	webhookTitleRandomSuffixAttempts  = 5
+)
+
+func randomWebhookTitleSuffix() (string, error) {
+	b := make([]byte, 4)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("generating webhook task title suffix: %w", err)
+	}
+	return hex.EncodeToString(b), nil
 }
 
 func verifyWebhookAuth(req *http.Request, secret string, body []byte) bool {
@@ -241,12 +283,28 @@ func extractStringField(payload map[string]interface{}, keys ...string) string {
 	return ""
 }
 
+// webhookPlaceholderRe matches template placeholders with optional whitespace
+// inside the braces, e.g. {{event_type}} or {{ event_type }}.
+var webhookPlaceholderRe = regexp.MustCompile(`\{\{\s*(event_type|summary|name)\s*\}\}`)
+
+// renderWebhookTemplate substitutes known placeholders in tmpl, tolerating
+// interior whitespace inside the braces. Unknown placeholders are left as-is.
+func renderWebhookTemplate(tmpl, eventType, summary, name string) string {
+	return webhookPlaceholderRe.ReplaceAllStringFunc(tmpl, func(m string) string {
+		switch webhookPlaceholderRe.FindStringSubmatch(m)[1] {
+		case "event_type":
+			return eventType
+		case "summary":
+			return summary
+		default:
+			return name
+		}
+	})
+}
+
 func buildWebhookTaskTitle(endpoint *models.WebhookEndpoint, eventType, summary string) string {
 	if endpoint.TitleTemplate != "" {
-		title := endpoint.TitleTemplate
-		title = strings.ReplaceAll(title, "{{event_type}}", eventType)
-		title = strings.ReplaceAll(title, "{{summary}}", summary)
-		title = strings.ReplaceAll(title, "{{name}}", endpoint.Name)
+		title := renderWebhookTemplate(endpoint.TitleTemplate, eventType, summary, endpoint.Name)
 		if title != "" {
 			return title
 		}
@@ -285,10 +343,7 @@ func buildWebhookTaskPrompt(endpoint *models.WebhookEndpoint, eventType, summary
 
 	// Prompt template or default
 	if endpoint.PromptTemplate != "" {
-		prompt := endpoint.PromptTemplate
-		prompt = strings.ReplaceAll(prompt, "{{event_type}}", eventType)
-		prompt = strings.ReplaceAll(prompt, "{{summary}}", summary)
-		prompt = strings.ReplaceAll(prompt, "{{name}}", endpoint.Name)
+		prompt := renderWebhookTemplate(endpoint.PromptTemplate, eventType, summary, endpoint.Name)
 		sb.WriteString(prompt)
 		sb.WriteString("\n\n")
 	} else {

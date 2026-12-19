@@ -1882,7 +1882,7 @@ func buildAgenticRemoteCompactionV2History(inputItems []any, compactionItem any)
 		if tokens > remaining {
 			truncated, ok := truncateRetainedMessageForOpenAIRemoteCompactionV2(item, remaining)
 			if !ok {
-				continue
+				break // Do not backfill with older messages past an oversized boundary.
 			}
 			retained = append(retained, truncated)
 			break
@@ -1921,33 +1921,36 @@ func isRetainedForOpenAIRemoteCompactionV2(item map[string]any) bool {
 
 func retainedMessageTokenCountForOpenAIRemoteCompactionV2(item map[string]any) int {
 	if strings.EqualFold(strings.TrimSpace(stringFromAny(item["type"])), "message") {
-		if textTokens := messageTextTokenCountForOpenAIRemoteCompactionV2(item); textTokens > 0 {
-			return textTokens
+		switch content := item["content"].(type) {
+		case string:
+			return approxOpenAITokenCount(content)
+		case []any:
+			total := 0
+			for _, block := range content {
+				total += retainedContentTokenCountForOpenAIRemoteCompactionV2(block)
+			}
+			return total
 		}
 	}
 	return estimateAgenticInputItemTokens(item)
 }
 
-func messageTextTokenCountForOpenAIRemoteCompactionV2(item map[string]any) int {
-	switch content := item["content"].(type) {
-	case string:
-		return approxOpenAITokenCount(content)
-	case []any:
-		total := 0
-		for _, raw := range content {
-			block, ok := raw.(map[string]any)
-			if !ok {
-				continue
+func retainedContentTokenCountForOpenAIRemoteCompactionV2(raw any) int {
+	if block, ok := raw.(map[string]any); ok {
+		switch strings.TrimSpace(stringFromAny(block["type"])) {
+		case "input_text", "output_text":
+			return approxOpenAITokenCount(firstNonEmpty(stringFromAny(block["text"]), stringFromAny(block["content"])))
+		case "input_image":
+			// Reuse the context estimator's resized/original image costs. URL-only
+			// images also pay the fallback cost; their short URL is not their size.
+			imageBytes := openAIResizedImageBytesEstimate
+			if strings.EqualFold(strings.TrimSpace(stringFromAny(block["detail"])), "original") {
+				imageBytes = estimateAgenticOriginalImageBytes(firstNonEmpty(stringFromAny(block["image_url"]), stringFromAny(block["url"])))
 			}
-			switch strings.TrimSpace(stringFromAny(block["type"])) {
-			case "input_text", "output_text":
-				total += approxOpenAITokenCount(firstNonEmpty(stringFromAny(block["text"]), stringFromAny(block["content"])))
-			}
+			return approxOpenAITokensFromByteCount(imageBytes)
 		}
-		return total
-	default:
-		return 0
 	}
+	return estimateAgenticInputItemTokens(raw)
 }
 
 func truncateRetainedMessageForOpenAIRemoteCompactionV2(item map[string]any, tokenBudget int) (map[string]any, bool) {
@@ -1966,34 +1969,39 @@ func truncateRetainedMessageForOpenAIRemoteCompactionV2(item map[string]any, tok
 	case []any:
 		remaining := tokenBudget
 		out := make([]any, 0, len(content))
-		for _, raw := range content {
-			block, ok := raw.(map[string]any)
-			if !ok {
+		// Retain the newest suffix, keeping images whole and charging them to
+		// the same budget as text. Never modify the original replay blocks.
+		for i := len(content) - 1; i >= 0 && remaining > 0; i-- {
+			raw := content[i]
+			tokens := retainedContentTokenCountForOpenAIRemoteCompactionV2(raw)
+			if tokens <= remaining {
 				out = append(out, raw)
+				remaining -= tokens
 				continue
 			}
-			block = cloneAgenticMap(block)
-			switch strings.TrimSpace(stringFromAny(block["type"])) {
-			case "input_text", "output_text":
-				text := strings.TrimSpace(firstNonEmpty(stringFromAny(block["text"]), stringFromAny(block["content"])))
-				if text == "" || remaining <= 0 {
-					continue
+			if block, ok := raw.(map[string]any); ok {
+				switch strings.TrimSpace(stringFromAny(block["type"])) {
+				case "input_text", "output_text":
+					text := firstNonEmpty(stringFromAny(block["text"]), stringFromAny(block["content"]))
+					truncated := truncateTextToOpenAITokenBudget(text, remaining)
+					if truncated != "" {
+						block = cloneAgenticMap(block)
+						if _, ok := block["text"]; ok {
+							block["text"] = truncated
+						} else {
+							block["content"] = truncated
+						}
+						out = append(out, block)
+					}
 				}
-				truncated := truncateTextToOpenAITokenBudget(text, remaining)
-				if truncated == "" {
-					continue
-				}
-				if _, ok := block["text"]; ok {
-					block["text"] = truncated
-				} else {
-					block["content"] = truncated
-				}
-				remaining -= approxOpenAITokenCount(truncated)
 			}
-			out = append(out, block)
+			break
 		}
 		if len(out) == 0 {
 			return nil, false
+		}
+		for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+			out[i], out[j] = out[j], out[i]
 		}
 		cloned["content"] = out
 		return cloned, true
@@ -2074,10 +2082,9 @@ func trimCompactionInputWithOverhead(inputItems []any, overhead int, model strin
 		return append([]any(nil), inputItems...), nil
 	}
 	safetyMargin := max(1024, contextWindow/50)
-	safeInputBudget := contextWindow - 16384 - safetyMargin
-	if safeInputBudget <= 0 {
-		return nil, llmcontracts.NewCategorizedError(llmcontracts.ErrorCompactionInputInfeasible, "OpenAI compaction preflight", fmt.Errorf("context window %d cannot reserve output and safety margin", contextWindow))
-	}
+	// This estimate guides best-effort trimming, not admission. The provider
+	// decides whether the remaining protected content fits its actual budget.
+	safeInputBudget := max(0, contextWindow-16384-safetyMargin)
 
 	itemTokens := make([]int, len(inputItems))
 	totalTokens := overhead
@@ -2097,7 +2104,6 @@ func trimCompactionInputWithOverhead(inputItems []any, overhead int, model strin
 	generatedCandidates, fallbackCandidates := compactionTrimCandidateOrder(inputItems, groupByIndex, protected)
 	removedGroups := make([]bool, len(groups))
 	removedItems := make([]bool, len(inputItems))
-	replacements := make(map[int]any)
 	generatedCursor, fallbackCursor := 0, 0
 	removedCount := 0
 
@@ -2117,45 +2123,15 @@ func trimCompactionInputWithOverhead(inputItems []any, overhead int, model strin
 			continue
 		}
 
-		// A protected objective or recent message can itself exceed the budget.
-		// Bound the larger protected message and retry without rescanning the history.
-		candidate := objectiveIndex
-		if recentIndex >= 0 && itemTokens[recentIndex] > itemTokens[candidate] {
-			candidate = recentIndex
-		}
-		item, ok := replacements[candidate].(map[string]any)
-		if !ok {
-			item, ok = inputItems[candidate].(map[string]any)
-		}
-		if !ok {
-			return nil, llmcontracts.NewCategorizedError(llmcontracts.ErrorCompactionInputInfeasible, "OpenAI compaction preflight", fmt.Errorf("protected input item cannot be bounded"))
-		}
-		oldItemTokens := itemTokens[candidate]
-		overhead := totalTokens - oldItemTokens + 32
-		messageBudget := safeInputBudget - overhead - 256
-		bounded, ok := truncateRetainedMessageForOpenAIRemoteCompactionV2(item, messageBudget)
-		if !ok {
-			return nil, llmcontracts.NewCategorizedError(llmcontracts.ErrorCompactionInputInfeasible, "OpenAI compaction preflight", fmt.Errorf("protected input item exceeds safe compaction budget %d", safeInputBudget))
-		}
-		newItemTokens := estimateAgenticInputItemTokens(bounded)
-		if newItemTokens >= oldItemTokens {
-			return nil, llmcontracts.NewCategorizedError(llmcontracts.ErrorCompactionInputInfeasible, "OpenAI compaction preflight", fmt.Errorf("protected input item exceeds safe compaction budget %d", safeInputBudget))
-		}
-		replacements[candidate] = bounded
-		itemTokens[candidate] = newItemTokens
-		totalTokens += newItemTokens - oldItemTokens
+		// Every removable group is gone. Keep protected messages intact and
+		// let the provider decide whether the compaction request fits.
+		break
 	}
 
-	if totalTokens+32 > safeInputBudget {
-		return nil, llmcontracts.NewCategorizedError(llmcontracts.ErrorCompactionInputInfeasible, "OpenAI compaction preflight", fmt.Errorf("trimmed compaction request exceeds safe budget %d", safeInputBudget))
-	}
 	trimmed := make([]any, 0, len(inputItems)-removedCount)
 	for i, item := range inputItems {
 		if removedItems[i] {
 			continue
-		}
-		if replacement, ok := replacements[i]; ok {
-			item = replacement
 		}
 		trimmed = append(trimmed, item)
 	}

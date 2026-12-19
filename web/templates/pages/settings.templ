@@ -2139,8 +2139,9 @@ templ settingsContent(view ChannelsSettingsView) {
 							}
 						}
 						if (threadInput) {
-							if (platform === 'x') threadInput.value = '';
-							threadInput.disabled = platform === 'x';
+							const direct = (platform === 'slack' || platform === 'discord') && kindSel.value === 'user';
+							threadInput.disabled = platform === 'x' || platform === 'email' || direct;
+							if (threadInput.disabled) threadInput.value = '';
 						}
 						if (fixedKind) {
 							if (kindSel) kindSel.classList.add('hidden');
@@ -2614,7 +2615,7 @@ templ OutboundTargetsSection(currentProjectID string, targets []models.ChannelTa
 					<option value="x">X</option>
 				</select>
 				<div id="outbound-target-kind-wrapper">
-					<select name="target_kind" class="select select-bordered select-sm w-full">
+					<select name="target_kind" class="select select-bordered select-sm w-full" onchange="outboundTargetKindOnPlatformChange(this.form.elements.platform)">
 						<option value="channel">Channel</option>
 						<option value="user">User DM</option>
 					</select>

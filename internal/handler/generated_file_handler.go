@@ -24,7 +24,7 @@ func (h *Handler) GeneratedFileContent(c echo.Context) error {
 	if c.QueryParam("metadata") == "1" {
 		return c.JSON(http.StatusOK, file)
 	}
-	return serveFile(c, h.sourceFor(fileKindGenerated, file.ID, project, file.FilePath), file.FileName)
+	return h.serveStoredFile(c, fileReadArgs{Kind: fileKindGenerated, ID: file.ID, ProjectID: project}, storedFile{path: file.FilePath, name: file.FileName, media: file.MediaType, execution: file.ExecutionID})
 }
 func (h *Handler) ListFilesPanel(c echo.Context) error {
 	project, err := h.getCurrentProjectID(c)

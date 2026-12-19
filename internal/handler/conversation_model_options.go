@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/labstack/echo/v4"
@@ -53,6 +54,40 @@ func (h *Handler) ConversationModelOptions(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	if currentID := c.QueryParam("current_id"); currentID != "" && currentID != "default" && currentID != "auto" {
+		owner, _ := remoteid.ServerOf(currentID)
+		if owner != server {
+			return echo.NewHTTPError(http.StatusBadRequest, "model belongs to a different server")
+		}
+		configs, err = h.retainProviderModelOption(ctx, configs, currentID)
+		if err != nil {
+			return err
+		}
+	}
+	configs, err = h.retainProviderModelOption(ctx, configs, defaultID)
+	if err != nil {
+		return err
+	}
 	c.Response().Header().Set("Cache-Control", "no-store")
 	return render(c, http.StatusOK, components.ComposerModelOptions(configs, defaultID))
+}
+
+// Retired selections remain resolvable but are not offered for new selections.
+func (h *Handler) retainProviderModelOption(ctx context.Context, configs []models.LLMConfig, id string) ([]models.LLMConfig, error) {
+	if id == "" || id == "auto" || id == "default" {
+		return configs, nil
+	}
+	for _, cfg := range configs {
+		if cfg.ID == id {
+			return configs, nil
+		}
+	}
+	previous, err := h.llmConfigRepo.GetByID(ctx, id)
+	if err != nil {
+		return configs, err
+	}
+	if previous != nil && previous.ProviderConnectionID != "" {
+		configs = append(configs, *previous)
+	}
+	return configs, nil
 }

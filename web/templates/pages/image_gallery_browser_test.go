@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"runtime"
 	"strings"
 	"testing"
@@ -21,7 +20,7 @@ import (
 func TestBrowserFunctional_SharedImageGallery(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	project := models.Project{ID: "images", Name: "Images"}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/wails/runtime.js" {
 			w.Header().Set("Content-Type", "application/javascript")
 			io.WriteString(w, `export const Events={On:()=>{},Emit:(name,data)=>{window.nativeControlEvents=window.nativeControlEvents||{};window.nativeControlEvents[name]=data;}};`)
@@ -339,7 +338,7 @@ func TestBrowserFunctional_SharedImageGallery(t *testing.T) {
 	runComposerFocusCDP(t, chrome, server.URL+"/tasks/new?tab=attachments", "draft-gallery", func(b *composerFocusCDP) {
 		b.waitFor("composer loaded", `String(!!document.getElementById('task-thread-form-file-input') && typeof window['task-thread-formClearAttachments']==='function')`, "true")
 		// Reinitializing a preserved composer must not duplicate its drop handlers.
-		b.evaluate(`var original=Array.from(document.scripts).find(s=>s.textContent.includes('var attachmentUploadQueue = Promise.resolve()'));var replacement=document.createElement('script');replacement.textContent=original.textContent;original.replaceWith(replacement);window.composerUploadCount=0;var originalFetch=window.fetch;window.fetch=function(url,options){if(String(url).startsWith('/chat/attachments'))window.composerUploadCount++;return originalFetch.apply(this,arguments)};var dropFiles=new DataTransfer();dropFiles.items.add(new File(['image'],'draft.svg',{type:'image/svg+xml'}));document.getElementById('task-thread-form').dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:dropFiles}));'dropped'`)
+		b.evaluate(`var original=Array.from(document.scripts).find(s=>s.textContent.includes('form._chatInputInitialized'));var replacement=document.createElement('script');replacement.textContent=original.textContent;original.replaceWith(replacement);window.composerUploadCount=0;var originalFetch=window.fetch;window.fetch=function(url,options){if(String(url).startsWith('/chat/attachments'))window.composerUploadCount++;return originalFetch.apply(this,arguments)};var dropFiles=new DataTransfer();dropFiles.items.add(new File(['image'],'draft.svg',{type:'image/svg+xml'}));document.getElementById('task-thread-form').dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:dropFiles}));'dropped'`)
 		b.waitFor("single dropped attachment after reinitialization", `String(document.querySelectorAll('#task-thread-form [data-pending-attachment]').length)+':'+window.composerUploadCount`, "1:1")
 		b.evaluate(`window['task-thread-formClearAttachments']();'cleared'`)
 		b.evaluate(`document.getElementById('task-message-input').value='Keep my draft';document.getElementById('task-message-input').dispatchEvent(new Event('input',{bubbles:true}));var dt=new DataTransfer();dt.items.add(new File(['image'],'draft.svg',{type:'image/svg+xml'}));var input=document.getElementById('task-thread-form-file-input');input.files=dt.files;input.dispatchEvent(new Event('change',{bubbles:true}));'uploaded'`)

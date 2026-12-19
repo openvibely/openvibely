@@ -2,6 +2,7 @@ package persistence
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/openvibely/openvibely/internal/events"
@@ -306,7 +307,6 @@ type ExecutionStore interface {
 	FindActiveTaskExecution(ctx context.Context, taskID string, excludeExecID string) (*models.Execution, error)
 	FindActiveTaskThreadExecution(ctx context.Context, taskID string, excludeExecID string) (*models.Execution, error)
 	FindLatestActiveChatExecution(ctx context.Context, projectID string) (*models.Execution, error)
-	FindLatestActiveEmailChatExecution(ctx context.Context, projectID string, sessionKey string) (*models.Execution, error)
 	GetAPIChatStatusByID(ctx context.Context, id string) (*models.Execution, error)
 	GetAgentUsageByProject(ctx context.Context, projectID string, bounds ...string) ([]AgentUsage, error)
 	GetAnalyticsDashboard(ctx context.Context, filter AnalyticsDashboardFilter) (models.AnalyticsDashboard, error)
@@ -426,6 +426,8 @@ type OAuthConnectionStore interface {
 
 // LLMConfigStore persists model configurations.
 type LLMConfigStore interface {
+	MarkManagedGuestRevoked(ctx context.Context, id string, revision int64, token string) (bool, error)
+	ProviderConnectionStore
 	OAuthRefreshStore
 	OAuthConnectionStore
 
@@ -453,6 +455,7 @@ type LLMConfigStore interface {
 	ListVisionSelectionOptions(ctx context.Context) ([]models.LLMConfig, error)
 	ListWorkerCapacities(ctx context.Context) ([]models.LLMConfig, error)
 	OAuthProviderPresence(ctx context.Context) (OAuthProviderPresence, error)
+	SetDefault(ctx context.Context, id string) error
 	TransferDefaultAndDelete(ctx context.Context, deleteID string, newDefaultID string) error
 	Update(ctx context.Context, a *models.LLMConfig) error
 	UpdateCustomOAuthConnectionIfRevision(ctx context.Context, id string, expectedRevision int64, accessToken string, refreshToken string, expiresAt int64, stateJSON string) (bool, error)
@@ -621,14 +624,34 @@ type TaskGoalStore interface {
 
 // TaskPullRequestStore persists task pull request records.
 type TaskPullRequestStore interface {
+	GetPendingHead(ctx context.Context, taskID, repoURL, branch string) (string, error)
+	SavePendingHead(ctx context.Context, taskID, repoURL, branch, sha string) error
 	GetByTaskID(ctx context.Context, taskID string) (*models.TaskPullRequest, error)
 	ListOpenByProjectID(ctx context.Context, projectID string) ([]models.TaskPullRequest, error)
 	SetNeedsRepublish(ctx context.Context, taskID string, needsRepublish bool) error
 	Upsert(ctx context.Context, pr *models.TaskPullRequest) error
 }
 
+var ErrTaskModelConflict = errors.New("task model settings changed since the failed save")
+
+// TaskModelSaver atomically saves task model settings and local user preferences.
+type TaskModelSaver interface {
+	SaveTaskModel(ctx context.Context, taskID string, agent *models.LLMConfig, effort, tier, choice string, prefs map[string]string, previous *models.TaskModelSnapshot) error
+}
+
 // TaskStore persists tasks and their lifecycle state.
 type TaskStore interface {
+	GetTaskChecklist(ctx context.Context, taskID string) (models.TaskChecklist, error)
+	SaveTaskChecklist(ctx context.Context, taskID string, state models.TaskChecklist) (models.TaskChecklist, bool, error)
+	GetTaskMove(ctx context.Context, taskID string) (*models.TaskMove, error)
+	BeginTaskMove(ctx context.Context, taskID, destination string) (*models.TaskMove, error)
+	FinishTaskMove(ctx context.Context, taskID, transferID, target string) error
+	RetireTaskMove(ctx context.Context, taskID, transferID string) error
+	AcknowledgeTaskMoveImport(ctx context.Context, taskID, transferID string) error
+	AbortTaskMove(ctx context.Context, taskID, transferID string) error
+	ImportTaskMove(ctx context.Context, snapshot models.TaskMoveSnapshot) (*models.TaskMoveImport, error)
+	ClaimTaskMoveFollowup(ctx context.Context, taskID, transferID string) (bool, error)
+	FinishTaskMoveImport(ctx context.Context, taskID, transferID, worktreePath, branch string) error
 	// IsPageConversation checks durable ownership, even if category was changed.
 	IsPageConversation(context.Context, string) (bool, error)
 	UpdatePreservingTitle(ctx context.Context, task *models.Task) error
@@ -672,12 +695,14 @@ type TaskStore interface {
 	GetByProjectAndTitle(ctx context.Context, projectID string, title string) (*models.Task, error)
 	GetDetailActionMetadata(ctx context.Context, id string) (*models.TaskDetailActionMetadata, error)
 	GetTaskForSwarmInspection(ctx context.Context, projectID string, taskID string, title string) (*models.Task, error)
+	MissingFromProject(ctx context.Context, projectID, candidateID string) (bool, error)
 	GetThreadRenderMetadata(ctx context.Context, id string) (*models.Task, error)
 	HasNonTerminalDescendants(ctx context.Context, parentID string) (bool, error)
 	HasPendingAutomationDispatch(ctx context.Context, taskID string) (bool, error)
 	ListActivePendingAdmissions(ctx context.Context) ([]ActiveTaskAdmission, error)
 	ListAutomationReusableTasks(ctx context.Context, projectID string, limit int) ([]models.Task, error)
 	ListBacklogByPriority(ctx context.Context, projectID string, priority int) ([]models.Task, error)
+	GetBoardTaskForProject(ctx context.Context, projectID, taskID string) (*models.Task, error)
 	ListBoardByProjectWithCategorySorts(ctx context.Context, projectID string, category string, backlogSort string, completedSort string) ([]models.Task, error)
 	ListBreadcrumbSelector(ctx context.Context, projectID string, search string, currentID string, scheduleOnly bool, limit int) ([]models.BreadcrumbSelectorItem, error)
 	ListByProject(ctx context.Context, projectID string, category string) ([]models.Task, error)
@@ -718,6 +743,9 @@ type TaskStore interface {
 	UpdateAgentDefinition(ctx context.Context, taskID string, agentDefinitionID *string) error
 	UpdateAgentID(ctx context.Context, id string, agentID string) error
 	UpdateMergeTargetBranch(ctx context.Context, id, targetBranch string) error
+	BeginGitAction(ctx context.Context, id, executionID, output string, tokens int, duration int64, deferred bool) error
+	CompleteManagedGitRun(ctx context.Context, id, executionID string) error
+	FinishGitPublication(ctx context.Context, id, run, message string) error
 	UpdateAutoMerge(ctx context.Context, id string, autoMerge bool, targetBranch string) error
 	UpdateAutoMergeSettings(ctx context.Context, id string, autoMerge bool, autoMergeOnGoalAchieved *bool, targetBranch string) error
 	UpdateCategory(ctx context.Context, id string, category models.TaskCategory) error
@@ -792,6 +820,7 @@ type ThreadInputStore interface {
 	RenewEditHold(ctx context.Context, id string, tokens ...string) error
 	RequeuePendingSteering(ctx context.Context, ids []string, runExecutionID string) ([]models.ThreadInput, error)
 	RequeuePendingSteeringForExecution(ctx context.Context, runExecutionID string) ([]models.ThreadInput, error)
+	CloseWorkerSteering(ctx context.Context, runExecutionID string) ([]models.ThreadInput, error)
 	RestorePreparedSteering(ctx context.Context, ids []string, runExecutionID string, expectedTurnID string) error
 	RetireAttachmentSessionIfUnowned(ctx context.Context, sessionID string) (retired bool, err error)
 	SetEditHold(ctx context.Context, id string, hold bool, tokens ...string) (*models.ThreadInput, error)
@@ -837,6 +866,7 @@ type WebhookStore interface {
 	RotateSecret(ctx context.Context, id string) (string, error)
 	SetEndpointAgents(ctx context.Context, endpointID string, agentIDs []string) error
 	SetTaskAgentAssignments(ctx context.Context, taskID string, agentIDs []string) error
+	SetTaskAgentAssignmentsInTx(ctx context.Context, tx Tx, taskID string, agentIDs []string) error
 	Update(ctx context.Context, w *models.WebhookEndpoint) error
 }
 

@@ -118,7 +118,8 @@ func TestNativeLinuxComposerPNGDrop(t *testing.T) {
    report(trustedDrag && !row && !selectedFile ? 'pass' : 'fail: outside/internal drag selected a file or never reached its target');
    return;
   }
-  if (!row) return;
+  // The optimistic preview appears before the upload assigns a session.
+  if (!row || row.closest("form").dataset.destinationAttachmentsPending === "true") return;
   clearInterval(timer);
   const session = document.querySelector('input[name="attachment_session_id"]').value;
   report(trustedDrag && selectedFile && sawOverlay && row.getClientRects().length && session === 'native-drop-session' ? 'pass' : 'fail: missing native drag, overlay, file selection, visible preview, or session');

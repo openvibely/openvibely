@@ -3280,8 +3280,9 @@ func TestTaskCreationDefaultModelSentinelSkipsAutoSelection(t *testing.T) {
 	if len(createdTasks) != 1 {
 		t.Fatalf("expected 1 task created, got %d", len(createdTasks))
 	}
-	if createdTasks[0].AgentID != nil {
-		t.Fatalf("expected no explicit model for default sentinel, got %v", *createdTasks[0].AgentID)
+	configured, err := env.LLMConfigs.GetDefault(ctx)
+	if err != nil || configured == nil || createdTasks[0].AgentID == nil || *createdTasks[0].AgentID != configured.ID {
+		t.Fatalf("task did not pin the configured default: %v", err)
 	}
 	if createdTasks[0].Category != models.CategoryBacklog {
 		t.Errorf("expected default-sentinel task to stay backlog without auto-start model, got %q", createdTasks[0].Category)

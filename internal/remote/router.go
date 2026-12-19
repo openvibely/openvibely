@@ -169,7 +169,12 @@ func (r *Router) call(ctx context.Context, server, store, method string, args []
 	if s := cardcursor.From(ctx); cursorRead(s, store, method) {
 		read.Page = s.ForSource(server)
 	}
-	res, err := conn.Call(ctx, read)
+	var res Result
+	if ctx.Value(projectionContextKey{}) == true && cacheableProjection(read) {
+		res, err = conn.cachedProjection(read)
+	} else {
+		res, err = conn.Call(ctx, read)
+	}
 	if err != nil {
 		return err
 	}

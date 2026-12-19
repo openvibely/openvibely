@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/web/templates/taskstate"
  "github.com/openvibely/openvibely/internal/remoteid"
 	templateui "github.com/openvibely/openvibely/web/templates"
 )
@@ -82,7 +83,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                     window.addEventListener('storage', function(event) {
                         if (event.key === activePreferenceUserKey && event.newValue !== preferenceUserID) stopPreferenceRetries();
                     });
-                    const projectPreferenceFields = ['project_id', 'project_locations', 'pinned_project_ids'];
+                    const projectPreferenceFields = ['project_id', 'project_locations', 'pinned_project_ids', 'workspace_tabs'];
                     // This is an outbox, not a second preference store. Keep only unacknowledged
                     // writes across reloads/restarts (the desktop asset origin is stable).
                     projectPreferenceFields.forEach(function(key) {
@@ -128,7 +129,10 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         // cannot hold the queue forever. Pending values remain in the outbox.
                         const deadline = setTimeout(function() { controller.abort(); }, 10000);
                         try {
-                            const response = await fetch('/ui/preferences', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Preference-User-ID': preferenceUserID}, body: JSON.stringify(snapshot), keepalive: true, signal: controller.signal});
+                            // Fetch rejects keepalive bodies over 64 KiB. Larger layouts still have the retry outbox.
+                            const body = JSON.stringify(snapshot);
+                            const keepalive = new TextEncoder().encode(body).length <= 65536;
+                            const response = await fetch('/ui/preferences', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Preference-User-ID': preferenceUserID}, body, keepalive, signal: controller.signal});
                             if (response.redirected || response.status === 401 || response.status === 403 || response.status === 409) {
                                 stopPreferenceRetries();
                                 return;
@@ -149,7 +153,8 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                                     const rejectedFields = {
                                         'invalid project': 'project_id',
                                         'invalid project location': 'project_locations',
-                                        'duplicate pinned project': 'pinned_project_ids'
+                                        'duplicate pinned project': 'pinned_project_ids',
+                                        'invalid workspace tabs': 'workspace_tabs'
                                     };
                                     const field = rejectedFields[error.message];
                                     if (field && Object.prototype.hasOwnProperty.call(snapshot, field)) acknowledged = [field];
@@ -199,11 +204,15 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         const restored = projectLocation(startupProjectID);
                         document.addEventListener('DOMContentLoaded', function() { navigateProject(restored, startupProjectID); }, {once: true});
                     }
+                    // Explicit task tabs have their own saved destination and layout.
+                    function isTaskTabURL(url) {
+                        return url.pathname === '/tasks' && url.searchParams.has('workspace_tab');
+                    }
                     // Keep each combined list's filters independent of item navigation.
                     const allProjectsLists = new Map();
                     function rememberAllProjectsList() {
                         const url = new URL(location.href);
-                        if (!window.openVibelyIsAggregateProject(url.searchParams.get('project_id')) || !['/tasks', '/automations'].includes(url.pathname)) return;
+                        if (isTaskTabURL(url) || !window.openVibelyIsAggregateProject(url.searchParams.get('project_id')) || !['/tasks', '/automations'].includes(url.pathname)) return;
                         const path = url.pathname + url.search + url.hash;
                         const key = url.searchParams.get('project_id') + ':' + url.pathname;
                         allProjectsLists.set(key, path);
@@ -220,11 +229,11 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         try { saved = saved || sessionStorage.getItem('openvibely.all-projects-list.' + key); } catch (_) {}
                         if (!saved) return '';
                         const target = new URL(saved, location.href);
-                        if (target.origin !== location.origin || target.pathname !== path || target.searchParams.get('project_id') !== scope) return '';
+                        if (isTaskTabURL(target) || target.origin !== location.origin || target.pathname !== path || target.searchParams.get('project_id') !== scope) return '';
                         return target.pathname + target.search + target.hash;
                     }
                     document.addEventListener('click', function(event) {
-                        const link = event.target.closest('#task-back-btn, #task-automations-back-btn, [data-automation-breadcrumb] a, [data-workspace-list-return]');
+                        const link = event.target.closest(':is(#task-back-btn,[id^=task-back-btn--]), :is(#task-automations-back-btn,[id^=task-automations-back-btn--]), [data-automation-breadcrumb] a, [data-workspace-list-return]');
                         if (!link) return;
                         const url = new URL(link.href, location.href);
                         if (url.origin !== location.origin || !window.openVibelyIsAggregateProject(url.searchParams.get('project_id')) || !['/tasks', '/automations'].includes(url.pathname)) return;
@@ -238,7 +247,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 						if (!desktopProjectNavigation && !matchMedia('(min-width: 1024px)').matches) return;
 						const url = new URL(window.location.href);
 						const id = url.searchParams.get('project_id');
-						if (!id) return;
+						if (!id || isTaskTabURL(url)) return;
 						const path = url.pathname + url.search + url.hash;
 						if (projectLocations.get(id) === path) return;
                         projectLocations.set(id, path);
@@ -251,18 +260,23 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 						if (path) {
 							const url = new URL(path, window.location.href);
 							if (url.protocol === location.protocol && url.host === location.host && url.searchParams.get('project_id') === id) {
+								if (isTaskTabURL(url)) return '/tasks?project_id=' + encodeURIComponent(id);
 								return url.pathname + url.search + url.hash;
 							}
 						}
 						return (window.openVibelyIsAggregateProject(id) ? '/tasks' : '/chat') + '?project_id=' + encodeURIComponent(id);
 					}
-					function syncProjectSelector() {
+					function syncProjectSelector(url) {
                         const settingsButton = document.getElementById('project-settings-btn');
                         if (settingsButton) settingsButton.disabled = window.openVibelyIsAggregateProject(sel.value);
 						if (window.openVibelySearchableSelector && typeof window.openVibelySearchableSelector.sync === 'function') {
 							window.openVibelySearchableSelector.sync(sel.closest('[data-searchable-selector]'), sel.value);
 						}
-						if (window.openVibelyProjectTabsSync) window.openVibelyProjectTabsSync();
+						if (window.openVibelyProjectTabsSync) {
+							const taskTab = url && isTaskTabURL(url);
+							const projectPage = url && !taskTab && !window.isSettingsWorkspaceURL?.(url.href);
+							window.openVibelyProjectTabsSync(taskTab, projectPage);
+						}
 					}
 
 					// Freeze the rendered project in this tab before another browser tab
@@ -322,14 +336,6 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 							htmx.process(link);
 						});
 
-						// Update alert badge polling URL
-						const alertBadge = document.getElementById('alert-badge');
-						if (alertBadge) {
-							alertBadge.setAttribute('hx-get', '/alerts/unread-count?project_id=' + encodeURIComponent(newProjectId));
-							htmx.process(alertBadge);
-							htmx.trigger(alertBadge, 'load');
-						}
-
 						// Determine which page to load based on current URL
 						const currentPath = window.location.pathname;
 						let newUrl;
@@ -341,8 +347,8 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 							newUrl = '/agents?project_id=' + encodeURIComponent(newProjectId);
 						} else if (currentPath.includes('/skills')) {
 							newUrl = '/skills?project_id=' + encodeURIComponent(newProjectId);
-						} else if (currentPath.includes('/models')) {
-							newUrl = '/models?project_id=' + encodeURIComponent(newProjectId);
+						} else if (currentPath.includes('/providers')) {
+							newUrl = '/providers?project_id=' + encodeURIComponent(newProjectId);
 						} else if (currentPath.includes('/chat')) {
 							newUrl = '/chat?project_id=' + encodeURIComponent(newProjectId);
 						} else if (currentPath.includes('/upcoming')) {
@@ -389,7 +395,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         if (window.openVibelyProjectTabsSync) window.openVibelyProjectTabsSync();
                         const fallback = (window.openVibelyIsAggregateProject(id) ? '/tasks' : '/chat') + '?project_id=' + encodeURIComponent(id);
                         try {
-                            try { await window.openVibelyNavigate(url, undefined, undefined, window.openVibelyIsAggregateProject(id) && url !== fallback); }
+                            try { await window.openVibelyNavigateProject(url, window.openVibelyIsAggregateProject(id) && url !== fallback); }
                             catch (error) {
                                 if (generation !== projectSwitchGeneration) return false;
                                 // A remembered remote item can fail while the aggregate
@@ -397,7 +403,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                                 // trapping the user on the previously selected tab.
                                 const unavailableAggregatePage = window.openVibelyIsAggregateProject(id) && (error.workspaceUnavailable || error.status >= 500 && error.status < 600);
                                 if ((!unavailableAggregatePage && ![404, 410].includes(error.status)) || url === fallback) throw error;
-                                await window.openVibelyNavigate(fallback);
+                                await window.openVibelyNavigateProject(fallback);
                             }
                             if (generation !== projectSwitchGeneration || new URLSearchParams(location.search).get('project_id') !== id) return false;
                             persistSelectedProject(id);
@@ -406,8 +412,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                             if (generation !== projectSwitchGeneration) return false;
                             syncProjectSelectorFromURL();
                             if (window.openVibelyRetargetLiveEvents) {
-                                const task = location.pathname.match(/^\/tasks\/([^/]+)/);
-                                window.openVibelyRetargetLiveEvents(sel.value, task ? decodeURIComponent(task[1]) : '');
+                                window.openVibelyRetargetLiveEvents(sel.value);
                             }
                             if (window.showToast) window.showToast('Could not switch projects. Try again.', 'failed');
                             return false;
@@ -418,8 +423,12 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                             }
                         }
                     }
-					function syncProjectSelectorFromURL() {
-						var url = new URL(window.location.href);
+					function syncProjectSelectorFromURL(cachedPreview) {
+                        // A cached page mounts before HTMX commits its URL. Keep
+                        // selection on that destination so pressing an inactive
+                        // tab does not look like a rejected switch to its drag handler.
+                        // History events and failure rollback still use the committed URL.
+						var url = new URL(cachedPreview === true && window.openVibelyDisplayedURL ? window.openVibelyDisplayedURL() : window.location.href);
 						var projectID = url.searchParams.get('project_id');
 						if (!projectID && sel.value) {
 							projectID = sel.value;
@@ -431,7 +440,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 						if (!option) return;
 						sel.value = projectID;
 						previousProjectID = projectID;
-						syncProjectSelector();
+						syncProjectSelector(url);
 						if (typeof window.openVibelyRefreshPluginNav === 'function') window.openVibelyRefreshPluginNav(projectID);
 						document.querySelectorAll('[data-nav-base]:not([data-settings-entry])').forEach(function(link) {
 							var scopedURL = link.getAttribute('data-nav-base') + '?project_id=' + encodeURIComponent(projectID);
@@ -439,27 +448,34 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 							link.setAttribute('hx-get', scopedURL);
 							htmx.process(link);
 						});
-						var badge = document.getElementById('alert-badge');
-						if (badge) {
-							badge.setAttribute('hx-get', '/alerts/unread-count?project_id=' + encodeURIComponent(projectID));
-							htmx.process(badge);
-						}
 					}
+                    // Explicit task-tab history restores panes itself, but still needs
+                    // the same browsing scope as ordinary history navigation.
+                    window.openVibelyRestoreWorkspaceProject = function() {
+                        syncProjectSelectorFromURL();
+                        if (window.openVibelyRetargetLiveEvents) window.openVibelyRetargetLiveEvents(sel.value, '');
+                        window.syncSidebarActiveNavigation?.();
+                        var restoredID = new URLSearchParams(location.search).get('project_id');
+                        if (restoredID && restoredID === sel.value) persistSelectedProject(restoredID);
+                    };
 					// Unscoped fragment GETs inherit this tab's project, not the shared
 					// startup preference most recently written by a different browser tab.
 					document.addEventListener('htmx:configRequest', function(event) {
 						var detail = event.detail;
+                        var source = detail.elt || event.target;
+                        var owner = source?.closest?.('[data-task-workspace-root], [data-task-thread-view], :is(#task-detail-content,[id^=task-detail-content--])');
+                        var requestProject = owner?.dataset.projectId || sel.value;
                         // Task mutations and their refreshed response must use this
                         // tab's scope, regardless of the shared startup preference.
-                        if (sel.value && detail.verb !== 'get' && !detail.parameters.project_id) {
+                        if (requestProject && detail.verb !== 'get' && !detail.parameters.project_id) {
                             var worktreeAction = new URL(detail.path, location.href);
                             if (worktreeAction.origin === location.origin && /^\/(?:tasks|thread-inputs|chat\/queued)\/[^/]+(?:\/|$)/.test(worktreeAction.pathname) && !worktreeAction.searchParams.has('project_id')) {
-                                worktreeAction.searchParams.set('project_id', sel.value);
+                                worktreeAction.searchParams.set('project_id', requestProject);
                                 detail.path = worktreeAction.pathname + worktreeAction.search;
                             }
                         }
                         if (window.openVibelyIsAggregateProject(sel.value) && detail.verb !== 'get') {
-                            var task = document.getElementById('task-detail-content');
+                            var task = owner;
                             var action = new URL(detail.path, location.href);
                             if (action.origin === location.origin) {
                                 const listPath = detail.verb === 'delete' && /^\/tasks\/[^/]+$/.test(action.pathname) ? '/tasks' : detail.verb === 'post' && /^\/automations\/[^/]+\/delete$/.test(action.pathname) ? '/automations' : '';
@@ -471,13 +487,13 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                             }
                             var prefix = task && '/tasks/' + encodeURIComponent(task.dataset.taskId);
                             if (prefix && action.origin === location.origin && (action.pathname === prefix || action.pathname.startsWith(prefix + '/')) && !action.searchParams.has('project_id')) {
-                                action.searchParams.set('project_id', sel.value);
+                                action.searchParams.set('project_id', requestProject);
                                 detail.path = action.pathname + action.search;
                             }
                         }
-						if (!sel.value || detail.verb !== 'get') return;
+						if (!requestProject || detail.verb !== 'get') return;
 						var url = new URL(detail.path, window.location.href);
-						if (url.origin === window.location.origin && !url.searchParams.has('project_id') && !detail.parameters.project_id) detail.parameters.project_id = sel.value;
+						if (url.origin === window.location.origin && !url.searchParams.has('project_id') && !detail.parameters.project_id) detail.parameters.project_id = requestProject;
 					});
 					document.addEventListener('htmx:pushedIntoHistory', function() { syncProjectSelectorFromURL(); rememberProjectLocation(); });
                     document.addEventListener('htmx:historyRestore', rememberProjectLocation);
@@ -486,7 +502,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                     if (!restoreDesktopLocation) rememberProjectLocation();
 					document.addEventListener('htmx:afterSwap', function(event) {
 						var target = event.detail && event.detail.target;
-						if (target && target.id === 'main-content') syncProjectSelectorFromURL();
+						if (target && target.id === 'main-content') syncProjectSelectorFromURL(event.detail._ovCachedPreview === true);
 					});
 					document.addEventListener('htmx:historyRestore', function() {
                         syncProjectSelectorFromURL();
@@ -515,6 +531,8 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         const shared = doc.getElementById('project-catalog-shared');
                         const list = document.querySelector('#project-selector-dialog [data-searchable-selector-results]');
                         if (!options || !results || !shared || !list) return;
+                        const icons = doc.getElementById('live-machine-icons');
+                        if (icons) document.getElementById('live-machine-icons')?.replaceWith(document.importNode(icons, true));
                         const current = sel.value;
                         const kept = Array.from(sel.options).find(function(option) { return option.value === current; });
                         sel.replaceChildren.apply(sel, Array.from(options.children).map(function(node) { return document.importNode(node, true); }));
@@ -537,6 +555,8 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                             url.searchParams.set('project_id', target);
                             history.replaceState(history.state, '', url.pathname + url.search + url.hash);
                         }
+                        const needsPluginRefresh = target !== current || window.openVibelyIsAggregateProject(target) || /^r-[0-9a-f]{16}-/.test(target);
+                        if (needsPluginRefresh && window.openVibelyRefreshPluginNav) window.openVibelyRefreshPluginNav(target, true);
                         if (target === current) return;
                         // Navigation scope is independent of the mounted page's owner.
                         sel.value = target;
@@ -546,8 +566,6 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         // Preserve item/chat URLs and their streams; the sidebar reads
                         // the grouped navigation scope separately.
                         window.dispatchEvent(new CustomEvent('openvibely-workspace-scope-changed', {detail: {projectID: target, previousProjectID: current}}));
-                        if (listPage && window.openVibelyRetargetLiveEvents) window.openVibelyRetargetLiveEvents(target, '');
-
                     }
                     window.addEventListener('openvibely-servers-changed', refreshProjectCatalog);
                     // Covers a server that connected before this page's live socket did.
@@ -575,32 +593,168 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 				})();
 
 				// Setup Server-Sent Events for real-time alert badge updates and toast notifications
-				// Uses one shared live stream (tasks + chat + file changes) per tab.
+				// Keep project events and the current thread file watch on the same socket.
 				(function() {
 					const projectSelector = document.getElementById('project-selector');
 					let liveSSEHasConnected = false;
                     window.addEventListener('sse-live-connected', function(event) {
+                        if (event.detail?.reconnected || event.detail?.reconciliation) window.refreshLiveAgents?.();
                         if(event.detail?.reconciliation)document.body.dispatchEvent(new CustomEvent('accountUsageUpdated'));
                     });
 
-					function handleLiveEvent(event) {
+					// Request the same merge confirmation over HTTP until subscribed.
+                    let mergeLive = false;
+                    window.addEventListener('live-transport-disconnected', () => { mergeLive = false; });
+                    const pendingMerges = new Map();
+                    window.isTaskMergePending = id => pendingMerges.has(id);
+                    function mergeTaskID(config) {
+                        if (config?.verb !== 'post') return;
+                        const match = /^\/tasks\/([^/]+)\/worktree\/merge(?:\?|$)/.exec(config.path);
+                        if (match) return decodeURIComponent(match[1]);
+                    }
+                    document.addEventListener('htmx:configRequest', function(event) {
+                        const id = mergeTaskID(event.detail);
+                        if (!id) return;
+                        if (pendingMerges.has(id)) return event.preventDefault();
+                        event.detail.headers['X-OpenVibely-Live-Merge'] = mergeLive ? '1' : '0';
+                    });
+
+                    // Mark only enabled actions so a failure never unlocks an ineligible option.
+                    function lockMergeMenus(id) {
+                        const card = '[data-task-card-merge-action][data-task-id="'+CSS.escape(id)+'"]:enabled';
+                        document.querySelectorAll(card).forEach(button => {
+                            button.dataset.pendingMerge = id;
+                            button.disabled = true;
+                        });
+                    }
+                    document.addEventListener('htmx:load', () => pendingMerges.forEach((_, id) => lockMergeMenus(id)));
+                    function finishMerge(id, merged) {
+                        if (!pendingMerges.delete(id)) return;
+                        document.querySelectorAll('[data-pending-merge="'+CSS.escape(id)+'"]').forEach(button => {
+                            delete button.dataset.pendingMerge;
+                            button.disabled = merged;
+                        });
+                        window.ovChangesSplit?.renderTask(id);
+                    }
+                    // A summary can recover a missed broadcast. Bind it to the POST already
+                    // in flight so an older summary cannot release a later merge's lock.
+                    window.captureTaskMergeConfirmation = id => {
+                        const xhr = pendingMerges.get(id);
+                        if (!xhr) return;
+                        return () => {
+                            if (pendingMerges.get(id) === xhr) finishMerge(id, true);
+                        };
+                    };
+                    document.addEventListener('htmx:beforeSend', function(event) {
+                        const {requestConfig, xhr} = event.detail;
+                        const id = mergeTaskID(requestConfig);
+                        if (!id) return;
+                        pendingMerges.set(id, xhr);
+                        lockMergeMenus(id);
+                        window.ovChangesSplit?.renderTask(id);
+                        // The source can disappear before HTMX finishes, including on a live merge.
+                        xhr.addEventListener('loadend', () => completeMergeRequest(id, xhr), {once:true});
+                    });
+                    window.addEventListener('live-task-state', () => pendingMerges.forEach((_, id) => lockMergeMenus(id)));
+                    window.addEventListener('task-merged', event => finishMerge(event.detail.task_id, true));
+                    document.addEventListener('htmx:afterRequest', function(event) {
+                        if (event.detail.xhr?.status !== 204) return;
+                        completeMergeRequest(mergeTaskID(event.detail.requestConfig), event.detail.xhr);
+                    }, true);
+                    function completeMergeRequest(id, xhr) {
+                        // A broadcast or summary may already have retired this exact request.
+                        if (!id || pendingMerges.get(id) !== xhr) return;
+                        if (xhr.status !== 204) return finishMerge(id, false);
+                        const token = xhr.getResponseHeader('X-OpenVibely-Merge-Token');
+                        const revision = Number(xhr.getResponseHeader('X-OpenVibely-Merge-Revision')) || 0;
+                        // A newer Pending summary owns the controls. Release only this POST's lock.
+                        if (!acceptMergeRevision(id, revision, token)) return finishMerge(id, false);
+                        if (!token || !seenMerges.has(id + ':' + token)) {
+                            window.dispatchEvent(new CustomEvent('task-merge-acknowledged', {detail:{task_id:id, merge_revision:revision}}));
+                        }
+                        finishMerge(id, true);
+                    }
+
+                    // A merge is delivered to the subscribed project, including the
+                    // window that requested it. Avoid generic task invalidation GETs.
+                    const seenMerges = new Set();
+                    // Compare only revisions issued by the same task owner. Older owners
+                    // have no revision and continue to use the existing token checks.
+                    const mergeRevisions = new Map();
+                    function acceptMergeRevision(id, revision, confirmation) {
+                        if (!revision) return true;
+                        if (revision < mergeRevisions.get(id)?.revision) return false;
+                        mergeRevisions.delete(id);
+                        mergeRevisions.set(id, {revision, confirmation});
+                        if (mergeRevisions.size > 128) mergeRevisions.delete(mergeRevisions.keys().next().value);
+                        return true;
+                    }
+                    window.acceptMergeRevision = acceptMergeRevision;
+                    document.addEventListener('openvibelyMerge', event => applyMerge(event.detail));
+                    window.addEventListener('live-task-state', event => event.detail.merges?.forEach(applyMerge));
+                    function applyMerge(data) {
+                        const merge = data.merge;
+                        if (!data.task_id || !data.project_id || !merge?.token || !merge.target_branch) return;
+                        const key = data.task_id + ':' + merge.token;
+                        if (seenMerges.has(key)) return;
+                        // A newer summary can already show this exact merge. Deliver its toast
+                        // once without replaying older controls, counts or worktree details.
+                        const update = acceptMergeRevision(data.task_id, merge.merge_revision, merge.token);
+                        if (!update && mergeRevisions.get(data.task_id)?.confirmation !== merge.token) return;
+                        seenMerges.add(key);
+                        if (seenMerges.size > 128) seenMerges.delete(seenMerges.values().next().value);
+                        if (update) updateMergedTask(data);
+                        showMergeToast(data, key);
+                    }
+                    function updateMergedTask(data) {
+                        if (!window.openVibelyTasks?.enabled) {
+                            const id = CSS.escape(data.task_id);
+                            const card = document.getElementById('task-' + data.task_id);
+                            const row = document.querySelector('[data-task-list-row="'+id+'"]');
+                            for (const item of [card, row]) {
+                                if (!item) continue;
+                                item.dataset.taskMerge = 'merged';
+                                const icon = item.querySelector('[data-task-state-icon]');
+                                if (icon && item.dataset.taskStatus === 'completed') {
+                                    icon.replaceWith(document.getElementById('merged-task-icon').content.cloneNode(true));
+                                }
+                            }
+                            if (card) window.kanbanRefresh?.();
+                        }
+                        window.dispatchEvent(new CustomEvent('task-merged', {detail:data}));
+                    }
+                    function showMergeToast(data, key) {
+                        const merge = data.merge;
+                        const remote = /^r-([0-9a-f]{16})-/.exec(data.project_id);
+                        const name = remote && (projectSelector?.querySelector('option[value="'+CSS.escape(data.project_id)+'"]')?.dataset.serverName ||
+                            document.querySelector('[data-remote-server-group="'+remote[1]+'"]')?.getAttribute('aria-label'));
+                        const message = remote ? 'Merged into ' + merge.target_branch + ' on ' + (name || 'remote server') : 'Merged locally into ' + merge.target_branch;
+                        // The merge token identifies this notification independently of task completion.
+                        window.showToast?.(message, 'completed', '', {
+                            toastKey: 'merge:' + key,
+                            clickURL: '/tasks/' + encodeURIComponent(data.task_id)
+                        });
+                    }
+
+                    function handleLiveEvent(event) {
 						try {
 							const data = JSON.parse(event.data);
 							const eventType = data.type || event.type;
 							if (!eventType) return;
+                            if (eventType === 'task_merged') { applyMerge(data); return; }
 
                             if (eventType === 'plugin_pages_changed') {
                                     if (window.htmx) htmx.trigger(document.body, 'plugin-nav-refresh');
  window.dispatchEvent(new CustomEvent('plugin-page-updated', {detail: data}));
                                     return;
                                 }
-                                if (eventType === 'task_files_changed' || eventType === 'skill_dependency_progress' || eventType === 'skill_dependency_approval' || eventType === 'task_deleted' || eventType === 'task_board_updated' || eventType === 'task_status_changed' || eventType === 'task_category_changed' || eventType === 'task_thread_execution_started' || eventType === 'task_lifecycle_execution_changed' || eventType === 'task_thread_input_applied' || eventType === 'task_thread_input_queued' || eventType === 'task_thread_input_steered' || eventType === 'task_thread_input_cancelled' || eventType === 'task_goal_updated' || eventType === 'task_goal_paused' || eventType === 'task_goal_resumed' || eventType === 'task_goal_cleared' || eventType === 'task_goal_evaluated' || eventType === 'task_goal_followup_queued' || eventType === 'alert_created' || eventType.indexOf('automation_') === 0) {
-								window._tabVisibility.dispatchSSEEvent('sse-task-event', data);
+                                if (eventType === 'task_files_changed' || eventType === 'skill_dependency_progress' || eventType === 'skill_dependency_approval' || eventType === 'task_deleted' || eventType === 'task_board_updated' || eventType === 'task_status_changed' || eventType === 'task_category_changed' || eventType === 'task_thread_execution_started' || eventType === 'task_thread_execution_running' || eventType === 'task_lifecycle_execution_changed' || eventType === 'task_thread_input_applied' || eventType === 'task_thread_input_queued' || eventType === 'task_thread_input_steered' || eventType === 'task_thread_input_edited' || eventType === 'task_thread_input_cancelled' || eventType === 'task_reviews_changed' || eventType === 'task_chain_changed' || eventType === 'task_schedule_changed' || eventType === 'task_goal_updated' || eventType === 'task_goal_paused' || eventType === 'task_goal_resumed' || eventType === 'task_goal_cleared' || eventType === 'task_goal_evaluated' || eventType === 'task_goal_followup_queued' || eventType === 'alert_created' || eventType.indexOf('automation_') === 0) {
+								if (!window.openVibelyTaskPaneHost?.handlesLiveEvent(data, eventType)) window._tabVisibility.dispatchSSEEvent('sse-task-event', data);
 								if (eventType.indexOf('automation_') === 0) {
 									window._tabVisibility.dispatchSSEEvent('sse-automation-event', data);
 								}
 
-								// Only refresh alert badge if this is an alert_created event for the current project.
+								// Refresh the Alerts page separately from the sidebar count.
 								if (eventType === 'alert_created' && projectSelector) {
 									const currentProjectID = projectSelector.value;
 									if (window.openVibelyProjectInScope(data.project_id, currentProjectID)) {
@@ -637,35 +791,44 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 									return;
 								}
 
-							if (eventType === 'chat_new_message' || eventType === 'chat_response_done' || eventType === 'chat_turn_steered' || eventType === 'chat_thread_input_applied' || eventType === 'chat_thread_input_cancelled' || eventType === 'chat_user_input_requested' || eventType === 'chat_user_input_resolved' || eventType === 'mixture_progress') {
-								window._tabVisibility.dispatchSSEEvent('sse-chat-live-event', data);
+							if (eventType === 'chat_new_message' || eventType === 'chat_response_done' || eventType === 'chat_turn_steered' || eventType === 'chat_thread_input_applied' || eventType === 'chat_thread_input_edited' || eventType === 'chat_thread_input_cancelled' || eventType === 'chat_user_input_requested' || eventType === 'chat_user_input_resolved' || eventType === 'chat_history_cleared' || eventType === 'mixture_progress') {
+								if (!window.openVibelyTaskPaneHost?.handlesLiveEvent(data, eventType)) window._tabVisibility.dispatchSSEEvent('sse-chat-live-event', data);
 								if (eventType === 'mixture_progress') {
-									window._tabVisibility.dispatchSSEEvent('sse-task-event', data);
+									if (!window.openVibelyTaskPaneHost?.handlesLiveEvent(data, eventType)) window._tabVisibility.dispatchSSEEvent('sse-task-event', data);
 								}
 								return;
 							}
 
 							if (eventType === 'diff_snapshot' || eventType === 'file_modified' || eventType === 'file_deleted') {
-								window._tabVisibility.dispatchSSEEvent('sse-file-change-event', data);
+								if (!window.openVibelyTaskPaneHost?.handlesLiveEvent(data, eventType)) window._tabVisibility.dispatchSSEEvent('sse-file-change-event', data);
 							}
 						} catch (err) {
 							console.error('[SSE-Live] Error parsing event:', err);
 						}
 					}
 
-						function currentTaskID() {
-							var match = window.location.pathname.match(/^\/tasks\/([^\/]+)/);
-							if (!match || !match[1] || match[1] === 'new') return '';
-							try {
-								return decodeURIComponent(match[1]);
-							} catch (_) {
-								return '';
-							}
+						function currentTaskID(projectID) {
+                            // The waiting page retains the offline task URL without displaying its thread.
+                            const thread = document.querySelector('#main-content #task-detail-content');
+                            const owner = thread?.dataset.projectId;
+                            return owner && window.openVibelyProjectInScope(owner, projectID) ? thread.dataset.taskId || '' : '';
 						}
 
-						var liveSSEHandlers = {
+						function renderAlertBadge(count) {
+                            const badge = document.getElementById('alert-badge');
+                            if (!badge) return;
+                            if (!count) { badge.replaceChildren(); return; }
+                            const label = document.createElement('span');
+                            label.className = 'badge badge-error badge-sm inline-flex items-center';
+                            label.textContent = String(count);
+                            badge.replaceChildren(label);
+                        }
+
+                        var liveSSEHandlers = {
+                                taskState: true,
 								onopen: function() {
-									console.log('[SSE-Live] Connected to shared live events');
+                                    mergeLive = true;
+                                    console.log('[SSE-Live] Connected to shared live events');
 									window._tabVisibility.dispatchSSEEvent('sse-live-connected', {
 										reconnected: liveSSEHasConnected
 									});
@@ -673,11 +836,11 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                                     document.body.dispatchEvent(new CustomEvent('accountUsageUpdated'));
                                     if (window.htmx) htmx.trigger('body', 'alertUpdate');
 								},
-								onerror: function(err) {
-									console.error('[SSE-Live] Connection error:', err);
-								},
 								listeners: {
+                                    'alert_count': function(event) { renderAlertBadge(Number(event.data)); },
+                                    'agents_changed': function() { window.refreshLiveAgents?.(); },
                                     'plugin_pages_changed': handleLiveEvent,
+                                    'task_merged': handleLiveEvent,
                                 'task_deleted': handleLiveEvent,
                                     'task_board_updated': handleLiveEvent,
                                     'task_files_changed': handleLiveEvent,
@@ -686,11 +849,16 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 									'task_status_changed': handleLiveEvent,
 									'task_category_changed': handleLiveEvent,
 									'task_thread_execution_started': handleLiveEvent,
+									'task_thread_execution_running': handleLiveEvent,
 									'task_lifecycle_execution_changed': handleLiveEvent,
 									'task_thread_input_applied': handleLiveEvent,
 									'task_thread_input_queued': handleLiveEvent,
 									'task_thread_input_steered': handleLiveEvent,
+									'task_thread_input_edited': handleLiveEvent,
 									'task_thread_input_cancelled': handleLiveEvent,
+									'task_reviews_changed': handleLiveEvent,
+									'task_chain_changed': handleLiveEvent,
+									'task_schedule_changed': handleLiveEvent,
 									'task_goal_updated': handleLiveEvent,
 									'task_goal_paused': handleLiveEvent,
 									'task_goal_resumed': handleLiveEvent,
@@ -704,31 +872,140 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 									'automation_work_item_updated': handleLiveEvent,
 									'automation_transition_created': handleLiveEvent,
 									'automation_resource_linked': handleLiveEvent,
+									'chat_history_cleared': handleLiveEvent,
 									'chat_new_message': handleLiveEvent,
 									'chat_response_done': handleLiveEvent,
 									'chat_turn_steered': handleLiveEvent,
 									'chat_thread_input_applied': handleLiveEvent,
+									'chat_thread_input_edited': handleLiveEvent,
 									'chat_thread_input_cancelled': handleLiveEvent,
 									'chat_user_input_requested': handleLiveEvent,
 									'chat_user_input_resolved': handleLiveEvent,
-									'mixture_progress': handleLiveEvent,
-									'file_modified': handleLiveEvent,
-									'file_deleted': handleLiveEvent,
-									'diff_snapshot': handleLiveEvent
-								}
-							};
-						var liveScope = '';
-                        function retargetLiveEvents(projectID, taskID) {
-                            var scope = JSON.stringify([projectID || '', taskID || '']);
-                            if (scope === liveScope) return;
-                            liveScope = scope;
-                            if (window._sidebarSSE) window._sidebarSSE.close();
-                            window._sidebarSSE = projectID ? window.openVibelyLive.live(projectID, taskID, liveSSEHandlers) : null;
+                                    'mixture_progress': handleLiveEvent
+                                }
+                            };
+                        const threadHandlers = {
+                            onopen: function() {
+                                // Only retry a previously admitted thread with its concrete owner.
+                                const command = window._taskSSE?.command;
+                                if (command?.task_id && command.task_id === currentTaskID(command.project_id)) {
+                                    command.task_project_id = document.querySelector('#main-content #task-detail-content').dataset.projectId;
+                                }
+                            },
+                            listeners: {
+                                error: function(event) {
+                                    const command = window._taskSSE?.command;
+                                    if (event.data !== 'task_not_found' || !command?.task_project_id ||
+                                        command.project_id !== projectSelector?.value || command.task_id !== currentTaskID(command.project_id)) return;
+                                    window.workspaceNavigation.deletedOnReconnect(command);
+                                },
+                                checklist: function(event) {
+                                    const id = window._taskSSE?.command.task_id;
+                                    if (window.ovTaskChecklist) window.ovTaskChecklist.receive(id, JSON.parse(event.data));
+                                    else window._initialTaskChecklist = [id, JSON.parse(event.data)];
+                                },
+                                'task_timing': function(event) {
+                                    const data = JSON.parse(event.data);
+                                    const root = document.getElementById('task-detail-content');
+                                    if (root && root.dataset.taskId === data.task_id) root.dispatchEvent(new CustomEvent('task-timing', {detail:data}));
+                                },
+                                'file_modified': handleLiveEvent,
+                                'file_deleted': handleLiveEvent,
+                                'diff_snapshot': handleLiveEvent
+                            }
+                        };
+                        // Keep project notifications while task tabs from that project
+                        // remain open, including moves, deletions and pending input.
+                        var projectLives = new Map();
+                        var activeProject = '';
+                        function syncProjectLives() {
+                            var wanted = new Set([activeProject]);
+                            var tabs = window.openVibelyTaskTabs?.snapshot().tabs || [];
+                            tabs.forEach(tab => (tab.tasks || []).forEach(ref => wanted.add(ref.project_id)));
+                            wanted.delete('');
+                            projectLives.forEach(function(record, id) {
+                                var active = id === activeProject;
+                                if (!wanted.has(id) || record.active !== active) {
+                                    record.source.close(); projectLives.delete(id);
+                                }
+                            });
+                            wanted.forEach(function(id) {
+                                if (projectLives.has(id)) return;
+                                var record = {active: id === activeProject};
+                                var listeners = {};
+                                Object.keys(liveSSEHandlers.listeners).forEach(function(type) {
+                                    listeners[type] = function(event) {
+                                        if (projectLives.get(id) !== record) return;
+                                        // Inactive tabs can receive moves and renames without a mounted conversation.
+                                        if (type === 'task_board_updated') {
+                                            try {
+                                                const data = JSON.parse(event.data);
+                                                if (data.project_id === id && !window.openVibelyTaskPaneHost?.handlesLiveEvent(data, type)) {
+                                                    if (data.task_moved) window.openVibelyTaskTabs?.revalidateProject(id);
+                                                    else if (data.task_name) window.openVibelyTaskTabs?.setTaskTitle(id, data.task_id, data.task_name);
+                                                }
+                                            } catch (_) {}
+                                        }
+                                        if (id === activeProject) liveSSEHandlers.listeners[type](event);
+                                        else if (type === 'task_files_changed' || type === 'task_chain_changed' || type === 'task_schedule_changed' || type.startsWith('task_goal_')) {
+                                            // Visible panes already receive their own notifications.
+                                            let data;
+                                            try { data = JSON.parse(event.data); } catch (_) { return; }
+                                            if (!data?.task_id || data.project_id !== id) return;
+                                            const pane = document.querySelector('[data-task-pane-slot][hidden] [data-task-pane][data-task-id="' + CSS.escape(data.task_id) + '"]');
+                                            if (pane?.dataset.projectId !== id) return;
+                                            if (type !== 'task_files_changed') return handleLiveEvent(event);
+                                            const panel = pane.querySelector('[data-task-files]');
+                                            if (panel) window.htmx.trigger(panel, 'taskFilesChanged');
+                                        }
+                                        else if (type === 'chat_user_input_requested' || type === 'chat_user_input_resolved' || type === 'skill_dependency_approval') {
+                                            // Visible panes have their own listeners. Keep cached questions
+                                            // current without forwarding unrelated project notifications.
+                                            let data;
+                                            try { data = JSON.parse(event.data); } catch (_) { return; }
+                                            const exec = data?.exec_id || data?.input_request?.exec_id;
+                                            if (!exec || data.project_id !== id) return;
+                                            const pane = document.querySelector('[data-task-pane-slot][hidden] [data-execution-pair][data-exec-id="' + CSS.escape(exec) + '"]')?.closest('[data-task-pane]');
+                                            if (pane?.dataset.projectId === id && (!data.task_id || data.task_id === pane.dataset.taskId)) handleLiveEvent(event);
+                                        }
+                                        else if (type === 'task_deleted') {
+                                            try { window.openVibelyTaskTabs?.deleteTask(JSON.parse(event.data)); } catch (_) {}
+                                        }
+                                    };
+                                });
+                                projectLives.set(id, record);
+                                record.source = window.openVibelyLive.live(id, '', {
+                                    taskState: record.active,
+                                    alertBadge: record.active,
+                                    listeners: listeners,
+                                    onopen: function() {
+                                        if (projectLives.get(id) !== record) return;
+                                        if (id === activeProject) liveSSEHandlers.onopen();
+                                        window.openVibelyTaskTabs?.revalidateProject(id);
+                                    }
+                                });
+                            });
+                            window._sidebarSSE = projectLives.get(activeProject)?.source || null;
+                        }
+                        window.openVibelySyncProjectLiveTabs = syncProjectLives;
+                        function retargetLiveEvents(projectID, taskID = currentTaskID(projectID)) {
+                            const thread = window._taskSSE;
+                            if (thread && (thread.command.project_id !== projectID || thread.command.task_id !== taskID || thread.readyState === 2)) {
+                                thread.close();
+                                window._taskSSE = null;
+                            }
+                            // Switching threads must not restart the project snapshot or its sequence.
+                            if (activeProject !== projectID) { mergeLive = false; renderAlertBadge(0); }
+                            activeProject = projectID || '';
+                            syncProjectLives();
+                            if (projectID && taskID && !window._taskSSE) {
+                                window._taskSSE = window.openVibelyLive.thread(projectID, taskID, threadHandlers);
+                            }
                         }
 
                         function retargetLiveEventsForCurrentLocation() {
 							var selected = projectSelector && projectSelector.value;
-                            retargetLiveEvents(selected, currentTaskID());
+                            retargetLiveEvents(selected);
 						}
 
 						window.openVibelyRetargetLiveEvents = retargetLiveEvents;
@@ -739,11 +1016,14 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 						});
 						document.addEventListener('htmx:historyRestore', retargetLiveEventsForCurrentLocation);
 						window.addEventListener('popstate', retargetLiveEventsForCurrentLocation);
+                        window.addEventListener('openvibely-workspace-scope-changed', function(event) {
+                            retargetLiveEvents(event.detail.projectID);
+                        });
 					// Clean up on page unload
 					window.addEventListener('beforeunload', function() {
-						if (window._sidebarSSE) {
-							window._sidebarSSE.close();
-						}
+                        window._taskSSE?.close();
+                        projectLives.forEach(record => record.source.close());
+                        projectLives.clear();
 					});
 				})();
 
@@ -755,7 +1035,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 							var currentPath = new URL(window.openVibelyDisplayedURL ? window.openVibelyDisplayedURL() : location.href).pathname;
 							document.querySelectorAll('[data-nav-base], [data-sidebar-path]').forEach(function(link) {
 								var base = link.getAttribute('data-nav-base') || link.getAttribute('data-sidebar-path');
-                                var active = base === currentPath || (base === '/workers' && currentPath === '/settings/workers') || (link.hasAttribute('data-settings-entry') && /^\/(themes|servers|shortcuts|models|agents|skills|channels|organization|workers|settings\/workers|settings\/computer|settings\/updates|settings\/plugin-pages)(\/|$)/.test(currentPath));
+                                var active = base === currentPath || (base === '/workers' && currentPath === '/settings/workers') || (link.hasAttribute('data-settings-entry') && /^\/(themes|servers|shortcuts|models|providers|agents|skills|channels|organization|workers|settings\/workers|settings\/computer|settings\/updates|settings\/plugin-pages)(\/|$)/.test(currentPath));
 								if (active) link.setAttribute('aria-current', 'page');
 								else link.removeAttribute('aria-current');
 							});
@@ -783,7 +1063,10 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 				// view's every-3s morph:outerHTML) from blocking sidebar navigation.
 					(function() {
 						function displayedPath() {
-							return new URL(window.openVibelyDisplayedURL ? window.openVibelyDisplayedURL() : location.href).pathname;
+							const url = new URL(window.openVibelyDisplayedURL ? window.openVibelyDisplayedURL() : location.href);
+							// Task tabs share the list's path but are a different navigation destination.
+							if (url.pathname === '/tasks' && url.searchParams.has('workspace_tab')) return null;
+							return url.pathname;
 						}
 						function closeMobileDrawer() {						var sidebarToggle = document.getElementById('sidebar-toggle');
 						if (sidebarToggle) sidebarToggle.checked = false;
@@ -992,14 +1275,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 						<span class="sidebar-update-dot" aria-hidden="true"></span>
 						<span class="sidebar-text">Alerts</span>
 						<span class="sidebar-alert-indicators sidebar-text">
-							<span
-								id="alert-badge"
-								hx-get={ fmt.Sprintf("/alerts/unread-count?project_id=%s", currentProjectID) }
-								hx-trigger="load, every 30s, alertUpdate from:body, alertBadgeUpdate from:body"
-								hx-swap="innerHTML"
-								hx-target="this"
-								hx-push-url="false"
-							></span>
+							<span id="alert-badge"></span>
 							<span
 								id="system-update-nav-badge"
 								class="badge badge-sm badge-primary badge-outline inline-flex items-center sidebar-update-badge hidden"
@@ -1090,11 +1366,12 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                     var path = event.detail.xhr && event.detail.xhr.responseURL;
                     if (path && new URL(path, location.href).searchParams.get('project_id') !== nav.dataset.pluginProject) event.detail.shouldSwap = false;
                 });
-                window.openVibelyRefreshPluginNav = function(projectID) {
-                    if (!window.htmx || nav.dataset.pluginProject === projectID) return;
+                window.openVibelyRefreshPluginNav = function(projectID, force) {
+                    var changed = nav.dataset.pluginProject !== projectID;
+                    if (!window.htmx || (!changed && !force)) return;
                     htmx.trigger(nav, 'htmx:abort');
                     nav.dataset.pluginProject = projectID;
-                    nav.replaceChildren();
+                    if (changed) nav.replaceChildren();
                     htmx.trigger(document.body, 'plugin-nav-refresh');
                 };
             })();
@@ -1267,6 +1544,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 			})();
 		</script>
 
+		<template id="merged-task-icon">@taskstate.Icon(models.Task{Status: models.StatusCompleted, MergeStatus: models.MergeStatusMerged})</template>
 	</aside>
 }
 
@@ -1434,7 +1712,7 @@ templ projectSelectorOptions(projects []models.Project, currentProjectID string)
 	}
 	for _, server := range RemoteServers(ctx) {
 		for _, p := range server.Projects {
-			<option value={ p.ID } selected?={ p.ID == currentProjectID }>{ p.Name }</option>
+			<option value={ p.ID } data-server-name={ server.Name } selected?={ p.ID == currentProjectID }>{ p.Name }</option>
 		}
 	}
 	for _, p := range SharedProjects(ctx) {
@@ -1480,6 +1758,12 @@ templ projectSelectorResults(projects []models.Project, currentProjectID string)
 
 // ProjectCatalog is the project picker's data, refetched when saved servers come or go.
 templ ProjectCatalog(projects []models.Project, currentProjectID string) {
+	@liveMachineIcons()
+	<select data-project-catalog-servers>
+		for _, server := range RemoteServers(ctx) {
+			<option value={ server.ID }>{ server.Name }</option>
+		}
+	</select>
 	{{ projects = withAllProjectsOption(projects) }}
 	<select data-project-catalog-options>
 		@projectSelectorOptions(projects, currentProjectID)

@@ -294,6 +294,13 @@ func docxEmbeddedImagesWithTargets(z *zip.Reader, initialTargets map[string]stri
 		rc.Close()
 	}
 	images := make(map[string]docxImageAsset, len(targets))
+	// Cache immutable payloads only for this preview. Byte limits still charge
+	// every relationship, including aliases and unsupported media.
+	type preparedImage struct {
+		asset docxImageAsset
+		size  uint64
+	}
+	prepared := make(map[*zip.File]preparedImage)
 	var total uint64
 	for id, target := range targets {
 		part, exists := entriesByName[target]
@@ -305,6 +312,13 @@ func docxEmbeddedImagesWithTargets(z *zip.Reader, initialTargets map[string]stri
 		}
 		if part.UncompressedSize64 > 4<<20 || total+part.UncompressedSize64 > 8<<20 {
 			return nil, invalid("Office images exceed preview limit")
+		}
+		if cached, ok := prepared[part]; ok {
+			total += cached.size
+			if cached.asset.DataURI != "" {
+				images[id] = cached.asset
+			}
+			continue
 		}
 		rc, err := part.Open()
 		if err != nil {
@@ -320,10 +334,12 @@ func docxEmbeddedImagesWithTargets(z *zip.Reader, initialTargets map[string]stri
 		}
 		total += uint64(len(data))
 		mediaType := docxImageMediaType(target, data)
-		if mediaType == "" {
-			continue
+		cached := preparedImage{size: uint64(len(data))}
+		if mediaType != "" {
+			cached.asset = docxImageAsset{DataURI: "data:" + mediaType + ";base64," + base64.StdEncoding.EncodeToString(data)}
+			images[id] = cached.asset
 		}
-		images[id] = docxImageAsset{DataURI: "data:" + mediaType + ";base64," + base64.StdEncoding.EncodeToString(data)}
+		prepared[part] = cached
 	}
 	return images, nil
 }

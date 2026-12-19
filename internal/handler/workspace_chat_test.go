@@ -2,7 +2,9 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"testing"
 	"time"
@@ -58,13 +60,29 @@ func TestWorkspaceChatIsPersonal(t *testing.T) {
 		}
 	}
 
-	index := orgRequest(app, http.MethodGet, "/chat/prompts?project_id="+models.AllProjectsID, nil, aliceCookie)
-	require.Equal(t, http.StatusOK, index.Code, index.Body.String())
-	require.Contains(t, index.Body.String(), alice.PromptSent)
+	snapshot, err := h.readTaskSnapshot(aliceCtx, liveCommand{ProjectID: models.AllProjectsID, Chat: true, Mode: "thread"})
+	require.NoError(t, err)
+	require.Contains(t, snapshot.HTML, alice.PromptSent)
 	for _, ex := range []*models.Execution{legacy, admin, bob} {
-		require.NotContains(t, index.Body.String(), ex.PromptSent)
-		window := orgRequest(app, http.MethodGet, "/chat/prompts?project_id="+models.AllProjectsID+"&mode=window&anchor="+ex.ID, nil, aliceCookie)
-		require.Equal(t, http.StatusNotFound, window.Code, window.Body.String())
+		require.NotContains(t, snapshot.HTML, ex.PromptSent)
+	}
+	index := promptNavigationResponse(t, h, aliceCtx, liveCommand{ProjectID: models.AllProjectsID, Mode: "index"})
+	require.Equal(t, http.StatusOK, index.Code, index.Body.String())
+	var page models.PromptNavigationPage
+	require.NoError(t, json.Unmarshal(index.Body.Bytes(), &page))
+	require.Len(t, page.Items, 1)
+	require.Equal(t, alice.ID, page.Items[0].ID)
+
+	windowFor := func(ex *models.Execution) *httptest.ResponseRecorder {
+		return promptNavigationResponse(t, h, aliceCtx, liveCommand{ProjectID: models.AllProjectsID, Mode: "window", Anchor: ex.ID})
+	}
+	window := windowFor(alice)
+	require.Equal(t, http.StatusOK, window.Code, window.Body.String())
+	require.Contains(t, window.Body.String(), alice.PromptSent)
+	for _, ex := range []*models.Execution{legacy, admin, bob} {
+		require.NotContains(t, window.Body.String(), ex.PromptSent)
+		foreignWindow := windowFor(ex)
+		require.Equal(t, http.StatusNotFound, foreignWindow.Code, foreignWindow.Body.String())
 	}
 
 	// Provider history and active-turn detection are isolated too.
@@ -85,6 +103,19 @@ func TestWorkspaceChatIsPersonal(t *testing.T) {
 		require.False(t, h.liveEventVisible(aliceCtx, nil, liveFrame{Data: event}))
 	case <-time.After(time.Second):
 		t.Fatal("queued lifecycle event was not published to its owner")
+	}
+
+	_, err = actInputMutation(h, bobCtx, inputMutationArgs{InputID: queued.ID, Op: "edit", Content: "Bob revised"})
+	require.NoError(t, err)
+	select {
+	case event := <-sub:
+		require.Equal(t, events.ChatThreadInputEdited, event.Type)
+		require.Equal(t, queued.ID, event.PendingInputID)
+		require.Equal(t, "Bob revised", event.Message)
+		require.True(t, h.liveEventVisible(bobCtx, nil, liveFrame{Data: event}))
+		require.False(t, h.liveEventVisible(aliceCtx, nil, liveFrame{Data: event}))
+	case <-time.After(time.Second):
+		t.Fatal("missing private chat edit notification")
 	}
 
 	pending, err := h.threadInputRepo.ListPendingForChat(aliceCtx, models.AllProjectsID)
@@ -136,6 +167,14 @@ func TestWorkspaceChatIsPersonal(t *testing.T) {
 	require.False(t, h.liveEventVisible(aliceCtx, nil, liveFrame{Data: events.ChatEvent{ProjectID: models.AllProjectsID}}))
 	response = orgRequest(app, http.MethodDelete, "/chat/history?project_id="+models.AllProjectsID, nil, aliceCookie)
 	require.Equal(t, 200, response.Code, response.Body.String())
+	select {
+	case event := <-sub:
+		require.Equal(t, events.ChatHistoryCleared, event.Type)
+		require.True(t, h.liveEventVisible(aliceCtx, nil, liveFrame{Data: event}))
+		require.False(t, h.liveEventVisible(bobCtx, nil, liveFrame{Data: event}))
+	case <-time.After(time.Second):
+		t.Fatal("missing private chat clear notification")
+	}
 	history, err = h.execRepo.ListChatHistory(ctx, models.AllProjectsID, 10)
 	require.NoError(t, err)
 	require.Len(t, history, 4)
@@ -147,4 +186,19 @@ func TestWorkspaceChatIsPersonal(t *testing.T) {
 	require.Len(t, pending, 1, "clearing Alice must not cancel Bob's pending message")
 	require.Equal(t, remaining.ID, pending[0].ID)
 
+	direct, err := actChatSteer(h, bobCtx, chatSteerArgs{ProjectID: models.AllProjectsID, ExpectedTurnID: run.ID, Message: "direct steer"})
+	require.NoError(t, err)
+	converted, err := actQueuedChatSteer(h, bobCtx, queuedSteerArgs{InputID: remaining.ID, ExpectedTurnID: run.ID})
+	require.NoError(t, err)
+	for _, id := range []string{direct.ID, converted.ID} {
+		select {
+		case ev := <-sub:
+			require.Equal(t, events.ChatTurnSteered, ev.Type)
+			require.Equal(t, id, ev.PendingInputID)
+			require.True(t, h.liveEventVisible(bobCtx, nil, liveFrame{Data: ev}))
+			require.False(t, h.liveEventVisible(aliceCtx, nil, liveFrame{Data: ev}))
+		case <-time.After(time.Second):
+			t.Fatal("missing personal steering event for " + id)
+		}
+	}
 }

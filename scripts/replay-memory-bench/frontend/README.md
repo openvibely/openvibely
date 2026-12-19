@@ -274,3 +274,34 @@ The `fallback` field records whether initial display used the renderer's plain-t
 fallback. A run can pass transport/paging checks yet fall back instead of displaying
 normal tool cards; report that separately, rather than describing it as successful
 normal rendering. Large-item cases explicitly exercise this limitation.
+
+## Markdown line scanning
+
+From the repository root, compare a trusted baseline revision with the working copy (including uncommitted renderer edits) using Node.js:
+
+```sh
+node scripts/replay-memory-bench/frontend/markdown-lines.mjs main > /tmp/markdown-lines.jsonl
+```
+
+The script verifies exact UTF-16 line offsets and code ranges against the baseline, then measures the scanner and `codeRanges(text, true)` independently. Each JSON row includes nine alternating-order samples and median milliseconds per call. Inputs include short prose, a single 1 MiB line, and 5k/10k/20k lines of prose with inline and fenced code using LF, CRLF, or rotating CR/LF/CRLF endings. These timings exclude worker startup, DOM updates and painting.
+
+### Transcript selection
+
+With Node 22+ and Chrome, compare two virtual-list files. Set `CHROME` to the
+browser executable outside the default Mac installation. For example, with
+`BASE` set to the revision before the selection change, run
+
+```sh
+git show "$BASE:web/assets/chat-virtual-list.js" > /tmp/ov-selection-base.js
+node scripts/replay-memory-bench/frontend/selection.mjs /tmp/ov-selection-base.js web/assets/chat-virtual-list.js 5 > /tmp/selection.json
+```
+
+The runner alternates version order and uses a fresh 500 px transcript per case.
+`handlerMS` measures selecting one character through forced layout. `selectMS`
+includes this and the explicit viewport refresh, plus a scroll and selection
+extension for the 31-row and whole-transcript drags. These are scripted DOM
+operations, excluding user input delays. A separate mouse test checks native
+autoscroll in both directions. Counts are `[mounted, retained]` with retained
+including detached row nodes. `copyMS` measures a clipboard event and text
+extraction, excluding system clipboard I/O. Output must match the baseline
+character for character. `clearMS` includes the viewport refresh after clearing.

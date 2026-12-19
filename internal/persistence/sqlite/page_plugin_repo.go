@@ -11,6 +11,7 @@ import (
 )
 
 type PagePluginRepo struct {
+	thumbnailCleanup
 	db *sql.DB
 }
 
@@ -148,13 +149,22 @@ func (r *PagePluginRepo) UpdateInstanceState(ctx context.Context, id, stateJSON 
 
 // DeleteInstance also deletes the side-chat backing task, which cascades its executions.
 func (r *PagePluginRepo) DeleteInstance(ctx context.Context, id string) error {
-	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM tasks WHERE id IN (SELECT task_id FROM page_conversations WHERE kind = 'plugin' AND instance_id = ?)`, id); err != nil {
+	var previews deletedTaskPreviews
+	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		ids, err := queryPreviewStrings(ctx, tx, `SELECT task_id FROM page_conversations WHERE kind='plugin' AND instance_id=?`, id)
+		if err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM page_plugin_instances WHERE id = ?`, id)
+		if err := previews.deleteTasks(ctx, tx, ids); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM page_plugin_instances WHERE id=?`, id)
 		return err
 	})
+	if err == nil {
+		r.afterCommit(previews)
+	}
+	return err
 }
 
 func (r *PagePluginRepo) GetConversationTask(ctx context.Context, instanceID string) (string, error) {

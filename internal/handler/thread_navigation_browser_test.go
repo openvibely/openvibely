@@ -215,7 +215,7 @@ window.addEventListener('DOMContentLoaded',function(){
        // Deliver input before releasing the older initializer, but before
        // asynchronous render completion saves a newer navigation snapshot.
        messages.dispatchEvent(new Event('scroll'));
-       assert(delayedInit && window._taskThreadPageTracker.userScrolledUp,'test did not establish upward reading before initialization');
+       assert(delayedInit && window.resolveScrollTracker('scrollTracker_task-thread-messages', messages).userScrolledUp,'test did not establish upward reading before initialization');
        window.setTimeout=nativeTimeout;
        delayedInit();
        await window.renderVisibleChatRows(messages); await wait(40);

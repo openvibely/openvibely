@@ -168,6 +168,7 @@ type CompletionsHistoryMessage struct {
 	Role             string                   `json:"role"`
 	Content          string                   `json:"content"`
 	ReasoningContent string                   `json:"reasoning_content,omitempty"`
+	ReasoningDetails []json.RawMessage        `json:"reasoning_details,omitempty"`
 	ToolCalls        []CompletionsToolCall    `json:"tool_calls,omitempty"`
 	ToolCallID       string                   `json:"tool_call_id,omitempty"`
 }
@@ -250,6 +251,7 @@ func cloneCompletionsHistory(messages []CompletionsHistoryMessage) []Completions
 	cloned := make([]CompletionsHistoryMessage, len(messages))
 	for i, message := range messages {
 		cloned[i] = message
+		cloned[i].ReasoningDetails = cloneReasoningDetails(message.ReasoningDetails)
 		cloned[i].ToolCalls = append([]CompletionsToolCall(nil), message.ToolCalls...)
 		if message.ImageContent != nil {
 			// Prepared checkpoint projections can outlive this request. Clone

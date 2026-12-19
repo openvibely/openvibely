@@ -46,7 +46,7 @@ func DecodeCompletionsReplay(raw json.RawMessage) (CompletionsHistoryMessage, er
 		}
 		seen[name] = true
 		switch name {
-		case "role", "content", "reasoning_content", "tool_calls", "tool_call_id":
+		case "role", "content", "reasoning_content", "reasoning_details", "tool_calls", "tool_call_id":
 		default:
 			return m, nil
 		}
@@ -61,6 +61,7 @@ func DecodeCompletionsReplay(raw json.RawMessage) (CompletionsHistoryMessage, er
 		return m, nil
 	}
 	snapshot := m
+	snapshot.ReasoningDetails = cloneReasoningDetails(m.ReasoningDetails)
 	snapshot.ToolCalls = append([]CompletionsToolCall(nil), m.ToolCalls...)
 	m.rawReplay = &immutableCompletionsReplay{raw: raw, message: snapshot}
 	return m, nil
@@ -126,7 +127,7 @@ func PrepareCompletionsHistory(replay models.ExecutionReplayMessage) (PreparedCo
 				eligible = false
 			}
 			switch k {
-			case "role", "content", "reasoning_content", "tool_calls", "tool_call_id":
+			case "role", "content", "reasoning_content", "reasoning_details", "tool_calls", "tool_call_id":
 			default:
 				eligible = false
 			}
@@ -155,6 +156,8 @@ func PrepareCompletionsHistory(replay models.ExecutionReplayMessage) (PreparedCo
 			switch key {
 			case "role":
 				target = &m.Role
+			case "reasoning_details":
+				target = &m.ReasoningDetails
 			case "reasoning_content":
 				target = &m.ReasoningContent
 			case "tool_calls":
@@ -209,6 +212,9 @@ func (h PreparedCompletionsHistory) EstimatedTokens() int {
 		}
 		if m.ReasoningContent != "" {
 			fields["reasoning_content"] = m.ReasoningContent
+		}
+		if len(m.ReasoningDetails) > 0 {
+			fields["reasoning_details"] = m.ReasoningDetails
 		}
 		if m.ToolCallID != "" {
 			fields["tool_call_id"] = m.ToolCallID

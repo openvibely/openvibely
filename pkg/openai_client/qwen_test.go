@@ -2,6 +2,7 @@ package openaiclient
 
 import (
 	"context"
+	"encoding/json"
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"net/http"
 	"net/http/httptest"
@@ -49,5 +50,73 @@ func TestQwen4MaxSummaryCannotBypassPreflight(t *testing.T) {
 	}
 	if called {
 		t.Fatal("oversized summary reached endpoint")
+	}
+}
+
+func TestQwen4MaxManagedRequestKeepsPortableReasoning(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		t.Run(map[bool]string{true: "enabled", false: "disabled"}[enabled], func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body map[string]json.RawMessage
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+				}
+				if body["reasoning_effort"] != nil || body["thinking"] != nil {
+					t.Errorf("legacy reasoning injected: %s", body)
+				}
+				var reasoning struct {
+					Enabled bool
+					Effort  string
+				}
+				if err := json.Unmarshal(body["reasoning"], &reasoning); err != nil {
+					t.Error(err)
+				}
+				if reasoning.Enabled != enabled || (enabled && reasoning.Effort != "low") || (!enabled && reasoning.Effort != "") {
+					t.Errorf("reasoning changed: %+v", reasoning)
+				}
+				if string(body["max_tokens"]) != "8192" || body["max_completion_tokens"] != nil {
+					t.Errorf("managed budget rewritten: %s", body)
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))
+			}))
+			defer server.Close()
+			reasoning := map[string]interface{}{"enabled": enabled}
+			if enabled {
+				reasoning["effort"] = "low"
+			}
+			client := NewWithCompatibleAPIKey("test", server.URL+"/v1", "", "")
+			_, err := client.SendCompletions(context.Background(), "hello", &CompletionsOptions{Model: "qwen4-max", ManagedInference: true, DisableTools: true, MaxOutputTokens: 8192, ExtraBody: map[string]interface{}{"reasoning": reasoning}})
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestQwen4MaxManagedBudgetUsesConfiguredLimits(t *testing.T) {
+	opts := &CompletionsOptions{Model: "qwen4-max", ManagedInference: true, ContextWindow: 1500000, MaxOutputTokens: 300000}
+	normalizeQwen4MaxBudget(opts)
+	if opts.ContextWindow != 1500000 || opts.MaxOutputTokens != 300000 {
+		t.Fatalf("managed limits overridden: %+v", opts)
+	}
+}
+
+func TestQwen4MaxDirectRequestRetainsLegacyReasoning(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]json.RawMessage
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		if string(body["reasoning_effort"]) != `"high"` || string(body["max_completion_tokens"]) != "8192" || body["max_tokens"] != nil {
+			t.Errorf("direct Qwen behavior changed: %s", body)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))
+	}))
+	defer server.Close()
+	client := NewWithCompatibleAPIKey("test", server.URL+"/v1", "", "")
+	if _, err := client.SendCompletions(context.Background(), "hello", &CompletionsOptions{Model: "qwen4-max", DisableTools: true, MaxOutputTokens: 8192}); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -27,6 +27,9 @@ func (h *Handler) taskGoalRoute(c echo.Context, op string) error {
 	if err != nil {
 		return err
 	}
+	if op != "get" && h.broadcaster != nil && c.Request().Header.Get("X-OpenVibely-Live-Save") == "goal" {
+		return c.NoContent(http.StatusNoContent)
+	}
 	return renderTaskGoalResponse(c, taskID, goal, http.StatusOK)
 }
 

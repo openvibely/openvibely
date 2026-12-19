@@ -410,6 +410,12 @@ func TestSavedSharedProjectWaitsForItsOnlyServer(t *testing.T) {
 	require.Contains(t, page.Body.String(), "data-server-waiting")
 	require.Contains(t, page.Body.String(), "Connecting to Box")
 
+	nav := httptest.NewRecorder()
+	e.ServeHTTP(nav, serversRequest(http.MethodGet, "/plugin-pages/nav?project_id="+sharedID, nil))
+	require.Equal(t, http.StatusOK, nav.Code)
+	require.Empty(t, nav.Header().Get("HX-Redirect"))
+	require.Empty(t, nav.Body.String(), "the sidebar must not receive the workspace waiting screen")
+
 	box.setOffline(false)
 	require.Eventually(t, func() bool {
 		rec := get()
@@ -458,7 +464,9 @@ func TestSharedProjectOfflineFallbackUsesRemainingRemoteModels(t *testing.T) {
 	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, request)
 	require.Equal(t, 200, rec.Code)
-	require.Contains(t, rec.Body.String(), remoteid.ID(targetServer, model.ID), "remaining remote's model must be present")
+	options := newTaskCatalogHTML(t, h, e, rec.Body.String(), target)
+	require.Contains(t, options, remoteid.ID(targetServer, model.ID), "remaining remote's model must be present")
+	require.NotContains(t, options, localModel.ID, "local models must not leak into the remote catalog")
 	require.NotContains(t, rec.Body.String(), localModel.ID, "local models must not leak into the remote form")
 }
 

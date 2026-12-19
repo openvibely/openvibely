@@ -493,6 +493,53 @@ func TestUploadChatAttachment_SerializesPublicationWithConcurrentRetirement(t *t
 	require.NoDirExists(t, filepath.Join(uploadsDir, "chat", "pending", sessionID))
 }
 
+func TestUploadChatAttachmentRetry(t *testing.T) {
+	useTempUploadsDir(t)
+	env := teststores.New(t)
+	h := &Handler{threadInputRepo: env.ThreadInputs}
+	e := echo.New()
+	upload := func(session, id, data string, wantStatus int) pendingUploadResult {
+		t.Helper()
+		var body bytes.Buffer
+		writer := multipart.NewWriter(&body)
+		require.NoError(t, writer.WriteField("upload_id", id))
+		require.NoError(t, writer.WriteField("attachment_session_id", session))
+		part, err := writer.CreateFormFile("files", "notes.txt")
+		require.NoError(t, err)
+		_, err = io.WriteString(part, data)
+		require.NoError(t, err)
+		require.NoError(t, writer.Close())
+		req := httptest.NewRequest(http.MethodPost, "/chat/attachments", &body)
+		req.Header.Set("Content-Type", writer.FormDataContentType())
+		rec := httptest.NewRecorder()
+		c := e.NewContext(req, rec)
+		if err := h.UploadChatAttachment(c); err != nil {
+			e.HTTPErrorHandler(err, c)
+		}
+		require.Equal(t, wantStatus, rec.Code, rec.Body.String())
+		var result pendingUploadResult
+		if wantStatus == 200 {
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
+		}
+		return result
+	}
+	firstID, secondID, thirdID := generateSessionID(), generateSessionID(), generateSessionID()
+	first := upload("", firstID, "one", 200)
+	require.Equal(t, first, upload("", firstID, "one", 200))
+	session := first.SessionID
+	second := upload(session, secondID, "one", 200)
+	require.Equal(t, "notes-1.txt", second.Attachments[0].Filename)
+	require.Equal(t, second, upload(session, secondID, "one", 200))
+	upload(session, secondID, "two", 409)
+	third := upload(session, thirdID, "new", 200)
+	require.Equal(t, third, upload(session, thirdID, "new", 200))
+	require.Equal(t, second, upload(session, secondID, "one", 200))
+	count, err := countPendingAttachmentFiles(filepath.Join(uploadsDir, "chat", "pending", session))
+	require.NoError(t, err)
+	require.Equal(t, 3, count)
+	upload(session, "bad-id", "one", 400)
+}
+
 func TestUploadChatAttachment_AppendsDuplicateNamesWithoutOverwriting(t *testing.T) {
 	useTempUploadsDir(t)
 

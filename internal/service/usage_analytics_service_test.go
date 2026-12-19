@@ -34,7 +34,7 @@ func TestUsageAccountInventoryShowsProviderIdentityAndSafeFallback(t *testing.T)
 		AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "openai-access-secret",
 		OAuthRefreshToken: "openai-refresh-secret", OAuthAccountID: "openai-account-id",
 	}
-	if err := env.LLMConfigs.Create(ctx, openAI); err != nil {
+	if _, err := env.LLMConfigs.CreateProviderConnection(ctx, openAI, openAI.Name); err != nil {
 		t.Fatal(err)
 	}
 	updated, err := env.LLMConfigs.UpdateLinkedOAuthConnectionProfileIfRevision(ctx, openAI.ID, openAI.OAuthConnectionID, openAI.OAuthConfigRevision, openAI.Provider, openAI.OAuthAccountID, "OpenAI owner", "verified-principal")
@@ -46,7 +46,7 @@ func TestUsageAccountInventoryShowsProviderIdentityAndSafeFallback(t *testing.T)
 		AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "openai-email-access-secret",
 		OAuthRefreshToken: "openai-email-refresh-secret", OAuthAccountID: "openai-account-id",
 	}
-	if err := env.LLMConfigs.Create(ctx, openAIEmail); err != nil {
+	if _, err := env.LLMConfigs.CreateProviderConnection(ctx, openAIEmail, openAIEmail.Name); err != nil {
 		t.Fatal(err)
 	}
 	updated, err = env.LLMConfigs.UpdateLinkedOAuthConnectionProfileIfRevision(ctx, openAIEmail.ID, openAIEmail.OAuthConnectionID, openAIEmail.OAuthConfigRevision, openAIEmail.Provider, openAIEmail.OAuthAccountID, "owner@example.com", "verified-email-principal")
@@ -58,10 +58,14 @@ func TestUsageAccountInventoryShowsProviderIdentityAndSafeFallback(t *testing.T)
 		AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "anthropic-access-secret",
 		OAuthRefreshToken: "anthropic-refresh-secret", OAuthAccountID: "anthropic-account-id",
 	}
-	if err := env.LLMConfigs.Create(ctx, anthropic); err != nil {
+	if _, err := env.LLMConfigs.CreateProviderConnection(ctx, anthropic, anthropic.Name); err != nil {
 		t.Fatal(err)
 	}
 
+	updated, err = env.LLMConfigs.UpdateLinkedOAuthConnectionProfileIfRevision(ctx, anthropic.ID, anthropic.OAuthConnectionID, anthropic.OAuthConfigRevision, anthropic.Provider, anthropic.OAuthAccountID, "claude@example.com", "claude-principal")
+	if err != nil || !updated {
+		t.Fatalf("store Claude identity: %v %v", updated, err)
+	}
 	svc := NewUsageAnalyticsService(env.Usage, env.LLMConfigs)
 	accounts, err := svc.ListUsageAccounts(ctx)
 	if err != nil {
@@ -73,6 +77,12 @@ func TestUsageAccountInventoryShowsProviderIdentityAndSafeFallback(t *testing.T)
 	identities := map[string]string{}
 	for _, account := range accounts {
 		identities[account.Provider] = account.Identity
+		if account.Provider == "openai" && (account.IdentityProviderConnectionID != "" || account.AccountIdentity != "") {
+			t.Fatal("ambiguous group attributed to a provider card")
+		}
+		if account.Provider == "anthropic" && (account.IdentityProviderConnectionID == "" || account.AccountIdentity != "claude@example.com") {
+			t.Fatal("single connection has no identity card mapping")
+		}
 	}
 	if identities["openai"] != "OpenAI account" {
 		t.Fatalf("ambiguous OpenAI organization identity = %q, want generic label instead of a sibling connection's email", identities["openai"])
@@ -482,6 +492,44 @@ func TestRecordUsageFromResult_PersistsOpenAICompatibleUsageAndAggregates(t *tes
 	}
 	if breakdown.TotalTokens != 165 || breakdown.InputTokens != 120 || breakdown.OutputTokens != 45 || breakdown.CacheTokens != 20 || breakdown.ReasoningOutputTokens != 8 || breakdown.CallCount != 1 {
 		t.Fatalf("unexpected compatible model breakdown tokens: %+v", breakdown)
+	}
+}
+
+func TestRecordUsageFromResult_PersistsOAuthUsageAcrossProviders(t *testing.T) {
+	env := teststores.New(t)
+	ctx := context.Background()
+	configs := []models.LLMConfig{
+		{Name: "OpenAI OAuth", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodOAuth, Model: "gpt-oauth", OAuthAccessToken: "openai-token"},
+		{Name: "Anthropic OAuth", Provider: models.ProviderAnthropic, AuthMethod: models.AuthMethodOAuth, Model: "claude-oauth", OAuthAccessToken: "anthropic-token"},
+		{Name: "Gemini OAuth", Provider: models.ProviderGemini, AuthMethod: models.AuthMethodOAuth, Model: "gemini-oauth", OAuthAccessToken: "gemini-token"},
+		{Name: "Custom OAuth", Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodOAuth, Model: "custom-oauth-model", BaseURL: "https://provider.example/v1", OAuthAccessToken: "custom-token"},
+		{Name: "OpenVibely OAuth", Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodOAuth, PresetSlug: "openvibely", Model: "gpt-6.2-sol", BaseURL: "https://openvibely.ai/inference/v1", OAuthAccessToken: "openvibely-token", OAuthAccountID: "account-1"},
+	}
+	for i := range configs {
+		if err := env.LLMConfigs.Create(ctx, &configs[i]); err != nil {
+			t.Fatalf("create %s config: %v", configs[i].Name, err)
+		}
+		RecordUsageFromResult(ctx, env.Usage, UsageCapture{
+			Operation: "chat", Status: "completed", OccurredAt: time.Now().UTC(),
+		}, configs[i], llmcontracts.AgentResult{Usage: llmusage.FromOpenAI(100, 25, 10, 5)})
+	}
+
+	view, err := NewUsageAnalyticsService(env.Usage, env.LLMConfigs).BuildUsagePage(ctx, persistence.UsageFilter{})
+	if err != nil {
+		t.Fatalf("build usage analytics page: %v", err)
+	}
+	if view.Totals.TotalTokens != 625 || view.Totals.CallCount != len(configs) || len(view.ModelBreakdown) != len(configs) {
+		t.Fatalf("OAuth provider usage missing from Analytics: totals=%+v breakdown=%+v", view.Totals, view.ModelBreakdown)
+	}
+	byModel := make(map[string]models.ModelUsagePoint, len(view.ModelBreakdown))
+	for _, point := range view.ModelBreakdown {
+		byModel[point.Model] = point
+	}
+	for _, config := range configs {
+		point, ok := byModel[config.Model]
+		if !ok || point.Provider != string(config.Provider) || point.TotalTokens != 125 {
+			t.Errorf("OAuth model %q missing from Analytics breakdown: %+v", config.Model, point)
+		}
 	}
 }
 

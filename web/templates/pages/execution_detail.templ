@@ -8,6 +8,20 @@ import (
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
+func executionDurationText(exec *models.Execution) string {
+	if exec.CompletedAt == nil && (exec.Status == models.ExecRunning || exec.Status == models.ExecQueued) {
+		return "In progress"
+	}
+	return formatDuration(exec.DurationMs)
+}
+
+func executionCompletedText(exec *models.Execution) string {
+	if exec.CompletedAt == nil {
+		return "—"
+	}
+	return exec.CompletedAt.Local().Format("2006-01-02 15:04:05")
+}
+
 templ ExecutionDetail(projects []models.Project, exec *models.Execution, task *models.Task) {
 	@layout.Base("Execution", projects, "") {
 		<div class="max-w-4xl">
@@ -31,12 +45,16 @@ templ ExecutionDetail(projects []models.Project, exec *models.Execution, task *m
 							<span class="ml-2">{ exec.StartedAt.Local().Format("2006-01-02 15:04:05") }</span>
 						</div>
 						<div>
+							<span class="text-sm opacity-60">Completed:</span>
+							<span class="ml-2">{ executionCompletedText(exec) }</span>
+						</div>
+						<div>
 							<span class="text-sm opacity-60">Tokens Used:</span>
 							<span class="ml-2">{ fmt.Sprintf("%d", exec.TokensUsed) }</span>
 						</div>
 						<div>
 							<span class="text-sm opacity-60">Duration:</span>
-							<span class="ml-2">{ fmt.Sprintf("%dms", exec.DurationMs) }</span>
+							<span class="ml-2">{ executionDurationText(exec) }</span>
 						</div>
 					</div>
 

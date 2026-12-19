@@ -12,7 +12,7 @@ import templruntime "github.com/a-h/templ/runtime"
 import "github.com/openvibely/openvibely/internal/models"
 
 // TaskTagInput suggests built-in and project tags while allowing free text.
-func TaskTagInput(tag models.TaskTag) templ.Component {
+func TaskTagInput(tag models.TaskTag, taskIDs ...string) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
@@ -29,6 +29,10 @@ func TaskTagInput(tag models.TaskTag) templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
+		taskID := ""
+		if len(taskIDs) > 0 {
+			taskID = taskIDs[0]
+		}
 		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<input type=\"text\" name=\"tag\" aria-label=\"Tag\" value=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
@@ -36,13 +40,39 @@ func TaskTagInput(tag models.TaskTag) templ.Component {
 		var templ_7745c5c3_Var2 string
 		templ_7745c5c3_Var2, templ_7745c5c3_Err = templruntime.NewAttributeExpression(string(tag)).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/task_tag.templ`, Line: 7, Col: 67}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/task_tag.templ`, Line: 8, Col: 67}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var2)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "\" list=\"task-tag-defaults\" placeholder=\"None\" class=\"input input-bordered w-full\"> <datalist id=\"task-tag-defaults\"><option value=\"feature\">Feature</option><option value=\"bug\">Bug</option></datalist><script>\n  (function(input) {\n   var latestRequest = 0;\n   input.addEventListener('focus', async function() {\n    var request = ++latestRequest;\n    input.list.querySelectorAll('[data-custom-option]').forEach(option => option.remove());\n    var project = input.form?.elements.namedItem('destination_project')?.value || new URL(input.form?.action || location.href).searchParams.get('project_id') || new URL(location.href).searchParams.get('project_id') || '';\n    try {\n     var response = await fetch('/api/tasks/tags?project_id=' + encodeURIComponent(project));\n     if (!response.ok) return;\n     var tags = await response.json();\n     if (request !== latestRequest || !input.isConnected || document.activeElement !== input) return;\n     tags.forEach(function(tag) {\n      var option = new Option(tag, tag);\n      option.dataset.customOption = '';\n      input.list.appendChild(option);\n     });\n    } catch (_) { /* The text field also accepts manually entered tags. */ }\n   });\n  })(document.currentScript.previousElementSibling.previousElementSibling);\n </script><p class=\"text-xs opacity-60\">One tag, up to 64 characters. Custom tags keep their capitalization. Leave empty for none.</p>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "\" list=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var3 string
+		templ_7745c5c3_Var3, templ_7745c5c3_Err = templruntime.NewAttributeExpression(TaskPaneDOMID(ctx, taskID, "task-tag-defaults")).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/task_tag.templ`, Line: 8, Col: 124}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var3)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "\" placeholder=\"None\" class=\"input input-bordered w-full\"> <datalist id=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var4 string
+		templ_7745c5c3_Var4, templ_7745c5c3_Err = templruntime.NewAttributeExpression(TaskPaneDOMID(ctx, taskID, "task-tag-defaults")).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/task_tag.templ`, Line: 9, Col: 63}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var4)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "\"><option value=\"feature\">Feature</option><option value=\"bug\">Bug</option></datalist><script>\n  (function(input) {\n   var latestRequest = 0;\n   input.addEventListener('focus', async function() {\n    var request = ++latestRequest;\n    input.list.querySelectorAll('[data-custom-option]').forEach(option => option.remove());\n    var project = input.form?.elements.namedItem('destination_project')?.value || new URL(input.form?.action || location.href).searchParams.get('project_id') || input.closest('[data-task-pane]')?.dataset.projectId || new URL(location.href).searchParams.get('project_id') || '';\n    try {\n     var response = await fetch('/api/tasks/tags?project_id=' + encodeURIComponent(project));\n     if (!response.ok) return;\n     var tags = await response.json();\n     if (request !== latestRequest || !input.isConnected || document.activeElement !== input) return;\n     tags.forEach(function(tag) {\n      var option = new Option(tag, tag);\n      option.dataset.customOption = '';\n      input.list.appendChild(option);\n     });\n    } catch (_) { /* The text field also accepts manually entered tags. */ }\n   });\n  })(document.currentScript.previousElementSibling.previousElementSibling);\n </script><p class=\"text-xs opacity-60\">One tag, up to 64 characters. Custom tags keep their capitalization. Leave empty for none.</p>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

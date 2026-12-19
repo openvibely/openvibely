@@ -3007,12 +3007,20 @@ func TestPublishBranchRetriesWithLatestRemoteBranchParentOnNonFastForward(t *tes
 		}
 		return defaultRunGit(ctx, dir, extraEnv, args...)
 	}
-	result, err := svc.PublishBranch(ctx, &GitHubRepoRef{Owner: "openvibely", Name: "openvibely"}, GitHubPublishBranchRequest{
+	repo := &GitHubRepoRef{Owner: "openvibely", Name: "openvibely"}
+	req := GitHubPublishBranchRequest{
 		RepoPath:      repoDir,
 		Branch:        "task/api-publish",
 		BaseBranch:    "main",
 		CommitMessage: "Publish retry via API",
-	})
+	}
+	req.ExpectedHeadSHA = staleBranchSHA
+	if _, err := svc.PublishBranch(ctx, repo, req); !errors.Is(err, errRemotePRChanged) || patches != 1 || commitPosts != 1 {
+		t.Fatalf("guarded publication retried a changed branch: err=%v patches=%d commits=%d", err, patches, commitPosts)
+	}
+	refGets, commitPosts, patches = 0, 0, 0
+	req.ExpectedHeadSHA = ""
+	result, err := svc.PublishBranch(ctx, repo, req)
 	if err != nil {
 		t.Fatalf("PublishBranch returned error: %v", err)
 	}
@@ -3108,12 +3116,20 @@ func TestPublishBranchRetriesAfterConcurrentBranchCreation(t *testing.T) {
 
 	svc := NewGitHubService(settingsRepo, "", "", "", "")
 	svc.apiBaseURL = server.URL
-	if _, err := svc.PublishBranch(ctx, &GitHubRepoRef{Owner: "openvibely", Name: "openvibely"}, GitHubPublishBranchRequest{
-		RepoPath:      repoDir,
-		Branch:        "task/api-publish",
-		BaseBranch:    "main",
-		CommitMessage: "Publish after create race",
-	}); err != nil {
+	repo := &GitHubRepoRef{Owner: "openvibely", Name: "openvibely"}
+	req := GitHubPublishBranchRequest{
+		RepoPath: repoDir, Branch: "task/api-publish", BaseBranch: "main",
+		CommitMessage: "Publish after create race", RequireNewBranch: true,
+	}
+	if _, err := svc.PublishBranch(ctx, repo, req); !errors.Is(err, errRemoteBranchExists) || patches != 0 || createRefs != 1 || commitPosts != 1 {
+		t.Fatalf("automatic publication must only attempt creation: err=%v patches=%d creates=%d commits=%d", err, patches, createRefs, commitPosts)
+	}
+	if _, err := svc.PublishBranch(ctx, repo, req); !errors.Is(err, errRemoteBranchExists) || patches != 0 || createRefs != 1 || commitPosts != 1 {
+		t.Fatalf("existing remote branch must block publication before writes: %v", err)
+	}
+	branchGets, commitPosts, patches, createRefs = 0, 0, 0, 0
+	req.RequireNewBranch = false
+	if _, err := svc.PublishBranch(ctx, repo, req); err != nil {
 		t.Fatalf("PublishBranch returned error: %v", err)
 	}
 	if branchGets != 2 || commitPosts != 2 || patches != 2 || createRefs != 1 {
@@ -4468,5 +4484,27 @@ func TestProjectCloneLockCancellationAndIndependentProjects(t *testing.T) {
 	requireNoError(t, err)
 	if _, err := os.Stat(filepath.Join(root, "busy")); !os.IsNotExist(err) {
 		t.Fatal("waiting requests touched the checkout")
+	}
+}
+
+func TestCollectGitHubBranchChangesIgnoresMatchingTag(t *testing.T) {
+	dir := createTestGitRepo(t)
+	runGitTest(t, dir, "branch", "release")
+	runGitTest(t, dir, "switch", "-c", "task/login")
+	writeAndCommitTestFile(t, dir, "login.go", "implementation", "add login")
+	runGitTest(t, dir, "tag", "release")
+	writeAndCommitTestFile(t, dir, "login_test.go", "tests", "test login")
+
+	for _, warnings := range []string{"true", "false"} {
+		t.Run("warnAmbiguousRefs="+warnings, func(t *testing.T) {
+			runGitTest(t, dir, "config", "core.warnAmbiguousRefs", warnings)
+			changes, err := collectGitHubBranchChanges(t.Context(), dir, "release")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(changes) != 2 || changes[0].Path != "login.go" || changes[1].Path != "login_test.go" {
+				t.Fatalf("expected both task files relative to the release branch, got %#v", changes)
+			}
+		})
 	}
 }

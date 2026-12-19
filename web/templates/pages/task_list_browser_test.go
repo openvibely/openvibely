@@ -45,6 +45,14 @@ func TestBrowserFunctional_TaskListGoalEventsAndSearch(t *testing.T) {
 		b.waitFor("initial completed icon", state, "completed")
 		b.waitFor("web toggle centered above icon rail", `(()=>{const root=document.documentElement; if(root.dataset.openvibelyRuntime!=='web')return 'wrong runtime';const toggle=document.getElementById('task-list-toggle').getBoundingClientRect();const rail=parseFloat(getComputedStyle(root).getPropertyValue('--rail-width'));return String(Math.abs(toggle.left+toggle.width/2-rail/2)<1)})()`, "true")
 		b.waitFor("web header actions stay inside task list", `(()=>{const panel=document.getElementById('task-list-panel').getBoundingClientRect();const actions=document.querySelector('#task-list-header .task-list-actions').getBoundingClientRect();return String(actions.right<=panel.right && actions.left>panel.left)})()`, "true")
+		b.click("#task-list-divider")
+		b.waitFor("task list resize line fades below the project tabs", `(() => {
+			const handle = document.getElementById('task-list-divider');
+			const line = getComputedStyle(handle, '::after');
+			const halo = getComputedStyle(handle, '::before');
+			return String(handle.getBoundingClientRect().top === document.getElementById('desktop-project-titlebar').getBoundingClientRect().bottom &&
+				line.width === '1px' && halo.width === '6px' && line.maskImage.includes('18%') && line.maskImage.includes('82%') && halo.maskImage === line.maskImage);
+		})()`, "true")
 		b.click("#task-list-toggle")
 		b.waitFor("collapsed web detached tabs align with page edge", `(()=>{const tab=document.querySelector('.desktop-project-tab').getBoundingClientRect();const page=document.getElementById('main-content').getBoundingClientRect();return String(document.documentElement.classList.contains('task-list-collapsed') && Math.abs(tab.left-page.left)<0.5)})()`, "true")
 		b.click("#task-list-toggle")
@@ -806,7 +814,7 @@ func TestBrowserFunctional_SidebarContextSearch(t *testing.T) {
 		b.waitFor("query remains visible", `String(toggle.getAttribute('aria-expanded')==='true' && document.querySelector('[data-task-list-row="search-two"]').hidden)`, "true")
 		b.evaluate(`document.getElementById('task-list-search-clear').click();'clear'`)
 		b.waitFor("clear restores tasks and focus", `String(!document.querySelector('[data-task-list-row="search-two"]').hidden && document.activeElement===search)`, "true")
-		b.evaluate(`document.getElementById('main-content').innerHTML='<div id="models-container"></div>';window.syncAppearanceSettings();'settings'`)
+		b.evaluate(`document.getElementById('main-content').innerHTML='<div id="providers-container"></div>';window.syncAppearanceSettings();'settings'`)
 		b.waitFor("settings search scope", `search.getAttribute('aria-label')`, "Search settings")
 		b.evaluate(`document.querySelector('#appearance-settings-nav details').open=false;toggle.click();search.value='themes';search.dispatchEvent(new Event('input'));'settings filter'`)
 		b.waitFor("settings child match expands parent", `String(search.getBoundingClientRect().height>0 && document.querySelector('#appearance-settings-nav details').open && !document.querySelector('#appearance-settings-nav [data-settings-link="themes"]').hidden && document.querySelector('#appearance-settings-nav [data-settings-link="layout"]').hidden && !document.querySelector('[data-task-list-row="search-two"]').hidden)`, "true")

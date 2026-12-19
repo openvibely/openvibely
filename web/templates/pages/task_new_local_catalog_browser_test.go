@@ -3,7 +3,6 @@ package pages
 import (
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 
@@ -29,11 +28,11 @@ func testNewTaskLocalCatalog(t *testing.T, initiallyEmpty bool) {
 	for i := 0; i < 30; i++ {
 		agents = append(agents, models.LLMConfig{ID: fmt.Sprintf("extra-%d", i), Name: fmt.Sprintf("Local model %02d", i), Provider: models.ProviderTest, Model: "test"})
 	}
-	var refreshed atomic.Bool
+	var refreshed, discovered atomic.Bool
 	var sends atomic.Int32
 	var catalogReady atomic.Bool
 	catalogReady.Store(!initiallyEmpty)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
 		}
@@ -69,7 +68,10 @@ func testNewTaskLocalCatalog(t *testing.T, initiallyEmpty bool) {
 		if r.URL.Query().Get("model_options") != "" {
 			if refreshed.Load() && len(availableModels) > 0 {
 				availableModels = append([]models.LLMConfig(nil), availableModels...)
-				availableModels[0].Name = "Local model refreshed"
+				availableModels[0].Model = "gpt-5.6-terra"
+			}
+			if discovered.Load() {
+				availableModels = append([]models.LLMConfig{{ID: "discovered", Name: "New model", Provider: models.ProviderOpenAI, Model: "gpt-6.3-astra"}}, availableModels...)
 			}
 			if err := components.ComposerModelOptions(availableModels, "").Render(r.Context(), w); err != nil {
 				t.Error(err)
@@ -92,6 +94,11 @@ func testNewTaskLocalCatalog(t *testing.T, initiallyEmpty bool) {
 			b.waitFor("startup models absent", `String(!!document.querySelector('#task-thread-form-agent-select').parentElement.querySelector('li[data-value="local-model"]'))`, "false")
 		}
 		catalogReady.Store(true)
+		if initiallyEmpty {
+			// Reconnect must resubscribe without a destination change.
+			server.socket.Load().CloseNow()
+			b.waitFor("catalog after reconnect", `String(!!document.querySelector('#task-thread-form-agent-select + ul li[data-value="local-model"]'))`, "true")
+		}
 		b.evaluate(`window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'updated'`)
 		b.waitFor("catalog refreshed", `document.getElementById('task-thread-form').dataset.destinationCatalogPending`, "false")
 		b.waitFor("local destination retained after tab mapping", `document.getElementById('new-task-project').value`, project.ID)
@@ -112,36 +119,51 @@ func testNewTaskLocalCatalog(t *testing.T, initiallyEmpty bool) {
 			b.waitFor(label+" override", `document.querySelector('[data-chain-draft="chain_child_model"]').value`, override)
 		}
 		checkChain("configured", "local-model", "custom-model")
-		b.evaluate(`window.originalModelFetch=window.fetch;window.fetch=function(url,opts){if(String(url).includes('model_options=1'))return new Promise((resolve,reject)=>{window.rejectModelRefresh=reject});return window.originalModelFetch(url,opts)};window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'refreshing'`)
+		discovered.Store(true)
+		if err := server.push.Load().(func() error)(); err != nil {
+			t.Fatal(err)
+		}
+		b.waitFor("new model in detail picker", `String(!!document.querySelector('#task-property-picker [data-options="agent_id"] [data-value="discovered"]'))`, "true")
+		b.waitFor("draft selection after discovery", `document.getElementById('task-thread-form-agent-id').value`, "local-model")
+		checkChain("after discovery", "local-model", "custom-model")
+		b.evaluate(`window.originalOptions=window.ovModelPicker.taskCatalogOptions;window.ovModelPicker.taskCatalogOptions=()=>new Promise((resolve,reject)=>window.rejectModelRefresh=reject);window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'refreshing'`)
 		b.waitFor("model refresh in flight", `String(typeof window.rejectModelRefresh)`, "function")
 		checkChain("while loading", "local-model", "custom-model")
-		checkUsable := func(label string) {
-			b.waitFor(label+" picker enabled", `String(document.getElementById('task-thread-form-agent-select').disabled)`, "false")
+		checkPicker := func(label, disabled string) {
+			b.waitFor(label+" picker disabled", `String(document.getElementById('task-thread-form-agent-select').disabled)`, disabled)
 			b.waitFor(label+" selection retained", `document.getElementById('task-thread-form-agent-id').value`, "local-model")
 			b.waitFor(label+" options retained", `String(!!document.getElementById('task-thread-form-agent-select').parentElement.querySelector('li[data-value="local-model"]'))`, "true")
-			b.waitFor(label+" send enabled", `String(document.querySelector('#task-thread-form button[type="submit"]').disabled)`, "false")
+			b.waitFor(label+" Send disabled", `String(document.querySelector('#task-thread-form button[type="submit"]').disabled)`, disabled)
 		}
 		b.waitFor("background catalog complete", `document.getElementById('task-thread-form').dataset.destinationCatalogPending`, "false")
-		checkUsable("while loading")
+		checkPicker("while loading", "true")
+		b.waitFor("known model label remains visible while busy", `document.querySelector('#task-thread-form-agent-select[aria-busy="true"]:not([data-model-skeleton]) .chat-custom-select-label')?.textContent`, "gpt-5.5")
 		b.evaluate(`window.rejectModelRefresh(new Error('temporary failure'));'failed'`)
-		checkUsable("after failure")
+		checkPicker("after failure", "false")
 		checkChain("after failure", "local-model", "custom-model")
+		b.evaluate(`document.getElementById('task-message-input').value='Test local task';'draft'`)
 		refreshed.Store(true)
-		b.evaluate(`window.fetch=async function(url,opts){const response=await window.originalModelFetch(url,opts);if(String(url).includes('model_options=1'))await new Promise(resolve=>window.releaseModelRefresh=resolve);return response};window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'retry'`)
+		b.evaluate(`window.ovModelPicker.taskCatalogOptions=async(...args)=>{await new Promise(resolve=>window.releaseModelRefresh=resolve);return window.originalOptions(...args)};document.dispatchEvent(new CustomEvent('openvibely:provider-models-updated'));'retry'`)
 		b.waitFor("successful refresh held", `typeof window.releaseModelRefresh`, "function")
+		checkPicker("while retrying", "true")
+		b.waitFor("model menu closed during refresh", `String(document.getElementById('conversation-model-picker').hidden)`, "true")
+		if err := server.push.Load().(func() error)(); err != nil {
+			t.Fatal(err)
+		}
+		b.evaluate(`window.ovModelPicker.taskCatalogOptions=window.originalOptions;window.releaseModelRefresh();'released'`)
+		checkPicker("after retry", "false")
+		b.waitFor("provider update preserves draft", `document.getElementById('task-message-input').value`, "Test local task")
+		b.waitFor("updated model label", `document.querySelector('#task-thread-form-agent-select .chat-custom-select-label').textContent`, "gpt-5.6-terra")
 		b.click("#task-thread-form-agent-select")
 		b.typeText("Local")
 		b.waitFor("search has scrollable results", `String(document.querySelector('#conversation-model-picker .ov-mp-list').scrollHeight>document.querySelector('#conversation-model-picker .ov-mp-list').clientHeight)`, "true")
-		b.evaluate(`var modelList=document.querySelector('#conversation-model-picker .ov-mp-list');modelList.scrollTop=120;window.modelScrollBefore=modelList.scrollTop;window.releaseModelRefresh();'released'`)
-		b.waitFor("open menu shows refreshed models", `String(document.querySelector('#conversation-model-picker [data-model="local-model"]')?.textContent.includes('refreshed'))`, "true")
+		b.evaluate(`var modelList=document.querySelector('#conversation-model-picker .ov-mp-list');modelList.scrollTop=120;window.modelScrollBefore=modelList.scrollTop;window.ovModelPicker.changed(document.getElementById('task-thread-form-agent-select'));'rerendered'`)
 		b.waitFor("menu stays open", `String(!document.getElementById('conversation-model-picker').hidden)`, "true")
 		b.waitFor("search retained", `document.querySelector('#conversation-model-picker input').value`, "Local")
 		b.waitFor("search focus retained", `String(document.activeElement===document.querySelector('#conversation-model-picker input'))`, "true")
 		b.waitFor("search scroll retained", `String(window.modelScrollBefore>0 && Math.abs(document.querySelector('#conversation-model-picker .ov-mp-list').scrollTop-window.modelScrollBefore)<1)`, "true")
-		// A real catalog response must preserve focus on the effort control too.
-		b.evaluate(`window.releaseModelRefresh=undefined;window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'effort refresh'`)
-		b.waitFor("effort refresh held", `typeof window.releaseModelRefresh`, "function")
-		b.evaluate(`window.oldEffortSlider=document.querySelector('#conversation-model-picker input[type="range"]');window.effortBefore=window.oldEffortSlider.value;window.oldEffortSlider.focus();window.releaseModelRefresh();'released'`)
+		// Preference changes redraw the open menu without closing it.
+		b.evaluate(`window.oldEffortSlider=document.querySelector('#conversation-model-picker input[type="range"]');window.effortBefore=window.oldEffortSlider.value;window.oldEffortSlider.focus();window.ovModelPicker.changed(document.getElementById('task-thread-form-agent-select'));'rerendered'`)
 		b.waitFor("effort control rebuilt", `String(window.oldEffortSlider.isConnected)`, "false")
 		b.waitFor("effort focus retained", `document.activeElement.getAttribute('aria-label') || ''`, "Reasoning effort")
 		b.waitFor("effort value retained", `String(document.activeElement.value===window.effortBefore)`, "true")
@@ -153,11 +175,9 @@ func testNewTaskLocalCatalog(t *testing.T, initiallyEmpty bool) {
 		b.waitFor("fast control focus retained", `String(document.activeElement.matches('.ov-mp-fast-toggle'))`, "true")
 		b.evaluate(`document.querySelector('#conversation-model-picker input[type="range"]').focus();effortPicker.parentElement.querySelector('li[data-value="local-model"]').dataset.pickerEfforts='';window.ovModelPicker.changed(effortPicker);'effort unavailable'`)
 		b.waitFor("missing effort control returns focus to search", `String(document.activeElement===document.querySelector('#conversation-model-picker input'))`, "true")
-		// Refresh again with keyboard focus on a model, rather than in search.
-		b.evaluate(`window.releaseModelRefresh=undefined;window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'keyboard refresh'`)
-		b.waitFor("keyboard refresh held", `typeof window.releaseModelRefresh`, "function")
-		b.evaluate(`window.focusedModelBefore=document.querySelector('#conversation-model-picker [data-model="local-model"]');window.focusedModelBefore.focus({preventScroll:true});window.releaseModelRefresh();'released'`)
-		// Retain the old node to prove the response rebuilt the list before checking focus.
+		// Redraw with keyboard focus on a model rather than in search.
+		b.evaluate(`window.focusedModelBefore=document.querySelector('#conversation-model-picker [data-model="local-model"]');window.focusedModelBefore.focus({preventScroll:true});window.ovModelPicker.changed(effortPicker);'rerendered'`)
+		// Retain the old node to prove the list was rebuilt before checking focus.
 		b.waitFor("keyboard refresh rendered", `String(window.focusedModelBefore.isConnected)`, "false")
 		b.waitFor("model keyboard focus retained", `document.activeElement.dataset.model`, "local-model")
 		b.waitFor("keyboard refresh preserves scroll", `String(Math.abs(document.querySelector('#conversation-model-picker .ov-mp-list').scrollTop-window.modelScrollBefore)<1)`, "true")

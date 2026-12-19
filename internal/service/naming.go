@@ -11,6 +11,7 @@ import (
 	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/taskmention"
 )
 
 // Bound auxiliary naming calls independently of the task execution pool.
@@ -62,6 +63,7 @@ func parseGeneratedName(output string, maxChars int) string {
 
 // ProvisionalTaskTitle is immediate and Unicode-safe; no provider call is needed.
 func ProvisionalTaskTitle(prompt string) string {
+	prompt = taskmention.Readable(prompt)
 	for _, line := range strings.Split(prompt, "\n") {
 		line = strings.Join(strings.Fields(line), " ")
 		if line == "" {
@@ -81,6 +83,7 @@ func ProvisionalTaskTitle(prompt string) string {
 }
 
 func taskNamePrompt(prompt string) string {
+	prompt = taskmention.Readable(prompt)
 	r := []rune(prompt)
 	if len(r) > 500 {
 		r = r[:500]

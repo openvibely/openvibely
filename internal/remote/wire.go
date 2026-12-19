@@ -32,20 +32,23 @@ const Self = "\x00self"
 
 // Read is the request body of an "op":"read" socket command.
 type Read struct {
-	Page   *cardcursor.State `json:"page,omitempty"`
-	Store  string            `json:"store"`
-	Method string            `json:"method"`
-	Args   []byte            `json:"args"`
+	// Non-nil opts into per-socket board snapshots and incremental replies.
+	BoardBase *string           `json:"board_base,omitempty"`
+	Page      *cardcursor.State `json:"page,omitempty"`
+	Store     string            `json:"store"`
+	Method    string            `json:"method"`
+	Args      []byte            `json:"args"`
 	// Scope narrows an All projects read to these projects (a shared project's copies).
 	Scope []string `json:"scope,omitempty"`
 }
 
 // Result answers one read. Code identifies sentinel errors.
 type Result struct {
-	CursorVersion int    `json:"cursor_version,omitempty"`
-	Values        []byte `json:"values,omitempty"`
-	Error         string `json:"error,omitempty"`
-	Code          string `json:"code,omitempty"`
+	BoardDelta    *BoardDelta `json:"board_delta,omitempty"`
+	CursorVersion int         `json:"cursor_version,omitempty"`
+	Values        []byte      `json:"values,omitempty"`
+	Error         string      `json:"error,omitempty"`
+	Code          string      `json:"code,omitempty"`
 }
 
 var ErrUnavailable = errors.New("remote server unavailable")
@@ -107,6 +110,8 @@ func errorCode(err error) (string, string) {
 		return "denied", err.Error()
 	case errors.Is(err, persistence.ErrNotFound):
 		return "not_found", err.Error()
+	case errors.Is(err, persistence.ErrProviderNameConflict):
+		return "provider_name_conflict", err.Error()
 	case errors.Is(err, sql.ErrNoRows):
 		return "no_rows", err.Error()
 	}
@@ -119,6 +124,8 @@ func resultError(r Result) error {
 		return persistence.ErrProjectDenied
 	case r.Code == "not_found":
 		return persistence.ErrNotFound
+	case r.Code == "provider_name_conflict":
+		return persistence.ErrProviderNameConflict
 	case r.Code == "no_rows":
 		return sql.ErrNoRows
 	case strings.HasPrefix(r.Code, "role:"):
@@ -253,7 +260,7 @@ func walk(v reflect.Value, fn func(name, s string) string, scrub scrubber, name 
 var entityFields = map[string]bool{
 	"ID": true, "ProjectID": true, "ProjectIDs": true, "DefaultProjectID": true, "TaskID": true, "ParentTaskID": true,
 	"ExecID": true, "ExecutionID": true, "AgentID": true, "AgentConfigID": true, "AgentDefinitionID": true,
-	"DefaultAgentConfigID": true, "ScheduleID": true, "AlertID": true, "AutomationID": true,
+	"ProviderConnectionID": true, "ConfigID": true, "DefaultAgentConfigID": true, "ScheduleID": true, "AlertID": true, "AutomationID": true,
 }
 
 func idField(name string) bool { return entityFields[name] }
@@ -264,6 +271,9 @@ func tagger(serverID string) func(name, s string) string {
 	return func(name, s string) string {
 		switch {
 		case s == "" || s == models.AllProjectsID:
+			return s
+		case name == "AgentID" && (s == "auto" || s == "default"):
+			// Model selection modes are not account/configuration identities.
 			return s
 		case (strings.HasSuffix(name, "ID") || strings.HasSuffix(name, "IDs")) && remoteid.IsEntityID(s):
 			return remoteid.ID(serverID, s)
@@ -517,7 +527,7 @@ func EncodeResult(v any, err error, canManage func(projectID string) bool) Resul
 // does not inspect JSON settings fields. Free text is left intact.
 func TagIDs(serverID string, v any) {
 	walk(reflect.ValueOf(v), func(name, s string) string {
-		if s == "" || s == models.AllProjectsID {
+		if s == "" || s == models.AllProjectsID || (name == "AgentID" && (s == "auto" || s == "default")) {
 			return s
 		}
 		if idField(name) && !strings.ContainsAny(s, " /{[\n:@") {

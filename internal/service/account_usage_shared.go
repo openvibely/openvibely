@@ -490,7 +490,7 @@ func accountUsageReauthStates(configs []models.LLMConfig) map[string]bool {
 		for _, group := range accountUsageGroups(configs, provider) {
 			needsReauth := true
 			for _, cfg := range group {
-				needsReauth = needsReauth && cfg.OAuthNeedsReauth
+				needsReauth = needsReauth && cfg.OAuthNeedsReauth && !cfg.IsManagedGuest()
 			}
 			states[usageAccountGroupKey(group)] = needsReauth
 		}

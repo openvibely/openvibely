@@ -54,11 +54,12 @@ var writeMethods = map[string][]string{
 		"DeleteInsight", "DeleteKnowledge", "ExistingInsight", "UpdateStatus",
 	},
 	"LLMConfigs": {
+		"CreateProviderConnection", "SaveProviderCatalog", "SaveProviderCatalogIfCurrent", "RenameProviderConnection", "SaveProviderSettings", "SetProviderDiscoveryError", "SetProviderDiscoveryErrorIfCurrent", "DeleteProviderConnection",
 		"AdoptUnrefreshableOpenAIConnectionIfPrincipalMatches", "AdvanceCustomOAuthRevision", "Create", "Delete",
 		"DeleteBulk", "DeleteOAuthConnection", "DisconnectLinkedOAuthConnection",
-		"MarkLinkedOAuthConnectionNeedsReauthIfRevision", "MarkOAuthNeedsReauthIfRevision",
+		"MarkManagedGuestRevoked", "MarkLinkedOAuthConnectionNeedsReauthIfRevision", "MarkOAuthNeedsReauthIfRevision",
 		"MoveModelsToOAuthConnection", "OAuthConnectionSnapshots", "ReleaseOAuthRefreshLease",
-		"RenameOAuthConnection", "ReplaceLinkedOAuthConnectionWithProfileIfRevision", "TransferDefaultAndDelete",
+		"RenameOAuthConnection", "ReplaceLinkedOAuthConnectionWithProfileIfRevision", "SetDefault", "TransferDefaultAndDelete",
 		"TryAcquireOAuthRefreshLease", "Update", "UpdateCustomOAuthConnectionIfRevision",
 		"UpdateCustomOAuthTokensIfRevision", "UpdateLinkedOAuthConnectionAccountIDIfRevision",
 		"UpdateLinkedOAuthConnectionProfileIfRevision", "UpdateLinkedOAuthConnectionTokensIfRevision",
@@ -98,9 +99,11 @@ var writeMethods = map[string][]string{
 		"UpdateStatus",
 	},
 	"TaskPullRequests": {
-		"SetNeedsRepublish", "Upsert",
+		"SavePendingHead", "SetNeedsRepublish", "Upsert",
 	},
 	"Tasks": {
+		"SaveTaskChecklist",
+		"RetireTaskMove", "AcknowledgeTaskMoveImport", "ClaimTaskMoveFollowup", "BeginTaskMove", "FinishTaskMove", "AbortTaskMove", "ImportTaskMove", "FinishTaskMoveImport",
 		"ActivateAllBacklog", "ActivateAutomationChainedTask", "ActiveMergeConflictOwner",
 		"AdmitScheduledCalendarOccurrence", "ApplyModelEffort", "ApplySwarmPlan", "ClaimAutomationDispatch",
 		"ClaimQueuedAutomationDispatch", "ClaimReservedTaskForDispatch", "ClaimTask", "ClaimTaskForDispatch",
@@ -114,7 +117,7 @@ var writeMethods = map[string][]string{
 		"ReserveCalendarPlanner", "ResetOrphanedRunning", "RestoreBoardState", "SetActiveMergeConflictOwner",
 		"SetModelEffort", "SetModelOverrides", "SetModelServiceTier", "SetPendingIfNotRunningOrQueued",
 		"SetPendingIfNotRunningOrQueuedForEnabledSchedule", "TaskModelSettings", "Update", "UpdateAgentDefinition",
-		"UpdateAgentID", "UpdateAutoMerge", "UpdateAutoMergeSettings", "UpdateCategory", "UpdateDetailProperty",
+		"BeginGitAction", "CompleteManagedGitRun", "FinishGitPublication", "UpdateAgentID", "UpdateAutoMerge", "UpdateAutoMergeSettings", "UpdateCategory", "UpdateDetailProperty",
 		"UpdateDiscordOrigin", "UpdateEmailOrigin", "UpdateGeneratedTitle", "UpdateMergeStatus",
 		"UpdateMergeTargetBranch", "UpdatePreservingTitle", "UpdateSlackOrigin", "UpdateStatus", "UpdateSwarmFields",
 		"UpdateTelegramOrigin", "UpdateWorktreeInfo", "UpdateXOrigin", "UpdateXOriginInTx",
@@ -126,7 +129,7 @@ var writeMethods = map[string][]string{
 		"ConvertQueuedToSteering", "CreateQueued", "CreateQueuedInTx", "CreateQueuedWithAutomationContext",
 		"CreateSteeringForActiveExecution", "EditPending", "MarkApplied", "MarkProviderSteeringAmbiguous",
 		"PreparePendingSteering", "PreparePendingTextSteering", "ReleaseExpiredEditHolds", "RenewEditHold",
-		"RequeuePendingSteering", "RequeuePendingSteeringForExecution", "RestorePreparedSteering",
+		"CloseWorkerSteering", "RequeuePendingSteering", "RequeuePendingSteeringForExecution", "RestorePreparedSteering",
 		"RetireAttachmentSessionIfUnowned", "SetEditHold", "SubscribeSteeringWakeups",
 	},
 	"Usage": {
@@ -134,7 +137,7 @@ var writeMethods = map[string][]string{
 	},
 	"Webhooks": {
 		"Create", "DeleteBulk", "DeleteForProject", "RotateSecret", "SetEndpointAgents", "SetTaskAgentAssignments",
-		"Update",
+		"SetTaskAgentAssignmentsInTx", "Update",
 	},
 	"Workers": {
 		"SetMaxWorkers",

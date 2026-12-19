@@ -191,3 +191,9 @@ Large pasted text appears as an editable card in Chat and task composers. Open t
 
 All projects Chat has separate history, pending messages, and model preferences for each signed-in user. Project Chat remains shared with authorized project members. Shared All projects history from before this change is accessible only to organization administrators.
 
+
+## Navigate Conversation History
+
+Use the prompt markers beside Chat or a task thread to preview earlier requests and jump directly to them. Choose **Latest** to return to current messages. New prompts update the navigation automatically, and older history loads as needed.
+
+The message box expands as you type multiple lines, then scrolls internally when it reaches its height limit. Sending or clearing the draft returns it to its normal size.

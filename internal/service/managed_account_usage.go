@@ -23,13 +23,16 @@ func accountUsageProvider(c models.LLMConfig) string {
 }
 func accountUsageEligible(c models.LLMConfig) bool {
 	if managedUsageConfig(c) {
+		if c.IsManagedGuest() {
+			return true
+		}
 		origin, token := managedinference.WorkspaceCredential()
 		if token != "" {
 			return c.AuthMethod == models.AuthMethodAPIKey && c.BaseURL == origin+"/inference/v1"
 		}
-		return c.AuthMethod == models.AuthMethodOAuth && c.BaseURL == managedinference.Origin+"/inference/v1" && strings.TrimSpace(c.OAuthAccessToken) != ""
+		return c.AuthMethod == models.AuthMethodOAuth && c.BaseURL == managedinference.Origin+"/inference/v1" && (strings.TrimSpace(c.OAuthAccessToken) != "" || (c.OAuthNeedsReauth && c.OAuthConnectionID != ""))
 	}
-	return (c.Provider == models.ProviderOpenAI || c.Provider == models.ProviderAnthropic || c.Provider == models.ProviderGemini) && c.AuthMethod == models.AuthMethodOAuth && strings.TrimSpace(c.OAuthAccessToken) != ""
+	return (c.Provider == models.ProviderOpenAI || c.Provider == models.ProviderAnthropic || c.Provider == models.ProviderGemini) && c.AuthMethod == models.AuthMethodOAuth && (strings.TrimSpace(c.OAuthAccessToken) != "" || (c.OAuthNeedsReauth && c.OAuthConnectionID != ""))
 }
 func (s *UsageAnalyticsService) SetManagedAccountUsageFetcher(f func(context.Context, models.LLMConfig) (*models.AccountUsageResult, error)) {
 	s.managedAccountFetcher = f
@@ -43,8 +46,9 @@ func ParseManagedAccountUsage(raw map[string]any) (*models.AccountUsageResult, e
 		Reset     int64 `json:"resets_at"`
 	}
 	var data struct {
-		AccountID string `json:"account_id"`
-		Plan      *struct {
+		AccountID    string `json:"account_id"`
+		AccountEmail string `json:"account_email"`
+		Plan         *struct {
 			Name string `json:"name"`
 			ID   string `json:"id"`
 		} `json:"plan"`
@@ -70,7 +74,7 @@ func ParseManagedAccountUsage(raw map[string]any) (*models.AccountUsageResult, e
 	if data.Plan == nil || data.Balance == nil || data.Usage == nil || data.Usage.Daily == nil || data.Usage.Weekly == nil || data.Usage.Monthly == nil {
 		return nil, fmt.Errorf("invalid managed usage response")
 	}
-	result := &models.AccountUsageResult{Provider: "openvibely", AccountID: data.AccountID, PlanType: data.Plan.Name, ManagedCredit: &models.ManagedAccountCredit{Included: data.Balance.Included, Purchased: data.Balance.Purchased, UseExtraCredit: data.Usage.Extra, BillingURL: data.BillingURL}, FetchedAt: time.Now()}
+	result := &models.AccountUsageResult{Provider: "openvibely", AccountID: data.AccountID, AccountDisplayName: strings.TrimSpace(data.AccountEmail), PlanType: data.Plan.Name, ManagedCredit: &models.ManagedAccountCredit{Included: data.Balance.Included, Purchased: data.Balance.Purchased, UseExtraCredit: data.Usage.Extra, BillingURL: data.BillingURL}, FetchedAt: time.Now()}
 	if result.PlanType == "" {
 		result.PlanType = data.Plan.ID
 	}

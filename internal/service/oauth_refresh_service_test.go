@@ -438,3 +438,29 @@ func TestOAuthRefreshServiceReturnsOnlyOperationalErrors(t *testing.T) {
 		t.Fatal("expected transient operational error")
 	}
 }
+
+func TestOAuthRefreshServiceSignalsStartupOnlyOnce(t *testing.T) {
+	worker := NewOAuthRefreshService(teststores.New(t).LLMConfigs, nil)
+	worker.interval = 10 * time.Millisecond
+	ctx, cancel := context.WithCancel(t.Context())
+	checks := make(chan bool)
+	worker.SetAfterRefresh(func(ctx context.Context, startup bool) {
+		select {
+		case checks <- startup:
+		case <-ctx.Done():
+		}
+	})
+	worker.Start(ctx)
+	defer worker.Stop()
+	defer cancel()
+	for _, want := range []bool{true, false, false} {
+		select {
+		case got := <-checks:
+			if got != want {
+				t.Fatalf("startup = %v, want %v", got, want)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("missing credential check")
+		}
+	}
+}

@@ -3,9 +3,9 @@
 (function () {
     'use strict';
     if (window.openVibelyThreadCache) return;
-    const pages = new Map(), runs = new Map();
+    const pages = new Map(), runs = new Map(), prompts = new Map();
     // Only identifiers are kept for evicted active work; discovery must not
-    // reload its output until the user opens it again. Reconcile on each scan.
+    // reload its output until the user opens it again. Reconcile on inventory changes.
     const suppressedThreads = new Set(), suppressedExecutions = new Set();
     const ttl = 30 * 60 * 1000, maxBytes = 64 * 1024 * 1024, maxThreads = 20;
     const encoder = new TextEncoder();
@@ -94,21 +94,63 @@
         }
     }
     function changed(run) {
+        prompts.forEach(record => {
+            if (record.scope.project_id !== run.project) return;
+            const item = record.items.find(item => item.id === run.id);
+            if (item) { delete item.preview; item.revision = (item.revision || 0) + 1; }
+        });
         if (run.views.size) run.time = Date.now();
         // Parsed rows belong to the old revision. Keep background updates as data,
         // never render into detached DOM or retain obsolete parsed transcripts.
         pages.forEach(page => {
-            if (page.runKeys?.includes(run.key)) { page.virtual = []; }
+            if (!page.runKeys?.includes(run.key) || !page.virtual?.length) return;
+            // Projection keys can be DOM IDs. Use the captured project/execution
+            // identity instead, and discard any unidentifiable legacy entries.
+            page.virtual = page.virtual.filter(data => data.runKey && data.runKey !== run.key);
         });
         run.views.forEach(view => deliver(run, view));
         scheduleSweep();
     }
+    // Windowed output has no full-buffer run. Its input snapshot belongs to
+    // the mounted pair and is released with that view.
+    const windowInputs = new WeakMap();
+    function windowExecution(id, project, offset, container) {
+        const pair = container.closest('[data-execution-pair]');
+        const inputs = !!pair && !container.closest('#chat-page-root');
+        const stream = window.openVibelyLive.execution(id, offset, project, inputs);
+        if (inputs) {
+            const owner = {project, id, stream};
+            windowInputs.set(pair, owner);
+            bindInputs(owner, () => windowInputs.get(pair) === owner);
+        }
+        return stream;
+    }
+    function inputState(root, project, id) {
+        const direct = windowInputs.get(root);
+        if (direct?.project === project && direct.id === id) return direct;
+        return runs.get(runKey(project, id));
+    }
+    function bindInputs(owner, current) {
+        owner.stream.addEventListener('input_snapshot', event => {
+            if (current()) updateInputs(owner, {html: event.data});
+        });
+        owner.stream.addEventListener('input_unavailable', () => {
+            if (current()) updateInputs(owner, {unavailable: true});
+        });
+    }
+    function updateInputs(owner, inputs) {
+        owner.inputs = inputs;
+        window.dispatchEvent(new CustomEvent('execution-input-snapshot', {
+            detail: {project: owner.project, id: owner.id}
+        }));
+    }
     function start(run) {
         if (run.stream || run.terminal || stopped) return;
         run.live = true;
-        const stream = window.openVibelyLive.execution(run.id, run.offset, run.project);
+        const stream = window.openVibelyLive.execution(run.id, run.offset, run.project, run.task !== 'chat');
         run.stream = stream;
         const current = () => runs.get(run.key) === run && run.stream === stream;
+        bindInputs(run, current);
         stream.onmessage = event => {
             if (!current()) return;
             run.deltaStart = run.offset;
@@ -127,12 +169,6 @@
         });
         function finish(type, event) {
             if (!current()) return;
-            // The transport's per-connection limit is backpressure, not an
-            // execution failure. Discovery retries once capacity is available.
-            if (type === 'error' && event.data === 'subscription limit reached') {
-                run.stream = null;
-                return;
-            }
             if (type === 'error' && /^(execution not found|subscription denied|access blocked)$/.test(event.data)) {
                 window.releaseToolOutputState?.(run.id);
                 run.output = ''; run.offset = 0; run.version++;
@@ -189,7 +225,7 @@
             const key = runKey(project, id), existing = runs.get(key);
             if (existing) discard(existing);
             suppressedExecutions.add(key);
-            return window.openVibelyLive.execution(id, offset, project);
+            return windowExecution(id, project, offset, container);
         }
         const root = container?.closest('[data-task-id]');
         const task = container?.closest('#chat-page-root') ? 'chat' : (root?.getAttribute('data-task-id') || '');
@@ -229,7 +265,7 @@
     function sweep() {
         const groups = new Map(), displayed = displayedThread();
         function add(key) {
-            if (!groups.has(key)) groups.set(key, {key, pages: [], runs: [], strings: new Set(), bytes: 0, time: 0, pinned: key === displayed});
+            if (!groups.has(key)) groups.set(key, {key, pages: [], runs: [], prompts: [], strings: new Set(), bytes: 0, time: 0, pinned: key === displayed});
             return groups.get(key);
         }
         // Prune executions before counting page sources: pruning may invalidate
@@ -250,12 +286,14 @@
                 if (g.pinned) run.time = Date.now();
                 g.time = Math.max(g.time, run.time);
                 g.strings.add(run.output);
+                if (run.inputs?.html) g.strings.add(run.inputs.html);
             });
         });
         pages.forEach((page, id) => {
             const g = add(page.threadKey || id);
             if (g.pinned) page.time = Date.now();
             g.pages.push(id); g.time = Math.max(g.time, page.time); g.strings.add(page.html);
+            g.bytes += page.preview?.bytes || 0;
             page.sources.forEach(source => g.strings.add(source.text));
             page.virtual?.forEach(data => {
                 g.strings.add(data.source); g.strings.add(data.normalized);
@@ -264,6 +302,14 @@
                     g.bytes += 128;
                 }));
             });
+        });
+        prompts.forEach((entry, key) => {
+            const g = add(entry.threadKey);
+            g.pinned ||= entry.listeners.size > 0;
+            if (g.pinned) entry.time = Date.now();
+            g.time = Math.max(g.time, entry.time);
+            g.prompts.push(key);
+            g.bytes += JSON.stringify(entry.items).length * 2;
         });
         groups.forEach(g => { g.strings.forEach(value => { g.bytes += (value || '').length * 2; }); });
         const idle = Array.from(groups.values()).filter(g => !g.pinned).sort((a,b) => a.time-b.time);
@@ -276,70 +322,91 @@
                 pages.delete(id);
             });
             g.runs.forEach(key => { const run = runs.get(key); if (run) discard(run); });
+            g.prompts.forEach(key => { prompts.get(key)?.controller.abort(); prompts.delete(key); });
             bytes -= g.bytes; count--;
         });
     }
-    async function discover() {
-        if (discovery || stopped) return;
-        const controller = new AbortController();
-        discovery = controller;
-        const deadline = setTimeout(() => controller.abort(), 10000);
-        try {
-            const response = await fetch('/events/running-executions', {signal: controller.signal, cache: 'no-store'});
-            if (discovery !== controller || stopped) return;
-            if (response.status === 401 || response.status === 403) { clear(); return; }
-            if (!response.ok) return;
-            const active = await response.json();
-            if (discovery !== controller || stopped || !Array.isArray(active)) return;
-            const keys = new Set(), threads = new Set();
-            active.forEach(item => {
-                if (!item.id || !item.project_id || !item.task_id) return;
-                const key = runKey(item.project_id, item.id);
-                keys.add(key);
-                // Update previously opened records before admitting/pruning any
-                // older discoveries, even if their DOM lacked a timestamp.
-                const run = runs.get(key), timestamp = executionTime(item.started_at);
-                if (run && timestamp) run.startedAt = timestamp;
-                const order = historyOrder(item.history_order);
-                if (run && order) run.historyOrder = order;
-                threads.add(threadKey(item.project_id, item.category === 'chat' ? 'chat' : item.task_id));
-            });
-            suppressedExecutions.forEach(key => { if (!keys.has(key)) suppressedExecutions.delete(key); });
-            suppressedThreads.forEach(key => { if (!threads.has(key)) suppressedThreads.delete(key); });
-            suppressedThreads.delete(displayedThread());
-            active.forEach(item => {
-                if (!item.id || !item.project_id || !item.task_id) return;
-                const task = item.category === 'chat' ? 'chat' : item.task_id;
-                const bounded = Array.from(document.querySelectorAll('[data-output-window]')).some(node => node.dataset.execId === item.id && node.dataset.outputWindow.includes(':live-'));
-                if (bounded) { suppressReplay(item.id, item.project_id); return; }
-                if (suppressedThreads.has(threadKey(item.project_id, task)) || suppressedExecutions.has(runKey(item.project_id, item.id))) return;
-                ensure(item.id, item.project_id, task, '', item.started_at, item.history_order);
-                sweep();
-            });
-            // Absence is not completion: final bytes arrive on the execution stream.
-            runs.forEach(run => { if (run.live && !run.stream) start(run); });
-        } catch (_) { /* Reconcile on the next tick or reconnect. */ }
-        finally { clearTimeout(deadline); if (discovery === controller) discovery = null; }
+    function discover(active, server = '') {
+        if (stopped || !Array.isArray(active)) return;
+        const keys = new Set(), threads = new Set();
+        active.forEach(item => {
+            if (!item.id || !item.project_id || !item.task_id) return;
+            const key = runKey(item.project_id, item.id);
+            keys.add(key);
+            // Update previously opened records before admitting/pruning any
+            // older discoveries, even if their DOM lacked a timestamp.
+            const run = runs.get(key), timestamp = executionTime(item.started_at);
+            if (run && timestamp) run.startedAt = timestamp;
+            const order = historyOrder(item.history_order);
+            if (run && order) run.historyOrder = order;
+            threads.add(threadKey(item.project_id, item.category === 'chat' ? 'chat' : item.task_id));
+        });
+        // A local snapshot says nothing about evicted runs on a slower peer.
+        const belongsHere = key => (/^r-([a-f0-9]{16})-/i.exec(JSON.parse(key)[0])?.[1] || '') === server;
+        suppressedExecutions.forEach(key => { if (!keys.has(key) && belongsHere(key)) suppressedExecutions.delete(key); });
+        suppressedThreads.forEach(key => { if (!threads.has(key) && belongsHere(key)) suppressedThreads.delete(key); });
+        suppressedThreads.delete(displayedThread());
+        active.forEach(item => {
+            if (!item.id || !item.project_id || !item.task_id) return;
+            const task = item.category === 'chat' ? 'chat' : item.task_id;
+            const bounded = Array.from(document.querySelectorAll('[data-output-window]')).some(node => node.dataset.execId === item.id && node.dataset.outputWindow.includes(':live-'));
+            if (bounded) { suppressReplay(item.id, item.project_id); return; }
+            if (suppressedThreads.has(threadKey(item.project_id, task)) || suppressedExecutions.has(runKey(item.project_id, item.id))) return;
+            ensure(item.id, item.project_id, task, '', item.started_at, item.history_order);
+            sweep();
+        });
+    }
+    function connectDiscovery() {
+        if (stopped || discovery || !window.openVibelyLive?.executionDiscovery) return;
+        // IDs from a peer already include the server prefix. Each source sends
+        // an initial inventory, then only additions, changes and removals.
+        const sources = new Map();
+        const feed = window.openVibelyLive.runningExecutions({
+            onopen() { sources.clear(); },
+            listeners: {
+                running_executions(event) {
+                    if (discovery !== feed) return;
+                    const delta = JSON.parse(event.data);
+                    if (!Array.isArray(delta?.items)) return;
+                    const server = delta.server || '';
+                    const active = sources.get(server) || new Map();
+                    delta.removed?.forEach(id => active.delete(id));
+                    delta.items.forEach(item => active.set(item.id, item));
+                    if (active.size) sources.set(server, active);
+                    else sources.delete(server);
+                    discover(Array.from(active.values()), server);
+                },
+                error() { if (discovery === feed) clear(); }
+            }
+        });
+        discovery = feed;
+    }
+    function disconnectDiscovery() {
+        discovery?.close();
+        discovery = null;
+    }
+    function clearChat(project) {
+        const key = threadKey(project, 'chat');
+        pages.forEach((page, id) => { if (page.threadKey === key) pages.delete(id); });
+        runs.forEach(run => { if (group(run) === key) discard(run); });
     }
     function clear() {
-        // Ignore late responses as well as aborting fetch: a response body may
-        // already be buffered, and a new discovery may start before it settles.
-        discovery?.abort(); discovery = null;
+        disconnectDiscovery();
         runs.forEach(run => { run.stream?.close(); run.views.forEach(view => { view.closed = true; view.readyState = 2; }); });
         runs.clear(); pages.clear();
+        prompts.forEach(entry => entry.controller.abort()); prompts.clear();
         window.releaseToolOutputState?.();
         suppressedThreads.clear(); suppressedExecutions.clear();
         clearTimeout(sweepTimer); sweepTimer = null;
     }
-    window.openVibelyThreadCache = {pages, runs, execution, sweep, discover, threadKey,
-        source: key => runs.get(key), suppressReplay, clear};
+    window.openVibelyThreadCache = {pages, runs, prompts, execution, inputState, windowExecution, sweep, discover, threadKey, runKey,
+        source: key => runs.get(key), suppressReplay, clearChat, clear};
     document.addEventListener('htmx:afterSwap', scheduleSweep);
     document.addEventListener('htmx:historyRestore', scheduleSweep);
-    window.addEventListener('live-transport-connected', discover);
-    window.addEventListener('sse-task-event', event => {
-        if (/execution|status|input_applied/.test(event.detail?.type || '')) discover();
-    });
-    const interval = setInterval(() => { sweep(); discover(); }, 5000);
-    window.addEventListener('pagehide', () => { stopped = true; discovery?.abort(); clearInterval(interval); clear(); });
+    window.addEventListener('live-transport-connected', connectDiscovery);
+    window.addEventListener('live-transport-disconnected', disconnectDiscovery);
+    // Local expiry only. Network discovery is driven entirely by the socket.
+    const interval = setInterval(sweep, 60000);
+    window.addEventListener('pagehide', () => { stopped = true; clearInterval(interval); clear(); });
     window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 })();

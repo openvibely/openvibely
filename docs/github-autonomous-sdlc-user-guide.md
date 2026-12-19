@@ -2,6 +2,8 @@
 
 Use GitHub issues and pull requests as the visible mailbox for recurring OpenVibely work. The loop is prompt-driven: OpenVibely scheduled tasks run normal task prompts that call generic GitHub tools. There is no hidden GitHub poller daemon.
 
+The built-in **GitHub SDLC** automation uses the Open Pull Request node to configure Auto-PR on implementation tasks. After the agent validates its work, OpenVibely publishes the changes and verifies the linked PR before completing the task. Review and merge remain human decisions. The standalone prompt-driven setup below uses the GitHub tools directly.
+
 ## What This Loop Is For
 
 The GitHub autonomous SDLC loop helps a project turn suggestions, approvals, implementation tasks, and pull requests into a reviewable GitHub-centered workflow.

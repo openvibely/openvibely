@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -209,5 +210,131 @@ func testKanbanHeaderSearch(t *testing.T, width int) {
 		b.waitFor("nothing running, queued hidden", visible, "beta")
 		check("In Progress shows no results when nothing is running", noResults("active"))
 		check("In Progress drop hint hidden", `Array.from(document.querySelectorAll('[data-kanban-category="active"] [data-kanban-drop-hint]')).every(h => h.hidden)`)
+	})
+}
+
+func TestBrowserFunctional_KanbanSearchAfterSettings(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	var entryFailures atomic.Int32
+	var failures atomic.Int32
+	var updated atomic.Bool
+	projects := []models.Project{{ID: "first", Name: "First"}, {ID: "second", Name: "Second"}}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		switch r.URL.Path {
+		case "/agents":
+			if entryFailures.Load() > 0 {
+				entryFailures.Add(-1)
+				http.Error(w, "Unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			fmt.Fprint(w, `<div id="agents-container">Agents</div>`)
+		case "/tasks":
+			project := projects[0]
+			if r.URL.Query().Get("project_id") == "second" {
+				project = projects[1]
+			}
+			tasks := []models.Task{
+				{ID: "login", Title: "Login page", ProjectID: project.ID, Category: models.CategoryBacklog, Status: models.StatusPending},
+				{ID: "docs", Title: "Docs", ProjectID: project.ID, Category: models.CategoryBacklog, Status: models.StatusPending},
+			}
+			if r.Header.Get("HX-Request") == "true" {
+				if failures.Load() > 0 {
+					failures.Add(-1)
+					http.Error(w, "Unavailable", http.StatusServiceUnavailable)
+					return
+				}
+				if !updated.Load() {
+					tasks[0].Title = "Profile page"
+					tasks[1].Title = "Login docs"
+				}
+				_ = TasksContent(&project, tasks, nil, nil, "", "").Render(r.Context(), w)
+			} else {
+				_ = Tasks(projects, &project, tasks, nil, nil, "", "").Render(r.Context(), w)
+			}
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/tasks?project_id=first", "settings-board-search", func(b *composerFocusCDP) {
+		const visible = `Array.from(document.querySelectorAll('#kanban-board .card[data-task-id]')).filter(c=>!c.hidden).map(c=>c.dataset.taskId).sort().join(',')`
+		b.waitFor("board ready", `String(document.readyState==='complete' && !!window.kanbanRefresh)`, "true")
+		b.evaluate(`document.querySelector('[data-kanban-search-toggle]').click();const input=document.getElementById('kanban-search-input');input.value='login';input.dispatchEvent(new Event('input',{bubbles:true}));'search'`)
+		b.waitFor("initial matches", visible, "login")
+		openSettings := func() {
+			b.evaluate(`document.querySelector('[data-settings-entry]').click();'settings'`)
+			b.waitFor("settings ready", `String(!!document.querySelector('#settings-retained-workspace #tasks-page') && !!document.getElementById('agents-container') && !document.querySelector('.htmx-settling'))`, "true")
+		}
+		openSettings()
+		b.evaluate(`document.querySelector('[data-settings-back]').click();'back'`)
+		b.waitFor("fresh board", `String(!document.getElementById('settings-retained-workspace') && !!document.querySelector('#kanban-board [data-task-title="Login docs"]') && !document.querySelector('.htmx-settling'))`, "true")
+		b.waitFor("updated matches", visible, "docs")
+		b.waitFor("search expanded", `String(document.getElementById('kanban-search-input').value==='login' && document.querySelector('[data-kanban-search-toggle]').getAttribute('aria-expanded')==='true')`, "true")
+		openSettings()
+		b.evaluate(`history.back();'browser back'`)
+		b.waitFor("browser Back restores search", `String(!document.getElementById('settings-retained-workspace') && document.getElementById('kanban-search-input')?.value==='login' && !document.querySelector('.htmx-settling'))`, "true")
+		b.waitFor("browser Back applies search", visible, "docs")
+		retry := func() {
+			b.waitFor("failed board return", `String(!document.querySelector('.htmx-settling') && !!document.querySelector('[data-page-load-error] button:enabled'))`, "true")
+			b.evaluate(`window.previousError=document.querySelector('[data-page-load-error]');window.previousError.querySelector('button').click();'retry'`)
+			b.waitFor("retry replaced error", `String(!window.previousError.isConnected)`, "true")
+		}
+		entryFailures.Store(2)
+		b.evaluate(`document.querySelector('[data-settings-entry]').click();'settings'`)
+		retry()
+		retry()
+		b.waitFor("Settings after failed entry", `String(!!document.getElementById('agents-container') && !document.querySelector('.htmx-settling'))`, "true")
+		updated.Store(true)
+		b.evaluate(`document.querySelector('[data-settings-back]').click();'back'`)
+		b.waitFor("fresh board after failed entry", `String(!!document.querySelector('#kanban-board [data-task-title="Login page"]') && !document.querySelector('.htmx-settling'))`, "true")
+		if got := b.evaluate(`document.getElementById('kanban-search-input').value`); got != "login" {
+			t.Fatalf("search after Settings entry retries = %q, want login", got)
+		}
+		b.waitFor("search filters refreshed results", visible, "login")
+		updated.Store(false)
+		openSettings()
+		failures.Store(2)
+		b.evaluate(`document.querySelector('[data-settings-back]').click();'back'`)
+		// A dropped connection uses a direct error swap without HTMX request metadata.
+		b.waitFor("initial board failure", `document.querySelector('[data-page-load-error] span')?.textContent || ''`, "HTTP 503")
+		b.call("Network.enable", map[string]any{}, nil)
+		b.call("Network.setBlockedURLs", map[string]any{"urls": []string{"*/tasks?project_id=first*"}}, nil)
+		retry()
+		b.waitFor("connection failure", `document.querySelector('[data-page-load-error] span')?.textContent || ''`, "Connection failed")
+		b.call("Network.setBlockedURLs", map[string]any{"urls": []string{}}, nil)
+		retry()
+		b.waitFor("second board failure", `document.querySelector('[data-page-load-error] span')?.textContent || ''`, "HTTP 503")
+		updated.Store(true)
+		retry()
+		b.waitFor("retried board restores search", `String(document.getElementById('kanban-search-input')?.value==='login' && !document.querySelector('.htmx-settling'))`, "true")
+		b.waitFor("retried board applies search to fresh results", visible, "login")
+		for _, action := range []string{"Settings Back", "browser Forward"} {
+			openSettings()
+			failures.Store(1)
+			b.click(`#appearance-settings-nav [data-settings-back]`)
+			b.waitFor("failed board return before history", `String(!!document.querySelector('[data-page-load-error]') && !document.querySelector('.htmx-settling'))`, "true")
+			b.evaluate(`history.back();'back to Settings'`)
+			b.waitFor("Settings via history", `String(!!document.querySelector('#agents-container') && !document.querySelector('.htmx-settling'))`, "true")
+			if action == "browser Forward" {
+				b.evaluate(`history.forward();'forward'`)
+			} else {
+				b.click(`#appearance-settings-nav [data-settings-back]`)
+			}
+			b.waitFor("board via "+action, `String(!!document.querySelector('#tasks-page') && !document.querySelector('#settings-retained-workspace,.htmx-settling'))`, "true")
+			if got := b.evaluate(`document.getElementById('kanban-search-input').value`); got != "login" {
+				t.Fatalf("search after failed return and %s = %q, want login", action, got)
+			}
+			b.waitFor("filtered after "+action, visible, "login")
+		}
+		openSettings()
+		failures.Store(1)
+		b.evaluate(`window.dispatchEvent(new CustomEvent('openvibely-workspace-scope-changed',{detail:{projectID:'second'}}));document.querySelector('[data-settings-back]').click();'switch and return'`)
+		retry()
+		b.waitFor("different project", `String(!document.getElementById('settings-retained-workspace') && document.getElementById('tasks-page')?.dataset.projectId==='second' && !document.querySelector('.htmx-settling'))`, "true")
+		b.waitFor("unfiltered board", visible, "docs,login")
+		b.waitFor("empty search", `document.getElementById('kanban-search-input').value`, "")
 	})
 }

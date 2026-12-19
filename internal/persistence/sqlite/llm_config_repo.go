@@ -3,28 +3,32 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/persistence/sqlite/internal/modeldefaults"
 )
 
 type LLMConfigRepo struct {
-	db *sql.DB
+	broadcaster *events.Broadcaster
+	db          *sql.DB
 }
 
 func NewLLMConfigRepo(db *sql.DB) *LLMConfigRepo {
 	return &LLMConfigRepo{db: db}
 }
 
-const llmConfigColumns = `a.id, a.name, a.provider, a.model, a.reasoning_effort, a.service_tier, a.api_key, a.max_tokens, a.temperature, a.is_default, a.created_at, a.updated_at, a.auth_method,
+var llmConfigColumns = customOAuthOwnerColumns(`a.id, a.name, a.provider, a.model, a.reasoning_effort, a.service_tier, COALESCE((SELECT anchor.api_key FROM provider_connections pc JOIN agent_configs anchor ON anchor.id=pc.config_id WHERE pc.id=a.provider_connection_id),a.api_key), a.max_tokens, a.temperature, a.is_default, a.created_at, a.updated_at, a.auth_method,
 	a.oauth_access_token, a.oauth_refresh_token, a.oauth_expires_at, a.oauth_account_id, a.oauth_needs_reauth,
-	a.max_workers, a.worker_timeout, a.oauth_client_id, a.oauth_client_secret, a.oauth_authorize_url, a.oauth_token_url, a.oauth_scopes, a.ollama_base_url, a.base_url, a.transport, a.preset_slug, a.models_url, a.auth_header_name, a.auth_header_value_prefix, a.extra_headers_json, a.extra_body_json, a.default_max_tokens, a.context_window, a.compaction_threshold, a.provider_context_window, a.provider_max_output_tokens, a.token_exchange_format, a.token_refresh_format, a.custom_auth_config_json, a.custom_auth_state_json, a.oauth_config_revision, a.mixture_config_json, a.auto_start_tasks, a.model_capabilities_json,
+	a.max_workers, a.worker_timeout, a.oauth_client_id, a.oauth_client_secret, a.oauth_authorize_url, a.oauth_token_url, a.oauth_scopes, COALESCE((SELECT anchor.ollama_base_url FROM provider_connections pc JOIN agent_configs anchor ON anchor.id=pc.config_id WHERE pc.id=a.provider_connection_id),a.ollama_base_url), COALESCE((SELECT anchor.base_url FROM provider_connections pc JOIN agent_configs anchor ON anchor.id=pc.config_id WHERE pc.id=a.provider_connection_id),a.base_url), a.transport, a.preset_slug, COALESCE((SELECT anchor.models_url FROM provider_connections pc JOIN agent_configs anchor ON anchor.id=pc.config_id WHERE pc.id=a.provider_connection_id),a.models_url), COALESCE((SELECT anchor.auth_header_name FROM provider_connections pc JOIN agent_configs anchor ON anchor.id=pc.config_id WHERE pc.id=a.provider_connection_id),a.auth_header_name), COALESCE((SELECT anchor.auth_header_value_prefix FROM provider_connections pc JOIN agent_configs anchor ON anchor.id=pc.config_id WHERE pc.id=a.provider_connection_id),a.auth_header_value_prefix), COALESCE((SELECT anchor.extra_headers_json FROM provider_connections pc JOIN agent_configs anchor ON anchor.id=pc.config_id WHERE pc.id=a.provider_connection_id),a.extra_headers_json), a.extra_body_json, a.default_max_tokens, a.context_window, a.compaction_threshold, a.provider_context_window, a.provider_max_output_tokens, a.token_exchange_format, a.token_refresh_format, COALESCE((SELECT anchor.custom_auth_config_json FROM provider_connections pc JOIN agent_configs anchor ON anchor.id=pc.config_id WHERE pc.id=a.provider_connection_id),a.custom_auth_config_json), COALESCE((SELECT anchor.custom_auth_state_json FROM provider_connections pc JOIN agent_configs anchor ON anchor.id=pc.config_id WHERE pc.id=a.provider_connection_id),a.custom_auth_state_json), a.oauth_config_revision, a.mixture_config_json, a.auto_start_tasks, a.model_capabilities_json,
 	COALESCE(a.oauth_connection_id, ''), COALESCE(c.name, ''), COALESCE(c.provider, ''),
 	COALESCE(c.oauth_access_token, ''), COALESCE(c.oauth_refresh_token, ''), COALESCE(c.oauth_expires_at, 0),
-		COALESCE(c.oauth_account_id, ''), COALESCE(c.oauth_needs_reauth, 1), COALESCE(c.oauth_revision, -1), COALESCE(c.oauth_provider_display_name, '')`
+		COALESCE(c.oauth_account_id, ''), COALESCE(c.oauth_needs_reauth, 1), COALESCE(c.oauth_revision, -1), COALESCE(c.oauth_provider_display_name, ''), a.provider_connection_id, COALESCE((SELECT name FROM provider_connections pc WHERE pc.id = a.provider_connection_id), ''), a.discovered_model_json, a.discovery_visible, COALESCE((SELECT discovery_revision FROM provider_connections pc WHERE pc.id=a.provider_connection_id),0)`)
 
 // llmConfigCardColumns is the bounded Models-page projection. Credential bodies,
 // edit-only endpoint settings, request JSON, custom-auth JSON, and full mixture
@@ -51,13 +55,15 @@ const llmConfigCardColumns = `id, name, provider, model, reasoning_effort, servi
 // and task/Agent dialogs. It includes grouping and effort metadata but excludes credentials,
 // endpoint settings, arbitrary request JSON, custom-auth state, worker fields, timestamps,
 // and mixture definitions. Only the managed thinking boolean is projected from extras.
-var llmConfigPickerColumns = `id, name, model, provider, preset_slug, reasoning_effort, service_tier, is_default,
- substr(model_capabilities_json, 1, 8192), ` + managedThinkingProjection("")
+var llmConfigPickerColumns = `id, name, model, provider, preset_slug, reasoning_effort, service_tier, is_default, auth_method,
+ substr(model_capabilities_json, 1, 8192), ` + managedThinkingProjection("") + `, provider_connection_id, COALESCE((SELECT name FROM provider_connections pc WHERE pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json, 1, 16384), discovery_visible`
+
+const providerModelProjection = `, provider_connection_id, COALESCE((SELECT name FROM provider_connections pc WHERE pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json,1,16384)`
 
 // llmConfigChatSelectionColumns is the compact API Chat auto-selection and
 // prompt-context projection. It preserves model identity, provider display, and
 // default-marker semantics while excluding credentials and large provider JSON.
-const llmConfigChatSelectionColumns = `id, name, provider, model, is_default, auth_method`
+const llmConfigChatSelectionColumns = `id, name, provider, model, is_default, auth_method` + providerModelProjection
 
 // llmConfigVisionSelectionColumns is the compact image-routing projection. It
 // preserves only the fields used by SelectLLMWithVision and non-secret
@@ -66,27 +72,27 @@ const llmConfigVisionSelectionColumns = `id, name, provider, model, auth_method,
 			CASE WHEN COALESCE(api_key, '') != '' THEN 1 ELSE 0 END,
 			CASE WHEN COALESCE(oauth_connection_id, '') != ''
 				THEN EXISTS(SELECT 1 FROM oauth_connections c WHERE c.id = oauth_connection_id AND c.oauth_access_token != '')
-				ELSE COALESCE(oauth_access_token, '') != '' END`
+				ELSE COALESCE(oauth_access_token, '') != '' END` + providerModelProjection
 
 // llmConfigTaskCreationSelectionColumns is the compact runtime create_task
 // selection/category projection. It adds auto_start_tasks to the Chat selection
 // fields while deliberately excluding credentials, endpoint settings, request
 // JSON, custom-auth state, and full mixture definitions.
-const llmConfigTaskCreationSelectionColumns = `id, name, provider, model, is_default, auto_start_tasks, auth_method`
+const llmConfigTaskCreationSelectionColumns = `id, name, provider, model, is_default, auto_start_tasks, auth_method` + providerModelProjection
 
 // llmConfigBadgeColumns is the minimal projection for task-card model badges
 // and the chat-thread composer label. The model slug is included because the
 // thread composer renders "Name (model)" labels; id, name, and is_default are
 // needed to resolve the badge and default-model fallback on task cards.
 // All credential, OAuth, request-JSON, and large-blob columns are excluded.
-const llmConfigBadgeColumns = `id, name, model, is_default`
+const llmConfigBadgeColumns = `id, name, model, is_default` + providerModelProjection
 
 // llmConfigRuntimeSummaryColumns is the compact read-only Chat model/status
 // projection. It deliberately excludes credentials, OAuth token bodies, endpoint
 // URLs, provider request JSON, custom-auth JSON, and full mixture definitions.
 // WorkerTimeout is included because view_settings displays it for configured
 // per-model worker pools.
-const llmConfigRuntimeSummaryColumns = `id, name, provider, model, is_default, auth_method, max_workers, worker_timeout`
+const llmConfigRuntimeSummaryColumns = `id, name, provider, model, is_default, auth_method, max_workers, worker_timeout` + providerModelProjection
 
 // llmConfigWorkerCapacityColumns is the bounded worker-capacity projection. It
 // deliberately excludes credentials, OAuth token bodies, endpoint URLs, provider
@@ -109,7 +115,7 @@ func scanLLMConfig(row interface{ Scan(dest ...any) error }, a *models.LLMConfig
 		&a.DefaultMaxTokens, &a.ContextWindow, &a.CompactionThreshold, &a.ProviderContextWindow, &a.ProviderMaxOutputTokens, &a.TokenExchangeFormat, &a.TokenRefreshFormat, &a.CustomAuthConfigJSON, &a.CustomAuthStateJSON, &a.OAuthConfigRevision, &a.MixtureConfigJSON, &a.AutoStartTasks, &a.ModelCapabilitiesJSON,
 		&a.OAuthConnectionID, &a.OAuthConnectionName, &connectionProvider,
 		&connectionAccessToken, &connectionRefreshToken, &connectionExpiresAt,
-		&connectionAccountID, &connectionNeedsReauth, &connectionRevision, &a.OAuthProviderDisplayName); err != nil {
+		&connectionAccountID, &connectionNeedsReauth, &connectionRevision, &a.OAuthProviderDisplayName, &a.ProviderConnectionID, &a.ProviderConnectionName, &a.DiscoveredModelJSON, &a.DiscoveryVisible, &a.DiscoveryRevision); err != nil {
 		return err
 	}
 	if a.OAuthConnectionID == "" {
@@ -278,13 +284,26 @@ func (r *LLMConfigRepo) ListUnrefreshableOpenAIOAuth(ctx context.Context) ([]per
 	return configs, rows.Err()
 }
 
+// An existing configuration may no longer support its model or sign-in method.
+const availableModelQuery = `SELECT provider, model, auth_method, provider_connection_id, discovered_model_json
+ FROM agent_configs WHERE (discovery_visible=1 OR is_default=1) AND model!='pending-discovery'`
+
 func (r *LLMConfigRepo) HasAny(ctx context.Context) (bool, error) {
-	var exists bool
-	err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM agent_configs)`).Scan(&exists)
+	rows, err := r.db.QueryContext(ctx, availableModelQuery)
 	if err != nil {
-		return false, fmt.Errorf("checking model configs exist: %w", err)
+		return false, fmt.Errorf("checking model configs: %w", err)
 	}
-	return exists, nil
+	defer rows.Close()
+	for rows.Next() {
+		var m models.LLMConfig
+		if err := rows.Scan(&m.Provider, &m.Model, &m.AuthMethod, &m.ProviderConnectionID, &m.DiscoveredModelJSON); err != nil {
+			return false, err
+		}
+		if m.SupportedForConnection() {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 func (r *LLMConfigRepo) OAuthProviderPresence(ctx context.Context) (persistence.OAuthProviderPresence, error) {
@@ -483,7 +502,7 @@ func (r *LLMConfigRepo) ListModelCardOptions(ctx context.Context) ([]models.LLMC
 func (r *LLMConfigRepo) ListPickerOptions(ctx context.Context) ([]models.LLMConfig, error) {
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT `+llmConfigPickerColumns+`
-					 FROM agent_configs ORDER BY is_default DESC, name ASC`)
+					 FROM agent_configs WHERE discovery_visible = 1 OR is_default = 1 ORDER BY is_default DESC, name ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("listing model picker options: %w", err)
 	}
@@ -492,7 +511,7 @@ func (r *LLMConfigRepo) ListPickerOptions(ctx context.Context) ([]models.LLMConf
 	var configs []models.LLMConfig
 	for rows.Next() {
 		var a models.LLMConfig
-		if err := rows.Scan(&a.ID, &a.Name, &a.Model, &a.Provider, &a.PresetSlug, &a.ReasoningEffort, &a.ServiceTier, &a.IsDefault, &a.ModelCapabilitiesJSON, &a.ExtraBodyJSON); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.Model, &a.Provider, &a.PresetSlug, &a.ReasoningEffort, &a.ServiceTier, &a.IsDefault, &a.AuthMethod, &a.ModelCapabilitiesJSON, &a.ExtraBodyJSON, &a.ProviderConnectionID, &a.ProviderConnectionName, &a.DiscoveredModelJSON, &a.DiscoveryVisible); err != nil {
 			return nil, fmt.Errorf("scanning model picker option: %w", err)
 		}
 		configs = append(configs, a)
@@ -507,7 +526,7 @@ func (r *LLMConfigRepo) ListPickerOptions(ctx context.Context) ([]models.LLMConf
 func (r *LLMConfigRepo) ListChatSelectionOptions(ctx context.Context) ([]models.LLMConfig, error) {
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT `+llmConfigChatSelectionColumns+`
-					 FROM agent_configs ORDER BY is_default DESC, name ASC`)
+					 FROM agent_configs WHERE discovery_visible=1 OR is_default=1 ORDER BY is_default DESC, name ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("listing chat model selection options: %w", err)
 	}
@@ -516,7 +535,7 @@ func (r *LLMConfigRepo) ListChatSelectionOptions(ctx context.Context) ([]models.
 	var configs []models.LLMConfig
 	for rows.Next() {
 		var a models.LLMConfig
-		if err := rows.Scan(&a.ID, &a.Name, &a.Provider, &a.Model, &a.IsDefault, &a.AuthMethod); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.Provider, &a.Model, &a.IsDefault, &a.AuthMethod, &a.ProviderConnectionID, &a.ProviderConnectionName, &a.DiscoveredModelJSON); err != nil {
 			return nil, fmt.Errorf("scanning chat model selection option: %w", err)
 		}
 		configs = append(configs, a)
@@ -532,7 +551,7 @@ func (r *LLMConfigRepo) ListChatSelectionOptions(ctx context.Context) ([]models.
 func (r *LLMConfigRepo) ListVisionSelectionOptions(ctx context.Context) ([]models.LLMConfig, error) {
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT `+llmConfigVisionSelectionColumns+`
-					 FROM agent_configs ORDER BY is_default DESC, name ASC`)
+					 FROM agent_configs WHERE discovery_visible=1 OR is_default=1 ORDER BY is_default DESC, name ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("listing vision model selection options: %w", err)
 	}
@@ -545,7 +564,7 @@ func (r *LLMConfigRepo) ListVisionSelectionOptions(ctx context.Context) ([]model
 			hasAPIKey     bool
 			hasOAuthToken bool
 		)
-		if err := rows.Scan(&a.ID, &a.Name, &a.Provider, &a.Model, &a.AuthMethod, &a.IsDefault, &hasAPIKey, &hasOAuthToken); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.Provider, &a.Model, &a.AuthMethod, &a.IsDefault, &hasAPIKey, &hasOAuthToken, &a.ProviderConnectionID, &a.ProviderConnectionName, &a.DiscoveredModelJSON); err != nil {
 			return nil, fmt.Errorf("scanning vision model selection option: %w", err)
 		}
 		if hasAPIKey {
@@ -567,7 +586,7 @@ func (r *LLMConfigRepo) ListVisionSelectionOptions(ctx context.Context) ([]model
 func (r *LLMConfigRepo) ListTaskCreationSelectionOptions(ctx context.Context) ([]models.LLMConfig, error) {
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT `+llmConfigTaskCreationSelectionColumns+`
-					 FROM agent_configs ORDER BY is_default DESC, name ASC`)
+					 FROM agent_configs WHERE discovery_visible=1 OR is_default=1 ORDER BY is_default DESC, name ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("listing task creation model selection options: %w", err)
 	}
@@ -576,7 +595,7 @@ func (r *LLMConfigRepo) ListTaskCreationSelectionOptions(ctx context.Context) ([
 	var configs []models.LLMConfig
 	for rows.Next() {
 		var a models.LLMConfig
-		if err := rows.Scan(&a.ID, &a.Name, &a.Provider, &a.Model, &a.IsDefault, &a.AutoStartTasks, &a.AuthMethod); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.Provider, &a.Model, &a.IsDefault, &a.AutoStartTasks, &a.AuthMethod, &a.ProviderConnectionID, &a.ProviderConnectionName, &a.DiscoveredModelJSON); err != nil {
 			return nil, fmt.Errorf("scanning task creation model selection option: %w", err)
 		}
 		configs = append(configs, a)
@@ -600,7 +619,7 @@ func (r *LLMConfigRepo) ListBadgeOptions(ctx context.Context) ([]models.LLMConfi
 	var configs []models.LLMConfig
 	for rows.Next() {
 		var a models.LLMConfig
-		if err := rows.Scan(&a.ID, &a.Name, &a.Model, &a.IsDefault); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.Model, &a.IsDefault, &a.ProviderConnectionID, &a.ProviderConnectionName, &a.DiscoveredModelJSON); err != nil {
 			return nil, fmt.Errorf("scanning model badge option: %w", err)
 		}
 		configs = append(configs, a)
@@ -609,7 +628,7 @@ func (r *LLMConfigRepo) ListBadgeOptions(ctx context.Context) ([]models.LLMConfi
 }
 
 func scanLLMConfigRuntimeSummary(row interface{ Scan(dest ...any) error }, a *models.LLMConfig) error {
-	return row.Scan(&a.ID, &a.Name, &a.Provider, &a.Model, &a.IsDefault, &a.AuthMethod, &a.MaxWorkers, &a.WorkerTimeout)
+	return row.Scan(&a.ID, &a.Name, &a.Provider, &a.Model, &a.IsDefault, &a.AuthMethod, &a.MaxWorkers, &a.WorkerTimeout, &a.ProviderConnectionID, &a.ProviderConnectionName, &a.DiscoveredModelJSON)
 }
 
 // ListRuntimeSummaries returns only the bounded model fields displayed by
@@ -806,20 +825,18 @@ func (r *LLMConfigRepo) ensureDefaultModelTx(ctx context.Context, tx sqlExecutor
 	}
 
 	var fallbackID string
-	rows, err := tx.QueryContext(ctx, `SELECT id, provider, model, auth_method FROM agent_configs ORDER BY created_at ASC, name ASC`)
+	rows, err := tx.QueryContext(ctx, `SELECT id, provider, model, auth_method, provider_connection_id, discovered_model_json FROM agent_configs WHERE discovery_visible=1 AND model!='pending-discovery' ORDER BY created_at ASC, name ASC`)
 	if err != nil {
 		return fmt.Errorf("selecting fallback default model: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id, model string
-		var provider models.LLMProvider
-		var auth models.AuthMethod
-		if err := rows.Scan(&id, &provider, &model, &auth); err != nil {
+		var cfg models.LLMConfig
+		if err := rows.Scan(&cfg.ID, &cfg.Provider, &cfg.Model, &cfg.AuthMethod, &cfg.ProviderConnectionID, &cfg.DiscoveredModelJSON); err != nil {
 			return err
 		}
-		if models.BuiltInModelSupportedForAuth(provider, model, auth) {
-			fallbackID = id
+		if cfg.SupportedForConnection() {
+			fallbackID = cfg.ID
 			break
 		}
 	}
@@ -839,12 +856,69 @@ func (r *LLMConfigRepo) ensureDefaultModelTx(ctx context.Context, tx sqlExecutor
 	return nil
 }
 
-func (r *LLMConfigRepo) deleteWithTx(ctx context.Context, tx sqlExecutor, id string) error {
+// Keep the affected task IDs until the whole deletion (possibly a provider
+// with several models) has finished and the surviving defaults are known.
+type deletedModelTasks map[string][]string
+
+func (r *LLMConfigRepo) commitModelDeletion(ctx context.Context, tx *manualTx, affected deletedModelTasks) error {
+	if err := r.ensureDefaultModelTx(ctx, tx); err != nil {
+		return err
+	}
+	for project, ids := range affected {
+		encoded, err := json.Marshal(ids)
+		if err != nil {
+			return err
+		}
+		replacement, err := modeldefaults.ForReplacement(ctx, tx, project)
+		if err != nil {
+			return fmt.Errorf("resolving replacement task model: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET agent_id = ?, updated_at = datetime('now')
+    WHERE id IN (SELECT value FROM json_each(?))`, replacement, string(encoded)); err != nil {
+			return fmt.Errorf("assigning replacement task models: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("committing model deletion: %w", err)
+	}
+	if r.broadcaster != nil {
+		for project := range affected {
+			r.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, ProjectID: project})
+		}
+	}
+	return nil
+}
+
+func (r *LLMConfigRepo) deleteWithTx(ctx context.Context, tx sqlExecutor, id string, affected deletedModelTasks) error {
+	var builtin bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM provider_connections p JOIN app_settings s ON s.value=p.id AND s.key='builtin_openvibely_provider' WHERE p.config_id=?)`, id).Scan(&builtin); err != nil {
+		return err
+	}
+	if builtin {
+		return fmt.Errorf("the built-in OpenVibely provider cannot be removed")
+	}
+
 	// Nullify FK references in tasks and executions before deleting. Agent model
 	// overrides are legacy string references, so reset them in the same transaction
 	// rather than leaving a protected or reusable Agent pointed at a deleted config.
-	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET agent_id = NULL WHERE agent_id = ?`, id); err != nil {
-		return fmt.Errorf("nullifying model config in tasks: %w", err)
+	rows, err := tx.QueryContext(ctx, `UPDATE tasks SET agent_id = NULL WHERE agent_id = ?
+  RETURNING project_id,id,COALESCE(swarm_role,'') = '' AND category NOT IN ('chat','page_chat')`, id)
+	if err != nil {
+		return fmt.Errorf("clearing deleted task model: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var project, task string
+		var regular bool
+		if err := rows.Scan(&project, &task, &regular); err != nil {
+			return err
+		}
+		if regular {
+			affected[project] = append(affected[project], task)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE executions SET agent_config_id = NULL WHERE agent_config_id = ?`, id); err != nil {
 		return fmt.Errorf("nullifying model config in executions: %w", err)
@@ -872,6 +946,16 @@ func (r *LLMConfigRepo) Create(ctx context.Context, a *models.LLMConfig) error {
 		return err
 	}
 
+	if err := r.createConfigTx(ctx, tx, a); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit create model config tx: %w", err)
+	}
+	return nil
+}
+
+func (r *LLMConfigRepo) createConfigTx(ctx context.Context, tx *manualTx, a *models.LLMConfig) error {
 	name, err := validateLLMConfigNameAvailableTx(ctx, tx, a.Name, "")
 	if err != nil {
 		return err
@@ -931,13 +1015,30 @@ func (r *LLMConfigRepo) Create(ctx context.Context, a *models.LLMConfig) error {
 	if err := applyPendingModelOAuthTx(ctx, tx, a); err != nil {
 		return err
 	}
-	if err := r.ensureDefaultModelTx(ctx, tx); err != nil {
+	return r.ensureDefaultModelTx(ctx, tx)
+}
+
+// SetDefault changes only model selection, without rewriting hydrated credentials.
+func (r *LLMConfigRepo) SetDefault(ctx context.Context, id string) error {
+	tx, cleanup, err := beginImmediateTx(ctx, r.db)
+	if err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit create model config tx: %w", err)
+	defer cleanup()
+	if err := requireCredentialActor(ctx, tx); err != nil {
+		return err
 	}
-	return nil
+	var cfg models.LLMConfig
+	if err := tx.QueryRowContext(ctx, `SELECT id, provider, model, auth_method, provider_connection_id, discovered_model_json FROM agent_configs WHERE id=?`, id).Scan(&cfg.ID, &cfg.Provider, &cfg.Model, &cfg.AuthMethod, &cfg.ProviderConnectionID, &cfg.DiscoveredModelJSON); err != nil {
+		return fmt.Errorf("reading default model: %w", err)
+	}
+	if cfg.Model == "pending-discovery" || !cfg.SupportedForConnection() {
+		return fmt.Errorf("model %q is not supported", cfg.Model)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE agent_configs SET is_default = (id = ?), updated_at = datetime('now') WHERE is_default = 1 OR id = ?`, id, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (r *LLMConfigRepo) Update(ctx context.Context, a *models.LLMConfig) error {
@@ -950,6 +1051,13 @@ func (r *LLMConfigRepo) Update(ctx context.Context, a *models.LLMConfig) error {
 		return fmt.Errorf("begin update model config tx: %w", err)
 	}
 	defer cleanup()
+	if err := r.updateConfigTx(ctx, tx, a); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (r *LLMConfigRepo) updateConfigTx(ctx context.Context, tx *manualTx, a *models.LLMConfig) error {
 	if err := requireCredentialActor(ctx, tx); err != nil {
 		return err
 	}
@@ -989,11 +1097,19 @@ func (r *LLMConfigRepo) Update(ctx context.Context, a *models.LLMConfig) error {
 	} else {
 		a.OAuthConnectionID = ""
 	}
+	var customOAuthChild bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM agent_configs a JOIN provider_connections p ON p.id=a.provider_connection_id WHERE a.id=? AND p.config_id!=a.id AND a.provider='openai_compatible' AND a.auth_method='oauth' AND COALESCE(a.oauth_connection_id,'')='')`, a.ID).Scan(&customOAuthChild); err != nil {
+		return err
+	}
+	legacyClientSecret, legacyState := a.OAuthClientSecret, a.CustomAuthStateJSON
 	legacyAccessToken, legacyRefreshToken := a.OAuthAccessToken, a.OAuthRefreshToken
 	legacyExpiresAt, legacyAccountID, legacyNeedsReauth := a.OAuthExpiresAt, a.OAuthAccountID, a.OAuthNeedsReauth
-	if a.OAuthConnectionID != "" {
+	if a.OAuthConnectionID != "" || customOAuthChild {
 		legacyAccessToken, legacyRefreshToken = "", ""
 		legacyExpiresAt, legacyAccountID, legacyNeedsReauth = 0, "", false
+	}
+	if customOAuthChild {
+		legacyClientSecret, legacyState = "", ""
 	}
 	_, err = tx.ExecContext(ctx,
 		`UPDATE agent_configs SET name = ?, provider = ?, model = ?, reasoning_effort = ?, service_tier = ?, api_key = ?,
@@ -1005,17 +1121,17 @@ func (r *LLMConfigRepo) Update(ctx context.Context, a *models.LLMConfig) error {
 		 auth_header_name = ?, auth_header_value_prefix = ?, extra_headers_json = ?, extra_body_json = ?,
 		 default_max_tokens = ?, context_window = ?, compaction_threshold = ?, provider_context_window = ?, provider_max_output_tokens = ?, token_exchange_format = ?, token_refresh_format = ?, custom_auth_config_json = ?, custom_auth_state_json = ?, mixture_config_json = ?, auto_start_tasks = ?, model_capabilities_json = ?,
 		 oauth_connection_id = ?,
-		 oauth_config_revision = oauth_config_revision + 1,
+		 oauth_config_revision = CASE WHEN ? THEN 0 ELSE oauth_config_revision + 1 END,
 		 updated_at = datetime('now')
 		 WHERE id = ?`,
 		a.Name, a.Provider, a.Model, a.ReasoningEffort, a.ServiceTier, a.APIKey, a.MaxTokens, a.Temperature, a.IsDefault,
 		a.AuthMethod, legacyAccessToken, legacyRefreshToken, legacyExpiresAt, legacyAccountID, legacyNeedsReauth,
 		a.MaxWorkers, a.WorkerTimeout,
-		a.OAuthClientID, a.OAuthClientSecret, a.OAuthAuthorizeURL, a.OAuthTokenURL, a.OAuthScopes,
+		a.OAuthClientID, legacyClientSecret, a.OAuthAuthorizeURL, a.OAuthTokenURL, a.OAuthScopes,
 		a.OllamaBaseURL, a.BaseURL, a.Transport, a.PresetSlug, a.ModelsURL,
 		a.AuthHeaderName, a.AuthHeaderValuePrefix, a.ExtraHeadersJSON, a.ExtraBodyJSON,
-		a.DefaultMaxTokens, a.ContextWindow, a.CompactionThreshold, a.ProviderContextWindow, a.ProviderMaxOutputTokens, a.TokenExchangeFormat, a.TokenRefreshFormat, a.CustomAuthConfigJSON, a.CustomAuthStateJSON, a.MixtureConfigJSON, a.AutoStartTasks, a.ModelCapabilitiesJSON,
-		nullStringArg(a.OAuthConnectionID), a.ID)
+		a.DefaultMaxTokens, a.ContextWindow, a.CompactionThreshold, a.ProviderContextWindow, a.ProviderMaxOutputTokens, a.TokenExchangeFormat, a.TokenRefreshFormat, a.CustomAuthConfigJSON, legacyState, a.MixtureConfigJSON, a.AutoStartTasks, a.ModelCapabilitiesJSON,
+		nullStringArg(a.OAuthConnectionID), customOAuthChild, a.ID)
 	if err != nil {
 		return fmt.Errorf("updating model config: %w", err)
 	}
@@ -1025,10 +1141,7 @@ func (r *LLMConfigRepo) Update(ctx context.Context, a *models.LLMConfig) error {
 	if err := r.ensureDefaultModelTx(ctx, tx); err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit update model config tx: %w", err)
-	}
-	if a.OAuthConnectionID == "" {
+	if a.OAuthConnectionID == "" && !customOAuthChild {
 		a.OAuthConfigRevision++
 	}
 	return nil
@@ -1057,11 +1170,11 @@ func (r *LLMConfigRepo) UpdateOAuthTokens(ctx context.Context, id string, access
 		}
 	} else if len(accountID) > 0 {
 		result, err = execBoundSQLite(ctx, r.db,
-			`UPDATE agent_configs SET oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?, oauth_account_id = ?, oauth_needs_reauth = 0, updated_at = datetime('now') WHERE id = ?`,
+			`UPDATE agent_configs SET oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?, oauth_account_id = ?, oauth_needs_reauth = 0, updated_at = datetime('now') WHERE id = `+customOAuthOwnerSQL+``,
 			accessToken, refreshToken, expiresAt, accountID[0], id)
 	} else {
 		result, err = execBoundSQLite(ctx, r.db,
-			`UPDATE agent_configs SET oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?, oauth_needs_reauth = 0, updated_at = datetime('now') WHERE id = ?`,
+			`UPDATE agent_configs SET oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?, oauth_needs_reauth = 0, updated_at = datetime('now') WHERE id = `+customOAuthOwnerSQL+``,
 			accessToken, refreshToken, expiresAt, id)
 	}
 	if err != nil {
@@ -1128,7 +1241,7 @@ func (r *LLMConfigRepo) UpdateOAuthAccountIDIfRevision(ctx context.Context, id s
 		return false, err
 	}
 	if provider == models.ProviderOpenAICompatible && connectionID == "" {
-		result, err := execBoundSQLite(ctx, r.db, `UPDATE agent_configs SET oauth_account_id = ?, updated_at = datetime('now') WHERE id = ? AND oauth_config_revision = ? AND provider = ? AND auth_method = ? AND preset_slug = 'openvibely'`, accountID, id, expectedRevision, provider, models.AuthMethodOAuth)
+		result, err := execBoundSQLite(ctx, r.db, `UPDATE agent_configs SET oauth_account_id = ?, updated_at = datetime('now') WHERE id = `+customOAuthOwnerSQL+` AND oauth_config_revision = ? AND provider = ? AND auth_method = ? AND preset_slug = 'openvibely'`, accountID, id, expectedRevision, provider, models.AuthMethodOAuth)
 		if err != nil {
 			return false, err
 		}
@@ -1153,7 +1266,7 @@ func (r *LLMConfigRepo) UpdateOAuthAccountIDIfRevision(ctx context.Context, id s
 
 func (r *LLMConfigRepo) MarkOAuthNeedsReauthIfRevision(ctx context.Context, id string, expectedRevision int64, provider models.LLMProvider) (bool, error) {
 	if provider == models.ProviderOpenAICompatible {
-		result, err := execBoundSQLite(ctx, r.db, `UPDATE agent_configs SET oauth_needs_reauth = 1, updated_at = datetime('now') WHERE id = ? AND oauth_config_revision = ? AND provider = ? AND auth_method = ? AND COALESCE(oauth_connection_id, '') = ''`, id, expectedRevision, provider, models.AuthMethodOAuth)
+		result, err := execBoundSQLite(ctx, r.db, `UPDATE agent_configs SET oauth_needs_reauth = 1, updated_at = datetime('now') WHERE id = `+customOAuthOwnerSQL+` AND oauth_config_revision = ? AND provider = ? AND auth_method = ? AND COALESCE(oauth_connection_id, '') = ''`, id, expectedRevision, provider, models.AuthMethodOAuth)
 		if err != nil {
 			return false, err
 		}
@@ -1184,7 +1297,7 @@ func (r *LLMConfigRepo) UpdateCustomOAuthConnection(ctx context.Context, id, acc
 		`UPDATE agent_configs
 		 SET oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?,
 		     custom_auth_state_json = ?, oauth_needs_reauth = 0, updated_at = datetime('now')
-		 WHERE id = ?`,
+		 WHERE id = `+customOAuthOwnerSQL+``,
 		accessToken, refreshToken, expiresAt, stateJSON, id)
 	if err != nil {
 		return fmt.Errorf("updating custom OAuth connection: %w", err)
@@ -1203,7 +1316,7 @@ func (r *LLMConfigRepo) UpdateCustomOAuthConnectionIfRevision(ctx context.Contex
 			`UPDATE agent_configs
 		 SET oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?,
 		     custom_auth_state_json = ?, oauth_needs_reauth = 0, updated_at = datetime('now')
-		 WHERE id = ? AND oauth_config_revision = ? AND provider = ? AND auth_method = ?`,
+		 WHERE id = `+customOAuthOwnerSQL+` AND oauth_config_revision = ? AND provider = ? AND auth_method = ?`,
 			accessToken, refreshToken, expiresAt, stateJSON, id, expectedRevision,
 			models.ProviderOpenAICompatible, models.AuthMethodOAuth)
 		if err != nil {
@@ -1225,7 +1338,7 @@ func (r *LLMConfigRepo) AdvanceCustomOAuthRevision(ctx context.Context, id strin
 	err := queryRowBoundSQLite(ctx, r.db,
 		`UPDATE agent_configs
 		 SET oauth_config_revision = oauth_config_revision + 1
-		 WHERE id = ? AND provider = ? AND auth_method = ?
+		 WHERE id = `+customOAuthOwnerSQL+` AND provider = ? AND auth_method = ?
 		 RETURNING oauth_config_revision`,
 		id, models.ProviderOpenAICompatible, models.AuthMethodOAuth,
 	).Scan(&revision)
@@ -1250,7 +1363,7 @@ func (r *LLMConfigRepo) UpdateCustomOAuthTokensIfRevision(ctx context.Context, i
 	result, err := execBoundSQLite(ctx, r.db,
 		`UPDATE agent_configs
 		 SET oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?, updated_at = datetime('now')
-		 WHERE id = ? AND oauth_config_revision = ? AND provider = ? AND auth_method = ?`,
+		 WHERE id = `+customOAuthOwnerSQL+` AND oauth_config_revision = ? AND provider = ? AND auth_method = ?`,
 		accessToken, refreshToken, expiresAt, id, expectedRevision,
 		models.ProviderOpenAICompatible, models.AuthMethodOAuth)
 	if err != nil {
@@ -1288,6 +1401,12 @@ func (r *LLMConfigRepo) TryAcquireOAuthRefreshLease(ctx context.Context, configI
 		changed, err := result.RowsAffected()
 		return changed == 1, err
 	}
+	ownerID, err := r.customOAuthOwner(ctx, configID)
+	if err != nil {
+		return false, err
+	}
+	configID = ownerID
+
 	result, err := execBoundSQLite(ctx, r.db,
 		`INSERT INTO oauth_refresh_leases (config_id, owner_token, lease_expires_at)
 		 VALUES (?, ?, ?)
@@ -1323,6 +1442,12 @@ func (r *LLMConfigRepo) ReleaseOAuthRefreshLease(ctx context.Context, configID, 
 		}
 		return nil
 	}
+	ownerID, err := r.customOAuthOwner(ctx, configID)
+	if err != nil {
+		return err
+	}
+	configID = ownerID
+
 	if _, err := execBoundSQLite(ctx, r.db,
 		`DELETE FROM oauth_refresh_leases WHERE config_id = ? AND owner_token = ?`,
 		strings.TrimSpace(configID), strings.TrimSpace(ownerToken)); err != nil {
@@ -1367,16 +1492,11 @@ func (r *LLMConfigRepo) TransferDefaultAndDelete(ctx context.Context, deleteID, 
 		return fmt.Errorf("setting new default: %w", err)
 	}
 	// Now delete the old default.
-	if err := r.deleteWithTx(ctx, tx, deleteID); err != nil {
+	affected := deletedModelTasks{}
+	if err := r.deleteWithTx(ctx, tx, deleteID, affected); err != nil {
 		return err
 	}
-	if err := r.ensureDefaultModelTx(ctx, tx); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit transfer default tx: %w", err)
-	}
-	return nil
+	return r.commitModelDeletion(ctx, tx, affected)
 }
 
 func (r *LLMConfigRepo) GetByIDs(ctx context.Context, ids []string) (map[string]*models.LLMConfig, error) {
@@ -1443,18 +1563,13 @@ func (r *LLMConfigRepo) DeleteBulk(ctx context.Context, ids []string) error {
 	if defaults > 0 {
 		return fmt.Errorf("default models cannot be deleted in bulk")
 	}
+	affected := deletedModelTasks{}
 	for _, id := range ids {
-		if err := r.deleteWithTx(ctx, tx, id); err != nil {
+		if err := r.deleteWithTx(ctx, tx, id, affected); err != nil {
 			return err
 		}
 	}
-	if err := r.ensureDefaultModelTx(ctx, tx); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit bulk delete model config tx: %w", err)
-	}
-	return nil
+	return r.commitModelDeletion(ctx, tx, affected)
 }
 
 func (r *LLMConfigRepo) Delete(ctx context.Context, id string) error {
@@ -1464,17 +1579,11 @@ func (r *LLMConfigRepo) Delete(ctx context.Context, id string) error {
 	}
 	defer cleanup()
 
-	if err := r.deleteWithTx(ctx, tx, id); err != nil {
+	affected := deletedModelTasks{}
+	if err := r.deleteWithTx(ctx, tx, id, affected); err != nil {
 		return err
 	}
-	if err := r.ensureDefaultModelTx(ctx, tx); err != nil {
-		return err
-	}
-	err = tx.Commit()
-	if err != nil {
-		return fmt.Errorf("commit delete model config tx: %w", err)
-	}
-	return nil
+	return r.commitModelDeletion(ctx, tx, affected)
 }
 
 // Only the saved thinking boolean is needed by the composer; omit other extras.

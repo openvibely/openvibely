@@ -493,6 +493,8 @@ func TestStart_RejectsDirectHostedSSOAuthModeInDesktop(t *testing.T) {
 }
 
 func TestStart_HostedSSOWiringRedirectsDirectNavigation(t *testing.T) {
+	t.Setenv("OPENVIBELY_DISABLE_GUEST_SETUP", "false")
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
 	var providerConnections atomic.Int32
 	provider := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -530,6 +532,7 @@ func TestStart_HostedSSOWiringRedirectsDirectNavigation(t *testing.T) {
 		t.Fatalf("Start hosted: %v", err)
 	}
 	defer instance.Shutdown()
+	assertBuiltinNonGuestProvider(t, cfg.DatabasePath)
 	client := &http.Client{
 		Timeout:       5 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

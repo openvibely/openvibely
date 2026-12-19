@@ -596,7 +596,12 @@ templ analyticsContent(currentProject *models.Project, accountAccess ...bool) {
 							params.set('project_id', workspaceProjectID);
 							params.set('view', view);
 							params.set('range', usageRangeParam());
-							params.set('group_by', document.getElementById('groupBy').value);
+							const groupBy = document.getElementById('groupBy').value;
+							if ((params.get('group_by') || 'day') !== groupBy && params.has('usage_period')) {
+								params.delete('usage_period');
+								params.delete('usage_model');
+							}
+							params.set('group_by', groupBy);
 								params.set('compare', comparisonEnabled(view) ? '1' : '0');
 								if (selectedAgent && ['agents','outcomes'].includes(view)) params.set('agent', selectedAgent); else params.delete('agent');
 								if (selectedWorkflow && ['overview','automations'].includes(view)) params.set('workflow', selectedWorkflow); else params.delete('workflow');
@@ -659,6 +664,7 @@ templ analyticsContent(currentProject *models.Project, accountAccess ...bool) {
 							if (usageLabel) {
 									const usageText = params.get('usage_period') ? params.get('usage_period') + ' · ' + (params.get('usage_model') || 'combined') : (params.get('usage_provider') || params.get('usage_model_name') ? (params.get('usage_provider') || 'unknown') + '/' + (params.get('usage_model_name') || 'unknown') : '');								usageLabel.textContent = usageText ? 'Selected token usage · ' + usageText : '';
 								usageLabel.classList.toggle('hidden', !usageText);
+									if (!usageText) document.getElementById('usageEventEvidenceCard')?.classList.add('hidden');
 							}
 						}
 						function ratioText(value) {
@@ -2234,7 +2240,7 @@ templ analyticsContent(currentProject *models.Project, accountAccess ...bool) {
 
 						document.querySelectorAll('[data-analytics-view]').forEach(function(button) { button.addEventListener('click', function() { applyView(button.dataset.analyticsView, true); loadAllData(false); }, { signal: eventSignal }); });
 						document.getElementById('refreshBtn').addEventListener('click', function() { history.replaceState({}, '', analyticsURL(selectedView)); loadAllData(true); }, { signal: eventSignal });
-						['dateRange', 'groupBy', 'comparePeriod'].forEach(function(id) { document.getElementById(id).addEventListener('change', function() { if (document.getElementById('dateRange').value === 'all') document.getElementById('comparePeriod').checked = false; history.replaceState({}, '', analyticsURL(selectedView)); loadAllData(false); }, { signal: eventSignal }); });
+						['dateRange', 'groupBy', 'comparePeriod'].forEach(function(id) { document.getElementById(id).addEventListener('change', function() { if (document.getElementById('dateRange').value === 'all') document.getElementById('comparePeriod').checked = false; history.replaceState({}, '', analyticsURL(selectedView)); if (id === 'groupBy') restoreAggregateSelectionState(); loadAllData(false); }, { signal: eventSignal }); });
 							document.getElementById('analyticsAgentFilter').addEventListener('change', function() { selectedAgent = document.getElementById('analyticsAgentFilter').value; history.pushState({}, '', analyticsURL(selectedView)); loadAllData(false); }, { signal: eventSignal });
 							document.getElementById('analyticsWorkflowFilter').addEventListener('change', function() { selectedWorkflow = document.getElementById('analyticsWorkflowFilter').value; history.pushState({}, '', analyticsURL(selectedView)); loadAllData(false); }, { signal: eventSignal });
 							const loadMoreEvidence = document.getElementById('loadMoreEvidence');

@@ -8,9 +8,9 @@ import (
 )
 
 // Resolve the audience once when publishing a lifecycle event, never for output chunks.
-func (h *Handler) publishChatEvent(event events.ChatEvent) {
+func (h *Handler) publishChatEvent(event events.ChatEvent) bool {
 	if h.chatBroadcaster == nil {
-		return
+		return false
 	}
 	if event.ProjectID == models.AllProjectsID && h.projectAccessSvc != nil {
 		kind, id := "execution", event.ExecID
@@ -27,9 +27,10 @@ func (h *Handler) publishChatEvent(event events.ChatEvent) {
 		}
 		owner, err := h.projectAccessSvc.ChatResourceOwner(context.Background(), kind, id)
 		if err != nil {
-			return
+			return false
 		}
 		event.AudienceUserID = owner
 	}
 	h.chatBroadcaster.Publish(event)
+	return true
 }

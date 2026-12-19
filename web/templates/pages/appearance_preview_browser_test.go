@@ -177,7 +177,8 @@ func TestBrowserFunctional_AppearanceSurfaceTreatment(t *testing.T) {
 	}))
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL, "appearance-surfaces", func(b *composerFocusCDP) {
-		b.waitFor("appearance ready", `String(!!window.selectOpenVibelyDisplay)`, "true")
+		// Project tabs initialize on DOMContentLoaded, after the theme API exists.
+		b.waitFor("appearance ready", `String(document.readyState==='complete' && !!window.selectOpenVibelyDisplay)`, "true")
 		b.evaluate(`var surfaceSample=document.createElement('div');surfaceSample.innerHTML='<div class="card bg-base-100 border border-base-300">Card</div><button class="btn btn-primary">Run</button><span class="text-success">Success</span><span class="text-error">Error</span><span class="text-warning">Warning</span><span class="text-info">Info</span><code class="hljs"><span class="hljs-keyword">const</span></code>';document.getElementById('main-content').appendChild(surfaceSample); 'ready'`)
 		b.evaluate(`openVibelyThemes.apply('openvibely-dark');selectOpenVibelyDisplay('surfaces','default');var codeProbe=document.createElement('div');codeProbe.className='chat-bubble-assistant-msg';codeProbe.innerHTML='<pre>Code</pre>';document.getElementById('main-content').appendChild(codeProbe); 'ready'`)
 		b.waitFor("Dark default keeps page, frame and code contrast", `(()=>{const color=e=>getComputedStyle(e).backgroundColor;return JSON.stringify([color(document.getElementById('desktop-project-titlebar')),color(document.getElementById('main-content')),color(document.getElementById('task-list-panel')),color(codeProbe.firstElementChild)]);})()`, `["rgb(25, 30, 36)","rgb(21, 25, 30)","rgb(21, 25, 30)","rgb(17, 20, 24)"]`)
@@ -253,6 +254,10 @@ func TestBrowserFunctional_AppearanceSurfaceTreatment(t *testing.T) {
 		b.call("Page.navigate", map[string]any{"url": server.URL + "/?migration=2"}, nil)
 		// Ending the test mid-response makes the handler's write fail with a broken pipe.
 		b.waitFor("surface preference persists", `String(new URLSearchParams(location.search).get('migration')==='2' && document.readyState==='complete' && !!window.openVibelyDisplay && openVibelyDisplay.get('surfaces')==='default')`, "true")
+		// This page loaded at phone width. Widening it must start observing the shell and its tabs.
+		b.waitFor("narrow page skips shell clips", `String(!document.getElementById('main-content').style.getPropertyValue('--superellipse-clip'))`, "true")
+		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil)
+		b.waitFor("wide shell and tab clips", `String(getComputedStyle(document.getElementById('main-content')).clipPath.startsWith('polygon(') && document.querySelector('.desktop-project-tab[data-selected="true"]')?.style.getPropertyValue('--attached-tab-hover-clip').startsWith('polygon('))`, "true")
 	})
 }
 
@@ -311,7 +316,7 @@ func TestBrowserFunctional_UsageMeterAppearance(t *testing.T) {
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL, "usage-meter-appearance", func(b *composerFocusCDP) {
 		b.waitFor("meter and previews ready", `String(document.querySelectorAll('[data-meter-preview] svg').length===15&&document.querySelectorAll('.rail-account').length===1)`, "true")
-		b.waitFor("default logo rings", `String(document.documentElement.dataset.usageMeterStyle==='logos'&&!!document.querySelector('.rail-account svg path'))`, "true")
+		b.waitFor("default circle and dots", `String(document.documentElement.dataset.usageMeterStyle==='circle-dots'&&document.querySelectorAll('.rail-account svg')[0]?.querySelectorAll('circle').length===4)`, "true")
 		for _, style := range []string{"logos", "circle-dots", "circle-dots-number", "fill", "bars"} {
 			b.evaluate(`selectOpenVibelyDisplay('meters','` + style + `'); 'selected'`)
 			b.waitFor("saved and rendered meter style", `(()=>{const style='`+style+`';if(localStorage.getItem('openvibely.usageMeterStyle')!==style||document.documentElement.dataset.usageMeterStyle!==style)return 'preference';const svg=document.querySelector('.rail-account svg');if(svg.getBoundingClientRect().width!==28)return 'size';if(!svg.querySelector('g path'))return 'logo';if(style.startsWith('circle-dots')&&svg.querySelectorAll('circle').length!==4)return 'dots';if(style==='circle-dots-number'&&svg.querySelector('text')?.textContent!=='45')return 'weekly number';if(style==='fill'&&!svg.querySelector('clipPath'))return 'fill';if(style==='bars'&&svg.querySelectorAll('rect').length!==4)return 'bars';return 'ok'})()`, "ok")

@@ -29,6 +29,16 @@ import (
 )
 
 type Handler struct {
+	taskPreferences            taskPreferenceHub
+	remoteCatalogs             taskPreferenceHub
+	recentMerges               mergeConfirmations
+	providerCatalogFetch       func(context.Context, models.LLMConfig) ([]models.DiscoveredModel, error)
+	providerRefreshMu          sync.Mutex
+	providerCatalogChanged     chan struct{}
+	providerCatalogRevision    string
+	providerRefresh            map[string]time.Time
+	providerRefreshPending     map[string]bool
+	providerRefreshDone        map[string]chan struct{}
 	remotePluginHandles        sync.Map
 	pagePlugins                *pageplugins.Manager
 	diffChunks                 diffChunkCache
@@ -136,6 +146,11 @@ type Handler struct {
 	desktopInvitationBaseURL   string
 	desktopMode                bool
 	remoteSessions             remoteSessions
+	remoteProjectCopyMu        sync.Mutex
+	taskMoveMu                 sync.Mutex
+	taskTransfers              sync.Map // task ID -> active server switch or deletion
+	savedServersMu             sync.Mutex
+	managedAccountClient       *http.Client
 	remoteExecutor             *remote.Executor
 	localBackend               LocalBackendController
 	localServicesAllowed       func() bool
@@ -362,7 +377,11 @@ func New(
 		}
 	}
 	if taskSvc != nil {
+		taskSvc.SetBulkDeletionReservation(h.reserveTaskDeletion)
 		taskSvc.SetQueuedTaskThreadFollowupHook(h.StartPendingTaskThreadFollowup)
+		taskSvc.SetTaskInputQueuedHook(h.publishTaskInputQueued)
+		taskSvc.SetTaskChainChangedHook(h.publishTaskChainChanged)
+		taskSvc.SetAgentSavedHook(func(agent *models.Agent) { h.publishAgentChanges(agent) })
 		taskSvc.SetFailedTaskThreadFollowupRetryHook(h.RetryLatestFailedTaskThreadFollowup)
 	}
 	if projectRepo != nil {
@@ -380,6 +399,8 @@ func New(
 	}
 	if llmSvc != nil {
 		llmSvc.SetTaskRuntimeProvider(h.initialTaskRuntimeTools)
+		llmSvc.SetTaskPeerRouter(h.routeInitialTaskPeers, h.withTaskDiscoveryScope)
+		llmSvc.SetMentionRenderer(h.mentionRenderer)
 	}
 
 	return h
@@ -521,6 +542,16 @@ func (h *Handler) SetLifecycleRepo(repo persistence.LifecycleStore) {
 // SetWorktreeService sets the worktree service for git worktree management.
 func (h *Handler) SetWorktreeService(svc *service.WorktreeService) {
 	h.worktreeSvc = svc
+	if h.swarmSvc != nil {
+		h.swarmSvc.SetGitService(svc)
+	}
+	if svc != nil {
+		svc.SetAutoMergeHandler(func(ctx context.Context, taskID, repoDir, target string) {
+			if _, err := h.publishTaskMerge(ctx, taskID, repoDir, "merge", target); err != nil {
+				applog.Infof("[worktree] failed to publish automatic merge for task %s: %v", taskID, err)
+			}
+		})
+	}
 }
 
 // SetTaskPullRequestRepo sets the task pull request repo for task PR records.
@@ -641,7 +672,9 @@ func (h *Handler) SetRemote(hub *remote.Hub, executor *remote.Executor) {
 	h.remoteSessions.Unlock()
 	if hub != nil {
 		hub.Client = h.remoteSessions.httpClient()
+		hub.OnProviderCatalog = h.remoteCatalogs.notify
 		hub.OnChange = h.remoteSessions.serverChanged
+		hub.OnProjectionChange = h.remoteSessions.serverChanged
 		hub.OnProjects = h.remoteSessions.projectsChanged
 		hub.OnProjectChanges = h.remoteSessions.projectDelta
 	}
@@ -797,18 +830,24 @@ func parseIntClamped(value string, min, max int) int {
 	return v
 }
 
+// Keep the same owner resolution and permission checks for live UI commands.
+func (h *Handler) resourceMiddleware() []echo.MiddlewareFunc {
+	return []echo.MiddlewareFunc{
+		projectLookupMiddleware,
+		func(next echo.HandlerFunc) echo.HandlerFunc {
+			return func(c echo.Context) error {
+				c.Set("handler", h)
+				return next(c)
+			}
+		},
+		// Resolve the virtual workspace to the owner before checking project access.
+		h.taskMoveLocation, h.remoteRouting, h.prepareNewTaskDestination, h.allProjectsScope,
+		h.projectAccessBoundary, h.taskProjectBoundary, h.threadInputProjectBoundary, h.taskMoveBoundary,
+	}
+}
+
 func (h *Handler) RegisterRoutes(e *echo.Echo) {
-	e.Use(projectLookupMiddleware)
-	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
-		return func(c echo.Context) error {
-			c.Set("handler", h)
-			return next(c)
-		}
-	})
-	// Resolve the virtual workspace to the item owner before enforcing project consistency.
-	e.Use(h.remoteRouting)
-	e.Use(h.allProjectsScope)
-	e.Use(h.projectAccessBoundary, h.taskProjectBoundary, h.threadInputProjectBoundary)
+	e.Use(h.resourceMiddleware()...)
 	e.GET("/files", h.ListFilesPanel)
 	e.GET("/files/:id", h.GeneratedFileContent)
 	e.POST("/files/:id", h.saveDesktopFile(h.GeneratedFileContent))
@@ -919,6 +958,8 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.GET("/tasks", h.workspacePage(h.ListTasks))
 	e.GET("/tasks/new", h.NewTask)
 	e.GET("/api/tasks/tags", h.GetTaskTags)
+	e.GET("/api/tasks/git-branches", h.GetGitBranches)
+	e.GET("/tasks/presence", h.TaskTabPresence)
 	e.GET("/tasks/sidebar", h.workspacePage(h.TaskListPanel))
 	e.GET("/api/tasks/reference-catalog", h.GetTaskReferenceCatalog)
 	e.GET("/schedule", h.ViewSchedule)
@@ -944,7 +985,6 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.GET("/tasks/:taskId/changes/file", h.GetTaskChangesFile)
 	e.POST("/tasks/:taskId/changes/live", h.GetTaskChangesLive)
 	e.GET("/tasks/:taskId/thread", h.GetTaskThread)
-	e.GET("/tasks/:taskId/thread/prompts", h.PromptNavigation)
 	e.GET("/tasks/:taskId/thread/composer-action", h.TaskThreadComposerAction)
 	e.GET("/tasks/:taskId/thread/executions/:execId/fragment", h.GetTaskThreadExecutionFragment)
 	e.POST("/tasks/:taskId/thread", h.TaskThreadSend)
@@ -993,6 +1033,7 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.PATCH("/schedules/:scheduleId/reschedule", h.RescheduleTask)
 
 	// Attachments
+	e.POST("/tasks/:taskId/checklist", h.SaveTaskChecklist)
 	e.GET("/tasks/:taskId/attachments", h.GetTaskAttachments)
 	e.POST("/tasks/:taskId/attachments", h.UploadAttachment)
 	e.GET("/attachments/:id/download", h.DownloadTaskAttachment)
@@ -1048,7 +1089,17 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.POST("/servers/:id/disconnect", h.DisconnectServer)
 	e.GET("/servers/:id/sso", h.ServerSSOStart)
 
-	e.GET("/models", h.ListModels)
+	e.GET("/models", h.ListProviders) // Old bookmarks now open provider management.
+	e.GET("/providers", h.ListProviders)
+	e.POST("/providers", h.CreateProvider)
+	e.GET("/providers/:id/settings", h.GetProviderSettings)
+	e.GET("/providers/:id/reconnect", h.ProviderReconnectModal)
+	e.POST("/providers/:id/settings", h.SaveProviderSettings)
+	e.POST("/providers/:id/refresh", h.RefreshProvider)
+	e.POST("/providers/:id/rename", h.RenameProvider)
+	e.POST("/providers/:id/remove", h.DeleteProvider)
+	e.POST("/providers/:id/api-key", h.UpdateProviderKey)
+	e.POST("/providers/:id/oauth", h.SaveProviderOAuth)
 	e.POST("/models", h.CreateModel)
 	e.GET("/models/:id/edit-details", h.GetModelEditDetails)
 	e.GET("/models/openai-compatible/available", h.ListOpenAICompatibleAvailableModels)
@@ -1057,7 +1108,6 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.GET("/models/ollama/context", h.DetectOllamaContext)
 	e.POST("/models/:id", h.UpdateModel)
 	e.PUT("/models/:id", h.UpdateModel)
-	e.POST("/models/:id/set-default", h.SetDefaultModel)
 	e.POST("/models/oauth-connections/:id/rename", h.RenameOAuthConnection)
 	e.POST("/models/oauth-connections/:id/models", h.MoveModelsToOAuthConnection)
 	e.POST("/models/oauth-connections/:id/delete", h.DeleteOAuthConnection)
@@ -1208,7 +1258,6 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 
 	// Chat
 	e.GET("/chat", h.Chat)
-	e.GET("/chat/prompts", h.PromptNavigation)
 	e.GET("/chat/output/:id", h.ChatOutputBefore)
 	e.POST("/chat/send", h.ChatSend)
 	e.POST("/chat/stop", h.ChatStop)
@@ -1249,7 +1298,6 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.DELETE("/alerts/bulk", h.DeleteAlertsBulk)
 	e.DELETE("/alerts/:id", h.DeleteAlert)
 	e.DELETE("/alerts", h.DeleteAllAlerts)
-	e.GET("/alerts/unread-count", h.GetUnreadAlertCount)
 	e.GET("/api/alerts/pending-count", h.GetPendingAlertCount)
 
 	// Insight analysis and reports
@@ -1261,7 +1309,6 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 
 	// Shared browser/native WebSocket transport
 	e.GET("/events/ws", h.LiveWebSocket)
-	e.GET("/events/running-executions", h.RunningExecutions)
 	e.POST("/events/native-ticket", h.NativeLiveTicket)
 }
 

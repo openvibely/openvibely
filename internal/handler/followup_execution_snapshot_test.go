@@ -32,7 +32,7 @@ func TestFollowupExecutionSnapshotRejectsReassignedCallerAndGoal(t *testing.T) {
 	input := models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: task.ProjectID, TaskID: task.ID, Content: "Continue", Source: models.TaskOriginSystemAgent, OriginAgent: models.AgentSystemKindGoal, GoalID: goal.GoalID}
 	require.NoError(t, tc.stores.ThreadInputs.CreateQueued(caller, &input))
 	execution := models.Execution{TaskID: task.ID, AgentConfigID: model.ID, PromptSent: input.Content, IsFollowup: true}
-	require.NoError(t, tc.stores.ThreadInputs.ClaimQueuedForTaskExecutionWithModel(owner, input.ID, &execution, nil, &model))
+	require.NoError(t, tc.stores.ThreadInputs.ClaimQueuedForTaskExecutionWithModel(owner, input.ID, &execution, task.AgentID, &model))
 	// Persisted lineage is enforced even if an in-memory caller omits goal metadata.
 	params := streamingResponseParams{ExecID: execution.ID, TaskID: task.ID, ProjectID: task.ProjectID}
 	require.NoError(t, h.requireFollowupAccess(caller, params))

@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/taskmention"
 	"github.com/openvibely/openvibely/web/templates/components"
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
@@ -377,7 +378,7 @@ templ upcomingTaskCardWithOrder(bt models.UpcomingTask, currentProjectID string,
 				</div>
 			</div>
 			if bt.Task.Prompt != "" {
-				<p class="text-xs opacity-60 mt-2 line-clamp-2">{ truncatePrompt(bt.Task.Prompt, 200) }</p>
+				<p class="text-xs opacity-60 mt-2 line-clamp-2">{ truncatePrompt(taskmention.Readable(bt.Task.Prompt), 200) }</p>
 			}
 		</div>
 	</div>
@@ -405,7 +406,7 @@ templ upcomingScheduledCard(bt models.UpcomingTask, currentProjectID string) {
 				</div>
 			</div>
 			if bt.Task.Prompt != "" {
-				<p class="text-xs opacity-60 mt-2 line-clamp-2">{ truncatePrompt(bt.Task.Prompt, 200) }</p>
+				<p class="text-xs opacity-60 mt-2 line-clamp-2">{ truncatePrompt(taskmention.Readable(bt.Task.Prompt), 200) }</p>
 			}
 		</div>
 	</div>

@@ -180,3 +180,46 @@ window.addEventListener('load', async () => {
 		}
 	}
 }
+
+func TestBrowserFunctional_EarlierKeysOnlyPageFocusedTranscript(t *testing.T) {
+	chrome := testChromePath(t)
+	var script bytes.Buffer
+	if err := ChatAutoScrollScript().Render(context.Background(), &script); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprintf(w, `<!doctype html><body data-test-result="pending"><script src="%s"></script>%s<script>
+try {
+ const loads = [];
+ const key = (target, key) => target.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles:true}));
+ for (const id of ['left','right','inactive']) {
+  const pane = document.createElement('section');
+  pane.hidden = id === 'inactive';
+  pane.innerHTML = '<div id="'+id+'" tabindex="0"><div data-earlier-loader="true">Older messages</div></div><textarea></textarea>';
+  document.body.append(pane);
+  openVibelyTaskWorkspaces.register(pane, {});
+  pane.addEventListener('ov:load-earlier', () => loads.push(id));
+  initChatEarlierLoader(pane.firstElementChild);
+ }
+ const right = document.getElementById('right'), input = right.nextElementSibling;
+ input.focus();
+ for (const name of ['ArrowUp','PageUp','Home']) key(input, name);
+ if (loads.length) throw Error('composer loaded history in '+loads);
+ input.blur();
+ key(document.body, 'PageUp');
+ if (loads.join() !== 'right') throw Error('right selected, loaded '+loads);
+ const left = document.getElementById('left');
+ left.focus();
+ key(left, 'Home');
+ if (loads.join() !== 'right,left') throw Error('left selected, loaded '+loads);
+ document.body.dataset.testResult='pass';
+} catch (error) { document.body.dataset.testResult='fail'; document.body.dataset.testError=error.stack || String(error); }
+</script>`, static.URL("task-workspaces.js"), script.String())
+	}))
+	defer server.Close()
+	runHeadlessChromeFixture(t, chrome, server.URL, "earlier message keyboard scope", 10000, 25*time.Second)
+}

@@ -16,15 +16,36 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/pageplugins"
 	"github.com/openvibely/openvibely/internal/remoteid"
+	"github.com/openvibely/openvibely/web/templates/pages"
 	"github.com/stretchr/testify/require"
 )
+
+func TestPluginNavSkipsSignedOutServer(t *testing.T) {
+	env := setupPluginPages(t)
+	const sid = "0123456789abcdef"
+	require.NoError(t, env.h.storeSavedServers(t.Context(), []pages.SavedServer{{ID: sid, Name: "Signed out", URL: "http://localhost:3001", Enabled: true}}))
+	headers := map[string]string{"HX-Request": "true"}
+	nav := env.do(t, http.MethodGet, "/plugin-pages/nav?project_id="+models.AllProjectsID, "", headers)
+	require.Empty(t, nav.Header().Get("HX-Redirect"))
+	require.Equal(t, http.StatusOK, nav.Code)
+	require.Contains(t, nav.Body.String(), env.inA.ID)
+	require.Contains(t, nav.Body.String(), env.inB.ID)
+	project := remoteid.ID(sid, env.projA.ID)
+	nav = env.do(t, http.MethodGet, "/plugin-pages/nav?project_id="+project, "", headers)
+	require.Empty(t, nav.Header().Get("HX-Redirect"))
+	require.Empty(t, nav.Body.String())
+	page := env.do(t, http.MethodGet, "/p/"+remoteid.ID(sid, env.inA.ID)+"?project_id="+project, "", headers)
+	require.Equal(t, "/servers?reconnect="+sid, page.Header().Get("HX-Redirect"))
+}
 
 func TestRemotePluginPageOwnerIsolation(t *testing.T) {
 	h, e := setupHubHandler(t)
 	srv, revoked, owner := fakeRemoteOV(t, "secret")
+	owner.broadcaster = events.NewBroadcaster()
 	mgr := pageplugins.NewManager(owner.remoteExecutor.Stores.PagePlugins, t.TempDir())
 	owner.SetPagePlugins(mgr)
 	t.Cleanup(mgr.StopAll)
@@ -63,6 +84,10 @@ func TestRemotePluginPageOwnerIsolation(t *testing.T) {
 		e.ServeHTTP(r, req)
 		return r
 	}
+	require.Eventually(t, func() bool {
+		nav := request("GET", "/plugin-pages/nav?project_id="+models.AllProjectsID, "")
+		return nav.Code == http.StatusOK && strings.Contains(nav.Body.String(), instance)
+	}, 5*time.Second, 50*time.Millisecond)
 	rec = request("GET", "/plugin-pages/nav?project_id="+project, "")
 	require.Equal(t, 200, rec.Code, rec.Body.String())
 	require.Contains(t, rec.Body.String(), instance)
@@ -164,14 +189,38 @@ func TestRemotePluginPageOwnerIsolation(t *testing.T) {
 	rec = request("GET", "/api/plugin-pages/"+instance+"/chat/thread?project_id="+project, "")
 	require.Equal(t, 200, rec.Code, rec.Body.String())
 	require.Contains(t, rec.Body.String(), analyzed.Result.ExecID)
+	// Clients requesting live delivery skip the HTTP row, even during reconnect.
+	for _, live := range []bool{true, false} {
+		req := serversRequest("POST", pluginAPI(instance, project, "/chat"), url.Values{"message": {"queued page follow-up"}})
+		if live {
+			req.Header.Set("X-OpenVibely-Live-Queue", remoteid.ID(sid, started.TaskID))
+		}
+		ack := httptest.NewRecorder()
+		e.ServeHTTP(ack, req.WithContext(ctx))
+		if live {
+			require.Equal(t, http.StatusNoContent, ack.Code, ack.Body.String())
+			require.Empty(t, ack.Body.String())
+		} else {
+			require.Equal(t, http.StatusOK, ack.Code, ack.Body.String())
+			require.Contains(t, ack.Body.String(), "queued-input-row")
+		}
+	}
 	require.NoError(t, owner.execRepo.Complete(context.Background(), started.ExecID, models.ExecCompleted, "Remote answer", "", 0, 0))
 	require.NoError(t, owner.taskRepo.UpdateStatus(context.Background(), started.TaskID, models.StatusCompleted))
-	for _, mode := range []string{"index", "window", "preview"} {
-		query := "&mode=" + mode
-		if mode != "index" {
-			query += "&anchor=" + analyzed.Result.ExecID
+	for _, mode := range []string{"thread", "execution", "composer", "revision", "queue", "questions"} {
+		snap, err := h.readTaskSnapshot(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID}), liveCommand{ProjectID: project, InstanceID: instance, TaskID: remoteid.Prefix(sid) + started.TaskID, ExecID: analyzed.Result.ExecID, Mode: mode})
+		require.NoError(t, err, mode)
+		if mode == "thread" {
+			require.Contains(t, snap.HTML, "Remote answer")
 		}
-		rec = request("GET", pluginAPI(instance, project, "/chat/thread/prompts")+query, "")
+	}
+	for _, mode := range []string{"index", "window", "preview"} {
+		rec = promptNavigationResponse(t, h, models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID}), liveCommand{ProjectID: project, InstanceID: instance, Mode: mode, Anchor: func() string {
+			if mode == "index" {
+				return ""
+			}
+			return analyzed.Result.ExecID
+		}()})
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		if mode == "preview" {
 			require.Contains(t, rec.Body.String(), "Remote answer")

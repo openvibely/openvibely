@@ -84,7 +84,16 @@ func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *
 				t.Fatalf("terminalize cancelled fixture: %v", err)
 			}
 
+			createTask(t, tc.handler, project.ID, "First survivor", func(task *models.Task) {
+				task.Category, task.ParentTaskID = models.CategoryBacklog, &cancelled.ID
+			})
+			sidebarTask := createAutomationLiveBoardTask(t, ctx, tc.taskRepo, project.ID, "Second survivor", models.CategoryBacklog)
+
 			var boardRefreshes atomic.Int32
+			muxSidebar := func(w http.ResponseWriter, r *http.Request) {
+				boardRefreshes.Add(1)
+				w.WriteHeader(http.StatusNoContent)
+			}
 			browserResult := make(chan string, 4)
 			runner := automationLiveBoardBrowserRunner(automationTask.ID, decoy.ID, ordinary.ID, failed.ID, cancelled.ID)
 			e := echo.New()
@@ -96,6 +105,57 @@ func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *
 				w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 				_, _ = w.Write(htmxJS)
 			})
+			mux.HandleFunc("/tasks/sidebar", muxSidebar)
+			e.PATCH("/tasks/batch-category", tc.handler.BatchUpdateTaskCategory)
+			mux.Handle("/tasks/batch-category", e)
+			e.POST("/tasks/backlog/sort", tc.handler.SetBacklogSort)
+			e.POST("/tasks/completed/sort", tc.handler.SetCompletedSort)
+			mux.Handle("/tasks/backlog/sort", e)
+			mux.Handle("/tasks/completed/sort", e)
+			e.POST("/tasks/:taskId/cancel", tc.handler.CancelTask)
+			mux.Handle("/tasks/"+failed.ID+"/cancel", e)
+			e.DELETE("/tasks/:taskId", tc.handler.DeleteTask)
+			mux.Handle("/tasks/"+cancelled.ID, e)
+			mux.Handle("/tasks/"+sidebarTask.ID, e)
+			var optionLoads atomic.Int32
+			mux.HandleFunc("/tasks/"+failed.ID+"/card/merge-options", func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprintf(w, `<li data-options-load="%d"><button>Create PR</button></li>`, optionLoads.Add(1))
+			})
+			mux.HandleFunc("/rename-view", func(w http.ResponseWriter, r *http.Request) {
+				task, err := tc.taskRepo.GetByID(ctx, failed.ID)
+				if err == nil {
+					task.Title = "Renamed with menu open"
+					err = tc.taskRepo.Update(ctx, task)
+				}
+				if err != nil {
+					http.Error(w, err.Error(), 500)
+					return
+				}
+				w.WriteHeader(204)
+			})
+			mux.HandleFunc("/merge-view", func(w http.ResponseWriter, r *http.Request) {
+				if err := stores.Fixtures.SetTaskStatus(ctx, failed.ID, models.StatusCompleted); err != nil {
+					http.Error(w, err.Error(), 500)
+					return
+				}
+				if err := tc.taskRepo.UpdateMergeStatus(ctx, failed.ID, models.MergeStatusMerged); err != nil {
+					http.Error(w, err.Error(), 500)
+					return
+				}
+				broadcaster.Publish(events.TaskEvent{Type: events.TaskMerged, TaskID: failed.ID, ProjectID: project.ID, Status: "completed", Merge: &events.MergeNotification{ConfirmationKey: "once", Method: "ff", TargetBranch: "main", MergeRevision: 10}})
+				w.WriteHeader(204)
+			})
+			mux.HandleFunc("/follow-up-view", func(w http.ResponseWriter, r *http.Request) {
+				if err := stores.Fixtures.SetTaskStatus(ctx, failed.ID, models.StatusRunning); err != nil {
+					http.Error(w, err.Error(), 500)
+					return
+				}
+				if err := tc.taskRepo.UpdateMergeStatus(ctx, failed.ID, models.MergeStatusPending); err != nil {
+					http.Error(w, err.Error(), 500)
+					return
+				}
+				w.WriteHeader(204)
+			})
 			mux.HandleFunc("/foreign-event", func(w http.ResponseWriter, _ *http.Request) {
 				if err := stores.Fixtures.SetTaskCategory(ctx, decoy.ID, models.CategoryActive); err != nil {
 					t.Fatalf("make decoy board-visible: %v", err)
@@ -104,6 +164,8 @@ func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *
 				w.WriteHeader(http.StatusNoContent)
 			})
 			mux.HandleFunc("/claim", func(w http.ResponseWriter, _ *http.Request) {
+				// Only the matching project event should reveal the decoy.
+				broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, ProjectID: project.ID, TaskID: decoy.ID})
 				now := time.Now().UTC()
 				switch trigger {
 				case "scheduled":
@@ -180,8 +242,8 @@ func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *
 				stderr, _ := os.ReadFile(stderrPath)
 				t.Fatalf("%s live-board browser regression failed: %s\nChrome:\n%s", trigger, outcome, strings.TrimSpace(string(stderr)))
 			}
-			if boardRefreshes.Load() != 1 {
-				t.Fatalf("authoritative board refreshes = %d, want exactly one after the scoped claim event", boardRefreshes.Load())
+			if boardRefreshes.Load() != 0 {
+				t.Fatalf("authoritative board refreshes = %d, want no HTTP refresh with the task stream", boardRefreshes.Load())
 			}
 		})
 	}
@@ -433,8 +495,13 @@ func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, fai
   var NativeWebSocket = window.WebSocket;
   window._taskBoardNamedFrames = 0;
   window.WebSocket = class extends NativeWebSocket {
+    send(data) {
+      if (JSON.parse(data).op === 'refresh_tasks') this.refreshes = (this.refreshes || 0) + 1;
+      super.send(data);
+    }
     constructor(url, protocols) {
       super(url, protocols);
+      window.boardSocket = this;
       this.addEventListener('message', function(event) { if (JSON.parse(event.data).event === 'task_board_updated') window._taskBoardNamedFrames++; });
     }
   };
@@ -455,6 +522,7 @@ func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, fai
     }
     (async function() {
       await Promise.race([liveReady, new Promise(function(_, reject) { setTimeout(function() { reject(new Error('live WebSocket did not connect')); }, 5000); })]);
+      await waitFor(function() { return window.openVibelyTasks?.sequence > 0; }, 'initial task snapshot');
       if (document.getElementById('task-%s')) fail('capacity task was visible before repository claim');
       if (document.getElementById('task-%s')) fail('project-scoping decoy was initially visible');
       if (document.getElementById('task-%s')) fail('ordinary scheduled task was projected onto the board');
@@ -463,6 +531,35 @@ func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, fai
       if (!completed || !completed.contains(document.getElementById('task-%s'))) fail('terminal failed Automation is not visible in Completed');
       if (!backlog || !backlog.contains(document.getElementById('task-%s'))) fail('terminal cancelled Automation is not visible in Backlog');
 
+      const store = window.openVibelyTasks;
+      const originalCard = backlog.querySelector('[data-task-id]');
+      const originalRow = document.querySelector('[data-task-list-row]');
+      if (!originalRow || !originalCard) fail('missing sidebar or board snapshot');
+      const sortBoard = async (zone, choice) => {
+        const board = document.getElementById('kanban-board');
+        const epoch = store.epoch;
+        const refreshes = window.boardSocket.refreshes;
+        const lane = zone.dataset.category;
+        const button = board.querySelector('[hx-post*="/'+lane+'/sort"][hx-post*="sort='+choice+'"]');
+        const cards = Array.from(zone.querySelectorAll('.card[data-task-id]'));
+        const title = el => store.tasks.get(el.dataset.taskId).title;
+        cards.sort((a,b) => title(a).localeCompare(title(b)) * (choice === 'title_asc' ? 1 : -1));
+        let status;
+        button.addEventListener('htmx:afterRequest', event => {status = event.detail.xhr.status;}, {once:true});
+        button.click();
+        await waitFor(() => status, lane+' sort acknowledgement');
+        if (status !== 204) fail(lane+' sort returned '+status);
+        await waitFor(() => button.getAttribute('aria-pressed') === 'true' && store.sorts[lane] === choice, lane+' sort selection');
+        if (window.boardSocket.refreshes !== refreshes) fail(lane+' sort requested a snapshot');
+        const rowIDs = Array.from(document.querySelectorAll('[data-task-list-row]'), row => row.dataset.taskListRow);
+        const visibleIDs = cards.map(card => card.dataset.taskId).filter(id => rowIDs.includes(id));
+        if (visibleIDs.length < 2 || rowIDs.indexOf(visibleIDs[0]) > rowIDs.indexOf(visibleIDs[1])) fail(lane+' sidebar order');
+        if (!board.isConnected || epoch !== store.epoch || cards.length < 2 ||
+            cards.some((card,i) => card !== zone.querySelectorAll('.card[data-task-id]')[i])) fail(lane+' sort replaced or misordered cards');
+      };
+      await sortBoard(backlog, 'title_asc');
+      await sortBoard(backlog, 'title_desc');
+      const stale = {scope:store.scope, sequence:store.sequence, snapshot:true, tasks:{}};
       await fetch('/foreign-event', {method:'POST'});
       await new Promise(function(resolve) { setTimeout(resolve, 700); });
       if (document.getElementById('task-%s')) fail('foreign-project task_board_updated refreshed the selected project');
@@ -472,12 +569,115 @@ func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, fai
       await waitFor(function() { return document.getElementById('task-%s') && document.getElementById('task-%s'); }, 'repository claim board refresh');
       var pending = document.querySelector('.task-drop-zone[data-status="pending"][data-category="active"]');
       var queued = document.getElementById('task-%s');
+      store.accept(stale);
+      if (!store.tasks.has(queued.dataset.taskId)) fail('old snapshot erased newer task');
+      if (!originalRow.isConnected || !originalCard.isConnected) fail('unchanged task was remounted');
+      if (!document.querySelector('[data-task-list-row="' + queued.dataset.taskId + '"]')?.closest('.task-list-group')) fail('missing sidebar row');
       if (!pending || !pending.contains(queued)) fail('capacity-queued Automation is not in Active pending dropzone');
       if (queued.dataset.taskCategory !== 'scheduled' || queued.dataset.taskStatus !== 'pending') fail('capacity-queued card lost persisted category/status');
       if (window._taskBoardNamedFrames <= namedFramesBeforeClaim) fail('repository claim task_board_updated frame did not reach the production WebSocket');
+      const id = document.querySelector('.category-drop-zone[data-category="completed"] [data-task-id]').dataset.taskId;
+      const row = () => document.querySelector('[data-task-list-row="'+id+'"]');
+      const icon = () => row()?.querySelector('[data-task-state-icon]')?.dataset.taskState;
+      let mergeCount = 0;
+      window.addEventListener('task-merged', () => mergeCount++);
+      await fetch('/merge-view', {method:'POST'});
+      await waitFor(() => mergeCount === 1 && icon() === 'merged' && document.getElementById('task-'+id)?.dataset.taskMerge === 'merged', 'merged row and card');
+      row().dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, clientX:90, clientY:120}));
+      const menu = document.querySelector('[data-task-list-context-menu]');
+      await waitFor(() => menu?.dataset.kanbanMenuOpen === 'true' && menu.querySelector('a[hx-get*="tab=details"]'), 'merged task menu');
+      await waitFor(() => menu.querySelector('[data-options-load]'), 'initial Git actions');
+      const initialLoad = menu.querySelector('[data-options-load]').dataset.optionsLoad;
+      await fetch('/rename-view', {method:'POST'});
+      await waitFor(() => row()?.textContent.includes('Renamed with menu open'), 'live sidebar rename');
+      await waitFor(() => menu.dataset.kanbanMenuOpen === 'true' &&
+          Number(menu.querySelector('[data-options-load]')?.dataset.optionsLoad) > Number(initialLoad), 'reload Git actions in open menu');
+      const mergedSequence = store.sequence;
+      await fetch('/follow-up-view', {method:'POST'});
+      await waitFor(() => icon() === 'running' && store.sequence > mergedSequence, 'follow-up after merge');
+      await waitFor(() => menu.dataset.kanbanMenuOpen === 'true' && menu.querySelector('[hx-post$="/cancel"]:enabled'), 'follow-up menu');
+      document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}));
+      const reconnected = new Promise(resolve => window.addEventListener('live-task-state', event => {
+          if (event.detail.snapshot) resolve();
+      }));
+      window.boardSocket.close();
+      await reconnected;
+      if (store.sorts.backlog !== 'title_desc') fail('lost sort on reconnect');
+      if (mergeCount !== 1 || icon() !== 'running') fail('reconnect replayed stale merge');
+
+      const cards = document.querySelectorAll('.category-drop-zone[data-category="backlog"] .card[data-task-id]');
+      for (const card of cards) card.dispatchEvent(new MouseEvent('click', {bubbles:true, cancelable:true, ctrlKey:true}));
+      const selection = window.kanbanSelection;
+      if (selection.size !== 3) fail('expected three selected backlog cards');
+      const removed = '%s';
+      const survivors = Array.from(selection).filter(id => id !== removed);
+      const child = survivors.find(id => store.tasks.get(id)?.parent === removed);
+      const childRow = () => document.querySelector('[data-task-list-row="'+child+'"]');
+      const chained = () => document.getElementById('task-'+child)?.textContent.includes('Chained');
+      if (!child || childRow() || !chained()) fail('expected a chained child hidden from the sidebar');
+      const boardBeforeDelete = document.getElementById('kanban-board');
+      const deleteButton = document.getElementById('task-'+removed).querySelector('button[aria-label="Delete task"]');
+      let deleteStatus;
+      deleteButton.addEventListener('htmx:afterRequest', event => { deleteStatus = event.detail.xhr.status; }, {once:true});
+      deleteButton.click();
+      await waitFor(() => deleteStatus, 'board delete response');
+      if (deleteStatus !== 204) fail('expected live delete acknowledgement, got '+deleteStatus);
+      await waitFor(() => !store.tasks.has(removed) && !document.getElementById('task-'+removed), 'selected task deletion');
+      await waitFor(() => childRow() && !chained(), 'detached child in sidebar and board');
+      if (!boardBeforeDelete.isConnected) fail('delete replaced the entire board');
+      if (selection.size !== 2 || !survivors.every(id => selection.has(id) && document.getElementById('task-'+id)?.classList.contains('task-selected'))) fail('selection after deletion: '+Array.from(selection));
+      let moveStatus;
+      document.addEventListener('htmx:afterRequest', event => {
+        if (event.detail.requestConfig.path.startsWith('/tasks/batch-category')) moveStatus = event.detail.xhr.status;
+      });
+      if (!window.beginKanbanMove(Array.from(selection), {category:'completed'}, 'PATCH', '/tasks/batch-category',
+          {task_ids:survivors.join(','),category:'completed',project_id:store.scope}, 'batch move failed')) fail('batch move did not start');
+      await waitFor(() => moveStatus, 'batch move response');
+      if (moveStatus !== 204) fail('expected live batch move acknowledgement, got '+moveStatus);
+      await waitFor(() => !window.hasPendingKanbanMoves() && survivors.every(id => {
+        const card = document.getElementById('task-'+id);
+        return card?.closest('.category-drop-zone')?.dataset.category === 'completed' && !card.hasAttribute('data-kanban-move-generation');
+      }), 'remaining selected cards moved');
+      if (!boardBeforeDelete.isConnected) fail('batch move replaced the entire board');
+
+      await sortBoard(completed, 'title_asc');
+      const sidebarID = survivors.find(id => id !== child);
+      const sidebarRow = () => document.querySelector('[data-task-list-row="'+sidebarID+'"]');
+      await waitFor(sidebarRow, 'sidebar task after move');
+      sidebarRow().dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, clientX:90, clientY:120}));
+      const sidebarDelete = () => menu.querySelector('[hx-delete="/tasks/'+sidebarID+'"]');
+      await waitFor(sidebarDelete, 'sidebar delete button');
+      let sidebarStatus;
+      sidebarDelete().addEventListener('htmx:afterRequest', event => { sidebarStatus = event.detail.xhr.status; }, {once:true});
+      sidebarDelete().click();
+      await waitFor(() => sidebarStatus, 'sidebar delete response');
+      if (sidebarStatus !== 204) fail('expected live sidebar delete acknowledgement, got '+sidebarStatus);
+      await waitFor(() => !store.tasks.has(sidebarID) && !sidebarRow() && !document.getElementById('task-'+sidebarID), 'sidebar and board removal');
+      if (!boardBeforeDelete.isConnected || !childRow()) fail('sidebar delete disturbed remaining tasks');
+
+      const cancel = async (root, source) => {
+        const button = root.querySelector('[hx-post="/tasks/'+id+'/cancel"]');
+        if (!button) fail('missing '+source+' cancel');
+        let status;
+        button.addEventListener('htmx:afterRequest', event => { status = event.detail.xhr.status; }, {once:true});
+        button.click();
+        const dialog = document.getElementById('app_confirm_modal');
+        await waitFor(() => dialog.open, source+' cancel confirmation');
+        dialog.close('confirm');
+        await waitFor(() => status, source+' cancel response');
+        if (status !== 204) fail(source+' cancel returned '+status);
+        await waitFor(() => row()?.dataset.taskStatus === 'cancelled' && document.getElementById('task-'+id)?.dataset.taskStatus === 'cancelled', source+' cancelled row and card');
+        if (!boardBeforeDelete.isConnected) fail(source+' cancel replaced board');
+      };
+      await cancel(document.getElementById('task-'+id), 'board');
+      await fetch('/follow-up-view', {method:'POST'});
+      await waitFor(() => icon() === 'running', 'new running follow-up');
+      row().dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, clientX:90, clientY:120}));
+      await waitFor(() => menu.dataset.kanbanMenuOpen === 'true' && menu.querySelector('[hx-post$="/cancel"]'), 'sidebar cancel action');
+      await cancel(menu, 'sidebar');
       await report('pass', '');
     })().catch(function(error) { report('fail', String(error && error.stack || error)); });
   });
 })();
-	</script>`, automationTaskID, decoyID, ordinaryID, failedID, cancelledID, decoyID, automationTaskID, decoyID, automationTaskID)
+	</script>`, automationTaskID, decoyID, ordinaryID, failedID, cancelledID, decoyID, automationTaskID, decoyID, automationTaskID, cancelledID)
 }

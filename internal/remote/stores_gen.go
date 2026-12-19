@@ -374,7 +374,6 @@ var paramNames = map[string]map[string][]string{
 		"FindActiveTaskExecution":                           {"taskID", "excludeExecID"},
 		"FindActiveTaskThreadExecution":                     {"taskID", "excludeExecID"},
 		"FindLatestActiveChatExecution":                     {"projectID"},
-		"FindLatestActiveEmailChatExecution":                {"projectID", "sessionKey"},
 		"GetAPIChatStatusByID":                              {"id"},
 		"GetAgentUsageByProject":                            {"projectID", "bounds"},
 		"GetAnalyticsDashboard":                             {"filter"},
@@ -481,9 +480,11 @@ var paramNames = map[string]map[string][]string{
 		"AdoptUnrefreshableOpenAIConnectionIfPrincipalMatches": {"modelID", "sourceID", "expectedRevision", "principalHash"},
 		"AdvanceCustomOAuthRevision":                           {"id"},
 		"Create":                                               {"a"},
+		"CreateProviderConnection":                             {"cfg", "name"},
 		"Delete":                                               {"id"},
 		"DeleteBulk":                                           {"ids"},
 		"DeleteOAuthConnection":                                {"connectionID"},
+		"DeleteProviderConnection":                             {"id"},
 		"DisconnectLinkedOAuthConnection":                      {"modelID", "connectionID", "expectedRevision", "provider"},
 		"ExistsByID":                                           {"id"},
 		"GetByID":                                              {"id"},
@@ -491,6 +492,7 @@ var paramNames = map[string]map[string][]string{
 		"GetDefault":                                           {},
 		"GetDefaultID":                                         {},
 		"GetOAuthConnectionByID":                               {"id"},
+		"GetProviderConnection":                                {"id"},
 		"GetRuntimeSummary":                                    {"id", "name"},
 		"HasAny":                                               {},
 		"List":                                                 {},
@@ -501,6 +503,7 @@ var paramNames = map[string]map[string][]string{
 		"ListModelCardOptions":                                 {},
 		"ListOAuthConnections":                                 {"provider"},
 		"ListPickerOptions":                                    {},
+		"ListProviderConnections":                              {},
 		"ListRefreshableOAuth":                                 {},
 		"ListRuntimeSummaries":                                 {},
 		"ListTaskCreationSelectionOptions":                     {},
@@ -508,13 +511,21 @@ var paramNames = map[string]map[string][]string{
 		"ListVisionSelectionOptions":                           {},
 		"ListWorkerCapacities":                                 {},
 		"MarkLinkedOAuthConnectionNeedsReauthIfRevision":    {"modelID", "connectionID", "expectedRevision", "provider"},
+		"MarkManagedGuestRevoked":                           {"id", "revision", "token"},
 		"MarkOAuthNeedsReauthIfRevision":                    {"id", "expectedRevision", "provider"},
 		"MoveModelsToOAuthConnection":                       {"modelIDs", "connectionID"},
 		"OAuthConnectionSnapshots":                          {"provider"},
 		"OAuthProviderPresence":                             {},
 		"ReleaseOAuthRefreshLease":                          {"configID", "ownerToken"},
 		"RenameOAuthConnection":                             {"connectionID", "name"},
+		"RenameProviderConnection":                          {"id", "name"},
 		"ReplaceLinkedOAuthConnectionWithProfileIfRevision": {"modelID", "connectionID", "expectedRevision", "provider", "accessToken", "refreshToken", "expiresAt", "accountID", "displayName", "principalHash"},
+		"SaveProviderCatalog":                               {"id", "catalog", "source"},
+		"SaveProviderCatalogIfCurrent":                      {"id", "catalog", "source", "fingerprint"},
+		"SaveProviderSettings":                              {"id", "name", "anchor", "edits", "defaultID", "fingerprint"},
+		"SetDefault":                                        {"id"},
+		"SetProviderDiscoveryError":                         {"id", "message"},
+		"SetProviderDiscoveryErrorIfCurrent":                {"id", "message", "fingerprint"},
 		"TransferDefaultAndDelete":                          {"deleteID", "newDefaultID"},
 		"TryAcquireOAuthRefreshLease":                       {"configID", "ownerToken", "now", "leaseDuration"},
 		"Update":                                            {"a"},
@@ -645,25 +656,33 @@ var paramNames = map[string]map[string][]string{
 	},
 	"TaskPullRequests": {
 		"GetByTaskID":         {"taskID"},
+		"GetPendingHead":      {"taskID", "repoURL", "branch"},
 		"ListOpenByProjectID": {"projectID"},
+		"SavePendingHead":     {"taskID", "repoURL", "branch", "sha"},
 		"SetNeedsRepublish":   {"taskID", "needsRepublish"},
 		"Upsert":              {"pr"},
 	},
 	"Tasks": {
+		"AbortTaskMove":                                    {"taskID", "transferID"},
+		"AcknowledgeTaskMoveImport":                        {"taskID", "transferID"},
 		"ActivateAllBacklog":                               {"projectID"},
 		"ActivateAutomationChainedTask":                    {"parent", "child", "event"},
 		"ActiveMergeConflictOwner":                         {"projectID"},
 		"AdmitScheduledCalendarOccurrence":                 {"schedule", "now", "next"},
 		"ApplyModelEffort":                                 {"taskID", "agent"},
 		"ApplySwarmPlan":                                   {"commit"},
+		"BeginGitAction":                                   {"id", "executionID", "output", "tokens", "duration", "deferred"},
+		"BeginTaskMove":                                    {"taskID", "destination"},
 		"ClaimAutomationDispatch":                          {"dispatchID", "claimant"},
 		"ClaimQueuedAutomationDispatch":                    {"dispatchID"},
 		"ClaimReservedTaskForDispatch":                     {"id", "executionID"},
 		"ClaimTask":                                        {"id"},
 		"ClaimTaskForDispatch":                             {"id"},
+		"ClaimTaskMoveFollowup":                            {"taskID", "transferID"},
 		"ClearActiveMergeConflictOwner":                    {"taskID"},
 		"ClearWorktreeInfo":                                {"id"},
 		"CompleteExecutionSuccess":                         {"executionID", "output", "tokensUsed", "durationMs"},
+		"CompleteManagedGitRun":                            {"id", "executionID"},
 		"ConfirmAutomationChainedTaskAdmission":            {"projectID", "binding", "taskID"},
 		"CountBacklogByPriority":                           {"projectID"},
 		"CountByProjectAndCategory":                        {"projectID"},
@@ -683,14 +702,21 @@ var paramNames = map[string]map[string][]string{
 		"FindBlockedChildByParent":                         {"parentTaskID"},
 		"FindChainChildByParent":                           {"parentTaskID"},
 		"FindSwarmChildByRole":                             {"parentTaskID", "role"},
+		"FinishGitPublication":                             {"id", "run", "message"},
+		"FinishTaskMove":                                   {"taskID", "transferID", "target"},
+		"FinishTaskMoveImport":                             {"taskID", "transferID", "worktreePath", "branch"},
+		"GetBoardTaskForProject":                           {"projectID", "taskID"},
 		"GetByID":                                          {"id"},
 		"GetByIDForProject":                                {"projectID", "id"},
 		"GetByProjectAndTitle":                             {"projectID", "title"},
 		"GetDetailActionMetadata":                          {"id"},
+		"GetTaskChecklist":                                 {"taskID"},
 		"GetTaskForSwarmInspection":                        {"projectID", "taskID", "title"},
+		"GetTaskMove":                                      {"taskID"},
 		"GetThreadRenderMetadata":                          {"id"},
 		"HasNonTerminalDescendants":                        {"parentID"},
 		"HasPendingAutomationDispatch":                     {"taskID"},
+		"ImportTaskMove":                                   {"snapshot"},
 		"IsPageConversation":                               {"id"},
 		"ListActivePendingAdmissions":                      {},
 		"ListAutomationReusableTasks":                      {"projectID", "limit"},
@@ -711,6 +737,7 @@ var paramNames = map[string]map[string][]string{
 		"ListTasksForDiscovery":                            {"projectID", "filter"},
 		"ListWithSchedulesByProject":                       {"projectID"},
 		"ListWithWorktrees":                                {},
+		"MissingFromProject":                               {"projectID", "candidateID"},
 		"ModelEffort":                                      {"taskID", "agent"},
 		"ModelServiceTier":                                 {"taskID", "agent"},
 		"MoveCancelledToBacklogIfStillCancelled":           {"id"},
@@ -727,6 +754,8 @@ var paramNames = map[string]map[string][]string{
 		"ReserveCalendarPlanner":                           {"parentID", "makePlanner"},
 		"ResetOrphanedRunning":                             {},
 		"RestoreBoardState":                                {"task"},
+		"RetireTaskMove":                                   {"taskID", "transferID"},
+		"SaveTaskChecklist":                                {"taskID", "state"},
 		"SearchByTitle":                                    {"projectID", "titleQuery"},
 		"SetActiveMergeConflictOwner":                      {"projectID", "taskID"},
 		"SetModelEffort":                                   {"taskID", "agent", "effort"},
@@ -781,6 +810,7 @@ var paramNames = map[string]map[string][]string{
 		"ClaimQueuedForPageExecution":              {"inputID", "exec"},
 		"ClaimQueuedForTaskExecutionWithModel":     {"inputID", "exec", "expectedAgentID", "agent"},
 		"ClearProviderSteering":                    {"steeringIDs"},
+		"CloseWorkerSteering":                      {"runExecutionID"},
 		"CommitLocalSteering":                      {"commit"},
 		"ConvertQueuedToSteering":                  {"id", "runExecutionID", "expectedTurnID"},
 		"CreateQueued":                             {"input"},
@@ -845,6 +875,7 @@ var paramNames = map[string]map[string][]string{
 		"RotateSecret":                   {"id"},
 		"SetEndpointAgents":              {"endpointID", "agentIDs"},
 		"SetTaskAgentAssignments":        {"taskID", "agentIDs"},
+		"SetTaskAgentAssignmentsInTx":    {"tx", "taskID", "agentIDs"},
 		"Update":                         {"w"},
 	},
 	"Workers": {
@@ -2946,13 +2977,6 @@ func (s *ExecutionStore) FindLatestActiveChatExecution(ctx context.Context, a1 s
 	return s.local.FindLatestActiveChatExecution(ctx, a1)
 }
 
-func (s *ExecutionStore) FindLatestActiveEmailChatExecution(ctx context.Context, a1 string, a2 string) (r0 *models.Execution, r1 error) {
-	if s.r.Remote(ctx, "Executions", "FindLatestActiveEmailChatExecution", []any{a1, a2}, func() []any { r0, r1 = s.local.FindLatestActiveEmailChatExecution(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
-		return
-	}
-	return s.local.FindLatestActiveEmailChatExecution(ctx, a1, a2)
-}
-
 func (s *ExecutionStore) GetAPIChatStatusByID(ctx context.Context, a1 string) (r0 *models.Execution, r1 error) {
 	if s.r.Remote(ctx, "Executions", "GetAPIChatStatusByID", []any{a1}, func() []any { r0, r1 = s.local.GetAPIChatStatusByID(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
 		return
@@ -3682,6 +3706,13 @@ func (s *LLMConfigStore) Create(ctx context.Context, a1 *models.LLMConfig) (r0 e
 	return s.local.Create(ctx, a1)
 }
 
+func (s *LLMConfigStore) CreateProviderConnection(ctx context.Context, a1 *models.LLMConfig, a2 string) (r0 *models.ProviderConnection, r1 error) {
+	if s.r.Remote(ctx, "LLMConfigs", "CreateProviderConnection", []any{a1, a2}, func() []any { r0, r1 = s.local.CreateProviderConnection(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.CreateProviderConnection(ctx, a1, a2)
+}
+
 func (s *LLMConfigStore) Delete(ctx context.Context, a1 string) (r0 error) {
 	if s.r.Remote(ctx, "LLMConfigs", "Delete", []any{a1}, func() []any { r0 = s.local.Delete(ctx, a1); return []any{r0} }, &r0) {
 		return
@@ -3701,6 +3732,13 @@ func (s *LLMConfigStore) DeleteOAuthConnection(ctx context.Context, a1 string) (
 		return
 	}
 	return s.local.DeleteOAuthConnection(ctx, a1)
+}
+
+func (s *LLMConfigStore) DeleteProviderConnection(ctx context.Context, a1 string) (r0 error) {
+	if s.r.Remote(ctx, "LLMConfigs", "DeleteProviderConnection", []any{a1}, func() []any { r0 = s.local.DeleteProviderConnection(ctx, a1); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.DeleteProviderConnection(ctx, a1)
 }
 
 func (s *LLMConfigStore) DisconnectLinkedOAuthConnection(ctx context.Context, a1 string, a2 string, a3 int64, a4 models.LLMProvider) (r0 bool, r1 error) {
@@ -3753,6 +3791,13 @@ func (s *LLMConfigStore) GetOAuthConnectionByID(ctx context.Context, a1 string) 
 		return
 	}
 	return s.local.GetOAuthConnectionByID(ctx, a1)
+}
+
+func (s *LLMConfigStore) GetProviderConnection(ctx context.Context, a1 string) (r0 *models.ProviderConnection, r1 error) {
+	if s.r.Remote(ctx, "LLMConfigs", "GetProviderConnection", []any{a1}, func() []any { r0, r1 = s.local.GetProviderConnection(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.GetProviderConnection(ctx, a1)
 }
 
 func (s *LLMConfigStore) GetRuntimeSummary(ctx context.Context, a1 string, a2 string) (r0 *models.LLMConfig, r1 error) {
@@ -3825,6 +3870,13 @@ func (s *LLMConfigStore) ListPickerOptions(ctx context.Context) (r0 []models.LLM
 	return s.local.ListPickerOptions(ctx)
 }
 
+func (s *LLMConfigStore) ListProviderConnections(ctx context.Context) (r0 []models.ProviderConnection, r1 error) {
+	if s.r.Remote(ctx, "LLMConfigs", "ListProviderConnections", []any{}, func() []any { r0, r1 = s.local.ListProviderConnections(ctx); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.ListProviderConnections(ctx)
+}
+
 func (s *LLMConfigStore) ListRefreshableOAuth(ctx context.Context) (r0 []models.LLMConfig, r1 error) {
 	if s.r.Remote(ctx, "LLMConfigs", "ListRefreshableOAuth", []any{}, func() []any { r0, r1 = s.local.ListRefreshableOAuth(ctx); return []any{r0, r1} }, &r0, &r1) {
 		return
@@ -3877,6 +3929,13 @@ func (s *LLMConfigStore) MarkLinkedOAuthConnectionNeedsReauthIfRevision(ctx cont
 	return s.local.MarkLinkedOAuthConnectionNeedsReauthIfRevision(ctx, a1, a2, a3, a4)
 }
 
+func (s *LLMConfigStore) MarkManagedGuestRevoked(ctx context.Context, a1 string, a2 int64, a3 string) (r0 bool, r1 error) {
+	if s.r.Remote(ctx, "LLMConfigs", "MarkManagedGuestRevoked", []any{a1, a2, a3}, func() []any { r0, r1 = s.local.MarkManagedGuestRevoked(ctx, a1, a2, a3); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.MarkManagedGuestRevoked(ctx, a1, a2, a3)
+}
+
 func (s *LLMConfigStore) MarkOAuthNeedsReauthIfRevision(ctx context.Context, a1 string, a2 int64, a3 models.LLMProvider) (r0 bool, r1 error) {
 	if s.r.Remote(ctx, "LLMConfigs", "MarkOAuthNeedsReauthIfRevision", []any{a1, a2, a3}, func() []any { r0, r1 = s.local.MarkOAuthNeedsReauthIfRevision(ctx, a1, a2, a3); return []any{r0, r1} }, &r0, &r1) {
 		return
@@ -3919,6 +3978,13 @@ func (s *LLMConfigStore) RenameOAuthConnection(ctx context.Context, a1 string, a
 	return s.local.RenameOAuthConnection(ctx, a1, a2)
 }
 
+func (s *LLMConfigStore) RenameProviderConnection(ctx context.Context, a1 string, a2 string) (r0 error) {
+	if s.r.Remote(ctx, "LLMConfigs", "RenameProviderConnection", []any{a1, a2}, func() []any { r0 = s.local.RenameProviderConnection(ctx, a1, a2); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.RenameProviderConnection(ctx, a1, a2)
+}
+
 func (s *LLMConfigStore) ReplaceLinkedOAuthConnectionWithProfileIfRevision(ctx context.Context, a1 string, a2 string, a3 int64, a4 models.LLMProvider, a5 string, a6 string, a7 int64, a8 string, a9 string, a10 string) (r0 bool, r1 error) {
 	if s.r.Remote(ctx, "LLMConfigs", "ReplaceLinkedOAuthConnectionWithProfileIfRevision", []any{a1, a2, a3, a4, a5, a6, a7, a8, a9, a10}, func() []any {
 		r0, r1 = s.local.ReplaceLinkedOAuthConnectionWithProfileIfRevision(ctx, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10)
@@ -3927,6 +3993,48 @@ func (s *LLMConfigStore) ReplaceLinkedOAuthConnectionWithProfileIfRevision(ctx c
 		return
 	}
 	return s.local.ReplaceLinkedOAuthConnectionWithProfileIfRevision(ctx, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10)
+}
+
+func (s *LLMConfigStore) SaveProviderCatalog(ctx context.Context, a1 string, a2 []models.DiscoveredModel, a3 string) (r0 error) {
+	if s.r.Remote(ctx, "LLMConfigs", "SaveProviderCatalog", []any{a1, a2, a3}, func() []any { r0 = s.local.SaveProviderCatalog(ctx, a1, a2, a3); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.SaveProviderCatalog(ctx, a1, a2, a3)
+}
+
+func (s *LLMConfigStore) SaveProviderCatalogIfCurrent(ctx context.Context, a1 string, a2 []models.DiscoveredModel, a3 string, a4 string) (r0 error) {
+	if s.r.Remote(ctx, "LLMConfigs", "SaveProviderCatalogIfCurrent", []any{a1, a2, a3, a4}, func() []any { r0 = s.local.SaveProviderCatalogIfCurrent(ctx, a1, a2, a3, a4); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.SaveProviderCatalogIfCurrent(ctx, a1, a2, a3, a4)
+}
+
+func (s *LLMConfigStore) SaveProviderSettings(ctx context.Context, a1 string, a2 string, a3 *models.LLMConfig, a4 []models.ProviderModelSettings, a5 string, a6 string) (r0 error) {
+	if s.r.Remote(ctx, "LLMConfigs", "SaveProviderSettings", []any{a1, a2, a3, a4, a5, a6}, func() []any { r0 = s.local.SaveProviderSettings(ctx, a1, a2, a3, a4, a5, a6); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.SaveProviderSettings(ctx, a1, a2, a3, a4, a5, a6)
+}
+
+func (s *LLMConfigStore) SetDefault(ctx context.Context, a1 string) (r0 error) {
+	if s.r.Remote(ctx, "LLMConfigs", "SetDefault", []any{a1}, func() []any { r0 = s.local.SetDefault(ctx, a1); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.SetDefault(ctx, a1)
+}
+
+func (s *LLMConfigStore) SetProviderDiscoveryError(ctx context.Context, a1 string, a2 string) (r0 error) {
+	if s.r.Remote(ctx, "LLMConfigs", "SetProviderDiscoveryError", []any{a1, a2}, func() []any { r0 = s.local.SetProviderDiscoveryError(ctx, a1, a2); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.SetProviderDiscoveryError(ctx, a1, a2)
+}
+
+func (s *LLMConfigStore) SetProviderDiscoveryErrorIfCurrent(ctx context.Context, a1 string, a2 string, a3 string) (r0 error) {
+	if s.r.Remote(ctx, "LLMConfigs", "SetProviderDiscoveryErrorIfCurrent", []any{a1, a2, a3}, func() []any { r0 = s.local.SetProviderDiscoveryErrorIfCurrent(ctx, a1, a2, a3); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.SetProviderDiscoveryErrorIfCurrent(ctx, a1, a2, a3)
 }
 
 func (s *LLMConfigStore) TransferDefaultAndDelete(ctx context.Context, a1 string, a2 string) (r0 error) {
@@ -4777,11 +4885,25 @@ func (s *TaskPullRequestStore) GetByTaskID(ctx context.Context, a1 string) (r0 *
 	return s.local.GetByTaskID(ctx, a1)
 }
 
+func (s *TaskPullRequestStore) GetPendingHead(ctx context.Context, a1 string, a2 string, a3 string) (r0 string, r1 error) {
+	if s.r.Remote(ctx, "TaskPullRequests", "GetPendingHead", []any{a1, a2, a3}, func() []any { r0, r1 = s.local.GetPendingHead(ctx, a1, a2, a3); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.GetPendingHead(ctx, a1, a2, a3)
+}
+
 func (s *TaskPullRequestStore) ListOpenByProjectID(ctx context.Context, a1 string) (r0 []models.TaskPullRequest, r1 error) {
 	if s.r.Remote(ctx, "TaskPullRequests", "ListOpenByProjectID", []any{a1}, func() []any { r0, r1 = s.local.ListOpenByProjectID(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
 		return
 	}
 	return s.local.ListOpenByProjectID(ctx, a1)
+}
+
+func (s *TaskPullRequestStore) SavePendingHead(ctx context.Context, a1 string, a2 string, a3 string, a4 string) (r0 error) {
+	if s.r.Remote(ctx, "TaskPullRequests", "SavePendingHead", []any{a1, a2, a3, a4}, func() []any { r0 = s.local.SavePendingHead(ctx, a1, a2, a3, a4); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.SavePendingHead(ctx, a1, a2, a3, a4)
 }
 
 func (s *TaskPullRequestStore) SetNeedsRepublish(ctx context.Context, a1 string, a2 bool) (r0 error) {
@@ -4804,6 +4926,20 @@ type TaskStore struct {
 }
 
 func (s *TaskStore) Local() persistence.TaskStore { return s.local }
+
+func (s *TaskStore) AbortTaskMove(ctx context.Context, a1 string, a2 string) (r0 error) {
+	if s.r.Remote(ctx, "Tasks", "AbortTaskMove", []any{a1, a2}, func() []any { r0 = s.local.AbortTaskMove(ctx, a1, a2); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.AbortTaskMove(ctx, a1, a2)
+}
+
+func (s *TaskStore) AcknowledgeTaskMoveImport(ctx context.Context, a1 string, a2 string) (r0 error) {
+	if s.r.Remote(ctx, "Tasks", "AcknowledgeTaskMoveImport", []any{a1, a2}, func() []any { r0 = s.local.AcknowledgeTaskMoveImport(ctx, a1, a2); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.AcknowledgeTaskMoveImport(ctx, a1, a2)
+}
 
 func (s *TaskStore) ActivateAllBacklog(ctx context.Context, a1 string) (r0 int, r1 error) {
 	if s.r.Remote(ctx, "Tasks", "ActivateAllBacklog", []any{a1}, func() []any { r0, r1 = s.local.ActivateAllBacklog(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
@@ -4850,6 +4986,20 @@ func (s *TaskStore) ApplySwarmPlan(ctx context.Context, a1 persistence.SwarmPlan
 	return s.local.ApplySwarmPlan(ctx, a1)
 }
 
+func (s *TaskStore) BeginGitAction(ctx context.Context, a1 string, a2 string, a3 string, a4 int, a5 int64, a6 bool) (r0 error) {
+	if s.r.Remote(ctx, "Tasks", "BeginGitAction", []any{a1, a2, a3, a4, a5, a6}, func() []any { r0 = s.local.BeginGitAction(ctx, a1, a2, a3, a4, a5, a6); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.BeginGitAction(ctx, a1, a2, a3, a4, a5, a6)
+}
+
+func (s *TaskStore) BeginTaskMove(ctx context.Context, a1 string, a2 string) (r0 *models.TaskMove, r1 error) {
+	if s.r.Remote(ctx, "Tasks", "BeginTaskMove", []any{a1, a2}, func() []any { r0, r1 = s.local.BeginTaskMove(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.BeginTaskMove(ctx, a1, a2)
+}
+
 func (s *TaskStore) ClaimAutomationDispatch(ctx context.Context, a1 string, a2 string) (r0 *models.Execution, r1 error) {
 	if s.r.Remote(ctx, "Tasks", "ClaimAutomationDispatch", []any{a1, a2}, func() []any { r0, r1 = s.local.ClaimAutomationDispatch(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
 		return
@@ -4885,6 +5035,13 @@ func (s *TaskStore) ClaimTaskForDispatch(ctx context.Context, a1 string) (r0 *pe
 	return s.local.ClaimTaskForDispatch(ctx, a1)
 }
 
+func (s *TaskStore) ClaimTaskMoveFollowup(ctx context.Context, a1 string, a2 string) (r0 bool, r1 error) {
+	if s.r.Remote(ctx, "Tasks", "ClaimTaskMoveFollowup", []any{a1, a2}, func() []any { r0, r1 = s.local.ClaimTaskMoveFollowup(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.ClaimTaskMoveFollowup(ctx, a1, a2)
+}
+
 func (s *TaskStore) ClearActiveMergeConflictOwner(ctx context.Context, a1 string) (r0 error) {
 	if s.r.Remote(ctx, "Tasks", "ClearActiveMergeConflictOwner", []any{a1}, func() []any { r0 = s.local.ClearActiveMergeConflictOwner(ctx, a1); return []any{r0} }, &r0) {
 		return
@@ -4904,6 +5061,13 @@ func (s *TaskStore) CompleteExecutionSuccess(ctx context.Context, a1 string, a2 
 		return
 	}
 	return s.local.CompleteExecutionSuccess(ctx, a1, a2, a3, a4)
+}
+
+func (s *TaskStore) CompleteManagedGitRun(ctx context.Context, a1 string, a2 string) (r0 error) {
+	if s.r.Remote(ctx, "Tasks", "CompleteManagedGitRun", []any{a1, a2}, func() []any { r0 = s.local.CompleteManagedGitRun(ctx, a1, a2); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.CompleteManagedGitRun(ctx, a1, a2)
 }
 
 func (s *TaskStore) ConfirmAutomationChainedTaskAdmission(ctx context.Context, a1 string, a2 models.AutomationBinding, a3 string) (r0 bool, r1 error) {
@@ -5047,6 +5211,34 @@ func (s *TaskStore) FindSwarmChildByRole(ctx context.Context, a1 string, a2 mode
 	return s.local.FindSwarmChildByRole(ctx, a1, a2)
 }
 
+func (s *TaskStore) FinishGitPublication(ctx context.Context, a1 string, a2 string, a3 string) (r0 error) {
+	if s.r.Remote(ctx, "Tasks", "FinishGitPublication", []any{a1, a2, a3}, func() []any { r0 = s.local.FinishGitPublication(ctx, a1, a2, a3); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.FinishGitPublication(ctx, a1, a2, a3)
+}
+
+func (s *TaskStore) FinishTaskMove(ctx context.Context, a1 string, a2 string, a3 string) (r0 error) {
+	if s.r.Remote(ctx, "Tasks", "FinishTaskMove", []any{a1, a2, a3}, func() []any { r0 = s.local.FinishTaskMove(ctx, a1, a2, a3); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.FinishTaskMove(ctx, a1, a2, a3)
+}
+
+func (s *TaskStore) FinishTaskMoveImport(ctx context.Context, a1 string, a2 string, a3 string, a4 string) (r0 error) {
+	if s.r.Remote(ctx, "Tasks", "FinishTaskMoveImport", []any{a1, a2, a3, a4}, func() []any { r0 = s.local.FinishTaskMoveImport(ctx, a1, a2, a3, a4); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.FinishTaskMoveImport(ctx, a1, a2, a3, a4)
+}
+
+func (s *TaskStore) GetBoardTaskForProject(ctx context.Context, a1 string, a2 string) (r0 *models.Task, r1 error) {
+	if s.r.Remote(ctx, "Tasks", "GetBoardTaskForProject", []any{a1, a2}, func() []any { r0, r1 = s.local.GetBoardTaskForProject(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.GetBoardTaskForProject(ctx, a1, a2)
+}
+
 func (s *TaskStore) GetByID(ctx context.Context, a1 string) (r0 *models.Task, r1 error) {
 	if s.r.Remote(ctx, "Tasks", "GetByID", []any{a1}, func() []any { r0, r1 = s.local.GetByID(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
 		return
@@ -5075,11 +5267,25 @@ func (s *TaskStore) GetDetailActionMetadata(ctx context.Context, a1 string) (r0 
 	return s.local.GetDetailActionMetadata(ctx, a1)
 }
 
+func (s *TaskStore) GetTaskChecklist(ctx context.Context, a1 string) (r0 models.TaskChecklist, r1 error) {
+	if s.r.Remote(ctx, "Tasks", "GetTaskChecklist", []any{a1}, func() []any { r0, r1 = s.local.GetTaskChecklist(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.GetTaskChecklist(ctx, a1)
+}
+
 func (s *TaskStore) GetTaskForSwarmInspection(ctx context.Context, a1 string, a2 string, a3 string) (r0 *models.Task, r1 error) {
 	if s.r.Remote(ctx, "Tasks", "GetTaskForSwarmInspection", []any{a1, a2, a3}, func() []any { r0, r1 = s.local.GetTaskForSwarmInspection(ctx, a1, a2, a3); return []any{r0, r1} }, &r0, &r1) {
 		return
 	}
 	return s.local.GetTaskForSwarmInspection(ctx, a1, a2, a3)
+}
+
+func (s *TaskStore) GetTaskMove(ctx context.Context, a1 string) (r0 *models.TaskMove, r1 error) {
+	if s.r.Remote(ctx, "Tasks", "GetTaskMove", []any{a1}, func() []any { r0, r1 = s.local.GetTaskMove(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.GetTaskMove(ctx, a1)
 }
 
 func (s *TaskStore) GetThreadRenderMetadata(ctx context.Context, a1 string) (r0 *models.Task, r1 error) {
@@ -5101,6 +5307,13 @@ func (s *TaskStore) HasPendingAutomationDispatch(ctx context.Context, a1 string)
 		return
 	}
 	return s.local.HasPendingAutomationDispatch(ctx, a1)
+}
+
+func (s *TaskStore) ImportTaskMove(ctx context.Context, a1 models.TaskMoveSnapshot) (r0 *models.TaskMoveImport, r1 error) {
+	if s.r.Remote(ctx, "Tasks", "ImportTaskMove", []any{a1}, func() []any { r0, r1 = s.local.ImportTaskMove(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.ImportTaskMove(ctx, a1)
 }
 
 func (s *TaskStore) IsPageConversation(ctx context.Context, a1 string) (r0 bool, r1 error) {
@@ -5249,6 +5462,13 @@ func (s *TaskStore) ListWithWorktrees(ctx context.Context) (r0 []models.Task, r1
 	return s.local.ListWithWorktrees(ctx)
 }
 
+func (s *TaskStore) MissingFromProject(ctx context.Context, a1 string, a2 string) (r0 bool, r1 error) {
+	if s.r.Remote(ctx, "Tasks", "MissingFromProject", []any{a1, a2}, func() []any { r0, r1 = s.local.MissingFromProject(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.MissingFromProject(ctx, a1, a2)
+}
+
 func (s *TaskStore) ModelEffort(ctx context.Context, a1 string, a2 models.LLMConfig) (r0 string, r1 error) {
 	if s.r.Remote(ctx, "Tasks", "ModelEffort", []any{a1, a2}, func() []any { r0, r1 = s.local.ModelEffort(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
 		return
@@ -5360,6 +5580,20 @@ func (s *TaskStore) RestoreBoardState(ctx context.Context, a1 models.Task) (r0 e
 		return
 	}
 	return s.local.RestoreBoardState(ctx, a1)
+}
+
+func (s *TaskStore) RetireTaskMove(ctx context.Context, a1 string, a2 string) (r0 error) {
+	if s.r.Remote(ctx, "Tasks", "RetireTaskMove", []any{a1, a2}, func() []any { r0 = s.local.RetireTaskMove(ctx, a1, a2); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.RetireTaskMove(ctx, a1, a2)
+}
+
+func (s *TaskStore) SaveTaskChecklist(ctx context.Context, a1 string, a2 models.TaskChecklist) (r0 models.TaskChecklist, r1 bool, r2 error) {
+	if s.r.Remote(ctx, "Tasks", "SaveTaskChecklist", []any{a1, a2}, func() []any { r0, r1, r2 = s.local.SaveTaskChecklist(ctx, a1, a2); return []any{r0, r1, r2} }, &r0, &r1, &r2) {
+		return
+	}
+	return s.local.SaveTaskChecklist(ctx, a1, a2)
 }
 
 func (s *TaskStore) SearchByTitle(ctx context.Context, a1 string, a2 string) (r0 []models.Task, r1 error) {
@@ -5721,6 +5955,13 @@ func (s *ThreadInputStore) ClearProviderSteering(ctx context.Context, a1 []strin
 		return
 	}
 	return s.local.ClearProviderSteering(ctx, a1)
+}
+
+func (s *ThreadInputStore) CloseWorkerSteering(ctx context.Context, a1 string) (r0 []models.ThreadInput, r1 error) {
+	if s.r.Remote(ctx, "ThreadInputs", "CloseWorkerSteering", []any{a1}, func() []any { r0, r1 = s.local.CloseWorkerSteering(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.CloseWorkerSteering(ctx, a1)
 }
 
 func (s *ThreadInputStore) CommitLocalSteering(ctx context.Context, a1 persistence.LocalSteeringCommit) (r0 error) {
@@ -6152,6 +6393,14 @@ func (s *WebhookStore) SetTaskAgentAssignments(ctx context.Context, a1 string, a
 		return
 	}
 	return s.local.SetTaskAgentAssignments(ctx, a1, a2)
+}
+
+func (s *WebhookStore) SetTaskAgentAssignmentsInTx(ctx context.Context, a1 persistence.Tx, a2 string, a3 []string) (r0 error) {
+	if s.r.Refuse(ctx, "Webhooks", "SetTaskAgentAssignmentsInTx", []any{nil, a2, a3}) {
+		r0 = ErrUnsupported
+		return
+	}
+	return s.local.SetTaskAgentAssignmentsInTx(ctx, a1, a2, a3)
 }
 
 func (s *WebhookStore) Update(ctx context.Context, a1 *models.WebhookEndpoint) (r0 error) {

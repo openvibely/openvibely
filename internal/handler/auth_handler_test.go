@@ -387,6 +387,57 @@ func TestAuthMiddleware_AllowsAuthenticatedPassThrough(t *testing.T) {
 	}
 }
 
+func TestAuthLogin_ColonUsernameSessionAuthenticatesProtectedRequest(t *testing.T) {
+	h, e := authTestHandler(t)
+	h.SetAuthConfig(auth.Config{
+		Enabled:       true,
+		Username:      "ops:prod",
+		Password:      "secret",
+		SessionSecret: "test-signing-secret",
+		SessionTTL:    time.Hour,
+	})
+
+	form := url.Values{}
+	form.Set("username", "ops:prod")
+	form.Set("password", "secret")
+	form.Set("next", "")
+	loginReq := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(form.Encode()))
+	loginReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	loginRec := httptest.NewRecorder()
+	e.ServeHTTP(loginRec, loginReq)
+	if loginRec.Code != http.StatusFound {
+		t.Fatalf("expected login redirect 302, got %d", loginRec.Code)
+	}
+	var sessionCookie *http.Cookie
+	for _, c := range loginRec.Result().Cookies() {
+		if c.Name == auth.DefaultCookieName {
+			sessionCookie = c
+		}
+	}
+	if sessionCookie == nil {
+		t.Fatal("expected session cookie after login")
+	}
+
+	meReq := httptest.NewRequest(http.MethodGet, "/auth/me", nil)
+	meReq.AddCookie(sessionCookie)
+	meRec := httptest.NewRecorder()
+	e.ServeHTTP(meRec, meReq)
+	if meRec.Code != http.StatusOK {
+		t.Fatalf("expected authenticated /auth/me 200, got %d body=%s", meRec.Code, meRec.Body.String())
+	}
+	if !strings.Contains(meRec.Body.String(), `"authenticated":true`) || !strings.Contains(meRec.Body.String(), `"username":"ops:prod"`) {
+		t.Fatalf("expected authenticated ops:prod session, got %s", meRec.Body.String())
+	}
+
+	protectedReq := httptest.NewRequest(http.MethodGet, "/tasks", nil)
+	protectedReq.AddCookie(sessionCookie)
+	protectedRec := httptest.NewRecorder()
+	e.ServeHTTP(protectedRec, protectedReq)
+	if protectedRec.Code == http.StatusFound || protectedRec.Code == http.StatusUnauthorized {
+		t.Fatalf("expected colon-username session to reach protected route, got %d", protectedRec.Code)
+	}
+}
+
 func TestAuthMiddleware_PublicRouteExceptions(t *testing.T) {
 	_, e := authTestHandler(t)
 	allowed := []string{

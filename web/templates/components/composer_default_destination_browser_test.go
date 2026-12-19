@@ -20,7 +20,7 @@ func TestBrowserFunctional_ComposerLocalDefault(t *testing.T) {
 			var content bytes.Buffer
 			ctx := templateui.WithLocalComposerEnabled(context.Background(), enabled)
 			remote := remoteid.ID("0123456789abcdef", "project")
-			if err := ChatInputForm(ChatInputFormConfig{FormID: "default-form", InputID: "message", PostEndpoint: "/chat/send", TargetID: "messages", ProjectServerOnly: true, ProjectInputID: "destination", ProjectChoices: []models.Project{{ID: "local", Name: "Repo · This computer"}, {ID: remote, Name: "Remote"}}}).Render(ctx, &content); err != nil {
+			if err := ChatInputForm(ChatInputFormConfig{FormID: "default-form", InputID: "message", PostEndpoint: "/chat/send", TargetID: "messages", ProjectServerOnly: true, ProjectInputID: "destination", ProjectChoices: []models.Project{{ID: "local", Name: "Repo · Local"}, {ID: remote, Name: "Remote"}}}).Render(ctx, &content); err != nil {
 				t.Fatal(err)
 			}
 			composerParsed := make(chan struct{}, 1)
@@ -69,7 +69,7 @@ func TestBrowserFunctional_ComposerRemembersDestination(t *testing.T) {
 		if r.URL.Query().Get("chat") == "1" {
 			formID = "chat-form"
 		}
-		if err := ChatInputForm(ChatInputFormConfig{FormID: formID, InputID: "message", PostEndpoint: "/send", TargetID: "messages", ProjectServerOnly: true, DestinationScope: "shared-test", ProjectInputID: "destination", ProjectChoices: []models.Project{{ID: "local", Name: "Repo · This computer"}, {ID: remote, Name: "Remote"}}}).Render(context.Background(), &content); err != nil {
+		if err := ChatInputForm(ChatInputFormConfig{FormID: formID, InputID: "message", PostEndpoint: "/send", TargetID: "messages", ProjectServerOnly: true, DestinationScope: "shared-test", ProjectInputID: "destination", ProjectChoices: []models.Project{{ID: "local", Name: "Repo · Local"}, {ID: remote, Name: "Remote"}}}).Render(context.Background(), &content); err != nil {
 			t.Error(err)
 			return
 		}

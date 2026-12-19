@@ -1118,6 +1118,63 @@ func TestBrowserFunctional_AnalyticsContent_ImmediateNavigationAwayAbortsWorkInC
 	runReconnectChromeFixture(t, fixture)
 }
 
+func TestBrowserFunctional_AnalyticsUsageGroupingClearsIncompatiblePeriod(t *testing.T) {
+	var rendered bytes.Buffer
+	if err := AnalyticsContent(&models.Project{ID: "p", Name: "Project"}).Render(context.Background(), &rendered); err != nil {
+		t.Fatal(err)
+	}
+	fixture := `<main id="reconnect-result"></main><script>
+const initial='?project_id=p&view=usage&range=all&group_by=day&usage_period=2025-04-09&usage_model=combined';
+history.replaceState({},'',location.pathname+initial);
+window.Chart=function(){this.destroy=function(){};};
+const usageRequests=[];
+window.fetch=async function(url){
+  const request=new URL(url,location.href);
+  const params=request.searchParams;
+  if(request.pathname==='/api/analytics/usage'&&params.get('projection')==='local')usageRequests.push(params);
+  return {ok:true,json:async()=>({totals:{total_tokens:100},accounts:[],account_limits:[],configuration_breakdown:[],model_breakdown:[],usage_rate:[],usage_rate_by_model:[],evidence:[],models:[]})};
+};
+const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function waitFor(check,message){
+  for(let i=0;i<100;i++){if(check())return;await wait(20);}
+  throw new Error(message);
+}
+window.addEventListener('load',async function(){
+  const result=document.getElementById('reconnect-result');
+  const group=document.getElementById('groupBy');
+  const label=document.getElementById('usageEvidenceSelection');
+  const card=document.getElementById('usageEventEvidenceCard');
+  const last=()=>usageRequests.at(-1);
+  const change=async function(next){
+    const before=usageRequests.length;
+    group.value=next;
+    group.dispatchEvent(new Event('change'));
+    await waitFor(()=>usageRequests.length>before&&last().get('group_by')===next,'missing '+next+' request');
+  };
+  try{
+    await waitFor(()=>last()?.get('usage_period')==='2025-04-09'&&!card.classList.contains('hidden'),'valid day period was not restored');
+    await change('day');
+    if(last().get('usage_period')!=='2025-04-09')throw new Error('same grouping dropped a valid period');
+
+    await change('month');
+    const monthly=new URLSearchParams(location.search);
+    if(monthly.has('usage_period')||monthly.has('usage_model')||last().has('usage_period'))throw new Error('day period survived the month change');
+    if(monthly.get('project_id')!=='p'||monthly.get('range')!=='all')throw new Error('grouping changed project or range');
+    if(!label.classList.contains('hidden')||!card.classList.contains('hidden'))throw new Error('old period evidence stayed visible');
+
+    history.pushState({},'',location.pathname+initial+'&usage_provider=openai&usage_model_name=fixture');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    await waitFor(()=>group.value==='day'&&last()?.get('usage_period')==='2025-04-09','history did not restore valid day period');
+    await change('week');
+    if(last().has('usage_period')||last().get('usage_provider')!=='openai'||last().get('usage_model_name')!=='fixture')throw new Error('group change lost model evidence or retained day period');
+    if(label.classList.contains('hidden')||!label.textContent.includes('openai/fixture'))throw new Error('model-only selection label not refreshed');
+    result.dataset.testResult='pass';
+  }catch(e){result.dataset.testResult='fail';result.dataset.testError=e.message;}
+});
+</script>` + rendered.String()
+	runReconnectChromeFixture(t, fixture)
+}
+
 func TestBrowserFunctional_AnalyticsContent_DirectFilteredURLAppliesFirstRequestsInChrome(t *testing.T) {
 	project := &models.Project{ID: "project-1", Name: "Project One"}
 	var rendered bytes.Buffer

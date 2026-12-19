@@ -238,6 +238,12 @@ definitions:
         type: number
       extra_usage_used_usd:
         type: number
+      guest:
+        type: boolean
+      guest_provider_id:
+        type: string
+      guest_status:
+        type: string
       limits:
         items:
           $ref: '#/definitions/models.AccountLimitView'
@@ -1233,6 +1239,19 @@ definitions:
         type: string
       display_order:
         type: integer
+      git_auto_action:
+        enum:
+        - "off"
+        - merge
+        - create_pr
+        type: string
+      git_auto_error:
+        type: string
+      git_auto_trigger:
+        enum:
+        - completion
+        - goal_achieved
+        type: string
       goal_met:
         description: 'Derived: task''s persisted goal is achieved'
         type: boolean
@@ -1250,6 +1269,8 @@ definitions:
       merge_status:
         $ref: '#/definitions/models.MergeStatus'
       merge_target_branch:
+        type: string
+      model_selection:
         type: string
       parent_task_id:
         description: 'Optional: references parent task for chaining or swarm grouping'
@@ -2821,51 +2842,6 @@ paths:
       summary: PluginChatThreadPending
       tags:
       - plugin-pages
-  /api/plugin-pages/{instanceId}/chat/thread/prompts:
-    get:
-      parameters:
-      - description: Page instance ID
-        in: path
-        name: instanceId
-        required: true
-        type: string
-      - description: Project ID
-        in: query
-        name: project_id
-        type: string
-      - description: Navigation mode
-        enum:
-        - index
-        - window
-        - preview
-        - older
-        - newer
-        in: query
-        name: mode
-        type: string
-      - description: Prompt execution ID
-        in: query
-        name: anchor
-        type: string
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            additionalProperties: true
-            type: object
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/handler.ErrorResponse'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/handler.ErrorResponse'
-      summary: Get page conversation prompt navigation
-      tags:
-      - plugin-pages
   /api/plugin-pages/{instanceId}/chat/thread/queued/{inputId}/steer:
     post:
       parameters:
@@ -3300,6 +3276,26 @@ paths:
               type: string
             type: object
       summary: Start swarm planner
+      tags:
+      - tasks
+  /api/tasks/git-branches:
+    get:
+      parameters:
+      - description: Project ID
+        in: query
+        name: project_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Local branches
+          schema:
+            items:
+              type: string
+            type: array
+      summary: List local task target branches
       tags:
       - tasks
   /api/tasks/reference-catalog:

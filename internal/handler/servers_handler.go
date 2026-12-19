@@ -39,6 +39,10 @@ func (h *Handler) Servers(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	if c.QueryParam("connection-status") == "1" {
+		c.Response().Header().Set("Cache-Control", "no-store")
+		return c.JSON(http.StatusOK, pages.ServerConnectionStates(data.Servers))
+	}
 	if isHTMX(c) {
 		return render(c, http.StatusOK, pages.ServersContent(data))
 	}
@@ -120,6 +124,8 @@ func (h *Handler) requireServersAdmin(c echo.Context) error {
 // SaveServer connects enabled servers when a password is supplied or both
 // credential fields are empty. A username alone saves without connecting.
 func (h *Handler) SaveServer(c echo.Context) error {
+	h.savedServersMu.Lock()
+	defer h.savedServersMu.Unlock()
 	if err := h.requireServersAdmin(c); err != nil {
 		return err
 	}
@@ -157,6 +163,9 @@ func (h *Handler) SaveServer(c echo.Context) error {
 		index = len(servers) - 1
 	}
 	previous := servers[index]
+	if previous.AuthType == accountRemoteAuth {
+		return echo.NewHTTPError(http.StatusForbidden, "Hosted servers cannot be edited; use Disconnect or Reconnect.")
+	}
 	servers[index].Password = form.password
 	if _, provided := c.Request().PostForm["icon"]; provided {
 		servers[index].Icon = form.icon
@@ -187,6 +196,9 @@ func (h *Handler) SaveServer(c echo.Context) error {
 }
 
 func (h *Handler) connectServer(c echo.Context, server pages.SavedServer, password string) error {
+	if server.AuthType == accountRemoteAuth {
+		return h.connectManagedRemote(c.Request().Context(), server)
+	}
 	ctx := c.Request().Context()
 	session, err := h.remoteSessions.login(ctx, server, password)
 	if errors.Is(err, errRemoteHostedSSO) {
@@ -217,21 +229,73 @@ func (h *Handler) ConnectServer(c echo.Context) error {
 	if server == nil {
 		return echo.NewHTTPError(http.StatusNotFound, "server not found")
 	}
-	if !server.Enabled {
+	if server.AuthType == accountRemoteAuth {
+		// Serialize only the saved-state update. Network authentication must
+		// remain interruptible by a concurrent disconnect or server change.
+		err := func() error {
+			h.savedServersMu.Lock()
+			defer h.savedServersMu.Unlock()
+			ctx := c.Request().Context()
+			var err error
+			server, err = h.findSavedServer(ctx, c.Param("id"))
+			if err != nil {
+				return err
+			}
+			if server == nil {
+				return echo.NewHTTPError(http.StatusNotFound)
+			}
+			if server.AuthType != accountRemoteAuth || principalUserID(ctx) != server.AccountUserID {
+				return echo.NewHTTPError(http.StatusForbidden)
+			}
+			if server.Enabled {
+				return nil
+			}
+			servers, err := h.loadSavedServers(ctx)
+			if err != nil {
+				return err
+			}
+			for i := range servers {
+				if servers[i].ID == server.ID {
+					servers[i].Enabled = true
+				}
+			}
+			if err := h.storeSavedServers(ctx, servers); err != nil {
+				return err
+			}
+			server.Enabled = true
+			return nil
+		}()
+		if err != nil {
+			return err
+		}
+	} else if !server.Enabled {
 		return serverFormError(c, "This server is disabled.")
 	}
+
+	if server.Enabled {
+		if conn := h.remoteHub().Get(principalUserID(c.Request().Context()), server.ID); conn != nil && conn.Down() && conn.ReconnectNow() {
+			return h.renderServersList(c, http.StatusOK)
+		}
+	}
+
 	if server.Username != "" && c.FormValue("password") == "" {
 		return serverFormError(c, "Enter the password to sign in.")
 	}
 	if err := h.connectServer(c, *server, c.FormValue("password")); err != nil {
 		return serverFormError(c, "Sign-in failed: "+err.Error())
 	}
-	setHTMXToast(c, "Connected to "+server.Name, "completed")
+	message := "Connected to " + server.Name
+	if server.AuthType == accountRemoteAuth {
+		message = "Connecting to " + server.Name
+	}
+	setHTMXToast(c, message, "completed")
 	c.Response().Header().Set("HX-Trigger-After-Settle", `{"servers-saved":true}`)
 	return h.renderServersList(c, http.StatusOK)
 }
 
 func (h *Handler) DisconnectServer(c echo.Context) error {
+	h.savedServersMu.Lock()
+	defer h.savedServersMu.Unlock()
 	if err := h.requireServersSameOrigin(c); err != nil {
 		return err
 	}
@@ -244,6 +308,23 @@ func (h *Handler) DisconnectServer(c echo.Context) error {
 	if server == nil {
 		return echo.NewHTTPError(http.StatusNotFound, "server not found")
 	}
+	if server.AuthType == accountRemoteAuth {
+		if principalUserID(ctx) != server.AccountUserID {
+			return echo.NewHTTPError(http.StatusForbidden)
+		}
+		servers, err := h.loadSavedServers(ctx)
+		if err != nil {
+			return err
+		}
+		for i := range servers {
+			if servers[i].ID == id {
+				servers[i].Enabled = false
+			}
+		}
+		if err := h.storeSavedServers(ctx, servers); err != nil {
+			return err
+		}
+	}
 	if session := h.remoteSessions.get(principalUserID(ctx), id); session != nil {
 		go h.remoteSessions.logout(session)
 	}
@@ -252,6 +333,8 @@ func (h *Handler) DisconnectServer(c echo.Context) error {
 }
 
 func (h *Handler) DeleteServer(c echo.Context) error {
+	h.savedServersMu.Lock()
+	defer h.savedServersMu.Unlock()
 	if err := h.requireServersAdmin(c); err != nil {
 		return err
 	}
@@ -265,6 +348,9 @@ func (h *Handler) DeleteServer(c echo.Context) error {
 	found := false
 	for _, s := range servers {
 		if s.ID == id {
+			if s.AuthType == accountRemoteAuth {
+				return echo.NewHTTPError(http.StatusForbidden, "Hosted servers cannot be deleted; use Disconnect.")
+			}
 			found = true
 			continue
 		}

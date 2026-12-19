@@ -22,7 +22,7 @@ templ ServerWaitingContent(serverName string) {
 				var root = document.getElementById('server-waiting');
 				function reload() {
 					window.removeEventListener('openvibely-servers-changed', reload);
-					if (!document.body.contains(root)) return;
+					if (!document.body.contains(root) || root.closest('#settings-retained-workspace') || window.openVibelyNavigationSelectionURL?.()) return;
 					window.openVibelyNavigate(location.pathname + location.search + location.hash, 'false').catch(function() {});
 				}
 				window.addEventListener('openvibely-servers-changed', reload);
@@ -50,7 +50,7 @@ templ RepositoryWaitingContent() {
     function reload() {
      clearTimeout(timer);
      window.removeEventListener('openvibely-servers-changed', reload);
-     if (!document.body.contains(root)) return;
+     if (!document.body.contains(root) || root.closest('#settings-retained-workspace') || window.openVibelyNavigationSelectionURL?.()) return;
      window.openVibelyNavigate(location.pathname + location.search + location.hash, 'false').catch(function() {});
     }
     window.addEventListener('openvibely-servers-changed', reload);

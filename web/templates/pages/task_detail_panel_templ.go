@@ -12,7 +12,7 @@ import templruntime "github.com/a-h/templ/runtime"
 import "github.com/openvibely/openvibely/web/templates/components"
 
 // TaskDetailPanel keeps supporting information outside the permanent thread workspace.
-func TaskDetailPanel() templ.Component {
+func TaskDetailPanel(taskIDs ...string) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
@@ -30,6 +30,10 @@ func TaskDetailPanel() templ.Component {
 		ctx = templ.InitializeContext(ctx)
 		templ_7745c5c3_Var1 := templ.GetChildren(ctx)
 		ctx = templ.ClearChildren(ctx)
+		taskID := ""
+		if len(taskIDs) > 0 {
+			taskID = taskIDs[0]
+		}
 		templ_7745c5c3_Var2 := templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 			templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 			templ_7745c5c3_Buffer, templ_7745c5c3_IsBuffer := templruntime.GetBuffer(templ_7745c5c3_W)
@@ -42,11 +46,24 @@ func TaskDetailPanel() templ.Component {
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = components.InspectorTabs("inspector-tab-", "tab-", "Task details", []components.InspectorTab{{Key: "details", Label: "Details"}, {Key: "computer", Label: "Computer"}, {Key: "schedules", Label: "Schedule"}, {Key: "chaining", Label: "Chaining"}, {Key: "attachments", Label: "Files"}, {Key: "lifecycle", Label: "Lifecycle"}}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = components.InspectorTabs("inspector-tab-", "tab-", "Task details", []components.InspectorTab{{Key: "details", Label: "Details"}, {Key: "computer", Label: "Computer"}, {Key: "schedules", Label: "Schedule"}, {Key: "chaining", Label: "Chaining"}, {Key: "attachments", Label: "Files"}, {Key: "lifecycle", Label: "Lifecycle"}}, taskID).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<div id=\"task-inspector-body\" class=\"inspector-body flex flex-col\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<div id=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var3 string
+			templ_7745c5c3_Var3, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, taskID, "task-inspector-body")).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_panel.templ`, Line: 11, Col: 72}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var3)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "\" data-workspace-role=\"task-inspector-body\" class=\"inspector-body flex flex-col\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -54,17 +71,17 @@ func TaskDetailPanel() templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "</div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "</div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = components.SidePanel("task-details-panel", "task-panel-divider", "Task details").Render(templ.WithChildren(ctx, templ_7745c5c3_Var2), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = components.SidePanel(components.TaskPaneDOMID(ctx, taskID, "task-details-panel"), components.TaskPaneDOMID(ctx, taskID, "task-panel-divider"), "Task details").Render(templ.WithChildren(ctx, templ_7745c5c3_Var2), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "<style>\n  #task-details-panel .task-tag-row:hover { background:transparent; }\n  .task-tag-row [data-tag-badge] { display:inline-flex; align-items:center; justify-self:start; max-width:100%; gap:0; }\n  .task-tag-row [data-tag-badge].badge { padding-inline:8px 2px; height:auto; min-height:22px; border-radius:999px; }\n  .task-tag-row [data-detail-property=\"tag\"] { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; background:transparent; color:inherit; font:inherit; }\n  .task-tag-row [data-remove-tag]:not([hidden]) { width:20px; height:20px; display:grid; place-items:center; flex:none; padding:0; position:relative; color:inherit; }\n  .task-tag-row [data-remove-tag]:hover::before { content:\"\"; position:absolute; inset:2px; border-radius:50%; background:currentColor; opacity:.12; }\n\n        #inspector-tab-computer:not([data-computer-allowed]):not([data-computer-pending]) { display:none; }\n\t\t/* Prevent scroll-boundary gestures from bouncing the app shell independently\n\t\t   of the fixed inspector. The thread and panel retain their own scrolling. */\n\t\thtml:has(#task-detail-content), body:has(#task-detail-content), #main-content:has(#task-detail-content) { overscroll-behavior-y:none; }\n\t\t#task-detail-content > [data-page-header] > nav { flex-shrink:1; flex-wrap:nowrap; }\n\t\t#task-details-opener, #task-workspace-back { flex-shrink:0; }\n\t\t#task-workspace-back:not([hidden]) + #task-details-opener { margin-left:-4px; }\n\t\t#task-breadcrumb-changes { font-size:16px; line-height:22px; }\n\t\t#task-breadcrumb-toolbar button:focus-visible { outline:1px solid oklch(var(--bc) / .5); outline-offset:2px; border-radius:6px; }\n\t\t#task-breadcrumb-changes[hidden] { display:none; }\n\t\t#task-workspaces { display:flex; position:relative; flex:1; min-height:0; min-width:0; gap:12px; }\n\t\t#tab-chat, #tab-changes { order:0; flex:1; min-width:0; min-height:0; }\n\t\t/* Extend the independent scrollport into the page gutter, keeping\n\t\t   the gutter inside it so overlay scrollbars cannot cover controls. */\n\t\t#tab-changes { overflow:auto; margin-right:-24px; padding-right:24px; }\n\t\t#task-detail-content[data-inspector-docked=\"true\"] #tab-changes { margin-right:0; }\n\t\t/* Keep conversation prose comfortable to read. */\n\t\t#task-thread-messages .chat-markdown,\n\t\t#task-thread-messages .chat-bubble-user-msg .chat-bubble-inner > .whitespace-pre-wrap { font-size:.875rem; }\n\t\t/* Changes owns its scrollport; no page-padding offset is needed. */\n\t\t#tab-changes .diff-file-header { top:0; }\n\t\t\t#task-detail-content[data-inspector-overlay=\"true\"] #task-details-opener { position:fixed; top:var(--side-panel-top,0px); right:0; z-index:61; }\n\n\t\t#task-detail-actions { margin-bottom:max(0px, calc(var(--task-actions-bottom, 24px) - 12px)); }\n\t\t/* Keep gutters local to each tab, independent of active-tab visibility.\n\t\t   Existing Details owns a separate scrollport and applies its gutter there. */\n\t\t#task-inspector-body { padding-inline:0; overflow-x:hidden; }\n\t\t#task-inspector-body > .task-tab-panel { min-height:0; padding-inline:24px; }\n\t\t#task-inspector-body > .task-details-scroll-panel { padding-inline:0; }\n\t\t#task-detail-view, #task-detail-edit { min-width:0; padding-inline:24px; overflow-x:hidden; overflow-wrap:anywhere; }\n\t\t#tab-details { min-width:0; }\n\t\t#tab-details #task-detail-actions { margin-inline:24px; flex-wrap:wrap; }\n\n\t</style>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "<style>\n  :is(#task-details-panel,[id^=task-details-panel--]) .task-tag-row:hover { background:transparent; }\n  .task-tag-row [data-tag-badge] { display:inline-flex; align-items:center; justify-self:start; max-width:100%; gap:0; }\n  .task-tag-row [data-tag-badge].badge { padding-inline:8px 2px; height:auto; min-height:22px; border-radius:999px; }\n  .task-tag-row [data-detail-property=\"tag\"] { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; background:transparent; color:inherit; font:inherit; }\n  .task-tag-row [data-remove-tag]:not([hidden]) { width:20px; height:20px; display:grid; place-items:center; flex:none; padding:0; position:relative; color:inherit; }\n  .task-tag-row [data-remove-tag]:hover::before { content:\"\"; position:absolute; inset:2px; border-radius:50%; background:currentColor; opacity:.12; }\n\n        :is(#inspector-tab-computer,[id^=inspector-tab-computer--]):not([data-computer-allowed]):not([data-computer-pending]) { display:none; }\n\t\t/* Prevent scroll-boundary gestures from bouncing the app shell independently\n\t\t   of the fixed inspector. The thread and panel retain their own scrolling. */\n\t\thtml:has(:is(#task-detail-content,[id^=task-detail-content--])), body:has(:is(#task-detail-content,[id^=task-detail-content--])), #main-content:has(:is(#task-detail-content,[id^=task-detail-content--])) { overscroll-behavior-y:none; }\n\t\t:is(#task-detail-content,[id^=task-detail-content--]) > [data-page-header] > nav { flex-shrink:1; flex-wrap:nowrap; }\n\t\t:is(#task-details-opener,[id^=task-details-opener--]), :is(#task-workspace-back,[id^=task-workspace-back--]) { flex-shrink:0; }\n\t\t:is(#task-workspace-back,[id^=task-workspace-back--]):not([hidden]) + :is(#task-details-opener,[id^=task-details-opener--]) { margin-left:-4px; }\n\t\t:is(#task-breadcrumb-changes,[id^=task-breadcrumb-changes--]) { font-size:16px; line-height:22px; }\n\t\t:is(#task-breadcrumb-toolbar,[id^=task-breadcrumb-toolbar--]) button:focus-visible { outline:1px solid oklch(var(--bc) / .5); outline-offset:2px; border-radius:6px; }\n\t\t:is(#task-breadcrumb-changes,[id^=task-breadcrumb-changes--])[hidden] { display:none; }\n\t\t:is(#task-workspaces,[id^=task-workspaces--]) { display:flex; position:relative; flex:1; min-height:0; min-width:0; gap:12px; }\n\t\t:is(#tab-chat,[id^=tab-chat--]), :is(#tab-changes,[id^=tab-changes--]) { order:0; flex:1; min-width:0; min-height:0; }\n\t\t/* Extend the independent scrollport into the page gutter, keeping\n\t\t   the gutter inside it so overlay scrollbars cannot cover controls. */\n\t\t:is(#tab-changes,[id^=tab-changes--]) { overflow:auto; margin-right:-24px; padding-right:24px; }\n\t\t:is(#task-detail-content,[id^=task-detail-content--])[data-inspector-docked=\"true\"] :is(#tab-changes,[id^=tab-changes--]) { margin-right:0; }\n\t\t/* Keep conversation prose comfortable to read. */\n\t\t:is(#task-thread-messages,[data-thread-role=\"task-thread-messages\"]) .chat-markdown,\n\t\t:is(#task-thread-messages,[data-thread-role=\"task-thread-messages\"]) .chat-bubble-user-msg .chat-bubble-inner > .whitespace-pre-wrap { font-size:.875rem; }\n\t\t/* Changes owns its scrollport; no page-padding offset is needed. */\n\t\t:is(#tab-changes,[id^=tab-changes--]) .diff-file-header { top:0; }\n\t\t\t:is(#task-detail-content,[id^=task-detail-content--])[data-inspector-overlay=\"true\"] :is(#task-details-opener,[id^=task-details-opener--]) { position:fixed; top:var(--side-panel-top,0px); right:0; z-index:61; }\n\n\t\t:is(#task-detail-actions,[id^=task-detail-actions--]) { margin-bottom:max(0px, calc(var(--task-actions-bottom, 24px) - 12px)); }\n\t\t/* Keep gutters local to each tab, independent of active-tab visibility.\n\t\t   Existing Details owns a separate scrollport and applies its gutter there. */\n\t\t:is(#task-inspector-body,[id^=task-inspector-body--]) { padding-inline:0; overflow-x:hidden; }\n\t\t:is(#task-inspector-body,[id^=task-inspector-body--]) > .task-tab-panel { min-height:0; padding-inline:24px; }\n\t\t:is(#task-inspector-body,[id^=task-inspector-body--]) > .task-details-scroll-panel { padding-inline:0; }\n\t\t:is(#task-detail-view,[id^=task-detail-view--]), :is(#task-detail-edit,[id^=task-detail-edit--]) { min-width:0; padding-inline:24px; overflow-x:hidden; overflow-wrap:anywhere; }\n\t\t:is(#tab-details,[id^=tab-details--]) { min-width:0; }\n\t\t:is(#tab-details,[id^=tab-details--]) :is(#task-detail-actions,[id^=task-detail-actions--]) { margin-inline:24px; flex-wrap:wrap; }\n\n\t</style>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

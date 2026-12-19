@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -302,6 +304,30 @@ func TestBuildWebhookTaskTitleTruncatesAtUTF8Boundary(t *testing.T) {
 	}
 }
 
+func TestBuildWebhookTaskTitle_SpacedPlaceholdersAreResolved(t *testing.T) {
+	endpoint := &models.WebhookEndpoint{Name: "Ops", TitleTemplate: "{{ event_type }}: {{ summary }} ({{name}})"}
+	got := buildWebhookTaskTitle(endpoint, "alert", "CPU 100%")
+	want := "alert: CPU 100% (Ops)"
+	if got != want {
+		t.Fatalf("buildWebhookTaskTitle() = %q, want %q", got, want)
+	}
+	if strings.Contains(got, "{{") {
+		t.Fatalf("buildWebhookTaskTitle() left unresolved placeholder: %q", got)
+	}
+}
+
+func TestBuildWebhookTaskPrompt_SpacedPlaceholdersAreResolved(t *testing.T) {
+	endpoint := &models.WebhookEndpoint{Name: "Ops", PromptTemplate: "Handle this {{ event_type }} from {{ name }}: {{ summary }}"}
+	got := buildWebhookTaskPrompt(endpoint, "alert", "CPU 100%", "{}")
+	want := "Handle this alert from Ops: CPU 100%\n\n"
+	if !strings.HasPrefix(got, want) {
+		t.Fatalf("buildWebhookTaskPrompt() = %q, want prefix %q", got, want)
+	}
+	if strings.Contains(got, "{{") {
+		t.Fatalf("buildWebhookTaskPrompt() left unresolved placeholder: %q", got)
+	}
+}
+
 func TestWebhookInbound_LongUnicodeSummaryPreservesTaskTitleUTF8(t *testing.T) {
 	wtc := newWebhookTestContext(t)
 	project := wtc.CreateProject().WithName("WH Unicode Summary").Build()
@@ -373,6 +399,142 @@ func TestWebhookInbound_DuplicatePayloadCreatesSecondTask(t *testing.T) {
 	}
 	if tasks[0].Title == tasks[1].Title {
 		t.Fatalf("expected unique task titles, both were %q", tasks[0].Title)
+	}
+}
+
+func TestCreateWebhookTaskWithUniqueTitle_BeyondHundredCollisions(t *testing.T) {
+	wtc := newWebhookTestContext(t)
+	project := wtc.CreateProject().WithName("WH Title Exhaustion").Build()
+	ctx := context.Background()
+
+	const base = "Database unavailable"
+	existing := map[string]bool{base: true}
+	for i := 2; i <= 100; i++ {
+		existing[fmt.Sprintf("%s (%d)", base, i)] = true
+	}
+	for title := range existing {
+		if err := wtc.taskRepo.Create(ctx, &models.Task{
+			ProjectID: project.ID,
+			Title:     title,
+			Category:  models.CategoryActive,
+			Status:    models.StatusPending,
+			Priority:  2,
+		}); err != nil {
+			t.Fatalf("seed task %q: %v", title, err)
+		}
+	}
+
+	task := &models.Task{
+		ProjectID: project.ID,
+		Title:     base,
+		Category:  models.CategoryActive,
+		Status:    models.StatusPending,
+		Priority:  2,
+	}
+	agent := wtc.createAgent(t, "Title Collision Agent")
+	if err := wtc.handler.createWebhookTaskWithUniqueTitle(ctx, task, []string{agent.ID}); err != nil {
+		t.Fatalf("expected no error creating task beyond 100 title collisions, got: %v", err)
+	}
+	if existing[task.Title] {
+		t.Fatalf("expected a new unique title, got colliding title %q", task.Title)
+	}
+	if task.ID == "" {
+		t.Fatalf("expected created task to have an ID")
+	}
+	assignments, err := wtc.stores.Fixtures.TaskAgentAssignments(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(assignments) != 1 || assignments[0].AgentDefinitionID != agent.ID {
+		t.Fatalf("expected agent %s after title retries, got %+v", agent.ID, assignments)
+	}
+}
+
+// seedWebhookTitleCollisions creates 100 tasks occupying the base title and suffixes (2)-(100).
+func seedWebhookTitleCollisions(t *testing.T, wtc *webhookTestContext, projectID, base string) map[string]bool {
+	t.Helper()
+	existing := map[string]bool{base: true}
+	for i := 2; i <= 100; i++ {
+		existing[fmt.Sprintf("%s (%d)", base, i)] = true
+	}
+	for title := range existing {
+		if err := wtc.taskRepo.Create(context.Background(), &models.Task{
+			ProjectID: projectID,
+			Title:     title,
+			Category:  models.CategoryActive,
+			Status:    models.StatusPending,
+			Priority:  2,
+		}); err != nil {
+			t.Fatalf("seed task %q: %v", title, err)
+		}
+	}
+	return existing
+}
+
+func TestWebhookInbound_AcceptsEventBeyondHundredTitleCollisions(t *testing.T) {
+	wtc := newWebhookTestContext(t)
+	project := wtc.CreateProject().WithName("WH Inbound Exhaustion").Build()
+	const base = "Database unavailable"
+	existing := seedWebhookTitleCollisions(t, wtc, project.ID, base)
+
+	endpoint := &models.WebhookEndpoint{
+		ProjectID:       project.ID,
+		Name:            "monitor",
+		Enabled:         true,
+		DefaultPriority: 2,
+		TitleTemplate:   "{{summary}}",
+	}
+	if err := wtc.webhookRepo.Create(context.Background(), endpoint); err != nil {
+		t.Fatalf("create webhook endpoint: %v", err)
+	}
+
+	payload := fmt.Sprintf(`{"event_type":"alert.fired","summary":%q}`, base)
+	rec := wtc.jsonRequest("POST", "/webhooks/inbound/"+endpoint.PathToken, payload,
+		map[string]string{"X-Webhook-Secret": endpoint.Secret})
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("expected 202 for event beyond 100 title collisions, got %d; body=%s", rec.Code, rec.Body.String())
+	}
+
+	submitted := wtc.expectSubmittedTasks(t, 1)
+	if existing[submitted[0].Title] {
+		t.Fatalf("expected a distinct title, got colliding title %q", submitted[0].Title)
+	}
+}
+
+// failingTaskStore returns a fixed non-duplicate error from Create and counts calls.
+type failingTaskStore struct {
+	persistence.TaskStore
+	err   error
+	calls int
+}
+
+func (f *failingTaskStore) Create(ctx context.Context, task *models.Task) error {
+	f.calls++
+	return f.err
+}
+
+func TestCreateWebhookTaskWithUniqueTitle_NonDuplicateErrorReturnsImmediately(t *testing.T) {
+	wtc := newWebhookTestContext(t)
+	project := wtc.CreateProject().WithName("WH Non Duplicate Error").Build()
+	store := &failingTaskStore{TaskStore: wtc.handler.taskRepo, err: errors.New("disk I/O failure")}
+	wtc.handler.taskRepo = store
+
+	task := &models.Task{
+		ProjectID: project.ID,
+		Title:     "Database unavailable",
+		Category:  models.CategoryActive,
+		Status:    models.StatusPending,
+		Priority:  2,
+	}
+	err := wtc.handler.createWebhookTaskWithUniqueTitle(context.Background(), task, nil)
+	if !errors.Is(err, store.err) {
+		t.Fatalf("expected repository error to be returned, got %v", err)
+	}
+	if store.calls != 1 {
+		t.Fatalf("expected a single Create attempt for non-duplicate error, got %d", store.calls)
+	}
+	if task.Title != "Database unavailable" {
+		t.Fatalf("expected title to stay unchanged, got %q", task.Title)
 	}
 }
 

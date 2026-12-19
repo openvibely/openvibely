@@ -14,6 +14,9 @@ func ConversationEfforts(c LLMConfig) []string {
 		}
 		return caps.Reasoning.SupportedEfforts
 	}
+	if efforts, ok := c.DiscoveryEfforts(); ok {
+		return efforts
+	}
 	if spec, ok := LookupModel(c.Provider, c.Model); ok {
 		return spec.ReasoningEfforts
 	}

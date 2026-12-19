@@ -89,3 +89,23 @@ func ServeAsset(w http.ResponseWriter, r *http.Request) bool {
 	Handler().ServeHTTP(w, r)
 	return true
 }
+
+// InlineChatScript keeps standalone fragments synchronous on their first visit.
+// Use the same embedded bytes as the versioned document scripts.
+var chatScripts = sync.OnceValue(func() map[string]string {
+	scripts := make(map[string]string)
+	for _, name := range []string{"chat-composer.js", "chat-rendering.js", "chat-model-picker.js"} {
+		body, err := fs.ReadFile(dist, name)
+		if err != nil {
+			panic(err)
+		}
+		tag := "<script>"
+		if name == "chat-composer.js" {
+			tag = `<script type="text/javascript">`
+		}
+		scripts[name] = tag + string(body) + "</script>"
+	}
+	return scripts
+})
+
+func InlineChatScript(name string) string { return chatScripts()[name] }

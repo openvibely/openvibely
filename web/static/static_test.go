@@ -11,6 +11,7 @@ import (
 var layoutAssets = []string{
 	"app.css",
 	"permission-errors.js",
+	"page-navigation.js",
 	"model-provider-icons.js",
 	"chat-input-requests.js",
 	"conversation-renderer.js",

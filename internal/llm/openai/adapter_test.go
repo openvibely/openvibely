@@ -454,7 +454,7 @@ func TestReasoningEffortUsesModelDefaults(t *testing.T) {
 		{model: "gpt-6.1-sol", want: "low"},
 		{model: "gpt-6-sol", want: "medium"},
 		{model: "gpt-6-luna", want: "medium"},
-		{model: "gpt-5.6-sol", want: "medium"},
+		{model: "gpt-5.6-sol", want: "low"},
 		{model: "gpt-5.6-terra", want: "medium"},
 		{model: "gpt-6.1-terra", want: "low"},
 		{model: "gpt-5.6-luna", want: "medium"},
@@ -473,7 +473,7 @@ func TestReasoningEffortUsesModelDefaults(t *testing.T) {
 		{model: "unknown-model", value: "xhigh", want: "high"},
 		{model: "gpt-5.3-codex", value: "xhigh", want: "xhigh"},
 		{model: "gpt-5.6-sol", value: "none", want: "none"},
-		{model: "gpt-5.6-sol", value: "ultra", want: "medium"},
+		{model: "gpt-5.6-sol", value: "ultra", want: "low"},
 	} {
 		if got := reasoningEffort(tc.model, tc.value); got != tc.want {
 			t.Errorf("reasoningEffort(%q, %q) = %q, want %q", tc.model, tc.value, got, tc.want)

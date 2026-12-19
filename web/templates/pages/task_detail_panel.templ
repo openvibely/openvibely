@@ -3,54 +3,55 @@ package pages
 import "github.com/openvibely/openvibely/web/templates/components"
 
 // TaskDetailPanel keeps supporting information outside the permanent thread workspace.
-templ TaskDetailPanel() {
-	@components.SidePanel("task-details-panel", "task-panel-divider", "Task details") {
-        @components.InspectorTabs("inspector-tab-", "tab-", "Task details", []components.InspectorTab{{Key: "details", Label: "Details"}, {Key: "computer", Label: "Computer"}, {Key: "schedules", Label: "Schedule"}, {Key: "chaining", Label: "Chaining"}, {Key: "attachments", Label: "Files"}, {Key: "lifecycle", Label: "Lifecycle"}})
+templ TaskDetailPanel(taskIDs ...string) {
+ {{ taskID := ""; if len(taskIDs)>0 { taskID=taskIDs[0] } }}
+	@components.SidePanel(components.TaskPaneDOMID(ctx, taskID, "task-details-panel"), components.TaskPaneDOMID(ctx, taskID, "task-panel-divider"), "Task details") {
+        @components.InspectorTabs("inspector-tab-", "tab-", "Task details", []components.InspectorTab{{Key: "details", Label: "Details"}, {Key: "computer", Label: "Computer"}, {Key: "schedules", Label: "Schedule"}, {Key: "chaining", Label: "Chaining"}, {Key: "attachments", Label: "Files"}, {Key: "lifecycle", Label: "Lifecycle"}}, taskID)
 
-		<div id="task-inspector-body" class="inspector-body flex flex-col">
+		<div id={ components.TaskPaneDOMID(ctx, taskID, "task-inspector-body") } data-workspace-role="task-inspector-body" class="inspector-body flex flex-col">
 			{ children... }
 		</div>
 	}
 	<style>
-  #task-details-panel .task-tag-row:hover { background:transparent; }
+  :is(#task-details-panel,[id^=task-details-panel--]) .task-tag-row:hover { background:transparent; }
   .task-tag-row [data-tag-badge] { display:inline-flex; align-items:center; justify-self:start; max-width:100%; gap:0; }
   .task-tag-row [data-tag-badge].badge { padding-inline:8px 2px; height:auto; min-height:22px; border-radius:999px; }
   .task-tag-row [data-detail-property="tag"] { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; background:transparent; color:inherit; font:inherit; }
   .task-tag-row [data-remove-tag]:not([hidden]) { width:20px; height:20px; display:grid; place-items:center; flex:none; padding:0; position:relative; color:inherit; }
   .task-tag-row [data-remove-tag]:hover::before { content:""; position:absolute; inset:2px; border-radius:50%; background:currentColor; opacity:.12; }
 
-        #inspector-tab-computer:not([data-computer-allowed]):not([data-computer-pending]) { display:none; }
+        :is(#inspector-tab-computer,[id^=inspector-tab-computer--]):not([data-computer-allowed]):not([data-computer-pending]) { display:none; }
 		/* Prevent scroll-boundary gestures from bouncing the app shell independently
 		   of the fixed inspector. The thread and panel retain their own scrolling. */
-		html:has(#task-detail-content), body:has(#task-detail-content), #main-content:has(#task-detail-content) { overscroll-behavior-y:none; }
-		#task-detail-content > [data-page-header] > nav { flex-shrink:1; flex-wrap:nowrap; }
-		#task-details-opener, #task-workspace-back { flex-shrink:0; }
-		#task-workspace-back:not([hidden]) + #task-details-opener { margin-left:-4px; }
-		#task-breadcrumb-changes { font-size:16px; line-height:22px; }
-		#task-breadcrumb-toolbar button:focus-visible { outline:1px solid oklch(var(--bc) / .5); outline-offset:2px; border-radius:6px; }
-		#task-breadcrumb-changes[hidden] { display:none; }
-		#task-workspaces { display:flex; position:relative; flex:1; min-height:0; min-width:0; gap:12px; }
-		#tab-chat, #tab-changes { order:0; flex:1; min-width:0; min-height:0; }
+		html:has(:is(#task-detail-content,[id^=task-detail-content--])), body:has(:is(#task-detail-content,[id^=task-detail-content--])), #main-content:has(:is(#task-detail-content,[id^=task-detail-content--])) { overscroll-behavior-y:none; }
+		:is(#task-detail-content,[id^=task-detail-content--]) > [data-page-header] > nav { flex-shrink:1; flex-wrap:nowrap; }
+		:is(#task-details-opener,[id^=task-details-opener--]), :is(#task-workspace-back,[id^=task-workspace-back--]) { flex-shrink:0; }
+		:is(#task-workspace-back,[id^=task-workspace-back--]):not([hidden]) + :is(#task-details-opener,[id^=task-details-opener--]) { margin-left:-4px; }
+		:is(#task-breadcrumb-changes,[id^=task-breadcrumb-changes--]) { font-size:16px; line-height:22px; }
+		:is(#task-breadcrumb-toolbar,[id^=task-breadcrumb-toolbar--]) button:focus-visible { outline:1px solid oklch(var(--bc) / .5); outline-offset:2px; border-radius:6px; }
+		:is(#task-breadcrumb-changes,[id^=task-breadcrumb-changes--])[hidden] { display:none; }
+		:is(#task-workspaces,[id^=task-workspaces--]) { display:flex; position:relative; flex:1; min-height:0; min-width:0; gap:12px; }
+		:is(#tab-chat,[id^=tab-chat--]), :is(#tab-changes,[id^=tab-changes--]) { order:0; flex:1; min-width:0; min-height:0; }
 		/* Extend the independent scrollport into the page gutter, keeping
 		   the gutter inside it so overlay scrollbars cannot cover controls. */
-		#tab-changes { overflow:auto; margin-right:-24px; padding-right:24px; }
-		#task-detail-content[data-inspector-docked="true"] #tab-changes { margin-right:0; }
+		:is(#tab-changes,[id^=tab-changes--]) { overflow:auto; margin-right:-24px; padding-right:24px; }
+		:is(#task-detail-content,[id^=task-detail-content--])[data-inspector-docked="true"] :is(#tab-changes,[id^=tab-changes--]) { margin-right:0; }
 		/* Keep conversation prose comfortable to read. */
-		#task-thread-messages .chat-markdown,
-		#task-thread-messages .chat-bubble-user-msg .chat-bubble-inner > .whitespace-pre-wrap { font-size:.875rem; }
+		:is(#task-thread-messages,[data-thread-role="task-thread-messages"]) .chat-markdown,
+		:is(#task-thread-messages,[data-thread-role="task-thread-messages"]) .chat-bubble-user-msg .chat-bubble-inner > .whitespace-pre-wrap { font-size:.875rem; }
 		/* Changes owns its scrollport; no page-padding offset is needed. */
-		#tab-changes .diff-file-header { top:0; }
-			#task-detail-content[data-inspector-overlay="true"] #task-details-opener { position:fixed; top:var(--side-panel-top,0px); right:0; z-index:61; }
+		:is(#tab-changes,[id^=tab-changes--]) .diff-file-header { top:0; }
+			:is(#task-detail-content,[id^=task-detail-content--])[data-inspector-overlay="true"] :is(#task-details-opener,[id^=task-details-opener--]) { position:fixed; top:var(--side-panel-top,0px); right:0; z-index:61; }
 
-		#task-detail-actions { margin-bottom:max(0px, calc(var(--task-actions-bottom, 24px) - 12px)); }
+		:is(#task-detail-actions,[id^=task-detail-actions--]) { margin-bottom:max(0px, calc(var(--task-actions-bottom, 24px) - 12px)); }
 		/* Keep gutters local to each tab, independent of active-tab visibility.
 		   Existing Details owns a separate scrollport and applies its gutter there. */
-		#task-inspector-body { padding-inline:0; overflow-x:hidden; }
-		#task-inspector-body > .task-tab-panel { min-height:0; padding-inline:24px; }
-		#task-inspector-body > .task-details-scroll-panel { padding-inline:0; }
-		#task-detail-view, #task-detail-edit { min-width:0; padding-inline:24px; overflow-x:hidden; overflow-wrap:anywhere; }
-		#tab-details { min-width:0; }
-		#tab-details #task-detail-actions { margin-inline:24px; flex-wrap:wrap; }
+		:is(#task-inspector-body,[id^=task-inspector-body--]) { padding-inline:0; overflow-x:hidden; }
+		:is(#task-inspector-body,[id^=task-inspector-body--]) > .task-tab-panel { min-height:0; padding-inline:24px; }
+		:is(#task-inspector-body,[id^=task-inspector-body--]) > .task-details-scroll-panel { padding-inline:0; }
+		:is(#task-detail-view,[id^=task-detail-view--]), :is(#task-detail-edit,[id^=task-detail-edit--]) { min-width:0; padding-inline:24px; overflow-x:hidden; overflow-wrap:anywhere; }
+		:is(#tab-details,[id^=tab-details--]) { min-width:0; }
+		:is(#tab-details,[id^=tab-details--]) :is(#task-detail-actions,[id^=task-detail-actions--]) { margin-inline:24px; flex-wrap:wrap; }
 
 	</style>
 }

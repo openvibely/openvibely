@@ -1,0 +1,368 @@
+// Owns the lifetime of explicitly opened task views. Navigation supplies owner
+// references; this layer never derives ownership from the browsing project.
+(function () {
+    'use strict';
+    if (window.openVibelyTaskPaneHost) return;
+    const notifications = new Map();
+    const taskEvents = ['task_files_changed', 'task_deleted', 'task_board_updated', 'task_status_changed', 'task_category_changed', 'task_thread_execution_started', 'task_thread_execution_running', 'task_lifecycle_execution_changed', 'task_thread_input_applied', 'task_thread_input_queued', 'task_thread_input_steered', 'task_thread_input_edited', 'task_thread_input_cancelled', 'task_reviews_changed', 'task_chain_changed', 'task_schedule_changed', 'task_goal_updated', 'task_goal_paused', 'task_goal_resumed', 'task_goal_cleared', 'task_goal_evaluated', 'task_goal_followup_queued', 'skill_dependency_progress', 'skill_dependency_approval'];
+    const chatEvents = ['chat_new_message', 'chat_response_done', 'chat_turn_steered', 'chat_thread_input_applied', 'chat_thread_input_cancelled', 'chat_user_input_requested', 'chat_user_input_resolved', 'mixture_progress'];
+    const fileEvents = ['diff_snapshot', 'file_modified', 'file_deleted'];
+    const eventTypes = new Set([...taskEvents, ...chatEvents, ...fileEvents, 'task_merged']);
+    function executionQuestion(data, type) {
+        return !data.task_id && data.project_id && (type === 'chat_user_input_requested' || type === 'chat_user_input_resolved');
+    }
+    function matches(pane, data, type) {
+        if (data.project_id && data.project_id !== pane.ref.project_id) return false;
+        if (data.task_id) return data.task_id === pane.ref.task_id;
+        // Agent questions can identify only the project and execution.
+        if (!executionQuestion(data, type)) return false;
+        const exec = data.exec_id || data.input_request?.exec_id;
+        return !!exec && !!pane.element.querySelector('[data-execution-pair][data-exec-id="' + CSS.escape(exec) + '"]');
+    }
+    window.openVibelyTaskPaneHost = {
+        handlesLiveEvent(data, type) {
+            if (executionQuestion(data, type)) return Array.from(notifications.values()).some(pane => matches(pane, data, type));
+            const pane = notifications.get(data.task_id);
+            return !!pane && matches(pane, data, type) && eventTypes.has(type);
+        },
+        create(host) {
+            const panes = new Map();
+            let disposed = false, focusedTaskID = null, selection = null, viewStates = {};
+            host.setAttribute('data-task-pane-group', '');
+            host._taskPaneSelectionManaged = true;
+            host.style.cssText += ';position:relative;display:flex;height:100%;min-width:0';
+            const splitSizes = new WeakMap();
+            const divider = document.createElement('div');
+            divider.dataset.taskSplitDivider = '';
+            divider.tabIndex = 0;
+            divider.setAttribute('role', 'separator');
+            divider.setAttribute('aria-label', 'Resize conversations');
+            divider.setAttribute('aria-orientation', 'vertical');
+            // Keep the user's preferred ratio when Details or the window temporarily
+            // leaves less space. The host content box already excludes Details.
+            let preferredShare = 50;
+            function resizeSplit(percent) {
+                if (divider.parentNode !== host) return;
+                const left = divider.previousElementSibling, right = divider.nextElementSibling;
+                const available = left.getBoundingClientRect().width + right.getBoundingClientRect().width;
+                if (!available) return;
+                const minimum = Math.min(50, Math.max(25, 100 * 320 / available));
+                if (percent !== undefined && (minimum < 50 || percent === 50)) {
+                    preferredShare = Math.max(minimum, Math.min(100 - minimum, percent));
+                }
+                const share = Math.max(minimum, Math.min(100 - minimum, preferredShare));
+                splitSizes.set(left, {partner: right.dataset.taskPaneSlot, share: preferredShare});
+                left.style.flexGrow = share;
+                right.style.flexGrow = 100 - share;
+                divider.setAttribute('aria-valuemin', String(Math.round(minimum)));
+                divider.setAttribute('aria-valuemax', String(Math.round(100 - minimum)));
+                divider.setAttribute('aria-valuenow', String(Math.round(share)));
+            }
+            const splitObserver = new ResizeObserver(() => resizeSplit());
+            splitObserver.observe(host);
+            divider.addEventListener('pointerdown', event => {
+                if (event.button !== 0 || !event.isPrimary) return;
+                event.preventDefault();
+                divider.setPointerCapture(event.pointerId);
+                divider.dataset.resizing = 'true';
+            });
+            divider.addEventListener('pointermove', event => {
+                if (!divider.hasPointerCapture(event.pointerId)) return;
+                const left = divider.previousElementSibling.getBoundingClientRect();
+                const right = divider.nextElementSibling.getBoundingClientRect();
+                resizeSplit(100 * (event.clientX - left.left - divider.offsetWidth / 2) / (left.width + right.width));
+            });
+            divider.addEventListener('lostpointercapture', () => delete divider.dataset.resizing);
+            divider.addEventListener('dblclick', () => resizeSplit(50));
+            divider.addEventListener('keydown', event => {
+                if (event.altKey || event.ctrlKey || event.metaKey) return;
+                const share = Number(divider.getAttribute('aria-valuenow'));
+                const next = {ArrowLeft: share - 5, ArrowRight: share + 5, Home: 25, End: 75, Enter: 50}[event.key];
+                if (typeof next !== 'number') return;
+                event.preventDefault();
+                resizeSplit(next);
+            });
+            function onFocus(event) {
+                const root = event.detail?.root;
+                const pane = panes.get(root?.dataset.taskId);
+                if (!disposed && pane && !pane.element.hidden && pane.element.contains(root)) focusedTaskID = pane.ref.task_id;
+            }
+            // Keep pending loads in sync with user intent. Inspector toggles and
+            // view navigation also select a task, without firing focusin.
+            host.addEventListener('task-workspace-focus', onFocus);
+            host.addEventListener('task-pane-history', onFocus);
+            function setPaneHidden(pane, hidden) {
+                if (pane.element.hidden === hidden) return;
+                if (hidden) {
+                    window.clearTaskPanePreview?.(pane.element);
+                    // The next sidebar selection may destroy the entire host.
+                    // A hidden pane can no longer measure its visible rows.
+                    if (pane.loaded) window.saveTaskPanePreview?.(pane.element);
+                }
+                pane.element.hidden = hidden;
+                pane.element.querySelector('[data-task-pane]')?.dispatchEvent(new Event('task-pane-visibility'));
+            }
+            function stopNotifications(pane) {
+                if (notifications.get(pane.ref.task_id) === pane) notifications.delete(pane.ref.task_id);
+                pane.live?.close();
+                pane.live = null;
+            }
+            function startNotifications(pane) {
+                if (disposed || !pane.loaded || pane.element.hidden || pane.live) return;
+                const listeners = {task_timing: receive, task_inspector: receive, checklist(event) {
+                    // Snapshots belong to this subscription and may precede the lazy checklist script.
+                    const id = pane.ref.task_id;
+                    const snapshot = JSON.parse(event.data);
+                    customElements.whenDefined('ov-task-checklist').then(() => {
+                        if (notifications.get(id) === pane) window.ovTaskChecklist.receive(id, snapshot);
+                    });
+                }};
+                function receive(event) {
+                    if (disposed || pane.element.hidden || notifications.get(pane.ref.task_id) !== pane) return;
+                    let data;
+                    try { data = JSON.parse(event.data); } catch (_) { return; }
+                    const type = data?.type || event.type;
+                    if (!data || !matches(pane, data, type)) return;
+                    if (type === 'task_inspector') {
+                        if (!window.openVibelyTasks?.tasks.has(data.task_id)) {
+                            pane.element.querySelector('[data-task-pane]')?.dispatchEvent(new CustomEvent('task-pane-inspector', {detail: data}));
+                        }
+                        return;
+                    }
+                    if (type === 'task_timing') {
+                        pane.element.querySelector('[data-task-pane]')?.dispatchEvent(new CustomEvent('task-timing', {detail: data}));
+                        return;
+                    }
+                    data.type = type;
+                    const dispatch = name => window._tabVisibility.dispatchSSEEvent(name, data);
+                    // Share the sidebar's merge revision and duplicate checks.
+                    if (type === 'task_merged') {
+                        if (data.project_id === pane.ref.project_id) {
+                            document.dispatchEvent(new CustomEvent('openvibelyMerge', {detail: data}));
+                        }
+                        return;
+                    }
+                    if (taskEvents.includes(type)) dispatch('sse-task-event');
+                    else if (chatEvents.includes(type)) {
+                        dispatch('sse-chat-live-event');
+                        if (type === 'mixture_progress') dispatch('sse-task-event');
+                    } else if (fileEvents.includes(type)) dispatch('sse-file-change-event');
+                }
+                for (const type of eventTypes) listeners[type] = receive;
+                notifications.set(pane.ref.task_id, pane);
+                pane.live = window.openVibelyLive.live(pane.ref.project_id, pane.ref.task_id, {
+                    timing: true,
+                    taskPane: true,
+                    listeners,
+                    onopen() {
+                        if (!disposed && !pane.element.hidden && notifications.get(pane.ref.task_id) === pane) {
+                            // Opening a pane is not a page-wide reconnect. Notify only
+                            // its mounted workspace, including when a cached tab resumes.
+                            pane.element.querySelector('[data-task-pane]')?.dispatchEvent(new CustomEvent('task-pane-connected', {
+                                detail: {reconnected: true, task_id: pane.ref.task_id, project_id: pane.ref.project_id}
+                            }));
+                        }
+                    }
+                });
+            }
+            function clearPane(pane) {
+                window.clearTaskPanePreview?.(pane.element);
+                stopNotifications(pane);
+                pane.request?.abort();
+                // HTMX cleanup releases controllers, subscriptions and uploads
+                // before removing their DOM, including hidden cached panes.
+                window.htmx.swap(pane.element, '', {swapStyle: 'innerHTML', settleDelay: 0});
+            }
+            function cleanup(pane) {
+                clearPane(pane);
+                pane.element.remove();
+            }
+            async function load(pane, allowPreview = false) {
+                pane.request?.abort();
+                const request = new AbortController();
+                pane.request = request;
+                pane.pendingTitle = null;
+                pane.element.setAttribute('aria-busy', 'true');
+                const loading = document.createElement('div');
+                loading.className = 'task-pane-loading';
+                loading.setAttribute('role', 'status');
+                loading.setAttribute('aria-label', 'Loading conversation');
+                const preview = allowPreview && window.showTaskPanePreview?.(pane.element, pane.ref);
+                if (!preview) pane.element.replaceChildren(loading);
+                try {
+                    const url = new URL('/tasks/' + encodeURIComponent(pane.ref.task_id), location.origin);
+                    url.searchParams.set('project_id', pane.ref.project_id);
+                    url.searchParams.set('task_pane', '1');
+                    const response = await fetch(url, {signal: request.signal, headers: {'HX-Request': 'true', 'X-Task-Pane': '1'}, credentials: 'same-origin'});
+                    if (!response.ok) throw new Error('Conversation unavailable');
+                    // A saved tab may have moved before its first mount. This fetch
+                    // has no composer or HTMX afterRequest listener to follow it.
+                    const moved = response.headers.get('X-Task-Location');
+                    if (moved) {
+                        if (disposed || request.signal.aborted || !pane.element.isConnected) return;
+                        const target = /^\/tasks\/((?:r-[0-9a-f]{16}-)?[0-9a-f]{32})\?/.exec(moved)?.[1];
+                        const source = response.headers.get('X-Task-Location-Source');
+                        const project = response.headers.get('X-Task-Handoff-Project');
+                        if (source === pane.ref.task_id && project && target && target.slice(-32) === source.slice(-32) &&
+                            window.openVibelyTaskTabs?.moveTask(source, target, project)) return;
+                        throw new Error('Conversation move could not be verified');
+                    }
+                    const html = await response.text();
+                    if (preview) await preview.paint;
+                    if (disposed || request.signal.aborted || !pane.element.isConnected) return;
+                    const template = document.createElement('template');
+                    template.innerHTML = html;
+                    const root = template.content.querySelector('[data-task-pane][data-task-id]');
+                    if (!root || root.dataset.taskId !== pane.ref.task_id || root.dataset.projectId !== pane.ref.project_id) throw new Error('Conversation owner does not match');
+                    window.htmx.swap(pane.element, html, {swapStyle: 'innerHTML', settleDelay: 0});
+                    if (preview) preview.handoff();
+                    pane.loaded = true;
+                    startNotifications(pane);
+                    if (!pane.element.hidden && focusedTaskID === pane.ref.task_id) window.openVibelyTaskWorkspaces.activate(pane.element.querySelector('[data-task-workspace-root]'));
+                    const controller = window.openVibelyTaskWorkspaces.get(pane.element.querySelector('[data-task-workspace-root]'));
+                    // A rename received during the fetch supersedes the initial HTML.
+                    if (pane.pendingTitle) {
+                        controller?.applyTabTitle(pane.pendingTitle);
+                        pane.pendingTitle = null;
+                    }
+                    if (viewStates[pane.ref.task_id]) controller?.applyView(viewStates[pane.ref.task_id], focusedTaskID === pane.ref.task_id);
+                    window.openVibelyTaskWorkspaces.syncToggle(host);
+                    host.dispatchEvent(new CustomEvent('task-pane-loaded', {bubbles: true, detail: {task: pane.ref, root: pane.element.querySelector('[data-task-pane]')}}));
+                } catch (error) {
+                    if (disposed || request.signal.aborted || !pane.element.isConnected) return;
+                    if (preview) preview.discard();
+                    const message = document.createElement('p');
+                    message.className = 'text-sm p-6';
+                    message.setAttribute('role', 'alert');
+                    message.textContent = 'This conversation could not be loaded.';
+                    const retry = document.createElement('button');
+                    retry.className = 'btn btn-sm btn-ghost';
+                    retry.textContent = 'Retry';
+                    retry.addEventListener('click', () => load(pane));
+                    pane.element.replaceChildren(message, retry);
+                } finally {
+                    if (pane.request === request) pane.element.removeAttribute('aria-busy');
+                }
+            }
+            function destroy() {
+                if (disposed) return;
+                disposed = true;
+                host.removeEventListener('task-workspace-focus', onFocus);
+                host.removeEventListener('task-pane-history', onFocus);
+                document.removeEventListener('htmx:beforeCleanupElement', onCleanup);
+                for (const pane of panes.values()) cleanup(pane);
+                panes.clear();
+                splitObserver.disconnect();
+                divider.remove();
+                host.querySelector(':scope > [data-task-group-toggle]')?.remove();
+            }
+            function onCleanup(event) {
+                const element = event.detail?.elt;
+                if (element === host || element?.contains?.(host)) destroy();
+            }
+            document.addEventListener('htmx:beforeCleanupElement', onCleanup);
+            return {
+                applyTitles(titles) {
+                    for (const [id, title] of titles) {
+                        const pane = panes.get(id);
+                        if (!pane) continue;
+                        if (!pane.loaded) pane.pendingTitle = title;
+                        else window.taskWorkspaceFor(pane.element.querySelector('[data-task-workspace-root]'))?.applyTabTitle(title);
+                    }
+                },
+                handoff(taskID, ref, tab) {
+                    const pane = panes.get(taskID);
+                    if (disposed || !pane) return;
+                    panes.delete(taskID);
+                    if (pane.element.hidden) { cleanup(pane); return; }
+                    // Reuse the slot without hiding or reparenting its neighbor.
+                    clearPane(pane);
+                    const element = pane.element;
+                    element.dataset.taskPaneSlot = ref.task_id;
+                    const next = {element, ref: {...ref}, loaded: false};
+                    panes.set(ref.task_id, next);
+                    selection = JSON.stringify([tab.id, tab.tasks.map(item => item.task_id).sort()]);
+                    focusedTaskID = tab.focused_task_id || tab.tasks[0].task_id;
+                    viewStates = {...viewStates, [ref.task_id]: 'chat'};
+                    window.openVibelyTaskWorkspaces.syncToggle(host);
+                    load(next);
+                },
+                show(tab, views, restoreViews) {
+                    if (disposed || !tab?.tasks?.length || tab.tasks.length > 2) return false;
+                    // Validate all refs before changing any mounted view.
+                    if (new Set(tab.tasks.map(ref => ref.task_id)).size !== tab.tasks.length || tab.tasks.some(ref => !ref.task_id || !ref.project_id)) return false;
+                    const nextSelection = JSON.stringify([tab.id || null, tab.tasks.map(ref => ref.task_id).sort()]);
+                    const changedSelection = nextSelection !== selection;
+                    if (changedSelection || restoreViews) {
+                        window.openVibelyTaskWorkspaces.beginSelection(host);
+                        selection = nextSelection;
+                    }
+                    viewStates = views || {};
+                    focusedTaskID = tab.focused_task_id || tab.tasks[0].task_id;
+                    const visibleIDs = new Set(tab.tasks.map(ref => ref.task_id));
+                    for (const pane of panes.values()) {
+                        if (visibleIDs.has(pane.ref.task_id)) continue;
+                        stopNotifications(pane);
+                        setPaneHidden(pane, true);
+                    }
+                    const created = [];
+                    for (const ref of tab.tasks) {
+                        let pane = panes.get(ref.task_id);
+                        if (pane && pane.ref.project_id !== ref.project_id) {
+                            cleanup(pane);
+                            panes.delete(ref.task_id);
+                            pane = null;
+                        }
+                        if (!pane) {
+                            const element = document.createElement('div');
+                            element.className = 'task-pane-slot';
+                            element.style.cssText = 'flex:1;min-width:0;height:100%';
+                            element.dataset.taskPaneSlot = ref.task_id;
+                            pane = {element, ref: {...ref}, loaded: false};
+                            panes.set(ref.task_id, pane);
+                            host.append(element);
+                            created.push(pane);
+                        }
+                        setPaneHidden(pane, false);
+                        startNotifications(pane);
+                    }
+                    if (tab.tasks.length === 2) {
+                        // Reinserting a mounted pane resets its transcript scroll in WebKit.
+                        const left = panes.get(tab.tasks[0].task_id).element;
+                        const right = panes.get(tab.tasks[1].task_id).element;
+                        if (divider.nextElementSibling !== right) host.insertBefore(divider, right);
+                        if (left.nextElementSibling !== divider) host.insertBefore(left, divider);
+                        // Flex weights divide only the space remaining beside Details.
+                        const saved = splitSizes.get(left);
+                        preferredShare = saved?.partner === right.dataset.taskPaneSlot ? saved.share : 50;
+                        resizeSplit();
+                    } else {
+                        divider.remove();
+                        panes.get(tab.tasks[0].task_id).element.style.flexGrow = '1';
+                    }
+                    host.dataset.paneCount = String(tab.tasks.length);
+                    window.openVibelyTaskWorkspaces.layoutChanged(host);
+                    // Both slots and the divider must have their final widths before matching previews.
+                    for (const pane of created) load(pane, viewStates[pane.ref.task_id] === 'chat');
+                    const focused = panes.get(tab.focused_task_id || tab.tasks[0].task_id)?.element.querySelector('[data-task-workspace-root]');
+                    if (focused) window.openVibelyTaskWorkspaces.activate(focused);
+                    // Restore background views first; only the focused pane owns the shared panel.
+                    for (const ref of [...tab.tasks].sort((a,b) => Number(a.task_id === focusedTaskID) - Number(b.task_id === focusedTaskID))) {
+                        const root = panes.get(ref.task_id)?.element.querySelector('[data-task-workspace-root]');
+                        if (root && (changedSelection || restoreViews) && views?.[ref.task_id]) window.openVibelyTaskWorkspaces.get(root)?.applyView(views[ref.task_id], ref.task_id === focusedTaskID);
+                    }
+                    window.openVibelyTaskWorkspaces.syncToggle(host);
+                    return true;
+                },
+                retain(taskIDs) {
+                    const keep = new Set(taskIDs);
+                    for (const [id, pane] of panes) if (!keep.has(id)) {
+                        cleanup(pane);
+                        panes.delete(id);
+                    }
+                },
+                destroy
+            };
+        }
+    };
+})();

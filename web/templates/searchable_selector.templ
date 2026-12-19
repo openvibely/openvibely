@@ -44,7 +44,11 @@ templ SearchableSelector(config SearchableSelectorConfig) {
 							aria-autocomplete="list"
 							hx-get={ config.SearchURL }
 							hx-include="closest [data-breadcrumb-selector]"
-							hx-trigger="input changed delay:200ms, search"
+							if config.ID == "task-mention" {
+                                hx-trigger="input delay:200ms, search"
+                            } else {
+                                hx-trigger="input changed delay:200ms, search"
+                            }
 							hx-target={ "#" + config.ID + "-results" }
 							hx-swap="innerHTML"
 							hx-sync="this:replace"
@@ -88,13 +92,16 @@ templ SearchableSelector(config SearchableSelectorConfig) {
 	@searchableSelectorScript()
 }
 
+var searchableSelectorScriptOnce = templ.NewOnceHandle()
+
 templ searchableSelectorScript() {
  <style>
  [data-searchable-selector-trigger][data-selector-return-focus] { outline: none !important; }
  </style>
+	@searchableSelectorScriptOnce.Once() {
 	<script>
 		(function() {
-			var controllerVersion = 33;
+			var controllerVersion = 34;
 			var previousController = window.openVibelySearchableSelectorController;
 			document.querySelectorAll('[data-searchable-selector-search]').forEach(function(input) { input.type = 'text'; });
 			document.querySelectorAll('[data-project-selector-clear]').forEach(function(control) { control.remove(); });
@@ -144,18 +151,19 @@ templ searchableSelectorScript() {
 			function position(root) {
 				var state = nodes(root), dialog = state.dialog, button = state.button;
 				if (!dialog || !dialog.open || !button) return;
-				var margin = 8, gap = 4, trigger = button.getBoundingClientRect();
+				var margin = 8, gap = 4, trigger = (root.mentionAnchor || button).getBoundingClientRect();
 				var caret = button.querySelector('[data-searchable-selector-caret]');
 				var pointerAnchor = root && root.hasAttribute('data-searchable-selector-pointer-x-anchor') ? Number(root.__openVibelySearchableSelectorAnchorX) : NaN;
 				var anchorLeft = isFinite(pointerAnchor) ? pointerAnchor : (root.hasAttribute('data-searchable-selector-left-anchor') ? trigger.left : (caret ? caret.getBoundingClientRect().left : trigger.right));
 				dialog.style.maxHeight = '';
+                if (root.hasAttribute('data-searchable-selector-match-width')) dialog.style.width = Math.min(trigger.width, window.innerWidth - margin * 2) + 'px';
 				var width = dialog.offsetWidth, height = dialog.offsetHeight;
 				var left = Math.max(margin, Math.min(anchorLeft, window.innerWidth - width - margin));
 				var belowTop = trigger.bottom + gap, below = window.innerHeight - belowTop - margin, above = trigger.top - gap - margin;
 				var top = belowTop, available = below;
-				var openAbove = below < Math.min(height, 160) && above > below;
+				var openAbove = !!root.mentionAnchor || below < Math.min(height, 160) && above > below;
 				if (openAbove) {
-					available = above;
+					available = root.mentionAnchor ? Math.min(above, 304) : above; // Search, group labels and about six tasks.
 					top = Math.max(margin, trigger.top - gap - Math.min(height, available));
 				}
 				dialog.style.left = left + 'px';
@@ -191,7 +199,6 @@ templ searchableSelectorScript() {
 				options(root).forEach(function(option) {
 					var current = option.getAttribute('data-searchable-selector-id') === value;
 					option.setAttribute('aria-selected', current ? 'true' : 'false');
-					var marker = option.querySelector('[data-searchable-selector-current]'); if (marker) marker.textContent = current ? '✓' : '';
 					if (current) name = option.getAttribute('data-searchable-selector-name') || '';
 				});
 				var label = root.querySelector('[data-searchable-selector-current-label]'); if (label && name) label.textContent = name;
@@ -244,7 +251,7 @@ templ searchableSelectorScript() {
             }
             listen(document, 'htmx:configRequest', function(event) {
                 var detail = event.detail, root = rootFor(detail && detail.elt);
-                if (!root || !root.hasAttribute('data-breadcrumb-selector') || detail.verb !== 'get') return;
+                if (!root || root.mentionAnchor || !root.hasAttribute('data-breadcrumb-selector') || detail.verb !== 'get') return;
                 var url = workspaceURL(root, detail.path);
                 detail.path = url.pathname + url.search;
                 if (detail.parameters) delete detail.parameters.project_id;
@@ -380,9 +387,17 @@ templ searchableSelectorScript() {
                 if (event.defaultPrevented || event.isComposing || event.repeat || event.altKey || event.code !== 'KeyK') return;
                 var command = apple ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
                 if (!command) return;
-                var button = event.shiftKey ? document.getElementById('project-selector-trigger') : Array.from(document.querySelectorAll('[data-breadcrumb-selector-button]')).find(function(el) { return el.getClientRects().length > 0; });
+                var activeDialog = document.querySelector('dialog[open]');
+                var button;
+                if (event.shiftKey) {
+                    button = document.getElementById('project-selector-trigger');
+                } else {
+                    var scope = rootFor(activeDialog) || event.target.closest?.('[data-task-workspace-root]') ||
+                        window.openVibelyTaskWorkspaces?.current()?.root || document;
+                    button = Array.from(scope.querySelectorAll('[data-breadcrumb-selector-button]')).find(function(el) { return el.getClientRects().length > 0; });
+                }
                 if (!button || button.disabled || !button.getClientRects().length) return;
-                var root = rootFor(button), state = nodes(root), activeDialog = document.querySelector('dialog[open]');
+                var root = rootFor(button), state = nodes(root);
                 if (!state.dialog || (activeDialog && activeDialog !== state.dialog)) return;
                 event.preventDefault();
                 root.__selectorKeyboard = true;
@@ -398,7 +413,7 @@ templ searchableSelectorScript() {
 				if (!state.dialog || !state.dialog.open) return;
 				var list = visibleOptions(root);
                 var index = list.indexOf(root.__selectorActive);
-                if (event.key === 'Enter' || (event.key === ' ' && event.target !== state.search)) {
+                if ((root.mentionAnchor && event.key === 'Tab') || event.key === 'Enter' || (event.key === ' ' && event.target !== state.search)) {
                     event.preventDefault();
                     if (list.length && (index >= 0 || !root.hasAttribute('data-searchable-selector-no-default-highlight'))) (list[index < 0 ? 0 : index]).click();
                     return;
@@ -406,7 +421,9 @@ templ searchableSelectorScript() {
                 if (list.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
                     event.preventDefault();
                     index = index < 0 ? (event.key === 'ArrowDown' ? 0 : list.length - 1) : (index + (event.key === 'ArrowDown' ? 1 : list.length - 1)) % list.length;
-                    highlight(root, list[index]); list[index].focus();
+                    highlight(root, list[index]);
+                    if (root.mentionAnchor) window.openVibelyScrollIntoPanel?.(list[index]);
+                    else list[index].focus();
                 }
 			});
             // A modal dialog makes its trigger inert. Track pointer geometry so
@@ -477,9 +494,19 @@ templ searchableSelectorScript() {
 			window.openVibelySearchableSelector = { sync: syncLocal, filter: applyLocalFilter, position: position, close: close };
 		})();
 	</script>
+	}
 }
 
 // SearchableSelectorCreateIcon keeps button and link actions aligned.
 templ SearchableSelectorCreateIcon() {
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+}
+
+// One shared dialog outside the composer forms keeps search fields out of submissions.
+templ TaskMentionPicker() {
+    <div id="task-mention-picker" data-searchable-selector data-breadcrumb-selector data-searchable-selector-left-anchor data-searchable-selector-match-width>
+            <button type="button" hidden data-searchable-selector-trigger aria-label="Mention task"></button>
+            <input type="hidden" name="project_id"/>
+            @SearchableSelector(SearchableSelectorConfig{ID: "task-mention", Kind: "Task", SearchURL: "/breadcrumb-selectors/tasks"})
+        </div>
 }

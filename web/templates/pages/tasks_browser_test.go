@@ -730,12 +730,21 @@ window.addEventListener('DOMContentLoaded', function() {
     if (activate) fail('Backlog menu still contains Activate All');
     var execute = menu.querySelector('[data-kanban-action="run"]');
     if (!execute) fail('Backlog menu is missing Run');
+    const fetchRun = window.fetch;
+    window.fetch = async function(url, options) {
+      const response = await fetchRun(url, options);
+      if (String(url).includes('/run?')) {
+        window.dispatchEvent(new CustomEvent('sse-task-event', {detail: {type: 'task_board_updated', project_id: document.getElementById('tasks-page').dataset.projectId}}));
+      }
+      return response;
+    };
     execute.click();
     await waitFor(function() {
       var pending = document.getElementById('task-bulk-pending');
       var failed = document.getElementById('task-bulk-failed');
       return pending && failed && pending.closest('.category-drop-zone[data-category="active"]') && failed.closest('.category-drop-zone[data-category="active"]') && !document.querySelector('.category-drop-zone[data-category="backlog"] #task-bulk-pending');
     }, 'authoritative board refresh');
+    await new Promise(resolve => setTimeout(resolve, 200));
     if (confirmationCalls.length !== 0) fail('Execute All opened a confirmation dialog');
     await report('pass', '');
   })().catch(function(error) { report('fail', String(error && error.stack || error)); });
@@ -824,10 +833,17 @@ window.addEventListener('DOMContentLoaded', function() {
 	requestMu.Lock()
 	defer requestMu.Unlock()
 	var executeRequests []string
+	downloads := 0
 	for _, request := range requestLog {
+		if strings.HasPrefix(request, "GET /tasks?") && strings.HasSuffix(request, " HX=true") {
+			downloads++
+		}
 		if strings.Contains(request, "/run?project_id=") {
 			executeRequests = append(executeRequests, request)
 		}
+	}
+	if downloads != 1 {
+		t.Fatalf("expected one coalesced board refresh, got %d: %v", downloads, requestLog)
 	}
 	if len(executeRequests) != 2 {
 		t.Fatalf("expected two Run requests, got %d: %v", len(executeRequests), executeRequests)
@@ -1727,7 +1743,11 @@ func TestBrowserFunctional_TaskCardMergeMenuDirectActionNon2xxRetryAndCardRefres
 			handleTaskSelect({currentTarget:card,target:card,metaKey:true,ctrlKey:false,preventDefault:function(){},stopPropagation:function(){}});
 			if(!card.classList.contains('task-selected'))fail('card selection was not established');
 			var trigger=card.querySelector('[data-task-card-menu-trigger]'),menu=card.querySelector('[data-kanban-menu-content]'),dropdown=menu.closest('[data-kanban-menu-key]'),nativeOpenWrites=0,nativePositioningWrites=0;new MutationObserver(function(records){records.forEach(function(record){if(record.attributeName==='data-kanban-menu-open')nativeOpenWrites++;if(record.attributeName==='data-kanban-menu-positioning')nativePositioningWrites++})}).observe(dropdown,{attributes:true,attributeFilter:['data-kanban-menu-open','data-kanban-menu-positioning']});
-			trigger.scrollIntoView({block:'center',inline:'center'});await frame();var menuHTML=menu.innerHTML,triggerRect=trigger.getBoundingClientRect(),triggerX=triggerRect.left+triggerRect.width/2,triggerY=triggerRect.top+triggerRect.height/2,triggerHit=document.elementFromPoint(triggerX,triggerY);if(!trigger.contains(triggerHit)&&trigger!==triggerHit)fail('kebab trigger is not hit-testable at its center: '+(triggerHit&&triggerHit.outerHTML||'none')+' rect='+JSON.stringify({left:triggerRect.left,top:triggerRect.top,right:triggerRect.right,bottom:triggerRect.bottom}));
+			// Selection and font layout can still move the trigger between native press and release.
+			await document.fonts.ready;
+			await frame();
+			await Promise.allSettled(document.getAnimations().filter(a=>isFinite(a.effect.getComputedTiming().endTime)).map(a=>a.finished));
+			trigger.scrollIntoView({block:'center',inline:'center',behavior:'instant'});await frame();var menuHTML=menu.innerHTML,triggerRect=trigger.getBoundingClientRect(),triggerX=triggerRect.left+triggerRect.width/2,triggerY=triggerRect.top+triggerRect.height/2,triggerHit=document.elementFromPoint(triggerX,triggerY);if(!trigger.contains(triggerHit)&&trigger!==triggerHit)fail('kebab trigger is not hit-testable at its center: '+(triggerHit&&triggerHit.outerHTML||'none')+' rect='+JSON.stringify({left:triggerRect.left,top:triggerRect.top,right:triggerRect.right,bottom:triggerRect.bottom}));
 			trigger.addEventListener('mousedown',function(){setTimeout(function(){if(dropdown.getAttribute('data-kanban-menu-open')==='true'||dropdown.getAttribute('data-kanban-menu-positioning')==='true')fail('held native mousedown opened the kebab before click');report('release-ready','')},150)},{once:true});await report('trigger-ready',JSON.stringify({x:triggerX,y:triggerY}));await waitFor(function(){return document.activeElement===trigger&&dropdown.getAttribute('data-kanban-menu-open')==='true'&&dropdown.getAttribute('data-kanban-menu-positioning')==='true'&&getComputedStyle(menu).visibility==='hidden'},'browser-generated kebab activation during hidden positioning');await new Promise(function(resolve){setTimeout(resolve,0)});if(nativeOpenWrites!==1||nativePositioningWrites!==1)fail('one native kebab click restarted menu opening: openWrites='+nativeOpenWrites+' positioningWrites='+nativePositioningWrites);await report('tab-ready','');await waitFor(function(){return nativeTabObserved},'browser-generated Tab dispatch');if(document.activeElement!==trigger)fail('native Tab transferred focus before menu geometry stabilized');if(dropdown.getAttribute('data-kanban-menu-positioning')!=='true'||getComputedStyle(menu).visibility!=='hidden')fail('native Tab revealed menu before geometry stabilized');releasePositionFrames();var firstKeyboardVisibleRect=null;for(var keyboardRevealFrame=0;keyboardRevealFrame<12&&!firstKeyboardVisibleRect;keyboardRevealFrame++){if(dropdown.getAttribute('data-kanban-menu-positioning')!=='true'&&getComputedStyle(menu).visibility!=='hidden'){var keyboardVisibleRect=menu.getBoundingClientRect();firstKeyboardVisibleRect={left:keyboardVisibleRect.left,top:keyboardVisibleRect.top,right:keyboardVisibleRect.right,bottom:keyboardVisibleRect.bottom};break}await new Promise(function(resolve){nativeRequestAnimationFrame(resolve)})}if(!firstKeyboardVisibleRect)fail('native Tab did not reveal menu after stable geometry');if(!menu.contains(document.activeElement)||document.activeElement===menu)fail('native Tab did not transfer focus after stable geometry');if(dropdown.getAttribute('data-kanban-menu-open')!=='true')fail('native Tab closed the first-open menu');await frame();var menuRectBefore=menu.getBoundingClientRect();if(Math.abs(firstKeyboardVisibleRect.left-menuRectBefore.left)>1||Math.abs(firstKeyboardVisibleRect.top-menuRectBefore.top)>1||Math.abs(firstKeyboardVisibleRect.right-menuRectBefore.right)>1||Math.abs(firstKeyboardVisibleRect.bottom-menuRectBefore.bottom)>1)fail('native Tab first-visible menu jumped from '+JSON.stringify(firstKeyboardVisibleRect)+' to '+JSON.stringify({left:menuRectBefore.left,top:menuRectBefore.top,right:menuRectBefore.right,bottom:menuRectBefore.bottom}));var menuWidth=menuRectBefore.width,menuHeight=menuRectBefore.height;
 			if(menu.innerHTML!==menuHTML)fail('opening the kebab changed its pre-rendered contents');
 			if(menuWidth<190)fail('kebab was too narrow: '+menuWidth);

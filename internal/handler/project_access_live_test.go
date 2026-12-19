@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -60,6 +61,19 @@ func TestProjectAccessWebSocketRevokesOnlyDeniedSubscription(t *testing.T) {
 		}
 	}
 	next("", "ready")
+	task := createTask(t, tc.handler, project.ID, "Protected task", func(tk *models.Task) { tk.Category = models.CategoryBacklog })
+	require.NoError(t, wsjson.Write(ctx, conn, liveCommand{Op: "ui", ID: "ui-1", Mode: "property", TaskID: task.ID, ProjectID: project.ID, Fields: url.Values{"field": {"priority"}, "value": {"4"}}}))
+	for {
+		var frame liveFrame
+		require.NoError(t, wsjson.Read(ctx, conn, &frame))
+		if frame.ID != "ui-1" {
+			continue
+		}
+		require.Equal(t, "ui_result", frame.Event)
+		require.Equal(t, float64(403), frame.Data.(map[string]any)["status"], "%+v", frame)
+		break
+	}
+
 	require.NoError(t, wsjson.Write(ctx, conn, liveCommand{Op: "live", ID: "private", ProjectID: project.ID}))
 	next("private", "subscribed")
 	require.NoError(t, wsjson.Write(ctx, conn, liveCommand{Op: "live", ID: "shared", ProjectID: "default"}))
@@ -251,4 +265,55 @@ func TestDisabledUserLiveConnectionCloses(t *testing.T) {
 	for wsjson.Read(ctx, conn, &frame) == nil {
 	}
 	require.NoError(t, ctx.Err(), "disabled account should close immediately")
+}
+
+func TestPromptRequestCannotExpandLiveVisibility(t *testing.T) {
+	tc, e := organizationTestApp(t, true)
+	h := tc.handler
+	h.broadcaster = events.NewBroadcaster()
+	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	project := &models.Project{Name: "Private prompt scope"}
+	require.NoError(t, tc.stores.Projects.Create(ctx, project))
+	policy, err := tc.stores.ProjectAccess.Get(ctx, project.ID)
+	require.NoError(t, err)
+	policy.Visibility = "private"
+	require.NoError(t, tc.stores.ProjectAccess.Update(ctx, models.BootstrapUserID, *policy))
+	invite, err := h.organizationSvc.Invite(ctx, models.BootstrapUserID, "member")
+	require.NoError(t, err)
+	user, err := h.organizationSvc.Accept(ctx, invite, "prompt-reader", "long-prompt-password", "")
+	require.NoError(t, err)
+	public := &models.Project{Name: "Visible prompt scope"}
+	require.NoError(t, tc.stores.Projects.Create(ctx, public))
+	ownerCtx := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	require.NoError(t, h.projectAccessSvc.SetMember(ownerCtx, public.ID, user.UserID, "viewer"))
+	token, err := h.organizationSvc.NewSession(ctx, user.UserID, time.Hour)
+	require.NoError(t, err)
+	server := httptest.NewServer(e)
+	defer server.Close()
+	conn, _, err := websocket.Dial(ctx, strings.Replace(server.URL, "http", "ws", 1)+"/events/ws", &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {server.URL}, "Cookie": {auth.DefaultCookieName + "=" + token}}})
+	require.NoError(t, err)
+	defer conn.CloseNow()
+	read := func(id string) liveFrame {
+		t.Helper()
+		for {
+			var f liveFrame
+			require.NoError(t, wsjson.Read(ctx, conn, &f))
+			if f.ID == id {
+				return f
+			}
+		}
+	}
+	read("")
+	require.NoError(t, wsjson.Write(ctx, conn, liveCommand{Op: "live", ID: "all", ProjectID: models.AllProjectsID}))
+	require.Equal(t, "subscribed", read("all").Event)
+	require.NoError(t, wsjson.Write(ctx, conn, liveCommand{Op: "prompt_navigation", ID: "denied", ProjectID: project.ID, Mode: "index"}))
+	require.Equal(t, "error", read("denied").Event)
+	h.broadcaster.Publish(events.TaskEvent{Type: events.TaskStatusChanged, ProjectID: project.ID, TaskID: "secret"})
+	h.broadcaster.Publish(events.TaskEvent{Type: events.TaskStatusChanged, ProjectID: public.ID, TaskID: "visible"})
+	frame := read("all")
+	data, ok := frame.Data.(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "visible", data["task_id"], "denied read must not authorize unrelated notifications")
 }

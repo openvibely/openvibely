@@ -18,6 +18,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/openvibely/openvibely/internal/testutil/nativehost"
+	"github.com/openvibely/openvibely/web/static"
 	"github.com/openvibely/openvibely/web/templates/layout"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -57,6 +58,9 @@ func TestChatActionsInNativeWailsWebView(t *testing.T) {
 	var stateMu sync.Mutex
 	historyRequests := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
 		switch r.URL.Path {
 		case "/htmx-2.0.11.min.js":
 			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
@@ -182,7 +186,7 @@ func runNativeWailsHelper() error {
 }
 
 func nativeChatDocument(style, navigation, chat, runner string) string {
-	return `<!doctype html><html lang="en" data-theme="dark" data-openvibely-runtime="desktop"><head><meta charset="utf-8"><script src="/htmx-2.0.11.min.js"></script><script>` + navigation + `</script>` + style + `<style>
+	return `<!doctype html><html lang="en" data-theme="dark" data-openvibely-runtime="desktop"><head><meta charset="utf-8"><script src="/htmx-2.0.11.min.js"></script><script src="/static/page-navigation.js"></script><script>` + navigation + `</script>` + style + `<style>
 html, body, #main-content { height: 100%; margin: 0; }
 .dropdown-content { display: none; visibility: hidden; opacity: 0; pointer-events: none; }
 .dropdown:focus-within > .dropdown-content, .dropdown.dropdown-open > .dropdown-content { display: block; }

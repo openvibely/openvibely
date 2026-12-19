@@ -83,10 +83,10 @@ var actModelAccount = defineAction("model.account", func(h *Handler, ctx context
 	case "status":
 		return cfg.HasValidOAuthToken(), nil
 	case "disconnect":
-		if cfg.OAuthConnectionID == "" || cfg.AuthMethod != models.AuthMethodOAuth || (cfg.Provider != models.ProviderOpenAI && cfg.Provider != models.ProviderAnthropic) {
+		if cfg.OAuthConnectionID == "" || cfg.AuthMethod != models.AuthMethodOAuth || !cfg.SupportsSharedOAuth() {
 			return false, statusErr(http.StatusBadRequest, "model does not use a shared OAuth account")
 		}
-		ok, err := h.llmConfigRepo.DisconnectLinkedOAuthConnection(ctx, cfg.ID, cfg.OAuthConnectionID, cfg.OAuthConfigRevision, cfg.Provider)
+		ok, err := h.disconnectAccount(ctx, cfg)
 		if err != nil {
 			return false, err
 		}
@@ -94,11 +94,10 @@ var actModelAccount = defineAction("model.account", func(h *Handler, ctx context
 			return false, statusErr(http.StatusConflict, "OAuth account changed; reload and try again")
 		}
 	case "default":
-		if !models.BuiltInModelSupportedForAuth(cfg.Provider, cfg.Model, cfg.AuthMethod) {
+		if !cfg.SupportedForConnection() {
 			return false, statusErr(http.StatusBadRequest, "Select a supported model")
 		}
-		cfg.IsDefault = true
-		if err := h.llmConfigRepo.Update(ctx, cfg); err != nil {
+		if err := h.llmConfigRepo.SetDefault(ctx, cfg.ID); err != nil {
 			return false, err
 		}
 	case "delete":
@@ -112,7 +111,7 @@ var actModelAccount = defineAction("model.account", func(h *Handler, ctx context
 			if err != nil {
 				return false, err
 			}
-			if replacement == nil || replacement.ID == cfg.ID || !models.BuiltInModelSupportedForAuth(replacement.Provider, replacement.Model, replacement.AuthMethod) {
+			if replacement == nil || replacement.ID == cfg.ID || !replacement.SupportedForConnection() {
 				return false, statusErr(http.StatusBadRequest, "Invalid new default model selection")
 			}
 			if err := h.llmConfigRepo.TransferDefaultAndDelete(ctx, cfg.ID, replacement.ID); err != nil {

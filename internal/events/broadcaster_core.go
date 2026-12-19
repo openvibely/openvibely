@@ -128,16 +128,16 @@ func (b *broadcaster[T, S]) Publish(event T) {
 // Unsubscribe cannot close a channel until all in-flight sends have completed.
 func (b *broadcaster[T, S]) PublishScoped(scope string, event T) {
 	b.mu.RLock()
-	globalSnapshot := b.scopedSnapshots[""]
-	scopedSnapshot := b.scopedSnapshots[scope]
-
-	deliveryAttempts := len(globalSnapshot)
+	b.deliverLocked(b.scopedSnapshots[""], event)
 	if scope != "" {
-		deliveryAttempts += len(scopedSnapshot)
+		b.deliverLocked(b.scopedSnapshots[scope], event)
 	}
-	b.deliveryAttempts.Add(uint64(deliveryAttempts))
+	b.mu.RUnlock()
+}
 
-	for _, entry := range globalSnapshot {
+func (b *broadcaster[T, S]) deliverLocked(snapshot []broadcasterEntry[T, S], event T) {
+	b.deliveryAttempts.Add(uint64(len(snapshot)))
+	for _, entry := range snapshot {
 		if !entry.guard.closed && (entry.accept == nil || entry.accept(event)) {
 			select {
 			case entry.ch <- event:
@@ -150,22 +150,6 @@ func (b *broadcaster[T, S]) PublishScoped(scope string, event T) {
 			}
 		}
 	}
-	if scope != "" {
-		for _, entry := range scopedSnapshot {
-			if !entry.guard.closed && (entry.accept == nil || entry.accept(event)) {
-				select {
-				case entry.ch <- event:
-				default:
-					// Keep one loss notification pending until the subscriber handles it.
-					select {
-					case entry.guard.missed <- struct{}{}:
-					default:
-					}
-				}
-			}
-		}
-	}
-	b.mu.RUnlock()
 }
 
 // DeliveryAttempts returns the total number of subscriber delivery attempts.

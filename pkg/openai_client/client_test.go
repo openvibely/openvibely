@@ -604,7 +604,7 @@ func TestBuildResponsesLiteWebsocketPayload_ModelDefaultsAndHostedTools(t *testi
 		{model: "gpt-6-astra", effort: "medium"},
 		{model: "gpt-6.1-sol", effort: "low"},
 		{model: "gpt-6.1-terra", effort: "low"},
-		{model: "gpt-5.6-sol", effort: "medium"},
+		{model: "gpt-5.6-sol", effort: "low"},
 		{model: "gpt-5.6-terra", effort: "medium"},
 		{model: "gpt-5.6-luna", effort: "medium"},
 	} {

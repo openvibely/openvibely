@@ -15,6 +15,7 @@ import (
 )
 
 const (
+	uiPreferenceWorkspaceTabsKey     = "ui.workspace_tabs"
 	uiPreferenceThemeKey             = "ui.theme"
 	uiPreferenceSidebarCollapsedKey  = "ui.sidebar_collapsed"
 	uiPreferenceDiffViewKey          = "ui.diff_view"
@@ -26,12 +27,16 @@ func (h *Handler) uiPreferences(ctx context.Context) layout.UIPreferences {
 	if h == nil || h.settingsRepo == nil {
 		return layout.UIPreferences{}
 	}
-	values, err := h.settingsRepo.GetMany(ctx, []string{uiPreferenceThemeKey, uiPreferenceSidebarCollapsedKey, uiPreferencePinnedProjectIDsKey, "ui.project_locations"})
+	values, err := h.settingsRepo.GetMany(ctx, []string{uiPreferenceThemeKey, uiPreferenceSidebarCollapsedKey, uiPreferencePinnedProjectIDsKey, uiPreferenceWorkspaceTabsKey, "ui.project_locations"})
 	if err != nil {
 		applog.Debugf("[handler] failed to load desktop UI preferences: %v", err)
 		return layout.UIPreferences{}
 	}
 	prefs := layout.UIPreferences{ProjectLocations: values["ui.project_locations"]}
+	var tabs models.WorkspaceTabs
+	if json.Unmarshal([]byte(values[uiPreferenceWorkspaceTabsKey]), &tabs) == nil && tabs.Validate() == nil {
+		prefs.WorkspaceTabs = values[uiPreferenceWorkspaceTabsKey]
+	}
 	// IDs are reconciled with the current project catalog when rendering the shell.
 	_ = json.Unmarshal([]byte(values[uiPreferencePinnedProjectIDsKey]), &prefs.PinnedProjectIDs)
 	if theme := strings.TrimSpace(values[uiPreferenceThemeKey]); isSafeUIPreferenceValue(theme) {
@@ -84,12 +89,14 @@ func (h *Handler) uiDiffViewPreference(ctx context.Context) string {
 }
 
 type uiPreferencesRequest struct {
-	ProjectLocations map[string]string `json:"project_locations"`
-	PinnedProjectIDs *[]string         `json:"pinned_project_ids"`
-	Theme            string            `json:"theme"`
-	SidebarCollapsed *bool             `json:"sidebar_collapsed"`
-	DiffView         string            `json:"diff_view"`
-	ProjectID        string            `json:"project_id"`
+	WorkspaceTabs    *models.WorkspaceTabs `json:"workspace_tabs"`
+	TaskModel        *taskModelSetting     `json:"task_model"`
+	ProjectLocations map[string]string     `json:"project_locations"`
+	PinnedProjectIDs *[]string             `json:"pinned_project_ids"`
+	Theme            string                `json:"theme"`
+	SidebarCollapsed *bool                 `json:"sidebar_collapsed"`
+	DiffView         string                `json:"diff_view"`
+	ProjectID        string                `json:"project_id"`
 }
 
 func (h *Handler) SaveUIPreferences(c echo.Context) error {
@@ -101,13 +108,17 @@ func (h *Handler) SaveUIPreferences(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid preferences payload")
 	}
 	ctx := c.Request().Context()
-	expectedUser := c.Request().Header.Get("X-Preference-User-ID")
-	// Project preference writes may be replayed from browser storage. Require
-	// ownership on these writes so old tabs cannot save into a different account.
-	if expectedUser != "" || (h.organizationSvc != nil && (req.ProjectLocations != nil || req.PinnedProjectIDs != nil || req.ProjectID != "")) {
-		principal, ok := models.PrincipalFromContext(ctx)
-		if !ok || expectedUser == "" || expectedUser != principal.UserID {
-			return echo.NewHTTPError(http.StatusConflict, "account changed; refresh before saving preferences")
+	if err := h.checkPreferenceOwner(c, req.ProjectLocations != nil || req.PinnedProjectIDs != nil || req.WorkspaceTabs != nil || req.TaskModel != nil || req.ProjectID != ""); err != nil {
+		return err
+	}
+	if req.TaskModel != nil {
+		if err := h.saveTaskModelPreference(ctx, *req.TaskModel); err != nil {
+			return err
+		}
+	}
+	if req.WorkspaceTabs != nil {
+		if err := req.WorkspaceTabs.Validate(); err != nil {
+			return echo.NewHTTPError(http.StatusBadRequest, "invalid workspace tabs")
 		}
 	}
 	if req.ProjectLocations != nil {
@@ -138,20 +149,18 @@ func (h *Handler) SaveUIPreferences(c echo.Context) error {
 		for _, project := range projects {
 			available[project.ID] = true
 		}
-		servers := h.remoteServerGroups(ctx)
+		servers, waiting, err := h.pinValidationCatalog(ctx, h.remoteServerGroups(ctx))
+		if err != nil {
+			return err
+		}
 		for _, server := range servers {
 			for _, project := range server.Projects {
 				available[project.ID] = true
 			}
 		}
 		// A shared tab stays pinned while any one of its copies is reachable.
-		for _, shared := range h.repoGroups(ctx, servers) {
+		for _, shared := range groupSharedProjects(h.repositoryProjects(ctx), servers) {
 			available[shared.ID] = true
-		}
-		// Tabs of saved servers that are not connected yet stay until they can be checked.
-		waiting, err := h.waitingServers(ctx, servers)
-		if err != nil {
-			return err
 		}
 		wasPinned := map[string]bool{}
 		for _, id := range h.pinnedProjectIDs(ctx) {
@@ -219,6 +228,15 @@ func (h *Handler) SaveUIPreferences(c echo.Context) error {
 			return echo.NewHTTPError(http.StatusBadRequest, "invalid project")
 		}
 		if err := h.settingsRepo.Set(ctx, uiPreferenceSelectedProjectIDKey, projectID); err != nil {
+			return err
+		}
+	}
+	if req.WorkspaceTabs != nil {
+		value, err := json.Marshal(req.WorkspaceTabs)
+		if err != nil {
+			return err
+		}
+		if err := h.settingsRepo.Set(ctx, uiPreferenceWorkspaceTabsKey, string(value)); err != nil {
 			return err
 		}
 	}
@@ -305,4 +323,17 @@ func (h *Handler) unpinDeletedProject(ctx context.Context, projectID, tab string
 	if err := h.settingsRepo.Set(ctx, uiPreferencePinnedProjectIDsKey, string(value)); err != nil {
 		applog.Infof("[handler] unpin deleted project %s: %v", projectID, err)
 	}
+}
+
+func (h *Handler) checkPreferenceOwner(c echo.Context, requireOwner bool) error {
+	expectedUser := c.Request().Header.Get("X-Preference-User-ID")
+	// Project preference writes may be replayed from browser storage. Require
+	// ownership on these writes so old tabs cannot save into a different account.
+	if expectedUser != "" || (h.organizationSvc != nil && requireOwner) {
+		principal, ok := models.PrincipalFromContext(c.Request().Context())
+		if !ok || expectedUser == "" || expectedUser != principal.UserID {
+			return echo.NewHTTPError(http.StatusConflict, "account changed; refresh before saving preferences")
+		}
+	}
+	return nil
 }

@@ -1468,72 +1468,6 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/plugin-pages/{instanceId}/chat/thread/prompts": {
-            "get": {
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "plugin-pages"
-                ],
-                "summary": "Get page conversation prompt navigation",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Page instance ID",
-                        "name": "instanceId",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "type": "string",
-                        "description": "Project ID",
-                        "name": "project_id",
-                        "in": "query"
-                    },
-                    {
-                        "enum": [
-                            "index",
-                            "window",
-                            "preview",
-                            "older",
-                            "newer"
-                        ],
-                        "type": "string",
-                        "description": "Navigation mode",
-                        "name": "mode",
-                        "in": "query"
-                    },
-                    {
-                        "type": "string",
-                        "description": "Prompt execution ID",
-                        "name": "anchor",
-                        "in": "query"
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/handler.ErrorResponse"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/handler.ErrorResponse"
-                        }
-                    }
-                }
-            }
-        },
         "/api/plugin-pages/{instanceId}/chat/thread/queued/{inputId}/steer": {
             "post": {
                 "tags": [
@@ -1836,6 +1770,37 @@ const docTemplate = `{
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/api/tasks/git-branches": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "tasks"
+                ],
+                "summary": "List local task target branches",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Project ID",
+                        "name": "project_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Local branches",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            }
                         }
                     }
                 }
@@ -2675,6 +2640,15 @@ const docTemplate = `{
                 },
                 "extra_usage_used_usd": {
                     "type": "number"
+                },
+                "guest": {
+                    "type": "boolean"
+                },
+                "guest_provider_id": {
+                    "type": "string"
+                },
+                "guest_status": {
+                    "type": "string"
                 },
                 "limits": {
                     "type": "array",
@@ -4169,6 +4143,24 @@ const docTemplate = `{
                 "display_order": {
                     "type": "integer"
                 },
+                "git_auto_action": {
+                    "type": "string",
+                    "enum": [
+                        "off",
+                        "merge",
+                        "create_pr"
+                    ]
+                },
+                "git_auto_error": {
+                    "type": "string"
+                },
+                "git_auto_trigger": {
+                    "type": "string",
+                    "enum": [
+                        "completion",
+                        "goal_achieved"
+                    ]
+                },
                 "goal_met": {
                     "description": "Derived: task's persisted goal is achieved",
                     "type": "boolean"
@@ -4192,6 +4184,9 @@ const docTemplate = `{
                     "$ref": "#/definitions/models.MergeStatus"
                 },
                 "merge_target_branch": {
+                    "type": "string"
+                },
+                "model_selection": {
                     "type": "string"
                 },
                 "parent_task_id": {
