@@ -207,6 +207,10 @@ func TestBrowserFunctional_WorkspaceTabMoveDuringDrag(t *testing.T) {
 	}
 }
 
+func TestBrowserFunctional_WorkspaceTabPanelRetry(t *testing.T) {
+	runWorkspaceTabBar(t, "panel-retry")
+}
+
 func TestBrowserFunctional_WorkspaceTabSidebarHandoff(t *testing.T) {
 	runWorkspaceTabBar(t, "sidebar-handoff")
 }
@@ -635,6 +639,32 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	runComposerFocusCDP(t, chrome, server.URL+startURL, "workspace-tab-bar", func(b *composerFocusCDP) {
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1800, "height": 1000, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.waitFor("sidebar and typed strip ready", `String(!!window.openVibelyTaskTabs && document.querySelectorAll('[data-task-list-row]').length===3)`, "true")
+		if deletedSide == "panel-retry" {
+			b.click(`[data-task-list-row=left]`)
+			b.waitFor("goal panel", `String(!!document.querySelector('[data-task-pane-slot=left] [id^=task-goal-panel]'))`, "true")
+			b.evaluate(`window.panelReads=[];
+                const snapshot=openVibelyLive.taskSnapshot;
+                openVibelyLive.taskSnapshot=function(root,name,...args){
+                    if(root.dataset.taskId!=='left' || !['goal','chain','schedule','reviews'].includes(name)) return snapshot.call(this,root,name,...args);
+                    panelReads.push(name);
+                    if(name!=='goal') return Promise.resolve({html:''});
+                    if(panelReads.length===1) return Promise.reject(new Error('retries exhausted'));
+                    const goal=taskPaneElement(root,'task-goal-panel').cloneNode(true);
+                    goal.dataset.refreshed='yes';
+                    return Promise.resolve({html:goal.outerHTML});
+                };
+                window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_goal_updated',task_id:'left',project_id:'p1'}}));'updated'`)
+			for i := 0; i < 2; i++ {
+				b.click(`[data-task-list-row=third]`)
+				b.waitFor("other conversation", `String(!!document.querySelector('[data-task-pane-slot=third] textarea[name=message]')?.offsetWidth)`, "true")
+				require.Equal(t, fmt.Sprint(i+1), b.evaluate(`String(panelReads.length)`))
+				b.click(`[data-task-list-row=left]`)
+				b.waitFor("returned conversation", `String(!!document.querySelector('[data-task-pane-slot=left] textarea[name=message]')?.offsetWidth)`, "true")
+				require.Equal(t, "goal,goal", b.evaluate(`panelReads.join(',')`))
+				b.waitFor("goal recovered", `String(!!document.querySelector('[data-task-pane-slot=left] [data-refreshed=yes]'))`, "true")
+			}
+			return
+		}
 		if deletedSide == "sidebar-handoff" {
 			b.click(`[data-task-list-row=right]`)
 			b.waitFor("sidebar pane", `String(!!document.querySelector('[data-task-pane-slot=right] textarea[name=message]')?.offsetWidth)`, "true")
@@ -2387,7 +2417,7 @@ lastVisited(movedInput);'previous task'`)
 		}
 		return
 	}
-	if deletedSide == "evicted-pane" || deletedSide == "project-visit" || deletedSide == "single-sidebar" || deletedSide == "sidebar-handoff" || shortcutDuringSwitch || strings.HasPrefix(deletedSide, "delayed-title") || deletedSide == "new-task-drop" || deletedSide == "last-visited" || deletedSide == "navigation" || strings.HasPrefix(deletedSide, "settings-") {
+	if deletedSide == "evicted-pane" || deletedSide == "project-visit" || deletedSide == "single-sidebar" || deletedSide == "sidebar-handoff" || deletedSide == "panel-retry" || shortcutDuringSwitch || strings.HasPrefix(deletedSide, "delayed-title") || deletedSide == "new-task-drop" || deletedSide == "last-visited" || deletedSide == "navigation" || strings.HasPrefix(deletedSide, "settings-") {
 		return
 	}
 	if deletedSide == "handoff" || external {
