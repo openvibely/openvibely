@@ -1370,6 +1370,8 @@ func TestLLMService_ExecuteTaskWithAgent_ClaimsToolBoundarySteering(t *testing.T
 
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, env.Projects, env.Schedules, env.Attachments)
 	svc.SetThreadInputRepo(threadInputRepo)
+	const draft = "review only [Tab expansion](ov://task/peer/r-1234567890abcdef-abc123)"
+	const rendered = "review only [Task: Tab expansion, task_id=r-1234567890abcdef-abc123]"
 	adapter := &taskSteeringProviderAdapter{}
 	svc.providerAdapters = map[models.LLMProvider]ProviderAdapter{models.LLMProvider("task-steer-test"): adapter}
 
@@ -1386,7 +1388,7 @@ func TestLLMService_ExecuteTaskWithAgent_ClaimsToolBoundarySteering(t *testing.T
 		TaskID:              task.ID,
 		InputMode:           models.ThreadInputModeQueued,
 		InputStatus:         models.ThreadInputPending,
-		Content:             "review only",
+		Content:             draft,
 		RunExecutionID:      "",
 		ExpectedTurnID:      "",
 		AttachmentSessionID: "",
@@ -1420,11 +1422,11 @@ func TestLLMService_ExecuteTaskWithAgent_ClaimsToolBoundarySteering(t *testing.T
 	if exec == nil || createdExecID == "" {
 		t.Fatal("expected execution")
 	}
-	if adapter.steering != "review only" {
+	if adapter.steering != rendered {
 		t.Fatalf("expected steering injected, got %q", adapter.steering)
 	}
 	wantContext := []llmcontracts.ChatContextMessage{
-		{Role: "user", Content: "review only"},
+		{Role: "user", Content: rendered},
 		{Role: "assistant", Content: "task output"},
 	}
 	if !reflect.DeepEqual(chatContext.Messages, wantContext) {
@@ -1437,6 +1439,7 @@ func TestLLMService_ExecuteTaskWithAgent_ClaimsToolBoundarySteering(t *testing.T
 	if updated == nil || updated.InputStatus != models.ThreadInputApplied {
 		t.Fatalf("expected steering applied, got %#v", updated)
 	}
+	require.Equal(t, draft, updated.Content)
 }
 
 func TestLLMService_HydrateTaskSteeringAttachmentsKeepsImagesStructured(t *testing.T) {
@@ -1694,6 +1697,8 @@ func TestLLMService_ExecuteTaskWithAgent_DrainsLocalSteering(t *testing.T) {
 
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, env.Projects, env.Schedules, env.Attachments)
 	svc.SetThreadInputRepo(threadInputRepo)
+	const draft = "change direction [Tab expansion](ov://task/peer/r-1234567890abcdef-abc123)"
+	const rendered = "change direction [Task: Tab expansion, task_id=r-1234567890abcdef-abc123]"
 	testProvider := models.LLMProvider("task-mid-turn-steer-test")
 	task := &models.Task{ProjectID: "default", Title: "Mid-turn Steer", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "test"}
 	require.NoError(t, taskRepo.Create(ctx, task))
@@ -1703,7 +1708,7 @@ func TestLLMService_ExecuteTaskWithAgent_DrainsLocalSteering(t *testing.T) {
 		testProvider: providerAdapterFunc(func(req llmcontracts.AgentRequest) (llmcontracts.AgentResult, error) {
 			steering := &models.ThreadInput{
 				Scope: models.ThreadInputScopeTask, ProjectID: task.ProjectID, TaskID: task.ID,
-				AgentConfigID: req.Agent.ID, ExpectedTurnID: req.ExecID, Content: "change direction",
+				AgentConfigID: req.Agent.ID, ExpectedTurnID: req.ExecID, Content: draft,
 			}
 			require.NoError(t, threadInputRepo.CreateSteeringForActiveExecution(ctx, steering, req.ExecID))
 			steeringID = steering.ID
@@ -1711,9 +1716,9 @@ func TestLLMService_ExecuteTaskWithAgent_DrainsLocalSteering(t *testing.T) {
 			require.NotNil(t, callback)
 			input, err := callback(req.Ctx)
 			require.Len(t, input.Messages, 1)
-			require.Equal(t, "change direction", input.Messages[0].Text)
+			require.Equal(t, rendered, input.Messages[0].Text)
 			require.NotNil(t, input.Commit)
-			require.NoError(t, input.Commit(req.Ctx, []any{map[string]any{"type": "message", "role": "user", "content": "change direction"}}))
+			require.NoError(t, input.Commit(req.Ctx, []any{map[string]any{"type": "message", "role": "user", "content": input.Messages[0].Text}}))
 			if err != nil {
 				return llmcontracts.AgentResult{}, err
 			}
@@ -1730,6 +1735,7 @@ func TestLLMService_ExecuteTaskWithAgent_DrainsLocalSteering(t *testing.T) {
 	stored, err := threadInputRepo.GetByID(ctx, steeringID)
 	require.NoError(t, err)
 	require.Equal(t, models.ThreadInputApplied, stored.InputStatus)
+	require.Equal(t, draft, stored.Content)
 }
 
 func TestLLMService_ExecuteTaskWithAgent_SteeringFilesArePublishedOnlyOnDelivery(t *testing.T) {
