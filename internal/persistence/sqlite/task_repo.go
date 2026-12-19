@@ -1095,8 +1095,24 @@ func (r *TaskRepo) invalidateBoard(ctx context.Context, id string) {
 	}
 }
 
+func (r *TaskRepo) checkGitMerger(ctx context.Context, id string) error {
+	task, err := r.GetByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if task != nil && task.SwarmWithoutMerger() {
+		return models.ErrGitRequiresMerger
+	}
+	return nil
+}
+
 // UpdateDetailProperty changes only the selected metadata column, never execution state.
 func (r *TaskRepo) UpdateDetailProperty(ctx context.Context, id, field, value string) error {
+	if (field == "git_auto_action" && value != models.GitOff) || ((field == "auto_merge" || field == "auto_merge_on_goal_achieved") && value == "true") {
+		if err := r.checkGitMerger(ctx, id); err != nil {
+			return err
+		}
+	}
 	var query string
 	switch field {
 	case "agent_id":
@@ -3656,6 +3672,11 @@ func (r *TaskRepo) UpdateAutoMerge(ctx context.Context, id string, autoMerge boo
 // UpdateAutoMergeSettings updates both independent automatic merge settings.
 // A nil goal setting preserves its current value for backward-compatible callers.
 func (r *TaskRepo) UpdateAutoMergeSettings(ctx context.Context, id string, autoMerge bool, autoMergeOnGoalAchieved *bool, targetBranch string) (result error) {
+	if autoMerge || (autoMergeOnGoalAchieved != nil && *autoMergeOnGoalAchieved) {
+		if err := r.checkGitMerger(ctx, id); err != nil {
+			return err
+		}
+	}
 	defer func() {
 		if result == nil {
 			r.invalidateBoard(ctx, id)

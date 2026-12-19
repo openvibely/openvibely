@@ -950,6 +950,9 @@ func (h *Handler) createTask(ctx context.Context, a createTaskArgs) (createdTask
 		return err
 	}
 	if sw := a.Swarm; sw != nil {
+		if !sw.MergerEnabled && t.HasGitAutomation() {
+			return out, statusErr(http.StatusBadRequest, models.ErrGitRequiresMerger.Error())
+		}
 		if h.swarmSvc == nil {
 			return out, statusErr(http.StatusInternalServerError, "swarm service unavailable")
 		}

@@ -1,6 +1,7 @@
 package models
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -12,6 +13,16 @@ const (
 	GitCompletion = "completion"
 	GitGoal       = "goal_achieved"
 )
+
+var ErrGitRequiresMerger = errors.New("Git automation requires the swarm Merger to be enabled.")
+
+func (t *Task) SwarmWithoutMerger() bool {
+	if t.SwarmRole != SwarmRoleParent {
+		return false
+	}
+	cfg, err := ParseSwarmConfig(t.SwarmConfig)
+	return err != nil || !cfg.MergerEnabled
+}
 
 func (t Task) HasGitAutomation() bool {
 	return t.GitAutoAction == GitCreatePR || t.GitAutoAction == GitMerge || t.AutoMerge || t.AutoMergeOnGoalAchieved
@@ -43,6 +54,9 @@ func (t *Task) NormalizeGitSettings() error {
 	}
 	if t.GitAutoTrigger != GitGoal && t.GitAutoTrigger != GitCompletion {
 		return fmt.Errorf("invalid Git trigger")
+	}
+	if t.GitAutoAction != GitOff && t.SwarmWithoutMerger() {
+		return ErrGitRequiresMerger
 	}
 	if !legacy && t.GitAutoAction != GitOff && t.SwarmRole != "" && t.SwarmRole != SwarmRoleParent {
 		return fmt.Errorf("configure Git automation on the swarm parent")

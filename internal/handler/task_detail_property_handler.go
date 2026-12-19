@@ -101,6 +101,9 @@ var actTaskProperty = defineAction("task.property", func(h *Handler, ctx context
 			return nil, err
 		}
 	case "auto_merge", "auto_merge_on_goal_achieved":
+		if value == "true" && task.SwarmWithoutMerger() {
+			return nil, statusErr(http.StatusBadRequest, models.ErrGitRequiresMerger.Error())
+		}
 		if value != "true" && value != "false" {
 			return nil, statusErr(http.StatusBadRequest, "invalid auto-merge setting")
 		}

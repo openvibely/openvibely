@@ -43,6 +43,7 @@ templ TaskPropertyRow(label, field, value, text string, taskIDs ...string) {
 
 func taskGitSelection(task *models.Task) models.Task {
  selected:=*task
+ if task.SwarmWithoutMerger() { selected.GitAutoAction=models.GitOff }
  _=selected.NormalizeGitSettings()
  return selected
 }
@@ -50,7 +51,11 @@ func taskGitSelection(task *models.Task) models.Task {
 templ TaskGitForm(task *models.Task) {
  if !models.IsSwarmChildRole(task.SwarmRole) && !persistence.IsAutomationTaskCreatedVia(task.CreatedVia) {
   {{ selected:=taskGitSelection(task) }}
-  <fieldset class="grid gap-3 my-3" data-git-form>
+  <fieldset class="grid gap-3 my-3" data-git-form
+   if task.SwarmWithoutMerger() {
+    disabled title={ models.ErrGitRequiresMerger.Error() }
+   }
+  >
    <legend class="text-sm font-semibold">Git</legend>
    <label>Auto
     <select class="select select-bordered w-full" name="git_auto_action" onchange="this.closest('fieldset').querySelector('[data-when-enabled]').hidden=this.value==='off'">
@@ -101,13 +106,19 @@ templ TaskAutoMergePanel(task *models.Task) {
  <section id={ components.TaskPaneDOMID(ctx, task.ID, "task-auto-merge-panel") } data-workspace-role="task-auto-merge-panel" data-last-publication-error={ task.GitAutoError } class="grid gap-3 text-sm mb-3" style="margin-top:40px">
   <h3 class="text-sm font-semibold">Git</h3>
   if !models.IsSwarmChildRole(task.SwarmRole) && !persistence.IsAutomationTaskCreatedVia(task.CreatedVia) {
-   @TaskPropertyRow("Auto","git_auto_action",selected.GitAutoAction,map[string]string{"off":"Off","merge":"Auto-merge","create_pr":"Create PR"}[selected.GitAutoAction])
-   <div data-git-settings hidden?={selected.GitAutoAction==models.GitOff}>
-    <div class="grid gap-3">
-     @TaskPropertyRow("Trigger","git_auto_trigger",selected.GitAutoTrigger,map[string]string{"completion":"Successful completion","goal_achieved":"Goal achieved"}[selected.GitAutoTrigger])
-     @TaskPropertyRow("Target branch","merge_target_branch",selected.MergeTargetBranch,target)
+   if task.SwarmWithoutMerger() {
+    <button type="button" class="task-property-row inspector-property-row opacity-50" disabled title={ models.ErrGitRequiresMerger.Error() }>
+     @components.InspectorPropertyContent("Auto", "Off")
+    </button>
+   } else {
+    @TaskPropertyRow("Auto","git_auto_action",selected.GitAutoAction,map[string]string{"off":"Off","merge":"Auto-merge","create_pr":"Create PR"}[selected.GitAutoAction])
+    <div data-git-settings hidden?={selected.GitAutoAction==models.GitOff}>
+     <div class="grid gap-3">
+      @TaskPropertyRow("Trigger","git_auto_trigger",selected.GitAutoTrigger,map[string]string{"completion":"Successful completion","goal_achieved":"Goal achieved"}[selected.GitAutoTrigger])
+      @TaskPropertyRow("Target branch","merge_target_branch",selected.MergeTargetBranch,target)
+     </div>
     </div>
-   </div>
+   }
   }
  </section>
 }
@@ -346,7 +357,7 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
   }
   function setGit(name,value,label) {
    var row=root.querySelector('[data-detail-property="'+name+'"]');
-   if(!row) return;
+   if(!row || row.disabled) return;
    row.dataset.value=value;
    row.querySelector('[data-property-label]').textContent=label;
    var input=root.querySelector('[data-draft-property="'+name+'"], [data-git-form] [name="'+name+'"]');
@@ -358,6 +369,24 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
     button.dataset.on=String(button.dataset.quickGit===value);
     button.setAttribute('aria-pressed',button.dataset.on);
    });
+  }
+  if (!taskID) {
+   var swarm = root.querySelector('#create-task-swarm-mode-toggle');
+   var merger = root.querySelector('input[type=checkbox][name=swarm_merger_enabled]');
+   function syncMerger() {
+    var disabled = swarm.checked && !merger.checked;
+    if (disabled) gitAction('off');
+    root.querySelectorAll('[data-quick-git], [data-detail-property="git_auto_action"]').forEach(function(button) {
+     button.disabled = disabled;
+     if (disabled) button.dataset.ovTooltip = swarm.dataset.mergerRequired;
+     else delete button.dataset.ovTooltip;
+    });
+   }
+   if (swarm && merger) {
+    on(swarm, 'change', syncMerger);
+    on(merger, 'change', syncMerger);
+    syncMerger();
+   }
   }
   function gitAction(value) { setGit('git_auto_action',value,{off:'Off',merge:'Auto-merge',create_pr:'Create PR'}[value]); }
   on(root,'click',async function(event){
@@ -421,7 +450,7 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    }
    if (busy && event.target.closest('[data-detail-property], [data-detail-editor]')) { event.preventDefault(); return; }
    var row = event.target.closest('[data-detail-property]');
-   if (row) {
+   if (row && !row.disabled) {
     current = row; field = row.dataset.detailProperty;
     picker.querySelectorAll('[data-options]').forEach(function(group) { group.hidden = group.dataset.options !== field; });
     tagLoading.hidden = field !== 'tag';

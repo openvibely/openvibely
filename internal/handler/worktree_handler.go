@@ -202,6 +202,9 @@ var actAutoMerge = defineAction("task.automerge", func(h *Handler, ctx context.C
 	if err != nil {
 		return nil, err
 	}
+	if (a.AutoMerge || (a.OnGoalAchieved != nil && *a.OnGoalAchieved)) && task.SwarmWithoutMerger() {
+		return nil, statusErr(http.StatusBadRequest, models.ErrGitRequiresMerger.Error())
+	}
 	if a.TargetBranch == "" {
 		a.TargetBranch = task.MergeTargetBranch
 	}
