@@ -66,8 +66,11 @@ func peerTaskTool(name string) bool {
 	return false
 }
 
-func (h *Handler) routeInitialTaskPeers(task models.Task, handlers map[string]chatcontrol.RuntimeActionHandler) {
+func (h *Handler) routeInitialTaskPeers(ctx context.Context, task models.Task, handlers map[string]chatcontrol.RuntimeActionHandler) {
 	params := streamingResponseParams{ProjectID: task.ProjectID, TaskID: task.ID, IsTaskFollowup: true}
+	if automation, ok := service.AutomationContextFromContext(ctx); ok {
+		params.AutomationContext = &automation
+	}
 	h.installPeerTaskTools(params, nil, chatcontrol.SurfaceWeb, handlers)
 }
 
@@ -77,10 +80,17 @@ func (h *Handler) installPeerTaskTools(params streamingResponseParams, collector
 	if _, remote := remoteid.ServerOf(params.ProjectID); remote {
 		return // This runtime already targets a specific computer.
 	}
-	if (surface != chatcontrol.SurfaceWeb && surface != chatcontrol.SurfaceAPI) || params.AutomationContext != nil || h.remoteHub() == nil {
+	if (surface != chatcontrol.SurfaceWeb && surface != chatcontrol.SurfaceAPI) || h.remoteHub() == nil {
 		return
 	}
+	allowed := func(ctx context.Context) bool {
+		return h.canUsePeerTasks(ctx, params.ProjectID, params.AutomationContext)
+	}
+	localList := handlers["list_tasks"]
 	handlers["list_tasks"] = func(ctx context.Context, input json.RawMessage) (string, error) {
+		if !allowed(ctx) {
+			return localList(ctx, input)
+		}
 		return service.ListTasksAcrossCopies(ctx, h.taskRepo, params.ProjectID, h.taskPeerProjects(ctx, params.ProjectID), input)
 	}
 	for name, local := range handlers {
@@ -103,6 +113,9 @@ func (h *Handler) installPeerTaskTools(params streamingResponseParams, collector
 			server, raw, ok := remoteid.Split(id)
 			if !ok {
 				return local(ctx, input)
+			}
+			if !allowed(ctx) {
+				return "", authz.ErrDenied
 			}
 			task, err := h.peerTask(ctx, params.ProjectID, id)
 			if err != nil {
