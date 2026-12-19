@@ -1294,3 +1294,51 @@ func TestInspectorComposerRollbackInChrome(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, a.ID, *saved.AgentID)
 }
+
+func TestInspectorModelRollbackAfterReopenInChrome(t *testing.T) {
+	h, e, repo := setupTestHandler(t)
+	e.GET("/events/ws", h.LiveWebSocket)
+	a := createAgent(t, repo, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
+	b := createAgent(t, repo, func(m *models.LLMConfig) {
+		m.Name = "Second model"
+		m.Provider = models.ProviderOpenAI
+		m.Model = "gpt-6.2-sol"
+	})
+	task := createTask(t, h, "default", "Immediate model", func(tk *models.Task) { tk.AgentID = &a.ID; tk.Status = models.StatusCompleted })
+	effort, tier := "high", "priority"
+	require.NoError(t, h.taskRepo.SetModelOverrides(t.Context(), task.ID, *a, &effort, &tier))
+	runTaskModelScenario(t, e, "/tasks/"+task.ID+"?project_id=default", `
+ const first='`+a.ID+`',second='`+b.ID+`';
+ const picker=document.getElementById('task-thread-form-agent-select');
+ const row=document.querySelector('[data-detail-property="agent_id"]');
+ await wait(()=>picker?._ovModelState && !picker.disabled);
+ await picker._ovModelState.ready;
+ let rejectSave,writes=0;
+ window.saveTaskModel=()=>new Promise((_,reject)=>{writes++;rejectSave=reject});
+ row.click();document.querySelector('#task-property-picker [data-options="agent_id"] [data-value="'+second+'"]').click();
+ await wait(()=>rejectSave);
+ await htmx.ajax('GET','/tasks/`+task.ID+`?project_id=default',{target:'#main-content',swap:'innerHTML'});
+ const next=()=>document.getElementById('task-thread-form-agent-select');
+ await wait(()=>next()!==picker && next()?._ovModelState && !next().closest('.htmx-settling'));
+ const q=next();await q._ovModelState.ready;
+ assert(q.dataset.currentValue===second,'pending lost');
+ rejectSave(new Error('rejected'));
+ await wait(()=>!window.ovTaskPropertyEdits.size);
+
+ assert(document.querySelector('[data-detail-property="agent_id"]').dataset.value===first,'Details stale');
+ assert(q.dataset.currentValue===first && !q._ovModelState.failedSave,'reopened composer retained rejected selection');
+ assert(q.form.elements.reasoning_effort.value==='high' && q.form.elements.service_tier.value==='priority','settings lost');
+ const input=document.getElementById('task-message-input');input.value='Send after failure';input.dispatchEvent(new Event('input',{bubbles:true}));
+ let result;
+ q.form.addEventListener('htmx:afterRequest',ev=>{if(ev.detail.elt===q.form) result=ev.detail.xhr.status});
+ q.form.requestSubmit();await wait(()=>result!==undefined);
+ assert(result===200 && writes===1,'send status '+result);
+ `)
+	saved, err := h.taskRepo.TaskModelSettings(t.Context(), task.ID, "")
+	require.NoError(t, err)
+	require.Equal(t, a.ID, saved.Config.ID)
+	executions, err := h.execRepo.ListByTaskChronological(t.Context(), task.ID)
+	require.NoError(t, err)
+	require.NotEmpty(t, executions)
+	require.Equal(t, a.ID, executions[len(executions)-1].AgentConfigID)
+}
