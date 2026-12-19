@@ -480,7 +480,7 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    var {value,label,badge,effort,tier} = choice;
    if (name === 'tag') return updateTagRow(value,label,badge);
    if (name.startsWith('git_auto_') || name === 'merge_target_branch') return setGit(name,value,label);
-   if (name === 'agent_id') {
+   if (name === 'agent_id' && !choice.detailsOnly) {
     var selector = modelSelector();
     if (selector && (row.dataset.value !== value || (value && selector.hasAttribute('data-remember-task-model')))) {
      window.ovModelPicker?.applyTaskModel(selector,value || 'auto',label,effort,tier);
@@ -498,7 +498,7 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    });
    for (var entry of edits.values()) if (entry.taskKey === taskKey) display(entry.name,entry.choice);
   }
-  function chooseProperty(name, choice) {
+  function chooseProperty(name, choice, composerSave) {
    var key = editKey(name), edit = edits.get(key), row = propertyRow(name);
    if (!edit) {
     var selector = name === 'agent_id' ? modelSelector() : null;
@@ -510,7 +510,7 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    }
    clearTimeout(edit.timer);
    edit.choice = choice;
-   var modelSave = name === 'agent_id' && window.ovModelPicker?.selectFromInspector?.(modelSelector(),choice.value || 'auto');
+   var modelSave = composerSave || (name === 'agent_id' && window.ovModelPicker?.selectFromInspector?.(modelSelector(),choice.value || 'auto'));
    publish(name,choice);
    async function commit() {
     if (!modelSave && (edit.choice !== choice || edits.get(key) !== edit)) return;
@@ -519,7 +519,9 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
      if (!choice.observed) edit.confirmed = choice;
     } catch (error) {
      if (edit.choice !== choice || edits.get(key) !== edit) return;
-     if (!choice.observed) publish(name,edit.confirmed);
+     // A remounted composer may still be processing the same rejection.
+     // Keep its unsaved selection intact for retry on Send.
+     if (!choice.observed) publish(name,composerSave ? {...edit.confirmed,detailsOnly:true} : edit.confirmed);
      if (!error.toastOnly) window.showToast?.(error.message || 'Could not save selection.', 'error');
      if (!disposed && name === 'tag' && !choice.value && !error.toastOnly) {
       root.querySelector('[data-tag-remove-error]').textContent = error.message;
@@ -712,13 +714,12 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    if (taskID && event.target === modelSelector() && event.target.hasAttribute('data-remember-task-model')) {
     // The destination model is a draft until the task moves.
     if (event.target.form?.dataset.handoffDestination === 'true') return;
-    // A later composer choice owns the same save job.
-    edits.delete(editKey('agent_id'));
-    var modelRow = propertyRow('agent_id');
-    if (modelRow) {
-     modelRow.dataset.value = event.detail.value === 'auto' ? '' : event.detail.value;
-     modelRow.querySelector('[data-property-label]').textContent = event.target.querySelector('.chat-custom-select-label').textContent;
-    }
+    // Observe the composer's own save without starting another or consuming its Send retry.
+    var pending = event.target._ovModelState?.pending;
+    if (pending && propertyRow('agent_id')) chooseProperty('agent_id', {
+     value:event.detail.value === 'auto' ? '' : event.detail.value,
+     label:event.target.querySelector('.chat-custom-select-label').textContent
+    }, pending);
    } else if (!taskID && event.target.id === 'task-thread-form-agent-select') {
     var row = root.querySelector('[data-detail-property="agent_id"]'), value = event.detail.value;
     var option = Array.from(picker.querySelectorAll('[data-options="agent_id"] button')).find(function(item) { return item.dataset.value === value; });
