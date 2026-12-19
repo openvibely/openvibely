@@ -429,3 +429,52 @@ func TestAutoPRRestartAfterExecutionFailure(t *testing.T) {
 	require.Equal(t, models.ExecFailed, exec.Status)
 	require.Equal(t, reason, exec.ErrorMessage)
 }
+
+func TestDeferredGitReportsRevokedManagePermission(t *testing.T) {
+	ctx := t.Context()
+	db := teststores.New(t).Stores
+	p := &models.Project{Name: "Deferred Git", RepoPath: createTestGitRepo(t)}
+	require.NoError(t, db.Projects.Create(ctx, p))
+	org := NewOrganizationService(db.Organizations, "secret")
+	invite, err := org.Invite(ctx, models.BootstrapUserID, "member")
+	require.NoError(t, err)
+	user, err := org.Accept(ctx, invite, "deferred-user", "long-password-value", "")
+	require.NoError(t, err)
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	caller := models.WithPrincipal(ctx, user.Principal)
+	worker := NewWorkerService(nil, 1, db.Projects)
+	worker.SetRunAuthorization(db.RunIdentities, db.Organizations, db.ProjectAccess, false)
+	ws := NewWorktreeService(db.Tasks, db.Projects, db.Settings)
+	ws.SetGitWorker(worker)
+	goals := NewTaskGoalService(db.TaskGoals, db.Tasks, nil)
+	goals.SetProjectAuthorization(NewProjectAccessService(db.ProjectAccess), false)
+	ws.SetTaskGoalService(goals)
+	goals.SetGoalAchievedHandler(ws.AutoMergeOnGoalAchieved)
+	for _, action := range []string{models.GitCreatePR, models.GitMerge} {
+		t.Run(action, func(t *testing.T) {
+			require.NoError(t, db.ProjectAccess.SetMember(ctx, models.BootstrapUserID, p.ID, user.UserID, "maintainer"))
+			task := &models.Task{ProjectID: p.ID, Title: action, Category: models.CategoryActive, Status: models.StatusRunning, Priority: 2, GitAutoAction: action, GitAutoTrigger: models.GitGoal}
+			require.NoError(t, db.Tasks.Create(caller, task))
+			_, _, err := ws.SetupWorktree(caller, task, p.RepoPath)
+			require.NoError(t, err)
+			goal, err := goals.SetGoal(owner, task.ID, "Check work", GoalOptions{})
+			require.NoError(t, err)
+			e := &models.Execution{TaskID: task.ID, Status: models.ExecCompleted, PromptSent: "test"}
+			require.NoError(t, db.Executions.Create(caller, e))
+			require.NoError(t, db.Tasks.CompleteManagedGitRun(caller, task.ID, e.ID))
+			require.NoError(t, db.ProjectAccess.SetMember(ctx, models.BootstrapUserID, p.ID, user.UserID, "editor"))
+			require.NoError(t, ws.ReconcileGoalAutoMerges(ctx))
+			pending, err := db.Tasks.GetByID(ctx, task.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.StatusCompleted, pending.Status)
+			require.Equal(t, e.ID, pending.GitAutoRun)
+			_, err = goals.MarkAchieved(owner, task.ID, goal.GoalID, "verified")
+			require.NoError(t, err)
+			failed, err := db.Tasks.GetByID(ctx, task.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.StatusFailed, failed.Status)
+			require.Contains(t, failed.GitAutoError, "Manage permission")
+			require.Empty(t, failed.GitAutoRun)
+		})
+	}
+}
