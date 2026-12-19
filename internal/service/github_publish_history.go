@@ -34,6 +34,15 @@ func (s *GitHubService) publishTaskHistory(ctx context.Context, repo *GitHubRepo
 	if err != nil {
 		return nil, err
 	}
+	if req.ExpectedHeadSHA != "" {
+		remoteHead, err := s.githubBranchCommitSHA(ctx, token, repo, branch)
+		if err != nil && !isGitHubRefMissingError(err) {
+			return nil, fmt.Errorf("checking remote task branch: %w", err)
+		}
+		if !strings.EqualFold(remoteHead, req.ExpectedHeadSHA) {
+			return nil, errRemotePRChanged
+		}
+	}
 	previous, err := s.runGit(ctx, dir, nil, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
 		return nil, fmt.Errorf("resolving task HEAD: %w", err)

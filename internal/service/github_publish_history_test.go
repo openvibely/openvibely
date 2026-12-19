@@ -2,6 +2,10 @@ package service
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -98,6 +102,15 @@ func TestPublishForkHistoryWithoutRemoteBaseBranch(t *testing.T) {
 	}
 	if pushes != 3 {
 		t.Fatalf("push count = %d", pushes)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"object":{"sha":%q}}`, remoteHead)
+	}))
+	defer server.Close()
+	repo.APIBaseURL = server.URL
+	req.ExpectedHeadSHA = head
+	if _, err := svc.PublishBranch(ctx, &repo, req); !errors.Is(err, errRemotePRChanged) || pushes != 3 {
+		t.Fatalf("expected changed fork head to block push, got %v and %d pushes", err, pushes)
 	}
 	req.Branch = "task/wrong"
 	if _, err := svc.PublishBranch(ctx, &repo, req); err == nil || pushes != 3 {

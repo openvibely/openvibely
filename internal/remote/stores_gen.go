@@ -656,7 +656,9 @@ var paramNames = map[string]map[string][]string{
 	},
 	"TaskPullRequests": {
 		"GetByTaskID":         {"taskID"},
+		"GetPendingHead":      {"taskID", "repoURL", "branch"},
 		"ListOpenByProjectID": {"projectID"},
+		"SavePendingHead":     {"taskID", "repoURL", "branch", "sha"},
 		"SetNeedsRepublish":   {"taskID", "needsRepublish"},
 		"Upsert":              {"pr"},
 	},
@@ -4882,11 +4884,25 @@ func (s *TaskPullRequestStore) GetByTaskID(ctx context.Context, a1 string) (r0 *
 	return s.local.GetByTaskID(ctx, a1)
 }
 
+func (s *TaskPullRequestStore) GetPendingHead(ctx context.Context, a1 string, a2 string, a3 string) (r0 string, r1 error) {
+	if s.r.Remote(ctx, "TaskPullRequests", "GetPendingHead", []any{a1, a2, a3}, func() []any { r0, r1 = s.local.GetPendingHead(ctx, a1, a2, a3); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.GetPendingHead(ctx, a1, a2, a3)
+}
+
 func (s *TaskPullRequestStore) ListOpenByProjectID(ctx context.Context, a1 string) (r0 []models.TaskPullRequest, r1 error) {
 	if s.r.Remote(ctx, "TaskPullRequests", "ListOpenByProjectID", []any{a1}, func() []any { r0, r1 = s.local.ListOpenByProjectID(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
 		return
 	}
 	return s.local.ListOpenByProjectID(ctx, a1)
+}
+
+func (s *TaskPullRequestStore) SavePendingHead(ctx context.Context, a1 string, a2 string, a3 string, a4 string) (r0 error) {
+	if s.r.Remote(ctx, "TaskPullRequests", "SavePendingHead", []any{a1, a2, a3, a4}, func() []any { r0 = s.local.SavePendingHead(ctx, a1, a2, a3, a4); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.SavePendingHead(ctx, a1, a2, a3, a4)
 }
 
 func (s *TaskPullRequestStore) SetNeedsRepublish(ctx context.Context, a1 string, a2 bool) (r0 error) {
