@@ -490,7 +490,7 @@ func TestBrowserFunctional_AppearanceChromeStyleOption(t *testing.T) {
 		})()`, `{"pref":"current","barH":54,"railW":54,"gap":"10px","sepW":"2px"}`)
 
 		b.evaluate(`selectOpenVibelyDisplay('chrome','new'); 'selected'`)
-		b.waitFor("new frame applies 48px bar, 52px rail, 8px gap, 1px faded tab divider", `(()=>{
+		b.waitFor("new frame applies 48px bar, 52px rail, 7px gap, 1px faded tab divider", `(()=>{
 			const bar = document.getElementById('desktop-project-titlebar');
 			const rail = document.getElementById('sidebar');
 			const activeTab = document.querySelector('.desktop-project-tab[data-selected="true"]');
@@ -508,7 +508,7 @@ func TestBrowserFunctional_AppearanceChromeStyleOption(t *testing.T) {
 				hasFade: mask.includes('linear-gradient'),
 				pressed: document.querySelector('[data-display-pref="chrome"][data-display-option="new"]').getAttribute('aria-pressed'),
 			});
-		})()`, `{"pref":"new","stored":"new","barH":48,"railW":52,"tabH":32,"gap":"8px","sepW":"1px","hasFade":true,"pressed":"true"}`)
+		})()`, `{"pref":"new","stored":"new","barH":48,"railW":52,"tabH":32,"gap":"7px","sepW":"1px","hasFade":true,"pressed":"true"}`)
 
 		b.evaluate(`selectOpenVibelyDisplay('tabs','attached'); 'attached'`)
 		b.waitFor("new frame applies cleanly with attached tabs", `(()=>{
