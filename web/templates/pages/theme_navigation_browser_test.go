@@ -41,6 +41,12 @@ func TestBrowserFunctional_ThemeNavigationHighlightsMatchTaskList(t *testing.T) 
 			}
 			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": point.X, "y": point.Y}, nil)
 		}
+		// Sampling onto a transparent canvas catches translucent colors that compare
+		// equal in CSS but render differently over the tab bar and task-list surfaces.
+		assertOpaque := func(selector string) {
+			t.Helper()
+			b.waitFor(selector+" highlight is opaque", fmt.Sprintf(`(()=>{const c=document.createElement('canvas').getContext('2d');c.fillStyle=getComputedStyle(document.querySelector(%q)).backgroundColor;c.fillRect(0,0,1,1);return String(c.getImageData(0,0,1,1).data[3]);})()`, selector), "255")
+		}
 		for _, theme := range []string{"openvibely-indigo", "onyx", "openvibely-dark", "openvibely-light", "vscode-dark-modern"} {
 			b.evaluate(fmt.Sprintf(`openVibelyThemes.apply(%q); 'applied'`, theme))
 			b.waitFor("theme selected", `document.documentElement.dataset.colorTheme`, theme)
@@ -49,8 +55,10 @@ func TestBrowserFunctional_ThemeNavigationHighlightsMatchTaskList(t *testing.T) 
 					label := theme + "/" + surfaces + "/" + tabs
 					b.evaluate(fmt.Sprintf(`openVibelyDisplay.set('surfaces',%q);openVibelyDisplay.set('tabs',%q);'set'`, surfaces, tabs))
 					b.waitFor(label+" active tab matches row", `String(getComputedStyle(document.querySelector('.desktop-project-tab[data-selected="true"]')).backgroundColor===getComputedStyle(document.getElementById('selected-row')).backgroundColor)`, "true")
+					assertOpaque("#selected-row")
 					hover("#hover-row")
 					b.waitFor(label+" row hovered", `String(document.getElementById('hover-row').matches(':hover'))`, "true")
+					assertOpaque("#hover-row")
 					color := b.evaluate(`getComputedStyle(document.getElementById('hover-row')).backgroundColor`)
 					hover(`[data-project-tab="p2"]`)
 					b.waitFor(label+" inactive tab hover matches row", `getComputedStyle(document.querySelector('[data-project-tab="p2"]')).backgroundColor`, color)
