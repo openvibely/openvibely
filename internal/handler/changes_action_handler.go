@@ -79,7 +79,7 @@ func (h *Handler) changesTaskProject(ctx context.Context, taskID string) (*model
 	return task, project, err
 }
 func localChangesBranches(ctx context.Context, path string) ([]string, error) {
-	output, err := exec.CommandContext(ctx, "git", "-C", path, "for-each-ref", "--format=%(refname:short)", "refs/heads/").Output()
+	output, err := exec.CommandContext(ctx, "git", "-C", path, "for-each-ref", "--format=%(refname:strip=2)", "refs/heads/").Output()
 	if err != nil {
 		return nil, fmt.Errorf("listing local branches: %w", err)
 	}
