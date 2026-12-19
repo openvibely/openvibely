@@ -396,7 +396,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 						function currentTaskThreadView() {
 							if (disposed) return null;
 							var view = runtime ? runtime.closest(':is(#task-thread-view,[data-task-thread-view])') : threadView;
-							return view && view.isConnected && view.getAttribute('data-task-id') === taskId ? view : null;
+							return view && view.isConnected && !view.closest('[data-retained-thread]') && view.getAttribute('data-task-id') === taskId ? view : null;
 						}
                         function threadQuery(selector) {
                             var view = currentTaskThreadView();
@@ -1365,7 +1365,7 @@ templ TaskThreadTranscriptScript() {
                 var threadState = {tracker:null, userScrolledUp:false, dispose:dispose};
                 runtime._transcript = threadState;
                 function currentView() {
-                    return !lifetime.signal.aborted && runtime.isConnected ? runtime.closest(':is(#task-thread-view,[data-task-thread-view])') : null;
+                    return !lifetime.signal.aborted && runtime.isConnected && !runtime.closest('[data-retained-thread]') ? runtime.closest(':is(#task-thread-view,[data-task-thread-view])') : null;
                 }
                 function threadElement(id) {
                     var view = currentView();

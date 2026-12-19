@@ -35,7 +35,15 @@ templ TaskWorkspaceScript() {
 		var panelOpenKey = taskID ? 'task-inspector-open-' + taskID : null;
 		var saved = taskID ? read('task-inspector-tab-' + taskID) : null;
 		if (tabNames.indexOf(saved) >= 0) selected = saved;
-		function on(el, name, fn) { el.addEventListener(name, fn, {signal: signal}); }
+		function on(el, name, fn) {
+            // Parked workspaces keep their controllers, but only the mounted page
+            // should react to global activity. Cleanup must always run.
+            if ((el === window || el === document) && name !== 'htmx:beforeCleanupElement') {
+                el.addEventListener(name, function(event) {
+                    if (!root.closest('[data-retained-thread]')) fn.call(this, event);
+                }, {signal: signal});
+            } else el.addEventListener(name, fn, {signal: signal});
+        }
 		function alignActions() {
 			// The composer ends at the workspace bottom. Use that stable boundary
 			// even before the lazy thread loads, rather than its inset send button.
@@ -474,6 +482,7 @@ templ TaskWorkspaceScript() {
             if (!changes.classList.contains('hidden')) root._taskPageAdapter?.updateDiff();
         });
         function refreshSummary() {
+            if (root.closest('[data-retained-thread]')) { timer = null; return; }
 			timer = null;
 			if (!taskID || signal.aborted || !root.isConnected) return;
 			if (pending) { dirty = true; return; }
@@ -768,7 +777,7 @@ templ TaskWorkspaceScript() {
                 if (!allowed && selected === 'computer') selectTab('details', false);
                 root.dispatchEvent(new CustomEvent('computer-tab-change', {bubbles:true}));
             }
-            if (root.closest('[data-task-pane-slot]')?.hidden) return;
+            if (root.closest('[data-retained-thread], [data-task-pane-slot][hidden]')) return;
             if (!project || !window.openVibelyLive) { apply(false); return; }
             computerPermissionStream = window.openVibelyLive.computer(project, '', {}, {listeners:{
                 computer_status:function(event) {
