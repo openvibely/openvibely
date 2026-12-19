@@ -640,6 +640,22 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 				t.Fatalf("rapid shortcut previews: %s", got)
 			}
 			b.waitFor("final tab after shortcuts", tab, "true")
+			// Closing a parked pane must deliver normal HTMX cleanup without
+			// disposing its sibling or the active sidebar conversation.
+			b.evaluate(`window.parkedRoot=id=>document.querySelector('[data-task-pane-slot='+id+'] [data-task-workspace-root]');
+                window.leftRoot=parkedRoot('left');window.rightRoot=parkedRoot('right');
+                window.leftCleanups=0;
+                document.addEventListener('htmx:beforeCleanupElement',event=>{if(event.target===leftRoot)leftCleanups++});'watch'`)
+			b.click(`[data-task-list-row=third]`)
+			b.waitFor("both tab controllers parked", `String(location.pathname==='/tasks/third' && !document.querySelector('.htmx-settling') && !!leftRoot.closest('[data-retained-thread]') && !!taskWorkspaceFor(leftRoot) && !!taskWorkspaceFor(rightRoot))`, "true")
+			b.evaluate(`window.sidebarRoot=document.querySelector('#main-content [data-task-workspace-root]');window.sidebarController=taskWorkspaceFor(sidebarRoot);'saved'`)
+			b.evaluate(`document.querySelector('[data-close-workspace-task=left]').click();'closed'`)
+			b.waitFor("hidden tab closed", `String(!leftRoot.isConnected)`, "true")
+			if got := b.evaluate(`JSON.stringify([leftCleanups,!!taskWorkspaceFor(leftRoot),!!taskWorkspaceFor(rightRoot),sidebarRoot.isConnected && !!sidebarController && taskWorkspaceFor(sidebarRoot)===sidebarController])`); got != `[1,false,true,true]` {
+				t.Fatalf("hidden tab cleanup [events, closed, sibling, sidebar]: %s", got)
+			}
+			b.evaluate(`document.querySelector('[data-close-workspace-task=right]').click();'closed'`)
+			b.waitFor("last parked controller released", `String(!rightRoot.isConnected && !taskWorkspaceFor(rightRoot) && sidebarRoot.isConnected && taskWorkspaceFor(sidebarRoot)===sidebarController)`, "true")
 			return
 		}
 		if deletedSide == "single-sidebar" {
