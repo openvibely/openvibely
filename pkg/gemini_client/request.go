@@ -151,6 +151,12 @@ func (c *Client) prepareRequest(contents []Content, defs []ToolDefinition, opts 
 // Project provider fields into the shared JSON helpers' supported shapes. Large
 // strings and borrowed values can then be counted without serializing them.
 func contentValue(c Content) map[string]any {
+	return contentValueForSizing(c, false)
+}
+
+// omitImageData is only for history estimates: retain the field and its quotes
+// without inspecting the payload or changing the original parts.
+func contentValueForSizing(c Content, omitImageData bool) map[string]any {
 	out := map[string]any{}
 	if c.Role != "" {
 		out["role"] = c.Role
@@ -160,12 +166,18 @@ func contentValue(c Content) map[string]any {
 		parts = make([]any, len(c.Parts))
 	}
 	for i, p := range c.Parts {
-		parts[i] = partValue(p)
+		parts[i] = partValue(p, omitImageData)
 	}
 	out["parts"] = parts
 	return out
 }
-func inlineValue(v *InlineData) any { return map[string]any{"mimeType": v.MimeType, "data": v.Data} }
+func inlineValue(v *InlineData, omitImageData bool) any {
+	data := v.Data
+	if omitImageData && isInlineImage(v) {
+		data = ""
+	}
+	return map[string]any{"mimeType": v.MimeType, "data": data}
+}
 func fileValue(v *FileData) any {
 	out := map[string]any{"fileUri": v.FileURI}
 	if v.MimeType != "" {
@@ -173,7 +185,7 @@ func fileValue(v *FileData) any {
 	}
 	return out
 }
-func partValue(p Part) map[string]any {
+func partValue(p Part, omitImageData bool) map[string]any {
 	out := map[string]any{}
 	if p.Text != "" {
 		out["text"] = p.Text
@@ -185,7 +197,7 @@ func partValue(p Part) map[string]any {
 		out["thoughtSignature"] = p.ThoughtSignature
 	}
 	if p.InlineData != nil {
-		out["inlineData"] = inlineValue(p.InlineData)
+		out["inlineData"] = inlineValue(p.InlineData, omitImageData)
 	}
 	if p.FileData != nil {
 		out["fileData"] = fileValue(p.FileData)
@@ -230,7 +242,7 @@ func partValue(p Part) map[string]any {
 			for i, p := range f.Parts {
 				m := map[string]any{}
 				if p.InlineData != nil {
-					m["inlineData"] = inlineValue(p.InlineData)
+					m["inlineData"] = inlineValue(p.InlineData, omitImageData)
 				}
 				if p.FileData != nil {
 					m["fileData"] = fileValue(p.FileData)

@@ -36,6 +36,115 @@ func TestBrowserFunctional_ScheduleCalendarMixedProjectPauses(t *testing.T) {
 	testScheduleCalendarHeader(t, false, false, true)
 }
 
+// Regression for #1981: held activation keys must not toggle headings repeatedly.
+func TestBrowserFunctional_ScheduleCalendarRepeatedHeadingKeys(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	project := models.Project{ID: "calendar-key-repeat", Name: "Calendar"}
+	week := 8
+	for start := getStartOfWeek(week); start.AddDate(0, 0, 7).Sub(start) != 7*24*time.Hour; start = getStartOfWeek(week) {
+		week++
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path != "/schedule" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if err := Schedule([]models.Project{project}, &project, nil, week, nil, nil, models.ScheduleCalendarState{}).Render(r.Context(), w); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, fmt.Sprintf("%s/schedule?project_id=%s&week=%d", server.URL, project.ID, week), "schedule-key-repeat", func(b *composerFocusCDP) {
+		b.waitFor("calendar controls", `String(!!window.updateScheduleSelection)`, "true")
+		if got := b.evaluateAwait(`(async function() {
+ const root=document.getElementById('schedule-content');
+ const toolbar=root.querySelector('#schedule-selection-toolbar');
+ const days=Array.from(root.querySelectorAll('[data-calendar-day]'));
+ const hours=Array.from(root.querySelectorAll('[data-calendar-hour]'));
+ const zones=Array.from(root.querySelectorAll('.drop-zone'));
+ function check(value,message) { if(!value) throw new Error(message); }
+ function keydown(label,key,repeat,modifiers) {
+  label.focus();
+  const event=new KeyboardEvent('keydown',Object.assign({key,repeat,bubbles:true,cancelable:true},modifiers));
+  label.dispatchEvent(event);
+  check(event.defaultPrevented,'handled key prevents default: '+JSON.stringify({key,repeat,modifiers}));
+ }
+ function release(label,key,modifiers) {
+  label.dispatchEvent(new KeyboardEvent('keyup',Object.assign({key,bubbles:true,cancelable:true},modifiers)));
+ }
+ function selection(selectedDays,selectedHours,message) {
+  days.forEach(label=>check(label.getAttribute('aria-pressed')===String(selectedDays.includes(label)),message+': day aria-pressed'));
+  hours.forEach(label=>check(label.getAttribute('aria-pressed')===String(selectedHours.includes(label)),message+': hour aria-pressed'));
+  zones.forEach(zone=>check(zone.classList.contains('schedule-day-selected')===(selectedDays.some(day=>day.dataset.calendarDay===zone.dataset.date)||selectedHours.some(hour=>hour.dataset.calendarHour===zone.dataset.hour)),message+': grid highlight'));
+  const count=selectedDays.length+selectedHours.length;
+  check(toolbar.querySelector('[data-selection-count]').textContent===count+' selected',message+': toolbar count');
+  check(toolbar.getAttribute('aria-hidden')===String(count===0),message+': toolbar visibility');
+ }
+ const requests=[];
+ window.fetch=async function(url,options) {
+  check(url.includes('/schedule/calendar-action'),'expected calendar action');
+  requests.push(JSON.parse(options.body));
+  return new Response(JSON.stringify({}),{status:200,headers:{'Content-Type':'application/json'}});
+ };
+ htmx.ajax=function(){return Promise.resolve();};
+ for (const key of ['Enter',' ']) {
+  for (const label of [days[2],hours[9]]) {
+   const selectedDays=label===days[2]?[label]:[];
+   const selectedHours=label===hours[9]?[label]:[];
+   keydown(label,key,false,{});
+   selection(selectedDays,selectedHours,'initial '+key);
+   for(let i=0;i<3;i++) {
+    keydown(label,key,true,{});
+    selection(selectedDays,selectedHours,'repeat '+key);
+   }
+   release(label,key,{});
+   keydown(label,key,false,{});
+   selection([],[],'new press deselects '+key);
+   keydown(label,key,true,{});
+   selection([],[],'repeat stays deselected '+key);
+   release(label,key,{});
+  }
+  for (const modifiers of [{ctrlKey:true},{metaKey:true}]) {
+   hours[14].dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,pointerType:'mouse',button:0,pointerId:8}));
+   window.dispatchEvent(new PointerEvent('pointerup',{pointerId:8}));
+   selection([],[hours[14]],'pointer selects 2 PM');
+   keydown(hours[9],key,false,modifiers);
+   selection([],[hours[9],hours[14]],'modified initial '+key);
+   for(let i=0;i<3;i++) {
+    keydown(hours[9],key,true,modifiers);
+    selection([],[hours[9],hours[14]],'modified repeat '+key);
+   }
+   release(hours[9],key,modifiers);
+   const skip=toolbar.querySelector('[data-calendar-action="skip"]');
+   check(!skip.hidden && !skip.disabled,'Skip is available');
+   skip.click();
+   while(root.dataset.calendarBusy==='true') await new Promise(resolve=>setTimeout(resolve,10));
+   check(requests.length===1,'one Skip request');
+   const request=requests.pop();
+   const expected=zones.filter(zone=>['9','14'].includes(zone.dataset.hour)).map(zone=>({schedule_id:'',start_at:Number(zone.dataset.start),end_at:Number(zone.dataset.end)}));
+   check(expected.length===14 && expected.every(run=>run.end_at-run.start_at===3600),'ordinary week has fourteen one-hour windows');
+   check(request.action==='skip' && request.skips.length===14,'Skip includes fourteen windows');
+   expected.forEach(run=>check(request.skips.filter(actual=>actual.schedule_id===run.schedule_id && actual.start_at===run.start_at && actual.end_at===run.end_at).length===1,'Skip includes each exact window once'));
+   keydown(hours[9],key,false,modifiers);
+   selection([],[hours[14]],'new modified press removes only 9 AM');
+   keydown(hours[9],key,true,modifiers);
+   selection([],[hours[14]],'modified repeat stays deselected');
+   release(hours[9],key,modifiers);
+   toolbar.querySelector('[data-calendar-action="clear"]').click();
+   selection([],[],'clear');
+  }
+ }
+ return 'pass';
+})()`); got != "pass" {
+			t.Fatalf("heading keyboard regression: %s", got)
+		}
+	})
+}
+
 func testScheduleCalendarHeader(t *testing.T, paused, mobile, mixed bool) {
 	t.Helper()
 	chrome := chatNavigationChromePath(t)
