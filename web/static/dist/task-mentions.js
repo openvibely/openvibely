@@ -384,14 +384,14 @@
         });
     }
 
-    function forDestination(text, project, moveServer) {
+    function forDestination(text, project, moveServer, taskID) {
         const destination = destinationProject(project, moveServer);
         let invalid;
         const message = text.replace(token, (raw, title, origin, id) => {
-            // A transfer checks bare source references (including self) after resolving its destination.
-            if (!origin && projectServer(id) === 'local') return raw;
             const owner = sourceProject(project, origin, id);
-            if (owner && owner === destination) return link(title, rawID(id));
+            // Only the moving task follows the composer. Sibling tasks stay on the source.
+            const self = taskID && owner === project && rawID(id) === rawID(taskID);
+            if (self || (owner && owner === destination)) return link(title, rawID(id));
             if (!owner || !destination || projectServer(owner) === projectServer(destination) ||
                 destinationProject(project, projectServer(owner)) !== owner) {
                 invalid = title;
@@ -410,7 +410,7 @@
         const input = elt?.querySelector?.(source);
         if (!input || event.defaultPrevented || !parameters.message?.includes('](ov://task/')) return;
         const server = elt.querySelector('[data-task-server-switch] [name="server_id"]')?.value;
-        const text = forDestination(parameters.message, mentionProject(input), server);
+        const text = forDestination(parameters.message, mentionProject(input), server, elt.dataset.conversationTaskId);
         if (text === null) event.preventDefault();
         else parameters.message = text;
     });

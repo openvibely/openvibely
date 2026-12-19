@@ -197,6 +197,17 @@ window.SpeechRecognition = class {
  warning='';pasteSent(thread,remoteCut);
  check(!warning && thread.value===beforeCut && thread.mentionEditor,'remote paste lost origin '+warning+' '+thread.value);
  check(send()==='delete [1+1=](ov://task/t3) ','remote send should use owner ID');
+ const mixed='[Self](ov://task/other) [Sibling](ov://task/t2) [Target](ov://task/r-1234567890abcdef-p/t3)';
+ set(thread,mixed);
+ check(send()==='[Self](ov://task/other) [Sibling](ov://task/p/t2) [Target](ov://task/t3)' && thread.value===mixed,'move must retain the source of sibling tasks');
+ thread.dataset.mentionProject='r-1234567890abcdef-p';
+ thread.form.dataset.conversationTaskId='r-1234567890abcdef-other';
+ thread.form.querySelector('[name=server_id]').value='local';
+ set(thread,'[Self](ov://task/other) [Sibling](ov://task/t3)');
+ check(send()==='[Self](ov://task/other) [Sibling](ov://task/p/r-1234567890abcdef-t3)','return move must qualify remote sibling only');
+ thread.dataset.mentionProject='p';
+ thread.form.dataset.conversationTaskId='other';
+ set(thread,beforeCut);
  thread.form.querySelector('[name=server_id]').value='local';
  warning='';check(send()===cross && !warning,'pasted remote badge lost identity');
  set(thread,cross);window.visited='';thread.mentionEditor.querySelector('[data-task-mention]').click();
