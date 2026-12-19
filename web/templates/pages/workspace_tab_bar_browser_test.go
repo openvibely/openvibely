@@ -830,6 +830,10 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
                         window.paneRequests=(window.paneRequests||0)+1;
                         window.paneSignal=options.signal;
                         return new Promise(resolve=>window.resumePane=status=>{
+                            if(status==='partial') return resolve(realFetch(url,options).then(async response=>{
+                                const html=await response.text();
+                                return new Response(html.slice(0,html.indexOf('</textarea>',html.indexOf('name="message"'))+11));
+                            }));
                             if(status==='truncated') url.searchParams.set('truncated','1');
                             resolve(status===503 ? new Response(null,{status}) : realFetch(url,options));
                         });
@@ -864,6 +868,10 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
 				b.waitFor("retry keeps editor", `String(rebuilt.offsetWidth>0 && rebuilt.value==='draft!')`, "true")
 				require.Equal(t, fmt.Sprint(3+i), b.evaluate(`String(paneRequests)`))
 			}
+			b.evaluate(`resumePane('partial');'incomplete'`)
+			b.waitFor("incomplete refresh retries", `String(paneRequests)`, "5")
+			require.Equal(t, "true", b.evaluate(`String(rebuilt.offsetWidth>0 && rebuilt.value==='draft!')`))
+			require.Equal(t, "Original goal", b.evaluate(`goalButton().dataset.value`))
 			b.evaluate(`window.originalChain=thirdPane().querySelector('[data-workspace-role=task-chain-panel]');
                 thirdPane().querySelector('[data-schedule-open]').click();'open'`)
 			b.waitFor("schedule editor open", `String(!!thirdPane().querySelector('[data-task-schedule-panel] dialog[open]'))`, "true")
@@ -882,7 +890,7 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
 			b.click(`[data-workspace-tab="task:left"]`)
 			b.click(`[data-task-list-row=third]`)
 			b.waitFor("refreshed pane returns", `String(!!rebuilt.offsetWidth)`, "true")
-			require.Equal(t, "4", b.evaluate(`String(paneRequests)`))
+			require.Equal(t, "5", b.evaluate(`String(paneRequests)`))
 			b.click(`[data-workspace-tab="task:left"]`)
 			// A panel-only change must apply even when the transcript revision stays the same.
 			b.evaluate(`clearRenderedThreads();delete window.resumePane;window.updateChain=true;'evict'`)
@@ -916,13 +924,13 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
 			b.evaluate(`window.retryEditor=thirdPane().querySelector('textarea[name=message]');
                 openVibelyThreadCache.execution('new-run','p1','',retryEditor).close();resumePane();'invalidate'`)
 			b.waitFor("invalidated refresh settled", `String(!retryEditor.closest('[data-task-pane-slot]').hasAttribute('aria-busy'))`, "true")
-			require.Equal(t, "6", b.evaluate(`String(paneRequests)`))
+			require.Equal(t, "7", b.evaluate(`String(paneRequests)`))
 			b.evaluate(`window.retryTranscript=thirdPane().querySelector('[data-chat-transcript]');'ready'`)
 			b.waitFor("retry transcript rendered and scrollable", `String(!retryTranscript.hasAttribute('data-transcript-hydrating') && retryTranscript.scrollTop>120)`, "true")
 			b.evaluate(`retryTranscript.dispatchEvent(new WheelEvent('wheel',{deltaY:-100}));retryTranscript.scrollTop=120;'read'`)
 			b.click(`[data-workspace-tab="task:left"]`)
 			b.click(`[data-task-list-row=third]`)
-			require.Equal(t, "7", b.evaluate(`String(paneRequests)`))
+			require.Equal(t, "8", b.evaluate(`String(paneRequests)`))
 			// A newer board event owns prompt and merge settings even when an older refresh arrives last.
 			b.evaluate(`window.dispatchEvent(new CustomEvent('live-task-state',{detail:{tasks:{third:{
                 task_id:'third',project_id:'p1',title:'Third',priority:2,status:'completed',category:'completed',

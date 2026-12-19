@@ -190,9 +190,10 @@ window.fetch=async (url,opts)=>{
  const id=u.pathname.split('/').pop();
  if(++requests[id]>(id==='left'?1:2)) return result;
  const html=await result.text();
- return new Response(html.slice(0,html.indexOf('data-task-thread-view')));
+ const cut=id==='left'?html.indexOf('</textarea>',html.indexOf('name="message"'))+11:html.indexOf('data-task-thread-view');
+ return new Response(html.slice(0,cut));
 };showPane('left');'started'`)
-			b.waitFor("automatic recovery", `String(requests.left===2 && !!document.querySelector('[data-task-pane-slot=left] textarea[name=message]'))`, "true")
+			b.waitFor("automatic recovery", `String(requests.left===2 && !!document.querySelector('[data-task-pane-slot=left] form:has(textarea[name=message]) button[type=submit]'))`, "true")
 			b.evaluate(`showPane('right');'started'`)
 			b.waitFor("bounded retry", `String(requests.right===2 && !!document.querySelector('[data-task-pane-slot=right] [role=alert]'))`, "true")
 			b.click(`[data-task-pane-slot=right] button`)
