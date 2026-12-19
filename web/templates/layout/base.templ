@@ -1716,9 +1716,13 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 				#main-content .focused-settings { width: 100%; max-width: 760px; margin-inline: auto; padding-block: clamp(24px, 4vh, 56px) 40px; }
 				#main-content .focused-settings > h1, #main-content .focused-settings > .appearance-header h2 { font-size: 18px; font-weight: 500; margin: 0 0 24px; }
 				#main-content .focused-settings > .appearance-header h2 { margin: 0; }
-				[data-task-split-divider] { position:relative; z-index:30; flex:0 0 12px; cursor:col-resize; touch-action:none; user-select:none; outline:none; }
-				[data-task-split-divider]::after { content:""; position:absolute; inset:0 5px; background:currentColor; opacity:0; transition:opacity .12s; pointer-events:none; }
-				[data-task-split-divider]:is(:hover,:focus-visible,[data-resizing])::after { opacity:.3; }
+				[data-task-split-divider] { position:relative; z-index:30; flex:0 0 12px; cursor:col-resize; touch-action:none; user-select:none; outline:none; background:linear-gradient(transparent, var(--shell-divider, oklch(var(--bc) / .08)) 18%, var(--shell-divider, oklch(var(--bc) / .08)) 82%, transparent) center / 1px 100% no-repeat; }
+				[data-task-split-divider]::before { content:""; position:absolute; top:0; bottom:0; left:3px; width:6px; background:linear-gradient(to right, transparent, currentColor 50%, transparent); -webkit-mask-image:var(--task-divider-mask, linear-gradient(transparent, black 18%, black 82%, transparent)); mask-image:var(--task-divider-mask, linear-gradient(transparent, black 18%, black 82%, transparent)); opacity:0; transition:opacity .18s ease; pointer-events:none; }
+				[data-task-split-divider]::after { content:""; position:absolute; top:0; bottom:0; left:5.5px; width:1px; background:currentColor; -webkit-mask-image:var(--task-divider-mask, linear-gradient(transparent, black 18%, black 82%, transparent)); mask-image:var(--task-divider-mask, linear-gradient(transparent, black 18%, black 82%, transparent)); opacity:0; transition:opacity .18s ease; pointer-events:none; }
+				[data-task-split-divider]:hover::before, [data-task-split-divider][data-resizing]::before { opacity:.055; }
+				[data-task-split-divider]:focus-visible::before { opacity:.055; }
+				[data-task-split-divider]:hover::after, [data-task-split-divider][data-resizing]::after { opacity:.18; }
+				[data-task-split-divider]:focus-visible::after { opacity:.18; }
 				.task-pane-loading { height: 100%; }
 				#main-content[data-page-loading], .task-pane-loading { display: flex; align-items: center; justify-content: center; }
 				#main-content[data-page-loading] > * { display: none !important; }
@@ -3475,7 +3479,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					--shell-card: oklch(var(--b1));
 					--shell-code: oklch(var(--b2));
 					--shell-row-selected: color-mix(in srgb, oklch(var(--bc)) 10%, transparent);
-					--shell-divider: oklch(var(--bc) / .08);
+					--shell-divider: rgba(166, 173, 187, .12);
 					--task-divider-mask: linear-gradient(transparent, black 18%, black 82%, transparent);
 					--rail-width: 54px;
 					--task-list-width: 300px;
@@ -3484,7 +3488,10 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					--shell-rail-radius: 22px;
 					--shell-tab-radius: 17px;
 				}
-				html[data-shell-frame][data-theme="light"] { --shell-chrome: #F5F5F5; --shell-page: #E8E8E8; }
+				html[data-shell-frame][data-theme="light"] { --shell-chrome: #F5F5F5; --shell-page: #E8E8E8; --shell-divider: rgba(31, 31, 31, .10); }
+				@supports (color: oklch(0 0 0)) {
+					html[data-shell-frame], html[data-shell-frame][data-theme="light"] { --shell-divider: oklch(var(--bc) / .08); }
+				}
 				html[data-shell-frame][data-ov-theme-layer="custom"] { --shell-chrome: var(--ov-shell-chrome, var(--ov-kanban-column-bg)); --shell-page: var(--ov-shell-page, var(--ov-content-bg)); --shell-rail: var(--ov-shell-rail, var(--shell-page)); --shell-card: var(--ov-shell-card, var(--ov-surface)); --shell-code: var(--ov-code-bg); --shell-row-selected: var(--ov-shell-row-selected, color-mix(in srgb, oklch(var(--bc)) 10%, transparent)); --shell-divider: var(--ov-subtle-border); }
 
                 /* Surface treatment is independent of the selected theme's text and accents. */
@@ -3610,10 +3617,16 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				.task-list-hovercard-meta { margin-top: 8px; font-size: 11px; color: oklch(var(--bc) / .5); }
 				.task-list-empty { padding: 16px 10px; font-size: 12px; opacity: .6; }
 				#task-list-divider { display: none; }
+				#task-list-divider:focus { outline: none; }
 				html[data-shell-frame] body > .drawer > .drawer-content { position: relative; }
 				html[data-shell-frame]:not(.task-list-collapsed) #task-list-divider { display: block; position: absolute; left: calc(var(--task-list-width) - 4px); top: 0; bottom: 0; width: 8px; cursor: col-resize; touch-action: none; z-index: 5; }
 				html[data-shell-frame][data-layout="floating"]:not(.task-list-collapsed) #task-list-divider { left: calc(var(--task-list-width) + var(--shell-gap) / 2 - 4px); top: 0; bottom: var(--shell-gap); }
-				#task-list-divider:hover::after, #task-list-divider:focus-visible::after, html.task-list-resizing #task-list-divider::after { content: ""; position: absolute; left: 3px; top: 0; bottom: 0; width: 2px; background: oklch(var(--bc) / .28); mask-image: var(--task-divider-mask); }
+				#task-list-divider::before { content: ""; position: absolute; left: 1px; top: 0; bottom: 0; width: 6px; background: linear-gradient(to right, transparent, currentColor 50%, transparent); -webkit-mask-image: var(--task-divider-mask); mask-image: var(--task-divider-mask); opacity: 0; transition: opacity .18s ease; pointer-events: none; }
+				#task-list-divider::after { content: ""; position: absolute; left: 3.5px; top: 0; bottom: 0; width: 1px; background: currentColor; -webkit-mask-image: var(--task-divider-mask); mask-image: var(--task-divider-mask); opacity: 0; transition: opacity .18s ease; pointer-events: none; }
+				#task-list-divider:hover::before, html.task-list-resizing #task-list-divider::before { opacity: .055; }
+				#task-list-divider:focus-visible::before { opacity: .055; }
+				#task-list-divider:hover::after, html.task-list-resizing #task-list-divider::after { opacity: .18; }
+				#task-list-divider:focus-visible::after { opacity: .18; }
 				html.task-list-resizing, html.task-list-resizing * { cursor: col-resize !important; user-select: none !important; }
 				/* Center the toggle above the icon rail; keep the actions at the task list's right edge. */
 				#task-list-header { display: none; }
@@ -3758,10 +3771,13 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-shell-frame]:not([data-tab-style="attached"]) #desktop-project-tabs .desktop-project-tab:not([data-selected="true"])[style*="--superellipse-clip"] [role="tab"] { clip-path: var(--superellipse-clip); }
 
 				html[data-shell-frame] [data-side-panel][style*="--superellipse-clip"] { clip-path: var(--superellipse-clip); }
-				/* Keep the resize target inside the panel's clipped rounded boundary. */
-				html[data-shell-frame] [data-side-panel-divider] { left: 0; }
-				html[data-shell-frame] [data-side-panel-divider]::after { left: 0; }
-				html[data-shell-frame] [data-side-panel] { right: var(--shell-gap); bottom: var(--shell-gap); background-color: var(--shell-page) !important; border-color: oklch(var(--bc) / .08); }
+				/* Paint the side panel divider separately so only the line fades, not the panel contents.
+				   The clip polygon extends slightly past x=0 on the left so the straddling handle and halo are never clipped. */
+				html[data-shell-frame] [data-side-panel] { right: var(--shell-gap); bottom: var(--shell-gap); background-color: var(--shell-page) !important; border-color: var(--shell-divider) !important; border-left-width: 0; padding-left: 1px; }
+				html[data-shell-frame] [data-side-panel]::before { content: ""; position: absolute; inset: 0 auto 0 0; pointer-events: none; border-left: 1px solid; border-left-color: inherit; -webkit-mask-image: var(--task-divider-mask); mask-image: var(--task-divider-mask); }
+				html[data-shell-frame] [data-side-panel-divider] { left: -4px; width: 9px; }
+				html[data-shell-frame] [data-side-panel-divider]::before { left: 1.5px; -webkit-mask-image: var(--task-divider-mask); mask-image: var(--task-divider-mask); }
+				html[data-shell-frame] [data-side-panel-divider]::after { left: 4px; -webkit-mask-image: var(--task-divider-mask); mask-image: var(--task-divider-mask); }
 				html[data-shell-frame] [data-side-panel][data-overlay="true"] { inset: var(--side-panel-top, 0px) var(--shell-gap) var(--shell-gap) auto; width: calc(100% - var(--rail-width) - var(--shell-gap)); }
 				html[data-shell-frame] [data-side-panel-root][data-inspector-docked="true"]:not([data-task-pane-group] *) { padding-right: calc(var(--side-panel-reserved-width) + var(--shell-gap)); }
 				html[data-shell-frame] :is(#task-detail-content,[id^=task-detail-content--])[data-inspector-overlay="true"] :is(#task-details-opener,[id^=task-details-opener--]) { right: var(--shell-gap); }
@@ -5603,13 +5619,18 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 									var list = el.id === 'task-list-panel';
 									var joined = unified && el.id === 'main-content' && document.documentElement.hasAttribute('data-shell-frame') && !document.documentElement.classList.contains('task-list-collapsed');
 									var r = Math.min(w / 2, h / 2, el.id === 'main-content' || inspector || list || pluginFrame ? 28 : 17);
-									// The task resize line runs straight down the left edge, including beside the tabs.
-									var taskPanel = inspector && el.matches('#task-details-panel, [id^="task-details-panel--"]');
-									var radii = taskPanel ? [r, r, 0, 0] : pluginFrame ? [r, 0, 0, r] : joined ? [0, 0, 0, 0] : list ? (unified ? [0, 0, 0, r] : [r, 0, 0, r]) : el.id === 'main-content' ? [0, 0, 0, r] : [r, r, r, r];
+									// Side panel resize lines run straight down the left edge with a slight clip overhang for the straddling handle and halo.
+									var radii = inspector ? [r, r, 0, 0] : pluginFrame ? [r, 0, 0, r] : joined ? [0, 0, 0, 0] : list ? (unified ? [0, 0, 0, r] : [r, 0, 0, r]) : el.id === 'main-content' ? [0, 0, 0, r] : [r, r, r, r];
 									var corners = [[w - r, r, -Math.PI / 2], [w - r, h - r, 0], [r, h - r, Math.PI / 2], [r, r, Math.PI]];
 									var pts = [];
 									corners.forEach(function(c, index) {
-										if (!radii[index]) { pts.push((c[0] + r * Math.sign(Math.round(Math.cos(c[2] + Math.PI / 4) * 2))).toFixed(2) + 'px ' + (c[1] + r * Math.sign(Math.round(Math.sin(c[2] + Math.PI / 4) * 2))).toFixed(2) + 'px'); return; }
+										if (!radii[index]) {
+											var cx = c[0] + r * Math.sign(Math.round(Math.cos(c[2] + Math.PI / 4) * 2));
+											var cy = c[1] + r * Math.sign(Math.round(Math.sin(c[2] + Math.PI / 4) * 2));
+											if (inspector && index >= 2) cx = -5;
+											pts.push(cx.toFixed(2) + 'px ' + cy.toFixed(2) + 'px');
+											return;
+										}
 										for (var i = 0; i <= 24; i++) {
 											var a = c[2] + i * Math.PI / 48, x = Math.cos(a), y = Math.sin(a);
 											pts.push((c[0] + r * Math.sign(x) * Math.sqrt(Math.abs(x))).toFixed(2) + 'px ' + (c[1] + r * Math.sign(y) * Math.sqrt(Math.abs(y))).toFixed(2) + 'px');

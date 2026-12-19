@@ -169,11 +169,14 @@ templ SidePanelStyles() {
 		[data-theme="light"] [data-side-panel] { background-color:var(--ov-l-surface); }
 		[data-ov-theme-layer="custom"] [data-side-panel] { background-color:var(--ov-surface); color:var(--ov-text); }
 		[data-side-panel][hidden] { display:none; }
-		[data-side-panel-divider] { position:absolute; left:-7px; top:0; bottom:0; width:10px; cursor:col-resize; touch-action:none; z-index:2; }
+		[data-side-panel-divider] { position:absolute; left:-5px; top:0; bottom:0; width:10px; cursor:col-resize; touch-action:none; z-index:2; }
 		[data-side-panel-divider]:focus { outline:none; }
-		[data-side-panel-divider]::after { content:""; position:absolute; top:0; bottom:0; left:6px; width:2px; background:currentColor; background:color-mix(in srgb, currentColor 60%, transparent); opacity:0; transition:opacity .12s; pointer-events:none; }
-		[data-side-panel-divider]:hover::after, [data-side-panel-divider][data-resizing]::after { opacity:.45; }
-		[data-side-panel-divider]:focus-visible:not([data-pointer-focus])::after { opacity:.45; }
+		[data-side-panel-divider]::before { content:""; position:absolute; top:0; bottom:0; left:1.5px; width:6px; background:linear-gradient(to right, transparent, currentColor 50%, transparent); opacity:0; transition:opacity .18s ease; pointer-events:none; }
+		[data-side-panel-divider]::after { content:""; position:absolute; top:0; bottom:0; left:4px; width:1px; background:currentColor; opacity:0; transition:opacity .18s ease; pointer-events:none; }
+		[data-side-panel-divider]:hover::before, [data-side-panel-divider][data-resizing]::before { opacity:.055; }
+		[data-side-panel-divider]:focus-visible:not([data-pointer-focus])::before { opacity:.055; }
+		[data-side-panel-divider]:hover::after, [data-side-panel-divider][data-resizing]::after { opacity:.18; }
+		[data-side-panel-divider]:focus-visible:not([data-pointer-focus])::after { opacity:.18; }
 		[data-side-panel][data-overlay="true"] { box-shadow:0 8px 30px #0003; }
 		[data-side-panel] { overflow:visible; }
 		@media(max-width:640px) {

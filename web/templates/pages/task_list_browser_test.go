@@ -49,8 +49,9 @@ func TestBrowserFunctional_TaskListGoalEventsAndSearch(t *testing.T) {
 		b.waitFor("task list resize line fades below the project tabs", `(() => {
 			const handle = document.getElementById('task-list-divider');
 			const line = getComputedStyle(handle, '::after');
+			const halo = getComputedStyle(handle, '::before');
 			return String(handle.getBoundingClientRect().top === document.getElementById('desktop-project-titlebar').getBoundingClientRect().bottom &&
-				line.width === '2px' && line.maskImage.includes('18%') && line.maskImage.includes('82%'));
+				line.width === '1px' && halo.width === '6px' && line.maskImage.includes('18%') && line.maskImage.includes('82%') && halo.maskImage === line.maskImage);
 		})()`, "true")
 		b.click("#task-list-toggle")
 		b.waitFor("collapsed web detached tabs align with page edge", `(()=>{const tab=document.querySelector('.desktop-project-tab').getBoundingClientRect();const page=document.getElementById('main-content').getBoundingClientRect();return String(document.documentElement.classList.contains('task-list-collapsed') && Math.abs(tab.left-page.left)<0.5)})()`, "true")
