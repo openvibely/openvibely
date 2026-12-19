@@ -558,6 +558,7 @@ templ TaskWorkspaceScript() {
             if (!elapsed || !root.isConnected || signal.aborted) return;
             var now = performance.now();
             elapsed._elapsedOrigin ??= now - Number(elapsed.dataset.executionElapsedMs);
+            if (root.closest('[data-retained-thread], [data-task-pane-slot][hidden]')) return;
             var ms = Math.max(0, Math.floor(now - elapsed._elapsedOrigin));
             var seconds = Math.floor(ms / 1000), minutes = Math.floor(seconds / 60);
             elapsed.textContent = [Math.floor(minutes / 60) + 'h', minutes % 60 + 'm', seconds % 60 + 's']
@@ -565,6 +566,7 @@ templ TaskWorkspaceScript() {
             clock = setTimeout(updateClock, 1000 - ms % 1000);
         }
         updateClock();
+        on(root, 'task-pane-visibility', updateClock);
         on(signal, 'abort', function() { clearTimeout(clock); clearTimeout(refreshTimer); });
         on(root, 'task-timing', function(event) {
             var task = event.detail;

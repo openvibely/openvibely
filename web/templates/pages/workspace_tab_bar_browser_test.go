@@ -652,14 +652,35 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
             })()`)
 			b.waitFor("reading above bottom", `String(readingTop>0 && reading.scrollHeight-reading.clientHeight-readingTop>250)`, "true")
 			right := `String(!!document.querySelector('[data-task-pane][data-task-id=right]')?.offsetWidth && !document.querySelector('.htmx-settling'))`
+			b.evaluate(`window.startElapsed=id=>{
+                const root=document.querySelector('[data-task-pane-slot='+id+'] [data-task-workspace-root]');
+                root.dispatchEvent(new CustomEvent('task-timing',{detail:{task_id:id,status:'running',started:1,elapsed_ms:5000}}));
+                return root.querySelector('[data-execution-elapsed-ms]');
+            };window.leftElapsed=startElapsed('left');'started'`)
 			b.click(`[data-workspace-tab="task:right"]`)
 			b.waitFor("right tab before sidebar", right, "true")
+			b.evaluate(`window.rightElapsed=startElapsed('right');'started'`)
 			b.click(`[data-task-list-row=third]`)
 			b.waitFor("sidebar with left tab hidden", ordinary, "true")
+			if got := b.evaluateAwait(`(async()=>{
+                const times=()=>[leftElapsed.textContent,rightElapsed.textContent].join(',');
+                const before=times();
+                window.pausedLeft=leftElapsed.textContent;
+                await new Promise(resolve=>setTimeout(resolve,1100));
+                return times()===before ? 'paused' : before+' -> '+times();
+            })()`); got != "paused" {
+				t.Fatalf("hidden elapsed timers advanced: %s", got)
+			}
 			b.click(`[data-workspace-tab="task:right"]`)
 			b.waitFor("right tab after sidebar", right, "true")
+			if got := b.evaluate(`String(leftElapsed.textContent===pausedLeft && parseInt(rightElapsed.textContent)>=6)`); got != "true" {
+				t.Fatal("only the visible tab should catch up after sidebar navigation")
+			}
 			b.click(`[data-workspace-tab="task:left"]`)
 			b.waitFor("left tab selected again", tab, "true")
+			if got := b.evaluate(`String(parseInt(leftElapsed.textContent)>=6)`); got != "true" {
+				t.Fatal("background tab timer did not catch up on selection")
+			}
 			if got := b.evaluateAwait(`(async()=>{
                 await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
                 return reading.clientHeight && Math.abs(reading.scrollTop-readingTop)<=2 ? 'restored' : JSON.stringify([readingTop,reading.scrollTop]);
