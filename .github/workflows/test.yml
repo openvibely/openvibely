@@ -329,11 +329,11 @@ jobs:
           OPENVIBELY_RUN_NATIVE_UI: "1"
         run: go test -tags=openvibely_native_ui ./web/templates/pages -run '^TestNativeWebKitStorageIsolation$' -count=1 -timeout=120s
 
-      - name: Test native macOS desktop authentication
+      - name: Test native macOS desktop authentication and zoom
         if: runner.os == 'macOS'
         env:
           OPENVIBELY_RUN_NATIVE_UI: "1"
-        run: go test -tags=openvibely_native_ui ./cmd/desktop -run '^TestDesktopAuthenticationInNativeWebView$' -count=1 -timeout=120s
+        run: go test -tags=openvibely_native_ui ./cmd/desktop -run '^TestDesktop(Authentication|CommandMinus)InNativeWebView$' -count=1 -timeout=120s
 
       - name: Test remote video thumbnail generation on Windows
         if: runner.os == 'Windows'
