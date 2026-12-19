@@ -1721,6 +1721,14 @@ func TestBrowserFunctional_ComposerDiffSummaryNavigation(t *testing.T) {
 }
 
 func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
+	testTaskWorkspaceLiveRefresh(t, false)
+}
+
+func TestBrowserFunctional_TaskWorkspaceSlowFinalRender(t *testing.T) {
+	testTaskWorkspaceLiveRefresh(t, true)
+}
+
+func testTaskWorkspaceLiveRefresh(t *testing.T, slowFinalRender bool) {
 	chrome := chatNavigationChromePath(t)
 	project := models.Project{ID: "live-project", Name: "Live"}
 	started := time.Now().Add(2 * time.Minute) // Simulate a remote owner with a faster clock.
@@ -1986,6 +1994,42 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 		b.waitFor("late completion leaves running stream intact", `String(!document.querySelector('#task-thread-view')._threadRequest && runningPair.isConnected && openVibelyThreadController.hasStreams(runningPair))`, "true")
 		before = snapshots.Load()
 		followupDone.Store(true)
+		if slowFinalRender {
+			// Hold the recovery response until done has arrived but rendering is still pending.
+			b.evaluate(`const snapshot = window.taskThreadSnapshot;
+				window.taskThreadSnapshot = (...args) => {
+					const result = snapshot(...args);
+					if (args[1] !== 'thread') return result;
+					window.taskThreadSnapshot = snapshot;
+					return result.then(data => new Promise(resolve => window.releaseSnapshot = () => resolve(data)));
+				}; 'ready'`)
+			events <- `{"type":"task_status_changed","task_id":"live-task","project_id":"live-project","status":"completed"}`
+			b.waitFor("pending recovery", `typeof window.releaseSnapshot`, "function")
+			b.evaluate(`(() => {
+				const stream = [...openVibelyThreadCache.runs.values()].find(r => r.id === 'followup').stream;
+				const text = '\n[Compaction done | 33500]\n\nFinal answer after compaction';
+				stream.offset += new TextEncoder().encode(text).length;
+				stream.onmessage({data:text});
+				window.renderLiveChatContent = () => new Promise(resolve => window.releaseRender = resolve);
+				stream.listeners.done.forEach(fn => fn({data:'completed'}));
+				window.releaseSnapshot();
+				return 'released';
+			})()`)
+			b.waitFor("slow final render", `typeof window.releaseRender`, "function")
+			b.waitFor("recovery settled", `String(!document.querySelector('#task-thread-view')._threadRequest)`, "true")
+			if b.evaluate(`String(runningPair.isConnected)`) != "true" {
+				t.Fatal("recovery replaced the reply after done")
+			}
+			// A second completion while rendering must not start another recovery.
+			b.evaluate(`window.reconcileTaskThreadState('live-task', 'completed'); 'checking'`)
+			b.waitFor("completion check settled", `String(!_taskThreadReconnectCatchupTimers['live-task'] && !document.querySelector('#task-thread-view')._threadRequest)`, "true")
+			if snapshots.Load() != before+1 {
+				t.Fatal("slow final render triggered another recovery")
+			}
+			b.evaluate(`window.releaseRender(true); 'released'`)
+			b.waitFor("original reply finishes", `runningPair.dataset.execStatus`, "completed")
+			return
+		}
 		events <- `{"type":"task_status_changed","task_id":"live-task","project_id":"live-project","status":"completed"}`
 		b.waitFor("saved reply without stream done", `String(document.querySelector('#chat-execution-followup').textContent.includes('Final answer after compaction'))`, "true")
 		b.waitFor("compaction finished", compactionState, "done")
