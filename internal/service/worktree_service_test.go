@@ -782,6 +782,46 @@ func TestSetupWorktree(t *testing.T) {
 	}
 }
 
+func TestSetupWorktreeAndSyncIgnoreMatchingTag(t *testing.T) {
+	for _, lineage := range []bool{false, true} {
+		t.Run(fmt.Sprintf("lineage=%t", lineage), func(t *testing.T) {
+			ctx := context.Background()
+			stores := teststores.New(t).Stores
+			ws := NewWorktreeService(stores.Tasks, stores.Projects, stores.Settings)
+			repo := createTestGitRepo(t)
+			base := runGitTest(t, repo, "rev-parse", "HEAD")
+			writeAndCommitTestFile(t, repo, "tag-only.txt", "unrelated", "tag commit")
+			runGitTest(t, repo, "checkout", "-b", "release", base)
+			writeAndCommitTestFile(t, repo, "branch-only.txt", "wanted", "branch commit")
+			tip := runGitTest(t, repo, "rev-parse", "HEAD")
+			runGitTest(t, repo, "tag", "release", "refs/heads/main")
+			task := &models.Task{ProjectID: "default", Title: "Matching tag", Category: models.CategoryActive, Status: models.StatusPending, MergeTargetBranch: "release"}
+			want := tip
+			if lineage {
+				task.BaseCommitSHA = base
+				want = base
+			}
+			if err := stores.Tasks.Create(ctx, task); err != nil {
+				t.Fatal(err)
+			}
+			path, branch, err := ws.SetupWorktree(ctx, task, repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := runGitTest(t, path, "rev-parse", "HEAD"); got != want {
+				t.Fatalf("checkout got %s, want %s", got, want)
+			}
+			task.WorktreePath, task.WorktreeBranch = path, branch
+			if err := ws.SyncWorktreeFromMainAtStart(ctx, task, repo); err != nil {
+				t.Fatal(err)
+			}
+			if got := runGitTest(t, path, "rev-parse", "HEAD"); got != tip {
+				t.Fatalf("sync got %s, want release branch %s", got, tip)
+			}
+		})
+	}
+}
+
 func TestSetupWorktree_ReusesStoredWorktreeWhenBaseNoLongerExists(t *testing.T) {
 	storeEnv := teststores.New(t)
 	taskRepo := storeEnv.Stores.Tasks
