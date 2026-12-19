@@ -1107,6 +1107,8 @@ openVibelyLive.computer=(project,task,...args)=>{
 			return
 		}
 		if deletedSide == "navigation" {
+			// Before HTMX binds the sidebar links, clicking A loads a new document and Back replaces the CDP context.
+			b.waitFor("sidebar links settled", `String(!!document.querySelector('#task-list-groups:not(.htmx-settling) [data-task-list-row=left]'))`, "true")
 			b.evaluate(`document.querySelector('[data-task-list-row=left]').click();'visit task A'`)
 			b.waitFor("ordinary task A", `String(!!document.querySelector('#task-detail-content[data-task-id=left]') && location.pathname==='/tasks/left' && !!document.querySelector('[data-task-list-row=right]'))`, "true")
 			b.evaluate(`window.entryCount=history.length;'count'`)
