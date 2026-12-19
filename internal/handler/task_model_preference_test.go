@@ -1219,3 +1219,38 @@ func TestInspectorModelSelectionInChrome(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, b.ID, *saved.AgentID)
 }
+
+func TestInspectorIgnoresHandoffModelInChrome(t *testing.T) {
+	h, e, repo := setupTestHandler(t)
+	e.GET("/events/ws", h.LiveWebSocket)
+	a := createAgent(t, repo)
+	b := createAgent(t, repo, func(m *models.LLMConfig) { m.Name = "Second model"; m.Model = "second" })
+	task := createTask(t, h, "default", "Handoff model", func(tk *models.Task) { tk.AgentID = &a.ID; tk.Category = models.CategoryBacklog })
+	runTaskModelScenario(t, e, "/tasks/"+task.ID+"?project_id=default", `
+ const first='`+a.ID+`',second='`+b.ID+`';
+ const picker=document.getElementById('task-thread-form-agent-select');
+ const row=document.querySelector('[data-detail-property="agent_id"]');
+ await wait(()=>picker?._ovModelState && !picker.disabled);
+ await picker._ovModelState.ready;
+ const originalProject=picker.form.dataset.modelProject;
+ const savedLabel=row.querySelector('[data-property-label]').textContent;
+ // Simulate switching destinations with both models available on each server.
+ picker.form.dataset.handoffDestination='true';
+ picker.form.dataset.modelProject='r-oldmac-__all_projects__';
+ window.ovModelPicker.applyHandoffModel(picker,'oldmac');
+ picker.click();
+ const target=()=>document.querySelector('[data-model="'+second+'"]');
+ await wait(()=>target());target().click();
+ assert(picker.dataset.currentValue===second,'not selected');
+ assert(row.dataset.value===first && row.querySelector('[data-property-label]').textContent===savedLabel,'handoff draft changed Details');
+ window.ovModelPicker.close();
+ picker.form.dataset.handoffDestination='false';picker.form.dataset.modelProject=originalProject;
+ window._setChatCustomSelectValue(picker,picker.dataset.savedAgent||'default');
+ await window.ovModelPicker.restore(picker);
+ assert(picker.dataset.currentValue===first,'composer did not restore');
+ assert(row.dataset.value===first,'Details did not match the restored composer');
+ `)
+	saved, err := h.taskRepo.GetByID(t.Context(), task.ID)
+	require.NoError(t, err)
+	require.Equal(t, a.ID, *saved.AgentID)
+}

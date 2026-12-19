@@ -710,6 +710,8 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
   if (!picker.showPopover) new MutationObserver(flushMetrics).observe(picker, {attributes:true, attributeFilter:['data-openvibely-picker-open']});
   on(root, 'chat-select-change', function(event) {
    if (taskID && event.target === modelSelector() && event.target.hasAttribute('data-remember-task-model')) {
+    // The destination model is a draft until the task moves.
+    if (event.target.form?.dataset.handoffDestination === 'true') return;
     // A later composer choice owns the same save job.
     edits.delete(editKey('agent_id'));
     var modelRow = propertyRow('agent_id');
