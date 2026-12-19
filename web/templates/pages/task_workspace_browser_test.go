@@ -413,7 +413,7 @@ window.fetch = (url, ...args) => {
 		const savedPrompt = "Updated prompt [Tab expansion](ov://task/t1) today"
 		b.waitFor("prompt keeps task ID", `document.querySelector('[data-detail-editor="prompt"]').dataset.value`, savedPrompt)
 		b.click(`[data-detail-editor="prompt"]`)
-		b.waitFor("reopened prompt badge", `document.querySelector('#task-detail-text-editor .ov-mention-editor [data-task-mention="t1"]')?.textContent || ''`, "@Tab expansion")
+		b.waitFor("reopened prompt badge", `document.querySelector('#task-detail-text-editor .ov-mention-editor [data-task-mention="t1"]')?.textContent || ''`, "Tab expansion")
 		b.evaluate(`window.openVibelySharedProjects.__repo_1234567890abcdef=['details-project','r-1234567890abcdef-peer'];'connected'`)
 		b.typeText(" @")
 		b.waitFor("remote prompt search", `String(!!document.querySelector('#task-mention-dialog[open] [data-searchable-selector-id="r-1234567890abcdef-t2"]'))`, "true")
@@ -627,7 +627,7 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 		b.waitFor("new workspace navigation", `location.pathname+':'+String(Boolean(document.querySelector('#task-detail-content textarea[name="message"]')))`, "/tasks/new:true")
 		b.waitFor("no creation dialog", `String(document.querySelector('dialog[open]')===null)`, "true")
 		b.waitFor("initial composer settled", `String(!document.querySelector('.htmx-settling, .htmx-swapping, .htmx-request'))`, "true")
-		b.waitFor("restored draft shows the task badge", `document.querySelector('#task-thread-form .ov-mention-editor [data-task-mention="t1"]')?.textContent || ''`, "@One")
+		b.waitFor("restored draft shows the task badge", `document.querySelector('#task-thread-form .ov-mention-editor [data-task-mention="t1"]')?.textContent || ''`, "One")
 		b.waitFor("restored draft keeps the task reference", `document.getElementById('task-message-input').value`, "Review [One](ov://task/t1)")
 		b.evaluate(`var draftInput=document.getElementById('task-message-input'); draftInput.value=''; draftInput.dispatchEvent(new Event('input',{bubbles:true})); 'reset'`)
 		b.waitFor("new task keeps plain and command arrows available for editing", `String((function(){var input=document.getElementById('task-message-input'),mac=/Mac|iPhone|iPad/.test(navigator.platform);return [false,true].every(function(command){return ['ArrowLeft','ArrowRight'].every(function(code){var event=new KeyboardEvent('keydown',{key:code,code:code,metaKey:command&&mac,ctrlKey:command&&!mac,bubbles:true,cancelable:true});input.dispatchEvent(event);return !event.defaultPrevented})})})())`, "true")

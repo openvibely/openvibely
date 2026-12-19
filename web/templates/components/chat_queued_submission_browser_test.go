@@ -490,7 +490,7 @@ window.addEventListener('load', async () => {
     releaseEditSnapshot();
     await editedRefresh;
     window.fetch = originalFetch;
-    if (preview().textContent !== 'revised @Remote' || editReads !== 2) throw Error('Stale refresh overwrote edit: ' + preview().textContent + ', reads=' + editReads);
+    if (preview().textContent !== 'revised Remote' || editReads !== 2) throw Error('Stale refresh overwrote edit: ' + preview().textContent + ', reads=' + editReads);
     await clickSteer('late');
     // Promotion changes the turn before the worker is ready. The queue still
     // returns a disabled row until the running event triggers a fresh lookup.

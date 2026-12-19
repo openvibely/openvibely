@@ -64,7 +64,7 @@ window.SpeechRecognition = class {
  const historyKey=thread.form.dataset.messageHistoryKey, saved='See [One](ov://task/p/t1) ';
  localStorage.setItem(historyKey,JSON.stringify(['Earlier',saved]));
  const historyRow=document.createElement('div');historyRow.className='chat-bubble-user-msg';
- historyRow.innerHTML='<div class="chat-bubble-inner"><div>See <button data-task-mention="t1">@One</button></div></div>';
+ historyRow.innerHTML='<div class="chat-bubble-inner"><div>See <button data-task-mention="t1">One</button></div></div>';
  $('#task-thread-view').prepend(historyRow);
  thread.focus();key(thread,'ArrowUp');
  check(thread.value===saved && thread.mentionEditor?.querySelector('[data-origin-project="p"]'),'recall lost draft origin: '+thread.value);
@@ -103,7 +103,7 @@ window.SpeechRecognition = class {
  selection.selectAllChildren(thread.mentionEditor);
  thread.mentionEditor.dispatchEvent(new ClipboardEvent('cut',{bubbles:true,cancelable:true,clipboardData:cut}));
  check(thread.value==='' && !thread.mentionEditor,'cut left content behind');
- check(cut.getData('text/plain')==='Review @Tab expansion','cut exposed reference markup');
+ check(cut.getData('text/plain')==='Review Tab expansion','cut exposed reference markup');
  undo(thread);check(thread.value===first && thread.mentionEditor,'undo cut lost mention');
  undo(thread.mentionEditor,true);
  thread.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:cut}));
@@ -148,7 +148,7 @@ window.SpeechRecognition = class {
  window.ovTaskMentions.render(row,'['+title+'ab](ov://task/t1)');
  check(window.ovTaskMentions.serialize(row)==='['+title+'…](ov://task/t1)','truncated Unicode title '+window.ovTaskMentions.serialize(row).slice(-24));
  row.replaceChildren();
- set(thread,first);check(thread.mentionEditor.textContent==='Review @Tab expansion','draft restore');
+ set(thread,first);check(thread.mentionEditor.textContent==='Review Tab expansion','draft restore');
  set(input,first+' and @');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
  dialog.querySelector('[data-searchable-selector-id="t1"]').click();await wait(()=>input.value.includes('ov://task/t1'));
  key(input.mentionEditor,'Enter');await wait(()=>$('#messages')?.querySelectorAll('[data-task-mention]').length===2);
@@ -159,7 +159,7 @@ window.SpeechRecognition = class {
  const copySent=()=>{
    const r=document.createRange();r.selectNode(sent);selection.removeAllRanges();selection.addRange(r);
    const clip=new DataTransfer();document.body.dispatchEvent(new ClipboardEvent('copy',{bubbles:true,cancelable:true,clipboardData:clip}));
-   check(clip.getData('text/plain')==='@Tab expansion','plain text clipboard');
+   check(clip.getData('text/plain')==='Tab expansion','plain text clipboard');
    return clip;
  };
  const pasteSent=(target,clip)=>target.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:clip}));
