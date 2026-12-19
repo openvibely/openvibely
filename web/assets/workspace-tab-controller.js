@@ -485,15 +485,19 @@
             return !document.querySelector('[data-automation-yaml-builder]')?.hasUnsavedAutomationChanges?.() ||
                 window.confirm('Discard unsaved automation changes and leave this page?');
         }
-        function openTaskLink(href) {
-            const url = new URL(href, location.href);
+        function taskLinkID(url) {
             if (url.origin !== location.origin || url.hash) return false;
             const match = /^\/tasks\/([\w-]+)$/.exec(url.pathname);
             if (!match || [...url.searchParams.keys()].some(key => key !== 'project_id' && key !== 'from' && key !== 'tab')) return false;
             // Kanban child-task Logs links use the legacy name for Chat.
             if (url.searchParams.get('tab') === 'thread') url.searchParams.set('tab', 'chat');
             if (url.searchParams.has('tab') && !viewNames.has(url.searchParams.get('tab'))) return false;
-            const id = match[1];
+            return match[1];
+        }
+        function openTaskLink(href) {
+            const url = new URL(href, location.href);
+            const id = taskLinkID(url);
+            if (!id) return false;
             const ref = host?.reference(id) || model.owner(id)?.tasks.find(task => task.task_id === id);
             const project = ref?.project_id || document.querySelector('[data-task-list-row="' + CSS.escape(id) + '"]')?.dataset.taskOwnerProject;
             if (!project) return false;
@@ -650,11 +654,24 @@
             window.openVibelyNavigate(path, undefined, undefined, false, {replaceHistory:true}).catch(() => {});
         }
         window.addEventListener('popstate', event => {
-            const params = new URLSearchParams(location.search);
-            const ref = event.state?.sidebarTask;
-            if (ref && location.pathname === '/tasks/' + encodeURIComponent(ref.task_id) &&
-                params.get('project_id') === select.value && !hostElement?.closest('#settings-retained-workspace')) {
-                if (selectSidebar(ref.task_id, ref.project_id, location.href, false, ref.view)) {
+            const url = new URL(location.href);
+            const params = url.searchParams;
+            const project = params.get('project_id');
+            let ref = event.state?.sidebarTask;
+            // HTMX can replace the outgoing sidebar state with {htmx:true} on project switches.
+            if (!ref && event.state?.htmx && project) {
+                const id = taskLinkID(url);
+                const retained = id && host?.reference(id);
+                if (retained && window.openVibelyProjectInScope(retained.project_id, project)) ref = retained;
+            }
+            if (ref && project && location.pathname === '/tasks/' + encodeURIComponent(ref.task_id) &&
+                !hostElement?.closest('#settings-retained-workspace')) {
+                // Restore the browsing scope before selecting the pane so Back and
+                // Forward don't fall through to a second, standalone composer.
+                const switching = project !== select.value;
+                if (switching) window.openVibelyRestoreWorkspaceProject?.();
+                if (project === select.value && selectSidebar(ref.task_id, ref.project_id, url.href, false, ref.view)) {
+                    if (switching) window.dispatchEvent(new Event('openvibely-task-tabs-restored'));
                     event.stopImmediatePropagation();
                     return;
                 }
