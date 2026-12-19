@@ -408,11 +408,13 @@
     document.addEventListener('htmx:configRequest', event => {
         const {elt, parameters} = event.detail;
         const input = elt?.querySelector?.(source);
-        if (!input || event.defaultPrevented || !parameters.message?.includes('](ov://task/')) return;
+        if (!input || event.defaultPrevented) return;
+        const field = input.name;
+        if (!parameters[field]?.includes('](ov://task/')) return;
         const server = elt.querySelector('[data-task-server-switch] [name="server_id"]')?.value;
-        const text = forDestination(parameters.message, mentionProject(input), server, elt.dataset.conversationTaskId);
+        const text = forDestination(parameters[field], mentionProject(input), server, elt.dataset.conversationTaskId);
         if (text === null) event.preventDefault();
-        else parameters.message = text;
+        else parameters[field] = text;
     });
     document.addEventListener('htmx:responseError', event => {
         const xhr = event.detail.xhr;
@@ -505,5 +507,5 @@
         const id = rawID(button.dataset.taskMention);
         window.openVibelyNavigate('/tasks/' + encodeURIComponent(id.startsWith(prefix) ? id : prefix + id) + '?project_id=' + encodeURIComponent(project));
     });
-    window.ovTaskMentions = {render, sync, serialize, focus, historyKey};
+    window.ovTaskMentions = {render, sync, serialize, focus, historyKey, forDestination};
 })();

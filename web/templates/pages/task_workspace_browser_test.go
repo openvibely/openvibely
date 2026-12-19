@@ -73,6 +73,11 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 				component = TaskDetailPage([]models.Project{project}, task, nil, nil, nil, agents, nil, nil, "details", nil)
 			}
 		case "/breadcrumb-selectors/tasks":
+			if r.FormValue("project_id") == "__repo_1234567890abcdef" {
+				items := []models.BreadcrumbSelectorItem{{ID: "r-1234567890abcdef-t2", Name: "Remote task", ProjectID: "r-1234567890abcdef-peer"}}
+				component = components.BreadcrumbSelectorResults("Task", "", items, false, true, r.FormValue("project_id"))
+				break
+			}
 			if r.FormValue("project_id") != project.ID {
 				http.Error(w, "missing project", http.StatusBadRequest)
 				return
@@ -97,7 +102,7 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 				task.AutoMerge = autoMerge.Load()
 				component = TaskAutoMergePanel(task)
 			} else if r.FormValue("field") == "prompt" {
-				task.Prompt = r.FormValue("value")
+				task.Prompt = strings.TrimSpace(r.FormValue("value"))
 				component = TaskPromptPanel(task)
 			} else {
 				http.Error(w, "invalid field", 400)
@@ -409,6 +414,26 @@ window.fetch = (url, ...args) => {
 		b.waitFor("prompt keeps task ID", `document.querySelector('[data-detail-editor="prompt"]').dataset.value`, savedPrompt)
 		b.click(`[data-detail-editor="prompt"]`)
 		b.waitFor("reopened prompt badge", `document.querySelector('#task-detail-text-editor .ov-mention-editor [data-task-mention="t1"]')?.textContent || ''`, "@Tab expansion")
+		b.evaluate(`window.openVibelySharedProjects.__repo_1234567890abcdef=['details-project','r-1234567890abcdef-peer'];'connected'`)
+		b.typeText(" @")
+		b.waitFor("remote prompt search", `String(!!document.querySelector('#task-mention-dialog[open] [data-searchable-selector-id="r-1234567890abcdef-t2"]'))`, "true")
+		b.click(`#task-mention-dialog [data-searchable-selector-id="r-1234567890abcdef-t2"]`)
+		b.evaluate(`window.openVibelySharedProjects.__repo_1234567890abcdef.pop();'disconnected'`)
+		b.click(`#task-detail-text-editor [type="submit"]`)
+		b.waitFor("unavailable mention keeps prompt open", `String(!!document.querySelector('#task-detail-text-editor[open] [data-task-mention="t2"]'))`, "true")
+		b.evaluate(`window.openVibelySharedProjects.__repo_1234567890abcdef.push('r-1234567890abcdef-peer');'reconnected'`)
+		b.click(`#task-detail-text-editor [type="submit"]`)
+		const remotePrompt = savedPrompt + " [Remote task](ov://task/peer/r-1234567890abcdef-t2)"
+		b.waitFor("prompt save qualifies only the remote task", `document.querySelector('[data-detail-editor="prompt"]').dataset.value`, remotePrompt)
+		b.waitFor("full edit form uses the same remote ID", `(() => {
+ const input=document.querySelector('#task-detail-edit textarea[name="prompt"]');
+ const detail={elt:input.form,parameters:{prompt:input.value},verb:'put'};
+ const valid=input.form.dispatchEvent(new CustomEvent('htmx:configRequest',{bubbles:true,cancelable:true,detail}));
+ return valid ? detail.parameters.prompt.trim() : 'blocked';
+})()`, remotePrompt)
+		b.click(`[data-detail-editor="prompt"]`)
+		b.waitFor("reopened remote badge", `document.querySelector('#task-detail-text-editor [data-task-mention="r-1234567890abcdef-t2"]')?.dataset.originProject || ''`, "peer")
+		b.evaluate(`delete window.openVibelySharedProjects.__repo_1234567890abcdef;'restored'`)
 		b.click(`#task-detail-text-editor [data-editor-cancel]`)
 		b.waitFor("no prompt expander", `String(!document.querySelector('#task-prompt-panel details'))`, "true")
 		b.click(`[data-detail-editor="goal"]`)
@@ -439,7 +464,7 @@ window.fetch = (url, ...args) => {
 			b.click(`[data-detail-editor="` + field + `"]`)
 			want := "Saved goal"
 			if field == "prompt" {
-				want = savedPrompt
+				want = remotePrompt
 			}
 			b.waitFor("dismiss discarded "+field, `document.querySelector('#task-detail-text-editor textarea').value`, want)
 			b.click(`#task-detail-text-editor [data-editor-cancel]`)

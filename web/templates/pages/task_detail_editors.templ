@@ -252,6 +252,11 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
   async function save(name, value, action) {
    var path = name === 'goal' ? '/goal' + (action ? '/' + action : '') : '/details/property';
    var body = new URLSearchParams(name === 'goal' ? {goal:value} : {field:name,value:value});
+   if (name === 'prompt' && window.ovTaskMentions) {
+    var prompt = window.ovTaskMentions.forDestination(value, projectID);
+    if (prompt === null) return false;
+    body.set('value', prompt);
+   }
    var headers = {'Content-Type':'application/x-www-form-urlencoded'};
    if (root.hasAttribute('data-task-pane')) headers['X-Task-Pane'] = '1';
    if (name === 'goal') headers['X-OpenVibely-Live-Save'] = 'goal';
@@ -417,7 +422,9 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    var button = dialog.querySelector('[type="submit"]'); button.disabled = true;
    try {
     var value = dialog.querySelector('textarea').value;
-    if (taskID) await save(field, value, field === 'goal' && !value.trim() ? 'clear' : '');
+    if (taskID) {
+     if (await save(field, value, field === 'goal' && !value.trim() ? 'clear' : '') === false) return;
+    }
     else { root.querySelector('[data-draft-property="goal"]').value = value; current.dataset.value = value; current.textContent = value ? 'Edit' : '+'; }
     dialog.close();
     var trigger = root.querySelector('[data-detail-editor="' + field + '"]'); if (trigger) trigger.focus({preventScroll:true});
