@@ -273,6 +273,13 @@ func (s *LLMService) SetMentionRenderer(renderer func(context.Context, string) f
 	s.mentionRenderer = renderer
 }
 
+func (s *LLMService) taskMentionRenderer(ctx context.Context, projectID string) func(string) string {
+	if s.mentionRenderer != nil {
+		return s.mentionRenderer(ctx, projectID)
+	}
+	return taskmention.Prompt
+}
+
 // SetTaskPeerRouter wraps service-owned task tools before the runtime applies its role checks.
 func (s *LLMService) SetTaskPeerRouter(route func(models.Task, map[string]chatcontrol.RuntimeActionHandler), scope func(context.Context, string) context.Context) {
 	s.taskPeerRouter = route
@@ -1569,7 +1576,8 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 			}
 			preparedSteering = append(preparedSteering, inputs...)
 			s.publishTaskThreadInputAppliedEvents(exec.ID, inputs)
-			return FormatQueuedSteeringText(inputs), nil
+			render := s.taskMentionRenderer(callbackCtx, task.ProjectID)
+			return render(FormatQueuedSteeringText(inputs)), nil
 		})
 		callCtx = llmcontracts.WithLocalSteeringCallback(callCtx, func(callbackCtx context.Context) (llmcontracts.LocalSteeringInput, error) {
 			inputs, steeringErr := s.threadInputRepo.PreparePendingSteering(callbackCtx, exec.ID, exec.ID)
@@ -1580,6 +1588,10 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 			messages, steeringErr := s.hydrateTaskSteeringMessages(inputs, exec.ID)
 			if steeringErr != nil {
 				return llmcontracts.LocalSteeringInput{}, steeringErr
+			}
+			render := s.taskMentionRenderer(callbackCtx, task.ProjectID)
+			for i := range messages {
+				messages[i].Text = render(messages[i].Text)
 			}
 			s.publishTaskThreadInputAppliedEvents(exec.ID, inputs)
 			// Delivery publishes files and atomically records the applied inputs with
@@ -1655,10 +1667,7 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		callCtx = llmcontracts.WithoutRuntimeTools(callCtx)
 	}
 	start := time.Now()
-	render := taskmention.Prompt
-	if s.mentionRenderer != nil {
-		render = s.mentionRenderer(callCtx, task.ProjectID)
-	}
+	render := s.taskMentionRenderer(callCtx, task.ProjectID)
 	result, err := s.callLLMDetailed(callCtx, render(task.Prompt), attachments, agent, exec.ID, workDir, projectInstructions, agentDef)
 	if unsubscribeSteeringWakeup != nil {
 		unsubscribeSteeringWakeup()
