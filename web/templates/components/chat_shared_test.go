@@ -4760,7 +4760,7 @@ func TestTaskThreadView_RunningThreadCanSteerFromPendingRowsOnly(t *testing.T) {
 	if !strings.Contains(content, "function refreshPendingInputsIfVisible()") || !strings.Contains(content, "pendingContainer.querySelector('[data-thread-input-id]')") || !strings.Contains(content, "data.type === 'task_status_changed' || data.type === 'task_category_changed'") {
 		t.Fatal("task-thread UI must reconcile visible pending rows on live task state changes so applied queued rows cannot remain stale")
 	}
-	if !strings.Contains(content, "function currentTaskThreadView()") || !strings.Contains(content, `return view && view.isConnected && view.getAttribute('data-task-id') === taskId ? view : null;`) || !strings.Contains(content, "function scopedPendingContainerSelector()") || !strings.Contains(content, `:is(#pending-thread-inputs,[data-pending-thread-inputs])[data-task-id=`) || !strings.Contains(content, "taskId.replace") {
+	if !strings.Contains(content, "function currentTaskThreadView()") || !strings.Contains(content, `return view && view.isConnected && !view.closest('[data-retained-thread]') && view.getAttribute('data-task-id') === taskId ? view : null;`) || !strings.Contains(content, "function scopedPendingContainerSelector()") || !strings.Contains(content, `:is(#pending-thread-inputs,[data-pending-thread-inputs])[data-task-id=`) || !strings.Contains(content, "taskId.replace") {
 		t.Fatal("task-thread live pending reconciliation must be scoped to the current task view")
 	}
 	if !strings.Contains(content, "pendingContainer.setAttribute('data-task-id', taskId)") || !strings.Contains(content, "queuedRow.setAttribute('data-task-id', taskId)") {

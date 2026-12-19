@@ -937,7 +937,7 @@ templ ChatStreamingResumeInitScript() {
 			var containers = document.querySelectorAll('[data-streaming-resume="true"]');
 			containers.forEach(function(container) {
 				// Skip if already connected
-				if (container._sseConnected) return;
+				if (container._sseConnected || container.closest('[data-task-pane-slot][hidden]')) return;
 				container._sseConnected = true;
 
 					var execId = container.getAttribute('data-exec-id');
