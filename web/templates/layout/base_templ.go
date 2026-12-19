@@ -768,7 +768,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 			return templ_7745c5c3_Err
 		}
 		if serverRuntimeMode(ctx) == "desktop" {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 52, "<script type=\"module\">\n\t\t\t\t\timport * as runtime from '/wails/runtime.js';\n\t\t\t\t\twindow.wails = runtime;\n\t\t\t\t\twindow.openVibelyInstallWindowControls && window.openVibelyInstallWindowControls(runtime);\n\t\t\t\t\t// Native visibility must not depend on titlebar DOM readiness.\n\t\t\t\t\tif (runtime.Events && runtime.Events.Emit) {\n\t\t\t\t\t\tconst syncNativeTheme = () => runtime.Events.Emit('desktop:controls-theme', {dark: document.documentElement.getAttribute('data-theme') === 'dark'});\n\t\t\t\t\t\tnew MutationObserver(syncNativeTheme).observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});\n\t\t\t\t\t\tsyncNativeTheme();\n\t\t\t\t\t\t// WebKit can adjust timeOrigin while a document is alive. Capture\n\t\t\t\t\t\t// it once: native ordering must not mistake clock drift for navigation.\n\t\t\t\t\t\tconst visibilityPage = performance.timeOrigin;\n\t\t\t\t\t\tlet visibilitySequence = 0;\n\t\t\t\t\t\tlet previewHidden;\n\t\t\t\t\t\tlet visibilityRetry;\n\t\t\t\t\t\tconst syncNativeVisibility = (force = false) => {\n\t\t\t\t\t\t\t// Resolve the live dialog: navigation can replace the original node.\n\t\t\t\t\t\t\tconst hidden = !!document.querySelector('dialog[data-fullscreen-viewer][open]');\n\t\t\t\t\t\t\tif (!force && hidden === previewHidden) return;\n\t\t\t\t\t\t\tclearTimeout(visibilityRetry);\n\t\t\t\t\t\t\tpreviewHidden = hidden;\n\t\t\t\t\t\t\tconst sequence = ++visibilitySequence;\n\t\t\t\t\t\t\tconst retry = () => {\n\t\t\t\t\t\t\t\t// A failed older send must not undo a newer open/close.\n\t\t\t\t\t\t\t\tif (sequence !== visibilitySequence) return;\n\t\t\t\t\t\t\t\t// Keep the attempted state so unrelated DOM mutations cannot\n\t\t\t\t\t\t\t\t// bypass the retry delay. A real open/close still sends immediately.\n\t\t\t\t\t\t\t\tvisibilityRetry = setTimeout(() => syncNativeVisibility(true), 250);\n\t\t\t\t\t\t\t};\n\t\t\t\t\t\t\ttry {\n\t\t\t\t\t\t\t\tPromise.resolve(runtime.Events.Emit('desktop:controls-visibility', {hidden, page: visibilityPage, sequence})).then(cancelled => {\n\t\t\t\t\t\t\t\t\tif (cancelled === true) retry();\n\t\t\t\t\t\t\t\t}, retry);\n\t\t\t\t\t\t\t} catch (_) {\n\t\t\t\t\t\t\t\tretry();\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t};\n\t\t\t\t\t\tnew MutationObserver(() => syncNativeVisibility()).observe(document.documentElement, {childList: true, subtree: true, attributes: true, attributeFilter: ['open']});\n\t\t\t\t\t\twindow.addEventListener('focus', () => syncNativeVisibility(true));\n\t\t\t\t\t\twindow.addEventListener('pageshow', () => syncNativeVisibility(true));\n\t\t\t\t\t\tsyncNativeVisibility();\n\t\t\t\t\t}\n\t\t\t\t\twindow.__ov_applyRuntimeMode && window.__ov_applyRuntimeMode();\n\t\t\t\t</script>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 52, "<script type=\"module\">\n\t\t\t\t\timport * as runtime from '/wails/runtime.js';\n\t\t\t\t\twindow.wails = runtime;\n\t\t\t\t\twindow.openVibelyInstallWindowControls && window.openVibelyInstallWindowControls(runtime);\n\t\t\t\t\t// AppKit's window buttons stay full size when WebKit zooms out.\n\t\t\t\t\tconst macBar = document.querySelector('#desktop-project-titlebar[data-platform=\"darwin\"]');\n\t\t\t\t\tif (macBar && runtime.Window?.GetZoom) {\n\t\t\t\t\t\tlet request = 0;\n\t\t\t\t\t\tconst syncTitlebar = async () => {\n\t\t\t\t\t\t\tconst current = ++request;\n\t\t\t\t\t\t\tconst zoom = await runtime.Window.GetZoom().catch(() => null);\n\t\t\t\t\t\t\tif (current !== request || !(zoom > 0)) return;\n\t\t\t\t\t\t\tconst scale = Math.max(1, 1 / zoom);\n\t\t\t\t\t\t\tmacBar.style.zoom = scale;\n\t\t\t\t\t\t\t// Reserve the scaled height in the surrounding page layout.\n\t\t\t\t\t\t\tmacBar.style.setProperty('--project-titlebar-height', '54px');\n\t\t\t\t\t\t\tdocument.documentElement.style.setProperty('--project-titlebar-height', `${54 * scale}px`);\n\t\t\t\t\t\t};\n\t\t\t\t\t\twindow.addEventListener('resize', syncTitlebar);\n\t\t\t\t\t\tsyncTitlebar();\n\t\t\t\t\t}\n\t\t\t\t\t// Native visibility must not depend on titlebar DOM readiness.\n\t\t\t\t\tif (runtime.Events && runtime.Events.Emit) {\n\t\t\t\t\t\tconst syncNativeTheme = () => runtime.Events.Emit('desktop:controls-theme', {dark: document.documentElement.getAttribute('data-theme') === 'dark'});\n\t\t\t\t\t\tnew MutationObserver(syncNativeTheme).observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});\n\t\t\t\t\t\tsyncNativeTheme();\n\t\t\t\t\t\t// WebKit can adjust timeOrigin while a document is alive. Capture\n\t\t\t\t\t\t// it once: native ordering must not mistake clock drift for navigation.\n\t\t\t\t\t\tconst visibilityPage = performance.timeOrigin;\n\t\t\t\t\t\tlet visibilitySequence = 0;\n\t\t\t\t\t\tlet previewHidden;\n\t\t\t\t\t\tlet visibilityRetry;\n\t\t\t\t\t\tconst syncNativeVisibility = (force = false) => {\n\t\t\t\t\t\t\t// Resolve the live dialog: navigation can replace the original node.\n\t\t\t\t\t\t\tconst hidden = !!document.querySelector('dialog[data-fullscreen-viewer][open]');\n\t\t\t\t\t\t\tif (!force && hidden === previewHidden) return;\n\t\t\t\t\t\t\tclearTimeout(visibilityRetry);\n\t\t\t\t\t\t\tpreviewHidden = hidden;\n\t\t\t\t\t\t\tconst sequence = ++visibilitySequence;\n\t\t\t\t\t\t\tconst retry = () => {\n\t\t\t\t\t\t\t\t// A failed older send must not undo a newer open/close.\n\t\t\t\t\t\t\t\tif (sequence !== visibilitySequence) return;\n\t\t\t\t\t\t\t\t// Keep the attempted state so unrelated DOM mutations cannot\n\t\t\t\t\t\t\t\t// bypass the retry delay. A real open/close still sends immediately.\n\t\t\t\t\t\t\t\tvisibilityRetry = setTimeout(() => syncNativeVisibility(true), 250);\n\t\t\t\t\t\t\t};\n\t\t\t\t\t\t\ttry {\n\t\t\t\t\t\t\t\tPromise.resolve(runtime.Events.Emit('desktop:controls-visibility', {hidden, page: visibilityPage, sequence})).then(cancelled => {\n\t\t\t\t\t\t\t\t\tif (cancelled === true) retry();\n\t\t\t\t\t\t\t\t}, retry);\n\t\t\t\t\t\t\t} catch (_) {\n\t\t\t\t\t\t\t\tretry();\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t};\n\t\t\t\t\t\tnew MutationObserver(() => syncNativeVisibility()).observe(document.documentElement, {childList: true, subtree: true, attributes: true, attributeFilter: ['open']});\n\t\t\t\t\t\twindow.addEventListener('focus', () => syncNativeVisibility(true));\n\t\t\t\t\t\twindow.addEventListener('pageshow', () => syncNativeVisibility(true));\n\t\t\t\t\t\tsyncNativeVisibility();\n\t\t\t\t\t}\n\t\t\t\t\twindow.__ov_applyRuntimeMode && window.__ov_applyRuntimeMode();\n\t\t\t\t</script>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -780,7 +780,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var48 string
 		templ_7745c5c3_Var48, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templateui.ChatScriptVersion()).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 3862, Col: 61}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 3879, Col: 61}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var48)
 		if templ_7745c5c3_Err != nil {
@@ -793,7 +793,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var49 string
 		templ_7745c5c3_Var49, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("page-navigation.js")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 3862, Col: 102}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 3879, Col: 102}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var49)
 		if templ_7745c5c3_Err != nil {
@@ -814,7 +814,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var50 string
 		templ_7745c5c3_Var50, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("app-utilities.css")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 5416, Col: 47}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 5433, Col: 47}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var50)
 		if templ_7745c5c3_Err != nil {
@@ -837,7 +837,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var51 string
 		templ_7745c5c3_Var51, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("ov-avatar.png")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 5424, Col: 78}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 5441, Col: 78}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var51)
 		if templ_7745c5c3_Err != nil {
@@ -850,7 +850,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var52 string
 		templ_7745c5c3_Var52, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("ov-avatar-light.png")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 5424, Col: 131}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 5441, Col: 131}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var52)
 		if templ_7745c5c3_Err != nil {
@@ -863,7 +863,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var53 string
 		templ_7745c5c3_Var53, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("model-provider-icons.js")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 5554, Col: 55}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 5571, Col: 55}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var53)
 		if templ_7745c5c3_Err != nil {
