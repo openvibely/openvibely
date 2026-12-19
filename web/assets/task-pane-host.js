@@ -167,8 +167,18 @@
                 window.htmx.swap(pane.element, '', {swapStyle: 'innerHTML', settleDelay: 0});
             }
             function cleanup(pane) {
-                clearPane(pane);
-                pane.element.remove();
+                // HTMX cleanup events cannot cross the parked workspace's shadow
+                // boundary. Keep the group hidden and intact during teardown so
+                // document listeners can unregister the pane and its inspector.
+                const slot = pane.element.closest('[data-retained-thread]');
+                const shadow = slot?.parentNode instanceof ShadowRoot ? slot.parentNode : null;
+                if (shadow) document.body.append(slot);
+                try {
+                    clearPane(pane);
+                    pane.element.remove();
+                } finally {
+                    if (shadow) shadow.append(slot);
+                }
             }
             async function load(pane) {
                 pane.request?.abort();
