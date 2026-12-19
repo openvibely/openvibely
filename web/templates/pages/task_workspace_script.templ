@@ -683,10 +683,10 @@ templ TaskWorkspaceScript() {
             flushPanels();
         });
         on(root, 'htmx:afterRequest', flushPanels);
-        on(window, 'sse-live-connected', function(event) {
-            if (event.detail?.reconnected) ['goal','chain','schedule','reviews'].forEach(refreshPanel);
-        });
         // Inactive panes keep invalidations, with no panel requests until shown.
+        window.addEventListener('sse-live-connected', function(event) {
+            if (event.detail?.reconnected) ['goal','chain','schedule','reviews'].forEach(refreshPanel);
+        }, {signal:signal});
         var pendingTitle;
         on(root, 'task-pane-visibility', function() {
             if (paneHidden()) return;
