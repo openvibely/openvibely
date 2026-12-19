@@ -1261,13 +1261,16 @@ func TestInspectorComposerRollbackInChrome(t *testing.T) {
 	a := createAgent(t, repo)
 	b := createAgent(t, repo, func(m *models.LLMConfig) { m.Name = "Second model"; m.Model = "second" })
 	task := createTask(t, h, "default", "Composer rollback", func(tk *models.Task) { tk.AgentID = &a.ID; tk.Category = models.CategoryBacklog })
+	// Initial HTML and the live task feed can label the same model differently.
+	labels, err := json.Marshal([]string{a.Name, a.Model})
+	require.NoError(t, err)
 	runTaskModelScenario(t, e, "/tasks/"+task.ID+"?project_id=default", `
  const first='`+a.ID+`',second='`+b.ID+`';
  const picker=document.getElementById('task-thread-form-agent-select');
  const row=document.querySelector('[data-detail-property="agent_id"]');
  await wait(()=>picker?._ovModelState && !picker.disabled);
  await picker._ovModelState.ready;
- const originalLabel=row.querySelector('[data-property-label]').textContent;
+ const savedLabels=`+string(labels)+`;
  const writes=[];
  window.saveTaskModel=()=>new Promise((resolve,reject)=>writes.push({resolve,reject}));
  async function choose(id) {
@@ -1279,7 +1282,9 @@ func TestInspectorComposerRollbackInChrome(t *testing.T) {
  await choose(second);await wait(()=>writes.length===1);
  writes[0].reject(new Error('rejected'));
  await wait(()=>picker._ovModelState.failedSave && !window.ovTaskPropertyEdits.size);
- assert(row.dataset.value===first && row.querySelector('[data-property-label]').textContent===originalLabel,'Details kept rejected model');
+ assert(row.dataset.value===first,'Details kept rejected model');
+ const label=row.querySelector('[data-property-label]').textContent;
+ assert(savedLabels.includes(label),'Unexpected restored model label '+label);
  assert(picker.dataset.currentValue===second && picker._ovModelState.failedJob,'lost composer retry');
  await choose(first);await wait(()=>writes.length===2);
  await choose(second);
