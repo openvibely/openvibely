@@ -279,17 +279,18 @@ templ TaskThreadLiveEventsScript(taskID string) {
   if (!supportsThreadSnapshots(view)) return null;
   return window.openVibelyLive.taskSnapshot(view, mode, options, signal);
  };
- window.applyTaskThreadSnapshot = function(target, html, style) {
+ window.applyTaskThreadSnapshot = function(target, html, style, stalledPair) {
   if (!target.isConnected || !html) return;
   // Parked panes are connected, but HTMX cannot find preserved rows or the
   // composer in their shadow root. Reopening subscribes and reconciles again.
   if (target.closest('[data-retained-thread], [data-task-pane-slot][hidden]')) return;
   // htmx.swap alone skips beforeSwap. Run the same preservation and duplicate
   // checks for socket snapshots as for user-initiated form responses.
-  var detail = {target:target, shouldSwap:true, serverResponse:html, swapOverride:style, threadSnapshot:true};
+  var detail = {target:target, shouldSwap:true, serverResponse:html, swapOverride:style, threadSnapshot:true, stalledPair:stalledPair};
   if (!htmx.trigger(target, 'htmx:beforeSwap', detail) || !detail.shouldSwap) return;
   // Only after swap approval, release stale stream nodes so HTMX cannot
   // preserve them by ID or morph their cached render state into the repair.
+  if (stalledPair) window.openVibelyThreadCache?.suppressReplay(stalledPair.dataset.execId, target.dataset.projectId);
   detail.outputRepairs?.forEach(pair => pair.remove());
   // Supply the same target as an HTMX response so afterSwap renders the saved Markdown.
   var options = {contextElement:target};
@@ -1286,19 +1287,32 @@ templ TaskThreadReconciliationScript() {
 					});
 				};
 
-				window.reconcileTaskThreadState = function(reconnectTaskId) {
+				window.reconcileTaskThreadState = function(reconnectTaskId, statusHint, stalledPair) {
 					var view = Array.from(document.querySelectorAll(':is(#task-thread-view,[data-task-thread-view])')).find(candidate => candidate.dataset.taskId === reconnectTaskId);
 					if (!view || !reconnectTaskId || view.getAttribute('data-task-id') !== reconnectTaskId) return Promise.resolve(false);
 					// A tracked per-execution stream owns durable offset catch-up. Do not
 					// replace its active bubble when a task event or reconnect arrives.
-					if (window.openVibelyThreadController && window.openVibelyThreadController.hasStreams(view)) {
+					if (!stalledPair && window.openVibelyThreadController && window.openVibelyThreadController.hasStreams(view)) {
 						if (window._initThreadStreaming) window._initThreadStreaming();
 						window._taskThreadReconnectCatchupTimers = window._taskThreadReconnectCatchupTimers || {};
+						// A terminal task event can arrive without the stream's final frame.
+						// Give normal delivery a grace period, then check the same run once.
+						var candidate = ['completed','failed','cancelled'].includes(statusHint) && supportsThreadSnapshots(view) &&
+							view.querySelector('[data-execution-pair][data-exec-status="running"]');
+						if (candidate) {
+							clearTimeout(window._taskThreadReconnectCatchupTimers[reconnectTaskId]);
+							delete window._taskThreadReconnectCatchupTimers[reconnectTaskId];
+						}
 						if (!window._taskThreadReconnectCatchupTimers[reconnectTaskId]) {
 							window._taskThreadReconnectCatchupTimers[reconnectTaskId] = setTimeout(function waitForActiveCatchup() {
 								var currentView = view.isConnected ? view : null;
 								if (currentView !== view || currentView.getAttribute('data-task-id') !== reconnectTaskId) {
 									delete window._taskThreadReconnectCatchupTimers[reconnectTaskId];
+									return;
+								}
+								if (candidate && view.contains(candidate) && window.openVibelyThreadController.hasStreams(candidate)) {
+									delete window._taskThreadReconnectCatchupTimers[reconnectTaskId];
+									window.reconcileTaskThreadState(reconnectTaskId, null, candidate);
 									return;
 								}
 								if (window.openVibelyThreadController && window.openVibelyThreadController.hasStreams(view)) {
@@ -1340,7 +1354,7 @@ templ TaskThreadReconciliationScript() {
                         return Promise.resolve(true);
                     }
                     var request = snapshot ? snapshot.then(function(data) {
-                        if (view.isConnected && view.dataset.taskId === reconnectTaskId) window.applyTaskThreadSnapshot(view, data.html, 'morph:outerHTML');
+                        if (view.isConnected && view.dataset.taskId === reconnectTaskId) window.applyTaskThreadSnapshot(view, data.html, 'morph:outerHTML', stalledPair);
                     }) : htmx.ajax('GET', url, {source: view, target: view, swap: 'morph:outerHTML'});
                     view._threadRequest = request.catch(function(error) {
                         console.warn('[task-thread] Snapshot unavailable', error);
@@ -1619,7 +1633,22 @@ templ TaskThreadTranscriptScript() {
 						if (!html) return '';
 						var detached = document.createElement('template');
 						detached.innerHTML = html;
-						// Never discard a partial message for an empty preservation placeholder.
+						// A late completion must never replace a newer follow-up or a stream
+                        // that finished normally while the recovery snapshot was in flight.
+                        var stalled = detail.stalledPair;
+                        if (stalled) {
+                            var saved = detached.content.getElementById(stalled.id);
+                            var latest = detail.target.querySelectorAll('[data-execution-pair]');
+                            if (latest[latest.length - 1] !== stalled || stalled.dataset.execStatus !== 'running' ||
+                                !window.openVibelyThreadController.hasStreams(stalled) ||
+                                !saved?.childElementCount || !['completed','failed','cancelled'].includes(saved.dataset.execStatus)) {
+                                detail.shouldSwap = false;
+                                return '';
+                            }
+                            detail.outputRepairs = [stalled];
+                            return '';
+                        }
+                        // Never discard a partial message for an empty preservation placeholder.
                         var marked = detail.target.querySelectorAll(':is(#task-thread-messages,[data-thread-role="task-thread-messages"]) > [data-repair-output]');
                         detail.outputRepairs = Array.from(marked).filter(function(pair) {
                             return detached.content.getElementById(pair.id)?.childElementCount;
@@ -1661,7 +1690,7 @@ templ TaskThreadTranscriptScript() {
 						var currentRevision = target.getAttribute('data-thread-revision') || '';
 							var revisionXHR = event.detail.xhr;
 							var nextRevision = _taskThreadResponseRevision(event.detail.serverResponse || revisionXHR?.responseText || '', event.detail);
-							if (currentRevision && nextRevision && currentRevision === nextRevision) {
+							if (event.detail.shouldSwap === false || (currentRevision && nextRevision && currentRevision === nextRevision)) {
 								event.detail.shouldSwap = false;
 								delete target.dataset.reconcilePending;
 								return;

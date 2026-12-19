@@ -1724,7 +1724,7 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	project := models.Project{ID: "live-project", Name: "Live"}
 	started := time.Now().Add(2 * time.Minute) // Simulate a remote owner with a faster clock.
-	var finished, followup, failNext, modelChanged atomic.Bool
+	var finished, followup, followupDone, failNext, modelChanged atomic.Bool
 	choices := []models.LLMConfig{{ID: "model-a", Name: "Model A"}, {ID: "model-b", Name: "Model B"}}
 	var snapshots, connections, priority, startRequests atomic.Int32
 	priority.Store(2)
@@ -1771,6 +1771,12 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 					startRequests.Add(1)
 					current.Status = models.StatusRunning
 					runs = []models.Execution{{ID: "followup", TaskID: task.ID, Status: models.ExecRunning, PromptSent: "follow up", IsFollowup: true, StartedAt: started}}
+					runs[0].Output = "[Compaction started]"
+					if followupDone.Load() {
+						current.Status = models.StatusCompleted
+						runs[0].Status = models.ExecCompleted
+						runs[0].Output += "\n[Compaction done | 33500]\n\nFinal answer after compaction"
+					}
 				}
 				switch cmd["mode"] {
 				case "thread":
@@ -1784,11 +1790,13 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 						t.Errorf("unexpected execution %v", cmd)
 						return nil
 					}
+					hash := fnv.New64a()
+					hash.Write([]byte(runs[0].Output))
 					state := map[string]any{
 						"status": current.Status, "category": current.Category, "model": current.AgentID,
 						"revision":       components.TaskThreadRevision(&current, runs),
 						"pairs":          []string{components.ChatExecutionRevision(runs[0])},
-						"expectedStatus": runs[0].Status, "outputHash": "cbf29ce484222325", // FNV-1a of empty output
+						"expectedStatus": runs[0].Status, "outputHash": fmt.Sprintf("%x", hash.Sum64()),
 					}
 					if cmd["mode"] == "revision" {
 						return map[string]any{"state": state}
@@ -1961,6 +1969,31 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 			t.Fatal("revision check downloaded the conversation")
 		}
 
+		// Deliver the task completion but leave the execution subscription open without done.
+		b.waitFor("unfinished stream", `String(openVibelyThreadController.hasStreams(document.getElementById('chat-execution-followup')))`, "true")
+		const compactionState = `document.querySelector('#chat-execution-followup [data-compaction-state]')?.dataset.compactionState`
+		b.waitFor("stream shows compaction", compactionState, "started")
+		// A late status for the previous turn cannot overwrite a still-running follow-up.
+		b.evaluate(`window.runningPair=document.getElementById('chat-execution-followup'); 'saved'`)
+		events <- `{"type":"task_status_changed","task_id":"live-task","project_id":"live-project","status":"completed"}`
+		deadline = time.Now().Add(5 * time.Second)
+		for snapshots.Load() == before && time.Now().Before(deadline) {
+			time.Sleep(25 * time.Millisecond)
+		}
+		if snapshots.Load() != before+1 {
+			t.Fatal("expected one check for a late completion")
+		}
+		b.waitFor("late completion leaves running stream intact", `String(!document.querySelector('#task-thread-view')._threadRequest && runningPair.isConnected && openVibelyThreadController.hasStreams(runningPair))`, "true")
+		before = snapshots.Load()
+		followupDone.Store(true)
+		events <- `{"type":"task_status_changed","task_id":"live-task","project_id":"live-project","status":"completed"}`
+		b.waitFor("saved reply without stream done", `String(document.querySelector('#chat-execution-followup').textContent.includes('Final answer after compaction'))`, "true")
+		b.waitFor("compaction finished", compactionState, "done")
+		b.waitFor("recovery releases the stalled stream", `String(!openVibelyThreadController.hasStreams(document.getElementById('task-thread-view')) && !Array.from(openVibelyThreadCache.runs.values()).some(run=>run.id==='followup' && run.live))`, "true")
+		b.waitFor("draft survives recovery", `String(document.querySelector('#task-message-input')===window.savedDraft && window.savedDraft.value==='retain me')`, "true")
+		if snapshots.Load() != before+1 {
+			t.Fatalf("expected one recovery snapshot, got %d", snapshots.Load()-before)
+		}
 	})
 }
 
