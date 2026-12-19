@@ -538,6 +538,9 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 		} else if r.URL.Path == "/tasks/new" {
 			ctx = layout.WithDesktopMode(ctx, desktop)
 			content = NewTaskContent(&projects[0], nil, nil, projects...)
+		} else if r.URL.Path == "/alerts" && deletedSide == "project-visit" {
+			id := "third"
+			content = AlertsContent([]models.AlertSummary{{ID: "linked", ProjectID: "p1", TaskID: &id, Title: "Follow up", Type: models.AlertTaskNeedsFollowup, Severity: models.SeverityWarning}}, "p1", 1)
 		} else if r.URL.Path == "/themes" {
 			content = ThemesContent(nil)
 		} else if r.URL.Path != "/tasks" && r.URL.Path != "/analytics" && r.URL.Path != "/" {
@@ -831,6 +834,21 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 				b.waitFor("return to card draft", `String(editor.offsetWidth>0)`, "true")
 				require.Equal(t, draft, b.evaluate(`editor.value`))
 			}
+			// Alerts must return to the same composer, including after a subsequent sidebar edit.
+			b.evaluate(`openVibelyNavigate('/alerts');'alerts'`)
+			b.waitFor("linked alert", `String(!!document.querySelector('[data-alert-id=linked]') && !document.querySelector('.htmx-settling'))`, "true")
+			b.evaluate(`document.querySelector('[data-alert-id=linked]').click();'open'`)
+			b.waitFor("alert destination", `String(location.pathname==='/tasks/third' && new URLSearchParams(location.search).get('from')==='alerts' && !document.querySelector('.htmx-settling'))`, "true")
+			require.Equal(t, "true", b.evaluate(`String(editor.offsetWidth>0 && taskWorkspaceFor(sidebarRoot)===sidebarController)`))
+			b.evaluate(`editor.focus();editor.setSelectionRange(editor.value.length,editor.value.length);'edit'`)
+			b.typeText("!")
+			b.click(`[data-task-list-row=left]`)
+			b.waitFor("leave alert task", tab, "true")
+			b.click(`[data-task-list-row=third]`)
+			b.waitFor("return to alert draft", `String(editor.offsetWidth>0)`, "true")
+			b.evaluate(`editor.focus();editor.setSelectionRange(editor.value.length,editor.value.length);'edit'`)
+			b.typeText("?")
+			require.Equal(t, draft+"!?", b.evaluate(`window._taskThreadDrafts['task-thread-draft-third']`))
 			b.click(`[data-task-list-row=left]`)
 			b.waitFor("unpinned draft inactive", `String(!!editor.closest('[data-retained-thread]'))`, "true")
 			b.evaluate(`const now=Date.now;try {Date.now=()=>now()+31*60000;openVibelyTaskTabs.activate(openVibelyTaskTabs.snapshot().selected,'left')}finally{Date.now=now};'expire'`)
