@@ -1366,6 +1366,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 						}
 
 						function handleLiveConnected(event) {
+							if (root.closest('[data-retained-thread]')) return;
 							var detail = event && event.detail || {};
 							if (!detail.reconnected) return;
 							var container = element('lifecycle-activity-list');
@@ -1376,6 +1377,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 						}
 
 						function handleTaskEvent(event) {
+							if (root.closest('[data-retained-thread]')) return;
 							var data = event && event.detail || {};
 							if (typeof data === 'string') {
 								try { data = JSON.parse(data); } catch (error) { return; }
@@ -1718,6 +1720,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 				}
 
 			function _handleSharedFileChangeEvent(event) {
+				if (taskPageRoot.closest('[data-retained-thread]')) return;
 				if (!_fileChangesListening || !_fileChangesTaskId) return;
 				var data = event.detail || {};
 				if (!data.task_id || data.task_id !== _fileChangesTaskId) return;
@@ -1940,6 +1943,7 @@ var handlers = window._taskDetailFileChangesHandlers;
 
 				// Both the project snapshot and direct status events use this transition handler.
                 function _taskDetailTaskEventHandler(event) {
+                    if (taskPageRoot.closest('[data-retained-thread]')) return;
                     var data = event.detail || {};
                     if (!_taskDetailRoot || data.task_id !== _taskDetailRoot.dataset.taskId) return;
                     if (data.type === 'task_status_changed') {
@@ -1948,6 +1952,7 @@ var handlers = window._taskDetailFileChangesHandlers;
                 }
 
                 var _taskDetailLiveConnectedHandler = function(event) {
+						if (taskPageRoot.closest('[data-retained-thread]')) return;
 						var detail = event.detail || {};
 						// Initial page load already supplies the thread.
 						if (!detail.reconnected) return;

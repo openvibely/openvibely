@@ -13,6 +13,7 @@
         let suppressClick = false;
         let historyRequest = null;
         document.addEventListener('htmx:historyCacheMiss', event => { historyRequest = event.detail.xhr; });
+        let parkedTabs = null;
         let model, host = null, hostElement = null, rendering = false, restoring = false, mounting = false, structure = "";
         // Old browser history entries can still reference the source server.
         const moves = new Map();
@@ -44,6 +45,11 @@
         }
         function selected() { const state = model.snapshot(); return state.tabs.find(tab => tab.id === state.selected); }
         function changed(state) {
+            if (parkedTabs) {
+                const ids = state.tabs.flatMap(tab => (tab.tasks || []).map(ref => ref.task_id));
+                host.retain(ids);
+                if (!ids.length) { parkedTabs.page.dispose(); parkedTabs = null; }
+            }
             persist(state);
             queueMicrotask(() => window.dispatchEvent(new Event('openvibely-task-tab-selection')));
             const nextStructure = JSON.stringify(state.tabs.map(tab => [tab.id, tab.kind, tab.project_id, tab.tasks?.map(ref => ref.task_id)]));
@@ -144,6 +150,13 @@
             model.select(entry.id, root.dataset.taskId);
             writeTabHistory(selected(), views, true);
         });
+
+        window.parkWorkspaceTabs = (main, park) => {
+            if (!hostElement || hostElement.parentNode !== main) return;
+            host.suspend();
+            parkedTabs = {page:park(main), element:hostElement};
+            hostElement = null;
+        };
         let pendingRefreshHost = null;
         function show(push, {restoreViews = false, followTask = false} = {}) {
             pendingRefreshHost = null;
@@ -162,9 +175,19 @@
                 window.leaveProjectThreadForWorkspace?.(main);
                 // A cached DOM copy cannot restore the host's controllers or subscriptions.
                 mounting = true;
-                try { window.htmx.swap(main, '<div data-workspace-tab-host hx-history="false"></div>', {swapStyle: 'innerHTML', settleDelay: 0}); } finally { mounting = false; }
-                hostElement = main.querySelector('[data-workspace-tab-host]');
-                host = window.openVibelyTaskPaneHost.create(hostElement);
+                try {
+                    if (parkedTabs) {
+                        if (main.childNodes.length) window.htmx.swap(main, '', {swapStyle:'innerHTML', settleDelay:0});
+                        hostElement = parkedTabs.element;
+                        parkedTabs.page.restore();
+                        parkedTabs = null;
+                        window.htmx.trigger(main, 'htmx:afterSwap', {target:main});
+                    } else {
+                        window.htmx.swap(main, '<div data-workspace-tab-host hx-history="false"></div>', {swapStyle:'innerHTML', settleDelay:0});
+                        hostElement = main.querySelector('[data-workspace-tab-host]');
+                        host = window.openVibelyTaskPaneHost.create(hostElement);
+                    }
+                } finally { mounting = false; }
             }
             const views = viewsFor(entry, restoreViews);
             rememberViews(entry, views);

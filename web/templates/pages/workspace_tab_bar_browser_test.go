@@ -585,22 +585,22 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
             const icons=['label[aria-label="Attach files"] path','.stt-mic-icon path'].map(s=>live.querySelector(s).getAttribute('d'));
             window.answerPositions={before:answerTop(document.querySelector('[data-task-pane] [data-chat-transcript]'))};
             window.previewChecks={};new MutationObserver(()=>{
-                const pane=document.querySelector('[data-task-pane-preview]');
+                const pane=document.querySelector('[data-task-pane-slot=left]');
                 if(pane){
                     answerPositions.preview ??= answerTop(pane);
-                    const transcript=pane.querySelector('[data-pane-transcript]');
+                    const transcript=pane.querySelector('[data-chat-transcript]')?.parentElement;
                     if(!transcript || gradient==='none' || fade(transcript)!==gradient) previewChecks.fadeMissing=true;
                     if(!pane.querySelector('svg rect + line')) previewChecks.panelMissing=true;
                     if(!pane.innerText.includes('Local')) previewChecks.serverMissing=true;
-                    const button=Array.from(pane.children).find(n=>n.innerText==='Fast-forward');
+                    const button=pane.querySelector('[data-changes-primary]');
                     const saved=button && textBounds(button);
                     if(!saved || ['left','top','width','height'].some(k=>Math.abs(git[k]-saved[k])>0.1)) previewChecks.gitMoved={git,saved};
-                    if(!pane.innerText.includes(hint)) previewChecks.hintMissing=true;
-                    if(!Array.from(pane.children).some(n=>n.innerText===label && getComputedStyle(n).opacity===opacity)) previewChecks.modelChanged=true;
+                    if(pane.querySelector('textarea[name=message]')?.placeholder!==hint) previewChecks.hintMissing=true;
+                    if(picker.innerText.trim()!==label || getComputedStyle(picker).opacity!==opacity) previewChecks.modelChanged=true;
                     if(!icons.every(d=>Array.from(pane.querySelectorAll('svg path')).some(path=>path.getAttribute('d')===d))) previewChecks.iconMissing=true;
                 }
-                if(pane?.inert && pane.textContent.includes('Answer for left') && pane.textContent.includes('Left conversation') && !pane.querySelector('input,textarea,form')) previewChecks.left=true;
-                if(document.querySelector('[data-thread-cached-preview]')?.textContent.includes('Answer for third')) previewChecks.third=true;
+                if(pane===live && pane.innerText.includes('Answer for left') && pane.querySelector('textarea'))previewChecks.left=true;
+                if(document.querySelector('#task-thread-view')?.textContent.includes('Answer for third')) previewChecks.third=true;
                 if(document.querySelector('.task-pane-loading')) previewChecks.spinner=true;
             }).observe(document.body,{childList:true,subtree:true});'watch'`)
 			last := `(()=>{const mac=/Mac|iPhone|iPad/.test(navigator.platform);return String(!document.body.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyL',shiftKey:true,metaKey:mac,ctrlKey:!mac,bubbles:true,cancelable:true})))})()`
@@ -634,7 +634,7 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
                 return ['ArrowDown','ArrowUp','ArrowDown','ArrowUp'].map(code=>{
                     document.body.dispatchEvent(new KeyboardEvent('keydown',{code,key:code,shiftKey:true,metaKey:mac,ctrlKey:!mac,bubbles:true,cancelable:true}));
                     const id=code==='ArrowDown'?'third':'left';
-                    return document.querySelector('[data-task-pane-preview],[data-thread-cached-preview]')?.innerText.includes('Answer for '+id) ? id : 'missing';
+                    return document.querySelector('#main-content')?.innerText.includes('Answer for '+id) ? id : 'missing';
                 }).join(',');
             })()`); got != "third,left,third,left" {
 				t.Fatalf("rapid shortcut previews: %s", got)
@@ -698,15 +698,15 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
                 left.querySelector('textarea[name=message]').value='private draft';
                 new MutationObserver(()=>{
                     for(const slot of document.querySelectorAll('[data-task-pane-slot]')){
-                        const pane=slot.querySelector('[data-task-pane-preview]'), id=slot.dataset.taskPaneSlot;
+                        const pane=slot.querySelector('[data-chat-transcript]'), id=slot.dataset.taskPaneSlot;
                         if(pane && id==='left' && !splitPreviews.left){
-                            const box=pane.querySelector('[data-pane-transcript]').getBoundingClientRect();
-                            document.elementFromPoint(box.left+50,box.top+80).dispatchEvent(new WheelEvent('wheel',{clientX:box.left+50,clientY:box.top+80,deltaY:-99,bubbles:true,cancelable:true}));
+                            pane.dispatchEvent(new WheelEvent('wheel',{deltaY:-99,bubbles:true}));
+                            pane.scrollTop-=99;
+                            resolveScrollTracker('scrollTracker_'+pane.id,pane).flushPendingScrollIntent();
                         }
                         if(slot.querySelector('.task-pane-loading'))splitPreviews.spinner=true;
-                        if(pane && pane.inert && pane.innerText.includes('Answer for '+id) &&
-                            pane.innerText.includes('37 files')===(id==='left') && pane.innerText.includes('Fast-forward')===(id==='left') &&
-                            !pane.querySelector('button,textarea') && !pane.innerText.includes('private draft'))splitPreviews[id]=true;
+                        if(pane && pane.innerText.includes('Answer for '+id) && (id!=='left' ||
+                            (slot===left && slot.querySelector('textarea[name=message]').value==='private draft'))) splitPreviews[id]=true;
                     }
                 }).observe(document.body,{childList:true,subtree:true});'watch'`)
 			for _, page := range []struct{ name, link, content string }{

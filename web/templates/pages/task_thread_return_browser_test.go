@@ -174,16 +174,16 @@ func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string
    // before the live page has ever painted, which the blink check misses.
    if(m.id==='task-thread-messages'){
     if(!visible)blankFrames++;
-    if(preview?.hasAttribute('data-thread-cached-preview')){
+    if(!preview && visible){
      cachedFrames++;
-     const label=preview.querySelector('.stream-activity-summary');
-     if(label && (!label.querySelector('.tool-disclosure-caret svg path') || label.getAttribute('aria-expanded')!=='false'))missingCaret=true;
+     const label=m.querySelector('.stream-activity-summary');
+     if(label?.getAttribute('aria-expanded')==='false' && !label.querySelector('.tool-disclosure-caret svg path'))missingCaret=true;
      if(expectedRail){
-      const rail=document.querySelector('[data-thread-rail-preview] .ov-prompt-rail');
+      const rail=liveRail?.querySelector('.ov-prompt-rail');
       if(!rail || getComputedStyle(rail).maskImage!==expectedRail.mask || rail.scrollTop!==expectedRail.scroll ||
          Math.abs(rail.getBoundingClientRect().top-expectedRail.top)>0.1)railMismatch=true;
      }
-     if(!preview.innerText.includes('Final answer'))missingText=true;
+     if(!m.innerText.includes('Final answer'))missingText=true;
     }
    }
    if(visible&&!preview)transcripts.add(m);
@@ -265,20 +265,19 @@ func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string
    if(performance.now()>deadline)throw Error('Destination preview did not finish');
    await paint();
   }
-  // Scroll twice before the live transcript is ready. Keep the preview
-  // painted and transfer the total movement once, through the server refresh.
+  // A native scroll on the restored page must survive the authoritative refresh.
   if(messages().id==='task-thread-messages'&&!` + earlierJS + `){
+   await switchTo('one');const original=messages();await switchTo('two');
    const returning=switchTo('one');
    const until=performance.now()+4000;
-   while(!document.querySelector('[data-thread-cached-preview]')){
-    if(performance.now()>until)throw Error('Missing cached preview for scroll');
+   while(messages()!==original){
+    if(performance.now()>until)throw Error('Missing retained page');
     await new Promise(resolve=>setTimeout(resolve,2));
    }
-   const preview=document.querySelector('[data-thread-cached-preview]');
-   const box=preview.getBoundingClientRect(),clientX=box.left+50,clientY=box.top+80;
    for(const deltaY of [-60,-90]){
-    document.elementFromPoint(clientX,clientY).dispatchEvent(new WheelEvent('wheel',{clientX,clientY,bubbles:true,cancelable:true,deltaY}));
-    if(!preview.isConnected)throw Error('Scroll dropped the preview before hydration');
+    original.dispatchEvent(new WheelEvent('wheel',{deltaY,bubbles:true}));
+    original.scrollTop+=deltaY;
+    resolveScrollTracker('scrollTracker_'+original.id,original).flushPendingScrollIntent();
    }
    await returning;
    const m=messages(),distance=m.scrollHeight-m.scrollTop-m.clientHeight;

@@ -293,7 +293,6 @@
             const g = add(page.threadKey || id);
             if (g.pinned) page.time = Date.now();
             g.pages.push(id); g.time = Math.max(g.time, page.time); g.strings.add(page.html);
-            g.bytes += page.preview?.bytes || 0;
             page.sources.forEach(source => g.strings.add(source.text));
             page.virtual?.forEach(data => {
                 g.strings.add(data.source); g.strings.add(data.normalized);
@@ -391,6 +390,7 @@
         runs.forEach(run => { if (group(run) === key) discard(run); });
     }
     function clear() {
+        window.clearRenderedThreads?.();
         disconnectDiscovery();
         runs.forEach(run => { run.stream?.close(); run.views.forEach(view => { view.closed = true; view.readyState = 2; }); });
         runs.clear(); pages.clear();
