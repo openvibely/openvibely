@@ -103,6 +103,13 @@ templ TaskWorkspaceScript() {
 			resize();
 			if (focus !== false || panel.dataset.overlay === 'true') panel.querySelector('[aria-selected="true"]').focus({preventScroll:true});
 		}
+        function loadInitialChanges() {
+            if (!window.htmx || changesContent._diffRefreshState?.pending || changesContent.classList.contains('htmx-request') ||
+                changesContent.querySelector(':scope > [hx-get].htmx-request')) return;
+            htmx.ajax('GET', changesContent.getAttribute('hx-get'), {
+                source: changesContent, target: changesContent, swap: 'innerHTML'
+            }).catch(function() {});
+        }
 		function workspace(diff, push) {
 			var wasDiff = !changes.classList.contains('hidden');
 			var messages = root.querySelector(':is(#task-thread-messages,[data-thread-role="task-thread-messages"])');
@@ -132,11 +139,8 @@ templ TaskWorkspaceScript() {
 				// Revalidate retained changes without tearing down loaded diff bodies.
 				if (!wasDiff) {
                     if (window.ovChangesSplit) window.ovChangesSplit.refresh(changes);
-                    var content = changes.querySelector(':is(#changes-content,[id^=changes-content--])');
-                    if (content.querySelector(':is(#diff-viewer,[data-diff-id=diff-viewer])')) root._taskPageAdapter?.updateDiff();
-                    else if (window.htmx) htmx.ajax('GET', content.getAttribute('hx-get'), {
-                        source: content, target: content, swap: 'innerHTML'
-                    }).catch(function() {});
+                    if (changesContent.querySelector(':is(#diff-viewer,[data-diff-id=diff-viewer])')) root._taskPageAdapter?.updateDiff();
+                    else loadInitialChanges();
                 }
 				if (push !== false) back.focus({preventScroll:true});
 			} else {
@@ -718,6 +722,8 @@ templ TaskWorkspaceScript() {
         var pendingTitle;
         on(root, 'task-pane-visibility', function() {
             if (paneHidden()) return;
+            // A parked pane discards late HTMX responses. Recover an empty Changes view even without a live reconnect.
+            if (!changes.classList.contains('hidden') && !changesContent.querySelector('[data-changes-metadata]')) loadInitialChanges();
             // Parked panes skip live-task-state. The board replaces changed task records.
             const task = window.openVibelyTasks?.tasks.get(taskID);
             if (task && task.project_id === root.dataset.projectId && task !== previousTask) applyLiveTask(task);
