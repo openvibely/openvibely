@@ -75,7 +75,7 @@
                 try { refreshFromEvent({detail: JSON.parse(event.data)}); } catch { /* Invalid frames are ignored. */ }
             }]));
             watcher.stream = window.openVibelyLive.live(project, '', {
-                listeners,
+                listeners, promptReferences: true,
                 onopen() {
                     // On first admission, fetch only after subscription is ready.
                     // Subsequent opens imply a gap in the event stream.
@@ -417,7 +417,9 @@
                 if (record.loading) await record.loading;
                 try {
                     const revision = record.updateRevision || 0;
-                    const page = await request(record.scope, 'reference', data.exec_id, record.controller.signal);
+                    const ref = data.prompt_reference;
+                    const page = ref && ref.id === data.exec_id && ref.task_id === data.task_id
+                        ? {items: [ref]} : await request(record.scope, 'reference', data.exec_id, record.controller.signal);
                     if (record.controller.signal.aborted || update.cancelled || (record.updateRevision || 0) !== revision) return;
                     (page.items || []).forEach(item => {
                         if (!record.items.some(old => old.id === item.id)) record.items.push(item);

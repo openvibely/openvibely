@@ -25,40 +25,43 @@ import (
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/web/templates/layout"
+	"github.com/openvibely/openvibely/web/templates/pages"
 )
 
 // A subscription ID belongs to one view generation, not to an execution. Late
 // frames from an unsubscribed view can therefore never modify its replacement.
 type liveCommand struct {
-	Fields        url.Values `json:"fields,omitempty"`
-	InputID       string     `json:"input_id,omitempty"`
-	Inputs        bool       `json:"inputs,omitempty"`
-	inputReads    *executionInputReads
-	AlertBadge    bool `json:"alert_badge,omitempty"`
-	badgeChanged  chan struct{}
-	TaskPane      bool           `json:"task_pane,omitempty"`
-	ModelSave     *liveModelSave `json:"model_save,omitempty"`
-	FollowUpIDs   [2]string      `json:"follow_up_ids,omitempty"` // Saved draft and open editor.
-	CurrentID     string         `json:"current_id,omitempty"`
-	DefaultID     string         `json:"default_id,omitempty"`
-	ServerID      string         `json:"server_id,omitempty"`
-	Limit         int            `json:"limit,omitempty"`
-	Preserved     string         `json:"preserved,omitempty"`
-	Timing        bool           `json:"timing,omitempty"`
-	Chat          bool           `json:"chat,omitempty"`
-	timingChanged chan struct{}
-	TaskState     bool   `json:"task_state,omitempty"`
-	Checklist     bool   `json:"checklist,omitempty"`
-	TaskOnly      bool   `json:"task_only,omitempty"` // Watch thread files independently of project notifications.
-	BacklogSort   string `json:"backlog_sort,omitempty"`
-	CompletedSort string `json:"completed_sort,omitempty"`
-	changed       chan struct{}
-	taskLoss      chan struct{}
-	updates       chan events.TaskEvent
-	resync        chan taskSortPreferences
-	AccessToken   string `json:"access_token,omitempty"`
-	Mode          string `json:"mode,omitempty"`
-	Anchor        string `json:"anchor,omitempty"`
+	PromptReferences bool       `json:"prompt_references,omitempty"`
+	ChatWindow       int        `json:"chat_window,omitempty"`
+	Fields           url.Values `json:"fields,omitempty"`
+	InputID          string     `json:"input_id,omitempty"`
+	Inputs           bool       `json:"inputs,omitempty"`
+	inputReads       *executionInputReads
+	AlertBadge       bool `json:"alert_badge,omitempty"`
+	badgeChanged     chan struct{}
+	TaskPane         bool           `json:"task_pane,omitempty"`
+	ModelSave        *liveModelSave `json:"model_save,omitempty"`
+	FollowUpIDs      [2]string      `json:"follow_up_ids,omitempty"` // Saved draft and open editor.
+	CurrentID        string         `json:"current_id,omitempty"`
+	DefaultID        string         `json:"default_id,omitempty"`
+	ServerID         string         `json:"server_id,omitempty"`
+	Limit            int            `json:"limit,omitempty"`
+	Preserved        string         `json:"preserved,omitempty"`
+	Timing           bool           `json:"timing,omitempty"`
+	Chat             bool           `json:"chat,omitempty"`
+	timingChanged    chan struct{}
+	TaskState        bool   `json:"task_state,omitempty"`
+	Checklist        bool   `json:"checklist,omitempty"`
+	TaskOnly         bool   `json:"task_only,omitempty"` // Watch thread files independently of project notifications.
+	BacklogSort      string `json:"backlog_sort,omitempty"`
+	CompletedSort    string `json:"completed_sort,omitempty"`
+	changed          chan struct{}
+	taskLoss         chan struct{}
+	updates          chan events.TaskEvent
+	resync           chan taskSortPreferences
+	AccessToken      string `json:"access_token,omitempty"`
+	Mode             string `json:"mode,omitempty"`
+	Anchor           string `json:"anchor,omitempty"`
 	// LocalOnly keeps server-to-server subscriptions from exporting imported events.
 	LocalOnly  bool   `json:"local_only,omitempty"`
 	InstanceID string `json:"instance_id,omitempty"`
@@ -88,7 +91,10 @@ func (cmd liveCommand) oneShotRead() bool {
 }
 
 type liveFrame struct {
-	catalogDone <-chan struct{}
+	PromptReference *models.PromptReference `json:"prompt_reference,omitempty"`
+	ChatState       *taskTranscriptState    `json:"chat_state,omitempty"`
+	ChatWindow      int                     `json:"chat_window,omitempty"`
+	catalogDone     <-chan struct{}
 	// Internal owner identity prevents an old worker's terminal frame from
 	// retiring a replacement that reused the same wire ID.
 	subscription *liveSubscription
@@ -515,6 +521,19 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 		watch.stop = func() { stop(); unwatch() }
 		go h.pushTaskCatalog(catalogCtx, catalog, changed, &pickerOrder, send)
 	}
+	notifyServers := func() {
+		// Refresh in the existing board worker, retaining the viewer's sort and scope.
+		for _, sub := range subscriptions {
+			if sub.command.TaskState {
+				sub.command.invalidateTasks("task_scope")
+			}
+		}
+		data := map[string]any{"board_refresh": true}
+		if servers, err := h.serverViews(ctx); err == nil {
+			data["statuses"] = pages.ServerConnectionStates(servers)
+		}
+		writeFrame(liveFrame{Event: "servers_changed", Data: data})
+	}
 	catalogChanged, catalogRevision := h.providerCatalogWatch()
 	writeFrame(liveFrame{Event: "ready", Data: map[string]string{"ui_commands": "1", "git_actions": "1", "execution_discovery": "1", "execution_inputs": "1", "task_catalog": "1", "chat_snapshots": "1", "task_questions": "1", "version": h.buildIdentity.Version, "machine_type": machinetype.Local(), "provider_catalog_revision": catalogRevision}})
 	for {
@@ -565,11 +584,14 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 					writeFrame(liveFrame{Event: "repository_project_changes", Data: changes})
 				}
 				if repositorySnapshot == nil || len(changes.Projects)+len(changes.RemovedIDs) > 0 {
-					writeFrame(liveFrame{Event: "servers_changed"})
+					notifyServers()
 				}
 				repositorySnapshot = next
 			}
 		case <-serversChanged:
+			if !authorized() {
+				return nil
+			}
 			for _, watch := range catalogs {
 				if watch.command.ServerID != "" {
 					startCatalog(watch)
@@ -580,7 +602,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				sub.command.signalBadge()
 			}
 			// A saved server came or went: pages reload their project list and content.
-			writeFrame(liveFrame{Event: "servers_changed"})
+			notifyServers()
 		case <-projectChanges:
 			reauthorize(projectWatch.Drain())
 		case <-userChanges:
@@ -1216,7 +1238,7 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 				continue
 			}
 			if ev.Type == events.GitActionChanged {
-				// Only signal a reload. Each reader rechecks access on its own request.
+				// Keep the typed event for the delivery-time project visibility check.
 				if (ev.RemoteUserID == "" || ev.RemoteUserID == principalUserID(ctx)) && (cmd.LocalOnly || cmd.TaskID == "" || cmd.TaskID == ev.TaskID) && !send(liveFrame{Event: string(ev.Type), Data: ev}) {
 					return
 				}
@@ -1245,7 +1267,12 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 			if ev.Type == events.TaskProjectionChanged && !cmd.LocalOnly {
 				continue
 			}
-			if !send(liveFrame{Event: string(ev.Type), Data: ev}) {
+			frame := liveFrame{Event: string(ev.Type), Data: ev}
+			if cmd.PromptReferences && !cmd.LocalOnly && cmd.ProjectID == ev.ProjectID && ev.TaskID != "" && ev.ExecID != "" &&
+				(ev.RemoteUserID == "" || ev.RemoteUserID == principalUserID(ctx)) && (ev.Type == events.TaskThreadExecutionStarted || ev.Type == events.TaskThreadInputApplied) {
+				frame.PromptReference = h.livePromptReference(ctx, ev.ProjectID, ev.TaskID, ev.ExecID)
+			}
+			if !send(frame) {
 				return
 			}
 		case ev, ok := <-chats:
@@ -1265,7 +1292,21 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 			if models.IsSharedProjectID(cmd.ProjectID) && !members[ev.ProjectID] {
 				continue
 			}
-			if !send(liveFrame{Event: string(ev.Type), Data: ev}) {
+			frame := liveFrame{Event: string(ev.Type), Data: ev}
+			if !cmd.LocalOnly && cmd.ProjectID == ev.ProjectID && !ev.IsTaskFollowup && ev.ExecID != "" && (ev.RemoteUserID == "" || ev.RemoteUserID == principalUserID(ctx)) {
+				if cmd.PromptReferences && ev.Type == events.ChatNewMessage && !ev.Queued {
+					frame.PromptReference = h.livePromptReference(ctx, ev.ProjectID, "", ev.ExecID)
+				}
+				if ev.Type == events.ChatResponseDone && cmd.ChatWindow > 0 && cmd.ChatWindow <= chatUIWindowLimitMax {
+					readCtx, cancel := context.WithTimeout(ctx, time.Second)
+					snapshot, err := h.readChatSnapshot(readCtx, liveCommand{ProjectID: ev.ProjectID, ExecID: ev.ExecID, Mode: "revision", Limit: cmd.ChatWindow})
+					cancel()
+					if err == nil {
+						frame.ChatState, frame.ChatWindow = snapshot.State, cmd.ChatWindow
+					}
+				}
+			}
+			if !send(frame) {
 				return
 			}
 		case frame, ok := <-remoteFiles:

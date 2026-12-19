@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service/authz"
@@ -114,4 +115,36 @@ func TestLiveWebSocketTaskQuestions(t *testing.T) {
 	cmd.ID, cmd.TaskID = "other", other.ID
 	client.send(t, cmd)
 	require.Equal(t, "access blocked", client.next(t, cmd.ID, "error").Data)
+}
+
+func TestLiveJSONEventUpdates(t *testing.T) {
+	tc, s := liveTestServer(t)
+	c := dialLive(t, s.URL)
+	c.send(t, liveCommand{ID: "view", Op: "live", ProjectID: "default", PromptReferences: true, ChatWindow: 5})
+	c.next(t, "view", "subscribed")
+	agent, err := tc.llmConfigRepo.GetDefault(t.Context())
+	require.NoError(t, err)
+	task := tc.CreateTask("default").WithCategory(models.CategoryCompleted).Build()
+	run := tc.CreateExecution(task.ID, agent.ID).WithPromptSent("task prompt").WithStatus(models.ExecRunning).Build()
+	tc.handler.broadcaster.Publish(events.TaskEvent{Type: events.TaskThreadExecutionStarted, ProjectID: "default", TaskID: task.ID, ExecID: run.ID})
+	ref := c.next(t, "view", string(events.TaskThreadExecutionStarted)).PromptReference
+	require.NotNil(t, ref)
+	require.Equal(t, run.ID, ref.ID)
+	chat := tc.CreateTask("default").WithTitle("Chat prompts").WithCategory(models.CategoryChat).Build()
+	turn := tc.CreateExecution(chat.ID, agent.ID).WithPromptSent("chat prompt").WithStatus(models.ExecCompleted).Build()
+	ev := events.ChatEvent{Type: events.ChatNewMessage, ProjectID: "default", TaskID: chat.ID, ExecID: turn.ID}
+	tc.handler.chatBroadcaster.Publish(ev)
+	ref = c.next(t, "view", string(ev.Type)).PromptReference
+	require.NotNil(t, ref)
+	require.Equal(t, turn.ID, ref.ID)
+	ev.Type = events.ChatResponseDone
+	tc.handler.chatBroadcaster.Publish(ev)
+	frame := c.next(t, "view", string(ev.Type))
+	require.Equal(t, 5, frame.ChatWindow)
+	require.NotNil(t, frame.ChatState)
+	require.NotEmpty(t, frame.ChatState.Revision)
+	require.Len(t, frame.ChatState.Pairs, 1)
+	ev.IsTaskFollowup = true
+	tc.handler.chatBroadcaster.Publish(ev)
+	require.Nil(t, c.next(t, "view", string(ev.Type)).ChatState)
 }

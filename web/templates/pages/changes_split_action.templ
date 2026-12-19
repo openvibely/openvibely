@@ -293,6 +293,22 @@ templ changesSplitActionScript() {
     prefs=null;settingsLoading=false;setGroupDisabled(false);primary.disabled=true;
     root.dataset.primaryDisabled=String(!(linked&&linkedAction&&!linkedAction.hidden&&linkedAction.getAttribute('aria-disabled')!=='true'));primary.setAttribute('aria-disabled','true');primary.setAttribute('aria-busy','false');showError(err.message);primary.textContent='Action unavailable';primary.setAttribute('aria-label','Action unavailable');retry.hidden=false;
    }}
+   // Reuse the loaded choices when a sibling picker saves a known target.
+   // A new repository or local branch needs a fresh list from its owner.
+   state.update=next=>{
+    if(saveCount||busy)return;
+    if(!next||!prefs||settingsLoading||linked||
+       (next.mode==='pr'&&!choices.some(c=>c.url===next.repository))||
+       (next.mode==='local'&&!Array.from(localBranch.options).some(o=>o.value===next.local_branch)))return load();
+    const previous=prefs;
+    prefs={...prefs,mode:next.mode,method:next.method};
+    if(next.mode==='local')prefs.local_branch=next.local_branch;
+    else {prefs.repository=next.repository;prefs.branch=next.branch;}
+    saveFailed=false;showError(prefs.mode==='pr'?githubError:'');
+    if(prefs.mode==='local'&&(previous.local_branch!==prefs.local_branch||previous.mode!=='local'))loadLocalEligibility();
+    else if(prefs.mode==='pr'&&(previous.repository!==prefs.repository||previous.mode!=='pr'))loadBranches(true);
+    render();
+   };
    retry.addEventListener('click',load);state.load=load;load();
   });}
   // Refresh only the affected task, including the other view of that task.
@@ -303,7 +319,7 @@ templ changesSplitActionScript() {
     if(!state||event.detail?.picker_id===state.pickerID)return;
     if(id&&root.dataset.taskId!==id)return;
     if(event.detail?.project_id&&root.dataset.projectId!==event.detail.project_id)return;
-    state.load();
+    state.update(event.detail?.preferences);
    });
   }
   window.addEventListener('git-action-changed',refreshTask);

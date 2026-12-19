@@ -72,10 +72,20 @@ type MergeNotification struct {
 	Deletions       int    `json:"deletions"`
 }
 
+// GitPreferences carries the saved target and method, never repository credentials or paths.
+type GitPreferences struct {
+	Mode        string `json:"mode"`
+	Repository  string `json:"repository" remote:"raw"`
+	Branch      string `json:"branch" remote:"raw"`
+	LocalBranch string `json:"local_branch" remote:"raw"`
+	Method      string `json:"method"`
+}
+
 // TaskEvent represents a task state change event
 type TaskEvent struct {
-	Merge       *MergeNotification `json:"merge,omitempty"`
-	GitPickerID string             `json:"picker_id,omitempty" remote:"raw"`
+	GitPreferences *GitPreferences    `json:"preferences,omitempty"`
+	Merge          *MergeNotification `json:"merge,omitempty"`
+	GitPickerID    string             `json:"picker_id,omitempty" remote:"raw"`
 
 	RemoteUserID        string        `json:"-"` // local owner of the remote socket that delivered the event
 	AlertSource         string        `json:"alert_source,omitempty"`

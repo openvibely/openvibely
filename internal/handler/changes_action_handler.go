@@ -19,13 +19,7 @@ import (
 )
 
 // A task owns its choices. A manual save also seeds this user’s future tasks.
-type changesActionPreferences struct {
-	Mode        string `json:"mode"`
-	Repository  string `json:"repository"`
-	Branch      string `json:"branch"`
-	LocalBranch string `json:"local_branch"`
-	Method      string `json:"method"`
-}
+type changesActionPreferences = events.GitPreferences
 type changesRepositoryChoice struct {
 	URL           string `json:"url"`
 	Name          string `json:"name"`
@@ -266,7 +260,7 @@ var actChangesSettings = defineAction("changes.settings.save", func(h *Handler, 
 	if err != nil {
 		return struct{}{}, err
 	}
-	// Only relay an opaque picker identifier. It is never stored with preferences.
+	// Validate the opaque picker identifier. It is never stored with preferences.
 	if a.PickerID != "" {
 		if _, err := hex.DecodeString(a.PickerID); len(a.PickerID) != 32 || err != nil {
 			return struct{}{}, statusErr(http.StatusBadRequest, "Invalid Git picker ID")
@@ -284,7 +278,14 @@ var actChangesSettings = defineAction("changes.settings.save", func(h *Handler, 
 		persistence.RememberedGitActionKey(ctx, project.ID): string(data),
 	})
 	if err == nil && h.broadcaster != nil {
-		h.broadcaster.Publish(events.TaskEvent{Type: events.GitActionChanged, ProjectID: project.ID, TaskID: a.TaskID, GitPickerID: a.PickerID})
+		// Only the active destination was validated. Leave inactive selections private.
+		prefs := a.Prefs
+		if prefs.Mode == "local" {
+			prefs.Repository, prefs.Branch = "", ""
+		} else {
+			prefs.LocalBranch = ""
+		}
+		h.broadcaster.Publish(events.TaskEvent{Type: events.GitActionChanged, ProjectID: project.ID, TaskID: a.TaskID, GitPickerID: a.PickerID, GitPreferences: &prefs})
 	}
 	return struct{}{}, err
 })
