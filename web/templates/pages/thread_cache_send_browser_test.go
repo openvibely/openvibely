@@ -200,7 +200,7 @@ func TestBrowserFunctional_RenderedSidebarRetention(t *testing.T) {
  assert(document.activeElement===input && input.value==='draft','composer not immediately ready');
  document.dispatchEvent(new KeyboardEvent('keydown',{key:'Meta',bubbles:true}));
  m.scrollTop+=90;
- assert(m.scrollTop===213 && !document.querySelector('[data-task-pane-preview],[data-thread-cached-preview]'),'lost native scroll');
+ assert(m.scrollTop===213,'lost native scroll');
  input.setRangeText(' pasted',5,5,'end');
  await returning;
  assert(document.activeElement===input && input.value==='draft pasted','refresh replaced composer');

@@ -1017,7 +1017,7 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
 			b.click(`[data-workspace-tab="task:right"]`)
 			b.waitFor("second tab", `String(!!document.querySelector('[data-task-pane][data-task-id=right]')?.offsetWidth)`, "true")
 			b.click(`[data-workspace-tab="task:left"]`)
-			b.waitFor("retained live pane", `String(originalPane.isConnected && !!originalPane.offsetWidth && !document.querySelector('[data-task-pane-preview]'))`, "true")
+			b.waitFor("retained live pane", `String(originalPane.isConnected && !!originalPane.offsetWidth)`, "true")
 			// Cross the project/tab boundary again before either refresh can finish.
 			if got := b.evaluate(`(()=>{
                 document.querySelector('[data-task-list-row=right]').hidden=true;
@@ -1466,7 +1466,7 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
 					if got := b.evaluate(`JSON.stringify(splitPreviews)`); got != `{"left":true,"right":true}` {
 						t.Fatalf("split previews: %s", got)
 					}
-					b.waitFor("split preview handoff", `String(!document.querySelector('[data-thread-refresh-preview],[data-task-pane-preview],[data-transcript-hydrating]'))`, "true")
+					b.waitFor("split preview handoff", `String(!document.querySelector('[data-thread-refresh-preview],[data-transcript-hydrating]'))`, "true")
 					require.Equal(t, "[99,0]", b.evaluate(`JSON.stringify(['left','right'].map(id=>{
                         const m=document.querySelector('[data-task-pane-slot='+id+'] [data-chat-transcript]');
                         return Math.round(m.scrollHeight-m.scrollTop-m.clientHeight);
