@@ -496,6 +496,15 @@ func (s *scopedFilesToolSession) readFile(input json.RawMessage) (string, error)
 	return b.String(), nil
 }
 
+// redactManagedMemory applies secret redaction only to managed memory files.
+// Ordinary scoped files are written verbatim so valid config values survive.
+func redactManagedMemory(abs string, content string) string {
+	if !memory.IsManagedMemoryPath(abs) {
+		return content
+	}
+	return memory.Redact(content)
+}
+
 func (s *scopedFilesToolSession) writeFile(input json.RawMessage) (string, error) {
 	var params struct {
 		FilePath string `json:"file_path"`
@@ -511,7 +520,7 @@ func (s *scopedFilesToolSession) writeFile(input json.RawMessage) (string, error
 	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
 		return "", err
 	}
-	if err := util.WriteFileAtomic(abs, []byte(memory.Redact(params.Content)), 0o644); err != nil {
+	if err := util.WriteFileAtomic(abs, []byte(redactManagedMemory(abs, params.Content)), 0o644); err != nil {
 		return "", err
 	}
 	s.recordTouched(rel)
@@ -553,7 +562,7 @@ func (s *scopedFilesToolSession) editFile(input json.RawMessage) (string, error)
 	} else {
 		next = strings.Replace(content, params.OldString, params.NewString, 1)
 	}
-	if err := util.WriteFileAtomic(abs, []byte(memory.Redact(next)), 0o644); err != nil {
+	if err := util.WriteFileAtomic(abs, []byte(redactManagedMemory(abs, next)), 0o644); err != nil {
 		return "", err
 	}
 	s.recordTouched(rel)

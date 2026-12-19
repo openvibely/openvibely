@@ -451,3 +451,48 @@ func TestScopedFilesRuntimeGrepSkipsSymlinkEscapes(t *testing.T) {
 		t.Fatalf("grep leaked symlink target: %q", out)
 	}
 }
+
+func TestScopedFilesRuntimeManagedMemoryStillRedactsSecretLikeContent(t *testing.T) {
+	repo := t.TempDir()
+	_, rt, err := buildScopedFilesRuntimeTools(context.Background(), "p1", repo, models.AgentToolConfig{
+		ScopedFiles: []models.ScopedFilesConfig{{Directory: ".openvibely/memories", Permissions: []string{"read_write"}}},
+	})
+	if err != nil {
+		t.Fatalf("build scoped runtime: %v", err)
+	}
+	const secret = "api_key=abcdefghijklmnop"
+	path := filepath.Join(repo, ".openvibely", "memories", "topic.md")
+	if _, _, _, err := rt.Executor(context.Background(), "write_file", json.RawMessage(`{"file_path":"topic.md","content":"`+secret+`\nname=demo\n"}`)); err != nil {
+		t.Fatalf("write_file: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || strings.Contains(string(data), "abcdefghijklmnop") || !strings.Contains(string(data), "[REDACTED]") {
+		t.Fatalf("managed memory write was not redacted: got %q, err=%v", data, err)
+	}
+}
+
+func TestScopedFilesRuntimeOrdinaryScopePreservesSecretLikeContent(t *testing.T) {
+	repo := t.TempDir()
+	_, rt, err := buildScopedFilesRuntimeTools(context.Background(), "p1", repo, models.AgentToolConfig{
+		ScopedFiles: []models.ScopedFilesConfig{{Directory: "config", Permissions: []string{"read_write"}}},
+	})
+	if err != nil {
+		t.Fatalf("build scoped runtime: %v", err)
+	}
+	const secret = "api_key=abcdefghijklmnop"
+	path := filepath.Join(repo, "config", "app.env")
+	if _, _, _, err := rt.Executor(context.Background(), "write_file", json.RawMessage(`{"file_path":"app.env","content":"`+secret+`\nname=demo\n"}`)); err != nil {
+		t.Fatalf("write_file: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != secret+"\nname=demo\n" {
+		t.Fatalf("write_file altered secret-looking content: got %q, err=%v", data, err)
+	}
+	if _, _, _, err := rt.Executor(context.Background(), "edit_file", json.RawMessage(`{"file_path":"app.env","old_string":"name=demo","new_string":"name=prod"}`)); err != nil {
+		t.Fatalf("edit_file: %v", err)
+	}
+	data, err = os.ReadFile(path)
+	if err != nil || string(data) != secret+"\nname=prod\n" {
+		t.Fatalf("edit_file altered unrelated secret-looking content: got %q, err=%v", data, err)
+	}
+}
