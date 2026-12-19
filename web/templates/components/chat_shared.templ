@@ -2273,7 +2273,7 @@ templ taskMentionText(text string) {
         if part.ID == "" {
             { part.Text }
         } else {
-            <button type="button" data-task-mention={ part.ID }>{ "@" + part.Text }</button>
+            <button type="button" data-task-mention={ part.ID } if part.Project != "" { data-origin-project={ part.Project } }>{ "@" + part.Text }</button>
         }
     }
 }

@@ -31,12 +31,12 @@ func (h *Handler) formatThreadTranscript(task *models.Task, executions []models.
 	total := len(executions)
 	if offset > 0 {
 		if offset >= total {
-			return h.formatThreadTranscriptPage(task, nil, total, offset).transcript
+			return h.formatThreadTranscriptPage(task, nil, total, offset, nil).transcript
 		}
 		executions = executions[offset:]
 	}
 	if limit > 0 && limit < len(executions) {
 		executions = executions[:limit]
 	}
-	return h.formatThreadTranscriptWithTotal(task, executions, total, offset)
+	return h.formatThreadTranscriptPage(task, executions, total, offset, nil).transcript
 }

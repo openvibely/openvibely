@@ -77,6 +77,12 @@ func TestBuildRuntimeToolExecutorForActions_NonOwnedRegisteredActionFallsThrough
 	}
 }
 
+func TestListTasksPartialEmptyResultIsNotExhausted(t *testing.T) {
+	if isEmptyExhaustedDiscoveryOutput(`{"ok":true,"tasks":[],"total":0,"has_more":false,"unavailable_servers":["Oldmac"]}`) {
+		t.Fatal("partial results must be retried after reconnection")
+	}
+}
+
 func TestBuildRuntimeToolExecutor_ListTasksDuplicateEmptyNoopIsGuarded(t *testing.T) {
 	calls := 0
 	handlers := map[string]RuntimeActionHandler{

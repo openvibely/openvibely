@@ -353,6 +353,7 @@ func TestBrowserFunctional_ImportedThemeStylesTitlebarMenusAndSchedulePickers(t 
 		}
 		browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 290, "y": 140}, nil)
 		browser.evaluate(`window.openVibelyThemes.apply('openvibely-dark');'ok'`)
+		browser.evaluateAwait(`window.ensureFileHighlighting().then(()=>'ready')`)
 		browser.evaluate(`var sample=document.createElement('div'); sample.innerHTML='<pre><code class="hljs"><span id="native-keyword" class="hljs-keyword">const</span><span id="native-string" class="hljs-string">text</span></code></pre>'; document.body.appendChild(sample); 'ok'`)
 		for _, mode := range []string{"dark", "light"} {
 			browser.evaluate(`window.openVibelyThemes.apply('openvibely-` + mode + `'); 'ok'`)
