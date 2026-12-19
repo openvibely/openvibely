@@ -52,7 +52,7 @@
             if (replace && node.dataset.streamingResume === 'true') {
                 // A rewritten live source requires a fresh HTTP seed and stream
                 // offset together. Never splice it into an active subscription.
-                if (window.openVibelyNavigate) await window.openVibelyNavigate(location.pathname + location.search);
+                if (window.openVibelyNavigate) await window.openVibelyNavigate(location.pathname + location.search, undefined, undefined, false, {reload:true});
                 else window.location.reload();
                 return;
             }

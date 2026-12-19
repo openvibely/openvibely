@@ -133,20 +133,24 @@
             }
             return result;
         }
-        function rememberViews(entry, views) {
-            for (const ref of entry.tasks) {
-                paneViews.set(viewKey(ref), views[ref.task_id]);
-                try { sessionStorage.setItem(viewKey(ref), views[ref.task_id]); } catch (_) {}
-            }
+        function rememberView(ref, view) {
+            paneViews.set(viewKey(ref), view);
+            try { sessionStorage.setItem(viewKey(ref), view); } catch (_) {}
         }
         document.addEventListener('task-pane-history', event => {
             const entry = selected(), root = event.detail.root;
-            if (!hostElement?.contains(root) || !entry.tasks?.some(ref => ref.task_id === root.dataset.taskId) || !viewNames.has(event.detail.tab)) return;
+            if (!hostElement?.contains(root) || !viewNames.has(event.detail.tab)) return;
+            if (sidebarID && sidebarID === root.dataset.taskId) {
+                // Keep the pane view current while ordinary page history owns the URL.
+                rememberView(host.reference(sidebarID), event.detail.tab);
+                return;
+            }
+            if (!entry.tasks?.some(ref => ref.task_id === root.dataset.taskId)) return;
             event.preventDefault();
             if (restoring) return;
             const views = viewsFor(entry, false);
             views[root.dataset.taskId] = event.detail.tab;
-            rememberViews(entry, views);
+            for (const ref of entry.tasks) rememberView(ref, views[ref.task_id]);
             model.select(entry.id, root.dataset.taskId);
             writeTabHistory(selected(), views, true);
         });
@@ -160,7 +164,7 @@
             hostElement = null;
         };
         let pendingRefreshHost = null;
-        function show(push, {restoreViews = false, followTask = false, sidebar = null} = {}) {
+        function show(push, {restoreViews = false, followTask = false, sidebar = null, linkView = null} = {}) {
             pendingRefreshHost = null;
             const entry = sidebar || selected();
             if (entry.kind === 'project') return false;
@@ -193,12 +197,10 @@
             }
             sidebarID = sidebar?.tasks[0].task_id || null;
             const views = viewsFor(entry, restoreViews);
-            if (sidebar) {
-                const view = new URL(sidebar.href, location.href).searchParams.get('tab');
-                if (viewNames.has(view)) views[sidebarID] = view;
-            }
-            rememberViews(entry, views);
-            host.show(entry, views, restoreViews);
+            if (sidebar) linkView = new URL(sidebar.href, location.href).searchParams.get('tab');
+            if (viewNames.has(linkView)) views[sidebarID || entry.focused_task_id || entry.tasks[0].task_id] = linkView;
+            for (const ref of entry.tasks) rememberView(ref, views[ref.task_id]);
+            host.show(entry, views, restoreViews || viewNames.has(linkView));
             retainPanes();
             if (sidebar) {
                 const url = new URL(sidebar.href, location.href);
@@ -210,6 +212,10 @@
                     history.pushState(state, '', url);
                 }
                 else history.replaceState(state, '', url);
+                if (url.searchParams.get('project_id') !== select.value) {
+                    window.openVibelyRestoreWorkspaceProject();
+                    window.dispatchEvent(new Event('openvibely-task-tabs-restored'));
+                }
                 projectPages.set(options.project(), url.pathname + url.search);
                 window.openVibelyProjectTabsSync?.(false, true);
                 window.syncSidebarActiveNavigation?.();
@@ -255,11 +261,11 @@
             sync();
             return true;
         }
-        function activate(id, taskID, push = true) {
+        function activate(id, taskID, push = true, linkView = null) {
             if (!model.select(id, taskID)) return false;
             // Settings keeps the pane host connected inside a hidden workspace.
             if (hostElement?.isConnected) window.workspaceNavigation?.reveal?.(hostElement);
-            return show(push, {followTask: true});
+            return show(push, {followTask: true, linkView});
         }
         function projectPath(id) {
             const path = projectPages.get(id);
@@ -475,9 +481,29 @@
         function openSidebar(row, push = true) {
             return selectSidebar(row.dataset.taskListRow, row.dataset.taskOwnerProject, row.href, push);
         }
+        function canLeavePage() {
+            return !document.querySelector('[data-automation-yaml-builder]')?.hasUnsavedAutomationChanges?.() ||
+                window.confirm('Discard unsaved automation changes and leave this page?');
+        }
+        function openTaskLink(href) {
+            const url = new URL(href, location.href);
+            if (url.origin !== location.origin || url.hash) return false;
+            const match = /^\/tasks\/([\w-]+)$/.exec(url.pathname);
+            if (!match || [...url.searchParams.keys()].some(key => key !== 'project_id' && key !== 'from' && key !== 'tab')) return false;
+            if (url.searchParams.has('tab') && !viewNames.has(url.searchParams.get('tab'))) return false;
+            const id = match[1];
+            const ref = host?.reference(id) || model.owner(id)?.tasks.find(task => task.task_id === id);
+            const project = ref?.project_id || document.querySelector('[data-task-list-row="' + CSS.escape(id) + '"]')?.dataset.taskOwnerProject;
+            if (!project) return false;
+            const scope = url.searchParams.get('project_id');
+            if (scope && !window.openVibelyProjectInScope(project, scope)) return false;
+            if (!canLeavePage()) return true;
+            url.searchParams.set('project_id', window.openVibelyProjectInScope(project, select.value) ? select.value : project);
+            return selectSidebar(id, project, url.href, true);
+        }
         function selectSidebar(id, project, href, push) {
             const owner = model.owner(id);
-            if (owner) return activate(owner.id, id, push);
+            if (owner) return activate(owner.id, id, push, new URL(href, location.href).searchParams.get('tab'));
             if (!project || !id || moves.has(id) || deletedTasks.has(id)) return false;
             if (hostElement?.isConnected) window.workspaceNavigation?.reveal?.(hostElement);
             if (selected().kind !== 'project' || selected().project_id !== options.project()) model.openProject(options.project());
@@ -490,14 +516,14 @@
         // Pinned and ordinary rows select the same pane. Only explicit tabs own strip entries.
         document.addEventListener('task-pointer-dragend', () => { suppressClick = true; setTimeout(() => { suppressClick = false; }, 0); });
         window.addEventListener('click', event => {
+            if (event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || window.isDragging || suppressClick) return;
             const row = event.target.closest('[data-task-list-row]');
-            if (!row || event.button || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || window.isDragging || suppressClick) return;
-            if (event.defaultPrevented) return;
-            if (document.querySelector('[data-automation-yaml-builder]')?.hasUnsavedAutomationChanges?.() &&
-                !window.confirm('Discard unsaved automation changes and leave this page?')) {
-                event.preventDefault(); event.stopImmediatePropagation(); return;
+            if (row) {
+                if (canLeavePage() && !openSidebar(row)) return;
+            } else {
+                const link = event.target.closest('a[hx-get^="/tasks/"][hx-target="#main-content"]:not([target]):not([download])');
+                if (!link || link.getAttribute('hx-get') !== link.getAttribute('href') || !openTaskLink(link.href)) return;
             }
-            if (!openSidebar(row)) return;
             event.preventDefault(); event.stopImmediatePropagation();
         }, true);
         document.addEventListener('task-pane-loaded', event => {
@@ -753,7 +779,7 @@
             rememberMove(taskID, targetID, projectID, source.id);
             const tab = model.owner(targetID);
             const ref = tab.tasks.find(item => item.task_id === targetID);
-            if (!alreadyOpen) rememberViews({tasks:[ref]}, {[targetID]:'chat'});
+            if (!alreadyOpen) rememberView(ref, 'chat');
             const retained = hostElement?.closest('#settings-retained-workspace');
             // Recovery can retire the source while a project switch is loading.
             // As with deletion, redraw only if navigation leaves this host in place.
@@ -776,7 +802,7 @@
             return true;
         }
         const api = {
-            moveTask, setTaskTitle, openSidebar,
+            moveTask, setTaskTitle, openSidebar, openTaskLink,
             ownsPane: id => !!host?.reference(id),
             clearInactive() { host?.clearInactive(); },
             hasTask: id => !!model.owner(id),
