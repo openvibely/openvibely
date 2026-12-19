@@ -403,12 +403,14 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
     }catch(_){window.showToast?.('Could not copy to clipboard','error');}
    }
   });
-  let pendingBranches=null;
-  // Until the list arrives, Enter would select the temporary Default branch option.
+  let pendingBranches=null, branchLoadFailed=false;
   picker.addEventListener('keydown',function(event){
-   if(field==='merge_target_branch' && pendingBranches && event.key==='Enter' && !event.isComposing && event.keyCode!==229) event.preventDefault();
+   if(field!=='merge_target_branch' || event.key!=='Enter' || event.isComposing || event.keyCode===229) return;
+   // After a failed load, require explicit focus on Default branch before accepting Enter.
+   if(pendingBranches || (branchLoadFailed && event.target===search)) event.preventDefault();
   },{capture:true,signal:requests.signal});
   async function refreshBranches(row){
+   branchLoadFailed=false;
    const request=pendingBranches={};
    var group=picker.querySelector('[data-options="merge_target_branch"]');
    group.replaceChildren(group.firstElementChild);
@@ -436,7 +438,10 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
      }
     }
    }catch(_){
-    if(pendingBranches===request && current===row && pickerOpen()) picker.querySelector('[data-property-error]').textContent='Could not load local branches.';
+    if(pendingBranches===request && current===row && pickerOpen()){
+     branchLoadFailed=true;
+     picker.querySelector('[data-property-error]').textContent='Could not load local branches.';
+    }
    }finally{
     if(pendingBranches===request) pendingBranches=null;
    }
