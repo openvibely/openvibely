@@ -154,7 +154,7 @@ templ ProjectComputerContent(projectID string, taskIDs ...string) {
      let rfb=null, mode='', pending=false, generation=0, closed=false, refreshVersion=0, attemptedStart=false, closing=false, retained=null, frameTimer=null, liveCanvas=null, hiddenTimer=null;
      let statusStream=null, statusLive=false, statusFailed=false, statusTimer=null, connectTimer=null, refreshPromise=null, refreshQueued=false, pendingState=null;
      // A queued status snapshot must not undo a tool destination saved after it arrived.
-     let targetSaveVersion=0, pendingTargetSaveVersion=0;
+     let targetSaveVersion=0, pendingTargetSaveVersion=0, savingTarget=false;
      function queueStatus(){
       if(closed || previewDeleted)return;
       clearTimeout(statusTimer);statusTimer=setTimeout(()=>{statusTimer=null;refresh();},50);
@@ -399,7 +399,7 @@ currentState=state;if(state.handoff_kind){pauseTeaching();recording=false;render
        if(state.enabled!==false && !state.ready && !attemptedStart){attemptedStart=true;pending=true;try{const started=await fetch(scoped('/ensure'),{method:'POST'});if(!started.ok){const data=await started.json();throw Error(data.message||'Could not start computer');}pending=false;refreshQueued=true;}catch(e){pending=false;startupStage='';renderConnection();computerToast(e.message,'error');find('[data-computer-action=ensure]').hidden=false;find('[data-computer-action=ensure]').disabled=false;}return;}
        find('[data-computer-login]').hidden=!state.handoff_kind;
  find('[data-computer-login-site]').textContent=state.handoff_kind?(state.handoff_reason||'Computer help requested')+(state.handoff_url?' — '+state.handoff_url:''):'';
- const target=find('[data-computer-target]');if(target&&!target.disabled&&stateTargetSaveVersion===targetSaveVersion){target.dataset.value=state.tool_target||'worktree';target.querySelector('[data-property-label]').textContent=target.dataset.value==='computer'?'Task computer':'Task worktree';}
+ if(!savingTarget&&stateTargetSaveVersion===targetSaveVersion)displayTarget(state.tool_target||'worktree');
  find('[data-computer-chrome]').hidden=state.handoff_kind!=='request_chrome_login'||!state.chrome_available;
  buttons.forEach(b=>{const a=b.dataset.computerAction;if(a==='ensure')b.hidden=state.ready||state.enabled===false;b.disabled=a==='ensure'?state.enabled===false:a.startsWith('login-')?!state.handoff_kind:!state.ready||state.held||state.busy;});
        if(state.ready){await viewer(state);}else disconnect();
@@ -441,14 +441,30 @@ currentState=state;if(state.handoff_kind){pauseTeaching();recording=false;render
  root.addEventListener('computer:import-chrome',openChromeImport);
  find('[data-computer-import]').onclick=async event=>{if(importBusy)return;if(!pendingImport&&!selectedCookies.size){computerToast('Select at least one cookie.','error');return;}event.target.disabled=true;importBusy=true;pending=true;try{const res=await fetch(scoped('/chrome-import'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({grant_id:pendingImport,scope:find('[data-computer-grant-scope]').value,hours:Number(find('[data-computer-grant-hours]').value),selections:[...selectedCookies.values()]})});const data=await res.json();if(!res.ok){if(data.grant_id){pendingImport=data.grant_id;find('[data-computer-import]').textContent='Resume approved import';}throw Error(data.message||'Import failed');}pendingImport='';find('[data-computer-import]').textContent='Import selected';computerToast('Imported '+data.imported+' cookies.'+(currentState?.handoff_kind==='request_chrome_login'?' Check your sign-in, then select Done.':''),'success');closeImport();}catch(e){computerToast(e.message,'error');}finally{importBusy=false;pending=false;updateSelection();}};
  const target=find('[data-computer-target]'), targetPicker=find(':is(#computer-target-picker,[id^=computer-target-picker--])');
- const targetPickerUI=window.createInspectorPicker(root,targetPicker,()=>target.disabled);
+ const targetPickerUI=window.createInspectorPicker(root,targetPicker);
+ function displayTarget(value){
+  target.dataset.value=value;
+  target.querySelector('[data-property-label]').textContent=value==='computer'?'Task computer':'Task worktree';
+ }
  target.onclick=()=>targetPickerUI.open(target);
  targetPicker.addEventListener('click',async event=>{
- const option=event.target.closest('button[data-value]');if(!option||target.disabled)return;
- target.disabled=true;
- try{const res=await fetch(scoped('/target-'+option.dataset.value),{method:'POST'});if(!res.ok)throw Error('Could not change tool destination');targetSaveVersion++;target.dataset.value=option.dataset.value;target.querySelector('[data-property-label]').textContent=option.textContent;targetPickerUI.close();targetPickerUI.returnFocus(target);}
- catch(e){computerToast(e.message,'error');}
- finally{target.disabled=false;}
+  const option=event.target.closest('button[data-value]');if(!option)return;
+  let confirmed=target.dataset.value;
+  displayTarget(option.dataset.value);
+  targetPickerUI.close();targetPickerUI.returnFocus(target);
+  // Keep one write in flight. The row holds the latest choice while it saves.
+  if(savingTarget)return;
+  savingTarget=true;
+  try{
+   while(target.dataset.value!==confirmed){
+    const value=target.dataset.value;
+    const res=await fetch(scoped('/target-'+value),{method:'POST'});
+    if(!res.ok)throw Error('Could not change tool destination');
+    confirmed=value;
+   }
+  }catch(e){
+   if(target.dataset.value!==confirmed){displayTarget(confirmed);computerToast(e.message,'error');}
+  }finally{targetSaveVersion++;savingTarget=false;}
  });
  function changed(){attemptedStart=false;setTimeout(visibilityChanged,0);}
  document.addEventListener('computer-setting-changed',changed);
