@@ -27,6 +27,8 @@ func TestPeerTaskTools(t *testing.T) {
 		hub := &remote.Hub{}
 		wrapped := remote.Wrap(stores, &remote.Router{Hub: hub})
 		env := wireTestHandler(t, wrapped, testHandlerOptions{})
+		env.LLMSvc.SetTaskService(env.TaskSvc)
+		env.WorkerSvc.SetRunAuthorization(stores.RunIdentities, stores.Organizations, stores.ProjectAccess, true)
 		access := &authz.Authorizer{Store: stores.ProjectAccess}
 		env.Handler.SetProjectAccessService(service.NewProjectAccessService(wrapped.ProjectAccess))
 		env.Handler.SetRemote(hub, &remote.Executor{Stores: stores, Projects: authz.NewProjectStore(stores.Projects, access), Authorizer: access})
@@ -136,6 +138,40 @@ func TestPeerTaskTools(t *testing.T) {
 	executed := call("execute_tasks", `{"task_id":"`+id+`"}`)
 	require.Contains(t, executed, "[TASK_ID:"+id+"]")
 	require.Contains(t, executed, "task_id="+id)
+	t.Run("initial task runtime", func(t *testing.T) {
+		// Exercise the composite executor, including the service-owned tools.
+		rt := h.llmSvc.TaskActionRuntimeTools(ctx, *here)
+		require.NotNil(t, rt)
+		invoke := func(name, input string) string {
+			t.Helper()
+			output, handled, failed, err := rt.Executor(ctx, name, json.RawMessage(input))
+			require.NoError(t, err, name)
+			require.True(t, handled && !failed, output)
+			return output
+		}
+		require.Contains(t, invoke("list_tasks", `{}`), id)
+		_, _, _, err := rt.Executor(denied, "list_tasks", json.RawMessage(`{}`))
+		require.Error(t, err)
+		require.NotContains(t, invoke("execute_tasks", `{"min_priority":1}`), edited.Title)
+		require.Contains(t, invoke("view_swarm", `{"task_id":"`+remoteid.ID(sid, child.ID)+`"}`), remoteid.ID(sid, parent.ID))
+		target := createTask(t, owner, peer.ID, "Initial remote target", backlog)
+		targetID := remoteid.ID(sid, target.ID)
+		require.Contains(t, invoke("edit_task", `{"id":"`+targetID+`","title":"Edited on first turn"}`), targetID)
+		require.Contains(t, invoke("execute_tasks", `{"task_id":"`+targetID+`"}`), "[TASK_ID:"+targetID+"]")
+		require.Contains(t, invoke("edit_task", `{"id":"`+here.ID+`","title":"Local edit"}`), here.ID)
+	})
+	t.Run("automation stays local", func(t *testing.T) {
+		auto := service.WithAutomationContext(ctx, models.AutomationContext{ProjectID: local.ID, OriginTask: true})
+		rt := h.llmSvc.TaskActionRuntimeTools(auto, *here)
+		output, handled, failed, err := rt.Executor(auto, "list_tasks", json.RawMessage(`{}`))
+		require.NoError(t, err)
+		require.True(t, handled && !failed)
+		require.Contains(t, output, here.ID)
+		require.NotContains(t, output, id)
+		_, handled, failed, err = rt.Executor(auto, "view_task_thread", json.RawMessage(`{"task_id":"`+id+`"}`))
+		require.Error(t, err)
+		require.True(t, handled && failed)
+	})
 	running := createTask(t, owner, peer.ID, "Running remote", func(task *models.Task) { task.Status = models.StatusRunning; task.AgentID = &model.ID })
 	createExec(t, owner, running.ID, model.ID, func(x *models.Execution) { x.Status = models.ExecRunning; x.IsFollowup = true })
 	runningID := remoteid.ID(sid, running.ID)

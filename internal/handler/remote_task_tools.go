@@ -66,6 +66,11 @@ func peerTaskTool(name string) bool {
 	return false
 }
 
+func (h *Handler) routeInitialTaskPeers(task models.Task, handlers map[string]chatcontrol.RuntimeActionHandler) {
+	params := streamingResponseParams{ProjectID: task.ProjectID, TaskID: task.ID, IsTaskFollowup: true}
+	h.installPeerTaskTools(params, nil, chatcontrol.SurfaceWeb, handlers)
+}
+
 // Existing task/exec stores route reads using qualified IDs. Writes must run
 // on the owning server so its queue, workers and authorization stay in charge.
 func (h *Handler) installPeerTaskTools(params streamingResponseParams, collector *chatActionSummaryCollector, surface chatcontrol.Surface, handlers map[string]chatcontrol.RuntimeActionHandler) {

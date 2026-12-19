@@ -5226,7 +5226,7 @@ func TestTaskRuntimeEditTask(t *testing.T) {
 	taskSvc.SetDeletionUploadsDir(t.TempDir())
 	svc := NewLLMService(env.LLMConfigs, env.Executions, env.Tasks, env.Projects, env.Schedules, env.Attachments)
 	svc.SetTaskService(taskSvc)
-	rt := svc.taskActionRuntimeTools(ctx, *caller)
+	rt := svc.TaskActionRuntimeTools(ctx, *caller)
 	require.True(t, rt.HasDefinition("edit_task"))
 	attachment := filepath.Join(t.TempDir(), "input.txt")
 	require.NoError(t, os.WriteFile(attachment, []byte("task attachment"), 0600))
@@ -5298,7 +5298,7 @@ func TestTaskRuntimeApplicationProviderCannotBypassPolicy(t *testing.T) {
 			},
 		}
 	})
-	rt := svc.taskActionRuntimeTools(context.Background(), models.Task{ID: "task", ProjectID: "project"}, "execution")
+	rt := svc.TaskActionRuntimeTools(context.Background(), models.Task{ID: "task", ProjectID: "project"}, "execution")
 	require.True(t, called)
 	require.False(t, rt.HasDefinition("cancel_task"))
 	_, handled, _, err := rt.Executor(context.Background(), "cancel_task", json.RawMessage(`{}`))

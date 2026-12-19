@@ -41,6 +41,7 @@ type LLMService struct {
 	computerSvc               *ProjectComputerService
 	skillInstallationResult   func(context.Context, llmcontracts.AgentRequest) (string, error)
 	skillInstallationPrompt   func(context.Context, llmcontracts.AgentRequest, skilldeps.InstallationRequest) error
+	taskPeerRouter            func(models.Task, map[string]chatcontrol.RuntimeActionHandler)
 	taskRuntimeProvider       func(context.Context, models.Task, string, map[string]bool) *llmcontracts.RuntimeTools
 	llmConfigRepo             persistence.LLMConfigStore
 	execRepo                  persistence.ExecutionStore
@@ -266,7 +267,13 @@ func (s *LLMService) SetTaskRuntimeProvider(provider func(context.Context, model
 	s.taskRuntimeProvider = provider
 }
 
-func (s *LLMService) taskActionRuntimeTools(ctx context.Context, task models.Task, executionIDs ...string) *llmcontracts.RuntimeTools {
+// SetTaskPeerRouter wraps service-owned task tools before the runtime applies its role checks.
+func (s *LLMService) SetTaskPeerRouter(route func(models.Task, map[string]chatcontrol.RuntimeActionHandler)) {
+	s.taskPeerRouter = route
+}
+
+// TaskActionRuntimeTools builds the policy-filtered tools for an initial task execution.
+func (s *LLMService) TaskActionRuntimeTools(ctx context.Context, task models.Task, executionIDs ...string) *llmcontracts.RuntimeTools {
 	if s == nil || strings.TrimSpace(task.ProjectID) == "" {
 		return nil
 	}
@@ -290,7 +297,7 @@ func (s *LLMService) taskActionRuntimeTools(ctx context.Context, task models.Tas
 		AfterPRFeedbackForwarded: s.promoteQueuedTaskThreadAfterCompletion,
 		SuppressIssueComments:    automationBound,
 	})
-	runtime := llmcontracts.CompositeRuntimeTools(s.taskSendMessageRuntimeTools(task), s.taskControlRuntimeTools(task), githubTools, s.automationBootstrapRuntimeTools(ctx, task), s.computerSvc.RuntimeTools(ctx, task.ProjectID, task.ID))
+	runtime := llmcontracts.CompositeRuntimeTools(s.taskSendMessageRuntimeTools(task), s.taskControlRuntimeTools(ctx, task), githubTools, s.automationBootstrapRuntimeTools(ctx, task), s.computerSvc.RuntimeTools(ctx, task.ProjectID, task.ID))
 	if s.taskRuntimeProvider != nil {
 		missing := chatcontrol.TaskToolNames(task.CreatedVia)
 		// Automation deliberately suppresses status comments; the application fallback
@@ -482,7 +489,7 @@ func (s *LLMService) automationBootstrapRuntimeTools(ctx context.Context, task m
 	}}
 }
 
-func (s *LLMService) taskControlRuntimeTools(task models.Task) *llmcontracts.RuntimeTools {
+func (s *LLMService) taskControlRuntimeTools(ctx context.Context, task models.Task) *llmcontracts.RuntimeTools {
 	if s == nil || strings.TrimSpace(task.ProjectID) == "" {
 		return nil
 	}
@@ -546,6 +553,9 @@ func (s *LLMService) taskControlRuntimeTools(task models.Task) *llmcontracts.Run
 			return s.prepareAutomationAlertImplementationTask(ctx, task.ProjectID, input)
 		},
 	}))
+	if _, automation := AutomationContextFromContext(ctx); !automation && s.taskPeerRouter != nil {
+		s.taskPeerRouter(task, handlers)
+	}
 	handlers["list_capabilities"] = func(_ context.Context, _ json.RawMessage) (string, error) {
 		var summaries []chatcontrol.ActionSummary
 		for _, summary := range chatcontrol.ListForContext(models.ChatModeOrchestrate, chatcontrol.SurfaceWeb) {
@@ -1615,7 +1625,7 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 	runtimeToolsSupported := SupportsRuntimeChatActionTools(callCtx, s.llmConfigRepo, agent)
 	var taskActionTools *llmcontracts.RuntimeTools
 	if runtimeToolsSupported {
-		taskActionTools = s.taskActionRuntimeTools(llmcontracts.WithArtifactExecutionID(callCtx, exec.ID), task, exec.ID)
+		taskActionTools = s.TaskActionRuntimeTools(llmcontracts.WithArtifactExecutionID(callCtx, exec.ID), task, exec.ID)
 	}
 	if runtimeToolsSupported || agent.Provider != models.ProviderMixture {
 		if ctxTools := llmcontracts.RuntimeToolsFromContext(callCtx); ctxTools != nil || runtimeTools != nil || taskActionTools != nil {
