@@ -1312,6 +1312,8 @@ templ TaskThreadReconciliationScript() {
 								}
 								if (candidate && view.contains(candidate) && window.openVibelyThreadController.hasStreams(candidate)) {
 									delete window._taskThreadReconnectCatchupTimers[reconnectTaskId];
+									// done clears the resume marker before the final render releases its listener.
+									if (!candidate.querySelector('[data-streaming-resume="true"]')) return;
 									window.reconcileTaskThreadState(reconnectTaskId, null, candidate);
 									return;
 								}
@@ -1641,6 +1643,7 @@ templ TaskThreadTranscriptScript() {
                             var latest = detail.target.querySelectorAll('[data-execution-pair]');
                             if (latest[latest.length - 1] !== stalled || stalled.dataset.execStatus !== 'running' ||
                                 !window.openVibelyThreadController.hasStreams(stalled) ||
+                                !stalled.querySelector('[data-streaming-resume="true"]') ||
                                 !saved?.childElementCount || !['completed','failed','cancelled'].includes(saved.dataset.execStatus)) {
                                 detail.shouldSwap = false;
                                 return '';
