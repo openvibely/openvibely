@@ -56,6 +56,10 @@ func TestBrowserFunctional_WorkspaceTabSplitSidebar(t *testing.T) {
 	runWorkspaceTabBar(t, "split-sidebar")
 }
 
+func TestBrowserFunctional_WorkspaceTabSplitMenu(t *testing.T) {
+	runWorkspaceTabBar(t, "split-menu")
+}
+
 func TestBrowserFunctional_WorkspaceTabFailedSwitch(t *testing.T) {
 	runWorkspaceTabBar(t, "failed-switch")
 }
@@ -307,7 +311,8 @@ func checkWorkspaceFollowupResume(b *composerFocusCDP) {
 
 func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	resumeFollowup := deletedSide == "split-stream"
-	if resumeFollowup {
+	splitMenu := deletedSide == "split-menu"
+	if resumeFollowup || splitMenu {
 		deletedSide = "split-sidebar"
 	}
 	chrome := chatNavigationChromePath(t)
@@ -1524,6 +1529,26 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
 			b.click(`[data-task-list-row=other]`)
 			b.click(`#app_confirm_modal [data-confirm-accept]`)
 			b.waitFor("confirmed sidebar destination", `location.pathname`, "/tasks/other")
+			return
+		}
+		if splitMenu {
+			b.evaluate(`window.editor=document.createElement('div');editor.dataset.automationYamlBuilder='';editor.hasUnsavedAutomationChanges=()=>true;document.getElementById('main-content').appendChild(editor);'ready'`)
+			choose := func(label string) {
+				t.Helper()
+				b.evaluate(`(()=>{const tab=document.querySelector('.workspace-paired-tab');const r=tab.getBoundingClientRect();tab.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:r.x+30,clientY:r.bottom}));return 'menu'})()`)
+				require.Equal(t, "Swap sides", b.evaluate(`document.activeElement.textContent`))
+				b.evaluate(`Array.from(document.querySelectorAll('[data-menu-open] [role=menuitem]')).find(item=>item.textContent==='` + label + `').id='split-action';'ready'`)
+				b.click(`#split-action`)
+				b.waitFor("discard dialog", `String(document.getElementById('app_confirm_modal').open)`, "true")
+			}
+			for _, action := range []string{"Separate tabs", "Swap sides"} {
+				choose(action)
+				b.cancelAppConfirmation()
+				require.Equal(t, "true", b.evaluate(`String(editor.isConnected && openVibelyTaskTabs.snapshot().selected==='project:p1' && openVibelyTaskTabs.snapshot().tabs.find(t=>t.kind==='split')?.tasks[0].task_id==='left')`))
+			}
+			choose("Swap sides")
+			b.click(`#app_confirm_modal [data-confirm-accept]`)
+			b.waitFor("one split with reversed panes", `String(!editor.isConnected && document.querySelectorAll('[data-workspace-tab]').length===1 && !!document.querySelector('.workspace-paired-tab[aria-selected=true]') && Array.from(document.querySelectorAll('[data-task-pane-slot]:not([hidden])'),p=>p.dataset.taskPaneSlot).join(',')==='right,left')`, "true")
 			return
 		}
 		if deletedSide == "split-sidebar" {
