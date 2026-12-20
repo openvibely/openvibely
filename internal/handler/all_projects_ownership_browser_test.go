@@ -258,7 +258,14 @@ func TestAllProjectsOwnershipInChrome(t *testing.T) {
   chooseOwner(remoteOption.value);
   urlCopy.click();
   assert(copied===draft.url.replace(location.origin,'https://remote.example') && preview().url===copied,'incorrect remote preview or clipboard URL');
- } finally {window.writeToClipboardWithFeedback=originalCopy; delete remoteOption.dataset.webhookBase}
+  remoteOption.dataset.webhookBase='';
+  remoteOption.setAttribute('data-url-unavailable','');
+  chooseOwner(remoteOption.value);
+  assert(!preview().url && urlCopy.disabled && preview().secret===draft.secret,'missing remote address fell back to local URL');
+  copied=null;
+  copyWebhookEndpointUrl(remoteCard.dataset.webhookId,null);
+  assert(copied===null,'card copied a local URL for an unavailable remote project');
+ } finally {window.writeToClipboardWithFeedback=originalCopy; delete remoteOption.dataset.webhookBase; remoteOption.removeAttribute('data-url-unavailable')}
  chooseOwner('');
  assert(urlCopy.disabled && !preview().url,'clearing project left URL available');
  chooseOwner('` + a.ID + `');
