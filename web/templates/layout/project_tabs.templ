@@ -589,6 +589,8 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
      var state = workspaceTabs.snapshot();
      var selected = state.tabs.find(function(entry) { return entry.id === state.selected; });
      if (selected?.kind === 'project' && selected.project_id === closingID && next) {
+      var confirmation = workspaceTabs.confirmAutomationDiscard();
+      if (confirmation && (!await confirmation || workspaceTabs.snapshot().selected !== selected.id || !shown().includes(next))) return;
       var request = {};
       if (!switchProject(next, request) || !request.navigation || !await request.navigation) return;
       if (tabFor(select.value) !== next) return;
