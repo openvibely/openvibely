@@ -20,6 +20,7 @@ import (
 	"github.com/openvibely/openvibely/internal/auth"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
 
@@ -36,7 +37,7 @@ func (h *Handler) HandleWebhookInbound(c echo.Context) error {
 	if h.webhookRepo == nil {
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "not found"})
 	}
-	if h.taskRepo == nil {
+	if h.taskRepo == nil || h.taskSvc == nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "internal error"})
 	}
 
@@ -100,8 +101,6 @@ func (h *Handler) HandleWebhookInbound(c echo.Context) error {
 	})
 }
 
-// verifyWebhookAuth checks the webhook secret using constant-time comparison.
-// Supports X-Webhook-Secret header (direct comparison) and X-Hub-Signature-256 (HMAC).
 // webhookTaskPriority maps a stored webhook default priority onto the canonical
 // task priority scale (1=Low, 2=Normal, 3=High, 4=Urgent). Legacy endpoints
 // persisted before the priority scale was corrected may still store 0, which
@@ -132,7 +131,7 @@ func (h *Handler) validateWebhookAgentIDs(ctx context.Context, projectID string,
 }
 
 func (h *Handler) createWebhookTaskFromEndpoint(ctx context.Context, endpoint *models.WebhookEndpoint, eventType, summary, rawJSON string) (*models.Task, error) {
-	if h.taskRepo == nil {
+	if h.taskRepo == nil || h.taskSvc == nil {
 		return nil, fmt.Errorf("task repository not configured")
 	}
 	if h.webhookRepo == nil {
@@ -153,18 +152,31 @@ func (h *Handler) createWebhookTaskFromEndpoint(ctx context.Context, endpoint *m
 		}
 	}
 
+	defaults := endpoint.TaskDefaults
+	if err := h.validateWebhookModel(ctx, defaults.AgentID); err != nil {
+		return nil, err
+	}
+	if defaults.Category == "" {
+		defaults.Category = models.CategoryActive
+	}
+	goal := strings.TrimSpace(renderWebhookTemplate(defaults.Goal, eventType, summary, endpoint.Name))
+	if endpoint.GitAutoAction != models.GitOff && defaults.GitAutoTrigger == models.GitGoal && goal == "" {
+		return nil, errors.New("webhook goal rendered empty")
+	}
 	task := &models.Task{
 		ProjectID:         endpoint.ProjectID,
 		Title:             buildWebhookTaskTitle(endpoint, eventType, summary),
-		Category:          models.CategoryActive,
+		Category:          defaults.Category,
+		Tag:               defaults.Tag,
 		Priority:          webhookTaskPriority(endpoint.DefaultPriority),
 		Status:            models.StatusPending,
 		Prompt:            buildWebhookTaskPrompt(endpoint, eventType, summary, rawJSON),
 		CreatedVia:        models.TaskOriginWebhook,
 		GitAutoAction:     endpoint.GitAutoAction,
-		GitAutoTrigger:    models.GitCompletion,
+		GitAutoTrigger:    defaults.GitAutoTrigger,
 		MergeTargetBranch: endpoint.MergeTargetBranch,
 	}
+	h.applyTaskModel(ctx, task, defaults.AgentID)
 	if err := task.NormalizeGitSettings(); err != nil {
 		return nil, err
 	}
@@ -184,32 +196,28 @@ func (h *Handler) createWebhookTaskFromEndpoint(ctx context.Context, endpoint *m
 		task.AgentDefinitionID = &agentIDs[0]
 	}
 
-	if err := h.createWebhookTaskWithUniqueTitle(ctx, task, agentIDs); err != nil {
-		return nil, err
+	var callback func(persistence.Tx) error
+	if len(agentIDs) > 0 {
+		callback = func(tx persistence.Tx) error {
+			return h.webhookRepo.SetTaskAgentAssignmentsInTx(ctx, tx, task.ID, agentIDs)
+		}
 	}
-	if h.workerSvc != nil {
-		h.workerSvc.Submit(*task)
+	err = createWebhookTaskWithUniqueTitle(task, func() error {
+		if defaults.Swarm != nil {
+			_, err := h.swarmSvc.CreateSwarmParent(ctx, task, goal, *defaults.Swarm, callback)
+			return err
+		}
+		return h.taskSvc.CreateWithGoalAndCallback(ctx, task, goal, callback)
+	})
+	if err != nil {
+		return nil, err
 	}
 	return task, nil
 }
 
-// createWebhookTaskWithUniqueTitle persists the task and its ordered Agent
-// assignments in one transaction, so a failed assignment save leaves no
-// schedulable task behind.
-func (h *Handler) createWebhookTaskWithUniqueTitle(ctx context.Context, task *models.Task, agentIDs []string) error {
-	create := func() error {
-		if len(agentIDs) == 0 {
-			return h.taskRepo.Create(ctx, task)
-		}
-		return h.taskRepo.CreateWithGoalAndCallback(ctx, task, nil, func(tx persistence.Tx) error {
-			if err := h.webhookRepo.SetTaskAgentAssignmentsInTx(ctx, tx, task.ID, agentIDs); err != nil {
-				return fmt.Errorf("saving task agent assignments: %w", err)
-			}
-			return nil
-		})
-	}
+func createWebhookTaskWithUniqueTitle(task *models.Task, create func() error) error {
 	if err := create(); err != nil {
-		if !errors.Is(err, persistence.ErrDuplicateTask) {
+		if !errors.Is(err, service.ErrDuplicateTask) {
 			return err
 		}
 		baseTitle := task.Title
@@ -220,7 +228,7 @@ func (h *Handler) createWebhookTaskWithUniqueTitle(ctx context.Context, task *mo
 			task.Title = fmt.Sprintf("%s (%d)", baseTitle, i)
 			if retryErr := create(); retryErr == nil {
 				return nil
-			} else if !errors.Is(retryErr, persistence.ErrDuplicateTask) {
+			} else if !errors.Is(retryErr, service.ErrDuplicateTask) {
 				return retryErr
 			}
 		}
@@ -235,7 +243,7 @@ func (h *Handler) createWebhookTaskWithUniqueTitle(ctx context.Context, task *mo
 			task.Title = fmt.Sprintf("%s (%s)", baseTitle, suffix)
 			if retryErr := create(); retryErr == nil {
 				return nil
-			} else if !errors.Is(retryErr, persistence.ErrDuplicateTask) {
+			} else if !errors.Is(retryErr, service.ErrDuplicateTask) {
 				return retryErr
 			}
 		}
@@ -257,6 +265,8 @@ func randomWebhookTitleSuffix() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
+// verifyWebhookAuth checks the webhook secret using constant-time comparison.
+// Supports X-Webhook-Secret header (direct comparison) and X-Hub-Signature-256 (HMAC).
 func verifyWebhookAuth(req *http.Request, secret string, body []byte) bool {
 	// Check direct secret header first
 	headerSecret := req.Header.Get("X-Webhook-Secret")
@@ -387,19 +397,20 @@ func buildWebhookTaskPrompt(endpoint *models.WebhookEndpoint, eventType, summary
 // --- CRUD handlers ---
 
 type webhookDetailResponse struct {
-	ID                 string   `json:"id"`
-	ProjectID          string   `json:"project_id"`
-	Name               string   `json:"name"`
-	Enabled            bool     `json:"enabled"`
-	PathToken          string   `json:"path_token"`
-	Secret             string   `json:"secret"`
-	SystemInstructions string   `json:"system_instructions"`
-	TitleTemplate      string   `json:"title_template"`
-	PromptTemplate     string   `json:"prompt_template"`
-	DefaultPriority    int      `json:"default_priority"`
-	GitAutoAction      string   `json:"git_auto_action"`
-	MergeTargetBranch  string   `json:"merge_target_branch"`
-	AgentIDs           []string `json:"agent_ids"`
+	TaskDefaults       models.WebhookTaskDefaults `json:"task_defaults"`
+	ID                 string                     `json:"id"`
+	ProjectID          string                     `json:"project_id"`
+	Name               string                     `json:"name"`
+	Enabled            bool                       `json:"enabled"`
+	PathToken          string                     `json:"path_token"`
+	Secret             string                     `json:"secret"`
+	SystemInstructions string                     `json:"system_instructions"`
+	TitleTemplate      string                     `json:"title_template"`
+	PromptTemplate     string                     `json:"prompt_template"`
+	DefaultPriority    int                        `json:"default_priority"`
+	GitAutoAction      string                     `json:"git_auto_action"`
+	MergeTargetBranch  string                     `json:"merge_target_branch"`
+	AgentIDs           []string                   `json:"agent_ids"`
 }
 
 func (h *Handler) HandleWebhookDetail(c echo.Context) error {
@@ -434,6 +445,7 @@ func (h *Handler) HandleWebhookDetail(c echo.Context) error {
 	}
 
 	return c.JSON(http.StatusOK, webhookDetailResponse{
+		TaskDefaults:       w.TaskDefaults,
 		ID:                 w.ID,
 		ProjectID:          w.ProjectID,
 		Name:               w.Name,
@@ -599,19 +611,31 @@ func (h *Handler) HandleWebhookTest(c echo.Context) error {
 }
 
 type webhookEndpointForm struct {
-	Name               string
-	Enabled            bool
-	SystemInstructions string
-	TitleTemplate      string
-	PromptTemplate     string
-	DefaultPriority    int
-	GitAutoAction      string
-	MergeTargetBranch  string
-	AgentIDs           []string
+	TaskDefaults         models.WebhookTaskDefaults
+	PreserveInstructions bool
+	Name                 string
+	Enabled              bool
+	SystemInstructions   string
+	TitleTemplate        string
+	PromptTemplate       string
+	DefaultPriority      int
+	GitAutoAction        string
+	MergeTargetBranch    string
+	AgentIDs             []string
 }
 
 func parseWebhookEndpointForm(c echo.Context) webhookEndpointForm {
+	post, _ := c.FormParams()
 	return webhookEndpointForm{
+		PreserveInstructions: !post.Has("system_instructions"),
+		TaskDefaults: models.WebhookTaskDefaults{
+			Goal:           strings.TrimSpace(c.FormValue("goal")),
+			Category:       models.TaskCategory(c.FormValue("category")),
+			Tag:            models.TaskTag(c.FormValue("tag")),
+			AgentID:        strings.TrimSpace(c.FormValue("agent_id")),
+			GitAutoTrigger: c.FormValue("git_auto_trigger"),
+			Swarm:          parseSwarmOptions(c),
+		},
 		Name:               strings.TrimSpace(c.FormValue("name")),
 		Enabled:            c.FormValue("enabled") == "true" || c.FormValue("enabled") == "1" || c.FormValue("enabled") == "on",
 		SystemInstructions: strings.TrimSpace(c.FormValue("system_instructions")),
@@ -625,17 +649,52 @@ func parseWebhookEndpointForm(c echo.Context) webhookEndpointForm {
 }
 
 func applyWebhookEndpointForm(w *models.WebhookEndpoint, form webhookEndpointForm) error {
-	git := models.Task{GitAutoAction: form.GitAutoAction, MergeTargetBranch: form.MergeTargetBranch}
+	d := form.TaskDefaults
+	if d.Category == "" {
+		d.Category = models.CategoryActive
+	}
+	if d.Category != models.CategoryActive && d.Category != models.CategoryBacklog {
+		return statusErr(http.StatusBadRequest, "invalid webhook task category")
+	}
+	tag, err := models.NormalizeTaskTag(string(d.Tag))
+	if err != nil {
+		return statusErr(http.StatusBadRequest, err.Error())
+	}
+	d.Tag = tag
+	if len(d.Goal) > service.MaxTaskGoalLength {
+		return statusErr(http.StatusBadRequest, service.ErrTaskGoalTooLong.Error())
+	}
+	git := models.Task{GitAutoTrigger: d.GitAutoTrigger, GitAutoAction: form.GitAutoAction, MergeTargetBranch: form.MergeTargetBranch}
 	if err := git.NormalizeGitSettings(); err != nil {
 		return statusErr(http.StatusBadRequest, err.Error())
 	}
+	if git.HasGitAutomation() && git.GitAutoTrigger == models.GitGoal && d.Goal == "" {
+		return statusErr(http.StatusBadRequest, "Set a task goal for the Goal achieved trigger.")
+	}
+	if sw := d.Swarm; sw != nil {
+		if sw.MaxWorkers < 1 || sw.MaxWorkers > 8 {
+			return statusErr(http.StatusBadRequest, "Workers must be between 1 and 8.")
+		}
+		switch sw.WorkerIsolation {
+		case "worktree", "shared", "read_only":
+		default:
+			return statusErr(http.StatusBadRequest, "Invalid worker isolation.")
+		}
+		if !sw.MergerEnabled && git.HasGitAutomation() {
+			return statusErr(http.StatusBadRequest, models.ErrGitRequiresMerger.Error())
+		}
+	}
+	d.GitAutoTrigger = git.GitAutoTrigger
+	w.TaskDefaults = d
 	w.GitAutoAction = git.GitAutoAction
 	w.MergeTargetBranch = git.MergeTargetBranch
 	if form.Name != "" {
 		w.Name = form.Name
 	}
 	w.Enabled = form.Enabled
-	w.SystemInstructions = form.SystemInstructions
+	if !form.PreserveInstructions {
+		w.SystemInstructions = form.SystemInstructions
+	}
 	w.TitleTemplate = form.TitleTemplate
 	w.PromptTemplate = form.PromptTemplate
 	w.DefaultPriority = form.DefaultPriority
@@ -678,4 +737,22 @@ func parseAgentIDList(val string) []string {
 		}
 	}
 	return result
+}
+
+func (h *Handler) validateWebhookModel(ctx context.Context, id string) error {
+	switch id {
+	case "", models.TaskModelDefault, models.TaskModelAuto:
+		return nil
+	}
+	if h.llmConfigRepo == nil {
+		return statusErr(http.StatusServiceUnavailable, "Model catalog unavailable.")
+	}
+	ok, err := h.llmConfigRepo.ExistsByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return statusErr(http.StatusBadRequest, "Unknown webhook model.")
+	}
+	return nil
 }

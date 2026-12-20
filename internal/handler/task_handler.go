@@ -569,6 +569,35 @@ func (h *Handler) renderNewTask(c echo.Context) error {
 	return render(c, http.StatusOK, pages.NewTask(projects, project, nil, agentDefs))
 }
 
+func (h *Handler) applyTaskModel(ctx context.Context, task *models.Task, model string) {
+	switch model {
+	case "", models.TaskModelDefault:
+		task.AgentID, task.ModelSelection = nil, models.TaskModelDefault
+		if task.SwarmRole == "" && h.llmConfigRepo != nil {
+			if agent, err := h.selectTaskAgent(ctx, task.ProjectID, models.TaskModelDefault, "", false); err == nil && agent != nil {
+				task.AgentID, task.ModelSelection = &agent.ID, models.TaskModelExplicit
+			}
+		}
+	case models.TaskModelAuto:
+		task.AgentID, task.ModelSelection = nil, models.TaskModelAuto
+	default:
+		task.AgentID, task.ModelSelection = &model, models.TaskModelExplicit
+	}
+}
+
+func parseSwarmOptions(c echo.Context) *models.SwarmCreateOptions {
+	if isSwarmTaskForm(c) {
+		maxWorkers, _ := strconv.Atoi(c.FormValue("swarm_max_workers"))
+		return &models.SwarmCreateOptions{
+			MaxWorkers:      maxWorkers,
+			WorkerIsolation: c.FormValue("swarm_worker_isolation"),
+			ReviewerEnabled: formBoolEnabled(c, "swarm_reviewer_enabled", true),
+			MergerEnabled:   swarmMergerEnabledFormValue(c),
+		}
+	}
+	return nil
+}
+
 func isSwarmTaskForm(c echo.Context) bool {
 	v := c.FormValue("swarm_mode")
 	return v == "on" || v == "true" || v == "1"
@@ -665,15 +694,7 @@ func (h *Handler) CreateTask(c echo.Context) error {
 		}
 		args.Chain = &form
 	}
-	if isSwarmTaskForm(c) {
-		maxWorkers, _ := strconv.Atoi(c.FormValue("swarm_max_workers"))
-		args.Swarm = &swarmCreateForm{
-			MaxWorkers:      maxWorkers,
-			WorkerIsolation: c.FormValue("swarm_worker_isolation"),
-			ReviewerEnabled: formBoolEnabled(c, "swarm_reviewer_enabled", true),
-			MergerEnabled:   swarmMergerEnabledFormValue(c),
-		}
-	}
+	args.Swarm = parseSwarmOptions(c)
 	if category == models.CategoryScheduled || scheduledDraft {
 		args.Schedule = &createScheduleForm{
 			RunAt:               scheduledFormValues.runAt,
@@ -775,13 +796,6 @@ type threadDraftForm struct {
 	ImageSession   string
 }
 
-type swarmCreateForm struct {
-	MaxWorkers      int
-	WorkerIsolation string
-	ReviewerEnabled bool
-	MergerEnabled   bool
-}
-
 type createScheduleForm struct {
 	RunAt               time.Time
 	RepeatType          models.RepeatType
@@ -806,7 +820,7 @@ type createTaskArgs struct {
 	AgentID                 *string
 	AgentDefinitionID       string
 	Chain                   *chainForm
-	Swarm                   *swarmCreateForm
+	Swarm                   *models.SwarmCreateOptions
 	Schedule                *createScheduleForm
 	Draft                   *threadDraftForm
 	Files                   []uploadFile
@@ -2186,19 +2200,7 @@ var actUpdateTask = defineAction("task.update", ownTaskRef[updateTaskArgs], func
 		return struct{}{}, statusErr(http.StatusBadRequest, "Task priority must be between 1 and 4")
 	}
 	task.Priority = priority
-	switch a.AgentID {
-	case "", models.TaskModelDefault:
-		task.AgentID, task.ModelSelection = nil, models.TaskModelDefault
-		if task.SwarmRole == "" {
-			if agent, err := h.selectTaskAgent(ctx, task.ProjectID, models.TaskModelDefault, "", false); err == nil && agent != nil {
-				task.AgentID, task.ModelSelection = &agent.ID, models.TaskModelExplicit
-			}
-		}
-	case models.TaskModelAuto:
-		task.AgentID, task.ModelSelection = nil, models.TaskModelAuto
-	default:
-		task.AgentID, task.ModelSelection = &a.AgentID, models.TaskModelExplicit
-	}
+	h.applyTaskModel(ctx, task, a.AgentID)
 	agentDefID, err := h.resolvePrimaryAgentDefinition(ctx, task.ProjectID, a.AgentDefinitionID)
 	if err != nil {
 		return struct{}{}, err

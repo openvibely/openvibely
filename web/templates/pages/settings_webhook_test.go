@@ -55,21 +55,16 @@ func TestSettingsContent_WebhookEditBlocksSaveUntilDetailsHydrate(t *testing.T) 
 	for _, expected := range []string{
 		`data-webhook-mode="create"`,
 		`data-webhook-detail-ready="true"`,
-		`onsubmit="return submitWebhookForm(event)"`,
 		`id="webhook_submit_button"`,
 		`id="webhook_git_auto_action" name="git_auto_action"`,
 		`id="webhook_merge_target_branch" name="merge_target_branch"`,
-		`document.getElementById('webhook_git_auto_action').value = detail.git_auto_action || 'off'`,
-		`document.getElementById('webhook_merge_target_branch').value = detail.merge_target_branch || ''`,
-		`function submitWebhookForm(event)`,
-		`form.dataset.webhookMode = 'edit'`,
-		`form.dataset.webhookDetailReady = 'false'`,
-		`setWebhookSubmitState(false, 'Loading Webhook…')`,
-		`if (form && form.dataset.webhookMode === 'edit' && form.dataset.webhookDetailReady !== 'true')`,
-		`form.dataset.webhookDetailReady = 'true'`,
-		`setWebhookSubmitState(true, 'Save Webhook')`,
-		`setWebhookSubmitState(false, 'Load failed')`,
-		`params.agent_ids = selectedWebhookAgentIDs.join(',')`,
+		`form.dataset.webhookDetailReady=String(!id)`,
+		`setWebhookSubmitState(!id,id?'Loading Webhook…':'Save Webhook')`,
+		`if(form.dataset.webhookDetailReady!=='true') return false`,
+		`if(signal.aborted || detail.id!==id) return`,
+		`form.dataset.webhookDetailReady='true'`,
+		`setWebhookSubmitState(true,'Save Webhook')`,
+		`setWebhookSubmitState(false,'Load failed')`,
 	} {
 		if !strings.Contains(out, expected) {
 			t.Fatalf("rendered Settings HTML missing webhook edit hydration guard %q", expected)

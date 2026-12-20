@@ -1,7 +1,6 @@
 package pages
 
 import (
-	"encoding/json"
 	"fmt"
 	templateui "github.com/openvibely/openvibely/web/templates"
 	"sort"
@@ -190,35 +189,6 @@ func emailConnectionBadge(status service.EmailConnectionStatus) channelStatusBad
 		NotConfiguredLabel: "Not Connected",
 		NotConfiguredClass: "badge-warning",
 	})
-}
-
-func selectedWebhookAgentIDs(webhooks []models.WebhookEndpoint, webhookAgents map[string][]models.WebhookEndpointAgent, webhookID string) string {
-	agents := webhookAgents[webhookID]
-	if len(agents) == 0 {
-		return ""
-	}
-	ids := make([]string, 0, len(agents))
-	for _, agent := range agents {
-		ids = append(ids, agent.AgentDefinitionID)
-	}
-	return strings.Join(ids, ",")
-}
-
-func agentsJSON(agents []persistence.AgentPickerOption) string {
-	type agentData struct {
-		ID        string `json:"id"`
-		Name      string `json:"name"`
-		ProjectID string `json:"project_id"`
-	}
-	data := make([]agentData, len(agents))
-	for i, agent := range agents {
-		data[i] = agentData{ID: agent.ID, Name: agent.Name, ProjectID: agent.ProjectID}
-	}
-	b, err := json.Marshal(data)
-	if err != nil {
-		return "[]"
-	}
-	return string(b)
 }
 
 func outboundTargetProjectSummary(targets []models.ChannelTarget) persistence.ChannelTargetProjectSummary {
@@ -726,7 +696,7 @@ templ settingsContent(view ChannelsSettingsView) {
 						data-search-card
 						data-search-text={ "Webhook " + wh.Name }
 						data-webhook-id={ wh.ID }
- data-webhook-project={ wh.ProjectID }
+						data-webhook-project={ wh.ProjectID }
 						data-webhook-name={ wh.Name }
 						data-webhook-enabled={ fmt.Sprintf("%t", wh.Enabled) }
 						data-webhook-token={ wh.PathToken }
@@ -1450,136 +1420,7 @@ templ settingsContent(view ChannelsSettingsView) {
 				</div>
 				<form method="dialog" class="modal-backdrop"><button>close</button></form>
 			</dialog>
-		<!-- Webhook Configuration Modal -->
-		<dialog id="webhook_modal" class="modal" data-webhook-base-url={ view.WebhookBaseURL }>
-			<div class="modal-box max-w-4xl p-0 overflow-hidden">
-				<button data-tooltip-disabled type="button" class="btn btn-circle btn-ghost btn-xs ov-modal-close" onclick="closeWebhookModal()" aria-label="Close webhook configuration">
-					<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
-				</button>
-				<div class="px-6 pt-6 pb-2 pr-14">
-					<h3 id="webhook_modal_title" class="font-bold text-lg">Add Webhook</h3>
-				</div>
-					<form id="webhook_form" hx-post={ "/channels/webhooks?project_id=" + view.CurrentProjectID } hx-swap="none" data-project-id={ view.CurrentProjectID } data-webhook-mode="create" data-webhook-detail-ready="true" onsubmit="return submitWebhookForm(event)" class="flex flex-col h-[78vh]">
-						<input type="hidden" name="project_id" value={ view.CurrentProjectID }/>
-					<div class="px-6 pb-3 border-b border-base-300">
-						<div role="tablist" class="tabs tabs-bordered tabs-sm w-full overflow-x-auto flex-nowrap">
-							<button type="button" role="tab" class="tab tab-active" data-webhook-section-tab="config" aria-selected="true" onclick="setWebhookSection('config')">Webhook Config</button>
-							<button type="button" role="tab" class="tab" data-webhook-section-tab="agents" aria-selected="false" onclick="setWebhookSection('agents')">Agents</button>
-						</div>
-					</div>
-					<div class="flex-1 min-h-0 px-6 py-3">
-						<div data-webhook-section-panel="config" class="h-full overflow-y-auto pr-4">
- if models.IsAggregateProject(view.CurrentProjectID) {
-								<label class="form-control mb-3">
-									<span class="label-text">Project</span>
- <select id="webhook_project_owner" class="select select-bordered" required onchange="var f=this.form;f.querySelector('[name=project_id]').value=this.value;if(f.dataset.webhookMode==='create'){f.setAttribute('hx-post','/channels/webhooks?project_id='+encodeURIComponent(this.value));htmx.process(f);}syncWebhookProjectAgents()">
- <option value="">Choose project</option>
- for _, project := range templateui.ProjectOptions(ctx) {
- <option value={ project.ID }>{ project.Name }</option>
- }
-									</select>
-								</label>
- }
-							<div class="form-control mb-3">
-								<label class="label"><span class="label-text">Name</span></label>
-								<input type="text" id="webhook_name" name="name" class="input input-bordered w-full" placeholder="e.g. PagerDuty Alerts" required/>
-							</div>
-							<div class="form-control mb-3">
-								<label class="label cursor-pointer justify-start gap-2">
-									<input type="checkbox" id="webhook_enabled" name="enabled" value="true" class="toggle toggle-primary" checked/>
-									<span class="label-text">Enabled</span>
-								</label>
-							</div>
-							<div class="form-control mb-3" id="webhook_url_row" style="display:none">
-								<label class="label"><span class="label-text">Webhook URL</span></label>
-								<div class="join w-full">
-									<div class="text-sm font-mono bg-base-200 p-2 rounded-l break-all join-item flex-1" id="webhook_url_display">
-										(Save first to generate URL)
-									</div>
-									<button type="button" class="btn btn-sm join-item" id="webhook_url_copy_btn" onclick="copyWebhookAbsoluteUrl('webhook_url_display', this)">Copy</button>
-								</div>
-							</div>
-								<div class="form-control mb-3" id="webhook_secret_row" style="display:none">
-									<label class="label"><span class="label-text">Secret</span></label>
-									@components.SecretInput(components.SecretInputConfig{
-										ID:           "webhook_secret_display",
-										Class:        "input input-bordered w-full pr-10 font-mono text-sm",
-										Placeholder:  "(Secret is set on creation)",
-										AutoComplete: "off",
-										AriaLabel:    "Toggle secret visibility",
-										ReadOnly:     true,
-									})
-									</div>
-									<div class="form-control mb-3">
-								<label class="label"><span class="label-text">System Instructions</span></label> <textarea id="webhook_system_instructions" name="system_instructions" class="textarea textarea-bordered w-full h-20" placeholder="Optional system context for the agent..."></textarea>
-							</div>
-							<div class="form-control mb-3">
-								<label class="label"><span class="label-text">Default Priority</span></label>
-								<select id="webhook_default_priority" name="default_priority" class="select select-bordered w-full">
-									<option value="1">Low</option>
-									<option value="2" selected>Normal</option>
-									<option value="3">High</option>
-									<option value="4">Urgent</option>
-								</select>
-							</div>
-							<div class="form-control mb-3">
-								<label class="label" for="webhook_git_auto_action"><span class="label-text">Git action after successful completion</span></label>
-								<select id="webhook_git_auto_action" name="git_auto_action" class="select select-bordered w-full">
-									<option value="off" selected>Off</option>
-									<option value="merge">Auto-merge</option>
-									<option value="create_pr">Create pull request</option>
-								</select>
-								<p class="mt-1 text-xs opacity-70">Applies to each incoming event. The Test button skips automatic Git actions.</p>
-							</div>
-							<div class="form-control mb-3">
-								<label class="label" for="webhook_merge_target_branch"><span class="label-text">Target branch (optional)</span></label>
-								<input type="text" id="webhook_merge_target_branch" name="merge_target_branch" class="input input-bordered w-full" placeholder="Use default branch" maxlength="1024" spellcheck="false"/>
-							</div>
-							<div class="form-control mb-3">
-								<label class="label"><span class="label-text">Title Template</span></label>
-								<input type="text" id="webhook_title_template" name="title_template" class="input input-bordered w-full" placeholder="Optional task title template"/>
-							</div>
-							<div class="form-control mb-3">
-								<label class="label"><span class="label-text">Prompt Template</span></label>
-								<textarea id="webhook_prompt_template" name="prompt_template" class="textarea textarea-bordered w-full h-24" placeholder="Optional task prompt template"></textarea>
-							</div>
-						</div>
-						<div data-webhook-section-panel="agents" class="h-full overflow-y-auto pr-4 hidden">
-							<div class="space-y-3">
-								<div class="border border-base-300 rounded-lg p-3">
-									<div class="flex items-center justify-between mb-2">
-										<p class="text-sm font-medium">Agents</p>
-										<p id="webhook_agent_selected_count" class="text-xs opacity-60">No agents selected</p>
-									</div>
-									<div class="mb-2">
-										<input
-											type="text"
-											id="webhook_agent_search_input"
-											class="input input-bordered input-sm w-full"
-											placeholder="Search agents by name"
-											oninput="renderWebhookAgentList()"
-										/>
-									</div>
-									<div id="webhook_agent_list" class="space-y-2 max-h-[500px] overflow-auto pr-4"></div>
-								</div>
-							</div>
-						</div>
-					</div>
-					<input type="hidden" id="webhook_agent_ids_hidden" name="agent_ids"/>
-					<div class="modal-action mt-0 sticky bottom-0 z-10 border-t border-base-300 bg-base-100 px-6 py-3">
-						<form method="dialog" class="inline">
-							<button type="button" class="btn" onclick="closeWebhookModal()">Cancel</button>
-						</form>
-						<button type="submit" id="webhook_submit_button" class="btn btn-primary">Save Webhook</button>
-					</div>
-				</form>
-			</div>
-		<form method="dialog" class="modal-backdrop">
-			<button>close</button>
-		</form>
-	</dialog>
-	<!-- Webhook available agents data for JavaScript -->
-	<div id="webhook_agents_data" data-agents={ agentsJSON(view.AgentPickerOptions) } style="display:none"></div>
+		@webhookEditor(view)
 	<style>
 		.secret-textarea-masked {
 			-webkit-text-security: disc;
@@ -1618,149 +1459,7 @@ templ settingsContent(view ChannelsSettingsView) {
 					closeDeleteChannelConfirm();
 				}
 
-					// Webhook agent state
-					var webhookAvailableAgents = [];
-					var selectedWebhookAgentIDs = [];
-					var activeWebhookSection = 'config';
-					var webhookEditRequestGeneration = 0;
-
-				function setWebhookSubmitState(enabled, label) {
-					var button = document.getElementById('webhook_submit_button');
-					if (!button) return;
-					button.disabled = !enabled;
-					button.classList.toggle('btn-disabled', !enabled);
-					button.textContent = label || 'Save Webhook';
-				}
-
-				function submitWebhookForm(event) {
-					var form = document.getElementById('webhook_form');
-					if (form && form.dataset.webhookMode === 'edit' && form.dataset.webhookDetailReady !== 'true') {
-						if (event) event.preventDefault();
-						if (window.showToast) window.showToast('Webhook details are still loading', 'failed');
-						return false;
-					}
-					serializeWebhookAgentData();
-					return true;
-				}
-
-				function setWebhookSection(sectionName) {
-					const sectionNameMap = {
-					config: 'config',
-					agents: 'agents'
-				};
-				const nextSection = sectionNameMap[sectionName] || 'config';
-				activeWebhookSection = nextSection;
-				document.querySelectorAll('[data-webhook-section-tab]').forEach(tab => {
-					const isActive = tab.dataset.webhookSectionTab === nextSection;
-					tab.classList.toggle('tab-active', isActive);
-					tab.setAttribute('aria-selected', isActive ? 'true' : 'false');
-				});
-				document.querySelectorAll('[data-webhook-section-panel]').forEach(panel => {
-					panel.classList.toggle('hidden', panel.dataset.webhookSectionPanel !== nextSection);
-				});
-			}
-
-			function webhookAgentAvailable(agent) {
-                const owner = document.querySelector('#webhook_form [name="project_id"]')?.value || '';
-                return !agent.project_id || agent.project_id === owner;
-            }
-
-            function syncWebhookProjectAgents() {
-                initializeWebhookAgents();
-                selectedWebhookAgentIDs = selectedWebhookAgentIDs.filter(id => webhookAvailableAgents.some(agent => agent.id === id && webhookAgentAvailable(agent)));
-                renderWebhookAgentList();
-            }
-
-            function renderWebhookAgentList() {
-				const root = document.getElementById('webhook_agent_list');
-				if (!root) return;
-
-				const searchTerm = (document.getElementById('webhook_agent_search_input')?.value || '').toLowerCase();
-				const filteredAgents = webhookAvailableAgents.filter(agent => {
-                    if (!webhookAgentAvailable(agent)) return false;
-					if (!searchTerm) return true;
-					return (agent.name || '').toLowerCase().includes(searchTerm) ||
-						(agent.id || '').toLowerCase().includes(searchTerm);
-				});
-
-				let html = '';
-				if (filteredAgents.length === 0) {
-					html = '<p class="text-xs opacity-60 py-2">No agents found.</p>';
-				} else {
-					html = filteredAgents.map(agent => {
-						const checked = selectedWebhookAgentIDs.includes(agent.id) ? 'checked' : '';
-						return `
-							<div class="border border-base-300 rounded-lg px-3 py-2 mb-2">
-								<div class="flex items-center justify-between gap-3">
-									<div class="flex items-center gap-2 min-w-0 flex-1">
-										<span class="font-medium text-sm truncate" data-tooltip-disabled>${escapeHtml(agent.name)}</span>
-										<span class="text-[11px] opacity-60 truncate">${escapeHtml(agent.id)}</span>
-									</div>
-									<input
-										type="checkbox"
-										class="toggle toggle-sm toggle-primary webhook-agent-checkbox"
-										value="${escapeHtml(agent.id)}"
-										aria-label="Enable ${escapeHtml(agent.name)}"
-										${checked}
-										onchange="refreshSelectedWebhookAgentsFromDOM()"
-									/>
-								</div>
-							</div>`;
-					}).join('');
-				}
-
-				root.innerHTML = html;
-				renderWebhookSelectedAgentCount();
-			}
-
-			function refreshSelectedWebhookAgentsFromDOM() {
-				const checkboxes = document.querySelectorAll('.webhook-agent-checkbox');
-				selectedWebhookAgentIDs = Array.from(checkboxes)
-					.filter(cb => cb.checked)
-					.map(cb => cb.value);
-				renderWebhookSelectedAgentCount();
-			}
-
-			function renderWebhookSelectedAgentCount() {
-				const countEl = document.getElementById('webhook_agent_selected_count');
-				if (!countEl) return;
-				const count = selectedWebhookAgentIDs.length;
-				if (count === 0) {
-					countEl.textContent = 'No agents selected';
-				} else if (count === 1) {
-					countEl.textContent = '1 agent selected';
-				} else {
-					countEl.textContent = count + ' agents selected';
-				}
-			}
-
-			function serializeWebhookAgentData() {
-				// Collect selected agent IDs from toggles and put into hidden field
-				const hiddenField = document.getElementById('webhook_agent_ids_hidden');
-				if (hiddenField) {
-					hiddenField.value = selectedWebhookAgentIDs.join(',');
-				}
-			}
-
-		function escapeHtml(text) {
-			const div = document.createElement('div');
-			div.textContent = text || '';
-			return div.innerHTML;
-		}
-
-		function initializeWebhookAgents() {
-			if (webhookAvailableAgents.length > 0) return; // Already initialized
-			const dataEl = document.getElementById('webhook_agents_data');
-			if (!dataEl) return;
-			try {
-				const agentsJSON = dataEl.getAttribute('data-agents');
-				webhookAvailableAgents = JSON.parse(agentsJSON || '[]');
-			} catch (e) {
-				console.error('Failed to parse webhook agents data:', e);
-				webhookAvailableAgents = [];
-			}
-		}
-			function toggleSecretTextareaVisibility(textareaId, button) {
+					function toggleSecretTextareaVisibility(textareaId, button) {
 				const textarea = document.getElementById(textareaId);
 				if (!textarea) return;
 				const eyeOpen = button.querySelector('.eye-open');
@@ -1791,125 +1490,6 @@ templ settingsContent(view ChannelsSettingsView) {
 				if (eyeClosed) eyeClosed.classList.remove('hidden');
 				button.setAttribute('aria-pressed', 'false');
 			}
-
-				function openWebhookCreateModal(event) {
-					if (event) event.stopPropagation();
-					closeAllDropdownMenus();
-					var modal = document.getElementById('webhook_modal');
-					if (!modal) return;
-					document.getElementById('webhook_modal_title').textContent = 'Add Webhook';
-					var form = document.getElementById('webhook_form');
-					var pid = form.getAttribute('data-project-id') || '';
-					form.setAttribute('hx-post', '/channels/webhooks?project_id=' + encodeURIComponent(pid));
-					form.removeAttribute('hx-put');
-					form.dataset.webhookMode = 'create';
- var ownerChoice=document.getElementById('webhook_project_owner');if(ownerChoice){ownerChoice.disabled=false;ownerChoice.value='';form.querySelector('[name=project_id]').value='';}
-					form.dataset.webhookDetailReady = 'true';
-					setWebhookSubmitState(true, 'Save Webhook');
-					document.getElementById('webhook_name').value = '';
-					document.getElementById('webhook_enabled').checked = true;
-					document.getElementById('webhook_system_instructions').value = '';
-					document.getElementById('webhook_title_template').value = '';
-					document.getElementById('webhook_prompt_template').value = '';
-					document.getElementById('webhook_default_priority').value = '2';
-					document.getElementById('webhook_url_display').textContent = '(Save first to generate URL)';
-					document.getElementById('webhook_git_auto_action').value = 'off';
-					document.getElementById('webhook_merge_target_branch').value = '';
-					document.getElementById('webhook_secret_display').value = '';
-					resetSecretInputVisibility('webhook_secret_display');
-					var secretRow = document.getElementById('webhook_secret_row');
-					if (secretRow) secretRow.style.display = 'none';
-					var urlRow = document.getElementById('webhook_url_row');
-					if (urlRow) urlRow.style.display = 'none';
-
-					// Initialize webhook agents from page data
-					initializeWebhookAgents();
-					selectedWebhookAgentIDs = [];
-					renderWebhookAgentList();
-					setWebhookSection('config');
-
-					htmx.process(form);
-					modal.showModal();
-				}
-
-				function openWebhookEditModal(id) {
-					var modal = document.getElementById('webhook_modal');
-					if (!modal) return;
-					closeAllDropdownMenus();
-					document.getElementById('webhook_modal_title').textContent = 'Edit Webhook';
-					var form = document.getElementById('webhook_form');
-					var card = document.querySelector('[data-webhook-id="' + id + '"]');
- var pid = card?.dataset.webhookProject || form.getAttribute('data-project-id') || '';
- form.querySelector('[name=project_id]').value = pid;
-					form.removeAttribute('hx-post');
-					form.setAttribute('hx-put', '/channels/webhooks/' + id + '?project_id=' + encodeURIComponent(pid));
-					form.dataset.webhookMode = 'edit';
- var ownerChoice=document.getElementById('webhook_project_owner');if(ownerChoice){ownerChoice.value=pid;ownerChoice.disabled=true;}
-					form.dataset.webhookDetailReady = 'false';
-					setWebhookSubmitState(false, 'Loading Webhook…');
-
-					var card = document.querySelector('[data-webhook-id="' + id + '"]');
-					document.getElementById('webhook_name').value = card ? (card.getAttribute('data-webhook-name') || '') : '';
-					document.getElementById('webhook_enabled').checked = card ? ((card.getAttribute('data-webhook-enabled') || '') === 'true') : true;
-					document.getElementById('webhook_system_instructions').value = '';
-					document.getElementById('webhook_title_template').value = '';
-					document.getElementById('webhook_prompt_template').value = '';
-					document.getElementById('webhook_default_priority').value = card ? (card.getAttribute('data-webhook-default-priority') || '2') : '2';
-					document.getElementById('webhook_git_auto_action').value = 'off';
-					document.getElementById('webhook_merge_target_branch').value = '';
-					document.getElementById('webhook_secret_display').value = '';
-					resetSecretInputVisibility('webhook_secret_display');
-					var token = card ? (card.getAttribute('data-webhook-token') || '') : '';
-					document.getElementById('webhook_url_display').textContent = token ? (webhookInboundBase() + '/webhooks/inbound/' + token) : '(Loading...)';
-					selectedWebhookAgentIDs = [];
-
-					var secretRow = document.getElementById('webhook_secret_row');
-					if (secretRow) secretRow.style.display = '';
-					var urlRow = document.getElementById('webhook_url_row');
-					if (urlRow) urlRow.style.display = '';
-
-					initializeWebhookAgents();
-					renderWebhookAgentList();
-					setWebhookSection('config');
-					htmx.process(form);
-					modal.showModal();
-
-					var requestGeneration = ++webhookEditRequestGeneration;
-					fetch('/channels/webhooks/' + encodeURIComponent(id) + '?project_id=' + encodeURIComponent(pid), {
-						headers: { 'Accept': 'application/json' }
-					}).then(async function(response) {
-                        if (await window.openVibelyPermissionErrors?.fetch(response)) {
-                            if (requestGeneration === webhookEditRequestGeneration) modal.close();
-                            return null;
-                        }
-						if (!response.ok) throw new Error('Failed to load webhook');
-						return response.json();
-					}).then(function(detail) {
-						if (requestGeneration !== webhookEditRequestGeneration || !detail || detail.id !== id) return;
-						form.dataset.webhookDetailReady = 'true';
-						setWebhookSubmitState(true, 'Save Webhook');
-						document.getElementById('webhook_name').value = detail.name || '';
-						document.getElementById('webhook_enabled').checked = !!detail.enabled;
-						document.getElementById('webhook_system_instructions').value = detail.system_instructions || '';
-						document.getElementById('webhook_title_template').value = detail.title_template || '';
-						document.getElementById('webhook_prompt_template').value = detail.prompt_template || '';
-						document.getElementById('webhook_default_priority').value = String(detail.default_priority || 2);
-						document.getElementById('webhook_git_auto_action').value = detail.git_auto_action || 'off';
-						document.getElementById('webhook_merge_target_branch').value = detail.merge_target_branch || '';
-						document.getElementById('webhook_secret_display').value = detail.secret || '';
-						resetSecretInputVisibility('webhook_secret_display');
-						var detailToken = detail.path_token || '';
-						document.getElementById('webhook_url_display').textContent = detailToken ? (webhookInboundBase() + '/webhooks/inbound/' + detailToken) : '(Not available)';
-						selectedWebhookAgentIDs = Array.isArray(detail.agent_ids) ? detail.agent_ids.slice() : [];
-						renderWebhookAgentList();
-					}).catch(function() {
-						if (requestGeneration !== webhookEditRequestGeneration) return;
-						form.dataset.webhookDetailReady = 'false';
-						setWebhookSubmitState(false, 'Load failed');
-						document.getElementById('webhook_url_display').textContent = '(Failed to load)';
-						if (window.showToast) window.showToast('Failed to load webhook details', 'failed');
-					});
-				}
 
 				function writeToClipboardWithFeedback(text, button, successMessage, failureMessage) {
 						if (!text) {
@@ -1994,23 +1574,6 @@ templ settingsContent(view ChannelsSettingsView) {
 				function webhookInboundBase() {
 					var modal = document.getElementById('webhook_modal');
 					return (modal && modal.getAttribute('data-webhook-base-url')) || window.location.origin;
-				}
-
-				function copyWebhookAbsoluteUrl(elementId, button) {
-					var el = document.getElementById(elementId);
-					if (!el) return;
-					var val = (el.textContent || '').trim();
-					if (!val || val.indexOf('(Save first') === 0 || val.indexOf('(Not available') === 0) {
-						if (window.showToast) window.showToast('Webhook URL not available', 'failed');
-						return;
-					}
-					writeToClipboardWithFeedback(val, button, 'Webhook URL copied', 'Failed to copy webhook URL');
-				}
-
-				function closeWebhookModal() {
-					webhookEditRequestGeneration++;
-					var modal = document.getElementById('webhook_modal');
-					if (modal) modal.close();
 				}
 
 				function editChannelFromData(card) {
@@ -2501,15 +2064,6 @@ templ settingsContent(view ChannelsSettingsView) {
 					}
 				});
 
-				document.body.addEventListener('htmx:configRequest', function(event) {
-					if (!event || !event.detail || !event.detail.path) return;
-					if (event.detail.path.indexOf('/channels/webhooks') !== 0) return;
-					var modal = document.getElementById('webhook_modal');
-					if (!modal || !modal.open) return;
-					var params = event.detail.parameters || {};
-					params.agent_ids = selectedWebhookAgentIDs.join(',');
-					event.detail.parameters = params;
-				});
 				}
 
 			setTimeout(function() {
