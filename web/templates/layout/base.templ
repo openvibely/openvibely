@@ -3132,9 +3132,6 @@ html[data-color-theme="openvibely-dark"] :is(.chat-bubble-user-msg, .chat-bubble
 [data-ov-theme-layer="custom"] [data-breadcrumb-selector] [data-breadcrumb-selector-button]:is(:hover, [data-pointer-over], [aria-expanded="true"]) { background:var(--ov-hover-bg); }
 [data-ov-theme-layer="custom"] .task-change-icon { color:var(--ov-text-muted); }
 
-/* Keep pinned diff headers opaque even when page-local hover rules load later. */
-html[data-ov-theme-layer="custom"] .diff-file-header[data-stuck="1"],
-html[data-ov-theme-layer="custom"] .diff-file-header[data-stuck="1"]:hover { background-color: var(--ov-content-bg) !important; }
 [data-ov-theme-layer="custom"] .file-input { background-color: var(--ov-input-bg); color: var(--ov-text); border-color: var(--ov-input-border); }
 [data-ov-theme-layer="custom"] .file-input::file-selector-button { background-color: var(--ov-button-bg); color: var(--ov-button-fg); border-color: var(--ov-button-bg); }
 [data-ov-theme-layer="custom"] .file-input:hover:not(:disabled)::file-selector-button { background-color: var(--ov-button-hover-bg); color: var(--ov-button-hover-fg); border-color: var(--ov-button-hover-bg); }
@@ -3552,6 +3549,12 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                 html:root[data-surface-style] #main-content :where(.bg-base-100):where(:not(.chat-input-container):not(.chat-bubble-user-msg):not(.chat-bubble-assistant-msg)) { background-color: var(--board-card-bg) !important; }
                 html:root[data-theme="dark"][data-theme-surfaces][data-surface-style="default"] #main-content :is(.card, .border-base-300):where(:not(:hover):not(:has([data-menu-dropdown]:is([data-menu-open="true"], [data-kanban-menu-open="true"]))):not(:focus-visible):not(.border-primary):not(.task-selected):not(.chat-input-option-btn):not([aria-pressed="true"])) { border-color: var(--ov-surface-default-border, var(--shell-page)) !important; }
                 html:root[data-surface-style="layered"] #main-content .border-base-300:where(:not(:hover):not(:has([data-menu-dropdown]:is([data-menu-open="true"], [data-kanban-menu-open="true"]))):not(:focus-visible):not(.border-primary)) { border-color: var(--ov-surface-layered-border, var(--shell-chrome)) !important; }
+                /* Diff files are reading surfaces, not hoverable cards. Keep their
+                   outline stable and their sticky headers opaque and distinct. */
+                html:root[data-theme="dark"][data-theme-surfaces][data-surface-style="default"] #main-content .diff-file-card { border-color: var(--ov-surface-default-border, var(--shell-page)) !important; }
+                html:root[data-surface-style="layered"] #main-content .diff-file-card { border-color: var(--ov-surface-layered-border, var(--shell-chrome)) !important; }
+                html:root[data-surface-style] #main-content .diff-file-header { background-color: var(--board-card-bg) !important; }
+                html:root[data-surface-style] #main-content .diff-file-header:hover { background-color: color-mix(in srgb, var(--board-card-bg) 95%, var(--ov-text, oklch(var(--bc)))) !important; }
                 html:root[data-surface-style] #main-content { background-color: var(--shell-page) !important; }
 				html[data-shell-frame] body { background-color: var(--shell-chrome) !important; }
 				html[data-shell-frame] body > .drawer > .drawer-content {
