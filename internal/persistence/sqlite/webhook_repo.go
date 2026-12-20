@@ -49,6 +49,10 @@ func scanWebhookEndpoint(row interface{ Scan(dest ...any) error }) (*models.Webh
 	if err := json.Unmarshal([]byte(defaults), &w.TaskDefaults); err != nil {
 		return nil, fmt.Errorf("read webhook task defaults: %w", err)
 	}
+	// Ignore stale hidden targets saved before switching Auto off cleared them.
+	if w.GitAutoAction == models.GitOff {
+		w.MergeTargetBranch = ""
+	}
 	w.Enabled = enabled != 0
 	return &w, nil
 }

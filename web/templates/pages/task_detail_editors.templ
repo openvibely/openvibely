@@ -58,7 +58,7 @@ templ TaskGitForm(task *models.Task) {
   >
    <legend class="text-sm font-semibold">Git</legend>
    <label>Auto
-    <select class="select select-bordered w-full" name="git_auto_action" onchange="this.closest('fieldset').querySelector('[data-when-enabled]').hidden=this.value==='off'">
+    <select class="select select-bordered w-full" name="git_auto_action" onchange="const settings=this.closest('fieldset').querySelector('[data-when-enabled]');settings.hidden=this.value==='off';if(settings.hidden)settings.querySelector('input').value=''">
      <option value="off">Off</option>
      <option value="merge" selected?={selected.GitAutoAction==models.GitMerge}>Auto-merge</option>
      <option value="create_pr" selected?={selected.GitAutoAction==models.GitCreatePR}>Create PR</option>
@@ -342,6 +342,7 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    var input=root.querySelector('[data-draft-property="'+name+'"], [data-git-form] [name="'+name+'"]');
    if(input) input.value=value;
    if(name!=='git_auto_action') return;
+   if(!taskID && value==='off') setGit('merge_target_branch','','Default branch');
    root.querySelector('[data-git-settings]').hidden=value==='off';
    var form=root.querySelector('[data-when-enabled]'); if(form) form.hidden=value==='off';
    root.querySelectorAll('[data-quick-git]').forEach(function(button){
@@ -482,6 +483,9 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
     if (!modelSave && (edit.choice !== choice || edits.get(key) !== edit)) return;
     try {
      await (modelSave || save(name,choice.value));
+     if (name==='git_auto_action' && choice.value==='off' && !edits.has(editKey('merge_target_branch'))) {
+      publish('merge_target_branch',{value:'',label:'Default branch'});
+     }
      if (!choice.observed) edit.confirmed = choice;
     } catch (error) {
      if (edit.choice !== choice || edits.get(key) !== edit) return;

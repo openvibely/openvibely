@@ -1854,13 +1854,18 @@ func TestWebhookGitAutomation(t *testing.T) {
 					t.Fatalf("update %s %s: got %d want %d: %s", value, branch, rec.Code, want, rec.Body.String())
 				}
 			}
+			wantTarget := "release/v1"
+			if action == models.GitOff {
+				update(models.GitMerge, wantTarget, http.StatusOK)
+				wantTarget = ""
+			}
 			update(action, " release/v1 ", http.StatusOK)
 			update("unknown", "main", http.StatusBadRequest)
 			update(models.GitMerge, "../invalid", http.StatusBadRequest)
 			rec := httptest.NewRecorder()
 			wtc.echo.ServeHTTP(rec, httptest.NewRequest("GET", route+query, nil))
 			var detail webhookDetailResponse
-			if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil || detail.GitAutoAction != action || detail.MergeTargetBranch != "release/v1" {
+			if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil || detail.GitAutoAction != action || detail.MergeTargetBranch != wantTarget {
 				t.Fatalf("detail: %q %q, %v", detail.GitAutoAction, detail.MergeTargetBranch, err)
 			}
 			rec = wtc.jsonRequest("POST", "/webhooks/inbound/"+endpoint.PathToken, `{"event_type":"test","git_auto_action":"merge","merge_target_branch":"main"}`, map[string]string{"X-Webhook-Secret": endpoint.Secret})
@@ -1868,11 +1873,11 @@ func TestWebhookGitAutomation(t *testing.T) {
 				t.Fatal(rec.Body.String())
 			}
 			task := wtc.expectSubmittedTasks(t, 1)[0]
-			if task.GitAutoAction != action || task.GitAutoTrigger != models.GitCompletion || task.MergeTargetBranch != "release/v1" || task.AutoMerge != (action == models.GitMerge) {
+			if task.GitAutoAction != action || task.GitAutoTrigger != models.GitCompletion || task.MergeTargetBranch != wantTarget || task.AutoMerge != (action == models.GitMerge) {
 				t.Fatalf("submitted Git settings: %q %q %q %v", task.GitAutoAction, task.GitAutoTrigger, task.MergeTargetBranch, task.AutoMerge)
 			}
 			tasks, err := wtc.taskRepo.ListByProject(context.Background(), project.ID, "")
-			if err != nil || len(tasks) != 1 || tasks[0].GitAutoAction != action || tasks[0].MergeTargetBranch != "release/v1" {
+			if err != nil || len(tasks) != 1 || tasks[0].GitAutoAction != action || tasks[0].MergeTargetBranch != wantTarget {
 				t.Fatalf("wrong persisted task settings for %s: %v", action, err)
 			}
 			rec = httptest.NewRecorder()
@@ -1880,8 +1885,8 @@ func TestWebhookGitAutomation(t *testing.T) {
 			if rec.Code != http.StatusAccepted {
 				t.Fatal(rec.Body.String())
 			}
-			if wtc.expectSubmittedTasks(t, 1)[0].HasGitAutomation() {
-				t.Fatal("Test button enabled Git automation")
+			if testTask := wtc.expectSubmittedTasks(t, 1)[0]; testTask.HasGitAutomation() || testTask.MergeTargetBranch != wantTarget {
+				t.Fatalf("Test button action=%q target=%q", testTask.GitAutoAction, testTask.MergeTargetBranch)
 			}
 		})
 	}
