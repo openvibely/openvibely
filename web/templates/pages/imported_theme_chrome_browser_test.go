@@ -343,9 +343,6 @@ func TestBrowserFunctional_ImportedThemeStylesTitlebarMenusAndSchedulePickers(t 
 			}
 			browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 350, "y": 255}, nil)
 			hoverFill := "oklch(var(--bc) / .06)"
-			if themeID == "openvibely-indigo" {
-				hoverFill = "rgba(206, 212, 255, 0.12)"
-			}
 			browser.waitFor(themeID+" task row hover", `window.matches('#fixture-task-row', 'backgroundColor', '`+hoverFill+`')`, "ok")
 			browser.evaluate(`document.getElementById('fixture-task-row').setAttribute('aria-current','page');'ok'`)
 			browser.waitFor(themeID+" selected task retains selection while hovered", `window.matches('#fixture-task-row', 'backgroundColor', 'var(--shell-row-selected)')`, "ok")
