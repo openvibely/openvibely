@@ -351,6 +351,14 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		for _, action := range []string{"merge", "off"} {
 			b.evaluate(`document.querySelector('[data-detail-property="git_auto_action"]').click();document.querySelector('[data-options="git_auto_action"] [data-value="` + action + `"]').click();'select'`)
 			b.waitFor("git action saved", `document.querySelector('[data-detail-property="git_auto_action"]').dataset.value`, action)
+			if action == "off" {
+				b.waitFor("target request held", `typeof window.releaseTarget`, "function")
+				b.evaluate(`for(const edit of window.ovTaskPropertyEdits.values())edit.flush?.();'flush'`)
+				if got := b.evaluate(`window.gitWrites.join(',')`); got != "merge_target_branch" {
+					t.Fatalf("Auto saved before Target completed: %s", got)
+				}
+				b.evaluate(`window.releaseTarget();'released'`)
+			}
 			for deadline := time.Now().Add(3 * time.Second); autoMerge.Load() != (action == "merge") && time.Now().Before(deadline); {
 				time.Sleep(10 * time.Millisecond)
 			}
@@ -400,9 +408,18 @@ document.querySelector('[data-detail-property="merge_target_branch"]').click();'
 				b.waitFor("explicit Default branch selection still works", `document.activeElement.dataset.detailProperty + ':' + document.activeElement.dataset.value`, "merge_target_branch:")
 				b.click(`[data-detail-property="merge_target_branch"]`)
 				b.waitFor("release available", `String(!!document.querySelector('[data-options="merge_target_branch"] [data-value="release"]'))`, "true")
+				b.evaluate(`window.gitWrites=[];
+window.fetch=async(url,options)=>{
+ if(String(url).includes('/details/property')){
+  const field=options.body.get('field');window.gitWrites.push(field);
+  if(field==='merge_target_branch')await new Promise(resolve=>window.releaseTarget=resolve);
+ }
+ return window.originalBranchFetch(url,options);
+};'hold target'`)
 				b.click(`[data-options="merge_target_branch"] [data-value="release"]`)
-				b.waitFor("release saved", `String(!window.ovTaskPropertyEdits.size && document.querySelector('[data-detail-property="merge_target_branch"]').dataset.value==='release')`, "true")
 			} else {
+				b.waitFor("Auto saved after Target", `window.gitWrites.join(',')`, "merge_target_branch,git_auto_action")
+				b.evaluate(`window.fetch=window.originalBranchFetch;'restored'`)
 				b.waitFor("Auto Off retains worktree target", `String(!window.ovTaskPropertyEdits.size && document.querySelector('[data-detail-property="merge_target_branch"]').dataset.value==='release')`, "true")
 			}
 		}

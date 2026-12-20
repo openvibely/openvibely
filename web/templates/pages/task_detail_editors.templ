@@ -475,6 +475,15 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
     edit = {taskKey,name,confirmed,tail:Promise.resolve()};
     edits.set(key,edit);
    }
+   // Auto Off can clear Target. Chain both fields in selection order, even
+   // when the previous selection is still waiting for its debounce timer.
+   if (name === 'git_auto_action' || name === 'merge_target_branch') {
+    var other = edits.get(editKey(name === 'git_auto_action' ? 'merge_target_branch' : 'git_auto_action'));
+    if (other) {
+     other.flush?.();
+     edit.tail = other.tail;
+    }
+   }
    clearTimeout(edit.timer);
    edit.choice = choice;
    var modelSave = composerSave || (name === 'agent_id' && window.ovModelPicker?.selectFromInspector?.(modelSelector(),choice.value || 'auto'));
