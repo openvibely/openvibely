@@ -359,7 +359,9 @@ func TestBrowserFunctional_ImportedThemeStylesTitlebarMenusAndSchedulePickers(t 
 				browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 350, "y": 175}, nil)
 				hoverBorder := "var(--ov-link)"
 				if themeID == "openvibely-indigo" {
-					hoverBorder = "rgba(206, 212, 255, 0.15)"
+					hoverBorder = "#7480FF"
+					browser.waitFor("Indigo primary button uses accent", `window.matches('.chat-input-recommended-shortcut', 'backgroundColor', '#7480FF')`, "ok")
+					browser.waitFor("Indigo focus uses accent", `window.matches('[data-chat-input-option]', 'borderTopColor', '#7480FF')`, "ok")
 				}
 				browser.waitFor(themeID+cardKind+" hover border", `window.matches('#fixture-hover-card', 'borderTopColor', '`+hoverBorder+`')`, "ok")
 				browser.waitFor(themeID+cardKind+" stable card fill", `window.matches('#fixture-hover-card', 'backgroundColor', 'var(--ov-surface)')`, "ok")
