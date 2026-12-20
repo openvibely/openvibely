@@ -27,7 +27,7 @@ templ InspectorStyles() {
  .inspector-header-actions { display:inline-flex; align-items:center; gap:2px; margin-right:-4px; justify-self:end; }
  .inspector-header-icon-btn { display:inline-flex; align-items:center; justify-content:center; width:24px; height:24px; border-radius:6px; border:0; background:transparent; color:inherit; opacity:.6; cursor:pointer; transition:color .11s ease, background-color .11s ease, opacity .11s ease; }
  [data-ov-theme-layer="custom"] .inspector-header-icon-btn { color:var(--ov-text-muted); opacity:.85; }
- .inspector-header-icon-btn:hover:not(:disabled) { background:var(--ov-hover-subtle); background:color-mix(in srgb,currentColor 8%,transparent); opacity:1; }
+ .inspector-header-icon-btn:hover:not(:disabled) { background:var(--ov-hover-subtle); background:var(--ov-shell-row-hover, var(--ov-hover-subtle)); opacity:1; }
  .inspector-header-icon-btn.is-play:hover:not(:disabled) { color:var(--ov-link, var(--ov-primary-action-color, oklch(var(--p)))); }
  .inspector-header-icon-btn.is-danger:hover:not(:disabled) { color:var(--ov-error, oklch(var(--er))); }
  .inspector-header-icon-btn:focus-visible { outline:1px solid oklch(var(--bc) / .5); outline-offset:2px; }
