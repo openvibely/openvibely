@@ -640,11 +640,18 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 		block                         *DocumentBlock
 		inText                        bool
 		style                         DocumentRun
+		namedStrong                   bool
 		hyperlink, imageRel, imageAlt string
 		listID, runNamespace          string
 		listLevel, runDepth           int
+		lastList                      bool
+		lastListID                    string
+		listCounters                  map[string]int
 	}
 	var textBoxStack []textBoxState
+	var alternatives []bool // Whether a branch has been selected in each AlternateContent.
+	var namespaces []docxNamespace
+	var skipDepth int
 	var runNamespace string
 	var text strings.Builder
 	textBytes := 0
@@ -741,6 +748,28 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 			return DocumentPreview{}, true, invalid("Could not read Office document XML")
 		case xml.StartElement:
 			depth++
+			if skipDepth != 0 {
+				continue
+			}
+			for _, attr := range token.Attr {
+				if attr.Name.Space == "xmlns" {
+					namespaces = append(namespaces, docxNamespace{attr.Name.Local, attr.Value, depth})
+				}
+			}
+			if token.Name.Space == docxCompatibilityNS || token.Name.Space == "mc" {
+				switch token.Name.Local {
+				case "AlternateContent":
+					alternatives = append(alternatives, false)
+				case "Choice", "Fallback":
+					if n := len(alternatives); n > 0 {
+						if alternatives[n-1] || (token.Name.Local == "Choice" && !docxSupportsChoice(token.Attr, namespaces)) {
+							skipDepth = depth
+						} else {
+							alternatives[n-1] = true
+						}
+					}
+				}
+			}
 			switch token.Name.Local {
 			case "tbl":
 				if err := appendBlock(); err != nil {
@@ -792,7 +821,12 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 					}
 				}
 			case "txbxContent":
-				textBoxStack = append(textBoxStack, textBoxState{block, inText, style, hyperlink, imageRel, imageAlt, listID, runNamespace, listLevel, runDepth})
+				textBoxStack = append(textBoxStack, textBoxState{
+					block: block, inText: inText, style: style, namedStrong: namedStrong, hyperlink: hyperlink,
+					imageRel: imageRel, imageAlt: imageAlt, runNamespace: runNamespace, runDepth: runDepth,
+					listID: listID, listLevel: listLevel, lastList: lastList, lastListID: lastListID, listCounters: listCounters,
+				})
+				lastList, lastListID, listCounters = false, "", map[string]int{}
 				block, inText = nil, false
 				imageRel, imageAlt, listID, listLevel = "", "", "", 0
 			case "p":
@@ -942,7 +976,7 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 				}
 			}
 		case xml.CharData:
-			if inText {
+			if inText && skipDepth == 0 {
 				textBytes += len(token)
 				if textBytes > 1<<20 {
 					return DocumentPreview{}, true, invalid("Office text exceeds preview limit")
@@ -951,6 +985,18 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 			}
 		case xml.EndElement:
 			depth--
+			for len(namespaces) > 0 && namespaces[len(namespaces)-1].depth > depth {
+				namespaces = namespaces[:len(namespaces)-1]
+			}
+			if skipDepth != 0 {
+				if depth < skipDepth {
+					skipDepth = 0
+				}
+				continue
+			}
+			if token.Name.Local == "AlternateContent" && (token.Name.Space == docxCompatibilityNS || token.Name.Space == "mc") {
+				alternatives = alternatives[:len(alternatives)-1]
+			}
 			switch token.Name.Local {
 			case "r":
 				runDepth = 0
@@ -971,8 +1017,10 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 					saved := textBoxStack[n-1]
 					textBoxStack = textBoxStack[:n-1]
 					block, inText, style, hyperlink = saved.block, saved.inText, saved.style, saved.hyperlink
+					namedStrong = saved.namedStrong
 					imageRel, imageAlt, listID, listLevel = saved.imageRel, saved.imageAlt, saved.listID, saved.listLevel
 					runNamespace, runDepth = saved.runNamespace, saved.runDepth
+					lastList, lastListID, listCounters = saved.lastList, saved.lastListID, saved.listCounters
 				}
 			case "p":
 				if err := appendBlock(); err != nil {
@@ -1019,6 +1067,37 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 		return DocumentPreview{}, true, err
 	}
 	return preview, true, nil
+}
+
+const docxCompatibilityNS = "http://schemas.openxmlformats.org/markup-compatibility/2006"
+
+type docxNamespace struct {
+	prefix, uri string
+	depth       int
+}
+
+func docxSupportsChoice(attrs []xml.Attr, namespaces []docxNamespace) bool {
+	// Requires lists prefixes, all of which must be understood by the preview.
+	required := strings.Fields(docxAttribute(attrs, "Requires"))
+	for _, prefix := range required {
+		uri := prefix
+		for i := len(namespaces) - 1; i >= 0; i-- {
+			if namespaces[i].prefix == prefix {
+				uri = namespaces[i].uri
+				break
+			}
+		}
+		switch uri {
+		case "w", "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+			"http://purl.oclc.org/ooxml/wordprocessingml/main",
+			"wpg", "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup",
+			"wps", "http://schemas.microsoft.com/office/word/2010/wordprocessingShape":
+			continue
+		default:
+			return false
+		}
+	}
+	return len(required) > 0
 }
 
 func docxAttribute(attrs []xml.Attr, name string) string {
