@@ -207,32 +207,17 @@ func TestBaseProvidesCentralClientSidePageTitleAndHistorySynchronization(t *test
 	}
 	html := buf.String()
 
-	for _, expected := range []string{
-		"window.openVibelyNavigate = function",
-		"hx-push-url",
-		"window.syncOpenVibelyPageTitle = function",
-		"[data-openvibely-page-title]",
-		"document.title = marker.getAttribute('data-openvibely-page-title')",
-		"htmx:afterSwap",
-		"htmx:historyRestore",
-	} {
-		if !strings.Contains(html, expected) {
-			t.Errorf("base layout missing client-side title/history synchronization contract %q", expected)
-		}
+	if !strings.Contains(html, `src="`+static.URL("page-navigation.js")+`"`) {
+		t.Fatal("base layout missing page navigation asset")
 	}
+	asset, err := os.ReadFile("../../static/dist/page-navigation.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scriptBody := string(asset)
 	if strings.Contains(html, "history.pushState") {
-		t.Fatal("base layout and sidebar must use HTMX-managed navigation instead of manual history.pushState")
+		t.Fatal("base layout and sidebar must use centralized navigation")
 	}
-
-	start := strings.Index(html, "window.openVibelyNavigate = function")
-	if start < 0 {
-		t.Fatal("could not find rendered client-side navigation script")
-	}
-	end := strings.Index(html[start:], "// Scroll position restoration for drop zones")
-	if end < 0 {
-		t.Fatal("could not extract rendered client-side navigation and page title script")
-	}
-	scriptBody := html[start : start+end]
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node is required to execute the rendered page title synchronization script")
@@ -242,7 +227,10 @@ const listeners = {};
 const ajaxCalls = [];
 let historyRoot;
 let navigationSource;
-global.window = {};
+// Only transport failures need a manual history entry. Normal page loads
+// and history restores must still leave history management to HTMX.
+global.history = { pushState() { throw new Error('unexpected manual history push'); } };
+global.window = {history: global.history};
 global.document = {
   title: 'Initial - OpenVibely',
   body: Object.assign(new EventTarget(), {
@@ -342,7 +330,7 @@ func TestBaseGlobalToastRendererPreservesDuplicateSuppressionAndLinks(t *testing
 		"now - timestamp > 5000",
 		"if (taskId && findVisibleTaskToast(taskId))",
 		"if (toastKey && findVisibleToastKey(toastKey))",
-		"if (shouldSuppressDuplicateToast(displayTitle, status, taskId))",
+		"if (shouldSuppressDuplicateToast(displayTitle, status, toastKey || taskId))",
 		"link.className = 'toast-action-link text-xs'",
 		"align-self: flex-start;",
 		".toast-notification .toast-action-link {",
@@ -585,6 +573,15 @@ func TestChatMarkdownRendererUsesSharedCodeRangesAndEscapesRawHTML(t *testing.T)
 	// Use the shipped parser, rather than the safety-test stub, to verify that
 	// angle-delimited published URLs survive preprocessing without becoming relative.
 	script += `
+const assertRanges = require('node:assert/strict').deepStrictEqual;
+for (const [text, expected] of [
+  ['', [[0,0,0]]],
+  ['😀x', [[0,3,3]]],
+  ['\r\n\n\r', [[0,0,2],[2,2,3],[3,3,4],[4,4,4]]],
+  ['😀\rX\r\n\nY', [[0,2,3],[3,4,6],[6,6,7],[7,8,8]]],
+]) {
+  assertRanges(window.markdownLineRanges(text), expected.map(([start,end,next]) => ({start,end,next})));
+}
 window.marked = require('../../static/dist/vendor/marked.min.js');
 const publishedURL = '/files/707b783cc80fc7c3f59e907220b226d0?project_id=301ebd410bafc3adf718022dbed7466d';
 const linkCases = [
@@ -632,7 +629,6 @@ if (code.includes('<a ') || !code.includes('&lt;')) throw new Error('Code exampl
 		"window.renderChatMarkdownFallback = function(text)",
 		`data-chat-markdown-fallback=\"true\"`,
 		"window.markdownLineRanges = function(text)",
-		`if (text.charAt(end) === '\\r' && text.charAt(next) === '\\n') next++`,
 		"window.codeRanges = function(text, transcript)",
 		"window.codeRangesAsync = function(text, owner, transcript)",
 		"owner._codeRangeWorkerState.finish(null)",
@@ -660,8 +656,8 @@ if (code.includes('<a ') || !code.includes('&lt;')) throw new Error('Code exampl
 		strings.Contains(strconv.Quote(string(generated)), "Promise.resolve(window.codeRanges(text))") {
 		t.Fatal("large code-range worker failures must not synchronously scan the full document")
 	}
-	if !strings.Contains(strconv.Quote(string(generated)), "html.length - chunkStart > 128 * 1024") {
-		t.Fatal("large sanitized HTML must be parsed in bounded top-level chunks")
+	if !strings.Contains(strconv.Quote(string(generated)), "end - start > 128 * 1024") {
+		t.Fatal("large sanitized HTML must be parsed in bounded chunks")
 	}
 }
 
@@ -701,9 +697,24 @@ func TestLargeMarkdownAndCodeRangeWorkersCancelAndComplete(t *testing.T) {
 		"const secondMarkdown = window.renderChatMarkdownAsync(large + 'y', markdownOwner); const secondMarkdownWorker = workers[workers.length - 1];\n" +
 		"if (!firstMarkdownWorker.terminated) throw new Error('superseded Markdown worker was not terminated');\n" +
 		"secondMarkdownWorker.onmessage({ data: { html: '<ol><li>whole document</li></ol>' } });\n" +
-		"window._chatCodeRangeWorkerTimeoutMS = 5; const timeoutOwner = {}; const timedCode = window.codeRangesAsync(large + 'timeout', timeoutOwner); const timedCodeWorker = workers[workers.length - 1];\n" +
+		"window._chatCodeRangeWorkerTimeoutMS = 5; const timeoutOwner = {}; const timedCode = window.codeRangesAsync(large + 'timeout', timeoutOwner); const timedCodeWorker = timeoutOwner._codeRangeWorkerState.worker; if (timedCodeWorker !== secondCodeWorker) throw new Error('code worker was not reused');\n" +
 		"const finishSlowWorker = new Promise(function(resolve, reject) { setTimeout(function() { if (timedCodeWorker.terminated || timeoutOwner._codeRangeWorkerState === null) { reject(new Error('slow code-range worker was terminated')); return; } timedCodeWorker.onmessage({ data: { ranges: [{ start: 3, end: 4 }] } }); resolve(true); }, 15); });\n" +
-		"Promise.all([firstCode, secondCode, firstMarkdown, secondMarkdown, threadResult, timedCode, finishSlowWorker]).then(function(values) { if (values[0] !== null || values[1].length !== 1 || values[2] !== null || !values[3] || typeof values[3] !== 'object' || values[4] !== true || values[5].length !== 1 || values[5][0].start !== 3 || !values[6] || !timedCodeWorker.terminated || codeOwner._codeRangeWorkerState !== null || timeoutOwner._codeRangeWorkerState !== null || markdownOwner._markdownWorkerState !== null) process.exit(1); }, function(err) { console.error(err); process.exit(2); });\n"
+		`Promise.all([firstCode, secondCode, firstMarkdown, secondMarkdown, threadResult, timedCode, finishSlowWorker]).then(async function(values) {
+  if (values[0] !== null || values[1].length !== 1 || values[2] !== null || !values[3] || typeof values[3] !== 'object' || values[4] !== true || values[5].length !== 1 || values[5][0].start !== 3 || !values[6] || codeOwner._codeRangeWorkerState !== null || timeoutOwner._codeRangeWorkerState !== null || markdownOwner._markdownWorkerState !== null) throw new Error('unexpected worker result or stale owner');
+  const other = {}, reused = window.renderChatMarkdownAsync(large, other);
+  if (other._markdownWorkerState.worker !== secondMarkdownWorker || secondMarkdownWorker.terminated) throw new Error('Markdown worker was not reused');
+  const parallel = window.renderChatMarkdownAsync(large, markdownOwner);
+  const busy = markdownOwner._markdownWorkerState.worker;
+  if (busy === secondMarkdownWorker) throw new Error('concurrent panes shared a busy worker');
+  secondMarkdownWorker.onmessage({data:{html:'<p>next</p>'}});
+  if (!await reused) throw new Error('missing reused result');
+  busy.onmessage({data:{html:'<p>parallel</p>'}});
+  if (!await parallel || !busy.terminated) throw new Error('surplus worker retained');
+  if (secondMarkdownWorker.onmessage || timedCodeWorker.onmessage) throw new Error('idle worker retained a render handler');
+  process.on('beforeExit', () => {
+    if (!secondMarkdownWorker.terminated || !timedCodeWorker.terminated) throw new Error('idle worker did not expire');
+  });
+}).catch(function(err) { console.error(err); process.exit(2); });`
 	if output, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
 		t.Fatalf("large Markdown/code-range worker lifecycle failed: %v\n%s", err, output)
 	}
@@ -1110,7 +1121,7 @@ func TestPendingThreadInputsCSS_AddsTextareaGutterOnlyWhenRowsExist(t *testing.T
 	}
 
 	html := buf.String()
-	if !strings.Contains(html, `#pending-thread-inputs:has([data-thread-input-id])`) || !strings.Contains(html, "padding-bottom: 1rem;") {
+	if !strings.Contains(html, `:is(#pending-thread-inputs,[data-pending-thread-inputs]):has([data-thread-input-id])`) || !strings.Contains(html, "padding-bottom: 1rem;") {
 		t.Error("pending thread inputs should add bottom padding before the textarea whenever queued or steering rows exist")
 	}
 }
@@ -1388,7 +1399,7 @@ func TestLightTheme_UsesLightModernTokens(t *testing.T) {
 		"[data-theme=\"light\"] [class~=\"hover:border-primary\"]:hover {",
 		"border-color: #3f4981 !important;",
 		"[data-theme=\"light\"] .hover\\:border-primary\\/40:hover,",
-		"[data-theme=\"light\"] [class~=\"hover:border-primary/40\"]:hover {",
+		`[data-theme="light"] [class~="hover:border-primary/40"]:is(:hover, :has([data-menu-dropdown]:is([data-menu-open="true"], [data-kanban-menu-open="true"]))) {`,
 		"border-color: rgba(63, 73, 129, 0.4) !important;",
 		"[data-theme=\"light\"] .chat-input-container {",
 		"background-color: #FFFFFF;",
@@ -1884,8 +1895,9 @@ let shown = 0;
 const dialogEvents = {};
 const dialog = {querySelectorAll(){return Object.values(controls)}, setAttribute(){}, querySelector: s => controls[s], addEventListener: (n,f) => dialogEvents[n]=f, showModal(){shown++}, close(){closed++; if(dialogEvents.close) dialogEvents.close()}, remove(){}};
 global.document = {getElementById: () => null, createElement: () => dialog, body: {appendChild(){}, addEventListener: (n,f) => listeners[n]=f, removeEventListener: n => delete listeners[n]}};
-const row = {querySelector: () => ({}), getAttribute: () => 'input-1'};
-const button = {closest: () => row};
+const row = {closest: () => null, querySelector: () => ({}), getAttribute: () => 'input-1'};
+const owner = {dataset:{projectId:'owning-project'}};
+const button = {closest: selector => selector.includes('data-task-workspace-root') ? owner : row};
 let requests = [];
 let completeHold;
 global.fetch = (url, options) => {
@@ -1898,6 +1910,7 @@ global.fetch = (url, options) => {
  let opening = window.editPendingThreadInput(button);
  completeHold(); await opening;
  assert.equal(shown, 1);
+ assert.equal(requests[0].url, '/thread-inputs/input-1/edit-hold?project_id=owning-project');
  // Clicking inside, or dragging from the editor onto the backdrop, keeps it open.
  dialogEvents.pointerdown({button:0, target:controls.textarea});
  await dialogEvents.click({target:controls.textarea});
@@ -1975,6 +1988,16 @@ global.fetch = (url, options) => {
  listeners.popstate();
  assert.equal(listeners.popstate, undefined);
  assert.equal(requests.at(-1).options.body.get('hold'), 'false');
+ // Closing another pane must not release this task's edit hold.
+ opening = window.editPendingThreadInput(button);
+ completeHold(); await opening;
+ const beforePaneClose = requests.length;
+ listeners['htmx:beforeCleanupElement']({detail:{elt:{contains:()=>false}}});
+ assert.equal(requests.length, beforePaneClose);
+ listeners['htmx:beforeCleanupElement']({detail:{elt:owner}});
+ assert.equal(requests.length, beforePaneClose + 1);
+ assert.equal(requests.at(-1).options.body.get('hold'), 'false');
+ assert.equal(listeners['htmx:beforeCleanupElement'], undefined);
  // Actual navigation swaps close the editor too.
  opening = window.editPendingThreadInput(button);
  completeHold(); await opening;
@@ -2292,5 +2315,91 @@ func TestBaseDefersConversationAssets(t *testing.T) {
 	}
 	if !strings.Contains(html, "window.ensureConversationRenderer = function()") {
 		t.Fatal("missing shared lazy loader")
+	}
+}
+
+func TestToastExternalAndTaskClicks(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is required to execute toast click tests")
+	}
+	var buf bytes.Buffer
+	if err := Base("Test", nil, "").Render(context.Background(), &buf); err != nil {
+		t.Fatal(err)
+	}
+	_, renderer, ok := strings.Cut(buf.String(), "window.showToast = function(title, status, taskId, options) {")
+	body, _, found := strings.Cut(renderer, "(function showProjectCleanupWarningAfterRedirect()")
+	if !ok || !found {
+		t.Fatal("missing toast renderer")
+	}
+	script := `
+const assert = require('node:assert/strict');
+const calls = [];
+const window = {
+ openExternalURL(url) { calls.push(['external',url]); },
+ async openVibelyNavigate(url) { calls.push(['internal',url]); }
+};
+let toast;
+const document = {createElement: () => ({classList:{add(){}},setAttribute(){},addEventListener(type,fn){this[type]=fn;}})};
+const getToastContainer = () => ({appendChild(el){toast=el;},querySelectorAll(){return [];}});
+const escapeToastHtml = s => s, shouldSuppressDuplicateToast = () => false, findVisibleTaskToast = () => false;
+function dismissToast(el){assert.equal(el,toast); calls.push('dismiss');}
+function closeOpenModalsForToastNavigation(){calls.push('close');}
+window.showToast = function(title, status, taskId, options) {` + body + `
+const url = 'https://github.example.com/org/repo/pull/7';
+window.showToast('PR created','completed','',{clickURL:url,sticky:true});
+toast.click();
+assert.deepEqual(calls,[['external',url],'dismiss']);
+calls.length = 0;
+const close = toast.innerHTML.match(/onclick="([^"]+)"/)[1];
+new Function('event','dismissToast',close).call({parentElement:toast},{stopPropagation(){calls.push('stop');}},dismissToast);
+assert.deepEqual(calls,['stop','dismiss']);
+calls.length = 0;
+window.showToast('Task','completed','abc',{sticky:true});
+toast.click();
+assert.deepEqual(calls,['close',['internal','/tasks/abc'],'dismiss']);`
+	if output, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("toast click: %v\n%s", err, output)
+	}
+}
+
+func TestDesktopZoomUpdatesChromeBeforePaint(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is required to run the desktop zoom script")
+	}
+	var buf bytes.Buffer
+	if err := Base("Zoom", nil, "").Render(WithDesktopMode(context.Background(), true), &buf); err != nil {
+		t.Fatal(err)
+	}
+	_, script, ok := strings.Cut(buf.String(), "const macBar =")
+	script, _, end := strings.Cut(script, "// Native visibility")
+	if !ok || !end {
+		t.Fatal("missing desktop zoom script")
+	}
+	harness := `
+const assert = require('node:assert/strict');
+const props = {}, bar = {style:{setProperty(){}}};
+const document = {querySelector:()=>bar,documentElement:{style:{setProperty:(k,v)=>props[k]=v}}};
+let resize, densityChanged;
+const window = {devicePixelRatio:2,addEventListener:(name,fn)=>{if(name==='resize')resize=fn}};
+const matchMedia = ()=>({addEventListener:(_,fn)=>densityChanged=fn});
+const runtime = {Window:{GetZoom:async()=>1}};
+const macBar =` + script + `
+setImmediate(()=>{
+ // A native reply cannot arrive before the resize handler returns.
+ runtime.Window.GetZoom = ()=>new Promise(()=>{});
+ for (const zoom of [.95,.75,.5,.55,1,1.05]) {
+   window.devicePixelRatio=2*zoom;
+   densityChanged();
+   resize();
+   const scale=Math.max(1,1/zoom);
+   assert.equal(Number(bar.style.zoom),scale);
+   assert.equal(Number(props['--chrome-scale']),scale);
+   assert.equal(parseFloat(props['--project-titlebar-height']),54*scale);
+ }
+});`
+	if out, err := exec.Command(node, "-e", harness).CombinedOutput(); err != nil {
+		t.Fatalf("desktop zoom: %v\n%s", err, out)
 	}
 }

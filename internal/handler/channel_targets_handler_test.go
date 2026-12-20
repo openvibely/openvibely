@@ -504,6 +504,11 @@ func TestEditingOutboundTargetPreservesIDAndTestsEditedDraft(t *testing.T) {
 	editForm.Add("target_thread_id", "new-thread")
 	editForm.Add("target_is_home", "false")
 	editForm.Add("target_default_subject", " Updated subject ")
+	threadRec := tc.HTMX().Post("/channels/send-message-explicit-targets").WithForm(editForm).Execute()
+	if threadRec.Header().Get("HX-Trigger") != "outbound-targets-save-error" || !strings.Contains(threadRec.Body.String(), "do not support thread IDs") {
+		t.Fatalf("expected email thread to be rejected, got %s", threadRec.Body.String())
+	}
+	editForm.Set("target_thread_id", "")
 	editRec := tc.HTMX().Post("/channels/send-message-explicit-targets").WithForm(editForm).Execute()
 	if editRec.Code != http.StatusOK || editRec.Header().Get("HX-Trigger") != "outbound-targets-card-refresh" {
 		t.Fatalf("edit save status=%d trigger=%q body=%s", editRec.Code, editRec.Header().Get("HX-Trigger"), editRec.Body.String())
@@ -520,7 +525,7 @@ func TestEditingOutboundTargetPreservesIDAndTestsEditedDraft(t *testing.T) {
 	if edited.ID != target.ID || edited.ProjectID != project.ID {
 		t.Fatalf("editing must preserve the project-scoped target ID, original=%+v edited=%+v", target, edited)
 	}
-	if edited.Name != "renamed client" || edited.TargetID != "edited@example.com" || edited.ThreadID != "new-thread" || edited.DefaultSubject != "Updated subject" || edited.Home {
+	if edited.Name != "renamed client" || edited.TargetID != "edited@example.com" || edited.ThreadID != "" || edited.DefaultSubject != "Updated subject" || edited.Home {
 		t.Fatalf("edited target was not normalized and persisted, got %+v", edited)
 	}
 

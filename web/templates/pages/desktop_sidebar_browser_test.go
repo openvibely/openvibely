@@ -40,6 +40,8 @@ func TestBrowserFunctional_DesktopSidebarAtNarrowWidths(t *testing.T) {
 			runComposerFocusCDP(t, chrome, server.URL, "narrow-sidebar", func(b *composerFocusCDP) {
 				// The sidebar can render before the scripts that initialize toast helpers.
 				b.waitFor("sidebar and toast helpers ready", `String(document.readyState === 'complete' && !!document.getElementById('sidebar') && typeof window.showToast === 'function' && typeof window.syncToastContainerHost === 'function')`, "true")
+				// The initial /api/system/update response clears the indicator on 204.
+				b.waitFor("initial update check handled", `String(window.openVibelyCanManageUpdates === false)`, "true")
 				b.evaluate(`window.railUpdate = {current_version:'1', distribution:'binary', staged:true, state:'available', release:{metadata:{version:'2'}, apply_supported:true}}; openVibelyHandleSystemUpdateSnapshot(railUpdate); 'ok'`)
 				b.waitFor("update accessible label", `document.getElementById('alerts-nav-link').getAttribute('aria-label')`, "Alerts · Update available")
 				b.evaluate(`document.querySelector('[data-system-update-dismiss]').click(); 'ok'`)
@@ -63,7 +65,7 @@ func TestBrowserFunctional_DesktopSidebarAtNarrowWidths(t *testing.T) {
 					}
 					toastTop := gap
 					if !wantMobile {
-						toastTop += 54
+						toastTop += 48
 					}
 					for _, modal := range []bool{false, true} {
 						if modal {
@@ -80,13 +82,13 @@ func TestBrowserFunctional_DesktopSidebarAtNarrowWidths(t *testing.T) {
 					b.evaluate(`openVibelyHandleSystemUpdateSnapshot(railUpdate); 'ok'`)
 					b.waitFor("update snapshot respects layout", `String(document.getElementById('alerts-nav-link').getAttribute('aria-label'))`, map[bool]string{true: "null", false: "Alerts · Update available"}[wantMobile])
 					if !wantMobile {
-						b.waitFor("top and left shell frame match at 54px", `JSON.stringify([Math.round(document.getElementById('desktop-project-titlebar').getBoundingClientRect().height), Math.round(document.getElementById('sidebar').getBoundingClientRect().width), Math.round(document.querySelector('.drawer-content').getBoundingClientRect().left)])`, `[54,54,54]`)
+						b.waitFor("New frame uses a 48px title bar and 52px rail", `JSON.stringify([Math.round(document.getElementById('desktop-project-titlebar').getBoundingClientRect().height), Math.round(document.getElementById('sidebar').getBoundingClientRect().width), Math.round(document.querySelector('.drawer-content').getBoundingClientRect().left)])`, `[48,52,52]`)
 					}
 					if desktop {
 						b.evaluate(`document.getElementById('task-list-toggle').click(); 'ok'`)
 						b.waitFor("task list collapsed", `String(document.documentElement.classList.contains('task-list-collapsed') && !document.getElementById('task-list-panel').getClientRects().length)`, "true")
 						b.waitFor("collapsed toggle header matches button width", `String(Math.round(document.getElementById('task-list-header').getBoundingClientRect().width))`, "32")
-						b.waitFor("linux native controls geometry across left insets", `(()=>{const root=document.documentElement,bar=document.getElementById('desktop-project-titlebar'),header=document.getElementById('task-list-header'),prevPlatform=bar.dataset.platform;bar.dataset.platform='linux';root.setAttribute('data-native-linux-controls','');const out=[0,48,110].map(inset=>{root.style.setProperty('--native-controls-left',inset+'px');return [Math.round(header.getBoundingClientRect().left),Math.round(parseFloat(getComputedStyle(bar).paddingLeft))];});root.removeAttribute('data-native-linux-controls');root.style.removeProperty('--native-controls-left');bar.dataset.platform=prevPlatform;return JSON.stringify(out);})()`, `[[11,54],[56,96],[118,158]]`)
+						b.waitFor("linux native controls geometry across left insets", `(()=>{const root=document.documentElement,bar=document.getElementById('desktop-project-titlebar'),header=document.getElementById('task-list-header'),prevPlatform=bar.dataset.platform;bar.dataset.platform='linux';root.setAttribute('data-native-linux-controls','');const out=[0,48,110].map(inset=>{root.style.setProperty('--native-controls-left',inset+'px');return [Math.round(header.getBoundingClientRect().left),Math.round(parseFloat(getComputedStyle(bar).paddingLeft))];});root.removeAttribute('data-native-linux-controls');root.style.removeProperty('--native-controls-left');bar.dataset.platform=prevPlatform;return JSON.stringify(out);})()`, `[[10,52],[56,96],[118,158]]`)
 						b.evaluate(`document.getElementById('task-list-toggle').click(); 'ok'`)
 						b.waitFor("task list restored", `String(!document.documentElement.classList.contains('task-list-collapsed') && !!document.getElementById('task-list-panel').getClientRects().length)`, "true")
 					}
@@ -256,9 +258,10 @@ func TestBrowserFunctional_TaskSelectionDuringNavigation(t *testing.T) {
 			return
 		}
 		if r.URL.Path == "/tasks/sidebar" {
+			// Omit row owners so clicks and shortcuts use full-page HTMX navigation instead of task panes.
 			var tasks []models.Task
 			for _, id := range []string{"previous", "next", "slow", "broken"} {
-				tasks = append(tasks, models.Task{ID: id, Title: id, ProjectID: "default", Category: models.CategoryCompleted, Status: models.StatusCompleted})
+				tasks = append(tasks, models.Task{ID: id, Title: id, Category: models.CategoryCompleted, Status: models.StatusCompleted})
 			}
 			if err := layout.TaskListPanelContent(models.AllProjectsID, layout.TaskListGroups(tasks)).Render(r.Context(), w); err != nil {
 				t.Error(err)
@@ -316,14 +319,14 @@ func TestBrowserFunctional_TaskSelectionDuringNavigation(t *testing.T) {
 		b.click(`[data-task-list-row="broken"]`)
 		b.waitFor("failed destination initially selected", `selectedTask()`, "broken")
 		broken <- struct{}{}
-		b.waitFor("failure restores selection and page", `String(selectedTask() === 'next' && location.pathname === '/tasks/next' && document.querySelector('#task-thread-view').dataset.taskId === 'next' && !document.getElementById('main-content').hasAttribute('data-page-loading'))`, "true")
+		b.waitFor("failure keeps destination selected and replaces previous conversation", `String(selectedTask() === 'broken' && location.pathname === '/tasks/broken' && !document.querySelector('#task-thread-view') && !!document.querySelector('#main-content:not([data-page-loading]) [data-page-load-error] button'))`, "true")
 		b.waitFor("failed request releases temporary selection", `String(openVibelyNavigationSelectionURL() === null)`, "true")
 		b.click(`[data-task-list-row="slow"]`)
 		b.waitFor("slow destination selected", `selectedTask()`, "slow")
 		b.click(`[data-task-list-row="previous"]`)
 		b.waitFor("superseding navigation owns selection", `String(selectedTask() === 'previous' && location.pathname === '/tasks/previous')`, "true")
 		b.evaluate(`history.back(); 'ok'`)
-		b.waitFor("back restores selection", `String(location.pathname === '/tasks/next' && selectedTask() === 'next')`, "true")
+		b.waitFor("back restores failed destination and retry control", `String(location.pathname === '/tasks/broken' && selectedTask() === 'broken' && !!document.querySelector('[data-page-load-error] button'))`, "true")
 		b.evaluate(`history.forward(); 'ok'`)
 		b.waitFor("forward restores selection", `String(location.pathname === '/tasks/previous' && selectedTask() === 'previous')`, "true")
 		b.evaluate(`window.nextTaskKey = () => document.body.dispatchEvent(new KeyboardEvent('keydown', {bubbles:true, cancelable:true, key:'ArrowDown', code:'ArrowDown', shiftKey:true, metaKey:/Mac|iPhone|iPad/.test(navigator.platform), ctrlKey:!/Mac|iPhone|iPad/.test(navigator.platform)})); nextTaskKey(); 'ok'`)

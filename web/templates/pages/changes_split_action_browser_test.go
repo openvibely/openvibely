@@ -11,6 +11,27 @@ import (
 	"testing"
 )
 
+func TestBrowserFunctional_ChangesSplitActionPush(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := worktreeActionsFixtureForTask(t, "", nil, &models.Task{ID: "layer-task", ProjectID: "remote-owner", WorktreeBranch: "task/layer", MergeStatus: models.MergeStatusPending})
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/", "changes-push", func(b *composerFocusCDP) {
+		b.waitFor("ready", `String(document.querySelector('[data-changes-primary]')?.textContent==='Create PR')`, "true")
+		b.evaluate(`window.reads=[];window.openVibelyJSON=async mode=>{reads.push(mode);throw Error(mode)};
+ window.dispatchEvent(new CustomEvent('git-action-changed',{detail:{task_id:'layer-task',preferences:{mode:'pr',method:'merge',repository:'https://github.com/upstream/repo',branch:'feature'}}}));'ok'`)
+		b.waitFor("pushed branch selected without another read", `JSON.stringify([document.querySelector('[data-changes-branch]').value,reads])`, `["feature",[]]`)
+		b.evaluate(`window.openVibelyJSON=async mode=>{
+ reads.push(mode);
+ return new Response(JSON.stringify({merge_available:false,reason:'Target unavailable'}));
+};
+window.pushLocal=method=>window.dispatchEvent(new CustomEvent('git-action-changed',{detail:{task_id:'layer-task',preferences:{mode:'local',method,local_branch:'develop'}}}));
+pushLocal('merge');'ok'`)
+		b.waitFor("merge unavailable", `document.querySelector('[data-changes-error]').textContent`, "Target unavailable")
+		b.evaluate(`pushLocal('squash');'ok'`)
+		b.waitFor("method change preserves the warning without another read", `JSON.stringify([document.querySelector('[data-changes-primary]').textContent,document.querySelector('[data-changes-primary]').disabled,document.querySelector('[data-changes-error]').hidden,document.querySelector('[data-changes-error]').textContent,reads])`, `["Squash merge",true,false,"Target unavailable",["git_local"]]`)
+	})
+}
+
 func TestBrowserFunctional_ChangesSplitActionPreferencesAndOneClick(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	server := worktreeActionsFixtureForTask(t, "", nil, &models.Task{ID: "layer-task", ProjectID: "remote-owner", WorktreeBranch: "task/layer", MergeStatus: models.MergeStatusPending})
@@ -126,6 +147,7 @@ func TestBrowserFunctional_ChangesSplitActionKeepsColorWhileSaving(t *testing.T)
 		b.evaluate(`(()=>{window.primaryColor=getComputedStyle(document.querySelector('[data-changes-primary]')).backgroundColor;window.heldRequests=[];const original=window.fetch;window.fetch=async function(url,options){const response=await original(url,options);if(String(url).includes('/action-local?')||(new URL(url,location.href).pathname.endsWith('/action-settings')&&options?.method==='POST'))await new Promise(resolve=>window.heldRequests.push(resolve));return response;};return 'ok';})()`)
 		b.click(`[data-changes-mode="local"]`)
 		b.waitFor("save and check held", `String(window.heldRequests.length===2)`, "true")
+		b.waitFor("silent save", `String(document.querySelector('[data-changes-save-state]').hidden)`, "true")
 		b.waitFor("color stable while blocked", `(()=>{const el=document.querySelector('[data-changes-primary]');return !el.disabled&&el.getAttribute('aria-disabled')==='true'&&el.getAttribute('aria-busy')==='true'&&getComputedStyle(el).backgroundColor===window.primaryColor ? 'true' : JSON.stringify({disabled:el.disabled,aria:el.getAttribute('aria-disabled'),busy:el.getAttribute('aria-busy'),color:getComputedStyle(el).backgroundColor,before:window.primaryColor});})()`, "true")
 		b.evaluate(`document.querySelector('[data-changes-primary]').click();fetch('/fixture-state').then(r=>r.json()).then(s=>window.blockedActionCount=s.actions.length);'ok'`)
 		b.waitFor("pending action blocked", `String(window.blockedActionCount===0)`, "true")
@@ -170,7 +192,7 @@ func TestBrowserFunctional_ChangesSplitActionRunningSettings(t *testing.T) {
 				b.click(`[data-changes-settings-toggle]`)
 				b.waitFor("settings open", `String(document.querySelector('[data-changes-settings-toggle]').getAttribute('aria-expanded')==='true')`, "true")
 				b.click(`[data-changes-mode="local"]`)
-				b.waitFor("local preferences saved during execution", `String(document.querySelector('[data-changes-primary]').textContent==='Merge'&&document.querySelector('[data-changes-save-state]').textContent==='Choices are remembered for this project.'&&document.querySelector('[data-changes-primary]').disabled&&!document.querySelector('[data-changes-settings-toggle]').disabled)`, "true")
+				b.waitFor("local preferences saved during execution", `String(document.querySelector('[data-changes-primary]').textContent==='Merge'&&document.querySelector('[data-changes-primary]').getAttribute('aria-busy')==='false'&&document.querySelector('[data-changes-primary]').disabled&&!document.querySelector('[data-changes-settings-toggle]').disabled)`, "true")
 				b.waitFor("disabled action explains why", `(()=>{const el=document.querySelector('[data-changes-primary]');return String((el.title||el.dataset.ovTooltip||'').includes('Wait for the task to finish'));})()`, "true")
 				b.evaluate(`document.querySelector('[data-changes-primary]').click();fetch('/fixture-state').then(r=>r.json()).then(s=>window.runningActions=s.actions.length);'ok'`)
 				b.waitFor("no mutations", `String(window.runningActions===0)`, "true")
@@ -228,6 +250,8 @@ func TestBrowserFunctional_ChangesSplitActionWithoutNativePopover(t *testing.T) 
 		b.waitFor("closed fallback releases workspace shortcut", `String(document.querySelector('#tab-changes').classList.contains('hidden'))`, "true")
 		b.evaluate(`window.toggleChangesShortcut();'ok'`)
 		b.waitFor("workspace shortcut returns to changes", `String(!document.querySelector('#tab-changes').classList.contains('hidden'))`, "true")
+		// Returning to Changes revalidates settings before enabling the menu.
+		b.waitFor("returned changes settings ready", `String(document.querySelector('[data-changes-settings-toggle]')?.disabled===false)`, "true")
 		b.click(`[data-changes-settings-toggle]`)
 		b.evaluate(`window.oldSplit=document.querySelector('[data-changes-split]');htmx.ajax('GET','/tasks/layer-task/changes',{target:'#changes-content',swap:'innerHTML'});'ok'`)
 		b.waitFor("swap closes menu and restores settings", `String(document.querySelector('[data-changes-split]')!==window.oldSplit&&document.querySelector('#changes-split-settings').hidden&&document.querySelector('[data-changes-primary]').getAttribute('aria-disabled')==='false')`, "true")
@@ -263,7 +287,7 @@ func TestBrowserFunctional_ChangesSplitActionLongTargetLabel(t *testing.T) {
 		b.waitFor("settings ready", `String(document.querySelector('[data-changes-primary]')?.getAttribute('aria-disabled')==='false')`, "true")
 		b.evaluate(`(()=>{window.longTarget='recovery/task-04114335-pre-goal-verification-20260730193258';const original=window.fetch;window.fetch=async function(url,options){const response=await original(url,options);if(new URL(url,location.href).pathname.endsWith('/action-settings')&&(!options?.method||options.method==='GET')){const data=await response.json();data.local_branches.push(window.longTarget);data.preferences={...data.preferences,mode:'local',method:'ff',local_branch:window.longTarget};return new Response(JSON.stringify(data),{status:200});}return response;};window.oldSplit=document.querySelector('[data-changes-split]');htmx.ajax('GET','/tasks/layer-task/changes',{target:'#changes-content',swap:'innerHTML'});return 'ok';})()`)
 		b.waitFor("compact label with full destination", `(()=>{const el=document.querySelector('[data-changes-primary]');return String(document.querySelector('[data-changes-split]')!==window.oldSplit&&el?.textContent==='Fast-forward'&&(el.title||el.dataset.ovTooltip)==='Fast-forward '+window.longTarget&&el.getAttribute('aria-label')==='Fast-forward '+window.longTarget&&el.getAttribute('aria-disabled')==='false')==='true'?'true':JSON.stringify({html:el?.outerHTML,target:window.longTarget});})()`, "true")
-		b.waitFor("page-colored divider", `(()=>{const toggle=document.querySelector('[data-changes-settings-toggle]');const divider=getComputedStyle(toggle,'::before');return String(getComputedStyle(toggle).borderLeftWidth==='0px'&&divider.width==='1px'&&divider.backgroundColor===getComputedStyle(document.querySelector('[data-diff-toolbar]')).backgroundColor);})()`, "true")
+		b.waitFor("translucent split button divider", `(()=>{const toggle=document.querySelector('[data-changes-settings-toggle]');const divider=getComputedStyle(toggle,'::before');return String(getComputedStyle(toggle).borderLeftWidth==='0px'&&divider.width==='1px'&&divider.backgroundColor==='rgba(17, 20, 24, 0.24)');})()`, "true")
 		b.click(`[data-changes-settings-toggle]`)
 		b.waitFor("full branch remains selectable", `String(document.querySelector('[data-changes-local-branch]').selectedOptions[0].textContent===window.longTarget)`, "true")
 		b.clickMenuBackdrop(`[data-changes-settings-toggle]`)
@@ -347,13 +371,24 @@ func TestBrowserFunctional_ChangesSplitActionComposer(t *testing.T) {
 		b.waitFor("model-selector spacing and split boundary", `(()=>{const a=document.querySelector('#composer-changes-action [data-changes-primary]'),t=document.querySelector('#composer-changes-action [data-changes-settings-toggle]'),r=document.createRange();r.selectNodeContents(a);const text=r.getBoundingClientRect(),arrow=t.querySelector('svg').getBoundingClientRect(),boundary=t.getBoundingClientRect();return String(Math.abs(arrow.left-text.right-10)<.1&&Math.abs(boundary.left-text.right-6)<.1&&Math.abs((arrow.left+arrow.right-boundary.left-boundary.right)/2)<.1)})()`, "true")
 		b.evaluate(`window.taskWorkspace.openThread();'ok'`)
 		b.click(`#composer-changes-action [data-changes-settings-toggle]`)
+		b.waitFor("no preference reminder", `String(document.querySelector('#composer-changes-action [data-changes-save-state]').hidden)`, "true")
 		b.waitFor("composer popup above trigger", `(()=>{const p=document.querySelector('#composer-changes-split-settings'),b=document.querySelector('#composer-changes-action [data-changes-settings-toggle]');return String(p.matches(':popover-open')&&p.getBoundingClientRect().bottom<=b.getBoundingClientRect().top)})()`, "true")
 		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 5, "y": 5}, nil)
 		b.waitFor("open highlight persists", `(()=>{const a=document.querySelector('#composer-changes-action [data-changes-primary]'),b=document.querySelector('#composer-changes-action [data-changes-settings-toggle]');return String(!a.matches(':hover')&&!b.matches(':hover')&&b.getAttribute('aria-expanded')==='true'&&getComputedStyle(b).opacity==='1'&&getComputedStyle(a).backgroundColor!=='rgba(0, 0, 0, 0)'&&getComputedStyle(b).backgroundColor!==getComputedStyle(a).backgroundColor)})()`, "true")
+		b.evaluate(`window.popupTop=()=>document.querySelector('#composer-changes-split-settings').getBoundingClientRect().top;
+		window.prTop=popupTop();
+		window.openVibelyJSON=async(mode,path,options)=>{
+			if(mode==='git_save')window.savedPicker=JSON.parse(options.body).picker_id;
+			return fetch(path,options);
+		};'ok'`)
 		b.click(`#composer-changes-action [data-changes-mode="local"]`)
 		b.waitFor("local action enabled", `String(document.querySelector('#composer-changes-action [data-changes-primary]').textContent==='Merge'&&!document.querySelector('#composer-changes-action [data-changes-primary]').disabled&&document.querySelector('#composer-changes-action [data-changes-primary]').getAttribute('aria-busy')==='false')`, "true")
-		b.waitFor("preference save completed", `String(document.querySelector('#composer-changes-action [data-changes-save-state]').textContent==='Choices are remembered for this project.')`, "true")
+		b.waitFor("switching to local keeps the popup in place", `String(popupTop()===prTop)`, "true")
 		b.waitFor("hidden toolbar is not synchronized", `String(document.querySelector('[data-composer-action="false"] [data-changes-primary]').textContent==='Create PR')`, "true")
+		// A save acknowledgment can arrive before the notification on the same socket.
+		b.evaluate(`window.dispatchEvent(new CustomEvent('git-action-changed',{detail:{task_id:'layer-task',picker_id:window.savedPicker}}));'ok'`)
+		b.waitFor("own save keeps composer menu open", `String(!!window.savedPicker && document.querySelector('#composer-changes-split-settings').matches(':popover-open'))`, "true")
+		b.waitFor("other picker receives update", `document.querySelector('[data-composer-action="false"] [data-changes-primary]').textContent`, "Merge")
 		b.evaluate(`window.taskWorkspace.openChanges();'ok'`)
 		b.waitFor("Changes toolbar fetches preferences on visit", `String(document.querySelector('[data-composer-action="false"] [data-changes-primary]').textContent==='Merge')`, "true")
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27}, nil)
@@ -365,5 +400,122 @@ func TestBrowserFunctional_ChangesSplitActionComposer(t *testing.T) {
 		b.waitFor("composer merge completed", `String(window.composerMergeCompleted===true)`, "true")
 		b.evaluate(`fetch('/fixture-state').then(r=>r.json()).then(s=>window.composerActions=s.actions);'ok'`)
 		b.waitFor("composer dispatches selected merge once", `String(window.composerActions?.length===1&&window.composerActions[0].merge_type==='merge'&&window.composerActions[0].changes_target==='main')`, "true")
+	})
+}
+
+func TestBrowserFunctional_ChangesSplitActionLinkedPRPrecedence(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := worktreeActionsFixture(t, "", nil)
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/", "changes-linked-pr", func(b *composerFocusCDP) {
+		b.waitFor("initial action ready", `String(document.querySelector('[data-changes-primary]')?.getAttribute('aria-disabled')==='false')`, "true")
+		b.evaluate(`fetch('/tasks/layer-task/worktree/action-settings',{method:'POST',body:JSON.stringify({mode:'local',method:'ff',local_branch:'main'})}).then(r=>window.saved=r.ok);'ok'`)
+		b.waitFor("project prefers fast-forward", `String(window.saved)`, "true")
+		load := func(query string) {
+			t.Helper()
+			b.evaluate(`window.oldSplit=document.querySelector('[data-changes-split]');htmx.ajax('GET','/tasks/layer-task/changes?` + query + `',{target:'#changes-content',swap:'innerHTML'});'ok'`)
+			b.waitFor("new settings loaded", `String(document.querySelector('[data-changes-split]')!==window.oldSplit && document.querySelector('[data-changes-settings-toggle]')?.disabled===false)`, "true")
+		}
+		const viewPR = `String(document.querySelector('[data-linked-pr-action]:not([hidden])[aria-disabled="false"]')?.textContent==='View PR #42' && document.querySelector('[data-changes-primary]').hidden && document.querySelector('[data-changes-mode="pr"]').getAttribute('aria-pressed')==='true')`
+		const fastForward = `String(document.querySelector('[data-changes-primary]:not([hidden])[aria-disabled="false"]')?.textContent==='Fast-forward')`
+		for _, surface := range []string{"composer_action=1", "composer_action=0"} {
+			for _, state := range []string{"open", "closed", "merged"} {
+				load(surface + "&pr_state=" + state)
+				b.waitFor(state+" linked PR takes precedence", viewPR, "true")
+			}
+			load(surface)
+			b.waitFor("viewing PR preserved project preference", fastForward, "true")
+			load(surface + "&pr_state=open")
+			b.evaluate(`document.querySelector('[data-changes-mode="local"]').click();'ok'`)
+			b.waitFor("manual local action available", fastForward, "true")
+			load(surface + "&pr_state=open")
+			b.waitFor("revisiting restores PR", viewPR, "true")
+		}
+	})
+}
+
+func TestBrowserFunctional_ChangesSplitActionLinkedPRNavigation(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	task := &models.Task{ID: "layer-task", Status: models.StatusCompleted, WorktreeBranch: "task/layer", MergeStatus: models.MergeStatusPending}
+	pr := &models.TaskPullRequest{PRNumber: 42, PRURL: "https://github.com/upstream/repo/pull/42"}
+	prefs := json.RawMessage(`{"mode":"local","method":"ff","local_branch":"main"}`)
+	server := worktreeActionsFixtureWithPR(t, "", nil, task, pr, prefs)
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/", "linked-pr-navigation", func(b *composerFocusCDP) {
+		b.waitFor("linked composer ready", `String(document.querySelector('#composer-changes-action [data-linked-pr-action][aria-disabled="false"]')?.checkVisibility())`, "true")
+		// Hold each settings response across multiple paints while the project prefers fast-forward.
+		b.evaluate(`(()=>{
+			const original=window.fetch;
+			window.pendingSettings=0;
+			window.fetch=async (url,options)=>{
+				const gate=window.settingsGate;
+				const response=await original(url,options);
+				if(!new URL(url,location.href).pathname.endsWith('/action-settings'))return response;
+				window.pendingSettings++;
+				await gate;
+				window.pendingSettings--;
+				return response;
+			};
+			window.badFrames=[];
+			window.heldFrames=0;
+			function sample(){
+				const chat=!document.querySelector('#tab-chat').classList.contains('hidden');
+				const host=document.querySelector(chat?'#composer-changes-action':'#changes-content');
+				// The Changes toolbar is lazy-loaded on its first visit.
+				if(chat || host.querySelector('[data-changes-split]')){
+					const labels=Array.from(host.querySelectorAll('[data-linked-pr-action],[data-changes-primary]')).filter(el=>el.checkVisibility()).map(el=>el.textContent);
+					if(labels.join()!=='View PR #42')badFrames.push([host.id,labels]);
+					if(window.pendingSettings)heldFrames++;
+				}
+				window.labelFrame=requestAnimationFrame(sample);
+			}
+			sample();return 'ok';
+		})()`)
+		for _, step := range []struct{ button, host string }{{"[data-review-changes]", "#changes-content"}, {"#task-workspace-back", "#composer-changes-action"}} {
+			// Every request started during this step shares a release barrier. A
+			// concurrent composer refresh must not overwrite the Changes resolver.
+			b.evaluate(`window.settingsGate=new Promise(resolve=>window.releaseSettings=resolve);heldFrames=0;'ok'`)
+			b.click(step.button)
+			b.waitFor("settings pending in "+step.host, `String(heldFrames>=3 && document.querySelector('`+step.host+` [data-linked-pr-action][aria-disabled="true"]')?.checkVisibility())`, "true")
+			if step.host == "#changes-content" {
+				b.evaluate(`htmx.trigger(document.querySelector('#composer-changes-action'),'composer-actions-refresh');'ok'`)
+				b.waitFor("overlapping composer and Changes settings", `String(window.pendingSettings>=2)`, "true")
+			}
+			b.evaluate(`releaseSettings();'ok'`)
+			b.waitFor("settings applied in "+step.host, `String(document.querySelector('`+step.host+` [data-linked-pr-action][aria-disabled="false"]')?.checkVisibility())`, "true")
+		}
+		if got := b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>{cancelAnimationFrame(labelFrame);resolve(JSON.stringify(badFrames))}))`); got != "[]" {
+			t.Fatalf("linked PR label changed during navigation: %s", got)
+		}
+	})
+}
+
+func TestBrowserFunctional_ChangesSplitActionBackgroundValidation(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	var activity bytes.Buffer
+	if err := components.TaskChangeActivity("layer-task").Render(context.Background(), &activity); err != nil {
+		t.Fatal(err)
+	}
+	server := worktreeActionsFixture(t, activity.String(), nil)
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/", "git-validation", func(b *composerFocusCDP) {
+		b.waitFor("mounted", `String(!!document.querySelector('#task-change-activity'))`, "true")
+		b.evaluate(`window.gitHost=document.querySelector('#composer-changes-action'); document.querySelector('#task-change-activity').hidden=false;
+		window.gitButton=()=>gitHost.querySelector('[data-changes-primary]');
+		window.gitStyle=()=>JSON.stringify([...gitHost.querySelectorAll('.ov-changes-split > .btn')].map(btn=>{const s=getComputedStyle(btn);return [s.color,s.backgroundColor,s.opacity]}));'ok'`)
+		b.waitFor("ready", `String(gitButton()?.disabled===false && gitButton().textContent==='Create PR')`, "true")
+		b.evaluateAwait(`Promise.all(gitHost.getAnimations({subtree:true}).map(a=>a.finished)).then(()=>'settled')`)
+		b.evaluate(`window.resting=gitStyle();window.gitCalls=[];window.openVibelyJSON=async(mode,path,options,ids)=>{
+		gitCalls.push(mode);if(mode==='git_settings'&&!window.releaseGit)await new Promise(r=>window.releaseGit=r);return fetch(path,options)};
+		htmx.trigger(gitHost,'composer-actions-refresh');'ok'`)
+		b.waitFor("disabled pending fresh settings", `String(!!window.releaseGit && gitButton()?.disabled && gitButton().textContent==='Create PR' && gitHost.querySelector('[data-changes-settings-toggle]').disabled)`, "true")
+		b.evaluateAwait(`new Promise(resolve=>setTimeout(()=>resolve('settled'),350))`)
+		b.waitFor("same resting appearance", `gitStyle()===resting?'true':gitStyle()+' vs '+resting`, "true")
+		b.evaluate(`releaseGit();'ok'`)
+		b.waitFor("revalidated", `String(!gitButton().disabled && gitCalls.includes('git_local') && gitCalls.includes('git_branches'))`, "true")
+		b.evaluate(`gitCalls.length=0;window.dispatchEvent(new CustomEvent('git-action-changed',{detail:{task_id:'layer-task'}}));'ok'`)
+		b.waitFor("other window save refreshes", `String(gitCalls.includes('git_settings')&&!gitButton().disabled)`, "true")
+		b.evaluate(`gitCalls.length=0;window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
+		b.waitFor("reconnect only reads", `String(gitCalls.includes('git_settings')&&!gitCalls.includes('git_save')&&!gitButton().disabled)`, "true")
 	})
 }

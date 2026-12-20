@@ -21,8 +21,8 @@ func TestModelExistenceProjectionShape(t *testing.T) {
 		t.Fatalf("statements = %#v, want exactly one model availability query", statements)
 	}
 	stmt := strings.ToLower(strings.Join(strings.Fields(statements[0]), " "))
-	if stmt != "select exists(select 1 from agent_configs where discovery_visible=1 or is_default=1)" {
-		t.Fatalf("hasConfiguredModels query = %q, want SELECT EXISTS", statements[0])
+	if stmt != "select provider, model, auth_method, provider_connection_id, discovered_model_json from agent_configs where (discovery_visible=1 or is_default=1) and model!='pending-discovery'" {
+		t.Fatalf("hasConfiguredModels query = %q, want only compatibility fields", statements[0])
 	}
 
 }

@@ -55,6 +55,8 @@ func runIncrementalChatBrowser(t *testing.T, script string) json.RawMessage {
 		t.Fatal("missing production stream coalescer")
 	}
 	coalescer := `window.makeMeasuredStream = function(container, interval) {
+	 // This standalone fixture has no task pane or chat root.
+	 function streamElement(id) { return container.isConnected ? document.getElementById(id) : null; }
 	 var textBuffer = '', renderScheduled = false, renderDelayTimer = null;
 	 var lastRenderFinishedAt = 0, lastRenderedSourceLength = 0;
 	 var largeStreamRenderThreshold = 100 * 1024, streamRenderInterval = interval;
@@ -1294,4 +1296,202 @@ func TestBrowserFunctional_ColdThreadPreparesFirstUpwardScroll(t *testing.T) {
  assert(Array.from(stream.querySelectorAll('[data-tool-row="out"] .stream-tool-text-clip')).some(node=>/^result \d+$/.test(node.textContent)),'tool output disappeared during batched mounting');
  return {maxWrites};
  `)
+}
+
+func TestBrowserFunctional_ToolExpansionScheduling(t *testing.T) {
+	runIncrementalChatBrowser(t, `
+ document.documentElement.dataset.outputDetail='full';
+ const text=('0123456789'.repeat(8)+'\n').repeat(3000).trim();
+ await renderStreamingContent(stream,'[Using tool: shell]\n[Tool shell done]\n'+text+'\n[/Tool]\n',false);
+ const toggle=stream.querySelector('.stream-tool-output-toggle');
+ const output=()=>stream.querySelector('[data-tool-row=out]');
+ const ready=async node=>{
+   for(let i=0;i<100&&node.textContent.length<text.length;i++)await pause(5);
+   assert(node.textContent===text,'output was truncated or duplicated');
+ };
+ toggle.click();
+ const cancelled=output();
+ assert(cancelled.textContent.length===65536,'expansion did not yield');
+ toggle.click();
+ toggle.click();
+ const active=output();
+ await ready(active);
+ assert(cancelled.textContent.length===65536,'collapsed work continued');
+ assert(active.scrollHeight>active.clientHeight&&active.scrollHeight-active.clientHeight-active.scrollTop<=2,'bottom pin lost');
+ active.scrollTop=42;
+ active.dispatchEvent(new Event('scroll'));
+ toggle.click();
+ Object.defineProperty(window,'scheduler',{value:undefined,configurable:true});
+ toggle.click();
+ await ready(output());
+ assert(output().scrollTop===42,'fallback lost parked position');
+ toggle.click();
+ delete window.scheduler;
+ toggle.click();
+ const previous=output(),replacement=document.createElement('div');
+ replacement.textContent='other thread';stream.replaceWith(replacement);
+ await ready(previous);
+ assert(replacement.textContent==='other thread','old chunks leaked across threads');
+ return {};
+ `)
+}
+
+func TestBrowserFunctional_TaskMarkersScanEachNodeOnce(t *testing.T) {
+	runIncrementalChatBrowser(t, `
+ const scan=window.codeRanges;
+ let scans=0;
+ window.codeRanges=(...args)=>{scans++;return scan(...args)};
+ for(const edit of [false,true])for(const tool of [false,true]){
+   const node=document.createElement('div');
+   if(tool)node.className='stream-tool-body-content';else node.dataset.chatMarkdownFallback='true';
+   const marker=edit?'- "Test" (updated: title) [TASK_EDITED:ok]':'- "Test" [TASK_ID:ok]';
+   const quote=String.fromCharCode(96);
+   node.textContent=quote+marker+quote+'\n'+fence+'\n'+marker+'\n'+fence+'\n'+(marker+'\n').repeat(50);
+   scans=0;
+   (edit?convertTaskEditLinksInMessage:convertTaskLinksInMessage)(node);
+   assert(scans===1,'expected one scan per node, got '+scans);
+   assert(node.querySelectorAll('a').length===50,'incorrect inline or fenced links');
+ }
+ return {};
+ `)
+}
+
+func TestBrowserFunctional_PrependedTranscriptCodeRanges(t *testing.T) {
+	runIncrementalChatBrowser(t, `
+ const messages=document.getElementById('messages'),pair=document.getElementById('pair');
+ messages.dataset.chatTranscript='true';pair.dataset.execStatus='completed';stream.dataset.outputWindow='1:rev';
+ const scan=window.codeRanges;
+ let scans=0;
+ window.codeRanges=(...args)=>{if(args[1]===true)scans++;return scan(...args)};
+ const tool='[Using tool: Shell]\n[Tool Shell done]\nresult\n[/Tool]\n';
+ let text='recent\n'+fence+'\n'+tool+fence+'\n\n[link][ref]\n';
+ await renderStreamingContent(stream,text,false);
+ assert(scans===1,'duplicate initial scan '+scans);
+ async function prepend(prefix,reuse){
+   scans=0;text=prefix+text;
+   await renderStreamingContent(stream,text,false,{prependLength:prefix.length});
+   assert(scans===(reuse?0:1),'unexpected scans '+scans+' for '+prefix);
+   assert(JSON.stringify(stream._chatVirtualData._windowCodeRanges)===JSON.stringify(scan(text,true)),'different code ranges');
+ }
+ await prepend('Earlier 😀\n\n',true);
+ await prepend('[ref]: https://example.org/\n\n',false);
+ assert(stream.querySelector('a[href^="https://example.org"]'),'missing Markdown reference');
+ await prepend(tool,false);
+ await prepend('More text\n',true);
+ await prepend(fence+'\n',false);
+ await prepend('not a line boundary',false);
+ pair.dataset.execStatus='running';
+ text+='\nlive append';await renderStreamingContent(stream,text,false);
+ assert(stream._chatVirtualData.source===text,'lost live append');
+ // The worker serializes the original scanner function.
+ window.codeRanges=scan;
+ const large='prose '.repeat(12000);
+ const stale=renderStreamingContent(stream,large,true);
+ await renderStreamingContent(stream,'replacement',false);
+ assert(await stale===false && stream._chatVirtualData.source==='replacement','stale preparation committed');
+ Object.defineProperty(window,'scheduler',{value:undefined,configurable:true});
+ await renderStreamingContent(stream,large,true);
+ assert(stream._chatVirtualData.source===large,'timer fallback lost text');
+ return {};
+ `)
+}
+
+func TestBrowserFunctional_TranscriptMutationObservers(t *testing.T) {
+	runIncrementalChatBrowser(t, `
+ const box=document.getElementById('messages'),pair=document.getElementById('pair');
+ box.dataset.chatTranscript='true';pair.dataset.execStatus='completed';
+ const button=document.createElement('button');
+ Object.assign(button.dataset,{chatLatestMessage:'true',messagesId:'messages',trackerKey:'mutationTracker'});
+ document.body.append(button);
+ const sibling=document.createElement('span');box.prepend(sibling);
+ const owner=()=>{const el=document.createElement('div');el.className='chat-markdown';el.style.height='24px';return el};
+ pair.append(...Array.from({length:50},owner));
+ await renderVisibleChatRows(box);installChatLatestMessageButtons();await paint();
+ const compare=Node.prototype.compareDocumentPosition,observe=ResizeObserver.prototype.observe,unobserve=ResizeObserver.prototype.unobserve;
+ let comparisons=0,added=[],removed=[];
+ Node.prototype.compareDocumentPosition=function(node){comparisons++;return compare.call(this,node)};
+ ResizeObserver.prototype.observe=function(node){if(node.parentNode===box)added.push(node);return observe.call(this,node)};
+ ResizeObserver.prototype.unobserve=function(node){removed.push(node);return unobserve.call(this,node)};
+ sibling.textContent='new label';await Promise.resolve();await renderVisibleChatRows(box);
+ assert(!comparisons&&!added.length,'text edit triggered a reindex or re-observation');
+ const row=owner();
+ for(const change of [()=>pair.append(row),()=>pair.prepend(row),()=>row.remove(),()=>pair.prepend(row)]){
+   comparisons=0;change();await renderVisibleChatRows(box);
+   assert(comparisons>0,'missed structural change');
+ }
+ const direct=document.createElement('section');box.append(direct);await paint();
+ assert(added.includes(direct)&&!added.includes(pair),'incorrect added observation');
+ direct.remove();await paint();assert(removed.includes(direct),'removed row still observed');
+ box.scrollTop=0;box.dispatchEvent(new Event('scroll'));await paint();assert(!button.hidden,'cannot jump to latest');
+ button.click();await paint();assert(button.hidden&&chatAutoScroll.isNearBottom(box),'jump did not reach latest');
+ return {};
+ `)
+}
+
+// Use the real stream coalescer. An interrupted delta is only retried when the
+// buffer grows, so deliberately send no more bytes after starting hydration.
+func TestBrowserFunctional_IndependentTranscriptRenders(t *testing.T) {
+	runIncrementalChatBrowser(t, `
+ const a=stream.closest('#messages');a.dataset.chatTranscript='';
+ const b=document.createElement('div');b.dataset.chatTranscript='';document.body.append(b);
+ const other=document.createElement('div');b.append(other);
+ const scan=window.codeRangesAsync;
+ let started,release;
+ const entered=new Promise(r=>started=r),gate=new Promise(r=>release=r);
+ window.codeRangesAsync=async(...args)=>{started();await gate;return scan(...args)};
+ const input=makeMeasuredStream(stream,50), text='a'.repeat(110000)+' last live delta';
+ input.append(text);await entered;
+ b.dataset.transcriptHydrating='true';
+ assert(await scheduleChatContentRender(other,'initial history',true),'sibling hydration failed');
+ assert(stream._activeLiveChatRender,'hydration cancelled the only delta');
+ delete b.dataset.transcriptHydrating;releaseInitialTranscriptRender(b);release();
+ while(!input.idle())await pause(10);
+ assert(stream.textContent.includes('last live delta')&&input.state().rendered===text.length,'last live delta lost');
+ window.codeRangesAsync=scan;
+ // An earlier, deferred request in A must not block B. Conversely, a live
+ // update in A must not interrupt an active history render in B.
+ a._chatLiveRenderQuietUntil=Date.now()+60000;window._chatRenderMaxLiveDeferralMS=60000;
+ const older=document.createElement('div');a.prepend(older);
+ const deferred=scheduleChatContentRender(older,'older in A',true);
+ let enteredB,releaseB;
+ const begun=new Promise(r=>enteredB=r),gateB=new Promise(r=>releaseB=r);
+ window.codeRangesAsync=async(...args)=>{if(args[1]===other){enteredB();await gateB}return scan(...args)};
+ const queued=scheduleChatContentRender(other,text+' B',true);await begun;
+ await renderLiveChatContent(stream,'updated A',true);releaseB();
+ assert(await queued && other.textContent.includes('last live delta B'),'live delta cancelled sibling history');
+ a._chatLiveRenderQuietUntil=0;window._drainChatContentRenderQueue();
+ assert(await deferred,'deferred work never resumed');return {};
+ `)
+}
+
+func TestBrowserFunctional_SelectiveThreadSnapshotInvalidation(t *testing.T) {
+	script := `
+ let streamSource;
+ window.openVibelyLive={execution(id,offset){return streamSource={offset,close(){},addEventListener(){}}}};
+ history.replaceState(null,'','/tasks/demo');
+ for(const src of ['SNAPSHOTS','NAVIGATION'])await new Promise((resolve,reject)=>{
+  const script=document.createElement('script');script.src=src;script.onload=resolve;script.onerror=reject;document.head.append(script);
+ });
+ const main=document.createElement('main');document.body.append(main);
+ main.innerHTML='<div id="task-thread-view" data-project-id="p" data-task-id="demo"><div data-chat-transcript></div></div>';
+ const root=main.firstChild.firstChild,cache=openVibelyThreadCache;
+ for(let i=0;i<5;i++){
+  const pair=document.createElement('div');root.append(pair);
+  Object.assign(pair.dataset,{executionPair:'true',execId:'ex'+i,executionRevision:'v1',execStatus:i===4?'running':'completed'});
+  const el=document.createElement('div');el.id='bubble'+i;el.className='chat-stream-content';pair.append(el);
+  el.setAttribute('data-raw-content','reply');await renderStreamingContent(el,'reply',true);
+  if(i===4)cache.execution('ex4','p','reply',el);
+ }
+ showCachedThreadNavigation({target:main,requestConfig:{verb:'get',path:'/tasks/other'},xhr:{}});
+ const page=cache.pages.get('/tasks/demo');assert(page.virtual.length===5,'missing initial cache entries');
+ streamSource.offset++;streamSource.onmessage({data:'X'});
+ assert(page.virtual.length===4&&page.sources.some(s=>s.text==='replyX'),'append invalidated unrelated models or lost raw output');
+ const el=root.firstChild.firstChild;
+ const find=()=>findCachedChatVirtualData(el.id,'reply',el);
+ assert(find()&&!findCachedChatVirtualData('bubble4','reply',root.lastChild.firstChild),'wrong execution retained');
+ assert(!findCachedChatVirtualData(el.id,'other',el)&&!findCachedChatVirtualData(el.id,'reply',el,42),'wrong source or offset reused');
+ el.parentNode.dataset.executionRevision='v2';assert(!find(),'stale revision reused');el.parentNode.dataset.executionRevision='v1';
+ main.firstChild.dataset.projectId='other';assert(!find(),'project collision');return {};
+ `
+	runIncrementalChatBrowser(t, strings.NewReplacer("SNAPSHOTS", static.URL("thread-snapshots.js"), "NAVIGATION", static.URL("thread-navigation.js")).Replace(script))
 }

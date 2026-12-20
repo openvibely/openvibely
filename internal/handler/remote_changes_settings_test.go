@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
@@ -54,10 +55,10 @@ func TestRemoteChangesSettingsIgnoreSelectedProject(t *testing.T) {
 	r = httptest.NewRecorder()
 	e.ServeHTTP(r, req)
 	require.Equal(t, http.StatusNoContent, r.Code, r.Body.String())
-	saved, err := owner.remoteExecutor.Stores.Settings.Get(ctx, changesPreferenceKey(project.ID))
+	saved, err := owner.remoteExecutor.Stores.Settings.Get(ctx, persistence.TaskGitActionKey(task.ID))
 	require.NoError(t, err)
 	require.Contains(t, saved, "squash")
-	untouched, err := local.Stores.Settings.Get(ctx, changesPreferenceKey(project.ID))
+	untouched, err := local.Stores.Settings.Get(ctx, persistence.TaskGitActionKey(task.ID))
 	require.NoError(t, err)
 	require.Empty(t, untouched)
 	r = httptest.NewRecorder()

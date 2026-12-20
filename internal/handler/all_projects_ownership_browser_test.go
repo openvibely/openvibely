@@ -35,7 +35,7 @@ func TestAllProjectsOwnershipInChrome(t *testing.T) {
 		require.NoError(t, stores.Agents.Create(t.Context(), &models.Agent{Name: p.Name + " agent", Scope: models.AgentScopeProject, ProjectID: p.ID, Key: p.ID + "-review", Model: "inherit", Enabled: true, SelectableAsPrimary: true, SystemPrompt: p.Name + " prompt"}))
 		writeAgentOwnedSkillForTest(t, filepath.Join(p.RepoPath, ".openvibely"), p.ID+"-review", "owned-review", p.Name+" owned skill", p.Name+" skill body")
 		writeStandaloneSkillWithBody(t, filepath.Join(p.RepoPath, ".openvibely"), "same-skill", "Same skill", "Same description", "project", p.Name+" body")
-		require.NoError(t, stores.Webhooks.Create(t.Context(), &models.WebhookEndpoint{ProjectID: p.ID, Name: p.Name + " webhook", Enabled: true, DefaultPriority: 2}))
+		require.NoError(t, stores.Webhooks.Create(t.Context(), &models.WebhookEndpoint{ProjectID: p.ID, Name: p.Name + " webhook", Enabled: true, DefaultPriority: 2, SystemInstructions: "Preserve this instruction"}))
 	}
 	require.NoError(t, stores.Agents.Create(t.Context(), &models.Agent{Name: "Shared webhook agent", Scope: models.AgentScopeGlobal, Key: "shared-webhook-agent", Model: "inherit", Enabled: true, SelectableAsPrimary: true, SystemPrompt: "Shared"}))
 	runner := `<script>(async function(){
@@ -60,28 +60,226 @@ func TestAllProjectsOwnershipInChrome(t *testing.T) {
  for(const owner of ['` + a.ID + `','` + b.ID + `']){
   const card=document.querySelector('[data-webhook-project="'+owner+'"]');
   assert(card.querySelector('[data-project-label]'),'missing webhook project badge');
-  openWebhookEditModal(card.dataset.webhookId);
-  await wait(()=>document.getElementById('webhook_form').dataset.webhookDetailReady==='true');
+  const loading=openWebhookEditModal(card.dataset.webhookId);
+  const name=document.getElementById('webhook_name');
+  const enabled=document.getElementById('webhook_enabled');
+  name.focus();
+  assert(document.activeElement!==name && enabled.disabled,'webhook editable before details loaded');
+  await loading;
+  name.focus();
+  assert(document.activeElement===name && !enabled.disabled && name.value===card.dataset.webhookName,'loaded webhook not ready for editing');
   assert(document.querySelector('#webhook_form [name=project_id]').value===owner,'wrong webhook owner');
   assert(document.getElementById('webhook_project_owner').value===owner,'wrong webhook owner label');
-  assert(document.getElementById('webhook_agent_list').textContent.includes(card.dataset.webhookName.replace(' webhook',' agent')),'owner Agent missing');
+  await wait(()=>document.getElementById('webhook_agent_list').textContent.includes(card.dataset.webhookName.replace(' webhook',' agent')));
   assert(!document.getElementById('webhook_agent_list').textContent.includes(owner==='` + a.ID + `'?'Owner Beta agent':'Owner Alpha agent'),'foreign Agent offered in editor');
   closeWebhookModal();
  }
  openWebhookCreateModal();
  const ownerChoice=document.getElementById('webhook_project_owner');
  assert(!document.getElementById('webhook_agent_list').textContent.includes('Owner Alpha agent')&&!document.getElementById('webhook_agent_list').textContent.includes('Owner Beta agent'),'unassigned webhook offers project Agents');
- const shared=Array.from(document.querySelectorAll('#webhook_agent_list .webhook-agent-checkbox')).find(el=>el.parentElement.textContent.includes('Shared webhook agent'));shared.checked=true;shared.dispatchEvent(new Event('change',{bubbles:true}));
- ownerChoice.value='` + a.ID + `';ownerChoice.dispatchEvent(new Event('change',{bubbles:true}));
- assert(document.getElementById('webhook_agent_list').textContent.includes('Owner Alpha agent')&&!document.getElementById('webhook_agent_list').textContent.includes('Owner Beta agent'),'wrong creation Agent choices');
- const owned=Array.from(document.querySelectorAll('#webhook_agent_list .webhook-agent-checkbox')).find(el=>el.parentElement.textContent.includes('Owner Alpha agent'));
- owned.checked=true;owned.dispatchEvent(new Event('change',{bubbles:true}));
- ownerChoice.value='` + b.ID + `';ownerChoice.dispatchEvent(new Event('change',{bubbles:true}));
- serializeWebhookAgentData();
- assert(document.getElementById('webhook_agent_ids_hidden').value===shared.value,'project switch must clear foreign Agent and preserve global Agent');
- assert(document.getElementById('webhook_agent_list').textContent.includes('Owner Beta agent'),'new owner Agent missing');
- assert(!document.getElementById('webhook_agent_list').textContent.includes('Owner Alpha agent'),'previous owner Agent remains');
+ const switchProject=id=>{
+  ownerChoice.value=id;ownerChoice.dispatchEvent(new Event('change',{bubbles:true}));
+ };
+ const changeProject=async(id,name)=>{
+  switchProject(id);
+  await wait(()=>document.getElementById('webhook_agent_list').textContent.includes(name));
+ };
+ const selectAgent=name=>{
+  const button=Array.from(document.querySelectorAll('#webhook_agent_list button')).find(el=>el.textContent.includes(name));
+  document.querySelector('[data-webhook-section-tab=task]').click();
+  document.querySelector('#webhook_form [data-detail-property=agent_definition_id]').click();
+  assert(button.getClientRects().length,'Agent picker did not open');
+  button.click();
+  assert(document.getElementById('webhook_agent_definition_id').value===button.dataset.value,'wrong agent selected');
+  document.querySelector('[data-webhook-section-tab=config]').click();
+  return button.dataset.value;
+ };
+ await changeProject('` + a.ID + `','Owner Alpha agent');
+ const shared=selectAgent('Shared webhook agent');
+ // Switch again synchronously, before the first catalog request can finish.
+ switchProject('` + b.ID + `');
+ await changeProject('` + a.ID + `','Owner Alpha agent');
+ assert(document.getElementById('webhook_agent_definition_id').value===shared,'rapid project switches cleared global Agent');
+ await changeProject('` + b.ID + `','Owner Beta agent');
+ assert(document.getElementById('webhook_agent_definition_id').value===shared,'project switch must preserve global Agent');
+ selectAgent('Owner Beta agent');
+ await changeProject('` + a.ID + `','Owner Alpha agent');
+ assert(!document.getElementById('webhook_agent_definition_id').value,'project switch must clear foreign Agent');
+ assert(!document.getElementById('webhook_agent_list').textContent.includes('Owner Beta agent'),'previous owner Agent remains');
  closeWebhookModal();
+ const editID=document.querySelector('[data-webhook-project="` + a.ID + `"]').dataset.webhookId;
+ const editWebhook=async()=>{
+  await openWebhookEditModal(editID);
+  assert(document.querySelector('[data-webhook-section-tab=config]').getAttribute('aria-selected')==='true','wrong initial tab');
+  assert(document.getElementById('webhook_secret_display').type==='password','unmasked webhook secret');
+  return document.getElementById('webhook_form');
+ };
+ const webhook=await editWebhook();
+ await wait(()=>document.getElementById('webhook_agent_list').textContent.includes('Owner Alpha agent'));
+ const selectedAgent=selectAgent('Owner Alpha agent');
+ const box=webhook.closest('.modal-box');
+ const size=[box.offsetWidth,box.offsetHeight].join();
+ const tab=key=>{
+  webhook.querySelector('[data-webhook-section-tab='+key+']').click();
+  assert([box.offsetWidth,box.offsetHeight].join()===size,'tab changed webhook modal dimensions');
+ };
+ const pick=(key,value)=>{
+  const trigger=webhook.querySelector('[data-detail-property='+key+']');
+  trigger.click();
+  const picker=document.getElementById('webhook-picker');
+  assert(Math.abs(picker.offsetWidth-trigger.offsetWidth)<=1,'picker width for '+key+' '+[picker.offsetWidth,trigger.offsetWidth,trigger.getBoundingClientRect().width,box.offsetWidth,innerWidth,picker.style.width]);
+  const choice=picker.querySelector('[data-options='+key+'] button[data-value="'+value+'"]');
+  assert(choice.getClientRects().length,'missing '+key+' choice');choice.click();
+ };
+ tab('task');pick('category','backlog');
+ const selectedModel=document.querySelector('#webhook-picker [data-options=agent_id] button:not([data-value=default]):not([data-value=auto])')?.dataset.value;
+ assert(selectedModel,'missing model option');
+ pick('agent_id',selectedModel);
+ webhook.querySelector('[data-detail-property=tag]').click();
+ const searchTag=document.querySelector('#webhook-picker input');
+ searchTag.value='Incident';searchTag.dispatchEvent(new Event('input'));
+ const addTag=document.querySelector('#webhook-picker [data-custom-tag]');
+ if(addTag.getClientRects().length){addTag.click()}else{document.querySelector('#webhook-picker [data-options=tag] button[data-value=Incident]').click()}
+ assert(webhook.elements.tag.value==='Incident','custom tag was not selected');
+ webhook.elements.goal.value='Verify incident';
+ webhook.querySelector('details').open=true;
+ const mode=webhook.elements.swarm_mode;
+ if(!mode.checked)mode.click();
+ webhook.elements.swarm_max_workers.value=4;
+ tab('git');pick('git_auto_action','create_pr');pick('git_auto_trigger','goal_achieved');
+ const target=webhook.querySelector('[data-detail-property=merge_target_branch]');
+ const branchPicker=document.getElementById('webhook-picker');
+ const enterPicker=()=>document.getElementById('webhook-picker').querySelector('input').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+ const branchFetch=window.fetch;
+ let respond;
+ window.fetch=(url,...args)=>String(url).startsWith('/api/tasks/git-branches?')?new Promise(resolve=>{respond=resolve}):branchFetch(url,...args);
+ try {
+  target.click();
+  respond(new Response(JSON.stringify(['develop'])));
+  const branch=()=>branchPicker.querySelector('[data-options=merge_target_branch] button[data-value=develop]');
+  await wait(branch);
+  branch().click();
+  pick('git_auto_action','off');
+  assert(target.hidden && webhook.elements.merge_target_branch.value==='','Auto Off kept hidden target');
+  pick('git_auto_action','create_pr');
+  assert(!target.hidden && target.dataset.value==='','Auto restored old target');
+  target.click();respond(new Response(JSON.stringify(['develop'])));
+  await wait(branch);branch().click();
+  target.click();
+  const unchanged=()=>target.getAttribute('aria-expanded')==='true' && webhook.elements.merge_target_branch.value==='develop';
+  assert(!enterPicker() && unchanged(),'Enter reset target during loading');
+  respond(new Response(null,{status:500}));
+  await wait(()=>branchPicker.querySelector('[data-property-error]').textContent);
+  assert(!enterPicker() && unchanged(),'Enter reset target after load failure');
+  target.click();target.click();
+  respond(new Response(JSON.stringify(['main'])));
+  await wait(()=>Array.from(document.querySelectorAll('#toast-container .alert-error')).some(el=>el.textContent.includes('Saved branch “develop” no longer exists.')));
+  assert(!branchPicker.querySelector('[data-active]') && !enterPicker() && unchanged(),'missing target implicitly replaced');
+  target.click();target.click();
+  respond(new Response(JSON.stringify(['develop'])));
+  await wait(branch);
+  enterPicker();
+  assert(target.getAttribute('aria-expanded')==='false' && webhook.elements.merge_target_branch.value==='develop','Enter lost saved branch after loading');
+ } finally {window.fetch=branchFetch;}
+ webhook.requestSubmit();
+ await wait(()=>!document.getElementById('webhook_modal').open);
+ const saved=(await editWebhook()).elements;
+ assert(saved.agent_definition_id.value===selectedAgent,'lost webhook agent');
+ assert(saved.prompt_template.value==='Preserve this instruction','lost or duplicated webhook instructions');
+ assert(saved.category.value==='backlog'&&saved.tag.value==='Incident'&&saved.goal.value==='Verify incident'&&saved.swarm_mode.checked&&saved.swarm_max_workers.value==='4','lost webhook task settings');
+ assert(saved.merge_target_branch.value==='develop'&&saved.git_auto_action.value==='create_pr'&&saved.git_auto_trigger.value==='goal_achieved','lost Git settings');
+ assert(saved.agent_id.value===selectedModel,'lost webhook model');
+ closeWebhookModal();
+ const catalogFetch=window.fetch;
+ for(const outcome of ['ready','failed','missing']) {
+  let release;
+  const gate=new Promise(resolve=>{release=resolve});
+  window.fetch=async(url,...args)=>{
+   if(String(url).startsWith('/tasks/new?')) {
+    await gate;
+    if(outcome==='failed')return new Response(null,{status:503});
+    if(outcome==='missing')return new Response(String(url).includes('agent_options')?'[]':'');
+   }
+   return catalogFetch(url,...args);
+  };
+  try {
+   const form=await editWebhook();
+   const picker=document.getElementById('webhook-picker');
+   form.querySelector('[data-webhook-section-tab=task]').click();
+   const keys=['agent_definition_id','agent_id'];
+   const trigger=key=>form.querySelector('[data-detail-property='+key+']');
+   const check=key=>{
+    const expected=key==='agent_id'?selectedModel:selectedAgent;
+    assert(!enterPicker() && trigger(key).getAttribute('aria-expanded')==='true' && form.elements[key].value===expected,'Enter reset '+key+' during '+outcome);
+   };
+   for(const key of keys){trigger(key).click();check(key);trigger(key).click()}
+   trigger('agent_id').click();release();
+   if(outcome==='ready'){
+    await wait(()=>picker.querySelector('[data-active]')?.dataset.value===selectedModel);
+    enterPicker();
+    assert(form.elements.agent_id.value===selectedModel && trigger('agent_id').getAttribute('aria-expanded')==='false','saved model not restored');
+   }else{
+    if(outcome==='failed')await wait(()=>document.querySelector('#toast-container')?.textContent.includes('Could not load models and agents.'));
+    else await wait(()=>!picker.querySelector('[data-active]'));
+    check('agent_id');trigger('agent_id').click();
+    trigger('agent_definition_id').click();check('agent_definition_id');
+    picker.querySelector('[data-options=agent_definition_id] button').click();
+    assert(!form.elements.agent_definition_id.value,'explicit clear failed');
+   }
+  }finally{window.fetch=catalogFetch;closeWebhookModal()}
+ }
+ const preview=()=>({url:document.getElementById('webhook_url_display').value,secret:document.getElementById('webhook_secret_display').value});
+ openWebhookCreateModal();
+ const urlCopy=document.querySelector('[data-copy-field="url"]');
+ const projectChoice=document.getElementById('webhook_project_owner');
+ const chooseOwner=id=>{projectChoice.value=id;projectChoice.dispatchEvent(new Event('change',{bubbles:true}))};
+ assert(!preview().url && urlCopy.disabled && preview().secret,'URL available before selecting a project');
+ chooseOwner('` + a.ID + `');
+ const cancelled=preview();
+ assert(document.getElementById('webhook_url_display').getClientRects().length && document.getElementById('webhook_secret_display').getClientRects().length,'missing credential preview');
+ assert(document.getElementById('webhook_secret_display').type==='password','unmasked preview');
+ closeWebhookModal();
+ openWebhookCreateModal();
+ assert(!preview().url && urlCopy.disabled,'reopening retained the last URL');
+ chooseOwner('` + a.ID + `');
+ const draft=preview();
+ assert(!urlCopy.disabled,'local URL copy disabled');
+ assert(draft.url!==cancelled.url && draft.secret!==cancelled.secret,'reused cancelled credentials');
+ assert(draft.url.startsWith(location.origin+'/webhooks/inbound/') && /^[0-9a-f]{32}$/.test(draft.url.split('/').pop()) && /^[0-9a-f]{64}$/.test(draft.secret),'invalid preview');
+ const remoteCard=document.querySelector('[data-webhook-project="` + b.ID + `"]');
+ const remoteOption=projectChoice.querySelector('option[value="` + b.ID + `"]');
+ remoteOption.dataset.webhookBase='https://remote.example/';
+ const originalCopy=window.writeToClipboardWithFeedback;
+ let copied;
+ window.writeToClipboardWithFeedback=text=>{copied=text};
+ try {
+  copyWebhookEndpointUrl(remoteCard.dataset.webhookId,null);
+  assert(copied==='https://remote.example/webhooks/inbound/'+remoteCard.dataset.webhookToken,'card used the selected project instead of its owner');
+  chooseOwner(remoteOption.value);
+  urlCopy.click();
+  assert(copied===draft.url.replace(location.origin,'https://remote.example') && preview().url===copied,'incorrect remote preview or clipboard URL');
+  remoteOption.dataset.webhookBase='';
+  remoteOption.setAttribute('data-url-unavailable','');
+  chooseOwner(remoteOption.value);
+  assert(!preview().url && urlCopy.disabled && preview().secret===draft.secret,'missing remote address fell back to local URL');
+  copied=null;
+  copyWebhookEndpointUrl(remoteCard.dataset.webhookId,null);
+  assert(copied===null,'card copied a local URL for an unavailable remote project');
+ } finally {window.writeToClipboardWithFeedback=originalCopy; delete remoteOption.dataset.webhookBase; remoteOption.removeAttribute('data-url-unavailable')}
+ chooseOwner('');
+ assert(urlCopy.disabled && !preview().url,'clearing project left URL available');
+ chooseOwner('` + a.ID + `');
+ assert(preview().url===draft.url && preview().secret===draft.secret,'project selection regenerated credentials');
+ document.getElementById('webhook_name').value='Credential preview';
+ document.getElementById('webhook_form').requestSubmit();
+ const createdCard=()=>document.querySelector('[data-webhook-name="Credential preview"]');
+ await wait(()=>createdCard());
+ const createdID=createdCard().dataset.webhookId;
+ await openWebhookEditModal(createdID);
+ assert(preview().url===draft.url && preview().secret===draft.secret,'saved credentials differ from preview');
+ closeWebhookModal();
+ const removed=await fetch('/channels/webhooks/'+createdID+'?project_id=` + a.ID + `',{method:'DELETE'});
+ assert(removed.ok,'could not remove preview test webhook');
  window.openVibelyNavigate('/agents?project_id=__all_projects__');
  await wait(()=>document.querySelectorAll('[data-agent-scope="project"]').length===2);
  for(const ownerName of ['Owner Alpha','Owner Beta']) {

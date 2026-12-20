@@ -30,37 +30,36 @@ func TaskAttachmentDownloadURL(id, projectID string) string {
 }
 
 templ AttachmentList(attachments []models.Attachment, projectID string, taskID string) {
- <div>
+ <div data-task-attachment-panel>
   <style>
-   #attachment-form .htmx-indicator { display:none; }
-   #attachment-form.htmx-request .htmx-indicator { display:inline; }
+   :is(#attachment-form,[id^=attachment-form--]) .htmx-indicator { display:none; }
+   :is(#attachment-form,[id^=attachment-form--]).htmx-request .htmx-indicator { display:inline; }
   </style>
   <div class="flex items-center justify-between mb-3" style="height:20px">
    <h3 class="text-sm font-semibold">Attachments</h3>
-   <button type="button" id="add-attachment-btn" class="btn btn-ghost btn-xs" aria-label="Add attachments" onclick="document.querySelector('#attachment-form input[type=file]').click()">+</button>
+   <span class="inspector-header-actions"><button type="button" id={ TaskPaneDOMID(ctx, taskID, "add-attachment-btn") } class="inspector-header-icon-btn" aria-label="Add attachments" onclick="this.closest('[data-task-attachment-panel]').querySelector('input[type=file]').click()">@InspectorPlusIcon()</button></span>
   </div>
-  <form method="post" id="attachment-form" hx-post={ TaskAttachmentUploadURL(taskID, projectID) } hx-target="#attachment-list" hx-swap="outerHTML" hx-encoding="multipart/form-data" hx-on::after-request="if(event.detail.successful)this.reset()">
+  <form method="post" id={ TaskPaneDOMID(ctx, taskID, "attachment-form") } hx-post={ TaskAttachmentUploadURL(taskID, projectID) } hx-target={ "#" + TaskPaneDOMID(ctx, taskID, "attachment-list") } hx-swap="outerHTML" hx-encoding="multipart/form-data" hx-on::after-request="if(event.detail.successful)this.reset()">
    <input type="file" name="files" multiple class="hidden" aria-label="Select attachments" onchange="this.form.requestSubmit()"/>
    <span class="htmx-indicator text-sm" role="status">Uploading…</span>
   </form>
-  <div data-task-files={ taskID } data-project-id={ projectID } hx-get={ TaskAttachmentUploadURL(taskID, projectID) } hx-trigger={ taskFilesTriggers(ctx, taskID, projectID) } hx-target="#attachment-list" hx-swap="outerHTML">
+  <div data-task-files={ taskID } data-project-id={ projectID } hx-get={ TaskAttachmentUploadURL(taskID, projectID) } hx-trigger={ taskFilesTriggers(ctx, taskID, projectID) } hx-target={ "#" + TaskPaneDOMID(ctx, taskID, "attachment-list") } hx-swap="outerHTML">
   if files, loaded := taskFilesSnapshot(ctx, taskID, projectID); loaded {
-   @TaskFilesList(attachments, projectID, [][]models.ChatAttachment{files.Messages}, files.Generated)
+   @TaskFilesList(attachments, projectID, [][]models.ChatAttachment{files.Messages}, files.Generated, taskID)
   } else {
-   @AttachmentListOnly(attachments, projectID)
+   @TaskFilesList(attachments, projectID, nil, nil, taskID)
   }
   </div>
  </div>
 }
 
-// VideoAttachmentThumbnail reserves its size before metadata arrives. Seeking a
-// small distance into the clip makes WebKit decode a frame without autoplay.
-// The play icon remains usable when the browser cannot decode the video.
+// Load on first view, then keep the thumbnail ready when a transcript refresh
+// moves the message. WebKit otherwise briefly blanks the lazy image.
 templ VideoAttachmentThumbnail(downloadURL string) {
  <span class="attachment-video-thumbnail" aria-hidden="true">
-  <video muted playsinline preload="metadata" src={ templ.SafeURL(FileURLMode(downloadURL, "raw") + "#t=0.1") }
-   onloadedmetadata="if(Number.isFinite(this.duration) && this.duration > 0) this.currentTime = Math.min(0.1, this.duration / 2)"
-   onloadeddata="this.style.opacity='1'" onerror="this.style.opacity='0'"></video>
+  <img loading="lazy" decoding="async" alt="" src={ templ.SafeURL(FileURLMode(downloadURL, "thumbnail")) }
+   onload="if (this.loading === 'lazy' && this.closest('.thread-video-attachment')) this.loading = 'eager'"
+   onerror="this.style.visibility='hidden'"/>
   <span class="attachment-video-play">▶</span>
  </span>
 }
@@ -144,14 +143,15 @@ templ AttachmentListOnly(attachments []models.Attachment, projectID string, mess
  @TaskFilesList(attachments, projectID, messageGroups, nil)
 }
 
-templ TaskFilesList(attachments []models.Attachment, projectID string, messageGroups [][]models.ChatAttachment, generated []models.GeneratedFile) {
-	<div id="attachment-list" class="attachment-grid" data-image-gallery-group="">
+templ TaskFilesList(attachments []models.Attachment, projectID string, messageGroups [][]models.ChatAttachment, generated []models.GeneratedFile, taskIDs ...string) {
+ {{ taskID := ""; if len(taskIDs)>0 { taskID=taskIDs[0] } }}
+	<div id={ TaskPaneDOMID(ctx, taskID, "attachment-list") } class="attachment-grid" data-image-gallery-group="">
  <style>
  .attachment-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
  .attachment-grid > p { grid-column:1 / -1; }
  .attachment-grid-tile { position:relative; min-width:0; aspect-ratio:1; border:1px solid color-mix(in srgb,currentColor 15%,transparent); border-radius:8px; overflow:hidden; background:color-mix(in srgb,currentColor 3%,transparent); }
  .attachment-grid .attachment-grid-open { cursor:pointer; display:flex; flex-direction:column; justify-content:space-between; gap:8px; width:100%; height:100%; padding:10px; min-width:0; text-align:left; }
- #attachment-list a.attachment-grid-open[data-image-gallery-item]:is(:has(> img), :has(> .attachment-video-thumbnail)) { position:absolute; inset:0; width:100%; padding:0; }
+ .attachment-grid a.attachment-grid-open[data-image-gallery-item]:is(:has(> img), :has(> .attachment-video-thumbnail)) { position:absolute; inset:0; width:100%; padding:0; }
  .attachment-grid-open > .attachment-video-thumbnail { width:100%; height:100%; border-radius:0; }
  .attachment-grid-open img { position:absolute; inset:0; display:block; width:100%; height:100%; object-fit:cover; }
  .attachment-grid-name { font-size:12px; line-height:1.35; overflow:hidden; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; }
@@ -167,7 +167,7 @@ templ TaskFilesList(attachments []models.Attachment, projectID string, messageGr
 		} else {
 			for _, att := range attachments {
 				if att.ExecutionID == "" {
-					@AttachmentGridTile(att.FileName, att.FileSize, att.MediaType, TaskAttachmentDownloadURL(att.ID, projectID), TaskAttachmentDeleteURL(att.ID, projectID), "#attachment-list")
+					@AttachmentGridTile(att.FileName, att.FileSize, att.MediaType, TaskAttachmentDownloadURL(att.ID, projectID), TaskAttachmentDeleteURL(att.ID, projectID), "#" + TaskPaneDOMID(ctx, taskID, "attachment-list"))
 				} else {
 					@AttachmentGridTile(att.FileName, att.FileSize, att.MediaType, TaskAttachmentDownloadURL(att.ID, projectID), "", "")
 				}

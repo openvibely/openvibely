@@ -539,14 +539,6 @@ func (h *Handler) handleChannels(c echo.Context) error {
 	}
 	setCardPageResponse(c, webhooksHasMore)
 
-	// Load compact agents for webhook agent selection in the current project.
-	var agentPickerOptions []persistence.AgentPickerOption
-	if h.agentRepo != nil && resolvedProjectID != "" {
-		agentPickerOptions, _ = h.agentRepo.ListPickerOptionsForProject(ctx, resolvedProjectID)
-	}
-
-	webhookAgents := map[string][]models.WebhookEndpointAgent{}
-
 	channelView := pages.ChannelsSettingsView{
 		TelegramToken:                token,
 		IsBotRunning:                 isBotRunning,
@@ -609,10 +601,27 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		WebhookEnabledFilter:         webhookEnabledFilter,
 		Sort:                         channelSort,
 		WebhooksHasMore:              webhooksHasMore,
-		AgentPickerOptions:           agentPickerOptions,
-		WebhookAgents:                webhookAgents,
 		ChannelTargets:               channelTargets,
 		SendMessageExplicitTargets:   sendMessageExplicitTargets,
+	}
+	if models.IsAggregateProject(resolvedProjectID) {
+		servers, _ := h.loadSavedServers(ctx)
+		bases := make(map[string]string, len(servers))
+		for _, server := range servers {
+			bases[server.ID] = server.URL
+		}
+		channelView.WebhookProjectURLs = make(map[string]string)
+		for _, project := range projects {
+			if id, remote := remoteid.ServerOf(project.ID); remote {
+				channelView.WebhookProjectURLs[project.ID] = bases[id]
+			}
+		}
+	}
+	for _, project := range projects {
+		if project.ID == resolvedProjectID {
+			channelView.CurrentProjectName = project.Name
+			break
+		}
 	}
 	// Members may manage their sender mappings, but never receive shared secrets.
 	if options := models.SenderOptions(ctx); (options.Authenticated || h.authEnabled()) && !options.Actor.IsOrgAdmin() {

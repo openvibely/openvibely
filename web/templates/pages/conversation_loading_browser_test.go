@@ -132,7 +132,7 @@ func TestBrowserFunctional_ConversationRendererLazyLoading(t *testing.T) {
 				component = Alerts(nil, project.ID, summaries, 1)
 			}
 		case "/alerts/lazy-alert/details":
-			component = AlertDetail(models.Alert{ID: "lazy-alert", Body: "**Alert first**\n\n```go\nvar answer = 42\n```"})
+			component = alertDetailForTest(models.Alert{ID: "lazy-alert", Body: "**Alert first**\n\n```go\nvar answer = 42\n```"})
 		default:
 			w.WriteHeader(204)
 			return
@@ -233,7 +233,17 @@ func TestBrowserFunctional_ConversationRendererLazyLoading(t *testing.T) {
 					}
 					b.evaluate(`window.openVibelyNavigate('/providers');'navigating'`)
 					b.waitFor("providers navigation", "location.pathname", "/providers")
-					b.evaluate(`history.back();'back'`)
+					// A cached transcript is visible before its HTMX refresh completes.
+					// Await that response before closing Chrome and its server connection.
+					b.evaluateAwait(`new Promise(resolve=>{
+ const complete=event=>{
+  if(event.detail.target?.id!=='main-content')return;
+  document.removeEventListener('htmx:afterRequest',complete);
+  resolve('history refreshed');
+ };
+ document.addEventListener('htmx:afterRequest',complete);
+ history.back();
+})`)
 					b.waitFor("history Markdown", `document.querySelector('.chat-stream-content strong')?.textContent||''`, "Rendered first")
 					b.waitFor("history copy control", `String(!!document.querySelector('.chat-stream-content .code-copy-btn'))`, "true")
 				}

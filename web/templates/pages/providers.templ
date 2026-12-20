@@ -61,7 +61,7 @@ templ ProvidersPage(projects []models.Project, currentProjectID string, connecti
 }
 
 templ ProvidersContent(connections []models.ProviderConnection, options ...bool) {
-	<div id="providers-container" data-hosted={ fmt.Sprint(len(options) > 0 && options[0]) } data-desktop={ fmt.Sprint(len(options) > 1 && options[1]) } hx-history="false">
+	<div id="providers-container" data-provider-settings-root data-hosted={ fmt.Sprint(len(options) > 0 && options[0]) } data-desktop={ fmt.Sprint(len(options) > 1 && options[1]) } hx-history="false">
 		@layout.PageTitle("Providers")
 		<div data-page-header class="flex items-center justify-between mb-6">
 			<h2 class="text-2xl font-bold">Providers</h2>
@@ -78,12 +78,12 @@ templ ProvidersContent(connections []models.ProviderConnection, options ...bool)
 						<div class="absolute top-4 right-4" onclick="event.stopPropagation()">
 							@components.CardActionDropdown(components.CardActionDropdownConfig{Label: "More actions for " + p.Name}) {
 								<li><button type="button" data-provider-id={ p.ID } onclick="window.ovProviderEdit(this.dataset.providerId)">Edit</button></li>
-								<li><form method="post" action={ templ.SafeURL("/providers/" + p.ID + "/refresh") }><button type="submit" class="ov-menu-option w-full">Refresh models</button></form></li>
+								<li><form method="post" action={ templ.SafeURL("/providers/" + p.ID + "/refresh") } onsubmit="window.ovProviderAction(event)"><button type="submit" class="ov-menu-option w-full">Refresh models</button></form></li>
 								if p.AuthMethod==models.AuthMethodOAuth {
-									<li><button type="button" data-provider-id={ p.ID } onclick="window.ovProviderEdit(this.dataset.providerId, true)">Reconnect</button></li>
+									<li><button type="button" data-provider-id={ p.ID } onclick="window.ovProviderReconnect(this)">Reconnect</button></li>
 								}
-if p.PresetSlug=="openvibely" && p.AuthMethod==models.AuthMethodOAuth && !p.Guest {
- <li><form method="post" action={ templ.SafeURL("/models/" + p.ConfigID + "/oauth/disconnect") }><button type="submit" class="ov-menu-option w-full">Sign out of OV</button></form></li>
+if p.AuthMethod==models.AuthMethodOAuth && !p.Guest && !p.NeedsReauth && (p.Provider==models.ProviderOpenAI || p.Provider==models.ProviderAnthropic || p.Provider==models.ProviderGemini || (p.Provider==models.ProviderOpenAICompatible && p.PresetSlug=="openvibely")) {
+ <li><form method="post" action={ templ.SafeURL("/models/" + p.ConfigID + "/oauth/disconnect") } onsubmit="window.ovProviderAction(event)"><button type="submit" class="ov-menu-option w-full">Sign out</button></form></li>
 }
 if !p.Builtin {
 								<li><button type="button" class="text-error" data-provider-id={ p.ID } onclick="document.getElementById('provider-remove-'+this.dataset.providerId).showModal()">Remove</button></li>
@@ -100,13 +100,18 @@ if !p.Builtin {
 								</button>
 							</h3>
 							<p class="text-sm opacity-60 mt-1">{ providerConnectionLabel(p) }</p>
-							<div class="flex flex-wrap gap-2 mt-2">
+							<div class="flex flex-wrap gap-2 mt-2" data-provider-badges>
+                                if !p.Guest && p.AccountIdentity != "" {
+                                    <span class="badge badge-outline badge-sm max-w-full" title={ p.AccountIdentity } data-provider-account-identity><span class="truncate">{ p.AccountIdentity }</span></span>
+                                }
 								if p.Guest {
  <span class="badge badge-outline badge-sm">Free guest</span>
  } else {
  <span class="badge badge-outline badge-sm">{ string(p.AuthMethod) }</span>
  }<span class="badge badge-outline badge-sm">{ fmt.Sprintf("%d available models",visibleProviderModels(p)) }</span>
-								if p.LastError!="" {
+								if p.NeedsReauth {
+                                    <span class="badge badge-warning badge-sm">Reconnect required</span>
+                                } else if p.LastError!="" {
 									<span class="text-sm opacity-70" role="status">{ p.LastError }</span>
 								} else if p.CatalogSource=="live" {
 									<span class="badge badge-success badge-sm">Connected</span>
@@ -155,14 +160,11 @@ if !p.Builtin {
 			</div>
 			<form method="dialog" class="modal-backdrop"><button>Close</button></form>
 		</dialog>
-		<template id="provider-select-template">
- <div data-searchable-selector data-searchable-selector-local data-searchable-selector-match-width data-searchable-selector-left-anchor data-searchable-selector-kind="option">
- <button type="button" class="select select-bordered w-full text-left" data-searchable-selector-trigger aria-haspopup="dialog" aria-expanded="false"><span data-searchable-selector-current-label></span></button>
- @templates.SearchableSelector(templates.SearchableSelectorConfig{ID:"provider-option", Kind:"option", Local:true}) {}
- </div></template>
+		@ProviderSelectTemplate()
  @components.SecretInputVisibilityScript()
 		@ProviderModalStyle()
 		<script src={ static.URL("model-provider-icons.js") }></script>
+		@layout.ProviderReconnectScript()
 		@templ.Raw("<script>" + providerSettingsJS + "</script>")
 	</div>
 }
@@ -264,4 +266,24 @@ templ ProviderModalStyle() {
  .provider-settings-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;align-items:start;}
  @media(max-width:640px){.provider-settings-grid{grid-template-columns:1fr;}}
  </style>
+}
+
+// ProviderReconnectContent mounts only the editor, without replacing the current page.
+templ ProviderReconnectContent(p models.ProviderConnection, projectID string, desktop bool) {
+ <div data-provider-settings-root data-provider-modal-host data-project-id={ projectID } data-desktop={ fmt.Sprint(desktop) }>
+  @ProviderEditModal(p)
+  @ProviderSelectTemplate()
+  @components.SecretInputVisibilityScript()
+  @ProviderModalStyle()
+  @layout.ProviderReconnectScript()
+		@templ.Raw("<script>" + providerSettingsJS + "</script>")
+ </div>
+}
+
+templ ProviderSelectTemplate() {
+		<template id="provider-select-template">
+ <div data-searchable-selector data-searchable-selector-local data-searchable-selector-match-width data-searchable-selector-left-anchor data-searchable-selector-kind="option">
+ <button type="button" class="select select-bordered w-full text-left" data-searchable-selector-trigger aria-haspopup="dialog" aria-expanded="false"><span data-searchable-selector-current-label></span></button>
+ @templates.SearchableSelector(templates.SearchableSelectorConfig{ID:"provider-option", Kind:"option", Local:true}) {}
+ </div></template>
 }

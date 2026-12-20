@@ -91,3 +91,12 @@ func TestDocxStartOverrideListMarkers(t *testing.T) {
 	got := docxListMarkersFor(t, numbering, []string{"0", "1", "0", "1"})
 	checkDocxMarkers(t, got, []string{"3.", "3.1.", "4.", "4.1."})
 }
+
+func TestDocxZeroLevelRestartKeepsChildNumbering(t *testing.T) {
+	numbering := `<numbering><abstractNum abstractNumId="0">` +
+		`<lvl ilvl="0"><numFmt val="decimal"/><lvlText val="%1."/></lvl>` +
+		`<lvl ilvl="1"><numFmt val="decimal"/><lvlRestart val="0"/><lvlText val="%1.%2."/></lvl>` +
+		`</abstractNum><num numId="1"><abstractNumId val="0"/></num></numbering>`
+	got := docxListMarkersFor(t, numbering, []string{"0", "1", "1", "0", "1"})
+	checkDocxMarkers(t, got, []string{"1.", "1.1.", "1.2.", "2.", "2.3."})
+}

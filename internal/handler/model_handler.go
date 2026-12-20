@@ -1276,7 +1276,9 @@ func (h *Handler) DisconnectModelOAuthConnection(c echo.Context) error {
 	if cfg.OAuthConnectionID == "" || cfg.AuthMethod != models.AuthMethodOAuth || !cfg.SupportsSharedOAuth() {
 		return echo.NewHTTPError(http.StatusBadRequest, "model does not use a shared OAuth account")
 	}
+	applog.Infof("[provider-oauth] disconnect requested config=%s connection=%s revision=%d", cfg.ID, cfg.OAuthConnectionID, cfg.OAuthConfigRevision)
 	disconnected, err := h.disconnectAccount(c.Request().Context(), cfg)
+	applog.Infof("[provider-oauth] disconnect finished config=%s connection=%s applied=%t failed=%t", cfg.ID, cfg.OAuthConnectionID, disconnected, err != nil)
 	if err != nil {
 		return err
 	}
@@ -1284,40 +1286,9 @@ func (h *Handler) DisconnectModelOAuthConnection(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusConflict, "OAuth account changed; reload and try again")
 	}
 	h.syncAccountUsage()
-	if isHTMX(c) {
-		return h.renderRefreshedModels(c)
+	if strings.Contains(c.Request().Header.Get("Accept"), "application/json") {
+		return c.JSON(http.StatusOK, map[string]bool{"saved": true})
 	}
-	return c.Redirect(http.StatusSeeOther, "/models")
-}
-
-func (h *Handler) SetDefaultModel(c echo.Context) error {
-
-	id := c.Param("id")
-	applog.Infof("[handler] SetDefaultModel id=%s", id)
-
-	agent, err := h.llmConfigRepo.GetByID(c.Request().Context(), id)
-	if err != nil {
-		applog.Infof("[handler] SetDefaultModel fetch error: %v", err)
-		return err
-	}
-	if agent == nil {
-		applog.Infof("[handler] SetDefaultModel not found id=%s", id)
-		return echo.NewHTTPError(http.StatusNotFound, "agent not found")
-	}
-	if !agent.SupportedForConnection() {
-		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("%s model %q is no longer supported; select a supported model", agent.Provider, agent.Model))
-	}
-
-	if err := h.llmConfigRepo.SetDefault(c.Request().Context(), agent.ID); err != nil {
-		applog.Infof("[handler] SetDefaultModel update error: %v", err)
-		return err
-	}
-	applog.Infof("[handler] SetDefaultModel success id=%s", id)
-	if h.workerSvc != nil {
-		h.workerSvc.DispatchNext()
-	}
-
-	// Return updated agents list for HTMX
 	if isHTMX(c) {
 		return h.renderRefreshedModels(c)
 	}
@@ -1410,6 +1381,7 @@ func (h *Handler) DeleteModel(c echo.Context) error {
 	}
 
 	h.syncAccountUsage()
+	h.broadcastProviderCatalog()
 	if h.workerSvc != nil {
 		h.workerSvc.DispatchNext()
 	}
@@ -1768,6 +1740,7 @@ func (h *Handler) refreshCustomCompatibleOAuth(ctx context.Context, agent *model
 				return llmcustomauth.TokenSet{}, fmt.Errorf("custom model configuration not found")
 			}
 			if strings.TrimSpace(current.OAuthRefreshToken) == "" {
+				applog.Infof("[provider-oauth] refresh unavailable config=%s connection=%s revision=%d reason=missing_refresh_token", current.ID, current.OAuthConnectionID, current.OAuthConfigRevision)
 				return llmcustomauth.TokenSet{}, fmt.Errorf("custom OAuth token cannot be refreshed")
 			}
 			if tokenUsed != "" && current.OAuthAccessToken != "" && current.OAuthAccessToken != tokenUsed {
@@ -1780,9 +1753,7 @@ func (h *Handler) refreshCustomCompatibleOAuth(ctx context.Context, agent *model
 				return llmcustomauth.TokenSet{}, parseErr
 			}
 			safeClient := llmcustomauth.NewHTTPClient(client.Timeout, cfg.AllowPrivateEndpoints)
-			refreshed, refreshErr := llmcustomauth.Refresh(ctx, safeClient, cfg, current.OAuthRefreshToken, llmcustomauth.RefreshOptions{
-				ClientID: current.OAuthClientID, ClientSecret: current.OAuthClientSecret,
-			})
+			refreshed, refreshErr := llmcustomauth.RefreshForConfig(ctx, safeClient, cfg, *current, "handler")
 			if refreshErr != nil {
 				return llmcustomauth.TokenSet{}, llmcustomauth.PersistRefreshFailure(ctx, h.llmConfigRepo, *current, refreshErr)
 			}
@@ -1793,6 +1764,7 @@ func (h *Handler) refreshCustomCompatibleOAuth(ctx context.Context, agent *model
 			} else {
 				updated, persistErr = h.llmConfigRepo.UpdateCustomOAuthTokensIfRevision(ctx, current.ID, current.OAuthConfigRevision, refreshed.AccessToken, refreshed.RefreshToken, refreshed.ExpiresAt)
 			}
+			applog.Infof("[provider-oauth] persist refresh source=handler config=%s connection=%s revision=%d applied=%t persistence_failed=%t", current.ID, current.OAuthConnectionID, current.OAuthConfigRevision, updated, persistErr != nil)
 			if persistErr != nil {
 				return llmcustomauth.TokenSet{}, persistErr
 			}
@@ -1812,6 +1784,9 @@ func (h *Handler) refreshCustomCompatibleOAuth(ctx context.Context, agent *model
 		return err
 	}
 	if err := h.saveManagedAccountID(ctx, agent, tokens.AccountID); err != nil {
+		return err
+	}
+	if err := h.saveManagedAccountEmail(ctx, agent, tokens.AccountEmail); err != nil {
 		return err
 	}
 	agent.OAuthAccessToken = tokens.AccessToken
@@ -2096,6 +2071,7 @@ func (h *Handler) deleteModels(ctx context.Context, ids []string, checkOnly bool
 	if err := h.llmConfigRepo.DeleteBulk(ctx, ids); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}
+	h.broadcastProviderCatalog()
 	if h.workerSvc != nil {
 		h.workerSvc.DispatchNext()
 	}

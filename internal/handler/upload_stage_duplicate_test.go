@@ -52,9 +52,20 @@ func TestRemoteUploadDuplicateNames(t *testing.T) {
 	staged, err := h.stageUploads(context.Background(), "", remoteid.ID(sid, project.ID), files)
 	require.NoError(t, err)
 	require.Equal(t, []string{"notes.txt", "notes-1.txt", "notes-1-1.txt"}, []string{staged[0].Name, staged[1].Name, staged[2].Name})
-	result, err := actPendingUpload(h, context.Background(), pendingUploadArgs{ProjectID: remoteid.ID(sid, project.ID), SessionID: generateSessionID(), Files: staged})
+	id := generateSessionID()
+	args := pendingUploadArgs{ProjectID: remoteid.ID(sid, project.ID), SessionID: id, UploadID: id, Files: staged}
+	result, err := actPendingUpload(h, context.Background(), args)
 	require.NoError(t, err)
 	require.Len(t, result.Attachments, 3)
+	// Retry with freshly staged files after losing the full batch's response.
+	args.Files, err = h.stageUploads(context.Background(), "", args.ProjectID, files)
+	require.NoError(t, err)
+	again, err := actPendingUpload(h, context.Background(), args)
+	require.NoError(t, err)
+	require.Equal(t, result, again)
+	manifest, err := actPendingManifest(h, context.Background(), result.SessionID)
+	require.NoError(t, err)
+	require.Len(t, manifest, 3)
 	for i, file := range result.Attachments {
 		require.Equal(t, staged[i].Name, file.Filename)
 		var chunk fileChunk

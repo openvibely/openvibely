@@ -534,7 +534,7 @@
     }
     window.initPromptNavigation = function (root = document) {
         views.forEach((view, messages) => {
-            if (!messages.isConnected || !view.isMounted()) { view.destroy(); views.delete(messages); }
+            if (!messages.isConnected || messages.closest('[data-retained-thread]') || !view.isMounted()) { view.destroy(); views.delete(messages); }
         });
         const nodes = root.matches?.('[data-chat-transcript]') ? [root] : root.querySelectorAll('[data-chat-transcript]');
         nodes.forEach(messages => {

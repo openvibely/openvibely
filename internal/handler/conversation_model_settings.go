@@ -8,6 +8,8 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
 
@@ -19,12 +21,29 @@ type conversationModelPreferences struct {
 	AgentID   string                               `json:"agent_id"`
 	Overrides map[string]conversationModelOverride `json:"overrides"`
 }
+
+func previousTaskModel(c echo.Context) *models.TaskModelSnapshot {
+	id := c.FormValue("previous_agent_id")
+	if id == "" {
+		return nil
+	}
+	if id == "auto" {
+		id = ""
+	}
+	return &models.TaskModelSnapshot{AgentID: id, Effort: c.FormValue("previous_effort"), ServiceTier: c.FormValue("previous_tier")}
+}
+
 type conversationModelRequest struct {
-	AgentID    string                               `json:"agent_id" form:"agent_id"`
-	Effort     string                               `json:"reasoning_effort" form:"reasoning_effort"`
-	Tier       string                               `json:"service_tier" form:"service_tier"`
-	ImportOnly bool                                 `json:"import_only" form:"import_only"`
-	Overrides  map[string]conversationModelOverride `json:"overrides"`
+	Previous         *models.TaskModelSnapshot            `json:"previous,omitempty" form:"-"`
+	RememberEffort   bool                                 `json:"remember_effort" form:"remember_effort"`
+	RememberedEffort *string                              `json:"remembered_effort" form:"remembered_effort"`
+	RememberModel    bool                                 `json:"remember_model" form:"remember_model"`
+	RememberTier     bool                                 `json:"remember_tier" form:"remember_tier"`
+	AgentID          string                               `json:"agent_id" form:"agent_id"`
+	Effort           string                               `json:"reasoning_effort" form:"reasoning_effort"`
+	Tier             string                               `json:"service_tier" form:"service_tier"`
+	ImportOnly       bool                                 `json:"import_only" form:"import_only"`
+	Overrides        map[string]conversationModelOverride `json:"overrides"`
 }
 
 // ConversationModelSettings serves browser Chat and task pickers. Project scope
@@ -45,7 +64,20 @@ func (h *Handler) ConversationModelSettings(c echo.Context) error {
 	} else {
 		req.AgentID = c.QueryParam("agent_id")
 	}
-	result, err := actConversationModel(h, ctx, conversationModelArgs{ProjectID: projectID, TaskID: taskID, Write: c.Request().Method == http.MethodPost, Request: req})
+	req.Previous = previousTaskModel(c)
+	server, _ := remoteid.ServerOf(taskID)
+	if req.remembers() {
+		owner, _ := remoteid.ServerOf(req.AgentID)
+		projectServer, _ := remoteid.ServerOf(projectID)
+		if taskID == "" || server != projectServer || (req.AgentID != "default" && req.AgentID != "auto" && owner != server) {
+			return echo.NewHTTPError(http.StatusBadRequest, "task and model must belong to the selected server")
+		}
+		if err := h.checkPreferenceOwner(c, true); err != nil {
+			return err
+		}
+	}
+	args := conversationModelArgs{ProjectID: projectID, TaskID: taskID, Write: c.Request().Method == http.MethodPost, Request: req}
+	result, err := h.conversationModel(ctx, args)
 	if err != nil {
 		return err
 	}
@@ -55,12 +87,35 @@ func (h *Handler) ConversationModelSettings(c echo.Context) error {
 	return c.JSON(http.StatusOK, result)
 }
 
+func (h *Handler) conversationModel(ctx context.Context, args conversationModelArgs) (conversationModelResult, error) {
+	server, remoteTask := remoteid.ServerOf(args.TaskID)
+	req := args.Request
+	// The remote action owns the task, while this hub owns the user's picker defaults.
+	if remoteTask {
+		args.Request.RememberModel, args.Request.RememberTier, args.Request.RememberEffort = false, false, false
+	}
+	result, err := actConversationModel(h, ctx, args)
+	if err != nil {
+		return result, err
+	}
+	if remoteTask && result.NoContent && req.remembers() && req.Previous == nil {
+		if err := h.settingsRepo.SetMany(ctx, req.taskPreferences(server, result.AgentID, result.Model)); err != nil {
+			return result, err
+		}
+	}
+	if result.NoContent && req.remembers() {
+		h.taskPreferences.notify(persistence.PreferenceUser(ctx), server)
+	}
+	return result, nil
+}
+
 type conversationModelArgs struct {
 	ProjectID, TaskID string
 	Write             bool
 	Request           conversationModelRequest
 }
 type conversationModelResult struct {
+	Model     string `json:"model,omitempty"`
 	AgentID   string `json:"agent_id"`
 	Effort    string `json:"reasoning_effort"`
 	Tier      string `json:"service_tier"`
@@ -177,21 +232,14 @@ var actConversationModel = defineAction("conversation.model", func(h *Handler, c
 			return conversationModelResult{}, statusErr(http.StatusBadRequest, "automatic selection has no model overrides")
 		}
 		if task != nil {
-			if agent != nil {
-				if err := h.taskRepo.SetModelOverrides(ctx, task.ID, *agent, &req.Effort, &req.Tier); err != nil {
-					return conversationModelResult{}, err
-				}
-				if task.AgentID == nil || *task.AgentID != agent.ID {
-					if err := h.taskRepo.UpdateAgentID(ctx, task.ID, agent.ID); err != nil {
-						return conversationModelResult{}, err
-					}
-				}
-			} else if task.SwarmRole == models.SwarmRoleParent {
-				if err := h.taskRepo.UpdateAgentID(ctx, task.ID, ""); err != nil {
-					return conversationModelResult{}, err
-				}
+			if req.RememberedEffort != nil && *req.RememberedEffort != "" && (agent == nil || !models.ValidConversationEffort(*agent, *req.RememberedEffort)) {
+				return conversationModelResult{}, statusErr(http.StatusBadRequest, "unsupported remembered effort")
 			}
-			return conversationModelResult{NoContent: true}, nil
+			result := conversationModelResult{NoContent: true}
+			if agent != nil {
+				result.AgentID, result.Model = agent.ID, agent.Model
+			}
+			return result, h.saveConversationTaskModel(ctx, task, agent, req)
 		}
 		if req.ImportOnly {
 			for key, value := range req.Overrides {

@@ -1245,6 +1245,20 @@ func TestHandler_OAuthInitiate(t *testing.T) {
 		location := rec.Header().Get("Location")
 		require.Contains(t, location, "redirect_uri=http%3A%2F%2Flocalhost%3A53692%2Fcallback")
 		require.NotContains(t, location, "redirect_uri=https%3A%2F%2Fdubee.org%2Fcallback")
+
+		req = httptest.NewRequest(http.MethodGet, "/models/"+model.ID+"/oauth/initiate", nil)
+		req.Header.Set("Accept", "application/json")
+		rec = httptest.NewRecorder()
+		c = e.NewContext(req, rec)
+		c.SetParamNames("id")
+		c.SetParamValues(model.ID)
+		require.NoError(t, h.OAuthInitiate(c))
+		require.Equal(t, http.StatusOK, rec.Code)
+		var flow struct {
+			Manual bool `json:"manual_callback"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &flow))
+		require.True(t, flow.Manual, "direct reconnect must expose manual callback mode")
 	})
 
 	t.Run("uses explicit anthropic hosted oauth client in APP_BASE_URL mode", func(t *testing.T) {

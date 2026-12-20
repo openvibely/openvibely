@@ -40,7 +40,7 @@
   return node;
  };
  function projectID(root) {
-  return root?.closest('#chat-page-root, #task-detail-content, #task-thread-view')?.dataset.projectId || document.getElementById('project-selector')?.value || new URLSearchParams(location.search).get('project_id') || '';
+  return root?.closest('#chat-page-root, #task-detail-content, #task-thread-view, [data-task-pane][data-project-id], [data-task-thread-view][data-project-id]')?.dataset.projectId || document.getElementById('project-selector')?.value || new URLSearchParams(location.search).get('project_id') || '';
  }
  async function request(url, body) {
   const response = await fetch(url, body === undefined ? {} : {method:'POST',headers:{'Content-Type':'application/json','X-OpenVibely-UI':'chat-input-answer'},body:JSON.stringify(body)});
@@ -99,8 +99,17 @@
    project_id:card.dataset.projectId || projectID(card),answers
   });
  };
+ const scrolledCards=new WeakSet();
  function initDetails() {
   document.querySelectorAll('[data-chat-input-installation]').forEach(card=>{
+   // Server-rendered cards and cached clones skip the execution fetch.
+   if(card.parentElement?.hasAttribute('data-skill-approvals-loaded')){
+    if(!card._chatInputInitialized)window.initChatInputRequestCards?.(card.parentElement);
+    if(location.hash==='#'+card.id && !scrolledCards.has(card)){
+     scrolledCards.add(card);
+     window.openVibelyScrollIntoPanel?.(card,{block:'center'});
+    }
+   }
    if(!card.dataset.chatInputInstallation || card.dataset.installationDetailsLoaded)return;
    try { window.renderSkillDependencyDetails(card.querySelector('[data-skill-dependency-details]'),JSON.parse(card.dataset.chatInputInstallation));card.dataset.installationDetailsLoaded='true'; } catch(_) {}
   });
@@ -126,28 +135,61 @@
   if(!option?.closest('[data-chat-input-installation]')?.dataset.chatInputInstallation || !['Enter',' '].includes(event.key))return;
   event.preventDefault();event.stopImmediatePropagation();option.click();
  },true);
+ const applied = new WeakMap();
+ function reconcile(root,html) {
+  const fragment=document.createElement('template');fragment.innerHTML=html;
+  const incoming=new Map(Array.from(fragment.content.querySelectorAll('[data-chat-input-request-id]'),card=>[card.id,card]));
+  // Preserve drafts and focus for unchanged cards, scoped to this pane.
+  root.querySelectorAll('[data-chat-input-request-id]').forEach(card=>{if(!incoming.delete(card.id))card.remove();});
+  incoming.forEach(card=>root.append(card));
+  initDetails();
+  window.initChatInputRequestCards?.(root);
+ }
  async function load(root,force) {
   // Chat already restores and refreshes these cards through its question flow.
   if(root.closest('#chat-page-root'))return;
   const project=projectID(root),exec=root.dataset.execId;
-  if(!project || !exec || (!force && root.dataset.skillApprovalsLoaded===project))return;
+  if(!project || !exec)return;
+  const owner=window.openVibelyThreadCache?.inputState?.(root,project,exec);
+  // A fresh stream snapshot supersedes page HTML and any earlier fallback read.
+  // Once the stream ends, legacy events can still resolve recoverable approvals.
+  const streaming=owner?.stream && owner.stream.readyState!==2;
+  if(!streaming && owner?.inputs && (force || /^(completed|failed|cancelled)$/.test(root.dataset.execStatus)))delete owner.inputs;
+  if(owner?.inputs?.unavailable){
+   if(applied.get(root)!==owner.inputs){applied.set(root,owner.inputs);force=true;}
+  }else if(owner?.inputs){
+   if(applied.get(root)!==owner.inputs){
+    applied.set(root,owner.inputs);
+    root.dataset.skillApprovalsLoaded=project;
+    if(root.dataset.skillApprovalsGeneration)root.dataset.skillApprovalsGeneration=String(Number(root.dataset.skillApprovalsGeneration)+1);
+    reconcile(root,owner.inputs.html);
+   }
+   return;
+  }else if(streaming && owner.stream.command?.inputs && window.openVibelyLive?.executionInputs && !/^r-[a-f0-9]{16}-/.test(project)){
+   // A local subscription already has an initial snapshot on the way. Older
+   // remote servers may still need the legacy notification path.
+   return;
+  }
+  if(!force && root.dataset.skillApprovalsLoaded===project)return;
   root.dataset.skillApprovalsLoaded=project;
   const generation=(Number(root.dataset.skillApprovalsGeneration)||0)+1;root.dataset.skillApprovalsGeneration=String(generation);
   const revision=window._chatInputRevision || 0;
   try {
-   const response=await fetch('/chat/input-requests?project_id='+encodeURIComponent(project)+'&execution_id='+encodeURIComponent(exec));
-   if(!response.ok)throw new Error('Unable to load questions');
-   const html=await response.text();
+   const thread=root.closest('#task-thread-view, [data-task-thread-view]');
+   const live=window.openVibelyLive;
+   let html;
+   if(thread && (thread.dataset.threadInstanceId ? live?.chatSnapshots : live?.taskQuestions)){
+    const snapshot=await live.taskSnapshot(thread,'questions',{exec_id:exec});
+    html=snapshot.html || '';
+   }else{
+    const response=await fetch('/chat/input-requests?project_id='+encodeURIComponent(project)+'&execution_id='+encodeURIComponent(exec));
+    if(!response.ok)throw new Error('Unable to load questions');
+    html=await response.text();
+   }
    if(!root.isConnected || projectID(root)!==project || Number(root.dataset.skillApprovalsGeneration)!==generation)return;
    if(revision!==(window._chatInputRevision || 0)){load(root,true);return;}
-   const fragment=document.createElement('template');fragment.innerHTML=html;
-   const incoming=new Set(Array.from(fragment.content.querySelectorAll('[data-chat-input-request-id]'),card=>card.id));
-   root.querySelectorAll('[data-chat-input-request-id]').forEach(card=>{if(!incoming.has(card.id))card.remove();});
-   fragment.content.querySelectorAll('[data-chat-input-request-id]').forEach(card=>{if(!document.getElementById(card.id))root.append(card);});
-   initDetails();
-   window.initChatInputRequestCards?.(root);
-   if(location.hash.startsWith('#chat-input-request-'))window.openVibelyScrollIntoPanel(document.getElementById(location.hash.slice(1)), {block:'center'});
-  } catch(_){delete root.dataset.skillApprovalsLoaded;}
+   reconcile(root,html);
+  } catch(_){if(Number(root.dataset.skillApprovalsGeneration)===generation)delete root.dataset.skillApprovalsLoaded;}
  }
  const scan=()=>{initDetails();document.querySelectorAll('[data-execution-pair][data-exec-id]').forEach(root=>load(root,false));};
  document.addEventListener('DOMContentLoaded',scan);document.addEventListener('htmx:afterSwap',scan);
@@ -157,19 +199,30 @@
  });
  let scheduled=false;
  new MutationObserver(()=>{if(scheduled)return;scheduled=true;requestAnimationFrame(()=>{scheduled=false;scan();});}).observe(document.documentElement,{childList:true,subtree:true});
+ function refreshExecution(exec,project,force) {
+  if(!exec)return;
+  document.querySelectorAll('[data-execution-pair][data-exec-id="'+CSS.escape(exec)+'"]').forEach(root=>{
+   if(!project || projectID(root)===project)load(root,force);
+  });
+ }
+ window.addEventListener('execution-input-snapshot',event=>refreshExecution(event.detail.id,event.detail.project,false));
+ // Active turns stay mounted across reconnects, so the normal scan skips them.
+ window.addEventListener('sse-live-connected',event=>{
+  if(!event.detail?.reconnected)return;
+  document.querySelectorAll(':is(#task-thread-view,[data-task-thread-view]) [data-execution-pair][data-exec-id]').forEach(root=>{
+   if(root.dataset.execStatus==='running' || root.dataset.execStatus==='queued' || root.querySelector('[data-chat-input-request-id]'))load(root,true);
+  });
+ });
  // Ordinary agent questions use the same execution-scoped loader as approvals.
  window.addEventListener('sse-chat-live-event',event=>{
   const update=event.detail;
   if(!['chat_user_input_requested','chat_user_input_resolved'].includes(update?.type))return;
   const exec=update.exec_id || update.input_request?.exec_id;
-  if(!exec)return;
-  const root=document.querySelector('[data-execution-pair][data-exec-id="'+CSS.escape(exec)+'"]');
-  if(root && (!update.project_id || projectID(root)===update.project_id))load(root,true);
+  refreshExecution(exec,update.project_id,true);
  });
  window.addEventListener('sse-task-event',event=>{
   const update=event.detail;if(update?.type!=='skill_dependency_approval')return;
-  const root=document.querySelector('[data-execution-pair][data-exec-id="'+CSS.escape(update.exec_id)+'"]');
-  if(root)load(root,true);
+  refreshExecution(update.exec_id,update.project_id,true);
   if(update.status==='pending')window.showToast?.('Skill needs dependency installation','Waiting for answer',null,{toastKey:'skill-approval-'+update.pending_input_id,clickURL:'/chat/input-requests/'+encodeURIComponent(update.pending_input_id)+'/open?project_id='+encodeURIComponent(update.project_id)});
  });
  scan();

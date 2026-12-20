@@ -12,13 +12,13 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
-const providerConnectionColumns = `p.id,p.name,p.config_id,a.provider,a.auth_method,a.preset_slug,(a.oauth_scopes='openvibely:guest'),p.catalog_json,p.catalog_source,p.fetched_at,p.last_error,p.created_at,(p.id=COALESCE((SELECT value FROM app_settings WHERE key='builtin_openvibely_provider'),''))`
+const providerConnectionColumns = `p.id,p.name,p.config_id,a.provider,a.auth_method,a.preset_slug,(a.oauth_scopes='openvibely:guest'),p.catalog_json,p.catalog_source,p.fetched_at,p.last_error,p.created_at,(p.id=COALESCE((SELECT value FROM app_settings WHERE key='builtin_openvibely_provider'),'')),CASE WHEN a.auth_method='oauth' AND a.oauth_scopes!='openvibely:guest' THEN COALESCE((SELECT TRIM(c.oauth_provider_display_name) FROM oauth_connections c WHERE c.id=a.oauth_connection_id),'') ELSE '' END,(a.auth_method='oauth' AND CASE WHEN COALESCE(a.oauth_connection_id,'')!='' THEN COALESCE((SELECT c.oauth_needs_reauth FROM oauth_connections c WHERE c.id=a.oauth_connection_id),1) ELSE a.oauth_needs_reauth END)`
 
 func scanProviderConnection(row interface{ Scan(...any) error }) (*models.ProviderConnection, error) {
 	var p models.ProviderConnection
 	var raw string
 	var fetched sql.NullTime
-	if err := row.Scan(&p.ID, &p.Name, &p.ConfigID, &p.Provider, &p.AuthMethod, &p.PresetSlug, &p.Guest, &raw, &p.CatalogSource, &fetched, &p.LastError, &p.CreatedAt, &p.Builtin); err != nil {
+	if err := row.Scan(&p.ID, &p.Name, &p.ConfigID, &p.Provider, &p.AuthMethod, &p.PresetSlug, &p.Guest, &raw, &p.CatalogSource, &fetched, &p.LastError, &p.CreatedAt, &p.Builtin, &p.AccountIdentity, &p.NeedsReauth); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal([]byte(raw), &p.Catalog); err != nil {
@@ -52,10 +52,11 @@ func (r *LLMConfigRepo) GetProviderConnection(ctx context.Context, id string) (*
 	}
 	return p, err
 }
-func (r *LLMConfigRepo) AttachProviderConnection(ctx context.Context, configID, name string) (*models.ProviderConnection, error) {
-	name = strings.TrimSpace(name)
-	if name == "" || len(name) > 160 {
-		return nil, fmt.Errorf("provider name must contain 1–160 characters")
+
+// CreateProviderConnection saves the credential owner and its card under one writer lock.
+func (r *LLMConfigRepo) CreateProviderConnection(ctx context.Context, cfg *models.LLMConfig, name string) (*models.ProviderConnection, error) {
+	if err := validateLLMConfigModel(cfg); err != nil {
+		return nil, err
 	}
 	tx, cleanup, err := beginImmediateTx(ctx, r.db)
 	if err != nil {
@@ -65,42 +66,76 @@ func (r *LLMConfigRepo) AttachProviderConnection(ctx context.Context, configID, 
 	if err := requireCredentialActor(ctx, tx); err != nil {
 		return nil, err
 	}
-	var existing, oauth string
-	if err = tx.QueryRowContext(ctx, `SELECT provider_connection_id,COALESCE(oauth_connection_id,'') FROM agent_configs WHERE id=?`, configID).Scan(&existing, &oauth); err != nil {
+	if err := checkProviderAccountTx(ctx, tx, cfg, ""); err != nil {
 		return nil, err
 	}
-	if existing == "" && oauth != "" {
-		err = tx.QueryRowContext(ctx, `SELECT provider_connection_id FROM agent_configs WHERE oauth_connection_id=? AND provider_connection_id!='' LIMIT 1`, oauth).Scan(&existing)
+	if err := r.createConfigTx(ctx, tx, cfg); err != nil {
+		return nil, err
+	}
+	p, err := attachProviderConnectionTx(ctx, tx, cfg.ID, name)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+func checkProviderAccountTx(ctx context.Context, tx *manualTx, cfg *models.LLMConfig, cardID string) error {
+	draft := cfg.PendingOAuthConnection
+	if draft == nil || (draft.ID == "" && draft.PrincipalHash == "") {
+		return nil
+	}
+	var conflict persistence.ProviderAccountConflict
+	err := tx.QueryRowContext(ctx, `SELECT p.name, c.oauth_needs_reauth FROM provider_connections p
+		JOIN agent_configs a ON a.id=p.config_id
+		JOIN oauth_connections c ON c.id=a.oauth_connection_id
+		WHERE p.id!=? AND a.provider=? AND a.preset_slug=? AND a.auth_method='oauth' AND a.oauth_scopes!='openvibely:guest'
+		AND (c.id=? OR (c.oauth_principal_verified=1 AND c.oauth_principal_hash!='' AND c.oauth_principal_hash=?)) LIMIT 1`, cardID, cfg.Provider, cfg.PresetSlug, draft.ID, draft.PrincipalHash).Scan(&conflict.CardName, &conflict.NeedsReauth)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return &conflict
+}
+
+func attachProviderConnectionTx(ctx context.Context, tx *manualTx, configID, name string) (*models.ProviderConnection, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 160 {
+		return nil, fmt.Errorf("provider name must contain 1–160 characters")
+	}
+	var existing, oauth string
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(oauth_connection_id,'') FROM agent_configs WHERE id=?`, configID).Scan(&oauth); err != nil {
+		return nil, err
+	}
+	if oauth != "" {
+		err := tx.QueryRowContext(ctx, `SELECT provider_connection_id FROM agent_configs WHERE oauth_connection_id=? AND provider_connection_id!='' LIMIT 1`, oauth).Scan(&existing)
 		if err != nil && err != sql.ErrNoRows {
 			return nil, err
 		}
 	}
 	if existing == "" {
 		existing = persistence.NewID()
-		if _, err = tx.ExecContext(ctx, `INSERT INTO provider_connections(id,name,config_id) VALUES(?,?,?)`, existing, name, configID); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO provider_connections(id,name,config_id) VALUES(?,?,?)`, existing, name, configID); err != nil {
 			return nil, err
 		}
 		// Validate under the same write lock as insertion; conflicts roll back the new row.
-		if err = validateProviderRename(ctx, tx, existing, name); err != nil {
+		if err := validateProviderRename(ctx, tx, existing, name); err != nil {
 			return nil, err
 		}
 		if oauth != "" {
-			if _, err = tx.ExecContext(ctx, `UPDATE oauth_connections SET name=? WHERE id=?`, name, oauth); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE oauth_connections SET name=? WHERE id=?`, name, oauth); err != nil {
 				return nil, err
 			}
 		}
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE agent_configs SET provider_connection_id=?, is_default=CASE WHEN model='pending-discovery' THEN 0 ELSE is_default END, discovery_visible=CASE WHEN model='pending-discovery' THEN 0 ELSE discovery_visible END WHERE id=?`, existing, configID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE agent_configs SET provider_connection_id=?, is_default=CASE WHEN model='pending-discovery' THEN 0 ELSE is_default END, discovery_visible=CASE WHEN model='pending-discovery' THEN 0 ELSE discovery_visible END WHERE id=?`, existing, configID); err != nil {
 		return nil, err
 	}
-	p, err := scanProviderConnection(tx.QueryRowContext(ctx, `SELECT `+providerConnectionColumns+` FROM provider_connections p JOIN agent_configs a ON a.id=p.config_id WHERE p.id=?`, existing))
-	if err != nil {
-		return nil, err
-	}
-	if err = tx.Commit(); err != nil {
-		return nil, err
-	}
-	return p, nil
+	return scanProviderConnection(tx.QueryRowContext(ctx, `SELECT `+providerConnectionColumns+` FROM provider_connections p JOIN agent_configs a ON a.id=p.config_id WHERE p.id=?`, existing))
 }
 func (r *LLMConfigRepo) SetProviderDiscoveryError(ctx context.Context, id, message string) error {
 	// Caller supplies a bounded, credential-free diagnostic, never an HTTP body.
@@ -316,7 +351,7 @@ func (r *LLMConfigRepo) saveProviderCatalog(ctx context.Context, id string, cata
 		} else {
 			// Preserve IDs, defaults, user overrides and retired selections. Visibility
 			// affects new selections, not the ability to resolve historical references.
-			if _, err = tx.ExecContext(ctx, `UPDATE agent_configs SET discovered_model_json=?,discovery_visible=(? AND id=?),provider_context_window=CASE WHEN ?>0 THEN ? ELSE provider_context_window END,provider_max_output_tokens=CASE WHEN ?>0 THEN ? ELSE provider_max_output_tokens END WHERE provider_connection_id=? AND model=?`, string(metadata), m.Visible, modelID, m.ContextWindow, m.ContextWindow, m.MaxOutputTokens, m.MaxOutputTokens, id, m.ID); err != nil {
+			if _, err = tx.ExecContext(ctx, `UPDATE agent_configs SET discovered_model_json=?,discovery_visible=(? AND id=?),provider_context_window=CASE WHEN provider='ollama' OR ?>0 THEN ? ELSE provider_context_window END,provider_max_output_tokens=CASE WHEN ?>0 THEN ? ELSE provider_max_output_tokens END WHERE provider_connection_id=? AND model=?`, string(metadata), m.Visible, modelID, m.ContextWindow, m.ContextWindow, m.MaxOutputTokens, m.MaxOutputTokens, id, m.ID); err != nil {
 				return err
 			}
 		}

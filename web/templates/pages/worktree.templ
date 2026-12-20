@@ -9,108 +9,64 @@ import (
 )
 
 // WorktreeInfoPanel renders the worktree information panel for a task detail page.
-templ WorktreeInfoPanel(task *models.Task, fileStats []service.WorktreeFileStat) {
-	<div id="worktree-info-panel" class="mb-6">
-		<details>
-			<summary class="flex items-center justify-between gap-3 cursor-pointer">
-				<h4 class="text-sm font-semibold flex items-center gap-2">
-					Git Worktree
-				<span aria-hidden="true">›</span></h4>
-				if task.MergeStatus != "" {
-					<span class={ "badge badge-sm", mergeStatusBadgeClass(task.MergeStatus) }>
-						{ mergeStatusLabel(task.MergeStatus) }
-					</span>
-				}
-			</summary>
-			<div class="mt-3">
+templ WorktreeInfoPanel(task *models.Task) {
+	@worktreeInfoPanel(task, false)
+}
 
-			if task.WorktreeBranch != "" {
-				<div class="flex flex-col gap-2 text-sm mb-3 break-words">
-					<div>
-						<span class="opacity-60">Branch:</span>
-						<code class="ml-1 bg-base-200 px-2 py-0.5 rounded text-xs">{ task.WorktreeBranch }</code>
-					</div>
-					if task.MergeTargetBranch != "" {
-						<div>
-							<span class="opacity-60">Target:</span>
-							<code class="ml-1 bg-base-200 px-2 py-0.5 rounded text-xs">{ task.MergeTargetBranch }</code>
-						</div>
-					}
-                    </div>
+templ worktreeBadge(status models.MergeStatus) {
+	<span data-worktree-badge={ string(status) } hidden?={ status == "" } class={ "badge badge-sm justify-self-start", mergeStatusBadgeClass(status) }>
+		{ mergeStatusLabel(status) }
+	</span>
+}
 
-					if task.WorktreePath != "" {
-						<div class="min-w-0 mb-3">
-							<span class="opacity-60">Path:</span>
-							<code class="ml-1 bg-base-200 px-2 py-0.5 rounded text-xs break-all">{ task.WorktreePath }</code>
-						</div>
-					}
-
-				// File change summary
-				if len(fileStats) > 0 {
-					<div class="mb-3">
-						<span class="text-xs opacity-60">
-							{ fmt.Sprintf("%d file(s) changed", len(fileStats)) }
-							{ fileStatsSummary(fileStats) }
-						</span>
-					</div>
-					}
-				// Action buttons
-				<div class="flex flex-wrap gap-2">
-					if task.MergeStatus == models.MergeStatusConflict {
-							<button
-								type="button"
-								class="btn btn-warning btn-xs"
-								hx-post={ fmt.Sprintf("/tasks/%s/worktree/resolve", task.ID) }							hx-target="#worktree-info-panel"
-							hx-swap="outerHTML"
-						>
-							AI Resolve Conflicts
-						</button>
-							<button
-								type="button"
-								class="btn btn-ghost btn-xs"
-								hx-post={ fmt.Sprintf("/tasks/%s/worktree/abort", task.ID) }							hx-target="#worktree-info-panel"
-							hx-swap="outerHTML"
-						>
-							Abort Merge
-						</button>
-						} else if task.MergeStatus != models.MergeStatusMerged {
-							// Merge buttons with dropdown
-							<div class="dropdown dropdown-end" id="merge-dropdown">
-								<div tabindex="0" role="button" class="btn btn-primary btn-xs">
-									Merge to { components.TaskWorktreeMergeTarget(task) }
-								</div>
-								<ul tabindex="0" class="ov-menu ov-menu-actions ov-menu-scroll dropdown-content z-[1] menu w-52">
-									<li class="menu-title"><span>Local</span></li>
-									for _, action := range components.TaskWorktreeMergeActions() {
-										if !action.RequiresRebaseEligibility {
-											@components.TaskWorktreeMergeActionItem(task, action, "worktree", "#worktree-info-panel", "outerHTML", "", "")
-										}
-									}
-								</ul>
-							</div>
-						}
-					if task.WorktreePath != "" && task.MergeStatus != "" {
-						<button
-							type="button"
-							class="btn btn-ghost btn-xs"
-							hx-post={ fmt.Sprintf("/tasks/%s/worktree/cleanup", task.ID) }
-							hx-target="#worktree-info-panel"
-							hx-swap="outerHTML"
-							hx-vals='{"delete_branch": "true"}'
-							hx-confirm="Delete worktree and branch? This cannot be undone."
-						>
-							Cleanup Worktree
-						</button>
-					}
-				</div>
-
-			} else {
-				<p class="text-sm opacity-50">No worktree created for this task.</p>
-				<p class="text-xs opacity-40 mt-1">A worktree will be created automatically when this task starts executing in a project with a git repository.</p>
-			}
-			</div>
-		</details>
-	</div>
+templ worktreeInfoPanel(task *models.Task, prototype bool) {
+ <div id={ components.TaskPaneDOMID(ctx, task.ID, "worktree-info-panel") } class="inspector-section text-sm" data-merge-status={ string(task.MergeStatus) }>
+  if prototype || task.WorktreeBranch!="" {
+   <div class="worktree-header-slot flex items-center justify-between gap-2" data-worktree-header>
+    <div class="flex items-center min-w-0">
+     if prototype {
+      for _,status:=range []models.MergeStatus{"",models.MergeStatusPending,models.MergeStatusMerged,models.MergeStatusConflict,models.MergeStatusFailed} {
+       @worktreeBadge(status)
+      }
+     } else {
+      @worktreeBadge(task.MergeStatus)
+     }
+    </div>
+    if prototype || task.WorktreePath != "" {
+     <button
+      data-worktree-cleanup
+      hidden?={ task.MergeStatus == "" }
+      type="button"
+      class="inspector-header-icon-btn is-danger"
+      aria-label="Cleanup worktree"
+      title="Cleanup worktree"
+      hx-post={ fmt.Sprintf("/tasks/%s/worktree/cleanup", task.ID) }
+      hx-target={ "#" + components.TaskPaneDOMID(ctx, task.ID, "worktree-info-panel") }
+      hx-swap="outerHTML"
+      hx-vals='{"delete_branch": "true"}'
+      hx-confirm="Delete worktree and branch? This cannot be undone."
+     >
+      <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path>
+      </svg>
+     </button>
+    }
+   </div>
+   for _, row:=range []struct{Label,Value string}{{"Branch",task.WorktreeBranch},{"Path",task.WorktreePath}} {
+    if prototype || row.Value!="" {
+     <button type="button" class="inspector-property-row task-property-row" data-copy-git aria-label={ "Copy "+row.Label }>
+      <span class="opacity-60">{ row.Label }</span>
+      if row.Label=="Branch" {
+       <span class="truncate font-mono text-xs" data-worktree-branch>{ row.Value }</span>
+      } else {
+       <span class="truncate font-mono text-xs" data-worktree-path>{ row.Value }</span>
+      }
+      <svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.6" class="shrink-0 opacity-70" aria-hidden="true"><path d="M9 9h12v12H9zM6 15H3V3h12v3"/></svg>
+     </button>
+    }
+   }
+  }
+ </div>
 }
 
 // TaskChangesWorktreeContent renders the changes tab for worktree-based tasks.
@@ -168,20 +124,20 @@ templ changesToolbarActions(task *models.Task, taskPR *models.TaskPullRequest, l
  } else {
 						// Conflict recovery actions and the linked PR remain accessible here.
 						<div class="dropdown dropdown-end relative z-[60] flex-shrink-0" id="changes-actions-dropdown">
-							<button type="button" role="button" popovertarget="changes-actions-menu" class="btn btn-primary btn-sm whitespace-nowrap">
+							<button type="button" role="button" popovertarget="changes-actions-menu" class="btn ov-changes-action-btn btn-sm whitespace-nowrap">
 								Actions
-								<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-									<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+								<svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+									<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m6 9 6 6 6-6"></path>
 								</svg>
 							</button>
 							<ul id="changes-actions-menu" popover="manual" class="ov-menu ov-menu-actions ov-menu-scroll menu w-52 max-w-[calc(100vw-2rem)]" style="position:fixed;inset:auto;margin:0;">
 
-									<li class="menu-title"><span>Conflict recovery</span></li>
-									<li>
+									<li data-changes-conflict class="menu-title"><span>Conflict recovery</span></li>
+									<li data-changes-conflict>
 										<button
 											type="button"
 											hx-post={ fmt.Sprintf("/tasks/%s/worktree/resolve", task.ID) }
-											hx-target="#changes-content"
+											hx-target={ "#" + components.TaskPaneDOMID(ctx, task.ID, "changes-content") }
 											hx-swap="innerHTML"
 											hx-disabled-elt="#changes-actions-dropdown button"
 											hx-vals='{"merge_source": "changes_tab"}'
@@ -189,11 +145,11 @@ templ changesToolbarActions(task *models.Task, taskPR *models.TaskPullRequest, l
 											AI Resolve Conflicts
 										</button>
 									</li>
-									<li>
+									<li data-changes-conflict>
 										<button
 											type="button"
 											hx-post={ fmt.Sprintf("/tasks/%s/worktree/abort", task.ID) }
-											hx-target="#changes-content"
+											hx-target={ "#" + components.TaskPaneDOMID(ctx, task.ID, "changes-content") }
 											hx-swap="innerHTML"
 											hx-disabled-elt="#changes-actions-dropdown button"
 											hx-vals='{"merge_source": "changes_tab"}'
@@ -214,7 +170,7 @@ templ changesToolbarActions(task *models.Task, taskPR *models.TaskPullRequest, l
 									<button
 										type="button"
 										hx-post={ fmt.Sprintf("/tasks/%s/worktree/pull-request", task.ID) }
-										hx-target="#changes-content"
+										hx-target={ "#" + components.TaskPaneDOMID(ctx, task.ID, "changes-content") }
 										hx-swap="innerHTML"
 										hx-indicator="#create-pr-indicator"
 									>
@@ -250,7 +206,7 @@ func mergeStatusBadgeClass(status models.MergeStatus) string {
 func mergeStatusLabel(status models.MergeStatus) string {
 	switch status {
 	case models.MergeStatusPending:
-		return "Pending Merge"
+		return "Pending"
 	case models.MergeStatusMerged:
 		return "Merged"
 	case models.MergeStatusFailed:
@@ -262,7 +218,12 @@ func mergeStatusLabel(status models.MergeStatus) string {
 	}
 }
 
-func fileStatsSummary(stats []service.WorktreeFileStat) string {
+// WorktreeFileSummary formats live branch statistics for live task and merge updates.
+func WorktreeFileSummary(stats []service.WorktreeFileStat) string {
+	if len(stats) == 0 {
+		return ""
+	}
+	summary := fmt.Sprintf("%d file(s) changed", len(stats))
 	added, modified, deleted := 0, 0, 0
 	for _, s := range stats {
 		switch s.Status {
@@ -285,9 +246,9 @@ func fileStatsSummary(stats []service.WorktreeFileStat) string {
 		parts = append(parts, fmt.Sprintf("-%d", deleted))
 	}
 	if len(parts) == 0 {
-		return ""
+		return summary
 	}
-	return "(" + joinParts(parts) + ")"
+	return summary + " (" + joinParts(parts) + ")"
 }
 
 func joinParts(parts []string) string {
@@ -337,20 +298,20 @@ templ changesActionsPopoverScript() {
 // Shared by live worktree changes and saved diffs after cleanup.
 templ taskChangesStyles() {
 			<style>
-				.task-changes-view #diff-viewer > [data-diff-toolbar] {
+				.task-changes-view :is(#diff-viewer,[data-diff-id=diff-viewer]) > [data-diff-toolbar] {
 					position: sticky;
 					top: 0;
 					z-index: 40;
 					padding: 0.5rem 0 0.75rem;
 					border-bottom: 1px solid var(--fallback-b3, oklch(var(--b3) / 1));
 				}
-				.task-changes-view #diff-viewer .diff-file-header {
+				.task-changes-view :is(#diff-viewer,[data-diff-id=diff-viewer]) .diff-file-header {
 					top: var(--diff-toolbar-height, 0px);
 				}
 				.task-changes-view .diff-file-card {
 					scroll-margin-top: calc(var(--diff-toolbar-height, 0px) + 8px);
 				}
-				.task-changes-view #diff-viewer > [data-diff-toolbar] > :first-child {
+				.task-changes-view :is(#diff-viewer,[data-diff-id=diff-viewer]) > [data-diff-toolbar] > :first-child {
 					flex-wrap: wrap;
 				}
 			</style>

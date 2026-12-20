@@ -124,3 +124,22 @@ func TestTaskDetailEditForm_DoesNotRenderSwarmCreateControls(t *testing.T) {
 		}
 	}
 }
+
+func TestSwarmParentGitControlsRequireMerger(t *testing.T) {
+	task := &models.Task{ID: "parent", SwarmRole: models.SwarmRoleParent, SwarmConfig: `{"generation":1,"merger_enabled":false}`}
+	var buf bytes.Buffer
+	if err := TaskAutoMergePanel(task).Render(context.Background(), &buf); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), `disabled title="`+models.ErrGitRequiresMerger.Error()+`"`) || strings.Contains(buf.String(), `data-detail-property="git_auto_action"`) {
+		t.Fatalf("expected disabled Auto row without picker: %s", buf.String())
+	}
+	buf.Reset()
+	task.SwarmConfig = `{"generation":1,"merger_enabled":true}`
+	if err := TaskAutoMergePanel(task).Render(context.Background(), &buf); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), `data-detail-property="git_auto_action"`) {
+		t.Fatalf("expected editable Auto row: %s", buf.String())
+	}
+}

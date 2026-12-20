@@ -134,6 +134,12 @@ func (w *Writer) eventStructured(e Event, skipThinking bool) bool {
 	if e.Type == EventRawOutput {
 		return false
 	} // Legacy raw writers keep the old constructor.
+	// Normalize before building both the persisted marker and the live bytes.
+	// JSON replaces each invalid byte, while ToValidUTF8 replaces a whole run.
+	if e.Type == EventToolUse || e.Type == EventToolResult {
+		e.ToolName = strings.ToValidUTF8(e.ToolName, "\uFFFD")
+		e.Secondary = strings.ToValidUTF8(e.Secondary, "\uFFFD")
+	}
 	w.mu.Lock()
 	s := w.structured
 	var live string

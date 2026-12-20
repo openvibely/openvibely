@@ -70,8 +70,7 @@ func TestManagedGuestUpgradeRefreshesExistingModel(t *testing.T) {
 	ctx := t.Context()
 	repo := teststores.New(t).Stores.LLMConfigs
 	guest := &models.LLMConfig{Name: "Guest owner", Model: "pending-discovery", Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodOAuth, PresetSlug: "openvibely", BaseURL: managedinference.Origin + "/inference/v1", OAuthScopes: "openvibely:guest"}
-	require.NoError(t, repo.Create(ctx, guest))
-	p, err := repo.AttachProviderConnection(ctx, guest.ID, "OpenVibely")
+	p, err := repo.CreateProviderConnection(ctx, guest, "OpenVibely")
 	require.NoError(t, err)
 	tools := true
 	require.NoError(t, repo.SaveProviderCatalog(ctx, p.ID, []models.DiscoveredModel{{ID: "free", Visible: true, IsFree: true, SupportsTools: &tools}}, "live"))

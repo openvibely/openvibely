@@ -39,6 +39,10 @@ func (h *Handler) Servers(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	if c.QueryParam("connection-status") == "1" {
+		c.Response().Header().Set("Cache-Control", "no-store")
+		return c.JSON(http.StatusOK, pages.ServerConnectionStates(data.Servers))
+	}
 	if isHTMX(c) {
 		return render(c, http.StatusOK, pages.ServersContent(data))
 	}
@@ -268,13 +272,23 @@ func (h *Handler) ConnectServer(c echo.Context) error {
 		return serverFormError(c, "This server is disabled.")
 	}
 
+	if server.Enabled {
+		if conn := h.remoteHub().Get(principalUserID(c.Request().Context()), server.ID); conn != nil && conn.Down() && conn.ReconnectNow() {
+			return h.renderServersList(c, http.StatusOK)
+		}
+	}
+
 	if server.Username != "" && c.FormValue("password") == "" {
 		return serverFormError(c, "Enter the password to sign in.")
 	}
 	if err := h.connectServer(c, *server, c.FormValue("password")); err != nil {
 		return serverFormError(c, "Sign-in failed: "+err.Error())
 	}
-	setHTMXToast(c, "Connected to "+server.Name, "completed")
+	message := "Connected to " + server.Name
+	if server.AuthType == accountRemoteAuth {
+		message = "Connecting to " + server.Name
+	}
+	setHTMXToast(c, message, "completed")
 	c.Response().Header().Set("HX-Trigger-After-Settle", `{"servers-saved":true}`)
 	return h.renderServersList(c, http.StatusOK)
 }

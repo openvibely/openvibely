@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
@@ -55,8 +56,17 @@ func normalizedActionSet(actions map[string]bool) map[string]bool {
 	return out
 }
 
+type discoveryScopeKey struct{}
+
+// WithDiscoveryScope limits duplicate empty searches to the same reachable copies.
+func WithDiscoveryScope(ctx context.Context, projects []string) context.Context {
+	return context.WithValue(ctx, discoveryScopeKey{}, strings.Join(projects, "\x00"))
+}
+
 func buildRuntimeToolExecutor(mode models.ChatMode, surface Surface, handlers map[string]RuntimeActionHandler, includeLifecycleOnly bool, allowedActions map[string]bool) llmcontracts.RuntimeToolExecutor {
 	allowed := normalizedActionSet(allowedActions)
+	var cacheMu sync.Mutex
+	var cachedScope string
 	emptyListTasks := make(map[string]string)
 	return func(ctx context.Context, name string, input json.RawMessage) (string, bool, bool, error) {
 		toolName := strings.ToLower(strings.TrimSpace(name))
@@ -86,10 +96,21 @@ func buildRuntimeToolExecutor(mode models.ChatMode, surface Surface, handlers ma
 			return msg, true, true, nil
 		}
 
-		listTasksInputKey := ""
+		var listTasksInputKey string
+		var searchCache map[string]string
 		if toolName == "list_tasks" {
 			listTasksInputKey = canonicalListTasksRuntimeInput(input)
-			if previousOutput, ok := emptyListTasks[listTasksInputKey]; ok {
+			scope, _ := ctx.Value(discoveryScopeKey{}).(string)
+			cacheMu.Lock()
+			if scope != cachedScope {
+				emptyListTasks = make(map[string]string)
+				cachedScope = scope
+			}
+			// In-flight searches can only populate the cache they started with.
+			searchCache = emptyListTasks
+			previousOutput, ok := searchCache[listTasksInputKey]
+			cacheMu.Unlock()
+			if ok {
 				return markDuplicateNoopDiscovery(previousOutput), true, false, nil
 			}
 		}
@@ -99,13 +120,18 @@ func buildRuntimeToolExecutor(mode models.ChatMode, surface Surface, handlers ma
 			return "", true, true, err
 		}
 		if toolName == "list_tasks" {
-			if isEmptyExhaustedDiscoveryOutput(output) {
-				emptyListTasks[listTasksInputKey] = output
+			empty := isEmptyExhaustedDiscoveryOutput(output)
+			cacheMu.Lock()
+			if empty {
+				searchCache[listTasksInputKey] = output
 			} else {
-				delete(emptyListTasks, listTasksInputKey)
+				delete(searchCache, listTasksInputKey)
 			}
+			cacheMu.Unlock()
 		} else if def := Get(toolName); def != nil && def.Access == AccessWrite {
+			cacheMu.Lock()
 			emptyListTasks = make(map[string]string)
+			cacheMu.Unlock()
 		}
 		return output, true, false, nil
 	}
@@ -164,12 +190,13 @@ func canonicalListTasksRuntimeInput(input json.RawMessage) string {
 
 func isEmptyExhaustedDiscoveryOutput(output string) bool {
 	var result struct {
-		OK      bool            `json:"ok"`
-		Tasks   json.RawMessage `json:"tasks"`
-		Total   int             `json:"total"`
-		HasMore bool            `json:"has_more"`
+		UnavailableServers []string        `json:"unavailable_servers"`
+		OK                 bool            `json:"ok"`
+		Tasks              json.RawMessage `json:"tasks"`
+		Total              int             `json:"total"`
+		HasMore            bool            `json:"has_more"`
 	}
-	if err := json.Unmarshal([]byte(output), &result); err != nil || !result.OK || result.Total != 0 || result.HasMore {
+	if err := json.Unmarshal([]byte(output), &result); err != nil || !result.OK || result.Total != 0 || result.HasMore || len(result.UnavailableServers) > 0 {
 		return false
 	}
 	var tasks []json.RawMessage

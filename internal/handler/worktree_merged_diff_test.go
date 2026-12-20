@@ -14,6 +14,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service"
+	"golang.org/x/net/html"
 )
 
 // TestHandler_GetTaskChanges_MergedTaskShowsPreservedDiff verifies that after a task is merged,
@@ -619,9 +620,29 @@ func TestHandler_GetTask_DirectChangesTabLoadsRecoveredChangesRoute(t *testing.T
 	if !strings.Contains(body, `hx-get="/tasks/`+task.ID+`/changes?project_id=`+project.ID+`"`) || !strings.Contains(body, `hx-trigger="load"`) {
 		t.Fatalf("expected direct changes tab to load recovered changes route, body=%s", body)
 	}
-	if strings.Contains(body, "/tasks/"+task.ID+"/worktree/merge") || strings.Contains(body, "Fast-forward only") {
-		t.Fatalf("expected direct render to avoid stale inline merge controls before recovered route load, body=%s", body)
+	// The reconnect template only becomes interactive when cloned into the page.
+	doc, err := html.Parse(strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
 	}
+	var checkControls func(*html.Node)
+	checkControls = func(n *html.Node) {
+		if n.Type == html.ElementNode && n.Data == "template" {
+			return
+		}
+		for _, attr := range n.Attr {
+			if strings.Contains(attr.Val, "/tasks/"+task.ID+"/worktree/merge") {
+				t.Fatalf("unexpected inline merge control before Changes loaded: %s=%q", attr.Key, attr.Val)
+			}
+		}
+		if n.Type == html.TextNode && strings.Contains(n.Data, "Fast-forward only") {
+			t.Fatal("unexpected inline fast-forward option before Changes loaded")
+		}
+		for child := n.FirstChild; child != nil; child = child.NextSibling {
+			checkControls(child)
+		}
+	}
+	checkControls(doc)
 
 	updated, err := taskRepo.GetByID(ctx, task.ID)
 	if err != nil {
@@ -632,7 +653,7 @@ func TestHandler_GetTask_DirectChangesTabLoadsRecoveredChangesRoute(t *testing.T
 	}
 }
 
-func TestHandler_GetTaskWorktreeInfo_StaleMergedBlankMetadataShowsFastForwardOption(t *testing.T) {
+func TestHandler_GetTaskWorktreeInfo_StaleMergedBlankMetadataShowsRecoveredBranch(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
 	defer db.Close()
 
@@ -682,8 +703,8 @@ func TestHandler_GetTaskWorktreeInfo_StaleMergedBlankMetadataShowsFastForwardOpt
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected status 200, got %d body=%s", rec.Code, body)
 	}
-	if !strings.Contains(body, "/tasks/"+task.ID+"/worktree/merge") || !strings.Contains(body, "Fast-forward only") {
-		t.Fatalf("expected worktree panel fast-forward action for recoverable ahead branch, body=%s", body)
+	if strings.Contains(body, "/worktree/merge") || strings.Contains(body, "Fast-forward only") {
+		t.Fatal("duplicate merge actions in Git sidebar")
 	}
 	if !strings.Contains(body, taskBranch) || !strings.Contains(body, worktreePath) {
 		t.Fatalf("expected recovered worktree metadata in panel, body=%s", body)
@@ -1456,7 +1477,7 @@ func TestHandler_FinalDiffValidityAcrossReruns(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if _, err := h.completeWithSuccessWithPRReconciliation(ctx, current.ID, task.ID, "done", worktree, 0, 1, false); err != nil {
+			if _, err := h.completeTaskSuccess(ctx, current.ID, task.ID, "done", worktree, 0, 1); err != nil {
 				t.Fatal(err)
 			}
 			got, err := h.execRepo.GetLatestNonEmptyDiffOutput(ctx, task.ID)

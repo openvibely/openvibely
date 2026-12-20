@@ -19,6 +19,7 @@ import (
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/livelimits"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/update"
 	"github.com/stretchr/testify/require"
@@ -623,4 +624,356 @@ func TestLiveWebSocketAccountUsageRevocation(t *testing.T) {
 	client.next(t, "usage", "error")
 	client.send(t, liveCommand{Op: "account_usage", ID: "denied"})
 	client.next(t, "denied", "error")
+}
+
+func TestLiveWebSocketPaneCatalogs(t *testing.T) {
+	tc, server := liveTestServer(t)
+	h := tc.handler
+	client := dialLive(t, server.URL)
+	for _, id := range []string{"page", "left", "right"} {
+		client.send(t, liveCommand{Op: "task_catalog", ID: id, TaskPane: id != "page"})
+		client.next(t, id, "task_catalog")
+	}
+	// One socket must deliver live changes to both panes and the page.
+	h.taskPreferences.notify(persistence.PreferenceUser(t.Context()), "")
+	var ids []string
+	for len(ids) < 3 {
+		frame := client.nextAny(t)
+		if frame.Event == "task_catalog" {
+			ids = append(ids, frame.ID)
+		}
+	}
+	require.ElementsMatch(t, []string{"page", "left", "right"}, ids)
+	client.send(t, liveCommand{Op: "unsubscribe", ID: "left"})
+	// Replacing the ordinary page catalog also confirms unsubscribe was processed.
+	client.send(t, liveCommand{Op: "task_catalog", ID: "new-page"})
+	client.next(t, "new-page", "task_catalog")
+	h.taskPreferences.Lock()
+	remaining := len(h.taskPreferences.watches)
+	h.taskPreferences.Unlock()
+	require.Equal(t, 2, remaining)
+	h.taskPreferences.notify(persistence.PreferenceUser(t.Context()), "")
+	client.next(t, "right", "task_catalog")
+}
+
+func TestLiveWebSocketProviderCatalogChanges(t *testing.T) {
+	tc, server := liveTestServer(t)
+	h, ctx := tc.handler, t.Context()
+	repo := h.llmConfigRepo
+	cfg := &models.LLMConfig{Name: "Personal", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, APIKey: "private-key", Model: "cached"}
+	p, err := repo.CreateProviderConnection(ctx, cfg, cfg.Name)
+	require.NoError(t, err)
+	cached := []models.DiscoveredModel{{ID: "cached", Visible: true}}
+	require.NoError(t, repo.SaveProviderCatalog(ctx, p.ID, cached, "live"))
+	first, second := dialLive(t, server.URL), dialLive(t, server.URL)
+	changed, _ := h.providerCatalogWatch()
+	refresh := func(catalog []models.DiscoveredModel, failure error) {
+		h.providerCatalogFetch = func(context.Context, models.LLMConfig) ([]models.DiscoveredModel, error) { return catalog, failure }
+		current, err := repo.GetProviderConnection(ctx, p.ID)
+		require.NoError(t, err)
+		h.refreshProviderForAction(ctx, *current)
+	}
+	refresh(cached, nil)
+	refresh(nil, fmt.Errorf("offline"))
+	refresh(nil, nil) // persistence rejects empty catalogs
+	select {
+	case <-changed:
+		t.Fatal("unchanged or failed discovery signalled a change")
+	default:
+	}
+	refresh([]models.DiscoveredModel{{ID: "new", Visible: true}}, nil)
+	_, revision := h.providerCatalogWatch()
+	require.NotEmpty(t, revision)
+	for _, client := range []*liveTestClient{first, second} {
+		require.Equal(t, revision, client.next(t, "", "provider_models_updated").Data)
+	}
+}
+
+func TestLiveWebSocketMissingTaskOnReconnect(t *testing.T) {
+	tc, server := liveTestServer(t)
+	project := createProject(t, tc.handler, "Reconnect")
+	task := createTask(t, tc.handler, project.ID, "Open thread")
+	cmd := liveCommand{Op: "live", ID: "thread", ProjectID: project.ID, TaskID: task.ID, TaskState: true}
+	first := dialLive(t, server.URL)
+	first.send(t, cmd)
+	first.next(t, cmd.ID, "subscribed")
+	first.conn.CloseNow()
+	cmd.TaskProjectID = project.ID
+	require.False(t, tc.handler.missingLiveTask(t.Context(), cmd))
+	require.NoError(t, tc.stores.Tasks.Delete(t.Context(), task.ID))
+	second := dialLive(t, server.URL)
+	second.send(t, cmd)
+	require.Equal(t, "task_not_found", second.next(t, cmd.ID, "error").Data)
+	cmd.ProjectID = models.AllProjectsID
+	second.send(t, cmd)
+	require.Equal(t, "task_not_found", second.next(t, cmd.ID, "error").Data)
+	cmd.ProjectID = "default"
+	second.send(t, cmd)
+	require.Equal(t, "subscription denied", second.next(t, cmd.ID, "error").Data)
+	cmd.ProjectID = project.ID
+	cmd.TaskProjectID = ""
+	second.send(t, cmd)
+	require.Equal(t, "subscription denied", second.next(t, cmd.ID, "error").Data)
+	cmd.TaskID = ""
+	second.send(t, cmd)
+	second.next(t, cmd.ID, "subscribed")
+}
+
+func TestMissingLiveTaskRequiresProjectAccess(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	tc.handler.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
+	project := createProject(t, tc.handler, "Restricted")
+	cmd := liveCommand{Op: "live", TaskState: true, ProjectID: project.ID, TaskProjectID: project.ID, TaskID: "missing"}
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID})
+	require.True(t, tc.handler.missingLiveTask(ctx, cmd))
+	require.False(t, tc.handler.missingLiveTask(models.WithPrincipal(ctx, models.Principal{UserID: "unknown"}), cmd))
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	require.False(t, tc.handler.missingLiveTask(cancelled, cmd))
+}
+
+func TestLiveWebSocketTaskOnlyKeepsProjectEventsSeparate(t *testing.T) {
+	tc, server := liveTestServer(t)
+	first := createRunningChatStreamExecution(t, tc, "")
+	second := createRunningChatStreamExecution(t, tc, "")
+	client := dialLive(t, server.URL)
+	client.send(t, liveCommand{Op: "live", ID: "project", ProjectID: "default", TaskState: true})
+	client.next(t, "project", "subscribed")
+	for _, id := range []string{first.TaskID, second.TaskID} {
+		client.send(t, liveCommand{Op: "live", ID: id, ProjectID: "default", TaskID: id, TaskOnly: true})
+		client.next(t, id, "subscribed")
+		require.Equal(t, 1, tc.handler.broadcaster.SubscriberCount())
+		require.Equal(t, 1, tc.handler.chatBroadcaster.SubscriberCount())
+		require.Eventually(t, func() bool { return tc.handler.fileChangeBroadcaster.SubscriberCount() == 1 }, time.Second, time.Millisecond)
+		tc.handler.fileChangeBroadcaster.Publish(events.FileChangeEvent{Type: events.FileModified, TaskID: id})
+		client.next(t, id, "file_modified")
+		client.send(t, liveCommand{Op: "unsubscribe", ID: id})
+	}
+	require.Eventually(t, func() bool { return tc.handler.fileChangeBroadcaster.SubscriberCount() == 0 }, time.Second, time.Millisecond)
+	tc.handler.chatBroadcaster.Publish(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: "default", ExecID: second.ID})
+	client.next(t, "project", "chat_new_message")
+}
+
+func TestLiveWebSocketOpenTaskSnapshots(t *testing.T) {
+	tc, server := liveTestServer(t)
+	task := tc.CreateTask("default").WithCategory(models.CategoryActive).WithStatus(models.StatusRunning).Build()
+	agent, err := tc.llmConfigRepo.GetDefault(context.Background())
+	require.NoError(t, err)
+	exec := tc.CreateExecution(task.ID, agent.ID).WithPromptSent("socket prompt").Build()
+	client := dialLive(t, server.URL)
+	client.send(t, liveCommand{Op: "live", ID: "project", ProjectID: task.ProjectID, TaskState: true})
+	client.next(t, "project", "subscribed")
+	client.send(t, liveCommand{Op: "live", ID: "open", TaskOnly: true, Timing: true, ProjectID: task.ProjectID, TaskID: task.ID})
+	client.next(t, "open", "subscribed")
+	timing := client.next(t, "open", "task_timing").Data.(map[string]any)
+	require.Equal(t, task.ID, timing["task_id"])
+	require.Positive(t, timing["started"])
+	require.InDelta(t, float64(time.Now().UnixMilli())-timing["started"].(float64), timing["elapsed_ms"], 3000)
+	tc.handler.broadcaster.Publish(events.TaskEvent{Type: events.TaskThreadExecutionStarted, ProjectID: task.ProjectID, TaskID: task.ID, ExecID: exec.ID})
+	client.next(t, "open", "task_timing")
+	for mode, want := range map[string]string{"thread": "task-thread-view", "execution": exec.ID, "composer": "task-thread-form-primary-action", "queue": "pending-thread-inputs"} {
+		client.send(t, liveCommand{ID: mode, Op: "task_snapshot", Mode: mode, ProjectID: task.ProjectID, TaskID: task.ID, ExecID: exec.ID})
+		data := client.next(t, mode, "done").Data.(map[string]any)
+		if mode == "execution" {
+			require.Contains(t, data["html"], `id="task-thread-form-primary-action"`)
+			state := data["state"].(map[string]any)
+			require.Equal(t, string(task.Status), state["status"])
+			require.NotEmpty(t, state["revision"])
+			client.send(t, liveCommand{ID: "revision", Op: "task_snapshot", Mode: "revision", ProjectID: task.ProjectID, TaskID: task.ID, ExecID: exec.ID})
+			revision := client.next(t, "revision", "done").Data.(map[string]any)
+			require.NotContains(t, revision, "html")
+			require.Equal(t, state, revision["state"])
+		}
+		if mode == "thread" {
+			require.NotContains(t, data["html"], `id="task-message-input"`)
+		}
+		require.Contains(t, data["html"], want, mode)
+	}
+	for mode, role := range map[string]string{"thread": "task-thread-view--%x", "execution": "task-thread-form--%x-primary-action", "composer": "task-thread-form--%x-primary-action", "queue": "pending-thread-inputs--%x"} {
+		id := "pane-" + mode
+		client.send(t, liveCommand{ID: id, Op: "task_snapshot", Mode: mode, TaskPane: true, ProjectID: task.ProjectID, TaskID: task.ID, ExecID: exec.ID})
+		html := client.next(t, id, "done").Data.(map[string]any)["html"]
+		require.Contains(t, html, `id="`+fmt.Sprintf(role, task.ID)+`"`, mode)
+		require.NotContains(t, html, `id="task-thread-form-primary-action"`, mode)
+	}
+	other := tc.CreateTask("default").WithTitle("Other").Build()
+	client.send(t, liveCommand{ID: "foreign", Op: "task_snapshot", Mode: "execution", ProjectID: task.ProjectID, TaskID: other.ID, ExecID: exec.ID})
+	client.next(t, "foreign", "error")
+	client.send(t, liveCommand{ID: "wrong-project", Op: "task_snapshot", Mode: "thread", ProjectID: tc.CreateProject().Build().ID, TaskID: task.ID})
+	client.next(t, "wrong-project", "error")
+}
+
+type snapshotOwnershipStore struct {
+	persistence.TaskStore
+}
+
+func (s snapshotOwnershipStore) IsPageConversation(_ context.Context, id string) (bool, error) {
+	if id == "unavailable" {
+		return false, fmt.Errorf("temporary database failure")
+	}
+	return true, nil
+}
+
+func TestLiveWebSocketSnapshotOwnershipErrors(t *testing.T) {
+	tc, server := liveTestServer(t)
+	tc.handler.taskRepo = snapshotOwnershipStore{tc.handler.taskRepo}
+	client := dialLive(t, server.URL)
+	for id, want := range map[string]string{"unavailable": "task snapshot unavailable", "page": "access blocked"} {
+		client.send(t, liveCommand{ID: id, Op: "task_snapshot", Mode: "thread", ProjectID: "default", TaskID: id})
+		require.Equal(t, want, client.next(t, id, "error").Data)
+	}
+}
+
+// Pause after the real display transaction commits so a worker can start
+// while the socket is still preparing the queued execution fragment.
+type delayedExecutionRead struct {
+	persistence.ExecutionStore
+	read   chan struct{}
+	resume chan struct{}
+}
+
+func (r delayedExecutionRead) ListDisplayExecutions(ctx context.Context, project, task, before string, limit, budget int) ([]models.Execution, bool, error) {
+	store := r.ExecutionStore.(interface {
+		ListDisplayExecutions(context.Context, string, string, string, int, int) ([]models.Execution, bool, error)
+	})
+	rows, earlier, err := store.ListDisplayExecutions(ctx, project, task, before, limit, budget)
+	if len(rows) > 0 && rows[0].Status == models.ExecQueued {
+		select {
+		case r.read <- struct{}{}:
+		case <-ctx.Done():
+			return nil, false, ctx.Err()
+		}
+		select {
+		case <-r.resume:
+		case <-ctx.Done():
+			return nil, false, ctx.Err()
+		}
+	}
+	return rows, earlier, err
+}
+
+func TestLiveWebSocketRunningDuringExecutionSnapshot(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		kind    events.TaskEventType
+		lagging bool
+	}{
+		{"execution", events.TaskThreadExecutionRunning, false},
+		{"status", events.TaskStatusChanged, false},
+		{"still queued on reread", events.TaskThreadExecutionRunning, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			kind := test.kind
+			tc, server := liveTestServer(t)
+			ctx := context.Background()
+			task := tc.CreateTask("default").WithCategory(models.CategoryActive).WithStatus(models.StatusQueued).Build()
+			agent, err := tc.llmConfigRepo.GetDefault(ctx)
+			require.NoError(t, err)
+			run := tc.CreateExecution(task.ID, agent.ID).WithPromptSent("test").WithStatus(models.ExecQueued).Build()
+			other := tc.CreateTask("default").WithTitle("Independent execution").WithStatus(models.StatusRunning).Build()
+			otherRun := tc.CreateExecution(other.ID, agent.ID).Build()
+			store := delayedExecutionRead{tc.handler.execRepo, make(chan struct{}, 1), make(chan struct{})}
+			tc.handler.execRepo = store
+			client := dialLive(t, server.URL)
+			client.send(t, liveCommand{Op: "live", ID: "project", ProjectID: task.ProjectID})
+			client.next(t, "project", "subscribed")
+			client.send(t, liveCommand{Op: "task_snapshot", Mode: "execution", ID: "start", TaskID: task.ID, ProjectID: task.ProjectID, ExecID: run.ID})
+			select {
+			case <-store.read:
+			case <-time.After(3 * time.Second):
+				t.Fatal("snapshot did not read queued execution")
+			}
+			// The blocked read must not serialize another execution on this socket.
+			client.send(t, liveCommand{Op: "task_snapshot", Mode: "execution", ID: "other", TaskID: other.ID, ProjectID: other.ProjectID, ExecID: otherRun.ID})
+			client.next(t, "other", "done")
+			if !test.lagging {
+				require.NoError(t, store.MarkRunning(ctx, run.ID))
+				require.NoError(t, tc.taskRepo.UpdateStatus(ctx, task.ID, models.StatusRunning))
+			}
+			ev := events.TaskEvent{Type: kind, TaskID: task.ID, ProjectID: task.ProjectID}
+			if kind == events.TaskThreadExecutionRunning {
+				ev.ExecID = run.ID
+			} else {
+				ev.Status = string(models.StatusRunning)
+			}
+			tc.handler.broadcaster.Publish(ev)
+			client.next(t, "project", string(kind))
+			close(store.resume)
+			if test.lagging {
+				require.Equal(t, "task snapshot unavailable", client.next(t, "start", "error").Data)
+				return
+			}
+			data := client.next(t, "start", "done").Data.(map[string]any)
+			state := data["state"].(map[string]any)
+			require.Equal(t, "running", state["expectedStatus"])
+			require.Equal(t, "running", state["status"])
+			require.Contains(t, data["html"], `id="streaming-message-`+run.ID+`"`)
+		})
+	}
+}
+
+func TestExecutionReadsScopeAndCleanup(t *testing.T) {
+	var reads executionReads
+	first, finishFirst := reads.begin(liveCommand{TaskID: "task", ExecID: "first"})
+	second, finishSecond := reads.begin(liveCommand{TaskID: "task", ExecID: "second"})
+	reads.beforeNotify(taskPatch{Tasks: map[string]liveTask{"task": {Status: models.StatusRunning, Execution: "second"}}})
+	require.False(t, first.running)
+	require.True(t, second.running)
+	finishSecond()
+	require.Len(t, reads.byTask["task"], 1)
+	reads.beforeNotify(events.TaskEvent{Type: events.TaskThreadExecutionRunning, TaskID: "task", ExecID: "second"})
+	require.False(t, first.running)
+	finishFirst()
+	require.Empty(t, reads.byTask)
+}
+
+type snapshotModelStore struct {
+	persistence.LLMConfigStore
+	reads int
+}
+
+func (s *snapshotModelStore) ListPickerOptions(context.Context) ([]models.LLMConfig, error) {
+	s.reads++
+	return []models.LLMConfig{{ID: "project-model"}}, nil
+}
+
+type snapshotProjectStore struct {
+	persistence.ProjectStore
+	reads int
+}
+
+func (s *snapshotProjectStore) GetDefaultAgentConfigID(context.Context, string) (*string, error) {
+	s.reads++
+	id := "project-model"
+	return &id, nil
+}
+
+func TestTaskThreadSocketModelLookups(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	task := tc.CreateTask("default").WithCategory(models.CategoryActive).Build()
+	h := tc.handler
+	options := &snapshotModelStore{LLMConfigStore: h.llmConfigRepo}
+	projects := &snapshotProjectStore{ProjectStore: h.projectRepo}
+	h.llmConfigRepo, h.projectRepo = options, projects
+	ctx := context.Background()
+	explicit := "explicit-model"
+	for _, test := range []struct {
+		model *string
+		want  string
+		reads int
+	}{
+		{&explicit, explicit, 0},
+		{nil, "project-model", 1},
+	} {
+		t.Run(test.want, func(t *testing.T) {
+			options.reads, projects.reads = 0, 0
+			task.AgentID = test.model
+			view := h.taskThreadComponent(ctx, task, nil, false, 10, threadRenderOptions{snapshot: true, keepComposer: true})
+			var html strings.Builder
+			require.NoError(t, view.Render(ctx, &html))
+			require.Contains(t, html.String(), `data-task-agent="`+test.want+`"`)
+			require.Equal(t, test.reads, options.reads)
+			require.Equal(t, test.reads, projects.reads)
+		})
+	}
 }

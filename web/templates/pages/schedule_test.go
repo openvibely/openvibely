@@ -20,16 +20,14 @@ func localKey(t time.Time) string {
 	return fmt.Sprintf("%s-%02d", local.Format("2006-01-02"), local.Hour())
 }
 
-func TestScheduleUserGuideDocumentsIndependentAutoMergeTriggers(t *testing.T) {
+func TestScheduleUserGuideDocumentsGitActions(t *testing.T) {
 	body, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "schedule-user-guide.md"))
 	if err != nil {
 		t.Fatalf("read schedule user guide: %v", err)
 	}
 	guide := string(body)
 	for _, want := range []string{
-		"Auto-merge to target branch on successful completion",
-		"Auto-merge to target branch when goal is achieved",
-		"independent",
+		"Auto-merge", "Create PR", "Successful completion", "Goal achieved",
 	} {
 		if !strings.Contains(guide, want) {
 			t.Fatalf("schedule user guide does not document %q", want)

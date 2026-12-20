@@ -483,7 +483,7 @@ func (s *AutomationGraphService) GetLive(ctx context.Context, projectID, automat
 		return nil, err
 	}
 	graph := &models.AutomationLiveGraph{Automation: definition.Automation, Version: definition.Version,
-		Resources: resources, ActiveInvocations: activeInvocations,
+		Resources: resources, ScheduleBaseline: definition.ScheduleBaseline, ActiveInvocations: activeInvocations,
 		ActiveWorkItems: activeWorkItems, RecentCutoff: cutoff, ExternalState: externalState}
 	for _, edge := range definition.Edges {
 		values := edgeCounts[edge.ID]

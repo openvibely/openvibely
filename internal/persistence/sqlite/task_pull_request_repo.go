@@ -118,3 +118,18 @@ func (r *TaskPullRequestRepo) SetNeedsRepublish(ctx context.Context, taskID stri
 	}
 	return nil
 }
+
+func (r *TaskPullRequestRepo) GetPendingHead(ctx context.Context, taskID, repoURL, branch string) (string, error) {
+	var sha string
+	err := r.db.QueryRowContext(ctx, `SELECT head_sha FROM pending_pr_heads WHERE task_id=? AND repo_url=? AND branch=?`, taskID, repoURL, branch).Scan(&sha)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return sha, err
+}
+
+func (r *TaskPullRequestRepo) SavePendingHead(ctx context.Context, taskID, repoURL, branch, sha string) error {
+	_, err := execBoundSQLite(ctx, r.db, `INSERT INTO pending_pr_heads(task_id,repo_url,branch,head_sha) VALUES (?,?,?,?)
+ ON CONFLICT(task_id,repo_url,branch) DO UPDATE SET head_sha=excluded.head_sha`, taskID, repoURL, branch, sha)
+	return err
+}

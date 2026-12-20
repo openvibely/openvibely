@@ -136,15 +136,28 @@ func ParseDisplay(output string) []DisplayItem {
 		switch {
 		case get(1) == "[Thinking]":
 			item.Type = "thinking"
-			close := findCloseLine(output[end:], "[/Thinking]")
+			var close []int
+			for from := end; ; {
+				close = findCloseLine(output[from:], "[/Thinking]")
+				if close == nil {
+					break
+				}
+				// Markdown ranges use absolute source positions, including indentation.
+				close[0] += from
+				close[1] += from
+				if !markers.PositionInMarkdownCode(protected, close[0]) {
+					break
+				}
+				from = close[1]
+			}
 			if close == nil {
 				item.Text = output[end:]
 				item.Complete = false
 				end = len(output)
 			} else {
-				item.Text = output[end : end+close[0]]
-				item.Suffix = output[end+close[0] : end+close[1]]
-				end += close[1]
+				item.Text = output[end:close[0]]
+				item.Suffix = output[close[0]:close[1]]
+				end = close[1]
 			}
 		case get(2) != "":
 			item.Type = "using"

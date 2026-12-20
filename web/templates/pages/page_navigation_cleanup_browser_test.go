@@ -37,7 +37,7 @@ window.addEventListener('load', async function() {
  const live={
   schedule:()=>!!window._schedIntervalId,
   tasks:()=>!!window._kanbanListenersCleanup,
-  'task-detail':()=>!!window._taskDetailFileChangesHandlers
+  'task-detail':()=>window._taskDetailFileChangesHandlers?.size>0
  }[kind];
  function check(ok,message){if(!ok)throw Error(message);}
  try {
@@ -48,12 +48,13 @@ window.addEventListener('load', async function() {
    // Incoming scripts can run before the outgoing DOM is cleaned up.
    htmx.swap(main,markup,{swapStyle:'innerHTML',settleDelay:0});await wait();
    check(live(),'outgoing cleanup disposed the replacement page');
-   if(kind==='task-detail') check(window._taskDetailRoot.isConnected,'replacement task root is detached');
+   if(kind==='task-detail') check([...window._taskDetailFileChangesHandlers.keys()].every(root=>root.isConnected),'replacement task root is detached');
    if(kind==='schedule') check(calendarRoot.isConnected,'replacement calendar root is detached');
    let updates=0;
    if(kind==='task-detail') {
-    window._updateDiffViewer=()=>updates++;
-    window._startFileChangesSSE('t1');
+    const adapter=document.getElementById('task-detail-content')._taskPageAdapter;
+    adapter.updateDiff=()=>updates++;
+    adapter.startFileChanges('t1');
    }
    if(kind==='schedule') selectedScheduleCards.add(calendarRoot);
    const cancelled={target:main,shouldSwap:false,xhr:{status:500}};
@@ -67,7 +68,7 @@ window.addEventListener('load', async function() {
    htmx.swap(main,'<p>Other page</p>',{swapStyle:'innerHTML',settleDelay:0});await wait();
    check(!live(),'committed navigation left page listeners installed visit='+visit);
    if(kind==='task-detail') {
-    check(window._taskDetailRoot===null,'departed task root is still retained');
+    check(window._taskDetailFileChangesHandlers.size===0,'departed task root is still retained');
     window.dispatchEvent(new CustomEvent('sse-file-change-event',{detail:{task_id:'t1',type:'diff_snapshot'}}));
     check(updates===1,'departed task still handles live updates');
    }

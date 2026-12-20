@@ -129,6 +129,9 @@ func TestExecutionRepo_GetTaskExecutionMetrics(t *testing.T) {
 	if metrics.LatestStartedAt == nil || !metrics.LatestStartedAt.Equal(rows[2].startedAt) {
 		t.Fatalf("LatestStartedAt = %v, want %v", metrics.LatestStartedAt, rows[2].startedAt)
 	}
+	if metrics.MeasuredAt.IsZero() || metrics.ElapsedMs() != max(0, metrics.MeasuredAt.Sub(rows[2].startedAt).Milliseconds()) {
+		t.Fatalf("unexpected elapsed time for metrics %+v", metrics)
+	}
 	if metrics.LatestDurationMs != rows[1].durationMs {
 		t.Fatalf("LatestDurationMs = %d, want %d", metrics.LatestDurationMs, rows[1].durationMs)
 	}
@@ -951,7 +954,8 @@ func TestExecutionRepo_MultiTurnOrderingWithReRuns(t *testing.T) {
 }
 
 func TestExecutionRepo_CompleteSuccessIfNoPendingSteeringReportsTerminalState(t *testing.T) {
-	db := testutil.NewTestDB(t)
+	db, writer, _ := testutil.NewFileBackedSplitStatementCountingTestDB(t)
+	t.Cleanup(RegisterDedicatedWriter(db, writer))
 	ctx := context.Background()
 	taskRepo := NewTaskRepo(db, nil)
 	agentRepo := NewLLMConfigRepo(db)

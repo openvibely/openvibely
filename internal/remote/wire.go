@@ -32,20 +32,23 @@ const Self = "\x00self"
 
 // Read is the request body of an "op":"read" socket command.
 type Read struct {
-	Page   *cardcursor.State `json:"page,omitempty"`
-	Store  string            `json:"store"`
-	Method string            `json:"method"`
-	Args   []byte            `json:"args"`
+	// Non-nil opts into per-socket board snapshots and incremental replies.
+	BoardBase *string           `json:"board_base,omitempty"`
+	Page      *cardcursor.State `json:"page,omitempty"`
+	Store     string            `json:"store"`
+	Method    string            `json:"method"`
+	Args      []byte            `json:"args"`
 	// Scope narrows an All projects read to these projects (a shared project's copies).
 	Scope []string `json:"scope,omitempty"`
 }
 
 // Result answers one read. Code identifies sentinel errors.
 type Result struct {
-	CursorVersion int    `json:"cursor_version,omitempty"`
-	Values        []byte `json:"values,omitempty"`
-	Error         string `json:"error,omitempty"`
-	Code          string `json:"code,omitempty"`
+	BoardDelta    *BoardDelta `json:"board_delta,omitempty"`
+	CursorVersion int         `json:"cursor_version,omitempty"`
+	Values        []byte      `json:"values,omitempty"`
+	Error         string      `json:"error,omitempty"`
+	Code          string      `json:"code,omitempty"`
 }
 
 var ErrUnavailable = errors.New("remote server unavailable")

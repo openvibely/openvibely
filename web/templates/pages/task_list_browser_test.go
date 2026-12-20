@@ -45,6 +45,14 @@ func TestBrowserFunctional_TaskListGoalEventsAndSearch(t *testing.T) {
 		b.waitFor("initial completed icon", state, "completed")
 		b.waitFor("web toggle centered above icon rail", `(()=>{const root=document.documentElement; if(root.dataset.openvibelyRuntime!=='web')return 'wrong runtime';const toggle=document.getElementById('task-list-toggle').getBoundingClientRect();const rail=parseFloat(getComputedStyle(root).getPropertyValue('--rail-width'));return String(Math.abs(toggle.left+toggle.width/2-rail/2)<1)})()`, "true")
 		b.waitFor("web header actions stay inside task list", `(()=>{const panel=document.getElementById('task-list-panel').getBoundingClientRect();const actions=document.querySelector('#task-list-header .task-list-actions').getBoundingClientRect();return String(actions.right<=panel.right && actions.left>panel.left)})()`, "true")
+		b.click("#task-list-divider")
+		b.waitFor("task list resize line fades below the project tabs", `(() => {
+			const handle = document.getElementById('task-list-divider');
+			const line = getComputedStyle(handle, '::after');
+			const halo = getComputedStyle(handle, '::before');
+			return String(handle.getBoundingClientRect().top === document.getElementById('desktop-project-titlebar').getBoundingClientRect().bottom &&
+				line.width === '1px' && halo.width === '6px' && line.maskImage.includes('18%') && line.maskImage.includes('82%') && halo.maskImage === line.maskImage);
+		})()`, "true")
 		b.click("#task-list-toggle")
 		b.waitFor("collapsed web detached tabs align with page edge", `(()=>{const tab=document.querySelector('.desktop-project-tab').getBoundingClientRect();const page=document.getElementById('main-content').getBoundingClientRect();return String(document.documentElement.classList.contains('task-list-collapsed') && Math.abs(tab.left-page.left)<0.5)})()`, "true")
 		b.click("#task-list-toggle")
@@ -303,11 +311,21 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 		b.waitFor("sidebar loaded", `String(!!document.querySelector('[data-task-list-row="menu-task"]'))`, "true")
 		b.evaluate(`document.querySelector('.task-list-group').open=true; 'open category'`)
 		open := `(()=>{var row=document.querySelector('[data-task-list-row="menu-task"]');row.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:innerWidth-5,clientY:innerHeight-5}));return 'opened'})()`
+		b.evaluate(`const originalFetch=window.fetch;window.fetch=async(url,options)=>{
+			if(String(url).includes('/card/merge-options')){window.fetch=originalFetch;await new Promise(resolve=>window.releaseGit=resolve)}
+			return originalFetch(url,options)
+		};'ok'`)
 		b.evaluate(open)
+		b.waitFor("Git rows pending", `String(!!window.releaseGit && document.activeElement.matches('[data-task-list-context-menu] > ul'))`, "true")
+		b.evaluate(`window.menuPositions=()=>Array.from(document.querySelectorAll('[data-task-list-context-menu] [data-menu-content] > li > button'),b=>[b.textContent.trim(),b.getBoundingClientRect()]).filter(([name,r])=>r.height&&['Local merge','GitHub','Delete'].includes(name)).map(([name,r])=>[name,r.top,r.height]);window.beforeGit=menuPositions();'ok'`)
+		b.waitFor("pending rows visible", `beforeGit.map(row=>row[0]).join(',')`, "Local merge,GitHub,Delete")
+		b.waitFor("both Git rows show spinners", `String(document.querySelectorAll('[data-task-list-context-menu] button:disabled .loading-spinner.loading-xs').length===2)`, "true")
+		b.evaluate(`releaseGit();'ok'`)
 		b.waitFor("shared Git actions loaded", `String(!!document.querySelector('[data-task-list-context-menu] [data-merge-type="ff"]'))`, "true")
+		b.waitFor("Git rows and Delete stay in place", `JSON.stringify(menuPositions())`, b.evaluate(`JSON.stringify(beforeGit)`))
 		b.waitFor("menu fits viewport", `(()=>{var menu=document.querySelector('[data-task-list-context-menu] [data-menu-content]');var r=menu.getBoundingClientRect();return String(r.width>0 && r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight)})()`, "true")
 		b.waitFor("Edit preserves All projects", `String(document.querySelector('[data-task-list-context-menu] a[hx-get]').getAttribute('href').includes('project_id=__all_projects__'))`, "true")
-		b.waitFor("menu shown", `String(document.activeElement.matches('[data-task-list-context-menu] button[hx-post]'))`, "true")
+		b.waitFor("menu shown", `String(document.activeElement.matches('[data-task-list-context-menu] > ul'))`, "true")
 		b.click(`[data-task-list-context-menu] button[hx-post]`)
 		b.waitFor("Run closes menu", `String(!document.querySelector('[data-task-list-context-menu]').hasAttribute('data-kanban-menu-open'))`, "true")
 		select {
@@ -338,12 +356,14 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 			b.evaluate(fmt.Sprintf(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:%q,bubbles:true,cancelable:true})); 'key'`, key))
 		}
 		b.evaluate(open)
+		b.waitFor("pointer opens without selecting an action", `String(document.activeElement.matches('[data-task-list-context-menu] > ul') && getComputedStyle(document.activeElement).outlineStyle==='none')`, "true")
+		key("ArrowDown")
 		b.waitFor("first action focused", `document.activeElement.textContent.trim().slice(0,100)`, "Run")
 		b.waitFor("Git actions loaded for keyboard", `String(!!document.querySelector('[data-task-list-context-menu] [data-task-card-local-submenu]'))`, "true")
 		key("ArrowDown")
 		b.waitFor("Edit reachable", `document.activeElement.textContent.trim().slice(0,100)`, "Edit")
 		key("ArrowDown")
-		b.waitFor("Local reachable", `document.activeElement.textContent.trim().slice(0,100)`, "Local")
+		b.waitFor("Local reachable", `document.activeElement.textContent.trim().slice(0,100)`, "Local merge")
 		key("ArrowRight")
 		b.waitFor("Local submenu entered", `document.activeElement.textContent.trim().slice(0,100)`, "Merge commit")
 		b.evaluate(`document.activeElement.closest('ul').querySelector('[data-merge-type="ff"]').disabled=true; 'disabled'`)
@@ -352,7 +372,7 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 		key("ArrowUp")
 		b.waitFor("up skips disabled action", `document.activeElement.dataset.mergeType`, "merge")
 		key("ArrowLeft")
-		b.waitFor("Local focus restored", `document.activeElement.textContent.trim().slice(0,100)`, "Local")
+		b.waitFor("Local focus restored", `document.activeElement.textContent.trim().slice(0,100)`, "Local merge")
 		key("End")
 		b.waitFor("Delete reachable", `document.activeElement.textContent.trim().slice(0,100)`, "Delete")
 		key("ArrowUp")
@@ -369,7 +389,7 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 
 		for _, submenu := range []string{"local", "github"} {
 			b.evaluate(open)
-			b.waitFor("menu focus settled", `String(document.activeElement.matches('[data-task-list-context-menu] button[hx-post]'))`, "true")
+			b.waitFor("menu focus settled", `String(document.activeElement.matches('[data-task-list-context-menu] > ul'))`, "true")
 			b.waitFor("submenu loaded", fmt.Sprintf(`String(!!document.querySelector('[data-task-list-context-menu] [data-task-card-%s-submenu] > button'))`, submenu), "true")
 			b.evaluate(fmt.Sprintf(`document.querySelector('[data-task-list-context-menu] [data-task-card-%s-submenu] > button').focus(); 'focused'`, submenu))
 			key("ArrowRight")
@@ -380,21 +400,21 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 
 		// A shared close must release a refresh deferred while the menu was open.
 		b.evaluate(open)
-		b.waitFor("menu focused", `document.activeElement.textContent.trim().slice(0,100)`, "Run")
+		b.waitFor("menu focused", `String(document.activeElement.matches('[data-task-list-context-menu] > ul'))`, "true")
 		revision.Store(1)
 		b.evaluate(`window.auditDeferred=false;document.body.addEventListener('htmx:beforeSwap',e=>{if(e.detail.target.id==='task-list-groups')window.auditDeferred=!e.detail.shouldSwap});htmx.trigger(document.getElementById('task-list-groups'),'taskListRefresh'); 'refresh'`)
 		b.waitFor("refresh deferred", `String(window.auditDeferred)`, "true")
 		b.evaluate(`window.closeKanbanMenu(null,false); 'closed'`)
 		b.waitFor("shared close releases deferred refresh", `document.querySelector('[data-task-list-row="menu-task"] .task-list-title').textContent`, "Updated task 1")
 		b.evaluate(open)
-		b.waitFor("Run focused for conflict", `document.activeElement.textContent.trim().slice(0,100)`, "Run")
+		b.waitFor("Run focused for conflict", `String(document.activeElement.matches('[data-task-list-context-menu] > ul'))`, "true")
 		b.click(`[data-task-list-context-menu] button[hx-post]`)
 		b.waitFor("Run conflict still refreshes sidebar", `document.querySelector('[data-task-list-row="menu-task"] .task-list-title').textContent`, "Updated task 2")
 		running.Store(true)
 		b.evaluate(`htmx.trigger(document.getElementById('task-list-groups'),'taskListRefresh'); 'refresh'`)
 		b.waitFor("running state loaded", `String(!!document.querySelector('[data-task-list-menu]').content.querySelector('[hx-post$="/cancel"]'))`, "true")
 		b.evaluate(open)
-		b.waitFor("Cancel ready", `String(!!document.querySelector('[data-task-list-context-menu] [hx-post$="/cancel"]') && document.activeElement.matches('[data-task-list-context-menu] button[hx-post]'))`, "true")
+		b.waitFor("Cancel ready", `String(!!document.querySelector('[data-task-list-context-menu] [hx-post$="/cancel"]') && document.activeElement.matches('[data-task-list-context-menu] > ul'))`, "true")
 		b.click(`[data-task-list-context-menu] [hx-post$="/cancel"]`)
 		b.waitFor("Cancel confirmation", `String(document.getElementById("app_confirm_modal").open)`, "true")
 		b.click(`#app_confirm_modal [data-confirm-accept]`)
@@ -409,7 +429,7 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 		b.waitFor("failed delete keeps both entries", `String(!!document.getElementById('task-menu-task') && !!document.querySelector('[data-task-list-row="menu-task"]'))`, "true")
 		rejectDelete.Store(false)
 		b.evaluate(open)
-		b.waitFor("menu focused before Delete", `String(document.activeElement.matches('[data-task-list-context-menu] button[hx-post]'))`, "true")
+		b.waitFor("menu focused before Delete", `String(document.activeElement.matches('[data-task-list-context-menu] > ul'))`, "true")
 		b.click(`[data-task-list-context-menu] [hx-delete]`)
 		b.waitFor("deleted task removed from sidebar", `String(!document.querySelector('[data-task-list-row="menu-task"]'))`, "true")
 		b.waitFor("deleted card removed from board", `String(!document.getElementById('task-menu-task'))`, "true")

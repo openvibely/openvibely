@@ -88,11 +88,11 @@ func TestProjectTabsDoNotHighlightSelectedTabWithPrimaryFocusRing(t *testing.T) 
 		t.Fatal(err)
 	}
 	html := buf.String()
-	if !strings.Contains(html, `button:focus-visible:not([data-project-tab]) { outline: 1px solid oklch(var(--bc) / .5);`) {
+	if !strings.Contains(html, `button:focus-visible:not([role="tab"]) { outline: 1px solid oklch(var(--bc) / .5);`) {
 		t.Error("non-tab controls must use a thin neutral focus outline")
 	}
-	if !strings.Contains(html, `#desktop-project-titlebar [data-project-tab]:focus-visible { outline: none; }`) {
-		t.Error("selected project tabs must not show the primary focus ring")
+	if !strings.Contains(html, `#desktop-project-titlebar :is([data-project-tab],[data-workspace-tab]):focus-visible { outline: none; }`) {
+		t.Error("selected project and task tabs must not show the primary focus ring")
 	}
 	if !strings.Contains(html, `#desktop-project-titlebar #project-selector-trigger:focus-visible { outline: none; }`) {
 		t.Error("project selector trigger must not show the primary focus ring")
@@ -111,7 +111,7 @@ func TestProjectTabsShowNavigationHintWithoutRedundantLabels(t *testing.T) {
 			t.Errorf("unexpected tab tooltip: %s", fragment)
 		}
 	}
-	for _, fragment := range []string{`title="Open project"`, `aria-label="Close project tab: Alpha"`, `tab.dataset.ovTooltip = 'Next project (' + projectTabShortcut + '→)\nPrevious project (' + projectTabShortcut + '←)';`, `bar.dataset.platform === 'darwin'`, `/Mac|iPhone|iPad/.test(navigator.platform)`, `'⌘⇧' : 'Ctrl+Shift+'`} {
+	for _, fragment := range []string{`title="Open project"`, `aria-label="Close project tab: Alpha"`, `tab.dataset.ovTooltip = tabTooltip;`, `var tabTooltip = 'Next tab (' + projectTabShortcut + '→)\nPrevious tab (' + projectTabShortcut + '←)';`, `bar.dataset.platform === 'darwin'`, `/Mac|iPhone|iPad/.test(navigator.platform)`, `'⌘⇧' : 'Ctrl+Shift+'`} {
 		if !strings.Contains(html, fragment) {
 			t.Errorf("missing retained tooltip or accessible label: %s", fragment)
 		}

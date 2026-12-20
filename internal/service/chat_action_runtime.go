@@ -135,6 +135,7 @@ type channelThreadActionHandlerOptions struct {
 
 	ChannelTaskRunner        ChannelTaskRunner
 	RuntimeToolsForTask      func(taskID string) *llmcontracts.RuntimeTools
+	OnTaskInputQueued        func(models.ThreadInput)
 	QueuedTaskThreadPromoter func(taskID string)
 	CompleteExecution        func(context.Context, string, string, string, string, int, int64)
 	ChannelMessageRouter     *ChannelMessageRouter
@@ -362,6 +363,7 @@ type updateAgentRuntimeResponse struct {
 }
 
 type channelUtilityActionHandlerOptions struct {
+	OnAgentSaved              func(*models.Agent)
 	GitHubConnection          any
 	ProjectID                 string
 	CallerTaskID              string
@@ -734,6 +736,7 @@ func runChannelSendToTaskAction(ctx context.Context, opts channelThreadActionHan
 		ChannelTaskRunner:        opts.ChannelTaskRunner,
 		RuntimeToolsForTask:      opts.RuntimeToolsForTask,
 		QueuedTaskThreadPromoter: opts.QueuedTaskThreadPromoter,
+		OnTaskInputQueued:        opts.OnTaskInputQueued,
 		CompleteExecution:        opts.CompleteExecution,
 		NewQueuedInput:           opts.NewQueuedInput,
 		FilterHistory:            opts.FilterHistory,
@@ -865,13 +868,16 @@ func buildChannelUtilityActionHandlers(opts channelUtilityActionHandlerOptions) 
 			if err != nil {
 				return "", err
 			}
-			out, _, err := ExecuteCreateAgentRuntime(ctx, CreateAgentRuntimeOptions{
+			out, saved, err := ExecuteCreateAgentRuntime(ctx, CreateAgentRuntimeOptions{
 				ProjectID:     opts.ProjectID,
 				Input:         req,
 				AgentRepo:     opts.AgentRepo,
 				LLMConfigRepo: opts.LLMConfigRepo,
 				ProjectRepo:   opts.ProjectRepo,
 			})
+			if err == nil && saved != nil && opts.OnAgentSaved != nil {
+				opts.OnAgentSaved(saved)
+			}
 			return out, err
 		},
 		"update_agent": func(ctx context.Context, input json.RawMessage) (string, error) {
@@ -879,13 +885,16 @@ func buildChannelUtilityActionHandlers(opts channelUtilityActionHandlerOptions) 
 			if err != nil {
 				return "", err
 			}
-			out, _, err := ExecuteUpdateAgentRuntime(ctx, UpdateAgentRuntimeOptions{
+			out, saved, err := ExecuteUpdateAgentRuntime(ctx, UpdateAgentRuntimeOptions{
 				ProjectID:     opts.ProjectID,
 				Input:         req,
 				AgentRepo:     opts.AgentRepo,
 				LLMConfigRepo: opts.LLMConfigRepo,
 				ProjectRepo:   opts.ProjectRepo,
 			})
+			if err == nil && saved != nil && opts.OnAgentSaved != nil {
+				opts.OnAgentSaved(saved)
+			}
 			return out, err
 		},
 		"view_settings": func(ctx context.Context, _ json.RawMessage) (string, error) {

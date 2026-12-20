@@ -22,6 +22,18 @@ const streamIndexBatch = 256 * 1024
 // IndexStream seals only complete groups preceding the unfinished final group.
 // Offsets refer to the original bytes, not normalized or re-encoded output.
 func IndexStream(ctx context.Context, tx Executor, id string, force bool) error {
+	return IndexStreamBatch(ctx, tx, id, force, nil)
+}
+
+// StreamBatch lets the caller reuse the suffix already parsed for stream groups
+// in the same write transaction. End is available even when parsing is deferred.
+type StreamBatch struct {
+	Start, End int64
+	Text       string
+	Items      []transcript.DisplayItem
+}
+
+func IndexStreamBatch(ctx context.Context, tx Executor, id string, force bool, batch *StreamBatch) error {
 	var indexed, end, next int64
 	rows, err := tx.QueryContext(ctx, `SELECT COALESCE((SELECT indexed_end FROM execution_stream_page_state WHERE execution_id=?),0),COALESCE((SELECT next_scan FROM execution_stream_page_state WHERE execution_id=?),?),COALESCE((SELECT end_offset FROM execution_stream_text WHERE execution_id=? ORDER BY end_offset DESC LIMIT 1),0)`, id, id, streamIndexBatch, id)
 	if err != nil {
@@ -37,6 +49,9 @@ func IndexStream(ctx context.Context, tx Executor, id string, force bool) error 
 	if err != nil {
 		return err
 	}
+	if batch != nil {
+		*batch = StreamBatch{Start: indexed, End: end}
+	}
 	if end-indexed < streamIndexBatch || (!force && end < next) {
 		return nil
 	}
@@ -45,6 +60,7 @@ func IndexStream(ctx context.Context, tx Executor, id string, force bool) error 
 		return err
 	}
 	var source strings.Builder
+	source.Grow(int(end - indexed))
 	for rows.Next() {
 		var part string
 		if err = rows.Scan(&part); err != nil {
@@ -65,6 +81,9 @@ func IndexStream(ctx context.Context, tx Executor, id string, force bool) error 
 	// offset for normalized text: leave that suffix as one indivisible group.
 	if transcript.DisplayText(items) != raw {
 		items = nil
+	}
+	if batch != nil && items != nil {
+		batch.Text, batch.Items = raw, items
 	}
 	pending := map[string]int{}
 	open := 0

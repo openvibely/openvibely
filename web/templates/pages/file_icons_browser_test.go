@@ -45,7 +45,7 @@ func TestBrowserFunctional_AttachmentFileIcons(t *testing.T) {
 	runComposerFocusCDP(t, chrome, server.URL, "attachment-icons", func(b *composerFocusCDP) {
 		b.waitFor("nine embedded SVG badges", `String(document.querySelectorAll('.attachment-file-icon > svg').length)`, "9")
 		b.waitFor("file types mapped", `Array.from(document.querySelectorAll('[data-file-icon]')).map(e=>e.dataset.fileIcon).join(',')`, "word,pdf,spreadsheet,presentation,image,audio,archive,file,video")
-		b.waitFor("video thumbnail retained", `String((()=>{const row=document.querySelector('a[href="/download/movie.mp4"]');return row?.hasAttribute('data-image-gallery-item') && row.dataset.mediaKind==='video' && !!row.querySelector('.attachment-video-thumbnail video[muted][playsinline]')})())`, "true")
+		b.waitFor("video thumbnail retained", `String((()=>{const row=document.querySelector('a[href="/download/movie.mp4"]');return row?.hasAttribute('data-image-gallery-item') && row.dataset.mediaKind==='video' && !!row.querySelector('.attachment-video-thumbnail img[loading=lazy][src*=thumbnail]')})())`, "true")
 		b.waitFor("image thumbnail retained", `String(document.querySelectorAll('.attachment-gallery-open > img').length)`, "1")
 		b.waitFor("links and removal retained", `String(document.querySelector('a[href="/download/report.DOCX"]').hasAttribute('data-file-preview') && document.querySelector('button[hx-delete="/remove/report.DOCX"]').getAttribute('hx-target')==='#attachment-list')`, "true")
 		for _, theme := range []string{"dark", "light"} {

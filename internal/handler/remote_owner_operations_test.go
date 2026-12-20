@@ -226,7 +226,6 @@ func TestRemoteOwnerOperationsPreserveLocalState(t *testing.T) {
 
 		for _, route := range []string{
 			"/models/" + remoteid.ID(sid, oauth.ID),
-			"/models/" + remoteid.ID(sid, oauth.ID) + "/set-default",
 			"/models/" + remoteid.ID(sid, oauth.ID) + "/oauth/disconnect",
 			"/models/oauth-connections/" + remoteid.ID(sid, "account") + "/rename",
 			"/models/oauth-connections/" + remoteid.ID(sid, "account") + "/delete",

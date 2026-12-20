@@ -12,7 +12,8 @@
     let activeURL = location.pathname + location.search;
     let pending = null;
     let historySnapshot = null;
-    let mutation = 0;
+    const sendThreads = new WeakMap();
+    const invalidatedViews = new WeakSet();
     let restoringEntry = null;
     let clearRefreshPreview = null;
 
@@ -140,15 +141,119 @@
     }
     window.addEventListener('pagehide', () => clearRefreshPreview?.());
     window.addEventListener('resize', () => clearRefreshPreview?.());
-    // If the reader interacts during hydration, yield to the live page rather
-    // than leaving a static view over a moving or hidden viewport.
-    ['pointerdown', 'wheel', 'keydown'].forEach(type => {
-        document.addEventListener(type, () => clearRefreshPreview?.(), {capture: true, passive: true});
+
+    // Keep mounted controllers connected without exposing duplicate document IDs
+    // to selectors, forms, shortcuts, or HTMX out-of-band swaps.
+    const rendered = new Map();
+    // A cache miss hides the outgoing page before the response can park it.
+    // Keep its last visible measurements through redirects and superseded requests.
+    const readingPositions = new WeakMap();
+    function rememberPositions(main) {
+        for (const node of main.querySelectorAll('[data-chat-transcript]')) {
+            if (!node.clientHeight) continue;
+            const top = node.scrollTop;
+            readingPositions.set(node, {top, bottom:node.scrollHeight - node.clientHeight - top <= 2});
+        }
+    }
+    function restorePositions(root) {
+        for (const node of root.querySelectorAll('[data-chat-transcript]')) {
+            const position = readingPositions.get(node);
+            // A background tab stays hidden when the workspace returns. Keep its
+            // position until the pane host has laid out that tab again.
+            if (!position || !node.clientHeight) continue;
+            node.scrollTop = position.bottom ? node.scrollHeight : position.top;
+            readingPositions.delete(node);
+        }
+    }
+    window.openVibelyThreadPositions = {remember:rememberPositions, restore:restorePositions};
+    function park(main) {
+        const host = document.createElement('div');
+        host.hidden = true;
+        const slot = document.createElement('div');
+        slot.hidden = slot.inert = true;
+        slot.dataset.retainedThread = '';
+        slot.addEventListener('htmx:beforeRequest', event => event.preventDefault());
+        host.attachShadow({mode:'closed'}).append(slot);
+        rememberPositions(main);
+        document.body.append(host);
+        window.openVibelyThreadController?.detachWithin(main);
+        slot.append(...main.childNodes);
+        slot.querySelectorAll('[data-task-workspace-root]').forEach(root => root.dispatchEvent(new Event('task-pane-visibility')));
+        return {
+            restore() {
+                main.append(...slot.childNodes);
+                host.remove();
+                restorePositions(main);
+                window._initThreadStreaming?.();
+                main.querySelectorAll('[data-task-workspace-root]').forEach(root => root.dispatchEvent(new Event('task-pane-visibility')));
+            },
+            dispose() {
+                // HTMX cleanup events need to bubble to document-level listeners.
+                document.body.append(slot);
+                host.remove();
+                htmx.swap(slot, '', {swapStyle:'innerHTML', settleDelay:0});
+                slot.remove();
+            }
+        };
+    }
+    window.parkThreadContent = park;
+    function drop(id) {
+        const page = rendered.get(id);
+        rendered.delete(id);
+        page?.dispose();
+    }
+    function trimRendered() {
+        const cutoff = Date.now() - ttl;
+        for (const [id, page] of rendered) {
+            if (rendered.size <= maxEntries && page.time > cutoff) break;
+            drop(id);
+        }
+    }
+    function parkOutgoing(main, saveHistory = false) {
+        if (main.querySelector(':scope > [data-workspace-tab-host]')) {
+            if (saveHistory) keepOutgoingHistory(main);
+            window.parkWorkspaceTabs?.(main, park);
+            return;
+        }
+        const view = main.querySelector('#task-thread-view');
+        const id = key(activeURL);
+        if (!view || !id || window.openVibelyTaskTabs?.ownsPane?.(view.dataset.taskId) || new URL(id, location.href).pathname !== '/tasks/' + encodeURIComponent(view.dataset.taskId) ||
+            invalidatedViews.has(view) || view.closest('#settings-retained-workspace') ||
+            main.querySelector('[data-transcript-hydrating], [data-prompt-history], dialog[open], [aria-busy=true].chat-input-container')) return;
+        if (saveHistory) keepOutgoingHistory(main);
+        drop(id);
+        const threadKey = cache?.threadKey(view.dataset.projectId, view.dataset.taskId) || id;
+        rendered.set(id, {...park(main), threadKey, time:Date.now()});
+        trimRendered();
+    }
+    setInterval(trimRendered, 60000);
+    // Standalone project URLs still render full pages. Never restore a second
+    // editor for a task that has entered the shared pane host.
+    window.releaseStandaloneThread = taskID => {
+        const path = '/tasks/' + encodeURIComponent(taskID);
+        for (const id of rendered.keys()) if (new URL(id, location.href).pathname === path) drop(id);
+    };
+    window.clearRenderedThreads = () => {
+        rendered.forEach((_, id) => drop(id));
+        window.openVibelyTaskTabs?.clearInactive?.();
+    };
+    document.addEventListener('htmx:historyRestore', () => drop(key(location.href)));
+    document.addEventListener('workspace-task-removed', event => {
+        const task = event.detail?.task_id;
+        if (!task) return;
+        const path = '/tasks/' + encodeURIComponent(task);
+        for (const id of new Set([...rendered.keys(), ...entries.keys()])) {
+            if (new URL(id, location.href).pathname !== path) continue;
+            drop(id);
+            entries.delete(id);
+        }
+        const view = document.getElementById('task-thread-view');
+        if (view?.dataset.taskId === task) invalidatedViews.add(view);
     });
 
-
     window.openVibelyDisplayedURL = function () {
-        return pending?.cached ? new URL(activeURL, location.href).href : location.href;
+        if (pending?.cached) return new URL(activeURL, location.href).href;
+        return document.querySelector('#main-content > [data-page-load-error]')?.dataset.pageLoadError || location.href;
     };
     window.updateCachedThreadNavigationURL = function (url) {
         if (!pending?.cached) return false;
@@ -193,10 +298,21 @@
             entries.delete(id);
         }
     }
-    window.findCachedChatVirtualData = function (key, source) {
+    function executionKey(pair) {
+        const root = pair.closest('[data-thread-project-id], [data-project-id]');
+        const project = root?.dataset.threadProjectId || root?.dataset.projectId || document.getElementById('project-selector')?.value;
+        return project && pair.dataset.execId ? cache?.runKey(project, pair.dataset.execId) : null;
+    }
+    window.findCachedChatVirtualData = function (key, source, owner, offset = 0) {
+        const pair = owner?.closest('[data-execution-pair]');
+        const runKey = pair && executionKey(pair);
+        if (cache && owner && !runKey) return null;
         for (const entry of entries.values()) {
             if (!cache && Date.now() - entry.time > ttl) continue;
-            const data = entry.virtual?.find(data => data.key === key && (data.source === source || data.normalized === source));
+            const data = entry.virtual?.find(data => data.key === key &&
+                (!owner || (data.runKey === runKey && data.revision === pair?.dataset.executionRevision &&
+                    data.status === pair?.dataset.execStatus && (data.offset || 0) === offset)) &&
+                (data.source === source || data.normalized === source));
             if (data) return data;
         }
         return null;
@@ -217,11 +333,26 @@
         });
         root.querySelector('[data-cached-thread-bootstrap]')?.remove();
     };
+    // Workspace tabs already retain live panes while their host is mounted.
+    // Only bridge the boundary where a project page replaces that host. Never
+    // replay pane HTML, controllers, or subscriptions from the page cache.
+    window.leaveProjectThreadForWorkspace = function (main) {
+        clearRefreshPreview?.();
+        if (!pending && !historySnapshot) activeURL = location.pathname + location.search;
+        const view = main.querySelector('#task-thread-view');
+        if (view && new URL(activeURL, location.href).pathname === '/tasks/' + encodeURIComponent(view.dataset.taskId)) { save(main); parkOutgoing(main); }
+        restoreSource(pending);
+        pending = null;
+        releaseHistorySnapshot();
+    };
     function save(main) {
         const id = key(activeURL);
         const thread = transcript(main);
-        if (!id || !thread) return;
+        if (!id || !thread || invalidatedViews.has(thread)) return;
         if (thread.querySelector('[data-prompt-history]')) { entries.delete(id); return; }
+        // A half-rendered shell has no usable viewport. Keep the last complete
+        // snapshot when another navigation interrupts restoration.
+        if (entries.has(id) && thread.querySelector('[data-chat-transcript][data-transcript-hydrating]')) return;
         // Attachment selections and unresolved input controls have independent
         // lifetimes. Let their normal server/draft restoration handle navigation.
         if (Array.from(main.querySelectorAll('input[type="file"]')).some(input => input.files?.length)) return;
@@ -287,7 +418,10 @@
             .flatMap(pair => {
                 const seed = outputSeeds.get(pair.dataset.execId);
                 const parsed = window.captureChatVirtualData?.(pair) || [];
-                return seed ? parsed.filter(data => data.source === seed.text) : parsed;
+                const runKey = executionKey(pair);
+                return parsed.filter(data => !seed || data.source === seed.text).map(data => ({
+                    ...data, runKey, revision: pair.dataset.executionRevision, status: pair.dataset.execStatus
+                }));
             });
         const sources = [];
         clone.querySelectorAll('[data-execution-pair] [data-raw-content], [data-execution-pair] .chat-bubble-user-msg .whitespace-pre-wrap').forEach(node => {
@@ -310,6 +444,8 @@
                     get text() { return caughtUp() ? live.output : seed; },
                     get byteLength() { return caughtUp() ? live.offset : seedOffset; }});
             } else {
+                // Keep the rendered buttons and any enclosing quote markup in the cached shell.
+                if (kind === 'text' && node.querySelector('[data-task-mention]')) return;
                 const source = {kind, text: kind === 'output' ? node.getAttribute('data-raw-content') : node.textContent};
                 if (kind === 'output' && node.hasAttribute('data-initial-byte-length')) {
                     const offset = Number(node.getAttribute('data-initial-byte-length'));
@@ -337,7 +473,7 @@
         }
         const html = clone.innerHTML;
         // Count each distinct retained string once. Sources and parsed models can
-        // share strings; rendered message HTML is no longer retained at all.
+        // share strings in the data cache.
         const strings = new Set([html]);
         sources.forEach(source => strings.add(source.text));
         let overhead = sources.length * 128;
@@ -407,31 +543,60 @@
         if (!pending && !historySnapshot) activeURL = location.pathname + location.search;
         const url = detail.pathInfo?.finalRequestPath || detail.requestConfig.path;
         const id = key(url);
-        save(main);
+        // Settings already revealed the live thread. Reconcile it like a cache hit
+        // without saving or mounting another copy of the conversation.
+        if (detail.elt?.dataset?.refreshVisibleThread) {
+            const view = transcript(main);
+            const threadKey = view?.dataset.taskId && cache?.threadKey(view.dataset.projectId, view.dataset.taskId);
+            pending = {xhr: detail.xhr, url, threadKey, cached: true, source: detail.elt, pushURL: detail.elt.getAttribute('hx-push-url')};
+            activeURL = url;
+            if (view?.id === 'task-thread-view') detail.xhr.setRequestHeader('X-OpenVibely-Thread-Refresh', 'true');
+            return true;
+        }
+        if (!main.querySelector(':scope > [data-workspace-tab-host]')) save(main);
         forgetExpired();
+        trimRendered();
         const entry = id && entries.get(id);
-        pending = { xhr: detail.xhr, url: url, mutation: mutation, cached: false, source: detail.elt, pushURL: detail.elt?.getAttribute('hx-push-url') ?? null };
-        if (!entry || key(activeURL) === id) return;
+        const page = rendered.get(id);
+        pending = { xhr: detail.xhr, url, threadKey: page?.threadKey || entry?.threadKey, cached: false, source: detail.elt, pushURL: detail.elt?.getAttribute('hx-push-url') ?? null };
+        if (detail.elt?.dataset?.settingsReturn || (!entry && !page) || key(activeURL) === id) {
+            rememberPositions(main);
+            return;
+        }
         // Non-thread tabs return a lazy shell; ask for the embedded transcript so
         // the refresh never replaces the preview with a loading placeholder.
         if (new URL(url, location.href).pathname.startsWith('/tasks/')) {
             detail.xhr.setRequestHeader('X-OpenVibely-Thread-Refresh', 'true');
         }
         keepOutgoingHistory(main);
-        const preview = Object.assign({}, detail, {
-            serverResponse: entry.html, shouldSwap: true, _ovCachedPreview: true
-        });
-        if (!htmx.trigger(main, 'htmx:beforeSwap', preview) || !preview.shouldSwap) return;
+        const swap = {...detail, serverResponse: entry?.html || '', shouldSwap: true, _ovCachedPreview: true};
+        if (page) rendered.delete(id);
+        parkOutgoing(main);
+        if (!htmx.trigger(main, 'htmx:beforeSwap', swap) || !swap.shouldSwap) {
+            page?.dispose();
+            return;
+        }
         pending.cached = true;
         activeURL = url;
-        entries.delete(id);
-        entries.set(id, entry);
-        restoringEntry = entry;
-        try {
-            htmx.swap(main, entry.html, { swapStyle: 'innerHTML', settleDelay: 0 }, { eventInfo: preview });
-        } finally {
-            restoringEntry = null;
+        if (entry) {
+            entries.delete(id);
+            entries.set(id, entry);
         }
+        restoringEntry = entry || page;
+        try {
+            if (page) {
+                if (main.childNodes.length) htmx.swap(main, '', {swapStyle:'innerHTML', settleDelay:0});
+                page.restore();
+                window.openVibelyTaskWorkspaces?.activate(main.querySelector('[data-task-workspace-root]'));
+                // An existing transcript has already been positioned. Skip fresh-open pinning.
+                swap._ovThreadRefresh = true;
+                htmx.trigger(main, 'htmx:afterSwap', swap);
+                const input = main.querySelector('#task-thread-form [name=message]');
+                (input?.mentionEditor || input)?.focus({preventScroll:true});
+            } else {
+                htmx.swap(main, entry.html, {swapStyle:'innerHTML', settleDelay:0}, {eventInfo:swap});
+            }
+        } finally { restoringEntry = null; }
         return true;
     };
 
@@ -439,7 +604,26 @@
         const detail = event.detail;
         const verb = detail.requestConfig?.verb;
         const target = detail.target;
-        const owner = target?.closest('#task-detail-content, #chat-page-root');
+        const threadKey = sendThreads.get(detail.xhr);
+        if (threadKey) {
+            // A form removed before the XHR finishes has no connected ancestor
+            // for HTMX to notify. Catch that completion on the source itself.
+            const source = detail.elt;
+            // Even a detached target can apply out-of-band composer buttons
+            // to the next thread. Keep the XHR result but skip that swap.
+            function guardSwap(response) {
+                if (response.detail.xhr === detail.xhr && (!target.isConnected || target.closest('[data-retained-thread]'))) response.detail.shouldSwap = false;
+            }
+            function sent(response) {
+                if (response.detail.xhr !== detail.xhr) return;
+                target.removeEventListener('htmx:beforeSwap', guardSwap, true);
+                source.removeEventListener('htmx:afterRequest', sent, true);
+                if (!source.isConnected) invalidatePages(threadKey);
+            }
+            target.addEventListener('htmx:beforeSwap', guardSwap, true);
+            source.addEventListener('htmx:afterRequest', sent, true);
+        }
+        const owner = target?.closest(':is(#task-detail-content,[id^=task-detail-content--]), #chat-page-root');
         if (verb === 'get' && owner) {
             // A late fragment/poll can outlive its view. Even a swap into a
             // detached target processes hx-preserve against the live document,
@@ -450,7 +634,7 @@
             const xhr = detail.xhr;
             const discardDetachedResponse = response => {
                 if (response.detail.xhr === xhr &&
-                    (!owner.isConnected || !target.isConnected || !owner.contains(target))) {
+                    (!owner.isConnected || owner.closest('[data-retained-thread]') || !target.isConnected || !owner.contains(target))) {
                     response.preventDefault();
                 }
             };
@@ -463,27 +647,113 @@
             source.addEventListener('htmx:afterRequest', cleanup);
         }
     }, true);
+    // Only a task follow-up has known single-thread scope. Never infer scope
+    // from the current URL or project picker: the user can navigate mid-send.
+    function followupThread(detail) {
+        if (!cache || !detail.xhr || detail.requestConfig.verb !== 'post') return null;
+        const path = detail.pathInfo?.finalRequestPath || detail.requestConfig.path;
+        const view = detail.elt?.closest?.('#task-thread-view, [data-task-thread-view]');
+        if (!path || !view?.dataset.taskId || !view.dataset.projectId) return null;
+        try {
+            const url = new URL(path, location.href);
+            const task = url.pathname.match(/^\/tasks\/([^/]+)\/thread$/);
+            const projects = url.searchParams.getAll('project_id');
+            if (url.origin !== location.origin || !task || decodeURIComponent(task[1]) !== view.dataset.taskId ||
+                projects.length > 1 || (projects.length && projects[0] !== view.dataset.projectId)) return null;
+        } catch (_) { return null; }
+        // Leaving before the response would otherwise save the pre-send DOM
+        // right back into pages and HTMX history. A fresh view can be saved.
+        invalidatedViews.add(view);
+        view.setAttribute('hx-history', 'false');
+        return cache.threadKey(view.dataset.projectId, view.dataset.taskId);
+    }
+    function invalidatePages(threadKey) {
+        rendered.forEach((page, id) => { if (!threadKey || page.threadKey === threadKey) drop(id); });
+        if (!threadKey) entries.clear();
+        else entries.forEach((page, id) => {
+            if (page.threadKey === threadKey) entries.delete(id);
+        });
+        // Only the outstanding refresh can race this write. Keep its original
+        // identity even if the displayed tab changes or its entry was evicted.
+        if (pending?.cached && (!threadKey || pending.threadKey === threadKey)) pending.superseded = true;
+    }
     document.addEventListener('htmx:beforeRequest', function (event) {
-        const verb = event.detail.requestConfig?.verb;
+        const detail = event.detail;
+        const verb = detail.requestConfig?.verb;
         if (verb && verb !== 'get') {
-            mutation++;
-            entries.clear();
+            const threadKey = followupThread(detail);
+            if (threadKey) sendThreads.set(detail.xhr, threadKey);
+            invalidatePages(threadKey);
         }
+    }, true);
+    function preserveComposers(detail, next, root) {
+        // Keep the live draft, attachment controls and their handlers. Queue and
+        // active-turn controls belong to the server and must still be refreshed.
+        const composers = [];
+        composerRefreshes.set(detail.xhr, composers);
+        next.content.querySelectorAll('form[id][data-attachment-state-key], #chat-form, #task-thread-form').forEach(form => {
+            const id = form.id;
+            const live = document.getElementById(id);
+            if (form.dataset.attachmentStateKey === '') return;
+            if (!live || !root.contains(live) || live.dataset.attachmentStateKey !== form.dataset.attachmentStateKey ||
+                live.getAttribute('hx-post') !== form.getAttribute('hx-post')) return;
+            form.setAttribute('hx-preserve', 'true');
+            // Preserve the composer as one subtree. Preserving a child as well
+            // makes HTMX pull it out of the retained form and lose its slot.
+            form.querySelectorAll('[hx-preserve], [data-hx-preserve]').forEach(el => {
+                el.removeAttribute('hx-preserve');
+                el.removeAttribute('data-hx-preserve');
+            });
+            composers.push({
+                form: live,
+                focusedEditor: live.querySelector('[name=message]:focus, .ov-mention-editor:focus'),
+                regions: ['pending-thread-inputs', id + '-primary-action'].map(regionID => ({
+                    id: regionID, html: form.querySelector('#' + regionID)?.outerHTML
+                })),
+                turn: form.querySelector('input[name="expected_turn_id"]')?.cloneNode(true)
+            });
+        });
+    }
+    // Park before the outgoing page's bubbling beforeSwap handlers tear down
+    // its controllers. Settings owns a separate retained workspace.
+    document.addEventListener('htmx:beforeSwap', event => {
+        const detail = event.detail;
+        if (!pending || pending.cached || pending.xhr !== detail.xhr || detail._ovCachedPreview ||
+            detail.target?.id !== 'main-content' || !detail.shouldSwap || detail.xhr.status !== 200 ||
+            event.defaultPrevented ||
+            // Workspace URLs and the task list both have no thread cache key.
+            (key(activeURL) === key(pending.url) && !detail.target.querySelector(':scope > [data-workspace-tab-host]')) ||
+            window.isSettingsWorkspaceURL?.(detail.xhr.responseURL || pending.url)) return;
+        parkOutgoing(detail.target, true);
     }, true);
     document.addEventListener('htmx:beforeSwap', function (event) {
         const detail = event.detail;
-        if (detail.target?.matches?.('#main-content, #thread-content, #task-thread-view, #chat-page-root, [data-chat-transcript]')) clearRefreshPreview?.();
+        if (detail.target?.matches?.('#main-content, :is(#thread-content,[id^=thread-content--]), #task-thread-view, #chat-page-root, [data-chat-transcript]')) {
+            clearRefreshPreview?.();
+        }
         if (detail._ovCachedPreview || detail.target?.id !== 'main-content') return;
         if (!pending || pending.xhr !== detail.xhr) return;
+        if (pending.source?.dataset?.settingsReturn && detail.shouldSwap && detail.xhr.status === 200) {
+            const retained = detail.target.querySelector('#settings-retained-workspace');
+            if (!retained?.querySelector('form[data-attachment-state-key], [data-execution-pair]')) return;
+            const next = document.createElement('template');
+            next.innerHTML = detail.serverResponse;
+            // Completed rows can have changed while the page was hidden.
+            next.content.querySelectorAll('[data-execution-pair][hx-preserve]').forEach(row => row.removeAttribute('hx-preserve'));
+            preserveComposers(detail, next, retained);
+            detail.serverResponse = next.innerHTML;
+            return;
+        }
         if (!pending.cached) return;
         if (detail.xhr.status < 200 || detail.xhr.status >= 300) {
             entries.delete(key(pending.url));
+            if (detail._ovPageLoadError || detail.xhr._ovOwnsRecovery) return;
             // A deleted/inaccessible thread must not stay visible from cache.
             detail.shouldSwap = true;
             detail.serverResponse = '<p role="alert">This thread could not be refreshed. Please reload or choose another thread.</p>';
             return;
         }
-        if (pending.mutation !== mutation) {
+        if (pending.superseded) {
             noReplacement(detail);
             return;
         }
@@ -553,29 +823,7 @@
         if (nextMessages?.hasAttribute('data-transcript-hydrating') && nextMessages.getAttribute('hx-preserve') !== 'true') {
             holdRefreshPreview(currentMessages, detail.xhr);
         }
-        // Keep the live draft, attachment controls and their handlers. Queue and
-        // active-turn controls belong to the server and must still be refreshed.
-        const composers = [];
-        composerRefreshes.set(detail.xhr, composers);
-        ['chat-form', 'task-thread-form'].forEach(id => {
-            const form = next.content.querySelector('#' + id);
-            const live = document.getElementById(id);
-            if (!form || !live) return;
-            form.setAttribute('hx-preserve', 'true');
-            // Preserve the composer as one subtree. Preserving a child as well
-            // makes HTMX pull it out of the retained form and lose its slot.
-            form.querySelectorAll('[hx-preserve], [data-hx-preserve]').forEach(el => {
-                el.removeAttribute('hx-preserve');
-                el.removeAttribute('data-hx-preserve');
-            });
-            composers.push({
-                form: live,
-                regions: ['pending-thread-inputs', id + '-primary-action'].map(regionID => ({
-                    id: regionID, html: form.querySelector('#' + regionID)?.outerHTML
-                })),
-                turn: form.querySelector('input[name="expected_turn_id"]')?.cloneNode(true)
-            });
-        });
+        preserveComposers(detail, next, currentRoot);
         detail.serverResponse = next.innerHTML;
     }, true);
     document.addEventListener('htmx:afterSwap', function (event) {
@@ -607,6 +855,13 @@
             composerRefreshes.delete(event.detail.xhr);
             composers.forEach(update => {
                 if (!update.form.isConnected) return;
+                // WebKit can blur the editor when HTMX temporarily detaches
+                // the preserved form. Never steal focus from another control.
+                if (update.focusedEditor && document.activeElement === document.body) {
+                    update.focusedEditor.focus({preventScroll:true});
+                }
+                const handoff = update.form.querySelector('[data-task-server-switch]');
+                if (handoff) handoff._followingMove = false;
                 update.regions.forEach(region => {
                     const target = update.form.querySelector('#' + region.id);
                     if (target && region.html) {
@@ -623,18 +878,28 @@
     document.addEventListener('htmx:pushedIntoHistory', releaseHistorySnapshot);
     document.addEventListener('htmx:replacedInHistory', releaseHistorySnapshot);
     document.addEventListener('htmx:afterRequest', function (event) {
-        if (event.detail.requestConfig?.verb && event.detail.requestConfig.verb !== 'get') entries.clear();
+        if (event.detail.requestConfig?.verb && event.detail.requestConfig.verb !== 'get') {
+            invalidatePages(sendThreads.get(event.detail.xhr));
+        }
         if (pending?.xhr !== event.detail.xhr) return;
         const snapshot = historySnapshot;
         const xhr = pending.xhr;
         restoreSource(pending);
         pending = null;
-        if (xhr.status !== 0) { releaseHistorySnapshot(); return; }
+        // A failed picker switch must also undo any cached destination preview.
+        if (xhr.status !== 0 && !(xhr._ovOwnsRecovery && xhr.status >= 400)) {
+            releaseHistorySnapshot();
+            return;
+        }
         // Aborting A in favor of B must retain the original history owner until
         // B commits. A genuine network failure restores that outgoing page.
         setTimeout(function () {
             if (pending || !snapshot || historySnapshot !== snapshot) return;
             const main = document.getElementById('main-content');
+            if (main.querySelector('[data-page-load-error]')) {
+                releaseHistorySnapshot();
+                return;
+            }
             const rollback = { target: main, xhr: xhr, serverResponse: snapshot.innerHTML, shouldSwap: true, _ovCachedPreview: true };
             if (htmx.trigger(main, 'htmx:beforeSwap', rollback) && rollback.shouldSwap) {
                 htmx.swap(main, snapshot.innerHTML, { swapStyle: 'innerHTML', settleDelay: 0 }, { eventInfo: rollback });

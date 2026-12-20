@@ -16,6 +16,7 @@ type paletteSpec struct {
 	tabDivider                       string
 	shellChrome, shellRail           string
 	shellRowSelected, border         string
+	shellRowHover                    string
 	info, success, warning, error    string
 	syntax                           map[string]string
 	semanticOverrides                map[string]string
@@ -32,6 +33,21 @@ func PaletteThemes() []Theme {
 
 func paletteSpecs() []paletteSpec {
 	return []paletteSpec{
+		{
+			id: "openvibely-indigo", name: "OpenVibely Indigo", source: "OpenVibely website and docs palette", upstream: "OpenVibely", mode: "dark",
+			canvas: "#06070B", column: "#151824", surface: "#0D0F16", raised: "#151824", text: "#EEF0FF", muted: "#979DB5", accent: "#7480FF", link: "#7480FF", codeBg: "#080A10",
+			shellRowSelected: "#7480FF29",
+			shellRowHover:    "oklch(var(--bc) / .12)",
+			info:             "#A3AAFF", success: "#36D399", warning: "#FBBD23", error: "#F87272",
+			syntax: map[string]string{"keyword": "#B28CFF", "string": "#36D399", "number": "#FBBD23", "function": "#A3AAFF", "type": "#B28CFF", "variable": "#EEF0FF", "comment": "#979DB5", "title": "#A3AAFF"},
+		},
+		{
+			id: "onyx", name: "OpenVibely Onyx", source: "Onyx desktop palette adapted for OpenVibely", upstream: "Onyx", mode: "dark",
+			canvas: "#070708", column: "#131317", surface: "#131317", raised: "#15151A", text: "#FFFFFF", muted: "#87888F", accent: "#346BF1", link: "#346BF1", codeBg: "#111114",
+			info: "#6A9FCB", success: "#7AAE66", warning: "#E8975F", error: "#DE5555",
+			// Use OV's existing dark syntax palette; no complete Onyx syntax palette was recovered.
+			syntax: map[string]string{"keyword": "#C792EA", "string": "#A5D6A7", "number": "#F78C6C", "function": "#82AAFF", "type": "#FFCB6B", "variable": "#C8CED8", "comment": "#6B7480", "title": "#82AAFF"},
+		},
 		{
 			id: "openvibely-graphite", name: "OpenVibely Graphite", source: "OpenVibely palette", upstream: "OpenVibely", mode: "dark",
 			canvas: "#111111", column: "#1D1D1D", surface: "#2B2B2B", raised: "#2B2B2B", text: "#E6E6E6", muted: "#9A9A9A", accent: "#7C83F7", codeBg: "#222222",
@@ -217,6 +233,9 @@ func paletteTheme(spec paletteSpec) Theme {
 	}
 	if spec.shellRail != "" {
 		css["--ov-shell-rail"] = spec.shellRail
+	}
+	if spec.shellRowHover != "" {
+		css["--ov-shell-row-hover"] = spec.shellRowHover
 	}
 	if spec.shellRowSelected != "" {
 		css["--ov-shell-row-selected"] = spec.shellRowSelected

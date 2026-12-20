@@ -10,7 +10,9 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/openvibely/openvibely/internal/httpretry"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/stretchr/testify/require"
 )
@@ -37,6 +39,27 @@ func TestCodexOAuthVersionAndHiddenModels(t *testing.T) {
 	require.False(t, catalog[1].Visible)
 	require.Equal(t, 500000, catalog[0].ContextWindow)
 }
+func TestCodexGPT63DiscoveryRequiresCurrentClient(t *testing.T) {
+	c := Client{HTTP: &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+		require.Equal(t, "/backend-api/codex/models", r.URL.Path)
+		// Model availability is gated by the advertised client version. Keep
+		// this independent of the production constant to catch regressions.
+		if r.URL.Query().Get("client_version") != "0.177.1" {
+			return response(`{"models":[{"slug":"gpt-6.2-astra","visibility":"list"}]}`), nil
+		}
+		return response(`{"models":[{"slug":"gpt-6.3-astra","display_name":"GPT-6.3 Astra","visibility":"list","minimal_client_version":"0.177.1","default_reasoning_level":"medium","supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},{"effort":"max"}]}]}`), nil
+	})}}
+	catalog, err := c.Fetch(t.Context(), models.LLMConfig{Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "token"})
+	require.NoError(t, err)
+	require.Len(t, catalog, 1)
+	require.Equal(t, "gpt-6.3-astra", catalog[0].ID)
+	require.Equal(t, "GPT-6.3 Astra", catalog[0].Name)
+	require.True(t, catalog[0].Visible)
+	require.Equal(t, "0.177.1", catalog[0].MinimumClientVersion)
+	require.Equal(t, "medium", catalog[0].DefaultEffort)
+	require.Equal(t, []string{"low", "medium", "max"}, catalog[0].ReasoningEfforts)
+}
+
 func TestAnthropicAuthAndPagination(t *testing.T) {
 	for _, auth := range []models.AuthMethod{models.AuthMethodAPIKey, models.AuthMethodOAuth} {
 		t.Run(string(auth), func(t *testing.T) {
@@ -87,15 +110,66 @@ func TestDiscoveryUsesModelIDForBlankNames(t *testing.T) {
 	}, names)
 }
 
+func instantRetry(time.Duration) <-chan time.Time {
+	ch := make(chan time.Time)
+	close(ch)
+	return ch
+}
+
+func TestDiscoveryRetriesTransientFailures(t *testing.T) {
+	calls := 0
+	c := Client{HTTP: &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		require.Equal(t, "Bearer token", r.Header.Get("Authorization"))
+		switch calls {
+		case 1:
+			return nil, io.ErrUnexpectedEOF
+		case 2:
+			v := response("")
+			v.StatusCode = http.StatusServiceUnavailable
+			return v, nil
+		}
+		return response(`{"models":[{"slug":"gpt-6.3-astra","visibility":"list"}]}`), nil
+	})}}
+	catalog, err := c.Fetch(httpretry.WithRetryTimer(t.Context(), instantRetry), models.LLMConfig{Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "token"})
+	require.NoError(t, err)
+	require.Len(t, catalog, 1)
+	require.Equal(t, 3, calls)
+}
+
+func TestDiscoveryCancellationDuringBackoff(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ctx = httpretry.WithRetryTimer(ctx, func(time.Duration) <-chan time.Time {
+		cancel()
+		return nil
+	})
+	calls := 0
+	c := Client{HTTP: &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+		calls++
+		return nil, io.EOF
+	})}}
+	_, err := c.Fetch(ctx, models.LLMConfig{Provider: models.ProviderOpenAI, APIKey: "key"})
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, 1, calls)
+}
+
 func TestDiscoveryRejectsEmptyAndHTTPFailuresWithoutLeakingBody(t *testing.T) {
-	for _, status := range []int{200, 401, 500, 302} {
+	for _, status := range []int{200, 401, 429, 500, 302} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
+			calls := 0
 			c := Client{HTTP: &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+				calls++
 				v := response(`{"secret":"credential","models":[]}`)
 				v.StatusCode = status
 				return v, nil
 			})}}
-			_, err := c.Fetch(context.Background(), models.LLMConfig{Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "credential"})
+			_, err := c.Fetch(httpretry.WithRetryTimer(t.Context(), instantRetry), models.LLMConfig{Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "credential"})
+			want := 1
+			if status == 500 {
+				want += httpretry.DefaultMaxRetries
+			}
+			require.Equal(t, want, calls)
 			require.Error(t, err)
 			require.NotContains(t, err.Error(), "credential")
 		})
@@ -115,15 +189,24 @@ func TestGoogleAPIKeyFiltersUnsupportedGenerationMethods(t *testing.T) {
 }
 
 func TestGoogleOAuthGroupsEffortsAndExcludesInternalModels(t *testing.T) {
+	calls := 0
 	c := Client{HTTP: &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
 		require.Equal(t, http.MethodPost, r.Method)
+		body, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		require.JSONEq(t, `{"project":"test-project"}`, string(body))
+		calls++
+		if calls == 1 {
+			return nil, io.EOF
+		}
 		require.Contains(t, r.URL.Path, ":fetchAvailableModels")
 		require.Equal(t, "Bearer token", r.Header.Get("Authorization"))
 		require.NotEmpty(t, r.Header.Get("User-Agent"))
 		return response(`{"models":{"gemini-next-low":{"maxTokens":1000000},"gemini-next-high":{"maxTokens":1000000},"gemini-pro-orchestrator":{},"tab_internal":{}},"groupedModels":{"gemini-next":{"displayName":"Gemini Next","supportedThinkingLevels":[{"thinkingSuffix":"low"},{"thinkingSuffix":"high"}]}},"agentModelSorts":[{"modelIds":["gemini-next-low","gemini-next-high","gemini-pro-orchestrator","tab_internal"]}]}`), nil
 	})}}
-	catalog, err := c.Fetch(t.Context(), models.LLMConfig{Provider: models.ProviderGemini, AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "token"})
+	catalog, err := c.Fetch(httpretry.WithRetryTimer(t.Context(), instantRetry), models.LLMConfig{Provider: models.ProviderGemini, OAuthAccountID: "test-project", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "token"})
 	require.NoError(t, err)
+	require.Equal(t, 2, calls)
 	var visible []models.DiscoveredModel
 	for _, m := range catalog {
 		if m.Visible {
@@ -145,7 +228,9 @@ func TestCompatibleDiscoveryPreservesCustomAuthentication(t *testing.T) {
 				cfg.CustomAuthConfigJSON = `{"access_token_header":"X-Token","authorization_mode":"raw","signing_secret":"secret","timestamp_header":"X-Time","signature_header":"X-Sign","models_array_path":"result.models","model_id_field":"slug"}`
 				cfg.CustomAuthStateJSON = `{"instance_id":"instance","team_id":"team"}`
 			}
+			calls := 0
 			c := Client{HTTP: &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+				calls++
 				require.Equal(t, "/v1/models", r.URL.Path)
 				require.Equal(t, "team", r.Header.Get("X-Team-ID"))
 				if !oauth {
@@ -160,9 +245,15 @@ func TestCompatibleDiscoveryPreservesCustomAuthentication(t *testing.T) {
 				mac := hmac.New(sha256.New, []byte("secret"))
 				fmt.Fprintf(mac, "GET\n/v1/models\n%s\n%x", timestamp, bodyHash)
 				require.Equal(t, hex.EncodeToString(mac.Sum(nil)), r.Header.Get("X-Sign"))
+				if calls == 1 {
+					return nil, io.EOF
+				}
 				return response(`{"result":{"models":[{"slug":"local-model","context_length":8192}]}}`), nil
 			})}}
-			catalog, err := c.Fetch(context.Background(), cfg)
+			catalog, err := c.Fetch(httpretry.WithRetryTimer(t.Context(), instantRetry), cfg)
+			if oauth {
+				require.Equal(t, 2, calls)
+			}
 			require.NoError(t, err)
 			require.Len(t, catalog, 1)
 			require.Equal(t, "local-model", catalog[0].ID)

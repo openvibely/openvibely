@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/httpclient"
 	"github.com/openvibely/openvibely/internal/httpretry"
 	"golang.org/x/sync/singleflight"
@@ -78,6 +79,7 @@ type TokenSet struct {
 	Workspace        *Workspace
 	WorkspacePresent bool
 	AccountID        string
+	AccountEmail     string
 	AccessToken      string
 	RefreshToken     string
 	ExpiresAt        int64
@@ -416,6 +418,7 @@ func DecodeTokenResponse(body io.Reader, cfg Config, previousRefreshToken string
 	}
 	tokens := TokenSet{AccountID: stringValueAt(payload, "account_id"), AccessToken: accessToken, RefreshToken: refreshToken, ExpiresAt: expiresAt}
 	if fields, ok := payload.(map[string]any); ok && cfg.RefreshURL == "https://openvibely.ai/oauth/token" {
+		tokens.AccountEmail = strings.TrimSpace(stringValueAt(payload, "account_email"))
 		if workspace, present := fields["workspace"]; present {
 			tokens.WorkspacePresent = true
 			if workspace != nil {
@@ -713,6 +716,7 @@ func Refresh(ctx context.Context, client *http.Client, cfg Config, refreshToken 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		applog.Infof("[provider-oauth] refresh HTTP rejection status=%d", resp.StatusCode)
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		var failure struct {
 			Error string `json:"error"`

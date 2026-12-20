@@ -40,6 +40,19 @@ templ TasksContent(project *models.Project, tasks []models.Task, agents []models
 
 		if project != nil {
 			<div id="tasks-page" data-project-id={ project.ID } class="flex-1 min-h-0 overflow-x-hidden overflow-y-auto lg:overflow-y-hidden">
+			{{ sample := models.Task{ID: "__task__", ProjectID: "__owner__", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "preview"} }}
+			<template id="live-task-card">
+				@components.TaskCard(sample, "__scope__", "", nil, nil)
+			</template>
+			<template id="live-task-cancel-card">
+				@components.RunningTaskCancelButton(sample.ID, "Cancel", "#kanban-board", "outerHTML", "text-error")
+			</template>
+			<template id="live-active-menu">
+				@components.KanbanColumnMenu("__scope__", models.CategoryActive, "", "", true)
+			</template>
+			<template id="live-swarm">
+				@components.SwarmDetails(models.Task{SwarmChildren: []models.Task{{ID: "__task__", Status: models.StatusCompleted, WorktreeBranch: "preview"}, sample}})
+			</template>
 			<!-- Kanban Board -->
 			@components.KanbanBoard(tasks, project.ID, backlogSort, completedSort, agents, agentDefs, menuStates...)
 			</div>
@@ -137,6 +150,7 @@ templ TasksContent(project *models.Project, tasks []models.Task, agents []models
 						}
 						if (!isBoardRequestEvent(event)) return;
 						foregroundBoardRequests = Math.max(0, foregroundBoardRequests - 1);
+                        if (window.openVibelyTasks?.enabled) pendingRefresh = true;
 						flushPendingRefresh();
 					}
 
@@ -160,6 +174,7 @@ templ TasksContent(project *models.Project, tasks []models.Task, agents []models
 						const target = detail && detail.target;
 						const requestConfig = detail && detail.requestConfig;
 						if (!target || target.id !== 'kanban-board' || !requestConfig || requestConfig.path !== backgroundRefreshPath) return;
+                        if (window.openVibelyTasks?.enabled) { event.detail.shouldSwap = false; return; }
 						const blocker = isRefreshBlocked();
 						if (!blocker) return;
 						console.log('[SSE] Refresh response blocked by ' + blocker + ', deferring swap');
@@ -167,10 +182,25 @@ templ TasksContent(project *models.Project, tasks []models.Task, agents []models
 						pendingRefresh = true;
 					}
 
-					function scheduleRefresh(delay) {
+					function renderLiveBoard() {
+                        const state = window.openVibelyTasks;
+                        if (!state?.enabled || !state.sequence || state.scope !== projectID || !tasksPage.isConnected) return;
+                        if (isRefreshBlocked()) { pendingRefresh = true; return; }
+                        pendingRefresh = false;
+                        const board = tasksPage.querySelector('#kanban-board');
+                        if (!state.render(board, 'card')) return;
+                        // Live renders bypass the selection reconciliation on HTMX swaps.
+                        window.kanbanSelection?.forEach((id, _, selection) => {
+                            if (!board.contains(document.getElementById('task-' + id))) selection.delete(id);
+                        });
+                        window.kanbanRefresh?.();
+                    }
+                    function scheduleRefresh(delay) {
+                        if (window.openVibelyTasks?.enabled) { renderLiveBoard(); return; }
 						if (refreshTimeout) clearTimeout(refreshTimeout);
 						refreshTimeout = setTimeout(function() {
 							refreshTimeout = null;
+                            if (window.openVibelyTasks?.enabled) { renderLiveBoard(); return; }
 							const blocker = isRefreshBlocked();
 							if (blocker) {
 								console.log('[SSE] Refresh blocked by ' + blocker + ', deferring');
@@ -185,14 +215,17 @@ templ TasksContent(project *models.Project, tasks []models.Task, agents []models
 						}, delay);
 					}
 
-					function flushPendingRefresh() {
+					function flushPendingRefresh(event) {
 						if (!pendingRefresh) return;
 						if (isRefreshBlocked()) return;
 						console.log('[SSE] Flushing deferred refresh');
 						scheduleRefresh(50);
+						// A deferred board update already covers the batch that just finished.
+						if (event?.cancelable) event.preventDefault();
 					}
 
 						function handleTaskEvent(event) {
+                            if (window.openVibelyTasks?.enabled) return;
 							const data = event.detail;
 							console.log('[SSE] Received event:', data);
 
@@ -218,6 +251,10 @@ templ TasksContent(project *models.Project, tasks []models.Task, agents []models
                         if (backgroundRefreshXHR) { backgroundRefreshXHR.abort(); backgroundRefreshXHR = null; }
                         projectID = next;
                         tasksPage.setAttribute('data-project-id', next);
+                        // Live regrouping keeps the columns mounted. Batch actions and drops read their scope here.
+                        tasksPage.querySelectorAll('#kanban-board [data-kanban-category], #kanban-board [data-drop-type]').forEach(function(element) {
+                            element.dataset.projectId = next;
+                        });
                         backgroundRefreshPath = '/tasks?project_id=' + encodeURIComponent(next) + '&refresh_source=sse';
                         tasksPage.closest('[data-tasks-view]').querySelectorAll('[href], [hx-get], [hx-post]').forEach(function(element) {
                             ['href', 'hx-get', 'hx-post'].forEach(function(attr) {
@@ -268,7 +305,9 @@ templ TasksContent(project *models.Project, tasks []models.Task, agents []models
 
 					if (window._kanbanListenersCleanup) window._kanbanListenersCleanup();
 					// Listen to events dispatched by the sidebar's shared SSE connection
-					window.addEventListener('sse-task-event', handleTaskEvent);
+					window.addEventListener('live-task-state', renderLiveBoard);
+                    renderLiveBoard();
+                    window.addEventListener('sse-task-event', handleTaskEvent);
 					window.addEventListener('sse-live-connected', handleSSEReconnected);
 						window.addEventListener('kanban-menu-opened', handleKanbanMenuOpened);
 						window.addEventListener('kanban-move-started', handleKanbanMoveStarted);
@@ -284,7 +323,8 @@ templ TasksContent(project *models.Project, tasks []models.Task, agents []models
 					function cleanupKanbanListeners() {
 						if (window._kanbanListenersCleanup === cleanupKanbanListeners) window._kanbanListenersCleanup = null;
 						document.body.removeEventListener('htmx:beforeCleanupElement', cleanupKanbanListenersOnNavigation);
-						window.removeEventListener('sse-task-event', handleTaskEvent);
+						window.removeEventListener('live-task-state', renderLiveBoard);
+                        window.removeEventListener('sse-task-event', handleTaskEvent);
 						window.removeEventListener('sse-live-connected', handleSSEReconnected);
                         window.removeEventListener('openvibely-task-scope-changed', handleScopeChanged);
 						window.removeEventListener('kanban-menu-opened', handleKanbanMenuOpened);

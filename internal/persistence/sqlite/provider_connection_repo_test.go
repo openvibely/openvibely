@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"encoding/base64"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -10,13 +11,51 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestConcurrentProviderCreatesForSameAccount(t *testing.T) {
+	ctx := t.Context()
+	db := testutil.NewTestDB(t)
+	repo := NewLLMConfigRepo(db)
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for _, name := range []string{"First", "Second"} {
+		go func() {
+			cfg := &models.LLMConfig{Name: name, Model: "model", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodOAuth,
+				PendingOAuthConnection: &models.PendingModelOAuth{OAuthConnection: models.OAuthConnection{
+					Provider: models.ProviderOpenAI, PrincipalHash: "same-account", AccessToken: name,
+				}},
+			}
+			<-start
+			_, err := repo.CreateProviderConnection(ctx, cfg, name)
+			results <- err
+		}()
+	}
+	close(start)
+	first, second := <-results, <-results
+	if first != nil {
+		first, second = second, first
+	}
+	require.NoError(t, first)
+	var conflict *persistence.ProviderAccountConflict
+	require.ErrorAs(t, second, &conflict)
+	var savedName, savedToken string
+	err := db.QueryRowContext(ctx, `SELECT p.name, c.oauth_access_token FROM provider_connections p
+		JOIN agent_configs a ON a.id=p.config_id JOIN oauth_connections c ON c.id=a.oauth_connection_id
+		WHERE c.oauth_principal_hash='same-account'`).Scan(&savedName, &savedToken)
+	require.NoError(t, err)
+	require.Equal(t, savedName, conflict.CardName)
+	require.Equal(t, savedName, savedToken)
+	var configs, cards int
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(DISTINCT provider_connection_id) FROM agent_configs WHERE name IN ('First','Second')`).Scan(&configs, &cards))
+	require.Equal(t, 1, configs)
+	require.Equal(t, 1, cards)
+}
+
 func TestProviderCatalogAccountIsolationAndLastGoodCache(t *testing.T) {
 	ctx := context.Background()
 	repo := NewLLMConfigRepo(testutil.NewTestDB(t))
 	create := func(name, key string) (*models.ProviderConnection, *models.LLMConfig) {
 		cfg := &models.LLMConfig{Name: name, Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, APIKey: key, Model: "legacy"}
-		require.NoError(t, repo.Create(ctx, cfg))
-		p, err := repo.AttachProviderConnection(ctx, cfg.ID, name)
+		p, err := repo.CreateProviderConnection(ctx, cfg, name)
 		require.NoError(t, err)
 		return p, cfg
 	}
@@ -64,8 +103,7 @@ func TestProviderKeyRotationAndRemoval(t *testing.T) {
 	repo := NewLLMConfigRepo(testutil.NewTestDB(t))
 	ctx := t.Context()
 	seed := &models.LLMConfig{Name: "Personal", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, APIKey: "old", Model: "old-model"}
-	require.NoError(t, repo.Create(ctx, seed))
-	p, err := repo.AttachProviderConnection(ctx, seed.ID, "Personal")
+	p, err := repo.CreateProviderConnection(ctx, seed, "Personal")
 	require.NoError(t, err)
 	require.NoError(t, repo.SaveProviderCatalog(ctx, p.ID, []models.DiscoveredModel{{ID: "new-model", Visible: true}}, "live"))
 	seed, err = repo.GetByID(ctx, seed.ID)
@@ -97,8 +135,7 @@ func TestProviderRemovalDeletesOnlyItsUnsharedOAuthCredential(t *testing.T) {
 	var oauthIDs []string
 	for _, name := range []string{"Personal OAuth", "Work OAuth"} {
 		cfg := &models.LLMConfig{Name: name, Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodOAuth, Model: "gpt-5.6-luna"}
-		require.NoError(t, repo.Create(ctx, cfg))
-		p, err := repo.AttachProviderConnection(ctx, cfg.ID, name)
+		p, err := repo.CreateProviderConnection(ctx, cfg, name)
 		require.NoError(t, err)
 		accounts = append(accounts, p)
 		oauthIDs = append(oauthIDs, cfg.OAuthConnectionID)
@@ -122,8 +159,7 @@ func TestProviderDiscoveryFenceRejectsChangedCredentialsAndEndpoints(t *testing.
 			if kind == "account" || kind == "reconnect" {
 				cfg.AuthMethod = models.AuthMethodOAuth
 			}
-			require.NoError(t, repo.Create(ctx, cfg))
-			p, err := repo.AttachProviderConnection(ctx, cfg.ID, "Fence")
+			p, err := repo.CreateProviderConnection(ctx, cfg, "Fence")
 			require.NoError(t, err)
 			require.NoError(t, repo.SaveProviderCatalog(ctx, p.ID, []models.DiscoveredModel{{ID: "saved", Visible: true}}, "live"))
 			before, err := repo.GetByID(ctx, cfg.ID)
@@ -164,8 +200,7 @@ func TestProviderCatalogDisappearancePreservesAccountReferences(t *testing.T) {
 	var selected []*models.LLMConfig
 	for _, name := range []string{"Personal", "Work"} {
 		cfg := &models.LLMConfig{Name: name, Provider: models.ProviderOpenAI, Model: "same-model", AuthMethod: models.AuthMethodAPIKey, APIKey: name + "-key"}
-		require.NoError(t, repo.Create(ctx, cfg))
-		p, err := repo.AttachProviderConnection(ctx, cfg.ID, name)
+		p, err := repo.CreateProviderConnection(ctx, cfg, name)
 		require.NoError(t, err)
 		accounts = append(accounts, p)
 		selected = append(selected, cfg)
@@ -238,17 +273,14 @@ func TestConcurrentProviderCreationRejectsDuplicateNames(t *testing.T) {
 		{Name: "seed-a", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, Model: "test"},
 		{Name: "seed-b", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, Model: "test"},
 	}
-	for _, cfg := range configs {
-		require.NoError(t, repo.Create(ctx, cfg))
-	}
 	start := make(chan struct{})
 	results := make(chan error, 2)
 	for i, cfg := range configs {
-		go func(id, name string) {
+		go func(cfg *models.LLMConfig, name string) {
 			<-start
-			_, err := repo.AttachProviderConnection(ctx, id, name)
+			_, err := repo.CreateProviderConnection(ctx, cfg, name)
 			results <- err
-		}(cfg.ID, []string{"Backup", " backup "}[i])
+		}(cfg, []string{"Backup", " backup "}[i])
 	}
 	close(start)
 	successes, conflicts := 0, 0
@@ -266,12 +298,227 @@ func TestConcurrentProviderCreationRejectsDuplicateNames(t *testing.T) {
 	connections, err := repo.ListProviderConnections(ctx)
 	require.NoError(t, err)
 	require.Len(t, connections, 1)
+	rolledBack := 0
 	for _, cfg := range configs {
 		saved, err := repo.GetByID(ctx, cfg.ID)
 		require.NoError(t, err)
-		if saved.ProviderConnectionID == "" {
-			_, err = repo.AttachProviderConnection(ctx, cfg.ID, "Other")
+		if saved == nil {
+			rolledBack++
+			_, err = repo.CreateProviderConnection(ctx, cfg, "Other")
 			require.NoError(t, err, "rejected creation must leave no partial connection")
 		}
+	}
+	require.Equal(t, 1, rolledBack, "rejected creation must roll back its model config")
+}
+
+func TestProviderAccountIdentityProjection(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := NewLLMConfigRepo(db)
+	ctx := t.Context()
+	identities := map[string]string{}
+	for _, tc := range []struct {
+		name, identity string
+		provider       models.LLMProvider
+		auth           models.AuthMethod
+	}{
+		{"Personal", "personal@example.com", models.ProviderOpenAI, models.AuthMethodOAuth},
+		{"Work", "work@example.com", models.ProviderOpenAI, models.AuthMethodOAuth},
+		{"Claude", "Claude user", models.ProviderAnthropic, models.AuthMethodOAuth},
+		{"Google", "google@example.com", models.ProviderGemini, models.AuthMethodOAuth},
+		{"OV", "ov@example.com", models.ProviderOpenAICompatible, models.AuthMethodOAuth},
+		{"API", "", models.ProviderOpenAI, models.AuthMethodAPIKey},
+		{"Unknown", "", models.ProviderAnthropic, models.AuthMethodOAuth},
+	} {
+		cfg := &models.LLMConfig{Name: tc.name, Provider: tc.provider, AuthMethod: tc.auth, Model: "test", OAuthAccessToken: "access-" + tc.name, OAuthRefreshToken: "refresh-" + tc.name}
+		if tc.provider == models.ProviderOpenAICompatible {
+			cfg.PresetSlug = "openvibely"
+			cfg.BaseURL = "https://openvibely.ai/inference/v1"
+		}
+		p, err := repo.CreateProviderConnection(ctx, cfg, tc.name)
+		require.NoError(t, err)
+		if cfg.OAuthConnectionID != "" {
+			_, err := db.ExecContext(ctx, `UPDATE oauth_connections SET oauth_provider_display_name=? WHERE id=?`, tc.identity, cfg.OAuthConnectionID)
+			require.NoError(t, err)
+		}
+		identities[p.ID] = tc.identity
+		loaded, err := repo.GetProviderConnection(ctx, p.ID)
+		require.NoError(t, err)
+		require.Equal(t, tc.identity, loaded.AccountIdentity)
+	}
+	providers, err := repo.ListProviderConnections(ctx)
+	require.NoError(t, err)
+	require.Len(t, providers, len(identities))
+	for _, p := range providers {
+		require.Equal(t, identities[p.ID], p.AccountIdentity, p.Name)
+	}
+}
+
+func TestProviderCardReflectsOAuthSignout(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := NewLLMConfigRepo(db)
+	ctx := t.Context()
+	for _, provider := range []models.LLMProvider{models.ProviderOpenAI, models.ProviderAnthropic, models.ProviderGemini, models.ProviderOpenAICompatible} {
+		cfg := &models.LLMConfig{Name: string(provider), Provider: provider, AuthMethod: models.AuthMethodOAuth, Model: "one", OAuthAccessToken: "access", OAuthRefreshToken: "refresh"}
+		if provider == models.ProviderOpenAICompatible {
+			cfg.PresetSlug = "openvibely"
+			cfg.BaseURL = "https://openvibely.ai/inference/v1"
+		}
+		p, err := repo.CreateProviderConnection(ctx, cfg, cfg.Name)
+		require.NoError(t, err)
+		require.NoError(t, repo.SaveProviderCatalog(ctx, p.ID, []models.DiscoveredModel{{ID: "one", Visible: true}}, "live"))
+		p, err = repo.GetProviderConnection(ctx, p.ID)
+		require.NoError(t, err)
+		require.False(t, p.NeedsReauth)
+		current, err := repo.GetByID(ctx, cfg.ID)
+		require.NoError(t, err)
+		changed, err := repo.DisconnectLinkedOAuthConnection(ctx, cfg.ID, current.OAuthConnectionID, current.OAuthConfigRevision, provider)
+		require.NoError(t, err)
+		require.True(t, changed)
+		p, err = repo.GetProviderConnection(ctx, p.ID)
+		require.NoError(t, err)
+		require.True(t, p.NeedsReauth)
+		require.Equal(t, "live", p.CatalogSource)
+		all, err := repo.ListProviderConnections(ctx)
+		require.NoError(t, err)
+		for _, card := range all {
+			require.True(t, card.NeedsReauth)
+		}
+	}
+}
+
+func TestGeminiAccountTypeSurvivesLegacySignout(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := NewLLMConfigRepo(db)
+	ctx := t.Context()
+	credential := func(kind string) string {
+		return "ov-gemini-v1:" + base64.RawURLEncoding.EncodeToString([]byte(`{"account_type":"`+kind+`","token":"refresh"}`))
+	}
+	for _, kind := range []string{"personal", "business"} {
+		t.Run(kind, func(t *testing.T) {
+			cfg := &models.LLMConfig{Name: kind, Provider: models.ProviderGemini, Model: "test", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "access", OAuthRefreshToken: credential(kind)}
+			require.NoError(t, repo.Create(ctx, cfg))
+			connection, err := repo.GetOAuthConnectionByID(ctx, cfg.OAuthConnectionID)
+			require.NoError(t, err)
+			require.Equal(t, kind, connection.AccountType)
+			// Existing installations begin with an empty account-type column.
+			_, err = db.ExecContext(ctx, `UPDATE oauth_connections SET oauth_account_type='' WHERE id=?`, cfg.OAuthConnectionID)
+			require.NoError(t, err)
+			changed, err := repo.DisconnectLinkedOAuthConnection(ctx, cfg.ID, cfg.OAuthConnectionID, cfg.OAuthConfigRevision, models.ProviderGemini)
+			require.NoError(t, err)
+			require.True(t, changed)
+			connection, err = repo.GetOAuthConnectionByID(ctx, cfg.OAuthConnectionID)
+			require.NoError(t, err)
+			require.Equal(t, kind, connection.AccountType)
+			require.Empty(t, connection.AccessToken)
+			require.Empty(t, connection.RefreshToken)
+			// An explicit account-type change replaces the saved preference.
+			other := "business"
+			if kind == "business" {
+				other = "personal"
+			}
+			changed, err = repo.ReplaceLinkedOAuthConnectionWithProfileIfRevision(ctx, cfg.ID, cfg.OAuthConnectionID, connection.Revision, models.ProviderGemini, "new-access", credential(other), 0, "", "", "")
+			require.NoError(t, err)
+			require.True(t, changed)
+			connection, err = repo.GetOAuthConnectionByID(ctx, cfg.OAuthConnectionID)
+			require.NoError(t, err)
+			require.Equal(t, other, connection.AccountType)
+		})
+	}
+}
+
+func TestProviderRemovalPinsOnlyAffectedRegularTasks(t *testing.T) {
+	ctx := t.Context()
+	db := testutil.NewTestDB(t)
+	repo := NewLLMConfigRepo(db)
+	projects := NewProjectRepo(db)
+	tasks := NewTaskRepo(db, nil)
+	global, err := repo.GetDefault(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, global)
+	seed := &models.LLMConfig{Name: "Removed", Provider: models.ProviderOpenAI, Model: "legacy", APIKey: "test"}
+	connection, err := repo.CreateProviderConnection(ctx, seed, seed.Name)
+	require.NoError(t, err)
+	require.NoError(t, repo.SaveProviderCatalog(ctx, connection.ID, []models.DiscoveredModel{{ID: "first", Visible: true}, {ID: "second", Visible: true}}, "live"))
+	configs, err := repo.ListPickerOptions(ctx)
+	require.NoError(t, err)
+	var deleted []string
+	for _, m := range configs {
+		if m.ProviderConnectionID == connection.ID {
+			deleted = append(deleted, m.ID)
+		}
+	}
+	require.Len(t, deleted, 2)
+	project := &models.Project{Name: "Project", DefaultAgentConfigID: &deleted[1]}
+	require.NoError(t, projects.Create(ctx, project))
+	create := func(name string, id *string, mode string) string {
+		task := &models.Task{ProjectID: project.ID, Title: name, Status: models.StatusPending, Category: models.CategoryBacklog, AgentID: id, ModelSelection: mode}
+		require.NoError(t, tasks.Create(ctx, task))
+		return task.ID
+	}
+	other := &models.LLMConfig{Name: "Other", Provider: models.ProviderTest, Model: "other"}
+	require.NoError(t, repo.Create(ctx, other))
+	expected := map[string]string{
+		create("First", &deleted[0], models.TaskModelExplicit):   global.ID,
+		create("Second", &deleted[1], models.TaskModelExplicit):  global.ID,
+		create("Auto", nil, models.TaskModelAuto):                models.TaskModelAuto,
+		create("Unrelated", &other.ID, models.TaskModelExplicit): other.ID,
+	}
+	require.NoError(t, repo.DeleteProviderConnection(ctx, connection.ID))
+	require.NoError(t, repo.SetDefault(ctx, other.ID))
+	for id, want := range expected {
+		task, err := tasks.GetByID(ctx, id)
+		require.NoError(t, err)
+		require.Equal(t, want, task.ModelChoice(), task.Title)
+	}
+}
+
+func TestDeletedModelReplacementSkipsUnsupportedDefaults(t *testing.T) {
+	for _, tc := range []struct {
+		name                         string
+		providerRemoval, staleGlobal bool
+	}{
+		{name: "model"}, {name: "provider", providerRemoval: true}, {name: "neither default supported", staleGlobal: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			db := testutil.NewTestDB(t)
+			repo := NewLLMConfigRepo(db)
+			tasks := NewTaskRepo(db, nil)
+			global, err := repo.GetDefault(ctx)
+			require.NoError(t, err)
+			require.NotNil(t, global)
+			retired := &models.LLMConfig{Name: "Retired project default", Provider: models.ProviderOpenAI, Model: "gpt-5.2-codex"}
+			require.False(t, retired.SupportedForConnection())
+			require.NoError(t, repo.Create(ctx, retired))
+			project := &models.Project{Name: "Project", DefaultAgentConfigID: &retired.ID}
+			require.NoError(t, NewProjectRepo(db).Create(ctx, project))
+			removed := &models.LLMConfig{Name: "Removed", Provider: models.ProviderOpenAI, Model: "gpt-6.1-sol", APIKey: "test"}
+			var remove func() error
+			if tc.providerRemoval {
+				connection, err := repo.CreateProviderConnection(ctx, removed, removed.Name)
+				require.NoError(t, err)
+				remove = func() error { return repo.DeleteProviderConnection(ctx, connection.ID) }
+			} else {
+				require.NoError(t, repo.Create(ctx, removed))
+				remove = func() error { return repo.Delete(ctx, removed.ID) }
+			}
+			task := &models.Task{ProjectID: project.ID, Title: "Pinned", Category: models.CategoryBacklog, Status: models.StatusPending, AgentID: &removed.ID, ModelSelection: models.TaskModelExplicit}
+			require.NoError(t, tasks.Create(ctx, task))
+			if tc.staleGlobal {
+				// A previously supported global default can outlive its catalog entry.
+				_, err = db.ExecContext(ctx, `UPDATE agent_configs SET provider=?, model=? WHERE id=?`, retired.Provider, retired.Model, global.ID)
+				require.NoError(t, err)
+				require.NoError(t, repo.Create(ctx, &models.LLMConfig{Name: "Not a default", Provider: models.ProviderTest, Model: "other"}))
+			}
+			require.NoError(t, remove())
+			saved, err := tasks.GetByID(ctx, task.ID)
+			require.NoError(t, err)
+			if tc.staleGlobal {
+				require.Nil(t, saved.AgentID)
+				require.NotEqual(t, models.TaskModelAuto, saved.ModelSelection)
+			} else {
+				require.Equal(t, &global.ID, saved.AgentID)
+			}
+		})
 	}
 }

@@ -179,10 +179,14 @@ func TestBrowserFunctional_CardMenuOpeningClickSurvivesReleasePaint(t *testing.T
 					b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('painted'))))`)
 					b.waitFor("focus alone leaves menu closed", `String(getComputedStyle(menuTrigger.parentElement.querySelector('[data-menu-content]')).visibility==='hidden')`, "true")
 					b.waitFor("opening click still hits trigger", `String((()=>{const r=menuTrigger.getBoundingClientRect();return menuTrigger.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));})())`, "true")
+					b.evaluate(`window.menuCard=menuTrigger.closest('.card'); window.closedCardBorder=menuCard && getComputedStyle(menuCard).borderColor; 'captured'`)
 					b.evaluate(`(()=>{const r=menuTrigger.getBoundingClientRect();document.elementFromPoint(r.x+r.width/2,r.y+r.height/2).dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}));return 'clicked';})()`)
 					b.waitFor("menu remains open with backdrop", `String(getComputedStyle(menuTrigger.parentElement.querySelector('[data-menu-content]')).visibility==='visible' && !!document.querySelector('#ov-menu-backdrop')?.getClientRects().length)`, "true")
+					b.waitFor("open menu retains card highlight without pointer hover", `String(!menuCard || !menuCard.classList.contains('hover:border-primary/40') || getComputedStyle(menuCard).borderColor!==closedCardBorder)`, "true")
 					b.clickMenuBackdrop(`[data-menu-dropdown] > button`)
 					b.waitFor("outside click dismisses menu", `String(getComputedStyle(menuTrigger.parentElement.querySelector('[data-menu-content]')).visibility==='hidden')`, "true")
+					b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 0, "y": 0}, nil)
+					b.waitFor("closed menu restores card border", `String(!menuCard || getComputedStyle(menuCard).borderColor===closedCardBorder)`, "true")
 					for _, key := range []struct {
 						key, code string
 						virtual   int

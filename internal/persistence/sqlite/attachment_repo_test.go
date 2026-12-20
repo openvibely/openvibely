@@ -9,6 +9,7 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence/sqlite/database"
 	"github.com/openvibely/openvibely/internal/testutil"
+	"github.com/openvibely/openvibely/pkg/filecontent"
 )
 
 func TestAttachmentRepo_CreateUsesDedicatedWriter(t *testing.T) {
@@ -376,6 +377,14 @@ func TestAttachmentRepo_CleanupOrphanedFiles(t *testing.T) {
 		t.Fatal("orphaned file 2 should exist before cleanup")
 	}
 
+	poster := filecontent.VideoThumbnailPath(trackedFile)
+	if err := os.MkdirAll(filepath.Dir(poster), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(poster, []byte("poster"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
 	// Run cleanup
 	count, err := repo.CleanupOrphanedFiles(context.Background(), uploadsDir)
 	if err != nil {
@@ -384,6 +393,10 @@ func TestAttachmentRepo_CleanupOrphanedFiles(t *testing.T) {
 
 	if count != 2 {
 		t.Errorf("expected 2 orphaned files deleted, got %d", count)
+	}
+
+	if _, err := os.Stat(poster); err != nil {
+		t.Fatal(err)
 	}
 
 	// Verify tracked file still exists

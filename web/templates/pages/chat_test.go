@@ -38,7 +38,7 @@ func TestChatContent_IncludesSharedTaskResultConverters(t *testing.T) {
 	if count := strings.Count(content, "if (inCode && !inToolOutput) continue"); count != 2 {
 		t.Fatalf("global Chat shared converters must preserve ordinary code while allowing code-aware raw tool-output conversion, got %d guards", count)
 	}
-	if count := strings.Count(content, "(inToolOutput || inMarkdownFallback) && window.isInsideCode"); count != 2 {
+	if count := strings.Count(content, "(inToolOutput || inMarkdownFallback) && window.isInsideCodeRanges"); count != 2 {
 		t.Fatalf("global Chat fallback hydration must keep coded task-result examples inert, got %d raw-range guards", count)
 	}
 	for _, marker := range []string{"[TASK_ID:coded/create]", "[TASK_EDITED:coded/edit]", "[TASK_ID:later/create]", "[TASK_EDITED:later/edit]", "[TASK_ID:escaped/create]", "[TASK_EDITED:escaped/edit]", "[TASK_ID:unicode/create]", "[TASK_EDITED:unicode/edit]", "[TASK_ID:bare-cr/create]", "[TASK_EDITED:bare-cr/edit]", "`[Tool grep_search done]coded[/Tool]`", "[Tool grep_search done]actual[/Tool]"} {
@@ -495,11 +495,8 @@ func TestChatContent_LiveSteeringRowsAreCancelable(t *testing.T) {
 	if !strings.Contains(branch, "refreshChatPendingInputs();") || !strings.Contains(branch, "data-input-mode') === 'steering'") {
 		t.Fatal("live steering events must replace stale queued rows without duplicating existing steering rows")
 	}
-	if !strings.Contains(branch, "window._chatQueuedSteerInFlight[data.exec_id]") {
-		t.Fatal("same-tab queued-to-steer live events must not remove the local HTMX swap target")
-	}
-	if !strings.Contains(content, "window._chatDirectSteerInFlight = true") || !strings.Contains(branch, "window._chatDirectSteerInFlight") {
-		t.Fatal("same-tab direct steering live events must not duplicate the local HTMX steering row")
+	if !strings.Contains(branch, "data.pending_input_id || data.exec_id") {
+		t.Fatal("steering rows must accept both current and legacy message ids")
 	}
 	if strings.Contains(branch, "document.createElement") || strings.Contains(content, "createPendingAttachmentBadge") {
 		t.Fatal("live pending rows must use the shared server fragment")
@@ -574,7 +571,7 @@ func TestChatContent_ClearsWebSendSuppressionOnRequestCompletion(t *testing.T) {
 	if strings.Contains(branch, "closest('#chat-form')") {
 		t.Fatal("chat request lifecycle handlers must ignore nested HTMX controls such as Stop")
 	}
-	if !strings.Contains(branch, "triggerEl && triggerEl.id === 'chat-form'") {
+	if !strings.Contains(branch, "event.detail.elt?.id === 'chat-form' && event.detail.xhr?._chatSubmittedIntent !== 'steer'") {
 		t.Fatal("chat request lifecycle handlers must only treat form-initiated HTMX requests as sends")
 	}
 }

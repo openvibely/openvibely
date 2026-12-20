@@ -12,6 +12,7 @@ import (
 func TestCodexPromptMatchesSnapshot(t *testing.T) {
 	// Hashes of the actual cached templates, excluding surrounding whitespace.
 	for model, want := range map[string]string{
+		"gpt-6.3-astra":     "6e6fec53f844610a8e2283eb363f6796ac96ae04a6ac9cdbaab04edc1b968655",
 		"gpt-6.2-astra":     "352874c1758867ea0bdc2dabd3362df33342ba24d46bac360b4ad7bc9f1a42f8",
 		"gpt-6.2-sol":       "fe5b2de478b7122e403f936d5994a8bb08e104281c9604ac5cd3391f4886cea5",
 		"gpt-6-astra":       "44f0750eeca334d50226166d28657e7013e00480a038fb03d0106023161c4dea",

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/openvibely/openvibely/internal/llm/gitdiff"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -235,7 +236,8 @@ func runDiffLazyBrowser(t *testing.T, scrollKind string) {
 func TestBrowserFunctional_DiffOversizedFilePlaceholder(t *testing.T) {
 	chrome := testChromePath(t)
 	diff := "diff --git a/small.go b/small.go\n--- a/small.go\n+++ b/small.go\n@@ -1 +1 @@\n-old\n+new\n" +
-		"diff --git a/huge.txt b/huge.txt\n--- a/huge.txt\n+++ b/huge.txt\n@@ -0,0 +1,50001 @@\n" + strings.Repeat("+x\n", maxDiffFileLines+1)
+		"diff --git a/huge.txt b/huge.txt\n--- a/huge.txt\n+++ b/huge.txt\n@@ -0,0 +1,20001 @@\n" + strings.Repeat("+x\n", gitdiff.MaxFileLines+1) +
+		"diff --git a/vendor.bin b/vendor.bin\nnew file mode 100644\n" + gitdiff.TooLargeMarker + "\n"
 	var markup bytes.Buffer
 	if err := DiffViewer(diff, "lazy-task", nil, "inline").Render(context.Background(), &markup); err != nil {
 		t.Fatal(err)
@@ -256,12 +258,15 @@ func TestBrowserFunctional_DiffOversizedFilePlaceholder(t *testing.T) {
     await wait(()=>document.getElementById(id));
     const card=document.getElementById(id);
     assert(card.textContent.includes('Diff too large to display'),'missing placeholder in '+id);
-    assert(card.textContent.includes('huge.txt')&&card.textContent.includes('+50001')&&card.textContent.includes('-0'),'missing counts in '+id);
+    assert(card.textContent.includes('huge.txt')&&card.textContent.includes('+20001')&&card.textContent.includes('-0'),'missing counts in '+id);
     assert(!card.hasAttribute('data-diff-lazy-url'),'placeholder is lazy-loadable');
    }
+   const uncounted=document.querySelector('[data-diff-too-large][data-diff-file-path="vendor.bin"]');
+   assert(uncounted&&uncounted.textContent.includes('Diff too large to display'),'missing uncounted placeholder');
+   assert(!/[+-]\d/.test(uncounted.textContent),'uncounted file shows line counts: '+uncounted.textContent);
    toggleAllDiffFiles(false);toggleAllDiffFiles(true);
    await new Promise(r=>setTimeout(r,200));
-   assert(!requests.some(u=>u.includes('file_index=1')),'oversized file fetched: '+JSON.stringify(requests));
+   assert(!requests.some(u=>u.includes('file_index=1')||u.includes('file_index=2')),'oversized file fetched: '+JSON.stringify(requests));
    result.setAttribute('data-test-result','pass');
   }catch(error){result.setAttribute('data-test-result','fail');result.setAttribute('data-test-error',String(error));}
   await originalFetch('/result?status='+result.dataset.testResult+'&error='+encodeURIComponent(result.dataset.testError||''));

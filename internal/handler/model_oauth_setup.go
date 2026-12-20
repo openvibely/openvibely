@@ -13,6 +13,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service/authz"
+	geminiclient "github.com/openvibely/openvibely/pkg/gemini_client"
 )
 
 // Setup sessions hold credentials in memory until the user creates a complete
@@ -93,6 +94,15 @@ func (h *Handler) BeginModelOAuthSetup(c echo.Context) error {
 		}
 		if providerConfig == nil {
 			return echo.NewHTTPError(http.StatusNotFound, "Provider not found")
+		}
+		// Direct reconnect has no account-type selector. Recover the saved type
+		// before the temporary setup clears credentials; explicit choices win.
+		if providerConfig.Provider == models.ProviderGemini && c.FormValue("gemini_account_type") == "" {
+			accountType, err := h.savedGeminiAccountType(c.Request().Context(), providerConfig)
+			if err != nil {
+				return err
+			}
+			c.Request().Form.Set("gemini_account_type", accountType)
 		}
 	}
 	provider, auth := resolveFormProviderAndAuth(c)
@@ -316,4 +326,23 @@ func setModelOAuthSetupProgress(key, message string) {
 	if session := modelOAuthSetups.sessions[key]; session != nil {
 		session.progress = message
 	}
+}
+
+func (h *Handler) savedGeminiAccountType(ctx context.Context, cfg *models.LLMConfig) (string, error) {
+	switch geminiclient.OAuthAuthMethod(cfg.OAuthRefreshToken) {
+	case "gcp":
+		return "business", nil
+	case "consumer":
+		return "personal", nil
+	}
+	if cfg.OAuthConnectionID != "" {
+		connection, err := h.llmConfigRepo.GetOAuthConnectionByID(ctx, cfg.OAuthConnectionID)
+		if err != nil {
+			return "", err
+		}
+		if connection != nil && connection.AccountType == "business" {
+			return "business", nil
+		}
+	}
+	return "personal", nil
 }

@@ -16,10 +16,36 @@ import (
 func (r *ScheduleRepo) CalendarState(ctx context.Context, projectID string) (models.ScheduleCalendarState, error) {
 	state := models.ScheduleCalendarState{Skips: []models.ScheduleSkip{}}
 	if models.IsAggregateProject(projectID) {
+		rows, err := r.db.QueryContext(ctx, `SELECT p.id,k.start_at,k.end_at FROM projects p
+ LEFT JOIN schedule_skips k ON k.project_id=p.id AND k.schedule_id='' AND k.restored=0
+ WHERE p.id != ? AND `+aggregateProjectPredicate(ctx, "p.id", projectID, true)+` ORDER BY p.id,k.start_at`, models.AllProjectsID)
+		if err != nil {
+			return state, err
+		}
+		state.ProjectSkips = map[string][]models.ScheduleSkip{}
+		for rows.Next() {
+			var id string
+			var start, end sql.NullInt64
+			if err := rows.Scan(&id, &start, &end); err != nil {
+				rows.Close()
+				return state, err
+			}
+			if _, ok := state.ProjectSkips[id]; !ok {
+				state.ProjectSkips[id] = []models.ScheduleSkip{}
+			}
+			if start.Valid && end.Valid {
+				state.ProjectSkips[id] = append(state.ProjectSkips[id], models.ScheduleSkip{StartAt: start.Int64, EndAt: end.Int64})
+			}
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return state, err
+		}
 		if err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM schedule_project_pauses WHERE `+aggregateProjectPredicate(ctx, "project_id", projectID, false)+`) AND NOT EXISTS(SELECT 1 FROM projects p WHERE p.id != ? AND `+aggregateProjectPredicate(ctx, "p.id", projectID, false)+` AND NOT EXISTS(SELECT 1 FROM schedule_project_pauses paused WHERE paused.project_id=p.id))`, projectID).Scan(&state.Paused); err != nil {
 			return state, err
 		}
-		rows, err := r.db.QueryContext(ctx, `SELECT s.id,k.start_at,k.end_at,k.restored,0 FROM schedule_skips k JOIN tasks t ON t.project_id=k.project_id JOIN schedules s ON s.task_id=t.id WHERE (k.schedule_id='' OR k.schedule_id=s.id) AND `+aggregateProjectPredicate(ctx, "t.project_id", projectID, false)+`
+		rows, err = r.db.QueryContext(ctx, `SELECT s.id,k.start_at,k.end_at,k.restored,0 FROM schedule_skips k JOIN tasks t ON t.project_id=k.project_id JOIN schedules s ON s.task_id=t.id WHERE (k.schedule_id='' OR k.schedule_id=s.id) AND `+aggregateProjectPredicate(ctx, "t.project_id", projectID, false)+`
  UNION ALL SELECT s.id,p.started_at,253402300799,0,1 FROM schedule_project_pauses p JOIN tasks t ON t.project_id=p.project_id JOIN schedules s ON s.task_id=t.id WHERE `+aggregateProjectPredicate(ctx, "t.project_id", projectID, false))
 		if err != nil {
 			return state, err
@@ -78,6 +104,17 @@ func (r *ScheduleRepo) ApplyCalendarAction(ctx context.Context, projectID string
 		}
 		return err
 	})
+	if err == nil && r.broadcaster != nil {
+		// Only pause/resume changes the enabled state shown in task details.
+		for _, id := range inverse.ScheduleIDs {
+			r.notifySchedule(ctx, id)
+		}
+		for _, group := range inverse.ProjectActions {
+			for _, id := range group.ScheduleIDs {
+				r.notifySchedule(ctx, id)
+			}
+		}
+	}
 	return inverse, err
 }
 
@@ -383,7 +420,7 @@ func (r *ScheduleRepo) ClaimCalendarOccurrence(ctx context.Context, schedule mod
 		if p, ok := models.PrincipalFromContext(ctx); ok {
 			var savedUser, projectID, createdVia string
 			var mergeRequired bool
-			if err := exec.QueryRowContext(ctx, `SELECT COALESCE(r.user_id,''),t.project_id,(t.auto_merge OR t.auto_merge_on_goal_achieved),t.created_via FROM schedules s JOIN tasks t ON t.id=s.task_id LEFT JOIN schedule_run_identities r ON r.schedule_id=s.id WHERE s.id=? AND s.task_id=?`, schedule.ID, schedule.TaskID).Scan(&savedUser, &projectID, &mergeRequired, &createdVia); err != nil {
+			if err := exec.QueryRowContext(ctx, `SELECT COALESCE(r.user_id,''),t.project_id,((t.auto_merge OR t.git_auto_action='create_pr') OR t.auto_merge_on_goal_achieved),t.created_via FROM schedules s JOIN tasks t ON t.id=s.task_id LEFT JOIN schedule_run_identities r ON r.schedule_id=s.id WHERE s.id=? AND s.task_id=?`, schedule.ID, schedule.TaskID).Scan(&savedUser, &projectID, &mergeRequired, &createdVia); err != nil {
 				return err
 			}
 			mergeRequired = mergeRequired || createdVia == models.TaskOriginWebhook || persistence.IsAutomationTaskCreatedVia(createdVia)

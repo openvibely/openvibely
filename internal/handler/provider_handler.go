@@ -1,7 +1,9 @@
 package handler
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/openvibely/openvibely/internal/persistence"
@@ -36,13 +38,58 @@ func (h *Handler) ListProviders(c echo.Context) error {
 		})
 }
 
+// ProviderReconnectModal returns an editor fragment for the account rail.
+func (h *Handler) ProviderReconnectModal(c echo.Context) error {
+	c.Response().Header().Set("Cache-Control", "no-store")
+	p, err := h.llmConfigRepo.GetProviderConnection(c.Request().Context(), c.Param("id"))
+	if err != nil {
+		return err
+	}
+	if p == nil {
+		return echo.NewHTTPError(http.StatusNotFound)
+	}
+	projectID, _ := h.getCurrentProjectID(c)
+	return render(c, http.StatusOK, pages.ProviderReconnectContent(*p, projectID, h.desktopMode))
+}
+
+// All local windows watch the same channel. Rotating it wakes every reader
+// without holding a per-window subscription or blocking the discovery worker.
+func (h *Handler) providerCatalogWatch() (<-chan struct{}, string) {
+	h.providerRefreshMu.Lock()
+	defer h.providerRefreshMu.Unlock()
+	if h.providerCatalogChanged == nil {
+		h.providerCatalogChanged = make(chan struct{})
+	}
+	return h.providerCatalogChanged, h.providerCatalogRevision
+}
+
+func (h *Handler) notifyProviderCatalogChange(before, after []models.DiscoveredModel) {
+	// Compare the persisted representation (omitempty fields can round-trip as nil).
+	old, _ := json.Marshal(before)
+	next, _ := json.Marshal(after)
+	if bytes.Equal(old, next) {
+		return
+	}
+	h.broadcastProviderCatalog()
+}
+
+func (h *Handler) broadcastProviderCatalog() {
+	h.providerRefreshMu.Lock()
+	defer h.providerRefreshMu.Unlock()
+	h.providerCatalogRevision = time.Now().UTC().Format(time.RFC3339Nano)
+	if h.providerCatalogChanged != nil {
+		close(h.providerCatalogChanged)
+	}
+	h.providerCatalogChanged = make(chan struct{})
+}
+
 // Discovery never blocks a picker and retries at most once per five minutes.
 // Each Handler owns its work, so independent stores cannot share credentials.
 func (h *Handler) refreshProviderLater(ctx context.Context, p models.ProviderConnection, force bool) <-chan struct{} {
 	if remote.RoutingServer(ctx) != "" {
 		return nil
 	}
-	if !force && p.FetchedAt != nil && time.Since(*p.FetchedAt) < 6*time.Hour {
+	if !force && p.FetchedAt != nil && time.Since(*p.FetchedAt) < time.Hour {
 		return nil
 	}
 	h.providerRefreshMu.Lock()
@@ -84,6 +131,16 @@ func (h *Handler) refreshProviderLater(ctx context.Context, p models.ProviderCon
 		}()
 		work, cancel := context.WithTimeout(ctx, 45*time.Second)
 		defer cancel()
+		// Discovery may have exhausted its entire deadline before reporting failure.
+		recordFailure := func(message, fingerprint string) error {
+			// Server shutdown cancels discovery without a provider failure.
+			if errors.Is(work.Err(), context.Canceled) {
+				return nil
+			}
+			saveCtx, cancelSave := context.WithTimeout(context.WithoutCancel(work), 5*time.Second)
+			defer cancelSave()
+			return h.llmConfigRepo.SetProviderDiscoveryErrorIfCurrent(saveCtx, p.ID, message, fingerprint)
+		}
 		cfg, err := h.llmConfigRepo.GetByID(work, p.ConfigID)
 		if err != nil || cfg == nil {
 			return
@@ -91,16 +148,20 @@ func (h *Handler) refreshProviderLater(ctx context.Context, p models.ProviderCon
 		if cfg.IsManagedGuest() {
 			fresh, err := managedinference.EnsureGuest(work, h.llmConfigRepo, *cfg, llmcustomauth.NewHTTPClient(10*time.Second, false))
 			if err != nil {
-				_ = h.llmConfigRepo.SetProviderDiscoveryErrorIfCurrent(work, p.ID, err.Error(), cfg.DiscoveryFingerprint())
+				_ = recordFailure(err.Error(), cfg.DiscoveryFingerprint())
 				return
 			}
 			cfg = &fresh
 		}
 		fingerprint := cfg.DiscoveryFingerprint()
-		if len(p.Catalog) == 0 && !cfg.IsManagedGuest() {
+		previous := p.Catalog
+		if len(previous) == 0 && !cfg.IsManagedGuest() {
 			fallback := providerdiscovery.Bundled(*cfg)
 			if len(fallback) > 0 {
-				_ = h.llmConfigRepo.SaveProviderCatalogIfCurrent(work, p.ID, fallback, "bundled", fingerprint)
+				if err := h.llmConfigRepo.SaveProviderCatalogIfCurrent(work, p.ID, fallback, "bundled", fingerprint); err == nil {
+					h.notifyProviderCatalogChange(previous, fallback)
+					previous = fallback
+				}
 			}
 		}
 		private := cfg.Provider == models.ProviderOllama || openAICompatiblePresetUsesPrivateEndpoints(cfg.PresetSlug)
@@ -121,7 +182,7 @@ func (h *Handler) refreshProviderLater(ctx context.Context, p models.ProviderCon
 		}
 		catalog, err := fetch(work, *cfg)
 		if err != nil {
-			if errors.Is(h.llmConfigRepo.SetProviderDiscoveryErrorIfCurrent(work, p.ID, err.Error(), fingerprint), persistence.ErrProviderDiscoveryStale) {
+			if errors.Is(recordFailure(err.Error(), fingerprint), persistence.ErrProviderDiscoveryStale) {
 				h.refreshProviderLater(ctx, p, true)
 			}
 			return
@@ -131,8 +192,10 @@ func (h *Handler) refreshProviderLater(ctx context.Context, p models.ProviderCon
 				h.refreshProviderLater(ctx, p, true)
 				return
 			}
-			_ = h.llmConfigRepo.SetProviderDiscoveryErrorIfCurrent(work, p.ID, "Could not save refreshed models.", fingerprint)
+			_ = recordFailure("Could not save refreshed models.", fingerprint)
+			return
 		}
+		h.notifyProviderCatalogChange(previous, catalog)
 
 	}()
 	return done
@@ -183,6 +246,7 @@ func (h *Handler) RenameProvider(c echo.Context) error {
 	if err := h.llmConfigRepo.RenameProviderConnection(c.Request().Context(), c.Param("id"), c.FormValue("name")); err != nil {
 		return echo.NewHTTPError(400, err.Error())
 	}
+	h.broadcastProviderCatalog()
 	return providerActionSaved(c)
 }
 
@@ -288,16 +352,12 @@ func (h *Handler) CreateProvider(c echo.Context) error {
 	}
 	// The connection name is independent of the internal, globally unique row name.
 	cfg.Name = fmt.Sprintf("%s · %d", name, time.Now().UnixNano())
-	if err := h.llmConfigRepo.Create(c.Request().Context(), cfg); err != nil {
-		return err
-	}
-	p, err := h.llmConfigRepo.AttachProviderConnection(c.Request().Context(), cfg.ID, name)
+	p, err := h.llmConfigRepo.CreateProviderConnection(c.Request().Context(), cfg, name)
 	if err != nil {
-		_ = h.llmConfigRepo.Delete(c.Request().Context(), cfg.ID)
 		if errors.Is(err, persistence.ErrProviderNameConflict) {
 			return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 		}
-		return err
+		return providerAccountSaveError(err, 0)
 	}
 	if setupKey != "" {
 		removeModelOAuthSetup(setupKey)
@@ -341,12 +401,23 @@ func (h *Handler) SaveProviderOAuth(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "Complete sign-in before saving")
 	}
 	if err = h.llmConfigRepo.SaveProviderSettings(c.Request().Context(), p.ID, p.Name, cfg, nil, "", fingerprint); err != nil {
-		return err
+		return providerAccountSaveError(err, 0)
 	}
 	removeModelOAuthSetup(key)
 	h.refreshProviderForAction(c.Request().Context(), *p)
 	h.syncAccountUsage()
 	return providerActionSaved(c)
+}
+
+func providerAccountSaveError(err error, fallbackStatus int) error {
+	var conflict *persistence.ProviderAccountConflict
+	if errors.As(err, &conflict) {
+		return echo.NewHTTPError(http.StatusConflict, conflict.Error())
+	}
+	if fallbackStatus != 0 {
+		return echo.NewHTTPError(fallbackStatus, err.Error())
+	}
+	return err
 }
 
 func (h *Handler) DeleteProvider(c echo.Context) error {
@@ -356,6 +427,7 @@ func (h *Handler) DeleteProvider(c echo.Context) error {
 	if err := h.llmConfigRepo.DeleteProviderConnection(c.Request().Context(), c.Param("id")); err != nil {
 		return echo.NewHTTPError(409, err.Error())
 	}
+	h.broadcastProviderCatalog()
 	h.syncAccountUsage()
 	return providerActionSaved(c)
 }
@@ -390,29 +462,13 @@ func (h *Handler) UpdateProviderKey(c echo.Context) error {
 	return providerActionSaved(c)
 }
 
-func (h *Handler) SetProviderDefault(c echo.Context) error {
-	configs, err := h.llmConfigRepo.ListPickerOptions(c.Request().Context())
-	if err != nil {
-		return err
-	}
-	for _, cfg := range configs {
-		if cfg.ProviderConnectionID == c.Param("id") && cfg.Model == c.FormValue("model") {
-			if err = h.llmConfigRepo.SetDefault(c.Request().Context(), cfg.ID); err != nil {
-				return err
-			}
-			return providerActionSaved(c)
-		}
-	}
-	return echo.NewHTTPError(400, "Choose an available model from this account")
-}
-
 // RefreshProviderCatalogs runs after the owning server's scheduled token refresh.
-func (h *Handler) RefreshProviderCatalogs(ctx context.Context) {
+func (h *Handler) RefreshProviderCatalogs(ctx context.Context, startup bool) {
 	connections, err := h.llmConfigRepo.ListProviderConnections(ctx)
 	if err != nil {
 		return
 	}
 	for _, p := range connections {
-		h.refreshProviderLater(ctx, p, false)
+		h.refreshProviderLater(ctx, p, startup)
 	}
 }

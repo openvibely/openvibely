@@ -395,6 +395,12 @@ func (r *AutomationRepo) SaveCurrentGraph(ctx context.Context, in persistence.Au
 				if err := setTaskGoalWithExecutor(ctx, conn, taskID, write.Goal, "set by Automation configuration"); err != nil {
 					return nil, nil, fmt.Errorf("saving goal for task node %q: %w", write.NodeKey, err)
 				}
+			} else if write.ClearGoalMatch != "" {
+				if _, err := conn.ExecContext(ctx, `UPDATE task_goals
+                    SET status='cleared', reason=?, updated_at=datetime('now')
+                    WHERE task_id=? AND objective=? AND status IN ('active','paused','blocked')`, inboxGoalClearedReason, taskID, write.ClearGoalMatch); err != nil {
+					return nil, nil, fmt.Errorf("clearing previous goal for inbox %q: %w", write.NodeKey, err)
+				}
 			}
 		}
 		if nodeID := nodeIDs[write.NodeKey]; nodeID != "" {
@@ -458,8 +464,8 @@ func (r *AutomationRepo) SaveCurrentGraph(ctx context.Context, in persistence.Au
 			}
 		} else {
 			if write.PreserveTiming {
-				result, err := conn.ExecContext(ctx, `UPDATE schedules SET task_id = ?, enabled = ?, clear_context_on_start = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND task_id = ?`,
-					taskID, enabled, write.ClearContextOnStart, scheduleID, taskID)
+				result, err := conn.ExecContext(ctx, `UPDATE schedules SET task_id = ?, enabled = ?, clear_context_on_start = CASE WHEN ? THEN clear_context_on_start ELSE ? END, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND task_id = ?`,
+					taskID, enabled, write.PreserveContext, write.ClearContextOnStart, scheduleID, taskID)
 				if err != nil {
 					return nil, nil, fmt.Errorf("updating schedule for node %q: %w", write.NodeKey, err)
 				}
@@ -468,8 +474,8 @@ func (r *AutomationRepo) SaveCurrentGraph(ctx context.Context, in persistence.Au
 				}
 			} else {
 				result, err := conn.ExecContext(ctx, `UPDATE schedules SET task_id = ?, run_at = ?, repeat_type = ?, repeat_interval = ?, enabled = ?,
-					clear_context_on_start = ?, next_run = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND task_id = ?`, taskID, write.RunAt, write.RepeatType,
-					write.RepeatInterval, enabled, write.ClearContextOnStart, write.RunAt, scheduleID, taskID)
+					clear_context_on_start = CASE WHEN ? THEN clear_context_on_start ELSE ? END, next_run = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND task_id = ?`, taskID, write.RunAt, write.RepeatType,
+					write.RepeatInterval, enabled, write.PreserveContext, write.ClearContextOnStart, write.RunAt, scheduleID, taskID)
 				if err != nil {
 					return nil, nil, fmt.Errorf("updating schedule for node %q: %w", write.NodeKey, err)
 				}

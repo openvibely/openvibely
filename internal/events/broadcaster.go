@@ -14,6 +14,7 @@ type TaskEventType string
 const (
 	ComputerStatusChanged         TaskEventType = "computer_status_changed"
 	AccountUsageUpdated           TaskEventType = "account_usage_updated"
+	AgentsChanged                 TaskEventType = "agents_changed"
 	PluginPagesChanged            TaskEventType = "plugin_pages_changed"
 	SkillDependencyApproval       TaskEventType = "skill_dependency_approval"
 	SkillDependencyProgress       TaskEventType = "skill_dependency_progress"
@@ -21,17 +22,26 @@ const (
 	TaskStatusChanged             TaskEventType = "task_status_changed"
 	TaskCategoryChanged           TaskEventType = "task_category_changed"
 	TaskThreadExecutionStarted    TaskEventType = "task_thread_execution_started"
+	TaskThreadExecutionRunning    TaskEventType = "task_thread_execution_running"
 	TaskThreadInputApplied        TaskEventType = "task_thread_input_applied"
 	TaskThreadInputQueued         TaskEventType = "task_thread_input_queued"
 	TaskThreadInputSteered        TaskEventType = "task_thread_input_steered"
+	TaskThreadInputEdited         TaskEventType = "task_thread_input_edited"
 	TaskThreadInputCancelled      TaskEventType = "task_thread_input_cancelled"
 	TaskLifecycleExecutionChanged TaskEventType = "task_lifecycle_execution_changed"
+	TaskReviewsChanged            TaskEventType = "task_reviews_changed"
+	TaskChainChanged              TaskEventType = "task_chain_changed"
+	TaskScheduleChanged           TaskEventType = "task_schedule_changed"
 	TaskGoalUpdated               TaskEventType = "task_goal_updated"
 	TaskGoalPaused                TaskEventType = "task_goal_paused"
 	TaskGoalResumed               TaskEventType = "task_goal_resumed"
 	TaskGoalCleared               TaskEventType = "task_goal_cleared"
 	TaskGoalEvaluated             TaskEventType = "task_goal_evaluated"
 	TaskGoalFollowupQueued        TaskEventType = "task_goal_followup_queued"
+	TaskMerged                    TaskEventType = "task_merged"
+	GitActionChanged              TaskEventType = "git_action_changed"
+	ChecklistChanged              TaskEventType = "checklist_changed"
+	TaskProjectionChanged         TaskEventType = "task_projection_changed"
 	TaskBoardUpdated              TaskEventType = "task_board_updated"
 	TaskDeleted                   TaskEventType = "task_deleted"
 	MixtureProgress               TaskEventType = "mixture_progress"
@@ -44,8 +54,39 @@ const (
 	AutomationResourceLinked      TaskEventType = "automation_resource_linked"
 )
 
+// MergeNotification identifies one completed merge. Counts describe the saved
+// review diff, which can differ from the live diff before integration.
+type MergeNotification struct {
+	MergeRevision int64 `json:"merge_revision,omitempty"`
+	// Public correlation key. Remote forwarding strips fields named *Token as credentials.
+	ConfirmationKey string `json:"token" remote:"raw"`
+	Method          string `json:"method"`
+	TargetBranch    string `json:"target_branch"`
+	// A nil value means the owner predates worktree identity. Explicit false means cleanup removed it.
+	HasWorktree     *bool  `json:"has_worktree,omitempty"`
+	WorktreeBranch  string `json:"worktree_branch"`
+	WorktreePath    string `json:"worktree_path"`
+	WorktreeSummary string `json:"worktree_summary"`
+	Files           int    `json:"files"`
+	Insertions      int    `json:"insertions"`
+	Deletions       int    `json:"deletions"`
+}
+
+// GitPreferences carries the saved target and method, never repository credentials or paths.
+type GitPreferences struct {
+	Mode        string `json:"mode"`
+	Repository  string `json:"repository" remote:"raw"`
+	Branch      string `json:"branch" remote:"raw"`
+	LocalBranch string `json:"local_branch" remote:"raw"`
+	Method      string `json:"method"`
+}
+
 // TaskEvent represents a task state change event
 type TaskEvent struct {
+	GitPreferences *GitPreferences    `json:"preferences,omitempty"`
+	Merge          *MergeNotification `json:"merge,omitempty"`
+	GitPickerID    string             `json:"picker_id,omitempty" remote:"raw"`
+
 	RemoteUserID        string        `json:"-"` // local owner of the remote socket that delivered the event
 	AlertSource         string        `json:"alert_source,omitempty"`
 	AlertTitle          string        `json:"alert_title,omitempty"`
@@ -54,6 +95,7 @@ type TaskEvent struct {
 	DependencyName      string        `json:"dependency_name,omitempty"`
 	Type                TaskEventType `json:"type"`
 	TaskID              string        `json:"task_id"`
+	TaskMoved           bool          `json:"task_moved,omitempty"`
 	TaskName            string        `json:"task_name,omitempty"`
 	ProjectID           string        `json:"project_id,omitempty"`
 	Status              string        `json:"status,omitempty"`
@@ -64,6 +106,7 @@ type TaskEvent struct {
 	ExecID              string        `json:"exec_id,omitempty"`
 	Message             string        `json:"message,omitempty"`
 	PendingInputID      string        `json:"pending_input_id,omitempty"`
+	AuthorName          string        `json:"author_name,omitempty"`
 	HasAttachments      bool          `json:"has_attachments,omitempty"`
 	Phase               string        `json:"phase,omitempty"`
 	TotalReferences     int           `json:"total_references,omitempty"`
@@ -106,13 +149,25 @@ func NewBroadcasterWithLimit(limit int) *Broadcaster {
 // Subscribe adds a new subscriber and returns a channel for receiving events.
 // Returns ErrMaxSubscribers if the subscriber limit has been reached.
 func (b *Broadcaster) Subscribe() (Subscriber, error) {
-	return b.core.Subscribe()
+	return b.SubscribeProject("")
 }
 
 // SubscribeProject adds a subscriber that receives events for one project.
 // Returns ErrMaxSubscribers if the subscriber limit has been reached.
 func (b *Broadcaster) SubscribeProject(projectID string) (Subscriber, error) {
+	return b.core.subscribeFiltered(projectID, func(ev TaskEvent) bool {
+		return ev.Type != TaskProjectionChanged && ev.Type != ChecklistChanged && ev.Type != GitActionChanged
+	})
+}
+
+// SubscribeTaskView includes read invalidations for task-list subscribers and
+// peer relays. They are not lifecycle transitions for execution consumers.
+func (b *Broadcaster) SubscribeTaskView(projectID string) (Subscriber, error) {
 	return b.core.SubscribeScoped(projectID)
+}
+
+func (b *Broadcaster) SubscribeChecklist(projectID, taskID string) (Subscriber, error) {
+	return b.core.subscribeFiltered(projectID, func(ev TaskEvent) bool { return ev.Type == ChecklistChanged && ev.TaskID == taskID })
 }
 
 // SubscribeComputer queues only events that can change this computer's status.
@@ -166,5 +221,26 @@ func (b *Broadcaster) Missed(sub Subscriber) <-chan struct{} { return b.core.Mis
 func (b *Broadcaster) SubscribeAccountUsage() (Subscriber, error) {
 	return b.core.subscribeFiltered("", func(event TaskEvent) bool {
 		return event.Type == AccountUsageUpdated && event.ProjectID == ""
+	})
+}
+
+// PublishGlobalAgentsChanged invalidates server-local agent lists in every
+// project. Never include agent details in this cross-project notification.
+func (b *Broadcaster) PublishGlobalAgentsChanged() {
+	b.core.mu.RLock()
+	defer b.core.mu.RUnlock()
+	for _, subscribers := range b.core.scopedSnapshots {
+		b.core.deliverLocked(subscribers, TaskEvent{Type: AgentsChanged})
+	}
+}
+
+// SubscribeExecutionChanges excludes unrelated board and inspector updates.
+func (b *Broadcaster) SubscribeExecutionChanges() (Subscriber, error) {
+	return b.core.subscribeFiltered("", func(ev TaskEvent) bool {
+		switch ev.Type {
+		case TaskThreadExecutionStarted, TaskThreadExecutionRunning, TaskThreadInputApplied, TaskStatusChanged, TaskCategoryChanged, TaskDeleted:
+			return true
+		}
+		return false
 	})
 }

@@ -540,7 +540,7 @@ window.addEventListener('DOMContentLoaded', async function() {
         window.__ajaxCalls.push({method: method, url: url, options: options});
         var holder = document.createElement('template');
         holder.innerHTML = ` + string(promotedJSON) + `;
-        var target = document.querySelector(options.target);
+        var target = options.target;
         Array.prototype.slice.call(holder.content.children).forEach(function(node) {
           var clone = node.cloneNode(true);
           target.appendChild(clone);
@@ -648,12 +648,12 @@ window.addEventListener('DOMContentLoaded', async function() {
     if (session.value !== 'thread-pending-session') fail('visible reconnect cleared Task Thread attachment session');
 
     window._taskThreadStreamingActive = false;
-    view.setAttribute('hx-trigger', 'every 3s');
-    var pendingPollVisibilityTransition = window.__hiddenToVisible();
-    if (!pendingPollVisibilityTransition.paused || !pendingPollVisibilityTransition.resumed) fail('pending-upload Task Thread poll did not pause and resume: ' + JSON.stringify(pendingPollVisibilityTransition));
-    var pollEvent = new CustomEvent('htmx:beforeRequest', {bubbles: true, cancelable: true, detail: {elt: view, requestConfig: {path: view.getAttribute('hx-get') || '/tasks/thread-focus/thread?poll=1', verb: 'GET'}}});
-    view.dispatchEvent(pollEvent);
-    if (!pollEvent.defaultPrevented) fail('Task Thread poll was not blocked for a pending attachment session');
+    if (view.hasAttribute('hx-get') || view.hasAttribute('hx-trigger')) fail('Task Thread must not poll');
+    var beforeRecovery = window.__ajaxCalls.length;
+    window.__hiddenToVisible();
+    await window.reconcileTaskThreadState(view.dataset.taskId);
+    if (window.__ajaxCalls.slice(beforeRecovery).some(call => call.options?.target === view)) fail('Task Thread refreshed during a pending attachment');
+    if (document.getElementById('task-thread-view') !== view || session.value !== 'thread-pending-session') fail('Task Thread recovery interrupted the pending attachment');
 
     window.__phase = 'terminal';
     window._taskThreadStreamingActive = true;
@@ -669,7 +669,7 @@ window.addEventListener('DOMContentLoaded', async function() {
     messages.dispatchEvent(new WheelEvent('wheel', {deltaY: -120, bubbles: true}));
     messages.scrollTop = 29;
     messages.dispatchEvent(new Event('scroll'));
-    if (!window._taskThreadPageTracker || !window._taskThreadPageTracker.userScrolledUp) fail('Task Thread fixture did not establish intentional upward scroll state');
+    if (!window.resolveScrollTracker('scrollTracker_task-thread-messages', document.getElementById('task-thread-messages')) || !window.resolveScrollTracker('scrollTracker_task-thread-messages', document.getElementById('task-thread-messages')).userScrolledUp) fail('Task Thread fixture did not establish intentional upward scroll state');
     draft.value = 'thread draft';
 
     var attachmentVisibilityTransition = window.__hiddenToVisible();
@@ -681,7 +681,7 @@ window.addEventListener('DOMContentLoaded', async function() {
     if (document.getElementById('task-message-input') !== draft || draft.value !== 'thread draft') fail('Task Thread draft was lost');
     if (document.getElementById('task-thread-form-session-id') !== session || session.value !== 'thread-pending-session') fail('Task Thread attachment session was lost');
     var finalMessages = document.getElementById('task-thread-messages');
-    if (finalMessages.scrollTop !== 29) fail('Task Thread scroll position changed: actual=' + finalMessages.scrollTop + ' expected=29 height=' + finalMessages.scrollHeight + ' trackerUp=' + !!(window._taskThreadPageTracker && window._taskThreadPageTracker.userScrolledUp));
+    if (finalMessages.scrollTop !== 29) fail('Task Thread scroll position changed: actual=' + finalMessages.scrollTop + ' expected=29 height=' + finalMessages.scrollHeight + ' trackerUp=' + !!(window.resolveScrollTracker('scrollTracker_task-thread-messages', document.getElementById('task-thread-messages')) && window.resolveScrollTracker('scrollTracker_task-thread-messages', document.getElementById('task-thread-messages')).userScrolledUp));
 
     session.value = '';
     var noOpThreadVisibilityTransition = window.__hiddenToVisible();
@@ -753,12 +753,13 @@ window.addEventListener('DOMContentLoaded', async function() {
     var sharedEvent = ` + terminalEvent + `;
     if (` + fmt.Sprintf("%t", sharedEventFirst) + `) {
       // Hold an old transcript render until after authoritative terminal output arrives.
-      window._chatLiveRenderQuietUntil = Date.now() + 1000;
+      var renderScope = pair.closest('[data-chat-transcript]') || window;
+      renderScope._chatLiveRenderQuietUntil = Date.now() + 1000;
       var staleRender = window.scheduleChatContentRender(pair.querySelector('[data-raw-content]'), 'partial');
       window.dispatchEvent(new CustomEvent('sse-chat-live-event', {detail: sharedEvent}));
       await window.__wait(20);
       stream.emit('` + streamEvent + `', '` + streamData + `');
-      window._chatLiveRenderQuietUntil = 0;
+      renderScope._chatLiveRenderQuietUntil = 0;
       window._drainChatContentRenderQueue();
       if (await staleRender !== false) fail('Chat committed a stale queued render after authoritative terminal output');
     } else {
@@ -866,14 +867,15 @@ window.addEventListener('DOMContentLoaded', async function() {
     var sharedEvent = ` + terminalEvent + `;
     if (` + fmt.Sprintf("%t", sharedEventFirst) + `) {
       // Hold an old transcript render until after authoritative terminal output arrives.
-      window._chatLiveRenderQuietUntil = Date.now() + 1000;
+      var renderScope = pair.closest('[data-chat-transcript]') || window;
+      renderScope._chatLiveRenderQuietUntil = Date.now() + 1000;
       var staleRender = window.scheduleChatContentRender(pair.querySelector('[data-raw-content]'), 'partial');
       window.dispatchEvent(new CustomEvent('sse-chat-live-event', {detail: sharedEvent}));
       await window.__wait(20);
       var markedOutput = pair.querySelector('[data-raw-content]');
       if (!markedOutput || markedOutput.getAttribute('data-authoritative-terminal-content') !== 'true' || markedOutput._authoritativeTerminalContent !== 'partial authoritative') fail('Task Thread shared terminal snapshot was not installed before stream terminal: marker=' + (markedOutput && markedOutput.getAttribute('data-authoritative-terminal-content')) + ' authoritative=' + (markedOutput && markedOutput._authoritativeTerminalContent) + ' raw=' + (markedOutput && markedOutput.getAttribute('data-raw-content')));
       stream.emit('` + streamEvent + `', '` + streamData + `');
-      window._chatLiveRenderQuietUntil = 0;
+      renderScope._chatLiveRenderQuietUntil = 0;
       window._drainChatContentRenderQueue();
       if (await staleRender !== false) fail('Task Thread committed a stale queued render after authoritative terminal output');
     } else {

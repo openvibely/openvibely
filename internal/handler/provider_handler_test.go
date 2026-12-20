@@ -59,8 +59,7 @@ func TestProviderConnectionsDiscoverModelsWithoutManualConfiguration(t *testing.
 func TestProviderPickerRetainsRetiredSelectionWithoutOfferingIt(t *testing.T) {
 	_, e, repo := setupTestHandler(t)
 	cfg := &models.LLMConfig{Name: "Personal", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, APIKey: "private-key", Model: "retired-model"}
-	require.NoError(t, repo.Create(t.Context(), cfg))
-	p, err := repo.AttachProviderConnection(t.Context(), cfg.ID, "Personal")
+	p, err := repo.CreateProviderConnection(t.Context(), cfg, "Personal")
 	require.NoError(t, err)
 	require.NoError(t, repo.SaveProviderCatalog(t.Context(), p.ID, []models.DiscoveredModel{{ID: "replacement", Visible: true}}, "live"))
 	rec := htmxGet(e, "/conversation/model-options?server_id=local&current_id="+cfg.ID)
@@ -76,8 +75,7 @@ func TestProviderReconnectDuringDiscoveryQueuesFreshCatalog(t *testing.T) {
 	h, _, repo := setupTestHandler(t)
 	ctx := t.Context()
 	cfg := &models.LLMConfig{Name: "Race", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodOAuth, Model: "saved"}
-	require.NoError(t, repo.Create(ctx, cfg))
-	p, err := repo.AttachProviderConnection(ctx, cfg.ID, "Race")
+	p, err := repo.CreateProviderConnection(ctx, cfg, "Race")
 	require.NoError(t, err)
 	require.NoError(t, repo.SaveProviderCatalog(ctx, p.ID, []models.DiscoveredModel{{ID: "saved", Visible: true}}, "live"))
 	entered := make(chan int, 2)
@@ -163,12 +161,10 @@ func TestProviderDisappearanceRetainsRuntimeDefaultsAndChatPreferences(t *testin
 	h, e, repo := setupTestHandler(t)
 	ctx := t.Context()
 	cfg := &models.LLMConfig{Name: "Saved work account", Provider: models.ProviderOpenAI, Model: "gpt-5.6-luna", AuthMethod: models.AuthMethodAPIKey, APIKey: "work-key"}
-	require.NoError(t, repo.Create(ctx, cfg))
-	p, err := repo.AttachProviderConnection(ctx, cfg.ID, "Work")
+	p, err := repo.CreateProviderConnection(ctx, cfg, "Work")
 	require.NoError(t, err)
 	peer := &models.LLMConfig{Name: "Personal peer", Provider: models.ProviderOpenAI, Model: cfg.Model, AuthMethod: models.AuthMethodAPIKey, APIKey: "personal-key"}
-	require.NoError(t, repo.Create(ctx, peer))
-	_, err = repo.AttachProviderConnection(ctx, peer.ID, "Personal")
+	_, err = repo.CreateProviderConnection(ctx, peer, "Personal")
 	require.NoError(t, err)
 	project, err := h.projectRepo.GetByID(ctx, "default")
 	require.NoError(t, err)
@@ -229,13 +225,21 @@ func TestProviderDefaultPreservesCredentialOwner(t *testing.T) {
 	_, e, repo := setupTestHandler(t)
 	ctx := t.Context()
 	owner := &models.LLMConfig{Name: "Custom OAuth", Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodOAuth, Model: "original", BaseURL: "https://example.com/v1", OAuthAccessToken: "access", OAuthRefreshToken: "refresh"}
-	require.NoError(t, repo.Create(ctx, owner))
-	conn, err := repo.AttachProviderConnection(ctx, owner.ID, owner.Name)
+	conn, err := repo.CreateProviderConnection(ctx, owner, owner.Name)
 	require.NoError(t, err)
 	require.NoError(t, repo.SaveProviderCatalog(ctx, conn.ID, []models.DiscoveredModel{{ID: "child", Visible: true}}, "live"))
 	before, err := repo.GetByID(ctx, owner.ID)
 	require.NoError(t, err)
-	rec := postForm(e, "/providers/"+conn.ID+"/default", url.Values{"model": {"child"}})
+	options, err := repo.ListPickerOptions(ctx)
+	require.NoError(t, err)
+	var childID string
+	for _, option := range options {
+		if option.ProviderConnectionID == conn.ID && option.Model == "child" {
+			childID = option.ID
+		}
+	}
+	require.NotEmpty(t, childID)
+	rec := postForm(e, "/providers/"+conn.ID+"/settings", url.Values{"name": {owner.Name}, "default_id": {childID}})
 	require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
 	current, err := repo.GetDefault(ctx)
 	require.NoError(t, err)
@@ -251,8 +255,7 @@ func TestProviderDefaultPreservesCredentialOwner(t *testing.T) {
 func TestProviderExplicitRefreshReturnsSavedResultWithoutPolling(t *testing.T) {
 	h, e, repo := setupTestHandler(t)
 	cfg := &models.LLMConfig{Name: "Work", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, Model: "saved", APIKey: "test-key"}
-	require.NoError(t, repo.Create(t.Context(), cfg))
-	p, err := repo.AttachProviderConnection(t.Context(), cfg.ID, "Work")
+	p, err := repo.CreateProviderConnection(t.Context(), cfg, "Work")
 	require.NoError(t, err)
 	require.NoError(t, repo.SaveProviderCatalog(t.Context(), p.ID, []models.DiscoveredModel{{ID: "saved", Visible: true}}, "live"))
 	for _, fail := range []bool{false, true} {
@@ -307,6 +310,14 @@ func TestProviderUnifiedSettingsSave(t *testing.T) {
 	require.Equal(t, 200, details.Code)
 	require.Equal(t, "no-store", details.Header().Get("Cache-Control"))
 	require.Contains(t, details.Body.String(), "saved-key")
+	modal := htmxGet(e, "/providers/"+ps[0].ID+"/reconnect")
+	require.Equal(t, http.StatusOK, modal.Code)
+	require.Equal(t, "no-store", modal.Header().Get("Cache-Control"))
+	require.Contains(t, modal.Body.String(), "data-provider-modal-host")
+	require.Contains(t, modal.Body.String(), "provider-edit-"+ps[0].ID)
+	require.NotContains(t, modal.Body.String(), "saved-key")
+	require.NotContains(t, modal.Body.String(), `id="main-content"`)
+	require.Equal(t, http.StatusNotFound, htmxGet(e, "/providers/missing/reconnect").Code)
 	require.Contains(t, details.Body.String(), `"supports_temperature":true`)
 	var payload struct {
 		Models []providerSettingsModel `json:"models"`
@@ -331,8 +342,14 @@ func TestProviderUnifiedSettingsSave(t *testing.T) {
 		}
 	}
 	require.NotEmpty(t, id)
+	changed, _ := h.providerCatalogWatch()
 	rec = postForm(e, "/providers/"+ps[0].ID+"/settings", url.Values{"name": {"Local renamed"}, "model_settings": {`[{"id":"` + id + `","context_window":32000,"default_max_tokens":4096,"temperature":0.6,"max_workers":3}]`}, "default_id": {id}})
 	require.Equal(t, 303, rec.Code, rec.Body.String())
+	select {
+	case <-changed:
+	default:
+		t.Fatal("provider settings save did not notify catalog subscribers")
+	}
 	cfg, err := repo.GetByID(t.Context(), id)
 	require.NoError(t, err)
 	require.Equal(t, 32000, cfg.ContextWindow)
@@ -397,4 +414,132 @@ func TestProviderOptionalFirstConnectionName(t *testing.T) {
 		names = append(names, p.Name)
 	}
 	require.ElementsMatch(t, []string{"Anthropic", "Work", "vLLM", "LM Studio"}, names)
+}
+
+func TestProviderSettingsExcludeRemovedModelsAfterRefresh(t *testing.T) {
+	_, e, repo := setupTestHandler(t)
+	ctx := t.Context()
+	cfg := &models.LLMConfig{Name: "OpenVibely", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", AuthMethod: models.AuthMethodAPIKey, Model: "beam-contributor"}
+	p, err := repo.CreateProviderConnection(ctx, cfg, "OpenVibely")
+	require.NoError(t, err)
+	require.NoError(t, repo.SaveProviderCatalog(ctx, p.ID, []models.DiscoveredModel{{ID: "beam-contributor", Visible: true}}, "live"))
+	before := htmxGet(e, "/providers/"+p.ID+"/settings")
+	require.Equal(t, http.StatusOK, before.Code)
+	require.Contains(t, before.Body.String(), "beam-contributor")
+
+	require.NoError(t, repo.SaveProviderCatalog(ctx, p.ID, []models.DiscoveredModel{{ID: "muse-ember-1.1", Visible: true}, {ID: "hidden-model", Visible: false}}, "live"))
+	after := htmxGet(e, "/providers/"+p.ID+"/settings")
+	require.Equal(t, http.StatusOK, after.Code)
+	var payload struct {
+		Models []providerSettingsModel `json:"models"`
+	}
+	require.NoError(t, json.Unmarshal(after.Body.Bytes(), &payload))
+	require.Len(t, payload.Models, 1)
+	require.Equal(t, "muse-ember-1.1", payload.Models[0].Label)
+	saved, err := repo.GetByID(ctx, cfg.ID)
+	require.NoError(t, err)
+	require.NotNil(t, saved)
+	require.Equal(t, "beam-contributor", saved.Model)
+	require.False(t, saved.DiscoveryVisible)
+}
+
+func TestProviderCatalogStartupRefreshesFreshConnections(t *testing.T) {
+	h, _, repo := setupTestHandler(t)
+	ctx := t.Context()
+	for _, provider := range []models.LLMProvider{models.ProviderOpenAI, models.ProviderAnthropic} {
+		cfg := &models.LLMConfig{Name: string(provider), Provider: provider, AuthMethod: models.AuthMethodAPIKey, APIKey: "test", Model: "cached"}
+		p, err := repo.CreateProviderConnection(ctx, cfg, string(provider))
+		require.NoError(t, err)
+		require.NoError(t, repo.SaveProviderCatalog(ctx, p.ID, []models.DiscoveredModel{{ID: "cached", Visible: true}}, "live"))
+	}
+	h.providerCatalogFetch = func(ctx context.Context, cfg models.LLMConfig) ([]models.DiscoveredModel, error) {
+		if cfg.Provider == models.ProviderAnthropic {
+			return nil, errors.New("offline")
+		}
+		return []models.DiscoveredModel{{ID: "new", Visible: true}}, nil
+	}
+	h.RefreshProviderCatalogs(ctx, false)
+	require.Empty(t, h.providerRefreshDone)
+	h.RefreshProviderCatalogs(ctx, true)
+	require.Len(t, h.providerRefreshDone, 2)
+	for id, done := range h.providerRefreshDone {
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("startup discovery timed out")
+		}
+		p, err := repo.GetProviderConnection(ctx, id)
+		require.NoError(t, err)
+		require.Len(t, p.Catalog, 1)
+		if p.Provider == models.ProviderAnthropic {
+			require.Equal(t, "cached", p.Catalog[0].ID)
+		} else {
+			require.Equal(t, "new", p.Catalog[0].ID)
+		}
+	}
+}
+
+func TestProviderCatalogExpiresAfterOneHour(t *testing.T) {
+	h, _, _ := setupTestHandler(t)
+	fresh := time.Now().Add(-59 * time.Minute)
+	stale := time.Now().Add(-time.Hour)
+	p := models.ProviderConnection{ID: "expired", FetchedAt: &fresh}
+	require.Nil(t, h.refreshProviderLater(t.Context(), p, false))
+	p.FetchedAt = &stale
+	done := h.refreshProviderLater(t.Context(), p, false)
+	require.NotNil(t, done)
+	<-done
+}
+
+func TestProviderCatalogRecordsTimeoutAfterDiscoveryDeadline(t *testing.T) {
+	h, _, repo := setupTestHandler(t)
+	ctx := t.Context()
+	cfg := &models.LLMConfig{Name: "Personal", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, APIKey: "test", Model: "cached"}
+	p, err := repo.CreateProviderConnection(ctx, cfg, "Personal")
+	require.NoError(t, err)
+	require.NoError(t, repo.SaveProviderCatalog(ctx, p.ID, []models.DiscoveredModel{{ID: "cached", Visible: true}}, "live"))
+	p, err = repo.GetProviderConnection(ctx, p.ID)
+	require.NoError(t, err)
+	h.providerCatalogFetch = func(work context.Context, _ models.LLMConfig) ([]models.DiscoveredModel, error) {
+		<-work.Done()
+		return nil, work.Err()
+	}
+	short, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	select {
+	case <-h.refreshProviderLater(short, *p, true):
+	case <-time.After(3 * time.Second):
+		t.Fatal("discovery did not finish")
+	}
+	updated, err := repo.GetProviderConnection(ctx, p.ID)
+	require.NoError(t, err)
+	require.Equal(t, context.DeadlineExceeded.Error(), updated.LastError)
+	require.Equal(t, p.Catalog, updated.Catalog)
+}
+
+func TestProviderCatalogCancellationPreservesStatus(t *testing.T) {
+	h, _, repo := setupTestHandler(t)
+	ctx := t.Context()
+	cfg := &models.LLMConfig{Name: "Personal", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, APIKey: "test", Model: "cached"}
+	p, err := repo.CreateProviderConnection(ctx, cfg, "Personal")
+	require.NoError(t, err)
+	require.NoError(t, repo.SaveProviderCatalog(ctx, p.ID, []models.DiscoveredModel{{ID: "cached", Visible: true}}, "live"))
+	p, err = repo.GetProviderConnection(ctx, p.ID)
+	require.NoError(t, err)
+	server, shutdown := context.WithCancel(ctx)
+	defer shutdown()
+	h.providerCatalogFetch = func(work context.Context, _ models.LLMConfig) ([]models.DiscoveredModel, error) {
+		shutdown()
+		return nil, work.Err()
+	}
+	select {
+	case <-h.refreshProviderLater(server, *p, true):
+	case <-time.After(3 * time.Second):
+		t.Fatal("canceled discovery did not finish")
+	}
+	require.ErrorIs(t, server.Err(), context.Canceled)
+	updated, err := repo.GetProviderConnection(ctx, p.ID)
+	require.NoError(t, err)
+	require.Empty(t, updated.LastError)
+	require.Equal(t, p.Catalog, updated.Catalog)
 }

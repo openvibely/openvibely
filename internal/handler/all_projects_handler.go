@@ -207,6 +207,10 @@ func workspaceListReturnURL(c echo.Context, path, fallback string) string {
 // it is not found.
 func (h *Handler) sharedProjectMissing(c echo.Context) error {
 	r := c.Request()
+	// Waiting screens reload the workspace and must never run inside the sidebar.
+	if r.Method == http.MethodGet && r.URL.Path == "/plugin-pages/nav" {
+		return c.NoContent(http.StatusOK)
+	}
 	page := r.Method == http.MethodGet && (isHTMX(c) || strings.Contains(r.Header.Get("Accept"), "text/html"))
 	if h.repositoryLookupsPending(r.Context()) {
 		return h.repositoryWaiting(c)

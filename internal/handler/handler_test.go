@@ -278,7 +278,7 @@ func TestHandler_GetTaskLargeHistoryUsesNarrowExecutionMetrics(t *testing.T) {
 		counter.SetEnabled(false)
 
 		assertCode(t, rec, http.StatusOK)
-		for _, required := range []string{"Initial Detail Metrics Task", "Category:", "active", "Status:", "Completed", "Tag:", "Feature", "Priority:", "High", "Model:", "Test Agent", "Duration:", "1m 5s"} {
+		for _, required := range []string{"Initial Detail Metrics Task", "Category", "active", "Completed", "Tag", "Feature", "Priority", "High", "Model", "Test Agent", "1m 5s"} {
 			assertContains(t, rec, required)
 		}
 
@@ -530,7 +530,7 @@ func TestHandler_TaskExecutionWindowRoutesNormalizeInvalidLimits(t *testing.T) {
 		assert.NotContains(t, threadBody, `id="chat-execution-exec-000"`)
 		assert.Contains(t, threadBody, `id="task-thread-messages-earlier-loader"`)
 		assert.Contains(t, threadBody, `before=exec-001`)
-		assert.Contains(t, threadBody, fmt.Sprintf(`hx-get="/tasks/%s/thread?poll=1&amp;limit=%d"`, task.ID, taskThreadWindowLimitDefault))
+		assert.Contains(t, threadBody, fmt.Sprintf(`data-thread-snapshot="/tasks/%s/thread?poll=1&amp;limit=%d"`, task.ID, taskThreadWindowLimitDefault))
 	}
 }
 
@@ -594,7 +594,7 @@ func TestHandler_GetTaskThreadActivePollUsesSharedExecutionWindow(t *testing.T) 
 	poll := htmxGet(e, "/tasks/"+task.ID+"/thread?poll=1&limit=3")
 	assertCode(t, poll, http.StatusOK)
 	body := poll.Body.String()
-	assert.Contains(t, body, `data-task-active="true"`)
+	assert.Contains(t, body, `data-composer-running="true"`)
 	assert.Contains(t, body, `data-window-limit="3"`)
 	assert.Contains(t, body, `id="task-thread-messages-earlier-loader"`)
 	assert.Contains(t, body, `before=exec-004`)
@@ -695,7 +695,7 @@ func TestHandler_GetTaskDetailStatusUsesCompactAgentLabelProjection(t *testing.T
 	assignedResponse := htmxGet(e, "/tasks/"+assigned.ID+"/detail-status")
 	counter.SetEnabled(false)
 	assertCode(t, assignedResponse, http.StatusOK)
-	assertContains(t, assignedResponse, "Agent:")
+	assertContains(t, assignedResponse, ">Agent<")
 	assertContains(t, assignedResponse, "Compact Status Agent")
 
 	require.Equal(t, 1, counter.Snapshot().AgentReads)
@@ -707,7 +707,7 @@ func TestHandler_GetTaskDetailStatusUsesCompactAgentLabelProjection(t *testing.T
 	noAgentResponse := htmxGet(e, "/tasks/"+withoutAgent.ID+"/detail-status")
 	counter.SetEnabled(false)
 	assertCode(t, noAgentResponse, http.StatusOK)
-	assertContains(t, noAgentResponse, "Agent:")
+	assertContains(t, noAgentResponse, ">Agent<")
 	assertContains(t, noAgentResponse, "No agent")
 	require.Zero(t, counter.Snapshot().AgentReads)
 }
@@ -769,9 +769,9 @@ func TestHandler_GetTaskDetailStatusPreservesAgentAvailabilityAndTaskStates(t *t
 			response := htmxGet(e, "/tasks/"+task.ID+"/detail-status")
 			counter.SetEnabled(false)
 			assertCode(t, response, http.StatusOK)
-			assertContains(t, response, "Model:")
+			assertContains(t, response, ">Model<")
 			assertContains(t, response, "Test Agent")
-			assertContains(t, response, "Agent:")
+			assertContains(t, response, ">Agent<")
 			assertContains(t, response, "No agent")
 			require.Zero(t, counter.Snapshot().AgentReads)
 		})
@@ -809,9 +809,9 @@ func TestHandler_GetTaskDetailStatusPreservesAgentAvailabilityAndTaskStates(t *t
 			response := htmxGet(e, "/tasks/"+task.ID+"/detail-status")
 			counter.SetEnabled(false)
 			assertCode(t, response, http.StatusOK)
-			assertContains(t, response, "Model:")
+			assertContains(t, response, ">Model<")
 			assertContains(t, response, "Test Agent")
-			assertContains(t, response, "Agent:")
+			assertContains(t, response, ">Agent<")
 			assertContains(t, response, tc.want)
 
 			require.Equal(t, 1, counter.Snapshot().AgentReads)
@@ -857,11 +857,9 @@ func TestHandler_GetTaskDetailStatus(t *testing.T) {
 	}
 	assertCode(t, rec, http.StatusOK)
 	assertContains(t, rec, `id="task-detail-metrics"`)
-	assertContains(t, rec, "hx-trigger")
-	assertContains(t, rec, "/detail-status")
-	if strings.Contains(rec.Body.String(), "Status:") {
-		t.Fatal("never-run task should not show execution information")
-	}
+	assert.NotContains(t, rec.Body.String(), "hx-trigger")
+	assert.NotContains(t, rec.Body.String(), "/detail-status")
+	assertContains(t, rec, "data-timing-row hidden")
 
 	// Test 2: Running task shows running status and elapsed time
 	createExec(t, h, task.ID, agent.ID)
@@ -952,7 +950,7 @@ func TestHandler_GetTaskDetailStatusLargeHistoryUsesNarrowExecutionMetrics(t *te
 	rec := htmxGet(e, "/tasks/"+task.ID+"/detail-status")
 	counter.SetEnabled(false)
 	assertCode(t, rec, http.StatusOK)
-	for _, required := range []string{"Category:", "active", "Status:", "Completed", "Tag:", "Feature", "Priority:", "High", "Model:", "Test Agent", "Agent:", "Primary Metrics Agent", "Duration:", "1m 5s"} {
+	for _, required := range []string{"Category", "active", "Completed", "Tag", "Feature", "Priority", "High", "Model", "Test Agent", "Agent", "Primary Metrics Agent", "1m 5s"} {
 		assertContains(t, rec, required)
 	}
 
@@ -1165,16 +1163,15 @@ func TestHandler_GetTaskDetailActions(t *testing.T) {
 		return rec
 	}
 
-	// Pending task: Run Now is enabled and Delete is available.
+	// Pending task: Run is enabled.
 	rec := makeRequest(task.ID)
 	assertCode(t, rec, http.StatusOK)
 	assertContains(t, rec, `id="task-detail-actions"`)
-	assertContains(t, rec, "Run Now")
+	assertContains(t, rec, `aria-label="Run now"`)
 	assertContains(t, rec, `hx-post`)
-	assertContains(t, rec, "Delete")
 	assertNotContains(t, rec, "disabled")
 
-	// Running task: Run Now disabled (no hx-post), Delete remains available.
+	// Running task: Run disabled (no hx-post).
 	task.Status = models.StatusRunning
 	if err := h.taskSvc.Update(ctx, task); err != nil {
 		t.Fatalf("failed to update task: %v", err)
@@ -1182,16 +1179,16 @@ func TestHandler_GetTaskDetailActions(t *testing.T) {
 	rec2 := makeRequest(task.ID)
 	assertContains(t, rec2, "disabled")
 	assertNotContains(t, rec2, `hx-post`)
-	assertContains(t, rec2, "Delete")
+	assertContains(t, rec2, `aria-label="Run now"`)
 
-	// Completed task: Run Now re-enabled (hx-post back), Delete available.
+	// Completed task: Run re-enabled (hx-post back).
 	task.Status = models.StatusCompleted
 	if err := h.taskSvc.Update(ctx, task); err != nil {
 		t.Fatalf("failed to update task: %v", err)
 	}
 	rec3 := makeRequest(task.ID)
 	assertContains(t, rec3, `hx-post`)
-	assertContains(t, rec3, "Delete")
+	assertContains(t, rec3, `aria-label="Run now"`)
 	assertNotContains(t, rec3, "disabled")
 
 	// Not found: expect 404
@@ -1767,6 +1764,20 @@ func TestHandler_CreateTask_PersistsValidPriorities(t *testing.T) {
 	}
 }
 
+func TestHandler_CreateTask_RejectsSharedSwarmIsolation(t *testing.T) {
+	h, e, _ := setupTestHandler(t)
+	project := createProject(t, h, "Swarm isolation")
+	form := url.Values{
+		"title": {"Invalid worker isolation"}, "prompt": {"Plan this later"}, "category": {"backlog"},
+		"swarm_mode": {"on"}, "swarm_worker_isolation": {"shared"},
+	}
+	rec := postForm(e, "/tasks?project_id="+project.ID, form)
+	assertCode(t, rec, http.StatusBadRequest)
+	tasks, err := h.taskRepo.ListByProject(t.Context(), project.ID, "")
+	require.NoError(t, err)
+	require.Empty(t, tasks)
+}
+
 func TestHandler_CreateTask_BacklogSwarmDefersPlanner(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	ctx := context.Background()
@@ -2071,8 +2082,9 @@ func TestHandler_DeleteModel_WithTaskReferences(t *testing.T) {
 	if gotTask == nil {
 		t.Fatal("expected task to still exist")
 	}
-	if gotTask.AgentID != nil {
-		t.Errorf("expected task agent_id to be NULL, got %v", *gotTask.AgentID)
+	replacement, err := llmConfigRepo.GetDefault(ctx)
+	if err != nil || replacement == nil || gotTask.ModelChoice() != replacement.ID {
+		t.Fatalf("expected task pinned to remaining default, got %s (lookup error %v)", gotTask.ModelChoice(), err)
 	}
 }
 
@@ -2183,59 +2195,6 @@ func TestHandler_GetModelEditDetails_PreservesProviderSpecificFields(t *testing.
 
 	notFound := htmxGet(e, "/models/missing/edit-details")
 	assertCode(t, notFound, http.StatusNotFound)
-}
-
-func TestHandler_SetDefaultModel(t *testing.T) {
-	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
-	original, _ := llmConfigRepo.GetDefault(ctx)
-	if original == nil {
-		t.Fatal("expected seeded default model")
-	}
-	second := createAgent(t, llmConfigRepo, func(a *models.LLMConfig) { a.Name = "Second Agent"; a.IsDefault = false })
-
-	rec := htmxPost(e, "/models/"+second.ID+"/set-default", nil)
-	assertCode(t, rec, http.StatusOK)
-
-	newDefault, _ := llmConfigRepo.GetDefault(ctx)
-	if newDefault == nil || newDefault.ID != second.ID {
-		t.Errorf("expected second agent to be default")
-	}
-	origAgent, _ := llmConfigRepo.GetByID(ctx, original.ID)
-	if origAgent.IsDefault {
-		t.Error("expected original agent to no longer be default")
-	}
-}
-
-func TestHandler_SetDefaultModel_NotFound(t *testing.T) {
-	_, e, _ := setupTestHandler(t)
-	rec := postForm(e, "/models/nonexistent/set-default", url.Values{})
-	assertCode(t, rec, http.StatusNotFound)
-}
-
-func TestHandler_SetDefaultModel_RejectsRetiredModel(t *testing.T) {
-	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
-	original, err := llmConfigRepo.GetDefault(ctx)
-	if err != nil || original == nil {
-		t.Fatalf("GetDefault() = (%v, %v), want seeded default", original, err)
-	}
-	retired := createAgent(t, llmConfigRepo, func(a *models.LLMConfig) {
-		a.Name = "Retired"
-		a.Provider = models.ProviderOpenAI
-		a.Model = "gpt-5.2-codex"
-		a.IsDefault = false
-	})
-
-	rec := htmxPost(e, "/models/"+retired.ID+"/set-default", nil)
-	assertCode(t, rec, http.StatusBadRequest)
-	if !strings.Contains(rec.Body.String(), "no longer supported") {
-		t.Fatalf("response = %q, want retirement error", rec.Body.String())
-	}
-	stillDefault, err := llmConfigRepo.GetDefault(ctx)
-	if err != nil || stillDefault == nil || stillDefault.ID != original.ID {
-		t.Fatalf("default = (%v, %v), want original %q", stillDefault, err, original.ID)
-	}
 }
 
 func TestHandler_CreateModel_PreservesExistingDefault(t *testing.T) {
@@ -4694,28 +4653,28 @@ func createAlert(t *testing.T, h *Handler, projectID, title string) *models.Aler
 	return a
 }
 
-func assertAlertBadgeUpdate(t *testing.T, rec *httptest.ResponseRecorder) {
+func assertNoHTTPBadgeUpdate(t *testing.T, rec *httptest.ResponseRecorder) {
 	t.Helper()
-	if hx := rec.Header().Get("HX-Trigger"); hx != "alertBadgeUpdate" {
-		t.Errorf("expected HX-Trigger 'alertBadgeUpdate', got %q", hx)
+	if hx := rec.Header().Get("HX-Trigger"); strings.Contains(hx, "alertBadgeUpdate") {
+		t.Errorf("unexpected badge trigger %q", hx)
 	}
 }
 
-func TestHandler_MarkAlertRead_TriggersAlertBadgeUpdate(t *testing.T) {
+func TestHandler_MarkAlertRead_DoesNotRefreshBadgeOverHTTP(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	project := createProject(t, h, "Test Project")
 	alert := createAlert(t, h, project.ID, "Test Alert")
 
 	rec := htmxPost(e, "/alerts/"+alert.ID+"/read?project_id="+project.ID, nil)
 	assertCode(t, rec, http.StatusOK)
-	assertAlertBadgeUpdate(t, rec)
+	assertNoHTTPBadgeUpdate(t, rec)
 	alerts, _ := h.alertSvc.ListByProject(context.Background(), project.ID, 100)
 	if len(alerts) != 1 || !alerts[0].IsRead {
 		t.Error("expected alert to be marked as read")
 	}
 }
 
-func TestHandler_MarkAllAlertsRead_TriggersAlertBadgeUpdate(t *testing.T) {
+func TestHandler_MarkAllAlertsRead_DoesNotRefreshBadgeOverHTTP(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	project := createProject(t, h, "Test Project")
 	for i := 1; i <= 3; i++ {
@@ -4724,14 +4683,14 @@ func TestHandler_MarkAllAlertsRead_TriggersAlertBadgeUpdate(t *testing.T) {
 
 	rec := htmxPost(e, "/alerts/read-all?project_id="+project.ID, nil)
 	assertCode(t, rec, http.StatusOK)
-	assertAlertBadgeUpdate(t, rec)
+	assertNoHTTPBadgeUpdate(t, rec)
 	count, _ := h.alertSvc.CountUnread(context.Background(), project.ID)
 	if count != 0 {
 		t.Errorf("expected 0 unread, got %d", count)
 	}
 }
 
-func TestHandler_DeleteAlert_TriggersAlertBadgeUpdate(t *testing.T) {
+func TestHandler_DeleteAlert_DoesNotRefreshBadgeOverHTTP(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	ctx := context.Background()
 	project := createProject(t, h, "Test Project")
@@ -4741,7 +4700,7 @@ func TestHandler_DeleteAlert_TriggersAlertBadgeUpdate(t *testing.T) {
 	// Delete first alert
 	rec := htmxDelete(e, "/alerts/"+a1.ID+"?project_id="+project.ID)
 	assertCode(t, rec, http.StatusOK)
-	assertAlertBadgeUpdate(t, rec)
+	assertNoHTTPBadgeUpdate(t, rec)
 	assertContains(t, rec, "Test Alert 2")
 	assertNotContains(t, rec, "Test Alert 1")
 	alerts, _ := h.alertSvc.ListByProject(ctx, project.ID, 100)
@@ -4759,7 +4718,7 @@ func TestHandler_DeleteAlert_TriggersAlertBadgeUpdate(t *testing.T) {
 	}
 }
 
-func TestHandler_DeleteAllAlerts_TriggersAlertBadgeUpdate(t *testing.T) {
+func TestHandler_DeleteAllAlerts_DoesNotRefreshBadgeOverHTTP(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	ctx := context.Background()
 	project := createProject(t, h, "Test Project")
@@ -4769,7 +4728,7 @@ func TestHandler_DeleteAllAlerts_TriggersAlertBadgeUpdate(t *testing.T) {
 
 	rec := htmxDelete(e, "/alerts?project_id="+project.ID)
 	assertCode(t, rec, http.StatusOK)
-	assertAlertBadgeUpdate(t, rec)
+	assertNoHTTPBadgeUpdate(t, rec)
 	alerts, _ := h.alertSvc.ListByProject(ctx, project.ID, 100)
 	if len(alerts) != 0 {
 		t.Errorf("expected 0 alerts, got %d", len(alerts))
@@ -5592,7 +5551,7 @@ func TestTaskDetailChangesRefreshRestoresInlineOrSplitWithoutSaving(t *testing.T
 	for _, snippet := range []string{
 		`var viewMode = _getDiffViewMode()`,
 		`if ((viewMode === 'inline' || viewMode === 'split') && typeof switchDiffView === 'function')`,
-		`switchDiffView(viewMode, false)`,
+		`switchDiffView(viewMode, false, changesContent.querySelector('[data-diff-viewer], #diff-viewer'))`,
 	} {
 		if !strings.Contains(body, snippet) {
 			t.Fatalf("changes refresh restore missing snippet: %s", snippet)
@@ -5704,7 +5663,7 @@ func TestSidebar_LightModeBackgroundAndNavReadability(t *testing.T) {
 		`[data-theme="light"] [class~="hover:border-primary"]:hover {`,
 		`border-color: #3f4981 !important;`,
 		`[data-theme="light"] .hover\:border-primary\/40:hover,`,
-		`[data-theme="light"] [class~="hover:border-primary/40"]:hover {`,
+		`[data-theme="light"] [class~="hover:border-primary/40"]:is(:hover, :has([data-menu-dropdown]:is([data-menu-open="true"], [data-kanban-menu-open="true"]))) {`,
 		`border-color: rgba(63, 73, 129, 0.4) !important;`,
 		`[data-theme="light"] .chat-input-container {`,
 		`background-color: #FFFFFF;`,
@@ -5799,8 +5758,7 @@ func TestSidebar_AlertsThenAnalyticsAfterSchedule(t *testing.T) {
 		`href="/alerts?project_id=`,
 		`hx-get="/alerts?project_id=`,
 		`id="alert-badge"`,
-		`hx-get="/alerts/unread-count?project_id=`,
-		`hx-trigger="load, every 30s, alertUpdate from:body, alertBadgeUpdate from:body"`,
+		`'alert_count': function(event)`,
 	}
 	for _, snippet := range requiredAlertsSnippets {
 		if !strings.Contains(body, snippet) {
@@ -6979,16 +6937,30 @@ func TestHandler_TaskThreadSend_FollowupBeforeFirstWorkerClaimDoesNotBlockDispat
 		tk.AgentID = &agent.ID
 	})
 
-	form := url.Values{}
-	form.Set("message", "follow-up before worker claim")
-	rec := htmxPost(e, "/tasks/"+task.ID+"/thread", form)
+	h.startStreamingResponseOverride = func(p streamingResponseParams) error {
+		if p.updateWorkDone != nil {
+			p.updateWorkDone()
+		}
+		t.Errorf("follow-up %q started before the original worker claim", p.Message)
+		return nil
+	}
+	for _, message := range []string{"cancel me", "follow-up before worker claim"} {
+		rec := htmxPost(e, "/tasks/"+task.ID+"/thread", url.Values{"message": {message}})
+		assertCode(t, rec, http.StatusOK)
+		assertContains(t, rec, `data-input-mode="queued"`)
+	}
+	queued, err := h.threadInputRepo.ListPendingForTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, queued, 2)
+	rec := htmxPost(e, "/thread-inputs/"+queued[0].ID+"/cancel", url.Values{})
 	assertCode(t, rec, http.StatusOK)
-	assertContains(t, rec, `data-input-mode="queued"`)
+	waitForHandlerBackgroundWork(t, h)
 
 	claim, claimed, err := h.taskRepo.ClaimTaskForDispatch(ctx, task.ID)
 	require.NoError(t, err)
 	require.True(t, claimed, "queued first-turn follow-up must not deadlock the original worker dispatch")
 	require.NotNil(t, claim)
+	require.Equal(t, "stored original prompt", claim.Task.Prompt)
 	require.Equal(t, models.StatusRunning, claim.Task.Status)
 
 	inputs, err := h.threadInputRepo.ListPendingForTask(ctx, task.ID)
@@ -7016,7 +6988,7 @@ func TestHandler_TaskThreadSend_QueuesDuringStartingFirstTurnBeforeExecutionExis
 	assertCode(t, rec, http.StatusOK)
 	assertContains(t, rec, "1+1=?")
 	assertContains(t, rec, `data-input-mode="queued"`)
-	assertContains(t, rec, `hx-swap-oob="beforeend:#pending-thread-inputs[data-task-id=&#34;`+task.ID+`&#34;]"`)
+	assertContains(t, rec, `hx-swap-oob="beforeend:[data-pending-thread-inputs][data-task-id=&#34;`+task.ID+`&#34;]"`)
 
 	execs, err := h.execRepo.ListByTaskChronological(ctx, task.ID)
 	require.NoError(t, err)
@@ -7051,7 +7023,7 @@ func TestHandler_TaskThreadSend_QueuesBehindActiveTurn(t *testing.T) {
 	assertCode(t, rec, http.StatusOK)
 	assertContains(t, rec, "queued follow up")
 	assertContains(t, rec, `data-input-mode="queued"`)
-	assertContains(t, rec, `hx-swap-oob="beforeend:#pending-thread-inputs[data-task-id=&#34;`+task.ID+`&#34;]"`)
+	assertContains(t, rec, `hx-swap-oob="beforeend:[data-pending-thread-inputs][data-task-id=&#34;`+task.ID+`&#34;]"`)
 	assertContains(t, rec, `queued-input-row`)
 	assertContains(t, rec, `bg-base-300/45`)
 	assertContains(t, rec, `flex-1`)
@@ -7098,7 +7070,7 @@ func TestHandler_TaskThreadSend_QueuesBehindRunningScheduledExecution(t *testing
 	rec := htmxPost(e, "/tasks/"+task.ID+"/thread", form)
 	assertCode(t, rec, http.StatusOK)
 	assertContains(t, rec, `data-input-mode="queued"`)
-	assertContains(t, rec, `hx-swap-oob="beforeend:#pending-thread-inputs[data-task-id=&#34;`+task.ID+`&#34;]"`)
+	assertContains(t, rec, `hx-swap-oob="beforeend:[data-pending-thread-inputs][data-task-id=&#34;`+task.ID+`&#34;]"`)
 
 	inputs, err := h.threadInputRepo.ListPendingForTask(ctx, task.ID)
 	require.NoError(t, err)
@@ -7461,6 +7433,47 @@ func TestHandler_TaskThreadSend_PickerSnapshotDoesNotReplaceLaterEffort(t *testi
 	require.Equal(t, "high", effort, "the later picker effort remains saved")
 }
 
+func TestTaskThreadFreshQueuedSteer(t *testing.T) {
+	h, e, agents := setupTestHandler(t)
+	agent := createAgent(t, agents)
+	project := createProject(t, h, "Queued steering")
+	task := createTask(t, h, project.ID, "Queued steering", func(task *models.Task) {
+		task.Status = models.StatusRunning
+		task.AgentID = &agent.ID
+	})
+	exec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
+		ex.Status = models.ExecRunning
+		ex.PromptSent = "active turn"
+	})
+	endpoint := "/tasks/" + task.ID + "/thread"
+	t.Run("immediate response", func(t *testing.T) {
+		response := postForm(e, endpoint, url.Values{"message": {"convert me"}})
+		assertCode(t, response, http.StatusOK)
+		_, rest, found := strings.Cut(response.Body.String(), `hx-post="`+endpoint+`/queued/`)
+		require.True(t, found)
+		suffix, _, _ := strings.Cut(rest, `"`)
+		steered := postForm(e, endpoint+"/queued/"+suffix, nil)
+		assertCode(t, steered, http.StatusOK)
+		require.Contains(t, steered.Body.String(), `data-input-mode="steering"`)
+	})
+	t.Run("live event", func(t *testing.T) {
+		h.broadcaster = events.NewBroadcaster()
+		sub, err := h.broadcaster.Subscribe()
+		require.NoError(t, err)
+		defer h.broadcaster.Unsubscribe(sub)
+		queued, err := h.enqueueTaskThreadInput(context.Background(), task.ID, "live message", models.TaskOriginWeb, "")
+		require.NoError(t, err)
+		select {
+		case event := <-sub:
+			require.Equal(t, events.TaskThreadInputQueued, event.Type)
+			require.Equal(t, queued.ID, event.PendingInputID)
+			require.Equal(t, exec.ID, event.ExecID)
+		case <-time.After(time.Second):
+			t.Fatal("missing queued input event")
+		}
+	})
+}
+
 func TestHandler_TaskThreadSend_QueuedPickerUsesCurrentTaskModel(t *testing.T) {
 	h, e, agents := setupTestHandler(t)
 	ctx := context.Background()
@@ -7586,15 +7599,12 @@ func TestHandler_TaskThreadSelectModel_PersistsWithoutSending(t *testing.T) {
 	assertContains(t, threadRec, "data-task-agent=\""+explicitAgent.ID+"\"")
 }
 
-// TestHandler_TaskThreadSelectModel_AutoDoesNotOverride verifies that
-// selecting "auto" via the immediate model-select endpoint does not
-// overwrite the task's previously assigned model.
-func TestHandler_TaskThreadSelectModel_AutoDoesNotOverride(t *testing.T) {
+func TestHandler_TaskThreadSelectModel_AutoClearsAssignment(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
 	ctx := context.Background()
 	assignedAgent := createAgent(t, llmConfigRepo, func(a *models.LLMConfig) { a.Name = "Assigned Agent" })
-	project := createProject(t, h, "Model Select Auto No Override Test")
-	task := createTask(t, h, project.ID, "Model Select Auto No Override Task", func(tk *models.Task) {
+	project := createProject(t, h, "Model Select Auto Clear Test")
+	task := createTask(t, h, project.ID, "Model Select Auto Clear Task", func(tk *models.Task) {
 		tk.Status = models.StatusCompleted
 		tk.AgentID = &assignedAgent.ID
 	})
@@ -7608,8 +7618,8 @@ func TestHandler_TaskThreadSelectModel_AutoDoesNotOverride(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetByID: %v", err)
 	}
-	if updatedTask.AgentID == nil || *updatedTask.AgentID != assignedAgent.ID {
-		t.Fatalf("expected task.AgentID to remain %s, got %v", assignedAgent.ID, updatedTask.AgentID)
+	if updatedTask.AgentID != nil {
+		t.Fatalf("expected Auto to clear task.AgentID, got %s", *updatedTask.AgentID)
 	}
 }
 
@@ -8331,7 +8341,7 @@ func TestHandler_GetTaskThread_ServerRendersSwarmChildProjectDefaultModelLabel(t
 	assert.NotContains(t, body, `data-current-value="auto"`)
 }
 
-func TestHandler_GetTaskThread_PollsWhenActivePending(t *testing.T) {
+func TestHandler_GetTaskThread_DoesNotPollWhenActivePending(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
 	project := createProject(t, h, "Pending Thread Polling Project")
 	agent := createAgent(t, llmConfigRepo, func(a *models.LLMConfig) { a.Temperature = 1.0 })
@@ -8347,8 +8357,8 @@ func TestHandler_GetTaskThread_PollsWhenActivePending(t *testing.T) {
 	body := rec.Body.String()
 
 	assert.Contains(t, body, `id="task-thread-view"`)
-	assert.Contains(t, body, `hx-trigger="every 3s"`)
-	assert.Contains(t, body, `data-task-active="true"`)
+	assert.NotContains(t, body, `hx-trigger="every 3s"`)
+	assert.Contains(t, body, `data-composer-running="true"`)
 }
 
 func TestHandler_GetTaskThread_DoesNotPollWhenBacklogPending(t *testing.T) {
@@ -8370,7 +8380,7 @@ func TestHandler_GetTaskThread_DoesNotPollWhenBacklogPending(t *testing.T) {
 	assert.NotContains(t, body, `hx-trigger="every 3s"`)
 }
 
-func TestHandler_GetTaskThread_PollsWhenQueued(t *testing.T) {
+func TestHandler_GetTaskThread_DoesNotPollWhenQueued(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
 	project := createProject(t, h, "Queued Thread Polling Project")
 	agent := createAgent(t, llmConfigRepo, func(a *models.LLMConfig) { a.Temperature = 1.0 })
@@ -8386,10 +8396,9 @@ func TestHandler_GetTaskThread_PollsWhenQueued(t *testing.T) {
 	body := rec.Body.String()
 
 	assert.Contains(t, body, `id="task-thread-view"`)
-	assert.Contains(t, body, `hx-trigger="every 3s"`)
-	assert.Contains(t, body, fmt.Sprintf(`hx-get="/tasks/%s/thread?poll=1&amp;limit=%d"`, task.ID, taskThreadWindowLimitDefault))
-	assert.Contains(t, body, `hx-on::config-request=`)
-	assert.Contains(t, body, `event.target === this`)
+	assert.NotContains(t, body, `hx-trigger="every 3s"`)
+	assert.Contains(t, body, fmt.Sprintf(`data-thread-snapshot="/tasks/%s/thread?poll=1&amp;limit=%d"`, task.ID, taskThreadWindowLimitDefault))
+	assert.Contains(t, body, `preserved_exec_ids=`)
 	assert.NotContains(t, body, `hx-vals=`)
 }
 
@@ -8412,7 +8421,7 @@ func TestHandler_GetTaskThread_DraftClearLogic_DoesNotTreatPollingGetAsSend(t *t
 	assert.Contains(t, body, "if (!event.detail || event.detail.elt !== form) return;")
 	assert.Contains(t, body, "var submittedText = request._chatSubmittedPayload ? request._chatSubmittedPayload.composerText : submittedMessage;")
 	assert.Contains(t, body, "messageInput && (messageInput.value === submittedText || messageInput.value === submittedMessage)")
-	assert.Contains(t, body, "textarea.closest('#task-thread-view')")
+	assert.Contains(t, body, "textarea.closest(':is(#task-thread-view,[data-task-thread-view])')")
 	assert.NotContains(t, body, "delete window._taskThreadDrafts[")
 }
 
@@ -9046,4 +9055,183 @@ func newestStoreHistoryExecutionID(t testing.TB, env *teststores.Env, taskID str
 	require.NoError(t, err)
 	require.GreaterOrEqual(t, len(execs), offset)
 	return execs[offset-1].ID
+}
+
+type beforeQueueInsertStore struct {
+	persistence.ThreadInputStore
+	beforeInsert func(*models.ThreadInput)
+}
+
+func (s beforeQueueInsertStore) CreateQueued(ctx context.Context, input *models.ThreadInput) error {
+	s.beforeInsert(input)
+	return s.ThreadInputStore.CreateQueued(ctx, input)
+}
+
+func TestQueuedSteerTurnChangesBeforeInsert(t *testing.T) {
+	for _, state := range []models.ExecutionStatus{models.ExecRunning, models.ExecQueued} {
+		t.Run(string(state), func(t *testing.T) {
+			h, e, agents := setupTestHandler(t)
+			ctx := t.Context()
+			agent := createAgent(t, agents)
+			project := createProject(t, h, "Turn change")
+			task := createTask(t, h, project.ID, "Queue", func(task *models.Task) {
+				task.Status = models.StatusRunning
+				task.AgentID = &agent.ID
+			})
+			first := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) { ex.Status = models.ExecRunning })
+			var next *models.Execution
+			h.threadInputRepo = beforeQueueInsertStore{h.threadInputRepo, func(input *models.ThreadInput) {
+				require.Equal(t, first.ID, input.RunExecutionID)
+				require.NoError(t, h.execRepo.Complete(ctx, first.ID, models.ExecCompleted, "done", "", 0, 0))
+				next = createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) { ex.Status = state })
+			}}
+			endpoint := "/tasks/" + task.ID + "/thread"
+			response := postForm(e, endpoint, url.Values{"message": {"queued during change"}})
+			assertCode(t, response, http.StatusOK)
+			require.NotNil(t, next)
+			rows, err := h.threadInputRepo.ListPendingForTask(ctx, task.ID)
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			require.NotContains(t, response.Body.String(), first.ID)
+			if state == models.ExecQueued {
+				require.Empty(t, rows[0].RunExecutionID)
+				require.NoError(t, h.execRepo.MarkRunning(ctx, next.ID))
+			} else {
+				require.Contains(t, response.Body.String(), "expected_turn_id="+next.ID)
+			}
+			steer := endpoint + "/queued/" + rows[0].ID + "/steer?expected_turn_id="
+			assertCode(t, postForm(e, steer+first.ID, nil), http.StatusConflict)
+			assertCode(t, postForm(e, steer+next.ID, nil), http.StatusOK)
+		})
+	}
+}
+
+func TestQueuedSteerChatTurnChangesBeforeInsert(t *testing.T) {
+	h, e, agents := setupTestHandler(t)
+	ctx := t.Context()
+	agent := createAgent(t, agents)
+	project := createProject(t, h, "Chat turn change")
+	start := func(title string) *models.Execution {
+		task := createTask(t, h, project.ID, title, func(task *models.Task) {
+			task.Category = models.CategoryChat
+			task.Status = models.StatusRunning
+			task.AgentID = &agent.ID
+		})
+		return createExec(t, h, task.ID, agent.ID)
+	}
+	first := start("First chat")
+	var next *models.Execution
+	h.threadInputRepo = beforeQueueInsertStore{h.threadInputRepo, func(input *models.ThreadInput) {
+		require.Equal(t, first.ID, input.RunExecutionID)
+		require.NoError(t, h.execRepo.Complete(ctx, first.ID, models.ExecCompleted, "done", "", 0, 0))
+		next = start("Next chat")
+	}}
+	response := postForm(e, "/chat/send?project_id="+project.ID, url.Values{"message": {"queued during change"}, "agent_id": {agent.ID}})
+	assertCode(t, response, http.StatusOK)
+	require.NotNil(t, next)
+	require.Contains(t, response.Body.String(), "expected_turn_id="+next.ID)
+	rows, err := h.threadInputRepo.ListPendingForChat(ctx, project.ID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, next.ID, rows[0].RunExecutionID)
+}
+
+func TestQueuedTurnFinishesBeforeInsert(t *testing.T) {
+	for _, chat := range []bool{false, true} {
+		t.Run(fmt.Sprintf("chat=%t", chat), func(t *testing.T) {
+			h, e, agents := setupTestHandler(t)
+			ctx := t.Context()
+			agent := createAgent(t, agents)
+			project := createProject(t, h, "Turn finishes")
+			task := createTask(t, h, project.ID, "First turn", func(task *models.Task) {
+				task.Status = models.StatusRunning
+				task.AgentID = &agent.ID
+				if chat {
+					task.Category = models.CategoryChat
+				}
+			})
+			first := createExec(t, h, task.ID, agent.ID)
+			starts := make(chan streamingResponseParams, 2)
+			h.startStreamingResponseOverride = func(p streamingResponseParams) error {
+				if p.updateWorkDone != nil {
+					p.updateWorkDone()
+				}
+				starts <- p
+				return nil
+			}
+			completed := streamingResponseParams{ProjectID: project.ID, TaskID: task.ID, IsTaskFollowup: !chat}
+			h.threadInputRepo = beforeQueueInsertStore{h.threadInputRepo, func(input *models.ThreadInput) {
+				require.Equal(t, first.ID, input.RunExecutionID)
+				require.NoError(t, h.execRepo.Complete(ctx, first.ID, models.ExecCompleted, "done", "", 0, 0))
+				require.NoError(t, h.taskRepo.UpdateStatus(ctx, task.ID, models.StatusCompleted))
+				// Finish the normal promotion check while the queue is still empty.
+				h.startNextQueuedTurnAfter(ctx, completed, "")
+			}}
+			endpoint := "/tasks/" + task.ID + "/thread"
+			if chat {
+				endpoint = "/chat/send?project_id=" + project.ID
+			}
+			response := postForm(e, endpoint, url.Values{"message": {"start me once"}, "agent_id": {agent.ID}})
+			assertCode(t, response, http.StatusOK)
+			select {
+			case started := <-starts:
+				require.Equal(t, "start me once", started.Message)
+				require.NotEqual(t, first.ID, started.ExecID)
+				h.startNextQueuedTurnAfter(ctx, completed, "")
+				require.Empty(t, starts)
+			case <-time.After(2 * time.Second):
+				t.Fatal("message was left queued after the turn finished")
+			}
+		})
+	}
+}
+
+type beforeChatExecutionStore struct {
+	persistence.ExecutionStore
+	before func()
+}
+
+func (s beforeChatExecutionStore) Create(ctx context.Context, exec *models.Execution) error {
+	s.before()
+	return s.ExecutionStore.Create(ctx, exec)
+}
+
+func TestProjectChatAdmissionAfterEmailStarts(t *testing.T) {
+	for _, api := range []bool{false, true} {
+		t.Run(fmt.Sprintf("api=%t", api), func(t *testing.T) {
+			h, e, agents := setupTestHandler(t)
+			ctx := t.Context()
+			agent := createAgent(t, agents)
+			project := createProject(t, h, "Email wins admission")
+			store := h.execRepo
+			var email *models.Execution
+			h.execRepo = beforeChatExecutionStore{store, func() {
+				task := createTask(t, h, project.ID, "Email", func(task *models.Task) {
+					task.Category, task.Status, task.CreatedVia = models.CategoryChat, models.StatusRunning, models.TaskOriginEmail
+				})
+				email = &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: "email"}
+				require.NoError(t, store.Create(ctx, email))
+			}}
+			form := url.Values{"message": {"second"}, "agent_id": {agent.ID}, "project_id": {project.ID}}
+			if api {
+				resp := postForm(e, "/api/chat/message", form)
+				assertCode(t, resp, http.StatusCreated)
+				var result ChatMessageAcceptedResponse
+				require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &result))
+				require.True(t, result.Queued)
+			} else {
+				resp := postForm(e, "/chat/send?project_id="+project.ID, form)
+				assertCode(t, resp, http.StatusOK)
+				require.Contains(t, resp.Body.String(), "expected_turn_id="+email.ID)
+			}
+			pending, err := h.threadInputRepo.ListPendingForChat(ctx, project.ID)
+			require.NoError(t, err)
+			require.Len(t, pending, 1)
+			require.Equal(t, email.ID, pending[0].RunExecutionID)
+			require.Equal(t, "second", pending[0].Content)
+			tasks, err := h.taskRepo.ListByProject(ctx, project.ID, "")
+			require.NoError(t, err)
+			require.Len(t, tasks, 1)
+		})
+	}
 }

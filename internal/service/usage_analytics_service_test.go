@@ -34,7 +34,7 @@ func TestUsageAccountInventoryShowsProviderIdentityAndSafeFallback(t *testing.T)
 		AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "openai-access-secret",
 		OAuthRefreshToken: "openai-refresh-secret", OAuthAccountID: "openai-account-id",
 	}
-	if err := env.LLMConfigs.Create(ctx, openAI); err != nil {
+	if _, err := env.LLMConfigs.CreateProviderConnection(ctx, openAI, openAI.Name); err != nil {
 		t.Fatal(err)
 	}
 	updated, err := env.LLMConfigs.UpdateLinkedOAuthConnectionProfileIfRevision(ctx, openAI.ID, openAI.OAuthConnectionID, openAI.OAuthConfigRevision, openAI.Provider, openAI.OAuthAccountID, "OpenAI owner", "verified-principal")
@@ -46,7 +46,7 @@ func TestUsageAccountInventoryShowsProviderIdentityAndSafeFallback(t *testing.T)
 		AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "openai-email-access-secret",
 		OAuthRefreshToken: "openai-email-refresh-secret", OAuthAccountID: "openai-account-id",
 	}
-	if err := env.LLMConfigs.Create(ctx, openAIEmail); err != nil {
+	if _, err := env.LLMConfigs.CreateProviderConnection(ctx, openAIEmail, openAIEmail.Name); err != nil {
 		t.Fatal(err)
 	}
 	updated, err = env.LLMConfigs.UpdateLinkedOAuthConnectionProfileIfRevision(ctx, openAIEmail.ID, openAIEmail.OAuthConnectionID, openAIEmail.OAuthConfigRevision, openAIEmail.Provider, openAIEmail.OAuthAccountID, "owner@example.com", "verified-email-principal")
@@ -58,10 +58,14 @@ func TestUsageAccountInventoryShowsProviderIdentityAndSafeFallback(t *testing.T)
 		AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "anthropic-access-secret",
 		OAuthRefreshToken: "anthropic-refresh-secret", OAuthAccountID: "anthropic-account-id",
 	}
-	if err := env.LLMConfigs.Create(ctx, anthropic); err != nil {
+	if _, err := env.LLMConfigs.CreateProviderConnection(ctx, anthropic, anthropic.Name); err != nil {
 		t.Fatal(err)
 	}
 
+	updated, err = env.LLMConfigs.UpdateLinkedOAuthConnectionProfileIfRevision(ctx, anthropic.ID, anthropic.OAuthConnectionID, anthropic.OAuthConfigRevision, anthropic.Provider, anthropic.OAuthAccountID, "claude@example.com", "claude-principal")
+	if err != nil || !updated {
+		t.Fatalf("store Claude identity: %v %v", updated, err)
+	}
 	svc := NewUsageAnalyticsService(env.Usage, env.LLMConfigs)
 	accounts, err := svc.ListUsageAccounts(ctx)
 	if err != nil {
@@ -73,6 +77,12 @@ func TestUsageAccountInventoryShowsProviderIdentityAndSafeFallback(t *testing.T)
 	identities := map[string]string{}
 	for _, account := range accounts {
 		identities[account.Provider] = account.Identity
+		if account.Provider == "openai" && (account.IdentityProviderConnectionID != "" || account.AccountIdentity != "") {
+			t.Fatal("ambiguous group attributed to a provider card")
+		}
+		if account.Provider == "anthropic" && (account.IdentityProviderConnectionID == "" || account.AccountIdentity != "claude@example.com") {
+			t.Fatal("single connection has no identity card mapping")
+		}
 	}
 	if identities["openai"] != "OpenAI account" {
 		t.Fatalf("ambiguous OpenAI organization identity = %q, want generic label instead of a sibling connection's email", identities["openai"])

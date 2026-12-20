@@ -39,7 +39,13 @@ func (b *AutomationCapabilitySnapshotBuilder) SetLLMConfigRepository(llmConfigRe
 }
 
 func (b *AutomationCapabilitySnapshotBuilder) Build(ctx context.Context, projectID string) (models.AutomationCapabilitySnapshot, error) {
-	return b.build(ctx, projectID, true, false)
+	return b.build(ctx, projectID, true, false, automationCapabilityLimit)
+}
+
+// BuildForEditor and validation need every selectable model, even when a saved
+// selection falls outside the bounded snapshot used for generation.
+func (b *AutomationCapabilitySnapshotBuilder) BuildForEditor(ctx context.Context, projectID string) (models.AutomationCapabilitySnapshot, error) {
+	return b.build(ctx, projectID, true, false, 0)
 }
 
 // BuildForValidation builds the project capability data needed by Automation
@@ -47,10 +53,10 @@ func (b *AutomationCapabilitySnapshotBuilder) Build(ctx context.Context, project
 // when includeAgentReferences is true; full Agent configuration remains part of
 // Build for description generation and other capability consumers.
 func (b *AutomationCapabilitySnapshotBuilder) BuildForValidation(ctx context.Context, projectID string, includeAgentReferences bool) (models.AutomationCapabilitySnapshot, error) {
-	return b.build(ctx, projectID, false, includeAgentReferences)
+	return b.build(ctx, projectID, false, includeAgentReferences, 0)
 }
 
-func (b *AutomationCapabilitySnapshotBuilder) build(ctx context.Context, projectID string, includeAgentCapabilities, includeAgentReferences bool) (models.AutomationCapabilitySnapshot, error) {
+func (b *AutomationCapabilitySnapshotBuilder) build(ctx context.Context, projectID string, includeAgentCapabilities, includeAgentReferences bool, modelLimit int) (models.AutomationCapabilitySnapshot, error) {
 	var snapshot models.AutomationCapabilitySnapshot
 	if b == nil || b.projectRepo == nil {
 		return snapshot, errors.New("project repository is unavailable")
@@ -115,7 +121,7 @@ func (b *AutomationCapabilitySnapshotBuilder) build(ctx context.Context, project
 			return snapshot, listErr
 		}
 		for _, cfg := range configs {
-			if len(snapshot.Models) >= automationCapabilityLimit {
+			if modelLimit > 0 && len(snapshot.Models) >= modelLimit {
 				break
 			}
 			name := strings.TrimSpace(cfg.Name)

@@ -102,6 +102,7 @@ func (r *ExecutionRepo) GetTaskExecutionMetrics(ctx context.Context, taskID stri
 	if latestStarted.Valid {
 		started := latestStarted.Time
 		metrics.LatestStartedAt = &started
+		metrics.MeasuredAt = time.Now().UTC()
 	}
 	if latestDuration.Valid {
 		metrics.LatestDurationMs = latestDuration.Int64
@@ -243,7 +244,7 @@ func (r *ExecutionRepo) Create(ctx context.Context, e *models.Execution) error {
 	_, identified := models.PrincipalFromContext(ctx)
 	_, slack := models.SlackIngressIdentityFromContext(ctx)
 	_, discord := models.DiscordIngressIdentityFromContext(ctx)
-	if e.IsFollowup || identified || slack || discord {
+	if e.IsFollowup || identified || slack || discord || persistence.ChatAdmissionProject(ctx) != "" {
 		return withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
 			return createIdentifiedExecution(ctx, exec, e)
 		})
@@ -319,7 +320,7 @@ func authorizeExecutionActor(ctx context.Context, exec sqlExecutor, taskID, user
 	}
 	var projectID, origin string
 	var manage bool
-	if err := exec.QueryRowContext(ctx, `SELECT project_id,created_via,(auto_merge OR auto_merge_on_goal_achieved) FROM tasks WHERE id=?`, taskID).Scan(&projectID, &origin, &manage); err != nil {
+	if err := exec.QueryRowContext(ctx, `SELECT project_id,created_via,((auto_merge OR git_auto_action='create_pr') OR auto_merge_on_goal_achieved) FROM tasks WHERE id=?`, taskID).Scan(&projectID, &origin, &manage); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", persistence.ErrProjectDenied
 		}
@@ -337,6 +338,25 @@ func authorizeExecutionActor(ctx context.Context, exec sqlExecutor, taskID, user
 }
 
 func createExecutionWithExecutor(ctx context.Context, exec sqlExecutor, e *models.Execution) error {
+	if projectID := persistence.ChatAdmissionProject(ctx); projectID != "" {
+		active, err := currentActiveExecutionIDForInput(ctx, exec, &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: projectID})
+		if err != nil {
+			return err
+		}
+		if active != "" {
+			return &persistence.ChatBusyError{ActiveID: active}
+		}
+		// Include a queue head held for editing and the gap before promotion.
+		var pending bool
+		if err := exec.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM thread_inputs
+			WHERE project_id = ? AND scope = 'chat' AND input_mode = 'queued' AND input_status = 'pending'
+			AND `+workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id")+`)`, projectID).Scan(&pending); err != nil {
+			return err
+		}
+		if pending {
+			return &persistence.ChatBusyError{}
+		}
+	}
 	if err := resolveExecutionAuthor(ctx, exec, e); err != nil {
 		return err
 	}
@@ -440,6 +460,11 @@ func (r *ExecutionRepo) MarkRunning(ctx context.Context, id string) error {
 		}
 		if changed == 0 {
 			return fmt.Errorf("execution is not queued/running: %s", id)
+		}
+		// Inputs submitted while this follow-up waited for capacity had no
+		// running turn to bind to. Make the transition and its queue visible together.
+		if _, err := tx.ExecContext(ctx, bindPreExecutionQueuedTaskInputsSQL, id, taskID); err != nil {
+			return fmt.Errorf("binding queued follow-up inputs: %w", err)
 		}
 		return nil
 	})
@@ -733,30 +758,22 @@ func (r *ExecutionRepo) CancelActiveByTaskThroughHistoryOrderReturningIDs(ctx co
 	return ids, nil
 }
 
-// SuccessCompletionReadiness reports whether an execution can currently be
-// completed without mutating execution or automation state. The subsequent
-// completeSuccessIfNoPendingSteering call remains the atomic authority if
-// steering arrives after this check.
+// SuccessCompletionReadiness closes steering atomically with the last input
+// check. The execution remains running while its changes are committed and published.
 func (r *ExecutionRepo) SuccessCompletionReadiness(ctx context.Context, id string) (persistence.CompleteSuccessOutcome, error) {
-	var status models.ExecutionStatus
-	var hasPendingSteering bool
-	err := r.db.QueryRowContext(ctx, `SELECT status, EXISTS (
+	var closed bool
+	err := queryRowBoundSQLite(ctx, r.db, `UPDATE executions SET steering_closed = NOT EXISTS (
 		SELECT 1 FROM thread_inputs
-		WHERE run_execution_id = executions.id
-		  AND turn_id = executions.id
-		  AND input_mode = 'steering'
-		  AND input_status = 'pending'
-	) FROM executions WHERE id = ?`, id).Scan(&status, &hasPendingSteering)
+		WHERE run_execution_id = executions.id AND turn_id = executions.id
+		  AND input_mode = 'steering' AND input_status = 'pending'
+	) WHERE id = ? AND status = 'running' RETURNING steering_closed`, id).Scan(&closed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return persistence.CompleteSuccessAlreadyTerminal, nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("checking execution completion readiness: %w", err)
+		return "", fmt.Errorf("closing execution steering: %w", err)
 	}
-	if status != models.ExecRunning {
-		return persistence.CompleteSuccessAlreadyTerminal, nil
-	}
-	if hasPendingSteering {
+	if !closed {
 		return persistence.CompleteSuccessPendingSteering, nil
 	}
 	return persistence.CompleteSuccessCompleted, nil
@@ -1057,23 +1074,6 @@ func (r *ExecutionRepo) FindLatestActiveChatExecution(ctx context.Context, proje
 	}
 	if err != nil {
 		return nil, fmt.Errorf("finding active chat execution: %w", err)
-	}
-	return &e, nil
-}
-
-func (r *ExecutionRepo) FindLatestActiveEmailChatExecution(ctx context.Context, projectID, sessionKey string) (*models.Execution, error) {
-	e, err := scanExecutionRow(r.db.QueryRowContext(ctx,
-		`SELECT `+executionSelectColumnsAliasLight+`
-		 FROM executions e
-		 JOIN tasks t ON t.id = e.task_id
-		 JOIN email_task_context etc ON etc.task_id = t.id
-		 WHERE t.project_id = ? AND t.category = 'chat' AND e.status = 'running' AND etc.email_session_key = ?
-		 ORDER BY e.started_at DESC, e.rowid DESC LIMIT 1`, projectID, sessionKey))
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("finding active email chat execution: %w", err)
 	}
 	return &e, nil
 }
@@ -1425,6 +1425,12 @@ func (r *ExecutionRepo) UpsertSwarmParentResult(ctx context.Context, parentTaskI
 		err := tx.QueryRowContext(ctx, `SELECT id FROM executions WHERE task_id=? AND prompt_sent=? AND status=? ORDER BY rowid DESC LIMIT 1`, parentTaskID, prompt, models.ExecCompleted).Scan(&id)
 		if err == sql.ErrNoRows {
 			err = tx.QueryRowContext(ctx, `INSERT INTO executions(id,task_id,status,prompt_sent,duration_ms,completed_at) VALUES(lower(hex(randomblob(16))),?,?,?,?,datetime('now')) RETURNING id`, parentTaskID, models.ExecCompleted, prompt, durationMs).Scan(&id)
+			if err != nil {
+				return err
+			}
+			// Snapshot the parent's run identity once. The merger may run as a different user.
+			_, err = tx.ExecContext(ctx, `INSERT INTO execution_run_identities(execution_id,user_id)
+				SELECT ?,user_id FROM task_run_identities WHERE task_id=?`, id, parentTaskID)
 		} else if err == nil {
 			_, err = tx.ExecContext(ctx, `UPDATE executions SET duration_ms=?,completed_at=datetime('now') WHERE id=?`, durationMs, id)
 		}
@@ -1867,7 +1873,7 @@ func (r *ExecutionRepo) GetFailedTaskPatternsInRange(ctx context.Context, projec
 func (r *ExecutionRepo) ListLiveExecutions(ctx context.Context) ([]models.LiveExecution, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT e.id, e.task_id, t.project_id, t.category, e.started_at, CASE WHEN t.category = 'chat' THEN e.history_order ELSE e.rowid END
  FROM executions e JOIN tasks t ON t.id = e.task_id
- WHERE e.status IN ('queued', 'running') ORDER BY e.started_at, CASE WHEN t.category = 'chat' THEN e.history_order ELSE e.rowid END`)
+ WHERE e.status IN ('queued', 'running') AND `+workspaceChatPredicate(ctx, "t.project_id", "t.chat_owner_user_id")+` ORDER BY e.started_at, CASE WHEN t.category = 'chat' THEN e.history_order ELSE e.rowid END`)
 	if err != nil {
 		return nil, fmt.Errorf("listing live executions: %w", err)
 	}

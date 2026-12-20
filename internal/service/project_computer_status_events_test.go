@@ -105,3 +105,37 @@ func TestComputerReadyUsesSingleInspectionAndPreservesImageChecks(t *testing.T) 
 	require.False(t, svc.Ready(t.Context(), project.ID))
 	require.Equal(t, 1, inspections)
 }
+
+func TestComputerHandoffPublishesAlertAfterSave(t *testing.T) {
+	for _, tool := range []string{"request_computer_help", "request_browser_login"} {
+		t.Run(tool, func(t *testing.T) {
+			db, svc, p, task := computerParityFixture(t, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, `{}`) })
+			b := events.NewBroadcaster()
+			svc.SetBroadcaster(b)
+			updates, err := b.SubscribeProject(p.ID)
+			require.NoError(t, err)
+			defer b.Unsubscribe(updates)
+			ctx := t.Context()
+			rt := svc.RuntimeTools(ctx, p.ID, task.ID)
+			require.NotNil(t, rt)
+			_, _, _, err = rt.Executor(ctx, tool, json.RawMessage(`{"url":"https://example.test/login","reason":"Private help text","expected_text":"Dashboard"}`))
+			require.NoError(t, err)
+			// A second request while waiting is rejected and must not announce another alert.
+			err = svc.requestHandoff(ctx, p.ID, tool, "", "Duplicate", "")
+			require.Error(t, err)
+			n, err := db.Alerts.CountUnread(ctx, p.ID)
+			require.NoError(t, err)
+			require.Equal(t, 1, n)
+			alerts := 0
+			for len(updates) > 0 {
+				ev := <-updates
+				if ev.Type == events.AlertCreated {
+					require.Equal(t, p.ID, ev.ProjectID)
+					require.Empty(t, ev.Message)
+					alerts++
+				}
+			}
+			require.Equal(t, 1, alerts)
+		})
+	}
+}

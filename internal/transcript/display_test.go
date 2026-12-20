@@ -90,3 +90,94 @@ func TestFindDisplayControlsMatchesRegexp(t *testing.T) {
 		}
 	}
 }
+
+func BenchmarkParseDisplayMarkdownControls(b *testing.B) {
+	for _, tc := range []struct {
+		name, chunk string
+		count       int
+	}{
+		{"plain", "hello, world\n", 20},
+		{"inline100", "`text`\n[Using tool: shell]\n", 100},
+		{"inline1000", "`text`\n[Using tool: shell]\n", 1000},
+		{"inline5000", "`text`\n[Using tool: shell]\n", 5000},
+		{"fenced", "```\n[Using tool: example]\n```\n[Using tool: shell]\n", 1000},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			input := strings.Repeat(tc.chunk, tc.count)
+			b.ReportAllocs()
+			for b.Loop() {
+				ParseDisplay(input)
+			}
+		})
+	}
+}
+
+// A quoted closer must not turn the remaining notes into an answer (#2020).
+func TestParseDisplayThinkingCodeClosers(t *testing.T) {
+	for _, newline := range []string{"\n", "\r\n"} {
+		for _, tc := range []struct {
+			name, body, closer string
+		}{
+			{"tilde", "~~~text\n[/Thinking]\n~~~\nMore notes", "[/Thinking]"},
+			{"backtick", "```text\n[/Thinking]\n```\nMore notes", "[/Thinking]"},
+			{"repeated_indented", "~~~text\n  [/Thinking]\n\t[/Thinking] \t\n[/Thinking]\n~~~\nMore notes", " \t[/Thinking] \t"},
+			{"multiple_ranges", "```\n[/Thinking]\n```\n~~~\n[/Thinking]\n~~~\nMore notes", "[/Thinking]"},
+			{"inline_span", "`example\n[/Thinking]\n`\nMore notes", "[/Thinking]"},
+		} {
+			for _, complete := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%q/complete=%t", tc.name, newline, complete), func(t *testing.T) {
+					prefix := "[Thinking]" + newline
+					body := strings.ReplaceAll(tc.body, "\n", newline)
+					want := []DisplayItem{{Type: "thinking", Prefix: prefix, Text: body, Complete: complete}}
+					raw := prefix + body
+					if complete {
+						want[0].Text += newline
+						want[0].Suffix = tc.closer + newline
+						raw += newline + want[0].Suffix + "Final answer"
+						want = append(want, DisplayItem{Type: "text", Text: "Final answer", Complete: true})
+					}
+					assertDisplayItems(t, raw, want)
+				})
+			}
+		}
+	}
+}
+
+func TestParseDisplayThinkingOrdinaryCloser(t *testing.T) {
+	for _, newline := range []string{"\n", "\r\n"} {
+		prefix := "Earlier café" + newline
+		opening := " \t[Thinking] \t" + newline
+		closer := " \t[/Thinking] \t" + newline
+		answer := "Final answer" + newline + "~~~text" + newline + "[/Thinking]" + newline + "~~~"
+		assertDisplayItems(t, prefix+opening+closer+answer, []DisplayItem{
+			{Type: "text", Text: prefix, Complete: true},
+			{Type: "thinking", Prefix: opening, Suffix: closer, Complete: true},
+			{Type: "text", Text: answer, Complete: true},
+		})
+	}
+}
+
+func TestParseDisplayToolCloserInsideCode(t *testing.T) {
+	// Tool output may contain an unclosed fence; its boundary remains independent.
+	raw := "[Tool shell done]\n~~~text\n[/Tool]\nFinal answer"
+	assertDisplayItems(t, raw, []DisplayItem{
+		{Type: "tool_result", Name: "shell", Status: "done", Prefix: "[Tool shell done]\n", Text: "~~~text\n", Suffix: "[/Tool]\n", Complete: true, Encoded: true},
+		{Type: "text", Text: "Final answer", Complete: true},
+	})
+}
+
+func assertDisplayItems(t *testing.T, raw string, want []DisplayItem) {
+	t.Helper()
+	got := ParseDisplay(raw)
+	if len(got) != len(want) {
+		t.Fatalf("got %d items, want %d: %#v", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("item %d: got %#v, want %#v", i, got[i], want[i])
+		}
+	}
+	if text := DisplayText(got); text != raw {
+		t.Errorf("round trip: got %q, want %q", text, raw)
+	}
+}

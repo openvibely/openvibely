@@ -18,7 +18,7 @@ window.openVibelyLive = {promptNavigation: async (scope, mode, anchor, signal) =
     assert.equal(task,'');
     watches.set(project,handlers);
     setTimeout(()=>handlers.onopen(),0);
-    return {close(){watches.delete(project);}};
+    return {setPromptTasks(ids){handlers.promptTaskIDs=ids;},close(){watches.delete(project);}};
 }};
 const context = vm.createContext({window, document, URL, URLSearchParams, AbortController, TextEncoder, TextDecoder,
     location: {origin: 'http://localhost', search:''}, setTimeout, clearTimeout, setInterval:()=>0, clearInterval,
@@ -40,6 +40,8 @@ let remote = create('remote:p', 'remote:task');
 const chat = create('p'), remoteChat = create('remote:p'), sideChat = create('p', 'page-task', 'example');
 await settle();
 assert.equal(calls.length, 5);
+assert.deepEqual([...watches.get('p').promptTaskIDs], ['local','']);
+assert.deepEqual([...watches.get('remote:p').promptTaskIDs], ['remote:task','']);
 assert.equal(task.ready, true);
 calls.length = 0;
 await Promise.all([task.preview('one'), task.preview('one')]);
@@ -119,6 +121,8 @@ for(const history of [task,remote,chat,remoteChat,sideChat,slow]) history.destro
 for(let i=0;i<25;i++){const h=create('p','idle-'+i); await settle(); h.destroy();}
 window.openVibelyThreadCache.sweep();
 assert.ok(window.openVibelyThreadCache.prompts.size<=20);
+const cached = [...window.openVibelyThreadCache.prompts.values()].filter(r=>r.projectID==='p' && !r.scope.instance_id);
+assert.deepEqual([...watches.get('p').promptTaskIDs], cached.map(r=>r.scope.task_id), 'subscription follows eviction');
 delay=true;
 const evicted=create('p','evicted'); await settle();
 window.openVibelyThreadCache.clear();
@@ -157,5 +161,48 @@ assert.equal(returnAfterDelete.items[0].id,'kept');
 emit('sse-task-event',{type:'task_deleted',project_id:'delete-project',task_id:'kept-chat'});
 assert.equal(returnAfterDelete.items.length,0);
 assert.equal(pendingIndexes.length,4,'deleting from a settled cache does not refetch');
+const cache = window.openVibelyThreadCache;
+cache.pages.set('past', {threadKey:cache.threadKey('delete-project','chat')});
+cache.pages.set('task', {threadKey:cache.threadKey('delete-project','t')});
+watches.get('delete-project').onopen(); await settle();
+emit('sse-chat-live-event',{type:'chat_history_cleared',project_id:'delete-project'});
+assert.equal(cache.pages.has('past'),false);
+assert.equal(cache.pages.has('task'),true);
+assert.equal(pendingIndexes[4].signal.aborted,true);
+pendingIndexes[4].resolve({items:survivors,has_earlier:false}); await settle();
+assert.equal(returnAfterDelete.items.length,0,'late index cannot restore cleared history');
+assert.equal(pendingIndexes.length,5,'clearing history does not refetch');
 returnAfterDelete.destroy();window.openVibelyThreadCache.clear();
+// The first index page is the newest; references within each page are oldest first.
+for (const count of [0, 1, 101, 20000]) {
+    const project = 'paged-' + count;
+    const ids = Array.from({length:count}, (_,i) => String(i));
+    let badPage = '', requests = 0;
+    window.openVibelyLive.promptNavigation = async (_scope, mode, anchor) => {
+        assert.equal(mode, 'index');
+        requests++;
+        const end = anchor ? Number(anchor) : count, start = Math.max(0, end - 100);
+        if (anchor && badPage === 'error') throw Error('older page failed');
+        if (anchor && badPage === 'repeat') return {items:[{id:anchor}], has_earlier:true};
+        return {items:ids.slice(start,end).map(id => ({id})), has_earlier:start > 0};
+    };
+    const h = create(project);
+    await settle();
+    assert.equal(h.ready, true);
+    assert.deepEqual(Array.from(h.items, item => item.id), ids);
+    assert.equal(requests, Math.max(1, Math.ceil(count / 100)));
+    if (count === 101) {
+        const original = h.items;
+        for (badPage of ['error', 'repeat']) {
+            watches.get(project).onopen(); await settle();
+            assert.equal(h.items, original, 'do not publish part of a failed refresh');
+        }
+        badPage = '';
+        watches.get(project).onopen(); await settle();
+        assert.notEqual(h.items, original, 'the next load recovers');
+        assert.ok(original.every((item,i) => item === h.items[i]), 'keep existing reference objects');
+    }
+    h.destroy();
+    window.openVibelyThreadCache.clear();
+}
 console.log('Prompt history cache and live-event checks passed');

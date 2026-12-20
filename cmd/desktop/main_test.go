@@ -79,6 +79,19 @@ func TestEnsureDesktopPATHMakesGoLocatable(t *testing.T) {
 	}
 }
 
+func TestDesktopLinuxOptionsMatchDesktopEntryID(t *testing.T) {
+	opts := desktopLinuxOptions()
+	if opts.ApplicationID != "com.openvibely.desktop" {
+		t.Fatalf("ApplicationID = %q, want com.openvibely.desktop (must match the .desktop filename and icon name or the Ubuntu/GNOME dock shows a generic gear)", opts.ApplicationID)
+	}
+	if opts.ProgramName != opts.ApplicationID {
+		t.Fatalf("ProgramName = %q, want %q so the Wayland app_id matches the desktop entry", opts.ProgramName, opts.ApplicationID)
+	}
+	if desktopAppID != opts.ApplicationID {
+		t.Fatalf("desktopAppID = %q, want %q", desktopAppID, opts.ApplicationID)
+	}
+}
+
 func TestEnsureDesktopPluginRootUsesExternalApplicationData(t *testing.T) {
 	t.Setenv("OPENVIBELY_PLUGIN_ROOT", "")
 	appData := filepath.Join(t.TempDir(), "OpenVibely Data")

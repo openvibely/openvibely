@@ -11,6 +11,7 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/pkg/attachmentcontext"
+	"github.com/openvibely/openvibely/pkg/filecontent"
 )
 
 type AttachmentRepo struct {
@@ -281,6 +282,7 @@ func cleanupOrphanedAttachmentFiles(uploadsDir string, dbPaths []string, opts or
 	dbPathSet := make(map[string]bool)
 	for _, path := range dbPaths {
 		dbPathSet[normalizeAttachmentPath(path)] = true
+		dbPathSet[normalizeAttachmentPath(filecontent.VideoThumbnailPath(path))] = true
 	}
 
 	scope := opts.scope(normalizedUploadsDir)

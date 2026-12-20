@@ -20,17 +20,18 @@ templ taskTagCreateRow() {
  </div>
 }
 
-templ TaskPropertyRow(label, field, value, text string) {
+templ TaskPropertyRow(label, field, value, text string, taskIDs ...string) {
+ {{ taskID := ""; if len(taskIDs) > 0 { taskID = taskIDs[0] } }}
  if field == "tag" {
   <div class="task-property-row inspector-property-row task-tag-row">
-   <span class="opacity-60">{ label + ":" }</span>
+   <span class="opacity-60">{ label }</span>
    <span data-tag-badge class={ templ.KV("badge badge-sm", value != ""), components.TagBadgeClass(models.TaskTag(value)) }>
-    <button type="button" id="task-tag-picker-trigger" data-detail-property="tag" data-value={ value } aria-haspopup="dialog" aria-label={ "Tag: " + text }><span data-property-label>{ text }</span></button>
+    <button type="button" id={ components.TaskPaneDOMID(ctx, taskID, "task-tag-picker-trigger") } data-detail-property="tag" data-value={ value } aria-haspopup="dialog" aria-label={ "Tag: " + text }><span data-property-label>{ text }</span></button>
     <button type="button" data-remove-tag aria-label={ "Remove tag " + text } title="Remove tag" hidden?={ value == "" }>
-     <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m2 2 6 6m0-6-6 6"/></svg>
+     <svg width="8" height="8" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m2 2 6 6m0-6-6 6"/></svg>
     </button>
    </span>
-   <label for="task-tag-picker-trigger" class="cursor-pointer" aria-hidden="true">›</label>
+   <label for={ components.TaskPaneDOMID(ctx, taskID, "task-tag-picker-trigger") } class="cursor-pointer inspector-chevron" aria-hidden="true">@components.InspectorChevron()</label>
   </div>
   <p data-tag-remove-error role="alert" class="text-error text-sm"></p>
  } else {
@@ -40,30 +41,94 @@ templ TaskPropertyRow(label, field, value, text string) {
  }
 }
 
-templ TaskAutoMergeSwitches(task *models.Task) {
- <div class="form-control mt-2">
-  for _, option := range []struct{ Name, Label string; Checked bool }{
-   {"auto_merge", "Auto-merge on successful completion", task.AutoMerge},
-   {"auto_merge_on_goal_achieved", "Auto-merge when goal is achieved", task.AutoMergeOnGoalAchieved},
-  } {
-   <label class="label cursor-pointer justify-start gap-2">
-    <input type="checkbox" name={ option.Name } class="toggle toggle-sm toggle-primary shrink-0" checked?={ option.Checked } data-auto-merge-toggle/>
-    <span class="label-text">{ option.Label }</span>
+func taskGitSelection(task *models.Task) models.Task {
+ selected:=*task
+ if task.SwarmWithoutMerger() { selected.GitAutoAction=models.GitOff }
+ _=selected.NormalizeGitSettings()
+ return selected
+}
+
+templ TaskGitForm(task *models.Task) {
+ if !models.IsSwarmChildRole(task.SwarmRole) && !persistence.IsAutomationTaskCreatedVia(task.CreatedVia) {
+  {{ selected:=taskGitSelection(task) }}
+  <fieldset class="grid gap-3 my-3" data-git-form
+   if task.SwarmWithoutMerger() {
+    disabled title={ models.ErrGitRequiresMerger.Error() }
+   }
+  >
+   <legend class="text-sm font-semibold">Git</legend>
+   <label>Auto
+    <select class="select select-bordered w-full" name="git_auto_action" onchange="const settings=this.closest('fieldset').querySelector('[data-when-enabled]');settings.hidden=this.value==='off';const target=settings.querySelector('input');if(settings.hidden && !target.dataset.sourceBranch && !target.hasAttribute('data-worktree-path-set'))target.value=''">
+     <option value="off">Off</option>
+     <option value="merge" selected?={selected.GitAutoAction==models.GitMerge}>Auto-merge</option>
+     <option value="create_pr" selected?={selected.GitAutoAction==models.GitCreatePR}>Create PR</option>
+    </select>
    </label>
-  }
- </div>
+   <div hidden?={selected.GitAutoAction==models.GitOff} data-when-enabled>
+    <label>Trigger
+     <select class="select select-bordered w-full" name="git_auto_trigger">
+      <option value="completion">Successful completion</option>
+      <option value="goal_achieved" selected?={selected.GitAutoTrigger==models.GitGoal}>Goal achieved</option>
+     </select>
+    </label>
+    <label>Target branch
+     <input name="merge_target_branch" class="input input-bordered w-full" placeholder="Default branch" value={ task.MergeTargetBranch } data-git-project={task.ProjectID} data-source-branch={task.WorktreeBranch} data-worktree-path-set?={task.WorktreePath!=""} autocomplete="off"/>
+     <datalist></datalist>
+     <script>
+      (function(script){
+       const list=script.previousElementSibling, input=list.previousElementSibling;
+       list.id='git-target-'+Math.random().toString(36).slice(2);
+       input.setAttribute('list',list.id);
+       const destination=input.form?.elements.destination_project;
+       const project=()=>destination?.value || input.dataset.gitProject || new URL(input.form.action,location.href).searchParams.get('project_id');
+       destination?.addEventListener('change',()=>{input.value=''; list.replaceChildren();});
+       input.addEventListener('focus',async ()=>{
+        const id=project();
+        if(!id) return;
+        try {
+         const response=await fetch('/api/tasks/git-branches?project_id='+encodeURIComponent(id));
+         if (!response.ok) return;
+         const branches=await response.json();
+         const source=input.closest('[data-task-id]')?.querySelector('[data-worktree-branch]')?.textContent || input.dataset.sourceBranch;
+         if(id===project()) list.replaceChildren(...branches.filter(branch=>branch!==source).map(branch=>new Option(branch,branch)));
+        }catch(_){ /* Manual entry remains available offline. */ }
+       });
+      })(document.currentScript);
+     </script>
+    </label>
+   </div>
+  </fieldset>
+ }
 }
 
 templ TaskAutoMergePanel(task *models.Task) {
- <section id="task-auto-merge-panel" class="mb-4">
-  <h3 class="text-sm font-semibold">Auto-merge</h3>
-  @TaskAutoMergeSwitches(task)
-  <p data-auto-merge-error role="alert" class="text-error text-sm"></p>
+ {{ selected:=taskGitSelection(task); target:=selected.MergeTargetBranch; if target==""{target="Default branch"} }}
+ <section id={ components.TaskPaneDOMID(ctx, task.ID, "task-auto-merge-panel") } data-workspace-role="task-auto-merge-panel" data-last-publication-error={ task.GitAutoError } class="inspector-section text-sm">
+  <div class="inspector-section-header">
+   <h3 class="text-sm font-semibold">Git</h3>
+   <span></span>
+   <span></span>
+  </div>
+  if !models.IsSwarmChildRole(task.SwarmRole) && !persistence.IsAutomationTaskCreatedVia(task.CreatedVia) {
+   if task.SwarmWithoutMerger() {
+    <button type="button" class="task-property-row inspector-property-row opacity-50" disabled title={ models.ErrGitRequiresMerger.Error() }>
+     @components.InspectorPropertyContent("Auto", "Off")
+    </button>
+   } else {
+    @TaskPropertyRow("Auto","git_auto_action",selected.GitAutoAction,map[string]string{"off":"Off","merge":"Auto-merge","create_pr":"Create PR"}[selected.GitAutoAction])
+    <div data-git-settings hidden?={selected.GitAutoAction==models.GitOff}>
+     <div class="inspector-section">
+      @TaskPropertyRow("Trigger","git_auto_trigger",selected.GitAutoTrigger,map[string]string{"completion":"Successful completion","goal_achieved":"Goal achieved"}[selected.GitAutoTrigger])
+      @TaskPropertyRow("Target","merge_target_branch",selected.MergeTargetBranch,target)
+     </div>
+    </div>
+   }
+  }
  </section>
 }
 
 templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definitions []persistence.AgentTaskUIOption) {
- @components.InspectorPicker("task-property-picker", taskTagCreateRow()) {
+ @components.InspectorPicker(components.TaskPaneDOMID(ctx, task.ID, "task-property-picker"), taskTagCreateRow()) {
    if task.ID == "" {
     <div data-options="destination_project">
      for _, project := range templateui.ProjectOptions(ctx) {
@@ -73,8 +138,11 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
      }
     </div>
    }
+   @taskGitOptions()
    <div data-options="agent_id">
-    <button type="button" data-value="default" class="ov-menu-option w-full">Default</button>
+    if task.SwarmRole != "" {
+     <button type="button" data-value="default" class="ov-menu-option w-full">Default</button>
+    }
     <button type="button" data-value="" class="ov-menu-option w-full">Auto</button>
     for _, model := range agents {
      if model.ProviderConnectionID == "" || model.DiscoveryVisible {
@@ -90,27 +158,9 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
      }
     }
    </div>
-   <div data-options="category">
-    for _, category := range models.SelectableCategories {
-     <button type="button" data-value={ string(category) } class="ov-menu-option w-full">{ string(category) }</button>
-    }
-   </div>
-   <div data-options="priority">
-    for i, label := range []string{"Low", "Normal", "High", "Urgent"} {
-     <button type="button" data-value={ fmt.Sprint(i+1) } class="ov-menu-option w-full">{ label }</button>
-    }
-   </div>
-   <div data-tag-loading role="status" aria-label="Loading tags" class="flex justify-center py-2" hidden>
-    <span class="loading loading-spinner loading-sm opacity-50" aria-hidden="true"></span>
-   </div>
-   <div data-options="tag" data-prefer-exact-value data-default-badge={ components.TagBadgeClass(models.TagFeature) }>
-    for _, option := range []struct{ Value, Label string }{{"feature", "Feature"}, {"bug", "Bug"}} {
-     <button type="button" data-value={ option.Value } data-badge={ components.TagBadgeClass(models.TaskTag(option.Value)) } class="ov-menu-option w-full">{ option.Label }</button>
-    }
-
-   </div>
+   @taskClassificationOptions()
  }
- @components.InspectorDialog("task-detail-text-editor", "") {
+ @components.InspectorDialog(components.TaskPaneDOMID(ctx, task.ID, "task-detail-text-editor"), "") {
    <form method="post">
     <textarea aria-label="Value" class="textarea textarea-bordered w-full h-48" required></textarea>
     <p data-editor-error role="alert" class="text-error text-sm"></p>
@@ -119,9 +169,27 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
  }
  <script>
  (function() {
-  var root = document.getElementById('task-detail-content');
-  var picker = root.querySelector('#task-property-picker'), dialog = root.querySelector('#task-detail-text-editor');
-  var current = null, field = '', busy = false, revision = 0;
+  var root = document.currentScript.closest('[data-task-workspace-root], :is(#task-detail-content,[id^=task-detail-content--])');
+  if (!root) return;
+  root._taskDetailEditors?.dispose();
+  var requests = new AbortController();
+  var disposed = false;
+  function on(element, name, handler) { element.addEventListener(name, handler, {signal:requests.signal}); }
+  function dispose() {
+   if (disposed) return;
+   disposed = true;
+   requests.abort();
+   pickerUI?.dispose();
+   if (dialog.open) dialog.close();
+   root.removeEventListener('htmx:beforeCleanupElement', cleanup);
+   if (root._taskDetailEditors?.dispose === dispose) delete root._taskDetailEditors;
+  }
+  function cleanup(event) { if (event.detail?.elt === root || event.target === root) dispose(); }
+  root._taskDetailEditors = {dispose:dispose};
+  on(root, 'htmx:beforeCleanupElement', cleanup);
+  var picker = root.querySelector(':is(#task-property-picker,[id^="task-property-picker--"])'), dialog = root.querySelector(':is(#task-detail-text-editor,[id^="task-detail-text-editor--"])');
+  var promptPreview = false;
+  var current = null, field = '', busy = false;
   var search = picker.querySelector('.ov-menu-search input');
   var createTag = picker.querySelector('[data-custom-tag]');
   var tags = picker.querySelector('.ov-menu-list [data-options="tag"]');
@@ -140,7 +208,7 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    var request = ++tagRequest;
    var scope = destination?.value || projectID;
    try {
-    var response = await fetch('/api/tasks/tags?project_id=' + encodeURIComponent(scope));
+    var response = await fetch('/api/tasks/tags?project_id=' + encodeURIComponent(scope), {signal:requests.signal});
     if (!response.ok) throw new Error();
     var values = await response.json();
     if (request !== tagRequest || !root.isConnected || !pickerOpen() || current !== row) return;
@@ -155,7 +223,7 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
     tags.hidden = false;
     search.dispatchEvent(new Event('input'));
    } catch (_) {
-    if (request !== tagRequest || current !== row || !pickerOpen()) return;
+    if (disposed || request !== tagRequest || current !== row || !pickerOpen()) return;
     tagLoading.hidden = true;
     tags.hidden = false;
     search.dispatchEvent(new Event('input'));
@@ -167,9 +235,9 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    createTag.dataset.value = query;
    createTag.querySelector('span').textContent = 'Add tag “' + query + '”';
   }
-  search.addEventListener('input', updateTagAction);
+  on(search, 'input', updateTagAction);
   var pickerUI = window.createInspectorPicker(root, picker, function() { return busy; }, available);
-  search.addEventListener('keydown', function(event) {
+  on(search, 'keydown', function(event) {
    if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229 || field !== 'tag' || tagsLoaded) return;
    var query = search.value.trim();
    var highlighted = tags.querySelector('[data-active]');
@@ -178,11 +246,11 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    }
   });
   var pickerOpen = pickerUI.isOpen, hidePicker = pickerUI.close, returnToRow = pickerUI.returnFocus;
-  root.addEventListener('htmx:beforeRequest', function(event) { if (event.detail.elt.id === 'task-detail-metrics') event.detail.xhr.detailRevision = revision; });
   var taskID = root.dataset.taskId, projectID = root.dataset.projectId;
+  window.ovTaskMentions?.sync(root.querySelector('textarea[name=prompt]'));
   var destination = root.querySelector('#new-task-project');
-  root.addEventListener('composer-model-options-updated', function(event) {
-   if (!taskID || event.target.id !== 'task-thread-form-agent-select') return;
+  on(root, 'composer-model-options-updated', function(event) {
+   if (!taskID || event.target !== window.taskPaneElement(root, 'task-thread-form-agent-select')) return;
    var menu = picker.querySelector('[data-options="agent_id"]');
    menu.replaceChildren(...event.detail.map(function(model) {
     var option = document.createElement('button');
@@ -204,8 +272,9 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    }
    return !destination || option.dataset.agentScope !== 'project' || (!!destination.value && option.dataset.agentProject === destination.value);
   }
-  if (destination) destination.addEventListener('change', function() {
+  if (destination) on(destination, 'change', function() {
    hidePicker();
+   setGit('merge_target_branch','','Default branch');
    var input = root.querySelector('[data-draft-property="agent_definition_id"]');
    var selectedOption = Array.from(picker.querySelectorAll('[data-options="agent_definition_id"] button')).find(function(option) { return option.dataset.value === input.value; });
    if (input.value && (!selectedOption || !available(selectedOption))) {
@@ -217,7 +286,9 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
 
   });
   function composerModel(value, label) {
-   var input = root.querySelector('#task-thread-form-agent-id'), button = root.querySelector('#task-thread-form-agent-select');
+   var thread = root.querySelector('[data-task-thread-view], #task-thread-view');
+   var input = window.taskPaneElement?.(thread, 'task-thread-form-agent-id') || root.querySelector('#task-thread-form-agent-id');
+   var button = window.taskPaneElement?.(thread, 'task-thread-form-agent-select') || root.querySelector(':is(#task-thread-form-agent-select,[id$="-agent-select"])');
    if (input) input.value = value || 'auto';
    if (button) {
     button.dataset.currentValue = value || 'auto';
@@ -227,34 +298,128 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    }
   }
   async function save(name, value, action) {
-   revision++;
    var path = name === 'goal' ? '/goal' + (action ? '/' + action : '') : '/details/property';
    var body = new URLSearchParams(name === 'goal' ? {goal:value} : {field:name,value:value});
-   var response = await fetch('/tasks/' + encodeURIComponent(taskID) + path + '?project_id=' + encodeURIComponent(projectID), {method:name === 'goal' ? 'POST' : 'PATCH',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body});
+   if (name === 'prompt' && window.ovTaskMentions) {
+    var prompt = window.ovTaskMentions.forDestination(value, projectID);
+    if (prompt === null) return false;
+    body.set('value', prompt);
+   }
+   var headers = {'Content-Type':'application/x-www-form-urlencoded'};
+   if (root.hasAttribute('data-task-pane')) headers['X-Task-Pane'] = '1';
+   if (name === 'goal') headers['X-OpenVibely-Live-Save'] = 'goal';
+   var url = '/tasks/' + encodeURIComponent(taskID) + path + '?project_id=' + encodeURIComponent(projectID);
+   var dropdown = name !== 'goal' && name !== 'prompt';
+   var options = {method:name === 'goal' ? 'POST' : 'PATCH',headers:headers,body:body};
+   // Committed selections outlive the pane, just like composer model changes.
+   if (!dropdown) options.signal = requests.signal;
+   var live = dropdown && window.openVibelyJSON;
+   var response = await (live ? live('property',url,options,{task_id:taskID}) : fetch(url,options));
    if (await window.openVibelyPermissionErrors?.fetch(response)) { var denied = new Error('Permission denied'); denied.toastOnly = true; throw denied; }
    if (!response.ok) { var error = await response.text(); try { error = JSON.parse(error).message || error; } catch (_) {} throw new Error(error); }
+   if (response.status === 204) return;
+   var editInput = root.querySelector(':is(#task-detail-edit,[id^=task-detail-edit--]) [name="' + name + '"]');
+   if (editInput) {
+    editInput.value = value;
+    if (name === 'prompt') window.ovTaskMentions?.sync(editInput);
+   }
+   if (dropdown) return;
    var html = await response.text();
-   var editInput = root.querySelector('#task-detail-edit [name="' + name + '"]');
-   if (editInput) editInput.value = value;
-   var target = root.querySelector(name === 'goal' ? '#task-goal-panel' : name === 'prompt' ? '#task-prompt-panel' : name.startsWith('auto_merge') ? '#task-auto-merge-panel' : '#task-detail-metrics');
-   if (target && root.isConnected) { var fragment = document.createElement('template'); fragment.innerHTML = html; var replacement = fragment.content.firstElementChild; target.replaceWith(replacement); if (window.htmx) htmx.process(replacement); }
+   var target = root.querySelector(name === 'goal' ? ':is(#task-goal-panel,[id^="task-goal-panel--"])' : ':is(#task-prompt-panel,[id^="task-prompt-panel--"])');
+   if (target && root.isConnected) {
+    var fragment = document.createElement('template');
+    fragment.innerHTML = html;
+    var replacement = fragment.content.firstElementChild;
+    target.replaceWith(replacement);
+    if (window.htmx) htmx.process(replacement);
+   }
   }
-  root.addEventListener('change', async function(event) {
-   var input = event.target.closest('[data-auto-merge-toggle]');
-   if (!input || !taskID) return;
-   if (busy) { input.checked = !input.checked; return; }
-   var panel = input.closest('#task-auto-merge-panel');
-   busy = true;
-   panel.querySelector('[data-auto-merge-error]').textContent = '';
-   panel.querySelectorAll('input').forEach(function(control) { control.disabled = true; });
-   try { await save(input.name, String(input.checked)); }
-   catch (error) { input.checked = !input.checked; if (!error.toastOnly) panel.querySelector('[data-auto-merge-error]').textContent = error.message; }
-   finally { busy = false; panel.querySelectorAll('input').forEach(function(control) { control.disabled = false; }); }
+  function setGit(name,value,label) {
+   var row=root.querySelector('[data-detail-property="'+name+'"]');
+   if(!row || row.disabled) return;
+   row.dataset.value=value;
+   row.querySelector('[data-property-label]').textContent=label;
+   var input=root.querySelector('[data-draft-property="'+name+'"], [data-git-form] [name="'+name+'"]');
+   if(input) input.value=value;
+   if(name!=='git_auto_action') return;
+   if(!taskID && value==='off') setGit('merge_target_branch','','Default branch');
+   root.querySelector('[data-git-settings]').hidden=value==='off';
+   var form=root.querySelector('[data-when-enabled]'); if(form) form.hidden=value==='off';
+   root.querySelectorAll('[data-quick-git]').forEach(function(button){
+    button.dataset.on=String(button.dataset.quickGit===value);
+    button.setAttribute('aria-pressed',button.dataset.on);
+   });
+  }
+  if (!taskID) {
+   var swarm = root.querySelector('#create-task-swarm-mode-toggle');
+   var merger = root.querySelector('input[type=checkbox][name=swarm_merger_enabled]');
+   function syncMerger() {
+    var disabled = swarm.checked && !merger.checked;
+    if (disabled) gitAction('off');
+    root.querySelectorAll('[data-quick-git], [data-detail-property="git_auto_action"]').forEach(function(button) {
+     button.disabled = disabled;
+     if (disabled) button.dataset.ovTooltip = swarm.dataset.mergerRequired;
+     else delete button.dataset.ovTooltip;
+    });
+   }
+   if (swarm && merger) {
+    on(swarm, 'change', syncMerger);
+    on(merger, 'change', syncMerger);
+    syncMerger();
+   }
+  }
+  function gitAction(value) { setGit('git_auto_action',value,{off:'Off',merge:'Auto-merge',create_pr:'Create PR'}[value]); }
+  on(root,'click',async function(event){
+   var quick=event.target.closest('[data-quick-git]');
+   if(quick) gitAction(quick.dataset.on==='true'?'off':quick.dataset.quickGit);
+   var copy=event.target.closest('[data-copy-git]');
+   if(copy){
+    try {
+     await navigator.clipboard.writeText(copy.children[1].textContent);
+     var path=copy.querySelector('path');
+     path.setAttribute('d','M4 12l5 5L20 6');
+     clearTimeout(copy.copyTimer);
+     copy.copyTimer=setTimeout(()=>path.setAttribute('d','M9 9h12v12H9zM6 15H3V3h12v3'),1500);
+    }catch(_){window.showToast?.('Could not copy to clipboard','error');}
+   }
   });
-  function updateDraftTag(value, label, badgeClass) {
-   var button = root.querySelector('#task-tag-picker-trigger') || root.querySelector('[data-detail-property="tag"]');
+  let pendingBranches=null;
+  async function refreshBranches(row){
+   pickerUI.setOptionsState('loading');
+   const request=pendingBranches={};
+   var group=picker.querySelector('[data-options="merge_target_branch"]');
+   group.replaceChildren(group.firstElementChild);
+   try {
+    var response=await fetch('/api/tasks/git-branches?project_id='+encodeURIComponent(destination?.value||projectID),{signal:requests.signal});
+    if(!response.ok) throw new Error();
+    var branches=await response.json();
+    if(pendingBranches!==request||current!==row||!pickerOpen()) return;
+    var source=root.querySelector('[data-worktree-branch]')?.textContent;
+    branches.filter(branch=>branch!==source).forEach(function(branch){
+     var item=document.createElement('button');
+     item.type='button';
+     item.className='ov-menu-option w-full';
+     item.dataset.value=branch;
+     item.textContent=branch;
+     item.setAttribute('aria-pressed',String(branch===row.dataset.value));
+     group.appendChild(item);
+    });
+    search.dispatchEvent(new Event('input'));
+    pickerUI.setOptionsState('ready');
+   }catch(_){
+    if(pendingBranches===request && current===row && pickerOpen()){
+     pickerUI.setOptionsState('failed');
+     picker.querySelector('[data-property-error]').textContent='Could not load local branches.';
+    }
+   }finally{
+    if(pendingBranches===request) pendingBranches=null;
+   }
+  }
+  function updateTagRow(value, label, badgeClass) {
+   var button = root.querySelector(':is(#task-tag-picker-trigger,[id^="task-tag-picker-trigger--"])') || root.querySelector('[data-detail-property="tag"]');
    var badge = button.closest('[data-tag-badge]');
-   root.querySelector('[data-draft-property="tag"]').value = value;
+   if (!taskID) root.querySelector('[data-draft-property="tag"]').value = value;
+   if (button.dataset.value !== value) root.querySelector('[data-tag-remove-error]').textContent = '';
    button.dataset.value = value;
    button.querySelector('[data-property-label]').textContent = label;
    button.setAttribute('aria-label', 'Tag: ' + label);
@@ -263,28 +428,117 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    remove.hidden = !value;
    remove.setAttribute('aria-label', 'Remove tag ' + label);
   }
-  root.addEventListener('click', async function(event) {
+  // Share only outstanding writes across pane replacements. Each field has its
+  // own debounce and ordered saves, so unrelated dropdowns remain independent.
+  if (!window.ovTaskPropertyEdits) {
+   window.ovTaskPropertyEdits = new Map();
+   window.addEventListener('pagehide',function() {
+    for (var edit of window.ovTaskPropertyEdits.values()) edit.flush?.();
+   });
+  }
+  var edits = window.ovTaskPropertyEdits;
+  var taskKey = JSON.stringify([projectID, taskID]);
+  function editKey(name) { return taskKey + ':' + name; }
+  function propertyRow(name) { return root.querySelector('[data-detail-property="' + name + '"]'); }
+  function modelSelector() { return root.querySelector(':is(#task-thread-form-agent-select,[id$="-agent-select"])'); }
+  function display(name, choice) {
+   var row = propertyRow(name);
+   if (!row) return;
+   var {value,label,badge,effort,tier} = choice;
+   if (name === 'tag') return updateTagRow(value,label,badge);
+   if (name.startsWith('git_auto_') || name === 'merge_target_branch') return setGit(name,value,label);
+   if (name === 'agent_id' && !choice.detailsOnly) {
+    var selector = modelSelector();
+    if (selector && (row.dataset.value !== value || (value && selector.hasAttribute('data-remember-task-model')))) {
+     window.ovModelPicker?.applyTaskModel(selector,value || 'auto',label,effort,tier);
+    }
+   }
+   row.dataset.value = value;
+   row.querySelector('[data-property-label]').textContent = label;
+  }
+  function publish(name, choice) {
+   window.dispatchEvent(new CustomEvent('task-property-selection',{detail:{taskKey,name,choice}}));
+  }
+  if (taskID) {
+   on(window,'task-property-selection',function({detail}) {
+    if (detail.taskKey === taskKey) display(detail.name,detail.choice);
+   });
+   for (var entry of edits.values()) if (entry.taskKey === taskKey) display(entry.name,entry.choice);
+  }
+  function chooseProperty(name, choice, composerSave) {
+   var key = editKey(name), edit = edits.get(key), row = propertyRow(name);
+   if (!edit) {
+    var selector = name === 'agent_id' ? modelSelector() : null;
+    var confirmed = {value:row.dataset.value,label:row.querySelector('[data-property-label]').textContent,
+     badge:row.closest('[data-tag-badge]')?.className.replace('badge badge-sm ',''),
+     effort:selector?.dataset.savedEffort,tier:selector?.dataset.savedTier};
+    edit = {taskKey,name,confirmed,tail:Promise.resolve()};
+    edits.set(key,edit);
+   }
+   // Auto Off can clear Target. Chain both fields in selection order, even
+   // when the previous selection is still waiting for its debounce timer.
+   if (name === 'git_auto_action' || name === 'merge_target_branch') {
+    var other = edits.get(editKey(name === 'git_auto_action' ? 'merge_target_branch' : 'git_auto_action'));
+    if (other) {
+     other.flush?.();
+     edit.tail = other.tail;
+    }
+   }
+   clearTimeout(edit.timer);
+   edit.choice = choice;
+   var modelSave = composerSave || (name === 'agent_id' && window.ovModelPicker?.selectFromInspector?.(modelSelector(),choice.value || 'auto'));
+   publish(name,choice);
+   async function commit() {
+    if (!modelSave && (edit.choice !== choice || edits.get(key) !== edit)) return;
+    try {
+     await (modelSave || save(name,choice.value));
+     if (name==='git_auto_action' && choice.value==='off' && !edits.has(editKey('merge_target_branch')) && !root.querySelector('[data-worktree-branch]')) {
+      publish('merge_target_branch',{value:'',label:'Default branch'});
+     }
+     if (!choice.observed) edit.confirmed = choice;
+    } catch (error) {
+     if (edit.choice !== choice || edits.get(key) !== edit) return;
+     // A remounted composer may still be processing the same rejection.
+     // Keep its unsaved selection intact for retry on Send.
+     if (!choice.observed) publish(name,composerSave ? {...edit.confirmed,detailsOnly:true} : edit.confirmed);
+     if (!error.toastOnly) window.showToast?.(error.message || 'Could not save selection.', 'error');
+     if (!disposed && name === 'tag' && !choice.value && !error.toastOnly) {
+      root.querySelector('[data-tag-remove-error]').textContent = error.message;
+      if (document.activeElement === row) root.querySelector('[data-remove-tag]').focus({preventScroll:true});
+     }
+    } finally {
+     if (edit.choice === choice && edits.get(key) === edit) {
+      edits.delete(key);
+      if (choice.observed) publish(name,edit.confirmed);
+     }
+    }
+   }
+   if (modelSave) commit();
+   else {
+    edit.flush = function() {
+     clearTimeout(edit.timer);
+     edit.flush = null;
+     edit.tail = edit.tail.then(commit);
+    };
+    edit.timer = setTimeout(edit.flush,320);
+   }
+  }
+  on(root, 'click', async function(event) {
    var remove = event.target.closest('[data-remove-tag]');
    if (remove) {
     if (busy) return;
-    busy = true;
-    remove.disabled = true;
-    var errorLabel = root.querySelector('[data-tag-remove-error]');
-    errorLabel.textContent = '';
-    try {
-     if (taskID) await save('tag', '');
-     else updateDraftTag('', 'No tag', '');
-     returnToRow(root.querySelector('#task-tag-picker-trigger') || root.querySelector('[data-detail-property="tag"]'));
-    } catch (error) {
-     if (!error.toastOnly) errorLabel.textContent = error.message;
-     remove.disabled = false;
-     if (document.activeElement === document.body) remove.focus({preventScroll:true});
-    } finally { busy = false; remove.disabled = false; }
+    if (taskID) chooseProperty('tag',{value:'',label:'No tag',badge:''});
+    else updateTagRow('', 'No tag', '');
+    returnToRow(propertyRow('tag'));
     return;
    }
-   if (busy && event.target.closest('[data-detail-property], [data-detail-editor]')) { event.preventDefault(); return; }
+   if (busy && event.target.closest('[data-detail-property], [data-detail-editor], .task-tag-row')) { event.preventDefault(); return; }
    var row = event.target.closest('[data-detail-property]');
-   if (row) {
+   if (!row && !event.target.closest('[data-remove-tag], label[for]')) {
+    var tagRow = event.target.closest('.task-tag-row');
+    if (tagRow) row = tagRow.querySelector('[data-detail-property="tag"]');
+   }
+   if (row && !row.disabled) {
     current = row; field = row.dataset.detailProperty;
     picker.querySelectorAll('[data-options]').forEach(function(group) { group.hidden = group.dataset.options !== field; });
     tagLoading.hidden = field !== 'tag';
@@ -301,40 +555,65 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
     search.placeholder = field === 'tag' ? 'Search tags' : 'Search…';
     search.setAttribute('aria-label', field === 'tag' ? 'Search tags' : 'Search options');
     pickerUI.open(row);
+    if(field==='merge_target_branch') refreshBranches(row);
     if (field === 'tag' && pickerOpen()) refreshTags(row);
     return;
    }
    var editor = event.target.closest('[data-detail-editor]');
    if (!editor) return;
+   // Edits beyond the board preview can leave that preview identical.
+   if (editor.dataset.detailEditor === 'prompt' && promptPreview) {
+    busy = true;
+    try {
+     var snapshot = await window.openVibelyLive.taskSnapshot(root, 'prompt');
+     if (!editor.isConnected) return;
+     editor.dataset.value = snapshot.prompt || '';
+    } catch (error) {
+     if (editor.isConnected) window.showToast?.('Could not load the full prompt. Please try again.', 'error');
+     return;
+    } finally { busy = false; flushMetrics(); }
+   }
    current = editor; field = editor.dataset.detailEditor;
    dialog.querySelector('[data-editor-title]').textContent = field === 'goal' ? 'Goal' : 'Prompt';
-   dialog.querySelector('textarea').value = editor.dataset.value || '';
-   dialog.querySelector('textarea').required = field !== 'goal';
+   var input = dialog.querySelector('textarea');
+   // The goal editor shares this dialog but only prompts support task references.
+   if (field === 'prompt') input.dataset.mentionProject = projectID;
+   else if (input.hasAttribute('data-mention-project')) {
+    input.value = '';
+    window.ovTaskMentions?.sync(input);
+    delete input.dataset.mentionProject;
+   }
+   input.value = !taskID && field==='prompt' ? root.querySelector('#task-message-input').value : editor.dataset.value || '';
+   input.required = field !== 'goal';
+   input.dispatchEvent(new Event('input', {bubbles:true}));
    dialog.querySelectorAll('[data-goal-action]').forEach(function(button) {
     var status = editor.dataset.goalStatus;
     button.hidden = field !== 'goal' || !taskID || !editor.dataset.value || (button.dataset.goalAction === 'pause' && status !== 'active') || (button.dataset.goalAction === 'resume' && status !== 'blocked' && !String(status).toLowerCase().startsWith('paused'));
    });
    dialog.querySelector('[data-editor-error]').textContent = '';
-   dialog.showModal(); dialog.querySelector('textarea').focus();
+   dialog.showModal();
+   if (input.mentionEditor) window.ovTaskMentions.focus(input, input.value.length);
+   else input.focus();
   });
-  picker.addEventListener('click', async function(event) {
+  on(picker, 'click', function(event) {
    var option = event.target.closest('button[data-value], button[data-custom-tag]'); if (!option || busy) return;
    var name = field, value = option.dataset.value;
    var label = option === createTag ? value : option.textContent;
-   busy = true; picker.querySelectorAll('button').forEach(function(button) { button.disabled = true; });
    try {
-    if (taskID) await save(name, value);
-    else if (name === 'tag') updateDraftTag(value, label, option.dataset.badge || tags.dataset.defaultBadge);
+    if (taskID) chooseProperty(name,{value:value,label:label.trim(),badge:option.dataset.badge || tags.dataset.defaultBadge});
+    else if(name==='git_auto_action'||name==='git_auto_trigger'||name==='merge_target_branch') setGit(name,value,label);
+    else if (name === 'tag') updateTagRow(value, label, option.dataset.badge || tags.dataset.defaultBadge);
     else {
      var input = root.querySelector('[data-draft-property="' + name + '"]'); if (input) { input.value = value; if (name === 'destination_project') input.dispatchEvent(new Event('change', {bubbles:true})); }
      current.dataset.value = value;
      var propertyLabel = current.querySelector('[data-property-label]');
      propertyLabel.textContent = label;
     }
-    if (name === 'agent_id') composerModel(value, label);
+    if (disposed) return;
+    if (!taskID && name === 'agent_id') composerModel(value, label);
     hidePicker(); var row = (current && current.isConnected) ? current : (root.querySelector('#tab-details [data-detail-property="' + name + '"]') || root.querySelector('[data-detail-property="' + name + '"]')); returnToRow(row);
-   } catch (error) { if (!error.toastOnly) picker.querySelector('[data-property-error]').textContent = error.message; }
-   finally { busy = false; picker.querySelectorAll('button').forEach(function(button) { button.disabled = false; }); }
+   } catch (error) { if (!disposed && !error.toastOnly) picker.querySelector('[data-property-error]').textContent = error.message; }
+   finally { flushMetrics(); }
   });
   dialog.querySelectorAll('[data-goal-action]').forEach(function(button) {
    button.onclick = async function() {
@@ -342,27 +621,89 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
     busy = true;
     dialog.querySelectorAll('button').forEach(function(control) { control.disabled = true; });
     try { await save('goal', '', button.dataset.goalAction); dialog.close(); }
-    catch (error) { if (!error.toastOnly) dialog.querySelector('[data-editor-error]').textContent = error.message; }
-    finally { busy = false; dialog.querySelectorAll('button').forEach(function(control) { control.disabled = false; }); }
+    catch (error) { if (!disposed && !error.toastOnly) dialog.querySelector('[data-editor-error]').textContent = error.message; }
+    finally { busy = false; flushMetrics(); dialog.querySelectorAll('button').forEach(function(control) { control.disabled = false; }); }
    };
   });
   dialog.querySelector('[data-editor-cancel]').onclick = function() { dialog.close(); };
-  dialog.querySelector('form').addEventListener('submit', async function(event) {
+  on(dialog.querySelector('form'), 'submit', async function(event) {
    event.preventDefault(); if (busy) return; busy = true;
    var button = dialog.querySelector('[type="submit"]'); button.disabled = true;
    try {
     var value = dialog.querySelector('textarea').value;
-    if (taskID) await save(field, value, field === 'goal' && !value.trim() ? 'clear' : '');
-    else { root.querySelector('[data-draft-property="goal"]').value = value; current.dataset.value = value; current.textContent = value ? 'Edit' : '+'; }
+    if (taskID) {
+     if (await save(field, value, field === 'goal' && !value.trim() ? 'clear' : '') === false) return;
+    }
+    else {
+     var draft=field==='prompt'?root.querySelector('#task-message-input'):root.querySelector('[data-draft-property="goal"]');
+     draft.value=value; current.dataset.value=value;
+     if(field==='prompt') window.ovTaskMentions?.sync(draft);
+     draft.dispatchEvent(new Event('input',{bubbles:true}));
+     current.querySelector('[data-property-label]').textContent=value?'View / Edit':field==='prompt'?'Add prompt':'Add goal';
+    }
     dialog.close();
     var trigger = root.querySelector('[data-detail-editor="' + field + '"]'); if (trigger) trigger.focus({preventScroll:true});
-   } catch (error) { if (!error.toastOnly) dialog.querySelector('[data-editor-error]').textContent = error.message; }
-   finally { busy = false; button.disabled = false; }
+   } catch (error) { if (!disposed && !error.toastOnly) dialog.querySelector('[data-editor-error]').textContent = error.message; }
+   finally { busy = false; flushMetrics(); button.disabled = false; }
   });
-  // Do not replace rows underneath an open picker; the following poll reconciles them.
-  root.addEventListener('htmx:beforeSwap', function(event) { if (event.detail.target.id === 'task-detail-metrics' && (pickerOpen() || busy || event.detail.xhr.detailRevision !== revision)) event.preventDefault(); });
-  root.addEventListener('chat-select-change', function(event) {
-   if (!taskID && event.target.id === 'task-thread-form-agent-select') {
+  // A change during a save or picker interaction must survive until the rows are safe to replace.
+  var pendingTask;
+  function flushMetrics() {
+   if (!pendingTask || busy || pickerOpen() || !root.isConnected) return;
+   var metrics = root.querySelector(':is(#task-detail-metrics,[data-workspace-role=task-detail-metrics])');
+   if (!metrics) return;
+   var task = pendingTask;
+   pendingTask = null;
+   function apply(name, value, label, extra) {
+    if (value == null) return;
+    var choice = {value:String(value),label,...extra};
+    var edit = edits.get(editKey(name));
+    if (!edit) return display(name,choice);
+    // Keep the freshest rollback value. Once our change has appeared on the
+    // feed, newer edits from other computers take precedence over a late ack.
+    edit.confirmed = choice;
+    if (choice.value === edit.choice.value || (name === 'agent_id' && edit.choice.value === 'default')) edit.choice.observed = true;
+   }
+   apply('category', task.category, task.category);
+   apply('priority', task.priority, ['', 'Low', 'Normal', 'High', 'Urgent'][task.priority] || 'Normal');
+   var prompt = root.querySelector(':is(#task-prompt-panel,[id^="task-prompt-panel--"]) [data-detail-editor="prompt"]');
+   if (prompt && typeof task.prompt_preview === 'boolean') {
+    promptPreview = task.prompt_preview;
+    // Update the next edit without touching an open dialog's draft.
+    if (!promptPreview) prompt.dataset.value = task.prompt;
+   }
+   if(task.git_auto_action) apply('git_auto_action',task.git_auto_action,{off:'Off',merge:'Auto-merge',create_pr:'Create PR'}[task.git_auto_action]);
+   if(task.git_auto_trigger) apply('git_auto_trigger',task.git_auto_trigger,task.git_auto_trigger==='goal_achieved'?'Goal achieved':'Successful completion');
+   if(typeof task.merge_target_branch==='string') apply('merge_target_branch',task.merge_target_branch,task.merge_target_branch||'Default branch');
+   var model = task.model_id || '';
+   var modelLabel = !model ? 'Auto' : model === 'default' ? 'Default' : task.model || 'Unknown model';
+   apply('agent_id',model,modelLabel,{effort:task.reasoning_effort,tier:task.service_tier});
+   apply('agent_definition_id', task.agent_id || '', task.agent_id ? task.agent || 'Unknown agent' : 'No agent');
+   apply('tag',task.tag_value || task.tag || '', task.tag || 'No tag',{badge:task.tag_class || 'badge-primary'});
+  }
+  var lastPublicationError = root.querySelector('[data-last-publication-error]')?.dataset.lastPublicationError || '';
+  on(root, 'task-inspector-changed', function(event) {
+   var message = event.detail.git_auto_error;
+   if (typeof message === 'string' && message !== lastPublicationError) {
+    lastPublicationError = message;
+    if (message) window.showToast?.(message, 'error');
+   }
+   pendingTask = event.detail;
+   flushMetrics();
+  });
+  on(picker, 'toggle', flushMetrics);
+  if (!picker.showPopover) new MutationObserver(flushMetrics).observe(picker, {attributes:true, attributeFilter:['data-openvibely-picker-open']});
+  on(root, 'chat-select-change', function(event) {
+   if (taskID && event.target === modelSelector() && event.target.hasAttribute('data-remember-task-model')) {
+    // The destination model is a draft until the task moves.
+    if (event.target.form?.dataset.handoffDestination === 'true') return;
+    // Observe the composer's own save without starting another or consuming its Send retry.
+    var pending = event.target._ovModelState?.pending;
+    if (pending && propertyRow('agent_id')) chooseProperty('agent_id', {
+     value:event.detail.value === 'auto' ? '' : event.detail.value,
+     label:event.target.querySelector('.chat-custom-select-label').textContent
+    }, pending);
+   } else if (!taskID && event.target.id === 'task-thread-form-agent-select') {
     var row = root.querySelector('[data-detail-property="agent_id"]'), value = event.detail.value;
     var option = Array.from(picker.querySelectorAll('[data-options="agent_id"] button')).find(function(item) { return item.dataset.value === value; });
     row.dataset.value = option ? value : ''; row.querySelector('[data-property-label]').textContent = option ? option.textContent : 'Auto';
@@ -370,4 +711,39 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
   });
  })();
  </script>
+}
+
+templ taskGitOptions() {
+   <div data-options="git_auto_action">
+    <button type="button" data-value="off" class="ov-menu-option w-full">Off</button>
+    <button type="button" data-value="merge" class="ov-menu-option w-full">Auto-merge</button>
+    <button type="button" data-value="create_pr" class="ov-menu-option w-full">Create PR</button>
+   </div>
+   <div data-options="git_auto_trigger">
+    <button type="button" data-value="completion" class="ov-menu-option w-full">Successful completion</button>
+    <button type="button" data-value="goal_achieved" class="ov-menu-option w-full">Goal achieved</button>
+   </div>
+   <div data-options="merge_target_branch"><button type="button" data-value="" class="ov-menu-option w-full">Default branch</button></div>
+}
+
+templ taskClassificationOptions() {
+   <div data-options="category">
+    for _, category := range models.SelectableCategories {
+     <button type="button" data-value={ string(category) } class="ov-menu-option w-full">{ string(category) }</button>
+    }
+   </div>
+   <div data-options="priority">
+    for i, label := range []string{"Low", "Normal", "High", "Urgent"} {
+     <button type="button" data-value={ fmt.Sprint(i+1) } class="ov-menu-option w-full">{ label }</button>
+    }
+   </div>
+   <div data-tag-loading role="status" aria-label="Loading tags" class="flex justify-center py-2" hidden>
+    <span class="loading loading-spinner loading-sm opacity-50" aria-hidden="true"></span>
+   </div>
+   <div data-options="tag" data-prefer-exact-value data-default-badge={ components.TagBadgeClass(models.TagFeature) }>
+    for _, option := range []struct{ Value, Label string }{{"feature", "Feature"}, {"bug", "Bug"}} {
+     <button type="button" data-value={ option.Value } data-badge={ components.TagBadgeClass(models.TaskTag(option.Value)) } class="ov-menu-option w-full">{ option.Label }</button>
+    }
+
+   </div>
 }

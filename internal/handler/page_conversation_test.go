@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/pageintegration"
 )
@@ -133,10 +134,24 @@ func TestPageConversationQueuedTurnKeepsContextAndIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	h.broadcaster = events.NewBroadcaster()
+	sub, err := h.broadcaster.SubscribeProject(project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.broadcaster.Unsubscribe(sub)
 	_, _, err = h.startPageChatTurn(c, binding, "second", pageChatInput{AllowQueue: true})
 	queued, ok := err.(*pageChatQueued)
 	if !ok {
 		t.Fatalf("expected queued input, got %v", err)
+	}
+	select {
+	case ev := <-sub:
+		if ev.Type != events.TaskThreadInputQueued || ev.PendingInputID != queued.Input.ID || ev.TaskID != first.TaskID || ev.Message != "second" {
+			t.Fatalf("unexpected page queue event: %+v", ev)
+		}
+	default:
+		t.Fatal("missing page queue event")
 	}
 	if _, err = binding.Store.QueuedContext(t.Context(), queued.Input.ID); err != nil {
 		t.Fatal(err)

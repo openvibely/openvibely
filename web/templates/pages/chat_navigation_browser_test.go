@@ -29,17 +29,6 @@ func TestBrowserFunctional_ChatNavigationStateAndActiveStreamInChrome(t *testing
 		t.Fatalf("read pinned HTMX fixture: %v", err)
 	}
 
-	var base bytes.Buffer
-	if err := layout.Base("Chat navigation fixture", nil, "project-browser").Render(context.Background(), &base); err != nil {
-		t.Fatalf("render base navigation script: %v", err)
-	}
-	baseHTML := base.String()
-	navStart := strings.Index(baseHTML, "// One owner for full-page fragment navigation")
-	navEnd := strings.Index(baseHTML[navStart:], "// Scroll position restoration for drop zones")
-	if navStart < 0 || navEnd < 0 {
-		t.Fatal("could not isolate production HTMX navigation helper")
-	}
-	navigationScript := baseHTML[navStart : navStart+navEnd]
 	performanceScripts := `<script src="` + static.URL("chat-input-requests.js") + `"></script><script src="` + static.URL("thread-navigation.js") + `"></script><script src="` + static.URL("chat-virtual-list.js") + `"></script>`
 
 	history := make([]models.Execution, 0, 14)
@@ -268,7 +257,7 @@ html, body, #main-content { height: 100%; margin: 0; }
 				_, _ = w.Write([]byte(fragment))
 				return
 			}
-			doc := `<!doctype html><html><head><meta charset="utf-8"><script src="/htmx-2.0.11.min.js"></script><script>` + navigationScript + `</script><script src="` + static.URL("retry.js") + `"></script><script src="` + static.URL("live-transport.js") + `"></script>` + performanceScripts + style + runner + `</head><body><main id="main-content">` + fragment + `</main></body></html>`
+			doc := `<!doctype html><html><head><meta charset="utf-8"><script src="/htmx-2.0.11.min.js"></script><script src="/static/page-navigation.js"></script><script src="` + static.URL("retry.js") + `"></script><script src="` + static.URL("live-transport.js") + `"></script>` + performanceScripts + style + runner + `</head><body><main id="main-content">` + fragment + `</main></body></html>`
 			_, _ = w.Write([]byte(doc))
 		case "/other":
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -721,7 +710,7 @@ html, body, #main-content { height: 100%; margin: 0; }
 				_, _ = w.Write([]byte(chatFragment))
 				return
 			}
-			doc := `<!doctype html><html lang="en" data-theme="dark" data-openvibely-runtime="` + runtime + `"><head><meta charset="utf-8"><script src="/htmx-2.0.11.min.js"></script><script>` + navigationScript + `</script><script src="` + static.URL("retry.js") + `"></script><script src="` + static.URL("live-transport.js") + `"></script>` + performanceScripts + productionStyle + fixtureStyle + runner + `</head><body><main id="main-content">` + chatFragment + `</main>` + confirmation.String() + `</body></html>`
+			doc := `<!doctype html><html lang="en" data-theme="dark" data-openvibely-runtime="` + runtime + `"><head><meta charset="utf-8"><script src="/htmx-2.0.11.min.js"></script><script src="/static/page-navigation.js"></script><script>` + navigationScript + `</script><script src="` + static.URL("retry.js") + `"></script><script src="` + static.URL("live-transport.js") + `"></script>` + performanceScripts + productionStyle + fixtureStyle + runner + `</head><body><main id="main-content">` + chatFragment + `</main>` + confirmation.String() + `</body></html>`
 			_, _ = w.Write([]byte(doc))
 		case "/other":
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")

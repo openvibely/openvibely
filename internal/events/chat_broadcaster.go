@@ -6,6 +6,7 @@ import "encoding/json"
 type ChatEventType string
 
 const (
+	ChatHistoryCleared ChatEventType = "chat_history_cleared"
 	// ChatNewMessage is sent when a new chat message arrives (from Telegram, web, or API)
 	ChatNewMessage ChatEventType = "chat_new_message"
 	// ChatResponseDone is sent when the AI response is complete
@@ -14,6 +15,8 @@ const (
 	ChatTurnSteered ChatEventType = "chat_turn_steered"
 	// ChatThreadInputApplied is sent when a queued/steering row is consumed by a running turn.
 	ChatThreadInputApplied ChatEventType = "chat_thread_input_applied"
+	// ChatThreadInputEdited updates a pending queued or steering message.
+	ChatThreadInputEdited ChatEventType = "chat_thread_input_edited"
 	// ChatThreadInputCancelled is sent when a pending queued/steering row is cancelled.
 	ChatThreadInputCancelled ChatEventType = "chat_thread_input_cancelled"
 	// ChatUserInputRequested is sent when a runtime tool call is waiting for a Chat-page answer.
@@ -140,3 +143,13 @@ func (b *ChatBroadcaster) SubscriberCount() int {
 
 // Missed signals that this subscriber lost one or more events.
 func (b *ChatBroadcaster) Missed(sub ChatSubscriber) <-chan struct{} { return b.core.Missed(sub) }
+
+func (b *ChatBroadcaster) SubscribeExecutionChanges() (ChatSubscriber, error) {
+	return b.core.subscribeFiltered("", func(ev ChatEvent) bool {
+		return ev.ChangesExecutions()
+	})
+}
+
+func (ev ChatEvent) ChangesExecutions() bool {
+	return ev.Type == ChatNewMessage || ev.Type == ChatResponseDone || ev.Type == ChatHistoryCleared || ev.Type == ChatThreadInputApplied
+}

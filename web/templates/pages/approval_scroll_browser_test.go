@@ -55,8 +55,9 @@ func TestBrowserFunctional_ApprovalLinkKeepsTitlebarVisible(t *testing.T) {
 						b.evaluateAwait(`(async()=>{await window.openVibelyNavigate('/tasks/audit?project_id=project&approval_execution_id=exec#chat-input-request-request');return 'navigated';})()`)
 					}
 					b.waitFor("approval card", `String(!!document.getElementById('chat-input-request-request'))`, "true")
-					result := b.evaluateAwait(`(async()=>{
- await new Promise(r=>setTimeout(r,800));
+					// Card insertion can precede deferred Markdown and transcript layout.
+					b.waitFor("approval transcript hydrated", `String(document.readyState==='complete' && !!document.querySelector('#task-thread-messages:not([data-transcript-hydrating])') && !document.querySelector('#main-content.htmx-settling'))`, "true")
+					result := b.evaluate(`(()=>{
  const card=document.getElementById('chat-input-request-request'),panel=document.getElementById('task-thread-messages');
  const box=card.getBoundingClientRect(),view=panel.getBoundingClientRect();
  if(document.getElementById('desktop-project-titlebar').getBoundingClientRect().top!==0||document.body.scrollTop||document.documentElement.scrollTop) return 'titlebar displaced';

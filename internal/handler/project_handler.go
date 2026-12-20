@@ -651,7 +651,8 @@ func render(c echo.Context, status int, component templ.Component) error {
 	if s := cardcursor.From(c.Request().Context()); s != nil && s.Err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, s.Err.Error())
 	}
-	ctx := c.Request().Context()
+	ctx := taskPaneContext(c)
+	ctx = templateui.WithChatScripts(ctx, c.Request().Header, isHTMX(c))
 	if h, ok := c.Get("handler").(*Handler); ok {
 		ctx = templateui.WithMessageAuthors(ctx, h.authEnabled())
 		if h.localBackend != nil {
@@ -661,8 +662,11 @@ func render(c echo.Context, status int, component templ.Component) error {
 
 		var servers []layout.RemoteServer
 		workspace := layout.WorkspaceProjectID(ctx, c.QueryParam("project_id"))
-		if !isHTMX(c) || models.IsAggregateProject(workspace) {
+		if !isHTMX(c) || models.IsAggregateProject(workspace) || c.Path() == "/tasks/new" {
 			servers = h.remoteServerGroups(ctx)
+		}
+		if c.Path() == "/tasks/new" {
+			ctx = layout.WithRemoteServers(ctx, servers)
 		}
 		if workspace == models.AllProjectsID {
 			projects, err := h.projectSvc.ListSelectorOptions(ctx)

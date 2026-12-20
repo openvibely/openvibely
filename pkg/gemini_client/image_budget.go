@@ -2,13 +2,13 @@ package geminiclient
 
 import (
 	"encoding/base64"
-	"github.com/openvibely/openvibely/internal/llm/requestjson"
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
 	"strings"
 
+	"github.com/openvibely/openvibely/internal/llm/requestjson"
 	"github.com/openvibely/openvibely/internal/llm/tokenestimate"
 	_ "golang.org/x/image/webp"
 )
@@ -22,20 +22,31 @@ func EstimateContentsTokens(contents []Content) (int, error) {
 		values = make([]any, len(contents))
 	}
 	for i, c := range contents {
-		values[i] = contentValue(c)
+		values[i] = contentValueForSizing(c, true)
 	}
 	size, err := requestjson.Size(values)
 	if err != nil {
 		return 0, err
 	}
-	return estimateContentTokens(size, contents), nil
+	return estimateContentTokensWithImageData(size, contents, false), nil
 }
 
+func isInlineImage(inline *InlineData) bool {
+	return inline != nil && strings.HasPrefix(strings.ToLower(inline.MimeType), "image/")
+}
+
+// estimateContentTokens starts with a full request size, including image data.
 func estimateContentTokens(textBytes int, contents []Content) int {
+	return estimateContentTokensWithImageData(textBytes, contents, true)
+}
+
+func estimateContentTokensWithImageData(textBytes int, contents []Content, includesImageData bool) int {
 	mediaTokens := 0
 	addMedia := func(inline *InlineData, file *FileData) {
-		if inline != nil && strings.HasPrefix(strings.ToLower(inline.MimeType), "image/") {
-			textBytes -= requestjson.StringSize(inline.Data) - 2
+		if isInlineImage(inline) {
+			if includesImageData {
+				textBytes -= requestjson.StringSize(inline.Data) - 2
+			}
 			mediaTokens += estimateInlineImageTokens(inline.Data)
 		}
 		if file != nil && (file.MimeType == "" || strings.HasPrefix(strings.ToLower(file.MimeType), "image/")) {

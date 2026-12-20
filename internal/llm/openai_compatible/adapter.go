@@ -71,6 +71,7 @@ func (a *Adapter) Call(ctx context.Context, req llmcontracts.AgentRequest, workD
 		ctx = context.WithValue(ctx, conversationRecorderKey{}, recorder)
 	}
 
+	req.Ctx = ctx
 	switch req.Operation {
 	case llmcontracts.OperationDirect:
 		output, usage, err := a.callDirect(ctx, req, workDir)
@@ -302,6 +303,7 @@ func (a *Adapter) ensureFreshOAuth(ctx context.Context, agent models.LLMConfig, 
 				return customTokenSet(agent), nil
 			}
 			if agent.OAuthRefreshToken == "" {
+				applog.Infof("[provider-oauth] refresh unavailable config=%s connection=%s revision=%d reason=missing_refresh_token", agent.ID, agent.OAuthConnectionID, agent.OAuthConfigRevision)
 				if agent.OAuthAccessToken == "" {
 					return llmcustomauth.TokenSet{}, fmt.Errorf("custom OAuth model %q is not connected", agent.Name)
 				}
@@ -312,9 +314,7 @@ func (a *Adapter) ensureFreshOAuth(ctx context.Context, agent models.LLMConfig, 
 				return llmcustomauth.TokenSet{}, parseErr
 			}
 			refreshClient := llmcustomauth.NewHTTPClient(httpclient.OAuthTimeout, cfg.AllowPrivateEndpoints)
-			refreshed, refreshErr := llmcustomauth.Refresh(ctx, refreshClient, cfg, agent.OAuthRefreshToken, llmcustomauth.RefreshOptions{
-				ClientID: agent.OAuthClientID, ClientSecret: agent.OAuthClientSecret,
-			})
+			refreshed, refreshErr := llmcustomauth.RefreshForConfig(ctx, refreshClient, cfg, agent, "inference")
 			if refreshErr != nil {
 				return llmcustomauth.TokenSet{}, llmcustomauth.PersistRefreshFailure(ctx, a.configRepo, agent, refreshErr)
 			}
@@ -325,6 +325,7 @@ func (a *Adapter) ensureFreshOAuth(ctx context.Context, agent models.LLMConfig, 
 			} else {
 				updated, persistErr = a.configRepo.UpdateCustomOAuthTokensIfRevision(ctx, agent.ID, agent.OAuthConfigRevision, refreshed.AccessToken, refreshed.RefreshToken, refreshed.ExpiresAt)
 			}
+			applog.Infof("[provider-oauth] persist refresh source=inference config=%s connection=%s revision=%d applied=%t persistence_failed=%t", agent.ID, agent.OAuthConnectionID, agent.OAuthConfigRevision, updated, persistErr != nil)
 			if persistErr != nil {
 				return llmcustomauth.TokenSet{}, persistErr
 			}
@@ -395,7 +396,7 @@ func (a *Adapter) callDirect(ctx context.Context, req llmcontracts.AgentRequest,
 		// coding-agent framing it has no use for.
 		systemPrompt = req.ProjectInstructions
 	default:
-		systemPrompt = llmprompt.BuildAgentSystemPrompt(req.ProjectInstructions, effectiveWorkDir(workDir))
+		systemPrompt = llmprompt.BuildCompatibleAgentSystemPromptWithTools(req.Agent.Model, req.ProjectInstructions, PromptToolNames(req), effectiveWorkDir(workDir))
 	}
 	if preserved, ok := llmcontracts.SummarySystemPromptFromContext(ctx); ok {
 		systemPrompt = preserved
@@ -470,7 +471,7 @@ func (a *Adapter) callTaskStreaming(ctx context.Context, req llmcontracts.AgentR
 		ContextWindow:            contextWindow,
 		MaxOutputTokens:          maxOutput,
 		Temperature:              compatibleTemperature(req.Agent),
-		System:                   llmprompt.BuildAgentSystemPrompt(req.ProjectInstructions, effectiveWorkDir(workDir)) + llmprompt.BuildTaskStatusInstructions(),
+		System:                   llmprompt.BuildCompatibleAgentSystemPromptWithTools(req.Agent.Model, req.ProjectInstructions, PromptToolNames(req), effectiveWorkDir(workDir)) + llmprompt.BuildTaskStatusInstructions(),
 		WorkDir:                  effectiveWorkDir(workDir),
 		OmitExecutionEnvironment: req.RawDirectPrompt || req.LifecycleHookCall,
 		DisableTools:             req.DisableTools,
@@ -515,7 +516,7 @@ func (a *Adapter) callChatStreaming(ctx context.Context, req llmcontracts.AgentR
 	}
 	client.SetPreparedCompletionsHistory(history[0])
 	rt := llmcontracts.RuntimeToolsFromContext(ctx)
-	systemPrompt := llmprompt.BuildChatSystemPrompt(req.Followup, req.ChatMode, req.ChatSystemContext, false)
+	systemPrompt := llmprompt.BuildCompatibleChatSystemPrompt(req.Agent.Model, req.Followup, req.ChatMode, req.ChatSystemContext, false, PromptToolNames(req)...)
 	if req.ChatMode == models.ChatModeOrchestrate && !req.Followup {
 		systemPrompt = llmprompt.ApplyChatActionToolMode(systemPrompt, rt.DefinitionNames())
 	}

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/httpretry"
 	customauth "github.com/openvibely/openvibely/internal/llm/customauth"
 	"github.com/openvibely/openvibely/internal/models"
 	gemini "github.com/openvibely/openvibely/pkg/gemini_client"
@@ -21,7 +22,9 @@ import (
 
 // These protocol versions are maintained with the integration, not fetched
 // from releases at runtime: a new client version can advertise new protocols.
-const CodexClientVersion = "0.174.0"
+// GPT-6.3 Astra discovery requires Codex 0.177.1 or later:
+// https://help.openai.com/en/articles/11165333-chatgpt-enterprise-and-edu-models-and-limits
+const CodexClientVersion = "0.177.1"
 const AnthropicVersion = "2023-06-01"
 const maxResponseBytes = 16 << 20
 const maxPages = 50
@@ -35,7 +38,6 @@ type Client struct {
 }
 
 func (c Client) request(ctx context.Context, method, endpoint string, headers http.Header, payload any, target any) error {
-	var body io.Reader
 	var exactBody []byte
 	if payload != nil {
 		raw, err := json.Marshal(payload)
@@ -43,28 +45,39 @@ func (c Client) request(ctx context.Context, method, endpoint string, headers ht
 			return err
 		}
 		exactBody = raw
-		body = bytes.NewReader(raw)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
-	if err != nil {
-		return fmt.Errorf("invalid discovery endpoint")
-	}
-	req.Header = headers.Clone()
-	req.Header.Set("Accept", "application/json")
-	if payload != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if c.prepare != nil {
-		if err := c.prepare(req, exactBody); err != nil {
-			return fmt.Errorf("invalid custom discovery authentication")
-		}
 	}
 	client := http.Client{Timeout: 25 * time.Second}
 	if c.HTTP != nil {
 		client = *c.HTTP
 	}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := client.Do(req)
+	// Gemini's fetchAvailableModels is a read-only lookup despite using POST.
+	policy := httpretry.DefaultPolicy()
+	policy.AllowReplay = method == http.MethodPost && strings.HasSuffix(endpoint, ":fetchAvailableModels")
+	var buildErr error
+	resp, err := httpretry.Do(ctx, &client, func() (*http.Request, error) {
+		// Rebuild the body and timestamped custom signatures for each attempt.
+		req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(exactBody))
+		if err != nil {
+			buildErr = fmt.Errorf("invalid discovery endpoint")
+			return nil, buildErr
+		}
+		req.Header = headers.Clone()
+		req.Header.Set("Accept", "application/json")
+		if payload != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if c.prepare != nil {
+			if err := c.prepare(req, exactBody); err != nil {
+				buildErr = fmt.Errorf("invalid custom discovery authentication")
+				return nil, buildErr
+			}
+		}
+		return req, nil
+	}, policy)
+	if buildErr != nil {
+		return buildErr
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -157,7 +170,7 @@ func (c Client) Fetch(ctx context.Context, cfg models.LLMConfig) ([]models.Disco
 		if cfg.APIKey != "" {
 			headers.Set("Authorization", "Bearer "+cfg.APIKey)
 		}
-		base := strings.TrimRight(cfg.OllamaBaseURL, "/")
+		base := strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(cfg.OllamaBaseURL), "/"), "/v1")
 		if base == "" {
 			base = "http://localhost:11434"
 		}
@@ -168,12 +181,40 @@ func (c Client) Fetch(ctx context.Context, cfg models.LLMConfig) ([]models.Disco
 			} `json:"models"`
 		}
 		err = c.request(ctx, http.MethodGet, base+"/api/tags", headers, nil, &data)
+		if err != nil {
+			break
+		}
+		// Only an allocated server window is a usable request limit. A model's
+		// theoretical capacity from /api/show need not be allocated by Ollama.
+		var active struct {
+			Models []struct {
+				Name          string `json:"name"`
+				Model         string `json:"model"`
+				ContextLength int    `json:"context_length"`
+			} `json:"models"`
+		}
+		windows := map[string]int{}
+		if activeErr := c.request(ctx, http.MethodGet, base+"/api/ps", headers, nil, &active); activeErr != nil {
+			return nil, fmt.Errorf("Ollama context discovery failed: %w", activeErr)
+		}
+		for _, m := range active.Models {
+			if m.ContextLength > 0 {
+				for _, name := range []string{m.Name, m.Model} {
+					if name != "" {
+						windows[canonicalOllamaModel(name)] = m.ContextLength
+					}
+				}
+			}
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		for _, m := range data.Models {
 			id := m.Model
 			if id == "" {
 				id = m.Name
 			}
-			result = append(result, models.DiscoveredModel{ID: id, Name: m.Name, Visible: true})
+			result = append(result, models.DiscoveredModel{ID: id, Name: m.Name, Visible: true, ContextWindow: windows[canonicalOllamaModel(id)]})
 		}
 	case models.ProviderOpenAICompatible:
 		var extra map[string]string
@@ -258,6 +299,14 @@ func (c Client) Fetch(ctx context.Context, cfg models.LLMConfig) ([]models.Disco
 		sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	}
 	return out, nil
+}
+
+func canonicalOllamaModel(name string) string {
+	name = strings.TrimSpace(name)
+	if name != "" && !strings.Contains(name[strings.LastIndex(name, "/")+1:], ":") {
+		name += ":latest"
+	}
+	return name
 }
 
 func boolPtr(v bool) *bool { return &v }

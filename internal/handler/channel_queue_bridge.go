@@ -7,6 +7,19 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 )
 
+// A completion can drain the queue while a chat message is still being saved.
+// Only the normal queue dispatcher may claim it, including on a concurrent drain.
+func (h *Handler) promoteChatIfIdleAfterInsert(ctx context.Context, input *models.ThreadInput) {
+	active, err := h.execRepo.FindLatestActiveChatExecution(ctx, input.ProjectID)
+	if err != nil {
+		applog.Infof("[handler] rechecking chat after queue insert input=%s: %v", input.ID, err)
+		return
+	}
+	if active == nil {
+		h.goStartNextQueuedTurnAfter(streamingResponseParams{ProjectID: input.ProjectID, PrincipalID: principalIDFromContext(ctx)}, "")
+	}
+}
+
 // PromoteQueuedChatInput starts the next pending queued chat input for a project
 // if no chat response is currently running. Channel services call this after
 // completing their own chat-origin runs so channel/web/API follow-ups queued

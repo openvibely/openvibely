@@ -253,7 +253,7 @@ func (h *Handler) ChatSend(c echo.Context) error {
 		return err
 	}
 	if q := out.Queued; q != nil {
-		return render(c, http.StatusOK, components.ChatQueuedInputRowOOB(q.ID, out.Message, "/chat/queued/"+q.ID+"/steer", q.AttachmentSessionID != "", q.AuthorName))
+		return render(c, http.StatusOK, components.ChatQueuedInputRowOOB(q.ID, out.Message, components.ChatQueuedSteerEndpoint(*q), q.AttachmentSessionID != "", q.RunExecutionID, q.AuthorName))
 	}
 	return render(c, http.StatusOK, templ.Join(components.ChatFollowupResponse(out.Message, out.Execution.ID, "chat-messages", "", false, out.Attachments, projectID, *out.Execution), components.ChatComposerActionButtonOOB("chat-form-primary-action", "/chat/stop?project_id="+projectID, true, out.Execution.ID)))
 }
@@ -282,6 +282,10 @@ var actChatSend = defineAction("chat.send", func(h *Handler, ctx context.Context
 		return threadSendResult{}, echo.NewHTTPError(http.StatusBadRequest, "message is required")
 	}
 
+	message, mentionErr := h.canonicalTaskMentions(ctx, a.ProjectID, message)
+	if mentionErr != nil {
+		return threadSendResult{}, mentionErr
+	}
 	applog.Infof("[handler] ChatSend message=%q agent_id=%s chat_mode=%s", message, agentID, chatMode)
 
 	if err := h.requireModels(ctx); err != nil {
@@ -310,14 +314,15 @@ var actChatSend = defineAction("chat.send", func(h *Handler, ctx context.Context
 		return threadSendResult{}, echo.NewHTTPError(http.StatusInternalServerError, "failed to check chat queue")
 	}
 
-	if activeChatExec != nil {
+	queue := func(activeID string) (threadSendResult, error) {
 		if h.threadInputRepo == nil {
 			return threadSendResult{}, echo.NewHTTPError(http.StatusInternalServerError, "chat input queue is unavailable")
 		}
 		queued := &models.ThreadInput{
+			BindActiveTurn:      true,
 			Scope:               models.ThreadInputScopeChat,
 			ProjectID:           projectID,
-			RunExecutionID:      activeChatExec.ID,
+			RunExecutionID:      activeID,
 			AgentConfigID:       agent.ID,
 			ReasoningEffort:     agent.ReasoningEffort,
 			ServiceTier:         agent.EffectiveServiceTier(),
@@ -346,7 +351,11 @@ var actChatSend = defineAction("chat.send", func(h *Handler, ctx context.Context
 				HasAttachments: queued.AttachmentSessionID != "",
 			})
 		}
+		h.promoteChatIfIdleAfterInsert(ctx, queued)
 		return threadSendResult{Queued: queued, Message: message}, nil
+	}
+	if activeChatExec != nil {
+		return queue(activeChatExec.ID)
 	}
 	// Create a task record for the chat message (required for execution tracking)
 	selectedAgentID := agent.ID
@@ -389,11 +398,15 @@ var actChatSend = defineAction("chat.send", func(h *Handler, ctx context.Context
 		Status:        execStatus,
 		PromptSent:    message,
 	}
-	if err := h.execRepo.Create(ctx, exec); err != nil {
-		applog.Infof("[handler] ChatSend error creating execution: %v", err)
-		if delErr := h.taskRepo.Delete(ctx, task.ID); delErr != nil {
+	if err := h.execRepo.Create(persistence.WithChatAdmission(ctx, projectID), exec); err != nil {
+		if delErr := h.taskRepo.Delete(context.WithoutCancel(ctx), task.ID); delErr != nil {
 			applog.Infof("[handler] ChatSend error cleaning up chat task=%s after execution create failure: %v", task.ID, delErr)
 		}
+		var busy *persistence.ChatBusyError
+		if errors.As(err, &busy) {
+			return queue(busy.ActiveID)
+		}
+		applog.Infof("[handler] ChatSend error creating execution: %v", err)
 		if cleanupErr := h.cleanupUnpublishedPendingAttachmentSession(ctx, sessionID); cleanupErr != nil {
 			applog.Infof("[handler] ChatSend error cleaning unpublished attachment session %s after execution create failure: %v", sessionID, cleanupErr)
 		}
@@ -544,6 +557,14 @@ func (h *Handler) ChatSteer(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	if c.Get("liveUI") == true && !input.Published {
+		// Older owners can accept steering without publishing a live event.
+		c.Response().Header().Set("X-OpenVibely-Queue-Resync", "1")
+		return c.NoContent(http.StatusNoContent)
+	}
+	if input.Published && c.Request().Header.Get("X-OpenVibely-Live-Save") == "chat" {
+		return c.NoContent(http.StatusNoContent)
+	}
 	return render(c, http.StatusOK, components.ChatSteeringInputRow(input.ID, input.Content, input.AttachmentSessionID != "", input.AuthorName))
 }
 
@@ -555,9 +576,29 @@ type chatSteerArgs struct {
 	SessionID      string
 }
 
+// Keep the input fields flat for peers using the original chat.steer response.
+type chatSteerResult struct {
+	models.ThreadInput
+	Published bool `json:"published,omitempty"`
+}
+
+func (h *Handler) publishChatSteering(input *models.ThreadInput, source string) *chatSteerResult {
+	published := h.publishChatEvent(events.ChatEvent{
+		Type:           events.ChatTurnSteered,
+		ProjectID:      input.ProjectID,
+		ExecID:         input.ID, // Older clients identify the pending row by exec_id.
+		PendingInputID: input.ID,
+		Message:        input.Content,
+		Source:         source,
+		Steering:       true,
+		HasAttachments: input.AttachmentSessionID != "",
+	})
+	return &chatSteerResult{ThreadInput: *input, Published: published}
+}
+
 var actChatSteer = defineAction("chat.steer", func(h *Handler, ctx context.Context, a chatSteerArgs) (string, authz.Permission, error) {
 	return editProject(h, ctx, a.ProjectID)
-}, func(h *Handler, ctx context.Context, a chatSteerArgs) (*models.ThreadInput, error) {
+}, func(h *Handler, ctx context.Context, a chatSteerArgs) (*chatSteerResult, error) {
 	message := strings.TrimSpace(a.Message)
 	chatMode := models.NormalizeChatMode(a.ChatMode)
 	if message == "" {
@@ -567,6 +608,10 @@ var actChatSteer = defineAction("chat.steer", func(h *Handler, ctx context.Conte
 		return nil, echo.NewHTTPError(http.StatusInternalServerError, "chat input queue is unavailable")
 	}
 	projectID := a.ProjectID
+	message, mentionErr := h.canonicalTaskMentions(ctx, projectID, message)
+	if mentionErr != nil {
+		return nil, mentionErr
+	}
 	active, err := h.execRepo.FindLatestActiveChatExecution(ctx, projectID)
 	if err != nil {
 		applog.Infof("[handler] ChatSteer active execution check failed project=%s: %v", projectID, err)
@@ -604,18 +649,7 @@ var actChatSteer = defineAction("chat.steer", func(h *Handler, ctx context.Conte
 		}
 		return nil, echo.NewHTTPError(http.StatusInternalServerError, "failed to save steering input")
 	}
-	if h.chatBroadcaster != nil {
-		h.publishChatEvent(events.ChatEvent{
-			Type:           events.ChatTurnSteered,
-			ProjectID:      projectID,
-			ExecID:         input.ID,
-			Message:        message,
-			Source:         "web",
-			Steering:       true,
-			HasAttachments: input.AttachmentSessionID != "",
-		})
-	}
-	return input, nil
+	return h.publishChatSteering(input, "web"), nil
 })
 
 // ChatPendingInputs returns the current pending-inputs composer fragment for the project.
@@ -633,9 +667,7 @@ func (h *Handler) ChatPendingInputs(c echo.Context) error {
 			pendingInputs = inputs
 		}
 	}
-	return render(c, http.StatusOK, components.ChatComposerQueuedInputRows(pendingInputs, func(input models.ThreadInput) string {
-		return "/chat/queued/" + input.ID + "/steer"
-	}))
+	return render(c, http.StatusOK, components.ChatComposerQueuedInputRows(pendingInputs, components.ChatQueuedSteerEndpoint))
 }
 
 // isImageFile checks if a filename has a common image extension supported by Anthropic's API
@@ -818,6 +850,10 @@ func (h *Handler) stageMessageAttachmentsForDelivery(ctx context.Context, sessio
 	}
 
 	usedNames := make(map[string]bool)
+	names, err := apiChatPendingNames(pendingDir)
+	if err != nil {
+		return "", nil, nil, nil, err
+	}
 	var contextFiles []chatAttachmentModelContextFile
 	var chatAttachments []models.ChatAttachment
 	var staged []attachmentPublication
@@ -852,7 +888,7 @@ func (h *Handler) stageMessageAttachmentsForDelivery(ctx context.Context, sessio
 		}
 		mediaType := mediaTypeFromExtension(file.Name())
 		attachment := &models.ChatAttachment{
-			ExecutionID: execID, FileName: file.Name(), FilePath: destPath,
+			ExecutionID: execID, FileName: pendingAttachmentDisplayName(names, file.Name()), FilePath: destPath,
 			MediaType: mediaType, FileSize: info.Size(),
 		}
 		if err := createMetadata(ctx, attachment); err != nil {
@@ -864,7 +900,7 @@ func (h *Handler) stageMessageAttachmentsForDelivery(ctx context.Context, sessio
 		chatAttachments = append(chatAttachments, *attachment)
 
 		contextFiles = append(contextFiles, chatAttachmentModelContextFile{
-			FileName:  file.Name(),
+			FileName:  pendingAttachmentDisplayName(names, file.Name()),
 			FilePath:  destPath,
 			MediaType: mediaType,
 			FileSize:  info.Size(),
@@ -898,6 +934,10 @@ func (h *Handler) previewPendingAttachments(sessionID string) (string, []models.
 	if err != nil {
 		return "", nil, fmt.Errorf("reading pending directory: %w", err)
 	}
+	names, err := apiChatPendingNames(pendingDir)
+	if err != nil {
+		return "", nil, err
+	}
 	var contextFiles []chatAttachmentModelContextFile
 	for _, file := range files {
 		if file.IsDir() {
@@ -909,7 +949,7 @@ func (h *Handler) previewPendingAttachments(sessionID string) (string, []models.
 			return "", nil, fmt.Errorf("getting file info %s: %w", file.Name(), err)
 		}
 		contextFiles = append(contextFiles, chatAttachmentModelContextFile{
-			FileName:  file.Name(),
+			FileName:  pendingAttachmentDisplayName(names, file.Name()),
 			FilePath:  path,
 			MediaType: mediaTypeFromExtension(file.Name()),
 			FileSize:  info.Size(),
@@ -924,6 +964,10 @@ func (h *Handler) ClearChat(c echo.Context) error {
 
 	if _, err := actClearChat(h, h.actionCtx(c), projectID); err != nil {
 		return err
+	}
+
+	if h.chatBroadcaster != nil && c.Request().Header.Get("X-OpenVibely-Live-Save") == "chat" {
+		return c.NoContent(http.StatusNoContent)
 	}
 
 	// Return updated chat content
@@ -1209,6 +1253,14 @@ var actClearChat = defineAction("chat.clear", editProject, func(h *Handler, ctx 
 	if err != nil {
 		applog.Infof("[handler] ClearChat error: %v", err)
 		return struct{}{}, err
+	}
+	if h.chatBroadcaster != nil {
+		event := events.ChatEvent{Type: events.ChatHistoryCleared, ProjectID: projectID}
+		if projectID == models.AllProjectsID {
+			// The deleted resources can no longer be used to look up their owner.
+			event.AudienceUserID = principalUserID(ctx)
+		}
+		h.chatBroadcaster.Publish(event)
 	}
 	applog.Infof("[handler] ClearChat deleted %d chat tasks", count)
 
