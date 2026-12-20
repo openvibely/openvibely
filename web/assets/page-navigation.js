@@ -198,11 +198,14 @@
         let redirectLocation = null;
         source.addEventListener('htmx:sendAbort', function() { navigationAborted = true; });
         let workspaceUnavailable = false;
+        const ownsRecovery = restoreWorkspace || options?.captureLocation || options?.preserveOnError;
         // Restoring a tab must not strand the whole workspace on a
         // sleeping/deleted server's last-opened item. Stop HTMX before
         // it swaps a waiting page or follows the reconnect redirect.
         source.addEventListener('htmx:beforeOnLoad', function(event) {
             const xhr = event.detail.xhr;
+            // Keep a visible thread on transport and server failures, but replace it on denied or deleted content.
+            if (options?.refreshVisibleThread && xhr.status < 500) xhr._ovOwnsRecovery = ownsRecovery;
             // HTMX otherwise follows HX-Location outside this request's promise.
             if (options?.captureLocation && xhr.status === 200) {
                 redirectLocation = xhr.getResponseHeader('HX-Location');
@@ -225,7 +228,7 @@
         }
         source.addEventListener('htmx:beforeRequest', function(event) {
             navigationXHR = event.detail.xhr;
-            navigationXHR._ovOwnsRecovery = restoreWorkspace || options?.captureLocation || options?.preserveOnError;
+            navigationXHR._ovOwnsRecovery = ownsRecovery || options?.refreshVisibleThread;
             if (signal?.aborted) event.preventDefault();
         });
         signal?.addEventListener('abort', cancelNavigation, {once: true});
