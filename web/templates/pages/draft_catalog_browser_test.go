@@ -197,7 +197,7 @@ func TestBrowserFunctional_DraftCatalogReconnect(t *testing.T) {
 					b.waitFor("attachment restored after reopening", `String(!!document.querySelector('#shared-chat-form[data-attachment-state-key="openvibely-page-attachments-shared-chat-__repo_1234567890abcdef"] [data-pending-attachment-filename="screenshot.png"]'))`, "true")
 				}
 				if !chat {
-					b.waitFor("details updated", `String(!document.querySelector('[data-detail-property="destination_project"]').hidden && document.querySelector('[data-detail-property="destination_project"] span').textContent==='Server:')`, "true")
+					b.waitFor("details updated", `String(!document.querySelector('[data-detail-property="destination_project"]').hidden && document.querySelector('[data-detail-property="destination_project"] span').textContent==='Server')`, "true")
 				}
 			})
 		})
