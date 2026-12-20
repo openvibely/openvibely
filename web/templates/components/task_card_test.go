@@ -362,7 +362,7 @@ func TestTaskCardDefersMergeSubmenusUntilMenuOpen(t *testing.T) {
 		`data-task-card-merge-options-url="/tasks/merge-card-task/card/merge-options?project_id=project-1"`,
 		`role="status"`,
 		`w-52`,
-		`>Local</span>`,
+		`>Local merge</span>`,
 		`>GitHub</span>`,
 	} {
 		if !strings.Contains(body, want) {
