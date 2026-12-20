@@ -40,9 +40,10 @@ func testTaskShortcuts(t *testing.T, threadDelay time.Duration) {
 		case r.URL.Path == "/tasks/new":
 			component = NewTask([]models.Project{project}, &project, nil, nil)
 		case r.URL.Path == "/tasks/sidebar":
+			// Ownerless rows use the full-page navigation and thread cache exercised below.
 			component = layout.TaskListPanelContent(project.ID, []layout.TaskListGroup{
-				{Label: "Active", Tasks: []models.Task{{ID: "c", ProjectID: project.ID, Title: "C"}, {ID: "a", ProjectID: project.ID, Title: "A"}}},
-				{Label: "Completed", Tasks: []models.Task{{ID: "b", ProjectID: project.ID, Title: "B"}}},
+				{Label: "Active", Tasks: []models.Task{{ID: "c", Title: "C"}, {ID: "a", Title: "A"}}},
+				{Label: "Completed", Tasks: []models.Task{{ID: "b", Title: "B"}}},
 			})
 		case r.URL.Path == "/breadcrumb-selectors/tasks":
 			lists.Add(1)
