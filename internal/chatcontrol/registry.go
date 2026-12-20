@@ -502,7 +502,7 @@ var createSwarmTaskParams = &toolschema.Schema{
 		},
 		"worker_isolation": {
 			Type: "string",
-			Enum: []any{"worktree", "read_only", "shared"},
+			Enum: []any{"worktree", "read_only"},
 		},
 		"reviewer_enabled": {
 			Type:        "boolean",

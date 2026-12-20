@@ -605,7 +605,7 @@ func isSwarmTaskForm(c echo.Context) bool {
 
 func taskRequiredFieldHTTPError(err error) *echo.HTTPError {
 	switch {
-	case errors.Is(err, models.ErrInvalidTaskTag):
+	case errors.Is(err, models.ErrInvalidTaskTag), errors.Is(err, models.ErrInvalidWorkerIsolation):
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	case errors.Is(err, service.ErrTaskTitleRequired):
 		return echo.NewHTTPError(http.StatusBadRequest, "Task title is required")

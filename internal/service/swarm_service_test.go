@@ -228,6 +228,16 @@ func TestAttachSwarmChildrenPreservesPreviouslyAttachedChildren(t *testing.T) {
 	}
 }
 
+func TestSwarmPlannerWorkerIsolation(t *testing.T) {
+	output := PlannerOutput{Workers: []PlannerWorker{{Title: "Review", Prompt: "Review changes", WorkerKind: "review", Ownership: []string{"."}}}}
+	cfg := models.SwarmConfig{DefaultWorkerIsolation: "worktree"}
+	require.NoError(t, validatePlannerOutput(output, cfg))
+	output.Workers[0].Isolation = "read_only"
+	require.NoError(t, validatePlannerOutput(output, cfg))
+	output.Workers[0].Isolation = "shared"
+	require.ErrorIs(t, validatePlannerOutput(output, cfg), models.ErrInvalidWorkerIsolation)
+}
+
 func TestSwarmServiceCreateAndApplyPlannerOutput(t *testing.T) {
 	env := teststores.New(t)
 	repo := env.Tasks

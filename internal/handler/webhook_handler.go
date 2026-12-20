@@ -675,10 +675,8 @@ func applyWebhookEndpointForm(w *models.WebhookEndpoint, form webhookEndpointFor
 		if sw.MaxWorkers < 1 || sw.MaxWorkers > 8 {
 			return statusErr(http.StatusBadRequest, "Workers must be between 1 and 8.")
 		}
-		switch sw.WorkerIsolation {
-		case "worktree", "shared", "read_only":
-		default:
-			return statusErr(http.StatusBadRequest, "Invalid worker isolation.")
+		if err := models.ValidateWorkerIsolation(sw.WorkerIsolation); err != nil {
+			return statusErr(http.StatusBadRequest, err.Error())
 		}
 		if !sw.MergerEnabled && git.HasGitAutomation() {
 			return statusErr(http.StatusBadRequest, models.ErrGitRequiresMerger.Error())

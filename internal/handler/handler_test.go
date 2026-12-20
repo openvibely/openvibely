@@ -1764,6 +1764,20 @@ func TestHandler_CreateTask_PersistsValidPriorities(t *testing.T) {
 	}
 }
 
+func TestHandler_CreateTask_RejectsSharedSwarmIsolation(t *testing.T) {
+	h, e, _ := setupTestHandler(t)
+	project := createProject(t, h, "Swarm isolation")
+	form := url.Values{
+		"title": {"Invalid worker isolation"}, "prompt": {"Plan this later"}, "category": {"backlog"},
+		"swarm_mode": {"on"}, "swarm_worker_isolation": {"shared"},
+	}
+	rec := postForm(e, "/tasks?project_id="+project.ID, form)
+	assertCode(t, rec, http.StatusBadRequest)
+	tasks, err := h.taskRepo.ListByProject(t.Context(), project.ID, "")
+	require.NoError(t, err)
+	require.Empty(t, tasks)
+}
+
 func TestHandler_CreateTask_BacklogSwarmDefersPlanner(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	ctx := context.Background()
