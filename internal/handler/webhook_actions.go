@@ -27,6 +27,9 @@ func ownWebhookMutation(h *Handler, ctx context.Context, a webhookMutationArgs) 
 
 var actWebhookCreate = defineAction("webhook.create", ownWebhookMutation, func(h *Handler, ctx context.Context, a webhookMutationArgs) (*models.WebhookEndpoint, error) {
 	projectID, form := a.ProjectID, a.Form
+	if err := h.validateWebhookModel(ctx, form.TaskDefaults.AgentID); err != nil {
+		return nil, err
+	}
 	if err := h.validateWebhookAgentIDs(ctx, projectID, form.AgentIDs); err != nil {
 		return nil, statusErr(http.StatusBadRequest, "invalid webhook agent assignment")
 	}
@@ -63,6 +66,9 @@ var actWebhookUpdate = defineAction("webhook.update", ownWebhookMutation, func(h
 		return nil, statusErr(http.StatusNotFound, "webhook not found")
 	}
 
+	if err := h.validateWebhookModel(ctx, form.TaskDefaults.AgentID); err != nil {
+		return nil, err
+	}
 	if err := h.validateWebhookAgentIDs(ctx, w.ProjectID, form.AgentIDs); err != nil {
 		return nil, statusErr(http.StatusBadRequest, "invalid webhook agent assignment")
 	}

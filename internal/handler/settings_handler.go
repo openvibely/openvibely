@@ -539,14 +539,6 @@ func (h *Handler) handleChannels(c echo.Context) error {
 	}
 	setCardPageResponse(c, webhooksHasMore)
 
-	// Load compact agents for webhook agent selection in the current project.
-	var agentPickerOptions []persistence.AgentPickerOption
-	if h.agentRepo != nil && resolvedProjectID != "" {
-		agentPickerOptions, _ = h.agentRepo.ListPickerOptionsForProject(ctx, resolvedProjectID)
-	}
-
-	webhookAgents := map[string][]models.WebhookEndpointAgent{}
-
 	channelView := pages.ChannelsSettingsView{
 		TelegramToken:                token,
 		IsBotRunning:                 isBotRunning,
@@ -609,10 +601,14 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		WebhookEnabledFilter:         webhookEnabledFilter,
 		Sort:                         channelSort,
 		WebhooksHasMore:              webhooksHasMore,
-		AgentPickerOptions:           agentPickerOptions,
-		WebhookAgents:                webhookAgents,
 		ChannelTargets:               channelTargets,
 		SendMessageExplicitTargets:   sendMessageExplicitTargets,
+	}
+	for _, project := range projects {
+		if project.ID == resolvedProjectID {
+			channelView.CurrentProjectName = project.Name
+			break
+		}
 	}
 	// Members may manage their sender mappings, but never receive shared secrets.
 	if options := models.SenderOptions(ctx); (options.Authenticated || h.authEnabled()) && !options.Actor.IsOrgAdmin() {

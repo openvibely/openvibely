@@ -2,7 +2,6 @@ package pages
 
 import (
 	"github.com/openvibely/openvibely/internal/models"
-	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 )
 
@@ -22,6 +21,7 @@ type ChannelsSettingsView struct {
 	XPollIntervalSeconds   string
 	XSendResponses         bool
 	CurrentProjectID       string
+	CurrentProjectName     string
 	// WebhookBaseURL is the owning server's URL for remote projects; empty means this origin.
 	WebhookBaseURL               string
 	SendResponses                bool
@@ -74,8 +74,6 @@ type ChannelsSettingsView struct {
 	WebhookEnabledFilter         string
 	Sort                         string
 	WebhooksHasMore              bool
-	AgentPickerOptions           []persistence.AgentPickerOption
-	WebhookAgents                map[string][]models.WebhookEndpointAgent
 	ChannelTargets               []models.ChannelTarget
 	SendMessageExplicitTargets   bool
 }

@@ -529,11 +529,11 @@ func TestChannelsPageUsesCompactAgentPickerProjection(t *testing.T) {
 	agentRepo := db.Agents
 	h.SetAgentRepo(agentRepo)
 
-	alpha := &models.Agent{Name: "Alpha Picker", SystemPrompt: strings.Repeat("large hidden prompt ", 1024), ToolConfig: models.AgentToolConfig{ScopedFiles: []models.ScopedFilesConfig{{Directory: "src", Permissions: []string{"read"}}}}}
+	alpha := &models.Agent{Name: "Alpha Picker", Enabled: true, SelectableAsPrimary: true, SystemPrompt: strings.Repeat("large hidden prompt ", 1024), ToolConfig: models.AgentToolConfig{ScopedFiles: []models.ScopedFilesConfig{{Directory: "src", Permissions: []string{"read"}}}}}
 	if err := agentRepo.Create(context.Background(), alpha); err != nil {
 		t.Fatalf("create alpha agent: %v", err)
 	}
-	zulu := &models.Agent{Name: "Zulu Picker", SystemPrompt: strings.Repeat("large hidden prompt ", 1024)}
+	zulu := &models.Agent{Name: "Zulu Picker", Enabled: true, SelectableAsPrimary: true, SystemPrompt: strings.Repeat("large hidden prompt ", 1024)}
 	if err := agentRepo.Create(context.Background(), zulu); err != nil {
 		t.Fatalf("create zulu agent: %v", err)
 	}
@@ -553,11 +553,21 @@ func TestChannelsPageUsesCompactAgentPickerProjection(t *testing.T) {
 		t.Fatalf("expected status 200, got %d; body=%s", rec.Code, rec.Body.String())
 	}
 
+	if got := counter.Snapshot().AgentReads; got != 0 || strings.Contains(rec.Body.String(), alpha.ID) {
+		t.Fatal("Channels should defer agent options until the editor opens")
+	}
+	counter.SetEnabled(true)
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/tasks/new?agent_options=1&project_id=default", nil))
+	counter.SetEnabled(false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("agent options: %d %s", rec.Code, rec.Body.String())
+	}
 	body := rec.Body.String()
 	alphaIdx := strings.Index(body, alpha.ID)
 	zuluIdx := strings.Index(body, zulu.ID)
 	if alphaIdx == -1 || zuluIdx == -1 {
-		t.Fatalf("expected compact picker IDs in Channels response; alpha=%d zulu=%d body=%s", alphaIdx, zuluIdx, body)
+		t.Fatalf("expected compact picker IDs in webhook picker response; alpha=%d zulu=%d body=%s", alphaIdx, zuluIdx, body)
 	}
 	if alphaIdx > zuluIdx {
 		t.Fatalf("expected picker JSON to keep name ASC order, alpha index %d after zulu index %d", alphaIdx, zuluIdx)
