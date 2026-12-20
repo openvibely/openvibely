@@ -510,7 +510,7 @@
         function openSidebar(row, push = true) {
             return selectSidebar(row.dataset.taskListRow, row.dataset.taskOwnerProject, row.href, push);
         }
-        function confirmTaskNavigation(navigate) {
+        function confirmNavigation(navigate) {
             const builder = document.querySelector('[data-automation-yaml-builder]');
             if (!builder?.hasUnsavedAutomationChanges?.()) return navigate();
             // Claim the click synchronously so HTMX cannot navigate behind the modal.
@@ -540,7 +540,7 @@
             const scope = url.searchParams.get('project_id');
             if (scope && (scope !== select.value || !window.openVibelyProjectInScope(project, scope))) return false;
             url.searchParams.set('project_id', window.openVibelyProjectInScope(project, select.value) ? select.value : project);
-            return confirmTaskNavigation(() => selectSidebar(id, project, url.href, true));
+            return confirmNavigation(() => selectSidebar(id, project, url.href, true));
         }
         function selectSidebar(id, project, href, push, historyView = null) {
             const params = new URL(href, location.href).searchParams;
@@ -562,7 +562,7 @@
             if (event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || window.isDragging || suppressClick) return;
             const row = event.target.closest('[data-task-list-row]');
             if (row) {
-                if (!confirmTaskNavigation(() => openSidebar(row))) return;
+                if (!confirmNavigation(() => openSidebar(row))) return;
             } else {
                 const link = event.target.closest('a[hx-get^="/tasks/"][hx-target="#main-content"]:not([target]):not([download])');
                 if (!link || link.getAttribute('hx-get') !== link.getAttribute('href') || !openTaskLink(link.href)) return;
@@ -883,6 +883,12 @@
             return true;
         }
         const api = {
+            activateTab(tab) {
+                const {workspaceTab, projectTab} = tab.dataset;
+                const selectTab = () => workspaceTab ? activate(workspaceTab) : options.switchProject(projectTab);
+                if (tab.getAttribute('aria-selected') === 'true') return selectTab();
+                return confirmNavigation(selectTab);
+            },
             moveTask, setTaskTitle, openSidebar, openTaskLink, restoreSidebarPage, rememberSidebarView,
             ownsPane: id => !!host?.reference(id),
             clearInactive() { host?.clearInactive(); },
