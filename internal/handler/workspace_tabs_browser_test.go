@@ -358,7 +358,6 @@ const workspaceTabsRealBrowserScript = `
  };
  const settings=await fetch('/test/background-input?type=settings');
  if(!settings.ok)throw Error(await settings.text());
- await wait(()=>cached.querySelector('[data-schedule-next-run]')&&cached.querySelector('[data-detail-editor="goal"][data-value="Updated goal"]'),'inactive schedule and goal refresh');
  // Simulate a save in another client while both editors are hidden.
  const chain=cached.querySelector('[data-chain-form]');
  const props=new URLSearchParams(new FormData(chain));
@@ -366,7 +365,6 @@ const workspaceTabsRealBrowserScript = `
  props.set('chain_child_model','updated-externally');
  const response=await fetch(chain.getAttribute('hx-put'),{method:'PUT',headers:{'X-Task-Pane':'1'},body:props});
  if(!response.ok||!(await response.text()).includes('updated-externally'))throw Error('external follow-up save failed '+response.status);
- await wait(()=>cached.querySelector('[data-chain-form]').elements.chain_child_model.value==='updated-externally','inactive follow-up refresh');
  for(const type of ['question','resolved','approval']){
   const result=await fetch('/test/background-input?type='+type);
   if(!result.ok)throw Error(await result.text());
@@ -377,7 +375,11 @@ const workspaceTabsRealBrowserScript = `
   if(root(0).querySelector('[data-chat-input-request-id]'))throw Error('input crossed task owners');
  }
  window.removeEventListener('execution-input-snapshot',countInputs);
+ // Hidden panels collect invalidations and fetch their snapshots on reveal.
+ if(settingsRequests.length||chainRequests.length)throw Error('hidden panels requested snapshots');
  openVibelyTaskTabs.activate(savedPair);
+ await wait(()=>cached.querySelector('[data-schedule-next-run]')&&cached.querySelector('[data-detail-editor="goal"][data-value="Updated goal"]'),'inactive schedule and goal refresh');
+ await wait(()=>cached.querySelector('[data-chain-form]').elements.chain_child_model.value==='updated-externally','inactive follow-up refresh');
  await wait(()=>root(1)===cached&&!cached.closest('[data-task-pane-slot]').hidden&&exec.querySelector('[data-skill-dependency-details]'),'return to cached approval');
  document.querySelector('[data-close-workspace-task="'+MISSED_TASK_ID+'"]').click();
  await wait(async()=>Number(await (await fetch('/test/notifications-count')).text())===2,'restore split subscriptions');
@@ -577,7 +579,10 @@ const workspaceTabsRealBrowserScript = `
  document.querySelector('[data-close-workspace-task="'+refs[0].task_id+'"]').click();
  // The existing bounded snapshot cache intentionally keeps background streams
  // across navigation. Closing a pane must release its view lease, not stop a run.
- await wait(()=>!root(0)&&!closedRuntime._transcript&&!!root(1)&&Array.from(openVibelyThreadCache.runs.values()).filter(run=>run.task===refs[0].task_id).every(run=>run.views.size===0),'closed pane releases its stream views');
+ await wait(()=>!root(0)&&!!root(1)&&Array.from(openVibelyThreadCache.runs.values()).filter(run=>run.task===refs[0].task_id).every(run=>run.views.size===0),'closed pane releases its stream views');
+ // The runtime stays parked for sidebar reuse until the inactive pane is evicted.
+ openVibelyTaskTabs.clearInactive();
+ await wait(()=>!closedRuntime._transcript,'eviction releases closed pane runtime');
  await wait(async()=>Number(await (await fetch('/test/right-streams')).text())>0,'restored owner execution subscription');
  await fetch('/test/publish');
  await wait(()=>root(1).textContent.includes('unique-live-output-1'),'restored remote stream');

@@ -103,13 +103,24 @@ async function until(fn,label){for(let i=0;i<600;i++){if(fn())return;await wait(
  }
  await wait(100);
  messages().dispatchEvent(new WheelEvent("wheel",{deltaY:-600,bubbles:true}));messages().scrollTop=0;await wait(100);
+ // Project switches preserve reading position. Follow the live tail before leaving
+ // so completion while away must reveal the latest answer without scrolling on return.
+ messages().scrollTop=messages().scrollHeight;
+ window.resolveScrollTracker('scrollTracker_task-thread-messages',messages()).flushPendingScrollIntent();
+ await until(()=>messages().scrollHeight-messages().scrollTop-messages().clientHeight<20,'following running output');
  sessionStorage.setItem('openvibely.project-location.'+%q, %q);
  const selector=document.getElementById('project-selector');
  selector.value=%q; selector.dispatchEvent(new Event('change',{bubbles:true}));
  await until(()=>new URL(location.href).searchParams.get('project_id')===%q && view()?.dataset.taskId!==%q,'away');
  await fetch('/finish');
+ // The parked preview can reconcile before the full page refresh replaces it.
+ let refreshed=false;
+ document.addEventListener('htmx:afterSettle',event=>{
+   if(event.detail.target?.id==='main-content' && event.detail.xhr?.responseURL && new URL(event.detail.xhr.responseURL).pathname===%q) refreshed=true;
+ });
  document.querySelector('[data-project-tab="%s"]').click();
  await until(()=>location.pathname===%q && new URL(location.href).searchParams.get('project_id')===%q,'returned URL');
+ await until(()=>refreshed,'project refresh settled');
  await until(()=>view()?.dataset.taskStatus==='completed','completed status');
  await until(()=>messages()?.textContent.includes('LATEST COMPLETED ANSWER'),'latest answer rendered');
  await until(()=>messages() && !messages().hasAttribute('data-transcript-hydrating') && getComputedStyle(messages()).visibility==='visible' && messages().scrollHeight-messages().scrollTop-messages().clientHeight<20,'returned transcript settled');
@@ -117,6 +128,7 @@ async function until(fn,label){for(let i=0;i<600;i++){if(fn())return;await wait(
  assert(pair && pair.dataset.execStatus==='completed','current execution missing or stale '+debug());
  assert(getComputedStyle(messages()).visibility==='visible','hidden transcript '+debug());
  assert(messages().scrollHeight-messages().scrollTop-messages().clientHeight<20,'return shows older execution '+debug());
+ await until(()=>document.getElementById('task-thread-form-primary-action')?.dataset.composerRunning==='false','completed composer');
  if(releaseSnapshot) releaseSnapshot();
  else {
    await fetch('/release-fragment');
@@ -128,7 +140,7 @@ async function until(fn,label){for(let i=0;i<600;i++){if(fn())return;await wait(
  assert(messages().querySelector('[data-execution-pair][data-exec-id="new-followup"]')?.textContent.includes('LATEST COMPLETED ANSWER'),'late response removed the current execution '+debug());
  await fetch('/browser-result?status=pass');
 })().catch(e=>fetch('/browser-result?status='+encodeURIComponent(e.stack||e)));
-});</script>`, mode, current.ID, other.ID, "/tasks/"+otherTask.ID+"?project_id="+other.ID, other.ID, other.ID, task.ID, project.ID, path, project.ID, current.ID)
+});</script>`, mode, current.ID, other.ID, "/tasks/"+otherTask.ID+"?project_id="+other.ID, other.ID, other.ID, task.ID, path, project.ID, path, project.ID, current.ID)
 	results := make(chan string, 1)
 	var warm atomic.Int32
 	releaseFragment := make(chan struct{})
