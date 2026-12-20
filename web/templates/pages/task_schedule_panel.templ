@@ -21,7 +21,7 @@ func taskPanelScheduleContext(s models.Schedule) string {
 
 templ TaskSchedulePanel(task *models.Task, schedules []models.Schedule) {
  <div id={ components.TaskPaneDOMID(ctx, task.ID, "task-schedule-panel") } data-task-schedule-panel data-draft={ fmt.Sprint(task.ID == "") }>
-  <div class="flex items-center justify-between mb-3" style="height:20px">
+  <div class="flex items-center justify-between mb-1.5" style="height:20px">
    <h3 class="text-sm font-semibold">Schedule</h3>
    if len(schedules) == 0 {
     <button type="button" class="btn btn-ghost btn-xs" aria-label="Add schedule" data-schedule-open={ components.TaskPaneDOMID(ctx, task.ID, "task-schedule-new") }>+</button>

@@ -16,6 +16,9 @@ templ InspectorStyles() {
  [data-ov-theme-layer="custom"] .inspector-tabs > [aria-selected=true] { color:var(--ov-text) !important; }
  .inspector-property-row { display:grid; grid-template-columns:var(--inspector-label-width, 7rem) minmax(0,1fr) 1rem; align-items:center; gap:var(--inspector-col-gap, 12px); text-align:left; width:calc(100% + 24px); margin-inline:-12px; padding:5px 12px; border-radius:6px; font-size:14px; line-height:1.35; transition:background-color .2s cubic-bezier(0,0,.2,1), transform .2s cubic-bezier(0,0,.2,1); }
  .inspector-property-row > span { min-width:0; overflow-wrap:anywhere; }
+ @supports not (selector(:has(*)) and (background:color-mix(in srgb,currentColor 5%,transparent))) {
+  .inspector-property-row:hover:not(:disabled):not([aria-expanded="true"]), .inspector-summary:hover:not(:disabled):not([aria-expanded="true"]) { background:var(--ov-hover-subtle); }
+ }
  .inspector-property-row:hover:not(:disabled):not([aria-expanded="true"]):not(:has([aria-expanded="true"])), .inspector-summary:hover:not(:disabled):not([aria-expanded="true"]) { background:var(--ov-hover-subtle); background:var(--ov-shell-row-hover, color-mix(in srgb,currentColor 5%,transparent)); }
  button.inspector-property-row:not(:disabled):active:hover, .task-tag-row:not(:has([data-remove-tag]:active)):active:hover { transform:scale(.97); }
  .inspector-chevron { opacity:.35; text-align:right; transition:opacity .2s cubic-bezier(0,0,.2,1), transform .2s cubic-bezier(0,0,.2,1); }

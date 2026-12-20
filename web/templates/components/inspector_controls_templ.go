@@ -31,7 +31,7 @@ func InspectorStyles() templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<style>\n .inspector-body { min-height:0; flex:1; overflow-y:auto; padding:12px 24px; }\n .inspector-tabs { display:flex; flex-wrap:nowrap; overflow-x:auto; flex-shrink:0; margin:8px 12px 16px; box-shadow:inset 0 -1px var(--ov-border-subtle); box-shadow:inset 0 -1px color-mix(in srgb,currentColor 20%,transparent); }\n .inspector-tabs > [role=tab] { outline:none !important; box-shadow:none !important; background:none; flex:1; white-space:nowrap; color:inherit; opacity:.6; font-size:.8125rem; font-weight:400; line-height:20px; padding:6px 8px; border-bottom:2px solid transparent !important; }\n .inspector-tabs > [aria-selected=true] { opacity:1; border-bottom-color:currentColor !important; }\n [data-ov-theme-layer=\"custom\"] .inspector-tabs { box-shadow:inset 0 -1px var(--ov-subtle-border); }\n [data-ov-theme-layer=\"custom\"] .inspector-tabs > [role=tab] { color:var(--ov-text-muted) !important; opacity:1; }\n [data-ov-theme-layer=\"custom\"] .inspector-tabs > [aria-selected=true] { color:var(--ov-text) !important; }\n .inspector-property-row { display:grid; grid-template-columns:var(--inspector-label-width, 7rem) minmax(0,1fr) 1rem; align-items:center; gap:var(--inspector-col-gap, 12px); text-align:left; width:calc(100% + 24px); margin-inline:-12px; padding:5px 12px; border-radius:6px; font-size:14px; line-height:1.35; transition:background-color .2s cubic-bezier(0,0,.2,1), transform .2s cubic-bezier(0,0,.2,1); }\n .inspector-property-row > span { min-width:0; overflow-wrap:anywhere; }\n .inspector-property-row:hover:not(:disabled):not([aria-expanded=\"true\"]):not(:has([aria-expanded=\"true\"])), .inspector-summary:hover:not(:disabled):not([aria-expanded=\"true\"]) { background:var(--ov-hover-subtle); background:var(--ov-shell-row-hover, color-mix(in srgb,currentColor 5%,transparent)); }\n button.inspector-property-row:not(:disabled):active:hover, .task-tag-row:not(:has([data-remove-tag]:active)):active:hover { transform:scale(.97); }\n .inspector-chevron { opacity:.35; text-align:right; transition:opacity .2s cubic-bezier(0,0,.2,1), transform .2s cubic-bezier(0,0,.2,1); }\n .inspector-property-row:hover:not(:disabled):not([aria-expanded=\"true\"]):not(:has([aria-expanded=\"true\"])) .inspector-chevron { opacity:.9; transform:translateX(1px); }\n .inspector-section { display:grid; grid-template-columns:minmax(0,1fr); gap:2px; min-width:0; }\n .inspector-section + .inspector-section { margin-top:18px; }\n .inspector-section-header { display:grid; grid-template-columns:var(--inspector-label-width, 7rem) minmax(0,1fr) auto; grid-template-rows:20px; align-items:center; gap:var(--inspector-col-gap, 12px); height:20px; margin-bottom:4px; }\n .inspector-section-header > h3 { margin:0; }\n .inspector-section-header > .inspector-header-actions { grid-column:3; }\n .inspector-header-actions { display:inline-flex; align-items:center; gap:2px; margin-right:-4px; justify-self:end; }\n .inspector-header-icon-btn { display:inline-flex; align-items:center; justify-content:center; width:24px; height:24px; border-radius:6px; border:0; background:transparent; color:inherit; opacity:.6; cursor:pointer; transition:color .11s ease, background-color .11s ease, opacity .11s ease; }\n [data-ov-theme-layer=\"custom\"] .inspector-header-icon-btn { color:var(--ov-text-muted); opacity:.85; }\n .inspector-header-icon-btn:hover:not(:disabled) { background:var(--ov-hover-subtle); background:var(--ov-shell-row-hover, var(--ov-hover-subtle)); opacity:1; }\n .inspector-header-icon-btn.is-play:hover:not(:disabled) { color:var(--ov-link, var(--ov-primary-action-color, oklch(var(--p)))); }\n .inspector-header-icon-btn.is-danger:hover:not(:disabled) { color:var(--ov-error, oklch(var(--er))); }\n .inspector-header-icon-btn:focus-visible { outline:1px solid oklch(var(--bc) / .5); outline-offset:2px; }\n .inspector-header-icon-btn[hidden] { display:none !important; }\n .inspector-header-icon-btn:disabled { opacity:.3; cursor:not-allowed; }\n .inspector-summary { display:grid; grid-template-columns:minmax(0,1fr) 1rem; align-items:center; gap:12px; text-align:left; width:calc(100% + 24px); margin-inline:-12px; padding:4px 12px; border-radius:8px; }\n .inspector-summary:disabled { cursor:default; }\n .inspector-picker { position:fixed; display:none; margin:0; width:280px; max-width:calc(100vw - 24px); }\n .inspector-picker:popover-open { display:block; }\n .inspector-picker[data-openvibely-picker-open=true] { display:block; z-index:1000; }\n .inspector-picker [hidden] { display:none !important; }\n .inspector-picker .ov-menu-create-row:has(button[hidden]) { display:none; }\n .inspector-picker button[data-value] { outline:none; }\n [data-picker-return-focus] { outline:none; }\n </style>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<style>\n .inspector-body { min-height:0; flex:1; overflow-y:auto; padding:12px 24px; }\n .inspector-tabs { display:flex; flex-wrap:nowrap; overflow-x:auto; flex-shrink:0; margin:8px 12px 16px; box-shadow:inset 0 -1px var(--ov-border-subtle); box-shadow:inset 0 -1px color-mix(in srgb,currentColor 20%,transparent); }\n .inspector-tabs > [role=tab] { outline:none !important; box-shadow:none !important; background:none; flex:1; white-space:nowrap; color:inherit; opacity:.6; font-size:.8125rem; font-weight:400; line-height:20px; padding:6px 8px; border-bottom:2px solid transparent !important; }\n .inspector-tabs > [aria-selected=true] { opacity:1; border-bottom-color:currentColor !important; }\n [data-ov-theme-layer=\"custom\"] .inspector-tabs { box-shadow:inset 0 -1px var(--ov-subtle-border); }\n [data-ov-theme-layer=\"custom\"] .inspector-tabs > [role=tab] { color:var(--ov-text-muted) !important; opacity:1; }\n [data-ov-theme-layer=\"custom\"] .inspector-tabs > [aria-selected=true] { color:var(--ov-text) !important; }\n .inspector-property-row { display:grid; grid-template-columns:var(--inspector-label-width, 7rem) minmax(0,1fr) 1rem; align-items:center; gap:var(--inspector-col-gap, 12px); text-align:left; width:calc(100% + 24px); margin-inline:-12px; padding:5px 12px; border-radius:6px; font-size:14px; line-height:1.35; transition:background-color .2s cubic-bezier(0,0,.2,1), transform .2s cubic-bezier(0,0,.2,1); }\n .inspector-property-row > span { min-width:0; overflow-wrap:anywhere; }\n @supports not (selector(:has(*)) and (background:color-mix(in srgb,currentColor 5%,transparent))) {\n  .inspector-property-row:hover:not(:disabled):not([aria-expanded=\"true\"]), .inspector-summary:hover:not(:disabled):not([aria-expanded=\"true\"]) { background:var(--ov-hover-subtle); }\n }\n .inspector-property-row:hover:not(:disabled):not([aria-expanded=\"true\"]):not(:has([aria-expanded=\"true\"])), .inspector-summary:hover:not(:disabled):not([aria-expanded=\"true\"]) { background:var(--ov-hover-subtle); background:var(--ov-shell-row-hover, color-mix(in srgb,currentColor 5%,transparent)); }\n button.inspector-property-row:not(:disabled):active:hover, .task-tag-row:not(:has([data-remove-tag]:active)):active:hover { transform:scale(.97); }\n .inspector-chevron { opacity:.35; text-align:right; transition:opacity .2s cubic-bezier(0,0,.2,1), transform .2s cubic-bezier(0,0,.2,1); }\n .inspector-property-row:hover:not(:disabled):not([aria-expanded=\"true\"]):not(:has([aria-expanded=\"true\"])) .inspector-chevron { opacity:.9; transform:translateX(1px); }\n .inspector-section { display:grid; grid-template-columns:minmax(0,1fr); gap:2px; min-width:0; }\n .inspector-section + .inspector-section { margin-top:18px; }\n .inspector-section-header { display:grid; grid-template-columns:var(--inspector-label-width, 7rem) minmax(0,1fr) auto; grid-template-rows:20px; align-items:center; gap:var(--inspector-col-gap, 12px); height:20px; margin-bottom:4px; }\n .inspector-section-header > h3 { margin:0; }\n .inspector-section-header > .inspector-header-actions { grid-column:3; }\n .inspector-header-actions { display:inline-flex; align-items:center; gap:2px; margin-right:-4px; justify-self:end; }\n .inspector-header-icon-btn { display:inline-flex; align-items:center; justify-content:center; width:24px; height:24px; border-radius:6px; border:0; background:transparent; color:inherit; opacity:.6; cursor:pointer; transition:color .11s ease, background-color .11s ease, opacity .11s ease; }\n [data-ov-theme-layer=\"custom\"] .inspector-header-icon-btn { color:var(--ov-text-muted); opacity:.85; }\n .inspector-header-icon-btn:hover:not(:disabled) { background:var(--ov-hover-subtle); background:var(--ov-shell-row-hover, var(--ov-hover-subtle)); opacity:1; }\n .inspector-header-icon-btn.is-play:hover:not(:disabled) { color:var(--ov-link, var(--ov-primary-action-color, oklch(var(--p)))); }\n .inspector-header-icon-btn.is-danger:hover:not(:disabled) { color:var(--ov-error, oklch(var(--er))); }\n .inspector-header-icon-btn:focus-visible { outline:1px solid oklch(var(--bc) / .5); outline-offset:2px; }\n .inspector-header-icon-btn[hidden] { display:none !important; }\n .inspector-header-icon-btn:disabled { opacity:.3; cursor:not-allowed; }\n .inspector-summary { display:grid; grid-template-columns:minmax(0,1fr) 1rem; align-items:center; gap:12px; text-align:left; width:calc(100% + 24px); margin-inline:-12px; padding:4px 12px; border-radius:8px; }\n .inspector-summary:disabled { cursor:default; }\n .inspector-picker { position:fixed; display:none; margin:0; width:280px; max-width:calc(100vw - 24px); }\n .inspector-picker:popover-open { display:block; }\n .inspector-picker[data-openvibely-picker-open=true] { display:block; z-index:1000; }\n .inspector-picker [hidden] { display:none !important; }\n .inspector-picker .ov-menu-create-row:has(button[hidden]) { display:none; }\n .inspector-picker button[data-value] { outline:none; }\n [data-picker-return-focus] { outline:none; }\n </style>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -71,7 +71,7 @@ func InspectorTabs(idPrefix, panelPrefix, label string, tabs []InspectorTab, tas
 		var templ_7745c5c3_Var3 string
 		templ_7745c5c3_Var3, templ_7745c5c3_Err = templruntime.NewAttributeExpression(label).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 52, Col: 39}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 55, Col: 39}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var3)
 		if templ_7745c5c3_Err != nil {
@@ -89,7 +89,7 @@ func InspectorTabs(idPrefix, panelPrefix, label string, tabs []InspectorTab, tas
 			var templ_7745c5c3_Var4 string
 			templ_7745c5c3_Var4, templ_7745c5c3_Err = templruntime.NewAttributeExpression(TaskPaneDOMID(ctx, taskID, idPrefix+tab.Key)).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 54, Col: 87}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 57, Col: 87}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var4)
 			if templ_7745c5c3_Err != nil {
@@ -102,7 +102,7 @@ func InspectorTabs(idPrefix, panelPrefix, label string, tabs []InspectorTab, tas
 			var templ_7745c5c3_Var5 string
 			templ_7745c5c3_Var5, templ_7745c5c3_Err = templruntime.NewAttributeExpression(tab.Key).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 54, Col: 108}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 57, Col: 108}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var5)
 			if templ_7745c5c3_Err != nil {
@@ -115,7 +115,7 @@ func InspectorTabs(idPrefix, panelPrefix, label string, tabs []InspectorTab, tas
 			var templ_7745c5c3_Var6 string
 			templ_7745c5c3_Var6, templ_7745c5c3_Err = templruntime.NewAttributeExpression(TaskPaneDOMID(ctx, taskID, panelPrefix+tab.Key)).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 54, Col: 176}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 57, Col: 176}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var6)
 			if templ_7745c5c3_Err != nil {
@@ -128,7 +128,7 @@ func InspectorTabs(idPrefix, panelPrefix, label string, tabs []InspectorTab, tas
 			var templ_7745c5c3_Var7 string
 			templ_7745c5c3_Var7, templ_7745c5c3_Err = templ.JoinStringErrs(tab.Label)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 54, Col: 226}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 57, Col: 226}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var7))
 			if templ_7745c5c3_Err != nil {
@@ -171,7 +171,7 @@ func InspectorPropertyContent(label, text string) templ.Component {
 		var templ_7745c5c3_Var9 string
 		templ_7745c5c3_Var9, templ_7745c5c3_Err = templ.JoinStringErrs(label)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 60, Col: 33}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 63, Col: 33}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var9))
 		if templ_7745c5c3_Err != nil {
@@ -184,7 +184,7 @@ func InspectorPropertyContent(label, text string) templ.Component {
 		var templ_7745c5c3_Var10 string
 		templ_7745c5c3_Var10, templ_7745c5c3_Err = templ.JoinStringErrs(text)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 60, Col: 74}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 63, Col: 74}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var10))
 		if templ_7745c5c3_Err != nil {
@@ -250,7 +250,7 @@ func InspectorSummary(title, timing, context string, attrs templ.Attributes, rea
 		var templ_7745c5c3_Var12 string
 		templ_7745c5c3_Var12, templ_7745c5c3_Err = templ.JoinStringErrs(title)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 65, Col: 76}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 68, Col: 76}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var12))
 		if templ_7745c5c3_Err != nil {
@@ -263,7 +263,7 @@ func InspectorSummary(title, timing, context string, attrs templ.Attributes, rea
 		var templ_7745c5c3_Var13 string
 		templ_7745c5c3_Var13, templ_7745c5c3_Err = templ.JoinStringErrs(timing)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 65, Col: 157}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 68, Col: 157}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var13))
 		if templ_7745c5c3_Err != nil {
@@ -276,7 +276,7 @@ func InspectorSummary(title, timing, context string, attrs templ.Attributes, rea
 		var templ_7745c5c3_Var14 string
 		templ_7745c5c3_Var14, templ_7745c5c3_Err = templ.JoinStringErrs(context)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 65, Col: 240}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 68, Col: 240}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var14))
 		if templ_7745c5c3_Err != nil {
@@ -333,7 +333,7 @@ func InspectorDialog(id, title string, attributes ...templ.Attributes) templ.Com
 			var templ_7745c5c3_Var16 string
 			templ_7745c5c3_Var16, templ_7745c5c3_Err = templruntime.NewAttributeExpression(id).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 74, Col: 16}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 77, Col: 16}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var16)
 			if templ_7745c5c3_Err != nil {
@@ -346,7 +346,7 @@ func InspectorDialog(id, title string, attributes ...templ.Attributes) templ.Com
 			var templ_7745c5c3_Var17 string
 			templ_7745c5c3_Var17, templ_7745c5c3_Err = templruntime.NewAttributeExpression(id + "-title").Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 74, Col: 64}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 77, Col: 64}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var17)
 			if templ_7745c5c3_Err != nil {
@@ -377,7 +377,7 @@ func InspectorDialog(id, title string, attributes ...templ.Attributes) templ.Com
 		var templ_7745c5c3_Var18 string
 		templ_7745c5c3_Var18, templ_7745c5c3_Err = templruntime.NewAttributeExpression(id + "-title").Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 77, Col: 25}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 80, Col: 25}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var18)
 		if templ_7745c5c3_Err != nil {
@@ -390,7 +390,7 @@ func InspectorDialog(id, title string, attributes ...templ.Attributes) templ.Com
 		var templ_7745c5c3_Var19 string
 		templ_7745c5c3_Var19, templ_7745c5c3_Err = templ.JoinStringErrs(title)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 77, Col: 94}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 80, Col: 94}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var19))
 		if templ_7745c5c3_Err != nil {
@@ -449,7 +449,7 @@ func InspectorPicker(id string, actions ...templ.Component) templ.Component {
 		var templ_7745c5c3_Var21 string
 		templ_7745c5c3_Var21, templ_7745c5c3_Err = templruntime.NewAttributeExpression(id).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 88, Col: 13}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 91, Col: 13}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var21)
 		if templ_7745c5c3_Err != nil {
