@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/attachmentsession"
@@ -484,10 +485,31 @@ func (s *TaskService) CreateWithGoalAndCallback(ctx context.Context, t *models.T
 	if t.Category == models.CategoryActive && t.Status != models.StatusBlocked && s.workerSvc != nil {
 		applog.Infof("[task-svc] Create auto-submitting active task id=%s to worker pool", t.ID)
 		if err := s.workerSvc.SubmitAs(ctx, *t); err != nil {
+			if t.CreatedVia == models.TaskOriginWebhook && t.SwarmRole == "" {
+				s.failWebhookStartup(ctx, t, err)
+				return nil
+			}
 			return err
 		}
 	}
 	return nil
+}
+
+// The webhook task has committed. Returning a creation error now would invite
+// the sender to retry and create a second task, even if recording the failure fails.
+func (s *TaskService) failWebhookStartup(ctx context.Context, task *models.Task, cause error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	applog.Infof("[webhook] task %s failed to start: %v", task.ID, cause)
+	changed, err := s.repo.FailWebhookStartup(ctx, task.ID, "Failed to start task: "+cause.Error())
+	if err != nil {
+		applog.Infof("[webhook] could not record startup failure for %s: %v", task.ID, err)
+	} else if changed {
+		task.Status = models.StatusFailed
+		if task.SwarmRole == models.SwarmRoleParent {
+			task.SwarmStatus = "failed"
+		}
+	}
 }
 
 func (s *TaskService) Update(ctx context.Context, t *models.Task) error {

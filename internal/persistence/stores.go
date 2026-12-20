@@ -686,6 +686,7 @@ type TaskStore interface {
 	DeleteWithCleanupManifestIfCategory(ctx context.Context, id string, projectID string, category models.TaskCategory, beforeDelete func(TaskDeletionManifest) error) (TaskDeletionManifest, bool, error)
 	DeleteWithCleanupManifestIfObserved(ctx context.Context, task *models.Task, beforeDelete func(TaskDeletionManifest) error) (TaskDeletionManifest, bool, error)
 	FilterNonChatTaskIDs(ctx context.Context, ids []string) (map[string]bool, error)
+	FailWebhookStartup(ctx context.Context, taskID, message string) (bool, error)
 	FinalizeExecutionCancellation(ctx context.Context, taskID string, executionID string) (bool, error)
 	FindBlockedChildByParent(ctx context.Context, parentTaskID string) (*models.Task, error)
 	FindChainChildByParent(ctx context.Context, parentTaskID string) (*models.Task, error)

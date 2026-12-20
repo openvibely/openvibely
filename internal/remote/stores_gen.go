@@ -697,6 +697,7 @@ var paramNames = map[string]map[string][]string{
 		"DeleteWithCleanupManifest":                        {"id", "beforeDelete"},
 		"DeleteWithCleanupManifestIfCategory":              {"id", "projectID", "category", "beforeDelete"},
 		"DeleteWithCleanupManifestIfObserved":              {"task", "beforeDelete"},
+		"FailWebhookStartup":                               {"taskID", "message"},
 		"FilterNonChatTaskIDs":                             {"ids"},
 		"FinalizeExecutionCancellation":                    {"taskID", "executionID"},
 		"FindBlockedChildByParent":                         {"parentTaskID"},
@@ -5172,6 +5173,13 @@ func (s *TaskStore) DeleteWithCleanupManifestIfObserved(ctx context.Context, a1 
 		return
 	}
 	return s.local.DeleteWithCleanupManifestIfObserved(ctx, a1, a2)
+}
+
+func (s *TaskStore) FailWebhookStartup(ctx context.Context, a1 string, a2 string) (r0 bool, r1 error) {
+	if s.r.Remote(ctx, "Tasks", "FailWebhookStartup", []any{a1, a2}, func() []any { r0, r1 = s.local.FailWebhookStartup(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.FailWebhookStartup(ctx, a1, a2)
 }
 
 func (s *TaskStore) FilterNonChatTaskIDs(ctx context.Context, a1 []string) (r0 map[string]bool, r1 error) {

@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"net/http"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -35,8 +36,9 @@ func TestWebhookAssignmentFailureLeavesNoRunnableTask(t *testing.T) {
 	}
 
 	h.webhookRepo = failingAssignmentWebhookStore{WebhookStore: tc.webhookRepo}
-	if _, err := h.createWebhookTaskFromEndpoint(ctx, endpoint, "test", "atomic", "{}"); err == nil {
-		t.Fatal("expected assignment failure to be returned to the caller")
+	rec := tc.jsonRequest("POST", "/webhooks/inbound/"+endpoint.PathToken, `{}`, map[string]string{"X-Webhook-Secret": endpoint.Secret})
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected assignment failure, got %d %s", rec.Code, rec.Body.String())
 	}
 
 	tasks, err := tc.stores.Tasks.ListByProject(ctx, "default", "")
