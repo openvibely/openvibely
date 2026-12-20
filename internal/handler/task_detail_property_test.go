@@ -78,27 +78,41 @@ func TestTaskDetailPropertyIsScopedAndPreservesOtherFields(t *testing.T) {
 	}
 }
 
-func TestTaskDetailAutoOffClearsTargetWithoutChangingWorktree(t *testing.T) {
-	h, e, _ := setupTestHandler(t)
-	p := createProject(t, h, "Details")
-	task := createTask(t, h, p.ID, "Task", func(task *models.Task) {
-		task.GitAutoAction = models.GitCreatePR
-		task.MergeTargetBranch = "develop"
-		task.WorktreeBranch = "task/example"
-		task.WorktreePath = ".worktrees/example"
-	})
-	for _, action := range []string{models.GitOff, models.GitMerge} {
-		body := url.Values{"field": {"git_auto_action"}, "value": {action}}
-		req := httptest.NewRequest(http.MethodPatch, "/tasks/"+task.ID+"/details/property?project_id="+p.ID, strings.NewReader(body.Encode()))
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		rec := httptest.NewRecorder()
-		e.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("%s: %d %s", action, rec.Code, rec.Body.String())
-		}
-		got, err := h.taskRepo.GetByID(context.Background(), task.ID)
-		if err != nil || got.GitAutoAction != action || got.MergeTargetBranch != "" || got.WorktreeBranch != "task/example" || got.WorktreePath != ".worktrees/example" {
-			t.Fatalf("after %s: %+v, %v", action, got, err)
+func TestTaskAutoOffPreservesExistingWorktreeTarget(t *testing.T) {
+	for _, editor := range []string{"details", "form"} {
+		for _, existing := range []bool{false, true} {
+			name := "new"
+			wantTarget := ""
+			if existing {
+				name, wantTarget = "existing", "develop"
+			}
+			t.Run(editor+"/"+name, func(t *testing.T) {
+				h, e, _ := setupTestHandler(t)
+				task := createTask(t, h, "default", "Task", func(task *models.Task) {
+					task.Category = models.CategoryBacklog
+					task.GitAutoAction = models.GitCreatePR
+					task.MergeTargetBranch = "develop"
+					if existing {
+						task.WorktreeBranch = "task/example"
+						task.WorktreePath = ".worktrees/example"
+					}
+				})
+				if editor == "form" {
+					form := url.Values{"title": {task.Title}, "category": {"backlog"}, "priority": {"2"}, "prompt": {"Task prompt"}, "git_auto_action": {models.GitOff}, "merge_target_branch": {""}}
+					assertCode(t, htmxPut(e, "/tasks/"+task.ID, form), http.StatusOK)
+				} else {
+					body := url.Values{"field": {"git_auto_action"}, "value": {models.GitOff}}
+					req := httptest.NewRequest(http.MethodPatch, "/tasks/"+task.ID+"/details/property?project_id=default", strings.NewReader(body.Encode()))
+					req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+					rec := httptest.NewRecorder()
+					e.ServeHTTP(rec, req)
+					assertCode(t, rec, http.StatusOK)
+				}
+				got, err := h.taskRepo.GetByID(t.Context(), task.ID)
+				if err != nil || got.GitAutoAction != models.GitOff || got.MergeTargetBranch != wantTarget || got.WorktreeBranch != task.WorktreeBranch || got.WorktreePath != task.WorktreePath {
+					t.Fatalf("after Auto Off: %+v, %v", got, err)
+				}
+			})
 		}
 	}
 }

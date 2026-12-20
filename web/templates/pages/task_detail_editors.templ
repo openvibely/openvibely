@@ -58,7 +58,7 @@ templ TaskGitForm(task *models.Task) {
   >
    <legend class="text-sm font-semibold">Git</legend>
    <label>Auto
-    <select class="select select-bordered w-full" name="git_auto_action" onchange="const settings=this.closest('fieldset').querySelector('[data-when-enabled]');settings.hidden=this.value==='off';if(settings.hidden)settings.querySelector('input').value=''">
+    <select class="select select-bordered w-full" name="git_auto_action" onchange="const settings=this.closest('fieldset').querySelector('[data-when-enabled]');settings.hidden=this.value==='off';const target=settings.querySelector('input');if(settings.hidden && !target.dataset.sourceBranch && !target.hasAttribute('data-worktree-path-set'))target.value=''">
      <option value="off">Off</option>
      <option value="merge" selected?={selected.GitAutoAction==models.GitMerge}>Auto-merge</option>
      <option value="create_pr" selected?={selected.GitAutoAction==models.GitCreatePR}>Create PR</option>
@@ -72,7 +72,7 @@ templ TaskGitForm(task *models.Task) {
      </select>
     </label>
     <label>Target branch
-     <input name="merge_target_branch" class="input input-bordered w-full" placeholder="Default branch" value={ task.MergeTargetBranch } data-git-project={task.ProjectID} data-source-branch={task.WorktreeBranch} autocomplete="off"/>
+     <input name="merge_target_branch" class="input input-bordered w-full" placeholder="Default branch" value={ task.MergeTargetBranch } data-git-project={task.ProjectID} data-source-branch={task.WorktreeBranch} data-worktree-path-set?={task.WorktreePath!=""} autocomplete="off"/>
      <datalist></datalist>
      <script>
       (function(script){
@@ -483,7 +483,7 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
     if (!modelSave && (edit.choice !== choice || edits.get(key) !== edit)) return;
     try {
      await (modelSave || save(name,choice.value));
-     if (name==='git_auto_action' && choice.value==='off' && !edits.has(editKey('merge_target_branch'))) {
+     if (name==='git_auto_action' && choice.value==='off' && !edits.has(editKey('merge_target_branch')) && !root.querySelector('[data-worktree-branch]')) {
       publish('merge_target_branch',{value:'',label:'Default branch'});
      }
      if (!choice.observed) edit.confirmed = choice;
