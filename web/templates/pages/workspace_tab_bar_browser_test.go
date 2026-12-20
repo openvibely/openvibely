@@ -2651,7 +2651,18 @@ lastVisited(movedInput);'previous task'`)
 		b.waitFor("closing one side leaves the other draft", `String(document.querySelectorAll('[data-task-pane]').length===1 && window.taskPaneElement(document.querySelector('[data-task-pane]'),'task-message-input').value==='keep left')`, "true")
 		// Open another explicit tab, select left, then drag right into the page. The
 		// pointer press must keep left visible; releasing into it combines the tasks.
+		b.evaluate(`window.builder=document.createElement('div');builder.dataset.automationYamlBuilder='';builder.hasUnsavedAutomationChanges=()=>true;document.body.appendChild(builder);'ready'`)
+		beforeDrop := b.evaluate(`JSON.stringify(openVibelyTaskTabs.snapshot())`)
 		drag(`[data-task-list-row=right]`, `#desktop-project-tabs`)
+		b.waitFor("drop discard dialog", `String(document.getElementById('app_confirm_modal').open)`, "true")
+		b.cancelAppConfirmation()
+		if got := b.evaluate(`JSON.stringify(openVibelyTaskTabs.snapshot())`); got != beforeDrop {
+			t.Fatalf("cancelled drop changed tabs: %s", got)
+		}
+		drag(`[data-task-list-row=right]`, `#desktop-project-tabs`)
+		b.click(`#app_confirm_modal [data-confirm-accept]`)
+		b.waitFor("confirmed drop selects right", `openVibelyTaskTabs.snapshot().selected`, "task:right")
+		b.evaluate(`builder.remove();'removed'`)
 		b.waitFor("second explicit tab", `String(document.querySelectorAll('[data-workspace-tab]').length===2 && !!document.getElementById('task-thread-runtime-right')?._transcript)`, "true")
 		b.evaluate(`setTimeout(()=>document.querySelector('[data-task-list-row=left]').click(),0);'left selected'`)
 		b.waitFor("left selected before drag", `String(window.openVibelyTaskTabs.snapshot().tabs.find(t=>t.id===window.openVibelyTaskTabs.snapshot().selected).tasks[0].task_id==='left')`, "true")
