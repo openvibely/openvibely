@@ -557,8 +557,12 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
     returnToRow(propertyRow('tag'));
     return;
    }
-   if (busy && event.target.closest('[data-detail-property], [data-detail-editor]')) { event.preventDefault(); return; }
+   if (busy && event.target.closest('[data-detail-property], [data-detail-editor], .task-tag-row')) { event.preventDefault(); return; }
    var row = event.target.closest('[data-detail-property]');
+   if (!row && !event.target.closest('[data-remove-tag], label[for]')) {
+    var tagRow = event.target.closest('.task-tag-row');
+    if (tagRow) row = tagRow.querySelector('[data-detail-property="tag"]');
+   }
    if (row && !row.disabled) {
     current = row; field = row.dataset.detailProperty;
     picker.querySelectorAll('[data-options]').forEach(function(group) { group.hidden = group.dataset.options !== field; });
