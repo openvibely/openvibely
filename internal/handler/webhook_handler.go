@@ -571,6 +571,12 @@ func (h *Handler) HandleWebhookTest(c echo.Context) error {
 		return err
 	}
 
+	if task.Status == models.StatusFailed {
+		if isHTMX(c) {
+			return c.HTML(http.StatusOK, `<div class="text-error">Test task saved but failed to start. See the task for details.</div>`)
+		}
+		return c.JSON(http.StatusAccepted, map[string]string{"task_id": task.ID, "status": string(task.Status)})
+	}
 	if isHTMX(c) {
 		return c.HTML(http.StatusOK, `<div class="flex items-center gap-2 text-success"><span>Test task created!</span></div>`)
 	}

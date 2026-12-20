@@ -1481,6 +1481,41 @@ func (r *TaskRepo) UpdateStatus(ctx context.Context, id string, status models.Ta
 	return r.updateStatus(ctx, id, status, "")
 }
 
+// FailWebhookStartup records a failed first admission, including the planner if
+// it was saved before submission failed. Never overwrite a concurrent run.
+func (r *TaskRepo) FailWebhookStartup(ctx context.Context, taskID, message string) (bool, error) {
+	var changed bool
+	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		result, err := tx.ExecContext(ctx, `UPDATE tasks SET status='failed', updated_at=datetime('now'),
+			swarm_status=CASE WHEN swarm_role='swarm_parent' THEN 'failed' ELSE swarm_status END
+			WHERE id=? AND created_via=? AND parent_task_id IS NULL
+			AND ((status='pending' AND category='active') OR (status='blocked' AND swarm_role='swarm_parent'))
+			AND NOT EXISTS (SELECT 1 FROM executions WHERE task_id=tasks.id)
+			AND NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_task_id=tasks.id
+			  AND (c.swarm_role!='planner' OR c.status!='pending' OR EXISTS (SELECT 1 FROM executions WHERE task_id=c.id)))`, taskID, models.TaskOriginWebhook)
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		if err != nil || n == 0 {
+			return err
+		}
+		changed = true
+		if _, err = tx.ExecContext(ctx, `UPDATE tasks SET status='failed', swarm_status='failed', updated_at=datetime('now')
+			WHERE parent_task_id=? AND swarm_role='planner' AND status='pending'`, taskID); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO executions(id,task_id,status,prompt_sent,error_message,completed_at)
+			SELECT lower(hex(randomblob(16))),id,'failed',prompt,?,datetime('now') FROM tasks
+			WHERE id=? OR (parent_task_id=? AND swarm_role='planner')`, message, taskID, taskID)
+		return err
+	})
+	if err == nil && changed {
+		r.invalidateBoard(ctx, taskID)
+	}
+	return changed && err == nil, err
+}
+
 // BeginGitAction checkpoints successful model output before any external mutation.
 // A late goal may claim a completed task only for its own pending execution.
 func (r *TaskRepo) BeginGitAction(ctx context.Context, id, executionID, output string, tokens int, duration int64, deferred bool) error {

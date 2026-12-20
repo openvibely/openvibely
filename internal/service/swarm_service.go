@@ -208,13 +208,15 @@ func (s *SwarmService) CreateSwarmParent(ctx context.Context, parent *models.Tas
 	if err := s.taskSvc.CreateWithGoalAndCallback(ctx, parent, goal, callback); err != nil {
 		return nil, err
 	}
-	if err := s.ensureIntegrationWorktreeMetadata(ctx, parent); err != nil {
-		return nil, err
+	err = s.ensureIntegrationWorktreeMetadata(ctx, parent)
+	if err == nil && parent.Category == models.CategoryActive {
+		err = s.StartPlanner(ctx, parent.ID)
 	}
-	if parent.Category == models.CategoryActive {
-		if err := s.StartPlanner(ctx, parent.ID); err != nil {
+	if err != nil {
+		if parent.CreatedVia != models.TaskOriginWebhook {
 			return nil, err
 		}
+		s.taskSvc.failWebhookStartup(ctx, parent, err)
 	}
 	return parent, nil
 }

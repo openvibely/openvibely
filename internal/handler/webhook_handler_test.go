@@ -1986,3 +1986,64 @@ func TestWebhookRejectsInvalidDefaultsBeforeSaving(t *testing.T) {
 		})
 	}
 }
+
+type failingWebhookBinding struct{ persistence.RunIdentityStore }
+
+func (failingWebhookBinding) BindTask(context.Context, string) error {
+	return errors.New("worker binding unavailable")
+}
+
+func TestWebhookSubmissionFailureAfterCommit(t *testing.T) {
+	for _, swarm := range []bool{false, true} {
+		t.Run(fmt.Sprintf("swarm=%t", swarm), func(t *testing.T) {
+			w := newWebhookTestContext(t)
+			ctx := t.Context()
+			project := w.CreateProject().WithName("Failed submission").Build()
+			endpoint := w.createEndpoint(t, project.ID, "Incident", true)
+			if swarm {
+				endpoint.TaskDefaults.Swarm = &models.SwarmCreateOptions{MaxWorkers: 2, WorkerIsolation: "worktree"}
+				if err := w.webhookRepo.Update(ctx, endpoint); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w.handler.workerSvc.SetRunAuthorization(failingWebhookBinding{w.stores.RunIdentities}, w.stores.Organizations, w.stores.ProjectAccess, true)
+			rec := w.jsonRequest("POST", "/webhooks/inbound/"+endpoint.PathToken, `{}`, map[string]string{"X-Webhook-Secret": endpoint.Secret})
+			var result struct {
+				ID     string            `json:"task_id"`
+				Status models.TaskStatus `json:"status"`
+			}
+			if rec.Code != http.StatusAccepted || json.Unmarshal(rec.Body.Bytes(), &result) != nil || result.ID == "" || result.Status != models.StatusFailed {
+				t.Fatalf("delivery %d %s", rec.Code, rec.Body.String())
+			}
+			ids := []string{result.ID}
+			if swarm {
+				planner, err := w.taskRepo.FindSwarmChildByRole(ctx, result.ID, models.SwarmRolePlanner)
+				if err != nil || planner == nil {
+					t.Fatalf("missing planner: %v", err)
+				}
+				ids = append(ids, planner.ID)
+			}
+			for _, id := range ids {
+				task, err := w.taskRepo.GetByID(ctx, id)
+				if err != nil || task == nil || task.Status != models.StatusFailed {
+					t.Fatalf("task %+v: %v", task, err)
+				}
+				runs, err := w.execRepo.ListByTask(ctx, id)
+				if err != nil || len(runs) != 1 || runs[0].Status != models.ExecFailed || !strings.Contains(runs[0].ErrorMessage, "worker binding unavailable") {
+					t.Fatalf("failed run %+v: %v", runs, err)
+				}
+			}
+			w.expectSubmittedTasks(t, 0)
+			w.handler.workerSvc.SetRunAuthorization(w.stores.RunIdentities, w.stores.Organizations, w.stores.ProjectAccess, true)
+			if err := w.handler.taskSvc.UpdateCategory(ctx, result.ID, models.CategoryActive); err != nil {
+				t.Fatal(err)
+			}
+			if submitted := w.expectSubmittedTasks(t, 1)[0]; submitted.ID != ids[len(ids)-1] {
+				t.Fatalf("retry submitted a new task %s", submitted.ID)
+			}
+			if changed, err := w.taskRepo.FailWebhookStartup(ctx, result.ID, "late failure"); err != nil || changed {
+				t.Fatalf("late failure overwrote retry: %v, %v", changed, err)
+			}
+		})
+	}
+}
