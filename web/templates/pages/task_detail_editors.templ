@@ -28,7 +28,7 @@ templ TaskPropertyRow(label, field, value, text string, taskIDs ...string) {
    <span data-tag-badge class={ templ.KV("badge badge-sm", value != ""), components.TagBadgeClass(models.TaskTag(value)) }>
     <button type="button" id={ components.TaskPaneDOMID(ctx, taskID, "task-tag-picker-trigger") } data-detail-property="tag" data-value={ value } aria-haspopup="dialog" aria-label={ "Tag: " + text }><span data-property-label>{ text }</span></button>
     <button type="button" data-remove-tag aria-label={ "Remove tag " + text } title="Remove tag" hidden?={ value == "" }>
-     <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m2 2 6 6m0-6-6 6"/></svg>
+     <svg width="8" height="8" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m2 2 6 6m0-6-6 6"/></svg>
     </button>
    </span>
    <label for={ components.TaskPaneDOMID(ctx, taskID, "task-tag-picker-trigger") } class="cursor-pointer inspector-chevron" aria-hidden="true">›</label>
