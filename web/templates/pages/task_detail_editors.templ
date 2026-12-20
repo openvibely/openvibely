@@ -31,7 +31,7 @@ templ TaskPropertyRow(label, field, value, text string, taskIDs ...string) {
      <svg width="8" height="8" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m2 2 6 6m0-6-6 6"/></svg>
     </button>
    </span>
-   <label for={ components.TaskPaneDOMID(ctx, taskID, "task-tag-picker-trigger") } class="cursor-pointer inspector-chevron" aria-hidden="true">›</label>
+   <label for={ components.TaskPaneDOMID(ctx, taskID, "task-tag-picker-trigger") } class="cursor-pointer inspector-chevron" aria-hidden="true">@components.InspectorChevron()</label>
   </div>
   <p data-tag-remove-error role="alert" class="text-error text-sm"></p>
  } else {

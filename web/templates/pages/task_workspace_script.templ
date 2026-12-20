@@ -448,7 +448,6 @@ templ TaskWorkspaceScript() {
                     location.parentElement.remove();
                     cleanup.remove();
                 }
-                panel.querySelectorAll('[data-copy-git]').forEach(button => button.title = button.children[1].textContent);
                 wrapper.replaceChildren(panel);
                 htmx.process(panel);
                 return;

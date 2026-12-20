@@ -57,6 +57,7 @@ templ automationInspectorScript() {
   function displayLabel(field){var key=fieldKey(field,field.closest('[data-automation-node-detail], [data-automation-edge-detail]'));return key==='agent_ref'?'Agent':key==='goal'?'Goal':key==='prompt'?'Prompt':fieldLabel(field);}
   function textRowValue(key,val){if(val&&val.trim())return 'View / Edit';return key==='prompt'?'Add prompt':key==='goal'?'Add goal':'Add';}
   function make(tag,className,text){var el=document.createElement(tag);if(className)el.className=className;if(text!==undefined)el.textContent=text;return el;}
+  function makeChevron(){var el=make('span','inspector-chevron');el.setAttribute('aria-hidden','true');el.innerHTML='<svg class="inspector-chevron-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>';return el;}
   function setField(source,value){if(source.type==='checkbox')source.checked=value;else source.value=value;source.dispatchEvent(new Event('input',{bubbles:true}));source.dispatchEvent(new Event('change',{bubbles:true}));}
   function fieldText(field){if(field.tagName==='SELECT')return field.selectedOptions[0]?field.selectedOptions[0].textContent:'Not set';if(field.name.endsWith('_priority'))return ['Low','Normal','High','Urgent'][Number(field.value)-1]||field.value;return field.value||'Not set';}
   function refreshRows(){sections.concat([connections]).forEach(function(section){section.querySelectorAll('[data-inspector-property]').forEach(function(row){var source=row._source;row.dataset.value=source.value;row.querySelector('[data-property-label]').textContent=fieldText(source);});section.querySelectorAll('[data-inspector-text]').forEach(function(button){var lbl=button.querySelector('[data-property-label]');if(lbl)lbl.textContent=textRowValue(button.dataset.inspectorText,button._source.value);else button.textContent=button._source.value?'Edit':'+';});refreshSchedule(section);});}
@@ -179,12 +180,12 @@ templ automationInspectorScript() {
      if(field.tagName==='TEXTAREA' && isTaskNode && (key==='prompt'||key==='goal')){
       row=make('button','inspector-property-row');row.type='button';row.dataset.inspectorText=key;row._source=field;row.setAttribute('aria-haspopup','dialog');row.setAttribute('aria-label','Edit '+displayLabel(field));
       var val=make('span','',textRowValue(key,field.value));val.dataset.propertyLabel='';
-      row.append(make('span','opacity-60',displayLabel(field)),val,make('span','inspector-chevron','›'));
+      row.append(make('span','opacity-60',displayLabel(field)),val,makeChevron());
       row.onclick=function(){openEditor(field,row);};
      } else if(field.tagName==='TEXTAREA'){
       row=make('div');row.dataset.inspectorTextRow='';row.append(make('h3','text-sm font-semibold',displayLabel(field)));var button=make('button','btn btn-ghost btn-xs',field.value?'Edit':'+');button.type='button';button.dataset.inspectorText=key;button._source=field;button.setAttribute('aria-haspopup','dialog');button.setAttribute('aria-label','Edit '+displayLabel(field));button.onclick=function(){openEditor(field,button);};row.append(button);
      } else {
-      row=make('button','inspector-property-row');row.type='button';row.dataset.inspectorProperty=key;row._source=field;row.dataset.value=field.value;row.setAttribute('aria-haspopup','dialog');var value=make('span','',fieldText(field));value.dataset.propertyLabel='';row.append(make('span','opacity-60',displayLabel(field)),value,make('span','inspector-chevron','›'));row.onclick=function(){if(field.tagName==='SELECT'||key==='priority')openPicker(field,row);else openEditor(field,row);};
+      row=make('button','inspector-property-row');row.type='button';row.dataset.inspectorProperty=key;row._source=field;row.dataset.value=field.value;row.setAttribute('aria-haspopup','dialog');var value=make('span','',fieldText(field));value.dataset.propertyLabel='';row.append(make('span','opacity-60',displayLabel(field)),value,makeChevron());row.onclick=function(){if(field.tagName==='SELECT'||key==='priority')openPicker(field,row);else openEditor(field,row);};
      }
      row.dataset.inspectorOrder=key;builtRows.push(row);sources.append(label);
     });
@@ -212,7 +213,7 @@ templ automationInspectorScript() {
    Array.from(card.querySelectorAll('input,select')).forEach(function(field){
     var label=field.closest('label');label.dataset.inspectorSourceLabel='';
     var row=make('button','inspector-property-row');row.type='button';row.dataset.inspectorProperty=fieldKey(field,card);row._source=field;row.dataset.value=field.value;row.setAttribute('aria-haspopup','dialog');
-    var value=make('span','',fieldText(field));value.dataset.propertyLabel='';row.append(make('span','opacity-60',displayLabel(field)),value,make('span','inspector-chevron','›'));
+    var value=make('span','',fieldText(field));value.dataset.propertyLabel='';row.append(make('span','opacity-60',displayLabel(field)),value,makeChevron());
     row.onclick=function(){if(field.tagName==='SELECT')openPicker(field,row);else openEditor(field,row);};properties.append(row);
    });card.append(properties);
   });}

@@ -806,7 +806,7 @@ func displayToggle(pref, label, description, firstValue, firstLabel, secondValue
 					return templ_7745c5c3_Err
 				}
 				if opt[0] == "compact" {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 48, "<div class=\"stream-activity\"><div class=\"stream-activity-summary\"><span class=\"tool-disclosure-caret\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><path d=\"M9 5l7 7-7 7\"></path></svg></span> <span class=\"stream-activity-label\">1 tool call</span></div></div>")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 48, "<div class=\"stream-activity\"><div class=\"stream-activity-summary\"><span class=\"tool-disclosure-caret\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"m9 6 6 6-6 6\"></path></svg></span> <span class=\"stream-activity-label\">1 tool call</span></div></div>")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
