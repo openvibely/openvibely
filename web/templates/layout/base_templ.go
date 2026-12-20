@@ -331,14 +331,14 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 17, "<script id=\"file-drop-navigation-guard\">\n\t\t\t\t// Every full page load needs this guard, including pages without a composer.\n\t\t\t\t// Bubble after local drop handlers so upload targets keep handling their files.\n\t\t\t\tif (!window._fileDropNavigationGuardInstalled) {\n\t\t\t\t\twindow._fileDropNavigationGuardInstalled = true;\n\t\t\t\t\t// Accept file drags so WebKit dispatches a cancellable DOM drop\n\t\t\t\t\t// outside upload targets instead of navigating directly to the file.\n\t\t\t\t\tfunction preventFileNavigation(e) {\n\t\t\t\t\t\tif (e.dataTransfer && Array.from(e.dataTransfer.types || []).indexOf('Files') !== -1) e.preventDefault();\n\t\t\t\t\t}\n\t\t\t\t\tdocument.addEventListener('dragover', preventFileNavigation);\n\t\t\t\t\tdocument.addEventListener('drop', preventFileNavigation);\n\t\t\t\t}\n\t\t\t</script><!-- Wide layouts use the inset rail + page frame; narrow web keeps the drawer sidebar. --><script id=\"shell-frame-init\">\n\t\t\t\t(function() {\n\t\t\t\t\tvar root = document.documentElement;\n\t\t\t\t\tvar desktop = root.getAttribute('data-openvibely-runtime') === 'desktop';\n\t\t\t\t\tvar wide = window.matchMedia('(min-width: 1024px)');\n\t\t\t\t\tfunction apply() {\n\t\t\t\t\t\tvar prefs = {};\n\t\t\t\t\t\ttry { prefs = { output: localStorage.getItem('openvibely.outputDetail'), surfaces: localStorage.getItem('openvibely.surfaceStyle'), layout: localStorage.getItem('openvibely.layout'), thread: localStorage.getItem('openvibely.threadWidth'), bubbles: localStorage.getItem('openvibely.assistantBubbles'), columns: localStorage.getItem('openvibely.boardColumns'), step: localStorage.getItem('openvibely.surfaceStep'), tabs: localStorage.getItem('openvibely.tabStyle'), chrome: localStorage.getItem('openvibely.chromeStyle'), meters: localStorage.getItem('openvibely.usageMeterStyle') }; } catch (_) {}\n\t\t\t\t\t\troot.setAttribute('data-output-detail', prefs.output === 'full' ? 'full' : 'compact');\n\t\t\t\t\t\troot.setAttribute('data-surface-style', prefs.surfaces === 'layered' ? 'layered' : 'default');\n\t\t\t\t\t\troot.setAttribute('data-layout', prefs.layout === 'unified' ? 'unified' : 'floating');\n\t\t\t\t\t\troot.setAttribute('data-surface-step', prefs.step === 'on' ? 'on' : 'off');\n\t\t\t\t\t\troot.setAttribute('data-usage-meter-style', ['logos', 'circle-dots', 'circle-dots-number', 'fill', 'bars'].includes(prefs.meters) ? prefs.meters : 'circle-dots');\n\t\t\t\t\t\troot.setAttribute('data-tab-style', prefs.tabs === 'attached' ? 'attached' : 'detached');\n\t\t\t\t\t\troot.setAttribute('data-chrome-style', prefs.chrome === 'current' ? 'current' : 'new');\n\t\t\t\t\t\troot.setAttribute('data-thread-width', prefs.thread === 'full' ? 'full' : 'focused');\n\t\t\t\t\t\troot.setAttribute('data-assistant-bubbles', prefs.bubbles === 'on' ? 'on' : 'off');\n\t\t\t\t\t\troot.setAttribute('data-board-columns', ['filled', 'inset', 'tintstrip'].indexOf(prefs.columns) !== -1 ? prefs.columns : 'tint');\n\t\t\t\t\t\tvar active = desktop || wide.matches;\n\t\t\t\t\t\tif (active === root.hasAttribute('data-shell-frame')) return;\n\t\t\t\t\t\troot.toggleAttribute('data-shell-frame', active);\n\t\t\t\t\t\tdocument.dispatchEvent(new CustomEvent('openvibely:shell-frame-change', { detail: { active: active } }));\n\t\t\t\t\t}\n\t\t\t\t\tapply();\n\t\t\t\t\tvar displayPrefs = {\n                        output: { key: 'openvibely.outputDetail', attr: 'data-output-detail', values: ['compact', 'full'] },\n surfaces: { key: 'openvibely.surfaceStyle', attr: 'data-surface-style', values: ['default', 'layered'] },\n\t\t\t\t\t\tlayout: { key: 'openvibely.layout', attr: 'data-layout', values: ['floating', 'unified'] },\n\t\t\t\t\t\tthread: { key: 'openvibely.threadWidth', attr: 'data-thread-width', values: ['focused', 'full'] },\n\t\t\t\t\t\tstep: { key: 'openvibely.surfaceStep', attr: 'data-surface-step', values: ['off', 'on'] },\n\t\t\t\t\t\tmeters: { key: 'openvibely.usageMeterStyle', attr: 'data-usage-meter-style', values: ['circle-dots', 'logos', 'circle-dots-number', 'fill', 'bars'] },\n\t\t\t\t\t\ttabs: { key: 'openvibely.tabStyle', attr: 'data-tab-style', values: ['detached', 'attached'] },\n\t\t\t\t\t\tchrome: { key: 'openvibely.chromeStyle', attr: 'data-chrome-style', values: ['new', 'current'] },\n\t\t\t\t\t\tbubbles: { key: 'openvibely.assistantBubbles', attr: 'data-assistant-bubbles', values: ['off', 'on'] },\n\t\t\t\t\t\tcolumns: { key: 'openvibely.boardColumns', attr: 'data-board-columns', values: ['tint', 'filled', 'inset', 'tintstrip'] }\n\t\t\t\t\t};\n\t\t\t\t\twindow.openVibelyDisplay = {\n\t\t\t\t\t\tget: function(name) { var p = displayPrefs[name]; return p ? root.getAttribute(p.attr) : null; },\n\t\t\t\t\t\tset: function(name, value) {\n\t\t\t\t\t\t\tvar p = displayPrefs[name];\n\t\t\t\t\t\t\tif (!p) return;\n\t\t\t\t\t\t\tif (p.values.indexOf(value) === -1) value = p.values[0];\n\t\t\t\t\t\t\ttry { localStorage.setItem(p.key, value); } catch (_) {}\n\t\t\t\t\t\t\troot.setAttribute(p.attr, value);\n                            document.dispatchEvent(new CustomEvent('openvibely:display-change', {detail:{name:name,value:value}}));\n\t\t\t\t\t\t}\n\t\t\t\t\t};\n\t\t\t\t\tif (wide.addEventListener) wide.addEventListener('change', apply);\n\t\t\t\t\telse if (wide.addListener) wide.addListener(apply);\n\t\t\t\t})();\n\t\t\t</script><!-- Theme init: must run before any CSS to prevent flash --><script>\n\t\t\t\t(function() {\n\t\t\t\t\t\tvar exactKey = 'openvibely.colorTheme';\n\t\t\t\t\t\tvar legacyModeKey = 'theme';\n\t\t\t\t\t\tvar defaultLight = 'openvibely-light';\n\t\t\t\t\t\tvar defaultDark = 'openvibely-dark';\n\t\t\t\t\t\tvar catalog = [];\n\t\t\t\t\t\tvar byID = {};\n\t\t\t\t\t\ttry { var dataEl = document.getElementById('ov-theme-catalog'); catalog = JSON.parse((dataEl && dataEl.getAttribute('data-catalog')) || '[]'); } catch (_) { catalog = []; }\n\t\t\t\t\t\tcatalog.forEach(function(theme) { if (theme && theme.id) byID[theme.id] = theme; });\n\t\t\t\t\t\tfunction safeGet(key) { try { return localStorage.getItem(key) || ''; } catch (_) { return ''; } }\n\t\t\t\t\t\tfunction safeSet(key, value) { try { localStorage.setItem(key, value); } catch (_) {} }\n\t\t\t\t\t\tfunction safeRemove(key) { try { localStorage.removeItem(key); } catch (_) {} }\n\t\t\t\t\t\tfunction modeForTheme(theme) { return theme && theme.mode === 'light' ? 'light' : 'dark'; }\n\t\t\t\t\t\tfunction fallbackIDForMode(mode) { return mode === 'light' ? defaultLight : defaultDark; }\n\t\t\t\t\t\tfunction validTheme(id) { return id && byID[id] ? byID[id] : null; }\n\t\t\t\t\t\t\tfunction normalizeStoredTheme(value) { value = String(value || '').trim(); if (value === 'openvibely-layered') { if (!safeGet('openvibely.surfaceStyle')) window.openVibelyDisplay.set('surfaces', 'layered'); safeSet(exactKey, defaultDark); safeSet(legacyModeKey, defaultDark); return defaultDark; } if (value === 'light' || value === 'dark') return fallbackIDForMode(value); if (validTheme(value)) return value; return ''; }\n\t\t\t\t\t\t\tfunction persistUIPreference(payload) { try { fetch('/ui/preferences', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), keepalive: true }).catch(function() {}); } catch (_) {} }\n\t\t\t\t\t\t\tfunction usesNativeTheme(id) { return id === defaultLight || id === defaultDark; }\n\t\t\t\t\t\t\tfunction setCSSVars(theme) { catalog.forEach(function(entry) { Object.keys(entry.css || {}).forEach(function(name) { if (/^--ov-[a-z0-9-]+$/.test(name)) document.documentElement.style.removeProperty(name); }); }); ['automation-node-border', 'automation-edge', 'yaml-indent-rail'].forEach(function(name) { document.documentElement.style.removeProperty('--ov-' + name); }); catalog.forEach(function(entry) { Object.keys(entry.surfaceCSS || {}).forEach(function(name) { document.documentElement.style.removeProperty(name); }); }); Object.keys(theme.surfaceCSS || {}).forEach(function(name) { if (/^--ov-surface-[a-z0-9-]+$/.test(name)) document.documentElement.style.setProperty(name, theme.surfaceCSS[name]); }); if (theme.surfaceCSS) document.documentElement.setAttribute('data-theme-surfaces', ''); else document.documentElement.removeAttribute('data-theme-surfaces'); if (usesNativeTheme(theme.id)) return; var css = theme && theme.css ? theme.css : {}; Object.keys(css).forEach(function(name) { if (/^--ov-[a-z0-9-]+$/.test(name)) document.documentElement.style.setProperty(name, String(css[name] || '')); }); var roles = theme && Array.isArray(theme.r) ? theme.r : []; ['automation-node-border', 'automation-edge', 'yaml-indent-rail'].forEach(function(name, index) { if (roles[index]) document.documentElement.style.setProperty('--ov-' + name, String(roles[index])); }); }\n\t\t\t\t\t\t\tfunction applyTheme(id, options) { options = options || {}; var theme = validTheme(normalizeStoredTheme(id)) || validTheme(defaultDark) || catalog[0]; if (!theme) return null; var themeID = theme.id; var mode = modeForTheme(theme); document.documentElement.setAttribute('data-theme', mode); document.documentElement.setAttribute('data-color-theme', themeID); document.documentElement.setAttribute('data-ov-theme-layer', usesNativeTheme(themeID) ? 'native' : 'custom'); document.documentElement.setAttribute('data-color-theme-kind', theme.kind || mode); setCSSVars(theme); if (options.persistLocal !== false) { safeSet(exactKey, themeID); try { localStorage.setItem('theme', themeID); } catch (_) {} } if (options.persistDB) persistUIPreference({ theme: themeID }); if (window.openVibelyThemes && typeof window.openVibelyThemes.refreshThemeCards === 'function') window.openVibelyThemes.refreshThemeCards(); return theme; }\n\t\t\t\t\t\t\tfunction initialThemeID() { var rawSaved = document.documentElement.getAttribute('data-ui-theme') || ''; var saved = normalizeStoredTheme(rawSaved); if (saved) { if (rawSaved !== saved) setTimeout(function() { persistUIPreference({ theme: saved }); }, 0); return saved; } var exactRaw = safeGet(exactKey); var exact = normalizeStoredTheme(exactRaw); if (exact) return exact; if (exactRaw) safeRemove(exactKey); var legacy = normalizeStoredTheme(safeGet(legacyModeKey)); if (legacy) return legacy; return defaultDark; }\n\t\t\t\t\t\twindow.openVibelyThemes = window.openVibelyThemes || {};\n\t\t\t\t\t\twindow.openVibelyThemes.catalog = catalog;\n\t\t\t\t\t\twindow.openVibelyThemes.byID = byID;\n\t\t\t\t\t\twindow.openVibelyThemes.defaultLight = defaultLight;\n\t\t\t\t\t\twindow.openVibelyThemes.defaultDark = defaultDark;\n\t\t\t\t\t\twindow.openVibelyThemes.currentID = function() { return document.documentElement.getAttribute('data-color-theme') || initialThemeID(); };\n\t\t\t\t\t\twindow.openVibelyThemes.apply = function(id) { return applyTheme(id, { persistDB: true }); };\n\t\t\t\t\t\twindow.openVibelyThemes.applySystemMode = function(mode) { return applyTheme(fallbackIDForMode(mode === 'light' ? 'light' : 'dark'), { persistLocal: false, persistDB: false }); };\n\t\t\t\t\t\twindow.openVibelyThemes.themeForID = validTheme;\n\t\t\t\t\t\twindow.applyOpenVibelyTheme = function(themeID, persist) { return applyTheme(themeID, { persistDB: !!persist }); };\n\t\t\t\t\t\tapplyTheme(initialThemeID(), { persistLocal: false, persistDB: false });\n\t\t\t\t\tfunction detectDesktopRuntime() {\n\t\t\t\t\t\ttry {\n\t\t\t\t\t\t\tif (typeof window === 'undefined') return false;\n\t\t\t\t\t\t\tvar serverRuntime = document.documentElement.getAttribute('data-openvibely-runtime');\n\t\t\t\t\t\t\tif (serverRuntime === 'desktop') return true;\n\t\t\t\t\t\t\tif (window.location && window.location.protocol === 'wails:') return true;\n\t\t\t\t\t\t\tif (typeof window.runtime !== 'undefined') return true;\n\t\t\t\t\t\t\tif (typeof window.go !== 'undefined') return true;\n\t\t\t\t\t\t\tif (typeof window.__WAILS__ !== 'undefined') return true;\n\t\t\t\t\t\t\treturn false;\n\t\t\t\t\t\t} catch (_) { return false; }\n\t\t\t\t\t}\n\t\t\t\t\twindow.__ov_applyRuntimeMode = function() { document.documentElement.setAttribute('data-runtime', detectDesktopRuntime() ? 'desktop' : 'web'); };\n\t\t\t\t\twindow.__ov_applyRuntimeMode();\n\t\t\t\t})();\n\t\t\t</script><script>\n\t\t\t\t(function() {\n\t\t\t\t\twindow.__ov_purgeSensitiveHTMXHistory = function() {\n\t\t\t\t\t\tvar cacheKey = 'htmx-history-cache';\n\t\t\t\t\t\ttry {\n\t\t\t\t\t\t\tvar raw = localStorage.getItem(cacheKey);\n\t\t\t\t\t\t\tif (!raw) return;\n\t\t\t\t\t\t\tvar entries = JSON.parse(raw);\n\t\t\t\t\t\t\tif (!Array.isArray(entries)) {\n\t\t\t\t\t\t\t\tlocalStorage.removeItem(cacheKey);\n\t\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tvar retained = entries.filter(function(entry) {\n\t\t\t\t\t\t\t\tif (!entry || typeof entry.url !== 'string') return true;\n\t\t\t\t\t\t\t\ttry {\n\t\t\t\t\t\t\t\t\treturn !['/models', '/providers'].includes(new URL(entry.url, window.location.href).pathname);\n\t\t\t\t\t\t\t\t} catch (_) {\n\t\t\t\t\t\t\t\t\treturn entry.url.split(/[?#]/, 1)[0] !== '/models';\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t\tif (retained.length === entries.length) return;\n\t\t\t\t\t\t\tif (retained.length === 0) localStorage.removeItem(cacheKey);\n\t\t\t\t\t\t\telse localStorage.setItem(cacheKey, JSON.stringify(retained));\n\t\t\t\t\t\t} catch (_) {\n\t\t\t\t\t\t\ttry {\n\t\t\t\t\t\t\t\tlocalStorage.removeItem(cacheKey);\n\t\t\t\t\t\t\t} catch (_) {}\n\t\t\t\t\t\t}\n\t\t\t\t\t};\n\t\t\t\t\twindow.__ov_purgeSensitiveHTMXHistory();\n\t\t\t\t})();\n\t\t\t</script><link href=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 17, "<script id=\"file-drop-navigation-guard\">\n\t\t\t\t// Every full page load needs this guard, including pages without a composer.\n\t\t\t\t// Bubble after local drop handlers so upload targets keep handling their files.\n\t\t\t\tif (!window._fileDropNavigationGuardInstalled) {\n\t\t\t\t\twindow._fileDropNavigationGuardInstalled = true;\n\t\t\t\t\t// Accept file drags so WebKit dispatches a cancellable DOM drop\n\t\t\t\t\t// outside upload targets instead of navigating directly to the file.\n\t\t\t\t\tfunction preventFileNavigation(e) {\n\t\t\t\t\t\tif (e.dataTransfer && Array.from(e.dataTransfer.types || []).indexOf('Files') !== -1) e.preventDefault();\n\t\t\t\t\t}\n\t\t\t\t\tdocument.addEventListener('dragover', preventFileNavigation);\n\t\t\t\t\tdocument.addEventListener('drop', preventFileNavigation);\n\t\t\t\t}\n\t\t\t</script><!-- Wide layouts use the inset rail + page frame; narrow web keeps the drawer sidebar. --><script id=\"shell-frame-init\">\n\t\t\t\t(function() {\n\t\t\t\t\tvar root = document.documentElement;\n\t\t\t\t\tvar desktop = root.getAttribute('data-openvibely-runtime') === 'desktop';\n\t\t\t\t\tvar wide = window.matchMedia('(min-width: 1024px)');\n\t\t\t\t\tfunction apply() {\n\t\t\t\t\t\tvar prefs = {};\n\t\t\t\t\t\ttry { prefs = { output: localStorage.getItem('openvibely.outputDetail'), surfaces: localStorage.getItem('openvibely.surfaceStyle'), layout: localStorage.getItem('openvibely.layout'), thread: localStorage.getItem('openvibely.threadWidth'), bubbles: localStorage.getItem('openvibely.assistantBubbles'), columns: localStorage.getItem('openvibely.boardColumns'), step: localStorage.getItem('openvibely.surfaceStep'), tabs: localStorage.getItem('openvibely.tabStyle'), chrome: localStorage.getItem('openvibely.chromeStyle'), meters: localStorage.getItem('openvibely.usageMeterStyle') }; } catch (_) {}\n\t\t\t\t\t\troot.setAttribute('data-output-detail', prefs.output === 'full' ? 'full' : 'compact');\n\t\t\t\t\t\troot.setAttribute('data-surface-style', prefs.surfaces === 'layered' ? 'layered' : 'default');\n\t\t\t\t\t\troot.setAttribute('data-layout', prefs.layout === 'unified' ? 'unified' : 'floating');\n\t\t\t\t\t\troot.setAttribute('data-surface-step', prefs.step === 'on' ? 'on' : 'off');\n\t\t\t\t\t\troot.setAttribute('data-usage-meter-style', ['logos', 'circle-dots', 'circle-dots-number', 'fill', 'bars'].includes(prefs.meters) ? prefs.meters : 'circle-dots');\n\t\t\t\t\t\troot.setAttribute('data-tab-style', prefs.tabs === 'attached' ? 'attached' : 'detached');\n\t\t\t\t\t\troot.setAttribute('data-chrome-style', prefs.chrome === 'current' ? 'current' : 'new');\n\t\t\t\t\t\troot.setAttribute('data-thread-width', prefs.thread === 'full' ? 'full' : 'focused');\n\t\t\t\t\t\troot.setAttribute('data-assistant-bubbles', prefs.bubbles === 'on' ? 'on' : 'off');\n\t\t\t\t\t\troot.setAttribute('data-board-columns', ['filled', 'inset', 'tintstrip'].indexOf(prefs.columns) !== -1 ? prefs.columns : 'tint');\n\t\t\t\t\t\tvar active = desktop || wide.matches;\n\t\t\t\t\t\tif (active === root.hasAttribute('data-shell-frame')) return;\n\t\t\t\t\t\troot.toggleAttribute('data-shell-frame', active);\n\t\t\t\t\t\tdocument.dispatchEvent(new CustomEvent('openvibely:shell-frame-change', { detail: { active: active } }));\n\t\t\t\t\t}\n\t\t\t\t\tapply();\n\t\t\t\t\tvar displayPrefs = {\n                        output: { key: 'openvibely.outputDetail', attr: 'data-output-detail', values: ['compact', 'full'] },\n surfaces: { key: 'openvibely.surfaceStyle', attr: 'data-surface-style', values: ['default', 'layered'] },\n\t\t\t\t\t\tlayout: { key: 'openvibely.layout', attr: 'data-layout', values: ['floating', 'unified'] },\n\t\t\t\t\t\tthread: { key: 'openvibely.threadWidth', attr: 'data-thread-width', values: ['focused', 'full'] },\n\t\t\t\t\t\tstep: { key: 'openvibely.surfaceStep', attr: 'data-surface-step', values: ['off', 'on'] },\n\t\t\t\t\t\tmeters: { key: 'openvibely.usageMeterStyle', attr: 'data-usage-meter-style', values: ['circle-dots', 'logos', 'circle-dots-number', 'fill', 'bars'] },\n\t\t\t\t\t\ttabs: { key: 'openvibely.tabStyle', attr: 'data-tab-style', values: ['detached', 'attached'] },\n\t\t\t\t\t\tchrome: { key: 'openvibely.chromeStyle', attr: 'data-chrome-style', values: ['new', 'current'] },\n\t\t\t\t\t\tbubbles: { key: 'openvibely.assistantBubbles', attr: 'data-assistant-bubbles', values: ['off', 'on'] },\n\t\t\t\t\t\tcolumns: { key: 'openvibely.boardColumns', attr: 'data-board-columns', values: ['tint', 'filled', 'inset', 'tintstrip'] }\n\t\t\t\t\t};\n\t\t\t\t\twindow.openVibelyDisplay = {\n\t\t\t\t\t\tget: function(name) { var p = displayPrefs[name]; return p ? root.getAttribute(p.attr) : null; },\n\t\t\t\t\t\tset: function(name, value) {\n\t\t\t\t\t\t\tvar p = displayPrefs[name];\n\t\t\t\t\t\t\tif (!p) return;\n\t\t\t\t\t\t\tif (p.values.indexOf(value) === -1) value = p.values[0];\n\t\t\t\t\t\t\ttry { localStorage.setItem(p.key, value); } catch (_) {}\n\t\t\t\t\t\t\troot.setAttribute(p.attr, value);\n                            document.dispatchEvent(new CustomEvent('openvibely:display-change', {detail:{name:name,value:value}}));\n\t\t\t\t\t\t}\n\t\t\t\t\t};\n\t\t\t\t\tif (wide.addEventListener) wide.addEventListener('change', apply);\n\t\t\t\t\telse if (wide.addListener) wide.addListener(apply);\n\t\t\t\t})();\n\t\t\t</script><!-- Theme init: must run before any CSS to prevent flash --><script>\n\t\t\t\t(function() {\n\t\t\t\t\t\tvar exactKey = 'openvibely.colorTheme';\n\t\t\t\t\t\tvar legacyModeKey = 'theme';\n\t\t\t\t\t\tvar defaultLight = 'openvibely-light';\n\t\t\t\t\t\tvar defaultDark = 'openvibely-indigo';\n\t\t\t\t\t\tvar nativeDark = 'openvibely-dark';\n\t\t\t\t\t\tvar catalog = [];\n\t\t\t\t\t\tvar byID = {};\n\t\t\t\t\t\ttry { var dataEl = document.getElementById('ov-theme-catalog'); catalog = JSON.parse((dataEl && dataEl.getAttribute('data-catalog')) || '[]'); } catch (_) { catalog = []; }\n\t\t\t\t\t\tcatalog.forEach(function(theme) { if (theme && theme.id) byID[theme.id] = theme; });\n\t\t\t\t\t\tfunction safeGet(key) { try { return localStorage.getItem(key) || ''; } catch (_) { return ''; } }\n\t\t\t\t\t\tfunction safeSet(key, value) { try { localStorage.setItem(key, value); } catch (_) {} }\n\t\t\t\t\t\tfunction safeRemove(key) { try { localStorage.removeItem(key); } catch (_) {} }\n\t\t\t\t\t\tfunction modeForTheme(theme) { return theme && theme.mode === 'light' ? 'light' : 'dark'; }\n\t\t\t\t\t\tfunction fallbackIDForMode(mode) { return mode === 'light' ? defaultLight : defaultDark; }\n\t\t\t\t\t\tfunction validTheme(id) { return id && byID[id] ? byID[id] : null; }\n\t\t\t\t\t\t\tfunction normalizeStoredTheme(value) { value = String(value || '').trim(); if (value === 'openvibely-layered') { if (!safeGet('openvibely.surfaceStyle')) window.openVibelyDisplay.set('surfaces', 'layered'); safeSet(exactKey, nativeDark); safeSet(legacyModeKey, nativeDark); return nativeDark; } if (value === 'dark') return nativeDark; if (value === 'light') return defaultLight; if (validTheme(value)) return value; return ''; }\n\t\t\t\t\t\t\tfunction persistUIPreference(payload) { try { fetch('/ui/preferences', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), keepalive: true }).catch(function() {}); } catch (_) {} }\n\t\t\t\t\t\t\tfunction usesNativeTheme(id) { return id === defaultLight || id === nativeDark; }\n\t\t\t\t\t\t\tfunction setCSSVars(theme) { catalog.forEach(function(entry) { Object.keys(entry.css || {}).forEach(function(name) { if (/^--ov-[a-z0-9-]+$/.test(name)) document.documentElement.style.removeProperty(name); }); }); ['automation-node-border', 'automation-edge', 'yaml-indent-rail'].forEach(function(name) { document.documentElement.style.removeProperty('--ov-' + name); }); catalog.forEach(function(entry) { Object.keys(entry.surfaceCSS || {}).forEach(function(name) { document.documentElement.style.removeProperty(name); }); }); Object.keys(theme.surfaceCSS || {}).forEach(function(name) { if (/^--ov-surface-[a-z0-9-]+$/.test(name)) document.documentElement.style.setProperty(name, theme.surfaceCSS[name]); }); if (theme.surfaceCSS) document.documentElement.setAttribute('data-theme-surfaces', ''); else document.documentElement.removeAttribute('data-theme-surfaces'); if (usesNativeTheme(theme.id)) return; var css = theme && theme.css ? theme.css : {}; Object.keys(css).forEach(function(name) { if (/^--ov-[a-z0-9-]+$/.test(name)) document.documentElement.style.setProperty(name, String(css[name] || '')); }); var roles = theme && Array.isArray(theme.r) ? theme.r : []; ['automation-node-border', 'automation-edge', 'yaml-indent-rail'].forEach(function(name, index) { if (roles[index]) document.documentElement.style.setProperty('--ov-' + name, String(roles[index])); }); }\n\t\t\t\t\t\t\tfunction applyTheme(id, options) { options = options || {}; var theme = validTheme(normalizeStoredTheme(id)) || validTheme(defaultDark) || catalog[0]; if (!theme) return null; var themeID = theme.id; var mode = modeForTheme(theme); document.documentElement.setAttribute('data-theme', mode); document.documentElement.setAttribute('data-color-theme', themeID); document.documentElement.setAttribute('data-ov-theme-layer', usesNativeTheme(themeID) ? 'native' : 'custom'); document.documentElement.setAttribute('data-color-theme-kind', theme.kind || mode); setCSSVars(theme); if (options.persistLocal !== false) { safeSet(exactKey, themeID); try { localStorage.setItem('theme', themeID); } catch (_) {} } if (options.persistDB) persistUIPreference({ theme: themeID }); if (window.openVibelyThemes && typeof window.openVibelyThemes.refreshThemeCards === 'function') window.openVibelyThemes.refreshThemeCards(); return theme; }\n\t\t\t\t\t\t\tfunction initialThemeID() { var rawSaved = document.documentElement.getAttribute('data-ui-theme') || ''; var saved = normalizeStoredTheme(rawSaved); if (saved) { if (rawSaved !== saved) setTimeout(function() { persistUIPreference({ theme: saved }); }, 0); return saved; } var exactRaw = safeGet(exactKey); var exact = normalizeStoredTheme(exactRaw); if (exact) return exact; if (exactRaw) safeRemove(exactKey); var legacy = normalizeStoredTheme(safeGet(legacyModeKey)); if (legacy) return legacy; return defaultDark; }\n\t\t\t\t\t\twindow.openVibelyThemes = window.openVibelyThemes || {};\n\t\t\t\t\t\twindow.openVibelyThemes.catalog = catalog;\n\t\t\t\t\t\twindow.openVibelyThemes.byID = byID;\n\t\t\t\t\t\twindow.openVibelyThemes.defaultLight = defaultLight;\n\t\t\t\t\t\twindow.openVibelyThemes.defaultDark = defaultDark;\n\t\t\t\t\t\twindow.openVibelyThemes.currentID = function() { return document.documentElement.getAttribute('data-color-theme') || initialThemeID(); };\n\t\t\t\t\t\twindow.openVibelyThemes.apply = function(id) { return applyTheme(id, { persistDB: true }); };\n\t\t\t\t\t\twindow.openVibelyThemes.applySystemMode = function(mode) { return applyTheme(fallbackIDForMode(mode === 'light' ? 'light' : 'dark'), { persistLocal: false, persistDB: false }); };\n\t\t\t\t\t\twindow.openVibelyThemes.themeForID = validTheme;\n\t\t\t\t\t\twindow.applyOpenVibelyTheme = function(themeID, persist) { return applyTheme(themeID, { persistDB: !!persist }); };\n\t\t\t\t\t\tapplyTheme(initialThemeID(), { persistLocal: false, persistDB: false });\n\t\t\t\t\tfunction detectDesktopRuntime() {\n\t\t\t\t\t\ttry {\n\t\t\t\t\t\t\tif (typeof window === 'undefined') return false;\n\t\t\t\t\t\t\tvar serverRuntime = document.documentElement.getAttribute('data-openvibely-runtime');\n\t\t\t\t\t\t\tif (serverRuntime === 'desktop') return true;\n\t\t\t\t\t\t\tif (window.location && window.location.protocol === 'wails:') return true;\n\t\t\t\t\t\t\tif (typeof window.runtime !== 'undefined') return true;\n\t\t\t\t\t\t\tif (typeof window.go !== 'undefined') return true;\n\t\t\t\t\t\t\tif (typeof window.__WAILS__ !== 'undefined') return true;\n\t\t\t\t\t\t\treturn false;\n\t\t\t\t\t\t} catch (_) { return false; }\n\t\t\t\t\t}\n\t\t\t\t\twindow.__ov_applyRuntimeMode = function() { document.documentElement.setAttribute('data-runtime', detectDesktopRuntime() ? 'desktop' : 'web'); };\n\t\t\t\t\twindow.__ov_applyRuntimeMode();\n\t\t\t\t})();\n\t\t\t</script><script>\n\t\t\t\t(function() {\n\t\t\t\t\twindow.__ov_purgeSensitiveHTMXHistory = function() {\n\t\t\t\t\t\tvar cacheKey = 'htmx-history-cache';\n\t\t\t\t\t\ttry {\n\t\t\t\t\t\t\tvar raw = localStorage.getItem(cacheKey);\n\t\t\t\t\t\t\tif (!raw) return;\n\t\t\t\t\t\t\tvar entries = JSON.parse(raw);\n\t\t\t\t\t\t\tif (!Array.isArray(entries)) {\n\t\t\t\t\t\t\t\tlocalStorage.removeItem(cacheKey);\n\t\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tvar retained = entries.filter(function(entry) {\n\t\t\t\t\t\t\t\tif (!entry || typeof entry.url !== 'string') return true;\n\t\t\t\t\t\t\t\ttry {\n\t\t\t\t\t\t\t\t\treturn !['/models', '/providers'].includes(new URL(entry.url, window.location.href).pathname);\n\t\t\t\t\t\t\t\t} catch (_) {\n\t\t\t\t\t\t\t\t\treturn entry.url.split(/[?#]/, 1)[0] !== '/models';\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t\tif (retained.length === entries.length) return;\n\t\t\t\t\t\t\tif (retained.length === 0) localStorage.removeItem(cacheKey);\n\t\t\t\t\t\t\telse localStorage.setItem(cacheKey, JSON.stringify(retained));\n\t\t\t\t\t\t} catch (_) {\n\t\t\t\t\t\t\ttry {\n\t\t\t\t\t\t\t\tlocalStorage.removeItem(cacheKey);\n\t\t\t\t\t\t\t} catch (_) {}\n\t\t\t\t\t\t}\n\t\t\t\t\t};\n\t\t\t\t\twindow.__ov_purgeSensitiveHTMXHistory();\n\t\t\t\t})();\n\t\t\t</script><link href=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var16 string
 		templ_7745c5c3_Var16, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("app.css")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 271, Col: 37}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 272, Col: 37}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var16)
 		if templ_7745c5c3_Err != nil {
@@ -351,7 +351,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var17 string
 		templ_7745c5c3_Var17, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("vendor/htmx.min.js")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 272, Col: 49}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 273, Col: 49}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var17)
 		if templ_7745c5c3_Err != nil {
@@ -364,7 +364,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var18 string
 		templ_7745c5c3_Var18, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("panel-scroll.js")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 273, Col: 46}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 274, Col: 46}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var18)
 		if templ_7745c5c3_Err != nil {
@@ -377,7 +377,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var19 string
 		templ_7745c5c3_Var19, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("permission-errors.js")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 274, Col: 60}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 275, Col: 60}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var19)
 		if templ_7745c5c3_Err != nil {
@@ -390,7 +390,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var20 string
 		templ_7745c5c3_Var20, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("retry.js")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 275, Col: 39}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 276, Col: 39}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var20)
 		if templ_7745c5c3_Err != nil {
@@ -403,7 +403,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var21 string
 		templ_7745c5c3_Var21, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("live-transport.js")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 276, Col: 48}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 277, Col: 48}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var21)
 		if templ_7745c5c3_Err != nil {
@@ -416,7 +416,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var22 string
 		templ_7745c5c3_Var22, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("thread-snapshots.js")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 277, Col: 50}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 278, Col: 50}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var22)
 		if templ_7745c5c3_Err != nil {
@@ -429,7 +429,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var23 string
 		templ_7745c5c3_Var23, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("task-workspaces.js")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 278, Col: 58}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 279, Col: 58}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var23)
 		if templ_7745c5c3_Err != nil {
@@ -442,7 +442,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var24 string
 		templ_7745c5c3_Var24, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("task-pane-host.js")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 279, Col: 57}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 280, Col: 57}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var24)
 		if templ_7745c5c3_Err != nil {
@@ -455,7 +455,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var25 string
 		templ_7745c5c3_Var25, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("workspace-tabs.js")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 280, Col: 57}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 281, Col: 57}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var25)
 		if templ_7745c5c3_Err != nil {
@@ -468,7 +468,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var26 string
 		templ_7745c5c3_Var26, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("workspace-tab-controller.js")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 281, Col: 67}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 282, Col: 67}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var26)
 		if templ_7745c5c3_Err != nil {
@@ -481,7 +481,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var27 string
 		templ_7745c5c3_Var27, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("task-mentions.js")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 282, Col: 47}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 283, Col: 47}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var27)
 		if templ_7745c5c3_Err != nil {
@@ -494,7 +494,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var28 string
 		templ_7745c5c3_Var28, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("chat-input-requests.js")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 283, Col: 53}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 284, Col: 53}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var28)
 		if templ_7745c5c3_Err != nil {
@@ -507,7 +507,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var29 string
 		templ_7745c5c3_Var29, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("plugin-nav-overflow.js")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 284, Col: 62}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 285, Col: 62}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var29)
 		if templ_7745c5c3_Err != nil {
@@ -520,7 +520,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var30 string
 		templ_7745c5c3_Var30, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("page-chat.js")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 285, Col: 41}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 286, Col: 41}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var30)
 		if templ_7745c5c3_Err != nil {
@@ -533,7 +533,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var31 string
 		templ_7745c5c3_Var31, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("kanban.js")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 286, Col: 46}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 287, Col: 46}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var31)
 		if templ_7745c5c3_Err != nil {
@@ -546,7 +546,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var32 string
 		templ_7745c5c3_Var32, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("thread-output-window.js")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 287, Col: 60}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 288, Col: 60}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var32)
 		if templ_7745c5c3_Err != nil {
@@ -559,7 +559,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var33 string
 		templ_7745c5c3_Var33, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("thread-navigation.js")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 288, Col: 57}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 289, Col: 57}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var33)
 		if templ_7745c5c3_Err != nil {
@@ -572,7 +572,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var34 string
 		templ_7745c5c3_Var34, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("prompt-navigation.css")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 289, Col: 60}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 290, Col: 60}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var34)
 		if templ_7745c5c3_Err != nil {
@@ -585,7 +585,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var35 string
 		templ_7745c5c3_Var35, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("prompt-history.js")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 290, Col: 63}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 291, Col: 63}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var35)
 		if templ_7745c5c3_Err != nil {
@@ -598,7 +598,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var36 string
 		templ_7745c5c3_Var36, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("prompt-navigation.js")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 291, Col: 66}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 292, Col: 66}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var36)
 		if templ_7745c5c3_Err != nil {
@@ -611,7 +611,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var37 string
 		templ_7745c5c3_Var37, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("chat-virtual-list.js")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 292, Col: 57}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 293, Col: 57}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var37)
 		if templ_7745c5c3_Err != nil {
@@ -624,7 +624,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var38 string
 		templ_7745c5c3_Var38, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("thread-empty-stage.js")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 293, Col: 58}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 294, Col: 58}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var38)
 		if templ_7745c5c3_Err != nil {
@@ -645,7 +645,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var39 string
 		templ_7745c5c3_Var39, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("vendor/idiomorph-ext.min.js")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 578, Col: 58}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 579, Col: 58}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var39)
 		if templ_7745c5c3_Err != nil {
@@ -658,7 +658,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var40 string
 		templ_7745c5c3_Var40, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("vendor/mermaid.min.js")).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 579, Col: 78}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 580, Col: 78}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var40)
 		if templ_7745c5c3_Err != nil {
@@ -679,7 +679,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var41 string
 		templ_7745c5c3_Var41, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("code-copy.js")).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 582, Col: 63}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 583, Col: 63}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var41)
 		if templ_7745c5c3_Err != nil {
@@ -692,7 +692,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var42 string
 		templ_7745c5c3_Var42, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("file-math-parser.js")).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 582, Col: 118}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 583, Col: 118}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var42)
 		if templ_7745c5c3_Err != nil {
@@ -705,7 +705,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var43 string
 		templ_7745c5c3_Var43, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("conversation-renderer.js")).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 582, Col: 188}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 583, Col: 188}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var43)
 		if templ_7745c5c3_Err != nil {
@@ -718,7 +718,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var44 string
 		templ_7745c5c3_Var44, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("vendor/marked.min.js")).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 582, Col: 239}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 583, Col: 239}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var44)
 		if templ_7745c5c3_Err != nil {
@@ -731,7 +731,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var45 string
 		templ_7745c5c3_Var45, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("vendor/highlight.min.js")).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 582, Col: 296}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 583, Col: 296}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var45)
 		if templ_7745c5c3_Err != nil {
@@ -744,7 +744,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var46 string
 		templ_7745c5c3_Var46, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("vendor/highlight-github-dark.min.css")).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 582, Col: 372}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 583, Col: 372}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var46)
 		if templ_7745c5c3_Err != nil {
@@ -757,7 +757,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var47 string
 		templ_7745c5c3_Var47, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("vendor/chart.umd.min.js")).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 622, Col: 80}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 623, Col: 80}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var47)
 		if templ_7745c5c3_Err != nil {
@@ -780,7 +780,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var48 string
 		templ_7745c5c3_Var48, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templateui.ChatScriptVersion()).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 3977, Col: 61}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 3978, Col: 61}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var48)
 		if templ_7745c5c3_Err != nil {
@@ -793,7 +793,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var49 string
 		templ_7745c5c3_Var49, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("page-navigation.js")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 3977, Col: 102}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 3978, Col: 102}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var49)
 		if templ_7745c5c3_Err != nil {
@@ -814,7 +814,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var50 string
 		templ_7745c5c3_Var50, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("app-utilities.css")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 5528, Col: 47}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 5529, Col: 47}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var50)
 		if templ_7745c5c3_Err != nil {
@@ -837,7 +837,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var51 string
 		templ_7745c5c3_Var51, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("ov-avatar.png")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 5536, Col: 78}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 5537, Col: 78}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var51)
 		if templ_7745c5c3_Err != nil {
@@ -850,7 +850,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var52 string
 		templ_7745c5c3_Var52, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("ov-avatar-light.png")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 5536, Col: 131}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 5537, Col: 131}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var52)
 		if templ_7745c5c3_Err != nil {
@@ -863,7 +863,7 @@ func Base(title string, projects []models.Project, currentProjectID string) temp
 		var templ_7745c5c3_Var53 string
 		templ_7745c5c3_Var53, templ_7745c5c3_Err = templruntime.NewAttributeExpression(static.URL("model-provider-icons.js")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 5666, Col: 55}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/base.templ`, Line: 5667, Col: 55}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var53)
 		if templ_7745c5c3_Err != nil {

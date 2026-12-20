@@ -300,8 +300,20 @@ legacy.api.apply('openvibely-light');
 if (legacy.styleVars['--ov-surface-default-page'] !== '#FFFFFF' || legacy.styleVars['--ov-surface-layered-frame'] !== '#F0F0F0') throw new Error('Light did not replace Dark surface colors');
 let invalid = run({ 'openvibely.colorTheme': 'missing-theme-id' }, false);
 if (Object.prototype.hasOwnProperty.call(invalid.store, 'openvibely.colorTheme')) throw new Error('invalid exact theme id was not removed');
-if (invalid.attrs['data-color-theme'] !== 'openvibely-dark') throw new Error('invalid exact theme did not fall back to OpenVibely dark');
+if (invalid.attrs['data-color-theme'] !== 'openvibely-indigo') throw new Error('invalid exact theme did not fall back to Indigo');
+for (const systemLight of [false, true]) {
+  const fresh = run({}, systemLight);
+  if (fresh.attrs['data-color-theme'] !== 'openvibely-indigo' || fresh.attrs['data-ov-theme-layer'] !== 'custom' || !fresh.styleVars['--ov-bg']) throw new Error('fresh install must apply the Indigo palette');
+}
+for (const saved of [{theme:'dark'}, {'openvibely.colorTheme':'openvibely-dark'}]) {
+  const existing = run(saved, false);
+  if (existing.attrs['data-color-theme'] !== 'openvibely-dark' || existing.attrs['data-ov-theme-layer'] !== 'native') throw new Error('saved Classic theme changed');
+}
 let selected = run({}, false);
+selected.api.applySystemMode('dark');
+if (selected.attrs['data-color-theme'] !== 'openvibely-indigo') throw new Error('system dark must use Indigo');
+selected.api.applySystemMode('light');
+if (selected.attrs['data-color-theme'] !== 'openvibely-light') throw new Error('system light changed');
 selected.api.apply('vscode-default-high-contrast');
 if (selected.attrs['data-theme'] !== 'dark') throw new Error('high-contrast dark did not retain dark mode');
 if (selected.attrs['data-color-theme-kind'] !== 'high-contrast-dark') throw new Error('high-contrast dark kind was lost');

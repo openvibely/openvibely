@@ -23,7 +23,7 @@ func TestCatalogContainsOpenVibelyDefaultsAndPinnedVSCodeThemes(t *testing.T) {
 	for _, theme := range catalog {
 		seenNames[theme.Name] = true
 	}
-	for _, name := range []string{"OpenVibely Dark", "OpenVibely Light"} {
+	for _, name := range []string{"OpenVibely Classic", "OpenVibely Light", "OpenVibely Indigo"} {
 		if !seenNames[name] {
 			t.Fatalf("catalog missing OpenVibely default theme %q", name)
 		}
@@ -79,7 +79,7 @@ func TestCatalogThemeIDsKindsAndRequiredColors(t *testing.T) {
 	if _, ok := seen[DefaultDarkThemeID]; !ok {
 		t.Fatalf("missing default dark theme %s", DefaultDarkThemeID)
 	}
-	if DefaultLightThemeID != OpenVibelyLightThemeID || DefaultDarkThemeID != OpenVibelyDarkThemeID {
+	if DefaultLightThemeID != OpenVibelyLightThemeID || DefaultDarkThemeID != "openvibely-indigo" {
 		t.Fatalf("default fallback IDs must point at OpenVibely themes, got %s/%s", DefaultLightThemeID, DefaultDarkThemeID)
 	}
 }
