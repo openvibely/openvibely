@@ -634,6 +634,17 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 	var imageAlt string
 	var inText bool
 	var depth, runDepth int
+	// txbxContent (text box) holds its own paragraphs; save the enclosing paragraph,
+	// run and list state so nested paragraphs cannot flush or clear it.
+	type textBoxState struct {
+		block                         *DocumentBlock
+		inText                        bool
+		style                         DocumentRun
+		hyperlink, imageRel, imageAlt string
+		listID, runNamespace          string
+		listLevel, runDepth           int
+	}
+	var textBoxStack []textBoxState
 	var runNamespace string
 	var text strings.Builder
 	textBytes := 0
@@ -780,6 +791,10 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 						cell.merge = "continue"
 					}
 				}
+			case "txbxContent":
+				textBoxStack = append(textBoxStack, textBoxState{block, inText, style, hyperlink, imageRel, imageAlt, listID, runNamespace, listLevel, runDepth})
+				block, inText = nil, false
+				imageRel, imageAlt, listID, listLevel = "", "", "", 0
 			case "p":
 				if err := appendBlock(); err != nil {
 					return DocumentPreview{}, true, err
@@ -948,6 +963,17 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 					block.Runs = append(block.Runs, run)
 				}
 				inText = false
+			case "txbxContent":
+				if err := appendBlock(); err != nil {
+					return DocumentPreview{}, true, err
+				}
+				if n := len(textBoxStack); n > 0 {
+					saved := textBoxStack[n-1]
+					textBoxStack = textBoxStack[:n-1]
+					block, inText, style, hyperlink = saved.block, saved.inText, saved.style, saved.hyperlink
+					imageRel, imageAlt, listID, listLevel = saved.imageRel, saved.imageAlt, saved.listID, saved.listLevel
+					runNamespace, runDepth = saved.runNamespace, saved.runDepth
+				}
 			case "p":
 				if err := appendBlock(); err != nil {
 					return DocumentPreview{}, true, err
