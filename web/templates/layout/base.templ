@@ -3563,6 +3563,10 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                 html:root[data-surface-style] #main-content .diff-file-header:hover { background-color: color-mix(in srgb, var(--board-card-bg) 95%, var(--ov-text, oklch(var(--bc)))) !important; }
                 html:root[data-surface-style] #main-content { background-color: var(--shell-page) !important; }
 				html[data-shell-frame] body { background-color: var(--shell-chrome) !important; }
+				/* Reserve the scaled rail while the browser is still parsing the page content. */
+				html[data-shell-frame] body > .drawer {
+					grid-template-columns: calc(var(--rail-width) * var(--chrome-scale, 1)) minmax(0, 1fr);
+				}
 				html[data-shell-frame] body > .drawer > .drawer-content {
 					display: flex; flex-direction: row;
 					height: 100%;
@@ -3739,8 +3743,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 
 				/* Compact icon rail */
 				html[data-shell-frame] .drawer-side { height: calc(100dvh - var(--project-titlebar-height, 54px)); z-index: auto; }
-				html[data-shell-frame] .sidebar-aside.sidebar-collapsed,
-				html[data-shell-frame] body.sidebar-collapsed-pending .sidebar-aside {
+				html[data-shell-frame] .sidebar-aside {
 					zoom: var(--chrome-scale, 1);
 					width: var(--rail-width) !important;
 					height: calc(100% - var(--shell-gap)) !important;
