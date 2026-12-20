@@ -99,6 +99,7 @@
 }
 .ov-menu .ov-menu-option:focus-visible { outline: none; }
 .ov-menu-actions > li > :is(a, button, summary) > svg { width: 16px; height: 16px; flex-shrink: 0; }
+.ov-menu-chevron { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; flex-shrink: 0; }
 .ov-menu-check { width: 15px; flex-shrink: 0; color: var(--fallback-bc, oklch(var(--bc) / 1)); }
 .ov-menu-rule, .ov-menu-section { border-top: 1px solid var(--ov-border-subtle, #414753); }
 .ov-menu-rule { margin: 6px 4px; padding: 0; height: 0; background: transparent; opacity: 1; }
