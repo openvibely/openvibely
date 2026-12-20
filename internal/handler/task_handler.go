@@ -915,6 +915,9 @@ func (h *Handler) createTask(ctx context.Context, a createTaskArgs) (createdTask
 		MergeTargetBranch:       a.MergeTargetBranch,
 		AgentID:                 a.AgentID,
 	}
+	if a.GitAutoAction == models.GitOff {
+		t.MergeTargetBranch = ""
+	}
 	if err := t.NormalizeGitSettings(); err != nil {
 		return out, statusErr(http.StatusBadRequest, err.Error())
 	}
@@ -2223,7 +2226,9 @@ var actUpdateTask = defineAction("task.update", ownTaskRef[updateTaskArgs], func
 	if a.AutoMergeOnGoalAchieved != nil {
 		task.AutoMergeOnGoalAchieved = *a.AutoMergeOnGoalAchieved
 	}
-	if a.TargetPresent || a.MergeTargetBranch != "" {
+	if a.GitAutoAction == models.GitOff && oldGit.HasGitAutomation() {
+		task.MergeTargetBranch = ""
+	} else if a.TargetPresent || a.MergeTargetBranch != "" {
 		task.MergeTargetBranch = strings.TrimSpace(a.MergeTargetBranch)
 	}
 

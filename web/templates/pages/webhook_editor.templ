@@ -161,6 +161,7 @@ templ webhookEditorScript() {
    const label = lookup(key,trigger.dataset.value)?.textContent || trigger.dataset.value;
    trigger.querySelector('[data-property-label]').textContent=key==='category' ? label.charAt(0).toUpperCase()+label.slice(1) : label;
    if(key==='git_auto_action') {
+    if(value==='off') set('merge_target_branch','');
     row('git_auto_trigger').hidden=value==='off';
     row('merge_target_branch').hidden=value==='off';
    }
@@ -317,9 +318,9 @@ templ webhookEditorScript() {
    set('tag',defaults.tag||'');
    set('agent_id',defaults.agent_id||'default');
    set('agent_definition_id',detail.agent_definition_id||'');
+   set('merge_target_branch',detail.merge_target_branch||'');
    set('git_auto_action',detail.git_auto_action||'off');
    set('git_auto_trigger',defaults.git_auto_trigger||'completion');
-   set('merge_target_branch',detail.merge_target_branch||'');
    const swarm=defaults.swarm;
    field('swarm_mode').checked=!!swarm;
    field('swarm_mode').dispatchEvent(new Event('change'));

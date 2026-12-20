@@ -647,6 +647,9 @@ func (h *Handler) applyWebhookEndpointForm(ctx context.Context, w *models.Webhoo
 		return statusErr(http.StatusBadRequest, service.ErrTaskGoalTooLong.Error())
 	}
 	git := models.Task{GitAutoTrigger: d.GitAutoTrigger, GitAutoAction: form.GitAutoAction, MergeTargetBranch: form.MergeTargetBranch}
+	if !git.HasGitAutomation() {
+		git.MergeTargetBranch = ""
+	}
 	if err := git.NormalizeGitSettings(); err != nil {
 		return statusErr(http.StatusBadRequest, err.Error())
 	}

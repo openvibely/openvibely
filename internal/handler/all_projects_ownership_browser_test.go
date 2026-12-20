@@ -146,6 +146,12 @@ func TestAllProjectsOwnershipInChrome(t *testing.T) {
   const branch=()=>branchPicker.querySelector('[data-options=merge_target_branch] button[data-value=develop]');
   await wait(branch);
   branch().click();
+  pick('git_auto_action','off');
+  assert(target.hidden && webhook.elements.merge_target_branch.value==='','Auto Off kept hidden target');
+  pick('git_auto_action','create_pr');
+  assert(!target.hidden && target.dataset.value==='','Auto restored old target');
+  target.click();respond(new Response(JSON.stringify(['develop'])));
+  await wait(branch);branch().click();
   target.click();
   const unchanged=()=>target.getAttribute('aria-expanded')==='true' && webhook.elements.merge_target_branch.value==='develop';
   assert(!enterPicker() && unchanged(),'Enter reset target during loading');

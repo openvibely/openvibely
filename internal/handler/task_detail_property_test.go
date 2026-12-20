@@ -78,6 +78,31 @@ func TestTaskDetailPropertyIsScopedAndPreservesOtherFields(t *testing.T) {
 	}
 }
 
+func TestTaskDetailAutoOffClearsTargetWithoutChangingWorktree(t *testing.T) {
+	h, e, _ := setupTestHandler(t)
+	p := createProject(t, h, "Details")
+	task := createTask(t, h, p.ID, "Task", func(task *models.Task) {
+		task.GitAutoAction = models.GitCreatePR
+		task.MergeTargetBranch = "develop"
+		task.WorktreeBranch = "task/example"
+		task.WorktreePath = ".worktrees/example"
+	})
+	for _, action := range []string{models.GitOff, models.GitMerge} {
+		body := url.Values{"field": {"git_auto_action"}, "value": {action}}
+		req := httptest.NewRequest(http.MethodPatch, "/tasks/"+task.ID+"/details/property?project_id="+p.ID, strings.NewReader(body.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", action, rec.Code, rec.Body.String())
+		}
+		got, err := h.taskRepo.GetByID(context.Background(), task.ID)
+		if err != nil || got.GitAutoAction != action || got.MergeTargetBranch != "" || got.WorktreeBranch != "task/example" || got.WorktreePath != ".worktrees/example" {
+			t.Fatalf("after %s: %+v, %v", action, got, err)
+		}
+	}
+}
+
 func TestTaskDefaultSelectionUsesProjectModel(t *testing.T) {
 	h, e, repo := setupTestHandler(t)
 	ctx := context.Background()
