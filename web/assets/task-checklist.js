@@ -210,7 +210,7 @@
     .ov-list-row .btn {opacity:.55}.ov-list-row .btn:hover {opacity:1}
     .ov-spark.btn {position:fixed;z-index:101;width:24px;height:24px;min-height:0;padding:0;transition:none;animation:none}
     ::highlight(ov-passage) {background-color:color-mix(in srgb,var(--ov-primary,var(--ov-primary-action-color)) 26%, transparent)}
-    .ov-mini {position:fixed;z-index:102;width:min(360px,calc(100vw - 16px));padding:12px 16px;border-radius:18px;box-shadow:0 8px 32px #0004,0 0 0 1px #8883;font-size:14px;background:var(--ov-input-bg,oklch(var(--b1)))}
+    .ov-mini {position:fixed;z-index:102;width:min(360px,calc(100vw - 16px));padding:12px 16px;border-radius:18px;box-shadow:0 8px 32px #0004,0 0 0 1px #8883;font-size:14px;background:var(--shell-card,var(--ov-input-bg,oklch(var(--b1))))}
     .ov-mini textarea {display:block;width:100%;background:none;border:none;resize:none;outline:none;margin:0 0 8px;padding:0;line-height:1.5}
     .ov-mini .ov-menu {position:absolute;left:10px;width:172px;z-index:1;padding:5px;display:grid;background:var(--ov-input-bg,oklch(var(--b1)));box-shadow:0 4px 20px #0003;border-radius:12px}
     .ov-mini .ov-menu button {text-align:left;padding:6px 10px;border-radius:6px;font-size:13px}
