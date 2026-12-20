@@ -102,11 +102,12 @@ async function until(fn,label){for(let i=0;i<600;i++){if(fn())return;await wait(
    await until(()=>window._lateFragmentRequested,'pending poll');
  }
  await wait(100);
- messages().dispatchEvent(new WheelEvent("wheel",{deltaY:-600,bubbles:true}));messages().scrollTop=0;await wait(100);
+ messages().dispatchEvent(new WheelEvent("wheel",{deltaY:-600,bubbles:true}));messages().scrollTop=0;
  // Project switches preserve reading position. Follow the live tail before leaving
  // so completion while away must reveal the latest answer without scrolling on return.
- messages().scrollTop=messages().scrollHeight;
- window.resolveScrollTracker('scrollTracker_task-thread-messages',messages()).flushPendingScrollIntent();
+ const latest=view().querySelector('[data-chat-latest-message]');
+ await until(()=>!latest.hidden,'latest message button visible');
+ latest.click();
  await until(()=>messages().scrollHeight-messages().scrollTop-messages().clientHeight<20,'following running output');
  sessionStorage.setItem('openvibely.project-location.'+%q, %q);
  const selector=document.getElementById('project-selector');
