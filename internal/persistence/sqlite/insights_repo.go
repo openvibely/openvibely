@@ -208,17 +208,17 @@ func (r *InsightsRepo) GetSlowExecutions(ctx context.Context, projectID string, 
 	rows, err := r.db.QueryContext(ctx, `
 		WITH exec_durations AS (
 			SELECT e.task_id, e.agent_config_id,
-				CAST((julianday(e.completed_at) - julianday(e.started_at)) * 86400 AS INTEGER) as duration_secs
+				ROUND((julianday(e.completed_at) - julianday(e.started_at)) * 86400, 3) as duration_exact
 			FROM executions e
 			JOIN tasks t ON t.id = e.task_id
 			WHERE `+insightsTaskPredicate(ctx, "t.", projectID)+` AND e.status = 'completed' AND e.completed_at IS NOT NULL
 		)
-		SELECT t.title, ed.duration_secs, COALESCE(a.name, 'unknown') as agent_name
+		SELECT t.title, CAST(ROUND(ed.duration_exact) AS INTEGER), COALESCE(a.name, 'unknown') as agent_name
 		FROM exec_durations ed
 		JOIN tasks t ON t.id = ed.task_id
 		LEFT JOIN agent_configs a ON a.id = ed.agent_config_id
-		WHERE ed.duration_secs > ?
-		ORDER BY ed.duration_secs DESC LIMIT ?`, projectID, minDurationSecs, limit,
+		WHERE ed.duration_exact > ?
+		ORDER BY ed.duration_exact DESC LIMIT ?`, projectID, minDurationSecs, limit,
 	)
 	if err != nil {
 		return nil, err
