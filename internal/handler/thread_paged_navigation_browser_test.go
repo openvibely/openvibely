@@ -226,7 +226,7 @@ func testTaskPagedCachedNavigation(t *testing.T, mode string, modes ...string) {
    const older=pairs.slice(0,-5).flatMap(pair=>window.captureChatVirtualData(pair));
    const latest=pairs.slice(-5).flatMap(pair=>window.captureChatVirtualData(pair));
    if(bounded && (!older.length||!latest.length))throw Error('Missing parsed history fixture');
-   await openVibelyNavigate(%q);await until(()=>view()?.dataset.taskId===%q,'other task');
+   await openVibelyNavigateProject(%q);await until(()=>view()?.dataset.taskId===%q,'other task');
    if(bounded){
     if(older.some(data=>window.findCachedChatVirtualData(data.key,data.source)))throw Error('Older row models survived in cache');
     if(!latest.every(data=>window.findCachedChatVirtualData(data.key,data.source)))throw Error('Latest row models missing from cache');
@@ -234,7 +234,7 @@ func testTaskPagedCachedNavigation(t *testing.T, mode string, modes ...string) {
    let previewCount=null,previewCursorValid=false;
    const preview=event=>{if(event.detail._ovCachedPreview){const t=document.createElement('template');t.innerHTML=event.detail.serverResponse;previewCount=t.content.querySelectorAll('[data-execution-pair]').length;const loader=t.content.querySelector('[data-earlier-loader]'),first=t.content.querySelector('[data-execution-pair]');previewCursorValid=!!loader && new URL(loader.getAttribute('hx-get'),location.href).searchParams.get('before')===first?.dataset.execId && loader.dataset.loading!=='true'}};
    document.addEventListener('htmx:beforeSwap',preview,true);
-   await openVibelyNavigate(%q);await until(()=>view()?.dataset.taskId===%q,'return task');
+   await openVibelyNavigateProject(%q);await until(()=>view()?.dataset.taskId===%q,'return task');
    document.removeEventListener('htmx:beforeSwap',preview,true);
    if(bounded && !previewCursorValid)throw Error('Cached preview cannot reload earlier history');
    if(bounded && previewCount!==5)throw Error('Expected five cached executions, got '+previewCount);
