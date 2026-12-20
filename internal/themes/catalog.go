@@ -43,6 +43,12 @@ func Catalog() []Theme {
 	catalog = append(catalog, OpenVibelyThemes()...)
 	catalog = append(catalog, PaletteThemes()...)
 	catalog = append(catalog, VSCodeCatalog()...)
+	for i := range catalog {
+		if catalog[i].ID == DefaultDarkThemeID {
+			catalog[0], catalog[i] = catalog[i], catalog[0]
+			break
+		}
+	}
 	return catalog
 }
 
