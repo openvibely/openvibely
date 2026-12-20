@@ -498,15 +498,20 @@
             const hit = document.elementFromPoint(x, y);
             if (!task || !hit || staleDragRef(task)) return false;
             task = {task_id:task.task_id, project_id:task.project_id, title:task.title};
-            let accepted = false;
-            if (hit.closest('#desktop-project-titlebar')) accepted = model.openTask(task);
-            else if (hit.closest('#main-content')) {
-                const target = destination === undefined ? currentConversation() : destination;
+            let target = null;
+            if (!hit.closest('#desktop-project-titlebar')) {
+                if (!hit.closest('#main-content')) return false;
+                target = destination === undefined ? currentConversation() : destination;
                 if (target && staleDragRef(target)) return false;
-                accepted = target ? model.combine(task, target, splitPlacement(target, x)?.side) : model.openTask(task);
             }
-            if (accepted) show(false);
-            return accepted;
+            const side = target ? splitPlacement(target, x)?.side : undefined;
+            return confirmNavigation(() => {
+                // A task may have moved or been deleted while the dialog was open.
+                if (staleDragRef(task) || (target && staleDragRef(target))) return false;
+                const accepted = target ? model.combine(task, target, side) : model.openTask(task);
+                if (accepted) show(false);
+                return accepted;
+            });
         }
         function openSidebar(row, push = true) {
             return selectSidebar(row.dataset.taskListRow, row.dataset.taskOwnerProject, row.href, push);
