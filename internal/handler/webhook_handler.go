@@ -455,7 +455,12 @@ func (h *Handler) HandleWebhookCreate(c echo.Context) error {
 		}
 	}
 
-	w, err := actWebhookCreate(h, c.Request().Context(), webhookMutationArgs{ProjectID: projectID, Form: parseWebhookEndpointForm(c)})
+	args := webhookMutationArgs{ProjectID: projectID, Form: parseWebhookEndpointForm(c)}
+	// Only accept a complete preview from the create request body. Older clients
+	// omit both fields and the repository generates credentials as usual.
+	args.PathToken = c.Request().PostFormValue("path_token")
+	args.Secret = c.Request().PostFormValue("secret")
+	w, err := actWebhookCreate(h, c.Request().Context(), args)
 	if err != nil {
 		return err
 	}

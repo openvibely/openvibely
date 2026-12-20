@@ -3,14 +3,17 @@ package handler
 import (
 	"context"
 	"errors"
+	"net/http"
+	"regexp"
+
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service/authz"
-	"net/http"
 )
 
 type webhookMutationArgs struct {
 	ProjectID, WebhookID string
+	PathToken, Secret    string
 	WebhookIDs           []string
 	Form                 webhookEndpointForm
 }
@@ -25,12 +28,20 @@ func ownWebhookMutation(h *Handler, ctx context.Context, a webhookMutationArgs) 
 	return a.ProjectID, authz.Edit, nil
 }
 
+var webhookCredentialHex = regexp.MustCompile(`^[0-9a-f]+$`)
+
 var actWebhookCreate = defineAction("webhook.create", ownWebhookMutation, func(h *Handler, ctx context.Context, a webhookMutationArgs) (*models.WebhookEndpoint, error) {
 	projectID, form := a.ProjectID, a.Form
 	if err := h.validateWebhookModel(ctx, form.TaskDefaults.AgentID); err != nil {
 		return nil, err
 	}
 	w := &models.WebhookEndpoint{ProjectID: projectID}
+	if a.PathToken != "" || a.Secret != "" {
+		if len(a.PathToken) != 32 || len(a.Secret) != 64 || !webhookCredentialHex.MatchString(a.PathToken) || !webhookCredentialHex.MatchString(a.Secret) {
+			return nil, statusErr(http.StatusBadRequest, "invalid webhook credentials")
+		}
+		w.PathToken, w.Secret = a.PathToken, a.Secret
+	}
 	if err := h.applyWebhookEndpointForm(ctx, w, form); err != nil {
 		return nil, err
 	}

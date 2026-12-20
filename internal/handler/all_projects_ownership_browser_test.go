@@ -228,6 +228,29 @@ func TestAllProjectsOwnershipInChrome(t *testing.T) {
    }
   }finally{window.fetch=catalogFetch;closeWebhookModal()}
  }
+ const preview=()=>({url:document.getElementById('webhook_url_display').value,secret:document.getElementById('webhook_secret_display').value});
+ openWebhookCreateModal();
+ const cancelled=preview();
+ assert(document.getElementById('webhook_url_display').getClientRects().length && document.getElementById('webhook_secret_display').getClientRects().length,'missing credential preview');
+ assert(document.getElementById('webhook_secret_display').type==='password','unmasked preview');
+ closeWebhookModal();
+ openWebhookCreateModal();
+ const draft=preview();
+ assert(draft.url!==cancelled.url && draft.secret!==cancelled.secret,'reused cancelled credentials');
+ assert(draft.url.startsWith(location.origin+'/webhooks/inbound/') && /^[0-9a-f]{32}$/.test(draft.url.split('/').pop()) && /^[0-9a-f]{64}$/.test(draft.secret),'invalid preview');
+ const projectChoice=document.getElementById('webhook_project_owner');
+ projectChoice.value='` + a.ID + `';projectChoice.dispatchEvent(new Event('change',{bubbles:true}));
+ assert(preview().url===draft.url && preview().secret===draft.secret,'project selection regenerated credentials');
+ document.getElementById('webhook_name').value='Credential preview';
+ document.getElementById('webhook_form').requestSubmit();
+ const createdCard=()=>document.querySelector('[data-webhook-name="Credential preview"]');
+ await wait(()=>createdCard());
+ const createdID=createdCard().dataset.webhookId;
+ await openWebhookEditModal(createdID);
+ assert(preview().url===draft.url && preview().secret===draft.secret,'saved credentials differ from preview');
+ closeWebhookModal();
+ const removed=await fetch('/channels/webhooks/'+createdID+'?project_id=` + a.ID + `',{method:'DELETE'});
+ assert(removed.ok,'could not remove preview test webhook');
  window.openVibelyNavigate('/agents?project_id=__all_projects__');
  await wait(()=>document.querySelectorAll('[data-agent-scope="project"]').length===2);
  for(const ownerName of ['Owner Alpha','Owner Beta']) {
