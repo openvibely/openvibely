@@ -19,6 +19,9 @@ func ownWebhookMutation(h *Handler, ctx context.Context, a webhookMutationArgs) 
 	if h.webhookRepo == nil {
 		return "", "", statusErr(http.StatusServiceUnavailable, "webhook repository not configured")
 	}
+	if a.Form.GitAutoAction != "" && a.Form.GitAutoAction != models.GitOff {
+		return a.ProjectID, authz.Manage, nil
+	}
 	return a.ProjectID, authz.Edit, nil
 }
 
@@ -28,7 +31,9 @@ var actWebhookCreate = defineAction("webhook.create", ownWebhookMutation, func(h
 		return nil, statusErr(http.StatusBadRequest, "invalid webhook agent assignment")
 	}
 	w := &models.WebhookEndpoint{ProjectID: projectID}
-	applyWebhookEndpointForm(w, form)
+	if err := applyWebhookEndpointForm(w, form); err != nil {
+		return nil, err
+	}
 	if w.Name == "" {
 		w.Name = "New Webhook"
 	}
@@ -61,7 +66,9 @@ var actWebhookUpdate = defineAction("webhook.update", ownWebhookMutation, func(h
 	if err := h.validateWebhookAgentIDs(ctx, w.ProjectID, form.AgentIDs); err != nil {
 		return nil, statusErr(http.StatusBadRequest, "invalid webhook agent assignment")
 	}
-	applyWebhookEndpointForm(w, form)
+	if err := applyWebhookEndpointForm(w, form); err != nil {
+		return nil, err
+	}
 
 	if err := h.webhookRepo.Update(ctx, w); err != nil {
 		return nil, statusErr(http.StatusInternalServerError, "failed to update webhook")
@@ -83,9 +90,11 @@ var actWebhookTest = defineAction("webhook.test", ownWebhookMutation, func(h *Ha
 		return nil, statusErr(http.StatusNotFound, "webhook not found")
 	}
 
-	// Create a synthetic test task
+	// Synthetic deliveries must not trigger automatic merges or pull requests.
+	testEndpoint := *endpoint
+	testEndpoint.GitAutoAction = models.GitOff
 	testPayload := `{"event_type":"test","summary":"Test webhook event","source":"openvibely_test"}`
-	task, err := h.createWebhookTaskFromEndpoint(ctx, endpoint, "test", "Test webhook event", testPayload)
+	task, err := h.createWebhookTaskFromEndpoint(ctx, &testEndpoint, "test", "Test webhook event", testPayload)
 	if err != nil {
 		return nil, statusErr(http.StatusInternalServerError, "failed to create test task: "+err.Error())
 	}

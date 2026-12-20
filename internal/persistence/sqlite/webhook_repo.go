@@ -40,7 +40,7 @@ func scanWebhookEndpoint(row interface{ Scan(dest ...any) error }) (*models.Webh
 	var enabled int
 	err := row.Scan(&w.ID, &w.ProjectID, &w.Name, &enabled, &w.PathToken, &w.Secret,
 		&w.SystemInstructions, &w.TitleTemplate, &w.PromptTemplate, &w.DefaultPriority,
-		&w.CreatedAt, &w.UpdatedAt, &w.RunAsUserID)
+		&w.CreatedAt, &w.UpdatedAt, &w.RunAsUserID, &w.GitAutoAction, &w.MergeTargetBranch)
 	if err != nil {
 		return nil, err
 	}
@@ -48,7 +48,7 @@ func scanWebhookEndpoint(row interface{ Scan(dest ...any) error }) (*models.Webh
 	return &w, nil
 }
 
-const webhookColumns = `id, project_id, name, enabled, path_token, secret, system_instructions, title_template, prompt_template, default_priority, created_at, updated_at, run_as_user_id`
+const webhookColumns = `id, project_id, name, enabled, path_token, secret, system_instructions, title_template, prompt_template, default_priority, created_at, updated_at, run_as_user_id, git_auto_action, merge_target_branch`
 const webhookCardColumns = `id, project_id, name, enabled, path_token, default_priority, created_at, updated_at`
 
 func (r *WebhookRepo) Create(ctx context.Context, w *models.WebhookEndpoint) error {
@@ -65,6 +65,9 @@ func (r *WebhookRepo) Create(ctx context.Context, w *models.WebhookEndpoint) err
 			return fmt.Errorf("generating secret: %w", err)
 		}
 		w.Secret = sec
+	}
+	if w.GitAutoAction == "" {
+		w.GitAutoAction = models.GitOff
 	}
 	enabled := 0
 	if w.Enabled {
@@ -85,11 +88,11 @@ func (r *WebhookRepo) Create(ctx context.Context, w *models.WebhookEndpoint) err
 			}
 		}
 		err := tx.QueryRowContext(ctx,
-			`INSERT INTO webhook_endpoints (project_id, name, enabled, path_token, secret, system_instructions, title_template, prompt_template, default_priority, run_as_user_id)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			`INSERT INTO webhook_endpoints (project_id, name, enabled, path_token, secret, system_instructions, title_template, prompt_template, default_priority, run_as_user_id, git_auto_action, merge_target_branch)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 RETURNING id, created_at, updated_at`,
 			w.ProjectID, w.Name, enabled, w.PathToken, w.Secret,
-			w.SystemInstructions, w.TitleTemplate, w.PromptTemplate, w.DefaultPriority, w.RunAsUserID,
+			w.SystemInstructions, w.TitleTemplate, w.PromptTemplate, w.DefaultPriority, w.RunAsUserID, w.GitAutoAction, w.MergeTargetBranch,
 		).Scan(&w.ID, &w.CreatedAt, &w.UpdatedAt)
 		if err != nil {
 			return fmt.Errorf("creating webhook endpoint: %w", err)
@@ -224,17 +227,20 @@ func (r *WebhookRepo) ListCardsByProjectPageFiltered(ctx context.Context, projec
 }
 
 func (r *WebhookRepo) Update(ctx context.Context, w *models.WebhookEndpoint) error {
+	if w.GitAutoAction == "" {
+		w.GitAutoAction = models.GitOff
+	}
 	enabled := 0
 	if w.Enabled {
 		enabled = 1
 	}
 	_, err := execBoundSQLite(ctx, r.db,
 		`UPDATE webhook_endpoints SET name = ?, enabled = ?, system_instructions = ?,
-		 title_template = ?, prompt_template = ?, default_priority = ?,
+		 title_template = ?, prompt_template = ?, default_priority = ?, git_auto_action = ?, merge_target_branch = ?,
 		 updated_at = datetime('now')
 		 WHERE id = ?`,
 		w.Name, enabled, w.SystemInstructions,
-		w.TitleTemplate, w.PromptTemplate, w.DefaultPriority, w.ID)
+		w.TitleTemplate, w.PromptTemplate, w.DefaultPriority, w.GitAutoAction, w.MergeTargetBranch, w.ID)
 	if err != nil {
 		return fmt.Errorf("updating webhook endpoint: %w", err)
 	}

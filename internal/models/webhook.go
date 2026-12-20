@@ -18,6 +18,8 @@ type WebhookEndpoint struct {
 	TitleTemplate      string    `json:"title_template"`
 	PromptTemplate     string    `json:"prompt_template"`
 	DefaultPriority    int       `json:"default_priority"`
+	GitAutoAction      string    `json:"git_auto_action"`
+	MergeTargetBranch  string    `json:"merge_target_branch"`
 	CreatedAt          time.Time `json:"created_at"`
 	UpdatedAt          time.Time `json:"updated_at"`
 }

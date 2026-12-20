@@ -1523,6 +1523,19 @@ templ settingsContent(view ChannelsSettingsView) {
 								</select>
 							</div>
 							<div class="form-control mb-3">
+								<label class="label" for="webhook_git_auto_action"><span class="label-text">Git action after successful completion</span></label>
+								<select id="webhook_git_auto_action" name="git_auto_action" class="select select-bordered w-full">
+									<option value="off" selected>Off</option>
+									<option value="merge">Auto-merge</option>
+									<option value="create_pr">Create pull request</option>
+								</select>
+								<p class="mt-1 text-xs opacity-70">Applies to each incoming event. The Test button skips automatic Git actions.</p>
+							</div>
+							<div class="form-control mb-3">
+								<label class="label" for="webhook_merge_target_branch"><span class="label-text">Target branch (optional)</span></label>
+								<input type="text" id="webhook_merge_target_branch" name="merge_target_branch" class="input input-bordered w-full" placeholder="Use default branch" maxlength="1024" spellcheck="false"/>
+							</div>
+							<div class="form-control mb-3">
 								<label class="label"><span class="label-text">Title Template</span></label>
 								<input type="text" id="webhook_title_template" name="title_template" class="input input-bordered w-full" placeholder="Optional task title template"/>
 							</div>
@@ -1800,6 +1813,8 @@ templ settingsContent(view ChannelsSettingsView) {
 					document.getElementById('webhook_prompt_template').value = '';
 					document.getElementById('webhook_default_priority').value = '2';
 					document.getElementById('webhook_url_display').textContent = '(Save first to generate URL)';
+					document.getElementById('webhook_git_auto_action').value = 'off';
+					document.getElementById('webhook_merge_target_branch').value = '';
 					document.getElementById('webhook_secret_display').value = '';
 					resetSecretInputVisibility('webhook_secret_display');
 					var secretRow = document.getElementById('webhook_secret_row');
@@ -1840,6 +1855,8 @@ templ settingsContent(view ChannelsSettingsView) {
 					document.getElementById('webhook_title_template').value = '';
 					document.getElementById('webhook_prompt_template').value = '';
 					document.getElementById('webhook_default_priority').value = card ? (card.getAttribute('data-webhook-default-priority') || '2') : '2';
+					document.getElementById('webhook_git_auto_action').value = 'off';
+					document.getElementById('webhook_merge_target_branch').value = '';
 					document.getElementById('webhook_secret_display').value = '';
 					resetSecretInputVisibility('webhook_secret_display');
 					var token = card ? (card.getAttribute('data-webhook-token') || '') : '';
@@ -1877,6 +1894,8 @@ templ settingsContent(view ChannelsSettingsView) {
 						document.getElementById('webhook_title_template').value = detail.title_template || '';
 						document.getElementById('webhook_prompt_template').value = detail.prompt_template || '';
 						document.getElementById('webhook_default_priority').value = String(detail.default_priority || 2);
+						document.getElementById('webhook_git_auto_action').value = detail.git_auto_action || 'off';
+						document.getElementById('webhook_merge_target_branch').value = detail.merge_target_branch || '';
 						document.getElementById('webhook_secret_display').value = detail.secret || '';
 						resetSecretInputVisibility('webhook_secret_display');
 						var detailToken = detail.path_token || '';
