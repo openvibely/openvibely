@@ -110,7 +110,7 @@ var writeMethods = map[string][]string{
 		"ClearActiveMergeConflictOwner", "ClearWorktreeInfo", "CompleteExecutionSuccess",
 		"ConfirmAutomationChainedTaskAdmission", "Create", "CreateInTx", "CreateWithGoalAndCallback", "Delete",
 		"DeleteBlockedChildrenByParent", "DeleteWithCleanupManifest", "DeleteWithCleanupManifestIfCategory",
-		"DeleteWithCleanupManifestIfObserved", "FinalizeExecutionCancellation",
+		"DeleteWithCleanupManifestIfObserved", "FailWebhookStartup", "FinalizeExecutionCancellation",
 		"MoveCancelledToBacklogIfStillCancelled", "MoveCompletedActiveToCompleted", "MoveTasksToActiveLane",
 		"NormalizeProjectedActiveTerminalTasks", "PreparePlannerFollowup", "PrepareSwarmParentForActiveLane",
 		"PrepareSwarmRerun", "PrepareSwarmSuccessor", "ReclaimStaleQueuedTask", "ReorderTask", "ReorderTaskRelative",
@@ -136,7 +136,7 @@ var writeMethods = map[string][]string{
 		"RecordUsageEvent",
 	},
 	"Webhooks": {
-		"Create", "DeleteBulk", "DeleteForProject", "RotateSecret", "SetTaskAgentAssignments",
+		"Create", "DeleteBulk", "DeleteForProject", "RotateSecret",
 		"SetTaskAgentAssignmentsInTx", "Update",
 	},
 	"Workers": {

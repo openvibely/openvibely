@@ -873,7 +873,6 @@ var paramNames = map[string]map[string][]string{
 		"ListCardsByProject":             {"projectID"},
 		"ListCardsByProjectPageFiltered": {"projectID", "limit", "offset", "filter"},
 		"RotateSecret":                   {"id"},
-		"SetTaskAgentAssignments":        {"taskID", "agentIDs"},
 		"SetTaskAgentAssignmentsInTx":    {"tx", "taskID", "agentIDs"},
 		"Update":                         {"w"},
 	},
@@ -6378,13 +6377,6 @@ func (s *WebhookStore) RotateSecret(ctx context.Context, a1 string) (r0 string, 
 		return
 	}
 	return s.local.RotateSecret(ctx, a1)
-}
-
-func (s *WebhookStore) SetTaskAgentAssignments(ctx context.Context, a1 string, a2 []string) (r0 error) {
-	if s.r.Remote(ctx, "Webhooks", "SetTaskAgentAssignments", []any{a1, a2}, func() []any { r0 = s.local.SetTaskAgentAssignments(ctx, a1, a2); return []any{r0} }, &r0) {
-		return
-	}
-	return s.local.SetTaskAgentAssignments(ctx, a1, a2)
 }
 
 func (s *WebhookStore) SetTaskAgentAssignmentsInTx(ctx context.Context, a1 persistence.Tx, a2 string, a3 []string) (r0 error) {

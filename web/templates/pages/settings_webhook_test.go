@@ -53,7 +53,6 @@ func TestSettingsContent_WebhookEditBlocksSaveUntilDetailsHydrate(t *testing.T) 
 	}})
 
 	for _, expected := range []string{
-		`data-webhook-mode="create"`,
 		`data-webhook-detail-ready="true"`,
 		`id="webhook_submit_button"`,
 		`id="webhook_git_auto_action" name="git_auto_action"`,

@@ -325,8 +325,13 @@ func TestWebhookRepo_TaskAgentAssignments(t *testing.T) {
 		t.Fatalf("Create task: %v", err)
 	}
 
-	if err := repo.SetTaskAgentAssignments(context.Background(), task.ID, []string{agent1.ID, agent2.ID}); err != nil {
-		t.Fatalf("SetTaskAgentAssignments: %v", err)
+	setAssignments := func(ids []string) error {
+		return withImmediateTx(t.Context(), db, func(exec sqlExecutor) error {
+			return repo.SetTaskAgentAssignmentsInTx(t.Context(), storeTx(exec), task.ID, ids)
+		})
+	}
+	if err := setAssignments([]string{agent1.ID, agent2.ID}); err != nil {
+		t.Fatalf("SetTaskAgentAssignmentsInTx: %v", err)
 	}
 
 	assignments, err := repo.GetTaskAgentAssignments(context.Background(), task.ID)
@@ -359,7 +364,7 @@ func TestWebhookRepo_TaskAgentAssignments(t *testing.T) {
 	}
 
 	t.Run("reordered replacement", func(t *testing.T) {
-		if err := repo.SetTaskAgentAssignments(context.Background(), task.ID, []string{agent2.ID, agent1.ID}); err != nil {
+		if err := setAssignments([]string{agent2.ID, agent1.ID}); err != nil {
 			t.Fatalf("reorder: %v", err)
 		}
 		assertAssignments(t, agent2.ID, agent1.ID)
@@ -373,7 +378,7 @@ func TestWebhookRepo_TaskAgentAssignments(t *testing.T) {
 		{"foreign key rolls back", []string{agent1.ID, "missing-agent"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := repo.SetTaskAgentAssignments(context.Background(), task.ID, tc.ids)
+			err := setAssignments(tc.ids)
 			if err == nil || !strings.HasPrefix(err.Error(), "inserting task agent assignment: ") || errors.Unwrap(err) == nil {
 				t.Fatalf("expected wrapped insertion error, got %v", err)
 			}
@@ -382,14 +387,14 @@ func TestWebhookRepo_TaskAgentAssignments(t *testing.T) {
 	}
 
 	t.Run("shorter replacement", func(t *testing.T) {
-		if err := repo.SetTaskAgentAssignments(context.Background(), task.ID, []string{agent1.ID}); err != nil {
+		if err := setAssignments([]string{agent1.ID}); err != nil {
 			t.Fatalf("replace: %v", err)
 		}
 		assertAssignments(t, agent1.ID)
 	})
 
 	t.Run("empty replacement", func(t *testing.T) {
-		if err := repo.SetTaskAgentAssignments(context.Background(), task.ID, nil); err != nil {
+		if err := setAssignments(nil); err != nil {
 			t.Fatalf("clear: %v", err)
 		}
 		assertAssignments(t)
