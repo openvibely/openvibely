@@ -15,10 +15,10 @@ templ TaskDetailPanel(taskIDs ...string) {
 	<style>
   .task-tag-row { cursor:pointer; }
   .task-tag-row [data-tag-badge] { display:inline-flex; align-items:center; justify-self:start; max-width:100%; gap:0; }
-  .task-tag-row [data-tag-badge].badge { padding-inline:8px 2px; height:auto; min-height:22px; border-radius:999px; }
+  .task-tag-row [data-tag-badge].badge { padding-inline:.438rem 2px; gap:2px; }
   .task-tag-row [data-detail-property="tag"] { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; background:transparent; color:inherit; font:inherit; }
-  .task-tag-row [data-remove-tag]:not([hidden]) { width:20px; height:20px; display:grid; place-items:center; flex:none; padding:0; position:relative; color:inherit; }
-  .task-tag-row [data-remove-tag]:hover::before { content:""; position:absolute; inset:2px; border-radius:50%; background:currentColor; opacity:.12; }
+  .task-tag-row [data-remove-tag]:not([hidden]) { width:14px; height:14px; display:grid; place-items:center; flex:none; padding:0; position:relative; color:inherit; }
+  .task-tag-row [data-remove-tag]:hover::before { content:""; position:absolute; inset:1px; border-radius:50%; background:currentColor; opacity:.14; }
 
         :is(#inspector-tab-computer,[id^=inspector-tab-computer--]):not([data-computer-allowed]):not([data-computer-pending]) { display:none; }
 		/* Prevent scroll-boundary gestures from bouncing the app shell independently
