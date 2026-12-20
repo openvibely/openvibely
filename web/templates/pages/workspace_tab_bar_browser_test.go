@@ -1486,10 +1486,20 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
 			return
 		}
 		if deletedSide == "single-sidebar" {
-			b.evaluate(`sessionStorage.setItem('openvibely.project-location.p2','/tasks?project_id=p2');document.querySelector('[data-project-tab=p2]').click();'switch'`)
+			confirmTab := func(selector string) {
+				b.evaluate(`window.editorProject=document.getElementById('project-selector').value;window.editor=document.createElement('div');editor.dataset.automationYamlBuilder='';editor.hasUnsavedAutomationChanges=()=>true;document.getElementById('main-content').appendChild(editor);'ready'`)
+				b.click(selector)
+				b.waitFor("tab discard dialog", `String(document.getElementById('app_confirm_modal').open)`, "true")
+				b.cancelAppConfirmation()
+				b.waitFor("cancel keeps editor and project", `String(editor.isConnected && !!document.querySelector('[data-project-tab][aria-selected=true]') && document.getElementById('project-selector').value===editorProject)`, "true")
+				b.click(selector)
+				b.click(`#app_confirm_modal [data-confirm-accept]`)
+			}
+			b.evaluate(`sessionStorage.setItem('openvibely.project-location.p2','/tasks?project_id=p2');'ready'`)
+			confirmTab(`[data-project-tab=p2]`)
 			other := `String(!!document.querySelector('[data-project-page]') && !!document.querySelector('[data-task-list-row=other]'))`
 			b.waitFor("project two list", other, "true")
-			b.click(`[data-workspace-tab="task:left"]`)
+			confirmTab(`[data-workspace-tab="task:left"]`)
 			b.waitFor("single task selected", `String(!!document.querySelector('[data-workspace-tab="task:left"][aria-selected=true]'))`, "true")
 			if got := b.evaluate(`document.querySelector('#project-selector').value`); got != "p1" {
 				t.Fatalf("single task sidebar still on %s", got)
