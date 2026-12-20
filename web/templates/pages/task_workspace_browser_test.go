@@ -3,6 +3,7 @@ package pages
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"hash/fnv"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/openvibely/openvibely/web/templates/components"
+	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
 func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
@@ -2152,5 +2154,46 @@ func TestBrowserFunctional_TaskInspectorDeferredTagDuringPrioritySave(t *testing
 		b.waitFor("newer tag after success", tag, "feature")
 		b.waitFor("saved priority", `document.querySelector('[data-detail-property="priority"]').dataset.value`, "3")
 		b.waitFor("completion survives acknowledgment", `String(window.savedInspector===document.querySelector('#task-detail-metrics') && window.savedInspector.dataset.taskStatus==='completed' && window.savedInspector.querySelector('[data-time-value]').textContent==='42s' && !document.querySelector('#task-property-picker').matches(':popover-open'))`, "true")
+	})
+}
+
+func TestBrowserFunctional_TaskPanelHoverDivider(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	project := models.Project{ID: "divider-project", Name: "Divider"}
+	server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path != "/tasks/new" || r.URL.Query().Has("agent_options") {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		ctx := layout.WithDesktopMode(r.Context(), true)
+		if err := NewTask([]models.Project{project}, &project, nil, nil).Render(ctx, w); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/tasks/new?tab=details", "task-panel-divider", func(b *composerFocusCDP) {
+		b.waitFor("task panel ready", `String(document.readyState === 'complete' && document.getElementById('task-details-panel')?.offsetWidth > 0)`, "true")
+		for _, theme := range []string{"dark", "light"} {
+			b.evaluate(fmt.Sprintf(`window.applyOpenVibelyTheme(%q, false); 'ok'`, "openvibely-"+theme))
+			b.waitFor("theme applied", `document.documentElement.dataset.theme`, theme)
+			// Hover inside the panel, away from the resize handle.
+			var point struct{ X, Y float64 }
+			if err := json.Unmarshal([]byte(b.evaluate(`JSON.stringify((() => {
+				const r = document.getElementById('task-details-panel').getBoundingClientRect();
+				return {X:r.left+r.width/2, Y:r.top+r.height/2};
+			})())`)), &point); err != nil {
+				t.Fatal(err)
+			}
+			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": point.X, "y": point.Y}, nil)
+			b.waitFor("task panel hover reveals divider "+theme, `(() => {
+				const panel = document.getElementById('task-details-panel');
+				const line = getComputedStyle(panel, '::before');
+				return String(panel.matches(':hover') && line.borderLeftWidth === '1px' && line.borderLeftColor !== getComputedStyle(panel).backgroundColor);
+			})()`, "true")
+		}
 	})
 }
