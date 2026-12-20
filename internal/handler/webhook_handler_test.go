@@ -1987,6 +1987,7 @@ func TestWebhookRejectsInvalidDefaultsBeforeSaving(t *testing.T) {
 		"model":           {"agent_id": {"unknown"}},
 		"tag":             {"tag": {strings.Repeat("a", 65)}},
 		"workers":         {"swarm_mode": {"on"}, "swarm_max_workers": {"9"}, "swarm_worker_isolation": {"worktree"}},
+		"shared":          {"swarm_mode": {"on"}, "swarm_max_workers": {"2"}, "swarm_worker_isolation": {"shared"}},
 		"isolation":       {"swarm_mode": {"on"}, "swarm_max_workers": {"2"}, "swarm_worker_isolation": {"invalid"}},
 		"missing merger":  {"swarm_mode": {"on"}, "swarm_max_workers": {"2"}, "swarm_worker_isolation": {"worktree"}, "swarm_merger_enabled": {"false"}, "git_auto_action": {"create_pr"}},
 	} {

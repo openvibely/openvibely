@@ -164,6 +164,12 @@ func (s *SwarmService) CreateSwarmParent(ctx context.Context, parent *models.Tas
 	if !opts.MergerEnabled && parent.HasGitAutomation() {
 		return nil, models.ErrGitRequiresMerger
 	}
+	if opts.WorkerIsolation == "" {
+		opts.WorkerIsolation = "worktree"
+	}
+	if err := models.ValidateWorkerIsolation(opts.WorkerIsolation); err != nil {
+		return nil, err
+	}
 	if parent.ModelSelection == models.TaskModelAuto && s.llmConfigRepo != nil {
 		// Swarm children share a single model, selected from the original task prompt.
 		id, err := AutoModelID(ctx, s.llmConfigRepo, parent.Prompt, false)
@@ -179,9 +185,6 @@ func (s *SwarmService) CreateSwarmParent(ctx context.Context, parent *models.Tas
 	}
 	if opts.MaxWorkers > 8 {
 		opts.MaxWorkers = 8
-	}
-	if opts.WorkerIsolation == "" {
-		opts.WorkerIsolation = "worktree"
 	}
 	cfg := models.SwarmConfig{
 		Mode:                             "autonomous",
@@ -1662,15 +1665,8 @@ func validatePlannerOutput(output PlannerOutput, parentCfg models.SwarmConfig) e
 		if strings.TrimSpace(w.Title) == "" || strings.TrimSpace(w.Prompt) == "" || strings.TrimSpace(w.WorkerKind) == "" || len(w.Ownership) == 0 {
 			return fmt.Errorf("worker %d must include title, prompt, worker_kind, and ownership", i+1)
 		}
-		iso := workerIsolation(w, parentCfg)
-		if iso != "read_only" && iso != "worktree" && iso != "shared" {
-			return fmt.Errorf("worker %q has invalid isolation %q", w.Title, iso)
-		}
-		if iso == "shared" && parentCfg.DefaultWorkerIsolation != "shared" {
-			return fmt.Errorf("worker %q requested shared isolation but parent does not allow it", w.Title)
-		}
-		if iso != "read_only" && iso != "worktree" {
-			return fmt.Errorf("code-changing worker %q must use worktree isolation", w.Title)
+		if err := models.ValidateWorkerIsolation(workerIsolation(w, parentCfg)); err != nil {
+			return fmt.Errorf("worker %q: %w", w.Title, err)
 		}
 	}
 	return nil
