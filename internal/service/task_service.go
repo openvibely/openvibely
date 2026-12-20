@@ -1470,7 +1470,13 @@ func (s *TaskService) ExecuteTasksByTags(ctx context.Context, tags []models.Task
 				applog.Infof("[task-svc] ExecuteTasksByTags error listing %s tasks: %v", category, err)
 				return nil, 0, fmt.Errorf("listing %s tasks: %w", category, err)
 			}
-			allTasks = append(allTasks, tasks...)
+			// Only the parent can schedule its stages in generation order.
+			// A child's own tag or priority can match even when its parent does not.
+			for _, task := range tasks {
+				if !models.IsSwarmChildRole(task.SwarmRole) {
+					allTasks = append(allTasks, task)
+				}
+			}
 		}
 	}
 
