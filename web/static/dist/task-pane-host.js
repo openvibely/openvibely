@@ -499,7 +499,11 @@
                         const left = panes.get(tab.tasks[0].task_id).element;
                         const right = panes.get(tab.tasks[1].task_id).element;
                         if (divider.nextElementSibling !== right) host.insertBefore(divider, right);
-                        if (left.nextElementSibling !== divider) host.insertBefore(left, divider);
+                        if (left.nextElementSibling !== divider) {
+                            // A swap moves the old right pane. Returning tabs already have saved positions.
+                            if (!changedSelection) window.openVibelyThreadPositions?.remember(left);
+                            host.insertBefore(left, divider);
+                        }
                         // Flex weights divide only the space remaining beside Details.
                         const saved = splitSizes.get(left);
                         preferredShare = saved?.partner === right.dataset.taskPaneSlot ? saved.share : 50;
