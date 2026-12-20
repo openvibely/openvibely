@@ -20,7 +20,7 @@ templ webhookCredential(label, field string) {
    if field == "secret" {
     @components.SecretInput(components.SecretInputConfig{ID:"webhook_secret_display", Class:"input input-bordered w-full font-mono",AutoComplete:"off",AriaLabel:"Toggle secret visibility", ReadOnly:true})
    } else {
-    <input class="input input-bordered w-full font-mono" id="webhook_url_display" placeholder="Select a project to see the URL" readonly/>
+    <input class="input input-bordered w-full font-mono" id="webhook_url_display" readonly/>
    }
    <button type="button" class="btn btn-ghost btn-sm btn-square" data-copy-field={ field } aria-label={ "Copy " + label }>
     <svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" fill="none" aria-hidden="true"><path d="M8 8h12v13H8zM5 15H3V3h12v2"></path></svg>
@@ -51,10 +51,10 @@ templ webhookEditor(view ChannelsSettingsView) {
         if models.IsAggregateProject(view.CurrentProjectID) {
          <option value="">Choose project</option>
          for _, project := range templateui.ProjectOptions(ctx) {
-          <option value={ project.ID } data-webhook-base={ view.WebhookProjectURLs[project.ID] }>{ project.Name }</option>
+          <option value={ project.ID } data-webhook-base={ view.WebhookProjectURLs[project.ID] } data-url-unavailable?={ view.webhookURLUnavailable(project.ID) }>{ project.Name }</option>
          }
         } else {
-         <option value={ view.CurrentProjectID }>{ view.CurrentProjectName }</option>
+         <option value={ view.CurrentProjectID } data-url-unavailable?={ view.webhookURLUnavailable(view.CurrentProjectID) }>{ view.CurrentProjectName }</option>
         }
        </select>
       </label>
@@ -151,7 +151,9 @@ templ webhookEditorScript() {
   }
   function showURL(token) {
    const url=webhookInboundURL(owner.value,token);
-   form.querySelector('#webhook_url_display').value=url;
+   const display=form.querySelector('#webhook_url_display');
+   display.value=url;
+   display.placeholder=owner.value?'Webhook URL unavailable':'Select a project to see the URL';
    form.querySelector('[data-copy-field="url"]').disabled=!url;
   }
   function option(value, label) {

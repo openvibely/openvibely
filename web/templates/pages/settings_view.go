@@ -2,6 +2,7 @@ package pages
 
 import (
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service"
 )
 
@@ -22,7 +23,7 @@ type ChannelsSettingsView struct {
 	XSendResponses         bool
 	CurrentProjectID       string
 	CurrentProjectName     string
-	// WebhookBaseURL is the owning server's URL for remote projects; empty means this origin.
+	// WebhookBaseURL is the owning server's URL for remote projects; only local projects use this origin.
 	WebhookBaseURL               string
 	WebhookProjectURLs           map[string]string
 	SendResponses                bool
@@ -77,4 +78,14 @@ type ChannelsSettingsView struct {
 	WebhooksHasMore              bool
 	ChannelTargets               []models.ChannelTarget
 	SendMessageExplicitTargets   bool
+}
+
+func (v ChannelsSettingsView) webhookURLUnavailable(projectID string) bool {
+	if _, remote := remoteid.ServerOf(projectID); !remote {
+		return false
+	}
+	if projectID == v.CurrentProjectID {
+		return v.WebhookBaseURL == ""
+	}
+	return v.WebhookProjectURLs[projectID] == ""
 }

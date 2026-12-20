@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/remoteid"
 )
 
 func TestSettingsContent_WebhookCardsOmitEditOnlyPayloads(t *testing.T) {
@@ -160,4 +161,24 @@ func min(a, b int) int {
 		return a
 	}
 	return b
+}
+
+func TestWebhookRemoteURLAvailability(t *testing.T) {
+	remote := remoteid.ID("0123456789abcdef", "project")
+	view := ChannelsSettingsView{CurrentProjectID: models.AllProjectsID}
+	if view.webhookURLUnavailable("local") || !view.webhookURLUnavailable(remote) {
+		t.Fatal("only local projects can use the browser origin")
+	}
+	view.WebhookProjectURLs = map[string]string{remote: "https://remote.example"}
+	if view.webhookURLUnavailable(remote) {
+		t.Fatal("remote project address unavailable in All Projects")
+	}
+	view = ChannelsSettingsView{CurrentProjectID: remote}
+	if !view.webhookURLUnavailable(remote) {
+		t.Fatal("missing single-project address allowed local fallback")
+	}
+	view.WebhookBaseURL = "https://remote.example"
+	if view.webhookURLUnavailable(remote) {
+		t.Fatal("single-project address unavailable")
+	}
 }
