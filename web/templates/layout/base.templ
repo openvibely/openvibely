@@ -3549,12 +3549,12 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                 html:root[data-surface-style] #main-content :where(.bg-base-100):where(:not(.chat-input-container):not(.chat-bubble-user-msg):not(.chat-bubble-assistant-msg)) { background-color: var(--board-card-bg) !important; }
                 html:root[data-theme="dark"][data-theme-surfaces][data-surface-style="default"] #main-content :is(.card, .border-base-300):where(:not(:hover):not(:has([data-menu-dropdown]:is([data-menu-open="true"], [data-kanban-menu-open="true"]))):not(:focus-visible):not(.border-primary):not(.task-selected):not(.chat-input-option-btn):not([aria-pressed="true"])) { border-color: var(--ov-surface-default-border, var(--shell-page)) !important; }
                 html:root[data-surface-style="layered"] #main-content .border-base-300:where(:not(:hover):not(:has([data-menu-dropdown]:is([data-menu-open="true"], [data-kanban-menu-open="true"]))):not(:focus-visible):not(.border-primary)) { border-color: var(--ov-surface-layered-border, var(--shell-chrome)) !important; }
-                /* Expanded task searches share collection-search surfaces and idle borders,
-                   including the search outside main-content in the task navigation. */
+                /* Expanded task searches share collection-search surfaces, with stable
+                   borders on hover in both the board and task navigation. */
                 [data-theme="light"]:not([data-ov-theme-layer="custom"]) .kanban-search[data-open="true"] { border-color: var(--ov-l-border); }
                 html:root[data-surface-style] :is(#main-content, #task-list-panel) .kanban-search[data-open="true"] { background-color: var(--board-card-bg); }
-                html:root[data-theme="dark"][data-theme-surfaces][data-surface-style="default"] :is(#main-content, #task-list-panel) .kanban-search[data-open="true"]:not(:hover) { border-color: var(--ov-surface-default-border, var(--shell-page)); }
-                html:root[data-surface-style="layered"] :is(#main-content, #task-list-panel) .kanban-search[data-open="true"]:not(:hover) { border-color: var(--ov-surface-layered-border, var(--shell-chrome)); }
+                html:root[data-theme="dark"][data-theme-surfaces][data-surface-style="default"] :is(#main-content, #task-list-panel) .kanban-search[data-open="true"] { border-color: var(--ov-surface-default-border, var(--shell-page)); }
+                html:root[data-surface-style="layered"] :is(#main-content, #task-list-panel) .kanban-search[data-open="true"] { border-color: var(--ov-surface-layered-border, var(--shell-chrome)); }
                 /* Diff files are reading surfaces, not hoverable cards. Keep their
                    outline stable and their sticky headers opaque and distinct. */
                 html:root[data-theme="dark"][data-theme-surfaces][data-surface-style="default"] #main-content .diff-file-card { border-color: var(--ov-surface-default-border, var(--shell-page)) !important; }
