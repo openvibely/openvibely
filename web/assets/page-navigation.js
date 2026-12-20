@@ -189,6 +189,7 @@
         source.setAttribute('hx-get', url);
         source.setAttribute('hx-target', '#main-content');
         source.setAttribute('hx-swap', 'innerHTML');
+        if (options?.refreshVisibleThread) source.dataset.refreshVisibleThread = 'true';
         source.setAttribute(options?.replaceHistory ? 'hx-replace-url' : 'hx-push-url', historyURL || 'true');
         document.body.appendChild(source);
         let response = null;

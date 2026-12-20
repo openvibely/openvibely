@@ -2413,7 +2413,7 @@ fillDraft(draftInput(oldTask),'source draft');window.expectedDraft='source draft
 			b.evaluate(`localStorage.setItem('openvibely.lastSettingsSection','/themes#themes');
 window.leftTask=()=>document.querySelector('[data-task-pane][data-task-id=left]');
 window.rightTask=()=>document.querySelector('[data-task-pane][data-task-id=right]');
-const draft=taskPaneElement(rightTask(),'task-message-input');draft.value='keep draft';draft.dispatchEvent(new Event('input',{bubbles:true}));
+window.beforeSettings=rightTask();const draft=taskPaneElement(rightTask(),'task-message-input');draft.value='keep draft';draft.dispatchEvent(new Event('input',{bubbles:true}));
 taskWorkspaceFor(leftTask()).openChanges();'left changes'`)
 			for _, back := range []string{`document.querySelector('[data-settings-back]').click()`, `history.back()`} {
 				b.waitFor("split before Settings", `String(!!document.querySelector('[data-workspace-tab-host] [data-task-pane][data-task-id=right]') && !taskPaneElement(leftTask(),'tab-changes').classList.contains('hidden') && !document.querySelector('.htmx-settling'))`, "true")
@@ -2421,6 +2421,9 @@ taskWorkspaceFor(leftTask()).openChanges();'left changes'`)
 				b.waitFor("Settings over split", `String(!!document.querySelector('#settings-content #themes-container') && !document.querySelector('.htmx-settling'))`, "true")
 				b.evaluate(back + `;'back'`)
 				b.waitFor("split restored via "+back, `String(location.href===returnURL && !document.querySelector('#settings-content, #settings-retained-workspace') && document.querySelectorAll('[data-workspace-tab-host] [data-task-workspace-root]').length===2 && !taskPaneElement(leftTask(),'tab-changes').classList.contains('hidden') && taskPaneElement(rightTask(),'tab-changes').classList.contains('hidden'))`, "true")
+				if got := b.evaluate(`String(beforeSettings===rightTask())`); got != "true" {
+					t.Fatal("Settings replaced the live task pane")
+				}
 				b.waitFor("draft survives Settings", `taskPaneElement(rightTask(),'task-message-input')?.value`, "keep draft")
 			}
 			checkReviewDraft()

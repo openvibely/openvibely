@@ -896,6 +896,7 @@
             },
             moveTask, setTaskTitle, openSidebar, openTaskLink, restoreSidebarPage, rememberSidebarView,
             ownsPane: id => !!host?.reference(id),
+            refreshVisible() { host?.refreshVisible(); },
             clearInactive() { host?.clearInactive(); },
             hasTask: id => !!model.owner(id),
             movedTask: id => moves.get(id),

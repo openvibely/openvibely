@@ -543,6 +543,16 @@
         if (!pending && !historySnapshot) activeURL = location.pathname + location.search;
         const url = detail.pathInfo?.finalRequestPath || detail.requestConfig.path;
         const id = key(url);
+        // Settings already revealed the live thread. Reconcile it like a cache hit
+        // without saving or mounting another copy of the conversation.
+        if (detail.elt?.dataset?.refreshVisibleThread) {
+            const view = transcript(main);
+            const threadKey = view?.dataset.taskId && cache?.threadKey(view.dataset.projectId, view.dataset.taskId);
+            pending = {xhr: detail.xhr, url, threadKey, cached: true, source: detail.elt, pushURL: detail.elt.getAttribute('hx-push-url')};
+            activeURL = url;
+            if (view?.id === 'task-thread-view') detail.xhr.setRequestHeader('X-OpenVibely-Thread-Refresh', 'true');
+            return true;
+        }
         if (!main.querySelector(':scope > [data-workspace-tab-host]')) save(main);
         forgetExpired();
         trimRendered();

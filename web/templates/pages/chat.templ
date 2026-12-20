@@ -1903,7 +1903,7 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                             try {
                                 navigating = true;
                                 await window.openVibelyNavigate(url, undefined, request.signal, undefined,
-                                    restored ? {replaceHistory: true, preserveOnError: true} : undefined);
+                                    restored ? {replaceHistory: true, preserveOnError: true, refreshVisibleThread: true} : undefined);
                             } finally {
                                 navigating = false;
                                 document.body.removeEventListener('htmx:beforeOnLoad', stopEmptyNavigation);
