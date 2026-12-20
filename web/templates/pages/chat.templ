@@ -1851,8 +1851,12 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                         !!form.querySelector('[data-pasted-text-cards]')?.children.length ||
                         form.dataset.destinationAttachmentsPending === 'true';
                 }
-                async function resumeConversation() {
+                async function resumeConversation(event) {
                     if (!form.isConnected) return;
+                    // Recheck a restored empty Chat without hiding the live composer.
+                    var restored = event?.type === 'openvibely:workspace-restored';
+                    if (restored && (composer.inert || navigating || hasDraft() || !form.getClientRects().length)) return;
+                    var navigation = window.openVibelyNavigationGeneration?.();
                     var project = destination.value;
                     if (!project || hasDraft() || form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationOffline === 'true') {
                         ++generation;
@@ -1861,8 +1865,8 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                         if (hasDraft() || form.dataset.destinationCatalogPending !== 'true') showComposer();
                         return;
                     }
-                    if (checked === project) return;
-                    showLoading();
+                    if (!restored && checked === project) return;
+                    if (!restored) showLoading();
                     checked = project;
                     var token = ++generation;
                     request?.abort();
@@ -1873,6 +1877,7 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                         if (!response.ok) throw new Error('Chat unavailable');
                         var html = await response.text();
                         if (token !== generation || !form.isConnected || destination.value !== project || hasDraft()) return;
+                        if (restored && (navigation !== window.openVibelyNavigationGeneration?.() || !form.getClientRects().length)) return;
                         // Empty destinations render the shared composer again. Only resume
                         // an existing conversation; never replace the draft with another draft.
                         var doc = new DOMParser().parseFromString(html, 'text/html');
@@ -1888,7 +1893,7 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                                 var responseURL = new URL(path, location.href);
                                 if (responseURL.pathname !== '/chat' || responseURL.searchParams.get('project_id') !== project) return;
                                 var result = new DOMParser().parseFromString(detail.xhr.responseText || '', 'text/html');
-                                if (!result.querySelector('#shared-chat-root')) return;
+                                if (!result.querySelector('#shared-chat-root') && !hasDraft()) return;
                                 event.preventDefault();
                                 ++generation;
                                 request.abort();
@@ -1897,7 +1902,8 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                             document.body.addEventListener('htmx:beforeOnLoad', stopEmptyNavigation);
                             try {
                                 navigating = true;
-                                await window.openVibelyNavigate(url, undefined, request.signal);
+                                await window.openVibelyNavigate(url, undefined, request.signal, undefined,
+                                    restored ? {replaceHistory: true, preserveOnError: true} : undefined);
                             } finally {
                                 navigating = false;
                                 document.body.removeEventListener('htmx:beforeOnLoad', stopEmptyNavigation);
@@ -1909,6 +1915,7 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                         }
                     } catch (_) {
                         if (token === generation && form.isConnected) {
+                            if (restored) return;
                             checked = '';
                             status.hidden = false;
                             status.style.display = 'flex';
@@ -1919,6 +1926,7 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                         }
                     }
                 }
+                document.addEventListener('openvibely:workspace-restored', resumeConversation);
                 retry.addEventListener('click', resumeConversation);
                 destination.addEventListener('change', resumeConversation);
                 var observer = new MutationObserver(function() {
@@ -1936,6 +1944,7 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                     // navigation finishes. Let the page navigator own cancellation
                     // once navigation starts, or it rolls back and resumes forever.
                     if (!navigating) request?.abort();
+                    document.removeEventListener('openvibely:workspace-restored', resumeConversation);
                     observer.disconnect();
                     cleanup.disconnect();
                 });

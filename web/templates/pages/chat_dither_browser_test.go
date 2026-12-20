@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -21,6 +22,7 @@ func TestBrowserFunctional_ChatDitherWaitsForComposer(t *testing.T) {
 	group := layout.SharedProject{ID: groupID, Name: "Project", Members: []layout.SharedMember{{ID: "local-one", Name: "Project", Machine: "Local"}}}
 	release := make(chan struct{})
 	var once sync.Once
+	var history atomic.Bool
 	unblock := func() { once.Do(func() { close(release) }) }
 	defer unblock()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -51,6 +53,11 @@ func TestBrowserFunctional_ChatDitherWaitsForComposer(t *testing.T) {
 				case <-r.Context().Done():
 					return
 				}
+				if history.Load() && r.URL.Query().Get("project_id") == "local-one" {
+					executions := []models.Execution{{ID: "exec-1", Status: models.ExecCompleted, PromptSent: "Hello", Output: "New reply"}}
+					_ = ChatContent(nil, executions, "local-one", nil, nil, nil, false, false, 20).Render(ctx, w)
+					return
+				}
 				_ = SharedChatContent(nil, groupID, projects).Render(ctx, w)
 				return
 			}
@@ -79,17 +86,41 @@ func TestBrowserFunctional_ChatDitherWaitsForComposer(t *testing.T) {
 		b.waitFor("all animation origins use visible composer", `String(ditherFrames.every(f=>f.composerHeight>0 && f.composerTop>0))`, "true")
 
 		b.evaluate(`localStorage.setItem('openvibely.lastSettingsSection','/themes#themes');window.destination=document.getElementById('shared-chat-project');'ready'`)
-		for _, draft := range []string{"", "Keep this draft"} {
-			if draft != "" {
-				b.evaluate(`document.getElementById('shared-chat-input').focus();'focused'`)
-				b.typeText(draft)
-			}
+		returnFromSettings := func() {
 			b.evaluate(`document.querySelector('.sidebar-aside [data-settings-entry]').click();'settings'`)
 			b.waitFor("themes ready", `String(!!document.getElementById('themes-container') && !document.querySelector('.htmx-settling'))`, "true")
 			b.click(`#appearance-settings-nav [data-settings-back]`)
+		}
+		checkComposer := func(draft string) {
 			b.waitFor("chat restored", `String(location.pathname === '/chat' && !document.querySelector('.htmx-settling') && !!document.getElementById('shared-chat-form')?.offsetWidth && !document.getElementById('shared-chat-resolution').offsetWidth)`, "true")
 			b.waitFor("same destination", `String(destination === document.getElementById('shared-chat-project') && destination.value === 'local-one')`, "true")
 			b.waitFor("chat draft", `document.getElementById('shared-chat-input').value`, draft)
 		}
+		returnFromSettings()
+		checkComposer("")
+
+		// Hold the refresh while the user starts a draft in the restored composer.
+		history.Store(true)
+		b.evaluate(`window.originalFetch=window.fetch;window.fetch=async function(url,options){
+            const response=await originalFetch(url,options);
+            if(String(url)==='/chat?project_id=local-one') {
+                window.fetch=originalFetch;
+                await new Promise(resolve=>window.releaseChat=resolve);
+            }
+            return response;
+        };'ready'`)
+		returnFromSettings()
+		b.waitFor("background conversation lookup", `typeof window.releaseChat`, "function")
+		checkComposer("")
+		b.evaluate(`document.getElementById('shared-chat-input').focus();'focused'`)
+		b.typeText("Keep this draft")
+		b.evaluateAwait(`(async()=>{releaseChat();await new Promise(resolve=>setTimeout(resolve,200));return 'done'})()`)
+		checkComposer("Keep this draft")
+		returnFromSettings()
+		checkComposer("Keep this draft")
+
+		b.evaluate(`var input=document.getElementById('shared-chat-input');input.value='';input.dispatchEvent(new Event('input',{bubbles:true}));'cleared'`)
+		returnFromSettings()
+		b.waitFor("conversation started elsewhere", `String(document.getElementById('chat-page-root')?.innerText.includes('New reply'))`, "true")
 	})
 }
