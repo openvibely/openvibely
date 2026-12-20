@@ -14,6 +14,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/auth"
+	"github.com/openvibely/openvibely/internal/themes"
 )
 
 func authTestHandler(t *testing.T) (*Handler, *echo.Echo) {
@@ -124,20 +125,38 @@ func TestAuthLogin_SuccessSetsCookieAndRedirects(t *testing.T) {
 
 func TestAuthLogin_UsesSavedThemePreference(t *testing.T) {
 	h, e := authTestHandler(t)
-	req := httptest.NewRequest(http.MethodGet, "/login", nil)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `data-theme="dark"`) || strings.Contains(rec.Body.String(), `ov-avatar`) {
-		t.Fatalf("expected default dark login theme without avatar, got status %d", rec.Code)
+	check := func(saved, want string) {
+		t.Helper()
+		if err := h.settingsRepo.Set(t.Context(), uiPreferenceThemeKey, saved); err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/login", nil))
+		html := rec.Body.String()
+		if rec.Code != http.StatusOK || !strings.Contains(html, `data-color-theme="`+want+`"`) || strings.Contains(html, `ov-avatar`) {
+			t.Fatalf("saved %q: expected login theme %q, status %d", saved, want, rec.Code)
+		}
+		for _, theme := range themes.Catalog() {
+			if theme.ID != want {
+				continue
+			}
+			for _, fragment := range []string{`data-theme="` + theme.Mode + `"`, "--login-page:" + theme.SurfaceCSS["--ov-surface-default-page"], "--login-card:" + theme.SurfaceCSS["--ov-surface-default-card"], "--ov-input-bg:" + theme.CSS["--ov-input-bg"], "--ov-button-bg:" + theme.CSS["--ov-button-bg"], "--ov-focus:" + theme.CSS["--ov-focus"]} {
+				if !strings.Contains(html, fragment) {
+					t.Errorf("%s: missing %s", want, fragment)
+				}
+			}
+		}
 	}
-
-	if err := h.settingsRepo.Set(t.Context(), uiPreferenceThemeKey, "openvibely-light"); err != nil {
-		t.Fatalf("set theme pref: %v", err)
-	}
-	rec = httptest.NewRecorder()
-	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/login", nil))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `data-theme="light"`) || strings.Contains(rec.Body.String(), `ov-avatar`) {
-		t.Fatalf("expected light login theme without avatar, got status %d", rec.Code)
+	check("", themes.DefaultDarkThemeID)
+	check("missing-theme", themes.DefaultDarkThemeID)
+	check("dark", themes.OpenVibelyDarkThemeID)
+	check("light", themes.OpenVibelyLightThemeID)
+	for _, theme := range themes.Catalog() {
+		want := theme.ID
+		if want == "openvibely-layered" {
+			want = themes.OpenVibelyDarkThemeID
+		}
+		check(theme.ID, want)
 	}
 }
 
