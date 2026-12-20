@@ -2493,6 +2493,126 @@ func TestSlackService_EventFilteringPreservesAttachmentAndBlockFileReferences(t 
 	require.Equal(t, "block-shot.png", received[0].Files[1].Name)
 }
 
+func TestSlackService_AppMentionBlockURLDoesNotDuplicateUploadedFile(t *testing.T) {
+	env := teststores.New(t)
+	settingsRepo := env.Settings
+	require.NoError(t, settingsRepo.Set(context.Background(), SlackSettingBotUserID, "UBOT"))
+
+	svc := NewSlackService(settingsRepo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	var received []slackIncomingMessage
+	svc.processIncomingMessageFn = func(msg slackIncomingMessage) { received = append(received, msg) }
+
+	svc.handleAppMention(context.Background(), "T1", slackevents.AppMentionEvent{
+		User:      "U1",
+		Channel:   "C1",
+		Text:      "<@UBOT> compare these screenshots",
+		TimeStamp: "1710000000.200000",
+		Files: []slack.File{
+			{ID: "F1", Name: "one.png", Mimetype: "image/png", URLPrivate: slackTestURL("/one.png")},
+			{ID: "F2", Name: "two.png", Mimetype: "image/png", URLPrivate: slackTestURL("/two.png")},
+			{ID: "F3", Name: "three.png", Mimetype: "image/png", URLPrivate: slackTestURL("/three.png")},
+		},
+		Blocks: slack.Blocks{BlockSet: []slack.Block{
+			slack.NewImageBlockSlackFile(&slack.SlackFileObject{URL: slackTestURL("/one.png")}, "one.png", "b1", nil),
+		}},
+	})
+
+	require.Len(t, received, 1)
+	require.Len(t, received[0].Files, 3)
+	require.Equal(t, "F1", received[0].Files[0].ID)
+	require.Equal(t, "F2", received[0].Files[1].ID)
+	require.Equal(t, "F3", received[0].Files[2].ID)
+}
+
+func TestSlackIncomingFiles_URLReferencesDedupeAgainstUploads(t *testing.T) {
+	upload := func(id, name string, path string) slack.File {
+		return slack.File{ID: id, Name: name, Mimetype: "image/png", URLPrivate: slackTestURL(path), URLPrivateDownload: slackTestURL(path + "?download=1")}
+	}
+	urlBlock := func(url string) slack.Blocks {
+		return slack.Blocks{BlockSet: []slack.Block{
+			slack.NewImageBlockSlackFile(&slack.SlackFileObject{URL: url}, "block.png", "b1", nil),
+		}}
+	}
+	ids := func(files []slackIncomingFile) []string {
+		out := make([]string, 0, len(files))
+		for _, f := range files {
+			out = append(out, f.ID)
+		}
+		return out
+	}
+	threeUploads := []slack.File{
+		upload("F1", "one.png", "/one.png"),
+		upload("F2", "two.png", "/two.png"),
+		upload("F3", "three.png", "/three.png"),
+	}
+
+	t.Run("app mention URLPrivateDownload block", func(t *testing.T) {
+		files := slackIncomingFilesFromAppMention(slackevents.AppMentionEvent{
+			Files:  threeUploads,
+			Blocks: urlBlock(slackTestURL("/three.png?download=1")),
+		})
+		require.Equal(t, []string{"F1", "F2", "F3"}, ids(files))
+	})
+
+	t.Run("message block URLPrivate", func(t *testing.T) {
+		files := slackIncomingFilesFromMessage(&slack.Msg{
+			Files:  threeUploads,
+			Blocks: urlBlock(slackTestURL("/one.png")),
+		})
+		require.Equal(t, []string{"F1", "F2", "F3"}, ids(files))
+	})
+
+	t.Run("attachment ImageURL matches upload", func(t *testing.T) {
+		files := slackIncomingFilesFromMessage(&slack.Msg{
+			Files: threeUploads,
+			Attachments: []slack.Attachment{{
+				Title:    "two.png",
+				ImageURL: slackTestURL("/two.png"),
+			}},
+		})
+		require.Equal(t, []string{"F1", "F2", "F3"}, ids(files))
+	})
+
+	t.Run("block before upload keeps position and gains ID metadata", func(t *testing.T) {
+		files := dedupeSlackIncomingFiles([]slackIncomingFile{
+			{URLPrivate: slackTestURL("/one.png")},
+			{ID: "F1", Name: "one.png", Mimetype: "image/png", URLPrivate: slackTestURL("/one.png")},
+			{ID: "F2", Name: "two.png", URLPrivate: slackTestURL("/two.png")},
+		})
+		require.Len(t, files, 2)
+		require.Equal(t, "F1", files[0].ID)
+		require.Equal(t, "one.png", files[0].Name)
+		require.Equal(t, "image/png", files[0].Mimetype)
+		require.Equal(t, "F2", files[1].ID)
+	})
+
+	t.Run("repeated IDs collapse", func(t *testing.T) {
+		files := dedupeSlackIncomingFiles([]slackIncomingFile{
+			{ID: "F1", Name: "one.png"},
+			{ID: "F1", Name: "one.png"},
+		})
+		require.Equal(t, []string{"F1"}, ids(files))
+	})
+
+	t.Run("distinct same-named files stay separate", func(t *testing.T) {
+		files := slackIncomingFilesFromAppMention(slackevents.AppMentionEvent{
+			Files: []slack.File{
+				{ID: "F1", Name: "shot.png", Title: "shot.png", URLPrivate: slackTestURL("/a/shot.png")},
+				{ID: "F2", Name: "shot.png", Title: "shot.png", URLPrivate: slackTestURL("/b/shot.png")},
+			},
+		})
+		require.Equal(t, []string{"F1", "F2"}, ids(files))
+	})
+
+	t.Run("four distinct files are not collapsed", func(t *testing.T) {
+		files := slackIncomingFilesFromAppMention(slackevents.AppMentionEvent{
+			Files:  append(append([]slack.File{}, threeUploads...), upload("F4", "four.png", "/four.png")),
+			Blocks: urlBlock(slackTestURL("/one.png")),
+		})
+		require.Equal(t, []string{"F1", "F2", "F3", "F4"}, ids(files))
+	})
+}
+
 func TestSlackService_EventFilteringIgnoresExternalAttachmentImageURLs(t *testing.T) {
 	files := slackIncomingFilesFromAttachments([]slack.Attachment{{
 		Title:    "external.png",
