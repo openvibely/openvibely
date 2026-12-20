@@ -35,7 +35,7 @@ func paletteSpecs() []paletteSpec {
 		{
 			id: "openvibely-indigo", name: "OpenVibely Indigo", source: "OpenVibely website and docs palette", upstream: "OpenVibely", mode: "dark",
 			canvas: "#06070B", column: "#151824", surface: "#0D0F16", raised: "#151824", text: "#EEF0FF", muted: "#979DB5", accent: "#7480FF", link: "#A3AAFF", codeBg: "#080A10",
-			shellRowSelected:  "color-mix(in srgb, #7480FF 16%, var(--shell-rail))",
+			shellRowSelected:  "#7480FF29",
 			semanticOverrides: map[string]string{"focus": "#A3AAFF", "selectionBg": "#7480FF29"},
 			info:              "#A3AAFF", success: "#36D399", warning: "#FBBD23", error: "#F87272",
 			syntax: map[string]string{"keyword": "#B28CFF", "string": "#36D399", "number": "#FBBD23", "function": "#A3AAFF", "type": "#B28CFF", "variable": "#EEF0FF", "comment": "#979DB5", "title": "#A3AAFF"},
