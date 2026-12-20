@@ -3513,9 +3513,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					--shell-rail: var(--shell-page);
 					--shell-card: oklch(var(--b1));
 					--shell-code: oklch(var(--b2));
-					/* Blend against the task-list surface so highlights match across surfaces. */
-					--shell-row-selected: color-mix(in srgb, oklch(var(--bc)) 10%, var(--shell-rail));
-					--shell-row-hover: color-mix(in srgb, oklch(var(--bc)) 6%, var(--shell-rail));
+					--shell-row-selected: color-mix(in srgb, oklch(var(--bc)) 10%, transparent);
 					--shell-divider: rgba(166, 173, 187, .12);
 					--task-divider-mask: linear-gradient(transparent, black 18%, black 82%, transparent);
 					--rail-width: 54px;
@@ -3529,7 +3527,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				@supports (color: oklch(0 0 0)) {
 					html[data-shell-frame], html[data-shell-frame][data-theme="light"] { --shell-divider: oklch(var(--bc) / .08); }
 				}
-				html[data-shell-frame][data-ov-theme-layer="custom"] { --shell-chrome: var(--ov-shell-chrome, var(--ov-kanban-column-bg)); --shell-page: var(--ov-shell-page, var(--ov-content-bg)); --shell-rail: var(--ov-shell-rail, var(--shell-page)); --shell-card: var(--ov-shell-card, var(--ov-surface)); --shell-code: var(--ov-code-bg); --shell-row-selected: var(--ov-shell-row-selected, color-mix(in srgb, oklch(var(--bc)) 10%, var(--shell-rail))); --shell-divider: var(--ov-subtle-border); }
+				html[data-shell-frame][data-ov-theme-layer="custom"] { --shell-chrome: var(--ov-shell-chrome, var(--ov-kanban-column-bg)); --shell-page: var(--ov-shell-page, var(--ov-content-bg)); --shell-rail: var(--ov-shell-rail, var(--shell-page)); --shell-card: var(--ov-shell-card, var(--ov-surface)); --shell-code: var(--ov-code-bg); --shell-row-selected: var(--ov-shell-row-selected, color-mix(in srgb, oklch(var(--bc)) 10%, transparent)); --shell-divider: var(--ov-subtle-border); }
 
                 /* Surface treatment is independent of the selected theme's text and accents. */
                 html {
@@ -3619,7 +3617,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				.task-list-group-label { flex: 1; }
 				.task-list-count { opacity: .8; }
 				.task-list-row { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; margin: 1px 0; border-radius: 8px; text-decoration: none; color: inherit; }
-				.task-list-row:hover, .task-list-row[data-split-hover] { background: var(--shell-row-hover); }
+				.task-list-row:hover, .task-list-row[data-split-hover] { background: oklch(var(--bc) / .06); }
 				.task-list-row[aria-current="page"], .task-list-row[data-split-selected] { background: var(--shell-row-selected); }
 				.task-list-row > :first-child { flex-shrink: 0; }
 				.task-list-row svg { width: 14px; height: 14px; }
@@ -3754,7 +3752,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				/* Match task rows and override menu/theme press and focus backgrounds.
 				   Pointer focus alone must not leave an old destination highlighted. */
 				html[data-shell-frame] .sidebar-aside .menu a:is([data-nav-base], [data-sidebar-path]) { background-color: transparent !important; }
-				html[data-shell-frame] .sidebar-aside .menu a:is([data-nav-base], [data-sidebar-path]):is(:hover, :active, :focus-visible) { opacity: 1; color: oklch(var(--bc)); background-color: var(--shell-row-hover) !important; }
+				html[data-shell-frame] .sidebar-aside .menu a:is([data-nav-base], [data-sidebar-path]):is(:hover, :active, :focus-visible) { opacity: 1; color: oklch(var(--bc)); background-color: oklch(var(--bc) / .06) !important; }
 				html[data-shell-frame] .sidebar-aside .menu a:is([data-nav-base], [data-sidebar-path])[aria-current="page"] { opacity: 1; color: oklch(var(--bc)); background-color: var(--shell-row-selected) !important; }
 				html[data-shell-frame] .sidebar-aside .menu a[aria-current="page"] svg { color: inherit; }
 				html[data-shell-frame] .sidebar-aside .sidebar-footer { justify-content: center; padding: 6px 0 10px; min-height: 0; border: 0; }
@@ -3769,7 +3767,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					/* Only the task list scales with the page between the icon rail and tabs. */
 					--header-sidebar-width: calc(var(--rail-width) + var(--task-list-width, 300px) / var(--chrome-scale, 1));
 					padding-left: var(--header-sidebar-width) !important;
-					--project-tab-selected: var(--shell-row-selected);
+					--project-tab-selected: var(--shell-page);
 				}
 				html[data-shell-frame][data-layout="floating"] #desktop-project-titlebar { padding-left: calc(var(--header-sidebar-width) + var(--shell-gap) / var(--chrome-scale, 1)) !important; }
 				html[data-shell-frame].task-list-collapsed #desktop-project-titlebar { padding-left: var(--rail-width) !important; }
@@ -3790,8 +3788,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-shell-frame]:not([data-tab-style="attached"]) .desktop-project-tab :is([data-close-project],[data-close-workspace-task]),
 				html[data-shell-frame]:not([data-tab-style="attached"]) .desktop-project-tab:not([data-selected="true"])::after { top: 50%; }
 				html[data-shell-frame] #desktop-project-titlebar #project-selector-trigger { transform: none; }
-				/* Project/workspace tabs share task-list selection and hover colors. */
-				html[data-shell-frame] #desktop-project-tabs .desktop-project-tab:not([data-selected="true"]):hover [role="tab"] { background-color: var(--shell-row-hover) !important; }
 				html[data-shell-frame] .desktop-project-tab[data-selected="true"] { outline: 1px solid var(--ov-surface-layered-border, transparent); outline-offset: -1px; }
 				/* Attached tabs flow into the page. The first tab's outer corner must clear the page's rounded top-left. */
 				html[data-shell-frame][data-tab-style="attached"] #desktop-project-titlebar { --project-tab-contour: var(--ov-surface-layered-border, transparent); }
