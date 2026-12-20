@@ -35,7 +35,7 @@ func TestThemesContentRendersCatalogCardsAndSearchMetadata(t *testing.T) {
 	for _, fragment := range []string{
 		`data-theme-id="` + themes.OpenVibelyDarkThemeID + `"`,
 		`data-theme-id="` + themes.OpenVibelyLightThemeID + `"`,
-		`OpenVibely Classic`,
+		`OpenVibely Carbon`,
 		`OpenVibely Light`,
 		`OpenVibely built-in`,
 	} {
