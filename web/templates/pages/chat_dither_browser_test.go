@@ -32,7 +32,13 @@ func TestBrowserFunctional_ChatDitherWaitsForComposer(t *testing.T) {
 		switch r.URL.Path {
 		case "/ui/project-catalog":
 			_ = layout.ProjectCatalog(projects, groupID).Render(ctx, w)
+		case "/themes":
+			_ = ThemesContent(nil).Render(ctx, w)
 		case "/tasks/new":
+			if r.URL.Query().Has("model_options") || r.URL.Query().Has("agent_options") {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
 			// Destination refreshes must keep the local copy available while
 			// the conversation lookup below is deliberately held.
 			if err := NewTaskContent(&models.Project{ID: groupID}, nil, nil, projects...).Render(ctx, w); err != nil {
@@ -71,5 +77,19 @@ func TestBrowserFunctional_ChatDitherWaitsForComposer(t *testing.T) {
 		b.waitFor("composer shown", `String(document.querySelector('.chat-input-shadow-gutter').getBoundingClientRect().height>0)`, "true")
 		b.waitFor("dither starts after reveal", `String(ditherFrames.length>0)`, "true")
 		b.waitFor("all animation origins use visible composer", `String(ditherFrames.every(f=>f.composerHeight>0 && f.composerTop>0))`, "true")
+
+		b.evaluate(`localStorage.setItem('openvibely.lastSettingsSection','/themes#themes');window.destination=document.getElementById('shared-chat-project');'ready'`)
+		for _, draft := range []string{"", "Keep this draft"} {
+			if draft != "" {
+				b.evaluate(`document.getElementById('shared-chat-input').focus();'focused'`)
+				b.typeText(draft)
+			}
+			b.evaluate(`document.querySelector('.sidebar-aside [data-settings-entry]').click();'settings'`)
+			b.waitFor("themes ready", `String(!!document.getElementById('themes-container') && !document.querySelector('.htmx-settling'))`, "true")
+			b.click(`#appearance-settings-nav [data-settings-back]`)
+			b.waitFor("chat restored", `String(location.pathname === '/chat' && !document.querySelector('.htmx-settling') && !!document.getElementById('shared-chat-form')?.offsetWidth && !document.getElementById('shared-chat-resolution').offsetWidth)`, "true")
+			b.waitFor("same destination", `String(destination === document.getElementById('shared-chat-project') && destination.value === 'local-one')`, "true")
+			b.waitFor("chat draft", `document.getElementById('shared-chat-input').value`, draft)
+		}
 	})
 }
