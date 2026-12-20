@@ -1934,7 +1934,7 @@ func TestWebhookTaskDefaults(t *testing.T) {
 				t.Fatalf("incorrect task defaults %+v", task)
 			}
 			goal, err := w.stores.TaskGoals.GetByTaskID(ctx, result.ID)
-			if err != nil || goal == nil || goal.Objective != "Resolve bug for Incident / API" {
+			if err != nil || goal == nil || goal.Objective != values.Get("goal") {
 				t.Fatalf("goal %+v, %v", goal, err)
 			}
 			if test.swarm {

@@ -143,9 +143,9 @@ func (h *Handler) createWebhookTaskFromEndpoint(ctx context.Context, endpoint *m
 	if defaults.Category == "" {
 		defaults.Category = models.CategoryActive
 	}
-	goal := strings.TrimSpace(renderWebhookTemplate(defaults.Goal, eventType, summary, endpoint.Name))
+	goal := strings.TrimSpace(defaults.Goal)
 	if endpoint.GitAutoAction != models.GitOff && defaults.GitAutoTrigger == models.GitGoal && goal == "" {
-		return nil, errors.New("webhook goal rendered empty")
+		return nil, errors.New("webhook goal is required for the goal achieved trigger")
 	}
 	task := &models.Task{
 		ProjectID:         endpoint.ProjectID,
