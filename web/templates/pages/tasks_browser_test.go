@@ -1567,6 +1567,7 @@ func TestBrowserFunctional_TaskCardMergeOptionLoaderDeduplicatesRetriesAndRedire
 			var card=document.getElementById('task-merge-loader-browser-task');var trigger=card.querySelector('[data-task-card-menu-trigger]');trigger.focus();if(trigger.getAttribute('aria-expanded')==='true')fail('focus alone opened task menu');trigger.click();
 			await waitFor(function(){var options=card.querySelector('[data-task-card-merge-options]');return options&&options.getAttribute('aria-busy')==='true'},'keyboard loader start');
 			var options=card.querySelector('[data-task-card-merge-options]');var rows=options.querySelectorAll('button:disabled:not(.hidden)');
+			if(!Array.from(rows).every(b=>b.querySelector('.loading-spinner.loading-xs')))fail('missing Git spinners');
 			if(Array.from(rows,b=>b.textContent.trim()).join(',')!=='Local merge,GitHub')fail('expected disabled Git rows while loading');
 			if(document.activeElement!==trigger)fail('merge option loading moved focus from the menu trigger');await htmx.ajax('GET','/board-refresh',{target:'#kanban-board',swap:'outerHTML'});
 			await waitFor(function(){var current=document.querySelector('[data-task-card-merge-options]');return current&&current.getAttribute('aria-busy')==='true'},'automatic replacement loader start');
