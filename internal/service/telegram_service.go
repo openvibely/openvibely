@@ -2288,21 +2288,30 @@ func (s *TelegramService) deliverTelegramChatFinal(ctx context.Context, chatID i
 	}
 	previewState := s.finishTelegramPreview(chatID, messageID)
 	if previewState != nil && previewState.richDraftVisible {
-		if sent, sendErr := s.sendRichMessage(ctx, chatID, text); sent {
+		sent, sendErr := s.sendRichMessage(ctx, chatID, text)
+		if sent {
 			s.clearTelegramChatPlaceholderAfterRichFinalSend(chatID, messageID)
 			return
-		} else if sendErr != nil {
-			if !isTelegramRichFallbackError(sendErr) {
-				applog.Infof("[telegram] rich final send after visible draft returned ambiguous error; not editing placeholder to avoid duplicate final output: %v", sendErr)
-				return
-			}
-			applog.Infof("[telegram] rich final send unavailable after a visible draft; falling back to legacy final send: %v", sendErr)
-			if err := s.sendLegacyMessage(ctx, chatID, 0, text); err == nil {
-				s.clearTelegramChatPlaceholderAfterRichFinalSend(chatID, messageID)
-			} else {
-				applog.Infof("[telegram] legacy final send failed: %v", err)
-			}
+		}
+		if sendErr != nil && !isTelegramRichFallbackError(sendErr) {
+			applog.Infof("[telegram] rich final send after visible draft returned ambiguous error; not editing placeholder to avoid duplicate final output: %v", sendErr)
 			return
+		}
+		// Rich delivery can also be skipped without an error: the preference may have
+		// been turned off after the draft went out, which makes sendRichMessage report
+		// (false, nil). Treat that the same as a definite rejection and deliver the
+		// answer as ordinary messages, otherwise the visible draft would be the last
+		// thing the user ever sees. Confirm the placeholder only after every chunk
+		// went out.
+		if sendErr != nil {
+			applog.Infof("[telegram] rich final send unavailable after a visible draft; falling back to legacy final send: %v", sendErr)
+		} else {
+			applog.Infof("[telegram] rich final send skipped after a visible draft (rich messages disabled); falling back to legacy final send")
+		}
+		if err := s.sendLegacyMessage(ctx, chatID, 0, text); err == nil {
+			s.clearTelegramChatPlaceholderAfterRichFinalSend(chatID, messageID)
+		} else {
+			applog.Infof("[telegram] legacy final send failed: %v", err)
 		}
 		return
 	}
