@@ -1642,9 +1642,16 @@ window.pairHighlighted=()=>{const color=id=>getComputedStyle(sidebarRow(id)).bac
 					b.waitFor("split preview handoff", `String(!document.querySelector('[data-thread-refresh-preview],[data-transcript-hydrating]'))`, "true")
 					const positions = `JSON.stringify(Array.from(document.querySelectorAll('[data-task-pane-slot]:not([hidden]) [data-chat-transcript]'), m=>Math.round(m.scrollHeight-m.scrollTop-m.clientHeight)))`
 					require.Equal(t, "[99,0]", b.evaluate(positions))
-					for _, want := range []string{"[0,99]", "[99,0]"} {
+					const widths = `JSON.stringify(['left','right'].map(id=>document.querySelector('[data-task-pane-slot='+id+']').offsetWidth))`
+					for i, want := range []string{"[0,99]", "[99,0]"} {
+						key := []string{"End", "ArrowRight"}[i]
+						before := b.evaluate(widths)
+						b.evaluate(`document.querySelector('[data-task-split-divider]').dispatchEvent(new KeyboardEvent('keydown',{key:'` + key + `'}));'resize'`)
+						resized := b.evaluate(widths)
+						require.NotEqual(t, before, resized)
 						b.evaluate(`document.querySelector('.workspace-paired-tab').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));'menu'`)
 						b.click(`[data-menu-open] button:first-child`)
+						require.Equal(t, resized, b.evaluate(widths), "Swap sides should preserve each task's width")
 						require.Equal(t, want, b.evaluate(positions), "Swap sides should preserve each transcript's reading position")
 					}
 				}

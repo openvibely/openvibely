@@ -71,6 +71,7 @@
                 }
                 const share = Math.max(minimum, Math.min(100 - minimum, preferredShare));
                 splitSizes.set(left, {partner: right.dataset.taskPaneSlot, share: preferredShare});
+                splitSizes.set(right, {partner: left.dataset.taskPaneSlot, share: 100 - preferredShare});
                 left.style.flexGrow = share;
                 right.style.flexGrow = 100 - share;
                 divider.setAttribute('aria-valuemin', String(Math.round(minimum)));
