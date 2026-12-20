@@ -597,7 +597,7 @@ templ analyticsContent(currentProject *models.Project, accountAccess ...bool) {
 							params.set('view', view);
 							params.set('range', usageRangeParam());
 							const groupBy = document.getElementById('groupBy').value;
-							if ((params.get('group_by') || 'day') !== groupBy && params.has('usage_period')) {
+							if ((params.get('group_by') || 'day') !== groupBy && params.has('period')) { if (params.get('evidence') === 'period') params.delete('evidence'); params.delete('period'); } if ((params.get('group_by') || 'day') !== groupBy && params.has('usage_period')) {
 								params.delete('usage_period');
 								params.delete('usage_model');
 							}
