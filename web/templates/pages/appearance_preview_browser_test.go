@@ -476,7 +476,10 @@ func TestBrowserFunctional_AppearanceChromeStyleOption(t *testing.T) {
 	runComposerFocusCDP(t, chrome, server.URL, "appearance-chrome-style", func(b *composerFocusCDP) {
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.waitFor("appearance ready", `String(!!window.selectOpenVibelyDisplay && document.documentElement.hasAttribute('data-shell-frame') && !!document.querySelector('.desktop-project-tab[data-selected="true"]') && !!document.querySelector('.desktop-project-tab[data-selected="false"]'))`, "true")
-		b.waitFor("default current frame metrics", `(()=>{
+		b.waitFor("New frame selected by default", `String(openVibelyDisplay.get('chrome')==='new' && document.querySelector('[data-display-pref="chrome"][data-display-option="new"]').getAttribute('aria-pressed')==='true')`, "true")
+		b.waitFor("Classic label", `document.querySelector('[data-display-pref="chrome"][data-display-option="current"] span span').textContent`, "Classic")
+		b.evaluate(`selectOpenVibelyDisplay('chrome','current'); 'selected'`)
+		b.waitFor("Classic frame metrics", `(()=>{
 			const bar = document.getElementById('desktop-project-titlebar');
 			const rail = document.getElementById('sidebar');
 			const inactiveTab = document.querySelector('.desktop-project-tab[data-selected="false"]');
@@ -563,6 +566,7 @@ func TestBrowserFunctional_AppearanceChromeStyleOption(t *testing.T) {
 		b.waitFor("new frame survives reload", `String(!window.chromeReloadMarker && window.openVibelyDisplay?.get('chrome')==='new' && Math.round(document.getElementById('desktop-project-titlebar').getBoundingClientRect().height)===48 && Math.round(document.getElementById('sidebar').getBoundingClientRect().width)===52)`, "true")
 
 		b.evaluate(`selectOpenVibelyDisplay('chrome','current'); 'reset'`)
-		b.waitFor("current frame restored", `String(window.openVibelyDisplay?.get('chrome')==='current' && Math.round(document.getElementById('desktop-project-titlebar').getBoundingClientRect().height)===54 && Math.round(document.getElementById('sidebar').getBoundingClientRect().width)===54)`, "true")
+		b.reload()
+		b.waitFor("Classic frame survives reload", `String(window.openVibelyDisplay?.get('chrome')==='current' && Math.round(document.getElementById('desktop-project-titlebar').getBoundingClientRect().height)===54 && Math.round(document.getElementById('sidebar').getBoundingClientRect().width)===54)`, "true")
 	})
 }
