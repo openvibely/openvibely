@@ -763,10 +763,29 @@
             const entry=model.snapshot().tabs.find(tab=>tab.id===button.dataset.workspaceTab);
             if (!entry) return;
             menuController.close(false); menuSource=button;menu.replaceChildren();
-            function action(text,run) {const item=document.createElement('button');item.type='button';item.setAttribute('role','menuitem');item.textContent=text;item.addEventListener('click',()=>{menuController.close(false);run();});menu.append(item);}
-            if (entry.kind==='split') {
-                action('Separate tabs',()=>{model.select(entry.id);model.separate(entry.id);show(false);});
-                action('Swap sides',()=>{model.select(entry.id);model.swap(entry.id);show(false);});
+            function action(text, run) {
+                const item = document.createElement('button');
+                item.type = 'button';
+                item.setAttribute('role', 'menuitem');
+                item.textContent = text;
+                item.addEventListener('pointerenter', () => item.focus({preventScroll: true}));
+                item.addEventListener('click', () => { menuController.close(false); run(); });
+                menu.append(item);
+            }
+            if (entry.kind === 'split') {
+                function changeSplit(change) {
+                    confirmNavigation(() => {
+                        // Either task may have closed while the discard dialog was open.
+                        const pair = model.owner(entry.tasks[0].task_id);
+                        if (pair?.id !== entry.id || pair.kind !== 'split' || !pair.tasks.some(task => task.task_id === entry.tasks[1].task_id)) return;
+                        model.select(entry.id);
+                        change(entry.id);
+                        show(false);
+                    });
+                }
+                // The first item receives keyboard focus. Keep the pair intact by default.
+                action('Swap sides', () => changeSplit(model.swap));
+                action('Separate tabs', () => changeSplit(model.separate));
             }
             action('Close tab',()=>closeTask(entry.id));
             menuController.open({x,y});
