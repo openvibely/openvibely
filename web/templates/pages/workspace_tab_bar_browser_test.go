@@ -43,7 +43,7 @@ func TestBrowserFunctional_WorkspaceTabMoveDuringSwitch(t *testing.T) {
 }
 
 func TestBrowserFunctional_WorkspaceTabProjectClose(t *testing.T) {
-	for _, scenario := range []string{"close-project-task", "close-project-reload", "close-project-unrelated", "close-project-active", "close-project-background"} {
+	for _, scenario := range []string{"close-project-task", "close-project-reload", "close-project-unrelated", "close-project-active", "close-project-unsaved", "close-project-background"} {
 		t.Run(scenario, func(t *testing.T) { runWorkspaceTabBar(t, scenario) })
 	}
 }
@@ -2031,12 +2031,26 @@ openVibelyLive.computer=(project,task,...args)=>{
 				b.waitFor("task selected", `String(!!document.querySelector('[data-task-pane][data-task-id=left]') && !document.querySelector('.htmx-settling'))`, "true")
 				b.evaluate(`window.originalPane=document.querySelector('[data-task-pane]');'ready'`)
 				selected = "task:left"
-			case "close-project-active":
+			case "close-project-active", "close-project-unsaved":
 				selected = "project:p2"
 			case "close-project-background":
 				closing = "p2"
 			}
-			b.evaluate(`window.oldURL=location.href;sessionStorage.setItem('openvibely.project-location.p2','/tasks?project_id=p2');document.querySelector('[data-close-project=` + closing + `]').click();'close'`)
+			b.evaluate(`window.oldURL=location.href;sessionStorage.setItem('openvibely.project-location.p2','/tasks?project_id=p2');'ready'`)
+			if deletedSide == "close-project-unsaved" || deletedSide == "close-project-background" {
+				b.evaluate(`window.editor=document.createElement('div');editor.dataset.automationYamlBuilder='';editor.hasUnsavedAutomationChanges=()=>true;document.getElementById('main-content').appendChild(editor);'ready'`)
+			}
+			if deletedSide == "close-project-unsaved" {
+				b.evaluate(`document.querySelector('[data-close-project=p1]').click();'close'`)
+				b.waitFor("discard dialog before closing", `String(document.getElementById('app_confirm_modal').open)`, "true")
+				b.cancelAppConfirmation()
+				b.waitFor("cancel keeps editor and enables close", `String(editor.isConnected && location.href===oldURL && openVibelyTaskTabs.snapshot().selected==='project:p1' && !!document.querySelector('[data-close-project=p1]:enabled'))`, "true")
+			}
+			b.evaluate(`document.querySelector('[data-close-project=` + closing + `]').click();'close'`)
+			if deletedSide == "close-project-unsaved" {
+				b.waitFor("discard dialog on retry", `String(document.getElementById('app_confirm_modal').open)`, "true")
+				b.click(`#app_confirm_modal [data-confirm-accept]`)
+			}
 			b.waitFor("project removed", `String(!document.querySelector('[data-project-tab=`+closing+`]') && !openVibelyTaskTabs.snapshot().tabs.some(t=>t.project_id==='`+closing+`'))`, "true")
 			if actual := b.evaluate(`openVibelyTaskTabs.snapshot().selected`); actual != selected {
 				t.Fatalf("selected %s, want %s", actual, selected)

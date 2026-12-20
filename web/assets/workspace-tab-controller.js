@@ -510,13 +510,17 @@
         function openSidebar(row, push = true) {
             return selectSidebar(row.dataset.taskListRow, row.dataset.taskOwnerProject, row.href, push);
         }
-        function confirmNavigation(navigate) {
+        function confirmAutomationDiscard() {
             const builder = document.querySelector('[data-automation-yaml-builder]');
-            if (!builder?.hasUnsavedAutomationChanges?.()) return navigate();
+            if (!builder?.hasUnsavedAutomationChanges?.()) return null;
+            return window.openVibelyConfirm('Discard unsaved automation changes and leave this page?')
+                .then(confirmed => confirmed && builder.isConnected);
+        }
+        function confirmNavigation(navigate) {
+            const confirmation = confirmAutomationDiscard();
+            if (!confirmation) return navigate();
             // Claim the click synchronously so HTMX cannot navigate behind the modal.
-            window.openVibelyConfirm('Discard unsaved automation changes and leave this page?').then(confirmed => {
-                if (confirmed && builder.isConnected) navigate();
-            });
+            confirmation.then(confirmed => { if (confirmed) navigate(); });
             return true;
         }
         function taskLinkID(url) {
@@ -883,6 +887,7 @@
             return true;
         }
         const api = {
+            confirmAutomationDiscard,
             activateTab(tab) {
                 const {workspaceTab, projectTab} = tab.dataset;
                 const selectTab = () => workspaceTab ? activate(workspaceTab) : options.switchProject(projectTab);
