@@ -283,7 +283,7 @@ func loginThemeStyle(theme themes.Theme) string {
 	for _, key := range []string{"--ov-text", "--ov-input-bg", "--ov-input-border", "--ov-focus", "--ov-button-bg", "--ov-button-fg", "--ov-button-hover-bg", "--ov-button-hover-fg", "--ov-error", "--ov-subtle-border"} {
 		style.WriteString(key + ":" + theme.CSS[key] + ";")
 	}
-	for _, role := range []string{"page", "card"} {
+	for _, role := range []string{"page", "card", "frame"} {
 		style.WriteString("--login-" + role + ":" + theme.SurfaceCSS["--ov-surface-default-"+role] + ";")
 	}
 	return style.String()
