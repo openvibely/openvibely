@@ -2226,8 +2226,11 @@ var actUpdateTask = defineAction("task.update", ownTaskRef[updateTaskArgs], func
 	if a.AutoMergeOnGoalAchieved != nil {
 		task.AutoMergeOnGoalAchieved = *a.AutoMergeOnGoalAchieved
 	}
-	if a.GitAutoAction == models.GitOff && oldGit.HasGitAutomation() {
-		task.MergeTargetBranch = ""
+	if a.GitAutoAction == models.GitOff {
+		// Existing worktrees still use their target for startup sync.
+		if task.WorktreeBranch == "" && task.WorktreePath == "" {
+			task.MergeTargetBranch = ""
+		}
 	} else if a.TargetPresent || a.MergeTargetBranch != "" {
 		task.MergeTargetBranch = strings.TrimSpace(a.MergeTargetBranch)
 	}

@@ -1124,7 +1124,7 @@ func (r *TaskRepo) UpdateDetailProperty(ctx context.Context, id, field, value st
 	case "tag":
 		query = "UPDATE tasks SET tag = ?, updated_at = datetime('now') WHERE id = ?"
 	case "git_auto_action":
-		query = `UPDATE tasks SET git_auto_action=?1,merge_target_branch=CASE WHEN ?1='off' THEN '' ELSE merge_target_branch END,auto_merge=(?1='merge' AND git_auto_trigger='completion'),auto_merge_on_goal_achieved=(?1='merge' AND git_auto_trigger='goal_achieved'),updated_at=datetime('now') WHERE id=?2`
+		query = `UPDATE tasks SET git_auto_action=?1,merge_target_branch=CASE WHEN ?1='off' AND worktree_branch='' AND worktree_path='' THEN '' ELSE merge_target_branch END,auto_merge=(?1='merge' AND git_auto_trigger='completion'),auto_merge_on_goal_achieved=(?1='merge' AND git_auto_trigger='goal_achieved'),updated_at=datetime('now') WHERE id=?2`
 	case "git_auto_trigger":
 		query = `UPDATE tasks SET git_auto_trigger=?1,auto_merge=(git_auto_action='merge' AND ?1='completion'),auto_merge_on_goal_achieved=(git_auto_action='merge' AND ?1='goal_achieved'),updated_at=datetime('now') WHERE id=?2`
 	case "merge_target_branch":

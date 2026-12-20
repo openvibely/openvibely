@@ -398,6 +398,12 @@ document.querySelector('[data-detail-property="merge_target_branch"]').click();'
 				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "ArrowDown"}, nil)
 				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter"}, nil)
 				b.waitFor("explicit Default branch selection still works", `document.activeElement.dataset.detailProperty + ':' + document.activeElement.dataset.value`, "merge_target_branch:")
+				b.click(`[data-detail-property="merge_target_branch"]`)
+				b.waitFor("release available", `String(!!document.querySelector('[data-options="merge_target_branch"] [data-value="release"]'))`, "true")
+				b.click(`[data-options="merge_target_branch"] [data-value="release"]`)
+				b.waitFor("release saved", `String(!window.ovTaskPropertyEdits.size && document.querySelector('[data-detail-property="merge_target_branch"]').dataset.value==='release')`, "true")
+			} else {
+				b.waitFor("Auto Off retains worktree target", `String(!window.ovTaskPropertyEdits.size && document.querySelector('[data-detail-property="merge_target_branch"]').dataset.value==='release')`, "true")
 			}
 		}
 
