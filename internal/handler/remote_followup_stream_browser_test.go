@@ -163,7 +163,7 @@ func testRemoteFollowupStream(t *testing.T, mode string) {
  const call=async path=>{const res=await fetch('/test/'+path);if(!res.ok)throw Error(await res.text());return res.text()};
  const wait=async fn=>{for(let n=0;n<200;n++){if(await fn())return;await new Promise(r=>setTimeout(r,25))}throw Error('Timed out: '+fn+' '+document.body.innerText.slice(0,400))};
  const row=()=>document.querySelector('[data-task-list-row="'+task+'"]');
- const thread=()=>document.querySelector('#task-thread-view[data-task-id="'+task+'"]');
+ const thread=()=>document.querySelector('[data-task-thread-view][data-task-id="'+task+'"]');
  const streaming=async()=>Number(await call('streams'))>0;
  // The remote catalog can arrive after the sidebar has selected Default.
  const selector=document.getElementById('project-selector');
