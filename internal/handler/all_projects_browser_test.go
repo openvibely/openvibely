@@ -118,9 +118,14 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
  await wait(()=>results.querySelector('button').textContent.includes('Started'));
  results.remove();
 
+ function assertProjectRow(row) {
+  assert(row.matches('[data-workspace-role=task-detail-metrics] > [data-details-section=task] > .inspector-property-row'),'project must be in the Task section of the property grid');
+  const header=row.previousElementSibling;
+  assert(header?.matches('.inspector-section-header') && header.querySelector(':scope > h3')?.textContent==='Task','project must follow Task heading');
+ }
  const owner=taskPane().querySelector('[data-workspace-role=task-detail-metrics] [data-task-project]');
  assert(owner && owner.textContent.includes('` + project.Name + `'),'task owner missing from Details');
- assert(owner.previousElementSibling.tagName==='H3' && owner.previousElementSibling.textContent==='Task','project must follow Task heading');
+ assertProjectRow(owner);
 
  await navigate('/upcoming','#upcoming-container');
  await navigate('/history','#history-container');
@@ -145,8 +150,8 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
  await navigate('/tasks/new','#new-task-project');
  assert(document.getElementById('new-task-project'),'inline destination missing');
  const projectRow=document.getElementById('new-task-project').closest('.inspector-property-row');
- assert(projectRow && projectRow.parentElement.id==='task-detail-metrics','project selector must share the task property grid');
- assert(projectRow.previousElementSibling.tagName==='H3' && projectRow.previousElementSibling.textContent==='Task','new project selector must follow Task heading');
+ assert(projectRow?.closest('[data-workspace-role=task-detail-metrics]')?.id==='task-detail-metrics','project selector must share the task property grid');
+ assertProjectRow(projectRow);
  window.taskWorkspace.openPanel('details');
  assert(projectRow.tagName==='BUTTON','project must use property button');
  const arrow=projectRow.querySelector('[aria-hidden="true"]');
