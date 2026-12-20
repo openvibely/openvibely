@@ -77,8 +77,11 @@ func TestAllProjectsOwnershipInChrome(t *testing.T) {
  openWebhookCreateModal();
  const ownerChoice=document.getElementById('webhook_project_owner');
  assert(!document.getElementById('webhook_agent_list').textContent.includes('Owner Alpha agent')&&!document.getElementById('webhook_agent_list').textContent.includes('Owner Beta agent'),'unassigned webhook offers project Agents');
- const changeProject=async(id,name)=>{
+ const switchProject=id=>{
   ownerChoice.value=id;ownerChoice.dispatchEvent(new Event('change',{bubbles:true}));
+ };
+ const changeProject=async(id,name)=>{
+  switchProject(id);
   await wait(()=>document.getElementById('webhook_agent_list').textContent.includes(name));
  };
  const selectAgent=name=>{
@@ -93,6 +96,10 @@ func TestAllProjectsOwnershipInChrome(t *testing.T) {
  };
  await changeProject('` + a.ID + `','Owner Alpha agent');
  const shared=selectAgent('Shared webhook agent');
+ // Switch again synchronously, before the first catalog request can finish.
+ switchProject('` + b.ID + `');
+ await changeProject('` + a.ID + `','Owner Alpha agent');
+ assert(document.getElementById('webhook_agent_definition_id').value===shared,'rapid project switches cleared global Agent');
  await changeProject('` + b.ID + `','Owner Beta agent');
  assert(document.getElementById('webhook_agent_definition_id').value===shared,'project switch must preserve global Agent');
  selectAgent('Owner Beta agent');
