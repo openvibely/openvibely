@@ -61,7 +61,7 @@ templ MergePlaceholder(task models.Task, projectID string) {
 		role="status"
 		aria-live="polite"
 	>
-		for _, label := range []string{"Local", "GitHub"} {
+		for _, label := range []string{"Local merge", "GitHub"} {
 			<button type="button" class="justify-between" disabled>
 				<span>{ label }</span>
 				<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
