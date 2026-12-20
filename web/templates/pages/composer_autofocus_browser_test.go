@@ -205,6 +205,15 @@ func (c *composerFocusCDP) saveChromeTrace(path string) {
 	c.call("IO.close", map[string]any{"handle": c.traceStream}, nil)
 }
 
+func (c *composerFocusCDP) cancelAppConfirmation() {
+	// Wait for the close event so the next shortcut sees the settled dialog.
+	c.evaluateAwait(`new Promise(resolve => {
+		const dialog = document.getElementById('app_confirm_modal');
+		dialog.addEventListener('close', () => resolve('closed'), {once: true});
+		dialog.querySelector('[autofocus]').click();
+	})`)
+}
+
 func (c *composerFocusCDP) click(selector string) {
 	c.t.Helper()
 	c.clickTarget(selector, false)
