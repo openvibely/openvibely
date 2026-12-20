@@ -119,6 +119,9 @@ func TestAllProjectsOwnershipInChrome(t *testing.T) {
   assert(choice.getClientRects().length,'missing '+key+' choice');choice.click();
  };
  tab('task');pick('category','backlog');
+ const selectedModel=document.querySelector('#webhook-picker [data-options=agent_id] button:not([data-value=default]):not([data-value=auto])')?.dataset.value;
+ assert(selectedModel,'missing model option');
+ pick('agent_id',selectedModel);
  webhook.querySelector('[data-detail-property=tag]').click();
  const searchTag=document.querySelector('#webhook-picker input');
  searchTag.value='Incident';searchTag.dispatchEvent(new Event('input'));
@@ -133,7 +136,7 @@ func TestAllProjectsOwnershipInChrome(t *testing.T) {
  tab('git');pick('git_auto_action','create_pr');pick('git_auto_trigger','goal_achieved');
  const target=webhook.querySelector('[data-detail-property=merge_target_branch]');
  const branchPicker=document.getElementById('webhook-picker');
- const enterBranch=()=>branchPicker.querySelector('input').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+ const enterPicker=()=>document.getElementById('webhook-picker').querySelector('input').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
  const branchFetch=window.fetch;
  let respond;
  window.fetch=(url,...args)=>String(url).startsWith('/api/tasks/git-branches?')?new Promise(resolve=>{respond=resolve}):branchFetch(url,...args);
@@ -145,18 +148,18 @@ func TestAllProjectsOwnershipInChrome(t *testing.T) {
   branch().click();
   target.click();
   const unchanged=()=>target.getAttribute('aria-expanded')==='true' && webhook.elements.merge_target_branch.value==='develop';
-  assert(!enterBranch() && unchanged(),'Enter reset target during loading');
+  assert(!enterPicker() && unchanged(),'Enter reset target during loading');
   respond(new Response(null,{status:500}));
   await wait(()=>branchPicker.querySelector('[data-property-error]').textContent);
-  assert(!enterBranch() && unchanged(),'Enter reset target after load failure');
+  assert(!enterPicker() && unchanged(),'Enter reset target after load failure');
   target.click();target.click();
   respond(new Response(JSON.stringify(['main'])));
   await wait(()=>Array.from(document.querySelectorAll('#toast-container .alert-error')).some(el=>el.textContent.includes('Saved branch “develop” no longer exists.')));
-  assert(!branchPicker.querySelector('[data-active]') && !enterBranch() && unchanged(),'missing target implicitly replaced');
+  assert(!branchPicker.querySelector('[data-active]') && !enterPicker() && unchanged(),'missing target implicitly replaced');
   target.click();target.click();
   respond(new Response(JSON.stringify(['develop'])));
   await wait(branch);
-  enterBranch();
+  enterPicker();
   assert(target.getAttribute('aria-expanded')==='false' && webhook.elements.merge_target_branch.value==='develop','Enter lost saved branch after loading');
  } finally {window.fetch=branchFetch;}
  webhook.requestSubmit();
@@ -166,7 +169,46 @@ func TestAllProjectsOwnershipInChrome(t *testing.T) {
  assert(saved.prompt_template.value==='Preserve this instruction','lost or duplicated webhook instructions');
  assert(saved.category.value==='backlog'&&saved.tag.value==='Incident'&&saved.goal.value==='Verify incident'&&saved.swarm_mode.checked&&saved.swarm_max_workers.value==='4','lost webhook task settings');
  assert(saved.merge_target_branch.value==='develop'&&saved.git_auto_action.value==='create_pr'&&saved.git_auto_trigger.value==='goal_achieved','lost Git settings');
+ assert(saved.agent_id.value===selectedModel,'lost webhook model');
  closeWebhookModal();
+ const catalogFetch=window.fetch;
+ for(const outcome of ['ready','failed','missing']) {
+  let release;
+  const gate=new Promise(resolve=>{release=resolve});
+  window.fetch=async(url,...args)=>{
+   if(String(url).startsWith('/tasks/new?')) {
+    await gate;
+    if(outcome==='failed')return new Response(null,{status:503});
+    if(outcome==='missing')return new Response(String(url).includes('agent_options')?'[]':'');
+   }
+   return catalogFetch(url,...args);
+  };
+  try {
+   const form=await editWebhook();
+   const picker=document.getElementById('webhook-picker');
+   form.querySelector('[data-webhook-section-tab=task]').click();
+   const keys=['agent_definition_id','agent_id'];
+   const trigger=key=>form.querySelector('[data-detail-property='+key+']');
+   const check=key=>{
+    const expected=key==='agent_id'?selectedModel:selectedAgent;
+    assert(!enterPicker() && trigger(key).getAttribute('aria-expanded')==='true' && form.elements[key].value===expected,'Enter reset '+key+' during '+outcome);
+   };
+   for(const key of keys){trigger(key).click();check(key);trigger(key).click()}
+   trigger('agent_id').click();release();
+   if(outcome==='ready'){
+    await wait(()=>picker.querySelector('[data-active]')?.dataset.value===selectedModel);
+    enterPicker();
+    assert(form.elements.agent_id.value===selectedModel && trigger('agent_id').getAttribute('aria-expanded')==='false','saved model not restored');
+   }else{
+    if(outcome==='failed')await wait(()=>document.querySelector('#toast-container')?.textContent.includes('Could not load models and agents.'));
+    else await wait(()=>!picker.querySelector('[data-active]'));
+    check('agent_id');trigger('agent_id').click();
+    trigger('agent_definition_id').click();check('agent_definition_id');
+    picker.querySelector('[data-options=agent_definition_id] button').click();
+    assert(!form.elements.agent_definition_id.value,'explicit clear failed');
+   }
+  }finally{window.fetch=catalogFetch;closeWebhookModal()}
+ }
  window.openVibelyNavigate('/agents?project_id=__all_projects__');
  await wait(()=>document.querySelectorAll('[data-agent-scope="project"]').length===2);
  for(const ownerName of ['Owner Alpha','Owner Beta']) {

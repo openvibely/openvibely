@@ -145,12 +145,12 @@ templ InspectorPickerScript() {
   function setOptionsState(state){
    optionsState=state;
    if(state!=='ready' || !current?.dataset.value)return;
-   // Search can hide a saved branch that still exists in the loaded list.
+   // Search can hide a saved option that still exists in the loaded list.
    const saved=Array.from(picker.querySelectorAll('[data-options]:not([hidden]) button[data-value]')).find(b=>b.dataset.value===current.dataset.value);
-   if(!saved && current.dataset.detailProperty==='merge_target_branch'){
+   if(!saved){
     optionsState='missing';
     highlight(null);
-    window.showToast?.('Saved branch “'+current.dataset.value+'” no longer exists.', 'error');
+    if(current.dataset.detailProperty==='merge_target_branch') window.showToast?.('Saved branch “'+current.dataset.value+'” no longer exists.', 'error');
    }else if(saved && !search.value.trim() && document.activeElement===search){
     highlight(saved);
    }

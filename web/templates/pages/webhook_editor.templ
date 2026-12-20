@@ -208,6 +208,7 @@ templ webhookEditorScript() {
    }
    search.placeholder=current==='tag'?'Search or create tag':'Search…';
    ui.open(button);
+   if(catalogPickerOpen()) ui.setOptionsState(catalogState);
    if(field('project_id').value && (current==='merge_target_branch'||current==='tag')) loadList(current,request);
   }));
   picker.addEventListener('click',event=>{
@@ -262,7 +263,10 @@ templ webhookEditorScript() {
   });
   form.addEventListener('htmx:beforeRequest',event=>{if(!validate())event.preventDefault()});
   form.addEventListener('submit',event=>{if(!validate()){event.preventDefault();event.stopImmediatePropagation()}},true);
-  function resetCatalog() {
+  let catalogState;
+  const catalogPickerOpen=()=>ui.isOpen() && (current==='agent_definition_id'||current==='agent_id');
+  function resetCatalog(pid) {
+   catalogState=pid?'loading':'ready';
    group('agent_definition_id').replaceChildren(option('','No agent'));
    group('agent_id').replaceChildren(option('default','Default'),option('auto','Auto'));
   }
@@ -287,8 +291,17 @@ templ webhookEditorScript() {
      if(!lookup('agent_id',id) && (item.dataset.pickerHidden!=='true'||field('agent_id').value===id)) group('agent_id').append(option(id,item.textContent));
     }
     for(const key of ['agent_definition_id','agent_id']) set(key,field(key).value);
-    if(ui.isOpen() && (current==='agent_definition_id'||current==='agent_id')) search.dispatchEvent(new Event('input'));
-   } catch(e) { if(!signal.aborted) error('Could not load models and agents.'); }
+    catalogState='ready';
+    if(catalogPickerOpen()) {
+     for(const item of group(current).children) item.setAttribute('aria-pressed',String(item.dataset.value===field(current).value));
+     search.dispatchEvent(new Event('input'));
+    }
+   } catch(e) {
+    if(signal.aborted) return;
+    catalogState='failed';
+    error('Could not load models and agents.');
+   }
+   if(catalogPickerOpen()) ui.setOptionsState(catalogState);
   }
   function hydrate(detail) {
    const defaults=detail.task_defaults || {};
@@ -321,7 +334,7 @@ templ webhookEditorScript() {
   }
   function configure(pid,id) {
    requests?.abort(); requests=new AbortController();
-   resetCatalog();
+   resetCatalog(pid);
    field('project_id').value=pid;
    const path='/channels/webhooks'+(id?'/'+encodeURIComponent(id):'')+'?project_id='+encodeURIComponent(pid);
    form.removeAttribute(id?'hx-post':'hx-put'); form.setAttribute(id?'hx-put':'hx-post',path);
