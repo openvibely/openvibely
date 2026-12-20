@@ -461,7 +461,7 @@ window.addEventListener('load',async()=>{
  const view=()=>document.getElementById('task-thread-view');
  try{
   await wait(()=>source()?.views.size>0&&view()?.dataset.taskId===%q);
-  await openVibelyNavigate(%q);
+  await openVibelyNavigateProject(%q);
   await wait(()=>view()?.dataset.taskId===%q&&source()?.views.size===0);
   assert(source().live,'navigation released running data');
   if(%t){
@@ -477,7 +477,7 @@ window.addEventListener('load',async()=>{
    cache.sweep();assert(!source(),'expired background task was not evicted');
    cache.discover([{id,project_id:project,task_id:task}]);assert(!source(),'discovery reloaded evicted task');
    await fetch('/test/complete',{method:'POST'});
-   await openVibelyNavigate(%q);
+   await openVibelyNavigateProject(%q);
    await wait(()=>view()?.dataset.taskId===%q&&Array.from(view().querySelectorAll('[data-raw-content]')).some(n=>n.dataset.rawContent==='initial final'));
    await fetch('/test/result?value=pass');return;
   }
@@ -487,7 +487,7 @@ window.addEventListener('load',async()=>{
    await fetch('/test/start',{method:'POST'});
    const visible=()=>{const m=document.getElementById('task-thread-messages');return m&&getComputedStyle(m).visibility==='visible'&&m.textContent.includes('initial')&&m.textContent.includes('Earlier answer')};
    let returned=false;
-   const navigation=openVibelyNavigate(%q).then(()=>returned=true);
+   const navigation=openVibelyNavigateProject(%q).then(()=>returned=true);
    await wait(()=>view()?.dataset.taskId===%q&&visible());
    assert(!returned,'running preview waited for HTTP');
    await fetch('/test/release',{method:'POST'});await navigation;
@@ -504,7 +504,7 @@ window.addEventListener('load',async()=>{
   assert(source().output==='initial final'&&!source().live,'background completion lost final output');
   assert(testSockets.length===2,'background subscription did not reconnect');
   let returned=false;
-  const navigation=openVibelyNavigate(%q).then(()=>{returned=true});
+  const navigation=openVibelyNavigateProject(%q).then(()=>{returned=true});
   await wait(()=>view()?.dataset.taskId===%q&&Array.from(view().querySelectorAll('[data-raw-content]')).some(n=>n.dataset.rawContent==='initial final'));
   assert(!returned,'current output waited for HTTP');
   await fetch('/test/release',{method:'POST'});

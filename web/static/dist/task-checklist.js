@@ -195,7 +195,7 @@
     css.textContent = `
     ov-task-checklist,.ov-mini {--accent:var(--ov-primary,var(--ov-primary-action-color))}
     ov-task-checklist:empty, .ov-mini [hidden],ov-task-checklist [hidden] {display:none!important}
-    ov-task-checklist {display:block;background:var(--ov-input-bg,oklch(var(--b1)));padding:4px 8px;margin-bottom:8px;border-radius:17px;clip-path:var(--superellipse-clip);font-size:13px}
+    ov-task-checklist {display:block;background:var(--shell-card,var(--ov-input-bg,oklch(var(--b1))));padding:4px 8px;margin-bottom:8px;border-radius:17px;clip-path:var(--superellipse-clip);font-size:13px}
     ov-task-checklist:has([aria-expanded=false]) {border-radius:0}
     ov-task-checklist button {color:inherit}
     .ov-list-head,.ov-list-row,.ov-list-toggle {display:flex;align-items:center;gap:9px;min-width:0;text-align:left}

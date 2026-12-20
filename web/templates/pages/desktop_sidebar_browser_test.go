@@ -258,9 +258,10 @@ func TestBrowserFunctional_TaskSelectionDuringNavigation(t *testing.T) {
 			return
 		}
 		if r.URL.Path == "/tasks/sidebar" {
+			// Omit row owners so clicks and shortcuts use full-page HTMX navigation instead of task panes.
 			var tasks []models.Task
 			for _, id := range []string{"previous", "next", "slow", "broken"} {
-				tasks = append(tasks, models.Task{ID: id, Title: id, ProjectID: "default", Category: models.CategoryCompleted, Status: models.StatusCompleted})
+				tasks = append(tasks, models.Task{ID: id, Title: id, Category: models.CategoryCompleted, Status: models.StatusCompleted})
 			}
 			if err := layout.TaskListPanelContent(models.AllProjectsID, layout.TaskListGroups(tasks)).Render(r.Context(), w); err != nil {
 				t.Error(err)
