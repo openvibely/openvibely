@@ -75,10 +75,11 @@
                 wrapper.className = 'desktop-project-tab'; wrapper.dataset.workspaceWrapper = entry.id;
                 const button = document.createElement('button');
                 button.type = 'button'; button.setAttribute('role', 'tab'); button.dataset.workspaceTab = entry.id;
+                button.dataset.ovTooltip = options.tabTooltip;
                 button.setAttribute('aria-label', entry.tasks.map(label).join(' / '));
                 if (entry.kind === 'split') button.className = 'workspace-paired-tab';
                 for (const [index, task] of entry.tasks.entries()) {
-                    const text = document.createElement('span'); text.textContent = label(task); text.title = label(task); button.append(text);
+                    const text = document.createElement('span'); text.textContent = label(task); button.append(text);
                     const close = document.createElement('button'); close.type = 'button';
                     close.dataset.closeWorkspaceTask = task.task_id;
                     close.setAttribute('aria-label', 'Close task tab: ' + label(task));
@@ -611,7 +612,7 @@
                 tab.tasks.forEach((ref, index) => {
                     if (!titles.has(ref.task_id)) return;
                     const text = button.children[index];
-                    if (text) { text.textContent = ref.title; text.title = ref.title; }
+                    if (text) text.textContent = ref.title;
                 });
                 for (const close of button.parentElement.querySelectorAll('[data-close-workspace-task]')) {
                     const title = titles.get(close.dataset.closeWorkspaceTask);
@@ -768,7 +769,10 @@
                 item.type = 'button';
                 item.setAttribute('role', 'menuitem');
                 item.textContent = text;
-                item.addEventListener('pointerenter', () => item.focus({preventScroll: true}));
+                // Opening a keyboard menu under a stationary pointer also fires pointerenter.
+                item.addEventListener('pointermove', event => {
+                    if ((event.movementX || event.movementY) && document.activeElement !== item) item.focus({preventScroll: true});
+                });
                 item.addEventListener('click', () => { menuController.close(false); run(); });
                 menu.append(item);
             }
