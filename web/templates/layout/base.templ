@@ -3619,6 +3619,22 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				.task-list-row { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; margin: 1px 0; border-radius: 8px; text-decoration: none; color: inherit; }
 				.task-list-row:hover, .task-list-row[data-split-hover] { background: var(--ov-shell-row-hover, oklch(var(--bc) / .06)); }
 				.task-list-row[aria-current="page"], .task-list-row[data-split-selected] { background: var(--shell-row-selected); }
+				/* Indigo's page-surface controls share the task-row hover tint. */
+				html[data-color-theme="openvibely-indigo"] :is(
+					#task-list-panel .task-list-group > summary,
+					#task-list-panel .task-list-more,
+					#task-list-panel .task-list-done,
+					#task-list-panel .settings-back,
+					#task-list-panel .changes-explorer .explorer-back,
+					#main-content [data-breadcrumb-selector-button],
+					#main-content .ov-task-option,
+					#main-content .task-chain-edit,
+					#main-content .lifecycle-entry summary,
+					#main-content :is(#tab-lifecycle, [id^="tab-lifecycle--"]) .btn-ghost,
+					#main-content .attachment-gallery-row
+				):hover:not(:disabled):not([aria-disabled="true"]):not(.btn-disabled):not(:where(.card *, .modal *, .chat-input-container *, .chat-bubble-user-msg *, .chat-bubble-assistant-msg *)) {
+					background: var(--ov-shell-row-hover) !important;
+				}
 				.task-list-row > :first-child { flex-shrink: 0; }
 				.task-list-row svg { width: 14px; height: 14px; }
  .task-machine-badge { display: inline-flex; flex-shrink: 0; color: oklch(var(--bc) / .6); }
