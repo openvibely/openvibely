@@ -19,27 +19,26 @@ func computerTaskID(ids []string)string {if len(ids)>0{return ids[0]};return ""}
 templ ProjectComputerContent(projectID string, taskIDs ...string) {
  @ComputerErrorReporter()
  if computerTaskID(taskIDs)!="" {
-  <section id={ components.TaskPaneDOMID(ctx, computerTaskID(taskIDs), "project-computer") } data-computer-task={computerTaskID(taskIDs)} data-computer-project={ projectID } data-computer-viewer={ static.URL("vendor/novnc/core/rfb.js") } class="flex flex-col gap-4 text-sm">
+  <section id={ components.TaskPaneDOMID(ctx, computerTaskID(taskIDs), "project-computer") } data-computer-task={computerTaskID(taskIDs)} data-computer-project={ projectID } data-computer-viewer={ static.URL("vendor/novnc/core/rfb.js") } class="flex flex-col gap-2 text-sm">
    <div data-computer-preview hidden style="position:relative">
  <div data-computer-screen tabindex="-1" aria-label="Computer screen" class="rounded-lg overflow-hidden outline-none" style="position:relative;aspect-ratio:16/10;width:100%;user-select:none;-webkit-user-select:none;background:var(--shell-card,var(--fallback-b1,oklch(var(--b1))))"></div>
  <button type="button" data-computer-preview-open aria-label="Open larger computer preview" style="position:absolute;inset:0;width:100%;height:100%;z-index:3;cursor:zoom-in;background:transparent;border:0"></button>
  </div>
  <h3 class="text-sm font-semibold">Computer</h3>
    @TaskComputerToggle(projectID, computerTaskID(taskIDs))
+ <div class="inspector-section">
  @ProjectComputerPermissions(projectID, computerTaskID(taskIDs))
- <button type="button" class="btn btn-sm" data-computer-action="ensure" hidden>Retry connection</button>
- <div class="flex flex-col gap-2">
+ <button type="button" class="btn btn-sm justify-self-start my-1" data-computer-action="ensure" hidden>Retry connection</button>
  <button type="button" class="inspector-property-row" data-computer-target data-value="worktree" aria-haspopup="dialog">
  @components.InspectorPropertyContent("Run tools in", "Task worktree")
  </button>
+ </div>
  @components.InspectorPicker(components.TaskPaneDOMID(ctx, computerTaskID(taskIDs), "computer-target-picker")) {
  <div data-options="target">
  <button type="button" data-value="worktree" class="ov-menu-option w-full">Task worktree</button>
  <button type="button" data-value="computer" class="ov-menu-option w-full">Task computer</button>
  </div>
  }
-
- </div>
  <div data-computer-login data-fullscreen-interactive hidden class="p-3 bg-base-200 rounded-lg">
  <p data-computer-login-site></p>
  <p class="text-sm">Complete the requested step privately. Done checks access and resumes this task. If needed, your task model checks a screenshot.</p>

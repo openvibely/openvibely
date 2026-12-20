@@ -24,14 +24,14 @@ templ TaskPropertyRow(label, field, value, text string, taskIDs ...string) {
  {{ taskID := ""; if len(taskIDs) > 0 { taskID = taskIDs[0] } }}
  if field == "tag" {
   <div class="task-property-row inspector-property-row task-tag-row">
-   <span class="opacity-60">{ label + ":" }</span>
+   <span class="opacity-60">{ label }</span>
    <span data-tag-badge class={ templ.KV("badge badge-sm", value != ""), components.TagBadgeClass(models.TaskTag(value)) }>
     <button type="button" id={ components.TaskPaneDOMID(ctx, taskID, "task-tag-picker-trigger") } data-detail-property="tag" data-value={ value } aria-haspopup="dialog" aria-label={ "Tag: " + text }><span data-property-label>{ text }</span></button>
     <button type="button" data-remove-tag aria-label={ "Remove tag " + text } title="Remove tag" hidden?={ value == "" }>
      <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m2 2 6 6m0-6-6 6"/></svg>
     </button>
    </span>
-   <label for={ components.TaskPaneDOMID(ctx, taskID, "task-tag-picker-trigger") } class="cursor-pointer" aria-hidden="true">›</label>
+   <label for={ components.TaskPaneDOMID(ctx, taskID, "task-tag-picker-trigger") } class="cursor-pointer inspector-chevron" aria-hidden="true">›</label>
   </div>
   <p data-tag-remove-error role="alert" class="text-error text-sm"></p>
  } else {
@@ -103,8 +103,12 @@ templ TaskGitForm(task *models.Task) {
 
 templ TaskAutoMergePanel(task *models.Task) {
  {{ selected:=taskGitSelection(task); target:=selected.MergeTargetBranch; if target==""{target="Default branch"} }}
- <section id={ components.TaskPaneDOMID(ctx, task.ID, "task-auto-merge-panel") } data-workspace-role="task-auto-merge-panel" data-last-publication-error={ task.GitAutoError } class="grid gap-3 text-sm mb-3" style="margin-top:40px">
-  <h3 class="text-sm font-semibold">Git</h3>
+ <section id={ components.TaskPaneDOMID(ctx, task.ID, "task-auto-merge-panel") } data-workspace-role="task-auto-merge-panel" data-last-publication-error={ task.GitAutoError } class="inspector-section text-sm">
+  <div class="inspector-section-header">
+   <h3 class="text-sm font-semibold">Git</h3>
+   <span></span>
+   <span></span>
+  </div>
   if !models.IsSwarmChildRole(task.SwarmRole) && !persistence.IsAutomationTaskCreatedVia(task.CreatedVia) {
    if task.SwarmWithoutMerger() {
     <button type="button" class="task-property-row inspector-property-row opacity-50" disabled title={ models.ErrGitRequiresMerger.Error() }>
@@ -113,9 +117,9 @@ templ TaskAutoMergePanel(task *models.Task) {
    } else {
     @TaskPropertyRow("Auto","git_auto_action",selected.GitAutoAction,map[string]string{"off":"Off","merge":"Auto-merge","create_pr":"Create PR"}[selected.GitAutoAction])
     <div data-git-settings hidden?={selected.GitAutoAction==models.GitOff}>
-     <div class="grid gap-3">
+     <div class="inspector-section">
       @TaskPropertyRow("Trigger","git_auto_trigger",selected.GitAutoTrigger,map[string]string{"completion":"Successful completion","goal_achieved":"Goal achieved"}[selected.GitAutoTrigger])
-      @TaskPropertyRow("Target branch","merge_target_branch",selected.MergeTargetBranch,target)
+      @TaskPropertyRow("Target","merge_target_branch",selected.MergeTargetBranch,target)
      </div>
     </div>
    }
