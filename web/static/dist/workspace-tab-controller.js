@@ -510,9 +510,14 @@
         function openSidebar(row, push = true) {
             return selectSidebar(row.dataset.taskListRow, row.dataset.taskOwnerProject, row.href, push);
         }
-        function canLeavePage() {
-            return !document.querySelector('[data-automation-yaml-builder]')?.hasUnsavedAutomationChanges?.() ||
-                window.confirm('Discard unsaved automation changes and leave this page?');
+        function confirmTaskNavigation(navigate) {
+            const builder = document.querySelector('[data-automation-yaml-builder]');
+            if (!builder?.hasUnsavedAutomationChanges?.()) return navigate();
+            // Claim the click synchronously so HTMX cannot navigate behind the modal.
+            window.openVibelyConfirm('Discard unsaved automation changes and leave this page?').then(confirmed => {
+                if (confirmed && builder.isConnected) navigate();
+            });
+            return true;
         }
         function taskLinkID(url) {
             if (url.origin !== location.origin || url.hash) return false;
@@ -534,9 +539,8 @@
             if (!project) return false;
             const scope = url.searchParams.get('project_id');
             if (scope && (scope !== select.value || !window.openVibelyProjectInScope(project, scope))) return false;
-            if (!canLeavePage()) return true;
             url.searchParams.set('project_id', window.openVibelyProjectInScope(project, select.value) ? select.value : project);
-            return selectSidebar(id, project, url.href, true);
+            return confirmTaskNavigation(() => selectSidebar(id, project, url.href, true));
         }
         function selectSidebar(id, project, href, push, historyView = null) {
             const params = new URL(href, location.href).searchParams;
@@ -558,7 +562,7 @@
             if (event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || window.isDragging || suppressClick) return;
             const row = event.target.closest('[data-task-list-row]');
             if (row) {
-                if (canLeavePage() && !openSidebar(row)) return;
+                if (!confirmTaskNavigation(() => openSidebar(row))) return;
             } else {
                 const link = event.target.closest('a[hx-get^="/tasks/"][hx-target="#main-content"]:not([target]):not([download])');
                 if (!link || link.getAttribute('hx-get') !== link.getAttribute('href') || !openTaskLink(link.href)) return;
