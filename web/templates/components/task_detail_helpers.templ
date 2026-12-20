@@ -765,7 +765,8 @@ templ TaskThreadLiveEventsScript(taskID string) {
                                 owner._revisionSyncGeneration = (owner._revisionSyncGeneration || 0) + 1;
                             }
                             var fragment = snapshot ? snapshot.then(function(result) {
-                                if (!messages.isConnected || owner._pendingStart !== snapshot) return false;
+                                // A warm refresh can preserve the transcript under a new task view.
+                                if (!messages.isConnected || !owner.contains(messages) || owner._pendingStart !== snapshot) return false;
                                 delete owner._pendingStart;
                                 if (messages.hasAttribute('data-prompt-history')) {
                                     window.openVibelyLive.applySnapshotAction(owner, startButton, result.html);
