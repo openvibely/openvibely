@@ -521,6 +521,11 @@
                     for (const id of visibleIDs) window.openVibelyThreadPositions?.restore(panes.get(id).element);
                     return true;
                 },
+                refreshVisible() {
+                    for (const pane of panes.values()) {
+                        if (!pane.element.hidden && pane.loaded && !pane.request) load(pane);
+                    }
+                },
                 suspend() {
                     for (const pane of panes.values()) {
                         stopNotifications(pane);

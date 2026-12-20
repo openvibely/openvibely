@@ -120,7 +120,15 @@ func TestBrowserFunctional_ChatDitherWaitsForComposer(t *testing.T) {
 		checkComposer("Keep this draft")
 
 		b.evaluate(`var input=document.getElementById('shared-chat-input');input.value='';input.dispatchEvent(new Event('input',{bubbles:true}));'cleared'`)
+		b.evaluate(`document.addEventListener('htmx:beforeSend',event=>{
+            if(event.detail.target?.id==='main-content' && event.detail.requestConfig.path.startsWith('/chat?')) {
+                window.visibleDuringLoad=!!document.getElementById('shared-chat-form')?.offsetWidth;
+            }
+        });'watch'`)
 		returnFromSettings()
 		b.waitFor("conversation started elsewhere", `String(document.getElementById('chat-page-root')?.innerText.includes('New reply'))`, "true")
+		if b.evaluate(`String(window.visibleDuringLoad)`) != "true" {
+			t.Fatal("loading the new conversation hid the composer")
+		}
 	})
 }

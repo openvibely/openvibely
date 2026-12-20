@@ -340,10 +340,23 @@ templ TaskListPanel(currentProjectID string) {
             function reloadWorkspace(url, push) {
                 if (settingsRequest && settingsRequest.readyState !== 4) settingsRequest.abort();
                 settingsRequest = null;
-                var sameWorkspace = savedWorkspaceURL === new URL(url, location.href).href;
-                if (sameWorkspace && hasWorkspaceDraft(retainedWorkspace)) {
-                    if (push) commitURL(url);
-                    return revealWorkspace(retainedWorkspace);
+                var destination = new URL(url, location.href);
+                var sameWorkspace = savedWorkspaceURL === destination.href;
+                if (sameWorkspace && retainedWorkspace) {
+                    var draft = hasWorkspaceDraft(retainedWorkspace);
+                    // Closing the last task in Settings leaves its host behind, but Back now targets a project page.
+                    var task = /^\/tasks\/[^/]+$/.test(destination.pathname);
+                    var panes = (task || destination.searchParams.has('workspace_tab')) && retainedWorkspace.querySelector('[data-workspace-tab-host]');
+                    var thread = destination.pathname === '/chat' ? retainedWorkspace.querySelector('#chat-page-root') :
+                        task && !retainedWorkspace.querySelector('#tab-chat.hidden') && retainedWorkspace.querySelector('#task-thread-view');
+                    if (draft || panes || thread) {
+                        if (push) commitURL(url);
+                        revealWorkspace(retainedWorkspace);
+                        if (draft) return true;
+                        if (panes) window.openVibelyTaskTabs.refreshVisible();
+                        else window.openVibelyNavigate(url, 'false', undefined, false, {refreshVisibleThread:true}).catch(function() {});
+                        return true;
+                    }
                 }
                 var source = document.createElement('a');
                 source.hidden = true;

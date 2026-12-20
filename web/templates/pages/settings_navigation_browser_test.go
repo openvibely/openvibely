@@ -145,7 +145,10 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		b.waitFor("initial draft saved", `String(localStorage.getItem('chat-draft-first'))`, "First draft")
 		b.evaluate(`document.querySelector('[data-settings-entry]').click();'settings'`)
 		b.waitFor("chat retained in settings", `String(!!draftInput.closest('#settings-retained-workspace') && !!document.getElementById('agents-container') && !document.querySelector('.htmx-settling'))`, "true")
-		b.evaluate(`document.querySelector('[data-settings-back]').click();'back'`)
+		if got := b.evaluate(`window.beforeRefresh=document.getElementById('chat-page-root');document.querySelector('[data-settings-back]').click();String(!!draftInput.offsetWidth && !document.querySelector('#main-content[data-page-loading]'))`); got != "true" {
+			t.Fatal("Chat was hidden while returning from Settings")
+		}
+		b.waitFor("chat refresh completed", `String(!beforeRefresh.isConnected && !!document.getElementById('chat-page-root'))`, "true")
 		b.waitFor("same composer on refreshed chat", `String(!document.getElementById('settings-retained-workspace') && document.getElementById('message-input')===draftInput && draftInput.value==='First draft' && !document.querySelector('.htmx-settling'))`, "true")
 		b.evaluate(`draftInput.value='Revised draft';draftInput.dispatchEvent(new Event('input',{bubbles:true}));'edited'`)
 		b.waitFor("edited draft autosaved after Settings", `String(localStorage.getItem('chat-draft-first'))`, "Revised draft")
@@ -186,6 +189,15 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 
 	})
 	const taskURL = "/tasks/first-thread?project_id=first&tab=chat"
+	runComposerFocusCDP(t, chrome, server.URL+taskURL, "settings-task-preview", func(b *composerFocusCDP) {
+		b.waitFor("task ready", `String(document.readyState==='complete' && !!window.workspaceNavigation)`, "true")
+		b.evaluate(`window.thread=document.getElementById('task-thread-view');document.querySelector('[data-settings-entry]').click();'settings'`)
+		b.waitFor("task retained", `String(!!thread.closest('#settings-retained-workspace') && !!document.getElementById('agents-container') && !document.querySelector('.htmx-settling'))`, "true")
+		if got := b.evaluate(`document.querySelector('[data-settings-back]').click();String(!!thread.offsetWidth && !document.querySelector('#main-content[data-page-loading]'))`); got != "true" {
+			t.Fatal("task was hidden while returning from Settings")
+		}
+		b.waitFor("task refresh completed", `String(!thread.isConnected && !!document.getElementById('task-thread-view'))`, "true")
+	})
 	runComposerFocusCDP(t, chrome, server.URL+taskURL, "settings-back-after-retry", func(b *composerFocusCDP) {
 		b.waitFor("task ready", `String(document.readyState==='complete' && !!window.workspaceNavigation)`, "true")
 		b.evaluate(`document.querySelector('#appearance-settings-nav [data-nav-base="/servers"]').click();'open servers'`)
