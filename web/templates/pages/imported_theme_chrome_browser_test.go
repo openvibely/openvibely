@@ -329,6 +329,7 @@ func TestBrowserFunctional_ImportedThemeStylesTitlebarMenusAndSchedulePickers(t 
 			browser.waitFor(themeID+" inactive panel tab", `window.matches('#inspector-tab-schedules', 'color', 'var(--ov-text-muted)')`, "ok")
 		}
 
+		browser.evaluate(`var row=document.createElement('a');row.id='fixture-task-row';row.className='task-list-row';row.textContent='Task';row.style.cssText='position:fixed;left:300px;top:240px;width:120px;z-index:99999';document.body.append(row);'ok'`)
 		for _, themeID := range []string{"openvibely-indigo", "tokyo-night", "github-light", "vscode-kimbie-dark"} {
 			browser.evaluate(`window.openVibelyThemes.apply('` + themeID + `');'ok'`)
 			browser.evaluate(`document.querySelector('.chat-input-recommended-shortcut').style.cssText = 'position:fixed;left:500px;top:150px;z-index:99999';'ok'`)
@@ -340,6 +341,15 @@ func TestBrowserFunctional_ImportedThemeStylesTitlebarMenusAndSchedulePickers(t 
 				browser.waitFor(themeID+" recommended fill", `window.matches('.chat-input-recommended-shortcut', 'backgroundColor', 'var(--ov-button-bg)')`, "ok")
 				browser.waitFor(themeID+" recommended text", `window.matches('.chat-input-recommended-shortcut', 'color', 'var(--ov-button-fg)')`, "ok")
 			}
+			browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 350, "y": 255}, nil)
+			hoverFill := "oklch(var(--bc) / .06)"
+			if themeID == "openvibely-indigo" {
+				hoverFill = "rgba(206, 212, 255, 0.12)"
+			}
+			browser.waitFor(themeID+" task row hover", `window.matches('#fixture-task-row', 'backgroundColor', '`+hoverFill+`')`, "ok")
+			browser.evaluate(`document.getElementById('fixture-task-row').setAttribute('aria-current','page');'ok'`)
+			browser.waitFor(themeID+" selected task retains selection while hovered", `window.matches('#fixture-task-row', 'backgroundColor', 'var(--shell-row-selected)')`, "ok")
+			browser.evaluate(`document.getElementById('fixture-task-row').removeAttribute('aria-current');'ok'`)
 			browser.waitFor(themeID+" detached tab has no connector", `getComputedStyle(document.querySelector('.desktop-project-tab [aria-selected="true"]'), '::before').display`, "none")
 			browser.waitFor(themeID+" titlebar has no baseline", `window.computed('#desktop-project-titlebar', 'boxShadow')`, "none")
 			for _, cardKind := range []string{"search", "task"} {
