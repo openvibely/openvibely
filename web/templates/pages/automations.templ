@@ -965,7 +965,14 @@ func automationLiveCardFields(graph models.AutomationLiveGraph, node models.Auto
 	}
 	keys := make([]string, 0, len(config))
 	for key := range config { keys = append(keys, key) }
-	sort.Strings(keys)
+	liveFieldOrder := map[string]int{"model_config_id": 1, "agent_ref": 2, "prompt": 3, "goal": 4, "category": 5, "priority": 6}
+	sort.Slice(keys, func(i, j int) bool {
+		oi, oki := liveFieldOrder[keys[i]]
+		oj, okj := liveFieldOrder[keys[j]]
+		if oki && okj { return oi < oj }
+		if oki != okj { return oki }
+		return keys[i] < keys[j]
+	})
 	fields := make([]automationLiveCardField, 0, len(keys))
 	for _, key := range keys {
 		value := ""
@@ -998,13 +1005,13 @@ templ automationLiveDetailsPanel(graph models.AutomationLiveGraph, currentProjec
 	<div data-automation-live-details-panel class="inspector-body" aria-label="Saved automation details">
 		<div data-automation-live-node-details>
 			for _, node := range graph.Nodes {
-				<section data-automation-live-node-detail={ node.NodeKey } hidden>
+				<section data-automation-live-node-detail={ node.NodeKey } data-automation-node-type={ string(node.NodeType) } hidden>
                     <h3 class="text-sm font-semibold mb-3" data-inspector-type-heading>{ automationNodeDetailsHeading(node.NodeType) }</h3>
 
                     if taskURL := automationLiveNodeTaskURL(node, graph.Resources, layout.WorkspaceProjectID(ctx, currentProjectID), graph.Automation.ID, graph.Automation.Name); taskURL != "" {
                         <a class="btn btn-outline btn-sm mb-4" href={ templ.URL(taskURL) } hx-get={ taskURL } hx-target="#main-content" hx-push-url="true" onclick="event.preventDefault(); event.stopImmediatePropagation(); window.openVibelyNavigate(this.getAttribute('href')); return false;" data-automation-node-task>Open task</a>
                     }
-					<dl class="grid grid-cols-1 gap-3 text-sm">
+					<dl class="inspector-section text-sm">
 						for _, field := range automationLiveCardFields(graph, node) {
 							<div data-inspector-live-field={ field.Key }><dt class="text-xs font-medium text-base-content/55">{ field.Label }</dt><dd class="mt-1 whitespace-pre-wrap break-words">{ field.Value }</dd></div>
 						}
@@ -1052,7 +1059,7 @@ templ automationBuilderDetailsPanel(page models.AutomationBuilderPage, currentPr
 			<input type="hidden" name="candidate_json" value={ automationDraftCandidateJSON(page.Result.Candidate) }/>
 			<div data-automation-node-details>
 				for _, node := range page.Result.Candidate.Nodes {
-					<section data-automation-node-detail={ node.Key } hidden>
+					<section data-automation-node-detail={ node.Key } data-automation-node-type={ string(node.Type) } hidden>
                         <h3 class="text-sm font-semibold mb-3" data-inspector-type-heading>{ automationNodeDetailsHeading(node.Type) }</h3>
                         if notice := maintainedVisionSourceNotice(page.Result, node.Key); notice != "" {
                             <p class="mb-3 text-xs text-base-content/70" data-automation-vision-source={ node.Key }>{ notice }</p>
