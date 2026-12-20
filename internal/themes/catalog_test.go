@@ -23,7 +23,7 @@ func TestCatalogContainsOpenVibelyDefaultsAndPinnedVSCodeThemes(t *testing.T) {
 	for _, theme := range catalog {
 		seenNames[theme.Name] = true
 	}
-	for _, name := range []string{"OpenVibely Classic", "OpenVibely Light", "OpenVibely Indigo"} {
+	for _, name := range []string{"OpenVibely Carbon", "OpenVibely Light", "OpenVibely Indigo"} {
 		if !seenNames[name] {
 			t.Fatalf("catalog missing OpenVibely default theme %q", name)
 		}
