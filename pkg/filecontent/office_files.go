@@ -65,9 +65,10 @@ type DocumentRun struct {
 }
 
 type docxListLevel struct {
-	Format string
-	Start  int
-	Text   string
+	NeverRestart bool
+	Format       string
+	Start        int
+	Text         string
 }
 
 type docxNumberingValue struct {
@@ -75,10 +76,11 @@ type docxNumberingValue struct {
 }
 
 type docxNumberingLevelXML struct {
-	ILvl    string             `xml:"ilvl,attr"`
-	Start   docxNumberingValue `xml:"start"`
-	NumFmt  docxNumberingValue `xml:"numFmt"`
-	LvlText docxNumberingValue `xml:"lvlText"`
+	LvlRestart docxNumberingValue `xml:"lvlRestart"`
+	ILvl       string             `xml:"ilvl,attr"`
+	Start      docxNumberingValue `xml:"start"`
+	NumFmt     docxNumberingValue `xml:"numFmt"`
+	LvlText    docxNumberingValue `xml:"lvlText"`
 }
 
 type docxAbstractNumberingXML struct {
@@ -389,7 +391,11 @@ func docxNumberingDefinitions(z *zip.Reader) (map[string]map[int]docxListLevel, 
 			if len(text) > 128 {
 				text = ""
 			}
-			levels[ilvl] = docxListLevel{Format: format, Start: start, Text: text}
+			restart, restartErr := strconv.Atoi(level.LvlRestart.Val)
+			levels[ilvl] = docxListLevel{
+				Format: format, Start: start, Text: text,
+				NeverRestart: restartErr == nil && restart == 0,
+			}
 		}
 		abstracts[item.ID] = levels
 	}
@@ -467,7 +473,17 @@ func docxListNumber(format string, number int) string {
 	}
 }
 
-func docxListMarker(level docxListLevel, number, ilvl int) (string, bool) {
+// docxListCounters holds the current value of every level of one list. seen
+// records which levels have produced an item, so a value of 0 is a real number.
+type docxListCounters struct {
+	values [9]int
+	seen   [9]bool
+}
+
+// docxListMarker renders lvlText for the item at ilvl. counters holds the current
+// value of every level of the list, and levels provides each level's format and
+// start so that every %N placeholder is substituted.
+func docxListMarker(level docxListLevel, levels map[int]docxListLevel, counters docxListCounters, ilvl int) (string, bool) {
 	format := strings.ToLower(level.Format)
 	if format == "bullet" || format == "none" {
 		if level.Text != "" {
@@ -475,18 +491,29 @@ func docxListMarker(level docxListLevel, number, ilvl int) (string, bool) {
 		}
 		return "•", false
 	}
-	value := docxListNumber(format, number)
 	marker := level.Text
 	if marker == "" {
 		marker = "%" + strconv.Itoa(ilvl+1) + "."
 	}
-	placeholder := "%" + strconv.Itoa(ilvl+1)
-	if strings.Contains(marker, placeholder) {
-		marker = strings.ReplaceAll(marker, placeholder, value)
-	} else {
-		for i := 1; i <= 9; i++ {
-			marker = strings.ReplaceAll(marker, "%"+strconv.Itoa(i), value)
+	for i := 1; i <= 9; i++ {
+		placeholder := "%" + strconv.Itoa(i)
+		if !strings.Contains(marker, placeholder) {
+			continue
 		}
+		ref, found := levels[i-1]
+		refFormat := "decimal"
+		value := counters.values[i-1]
+		if !counters.seen[i-1] {
+			// An ancestor that has not produced an item yet starts at its Start value.
+			value = 1
+			if found {
+				value = ref.Start
+			}
+		}
+		if found {
+			refFormat = strings.ToLower(ref.Format)
+		}
+		marker = strings.ReplaceAll(marker, placeholder, docxListNumber(refFormat, value))
 	}
 	return marker, true
 }
@@ -646,7 +673,7 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 		listLevel, runDepth           int
 		lastList                      bool
 		lastListID                    string
-		listCounters                  map[string]int
+		listCounters                  map[string]*docxListCounters
 	}
 	var textBoxStack []textBoxState
 	var alternatives []bool // Whether a branch has been selected in each AlternateContent.
@@ -658,7 +685,7 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 	tableCells := 0
 	listID := ""
 	listLevel := 0
-	listCounters := map[string]int{}
+	listCounters := map[string]*docxListCounters{}
 	lastListID := ""
 	lastList := false
 	appendBlock := func() error {
@@ -674,17 +701,29 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 			if !found {
 				definition = docxListLevel{Format: "bullet", Start: 1, Text: "•"}
 			}
-			key := listID + ":" + strconv.Itoa(listLevel)
-			current, exists := listCounters[key]
 			if !lastList || listID != lastListID {
-				current = definition.Start
-			} else if !exists {
-				current = definition.Start
-			} else {
-				current++
+				delete(listCounters, listID)
 			}
-			listCounters[key] = current
-			block.ListMarker, block.ListOrdered = docxListMarker(definition, current, listLevel)
+			counters := listCounters[listID]
+			if counters == nil {
+				counters = &docxListCounters{}
+				listCounters[listID] = counters
+			}
+			if !counters.seen[listLevel] {
+				counters.seen[listLevel] = true
+				counters.values[listLevel] = definition.Start
+			} else {
+				counters.values[listLevel]++
+			}
+			// Deeper levels restart by default unless lvlRestart is explicitly zero.
+			for deeper := listLevel + 1; deeper < len(counters.values); deeper++ {
+				if numbering[listID][deeper].NeverRestart {
+					continue
+				}
+				counters.values[deeper] = 0
+				counters.seen[deeper] = false
+			}
+			block.ListMarker, block.ListOrdered = docxListMarker(definition, numbering[listID], *counters, listLevel)
 			lastListID, lastList = listID, true
 		} else {
 			lastList = false
@@ -826,7 +865,7 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 					imageRel: imageRel, imageAlt: imageAlt, runNamespace: runNamespace, runDepth: runDepth,
 					listID: listID, listLevel: listLevel, lastList: lastList, lastListID: lastListID, listCounters: listCounters,
 				})
-				lastList, lastListID, listCounters = false, "", map[string]int{}
+				lastList, lastListID, listCounters = false, "", map[string]*docxListCounters{}
 				block, inText = nil, false
 				imageRel, imageAlt, listID, listLevel = "", "", "", 0
 			case "p":
