@@ -114,22 +114,6 @@ func webhookTaskPriority(defaultPriority int) int {
 	return defaultPriority
 }
 
-func (h *Handler) validateWebhookAgentIDs(ctx context.Context, projectID string, agentIDs []string) error {
-	if len(agentIDs) == 0 {
-		return nil
-	}
-	for _, agentID := range agentIDs {
-		agentID = strings.TrimSpace(agentID)
-		if agentID == "" {
-			return fmt.Errorf("webhook agent ID is empty")
-		}
-		if _, err := h.resolvePrimaryAgentDefinition(ctx, projectID, agentID); err != nil {
-			return fmt.Errorf("webhook agent %q is unavailable: %w", agentID, err)
-		}
-	}
-	return nil
-}
-
 func (h *Handler) createWebhookTaskFromEndpoint(ctx context.Context, endpoint *models.WebhookEndpoint, eventType, summary, rawJSON string) (*models.Task, error) {
 	if h.taskRepo == nil || h.taskSvc == nil {
 		return nil, fmt.Errorf("task repository not configured")
@@ -181,25 +165,17 @@ func (h *Handler) createWebhookTaskFromEndpoint(ctx context.Context, endpoint *m
 		return nil, err
 	}
 
-	assignments, err := h.webhookRepo.GetEndpointAgents(ctx, endpoint.ID)
-	if err != nil {
-		return nil, fmt.Errorf("getting webhook agent assignments: %w", err)
-	}
-	agentIDs := make([]string, 0, len(assignments))
-	for _, assignment := range assignments {
-		agentIDs = append(agentIDs, assignment.AgentDefinitionID)
-	}
-	if err := h.validateWebhookAgentIDs(ctx, endpoint.ProjectID, agentIDs); err != nil {
-		return nil, fmt.Errorf("validating webhook agent assignments: %w", err)
-	}
-	if len(agentIDs) > 0 {
-		task.AgentDefinitionID = &agentIDs[0]
-	}
-
 	var callback func(persistence.Tx) error
-	if len(agentIDs) > 0 {
+	var err error
+	if endpoint.AgentDefinitionID != nil {
+		task.AgentDefinitionID, err = h.resolvePrimaryAgentDefinition(ctx, endpoint.ProjectID, *endpoint.AgentDefinitionID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if task.AgentDefinitionID != nil {
 		callback = func(tx persistence.Tx) error {
-			return h.webhookRepo.SetTaskAgentAssignmentsInTx(ctx, tx, task.ID, agentIDs)
+			return h.webhookRepo.SetTaskAgentAssignmentsInTx(ctx, tx, task.ID, []string{*task.AgentDefinitionID})
 		}
 	}
 	err = createWebhookTaskWithUniqueTitle(task, func() error {
@@ -410,7 +386,7 @@ type webhookDetailResponse struct {
 	DefaultPriority    int                        `json:"default_priority"`
 	GitAutoAction      string                     `json:"git_auto_action"`
 	MergeTargetBranch  string                     `json:"merge_target_branch"`
-	AgentIDs           []string                   `json:"agent_ids"`
+	AgentDefinitionID  *string                    `json:"agent_definition_id"`
 }
 
 func (h *Handler) HandleWebhookDetail(c echo.Context) error {
@@ -435,15 +411,6 @@ func (h *Handler) HandleWebhookDetail(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusNotFound, "webhook not found")
 	}
 
-	agentAssignments, err := h.webhookRepo.GetEndpointAgents(c.Request().Context(), w.ID)
-	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, "failed to load webhook agents")
-	}
-	agentIDs := make([]string, 0, len(agentAssignments))
-	for _, assignment := range agentAssignments {
-		agentIDs = append(agentIDs, assignment.AgentDefinitionID)
-	}
-
 	return c.JSON(http.StatusOK, webhookDetailResponse{
 		TaskDefaults:       w.TaskDefaults,
 		ID:                 w.ID,
@@ -458,7 +425,7 @@ func (h *Handler) HandleWebhookDetail(c echo.Context) error {
 		DefaultPriority:    w.DefaultPriority,
 		GitAutoAction:      w.GitAutoAction,
 		MergeTargetBranch:  w.MergeTargetBranch,
-		AgentIDs:           agentIDs,
+		AgentDefinitionID:  w.AgentDefinitionID,
 	})
 }
 
@@ -621,11 +588,16 @@ type webhookEndpointForm struct {
 	DefaultPriority      int
 	GitAutoAction        string
 	MergeTargetBranch    string
-	AgentIDs             []string
+	AgentDefinitionID    string
 }
 
 func parseWebhookEndpointForm(c echo.Context) webhookEndpointForm {
 	post, _ := c.FormParams()
+	agent := c.FormValue("agent_definition_id")
+	if !post.Has("agent_definition_id") {
+		// Older forms submitted ordered agent IDs as CSV or repeated parameters.
+		agent, _, _ = strings.Cut(c.FormValue("agent_ids"), ",")
+	}
 	return webhookEndpointForm{
 		PreserveInstructions: !post.Has("system_instructions"),
 		TaskDefaults: models.WebhookTaskDefaults{
@@ -644,11 +616,15 @@ func parseWebhookEndpointForm(c echo.Context) webhookEndpointForm {
 		DefaultPriority:    parseIntClamped(c.FormValue("default_priority"), 1, 4),
 		GitAutoAction:      strings.TrimSpace(c.FormValue("git_auto_action")),
 		MergeTargetBranch:  strings.TrimSpace(c.FormValue("merge_target_branch")),
-		AgentIDs:           parseWebhookAgentIDs(c),
+		AgentDefinitionID:  strings.TrimSpace(agent),
 	}
 }
 
-func applyWebhookEndpointForm(w *models.WebhookEndpoint, form webhookEndpointForm) error {
+func (h *Handler) applyWebhookEndpointForm(ctx context.Context, w *models.WebhookEndpoint, form webhookEndpointForm) error {
+	agent, err := h.resolvePrimaryAgentDefinition(ctx, w.ProjectID, form.AgentDefinitionID)
+	if err != nil {
+		return statusErr(http.StatusBadRequest, "invalid webhook agent assignment")
+	}
 	d := form.TaskDefaults
 	if d.Category == "" {
 		d.Category = models.CategoryActive
@@ -683,6 +659,7 @@ func applyWebhookEndpointForm(w *models.WebhookEndpoint, form webhookEndpointFor
 		}
 	}
 	d.GitAutoTrigger = git.GitAutoTrigger
+	w.AgentDefinitionID = agent
 	w.TaskDefaults = d
 	w.GitAutoAction = git.GitAutoAction
 	w.MergeTargetBranch = git.MergeTargetBranch
@@ -697,44 +674,6 @@ func applyWebhookEndpointForm(w *models.WebhookEndpoint, form webhookEndpointFor
 	w.PromptTemplate = form.PromptTemplate
 	w.DefaultPriority = form.DefaultPriority
 	return nil
-}
-
-func parseWebhookAgentIDs(c echo.Context) []string {
-	params, err := c.FormParams()
-	if err != nil {
-		return parseAgentIDList(c.FormValue("agent_ids"))
-	}
-	values := params["agent_ids"]
-	if len(values) == 0 {
-		return parseAgentIDList(c.FormValue("agent_ids"))
-	}
-	var result []string
-	seen := map[string]struct{}{}
-	for _, raw := range values {
-		for _, id := range parseAgentIDList(raw) {
-			if _, exists := seen[id]; exists {
-				continue
-			}
-			seen[id] = struct{}{}
-			result = append(result, id)
-		}
-	}
-	return result
-}
-
-func parseAgentIDList(val string) []string {
-	if val == "" {
-		return nil
-	}
-	parts := strings.Split(val, ",")
-	result := make([]string, 0, len(parts))
-	for _, p := range parts {
-		p = strings.TrimSpace(p)
-		if p != "" {
-			result = append(result, p)
-		}
-	}
-	return result
 }
 
 func (h *Handler) validateWebhookModel(ctx context.Context, id string) error {

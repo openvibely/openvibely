@@ -42,7 +42,7 @@ func scanWebhookEndpoint(row interface{ Scan(dest ...any) error }) (*models.Webh
 	var defaults string
 	err := row.Scan(&w.ID, &w.ProjectID, &w.Name, &enabled, &w.PathToken, &w.Secret,
 		&w.SystemInstructions, &w.TitleTemplate, &w.PromptTemplate, &w.DefaultPriority,
-		&w.CreatedAt, &w.UpdatedAt, &w.RunAsUserID, &w.GitAutoAction, &w.MergeTargetBranch, &defaults)
+		&w.CreatedAt, &w.UpdatedAt, &w.RunAsUserID, &w.GitAutoAction, &w.MergeTargetBranch, &defaults, &w.AgentDefinitionID)
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +53,7 @@ func scanWebhookEndpoint(row interface{ Scan(dest ...any) error }) (*models.Webh
 	return &w, nil
 }
 
-const webhookColumns = `id, project_id, name, enabled, path_token, secret, system_instructions, title_template, prompt_template, default_priority, created_at, updated_at, run_as_user_id, git_auto_action, merge_target_branch, task_defaults`
+const webhookColumns = `id, project_id, name, enabled, path_token, secret, system_instructions, title_template, prompt_template, default_priority, created_at, updated_at, run_as_user_id, git_auto_action, merge_target_branch, task_defaults, agent_definition_id`
 const webhookCardColumns = `id, project_id, name, enabled, path_token, default_priority, created_at, updated_at`
 
 func (r *WebhookRepo) Create(ctx context.Context, w *models.WebhookEndpoint) error {
@@ -97,11 +97,11 @@ func (r *WebhookRepo) Create(ctx context.Context, w *models.WebhookEndpoint) err
 			}
 		}
 		err := tx.QueryRowContext(ctx,
-			`INSERT INTO webhook_endpoints (project_id, name, enabled, path_token, secret, system_instructions, title_template, prompt_template, default_priority, run_as_user_id, git_auto_action, merge_target_branch, task_defaults)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			`INSERT INTO webhook_endpoints (project_id, name, enabled, path_token, secret, system_instructions, title_template, prompt_template, default_priority, run_as_user_id, git_auto_action, merge_target_branch, task_defaults, agent_definition_id)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 RETURNING id, created_at, updated_at`,
 			w.ProjectID, w.Name, enabled, w.PathToken, w.Secret,
-			w.SystemInstructions, w.TitleTemplate, w.PromptTemplate, w.DefaultPriority, w.RunAsUserID, w.GitAutoAction, w.MergeTargetBranch, string(defaults),
+			w.SystemInstructions, w.TitleTemplate, w.PromptTemplate, w.DefaultPriority, w.RunAsUserID, w.GitAutoAction, w.MergeTargetBranch, string(defaults), w.AgentDefinitionID,
 		).Scan(&w.ID, &w.CreatedAt, &w.UpdatedAt)
 		if err != nil {
 			return fmt.Errorf("creating webhook endpoint: %w", err)
@@ -249,11 +249,11 @@ func (r *WebhookRepo) Update(ctx context.Context, w *models.WebhookEndpoint) err
 	}
 	_, err = execBoundSQLite(ctx, r.db,
 		`UPDATE webhook_endpoints SET name = ?, enabled = ?, system_instructions = ?,
-		 title_template = ?, prompt_template = ?, default_priority = ?, git_auto_action = ?, merge_target_branch = ?, task_defaults = ?,
+		 title_template = ?, prompt_template = ?, default_priority = ?, git_auto_action = ?, merge_target_branch = ?, task_defaults = ?, agent_definition_id = ?,
 		 updated_at = datetime('now')
 		 WHERE id = ?`,
 		w.Name, enabled, w.SystemInstructions,
-		w.TitleTemplate, w.PromptTemplate, w.DefaultPriority, w.GitAutoAction, w.MergeTargetBranch, string(defaults), w.ID)
+		w.TitleTemplate, w.PromptTemplate, w.DefaultPriority, w.GitAutoAction, w.MergeTargetBranch, string(defaults), w.AgentDefinitionID, w.ID)
 	if err != nil {
 		return fmt.Errorf("updating webhook endpoint: %w", err)
 	}
@@ -338,35 +338,6 @@ func (r *WebhookRepo) RotateSecret(ctx context.Context, id string) (string, erro
 		return "", persistence.ErrWebhookNotFound
 	}
 	return newSecret, nil
-}
-
-// --- Webhook endpoint agent assignments ---
-
-func (r *WebhookRepo) SetEndpointAgents(ctx context.Context, endpointID string, agentIDs []string) error {
-	return r.replaceOrderedAgentAssignments(ctx, endpointID, agentIDs,
-		`DELETE FROM webhook_endpoint_agents WHERE webhook_endpoint_id = ?`,
-		`INSERT INTO webhook_endpoint_agents (webhook_endpoint_id, agent_definition_id, position) VALUES (?, ?, ?)`,
-		"clearing endpoint agents", "inserting endpoint agent")
-}
-
-func (r *WebhookRepo) GetEndpointAgents(ctx context.Context, endpointID string) ([]models.WebhookEndpointAgent, error) {
-	rows, err := r.db.QueryContext(ctx,
-		`SELECT webhook_endpoint_id, agent_definition_id, position FROM webhook_endpoint_agents
-		 WHERE webhook_endpoint_id = ? ORDER BY position ASC`, endpointID)
-	if err != nil {
-		return nil, fmt.Errorf("listing endpoint agents: %w", err)
-	}
-	defer rows.Close()
-
-	var agents []models.WebhookEndpointAgent
-	for rows.Next() {
-		var a models.WebhookEndpointAgent
-		if err := rows.Scan(&a.WebhookEndpointID, &a.AgentDefinitionID, &a.Position); err != nil {
-			return nil, fmt.Errorf("scanning endpoint agent: %w", err)
-		}
-		agents = append(agents, a)
-	}
-	return agents, rows.Err()
 }
 
 // --- Task agent assignments (future multi-agent) ---

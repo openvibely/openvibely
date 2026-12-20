@@ -71,7 +71,7 @@ templ webhookEditor(view ChannelsSettingsView) {
       @webhookProperty("Priority","default_priority","2","Normal")
       @webhookProperty("Tag","tag","","No tag")
       @webhookProperty("Model","agent_id","default","Default")
-      @webhookProperty("Agent","agent_ids","","No agent")
+      @webhookProperty("Agent","agent_definition_id","","No agent")
      </div>
      <details><summary class="text-sm cursor-pointer">Advanced options</summary>@NewTaskAdvancedOptions()</details>
     </div>
@@ -93,7 +93,7 @@ templ webhookEditor(view ChannelsSettingsView) {
    @taskClassificationOptions()
    @taskGitOptions()
    <div data-options="agent_id"></div>
-   <div data-options="agent_ids" id="webhook_agent_list"></div>
+   <div data-options="agent_definition_id" id="webhook_agent_list"></div>
   }
   <form method="dialog" class="modal-backdrop"><button aria-label="Dismiss webhook editor">close</button></form>
  </dialog>
@@ -157,8 +157,7 @@ templ webhookEditorScript() {
   function set(key,value) {
    const trigger = row(key);
    field(key).value=value;
-   // Preserve ordered assignments from older endpoints until the owner changes the primary agent.
-   trigger.dataset.value=key==='agent_ids' ? value.split(',')[0] : value;
+   trigger.dataset.value=value;
    const label = lookup(key,trigger.dataset.value)?.textContent || trigger.dataset.value;
    trigger.querySelector('[data-property-label]').textContent=key==='category' ? label.charAt(0).toUpperCase()+label.slice(1) : label;
    if(key==='git_auto_action') {
@@ -260,7 +259,7 @@ templ webhookEditorScript() {
   form.addEventListener('htmx:beforeRequest',event=>{if(!validate())event.preventDefault()});
   form.addEventListener('submit',event=>{if(!validate()){event.preventDefault();event.stopImmediatePropagation()}},true);
   function resetCatalog() {
-   group('agent_ids').replaceChildren(option('','No agent'));
+   group('agent_definition_id').replaceChildren(option('','No agent'));
    group('agent_id').replaceChildren(option('default','Default'),option('auto','Auto'));
   }
   async function loadCatalog(pid,signal) {
@@ -276,15 +275,15 @@ templ webhookEditorScript() {
     const [agents,html]=await Promise.all([fetchOptions('agent'),fetchOptions('model')]);
     if(signal.aborted) return;
     for(const a of agents) {
-     const item=option(a.id,a.name); item.dataset.scope=a.scope; group('agent_ids').append(item);
+     const item=option(a.id,a.name); item.dataset.scope=a.scope; group('agent_definition_id').append(item);
     }
     const fragment=document.createElement('template'); fragment.innerHTML=html;
     for(const item of fragment.content.querySelectorAll('li[data-value]')) {
      const id=item.dataset.value;
      if(!lookup('agent_id',id) && (item.dataset.pickerHidden!=='true'||field('agent_id').value===id)) group('agent_id').append(option(id,item.textContent));
     }
-    for(const key of ['agent_ids','agent_id']) set(key,field(key).value);
-    if(ui.isOpen() && (current==='agent_ids'||current==='agent_id')) search.dispatchEvent(new Event('input'));
+    for(const key of ['agent_definition_id','agent_id']) set(key,field(key).value);
+    if(ui.isOpen() && (current==='agent_definition_id'||current==='agent_id')) search.dispatchEvent(new Event('input'));
    } catch(e) { if(!signal.aborted) error('Could not load models and agents.'); }
   }
   function hydrate(detail) {
@@ -300,7 +299,7 @@ templ webhookEditorScript() {
    set('default_priority',String(detail.default_priority||2));
    set('tag',defaults.tag||'');
    set('agent_id',defaults.agent_id||'default');
-   set('agent_ids',(detail.agent_ids||[]).join(','));
+   set('agent_definition_id',detail.agent_definition_id||'');
    set('git_auto_action',detail.git_auto_action||'off');
    set('git_auto_trigger',defaults.git_auto_trigger||'completion');
    set('merge_target_branch',detail.merge_target_branch||'');
@@ -327,10 +326,10 @@ templ webhookEditorScript() {
    return path;
   }
   owner.onchange=()=>{
-   const agent=field('agent_ids').value;
-   const keep=lookup('agent_ids',agent)?.dataset.scope==='global';
+   const agent=field('agent_definition_id').value;
+   const keep=lookup('agent_definition_id',agent)?.dataset.scope==='global';
    configure(owner.value,'');
-   set('agent_ids',keep?agent:''); set('agent_id','default'); set('merge_target_branch','');
+   set('agent_definition_id',keep?agent:''); set('agent_id','default'); set('merge_target_branch','');
   };
   async function open(id) {
    closeAllDropdownMenus();

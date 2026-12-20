@@ -30,11 +30,8 @@ var actWebhookCreate = defineAction("webhook.create", ownWebhookMutation, func(h
 	if err := h.validateWebhookModel(ctx, form.TaskDefaults.AgentID); err != nil {
 		return nil, err
 	}
-	if err := h.validateWebhookAgentIDs(ctx, projectID, form.AgentIDs); err != nil {
-		return nil, statusErr(http.StatusBadRequest, "invalid webhook agent assignment")
-	}
 	w := &models.WebhookEndpoint{ProjectID: projectID}
-	if err := applyWebhookEndpointForm(w, form); err != nil {
+	if err := h.applyWebhookEndpointForm(ctx, w, form); err != nil {
 		return nil, err
 	}
 	if w.Name == "" {
@@ -43,13 +40,6 @@ var actWebhookCreate = defineAction("webhook.create", ownWebhookMutation, func(h
 
 	if err := h.webhookRepo.Create(ctx, w); err != nil {
 		return nil, statusErr(http.StatusInternalServerError, "failed to create webhook: "+err.Error())
-	}
-
-	// Save agent assignments
-	if len(form.AgentIDs) > 0 {
-		if err := h.webhookRepo.SetEndpointAgents(ctx, w.ID, form.AgentIDs); err != nil {
-			return nil, statusErr(http.StatusInternalServerError, "failed to save webhook agents: "+err.Error())
-		}
 	}
 
 	return w, nil
@@ -69,20 +59,12 @@ var actWebhookUpdate = defineAction("webhook.update", ownWebhookMutation, func(h
 	if err := h.validateWebhookModel(ctx, form.TaskDefaults.AgentID); err != nil {
 		return nil, err
 	}
-	if err := h.validateWebhookAgentIDs(ctx, w.ProjectID, form.AgentIDs); err != nil {
-		return nil, statusErr(http.StatusBadRequest, "invalid webhook agent assignment")
-	}
-	if err := applyWebhookEndpointForm(w, form); err != nil {
+	if err := h.applyWebhookEndpointForm(ctx, w, form); err != nil {
 		return nil, err
 	}
 
 	if err := h.webhookRepo.Update(ctx, w); err != nil {
 		return nil, statusErr(http.StatusInternalServerError, "failed to update webhook")
-	}
-
-	// Update agent assignments
-	if err := h.webhookRepo.SetEndpointAgents(ctx, w.ID, form.AgentIDs); err != nil {
-		return nil, statusErr(http.StatusInternalServerError, "failed to save webhook agents: "+err.Error())
 	}
 
 	return w, nil

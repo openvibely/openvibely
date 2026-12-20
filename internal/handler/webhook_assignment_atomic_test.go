@@ -29,7 +29,8 @@ func TestWebhookAssignmentFailureLeavesNoRunnableTask(t *testing.T) {
 
 	agent := tc.createAgent(t, "Atomic Webhook Agent")
 	endpoint := tc.createEndpoint(t, "default", "Atomic Hook", true)
-	if err := tc.webhookRepo.SetEndpointAgents(ctx, endpoint.ID, []string{agent.ID}); err != nil {
+	endpoint.AgentDefinitionID = &agent.ID
+	if err := tc.webhookRepo.Update(ctx, endpoint); err != nil {
 		t.Fatalf("set endpoint agent: %v", err)
 	}
 

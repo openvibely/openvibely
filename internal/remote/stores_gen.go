@@ -869,11 +869,9 @@ var paramNames = map[string]map[string][]string{
 		"GetByID":                        {"id"},
 		"GetByIDForProject":              {"id", "projectID"},
 		"GetByPathToken":                 {"pathToken"},
-		"GetEndpointAgents":              {"endpointID"},
 		"ListCardsByProject":             {"projectID"},
 		"ListCardsByProjectPageFiltered": {"projectID", "limit", "offset", "filter"},
 		"RotateSecret":                   {"id"},
-		"SetEndpointAgents":              {"endpointID", "agentIDs"},
 		"SetTaskAgentAssignments":        {"taskID", "agentIDs"},
 		"SetTaskAgentAssignmentsInTx":    {"tx", "taskID", "agentIDs"},
 		"Update":                         {"w"},
@@ -6350,13 +6348,6 @@ func (s *WebhookStore) GetByPathToken(ctx context.Context, a1 string) (r0 *model
 	return s.local.GetByPathToken(ctx, a1)
 }
 
-func (s *WebhookStore) GetEndpointAgents(ctx context.Context, a1 string) (r0 []models.WebhookEndpointAgent, r1 error) {
-	if s.r.Remote(ctx, "Webhooks", "GetEndpointAgents", []any{a1}, func() []any { r0, r1 = s.local.GetEndpointAgents(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
-		return
-	}
-	return s.local.GetEndpointAgents(ctx, a1)
-}
-
 func (s *WebhookStore) ListCardsByProject(ctx context.Context, a1 string) (r0 []models.WebhookEndpoint, r1 error) {
 	if s.r.Remote(ctx, "Webhooks", "ListCardsByProject", []any{a1}, func() []any { r0, r1 = s.local.ListCardsByProject(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
 		return
@@ -6379,13 +6370,6 @@ func (s *WebhookStore) RotateSecret(ctx context.Context, a1 string) (r0 string, 
 		return
 	}
 	return s.local.RotateSecret(ctx, a1)
-}
-
-func (s *WebhookStore) SetEndpointAgents(ctx context.Context, a1 string, a2 []string) (r0 error) {
-	if s.r.Remote(ctx, "Webhooks", "SetEndpointAgents", []any{a1, a2}, func() []any { r0 = s.local.SetEndpointAgents(ctx, a1, a2); return []any{r0} }, &r0) {
-		return
-	}
-	return s.local.SetEndpointAgents(ctx, a1, a2)
 }
 
 func (s *WebhookStore) SetTaskAgentAssignments(ctx context.Context, a1 string, a2 []string) (r0 error) {

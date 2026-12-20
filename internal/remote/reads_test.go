@@ -136,7 +136,7 @@ var writeMethods = map[string][]string{
 		"RecordUsageEvent",
 	},
 	"Webhooks": {
-		"Create", "DeleteBulk", "DeleteForProject", "RotateSecret", "SetEndpointAgents", "SetTaskAgentAssignments",
+		"Create", "DeleteBulk", "DeleteForProject", "RotateSecret", "SetTaskAgentAssignments",
 		"SetTaskAgentAssignmentsInTx", "Update",
 	},
 	"Workers": {
