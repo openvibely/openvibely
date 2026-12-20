@@ -16,7 +16,7 @@ type paletteSpec struct {
 	tabDivider                       string
 	shellChrome, shellRail           string
 	shellRowSelected, border         string
-	shellRowHoverOpacity             string
+	shellRowHover                    string
 	info, success, warning, error    string
 	syntax                           map[string]string
 	semanticOverrides                map[string]string
@@ -36,9 +36,9 @@ func paletteSpecs() []paletteSpec {
 		{
 			id: "openvibely-indigo", name: "OpenVibely Indigo", source: "OpenVibely website and docs palette", upstream: "OpenVibely", mode: "dark",
 			canvas: "#06070B", column: "#151824", surface: "#0D0F16", raised: "#151824", text: "#EEF0FF", muted: "#979DB5", accent: "#7480FF", link: "#7480FF", codeBg: "#080A10",
-			shellRowSelected:     "#7480FF29",
-			shellRowHoverOpacity: "0.12",
-			info:                 "#A3AAFF", success: "#36D399", warning: "#FBBD23", error: "#F87272",
+			shellRowSelected: "#7480FF29",
+			shellRowHover:    "oklch(var(--bc) / .12)",
+			info:             "#A3AAFF", success: "#36D399", warning: "#FBBD23", error: "#F87272",
 			syntax: map[string]string{"keyword": "#B28CFF", "string": "#36D399", "number": "#FBBD23", "function": "#A3AAFF", "type": "#B28CFF", "variable": "#EEF0FF", "comment": "#979DB5", "title": "#A3AAFF"},
 		},
 		{
@@ -234,8 +234,8 @@ func paletteTheme(spec paletteSpec) Theme {
 	if spec.shellRail != "" {
 		css["--ov-shell-rail"] = spec.shellRail
 	}
-	if spec.shellRowHoverOpacity != "" {
-		css["--ov-shell-row-hover-opacity"] = spec.shellRowHoverOpacity
+	if spec.shellRowHover != "" {
+		css["--ov-shell-row-hover"] = spec.shellRowHover
 	}
 	if spec.shellRowSelected != "" {
 		css["--ov-shell-row-selected"] = spec.shellRowSelected
