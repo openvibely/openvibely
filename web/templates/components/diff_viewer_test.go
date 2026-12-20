@@ -1083,7 +1083,7 @@ func assertDiffViewerHeaderStats(t *testing.T, diff, wantAdd, wantDel, wantLabel
 		}
 	}
 
-	if !strings.Contains(body, "M9 5l7 7-7 7") {
+	if !strings.Contains(body, "m9 6 6 6-6 6") {
 		t.Error("expected chevron SVG path")
 	}
 	if !strings.Contains(body, "data-diff-toggle") {

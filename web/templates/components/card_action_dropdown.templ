@@ -115,7 +115,7 @@ templ CardActionDropdown(config CardActionDropdownConfig) {
 
 templ MenuSubmenu(label string) {
 	<li class="group relative">
-		<button type="button" class="justify-between" onclick="positionMenuSubmenu(this.parentElement)" onkeydown="handleMenuSubmenuKeydown(event, this.parentElement)">{ label }<span aria-hidden="true">›</span></button>
+		<button type="button" class="justify-between" onclick="positionMenuSubmenu(this.parentElement)" onkeydown="handleMenuSubmenuKeydown(event, this.parentElement)"><span>{ label }</span><span class="ov-menu-chevron" aria-hidden="true">@InspectorChevron()</span></button>
 		<ul tabindex="-1" data-menu-submenu-panel class="ov-menu ov-menu-actions ov-menu-scroll menu absolute right-0 top-full z-[110] hidden w-56 max-w-[calc(100vw-2rem)]">
 			{ children... }
 		</ul>

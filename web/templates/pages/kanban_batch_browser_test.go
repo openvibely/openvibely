@@ -154,7 +154,7 @@ window.addEventListener('DOMContentLoaded', async function() {
     check(filterPanel.contains(document.activeElement), 'replacement Filter panel retains keyboard focus');
     check(getComputedStyle(document.activeElement).visibility === 'visible', 'Filter focus is visible');
   }
-  const outcome = Array.from(filterPanel.querySelectorAll('button')).find(b => b.textContent.trim() === 'Outcome›');
+  const outcome = Array.from(filterPanel.querySelectorAll('button')).find(b => b.textContent.trim() === 'Outcome');
   outcome.focus();
   outcome.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowRight', bubbles:true}));
   const choices = Array.from(document.querySelectorAll('[data-menu-submenu-portaled="true"]')).find(p => p !== filterPanel);
@@ -162,7 +162,7 @@ window.addEventListener('DOMContentLoaded', async function() {
   if (window.innerWidth >= 640) {
     const parentRect = filterPanel.getBoundingClientRect(), choicesRect = choices.getBoundingClientRect();
     check(Math.min(parentRect.right, choicesRect.right) - Math.max(parentRect.left, choicesRect.left) <= 5, 'desktop choices open beside Filter');
-    const mergeTrigger = Array.from(filterPanel.querySelectorAll('button')).find(b => b.textContent.trim() === 'Merge status›');
+    const mergeTrigger = Array.from(filterPanel.querySelectorAll('button')).find(b => b.textContent.trim() === 'Merge status');
     mergeTrigger.focus();
     mergeTrigger.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowRight', bubbles:true}));
     check(!choices.isConnected, 'switching filters closes sibling choices');
