@@ -1143,28 +1143,89 @@ func dedupeSlackIncomingFiles(files []slackIncomingFile) []slackIncomingFile {
 	if len(files) == 0 {
 		return nil
 	}
-	seen := make(map[string]bool, len(files))
+	// Indexes map an ID or private URL to the position of the kept entry.
+	// Entries with neither an ID nor a URL are keyed by name and title only.
+	seenIDs := make(map[string]int, len(files))
+	seenURLs := make(map[string]int, len(files)*2)
+	seenNames := make(map[string]bool, len(files))
 	out := make([]slackIncomingFile, 0, len(files))
 	for _, f := range files {
-		key := strings.TrimSpace(f.ID)
-		if key == "" {
-			key = strings.TrimSpace(f.URLPrivateDownload)
+		id := strings.TrimSpace(f.ID)
+		urls := make([]string, 0, 2)
+		for _, u := range []string{f.URLPrivate, f.URLPrivateDownload} {
+			if u = strings.TrimSpace(u); u != "" {
+				urls = append(urls, u)
+			}
 		}
-		if key == "" {
-			key = strings.TrimSpace(f.URLPrivate)
-		}
-		if key == "" {
-			key = strings.TrimSpace(f.Name) + "|" + strings.TrimSpace(f.Title)
-		}
-		if key != "" && seen[key] {
+		if id == "" && len(urls) == 0 {
+			nameKey := strings.TrimSpace(f.Name) + "|" + strings.TrimSpace(f.Title)
+			if seenNames[nameKey] {
+				continue
+			}
+			seenNames[nameKey] = true
+			out = append(out, f)
 			continue
 		}
-		if key != "" {
-			seen[key] = true
+		// A file is a duplicate when its ID or any of its private URLs was
+		// already kept. A duplicate fills in any metadata the kept entry lacks,
+		// so a URL-only block reference upgrades an earlier entry in place.
+		pos := -1
+		if id != "" {
+			if p, ok := seenIDs[id]; ok {
+				pos = p
+			}
 		}
-		out = append(out, f)
+		for _, u := range urls {
+			if pos >= 0 {
+				break
+			}
+			if p, ok := seenURLs[u]; ok {
+				pos = p
+			}
+		}
+		if pos >= 0 {
+			fillMissingSlackIncomingFileFields(&out[pos], f)
+		} else {
+			out = append(out, f)
+			pos = len(out) - 1
+		}
+		if id != "" {
+			if _, ok := seenIDs[id]; !ok {
+				seenIDs[id] = pos
+			}
+		}
+		for _, u := range urls {
+			if _, ok := seenURLs[u]; !ok {
+				seenURLs[u] = pos
+			}
+		}
 	}
 	return out
+}
+
+// fillMissingSlackIncomingFileFields fills fields that dst lacks from src. Existing values
+// in dst are kept, so the first occurrence's position and primary fields win.
+func fillMissingSlackIncomingFileFields(dst *slackIncomingFile, src slackIncomingFile) {
+	fill := func(d *string, s string) {
+		if *d == "" {
+			*d = s
+		}
+	}
+	fill(&dst.ID, strings.TrimSpace(src.ID))
+	fill(&dst.Name, src.Name)
+	fill(&dst.Title, src.Title)
+	fill(&dst.Mimetype, src.Mimetype)
+	fill(&dst.URLPrivate, strings.TrimSpace(src.URLPrivate))
+	fill(&dst.URLPrivateDownload, strings.TrimSpace(src.URLPrivateDownload))
+	fill(&dst.FileAccess, src.FileAccess)
+	fill(&dst.Thumb360, src.Thumb360)
+	fill(&dst.Thumb480, src.Thumb480)
+	fill(&dst.Thumb720, src.Thumb720)
+	fill(&dst.Thumb960, src.Thumb960)
+	fill(&dst.Thumb1024, src.Thumb1024)
+	if dst.Size == 0 {
+		dst.Size = src.Size
+	}
 }
 
 func (s *SlackService) recordQueuedAttachmentFailure(ctx context.Context, projectID, agentID string, msg slackIncomingMessage, msgText string) {
