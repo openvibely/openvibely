@@ -536,3 +536,146 @@ func TestInsightsRepo_GetSlowExecutions(t *testing.T) {
 		t.Errorf("expected 1 result with limit=1, got %d", len(results))
 	}
 }
+
+func TestInsightsRepo_GetSlowExecutions_WholeSecondBoundary(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+
+	projectRepo := NewProjectRepo(db)
+	repo := NewInsightsRepo(db)
+	taskRepo := NewTaskRepo(db, nil)
+	execRepo := NewExecutionRepo(db)
+	llmRepo := NewLLMConfigRepo(db)
+
+	project := &models.Project{Name: "Test Slow Boundary"}
+	if err := projectRepo.Create(ctx, project); err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+	agent := &models.LLMConfig{
+		Name: "boundary-agent", Provider: models.ProviderAnthropic, Model: "claude-3",
+		AuthMethod: models.AuthMethodAPIKey, IsDefault: true,
+	}
+	if err := llmRepo.Create(ctx, agent); err != nil {
+		t.Fatalf("create agent: %v", err)
+	}
+
+	// Four completed runs of exactly 301 seconds, with start times whose
+	// julianday difference would otherwise truncate to 300.
+	pairs := [][2]string{
+		{"2026-01-01 12:00:01", "2026-01-01 12:05:02"},
+		{"2026-01-01 12:00:02", "2026-01-01 12:05:03"},
+		{"2026-01-01 12:00:03", "2026-01-01 12:05:04"},
+		{"2026-01-01 12:00:04", "2026-01-01 12:05:05"},
+	}
+	for i, pair := range pairs {
+		task := &models.Task{
+			ProjectID: project.ID, Title: "Task " + pair[0], Prompt: "p",
+			Category: models.CategoryActive, Status: models.StatusPending, Priority: 2, Tag: models.TagNone,
+		}
+		if err := taskRepo.Create(ctx, task); err != nil {
+			t.Fatalf("create task %d: %v", i, err)
+		}
+		exec := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: "p"}
+		if err := execRepo.Create(ctx, exec); err != nil {
+			t.Fatalf("create exec %d: %v", i, err)
+		}
+		if err := execRepo.Complete(ctx, exec.ID, models.ExecCompleted, "done", "", 10, 301000); err != nil {
+			t.Fatalf("complete exec %d: %v", i, err)
+		}
+		_, err := db.ExecContext(ctx,
+			`UPDATE executions SET started_at = ?, completed_at = ? WHERE id = ?`,
+			pair[0], pair[1], exec.ID)
+		if err != nil {
+			t.Fatalf("set timestamps %d: %v", i, err)
+		}
+	}
+
+	results, err := repo.GetSlowExecutions(ctx, project.ID, 300, 10)
+	if err != nil {
+		t.Fatalf("GetSlowExecutions: %v", err)
+	}
+	if len(results) != 4 {
+		t.Fatalf("expected 4 slow executions at >300s, got %d", len(results))
+	}
+	for _, r := range results {
+		if r.Duration != 301 {
+			t.Errorf("duration: got %d, want 301", r.Duration)
+		}
+	}
+}
+
+func TestInsightsRepo_GetSlowExecutions_ThresholdControlsAndOrder(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+
+	projectRepo := NewProjectRepo(db)
+	repo := NewInsightsRepo(db)
+	taskRepo := NewTaskRepo(db, nil)
+	execRepo := NewExecutionRepo(db)
+	llmRepo := NewLLMConfigRepo(db)
+
+	project := &models.Project{Name: "Test Slow Controls"}
+	if err := projectRepo.Create(ctx, project); err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+	agent := &models.LLMConfig{
+		Name: "controls-agent", Provider: models.ProviderAnthropic, Model: "claude-3",
+		AuthMethod: models.AuthMethodAPIKey, IsDefault: true,
+	}
+	if err := llmRepo.Create(ctx, agent); err != nil {
+		t.Fatalf("create agent: %v", err)
+	}
+
+	// Durations in seconds: 299 and 300 must be excluded; 302 must sort first.
+	cases := []struct {
+		start, end string
+		want       int
+	}{
+		{"2026-01-01 12:00:00", "2026-01-01 12:04:59", 299},
+		{"2026-01-01 12:00:00", "2026-01-01 12:05:00", 300},
+		{"2026-01-01 12:00:00", "2026-01-01 12:05:01", 301},
+		{"2026-01-01 12:00:00", "2026-01-01 12:05:02", 302},
+		// Fractional timestamps: 300.5s is above the threshold and must be included.
+		{"2026-01-01 12:00:00.4", "2026-01-01 12:05:00.9", 301},
+	}
+	for i, c := range cases {
+		task := &models.Task{
+			ProjectID: project.ID, Title: fmt.Sprintf("Control %d #%d", c.want, i), Prompt: "p",
+			Category: models.CategoryActive, Status: models.StatusPending, Priority: 2, Tag: models.TagNone,
+		}
+		if err := taskRepo.Create(ctx, task); err != nil {
+			t.Fatalf("create task %d: %v", i, err)
+		}
+		exec := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: "p"}
+		if err := execRepo.Create(ctx, exec); err != nil {
+			t.Fatalf("create exec %d: %v", i, err)
+		}
+		if err := execRepo.Complete(ctx, exec.ID, models.ExecCompleted, "done", "", 10, int64(c.want)*1000); err != nil {
+			t.Fatalf("complete exec %d: %v", i, err)
+		}
+		if _, err := db.ExecContext(ctx,
+			`UPDATE executions SET started_at = ?, completed_at = ? WHERE id = ?`,
+			c.start, c.end, exec.ID); err != nil {
+			t.Fatalf("set timestamps %d: %v", i, err)
+		}
+	}
+
+	results, err := repo.GetSlowExecutions(ctx, project.ID, 300, 10)
+	if err != nil {
+		t.Fatalf("GetSlowExecutions: %v", err)
+	}
+	if len(results) != 3 {
+		t.Fatalf("expected 3 executions above 300s, got %d", len(results))
+	}
+	if results[0].Duration != 302 || results[1].Duration != 301 || results[2].Duration != 301 {
+		t.Errorf("expected durations [302 301 301] in order, got [%d %d %d]", results[0].Duration, results[1].Duration, results[2].Duration)
+	}
+
+	limited, err := repo.GetSlowExecutions(ctx, project.ID, 300, 1)
+	if err != nil {
+		t.Fatalf("GetSlowExecutions limit=1: %v", err)
+	}
+	if len(limited) != 1 || limited[0].Duration != 302 {
+		t.Errorf("expected longest run (302) first under limit=1, got %+v", limited)
+	}
+}
