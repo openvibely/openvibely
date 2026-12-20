@@ -75,8 +75,8 @@ func TestAuthLogin_NativeTransition(t *testing.T) {
 		if strings.Contains(html, `id="desktop-login-transition"`) != (runtime.GOOS == "darwin") {
 			t.Fatalf("%s: incorrect transition platform scope", theme)
 		}
-		if !strings.Contains(html, "background-color: var(--login-frame,") {
-			t.Fatalf("%s: native title bar must use the login theme frame color", theme)
+		if !strings.Contains(html, "background-color: inherit;") {
+			t.Fatalf("%s: native title bar must inherit the login page background", theme)
 		}
 		if strings.Contains(html, "SetBackgroundColour") {
 			t.Fatal("login must not paint the native window")
@@ -143,7 +143,7 @@ func TestAuthLogin_UsesSavedThemePreference(t *testing.T) {
 			if theme.ID != want {
 				continue
 			}
-			for _, fragment := range []string{`data-theme="` + theme.Mode + `"`, "--login-page:" + theme.SurfaceCSS["--ov-surface-default-page"], "--login-card:" + theme.SurfaceCSS["--ov-surface-default-card"], "--login-frame:" + theme.SurfaceCSS["--ov-surface-default-frame"], "--ov-input-bg:" + theme.CSS["--ov-input-bg"], "--ov-button-bg:" + theme.CSS["--ov-button-bg"], "--ov-focus:" + theme.CSS["--ov-focus"]} {
+			for _, fragment := range []string{`data-theme="` + theme.Mode + `"`, "--login-page:" + theme.SurfaceCSS["--ov-surface-default-page"], "--login-card:" + theme.SurfaceCSS["--ov-surface-default-card"], "--ov-input-bg:" + theme.CSS["--ov-input-bg"], "--ov-button-bg:" + theme.CSS["--ov-button-bg"], "--ov-focus:" + theme.CSS["--ov-focus"]} {
 				if !strings.Contains(html, fragment) {
 					t.Errorf("%s: missing %s", want, fragment)
 				}
