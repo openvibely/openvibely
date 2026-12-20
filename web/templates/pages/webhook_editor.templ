@@ -36,7 +36,7 @@ templ webhookEditor(view ChannelsSettingsView) {
     <svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 18L18 6M6 6l12 12"></path></svg>
    </button>
    <h3 id="webhook_modal_title" class="font-bold text-lg">Add Webhook</h3>
-   <form id="webhook_form" hx-post={ "/channels/webhooks?project_id="+view.CurrentProjectID } hx-swap="none" data-project-id={ view.CurrentProjectID } data-webhook-mode="create" data-webhook-detail-ready="true">
+   <form id="webhook_form" hx-post={ "/channels/webhooks?project_id="+view.CurrentProjectID } hx-swap="none" data-project-id={ view.CurrentProjectID } data-webhook-detail-ready="true">
     <input type="hidden" name="project_id" value={ view.CurrentProjectID }/>
     <div role="tablist" class="tabs tabs-bordered tabs-sm overflow-x-auto flex-nowrap">
      for _, tab := range []struct{key,title string}{{"config","Webhook"},{"task","Task"},{"git","Git"}} {
@@ -361,7 +361,6 @@ templ webhookEditorScript() {
    form.querySelectorAll('[role=tabpanel]').forEach(el=>el.scrollTop=0);
    owner.disabled=!!id||!chooseProject; owner.value=pid;
    modal.querySelector('#webhook_modal_title').textContent=id?'Edit Webhook':'Add Webhook';
-   form.dataset.webhookMode=id?'edit':'create';
    setWebhookEditorState(!id,id?'Loading Webhook…':'Save Webhook');
    const path=configure(pid,id);
    const signal=requests.signal;

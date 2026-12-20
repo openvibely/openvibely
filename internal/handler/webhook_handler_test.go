@@ -1378,14 +1378,12 @@ func TestWebhookInbound_LegacyZeroDefaultPriorityDoesNotProduceNoBadgeTask(t *te
 func TestWebhookCRUD_HTMXMutationsTriggerChannelsRefresh(t *testing.T) {
 	wtc := newWebhookTestContext(t)
 	project := wtc.CreateProject().WithName("WH HTMX Refresh").Build()
-	agent := wtc.createAgent(t, "Webhook Agent")
 
 	createForm := url.Values{
-		"project_id":            {project.ID},
-		"name":                  {"Created Hook"},
-		"system_instructions":   {"Handle created hooks"},
-		"default_priority":      {"1"},
-		"webhook_agent_ids_csv": {agent.ID},
+		"project_id":          {project.ID},
+		"name":                {"Created Hook"},
+		"system_instructions": {"Handle created hooks"},
+		"default_priority":    {"1"},
 	}
 	createReq := httptest.NewRequest("POST", "/channels/webhooks?project_id="+project.ID, strings.NewReader(createForm.Encode()))
 	createReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -1407,11 +1405,10 @@ func TestWebhookCRUD_HTMXMutationsTriggerChannelsRefresh(t *testing.T) {
 	}
 
 	updateForm := url.Values{
-		"name":                  {"Updated Hook"},
-		"enabled":               {"on"},
-		"system_instructions":   {"Handle updated hooks"},
-		"default_priority":      {"3"},
-		"webhook_agent_ids_csv": {agent.ID},
+		"name":                {"Updated Hook"},
+		"enabled":             {"on"},
+		"system_instructions": {"Handle updated hooks"},
+		"default_priority":    {"3"},
 	}
 	updateReq := httptest.NewRequest("PUT", "/channels/webhooks/"+endpoint.ID+"?project_id="+endpoint.ProjectID, strings.NewReader(updateForm.Encode()))
 	updateReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")

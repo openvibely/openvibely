@@ -15,10 +15,6 @@ type failingAssignmentWebhookStore struct {
 	persistence.WebhookStore
 }
 
-func (failingAssignmentWebhookStore) SetTaskAgentAssignments(context.Context, string, []string) error {
-	return errors.New("injected assignment failure")
-}
-
 func (failingAssignmentWebhookStore) SetTaskAgentAssignmentsInTx(context.Context, persistence.Tx, string, []string) error {
 	return errors.New("injected assignment failure")
 }
