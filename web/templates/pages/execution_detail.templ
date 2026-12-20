@@ -2,6 +2,7 @@ package pages
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/templates/components"
@@ -11,6 +12,12 @@ import (
 func executionDurationText(exec *models.Execution) string {
 	if exec.CompletedAt == nil && (exec.Status == models.ExecRunning || exec.Status == models.ExecQueued) {
 		return "In progress"
+	}
+	// Recovery can record completion after downtime without measuring runtime.
+	// Allow a one-second difference for immediate failures across a timestamp boundary.
+	if exec.DurationMs == 0 && (exec.Status == models.ExecFailed || exec.Status == models.ExecCancelled) &&
+		!exec.StartedAt.IsZero() && exec.CompletedAt != nil && exec.CompletedAt.Sub(exec.StartedAt) > time.Second {
+		return "—"
 	}
 	return formatDuration(exec.DurationMs)
 }

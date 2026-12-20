@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,5 +66,48 @@ func TestExecutionDetailShowsInProgressForRunningExecution(t *testing.T) {
 	}
 	if duration[1] != "In progress" {
 		t.Fatalf("Duration cell = %q, want %q", duration[1], "In progress")
+	}
+}
+
+func TestExecutionDetailUnknownDurationAfterRestart(t *testing.T) {
+	started := time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		elapsed time.Duration
+		message string
+	}{
+		{5 * time.Minute, "Recovered interrupted task-thread execution after restart"},
+		{8 * time.Hour, "Earlier error"},
+	} {
+		t.Run(tc.elapsed.String(), func(t *testing.T) {
+			completed := started.Add(tc.elapsed)
+			exec := &models.Execution{Status: models.ExecFailed, StartedAt: started, CompletedAt: &completed, ErrorMessage: tc.message}
+			var buf bytes.Buffer
+			if err := ExecutionDetail(nil, exec, nil).Render(context.Background(), &buf); err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{`Duration:</span> <span class="ml-2">—</span>`, `>Failed</span>`, started.Local().Format(time.DateTime), completed.Local().Format(time.DateTime)} {
+				if !strings.Contains(buf.String(), want) {
+					t.Errorf("execution detail missing %q", want)
+				}
+			}
+		})
+	}
+}
+
+func TestExecutionDurationText(t *testing.T) {
+	started := time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC)
+	later := started.Add(5 * time.Minute)
+	for _, tc := range []struct {
+		exec models.Execution
+		want string
+	}{
+		{models.Execution{Status: models.ExecFailed, StartedAt: started, CompletedAt: &later, DurationMs: 850}, "850ms"},
+		{models.Execution{Status: models.ExecFailed, StartedAt: started, CompletedAt: &started}, "0ms"},
+		{models.Execution{Status: models.ExecCancelled, StartedAt: started, CompletedAt: &later}, "—"},
+		{models.Execution{Status: models.ExecQueued}, "In progress"},
+	} {
+		if got := executionDurationText(&tc.exec); got != tc.want {
+			t.Errorf("%s duration = %q, want %q", tc.exec.Status, got, tc.want)
+		}
 	}
 }
