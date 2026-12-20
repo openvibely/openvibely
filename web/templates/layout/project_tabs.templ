@@ -238,6 +238,7 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
    var list = document.getElementById('desktop-project-tabs');
    var menu = document.getElementById('project-tab-menu');
    var projectTabShortcut = (bar.dataset.platform === 'darwin' || (bar.dataset.platform === 'web' && /Mac|iPhone|iPad/.test(navigator.platform))) ? '⌘⇧' : 'Ctrl+Shift+';
+   var tabTooltip = 'Next tab (' + projectTabShortcut + '→)\nPrevious tab (' + projectTabShortcut + '←)';
    if (typeof menu.showPopover !== 'function') menu.removeAttribute('popover');
    function hideMenu() {
     if (typeof menu.hidePopover === 'function') menu.hidePopover();
@@ -316,7 +317,7 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
    // A tab whose server is still connecting stays in ids, hidden until its project loads.
    var ids = Array.from(new Set((Array.isArray(recoveredTabs) ? recoveredTabs : JSON.parse(bar.dataset.pinnedProjects)).map(tabFor)));
    function shown() { return ids.filter(has); }
- var workspaceTabs = window.openVibelyInstallWorkspaceTabs({list:list, select:select, add:add, projects:function(){return ids.slice();}, project:function(){return tabFor(select.value);}, switchProject:switchProject, deferRender:function(){if (!drag) return false; pendingTabRender = true; return true;}});
+ var workspaceTabs = window.openVibelyInstallWorkspaceTabs({list:list, tabTooltip:tabTooltip, select:select, add:add, projects:function(){return ids.slice();}, project:function(){return tabFor(select.value);}, switchProject:switchProject, deferRender:function(){if (!drag) return false; pendingTabRender = true; return true;}});
  var closedActive = "";
  var pendingCloses = new Set();
    function saveTabs() {
@@ -341,7 +342,7 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
     if (!taskTab && active === closedActive && (projectPage || document.querySelector('#main-content #task-detail-content'))) closedActive = '';
     if (active && !ids.includes(active) && active !== closedActive) { ids.push(active); saveTabs(); render(); return; }
     list.querySelectorAll('[data-project-tab]').forEach(function(tab, index) {
-     tab.dataset.ovTooltip = 'Next project (' + projectTabShortcut + '→)\nPrevious project (' + projectTabShortcut + '←)';
+     tab.dataset.ovTooltip = tabTooltip;
      tab.setAttribute('aria-selected', String(tab.dataset.projectTab === active));
      tab.parentElement.dataset.selected = String(tab.dataset.projectTab === active);
      tab.tabIndex = tab.dataset.projectTab === active || (ids.indexOf(active) === -1 && index === 0) ? 0 : -1;
