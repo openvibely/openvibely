@@ -938,6 +938,37 @@ func TestWebhookDetail_ReturnsFullEditPayloadAndSelectedAgent(t *testing.T) {
 	}
 }
 
+func TestWebhookPreviewCredentials(t *testing.T) {
+	w := newWebhookTestContext(t)
+	project := w.CreateProject().WithName("Preview").Build()
+	token, secret := strings.Repeat("ab", 16), strings.Repeat("cd", 32)
+	inbound := func() int {
+		return w.jsonRequest("POST", "/webhooks/inbound/"+token, `{}`, map[string]string{"X-Webhook-Secret": secret}).Code
+	}
+	create := func(pathToken, signingSecret string) int {
+		form := url.Values{"name": {"Preview"}, "enabled": {"on"}, "path_token": {pathToken}, "secret": {signingSecret}}
+		req := httptest.NewRequest("POST", "/channels/webhooks?project_id="+project.ID, strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		w.echo.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	for _, pair := range [][2]string{{token, ""}, {"", secret}, {strings.Repeat("/", 32), secret}, {token, "short"}} {
+		if code := create(pair[0], pair[1]); code != http.StatusBadRequest {
+			t.Fatalf("invalid credential pair returned %d", code)
+		}
+	}
+	if code := inbound(); code != http.StatusNotFound {
+		t.Fatalf("unsaved webhook returned %d", code)
+	}
+	if code := create(token, secret); code != http.StatusCreated {
+		t.Fatalf("save returned %d", code)
+	}
+	if code := inbound(); code != http.StatusAccepted {
+		t.Fatalf("delivery with preview credentials returned %d", code)
+	}
+}
+
 func TestWebhookCRUD_CreateViaForm(t *testing.T) {
 	wtc := newWebhookTestContext(t)
 	project := wtc.CreateProject().WithName("WH CRUD").Build()

@@ -24,6 +24,7 @@ type ChannelsSettingsView struct {
 	CurrentProjectName     string
 	// WebhookBaseURL is the owning server's URL for remote projects; empty means this origin.
 	WebhookBaseURL               string
+	WebhookProjectURLs           map[string]string
 	SendResponses                bool
 	RichMessagesV2               bool
 	GitHubStatus                 service.GitHubConnectionStatus

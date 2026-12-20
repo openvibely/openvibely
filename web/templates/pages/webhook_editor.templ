@@ -51,7 +51,7 @@ templ webhookEditor(view ChannelsSettingsView) {
         if models.IsAggregateProject(view.CurrentProjectID) {
          <option value="">Choose project</option>
          for _, project := range templateui.ProjectOptions(ctx) {
-          <option value={ project.ID }>{ project.Name }</option>
+          <option value={ project.ID } data-webhook-base={ view.WebhookProjectURLs[project.ID] }>{ project.Name }</option>
          }
         } else {
          <option value={ view.CurrentProjectID }>{ view.CurrentProjectName }</option>
@@ -145,7 +145,14 @@ templ webhookEditorScript() {
   const checkbox = name => form.querySelector('input[type=checkbox][name="'+name+'"]');
   const error = message => window.showToast?.(message,'failed');
   const groups = {default_priority:'priority'};
-  let current, requests, legacyPrompt, menuRequest = 0;
+  let current, requests, legacyPrompt, draft, menuRequest = 0;
+  function randomHex(bytes) {
+   return Array.from(crypto.getRandomValues(new Uint8Array(bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+  }
+  function showURL(token) {
+   const base=owner.selectedOptions[0]?.dataset.webhookBase || webhookInboundBase();
+   form.querySelector('#webhook_url_display').value=token?base.replace(/\/$/,'')+'/webhooks/inbound/'+token:'';
+  }
   function option(value, label) {
    const b = document.createElement('button');
    b.type='button'; b.dataset.value=value; b.className='ov-menu-option w-full'; b.textContent=label;
@@ -263,6 +270,10 @@ templ webhookEditorScript() {
   // Keep legacy literal instructions and the default prompt intact on unrelated edits.
   // Editing the combined prompt moves both parts into the single template.
   form.addEventListener('htmx:configRequest',event=>{
+   if(draft) {
+    event.detail.parameters.path_token=draft.path_token;
+    event.detail.parameters.secret=draft.secret;
+   }
    if(!legacyPrompt) return;
    if(field('prompt_template').value===legacyPrompt.combined) event.detail.parameters.prompt_template=legacyPrompt.template;
    else event.detail.parameters.system_instructions='';
@@ -333,7 +344,7 @@ templ webhookEditorScript() {
    field('swarm_worker_isolation').value=swarm?.WorkerIsolation||'worktree';
    checkbox('swarm_reviewer_enabled').checked=swarm?.ReviewerEnabled!==false;
    checkbox('swarm_merger_enabled').checked=swarm?.MergerEnabled!==false;
-   form.querySelector('#webhook_url_display').value=detail.path_token?webhookInboundBase()+'/webhooks/inbound/'+detail.path_token:'';
+   showURL(detail.path_token);
    form.querySelector('#webhook_secret_display').value=detail.secret||'';
    form.querySelector('#webhook_url_row').hidden=!detail.path_token;
    form.querySelector('#webhook_secret_row').hidden=!detail.secret;
@@ -351,6 +362,7 @@ templ webhookEditorScript() {
   owner.onchange=()=>{
    if(row('agent_definition_id').dataset.scope!=='global') set('agent_definition_id','');
    configure(owner.value,'');
+   if(draft) showURL(draft.path_token);
    set('agent_id','default'); set('merge_target_branch','');
   };
   async function open(id) {
@@ -364,7 +376,8 @@ templ webhookEditorScript() {
    setWebhookEditorState(!id,id?'Loading Webhook…':'Save Webhook');
    const path=configure(pid,id);
    const signal=requests.signal;
-   hydrate({}); section('config'); modal.showModal();
+   draft=id?null:{path_token:randomHex(16),secret:randomHex(32)};
+   hydrate(draft || {}); section('config'); modal.showModal();
    if(!id) return;
    try {
     const response=await fetch(path,{signal,headers:{Accept:'application/json'}});
@@ -383,6 +396,8 @@ templ webhookEditorScript() {
   modal.addEventListener('close',()=>{
    if(modal.open) return;
    requests?.abort(); ui.close(); resetSecretInputVisibility('webhook_secret_display');
+   draft=null;
+   showURL('');
    form.querySelector('#webhook_secret_display').value='';
   });
   window.openWebhookCreateModal=event=>{event?.stopPropagation();open()};

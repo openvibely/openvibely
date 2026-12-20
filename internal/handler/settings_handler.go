@@ -604,6 +604,19 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		ChannelTargets:               channelTargets,
 		SendMessageExplicitTargets:   sendMessageExplicitTargets,
 	}
+	if models.IsAggregateProject(resolvedProjectID) {
+		servers, _ := h.loadSavedServers(ctx)
+		bases := make(map[string]string, len(servers))
+		for _, server := range servers {
+			bases[server.ID] = server.URL
+		}
+		channelView.WebhookProjectURLs = make(map[string]string)
+		for _, project := range projects {
+			if id, remote := remoteid.ServerOf(project.ID); remote {
+				channelView.WebhookProjectURLs[project.ID] = bases[id]
+			}
+		}
+	}
 	for _, project := range projects {
 		if project.ID == resolvedProjectID {
 			channelView.CurrentProjectName = project.Name
