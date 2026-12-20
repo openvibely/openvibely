@@ -278,7 +278,7 @@ func TestHandler_GetTaskLargeHistoryUsesNarrowExecutionMetrics(t *testing.T) {
 		counter.SetEnabled(false)
 
 		assertCode(t, rec, http.StatusOK)
-		for _, required := range []string{"Initial Detail Metrics Task", "Category:", "active", "Status:", "Completed", "Tag:", "Feature", "Priority:", "High", "Model:", "Test Agent", "Duration:", "1m 5s"} {
+		for _, required := range []string{"Initial Detail Metrics Task", "Category", "active", "Completed", "Tag", "Feature", "Priority", "High", "Model", "Test Agent", "1m 5s"} {
 			assertContains(t, rec, required)
 		}
 
@@ -695,7 +695,7 @@ func TestHandler_GetTaskDetailStatusUsesCompactAgentLabelProjection(t *testing.T
 	assignedResponse := htmxGet(e, "/tasks/"+assigned.ID+"/detail-status")
 	counter.SetEnabled(false)
 	assertCode(t, assignedResponse, http.StatusOK)
-	assertContains(t, assignedResponse, "Agent:")
+	assertContains(t, assignedResponse, ">Agent<")
 	assertContains(t, assignedResponse, "Compact Status Agent")
 
 	require.Equal(t, 1, counter.Snapshot().AgentReads)
@@ -707,7 +707,7 @@ func TestHandler_GetTaskDetailStatusUsesCompactAgentLabelProjection(t *testing.T
 	noAgentResponse := htmxGet(e, "/tasks/"+withoutAgent.ID+"/detail-status")
 	counter.SetEnabled(false)
 	assertCode(t, noAgentResponse, http.StatusOK)
-	assertContains(t, noAgentResponse, "Agent:")
+	assertContains(t, noAgentResponse, ">Agent<")
 	assertContains(t, noAgentResponse, "No agent")
 	require.Zero(t, counter.Snapshot().AgentReads)
 }
@@ -769,9 +769,9 @@ func TestHandler_GetTaskDetailStatusPreservesAgentAvailabilityAndTaskStates(t *t
 			response := htmxGet(e, "/tasks/"+task.ID+"/detail-status")
 			counter.SetEnabled(false)
 			assertCode(t, response, http.StatusOK)
-			assertContains(t, response, "Model:")
+			assertContains(t, response, ">Model<")
 			assertContains(t, response, "Test Agent")
-			assertContains(t, response, "Agent:")
+			assertContains(t, response, ">Agent<")
 			assertContains(t, response, "No agent")
 			require.Zero(t, counter.Snapshot().AgentReads)
 		})
@@ -809,9 +809,9 @@ func TestHandler_GetTaskDetailStatusPreservesAgentAvailabilityAndTaskStates(t *t
 			response := htmxGet(e, "/tasks/"+task.ID+"/detail-status")
 			counter.SetEnabled(false)
 			assertCode(t, response, http.StatusOK)
-			assertContains(t, response, "Model:")
+			assertContains(t, response, ">Model<")
 			assertContains(t, response, "Test Agent")
-			assertContains(t, response, "Agent:")
+			assertContains(t, response, ">Agent<")
 			assertContains(t, response, tc.want)
 
 			require.Equal(t, 1, counter.Snapshot().AgentReads)
@@ -950,7 +950,7 @@ func TestHandler_GetTaskDetailStatusLargeHistoryUsesNarrowExecutionMetrics(t *te
 	rec := htmxGet(e, "/tasks/"+task.ID+"/detail-status")
 	counter.SetEnabled(false)
 	assertCode(t, rec, http.StatusOK)
-	for _, required := range []string{"Category:", "active", "Status:", "Completed", "Tag:", "Feature", "Priority:", "High", "Model:", "Test Agent", "Agent:", "Primary Metrics Agent", "Duration:", "1m 5s"} {
+	for _, required := range []string{"Category", "active", "Completed", "Tag", "Feature", "Priority", "High", "Model", "Test Agent", "Agent", "Primary Metrics Agent", "1m 5s"} {
 		assertContains(t, rec, required)
 	}
 
@@ -1163,16 +1163,15 @@ func TestHandler_GetTaskDetailActions(t *testing.T) {
 		return rec
 	}
 
-	// Pending task: Run Now is enabled and Delete is available.
+	// Pending task: Run is enabled.
 	rec := makeRequest(task.ID)
 	assertCode(t, rec, http.StatusOK)
 	assertContains(t, rec, `id="task-detail-actions"`)
-	assertContains(t, rec, "Run Now")
+	assertContains(t, rec, `aria-label="Run now"`)
 	assertContains(t, rec, `hx-post`)
-	assertContains(t, rec, "Delete")
 	assertNotContains(t, rec, "disabled")
 
-	// Running task: Run Now disabled (no hx-post), Delete remains available.
+	// Running task: Run disabled (no hx-post).
 	task.Status = models.StatusRunning
 	if err := h.taskSvc.Update(ctx, task); err != nil {
 		t.Fatalf("failed to update task: %v", err)
@@ -1180,16 +1179,16 @@ func TestHandler_GetTaskDetailActions(t *testing.T) {
 	rec2 := makeRequest(task.ID)
 	assertContains(t, rec2, "disabled")
 	assertNotContains(t, rec2, `hx-post`)
-	assertContains(t, rec2, "Delete")
+	assertContains(t, rec2, `aria-label="Run now"`)
 
-	// Completed task: Run Now re-enabled (hx-post back), Delete available.
+	// Completed task: Run re-enabled (hx-post back).
 	task.Status = models.StatusCompleted
 	if err := h.taskSvc.Update(ctx, task); err != nil {
 		t.Fatalf("failed to update task: %v", err)
 	}
 	rec3 := makeRequest(task.ID)
 	assertContains(t, rec3, `hx-post`)
-	assertContains(t, rec3, "Delete")
+	assertContains(t, rec3, `aria-label="Run now"`)
 	assertNotContains(t, rec3, "disabled")
 
 	// Not found: expect 404

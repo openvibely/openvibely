@@ -56,8 +56,8 @@ func TestTaskDetailsUsesSimpleSections(t *testing.T) {
 	if err := TaskDetailMetrics(task, models.TaskExecutionMetrics{}, nil, "").Render(context.Background(), &buf); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(buf.String(), "badge-outline") || !strings.Contains(buf.String(), "grid-template-columns:7rem minmax(0,1fr)") {
-		t.Fatal("metadata should use plain label/value rows, with only status badged")
+	if strings.Contains(buf.String(), "badge-outline") || !strings.Contains(buf.String(), `data-details-section="execution"`) || !strings.Contains(buf.String(), `data-details-section="task"`) {
+		t.Fatal("metadata should use plain Execution and Task sections, with only status badged")
 	}
 	buf.Reset()
 	if err := TaskPromptPanel(task).Render(context.Background(), &buf); err != nil {
@@ -286,7 +286,7 @@ func TestTaskDetailMetrics_StatusBadgeVisibility(t *testing.T) {
 			}
 
 			// Check if status badge visibility matches expectation
-			hasStatusLabel := strings.Contains(output, "Status:") && !strings.Contains(output, "data-timing-row hidden")
+			hasStatusLabel := strings.Contains(output, "data-live-execution-status") && !strings.Contains(output, "data-timing-row hidden")
 			if hasStatusLabel != tt.shouldShowStatus {
 				t.Errorf("status badge visibility = %v, want %v", hasStatusLabel, tt.shouldShowStatus)
 			}
@@ -569,7 +569,7 @@ func TestTaskDetailMetrics_ShowsMissingTagModelAndAgentClearly(t *testing.T) {
 		t.Fatalf("render failed: %v", err)
 	}
 	output := buf.String()
-	for _, required := range []string{"Tag:", "Model:", "Auto", "Agent:", "No agent", "Priority:", "Normal"} {
+	for _, required := range []string{"Tag", "Model", "Auto", "Agent", "No agent", "Priority", "Normal"} {
 		if !strings.Contains(output, required) {
 			t.Fatalf("expected metrics to include %q, got: %s", required, output)
 		}

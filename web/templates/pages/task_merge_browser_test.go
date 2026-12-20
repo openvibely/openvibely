@@ -642,14 +642,14 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				if scenario == "peer-conflict" {
 					b.waitFor("live worktree ready", `String(!!window._sidebarSSE && !!window.taskWorkspace && !!document.querySelector('#worktree-info-panel [data-worktree-badge]'))`, "true")
 					b.evaluate(`window.taskWorkspace.openPanel('details');'ok'`)
-					const actions = `Array.from(document.querySelectorAll('#worktree-info-panel button:not([data-copy-git])'), button=>button.textContent.trim()).join('|')`
-					b.waitFor("cleanup only", actions, "Cleanup Worktree")
+					const actions = `Array.from(document.querySelectorAll('#worktree-info-panel button:not([data-copy-git])'), button=>button.getAttribute('aria-label')||button.textContent.trim()).join('|')`
+					b.waitFor("cleanup only", actions, "Cleanup worktree")
 
 					merged.Store(true)
 					events <- event
 					b.waitFor("merged badge", `document.querySelector('#worktree-info-panel [data-worktree-badge]').textContent.trim()`, "Merged")
-					if got := b.evaluate(actions); got != "Cleanup Worktree" || b.evaluate(`String(!!document.querySelector('#worktree-info-panel button:enabled'))`) != "true" {
-						t.Errorf("actions after merge = %q, want only Cleanup Worktree", got)
+					if got := b.evaluate(actions); got != "Cleanup worktree" || b.evaluate(`String(!!document.querySelector('#worktree-info-panel button:enabled'))`) != "true" {
+						t.Errorf("actions after merge = %q, want only Cleanup worktree", got)
 					}
 					return
 				}
