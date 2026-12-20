@@ -20,7 +20,7 @@ const (
 	OpenVibelyLightThemeID = "openvibely-light"
 	OpenVibelyDarkThemeID  = "openvibely-dark"
 	DefaultLightThemeID    = OpenVibelyLightThemeID
-	DefaultDarkThemeID     = OpenVibelyDarkThemeID
+	DefaultDarkThemeID     = "openvibely-indigo"
 )
 
 type Theme struct {
@@ -290,7 +290,7 @@ func openVibelyDarkTheme() Theme {
 		"background": "#1E1E1E", "foreground": "#D4D4D4", "comment": "#6A9955", "string": "#CE9178", "number": "#B5CEA8",
 		"keyword": "#569CD6", "function": "#DCDCAA", "type": "#4EC9B0", "variable": "#9CDCFE", "title": "#DCDCAA", "error": "#F44747",
 	}
-	theme := openVibelyTheme(OpenVibelyDarkThemeID, "OpenVibely Dark", KindDark, "dark", semantic, syntax)
+	theme := openVibelyTheme(OpenVibelyDarkThemeID, "OpenVibely Classic", KindDark, "dark", semantic, syntax)
 	// Surface treatments belong to the theme, independently of its native
 	// accent and syntax styles. The desktop base preserves existing card fills.
 	theme.SurfaceCSS = map[string]string{
