@@ -556,6 +556,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
                             .lifecycle-entry summary:hover { background:var(--ov-hover-subtle); background:color-mix(in srgb,currentColor 5%,transparent); }
                             .lifecycle-entry summary > span:first-child { min-width:0; overflow-wrap:anywhere; }
                             .lifecycle-subtitle { display:block; font-size:12px; opacity:.6; margin-top:4px; }
+                            .lifecycle-chevron { display:inline-flex; align-items:center; justify-content:center; width:14px; height:14px; flex-shrink:0; opacity:.5; transition:transform .15s; }
                             .lifecycle-entry[open] .lifecycle-chevron { transform:rotate(90deg); }
                             .lifecycle-entry-details { padding:8px 0 16px; overflow-wrap:anywhere; }
                             .lifecycle-evidence { display:flex; flex-direction:column; align-items:flex-start; gap:8px; margin-top:8px; min-width:0; }
@@ -766,7 +767,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
                             details += skills + renderBadgeRow('Selected memories', memoryLabels(row.selected_memories));
                             if (row.error) details += '<p class="text-sm text-error">' + escapeText(row.error) + '</p>';
                             if (row.parent_execution_id) details += '<button type="button" class="btn btn-ghost btn-sm" data-lifecycle-thread="' + escapeAttribute(row.parent_execution_id) + '">View in thread →</button>';
-                            return '<details data-lifecycle-execution-id="' + escapeAttribute(row.id) + '" class="lifecycle-entry"><summary><span><span class="text-sm font-semibold">' + escapeText(row.skill_key || phase || 'Lifecycle activity') + '</span> ' + statusBadge(row.status || '') + '<span class="lifecycle-subtitle">' + escapeText(phase) + ' · ' + escapeText(displayTime(row.started_at)) + ' · ' + escapeText(duration) + '</span></span><span class="lifecycle-chevron" aria-hidden="true">›</span></summary><div class="lifecycle-entry-details">' + details + '</div></details>';
+                            return '<details data-lifecycle-execution-id="' + escapeAttribute(row.id) + '" class="lifecycle-entry"><summary><span><span class="text-sm font-semibold">' + escapeText(row.skill_key || phase || 'Lifecycle activity') + '</span> ' + statusBadge(row.status || '') + '<span class="lifecycle-subtitle">' + escapeText(phase) + ' · ' + escapeText(displayTime(row.started_at)) + ' · ' + escapeText(duration) + '</span></span><span class="lifecycle-chevron" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span></summary><div class="lifecycle-entry-details">' + details + '</div></details>';
                         }
 
 						function gapMarkup(gap) {

@@ -21,8 +21,10 @@ templ InspectorStyles() {
  }
  .inspector-property-row:hover:not(:disabled):not([aria-expanded="true"]):not(:has([aria-expanded="true"])), .inspector-summary:hover:not(:disabled):not([aria-expanded="true"]) { background:var(--ov-hover-subtle); background:var(--ov-shell-row-hover, color-mix(in srgb,currentColor 5%,transparent)); }
  button.inspector-property-row:not(:disabled):active:hover, .task-tag-row:not(:has([data-remove-tag]:active)):active:hover { transform:scale(.97); }
- .inspector-chevron { opacity:.35; text-align:right; transition:opacity .2s cubic-bezier(0,0,.2,1), transform .2s cubic-bezier(0,0,.2,1); }
- .inspector-property-row:hover:not(:disabled):not([aria-expanded="true"]):not(:has([aria-expanded="true"])) .inspector-chevron { opacity:.9; transform:translateX(1px); }
+ .inspector-chevron { display:inline-flex; align-items:center; justify-content:center; width:14px; height:14px; justify-self:end; opacity:.35; transition:opacity .2s cubic-bezier(0,0,.2,1), transform .2s cubic-bezier(0,0,.2,1); }
+ .inspector-chevron-icon { width:14px; height:14px; flex-shrink:0; }
+ .inspector-property-row:hover:not(:disabled):not([aria-expanded="true"]):not(:has([aria-expanded="true"])) .inspector-chevron, .inspector-summary:hover:not(:disabled):not([aria-expanded="true"]) .inspector-chevron { opacity:.9; transform:translateX(1px); }
+ .inspector-property-row:is([aria-expanded="true"], :has([aria-expanded="true"])) .inspector-chevron { opacity:.9; transform:rotate(90deg); }
  .inspector-section { display:grid; grid-template-columns:minmax(0,1fr); gap:2px; min-width:0; }
  .inspector-section + .inspector-section { margin-top:18px; }
  .inspector-section-header { display:grid; grid-template-columns:var(--inspector-label-width, 7rem) minmax(0,1fr) auto; grid-template-rows:20px; align-items:center; gap:var(--inspector-col-gap, 12px); height:20px; margin-bottom:4px; }
@@ -59,15 +61,23 @@ templ InspectorTabs(idPrefix, panelPrefix, label string, tabs []InspectorTab, ta
  </div>
 }
 
+templ InspectorChevron() {
+ <svg class="inspector-chevron-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg>
+}
+
+templ InspectorPlusIcon() {
+ <svg class="h-4 w-4" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>
+}
+
 templ InspectorPropertyContent(label, text string) {
- <span class="opacity-60">{ label }</span><span data-property-label>{ text }</span><span class="inspector-chevron" aria-hidden="true">›</span>
+ <span class="opacity-60">{ label }</span><span data-property-label>{ text }</span><span class="inspector-chevron" aria-hidden="true">@InspectorChevron()</span>
 }
 
 templ InspectorSummary(title, timing, context string, attrs templ.Attributes, readOnly bool) {
  <button type="button" class="inspector-summary" disabled?={ readOnly } { attrs... }>
   <span><span class="block text-sm font-semibold" data-summary-title>{ title }</span><span class="block text-sm opacity-60 mt-1" data-summary-timing>{ timing }</span><span class="block text-sm opacity-60 mt-1" data-summary-context>{ context }</span></span>
   if !readOnly {
-   <span aria-hidden="true">›</span>
+   <span class="inspector-chevron" aria-hidden="true">@InspectorChevron()</span>
   }
  </button>
 }

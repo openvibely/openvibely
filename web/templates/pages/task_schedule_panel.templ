@@ -24,7 +24,7 @@ templ TaskSchedulePanel(task *models.Task, schedules []models.Schedule) {
   <div class="flex items-center justify-between mb-1.5" style="height:20px">
    <h3 class="text-sm font-semibold">Schedule</h3>
    if len(schedules) == 0 {
-    <button type="button" class="btn btn-ghost btn-xs" aria-label="Add schedule" data-schedule-open={ components.TaskPaneDOMID(ctx, task.ID, "task-schedule-new") }>+</button>
+    <span class="inspector-header-actions"><button type="button" class="inspector-header-icon-btn" aria-label="Add schedule" data-schedule-open={ components.TaskPaneDOMID(ctx, task.ID, "task-schedule-new") }>@components.InspectorPlusIcon()</button></span>
    }
   </div>
   if task.Category == models.CategoryChat {

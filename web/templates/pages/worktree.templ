@@ -54,7 +54,7 @@ templ worktreeInfoPanel(task *models.Task, prototype bool) {
    </div>
    for _, row:=range []struct{Label,Value string}{{"Branch",task.WorktreeBranch},{"Path",task.WorktreePath}} {
     if prototype || row.Value!="" {
-     <button type="button" class="inspector-property-row task-property-row" data-copy-git title={ row.Value } aria-label={ "Copy "+row.Label }>
+     <button type="button" class="inspector-property-row task-property-row" data-copy-git aria-label={ "Copy "+row.Label }>
       <span class="opacity-60">{ row.Label }</span>
       if row.Label=="Branch" {
        <span class="truncate font-mono text-xs" data-worktree-branch>{ row.Value }</span>

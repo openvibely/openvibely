@@ -37,7 +37,7 @@ templ AttachmentList(attachments []models.Attachment, projectID string, taskID s
   </style>
   <div class="flex items-center justify-between mb-3" style="height:20px">
    <h3 class="text-sm font-semibold">Attachments</h3>
-   <button type="button" id={ TaskPaneDOMID(ctx, taskID, "add-attachment-btn") } class="btn btn-ghost btn-xs" aria-label="Add attachments" onclick="this.closest('[data-task-attachment-panel]').querySelector('input[type=file]').click()">+</button>
+   <span class="inspector-header-actions"><button type="button" id={ TaskPaneDOMID(ctx, taskID, "add-attachment-btn") } class="inspector-header-icon-btn" aria-label="Add attachments" onclick="this.closest('[data-task-attachment-panel]').querySelector('input[type=file]').click()">@InspectorPlusIcon()</button></span>
   </div>
   <form method="post" id={ TaskPaneDOMID(ctx, taskID, "attachment-form") } hx-post={ TaskAttachmentUploadURL(taskID, projectID) } hx-target={ "#" + TaskPaneDOMID(ctx, taskID, "attachment-list") } hx-swap="outerHTML" hx-encoding="multipart/form-data" hx-on::after-request="if(event.detail.successful)this.reset()">
    <input type="file" name="files" multiple class="hidden" aria-label="Select attachments" onchange="this.form.requestSubmit()"/>
