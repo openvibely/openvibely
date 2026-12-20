@@ -154,13 +154,19 @@ func (h *Handler) createWebhookTaskFromEndpoint(ctx context.Context, endpoint *m
 	}
 
 	task := &models.Task{
-		ProjectID:  endpoint.ProjectID,
-		Title:      buildWebhookTaskTitle(endpoint, eventType, summary),
-		Category:   models.CategoryActive,
-		Priority:   webhookTaskPriority(endpoint.DefaultPriority),
-		Status:     models.StatusPending,
-		Prompt:     buildWebhookTaskPrompt(endpoint, eventType, summary, rawJSON),
-		CreatedVia: models.TaskOriginWebhook,
+		ProjectID:         endpoint.ProjectID,
+		Title:             buildWebhookTaskTitle(endpoint, eventType, summary),
+		Category:          models.CategoryActive,
+		Priority:          webhookTaskPriority(endpoint.DefaultPriority),
+		Status:            models.StatusPending,
+		Prompt:            buildWebhookTaskPrompt(endpoint, eventType, summary, rawJSON),
+		CreatedVia:        models.TaskOriginWebhook,
+		GitAutoAction:     endpoint.GitAutoAction,
+		GitAutoTrigger:    models.GitCompletion,
+		MergeTargetBranch: endpoint.MergeTargetBranch,
+	}
+	if err := task.NormalizeGitSettings(); err != nil {
+		return nil, err
 	}
 
 	assignments, err := h.webhookRepo.GetEndpointAgents(ctx, endpoint.ID)
@@ -391,6 +397,8 @@ type webhookDetailResponse struct {
 	TitleTemplate      string   `json:"title_template"`
 	PromptTemplate     string   `json:"prompt_template"`
 	DefaultPriority    int      `json:"default_priority"`
+	GitAutoAction      string   `json:"git_auto_action"`
+	MergeTargetBranch  string   `json:"merge_target_branch"`
 	AgentIDs           []string `json:"agent_ids"`
 }
 
@@ -436,6 +444,8 @@ func (h *Handler) HandleWebhookDetail(c echo.Context) error {
 		TitleTemplate:      w.TitleTemplate,
 		PromptTemplate:     w.PromptTemplate,
 		DefaultPriority:    w.DefaultPriority,
+		GitAutoAction:      w.GitAutoAction,
+		MergeTargetBranch:  w.MergeTargetBranch,
 		AgentIDs:           agentIDs,
 	})
 }
@@ -595,6 +605,8 @@ type webhookEndpointForm struct {
 	TitleTemplate      string
 	PromptTemplate     string
 	DefaultPriority    int
+	GitAutoAction      string
+	MergeTargetBranch  string
 	AgentIDs           []string
 }
 
@@ -606,11 +618,19 @@ func parseWebhookEndpointForm(c echo.Context) webhookEndpointForm {
 		TitleTemplate:      strings.TrimSpace(c.FormValue("title_template")),
 		PromptTemplate:     strings.TrimSpace(c.FormValue("prompt_template")),
 		DefaultPriority:    parseIntClamped(c.FormValue("default_priority"), 1, 4),
+		GitAutoAction:      strings.TrimSpace(c.FormValue("git_auto_action")),
+		MergeTargetBranch:  strings.TrimSpace(c.FormValue("merge_target_branch")),
 		AgentIDs:           parseWebhookAgentIDs(c),
 	}
 }
 
-func applyWebhookEndpointForm(w *models.WebhookEndpoint, form webhookEndpointForm) {
+func applyWebhookEndpointForm(w *models.WebhookEndpoint, form webhookEndpointForm) error {
+	git := models.Task{GitAutoAction: form.GitAutoAction, MergeTargetBranch: form.MergeTargetBranch}
+	if err := git.NormalizeGitSettings(); err != nil {
+		return statusErr(http.StatusBadRequest, err.Error())
+	}
+	w.GitAutoAction = git.GitAutoAction
+	w.MergeTargetBranch = git.MergeTargetBranch
 	if form.Name != "" {
 		w.Name = form.Name
 	}
@@ -619,6 +639,7 @@ func applyWebhookEndpointForm(w *models.WebhookEndpoint, form webhookEndpointFor
 	w.TitleTemplate = form.TitleTemplate
 	w.PromptTemplate = form.PromptTemplate
 	w.DefaultPriority = form.DefaultPriority
+	return nil
 }
 
 func parseWebhookAgentIDs(c echo.Context) []string {

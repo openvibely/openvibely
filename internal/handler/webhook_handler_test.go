@@ -1087,6 +1087,8 @@ func TestWebhookCRUD_CreateAndUpdateNormalizeEditableFieldsAndAgents(t *testing.
 	createForm := url.Values{
 		"project_id":          {project.ID},
 		"name":                {"  Created Hook  "},
+		"git_auto_action":     {models.GitCreatePR},
+		"merge_target_branch": {" develop "},
 		"enabled":             {"true"},
 		"system_instructions": {"  Created system  "},
 		"default_priority":    {"4"},
@@ -1110,7 +1112,7 @@ func TestWebhookCRUD_CreateAndUpdateNormalizeEditableFieldsAndAgents(t *testing.
 		t.Fatalf("expected 1 webhook, got %d", len(webhooks))
 	}
 	created := webhooks[0]
-	if created.Name != "Created Hook" || !created.Enabled || created.SystemInstructions != "Created system" || created.TitleTemplate != "Created {{summary}}" || created.PromptTemplate != "Created prompt" || created.DefaultPriority != 4 {
+	if created.Name != "Created Hook" || !created.Enabled || created.SystemInstructions != "Created system" || created.TitleTemplate != "Created {{summary}}" || created.PromptTemplate != "Created prompt" || created.DefaultPriority != 4 || created.GitAutoAction != models.GitCreatePR || created.MergeTargetBranch != "develop" {
 		t.Fatalf("created webhook fields were not normalized/persisted: %#v", created)
 	}
 	if created.PathToken == "" || created.Secret == "" {
@@ -1870,5 +1872,57 @@ func TestWebhookCreate_WithoutProjectID(t *testing.T) {
 	}
 	if webhooksProj1[0].Name != "Visible Webhook" {
 		t.Fatalf("unexpected webhook name: %s", webhooksProj1[0].Name)
+	}
+}
+
+func TestWebhookGitAutomation(t *testing.T) {
+	for _, action := range []string{models.GitOff, models.GitMerge, models.GitCreatePR} {
+		t.Run(action, func(t *testing.T) {
+			wtc := newWebhookTestContext(t)
+			project := wtc.CreateProject().WithName("Webhook Git").Build()
+			endpoint := wtc.createEndpoint(t, project.ID, "Git", true)
+			route := "/channels/webhooks/" + endpoint.ID
+			query := "?project_id=" + project.ID
+			update := func(value, branch string, want int) {
+				t.Helper()
+				form := url.Values{"enabled": {"true"}, "git_auto_action": {value}, "merge_target_branch": {branch}}
+				req := httptest.NewRequest("PUT", route+query, strings.NewReader(form.Encode()))
+				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				rec := httptest.NewRecorder()
+				wtc.echo.ServeHTTP(rec, req)
+				if rec.Code != want {
+					t.Fatalf("update %s %s: got %d want %d: %s", value, branch, rec.Code, want, rec.Body.String())
+				}
+			}
+			update(action, " release/v1 ", http.StatusOK)
+			update("unknown", "main", http.StatusBadRequest)
+			update(models.GitMerge, "../invalid", http.StatusBadRequest)
+			rec := httptest.NewRecorder()
+			wtc.echo.ServeHTTP(rec, httptest.NewRequest("GET", route+query, nil))
+			var detail webhookDetailResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil || detail.GitAutoAction != action || detail.MergeTargetBranch != "release/v1" {
+				t.Fatalf("detail: %q %q, %v", detail.GitAutoAction, detail.MergeTargetBranch, err)
+			}
+			rec = wtc.jsonRequest("POST", "/webhooks/inbound/"+endpoint.PathToken, `{"event_type":"test","git_auto_action":"merge","merge_target_branch":"main"}`, map[string]string{"X-Webhook-Secret": endpoint.Secret})
+			if rec.Code != http.StatusAccepted {
+				t.Fatal(rec.Body.String())
+			}
+			task := wtc.expectSubmittedTasks(t, 1)[0]
+			if task.GitAutoAction != action || task.GitAutoTrigger != models.GitCompletion || task.MergeTargetBranch != "release/v1" || task.AutoMerge != (action == models.GitMerge) {
+				t.Fatalf("submitted Git settings: %q %q %q %v", task.GitAutoAction, task.GitAutoTrigger, task.MergeTargetBranch, task.AutoMerge)
+			}
+			tasks, err := wtc.taskRepo.ListByProject(context.Background(), project.ID, "")
+			if err != nil || len(tasks) != 1 || tasks[0].GitAutoAction != action || tasks[0].MergeTargetBranch != "release/v1" {
+				t.Fatalf("wrong persisted task settings for %s: %v", action, err)
+			}
+			rec = httptest.NewRecorder()
+			wtc.echo.ServeHTTP(rec, httptest.NewRequest("POST", route+"/test"+query, nil))
+			if rec.Code != http.StatusAccepted {
+				t.Fatal(rec.Body.String())
+			}
+			if wtc.expectSubmittedTasks(t, 1)[0].HasGitAutomation() {
+				t.Fatal("Test button enabled Git automation")
+			}
+		})
 	}
 }
