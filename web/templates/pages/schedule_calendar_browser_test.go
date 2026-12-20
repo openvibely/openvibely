@@ -718,20 +718,8 @@ func TestBrowserFunctional_ScheduleCalendarModifiedEmptyPressClearsToolbar(t *te
 		week++
 	}
 	monday := getStartOfWeek(week)
-	requests := make(chan models.ScheduleCalendarAction, 4)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
-			return
-		}
-		if r.URL.Path == "/schedule/calendar-action" {
-			var action models.ScheduleCalendarAction
-			if err := json.NewDecoder(r.Body).Decode(&action); err != nil {
-				t.Error(err)
-				return
-			}
-			requests <- action
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"undo":{"action":"skip","skips":[]}}`))
 			return
 		}
 		if r.URL.Path != "/schedule" {
@@ -776,11 +764,24 @@ func TestBrowserFunctional_ScheduleCalendarModifiedEmptyPressClearsToolbar(t *te
 						b.waitFor("toolbar hidden after modified empty press cleared selection", `document.querySelector('#schedule-selection-toolbar').getAttribute('aria-hidden')`, "true")
 						b.waitFor("toolbar inert after modified empty press", `String(document.querySelector('#schedule-selection-toolbar').inert)`, "true")
 						b.waitFor("zero selected", `document.querySelector('[data-selection-count]').textContent`, "0 selected")
-						b.evaluate(`document.querySelector('#schedule-selection-toolbar [data-calendar-action="skip"]').click(); "clicked"`)
-						select {
-						case action := <-requests:
-							t.Fatalf("empty calendar action submitted after selection cleared: %+v", action)
-						case <-time.After(time.Second):
+						b.waitFor("skip disabled", `String(document.querySelector('#schedule-selection-toolbar [data-calendar-action="skip"]').disabled)`, "true")
+						if name != "ctrlKey-day-move0" {
+							return
+						}
+						// Simulate a stale Skip button. apply calls fetch before its first await yields.
+						if got := b.evaluate(`(function() {
+							const button = document.querySelector('#schedule-selection-toolbar [data-calendar-action="skip"]');
+							button.hidden = button.disabled = false;
+							const originalFetch = window.fetch;
+							let request = '';
+							window.fetch = (url, options) => {
+								if (url.includes('/schedule/calendar-action')) request = options.body;
+								return originalFetch(url, options);
+							};
+							try { button.click(); } finally { window.fetch = originalFetch; }
+							return request;
+						})()`); got != "" {
+							t.Fatalf("empty calendar action submitted after selection cleared: %s", got)
 						}
 					})
 				})
