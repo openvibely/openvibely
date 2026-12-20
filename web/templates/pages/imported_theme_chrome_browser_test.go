@@ -329,7 +329,7 @@ func TestBrowserFunctional_ImportedThemeStylesTitlebarMenusAndSchedulePickers(t 
 			browser.waitFor(themeID+" inactive panel tab", `window.matches('#inspector-tab-schedules', 'color', 'var(--ov-text-muted)')`, "ok")
 		}
 
-		for _, themeID := range []string{"tokyo-night", "github-light", "vscode-kimbie-dark"} {
+		for _, themeID := range []string{"openvibely-indigo", "tokyo-night", "github-light", "vscode-kimbie-dark"} {
 			browser.evaluate(`window.openVibelyThemes.apply('` + themeID + `');'ok'`)
 			browser.evaluate(`document.querySelector('.chat-input-recommended-shortcut').style.cssText = 'position:fixed;left:500px;top:150px;z-index:99999';'ok'`)
 			browser.waitFor(themeID+" question text", `window.matches('[data-chat-input-option]', 'color', 'var(--ov-text)')`, "ok")
@@ -347,7 +347,11 @@ func TestBrowserFunctional_ImportedThemeStylesTitlebarMenusAndSchedulePickers(t 
 				browser.evaluate(`var card = document.getElementById('fixture-hover-card'); card.classList.toggle('cursor-pointer', '` + cardKind + `' === 'search'); card.toggleAttribute('data-search-card', '` + cardKind + `' === 'search');'ok'`)
 				browser.waitFor(themeID+cardKind+" idle border", `window.matches('#fixture-hover-card', 'borderTopColor', 'var(--ov-subtle-border)')`, "ok")
 				browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 350, "y": 175}, nil)
-				browser.waitFor(themeID+cardKind+" hover border", `window.matches('#fixture-hover-card', 'borderTopColor', 'var(--ov-link)')`, "ok")
+				hoverBorder := "var(--ov-link)"
+				if themeID == "openvibely-indigo" {
+					hoverBorder = "rgba(206, 212, 255, 0.15)"
+				}
+				browser.waitFor(themeID+cardKind+" hover border", `window.matches('#fixture-hover-card', 'borderTopColor', '`+hoverBorder+`')`, "ok")
 				browser.waitFor(themeID+cardKind+" stable card fill", `window.matches('#fixture-hover-card', 'backgroundColor', 'var(--ov-surface)')`, "ok")
 			}
 		}
