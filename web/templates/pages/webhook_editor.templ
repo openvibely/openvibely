@@ -20,7 +20,7 @@ templ webhookCredential(label, field string) {
    if field == "secret" {
     @components.SecretInput(components.SecretInputConfig{ID:"webhook_secret_display", Class:"input input-bordered w-full font-mono",AutoComplete:"off",AriaLabel:"Toggle secret visibility", ReadOnly:true})
    } else {
-    <input class="input input-bordered w-full font-mono" id="webhook_url_display" readonly/>
+    <input class="input input-bordered w-full font-mono" id="webhook_url_display" placeholder="Select a project to see the URL" readonly/>
    }
    <button type="button" class="btn btn-ghost btn-sm btn-square" data-copy-field={ field } aria-label={ "Copy " + label }>
     <svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" fill="none" aria-hidden="true"><path d="M8 8h12v13H8zM5 15H3V3h12v2"></path></svg>
@@ -150,8 +150,9 @@ templ webhookEditorScript() {
    return Array.from(crypto.getRandomValues(new Uint8Array(bytes)),b=>b.toString(16).padStart(2,'0')).join('');
   }
   function showURL(token) {
-   const base=owner.selectedOptions[0]?.dataset.webhookBase || webhookInboundBase();
-   form.querySelector('#webhook_url_display').value=token?base.replace(/\/$/,'')+'/webhooks/inbound/'+token:'';
+   const url=webhookInboundURL(owner.value,token);
+   form.querySelector('#webhook_url_display').value=url;
+   form.querySelector('[data-copy-field="url"]').disabled=!url;
   }
   function option(value, label) {
    const b = document.createElement('button');

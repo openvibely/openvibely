@@ -1562,17 +1562,22 @@ templ settingsContent(view ChannelsSettingsView) {
 						return;
 					}
 					var token = (card.getAttribute('data-webhook-token') || '').trim();
-					if (!token) {
+					var url = webhookInboundURL(card.dataset.webhookProject, token);
+					if (!url) {
 						if (window.showToast) window.showToast('Webhook URL not available', 'failed');
 						return;
 					}
-					var url = webhookInboundBase() + '/webhooks/inbound/' + token;
 					writeToClipboardWithFeedback(url, button, 'Webhook URL copied', 'Failed to copy webhook URL');
 				}
 
-				function webhookInboundBase() {
+				function webhookInboundURL(projectID, token) {
+					if (!projectID || !token) return '';
+					var owner = document.getElementById('webhook_project_owner');
+					var project = Array.from(owner.options).find(option => option.value === projectID);
+					if (!project) return '';
 					var modal = document.getElementById('webhook_modal');
-					return (modal && modal.getAttribute('data-webhook-base-url')) || window.location.origin;
+					var base = project.dataset.webhookBase || modal.dataset.webhookBaseUrl || window.location.origin;
+					return base.replace(/\/$/, '') + '/webhooks/inbound/' + token;
 				}
 
 				function editChannelFromData(card) {
