@@ -131,13 +131,37 @@ func TestAllProjectsOwnershipInChrome(t *testing.T) {
  if(!mode.checked)mode.click();
  webhook.elements.swarm_max_workers.value=4;
  tab('git');pick('git_auto_action','create_pr');pick('git_auto_trigger','goal_achieved');
+ const target=webhook.querySelector('[data-detail-property=merge_target_branch]');
+ const branchPicker=document.getElementById('webhook-picker');
+ const enterBranch=()=>branchPicker.querySelector('input').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+ const branchFetch=window.fetch;
+ let respond;
+ window.fetch=(url,...args)=>String(url).startsWith('/api/tasks/git-branches?')?new Promise(resolve=>{respond=resolve}):branchFetch(url,...args);
+ try {
+  target.click();
+  respond(new Response(JSON.stringify(['develop'])));
+  const branch=()=>branchPicker.querySelector('[data-options=merge_target_branch] button[data-value=develop]');
+  await wait(branch);
+  branch().click();
+  target.click();
+  const unchanged=()=>target.getAttribute('aria-expanded')==='true' && webhook.elements.merge_target_branch.value==='develop';
+  assert(!enterBranch() && unchanged(),'Enter reset target during loading');
+  respond(new Response(null,{status:500}));
+  await wait(()=>branchPicker.querySelector('[data-property-error]').textContent);
+  assert(!enterBranch() && unchanged(),'Enter reset target after load failure');
+  target.click();target.click();
+  respond(new Response(JSON.stringify(['develop'])));
+  await wait(branch);
+  enterBranch();
+  assert(target.getAttribute('aria-expanded')==='false' && webhook.elements.merge_target_branch.value==='develop','Enter lost saved branch after loading');
+ } finally {window.fetch=branchFetch;}
  webhook.requestSubmit();
  await wait(()=>!document.getElementById('webhook_modal').open);
  const saved=(await editWebhook()).elements;
  assert(saved.agent_definition_id.value===selectedAgent,'lost webhook agent');
  assert(saved.prompt_template.value==='Preserve this instruction','lost or duplicated webhook instructions');
  assert(saved.category.value==='backlog'&&saved.tag.value==='Incident'&&saved.goal.value==='Verify incident'&&saved.swarm_mode.checked&&saved.swarm_max_workers.value==='4','lost webhook task settings');
- assert(saved.git_auto_action.value==='create_pr'&&saved.git_auto_trigger.value==='goal_achieved','lost Git settings');
+ assert(saved.merge_target_branch.value==='develop'&&saved.git_auto_action.value==='create_pr'&&saved.git_auto_trigger.value==='goal_achieved','lost Git settings');
  closeWebhookModal();
  window.openVibelyNavigate('/agents?project_id=__all_projects__');
  await wait(()=>document.querySelectorAll('[data-agent-scope="project"]').length===2);

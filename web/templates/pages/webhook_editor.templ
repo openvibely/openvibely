@@ -176,6 +176,7 @@ templ webhookEditorScript() {
   },true);
   async function loadList(key,request) {
    const isTag=key==='tag';
+   if(!isTag) ui.setOptionsState('loading');
    const url='/api/tasks/'+(isTag?'tags':'git-branches')+'?project_id='+encodeURIComponent(field('project_id').value);
    try {
     const response=await fetch(url,{signal:requests.signal});
@@ -189,8 +190,11 @@ templ webhookEditorScript() {
      group(key).append(item);
     }
     search.dispatchEvent(new Event('input'));
+    if(!isTag) ui.setOptionsState('ready');
    } catch(e) {
-    if(e.name!=='AbortError' && request===menuRequest) picker.querySelector('[data-property-error]').textContent=isTag?'Could not load tags.':'Could not load branches.';
+    if(e.name==='AbortError' || request!==menuRequest || !ui.isOpen()) return;
+    if(!isTag) ui.setOptionsState('failed');
+    picker.querySelector('[data-property-error]').textContent=isTag?'Could not load tags.':'Could not load branches.';
    }
   }
   group('tag').prepend(option('','No tag'));
