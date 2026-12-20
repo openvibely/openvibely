@@ -1364,7 +1364,7 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
             contextMenu.setAttribute('data-menu-dropdown', '');
             contextMenu.setAttribute('data-task-list-context-menu', '');
             contextMenu.setAttribute('data-kanban-menu-key', 'task-list-context');
-            contextMenu.innerHTML = '<button type="button" tabindex="-1" data-kanban-menu-trigger data-task-card-menu-trigger aria-label="Task actions" style="position:fixed;width:0;height:0;overflow:hidden;opacity:0"></button><ul tabindex="-1" aria-label="Task actions" data-menu-content data-kanban-menu-content class="ov-menu ov-menu-actions ov-menu-scroll dropdown-content menu w-52 max-w-[calc(100vw-2rem)]"></ul>';
+            contextMenu.innerHTML = '<button type="button" tabindex="-1" data-kanban-menu-trigger data-task-card-menu-trigger aria-label="Task actions" style="position:fixed;width:0;height:0;overflow:hidden;opacity:0"></button><ul tabindex="-1" style="outline:none" aria-label="Task actions" data-menu-content data-kanban-menu-content class="ov-menu ov-menu-actions ov-menu-scroll dropdown-content menu w-52 max-w-[calc(100vw-2rem)]"></ul>';
             document.body.appendChild(contextMenu);
             var contextRow = null;
             function taskContextMenuOpen() {
@@ -1400,7 +1400,7 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                     if (focused) edit.querySelector('a').focus({preventScroll:true});
                 }
             }
-            function openTaskContextMenu(row, x, y) {
+            function openTaskContextMenu(row, x, y, keyboard) {
                 var template = row.nextElementSibling;
                 if (!template || !template.matches('[data-task-list-menu]')) return;
                 closeTaskContextMenu(false);
@@ -1417,8 +1417,8 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 htmx.process(contextMenu);
                 var trigger = contextMenu.querySelector('[data-kanban-menu-trigger]');
                 handleDropdownToggle({currentTarget: trigger, stopPropagation: function() {}, preventDefault: function() {}});
-                var first = menu.querySelector('button:not(:disabled), a[href]');
-                contextMenu.__openVibelyPendingMenuFocus = first;
+                // A right-click should not preselect an action such as Cancel.
+                contextMenu.__openVibelyPendingMenuFocus = keyboard ? menu.querySelector('button:not(:disabled), a[href]') : menu;
             }
             groups.addEventListener('contextmenu', function(event) {
                 var row = event.target.closest('[data-task-list-row]');
@@ -1432,7 +1432,7 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 if (!row) return;
                 event.preventDefault();
                 var rect = row.getBoundingClientRect();
-                openTaskContextMenu(row, rect.left, rect.bottom);
+                openTaskContextMenu(row, rect.left, rect.bottom, true);
             });
             document.addEventListener('keydown', function(event) {
                 if (!taskContextMenuOpen()) return;
@@ -1447,7 +1447,7 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                     event.preventDefault();
                     var index = items.indexOf(document.activeElement);
                     if (event.key === 'Home') index = 0;
-                    else if (event.key === 'End') index = items.length - 1;
+                    else if (event.key === 'End' || (index < 0 && event.key === 'ArrowUp')) index = items.length - 1;
                     else index = (index + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length;
                     items[index].focus({preventScroll: true});
                 }
