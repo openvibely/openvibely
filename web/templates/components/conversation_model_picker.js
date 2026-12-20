@@ -606,11 +606,12 @@
     btn.removeAttribute('aria-label');
     btn.removeAttribute('data-model-skeleton');
   }
-  function save(btn, kind) {
+  function save(btn, kind, fromInspector = false) {
     const s = state(btn);
     sync(btn);
     const endpoint = settingsEndpoint(btn);
     const change = kind && taskChange(btn, kind);
+    if (change && fromInspector) change.fromInspector = true;
     if (!endpoint) {
       if (change) {
         scheduleTaskChange(change, '', null).promise.catch(() => {});
@@ -668,6 +669,16 @@
       },
       (err) => {
         if (s.pending !== saved) return;
+        // Every picker observing a Details save, including a reopened one,
+        // must accept the inspector's rollback instead of retrying on Send.
+        if (job?.model?.fromInspector) {
+          s.failedSave = false;
+          s.failedJob = null;
+          s.error = '';
+          s.permissionError = false;
+          s.pending = Promise.resolve();
+          return;
+        }
         s.error = err.message;
         s.permissionError = !!err.toastOnly;
         s.failedSave = true;
@@ -1690,6 +1701,7 @@
     applyTaskModel(btn, value, label, effort = "", tier = "") {
       const s = state(btn), form = btn.closest("form");
       if (!s || s.selectionPending || s.failedSave || form.dataset.handoffDestination === "true") return;
+      const restoringSavedModel = btn.dataset.savedAgent === value;
       if (btn.hasAttribute('data-remember-task-model')) {
         // A board update can arrive while a newer local edit is debouncing or saving.
         const scope = taskChoices.get(cacheKey(modelProject(btn)));
@@ -1712,7 +1724,8 @@
       btn.dataset.currentValue = value;
       form.querySelector('[name="agent_id"]').value = value;
       const model = current(btn);
-      if (needsReplacement(btn)) {
+      // Rolling back a rejected replacement must block Send again.
+      if (needsReplacement(btn) || (restoringSavedModel && !model)) {
         requireReplacement(btn);
       } else if (model) {
         if (s.catalogError && !s.catalogLoading && !btn._ovModelsStale) {
@@ -1733,7 +1746,16 @@
       }
       if (active === btn) render();
     },
-    changed(btn, manual = false) {
+    // Details and the composer share one debounce, including remembered effort and tier.
+    selectFromInspector(btn, value) {
+      if (!btn?.hasAttribute('data-remember-task-model') || !settingsEndpoint(btn) ||
+          !options(btn).some(model => model.id === value)) return;
+      window._setChatCustomSelectValue(btn, value);
+      btn.closest('form').querySelector('[name="agent_id"]').value = value;
+      this.changed(btn, true, true);
+      return state(btn).pending;
+    },
+    changed(btn, manual = false, fromInspector = false) {
       init(btn);
       const s = state(btn);
       if (s.catalogError && !s.catalogLoading && !btn._ovModelsStale && current(btn)) {
@@ -1750,7 +1772,7 @@
 
       if (manual && btn.hasAttribute('data-remember-task-model') && current(btn)) {
         applyRememberedSettings(btn, current(btn), taskScope(modelProject(btn)));
-        s.ready = save(btn, 'model').catch(() => {});
+        s.ready = save(btn, 'model', fromInspector).catch(() => {});
       } else if (settingsEndpoint(btn)) {
         s.selectionPending = btn.dataset.currentValue;
         s.ready = loadSelection(btn, manual);

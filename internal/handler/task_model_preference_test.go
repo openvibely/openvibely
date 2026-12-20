@@ -1187,3 +1187,163 @@ func TestTaskModelUnsupportedFallback(t *testing.T) {
 	require.Equal(t, good.ID, resolved.ID)
 	runTaskModelScenario(t, e, "/tasks/new?project_id="+p.ID, `const p=document.getElementById('task-thread-form-agent-select');await wait(()=>p?._ovModelState && !p.disabled);assert(new FormData(p.form).get('agent_id')==='`+good.ID+`','expected supported fallback, got '+p.innerText);`)
 }
+
+func TestInspectorModelSelectionInChrome(t *testing.T) {
+	h, e, repo := setupTestHandler(t)
+	e.GET("/events/ws", h.LiveWebSocket)
+	a := createAgent(t, repo)
+	b := createAgent(t, repo, func(m *models.LLMConfig) { m.Name = "Second model"; m.Model = "second" })
+	task := createTask(t, h, "default", "Immediate model", func(tk *models.Task) { tk.AgentID = &a.ID; tk.Category = models.CategoryBacklog })
+	runTaskModelScenario(t, e, "/tasks/"+task.ID+"?project_id=default", `
+ const first='`+a.ID+`',second='`+b.ID+`';
+ const picker=document.getElementById('task-thread-form-agent-select');
+ const row=document.querySelector('[data-detail-property="agent_id"]');
+ await wait(()=>picker?._ovModelState && !picker.disabled);
+ await picker._ovModelState.ready;
+ const original=window.saveTaskModel, writes=[];
+ window.saveTaskModel=(cmd,...args)=>new Promise((resolve,reject)=>writes.push({cmd,reject,accept:()=>resolve(original(cmd,...args))}));
+ const select=id=>{
+  row.click();document.querySelector('#task-property-picker [data-options="agent_id"] [data-value="'+id+'"]').click();
+  assert(picker.dataset.currentValue===id&&row.dataset.value===id&&picker.form.elements.agent_id.value===id,'model mismatch '+picker.dataset.currentValue+' '+row.dataset.value);
+ };
+ select(second);select(first);select(second);
+ await wait(()=>writes.length);
+ assert(writes.length===1&&writes[0].cmd.model_save.agent_id===second,'coalescing failed');
+ writes[0].accept();await wait(()=>!window.ovTaskPropertyEdits.size);
+ select(first);await wait(()=>writes.length===2);
+ writes[1].reject(new Error('rejected'));
+ await wait(()=>!window.ovTaskPropertyEdits.size);
+ assert(picker.dataset.currentValue===second&&row.dataset.value===second&&!picker._ovModelState.failedSave,'failed to restore saved model');
+ `)
+	saved, err := h.taskRepo.GetByID(t.Context(), task.ID)
+	require.NoError(t, err)
+	require.Equal(t, b.ID, *saved.AgentID)
+}
+
+func TestInspectorIgnoresHandoffModelInChrome(t *testing.T) {
+	h, e, repo := setupTestHandler(t)
+	e.GET("/events/ws", h.LiveWebSocket)
+	a := createAgent(t, repo)
+	b := createAgent(t, repo, func(m *models.LLMConfig) { m.Name = "Second model"; m.Model = "second" })
+	task := createTask(t, h, "default", "Handoff model", func(tk *models.Task) { tk.AgentID = &a.ID; tk.Category = models.CategoryBacklog })
+	runTaskModelScenario(t, e, "/tasks/"+task.ID+"?project_id=default", `
+ const first='`+a.ID+`',second='`+b.ID+`';
+ const picker=document.getElementById('task-thread-form-agent-select');
+ const row=document.querySelector('[data-detail-property="agent_id"]');
+ await wait(()=>picker?._ovModelState && !picker.disabled);
+ await picker._ovModelState.ready;
+ const originalProject=picker.form.dataset.modelProject;
+ const savedLabel=row.querySelector('[data-property-label]').textContent;
+ // Simulate switching destinations with both models available on each server.
+ picker.form.dataset.handoffDestination='true';
+ picker.form.dataset.modelProject='r-oldmac-__all_projects__';
+ window.ovModelPicker.applyHandoffModel(picker,'oldmac');
+ picker.click();
+ const target=()=>document.querySelector('[data-model="'+second+'"]');
+ await wait(()=>target());target().click();
+ assert(picker.dataset.currentValue===second,'not selected');
+ assert(row.dataset.value===first && row.querySelector('[data-property-label]').textContent===savedLabel,'handoff draft changed Details');
+ window.ovModelPicker.close();
+ picker.form.dataset.handoffDestination='false';picker.form.dataset.modelProject=originalProject;
+ window._setChatCustomSelectValue(picker,picker.dataset.savedAgent||'default');
+ await window.ovModelPicker.restore(picker);
+ assert(picker.dataset.currentValue===first,'composer did not restore');
+ assert(row.dataset.value===first,'Details did not match the restored composer');
+ `)
+	saved, err := h.taskRepo.GetByID(t.Context(), task.ID)
+	require.NoError(t, err)
+	require.Equal(t, a.ID, *saved.AgentID)
+}
+
+func TestInspectorComposerRollbackInChrome(t *testing.T) {
+	h, e, repo := setupTestHandler(t)
+	e.GET("/events/ws", h.LiveWebSocket)
+	a := createAgent(t, repo)
+	b := createAgent(t, repo, func(m *models.LLMConfig) { m.Name = "Second model"; m.Model = "second" })
+	task := createTask(t, h, "default", "Composer rollback", func(tk *models.Task) { tk.AgentID = &a.ID; tk.Category = models.CategoryBacklog })
+	// Initial HTML and the live task feed can label the same model differently.
+	labels, err := json.Marshal([]string{a.Name, a.Model})
+	require.NoError(t, err)
+	runTaskModelScenario(t, e, "/tasks/"+task.ID+"?project_id=default", `
+ const first='`+a.ID+`',second='`+b.ID+`';
+ const picker=document.getElementById('task-thread-form-agent-select');
+ const row=document.querySelector('[data-detail-property="agent_id"]');
+ await wait(()=>picker?._ovModelState && !picker.disabled);
+ await picker._ovModelState.ready;
+ const savedLabels=`+string(labels)+`;
+ const writes=[];
+ window.saveTaskModel=()=>new Promise((resolve,reject)=>writes.push({resolve,reject}));
+ async function choose(id) {
+  picker.click();
+  const option=()=>document.querySelector('[data-model="'+id+'"]');
+  await wait(()=>option());option().click();window.ovModelPicker.close();
+  assert(row.dataset.value===id,'Details did not follow composer');
+ }
+ await choose(second);await wait(()=>writes.length===1);
+ writes[0].reject(new Error('rejected'));
+ await wait(()=>picker._ovModelState.failedSave && !window.ovTaskPropertyEdits.size);
+ assert(row.dataset.value===first,'Details kept rejected model');
+ const label=row.querySelector('[data-property-label]').textContent;
+ assert(savedLabels.includes(label),'Unexpected restored model label '+label);
+ assert(picker.dataset.currentValue===second && picker._ovModelState.failedJob,'lost composer retry');
+ await choose(first);await wait(()=>writes.length===2);
+ await choose(second);
+ writes[1].reject(new Error('late failure'));
+ await wait(()=>writes.length===3);
+ assert(row.dataset.value===second,'old failure replaced newer model');
+ writes[2].reject(new Error('rejected'));
+ await wait(()=>picker._ovModelState.failedSave && !window.ovTaskPropertyEdits.size);
+ assert(row.dataset.value===first,'latest rejection did not restore confirmed model');
+ `)
+	saved, err := h.taskRepo.GetByID(t.Context(), task.ID)
+	require.NoError(t, err)
+	require.Equal(t, a.ID, *saved.AgentID)
+}
+
+func TestInspectorModelRollbackAfterReopenInChrome(t *testing.T) {
+	h, e, repo := setupTestHandler(t)
+	e.GET("/events/ws", h.LiveWebSocket)
+	a := createAgent(t, repo, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
+	b := createAgent(t, repo, func(m *models.LLMConfig) {
+		m.Name = "Second model"
+		m.Provider = models.ProviderOpenAI
+		m.Model = "gpt-6.2-sol"
+	})
+	task := createTask(t, h, "default", "Immediate model", func(tk *models.Task) { tk.AgentID = &a.ID; tk.Status = models.StatusCompleted })
+	effort, tier := "high", "priority"
+	require.NoError(t, h.taskRepo.SetModelOverrides(t.Context(), task.ID, *a, &effort, &tier))
+	runTaskModelScenario(t, e, "/tasks/"+task.ID+"?project_id=default", `
+ const first='`+a.ID+`',second='`+b.ID+`';
+ const picker=document.getElementById('task-thread-form-agent-select');
+ const row=document.querySelector('[data-detail-property="agent_id"]');
+ await wait(()=>picker?._ovModelState && !picker.disabled);
+ await picker._ovModelState.ready;
+ let rejectSave,writes=0;
+ window.saveTaskModel=()=>new Promise((_,reject)=>{writes++;rejectSave=reject});
+ row.click();document.querySelector('#task-property-picker [data-options="agent_id"] [data-value="'+second+'"]').click();
+ await wait(()=>rejectSave);
+ await htmx.ajax('GET','/tasks/`+task.ID+`?project_id=default',{target:'#main-content',swap:'innerHTML'});
+ const next=()=>document.getElementById('task-thread-form-agent-select');
+ await wait(()=>next()!==picker && next()?._ovModelState && !next().closest('.htmx-settling'));
+ const q=next();await q._ovModelState.ready;
+ assert(q.dataset.currentValue===second,'pending lost');
+ rejectSave(new Error('rejected'));
+ await wait(()=>!window.ovTaskPropertyEdits.size);
+
+ assert(document.querySelector('[data-detail-property="agent_id"]').dataset.value===first,'Details stale');
+ assert(q.dataset.currentValue===first && !q._ovModelState.failedSave,'reopened composer retained rejected selection');
+ assert(q.form.elements.reasoning_effort.value==='high' && q.form.elements.service_tier.value==='priority','settings lost');
+ const input=document.getElementById('task-message-input');input.value='Send after failure';input.dispatchEvent(new Event('input',{bubbles:true}));
+ let result;
+ q.form.addEventListener('htmx:afterRequest',ev=>{if(ev.detail.elt===q.form) result=ev.detail.xhr.status});
+ q.form.requestSubmit();await wait(()=>result!==undefined);
+ assert(result===200 && writes===1,'send status '+result);
+ `)
+	saved, err := h.taskRepo.TaskModelSettings(t.Context(), task.ID, "")
+	require.NoError(t, err)
+	require.Equal(t, a.ID, saved.Config.ID)
+	executions, err := h.execRepo.ListByTaskChronological(t.Context(), task.ID)
+	require.NoError(t, err)
+	require.NotEmpty(t, executions)
+	require.Equal(t, a.ID, executions[len(executions)-1].AgentConfigID)
+}

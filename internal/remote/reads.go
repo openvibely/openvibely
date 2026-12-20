@@ -99,7 +99,8 @@ var readMethods = map[string]map[string]bool{
 		"GetByTaskID": true,
 	},
 	"TaskPullRequests": {
-		"GetByTaskID": true, "ListOpenByProjectID": true,
+		"GetPendingHead": true,
+		"GetByTaskID":    true, "ListOpenByProjectID": true,
 	},
 	"Tasks": {
 		"GetTaskChecklist":       true,
@@ -133,7 +134,7 @@ var readMethods = map[string]map[string]bool{
 		"GetUsageRateBucketsByModel": true, "GetUsageTotals": true,
 	},
 	"Webhooks": {
-		"GetByID": true, "GetByIDForProject": true, "GetByPathToken": true, "GetEndpointAgents": true,
+		"GetByID": true, "GetByIDForProject": true, "GetByPathToken": true,
 		"ListCardsByProject": true, "ListCardsByProjectPageFiltered": true,
 	},
 	"Workers": {

@@ -569,6 +569,35 @@ func (h *Handler) renderNewTask(c echo.Context) error {
 	return render(c, http.StatusOK, pages.NewTask(projects, project, nil, agentDefs))
 }
 
+func (h *Handler) applyTaskModel(ctx context.Context, task *models.Task, model string) {
+	switch model {
+	case "", models.TaskModelDefault:
+		task.AgentID, task.ModelSelection = nil, models.TaskModelDefault
+		if task.SwarmRole == "" && h.llmConfigRepo != nil {
+			if agent, err := h.selectTaskAgent(ctx, task.ProjectID, models.TaskModelDefault, "", false); err == nil && agent != nil {
+				task.AgentID, task.ModelSelection = &agent.ID, models.TaskModelExplicit
+			}
+		}
+	case models.TaskModelAuto:
+		task.AgentID, task.ModelSelection = nil, models.TaskModelAuto
+	default:
+		task.AgentID, task.ModelSelection = &model, models.TaskModelExplicit
+	}
+}
+
+func parseSwarmOptions(c echo.Context) *models.SwarmCreateOptions {
+	if isSwarmTaskForm(c) {
+		maxWorkers, _ := strconv.Atoi(c.FormValue("swarm_max_workers"))
+		return &models.SwarmCreateOptions{
+			MaxWorkers:      maxWorkers,
+			WorkerIsolation: c.FormValue("swarm_worker_isolation"),
+			ReviewerEnabled: formBoolEnabled(c, "swarm_reviewer_enabled", true),
+			MergerEnabled:   swarmMergerEnabledFormValue(c),
+		}
+	}
+	return nil
+}
+
 func isSwarmTaskForm(c echo.Context) bool {
 	v := c.FormValue("swarm_mode")
 	return v == "on" || v == "true" || v == "1"
@@ -576,7 +605,7 @@ func isSwarmTaskForm(c echo.Context) bool {
 
 func taskRequiredFieldHTTPError(err error) *echo.HTTPError {
 	switch {
-	case errors.Is(err, models.ErrInvalidTaskTag):
+	case errors.Is(err, models.ErrInvalidTaskTag), errors.Is(err, models.ErrInvalidWorkerIsolation):
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	case errors.Is(err, service.ErrTaskTitleRequired):
 		return echo.NewHTTPError(http.StatusBadRequest, "Task title is required")
@@ -632,6 +661,8 @@ func (h *Handler) CreateTask(c echo.Context) error {
 		Priority:                priority,
 		Prompt:                  c.FormValue("prompt"),
 		Tag:                     models.TaskTag(c.FormValue("tag")),
+		GitAutoAction:           c.FormValue("git_auto_action"),
+		GitAutoTrigger:          c.FormValue("git_auto_trigger"),
 		AutoMerge:               formBoolEnabled(c, "auto_merge", false),
 		AutoMergeOnGoalAchieved: formBoolEnabled(c, "auto_merge_on_goal_achieved", false),
 		MergeTargetBranch:       c.FormValue("merge_target_branch"),
@@ -663,15 +694,7 @@ func (h *Handler) CreateTask(c echo.Context) error {
 		}
 		args.Chain = &form
 	}
-	if isSwarmTaskForm(c) {
-		maxWorkers, _ := strconv.Atoi(c.FormValue("swarm_max_workers"))
-		args.Swarm = &swarmCreateForm{
-			MaxWorkers:      maxWorkers,
-			WorkerIsolation: c.FormValue("swarm_worker_isolation"),
-			ReviewerEnabled: formBoolEnabled(c, "swarm_reviewer_enabled", true),
-			MergerEnabled:   swarmMergerEnabledFormValue(c),
-		}
-	}
+	args.Swarm = parseSwarmOptions(c)
 	if category == models.CategoryScheduled || scheduledDraft {
 		args.Schedule = &createScheduleForm{
 			RunAt:               scheduledFormValues.runAt,
@@ -773,13 +796,6 @@ type threadDraftForm struct {
 	ImageSession   string
 }
 
-type swarmCreateForm struct {
-	MaxWorkers      int
-	WorkerIsolation string
-	ReviewerEnabled bool
-	MergerEnabled   bool
-}
-
 type createScheduleForm struct {
 	RunAt               time.Time
 	RepeatType          models.RepeatType
@@ -795,6 +811,8 @@ type createTaskArgs struct {
 	Category                models.TaskCategory
 	Priority                int
 	Tag                     models.TaskTag
+	GitAutoAction           string `json:"git_auto_action,omitempty"`
+	GitAutoTrigger          string `json:"git_auto_trigger,omitempty"`
 	AutoMerge               bool
 	AutoMergeOnGoalAchieved bool
 	MergeTargetBranch       string
@@ -802,7 +820,7 @@ type createTaskArgs struct {
 	AgentID                 *string
 	AgentDefinitionID       string
 	Chain                   *chainForm
-	Swarm                   *swarmCreateForm
+	Swarm                   *models.SwarmCreateOptions
 	Schedule                *createScheduleForm
 	Draft                   *threadDraftForm
 	Files                   []uploadFile
@@ -815,7 +833,11 @@ type createdTask struct {
 }
 
 var actCreateTask = defineAction("task.create", func(h *Handler, ctx context.Context, a createTaskArgs) (string, authz.Permission, error) {
-	return editProject(h, ctx, a.ProjectID)
+	id, perm, err := editProject(h, ctx, a.ProjectID)
+	if a.AutoMerge || a.AutoMergeOnGoalAchieved || (a.GitAutoAction != "" && a.GitAutoAction != models.GitOff) {
+		perm = authz.Manage
+	}
+	return id, perm, err
 }, func(h *Handler, ctx context.Context, a createTaskArgs) (createdTask, error) {
 	defer removeStagedUploads(a.ProjectID, a.Files)
 	return h.createTask(ctx, a)
@@ -886,10 +908,18 @@ func (h *Handler) createTask(ctx context.Context, a createTaskArgs) (createdTask
 		Priority:                a.Priority,
 		Prompt:                  a.Prompt,
 		Tag:                     a.Tag,
+		GitAutoAction:           a.GitAutoAction,
+		GitAutoTrigger:          a.GitAutoTrigger,
 		AutoMerge:               a.AutoMerge,
 		AutoMergeOnGoalAchieved: a.AutoMergeOnGoalAchieved,
 		MergeTargetBranch:       a.MergeTargetBranch,
 		AgentID:                 a.AgentID,
+	}
+	if a.GitAutoAction == models.GitOff {
+		t.MergeTargetBranch = ""
+	}
+	if err := t.NormalizeGitSettings(); err != nil {
+		return out, statusErr(http.StatusBadRequest, err.Error())
 	}
 	autoName := draft != nil && t.Title == ""
 	if autoName {
@@ -937,6 +967,9 @@ func (h *Handler) createTask(ctx context.Context, a createTaskArgs) (createdTask
 		return err
 	}
 	if sw := a.Swarm; sw != nil {
+		if !sw.MergerEnabled && t.HasGitAutomation() {
+			return out, statusErr(http.StatusBadRequest, models.ErrGitRequiresMerger.Error())
+		}
 		if h.swarmSvc == nil {
 			return out, statusErr(http.StatusInternalServerError, "swarm service unavailable")
 		}
@@ -946,7 +979,7 @@ func (h *Handler) createTask(ctx context.Context, a createTaskArgs) (createdTask
 			swarmCategory = models.CategoryBacklog
 		}
 		err = createWithTitle(func() error {
-			created, createErr := h.swarmSvc.CreateSwarmTask(ctx, service.CreateSwarmTaskRequest{ProjectID: a.ProjectID, Title: t.Title, Prompt: t.Prompt, Goal: a.Goal, Category: swarmCategory, Priority: t.Priority, AgentID: t.AgentID, AgentDefinitionID: t.AgentDefinitionID, Tag: t.Tag, MaxWorkers: sw.MaxWorkers, WorkerIsolation: sw.WorkerIsolation, ReviewerEnabled: sw.ReviewerEnabled, MergerEnabled: sw.MergerEnabled, AutoMerge: t.AutoMerge, AutoMergeOnGoalAchieved: t.AutoMergeOnGoalAchieved, MergeTargetBranch: t.MergeTargetBranch})
+			created, createErr := h.swarmSvc.CreateSwarmTask(ctx, service.CreateSwarmTaskRequest{ProjectID: a.ProjectID, Title: t.Title, Prompt: t.Prompt, Goal: a.Goal, Category: swarmCategory, Priority: t.Priority, AgentID: t.AgentID, AgentDefinitionID: t.AgentDefinitionID, Tag: t.Tag, MaxWorkers: sw.MaxWorkers, WorkerIsolation: sw.WorkerIsolation, ReviewerEnabled: sw.ReviewerEnabled, MergerEnabled: sw.MergerEnabled, GitAutoAction: t.GitAutoAction, GitAutoTrigger: t.GitAutoTrigger, AutoMerge: t.AutoMerge, AutoMergeOnGoalAchieved: t.AutoMergeOnGoalAchieved, MergeTargetBranch: t.MergeTargetBranch})
 			if created != nil {
 				*t = *created
 			}
@@ -1189,7 +1222,7 @@ func (h *Handler) GetTaskDetailStatus(c echo.Context) error {
 	agents, _ := h.llmConfigRepo.ListBadgeOptions(c.Request().Context())
 	agentLabel := h.taskDetailAgentLabel(c.Request().Context(), task.ProjectID, task.AgentDefinitionID)
 
-	return render(c, http.StatusOK, pages.TaskDetailMetrics(task, metrics, agents, agentLabel))
+	return render(c, http.StatusOK, pages.TaskDetailMetricsWithGoal(task, metrics, agents, agentLabel, h.loadTaskGoal(c.Request().Context(), taskID)))
 }
 
 // GetTaskDetailActions returns just the action buttons fragment (Run Now / Edit / Delete).
@@ -2062,9 +2095,12 @@ type updateTaskArgs struct {
 	Category                models.TaskCategory
 	AgentID                 string
 	AgentDefinitionID       string
+	GitAutoAction           string `json:"git_auto_action,omitempty"`
+	GitAutoTrigger          string `json:"git_auto_trigger,omitempty"`
 	AutoMerge               *bool
 	AutoMergeOnGoalAchieved *bool
 	MergeTargetBranch       string
+	TargetPresent           bool
 	Goal                    goalEdit
 	Files                   []uploadFile
 	RemoveAttachmentIDs     []string
@@ -2087,7 +2123,10 @@ func (h *Handler) UpdateTask(c echo.Context) error {
 		Category:          models.TaskCategory(c.FormValue("category")),
 		AgentID:           c.FormValue("agent_id"),
 		AgentDefinitionID: c.FormValue("agent_definition_id"),
+		GitAutoAction:     c.FormValue("git_auto_action"),
+		GitAutoTrigger:    c.FormValue("git_auto_trigger"),
 		MergeTargetBranch: c.FormValue("merge_target_branch"),
+		TargetPresent:     c.Request().Form.Has("merge_target_branch"),
 		Goal: goalEdit{
 			Present:       c.FormValue("goal_present") != "",
 			Text:          strings.TrimSpace(c.FormValue("goal")),
@@ -2164,34 +2203,46 @@ var actUpdateTask = defineAction("task.update", ownTaskRef[updateTaskArgs], func
 		return struct{}{}, statusErr(http.StatusBadRequest, "Task priority must be between 1 and 4")
 	}
 	task.Priority = priority
-	switch a.AgentID {
-	case "", models.TaskModelDefault:
-		task.AgentID, task.ModelSelection = nil, models.TaskModelDefault
-		if task.SwarmRole == "" {
-			if agent, err := h.selectTaskAgent(ctx, task.ProjectID, models.TaskModelDefault, "", false); err == nil && agent != nil {
-				task.AgentID, task.ModelSelection = &agent.ID, models.TaskModelExplicit
-			}
-		}
-	case models.TaskModelAuto:
-		task.AgentID, task.ModelSelection = nil, models.TaskModelAuto
-	default:
-		task.AgentID, task.ModelSelection = &a.AgentID, models.TaskModelExplicit
-	}
+	h.applyTaskModel(ctx, task, a.AgentID)
 	agentDefID, err := h.resolvePrimaryAgentDefinition(ctx, task.ProjectID, a.AgentDefinitionID)
 	if err != nil {
 		return struct{}{}, err
 	}
 	task.AgentDefinitionID = agentDefID
+	oldGit := *task
+	if a.AutoMerge != nil || a.AutoMergeOnGoalAchieved != nil {
+		task.GitAutoAction = ""
+		task.GitAutoTrigger = ""
+	}
+	if a.GitAutoAction != "" {
+		task.GitAutoAction = a.GitAutoAction
+	}
+	if a.GitAutoTrigger != "" {
+		task.GitAutoTrigger = a.GitAutoTrigger
+	}
 	if a.AutoMerge != nil {
 		task.AutoMerge = *a.AutoMerge
 	}
 	if a.AutoMergeOnGoalAchieved != nil {
 		task.AutoMergeOnGoalAchieved = *a.AutoMergeOnGoalAchieved
 	}
-	if a.MergeTargetBranch != "" {
-		task.MergeTargetBranch = a.MergeTargetBranch
+	if a.GitAutoAction == models.GitOff {
+		// Existing worktrees still use their target for startup sync.
+		if task.WorktreeBranch == "" && task.WorktreePath == "" {
+			task.MergeTargetBranch = ""
+		}
+	} else if a.TargetPresent || a.MergeTargetBranch != "" {
+		task.MergeTargetBranch = strings.TrimSpace(a.MergeTargetBranch)
 	}
 
+	if err := task.NormalizeGitSettings(); err != nil {
+		return struct{}{}, statusErr(http.StatusBadRequest, err.Error())
+	}
+	if h.projectAccessSvc != nil && (task.GitAutoAction != oldGit.GitAutoAction || task.GitAutoTrigger != oldGit.GitAutoTrigger || task.MergeTargetBranch != oldGit.MergeTargetBranch) {
+		if err := h.projectAccessSvc.Require(ctx, task.ProjectID, authz.Manage); err != nil {
+			return struct{}{}, err
+		}
+	}
 	applog.Infof("[handler] UpdateTask id=%s title=%q category=%s->%s tag=%s", taskID, task.Title, oldCategory, newCategory, task.Tag)
 	if err := h.taskSvc.Update(ctx, task); err != nil {
 		if errors.Is(err, service.ErrDuplicateTask) {
@@ -3585,6 +3636,9 @@ func (h *Handler) TaskThreadSteer(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	if input.InputMode == models.ThreadInputModeQueued {
+		return render(c, http.StatusOK, components.ChatQueuedInputRowForTask(input.ID, input.Content, "", input.AttachmentSessionID != "", args.TaskID, input.RunExecutionID, input.AuthorName))
+	}
 	return render(c, http.StatusOK, components.ChatSteeringInputRowForTask(input.ID, input.Content, input.AttachmentSessionID != "", args.TaskID, input.AuthorName))
 }
 
@@ -3645,6 +3699,8 @@ var actThreadSteer = defineAction("thread.steer", ownTaskRef[threadSteerArgs], f
 		Scope:               models.ThreadInputScopeTask,
 		ProjectID:           task.ProjectID,
 		TaskID:              taskID,
+		AgentConfigID:       active.AgentConfigID,
+		Source:              models.TaskOriginWeb,
 		RunExecutionID:      active.ID,
 		InputMode:           models.ThreadInputModeSteering,
 		InputStatus:         models.ThreadInputPending,
@@ -3668,8 +3724,12 @@ var actThreadSteer = defineAction("thread.steer", ownTaskRef[threadSteerArgs], f
 		return nil, echo.NewHTTPError(http.StatusInternalServerError, "failed to save steering input")
 	}
 	if h.broadcaster != nil {
+		kind := events.TaskThreadInputSteered
+		if input.InputMode == models.ThreadInputModeQueued {
+			kind = events.TaskThreadInputQueued
+		}
 		h.broadcaster.Publish(events.TaskEvent{
-			Type:           events.TaskThreadInputSteered,
+			Type:           kind,
 			ProjectID:      input.ProjectID,
 			TaskID:         input.TaskID,
 			ExecID:         input.RunExecutionID,

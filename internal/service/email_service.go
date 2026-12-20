@@ -23,6 +23,7 @@ import (
 
 	"github.com/emersion/go-imap"
 	imapclient "github.com/emersion/go-imap/client"
+	_ "github.com/emersion/go-message/charset" // registers decoders for common non-UTF-8 charsets
 	messagemail "github.com/emersion/go-message/mail"
 	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/chatcontrol"
@@ -1066,7 +1067,7 @@ func fetchEmailMessages(client emailIMAPClient, uids []uint32, skipAttachments b
 func fetchEmailMessagesWithParser(client emailIMAPClient, uids []uint32, skipAttachments bool, parseFn func(*imap.Message, *imap.BodySectionName, bool) (EmailInboundMessage, error)) ([]fetchedEmailMessage, error) {
 	uidset := new(imap.SeqSet)
 	uidset.AddNum(uids...)
-	section := &imap.BodySectionName{}
+	section := &imap.BodySectionName{Peek: true}
 	items := []imap.FetchItem{imap.FetchEnvelope, imap.FetchUid, section.FetchItem()}
 	ch := make(chan *imap.Message, len(uids))
 	if err := client.UidFetch(uidset, items, ch); err != nil {
@@ -1118,25 +1119,26 @@ func parseIMAPMessage(msg *imap.Message, section *imap.BodySectionName, skipAtta
 	body := msg.GetBody(section)
 	if body != nil {
 		mr, err := messagemail.CreateReader(body)
-		if err == nil {
-			h := mr.Header
-			if from, err := h.AddressList("From"); err == nil && len(from) > 0 {
-				inbound.FromName = from[0].Name
-				inbound.FromAddress = persistence.NormalizeEmailAddress(from[0].Address)
-			}
-			if subj, err := h.Subject(); err == nil && subj != "" {
-				inbound.Subject = subj
-			}
-			inbound.MessageID = firstNonEmpty(h.Get("Message-ID"), inbound.MessageID)
-			inbound.References = firstNonEmpty(h.Get("References"), inbound.References)
-			inbound.InReplyTo = firstNonEmpty(h.Get("In-Reply-To"), inbound.InReplyTo)
-			inbound.AutoSubmitted = h.Get("Auto-Submitted")
-			inbound.Precedence = h.Get("Precedence")
-			inbound.ListUnsub = h.Get("List-Unsubscribe")
-			inbound.Body, inbound.Attachments = readEmailParts(mr, skipAttachments)
-		} else {
-			raw, _ := io.ReadAll(body)
-			inbound.Body = string(raw)
+		if err != nil {
+			return inbound, fmt.Errorf("create email reader: %w", err)
+		}
+		h := mr.Header
+		if from, err := h.AddressList("From"); err == nil && len(from) > 0 {
+			inbound.FromName = from[0].Name
+			inbound.FromAddress = persistence.NormalizeEmailAddress(from[0].Address)
+		}
+		if subj, err := h.Subject(); err == nil && subj != "" {
+			inbound.Subject = subj
+		}
+		inbound.MessageID = firstNonEmpty(h.Get("Message-ID"), inbound.MessageID)
+		inbound.References = firstNonEmpty(h.Get("References"), inbound.References)
+		inbound.InReplyTo = firstNonEmpty(h.Get("In-Reply-To"), inbound.InReplyTo)
+		inbound.AutoSubmitted = h.Get("Auto-Submitted")
+		inbound.Precedence = h.Get("Precedence")
+		inbound.ListUnsub = h.Get("List-Unsubscribe")
+		inbound.Body, inbound.Attachments, err = readEmailPartsWithError(mr, skipAttachments)
+		if err != nil {
+			return inbound, fmt.Errorf("read email parts: %w", err)
 		}
 	}
 	if inbound.FromAddress == "" {
@@ -1152,6 +1154,15 @@ func parseIMAPMessage(msg *imap.Message, section *imap.BodySectionName, skipAtta
 // also treated as attachments. When skipAttachments is true, attachment parts
 // are read past and discarded so behavior matches the legacy text-only path.
 func readEmailParts(mr *messagemail.Reader, skipAttachments bool) (string, []EmailInboundAttachment) {
+	body, attachments, _ := readEmailPartsWithError(mr, skipAttachments)
+	return body, attachments
+}
+
+// readEmailPartsWithError is readEmailParts, but returns an error when MIME
+// traversal fails before the end of the message (for example an unknown
+// charset). Partial results are discarded so a broken message is never treated
+// as an intentionally empty, handled email.
+func readEmailPartsWithError(mr *messagemail.Reader, skipAttachments bool) (string, []EmailInboundAttachment, error) {
 	var plain string
 	var fallback string
 	var attachments []EmailInboundAttachment
@@ -1161,7 +1172,7 @@ func readEmailParts(mr *messagemail.Reader, skipAttachments bool) (string, []Ema
 			break
 		}
 		if err != nil {
-			break
+			return "", nil, err
 		}
 		switch h := part.Header.(type) {
 		case *messagemail.InlineHeader:
@@ -1172,7 +1183,10 @@ func readEmailParts(mr *messagemail.Reader, skipAttachments bool) (string, []Ema
 				_, _ = io.Copy(io.Discard, part.Body)
 				continue
 			}
-			b, _ := io.ReadAll(part.Body)
+			b, err := io.ReadAll(part.Body)
+			if err != nil {
+				return "", nil, err
+			}
 			// Inline parts with a filename (e.g. inline images or text files) are attachments.
 			if fileName != "" {
 				if !skipAttachments && len(attachments) < emailMaxAttachments {
@@ -1194,7 +1208,10 @@ func readEmailParts(mr *messagemail.Reader, skipAttachments bool) (string, []Ema
 			}
 			contentType, _, _ := h.ContentType()
 			fileName := emailPartFilename(h)
-			b, _ := io.ReadAll(part.Body)
+			b, err := io.ReadAll(part.Body)
+			if err != nil {
+				return "", nil, err
+			}
 			attachments = appendEmailAttachment(attachments, fileName, contentType, b)
 		}
 	}
@@ -1202,7 +1219,7 @@ func readEmailParts(mr *messagemail.Reader, skipAttachments bool) (string, []Ema
 	if body == "" {
 		body = strings.TrimSpace(fallback)
 	}
-	return body, attachments
+	return body, attachments, nil
 }
 
 func appendEmailAttachment(attachments []EmailInboundAttachment, fileName, contentType string, data []byte) []EmailInboundAttachment {

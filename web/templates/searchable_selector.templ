@@ -354,7 +354,7 @@ templ searchableSelectorScript() {
                     if (!next || !context.root.isConnected) return;
                     var builder = document.querySelector('[data-automation-yaml-builder]');
                     if (builder && builder.hasUnsavedAutomationChanges && builder.hasUnsavedAutomationChanges() &&
-                        !window.confirm('Discard unsaved automation changes and switch automation?')) return;
+                        !await window.openVibelyConfirm('Discard unsaved automation changes and switch automation?')) return;
                     visits.expected = next;
                     context.save();
                     await window.openVibelyNavigate(context.destination(next));
@@ -387,9 +387,17 @@ templ searchableSelectorScript() {
                 if (event.defaultPrevented || event.isComposing || event.repeat || event.altKey || event.code !== 'KeyK') return;
                 var command = apple ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
                 if (!command) return;
-                var button = event.shiftKey ? document.getElementById('project-selector-trigger') : Array.from(document.querySelectorAll('[data-breadcrumb-selector-button]')).find(function(el) { return el.getClientRects().length > 0; });
+                var activeDialog = document.querySelector('dialog[open]');
+                var button;
+                if (event.shiftKey) {
+                    button = document.getElementById('project-selector-trigger');
+                } else {
+                    var scope = rootFor(activeDialog) || event.target.closest?.('[data-task-workspace-root]') ||
+                        window.openVibelyTaskWorkspaces?.current()?.root || document;
+                    button = Array.from(scope.querySelectorAll('[data-breadcrumb-selector-button]')).find(function(el) { return el.getClientRects().length > 0; });
+                }
                 if (!button || button.disabled || !button.getClientRects().length) return;
-                var root = rootFor(button), state = nodes(root), activeDialog = document.querySelector('dialog[open]');
+                var root = rootFor(button), state = nodes(root);
                 if (!state.dialog || (activeDialog && activeDialog !== state.dialog)) return;
                 event.preventDefault();
                 root.__selectorKeyboard = true;

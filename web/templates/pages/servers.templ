@@ -194,13 +194,16 @@ templ ServersContent(data ServersPageData) {
 				};
                 var page = field('servers-container');
                 var statusRequest = 0;
-                async function refreshConnectionStatus() {
+                async function refreshConnectionStatus(event) {
                     if (!page.isConnected || field('servers-container') !== page) return;
                     var request = ++statusRequest;
                     try {
-                        var response = await (window.openVibelyJSON || ((_,path,options) => fetch(path,options)))('servers','/servers?connection-status=1', {cache: 'no-store', headers: {'Accept': 'application/json'}});
-                        if (!response.ok) return;
-                        var statuses = await response.json();
+                        var statuses = event?.detail?.statuses;
+                        if (!Array.isArray(statuses)) {
+                            var response = await (window.openVibelyJSON || ((_,path,options) => fetch(path,options)))('servers','/servers?connection-status=1', {cache: 'no-store', headers: {'Accept': 'application/json'}});
+                            if (!response.ok) return;
+                            statuses = await response.json();
+                        }
                         if (request !== statusRequest || !page.isConnected || field('servers-container') !== page) return;
                         statuses.forEach(function(state) {
                             var card = page.querySelector('[data-server-id="' + CSS.escape(state.id) + '"]');

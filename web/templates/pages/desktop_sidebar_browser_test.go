@@ -40,6 +40,8 @@ func TestBrowserFunctional_DesktopSidebarAtNarrowWidths(t *testing.T) {
 			runComposerFocusCDP(t, chrome, server.URL, "narrow-sidebar", func(b *composerFocusCDP) {
 				// The sidebar can render before the scripts that initialize toast helpers.
 				b.waitFor("sidebar and toast helpers ready", `String(document.readyState === 'complete' && !!document.getElementById('sidebar') && typeof window.showToast === 'function' && typeof window.syncToastContainerHost === 'function')`, "true")
+				// The initial /api/system/update response clears the indicator on 204.
+				b.waitFor("initial update check handled", `String(window.openVibelyCanManageUpdates === false)`, "true")
 				b.evaluate(`window.railUpdate = {current_version:'1', distribution:'binary', staged:true, state:'available', release:{metadata:{version:'2'}, apply_supported:true}}; openVibelyHandleSystemUpdateSnapshot(railUpdate); 'ok'`)
 				b.waitFor("update accessible label", `document.getElementById('alerts-nav-link').getAttribute('aria-label')`, "Alerts · Update available")
 				b.evaluate(`document.querySelector('[data-system-update-dismiss]').click(); 'ok'`)
@@ -256,9 +258,10 @@ func TestBrowserFunctional_TaskSelectionDuringNavigation(t *testing.T) {
 			return
 		}
 		if r.URL.Path == "/tasks/sidebar" {
+			// Omit row owners so clicks and shortcuts use full-page HTMX navigation instead of task panes.
 			var tasks []models.Task
 			for _, id := range []string{"previous", "next", "slow", "broken"} {
-				tasks = append(tasks, models.Task{ID: id, Title: id, ProjectID: "default", Category: models.CategoryCompleted, Status: models.StatusCompleted})
+				tasks = append(tasks, models.Task{ID: id, Title: id, Category: models.CategoryCompleted, Status: models.StatusCompleted})
 			}
 			if err := layout.TaskListPanelContent(models.AllProjectsID, layout.TaskListGroups(tasks)).Render(r.Context(), w); err != nil {
 				t.Error(err)

@@ -23,6 +23,14 @@ func TestBrowserFunctional_TaskWorkspacePanes(t *testing.T) {
 		if static.ServeAsset(w, r) {
 			return
 		}
+		if r.URL.Path == "/tasks/right/thread" {
+			task := &models.Task{ID: "right", ProjectID: "project-right", Status: models.StatusCompleted, Category: models.CategoryCompleted}
+			executions := []models.Execution{{ID: "right", TaskID: "right", Status: models.ExecCompleted, PromptSent: "Prompt", Output: "Updated answer"}}
+			if err := components.TaskThreadSocketView(task, executions, nil, nil, nil, false, 30, map[string]bool{}).Render(components.WithTaskPane(r.Context()), w); err != nil {
+				t.Error(err)
+			}
+			return
+		}
 		if r.URL.Path == "/chat/input-requests" {
 			id := r.URL.Query().Get("execution_id")
 			project := r.URL.Query().Get("project_id")
@@ -75,6 +83,41 @@ func TestBrowserFunctional_TaskWorkspacePanes(t *testing.T) {
 		}
 	}))
 	defer server.Close()
+	t.Run("breadcrumb shortcut follows focus", func(t *testing.T) {
+		runComposerFocusCDP(t, chrome, server.URL, "pane-shortcuts", func(b *composerFocusCDP) {
+			b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1800, "height": 1000, "deviceScaleFactor": 1, "mobile": false}, nil)
+			b.waitFor("pane host loaded", `String(!!window.openVibelyTaskPaneHost && !!document.getElementById('pane-host'))`, "true")
+			b.evaluate(`openVibelyTaskPaneHost.create(document.getElementById('pane-host')).show({kind:'split', tasks:[{task_id:'left',project_id:'project-left'},{task_id:'right',project_id:'project-right'}]});
+window.pane=id=>document.querySelector('[data-task-workspace-root][data-task-id="'+id+'"]');
+window.trigger=id=>pane(id).querySelector('[data-breadcrumb-selector-button]');
+window.togglePicker=()=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{
+ key:'k',code:'KeyK',bubbles:true,cancelable:true,...(/Mac|iPhone|iPad/.test(navigator.platform)?{metaKey:true}:{ctrlKey:true})
+}));'mount'`)
+			b.waitFor("both triggers visible", `String(['left','right'].every(id=>pane(id) && trigger(id).getClientRects().length))`, "true")
+			for _, id := range []string{"right", "left"} {
+				b.evaluate(`window.targetID='` + id + `';window.composer=taskPaneElement(pane(targetID),'task-message-input');
+composer.focus();'focus'`)
+				b.waitFor(id+" composer focused", `String(document.activeElement===composer)`, "true")
+				b.evaluate(`togglePicker();'open'`)
+				if got := b.evaluate(`document.activeElement.closest('[data-task-workspace-root]')?.dataset.taskId`); got != id {
+					t.Fatalf("shortcut from %s focused %s", id, got)
+				}
+				b.waitFor(id+" search focused alone", `String(document.querySelectorAll('dialog[open]').length===1 && document.activeElement===pane(targetID).querySelector('dialog[open] [data-searchable-selector-search]'))`, "true")
+				b.waitFor(id+" search request", `String(performance.getEntriesByType('resource').some(entry=>{
+ const url=new URL(entry.name);return url.pathname==='/breadcrumb-selectors/tasks' && url.searchParams.get('current_id')===targetID;
+}))`, "true")
+				b.evaluate(`togglePicker();'close'`)
+				const closed = `String(!document.querySelector('dialog[open]') && document.activeElement===trigger(targetID))`
+				b.waitFor(id+" trigger regains focus", closed, "true")
+				b.evaluate(`trigger(targetID).click();'click'`)
+				b.waitFor(id+" click opens picker", `String(!!pane(targetID).querySelector('dialog[open]'))`, "true")
+				b.evaluate(`togglePicker();'close'`)
+				b.waitFor(id+" shortcut closes clicked picker", closed, "true")
+			}
+			b.evaluate(`window.other=document.body.appendChild(document.createElement('dialog'));other.showModal();togglePicker();'modal'`)
+			b.waitFor("unrelated modal stays open", `String(other.open && document.querySelectorAll('dialog[open]').length===1)`, "true")
+		})
+	})
 	t.Run("questions follow pane ownership", func(t *testing.T) {
 		runComposerFocusCDP(t, chrome, server.URL+"/?project_id=sidebar", "pane-questions", func(b *composerFocusCDP) {
 			b.waitFor("host ready", `String(!!window.openVibelyTaskPaneHost && !!window.openVibelyLive && !!document.getElementById('pane-host'))`, "true")
@@ -135,6 +178,56 @@ host.show(pair);'mount'`)
 			b.waitFor("neither pane reinstalls a polling timer", `String(document.querySelectorAll('[data-task-thread-view][hx-trigger*="every"],[data-workspace-role="task-detail-metrics"][hx-trigger*="every"]').length)`, "0")
 		})
 	})
+	t.Run("incomplete pane retries once and damaged pane rebuilds", func(t *testing.T) {
+		runComposerFocusCDP(t, chrome, server.URL, "pane-incomplete", func(b *composerFocusCDP) {
+			b.waitFor("pane host", `String(!!window.openVibelyTaskPaneHost && !!document.getElementById('pane-host'))`, "true")
+			b.evaluate(`window.host=openVibelyTaskPaneHost.create(document.getElementById('pane-host'));
+window.showPane=id=>host.show({tasks:[{task_id:id,project_id:'project-'+id}]});
+window.requests={left:0,right:0};const realFetch=window.fetch;
+window.fetch=async (url,opts)=>{
+ const result=await realFetch(url,opts), u=new URL(url,location.href);
+ if(!u.searchParams.has('task_pane')) return result;
+ const id=u.pathname.split('/').pop();
+ if(++requests[id]>(id==='left'?1:2)) return result;
+ // Finish the real download before the automatic retry aborts its request.
+ const html=await result.text();
+ if(id==='right' && requests[id]===1) return new Response('');
+ const cut=id==='left'?html.indexOf('</textarea>',html.indexOf('name="message"'))+11:html.indexOf('data-task-thread-view');
+ return new Response(html.slice(0,cut));
+};showPane('left');'started'`)
+			b.waitFor("automatic recovery", `String(requests.left===2 && !!document.querySelector('[data-task-pane-slot=left] form:has(textarea[name=message]) button[type=submit]'))`, "true")
+			b.evaluate(`showPane('right');'started'`)
+			b.waitFor("bounded retry", `String(requests.right===2 && !!document.querySelector('[data-task-pane-slot=right] [role=alert]'))`, "true")
+			b.click(`[data-task-pane-slot=right] button`)
+			b.waitFor("manual retry", `String(requests.right===3 && !!document.querySelector('[data-task-pane-slot=right] textarea[name=message]'))`, "true")
+			b.evaluate(`document.querySelector('[data-task-pane-slot=left] textarea[name=message]').remove();showPane('left');'return'`)
+			b.waitFor("restored editor after background refresh", `String(!!document.querySelector('[data-task-pane-slot=left]:not([aria-busy]) textarea[name=message]')?.offsetWidth)`, "true")
+		})
+	})
+	t.Run("late thread snapshot while workspace parked", func(t *testing.T) {
+		runComposerFocusCDP(t, chrome, server.URL, "pane-parked", func(b *composerFocusCDP) {
+			b.waitFor("pane host", `String(!!window.openVibelyTaskPaneHost && !!document.getElementById('pane-host'))`, "true")
+			b.evaluate(`window.connections={};openVibelyLive.live=(project,id,handlers)=>{connections[id]=handlers;return {close(){delete connections[id]}}};
+window.host=openVibelyTaskPaneHost.create(document.getElementById('pane-host'));
+window.pair={tasks:[{task_id:'left',project_id:'project-left'},{task_id:'right',project_id:'project-right'}]};host.show(pair);'mount'`)
+			b.waitFor("both panes", `String(!!connections.left && !!connections.right)`, "true")
+			b.evaluate(`window.rightView=()=>document.querySelector('[data-task-pane-slot=right] [data-task-thread-view]');
+window.editor=rightView().querySelector('textarea[name=message]');editor.value='keep my draft';
+window.replies=[];openVibelyLive.taskSnapshot=(view,mode)=>mode==='thread'?new Promise(resolve=>replies.push(resolve)):new Promise(()=>{});
+connections.right.onopen();'start'`)
+			b.waitFor("pending snapshot", `String(replies.length)`, "1")
+			b.evaluateAwait(`(async()=>{const view=rightView(), res=await fetch('/tasks/right/thread');window.snapshotHTML=await res.text();
+host.suspend();window.parked=parkThreadContent(document.getElementById('pane-host'));replies.shift()({html:snapshotHTML});await view._threadRequest;
+parked.restore();host.show(pair);return 'restored'})()`)
+			if got := b.evaluate(`String(editor.isConnected && rightView().contains(editor) && editor.value==='keep my draft')`); got != "true" {
+				t.Fatal("late snapshot removed the retained editor")
+			}
+			b.evaluate(`connections.right.onopen();'connected'`)
+			b.waitFor("fresh snapshot", `String(replies.length)`, "1")
+			b.evaluate(`replies.shift()({html:snapshotHTML});'answered'`)
+			b.waitFor("new answer with original editor", `String(rightView().innerText.includes('Updated answer') && rightView().contains(editor) && editor.value==='keep my draft')`, "true")
+		})
+	})
 	t.Run("connection isolation", func(t *testing.T) {
 		runComposerFocusCDP(t, chrome, server.URL, "task-pane-connections", func(b *composerFocusCDP) {
 			b.waitFor("pane host loaded", `String(!!window.openVibelyTaskPaneHost && !!document.getElementById('pane-host'))`, "true")
@@ -162,6 +255,8 @@ refreshes.clear();connections.right.onopen();'resume right'`)
 		// Hold the initially selected pane's HTTP response while the other pane
 		// becomes interactive. Completing the request must respect later intent.
 		for _, action := range []string{"unchanged", "composer", "toggle"} {
+			// Each delayed-load case needs a cold pane, even after the prior host was destroyed.
+			b.evaluate(`openVibelyThreadCache.pages.clear();'cold'`)
 			b.evaluate(`localStorage.removeItem('task-inspector-open-left');localStorage.removeItem('task-inspector-open-right');window.originalFetch=window.fetch;window.leftResponseReady=false;window.leftGate=new Promise(resolve=>window.releaseLeft=resolve);window.fetch=async function(input,options){const response=await originalFetch(input,options);if(new URL(input,location.href).pathname==='/tasks/left'){leftResponseReady=true;await leftGate;}return response;};window.loadingHost=openVibelyTaskPaneHost.create(document.getElementById('pane-host'));loadingHost.show({id:'delayed-pair',tasks:[{task_id:'left',project_id:'project-left'},{task_id:'right',project_id:'project-right'}],focused_task_id:'left'},{left:'details',right:'chat'});
 window.initialToggleTop=sharedToggle().getBoundingClientRect().top;
 window.initialDividerOpacity=getComputedStyle(document.querySelector('[data-task-split-divider]'),'::after').opacity;'loading'`)
@@ -253,6 +348,11 @@ right.querySelector('[data-task-change-activity]').hidden=false;'show right summ
 		b.evaluate(`window.originalLeft=left;window.splitHandle=document.querySelector('[data-task-split-divider]');
 splitHandle.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft'}));
 host.show({tasks:[pair.tasks[1]]});window.singleWithoutDivider=!splitHandle.isConnected;host.show(pair);'restored'`)
+		b.waitFor("split divider uses crisp 1px core and 6px faded halo", `(() => {
+			const line = getComputedStyle(splitHandle, '::after');
+			const halo = getComputedStyle(splitHandle, '::before');
+			return String(line.width === '1px' && halo.width === '6px' && line.maskImage.includes('18%') && line.maskImage.includes('82%') && halo.maskImage === line.maskImage);
+		})()`, "true")
 		b.waitFor("only the pair restores its resized divider", `String(singleWithoutDivider && splitHandle.isConnected && splitHandle.getAttribute('aria-valuenow')==='45' && left.offsetWidth<right.offsetWidth)`, "true")
 		b.evaluate(`splitHandle.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));'reset split'`)
 		b.waitFor("selection restores the mounted draft without reloading", `String(document.querySelector('[data-task-pane][data-task-id=left]')===originalLeft && control(left,'task-message-input').value==='left draft')`, "true")
@@ -321,7 +421,9 @@ host.show({tasks:[pair.tasks[1]]});window.singleWithoutDivider=!splitHandle.isCo
 		b.evaluate(`host.show({tasks:[{task_id:'wrong',project_id:'project-wrong'}]});'wrong owner'`)
 		b.waitFor("owner mismatch never executes another task's runtime", `String(!!document.querySelector('[data-task-pane-slot=wrong] [role=alert]') && !document.getElementById('task-thread-runtime-wrong') && !document.querySelector('[data-task-pane][data-task-id=wrong]'))`, "true")
 		b.evaluate(`host.show({tasks:[pair.tasks[1]]});host.retain(['right']);'closed left'`)
-		b.waitFor("closing left releases only its runtime", `String(!left.isConnected && !window.openVibelyTaskWorkspaces.get(left) && !!window.openVibelyTaskWorkspaces.get(right) && !!document.getElementById('task-thread-runtime-right')?._transcript && control(right,'task-message-input').value==='right draft')`, "true")
+		b.waitFor("closing left parks its workspace", `String(!!left.closest('[data-retained-thread]') && !!window.openVibelyTaskWorkspaces.get(left))`, "true")
+		b.evaluate(`host.clearInactive();'evict unpinned panes'`)
+		b.waitFor("evicting left releases only its runtime", `String(!left.isConnected && !window.openVibelyTaskWorkspaces.get(left) && !!window.openVibelyTaskWorkspaces.get(right) && !!document.getElementById('task-thread-runtime-right')?._transcript && control(right,'task-message-input').value==='right draft')`, "true")
 		b.evaluate(`htmx.swap(document.getElementById('main-content'),'<p>Another page</p>',{swapStyle:'innerHTML',settleDelay:0});'navigated'`)
 		b.waitFor("navigation releases both controllers", `String(!window.openVibelyTaskWorkspaces.get(right) && !document.querySelector('[data-task-pane]'))`, "true")
 		b.reload()

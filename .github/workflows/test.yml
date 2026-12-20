@@ -204,7 +204,7 @@ jobs:
       - name: Run page functional browser tests
         # This is the aggregate budget for all sequential browser fixtures;
         # individual browser sessions and condition waits remain bounded.
-        run: go test ./web/templates/pages -run '^TestBrowserFunctional_' -count=1 -timeout 40m -v
+        run: go test ./web/templates/pages -run '^TestBrowserFunctional_' -count=1 -timeout 60m -v
 
       - name: Compile and test the Linux GTK3 desktop path
         run: go test -tags gtk3 ./cmd/desktop -count=1 -timeout 120s
@@ -329,11 +329,11 @@ jobs:
           OPENVIBELY_RUN_NATIVE_UI: "1"
         run: go test -tags=openvibely_native_ui ./web/templates/pages -run '^TestNativeWebKitStorageIsolation$' -count=1 -timeout=120s
 
-      - name: Test native macOS desktop authentication
+      - name: Test native macOS desktop authentication and zoom
         if: runner.os == 'macOS'
         env:
           OPENVIBELY_RUN_NATIVE_UI: "1"
-        run: go test -tags=openvibely_native_ui ./cmd/desktop -run '^TestDesktopAuthenticationInNativeWebView$' -count=1 -timeout=120s
+        run: go test -tags=openvibely_native_ui ./cmd/desktop -run '^TestDesktop(Authentication|CommandMinus)InNativeWebView$' -count=1 -timeout=120s
 
       - name: Test remote video thumbnail generation on Windows
         if: runner.os == 'Windows'
@@ -442,14 +442,14 @@ jobs:
               echo "### Job: $job_name"
               if curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
                 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/jobs/$job_id/logs" -o job.log; then
-                python3 scripts/ci-failure-summary.py 100000 < job.log || tail -n 150 job.log
+                python3 scripts/ci-failure-summary.py 900000 < job.log || tail -n 150 job.log
               else
                 echo "(could not fetch log for job $job_id)"
               fi
               echo
             } >> failures.txt
           done < failed-jobs.tsv
-          head -c 450000 failures.txt > failures.trimmed.txt
+          head -c 900000 failures.txt > failures.trimmed.txt
 
           jq -nc \
             --rawfile failures failures.trimmed.txt \

@@ -19,13 +19,7 @@ import (
 )
 
 // A task owns its choices. A manual save also seeds this user’s future tasks.
-type changesActionPreferences struct {
-	Mode        string `json:"mode"`
-	Repository  string `json:"repository"`
-	Branch      string `json:"branch"`
-	LocalBranch string `json:"local_branch"`
-	Method      string `json:"method"`
-}
+type changesActionPreferences = events.GitPreferences
 type changesRepositoryChoice struct {
 	URL           string `json:"url"`
 	Name          string `json:"name"`
@@ -79,7 +73,7 @@ func (h *Handler) changesTaskProject(ctx context.Context, taskID string) (*model
 	return task, project, err
 }
 func localChangesBranches(ctx context.Context, path string) ([]string, error) {
-	output, err := exec.CommandContext(ctx, "git", "-C", path, "for-each-ref", "--format=%(refname:short)", "refs/heads/").Output()
+	output, err := exec.CommandContext(ctx, "git", "-C", path, "for-each-ref", "--format=%(refname:strip=2)", "refs/heads/").Output()
 	if err != nil {
 		return nil, fmt.Errorf("listing local branches: %w", err)
 	}
@@ -266,7 +260,7 @@ var actChangesSettings = defineAction("changes.settings.save", func(h *Handler, 
 	if err != nil {
 		return struct{}{}, err
 	}
-	// Only relay an opaque picker identifier. It is never stored with preferences.
+	// Validate the opaque picker identifier. It is never stored with preferences.
 	if a.PickerID != "" {
 		if _, err := hex.DecodeString(a.PickerID); len(a.PickerID) != 32 || err != nil {
 			return struct{}{}, statusErr(http.StatusBadRequest, "Invalid Git picker ID")
@@ -284,7 +278,14 @@ var actChangesSettings = defineAction("changes.settings.save", func(h *Handler, 
 		persistence.RememberedGitActionKey(ctx, project.ID): string(data),
 	})
 	if err == nil && h.broadcaster != nil {
-		h.broadcaster.Publish(events.TaskEvent{Type: events.GitActionChanged, ProjectID: project.ID, TaskID: a.TaskID, GitPickerID: a.PickerID})
+		// Only the active destination was validated. Leave inactive selections private.
+		prefs := a.Prefs
+		if prefs.Mode == "local" {
+			prefs.Repository, prefs.Branch = "", ""
+		} else {
+			prefs.LocalBranch = ""
+		}
+		h.broadcaster.Publish(events.TaskEvent{Type: events.GitActionChanged, ProjectID: project.ID, TaskID: a.TaskID, GitPickerID: a.PickerID, GitPreferences: &prefs})
 	}
 	return struct{}{}, err
 })
@@ -366,7 +367,7 @@ func (h *Handler) selectChangesLocalTarget(ctx context.Context, task *models.Tas
 	if task.Status == models.StatusRunning || task.MergeStatus == models.MergeStatusConflict {
 		return fmt.Errorf("task cannot select a merge target while running or resolving conflicts")
 	}
-	if target == task.WorktreeBranch {
+	if models.IsSelfTarget(task.WorktreeBranch, target) {
 		return fmt.Errorf("target cannot be the task branch")
 	}
 	prefs := changesActionPreferences{Mode: "local", Method: "merge", LocalBranch: target}

@@ -131,8 +131,8 @@ func testTaskPagedCachedNavigation(t *testing.T, mode string, modes ...string) {
   await until(()=>{const m=messages();return m && m.dataset.transcriptHydrating!=='true' && m.dataset.earlierAnchorRestoring!=='true' && !window._chatContentRenderActive && !window._chatContentRenderQueue?.length && !Array.from(m.querySelectorAll('[data-chat-virtual-owner]')).some(o=>o._renderingRevision||o._scheduledChatRender||o._activeScheduledChatRender)},label);
  }
  const errors=window._pagedStartupErrors;
- const messages=()=>document.getElementById('task-thread-messages');
- const view=()=>document.getElementById('task-thread-view');
+ const view=()=>document.querySelector('#main-content #task-thread-view, #main-content [data-task-pane-slot]:not([hidden]) [data-task-thread-view]');
+ const messages=()=>view()?.querySelector('[data-thread-role=task-thread-messages]');
  function debug(){const m=messages();return JSON.stringify({errors,url:location.href,readyState:document.readyState,htmx:typeof window.htmx,htmxTrigger:typeof window.htmx?.trigger,view:!!view(),messages:!!m,virtualizer:typeof window.renderVisibleChatRows,queue:window._chatContentRenderQueue?.length,active:window._chatContentRenderActive,top:m?.scrollTop,height:m?.scrollHeight,viewport:m?.clientHeight,hydrating:m?.dataset.transcriptHydrating,owners:Array.from(m?.querySelectorAll('[data-chat-virtual-owner]')||[],o=>({rows:o._chatVirtualRows?.length,text:o.textContent.length,revision:!!o._renderedRevision,rendering:!!o._renderingRevision,scheduled:!!o._scheduledChatRender,active:!!o._activeScheduledChatRender,raw:!!o.getAttribute('data-raw-content'),class:o.className,rect:[o.getBoundingClientRect().top,o.getBoundingClientRect().height],ready:o._chatVirtualRows?.filter(r=>r.ready).length}))})}
  function visible(){const m=messages();if(!m||getComputedStyle(m).visibility!=='visible')return false;const b=m.getBoundingClientRect();return Array.from(m.querySelectorAll('.chat-markdown,.stream-tool,details.stream-thinking,.stream-activity-summary')).some(el=>{const r=el.getBoundingClientRect();return el.textContent.trim()&&r.height>0&&r.bottom>b.top&&r.top<b.bottom})}
  (async()=>{
@@ -226,7 +226,7 @@ func testTaskPagedCachedNavigation(t *testing.T, mode string, modes ...string) {
    const older=pairs.slice(0,-5).flatMap(pair=>window.captureChatVirtualData(pair));
    const latest=pairs.slice(-5).flatMap(pair=>window.captureChatVirtualData(pair));
    if(bounded && (!older.length||!latest.length))throw Error('Missing parsed history fixture');
-   await openVibelyNavigate(%q);await until(()=>view()?.dataset.taskId===%q,'other task');
+   await openVibelyNavigateProject(%q);await until(()=>view()?.dataset.taskId===%q,'other task');
    if(bounded){
     if(older.some(data=>window.findCachedChatVirtualData(data.key,data.source)))throw Error('Older row models survived in cache');
     if(!latest.every(data=>window.findCachedChatVirtualData(data.key,data.source)))throw Error('Latest row models missing from cache');
@@ -234,7 +234,7 @@ func testTaskPagedCachedNavigation(t *testing.T, mode string, modes ...string) {
    let previewCount=null,previewCursorValid=false;
    const preview=event=>{if(event.detail._ovCachedPreview){const t=document.createElement('template');t.innerHTML=event.detail.serverResponse;previewCount=t.content.querySelectorAll('[data-execution-pair]').length;const loader=t.content.querySelector('[data-earlier-loader]'),first=t.content.querySelector('[data-execution-pair]');previewCursorValid=!!loader && new URL(loader.getAttribute('hx-get'),location.href).searchParams.get('before')===first?.dataset.execId && loader.dataset.loading!=='true'}};
    document.addEventListener('htmx:beforeSwap',preview,true);
-   await openVibelyNavigate(%q);await until(()=>view()?.dataset.taskId===%q,'return task');
+   await openVibelyNavigateProject(%q);await until(()=>view()?.dataset.taskId===%q,'return task');
    document.removeEventListener('htmx:beforeSwap',preview,true);
    if(bounded && !previewCursorValid)throw Error('Cached preview cannot reload earlier history');
    if(bounded && previewCount!==5)throw Error('Expected five cached executions, got '+previewCount);

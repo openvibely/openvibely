@@ -11,6 +11,7 @@ import (
 	"github.com/a-h/templ"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/templates/components"
+	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
 func TestBrowserFunctional_AutomationBreadcrumbShortcuts(t *testing.T) {
@@ -42,6 +43,7 @@ func TestBrowserFunctional_AutomationBreadcrumbShortcuts(t *testing.T) {
 				if mode == "edit" {
 					c = automationEditableBreadcrumb("p", id, id)
 				}
+				_ = layout.ConfirmationDialog().Render(r.Context(), w)
 				_ = c.Render(r.Context(), w)
 				fmt.Fprint(w, `<textarea id="editor"></textarea></body></html>`)
 			}))
@@ -70,14 +72,20 @@ func TestBrowserFunctional_AutomationBreadcrumbShortcuts(t *testing.T) {
 				b.waitFor("menu does not navigate", `location.pathname`, "/automations/a"+suffix)
 				b.evaluate(`menu.remove();document.querySelector('[data-breadcrumb-selector-button]').focus();'ready'`)
 				if mode == "edit" {
-					b.evaluate(`var builder=document.createElement('div');builder.setAttribute('data-automation-yaml-builder','');builder.hasUnsavedAutomationChanges=()=>true;document.body.appendChild(builder);window.confirmCalls=0;window.confirm=()=>{window.confirmCalls++;return false};'ready'`)
+					b.evaluate(`var builder=document.createElement('div');builder.setAttribute('data-automation-yaml-builder','');builder.hasUnsavedAutomationChanges=()=>true;document.body.appendChild(builder);'ready'`)
 					key("Period")
-					b.waitFor("dirty edit asks before leaving", `String(window.confirmCalls)`, "1")
+					b.waitFor("dirty edit asks before leaving", `String(document.getElementById("app_confirm_modal").open)`, "true")
+					b.cancelAppConfirmation()
+					b.waitFor("cancel closes dialog", `String(document.getElementById("app_confirm_modal").open)`, "false")
 					b.waitFor("cancel preserves page", `location.pathname`, "/automations/a"+suffix)
-					b.evaluate(`window.confirm=()=>true;'ready'`)
 				}
 				key("KeyL")
+				if mode == "edit" {
+					b.waitFor("discard dialog", `String(document.getElementById("app_confirm_modal").open)`, "true")
+					b.click(`#app_confirm_modal [data-confirm-accept]`)
+				}
 				b.waitFor("last visited B", `location.pathname`, "/automations/b"+suffix)
+				b.evaluate(`document.querySelector('[data-automation-yaml-builder]')?.remove();'ready'`)
 				key("KeyL")
 				b.waitFor("last visited toggles to A", `location.pathname`, "/automations/a"+suffix)
 				if lists.Load() != 1 {

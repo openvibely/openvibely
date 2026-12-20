@@ -142,13 +142,14 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 					var wide = window.matchMedia('(min-width: 1024px)');
 					function apply() {
 						var prefs = {};
-						try { prefs = { output: localStorage.getItem('openvibely.outputDetail'), surfaces: localStorage.getItem('openvibely.surfaceStyle'), layout: localStorage.getItem('openvibely.layout'), thread: localStorage.getItem('openvibely.threadWidth'), bubbles: localStorage.getItem('openvibely.assistantBubbles'), columns: localStorage.getItem('openvibely.boardColumns'), step: localStorage.getItem('openvibely.surfaceStep'), tabs: localStorage.getItem('openvibely.tabStyle'), meters: localStorage.getItem('openvibely.usageMeterStyle') }; } catch (_) {}
+						try { prefs = { output: localStorage.getItem('openvibely.outputDetail'), surfaces: localStorage.getItem('openvibely.surfaceStyle'), layout: localStorage.getItem('openvibely.layout'), thread: localStorage.getItem('openvibely.threadWidth'), bubbles: localStorage.getItem('openvibely.assistantBubbles'), columns: localStorage.getItem('openvibely.boardColumns'), step: localStorage.getItem('openvibely.surfaceStep'), tabs: localStorage.getItem('openvibely.tabStyle'), chrome: localStorage.getItem('openvibely.chromeStyle'), meters: localStorage.getItem('openvibely.usageMeterStyle') }; } catch (_) {}
 						root.setAttribute('data-output-detail', prefs.output === 'full' ? 'full' : 'compact');
 						root.setAttribute('data-surface-style', prefs.surfaces === 'layered' ? 'layered' : 'default');
 						root.setAttribute('data-layout', prefs.layout === 'unified' ? 'unified' : 'floating');
 						root.setAttribute('data-surface-step', prefs.step === 'on' ? 'on' : 'off');
 						root.setAttribute('data-usage-meter-style', ['logos', 'circle-dots', 'circle-dots-number', 'fill', 'bars'].includes(prefs.meters) ? prefs.meters : 'circle-dots');
 						root.setAttribute('data-tab-style', prefs.tabs === 'attached' ? 'attached' : 'detached');
+						root.setAttribute('data-chrome-style', prefs.chrome === 'new' ? 'new' : 'current');
 						root.setAttribute('data-thread-width', prefs.thread === 'full' ? 'full' : 'focused');
 						root.setAttribute('data-assistant-bubbles', prefs.bubbles === 'on' ? 'on' : 'off');
 						root.setAttribute('data-board-columns', ['filled', 'inset', 'tintstrip'].indexOf(prefs.columns) !== -1 ? prefs.columns : 'tint');
@@ -166,6 +167,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 						step: { key: 'openvibely.surfaceStep', attr: 'data-surface-step', values: ['off', 'on'] },
 						meters: { key: 'openvibely.usageMeterStyle', attr: 'data-usage-meter-style', values: ['circle-dots', 'logos', 'circle-dots-number', 'fill', 'bars'] },
 						tabs: { key: 'openvibely.tabStyle', attr: 'data-tab-style', values: ['detached', 'attached'] },
+						chrome: { key: 'openvibely.chromeStyle', attr: 'data-chrome-style', values: ['current', 'new'] },
 						bubbles: { key: 'openvibely.assistantBubbles', attr: 'data-assistant-bubbles', values: ['off', 'on'] },
 						columns: { key: 'openvibely.boardColumns', attr: 'data-board-columns', values: ['tint', 'filled', 'inset', 'tintstrip'] }
 					};
@@ -623,11 +625,45 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 					import * as runtime from '/wails/runtime.js';
 					window.wails = runtime;
 					window.openVibelyInstallWindowControls && window.openVibelyInstallWindowControls(runtime);
+					// Keep the title bar and icon rail at native size when WebKit zooms out.
+					const macBar = document.querySelector('#desktop-project-titlebar[data-platform="darwin"]');
+					if (macBar && runtime.Window?.GetZoom) {
+						// WebKit includes page zoom in devicePixelRatio. Apply the correction
+						// during resize, before the first frame at the new zoom is painted.
+						let displayScale;
+						const barHeight = () => (document.documentElement.getAttribute?.('data-chrome-style') === 'new' ? 48 : 54);
+						const syncChromeZoom = () => {
+							if (!displayScale) return;
+							const scale = Math.max(1, displayScale / window.devicePixelRatio);
+							const h = barHeight();
+							macBar.style.zoom = scale;
+							document.documentElement.style.setProperty('--chrome-scale', scale);
+							macBar.style.setProperty('--project-titlebar-height', `${h}px`);
+							document.documentElement.style.setProperty('--project-titlebar-height', `${h * scale}px`);
+						};
+						// Recalibrate when the window moves between displays of different densities.
+						const updateDisplayScale = async () => {
+							const ratio = window.devicePixelRatio;
+							matchMedia(`(resolution: ${ratio}dppx)`).addEventListener('change', updateDisplayScale, {once: true});
+							const zoom = await runtime.Window.GetZoom().catch(() => null);
+							if (ratio !== window.devicePixelRatio || !(zoom > 0)) return;
+							displayScale = ratio / zoom;
+							syncChromeZoom();
+						};
+						window.addEventListener('resize', syncChromeZoom);
+						document.addEventListener?.('openvibely:display-change', (e) => {
+							if (e?.detail?.name === 'chrome') syncChromeZoom();
+						});
+						updateDisplayScale();
+					}
 					// Native visibility must not depend on titlebar DOM readiness.
 					if (runtime.Events && runtime.Events.Emit) {
 						const syncNativeTheme = () => runtime.Events.Emit('desktop:controls-theme', {dark: document.documentElement.getAttribute('data-theme') === 'dark'});
 						new MutationObserver(syncNativeTheme).observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});
 						syncNativeTheme();
+						const syncNativeTitlebarHeight = () => runtime.Events.Emit('desktop:titlebar-height', {height: document.documentElement.getAttribute('data-chrome-style') === 'new' ? 48 : 54});
+						new MutationObserver(syncNativeTitlebarHeight).observe(document.documentElement, {attributes: true, attributeFilter: ['data-chrome-style']});
+						syncNativeTitlebarHeight();
 						// WebKit can adjust timeOrigin while a document is alive. Capture
 						// it once: native ordering must not mistake clock drift for navigation.
 						const visibilityPage = performance.timeOrigin;
@@ -1710,15 +1746,18 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 					}
 				/* Compact page navigation, scoped away from dialogs and section headings. */
 				#main-content:has([data-task-pane-group][data-pane-count="2"]),
-				#main-content:has([data-task-pane-preview]),
 				#main-content:has([data-page-header]) { padding-top: 0; }
 				#main-content { padding-bottom: 4px; margin-bottom: 10px; }
 				#main-content .focused-settings { width: 100%; max-width: 760px; margin-inline: auto; padding-block: clamp(24px, 4vh, 56px) 40px; }
 				#main-content .focused-settings > h1, #main-content .focused-settings > .appearance-header h2 { font-size: 18px; font-weight: 500; margin: 0 0 24px; }
 				#main-content .focused-settings > .appearance-header h2 { margin: 0; }
-				[data-task-split-divider] { position:relative; z-index:30; flex:0 0 12px; cursor:col-resize; touch-action:none; user-select:none; outline:none; }
-				[data-task-split-divider]::after { content:""; position:absolute; inset:0 5px; background:currentColor; opacity:0; transition:opacity .12s; pointer-events:none; }
-				[data-task-split-divider]:is(:hover,:focus-visible,[data-resizing])::after { opacity:.3; }
+				[data-task-split-divider] { position:relative; z-index:30; flex:0 0 12px; cursor:col-resize; touch-action:none; user-select:none; outline:none; background:linear-gradient(transparent, var(--shell-divider, oklch(var(--bc) / .08)) 18%, var(--shell-divider, oklch(var(--bc) / .08)) 82%, transparent) center / 1px 100% no-repeat; }
+				[data-task-split-divider]::before { content:""; position:absolute; top:0; bottom:0; left:3px; width:6px; background:linear-gradient(to right, transparent, currentColor 50%, transparent); -webkit-mask-image:var(--task-divider-mask, linear-gradient(transparent, black 18%, black 82%, transparent)); mask-image:var(--task-divider-mask, linear-gradient(transparent, black 18%, black 82%, transparent)); opacity:0; transition:opacity .18s ease; pointer-events:none; }
+				[data-task-split-divider]::after { content:""; position:absolute; top:0; bottom:0; left:5.5px; width:1px; background:currentColor; -webkit-mask-image:var(--task-divider-mask, linear-gradient(transparent, black 18%, black 82%, transparent)); mask-image:var(--task-divider-mask, linear-gradient(transparent, black 18%, black 82%, transparent)); opacity:0; transition:opacity .18s ease; pointer-events:none; }
+				[data-task-split-divider]:hover::before, [data-task-split-divider][data-resizing]::before { opacity:.055; }
+				[data-task-split-divider]:focus-visible::before { opacity:.055; }
+				[data-task-split-divider]:hover::after, [data-task-split-divider][data-resizing]::after { opacity:.18; }
+				[data-task-split-divider]:focus-visible::after { opacity:.18; }
 				.task-pane-loading { height: 100%; }
 				#main-content[data-page-loading], .task-pane-loading { display: flex; align-items: center; justify-content: center; }
 				#main-content[data-page-loading] > * { display: none !important; }
@@ -2824,7 +2863,8 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 					border-radius: 0.2rem;
 				}
 				.stream-thinking .thinking-toggle {
-					width: 16px; height: 16px;
+					width: 14px; height: 14px;
+					flex-shrink: 0;
 					margin-left: 0;
 					transition: transform 0.15s;
 				}
@@ -2842,8 +2882,8 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
                 .stream-activity-body { display: contents; }
                 .stream-activity-body[hidden], .stream-activity-summary[hidden] { display: none !important; }
                 .stream-activity-summary { display: flex; align-items: center; gap: 8px; padding: 6px 0; font-size: .8125rem; color: inherit; opacity: .75; text-align: left; }
-                .tool-disclosure-caret { display: flex; width: 16px; }
-                .tool-disclosure-caret svg { width: 16px; height: 16px; }
+                .tool-disclosure-caret { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; flex-shrink: 0; transition: transform 0.15s; }
+                .tool-disclosure-caret svg { width: 14px; height: 14px; }
                 .stream-activity-summary[aria-expanded="true"] .tool-disclosure-caret { transform: rotate(90deg); }
                 .stream-activity-summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
                 /* --- Tool use --- */
@@ -3093,9 +3133,6 @@ html[data-color-theme="openvibely-dark"] :is(.chat-bubble-user-msg, .chat-bubble
 [data-ov-theme-layer="custom"] [data-breadcrumb-selector] [data-breadcrumb-selector-button]:is(:hover, [data-pointer-over], [aria-expanded="true"]) { background:var(--ov-hover-bg); }
 [data-ov-theme-layer="custom"] .task-change-icon { color:var(--ov-text-muted); }
 
-/* Keep pinned diff headers opaque even when page-local hover rules load later. */
-html[data-ov-theme-layer="custom"] .diff-file-header[data-stuck="1"],
-html[data-ov-theme-layer="custom"] .diff-file-header[data-stuck="1"]:hover { background-color: var(--ov-content-bg) !important; }
 [data-ov-theme-layer="custom"] .file-input { background-color: var(--ov-input-bg); color: var(--ov-text); border-color: var(--ov-input-border); }
 [data-ov-theme-layer="custom"] .file-input::file-selector-button { background-color: var(--ov-button-bg); color: var(--ov-button-fg); border-color: var(--ov-button-bg); }
 [data-ov-theme-layer="custom"] .file-input:hover:not(:disabled)::file-selector-button { background-color: var(--ov-button-hover-bg); color: var(--ov-button-hover-fg); border-color: var(--ov-button-hover-bg); }
@@ -3475,7 +3512,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					--shell-card: oklch(var(--b1));
 					--shell-code: oklch(var(--b2));
 					--shell-row-selected: color-mix(in srgb, oklch(var(--bc)) 10%, transparent);
-					--shell-divider: oklch(var(--bc) / .08);
+					--shell-divider: rgba(166, 173, 187, .12);
 					--task-divider-mask: linear-gradient(transparent, black 18%, black 82%, transparent);
 					--rail-width: 54px;
 					--task-list-width: 300px;
@@ -3484,7 +3521,10 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					--shell-rail-radius: 22px;
 					--shell-tab-radius: 17px;
 				}
-				html[data-shell-frame][data-theme="light"] { --shell-chrome: #F5F5F5; --shell-page: #E8E8E8; }
+				html[data-shell-frame][data-theme="light"] { --shell-chrome: #F5F5F5; --shell-page: #E8E8E8; --shell-divider: rgba(31, 31, 31, .10); }
+				@supports (color: oklch(0 0 0)) {
+					html[data-shell-frame], html[data-shell-frame][data-theme="light"] { --shell-divider: oklch(var(--bc) / .08); }
+				}
 				html[data-shell-frame][data-ov-theme-layer="custom"] { --shell-chrome: var(--ov-shell-chrome, var(--ov-kanban-column-bg)); --shell-page: var(--ov-shell-page, var(--ov-content-bg)); --shell-rail: var(--ov-shell-rail, var(--shell-page)); --shell-card: var(--ov-shell-card, var(--ov-surface)); --shell-code: var(--ov-code-bg); --shell-row-selected: var(--ov-shell-row-selected, color-mix(in srgb, oklch(var(--bc)) 10%, transparent)); --shell-divider: var(--ov-subtle-border); }
 
                 /* Surface treatment is independent of the selected theme's text and accents. */
@@ -3508,10 +3548,25 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                 html:root[data-surface-style="layered"] { --shell-chrome: var(--surface-layered-frame); --shell-page: var(--surface-layered-page); --shell-rail: var(--surface-layered-card); --board-card-bg: var(--surface-layered-card); --shell-divider: var(--shell-chrome); }
                 html:root[data-surface-style] { --ov-menu-surface: var(--board-card-bg); }
                 html:root[data-surface-style] #main-content :where(.bg-base-100):where(:not(.chat-input-container):not(.chat-bubble-user-msg):not(.chat-bubble-assistant-msg)) { background-color: var(--board-card-bg) !important; }
-                html:root[data-theme="dark"][data-theme-surfaces][data-surface-style="default"] #main-content :is(.card, .border-base-300):where(:not(:hover):not(:has([data-menu-dropdown]:is([data-menu-open="true"], [data-kanban-menu-open="true"]))):not(:focus-visible):not(.border-primary):not(.task-selected):not(.chat-input-option-btn):not([aria-pressed="true"])) { border-color: var(--ov-surface-default-border, var(--shell-page)) !important; }
-                html:root[data-surface-style="layered"] #main-content .border-base-300:where(:not(:hover):not(:has([data-menu-dropdown]:is([data-menu-open="true"], [data-kanban-menu-open="true"]))):not(:focus-visible):not(.border-primary)) { border-color: var(--ov-surface-layered-border, var(--shell-chrome)) !important; }
+                /* Passive surfaces retain their border on hover. Only explicit card
+                   interactions opt into hover/menu-open borders; focus and selection
+                   keep their own indicators. */
+                html:root[data-theme="dark"][data-theme-surfaces][data-surface-style="default"] #main-content :is(.card, .border-base-300):where(:not(:is([class~="hover:border-primary"], [class~="hover:border-primary/40"], [data-search-card].cursor-pointer):is(:hover, :has([data-menu-dropdown]:is([data-menu-open="true"], [data-kanban-menu-open="true"])))):not(:focus-visible):not(.border-primary):not(.task-selected):not(.chat-input-option-btn):not([aria-pressed="true"])) { border-color: var(--ov-surface-default-border, var(--shell-page)) !important; }
+                html:root[data-surface-style="layered"] #main-content .border-base-300:where(:not(:is([class~="hover:border-primary"], [class~="hover:border-primary/40"], [data-search-card].cursor-pointer):is(:hover, :has([data-menu-dropdown]:is([data-menu-open="true"], [data-kanban-menu-open="true"])))):not(:focus-visible):not(.border-primary)) { border-color: var(--ov-surface-layered-border, var(--shell-chrome)) !important; }
+                /* Task searches are not cards; match the stable card search surface. */
+                [data-theme="light"]:not([data-ov-theme-layer="custom"]) .kanban-search[data-open="true"] { border-color: var(--ov-l-border); }
+                html:root[data-surface-style] :is(#main-content, #task-list-panel) .kanban-search[data-open="true"] { background-color: var(--board-card-bg); }
+                html:root[data-theme="dark"][data-theme-surfaces][data-surface-style="default"] :is(#main-content, #task-list-panel) .kanban-search[data-open="true"] { border-color: var(--ov-surface-default-border, var(--shell-page)) !important; }
+                html:root[data-surface-style="layered"] :is(#main-content, #task-list-panel) .kanban-search[data-open="true"] { border-color: var(--ov-surface-layered-border, var(--shell-chrome)) !important; }
+                /* Keep diff headers opaque and distinct, including while pinned. */
+                html:root[data-surface-style] #main-content .diff-file-header { background-color: var(--board-card-bg) !important; }
+                html:root[data-surface-style] #main-content .diff-file-header:hover { background-color: color-mix(in srgb, var(--board-card-bg) 95%, var(--ov-text, oklch(var(--bc)))) !important; }
                 html:root[data-surface-style] #main-content { background-color: var(--shell-page) !important; }
 				html[data-shell-frame] body { background-color: var(--shell-chrome) !important; }
+				/* Reserve the scaled rail while the browser is still parsing the page content. */
+				html[data-shell-frame] body > .drawer {
+					grid-template-columns: calc(var(--rail-width) * var(--chrome-scale, 1)) minmax(0, 1fr);
+				}
 				html[data-shell-frame] body > .drawer > .drawer-content {
 					display: flex; flex-direction: row;
 					height: 100%;
@@ -3575,8 +3630,24 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				.task-list-group-label { flex: 1; }
 				.task-list-count { opacity: .8; }
 				.task-list-row { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; margin: 1px 0; border-radius: 8px; text-decoration: none; color: inherit; }
-				.task-list-row:hover { background: oklch(var(--bc) / .06); }
-				.task-list-row[aria-current="page"] { background: var(--shell-row-selected); }
+				.task-list-row:hover, .task-list-row[data-split-hover] { background: var(--ov-shell-row-hover, oklch(var(--bc) / .06)); }
+				.task-list-row[aria-current="page"], .task-list-row[data-split-selected] { background: var(--shell-row-selected); }
+				/* Indigo's page-surface controls share the task-row hover tint. */
+				html[data-color-theme="openvibely-indigo"] :is(
+					#task-list-panel .task-list-group > summary,
+					#task-list-panel .task-list-more,
+					#task-list-panel .task-list-done,
+					#task-list-panel .settings-back,
+					#task-list-panel .changes-explorer .explorer-back,
+					#main-content [data-breadcrumb-selector-button],
+					#main-content .ov-task-option,
+					#main-content .task-chain-edit,
+					#main-content .lifecycle-entry summary,
+					#main-content :is(#tab-lifecycle, [id^="tab-lifecycle--"]) .btn-ghost,
+					#main-content .attachment-gallery-row
+				):hover:not(:disabled):not([aria-disabled="true"]):not(.btn-disabled):not(:where(.card *, .modal *, .chat-input-container *, .chat-bubble-user-msg *, .chat-bubble-assistant-msg *)) {
+					background: var(--ov-shell-row-hover) !important;
+				}
 				.task-list-row > :first-child { flex-shrink: 0; }
 				.task-list-row svg { width: 14px; height: 14px; }
  .task-machine-badge { display: inline-flex; flex-shrink: 0; color: oklch(var(--bc) / .6); }
@@ -3610,15 +3681,29 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				.task-list-hovercard-meta { margin-top: 8px; font-size: 11px; color: oklch(var(--bc) / .5); }
 				.task-list-empty { padding: 16px 10px; font-size: 12px; opacity: .6; }
 				#task-list-divider { display: none; }
+				#task-list-divider:focus { outline: none; }
 				html[data-shell-frame] body > .drawer > .drawer-content { position: relative; }
 				html[data-shell-frame]:not(.task-list-collapsed) #task-list-divider { display: block; position: absolute; left: calc(var(--task-list-width) - 4px); top: 0; bottom: 0; width: 8px; cursor: col-resize; touch-action: none; z-index: 5; }
 				html[data-shell-frame][data-layout="floating"]:not(.task-list-collapsed) #task-list-divider { left: calc(var(--task-list-width) + var(--shell-gap) / 2 - 4px); top: 0; bottom: var(--shell-gap); }
-				#task-list-divider:hover::after, #task-list-divider:focus-visible::after, html.task-list-resizing #task-list-divider::after { content: ""; position: absolute; left: 3px; top: 0; bottom: 0; width: 2px; background: oklch(var(--bc) / .28); mask-image: var(--task-divider-mask); }
+				#task-list-divider::before { content: ""; position: absolute; left: 1px; top: 0; bottom: 0; width: 6px; background: linear-gradient(to right, transparent, currentColor 50%, transparent); -webkit-mask-image: var(--task-divider-mask); mask-image: var(--task-divider-mask); opacity: 0; transition: opacity .18s ease; pointer-events: none; }
+				#task-list-divider::after { content: ""; position: absolute; left: 3.5px; top: 0; bottom: 0; width: 1px; background: currentColor; -webkit-mask-image: var(--task-divider-mask); mask-image: var(--task-divider-mask); opacity: 0; transition: opacity .18s ease; pointer-events: none; }
+				#task-list-divider:hover::before, html.task-list-resizing #task-list-divider::before { opacity: .055; }
+				#task-list-divider:focus-visible::before { opacity: .055; }
+				#task-list-divider:hover::after, html.task-list-resizing #task-list-divider::after { opacity: .18; }
+				#task-list-divider:focus-visible::after { opacity: .18; }
 				html.task-list-resizing, html.task-list-resizing * { cursor: col-resize !important; user-select: none !important; }
 				/* Center the toggle above the icon rail; keep the actions at the task list's right edge. */
 				#task-list-header { display: none; }
 				html[data-shell-frame] #task-list-header { display: flex; align-items: center; gap: 4px; position: absolute; left: calc((var(--rail-width) - 32px) / 2); width: calc(var(--task-list-width, 300px) + var(--rail-width) / 2 + 16px); top: 0; height: 100%; padding: 0; --wails-draggable: drag; }
-				html[data-shell-frame] #desktop-project-titlebar[data-platform="darwin"] #task-list-header { left: 80px; width: calc(var(--rail-width) + var(--task-list-width, 300px) - 80px); }
+				html[data-shell-frame] #desktop-project-titlebar[data-platform="darwin"] #task-list-header { left: 80px; width: calc(var(--header-sidebar-width) - 80px); }
+				html[data-shell-frame]:not(.task-list-collapsed) #desktop-project-titlebar[data-platform="darwin"] #task-list-header { container: task-header / inline-size; }
+				/* Keep all three actions available between the window buttons and tabs. */
+				@container task-header (width < 180px) {
+					#task-list-header .task-list-brand { display: none; }
+					#task-list-header .task-list-actions { display: contents; }
+					#task-list-header .sidebar-toggle-btn { flex: 1; min-width: 0; padding: 0; }
+					#task-list-header .sidebar-toggle-btn svg { max-width: 100%; }
+				}
 				/* Web has no native window buttons: center the toggle above the icon rail. */
 				html[data-shell-frame][data-openvibely-runtime="web"] #task-list-header { left: calc((var(--rail-width) - 32px) / 2); width: calc(var(--task-list-width, 300px) + var(--rail-width) / 2 + 16px); }
 				/* GTK can place caption buttons on either side; reserve any occupied left space. */
@@ -3658,10 +3743,10 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 
 				/* Compact icon rail */
 				html[data-shell-frame] .drawer-side { height: calc(100dvh - var(--project-titlebar-height, 54px)); z-index: auto; }
-				html[data-shell-frame] .sidebar-aside.sidebar-collapsed,
-				html[data-shell-frame] body.sidebar-collapsed-pending .sidebar-aside {
+				html[data-shell-frame] .sidebar-aside {
+					zoom: var(--chrome-scale, 1);
 					width: var(--rail-width) !important;
-					height: calc(100dvh - var(--project-titlebar-height, 54px) - var(--shell-gap)) !important;
+					height: calc(100% - var(--shell-gap)) !important;
 					margin: 0 0 var(--shell-gap);
 					overflow: visible !important;
 					border: 0 !important;
@@ -3707,10 +3792,12 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-shell-frame] #desktop-project-titlebar {
 					background-color: var(--shell-chrome) !important;
 					box-shadow: none !important;
-					padding-left: calc(var(--rail-width) + var(--task-list-width, 300px)) !important;
+					/* Only the task list scales with the page between the icon rail and tabs. */
+					--header-sidebar-width: calc(var(--rail-width) + var(--task-list-width, 300px) / var(--chrome-scale, 1));
+					padding-left: var(--header-sidebar-width) !important;
 					--project-tab-selected: var(--shell-page);
 				}
-				html[data-shell-frame][data-layout="floating"] #desktop-project-titlebar { padding-left: calc(var(--rail-width) + var(--task-list-width, 300px) + var(--shell-gap)) !important; }
+				html[data-shell-frame][data-layout="floating"] #desktop-project-titlebar { padding-left: calc(var(--header-sidebar-width) + var(--shell-gap) / var(--chrome-scale, 1)) !important; }
 				html[data-shell-frame].task-list-collapsed #desktop-project-titlebar { padding-left: var(--rail-width) !important; }
 				html[data-shell-frame].task-list-collapsed #desktop-project-titlebar[data-platform="darwin"] { padding-left: 128px !important; }
 				html[data-shell-frame][data-native-linux-controls].task-list-collapsed #desktop-project-titlebar { padding-left: max(var(--rail-width), calc(var(--native-controls-left, 0px) + min(var(--native-controls-left, 0px) * 48, 48px))) !important; }
@@ -3749,6 +3836,44 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-shell-frame][data-tab-style="attached"] .desktop-project-tab :is([data-close-project],[data-close-workspace-task]),
 				html[data-shell-frame][data-tab-style="attached"] .desktop-project-tab:not([data-selected="true"])::after { top: calc(50% - 5px); }
 
+				/* New frame preset: 48px top bar, 52px left rail, 7px shell gap, and 1px faded tab dividers. */
+				html[data-shell-frame][data-chrome-style="new"] {
+					--project-titlebar-height: 48px;
+					--rail-width: 52px;
+					--shell-gap: 7px;
+				}
+				/* Compensate for macOS's 1px top window border so top-bar items align with traffic lights and balance tab padding. */
+				html[data-shell-frame][data-chrome-style="new"] #desktop-project-titlebar[data-platform="darwin"],
+				html[data-shell-frame][data-chrome-style="new"] #desktop-project-titlebar[data-platform="darwin"] #task-list-header { padding-top: 2px; }
+				html[data-shell-frame][data-chrome-style="new"] #task-list-header .task-list-brand { font-size: 13.5px; }
+				html[data-shell-frame][data-chrome-style="new"]:not([data-tab-style="attached"]) #desktop-project-tabs { padding: 5px 0; gap: 5px; }
+				html[data-shell-frame][data-chrome-style="new"]:not([data-tab-style="attached"]) .desktop-project-tab { height: 32px; }
+				html[data-shell-frame][data-chrome-style="new"]:not([data-tab-style="attached"]) .desktop-project-tab:not([data-selected="true"])::before { right: -5px; }
+				html[data-shell-frame][data-chrome-style="new"]:not([data-tab-style="attached"]) .desktop-project-tab [role="tab"],
+				html[data-shell-frame][data-chrome-style="new"]:not([data-tab-style="attached"]) .desktop-project-tab:not([data-selected="true"]):hover [role="tab"] { padding: 0 36px 0 14px; font-size: 13px; }
+				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] #desktop-project-tabs { padding-top: 8px; }
+				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] .desktop-project-tab [role="tab"] { padding-bottom: 8px; font-size: 13px; }
+				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] .desktop-project-tab:not([data-selected="true"]):not(:hover) [role="tab"] { padding-bottom: 4px; }
+				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] .desktop-project-tab :is([data-close-project],[data-close-workspace-task]),
+				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] .desktop-project-tab:not([data-selected="true"])::after { top: calc(50% - 4px); }
+				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] #desktop-project-titlebar #project-selector-trigger { transform: translateY(-4px); }
+				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] #desktop-project-titlebar[data-platform="darwin"] #desktop-project-tabs { padding-top: 7px; }
+				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] #desktop-project-titlebar[data-platform="darwin"] .desktop-project-tab [role="tab"] { padding-bottom: 7px; }
+				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] #desktop-project-titlebar[data-platform="darwin"] .desktop-project-tab:not([data-selected="true"]):not(:hover) [role="tab"] { padding-bottom: 3px; }
+				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] #desktop-project-titlebar[data-platform="darwin"] .desktop-project-tab :is([data-close-project],[data-close-workspace-task]),
+				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] #desktop-project-titlebar[data-platform="darwin"] .desktop-project-tab:not([data-selected="true"])::after { top: calc(50% - 3.5px); }
+				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] #desktop-project-titlebar[data-platform="darwin"] #project-selector-trigger { transform: translateY(-3.5px); }
+				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] #desktop-project-titlebar #desktop-project-tabs .desktop-project-tab:not([data-selected="true"]):hover [role="tab"] { height: 32px; margin-top: 0; padding-bottom: 0; }
+				html[data-shell-frame][data-chrome-style="new"] .desktop-project-tab:not([data-selected="true"], [data-task-tab-drag-ghost])::after {
+					width: 1px;
+					height: 20px;
+					right: -3px;
+					border-radius: 0;
+					-webkit-mask-image: linear-gradient(180deg, transparent, #000 25%, #000 75%, transparent);
+					mask-image: linear-gradient(180deg, transparent, #000 25%, #000 75%, transparent);
+				}
+				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] .desktop-project-tab:not([data-selected="true"], [data-task-tab-drag-ghost])::after { right: -2.5px; }
+
 				#plugin-frame { border-radius: 28px 28px 0 0; }
 				#plugin-frame[style*="--superellipse-clip"] { border-radius: 0; clip-path: var(--superellipse-clip); }
 				html[data-shell-frame] #main-content[style*="--superellipse-clip"],
@@ -3758,11 +3883,16 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-shell-frame]:not([data-tab-style="attached"]) #desktop-project-tabs .desktop-project-tab:not([data-selected="true"])[style*="--superellipse-clip"] [role="tab"] { clip-path: var(--superellipse-clip); }
 
 				html[data-shell-frame] [data-side-panel][style*="--superellipse-clip"] { clip-path: var(--superellipse-clip); }
-				/* Keep the resize target inside the panel's clipped rounded boundary. */
-				html[data-shell-frame] [data-side-panel-divider] { left: 0; }
-				html[data-shell-frame] [data-side-panel-divider]::after { left: 0; }
-				html[data-shell-frame] [data-side-panel] { right: var(--shell-gap); bottom: var(--shell-gap); background-color: var(--shell-page) !important; border-color: oklch(var(--bc) / .08); }
-				html[data-shell-frame] [data-side-panel][data-overlay="true"] { inset: var(--side-panel-top, 0px) var(--shell-gap) var(--shell-gap) auto; width: calc(100% - var(--rail-width) - var(--shell-gap)); }
+				/* Paint the side panel divider separately so only the line fades, not the panel contents.
+				   The clip polygon extends slightly past x=0 on the left so the straddling handle and halo are never clipped. */
+				html[data-shell-frame] [data-side-panel] { right: var(--shell-gap); bottom: var(--shell-gap); background-color: var(--shell-page) !important; border-color: var(--shell-divider) !important; border-left-width: 0; padding-left: 1px; }
+				html[data-shell-frame] [data-side-panel]::before { content: ""; position: absolute; inset: 0 auto 0 0; pointer-events: none; border-left: 1px solid; border-left-color: inherit; -webkit-mask-image: var(--task-divider-mask); mask-image: var(--task-divider-mask); }
+				/* The passive surface border can match the page. Reveal just the task divider on panel hover. */
+				html[data-shell-frame] :is(#task-details-panel, [id^="task-details-panel--"]):hover::before { border-left-color: var(--shell-divider); }
+				html[data-shell-frame] [data-side-panel-divider] { left: -4px; width: 9px; }
+				html[data-shell-frame] [data-side-panel-divider]::before { left: 1.5px; -webkit-mask-image: var(--task-divider-mask); mask-image: var(--task-divider-mask); }
+				html[data-shell-frame] [data-side-panel-divider]::after { left: 4px; -webkit-mask-image: var(--task-divider-mask); mask-image: var(--task-divider-mask); }
+				html[data-shell-frame] [data-side-panel][data-overlay="true"] { inset: var(--side-panel-top, 0px) var(--shell-gap) var(--shell-gap) auto; width: calc(100% - var(--rail-width) * var(--chrome-scale, 1) - var(--shell-gap)); }
 				html[data-shell-frame] [data-side-panel-root][data-inspector-docked="true"]:not([data-task-pane-group] *) { padding-right: calc(var(--side-panel-reserved-width) + var(--shell-gap)); }
 				html[data-shell-frame] :is(#task-detail-content,[id^=task-detail-content--])[data-inspector-overlay="true"] :is(#task-details-opener,[id^=task-details-opener--]) { right: var(--shell-gap); }
 				html[data-surface-step] .chat-bubble-user-msg,
@@ -3811,7 +3941,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 
 				/* Soft top fade below the conversation header. */
 				html { --header-fade-bg: var(--shell-page, oklch(var(--b2))); }
-				[data-task-pane-preview] > [data-pane-transcript]::after,
 				:is(#chat-page-root, :is(#task-detail-content,[id^=task-detail-content--]):has(:is(#tab-chat,[id^=tab-chat--]):not(.hidden))) .relative:has(> :is([data-chat-transcript], [data-thread-refresh-preview]))::after {
 					content: "";
 					position: absolute;
@@ -4297,12 +4426,9 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 
 			function setTaskCardMergeOptionsStatus(options, mode, dropdown, label) {
 				if (!options) return;
-				const idle = options.querySelector('[data-task-card-merge-options-label]');
-				const loading = options.querySelector('[data-task-card-merge-options-loading-status]');
 				const error = options.querySelector('[data-task-card-merge-options-error]');
 				const retry = options.querySelector('[data-task-card-merge-options-retry]');
-				if (idle) idle.classList.toggle('hidden', mode !== 'idle');
-				if (loading) loading.classList.toggle('hidden', mode !== 'loading');
+				options.querySelectorAll('button:not([data-task-card-merge-options-retry])').forEach(button => button.classList.toggle('hidden', mode === 'error'));
 				if (error) error.classList.toggle('hidden', mode !== 'error');
 				if (retry) {
 					retry.classList.toggle('hidden', mode !== 'error');
@@ -5594,8 +5720,8 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 								// x^4 + y^4 = 1 superellipse corners; pixel radii keep long edges straight.
 								function shape(el, w, h, attachedHover) {
 									if (!w || !h) return;
-									// Attached hover surfaces are inset 2px per side and match detached tabs at 35px tall.
-									if (attachedHover) { w -= 4; h = 35; }
+									// Attached hover surfaces are inset 2px per side and match detached tabs (35px current, 32px new).
+									if (attachedHover) { w -= 4; h = document.documentElement.getAttribute('data-chrome-style') === 'new' ? 32 : 35; }
 									var inspector = el.hasAttribute('data-side-panel');
 									var pluginFrame = el.id === 'plugin-frame';
 									var layout = document.documentElement.getAttribute('data-layout');
@@ -5603,13 +5729,18 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 									var list = el.id === 'task-list-panel';
 									var joined = unified && el.id === 'main-content' && document.documentElement.hasAttribute('data-shell-frame') && !document.documentElement.classList.contains('task-list-collapsed');
 									var r = Math.min(w / 2, h / 2, el.id === 'main-content' || inspector || list || pluginFrame ? 28 : 17);
-									// The task resize line runs straight down the left edge, including beside the tabs.
-									var taskPanel = inspector && el.matches('#task-details-panel, [id^="task-details-panel--"]');
-									var radii = taskPanel ? [r, r, 0, 0] : pluginFrame ? [r, 0, 0, r] : joined ? [0, 0, 0, 0] : list ? (unified ? [0, 0, 0, r] : [r, 0, 0, r]) : el.id === 'main-content' ? [0, 0, 0, r] : [r, r, r, r];
+									// Side panel resize lines run straight down the left edge with a slight clip overhang for the straddling handle and halo.
+									var radii = inspector ? [r, r, 0, 0] : pluginFrame ? [r, 0, 0, r] : joined ? [0, 0, 0, 0] : list ? (unified ? [0, 0, 0, r] : [r, 0, 0, r]) : el.id === 'main-content' ? [0, 0, 0, r] : [r, r, r, r];
 									var corners = [[w - r, r, -Math.PI / 2], [w - r, h - r, 0], [r, h - r, Math.PI / 2], [r, r, Math.PI]];
 									var pts = [];
 									corners.forEach(function(c, index) {
-										if (!radii[index]) { pts.push((c[0] + r * Math.sign(Math.round(Math.cos(c[2] + Math.PI / 4) * 2))).toFixed(2) + 'px ' + (c[1] + r * Math.sign(Math.round(Math.sin(c[2] + Math.PI / 4) * 2))).toFixed(2) + 'px'); return; }
+										if (!radii[index]) {
+											var cx = c[0] + r * Math.sign(Math.round(Math.cos(c[2] + Math.PI / 4) * 2));
+											var cy = c[1] + r * Math.sign(Math.round(Math.sin(c[2] + Math.PI / 4) * 2));
+											if (inspector && index >= 2) cx = -5;
+											pts.push(cx.toFixed(2) + 'px ' + cy.toFixed(2) + 'px');
+											return;
+										}
 										for (var i = 0; i <= 24; i++) {
 											var a = c[2] + i * Math.PI / 48, x = Math.cos(a), y = Math.sin(a);
 											pts.push((c[0] + r * Math.sign(x) * Math.sqrt(Math.abs(x))).toFixed(2) + 'px ' + (c[1] + r * Math.sign(y) * Math.sqrt(Math.abs(y))).toFixed(2) + 'px');
@@ -5648,9 +5779,15 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 								new MutationObserver(function(records) {
 									if (records.some(function(r) { return r.attributeName === 'data-shell-frame'; })) attach();
 									if (!document.documentElement.hasAttribute('data-shell-frame')) return;
+									if (records.some(function(r) { return r.attributeName === 'data-chrome-style'; })) {
+										document.querySelectorAll('#main-content, #task-list-panel, .desktop-project-tab, [data-side-panel]').forEach(function(el) {
+											if (el.clientWidth && el.clientHeight) shape(el, el.clientWidth, el.clientHeight);
+										});
+										return;
+									}
 									var m = document.getElementById('main-content');
 									if (m) shape(m, m.clientWidth, m.clientHeight);
-								}).observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-shell-frame', 'data-layout'] });
+								}).observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-shell-frame', 'data-layout', 'data-chrome-style'] });
 								var tabs = document.getElementById('desktop-project-titlebar');
 								if (tabs) new MutationObserver(attach).observe(tabs, { childList: true, subtree: true });
 						})();
@@ -6223,7 +6360,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					refreshGlobalSystemUpdateIndicators();
 					window.addEventListener('live-system-update', function(event) { handleGlobalSystemUpdateSnapshot(event.detail); });
                         window.addEventListener('live-transport-connected', function() { refreshGlobalSystemUpdateIndicators(); });
-					document.body.addEventListener('alertUpdate', refreshGlobalSystemUpdateIndicators);
 				}
 			</script>
 			<!-- Card Search Helper -->

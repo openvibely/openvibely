@@ -23,46 +23,49 @@ import (
 // serialize the underlying model (it also contains private execution fields).
 // Fields excluded from JSON still participate in change detection.
 type liveTask struct {
-	Target       string              `json:"-"`
-	Branch       string              `json:"worktree_branch"`
-	AutoMerge    bool                `json:"auto_merge"`
-	GoalMerge    bool                `json:"auto_merge_on_goal_achieved"`
-	StatusLabel  string              `json:"status_label"`
-	StatusClass  string              `json:"status_class"`
-	Project      string              `json:"project_id"`
-	Title        string              `json:"title"`
-	Status       models.TaskStatus   `json:"status"`
-	Category     models.TaskCategory `json:"category"`
-	Merge        models.MergeStatus  `json:"merge_status"`
-	Execution    string              `json:"-"`
-	Revision     uint64              `json:"revision"`
-	Prompt       string              `json:"prompt"`
-	PreviewOnly  bool                `json:"prompt_preview"`
-	Priority     int                 `json:"priority"`
-	Order        int                 `json:"order"`
-	Created      int64               `json:"created"`
-	Updated      int64               `json:"updated"`
-	Completed    int64               `json:"completed"`
-	ModelID      string              `json:"model_id,omitempty"`
-	ModelEffort  string              `json:"reasoning_effort,omitempty"`
-	ModelTier    string              `json:"service_tier,omitempty"`
-	AgentID      string              `json:"agent_id,omitempty"`
-	Model        string              `json:"model,omitempty"`
-	Agent        string              `json:"agent,omitempty"`
-	TagValue     string              `json:"tag_value,omitempty"`
-	TagClass     string              `json:"tag_class,omitempty"`
-	Tag          string              `json:"tag,omitempty"`
-	Icon         string              `json:"icon"`
-	Parent       string              `json:"parent,omitempty"`
-	Chain        bool                `json:"chain,omitempty"`
-	Goal         bool                `json:"goal,omitempty"`
-	GoalMet      bool                `json:"goal_met,omitempty"`
-	Capacity     bool                `json:"capacity,omitempty"`
-	WorkerQueued bool                `json:"worker_queued,omitempty"`
-	Swarm        string              `json:"swarm,omitempty"`
-	SwarmIndex   int                 `json:"swarm_index,omitempty"`
-	Machine      string              `json:"machine,omitempty"`
-	ProjectName  string              `json:"project_name,omitempty"`
+	Target         string              `json:"merge_target_branch"`
+	GitAutoAction  string              `json:"git_auto_action"`
+	GitAutoTrigger string              `json:"git_auto_trigger"`
+	GitAutoError   string              `json:"git_auto_error"`
+	Branch         string              `json:"worktree_branch"`
+	AutoMerge      bool                `json:"auto_merge"`
+	GoalMerge      bool                `json:"auto_merge_on_goal_achieved"`
+	StatusLabel    string              `json:"status_label"`
+	StatusClass    string              `json:"status_class"`
+	Project        string              `json:"project_id"`
+	Title          string              `json:"title"`
+	Status         models.TaskStatus   `json:"status"`
+	Category       models.TaskCategory `json:"category"`
+	Merge          models.MergeStatus  `json:"merge_status"`
+	Execution      string              `json:"-"`
+	Revision       uint64              `json:"revision"`
+	Prompt         string              `json:"prompt"`
+	PreviewOnly    bool                `json:"prompt_preview"`
+	Priority       int                 `json:"priority"`
+	Order          int                 `json:"order"`
+	Created        int64               `json:"created"`
+	Updated        int64               `json:"updated"`
+	Completed      int64               `json:"completed"`
+	ModelID        string              `json:"model_id,omitempty"`
+	ModelEffort    string              `json:"reasoning_effort,omitempty"`
+	ModelTier      string              `json:"service_tier,omitempty"`
+	AgentID        string              `json:"agent_id,omitempty"`
+	Model          string              `json:"model,omitempty"`
+	Agent          string              `json:"agent,omitempty"`
+	TagValue       string              `json:"tag_value,omitempty"`
+	TagClass       string              `json:"tag_class,omitempty"`
+	Tag            string              `json:"tag,omitempty"`
+	Icon           string              `json:"icon"`
+	Parent         string              `json:"parent,omitempty"`
+	Chain          bool                `json:"chain,omitempty"`
+	Goal           bool                `json:"goal,omitempty"`
+	GoalMet        bool                `json:"goal_met,omitempty"`
+	Capacity       bool                `json:"capacity,omitempty"`
+	WorkerQueued   bool                `json:"worker_queued,omitempty"`
+	Swarm          string              `json:"swarm,omitempty"`
+	SwarmIndex     int                 `json:"swarm_index,omitempty"`
+	Machine        string              `json:"machine,omitempty"`
+	ProjectName    string              `json:"project_name,omitempty"`
 }
 
 // Moves can also change the displayed status (e.g. Pending vs Queued).
@@ -182,36 +185,39 @@ func (h *Handler) readTaskChanges(ctx context.Context, scope string, sorts taskS
 		}
 		seen[t.ID] = true
 		v := liveTask{
-			Project:      t.ProjectID,
-			Title:        t.Title,
-			Status:       t.Status,
-			Category:     t.Category,
-			StatusLabel:  components.StatusLabelForTask(t.Status, t.Category),
-			StatusClass:  components.StatusBadgeClass(t.Status),
-			Target:       t.MergeTargetBranch,
-			Branch:       t.WorktreeBranch,
-			Merge:        t.MergeStatus,
-			AutoMerge:    t.AutoMerge,
-			GoalMerge:    t.AutoMergeOnGoalAchieved,
-			Revision:     t.BoardRevision,
-			Execution:    t.BoardExecutionID,
-			Prompt:       taskmention.Readable(t.Prompt),
-			PreviewOnly:  t.BoardPromptFormatted || utf8.RuneCountInString(t.Prompt) >= models.BoardPromptPreviewCodePoints,
-			Priority:     t.Priority,
-			Order:        t.DisplayOrder,
-			Created:      t.CreatedAt.UnixMicro(),
-			Updated:      t.UpdatedAt.UnixMicro(),
-			Tag:          components.TagLabel(t.Tag),
-			TagValue:     string(t.Tag),
-			TagClass:     components.TagBadgeClass(t.Tag),
-			Icon:         taskstate.Display(t).Key,
-			Goal:         t.HasGoal,
-			GoalMet:      t.GoalMet,
-			Capacity:     t.AutomationCapacityQueued,
-			WorkerQueued: t.WorkerCapacityQueued,
-			Swarm:        string(t.SwarmRole),
-			SwarmIndex:   t.SwarmSequence,
-			ProjectName:  names[t.ProjectID],
+			Project:        t.ProjectID,
+			Title:          t.Title,
+			Status:         t.Status,
+			Category:       t.Category,
+			StatusLabel:    components.StatusLabelForTask(t.Status, t.Category),
+			StatusClass:    components.StatusBadgeClass(t.Status),
+			Target:         t.MergeTargetBranch,
+			GitAutoAction:  t.GitAutoAction,
+			GitAutoTrigger: t.GitAutoTrigger,
+			GitAutoError:   t.GitAutoError,
+			Branch:         t.WorktreeBranch,
+			Merge:          t.MergeStatus,
+			AutoMerge:      t.AutoMerge,
+			GoalMerge:      t.AutoMergeOnGoalAchieved,
+			Revision:       t.BoardRevision,
+			Execution:      t.BoardExecutionID,
+			Prompt:         taskmention.Readable(t.Prompt),
+			PreviewOnly:    t.BoardPromptFormatted || utf8.RuneCountInString(t.Prompt) >= models.BoardPromptPreviewCodePoints,
+			Priority:       t.Priority,
+			Order:          t.DisplayOrder,
+			Created:        t.CreatedAt.UnixMicro(),
+			Updated:        t.UpdatedAt.UnixMicro(),
+			Tag:            components.TagLabel(t.Tag),
+			TagValue:       string(t.Tag),
+			TagClass:       components.TagBadgeClass(t.Tag),
+			Icon:           taskstate.Display(t).Key,
+			Goal:           t.HasGoal,
+			GoalMet:        t.GoalMet,
+			Capacity:       t.AutomationCapacityQueued,
+			WorkerQueued:   t.WorkerCapacityQueued,
+			Swarm:          string(t.SwarmRole),
+			SwarmIndex:     t.SwarmSequence,
+			ProjectName:    names[t.ProjectID],
 		}
 		if t.CompletedAt != nil {
 			v.Completed = t.CompletedAt.UnixMicro()
@@ -337,7 +343,12 @@ func (h *Handler) streamTasks(ctx context.Context, cmd liveCommand, send func(li
 				fields := map[string]any{
 					"task_id": cmd.TaskID, "project_id": t.Project, "status": t.Status, "category": t.Category, "priority": t.Priority,
 					"model_id": t.ModelID, "model": t.Model, "agent_id": t.AgentID, "agent": t.Agent,
+					"reasoning_effort": t.ModelEffort, "service_tier": t.ModelTier,
 					"tag_value": t.TagValue, "tag": t.Tag, "tag_class": t.TagClass,
+					"prompt": t.Prompt, "prompt_preview": t.PreviewOnly,
+					"git_auto_action": t.GitAutoAction, "git_auto_trigger": t.GitAutoTrigger,
+					"merge_target_branch": t.Target, "git_auto_error": t.GitAutoError,
+					"auto_merge": t.AutoMerge, "auto_merge_on_goal_achieved": t.GoalMerge,
 				}
 				if !send(liveFrame{Event: "task_inspector", Data: fields}) {
 					return

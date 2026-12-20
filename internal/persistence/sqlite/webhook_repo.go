@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -38,17 +39,25 @@ func GenerateSecret() (string, error) {
 func scanWebhookEndpoint(row interface{ Scan(dest ...any) error }) (*models.WebhookEndpoint, error) {
 	var w models.WebhookEndpoint
 	var enabled int
+	var defaults string
 	err := row.Scan(&w.ID, &w.ProjectID, &w.Name, &enabled, &w.PathToken, &w.Secret,
 		&w.SystemInstructions, &w.TitleTemplate, &w.PromptTemplate, &w.DefaultPriority,
-		&w.CreatedAt, &w.UpdatedAt, &w.RunAsUserID)
+		&w.CreatedAt, &w.UpdatedAt, &w.RunAsUserID, &w.GitAutoAction, &w.MergeTargetBranch, &defaults, &w.AgentDefinitionID)
 	if err != nil {
 		return nil, err
+	}
+	if err := json.Unmarshal([]byte(defaults), &w.TaskDefaults); err != nil {
+		return nil, fmt.Errorf("read webhook task defaults: %w", err)
+	}
+	// Ignore stale hidden targets saved before switching Auto off cleared them.
+	if w.GitAutoAction == models.GitOff {
+		w.MergeTargetBranch = ""
 	}
 	w.Enabled = enabled != 0
 	return &w, nil
 }
 
-const webhookColumns = `id, project_id, name, enabled, path_token, secret, system_instructions, title_template, prompt_template, default_priority, created_at, updated_at, run_as_user_id`
+const webhookColumns = `id, project_id, name, enabled, path_token, secret, system_instructions, title_template, prompt_template, default_priority, created_at, updated_at, run_as_user_id, git_auto_action, merge_target_branch, task_defaults, agent_definition_id`
 const webhookCardColumns = `id, project_id, name, enabled, path_token, default_priority, created_at, updated_at`
 
 func (r *WebhookRepo) Create(ctx context.Context, w *models.WebhookEndpoint) error {
@@ -65,6 +74,13 @@ func (r *WebhookRepo) Create(ctx context.Context, w *models.WebhookEndpoint) err
 			return fmt.Errorf("generating secret: %w", err)
 		}
 		w.Secret = sec
+	}
+	if w.GitAutoAction == "" {
+		w.GitAutoAction = models.GitOff
+	}
+	defaults, err := json.Marshal(w.TaskDefaults)
+	if err != nil {
+		return err
 	}
 	enabled := 0
 	if w.Enabled {
@@ -85,11 +101,11 @@ func (r *WebhookRepo) Create(ctx context.Context, w *models.WebhookEndpoint) err
 			}
 		}
 		err := tx.QueryRowContext(ctx,
-			`INSERT INTO webhook_endpoints (project_id, name, enabled, path_token, secret, system_instructions, title_template, prompt_template, default_priority, run_as_user_id)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			`INSERT INTO webhook_endpoints (project_id, name, enabled, path_token, secret, system_instructions, title_template, prompt_template, default_priority, run_as_user_id, git_auto_action, merge_target_branch, task_defaults, agent_definition_id)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 RETURNING id, created_at, updated_at`,
 			w.ProjectID, w.Name, enabled, w.PathToken, w.Secret,
-			w.SystemInstructions, w.TitleTemplate, w.PromptTemplate, w.DefaultPriority, w.RunAsUserID,
+			w.SystemInstructions, w.TitleTemplate, w.PromptTemplate, w.DefaultPriority, w.RunAsUserID, w.GitAutoAction, w.MergeTargetBranch, string(defaults), w.AgentDefinitionID,
 		).Scan(&w.ID, &w.CreatedAt, &w.UpdatedAt)
 		if err != nil {
 			return fmt.Errorf("creating webhook endpoint: %w", err)
@@ -224,17 +240,24 @@ func (r *WebhookRepo) ListCardsByProjectPageFiltered(ctx context.Context, projec
 }
 
 func (r *WebhookRepo) Update(ctx context.Context, w *models.WebhookEndpoint) error {
+	if w.GitAutoAction == "" {
+		w.GitAutoAction = models.GitOff
+	}
+	defaults, err := json.Marshal(w.TaskDefaults)
+	if err != nil {
+		return err
+	}
 	enabled := 0
 	if w.Enabled {
 		enabled = 1
 	}
-	_, err := execBoundSQLite(ctx, r.db,
+	_, err = execBoundSQLite(ctx, r.db,
 		`UPDATE webhook_endpoints SET name = ?, enabled = ?, system_instructions = ?,
-		 title_template = ?, prompt_template = ?, default_priority = ?,
+		 title_template = ?, prompt_template = ?, default_priority = ?, git_auto_action = ?, merge_target_branch = ?, task_defaults = ?, agent_definition_id = ?,
 		 updated_at = datetime('now')
 		 WHERE id = ?`,
 		w.Name, enabled, w.SystemInstructions,
-		w.TitleTemplate, w.PromptTemplate, w.DefaultPriority, w.ID)
+		w.TitleTemplate, w.PromptTemplate, w.DefaultPriority, w.GitAutoAction, w.MergeTargetBranch, string(defaults), w.AgentDefinitionID, w.ID)
 	if err != nil {
 		return fmt.Errorf("updating webhook endpoint: %w", err)
 	}
@@ -321,44 +344,6 @@ func (r *WebhookRepo) RotateSecret(ctx context.Context, id string) (string, erro
 	return newSecret, nil
 }
 
-// --- Webhook endpoint agent assignments ---
-
-func (r *WebhookRepo) SetEndpointAgents(ctx context.Context, endpointID string, agentIDs []string) error {
-	return r.replaceOrderedAgentAssignments(ctx, endpointID, agentIDs,
-		`DELETE FROM webhook_endpoint_agents WHERE webhook_endpoint_id = ?`,
-		`INSERT INTO webhook_endpoint_agents (webhook_endpoint_id, agent_definition_id, position) VALUES (?, ?, ?)`,
-		"clearing endpoint agents", "inserting endpoint agent")
-}
-
-func (r *WebhookRepo) GetEndpointAgents(ctx context.Context, endpointID string) ([]models.WebhookEndpointAgent, error) {
-	rows, err := r.db.QueryContext(ctx,
-		`SELECT webhook_endpoint_id, agent_definition_id, position FROM webhook_endpoint_agents
-		 WHERE webhook_endpoint_id = ? ORDER BY position ASC`, endpointID)
-	if err != nil {
-		return nil, fmt.Errorf("listing endpoint agents: %w", err)
-	}
-	defer rows.Close()
-
-	var agents []models.WebhookEndpointAgent
-	for rows.Next() {
-		var a models.WebhookEndpointAgent
-		if err := rows.Scan(&a.WebhookEndpointID, &a.AgentDefinitionID, &a.Position); err != nil {
-			return nil, fmt.Errorf("scanning endpoint agent: %w", err)
-		}
-		agents = append(agents, a)
-	}
-	return agents, rows.Err()
-}
-
-// --- Task agent assignments (future multi-agent) ---
-
-func (r *WebhookRepo) SetTaskAgentAssignments(ctx context.Context, taskID string, agentIDs []string) error {
-	return r.replaceOrderedAgentAssignments(ctx, taskID, agentIDs,
-		`DELETE FROM task_agent_assignments WHERE task_id = ?`,
-		`INSERT INTO task_agent_assignments (task_id, agent_definition_id, position) VALUES (?, ?, ?)`,
-		"clearing task agent assignments", "inserting task agent assignment")
-}
-
 // SetTaskAgentAssignmentsInTx replaces a task's assignments using the caller's
 // store transaction, so they commit atomically with the task that owns them.
 func (r *WebhookRepo) SetTaskAgentAssignmentsInTx(ctx context.Context, tx persistence.Tx, taskID string, agentIDs []string) error {
@@ -366,38 +351,12 @@ func (r *WebhookRepo) SetTaskAgentAssignmentsInTx(ctx context.Context, tx persis
 	if err != nil {
 		return err
 	}
-	return replaceOrderedAgentAssignmentsWithExecutor(ctx, exec, taskID, agentIDs,
-		`DELETE FROM task_agent_assignments WHERE task_id = ?`,
-		`INSERT INTO task_agent_assignments (task_id, agent_definition_id, position) VALUES (?, ?, ?)`,
-		"clearing task agent assignments", "inserting task agent assignment")
-}
-
-// replaceOrderedAgentAssignments atomically replaces one owner's assignments using
-// the fixed SQL and diagnostic context supplied by the typed setters.
-func (r *WebhookRepo) replaceOrderedAgentAssignments(ctx context.Context, ownerID string, agentIDs []string,
-	deleteSQL, insertSQL, clearError, insertError string,
-) error {
-	tx, cleanup, err := beginImmediateTx(ctx, r.db)
-	if err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	defer cleanup()
-
-	if err := replaceOrderedAgentAssignmentsWithExecutor(ctx, tx, ownerID, agentIDs, deleteSQL, insertSQL, clearError, insertError); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-func replaceOrderedAgentAssignmentsWithExecutor(ctx context.Context, exec sqlExecutor, ownerID string, agentIDs []string,
-	deleteSQL, insertSQL, clearError, insertError string,
-) error {
-	if _, err := exec.ExecContext(ctx, deleteSQL, ownerID); err != nil {
-		return fmt.Errorf("%s: %w", clearError, err)
+	if _, err := exec.ExecContext(ctx, `DELETE FROM task_agent_assignments WHERE task_id = ?`, taskID); err != nil {
+		return fmt.Errorf("clearing task agent assignments: %w", err)
 	}
 	for i, agentID := range agentIDs {
-		if _, err := exec.ExecContext(ctx, insertSQL, ownerID, agentID, i); err != nil {
-			return fmt.Errorf("%s: %w", insertError, err)
+		if _, err := exec.ExecContext(ctx, `INSERT INTO task_agent_assignments (task_id, agent_definition_id, position) VALUES (?, ?, ?)`, taskID, agentID, i); err != nil {
+			return fmt.Errorf("inserting task agent assignment: %w", err)
 		}
 	}
 	return nil

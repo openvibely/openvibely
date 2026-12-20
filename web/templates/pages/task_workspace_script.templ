@@ -21,6 +21,9 @@ templ TaskWorkspaceScript() {
 		var signal = abort.signal;
 		var allTabNames = ['details', 'computer', 'schedules', 'chaining', 'attachments', 'lifecycle'];
         var tabNames = allTabNames.slice();
+        // Remember only the tab layout across tasks. Each pane checks access independently.
+        var computerTabProjects = window.ovComputerTabProjects ??= new Set();
+        var keepComputerTab = false;
         var computerPermissionVersion = 0, computerPermissionStream = null, computerAllowed = null;
 		var selected = 'details', scrollState = null, returnFocus = null, composerFocus = null;
 		// Restore display counts only. Git actions and merge state still require fresh data.
@@ -35,7 +38,15 @@ templ TaskWorkspaceScript() {
 		var panelOpenKey = taskID ? 'task-inspector-open-' + taskID : null;
 		var saved = taskID ? read('task-inspector-tab-' + taskID) : null;
 		if (tabNames.indexOf(saved) >= 0) selected = saved;
-		function on(el, name, fn) { el.addEventListener(name, fn, {signal: signal}); }
+		function on(el, name, fn) {
+            // Parked workspaces keep their controllers, but only the mounted page
+            // should react to global activity. Cleanup must always run.
+            if ((el === window || el === document) && name !== 'htmx:beforeCleanupElement') {
+                el.addEventListener(name, function(event) {
+                    if (!root.closest('[data-retained-thread]')) fn.call(this, event);
+                }, {signal: signal});
+            } else el.addEventListener(name, fn, {signal: signal});
+        }
 		function alignActions() {
 			// The composer ends at the workspace bottom. Use that stable boundary
 			// even before the lazy thread loads, rather than its inset send button.
@@ -56,22 +67,29 @@ templ TaskWorkspaceScript() {
 			var context = root.querySelector('[data-breadcrumb-selector-context][name="tab"]');
 			if (context) context.value = tab;
 		}
+		function syncTabStop() {
+			// Keep the saved Computer selection while its permission check disables the button.
+			var target = selected === 'computer' && computerAllowed === null ? 'details' : selected;
+			panel.querySelectorAll('[role="tab"]').forEach(function(tab) {
+				tab.tabIndex = !panel.hidden && tab.dataset.tab === target ? 0 : -1;
+			});
+		}
 		function selectTab(name, push) {
 			if (tabNames.indexOf(name) < 0) name = tabNames.includes(selected) ? selected : 'details';
 			selected = name;
  root.dispatchEvent(new CustomEvent('computer-tab-change',{bubbles:true}));
 			if (taskID) store('task-inspector-tab-' + taskID, name);
-            panel.querySelector('[data-tab="computer"]').toggleAttribute('data-computer-pending', computerAllowed === null && name === 'computer');
+            panel.querySelector('[data-tab="computer"]').toggleAttribute('data-computer-pending', computerAllowed === null && (keepComputerTab || name === 'computer'));
 			panel.querySelectorAll('[role="tab"]').forEach(function(tab) {
 				var active = !panel.hidden && tab.dataset.tab === name;
 				tab.classList.toggle('tab-active', active);
 				tab.setAttribute('aria-selected', String(active));
-				tab.tabIndex = active ? 0 : -1;
 				var section = window.taskPaneElement(root, 'tab-' + tab.dataset.tab);
 				section.classList.toggle('hidden', !active);
 				section.setAttribute('role', 'tabpanel');
 				section.setAttribute('aria-labelledby', tab.id);
 			});
+			syncTabStop();
 			if (!panel.hidden && name === 'lifecycle' && window.refreshLifecycleActivity) {
 				var list = root.querySelector(':is(#lifecycle-activity-list,[id^=lifecycle-activity-list--])');
 				if (list) window.refreshLifecycleActivity(taskID, list.dataset.projectId || '');
@@ -93,8 +111,15 @@ templ TaskWorkspaceScript() {
             registry.panelChanged(root, true);
 			selectTab(name || selected, push !== false);
 			resize();
-			if (focus !== false || panel.dataset.overlay === 'true') panel.querySelector('[aria-selected="true"]').focus({preventScroll:true});
+			if (focus !== false || panel.dataset.overlay === 'true') panel.querySelector('[role="tab"][tabindex="0"]')?.focus({preventScroll:true});
 		}
+        function loadInitialChanges() {
+            if (!window.htmx || changesContent._diffRefreshState?.pending || changesContent.classList.contains('htmx-request') ||
+                changesContent.querySelector(':scope > [hx-get].htmx-request')) return;
+            htmx.ajax('GET', changesContent.getAttribute('hx-get'), {
+                source: changesContent, target: changesContent, swap: 'innerHTML'
+            }).catch(function() {});
+        }
 		function workspace(diff, push) {
 			var wasDiff = !changes.classList.contains('hidden');
 			var messages = root.querySelector(':is(#task-thread-messages,[data-thread-role="task-thread-messages"])');
@@ -124,11 +149,8 @@ templ TaskWorkspaceScript() {
 				// Revalidate retained changes without tearing down loaded diff bodies.
 				if (!wasDiff) {
                     if (window.ovChangesSplit) window.ovChangesSplit.refresh(changes);
-                    var content = changes.querySelector(':is(#changes-content,[id^=changes-content--])');
-                    if (content.querySelector(':is(#diff-viewer,[data-diff-id=diff-viewer])')) root._taskPageAdapter?.updateDiff();
-                    else if (window.htmx) htmx.ajax('GET', content.getAttribute('hx-get'), {
-                        source: content, target: content, swap: 'innerHTML'
-                    }).catch(function() {});
+                    if (changesContent.querySelector(':is(#diff-viewer,[data-diff-id=diff-viewer])')) root._taskPageAdapter?.updateDiff();
+                    else loadInitialChanges();
                 }
 				if (push !== false) back.focus({preventScroll:true});
 			} else {
@@ -161,6 +183,7 @@ templ TaskWorkspaceScript() {
             }
 			else if (panelOpenKey && read(panelOpenKey) === 'true') openPanel(selected, false, false);
 			else closePanel(false, false);
+			return tab;
 		}
 		// Last visited spans project pages and tabs. Previous/next use the current project's breadcrumb order.
 		var pane = root.closest('[data-task-pane-group]');
@@ -360,7 +383,6 @@ templ TaskWorkspaceScript() {
             // Invalidate older control responses even if the broadcast is still in flight.
             changesContent._lastMerge = event.detail;
             actionRevision = null;
-            root.querySelectorAll(':is(#merge-dropdown,[id^=merge-dropdown--]) [data-task-worktree-merge-action]').forEach(button => { button.disabled = true; });
         });
         // A merge can invalidate composer, worktree or Changes HTML while a GET is in flight.
         var actionRequests = new WeakMap();
@@ -394,23 +416,6 @@ templ TaskWorkspaceScript() {
                 }, {once:true, signal:signal});
             }
         });
-        function updateWorktreeTarget(panel, branch) {
-            var target = panel?.querySelector('[data-worktree-target]');
-            if (!target || typeof branch !== 'string' || target.textContent === branch) return;
-            // Reconnect can change the target without a merge event. Only invalidate older panel HTML.
-            worktreeVersion++;
-            target.textContent = branch;
-            target.parentElement.hidden = !branch;
-            var dropdown = panel.querySelector(':is(#merge-dropdown,[id^=merge-dropdown--]) [role="button"]');
-            if (dropdown) dropdown.textContent = 'Merge to ' + (branch || 'main');
-        }
-        function updateWorktreeStats(panel, value) {
-            var stats = panel?.querySelector('[data-worktree-file-summary]');
-            if (!stats || typeof value !== 'string' || stats.textContent === value) return;
-            worktreeVersion++;
-            stats.textContent = value;
-            stats.hidden = !value;
-        }
         function syncWorktree(value) {
             const wrapper = root.querySelector(':is(#worktree-info-wrapper,[id^=worktree-info-wrapper--])');
             if (!wrapper) return;
@@ -423,17 +428,13 @@ templ TaskWorkspaceScript() {
             }
             const branch = value.worktree_branch, path = value.worktree_path;
             const status = value.merge_status;
-            // A missed broadcast followed by new work can leave the panel pending
-            // across a reconnect, with its actions still disabled by the old 204.
-            const staleMergeLock = status === 'pending' && window.isTaskMergePending?.(taskID) === false &&
-                info?.querySelector(':is(#merge-dropdown,[id^=merge-dropdown--]) [data-task-worktree-merge-action]:disabled');
-            if (value.has_worktree === true && (staleMergeLock || info?.dataset.mergeStatus !== status ||
+            if (value.has_worktree === true && (info?.dataset.mergeStatus !== status ||
                 info?.querySelector('[data-worktree-branch]')?.textContent !== branch ||
                 (info?.querySelector('[data-worktree-path]')?.textContent || '') !== path)) {
                 worktreeVersion++;
                 const panel = root.querySelector('template[data-worktree-template]').content.firstElementChild.cloneNode(true);
                 panel.dataset.mergeStatus = status;
-                panel.querySelector('details').open = !!info?.querySelector('details[open]');
+
                 panel.querySelectorAll('[data-worktree-badge]').forEach(badge => {
                     if (badge.dataset.worktreeBadge !== status) badge.remove();
                 });
@@ -447,16 +448,10 @@ templ TaskWorkspaceScript() {
                     location.parentElement.remove();
                     cleanup.remove();
                 }
-                if (!branch || status !== 'conflict') panel.querySelectorAll('[data-worktree-conflict-action]').forEach(button => button.remove());
-                if (!branch || status === 'merged' || status === 'conflict') panel.querySelector(':is(#merge-dropdown,[id^=merge-dropdown--])').remove();
-                updateWorktreeTarget(panel, value.target_branch);
-                updateWorktreeStats(panel, value.worktree_summary);
                 wrapper.replaceChildren(panel);
                 htmx.process(panel);
                 return;
             }
-            updateWorktreeTarget(info, value.target_branch);
-            updateWorktreeStats(info, value.worktree_summary);
             // Older servers omit worktree identity from the summary.
             if (info && typeof status === 'string' && info.dataset.mergeStatus !== status) {
                 htmx.trigger(wrapper, 'worktree-info-refresh');
@@ -484,12 +479,10 @@ templ TaskWorkspaceScript() {
                 syncWorktree({...data.merge, merge_status:'merged'});
             } else if (panel) {
                 // Older owners only send the merge result.
-                panel.querySelectorAll(':is(#merge-dropdown,[id^=merge-dropdown--]), [data-worktree-conflict-action]').forEach(action => action.remove());
-                updateWorktreeTarget(panel, data.merge.target_branch);
-                updateWorktreeStats(panel, data.merge.worktree_summary ?? (data.merge.method === 'squash' ? null : ''));
                 panel.dataset.mergeStatus = 'merged';
-                var badge = panel.querySelector('summary .badge');
+                var badge = panel.querySelector('[data-worktree-badge]');
                 if (badge) {
+                    badge.dataset.worktreeBadge = 'merged';
                     badge.textContent = 'Merged';
                     badge.className = 'badge badge-sm badge-success';
                     badge.hidden = false;
@@ -504,7 +497,7 @@ templ TaskWorkspaceScript() {
         });
         function refreshSummary() {
 			timer = null;
-			if (!taskID || signal.aborted || !root.isConnected) return;
+			if (!taskID || signal.aborted || !root.isConnected || paneHidden()) return;
 			if (pending) { dirty = true; return; }
 			pending = true;
 			var requestedReviews = reviewVersion, requestedTitleVersion = titleVersion, requestedMerge = changesContent._lastMerge;
@@ -543,7 +536,7 @@ templ TaskWorkspaceScript() {
 				if (dirty && !signal.aborted) { dirty = false; scheduleSummary(); }
 			});
 		}
-		function scheduleSummary() { if (!timer) timer = setTimeout(refreshSummary, 350); }
+		function scheduleSummary() { if (!timer && !paneHidden()) timer = setTimeout(refreshSummary, 350); }
 		function invalidation(event) {
 			var data = event.detail;
 			if (!data || data.task_id !== taskID) return;
@@ -566,7 +559,7 @@ templ TaskWorkspaceScript() {
             metrics.dataset.taskStatus = task.status;
             const badge = metrics.querySelector('[data-live-execution-status]');
             if (badge) {
-                badge.className = 'ml-2 badge badge-sm ' + task.status_class;
+                badge.className = 'badge badge-sm ' + task.status_class;
                 badge.textContent = task.status_label;
             }
         }
@@ -578,6 +571,7 @@ templ TaskWorkspaceScript() {
             if (!elapsed || !root.isConnected || signal.aborted) return;
             var now = performance.now();
             elapsed._elapsedOrigin ??= now - Number(elapsed.dataset.executionElapsedMs);
+            if (root.closest('[data-retained-thread], [data-task-pane-slot][hidden]')) return;
             var ms = Math.max(0, Math.floor(now - elapsed._elapsedOrigin));
             var seconds = Math.floor(ms / 1000), minutes = Math.floor(seconds / 60);
             elapsed.textContent = [Math.floor(minutes / 60) + 'h', minutes % 60 + 'm', seconds % 60 + 's']
@@ -585,6 +579,7 @@ templ TaskWorkspaceScript() {
             clock = setTimeout(updateClock, 1000 - ms % 1000);
         }
         updateClock();
+        on(root, 'task-pane-visibility', updateClock);
         on(signal, 'abort', function() { clearTimeout(clock); clearTimeout(refreshTimer); });
         on(root, 'task-timing', function(event) {
             var task = event.detail;
@@ -633,8 +628,12 @@ templ TaskWorkspaceScript() {
             else if ((previous ? previous.status : view?.dataset.taskStatus) !== task.status) refreshThread(task.status);
             root.dispatchEvent(new CustomEvent('task-live-status', {detail:{type:'task_status_changed',task_id:taskID,status:task.status}}));
         }
+        // Inspector-only edits (priority, tag, title, etc.) don't change Git state.
+        // File events and reconnects independently invalidate the summary.
+        var summaryTask;
         function applyLiveTask(task, merges) {
-            if (!task || !root.isConnected) return;
+            if (!task || !root.isConnected || paneHidden()) return;
+            pendingTitle = null;
             titleVersion++;
             applyTitle(task.title);
             // The board projection owns execution and merge state. Git-only
@@ -645,7 +644,11 @@ templ TaskWorkspaceScript() {
                 window.ovChangesSplit?.syncMerged?.(changesContent);
                 clearChangesConflictControls();
             }
-            if (!merges?.some(m => m.task_id === taskID)) scheduleSummary();
+            const changed = !summaryTask || ['status','category','worktree_branch','merge_status','merge_target_branch',
+                'git_auto_action','git_auto_trigger','git_auto_error','auto_merge','auto_merge_on_goal_achieved']
+                .some(key => task[key] !== summaryTask[key]);
+            summaryTask = task;
+            if (changed && !merges?.some(m => m.task_id === taskID)) scheduleSummary();
         }
         on(root, 'task-pane-inspector', event => applyInspectorState(event.detail));
         on(window, 'live-task-state', event => applyLiveTask(event.detail.tasks[taskID], event.detail.merges));
@@ -654,13 +657,45 @@ templ TaskWorkspaceScript() {
         // closes it, then read the latest state, including any intervening edits.
         var reviewVersion = 0;
         var dirtyPanels = new Set(), readingPanels = new Set();
+        // Keep exhausted requests out of the immediate dirty-panel flush loop.
+        var failedPanels = new Set();
+        function paneHidden() { return root.closest('[data-retained-thread], [data-task-pane-slot][hidden]'); }
+        // Compare server markup, since initializing a schedule or chain changes its DOM.
+        // A live update or save that replaces a panel during the fetch wins.
+        function preparePanelRefresh() {
+            const targets = ['goal','schedule','chain','prompt','auto-merge'].map(name => [name, window.taskPaneElement(root, 'task-' + name + '-panel')]);
+            return function(cachedHTML, fresh) {
+                const previous = document.createElement('template');
+                previous.innerHTML = cachedHTML;
+                for (const [name, target] of targets) {
+                    if (!target?.isConnected) continue;
+                    // Board updates edit these controls in place. Keep their values and any pending save.
+                    if (name === 'prompt' && typeof previousTask?.prompt_preview === 'boolean') continue;
+                    if (name === 'auto-merge' && typeof previousTask?.auto_merge === 'boolean') continue;
+                    const selector = '#' + CSS.escape(target.id);
+                    const next = fresh.querySelector(selector);
+                    if (!next || next.isEqualNode(previous.content.querySelector(selector))) continue;
+                    applyPanel(name, target, next.outerHTML);
+                }
+            };
+        }
+        function applyPanel(name, target, html) {
+            if (signal.aborted || !target.isConnected || dirtyPanels.has(name) || readingPanels.has(name)) return;
+            const editor = target.querySelector('dialog[open]');
+            if (editor) {
+                editor.addEventListener('close', () => applyPanel(name, target, html), {once:true, signal});
+            } else if (!target.querySelector('.htmx-request')) {
+                htmx.swap(target, html, {swapStyle:'outerHTML', settleDelay:0});
+            }
+        }
         function refreshPanel(name) {
             if (!taskID || signal.aborted || !root.isConnected || !window.openVibelyLive?.taskSnapshot) return;
             dirtyPanels.add(name);
-            if (readingPanels.has(name)) return;
+            if (readingPanels.has(name) || paneHidden()) return;
             var reviews = name === 'reviews';
             var target = reviews ? root : root.querySelector('#task-' + name + '-panel' + (root.dataset.taskPaneSuffix || ''));
             if (!target || (!reviews && target.querySelector('dialog[open], .htmx-request'))) return;
+            failedPanels.delete(name);
             dirtyPanels.delete(name);
             readingPanels.add(name);
             window.openVibelyLive.taskSnapshot(root, name, {}, signal).then(function(snapshot) {
@@ -680,7 +715,9 @@ templ TaskWorkspaceScript() {
                 }
                 if (snapshot.html) htmx.swap(target, snapshot.html, {swapStyle:'outerHTML', settleDelay:0});
             }).catch(function(error) {
-                if (!signal.aborted) console.warn('Task panel refresh failed', name, error);
+                if (signal.aborted) return;
+                failedPanels.add(name);
+                console.warn('Task panel refresh failed', name, error);
             }).finally(function() {
                 readingPanels.delete(name);
                 if (dirtyPanels.has(name)) refreshPanel(name);
@@ -698,23 +735,43 @@ templ TaskWorkspaceScript() {
             flushPanels();
         });
         on(root, 'htmx:afterRequest', flushPanels);
-        on(window, 'sse-live-connected', function(event) {
+        // Inactive panes keep invalidations, with no panel requests until shown.
+        window.addEventListener('sse-live-connected', function(event) {
             if (event.detail?.reconnected) ['goal','chain','schedule','reviews'].forEach(refreshPanel);
+        }, {signal:signal});
+        var pendingTitle;
+        on(root, 'task-pane-visibility', function() {
+            if (paneHidden()) return;
+            // A parked pane discards late HTMX responses. Recover an empty Changes view even without a live reconnect.
+            if (!changes.classList.contains('hidden') && !changesContent.querySelector('[data-changes-metadata]')) loadInitialChanges();
+            // Hidden panes skip live-task-state. The board replaces changed task records.
+            const task = window.openVibelyTasks?.tasks.get(taskID);
+            if (task && task.project_id === root.dataset.projectId && task !== previousTask) applyLiveTask(task);
+            if (pendingTitle) { applyTitle(pendingTitle); pendingTitle = null; }
+            failedPanels.forEach(name => dirtyPanels.add(name));
+            flushPanels();
         });
-        on(window, 'sse-task-event', function(event) {
+        window.addEventListener('sse-task-event', function(event) {
             const board = window.openVibelyTasks, data = event.detail || {};
             if (data.task_id !== taskID) return;
             if (data.type === 'task_reviews_changed') refreshPanel('reviews');
             if (data.type === 'task_chain_changed') refreshPanel('chain');
             if (data.type === 'task_schedule_changed') refreshPanel('schedule');
             if (data.type?.startsWith('task_goal_')) refreshPanel('goal');
+            if (paneHidden()) {
+                if (data.type === 'task_board_updated' && data.task_name && data.project_id === root.dataset.projectId) {
+                    titleVersion++;
+                    pendingTitle = data.task_name;
+                }
+                return;
+            }
             if (data.type === 'task_status_changed') refreshThread(data.status);
             if (data.type === 'task_category_changed') refreshThread();
             // The sidebar's ordered task updates only cover tasks in its own scope.
             const outsideRename = data?.type === 'task_board_updated' && data.task_name &&
                 data.task_id === taskID && data.project_id === root.dataset.projectId && !board?.tasks.has(taskID);
             if (!board?.enabled || data?.type === 'task_files_changed' || outsideRename) invalidation(event);
-        });
+        }, {signal:signal});
 		on(root, 'task-pane-connected', scheduleSummary);
 		on(window, 'sse-live-connected', event => { if (!event.detail?.task_id || event.detail.task_id === taskID) scheduleSummary(); });
 		on(document, 'htmx:afterSettle', function(event) {
@@ -733,7 +790,11 @@ templ TaskWorkspaceScript() {
                 return root.isConnected && url.pathname === '/tasks/' + taskID &&
                     (!url.searchParams.has('project_id') || url.searchParams.get('project_id') === root.dataset.projectId);
             },
-            show: applyURL
+            show: function(url) {
+                const tab = applyURL(url);
+                // Back and Forward apply the view without pushing another history entry.
+                window.openVibelyTaskTabs?.rememberSidebarView?.(root, tab);
+            }
         });
 		on(panel, 'click', function(event) { var tab = event.target.closest('[role="tab"]'); if (tab) selectTab(tab.dataset.tab, true); });
 		on(panel, 'keydown', function(event) {
@@ -746,7 +807,7 @@ templ TaskWorkspaceScript() {
 					return !button.hidden && !button.disabled && button.getClientRects().length > 0 && getComputedStyle(button).visibility !== 'hidden';
 				}).map(function(button) { return button.dataset.tab; });
 				if (!visibleTabs.length) return;
-				var index = visibleTabs.indexOf(selected);
+				var index = visibleTabs.indexOf(tab.dataset.tab);
 				index = event.key === 'Home' ? 0 : event.key === 'End' ? visibleTabs.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : visibleTabs.length - 1)) % visibleTabs.length;
 				selectTab(visibleTabs[index], true);
 				panel.querySelector('[aria-selected="true"]').focus();
@@ -755,8 +816,10 @@ templ TaskWorkspaceScript() {
 		function destroy() { if (unregisterController) unregisterController(); computerPermissionStream?.close(); if (unregisterView) unregisterView(); abort.abort(); clearTimeout(timer); sidePanel.destroy(); }
 		on(document, 'htmx:beforeCleanupElement', function(event) { if (event.target === root) destroy(); });
 		var controller = {
+            root: root,
             changesView: changes,
-            applyTabTitle: function(title) { titleVersion++; applyTitle(title, false); },
+            preparePanelRefresh,
+            applyTabTitle: function(title) { pendingTitle = null; titleVersion++; applyTitle(title, false); },
 			applyView: function(tab, restorePanel) { var url = new URL(location.href); url.searchParams.set('tab', tab); applyURL(url, restorePanel); },
             recordView: function() { historyView(changes.classList.contains('hidden') ? (panel.hidden ? 'chat' : selected) : 'changes'); },
             panelPreference: function() { return !!panelOpenKey && read(panelOpenKey) === 'true'; },
@@ -774,18 +837,24 @@ templ TaskWorkspaceScript() {
             var button = panel.querySelector('[data-tab="computer"]');
             // Cached presentation is not authorization. Keep its layout while
             // waiting for a fresh snapshot, but do not allow computer interaction.
+            keepComputerTab = computerTabProjects.has(project);
             computerAllowed = null;
             root.setAttribute('data-computer-permission-pending', '');
             section.inert = true;
             button.removeAttribute('data-computer-allowed');
             button.hidden = false;
-            button.toggleAttribute('data-computer-pending', selected === 'computer');
+            button.disabled = true;
+            syncTabStop();
+            button.toggleAttribute('data-computer-pending', keepComputerTab || selected === 'computer');
             tabNames = allTabNames.slice();
             root.dispatchEvent(new CustomEvent('computer-tab-change', {bubbles:true}));
             function apply(allowed) {
                 if (signal.aborted || version !== computerPermissionVersion) return;
                 var wasAllowed = computerAllowed;
                 computerAllowed = allowed;
+                if (allowed) computerTabProjects.add(project);
+                else computerTabProjects.delete(project);
+                button.disabled = !allowed;
                 root.removeAttribute('data-computer-permission-pending');
                 section.inert = !allowed;
                 button.removeAttribute('data-computer-pending');
@@ -794,9 +863,10 @@ templ TaskWorkspaceScript() {
                 tabNames = allTabNames.filter(name => name !== 'computer' || allowed);
                 if (wasAllowed === allowed) return;
                 if (!allowed && selected === 'computer') selectTab('details', false);
+                else syncTabStop();
                 root.dispatchEvent(new CustomEvent('computer-tab-change', {bubbles:true}));
             }
-            if (root.closest('[data-task-pane-slot]')?.hidden) return;
+            if (root.closest('[data-retained-thread], [data-task-pane-slot][hidden]')) return;
             if (!project || !window.openVibelyLive) { apply(false); return; }
             computerPermissionStream = window.openVibelyLive.computer(project, '', {}, {listeners:{
                 computer_status:function(event) {

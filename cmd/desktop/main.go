@@ -212,6 +212,39 @@ func startDesktopBackend(ctx context.Context, cfg *config.Config) (*desktopBacke
 	}, nil
 }
 
+func installDesktopMenu(app *application.App) {
+	if runtime.GOOS == "darwin" {
+		menu := app.Menu.New()
+		menu.AddRole(application.AppMenu)
+		// Keep native editing/window shortcuts without visible top-level menus.
+		commands := menu.FindByRole(application.AppMenu).GetSubmenu()
+		for _, role := range []application.Role{
+			application.Undo, application.Redo, application.Cut, application.Copy,
+			application.Paste, application.PasteAndMatchStyle, application.Delete,
+			application.SelectAll, application.CloseWindow, application.Minimise,
+			application.Reload, application.ForceReload, application.ResetZoom,
+			application.ZoomIn, application.ZoomOut, application.ToggleFullscreen,
+		} {
+			commands.AddRole(role)
+			commands.FindByRole(role).SetHidden(true)
+		}
+		commands.FindByRole(application.ZoomOut).SetRole(application.NoRole).OnClick(func(*application.Context) {
+			application.InvokeAsync(zoomOutDesktopWindow)
+		})
+		// The native About role reads bundle metadata, which is absent when
+		// running the executable directly. Use our explicit app identity instead.
+		if about := menu.FindByRole(application.About); about != nil {
+			about.SetRole(application.NoRole).SetLabel("About OpenVibely").OnClick(func(*application.Context) {
+				app.Menu.ShowAbout()
+			})
+		}
+		app.Menu.Set(menu)
+		app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+			application.InvokeAsync(enableHiddenMenuShortcuts)
+		})
+	}
+}
+
 func launchNativeWindow(baseURL string, onShutdown func(), coordinator *update.Coordinator) error {
 	backendURL, err := url.Parse(baseURL)
 	if err != nil {
@@ -233,30 +266,7 @@ func launchNativeWindow(baseURL string, onShutdown func(), coordinator *update.C
 		},
 		Linux: desktopLinuxOptions(),
 	})
-	if runtime.GOOS == "darwin" {
-		menu := app.Menu.New()
-		menu.AddRole(application.AppMenu)
-		// Keep native editing/window shortcuts without visible top-level menus.
-		commands := menu.FindByRole(application.AppMenu).GetSubmenu()
-		for _, role := range []application.Role{
-			application.Undo, application.Redo, application.Cut, application.Copy,
-			application.Paste, application.PasteAndMatchStyle, application.Delete,
-			application.SelectAll, application.CloseWindow, application.Minimise,
-			application.Reload, application.ForceReload, application.ResetZoom,
-			application.ZoomIn, application.ZoomOut, application.ToggleFullscreen,
-		} {
-			commands.AddRole(role)
-			commands.FindByRole(role).SetHidden(true)
-		}
-		// The native About role reads bundle metadata, which is absent when
-		// running the executable directly. Use our explicit app identity instead.
-		if about := menu.FindByRole(application.About); about != nil {
-			about.SetRole(application.NoRole).SetLabel("About OpenVibely").OnClick(func(*application.Context) {
-				app.Menu.ShowAbout()
-			})
-		}
-		app.Menu.Set(menu)
-	}
+	installDesktopMenu(app)
 	if coordinator == nil {
 		return fmt.Errorf("desktop update coordinator is unavailable")
 	}
@@ -309,7 +319,6 @@ func launchNativeWindow(baseURL string, onShutdown func(), coordinator *update.C
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		application.InvokeAsync(func() {
 			installFullscreenPresentation()
-			enableHiddenMenuShortcuts()
 		})
 	})
 	registerDesktopUpdaterBinding(runtime.GOOS, app.Event.OnApplicationEvent, window.OnWindowEvent, application.InvokeAsync, bindUpdater)

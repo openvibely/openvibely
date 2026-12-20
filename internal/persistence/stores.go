@@ -624,6 +624,8 @@ type TaskGoalStore interface {
 
 // TaskPullRequestStore persists task pull request records.
 type TaskPullRequestStore interface {
+	GetPendingHead(ctx context.Context, taskID, repoURL, branch string) (string, error)
+	SavePendingHead(ctx context.Context, taskID, repoURL, branch, sha string) error
 	GetByTaskID(ctx context.Context, taskID string) (*models.TaskPullRequest, error)
 	ListOpenByProjectID(ctx context.Context, projectID string) ([]models.TaskPullRequest, error)
 	SetNeedsRepublish(ctx context.Context, taskID string, needsRepublish bool) error
@@ -684,6 +686,7 @@ type TaskStore interface {
 	DeleteWithCleanupManifestIfCategory(ctx context.Context, id string, projectID string, category models.TaskCategory, beforeDelete func(TaskDeletionManifest) error) (TaskDeletionManifest, bool, error)
 	DeleteWithCleanupManifestIfObserved(ctx context.Context, task *models.Task, beforeDelete func(TaskDeletionManifest) error) (TaskDeletionManifest, bool, error)
 	FilterNonChatTaskIDs(ctx context.Context, ids []string) (map[string]bool, error)
+	FailWebhookStartup(ctx context.Context, taskID, message string) (bool, error)
 	FinalizeExecutionCancellation(ctx context.Context, taskID string, executionID string) (bool, error)
 	FindBlockedChildByParent(ctx context.Context, parentTaskID string) (*models.Task, error)
 	FindChainChildByParent(ctx context.Context, parentTaskID string) (*models.Task, error)
@@ -741,6 +744,9 @@ type TaskStore interface {
 	UpdateAgentDefinition(ctx context.Context, taskID string, agentDefinitionID *string) error
 	UpdateAgentID(ctx context.Context, id string, agentID string) error
 	UpdateMergeTargetBranch(ctx context.Context, id, targetBranch string) error
+	BeginGitAction(ctx context.Context, id, executionID, output string, tokens int, duration int64, deferred bool) error
+	CompleteManagedGitRun(ctx context.Context, id, executionID string) error
+	FinishGitPublication(ctx context.Context, id, run, message string) error
 	UpdateAutoMerge(ctx context.Context, id string, autoMerge bool, targetBranch string) error
 	UpdateAutoMergeSettings(ctx context.Context, id string, autoMerge bool, autoMergeOnGoalAchieved *bool, targetBranch string) error
 	UpdateCategory(ctx context.Context, id string, category models.TaskCategory) error
@@ -815,6 +821,7 @@ type ThreadInputStore interface {
 	RenewEditHold(ctx context.Context, id string, tokens ...string) error
 	RequeuePendingSteering(ctx context.Context, ids []string, runExecutionID string) ([]models.ThreadInput, error)
 	RequeuePendingSteeringForExecution(ctx context.Context, runExecutionID string) ([]models.ThreadInput, error)
+	CloseWorkerSteering(ctx context.Context, runExecutionID string) ([]models.ThreadInput, error)
 	RestorePreparedSteering(ctx context.Context, ids []string, runExecutionID string, expectedTurnID string) error
 	RetireAttachmentSessionIfUnowned(ctx context.Context, sessionID string) (retired bool, err error)
 	SetEditHold(ctx context.Context, id string, hold bool, tokens ...string) (*models.ThreadInput, error)
@@ -854,12 +861,9 @@ type WebhookStore interface {
 	GetByID(ctx context.Context, id string) (*models.WebhookEndpoint, error)
 	GetByIDForProject(ctx context.Context, id string, projectID string) (*models.WebhookEndpoint, error)
 	GetByPathToken(ctx context.Context, pathToken string) (*models.WebhookEndpoint, error)
-	GetEndpointAgents(ctx context.Context, endpointID string) ([]models.WebhookEndpointAgent, error)
 	ListCardsByProject(ctx context.Context, projectID string) ([]models.WebhookEndpoint, error)
 	ListCardsByProjectPageFiltered(ctx context.Context, projectID string, limit int, offset int, filter WebhookCardFilter) ([]models.WebhookEndpoint, error)
 	RotateSecret(ctx context.Context, id string) (string, error)
-	SetEndpointAgents(ctx context.Context, endpointID string, agentIDs []string) error
-	SetTaskAgentAssignments(ctx context.Context, taskID string, agentIDs []string) error
 	SetTaskAgentAssignmentsInTx(ctx context.Context, tx Tx, taskID string, agentIDs []string) error
 	Update(ctx context.Context, w *models.WebhookEndpoint) error
 }

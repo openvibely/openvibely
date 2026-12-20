@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	templateui "github.com/openvibely/openvibely/web/templates"
 	"github.com/openvibely/openvibely/web/templates/components"
 	"github.com/stretchr/testify/require"
@@ -635,5 +636,51 @@ func TestQueuedSteerEmailSession(t *testing.T) {
 				require.Empty(t, starts)
 			}
 		})
+	}
+}
+
+func TestTaskSteeringQueuesAfterFinalInputCheck(t *testing.T) {
+	ctx := t.Context()
+	h, e, configs, _ := setupTestHandlerWithStores(t)
+	agent := createAgent(t, configs)
+	project := createProject(t, h, "Git finalization")
+	task := createTask(t, h, project.ID, "Follow-up", func(task *models.Task) {
+		task.Status = models.StatusRunning
+		task.AgentID = &agent.ID
+		task.GitAutoAction = models.GitCreatePR
+	})
+	run := createExec(t, h, task.ID, agent.ID, func(exec *models.Execution) {
+		exec.Status = models.ExecRunning
+		exec.IsFollowup = true
+	})
+	queued := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: project.ID, TaskID: task.ID, RunExecutionID: run.ID, Content: "first"}
+	require.NoError(t, h.threadInputRepo.CreateQueued(ctx, queued))
+	ready, err := h.execRepo.SuccessCompletionReadiness(ctx, run.ID)
+	require.NoError(t, err)
+	require.Equal(t, persistence.CompleteSuccessCompleted, ready)
+
+	path := "/tasks/" + task.ID + "/thread/"
+	form := url.Values{"expected_turn_id": {run.ID}, "message": {"second"}, "attachment_session_id": {"late-files"}}
+	for _, endpoint := range []string{"queued/" + queued.ID + "/steer", "steer"} {
+		rec := htmxPost(e, path+endpoint, form)
+		assertCode(t, rec, http.StatusOK)
+		assertContains(t, rec, `data-input-mode="queued"`)
+		assertNotContains(t, rec, "Steering pending")
+	}
+	active, err := h.execRepo.GetByID(ctx, run.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.ExecRunning, active.Status)
+	outcome, err := h.taskRepo.CompleteExecutionSuccess(ctx, run.ID, "done", 0, 1)
+	require.NoError(t, err)
+	require.Equal(t, persistence.CompleteSuccessCompleted, outcome)
+	inputs, err := h.threadInputRepo.ListPendingForTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, inputs, 2)
+	require.Equal(t, queued.ID, inputs[0].ID)
+	require.Equal(t, "second", inputs[1].Content)
+	require.Equal(t, "late-files", inputs[1].AttachmentSessionID)
+	for _, input := range inputs {
+		require.Equal(t, models.ThreadInputModeQueued, input.InputMode)
+		require.Empty(t, input.ExpectedTurnID)
 	}
 }

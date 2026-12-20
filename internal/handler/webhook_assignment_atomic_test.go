@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"net/http"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -12,10 +13,6 @@ import (
 // failingAssignmentWebhookStore fails every task agent assignment save.
 type failingAssignmentWebhookStore struct {
 	persistence.WebhookStore
-}
-
-func (failingAssignmentWebhookStore) SetTaskAgentAssignments(context.Context, string, []string) error {
-	return errors.New("injected assignment failure")
 }
 
 func (failingAssignmentWebhookStore) SetTaskAgentAssignmentsInTx(context.Context, persistence.Tx, string, []string) error {
@@ -29,13 +26,15 @@ func TestWebhookAssignmentFailureLeavesNoRunnableTask(t *testing.T) {
 
 	agent := tc.createAgent(t, "Atomic Webhook Agent")
 	endpoint := tc.createEndpoint(t, "default", "Atomic Hook", true)
-	if err := tc.webhookRepo.SetEndpointAgents(ctx, endpoint.ID, []string{agent.ID}); err != nil {
+	endpoint.AgentDefinitionID = &agent.ID
+	if err := tc.webhookRepo.Update(ctx, endpoint); err != nil {
 		t.Fatalf("set endpoint agent: %v", err)
 	}
 
 	h.webhookRepo = failingAssignmentWebhookStore{WebhookStore: tc.webhookRepo}
-	if _, err := h.createWebhookTaskFromEndpoint(ctx, endpoint, "test", "atomic", "{}"); err == nil {
-		t.Fatal("expected assignment failure to be returned to the caller")
+	rec := tc.jsonRequest("POST", "/webhooks/inbound/"+endpoint.PathToken, `{}`, map[string]string{"X-Webhook-Secret": endpoint.Secret})
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected assignment failure, got %d %s", rec.Code, rec.Body.String())
 	}
 
 	tasks, err := tc.stores.Tasks.ListByProject(ctx, "default", "")

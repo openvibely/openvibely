@@ -115,13 +115,10 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 			@components.SidePanelToggle(components.TaskPaneDOMID(ctx, task.ID, "task-details-opener"), components.TaskPaneDOMID(ctx, task.ID, "task-details-panel"), templ.Attributes{"onclick": templ.ComponentScript{Call: "window.taskWorkspaceFor(this).togglePanel()"}})
 			<script>
 				(function() {
-					var params = new URLSearchParams(window.location.search);
-					var from = params.get('from');
 					var breadcrumbOwner = document.currentScript.closest(':is(#task-detail-content,[id^=task-detail-content--])');
-                    var selectorRoot = breadcrumbOwner.querySelector('[data-breadcrumb-selector][data-searchable-selector-kind="Task"]');
+					var selectorRoot = breadcrumbOwner.querySelector('[data-breadcrumb-selector][data-searchable-selector-kind="Task"]');
 					var selectorOrigin = selectorRoot && selectorRoot.querySelector('[data-breadcrumb-selector-origin][name="from"]');
 					var safeOrigins = {schedule: true, chat: true, alerts: true, automation: true};
-					if (selectorOrigin) selectorOrigin.value = safeOrigins[from] ? from : '';
 					function setSelectorHidden(name, value) {
 						if (!selectorRoot || !value) return;
 						var input = selectorRoot.querySelector('input[type="hidden"][name="' + name + '"]');
@@ -137,8 +134,14 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 					var btn = breadcrumbOwner.querySelector(':is(#task-back-btn,[id^=task-back-btn--])');
 					var automationsBtn = breadcrumbOwner.querySelector(':is(#task-automations-back-btn,[id^=task-automations-back-btn--])');
 					var automationsSeparator = breadcrumbOwner.querySelector(':is(#task-automations-separator,[id^=task-automations-separator--])');
-					if (btn) {
-						var url = null;
+					breadcrumbOwner.updateTaskBreadcrumb = function(params) {
+						var from = params.get('from');
+						if (selectorOrigin) selectorOrigin.value = safeOrigins[from] ? from : '';
+						selectorRoot?.querySelectorAll('[data-breadcrumb-selector-automation-context]').forEach(input => input.remove());
+						if (automationsBtn) automationsBtn.hidden = true;
+						if (automationsSeparator) automationsSeparator.hidden = true;
+						if (!btn) return;
+						var url = btn.dataset.tasksUrl;
 						var text = 'Tasks';
 						if (from === 'schedule') {
 							url = btn.dataset.scheduleUrl;
@@ -163,7 +166,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 								}
 							}
 						}
-						if (url) {
+						if (url && (btn.getAttribute('href') !== url || btn.textContent.trim() !== text)) {
 							btn.setAttribute('href', url);
 							btn.setAttribute('hx-get', url);
 							btn.textContent = text;
@@ -171,7 +174,8 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 								htmx.process(btn);
 							}
 						}
-					}
+					};
+					breadcrumbOwner.updateTaskBreadcrumb(new URLSearchParams(window.location.search));
 				})();
 			</script>
 		</div>
@@ -187,10 +191,9 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 
  <!-- View Mode -->
 						<div id={ components.TaskPaneDOMID(ctx, task.ID, "task-detail-view") } class="flex-1 overflow-y-auto min-h-0 pr-1">
-								@TaskDetailMetrics(task, taskExecutionMetricsValue(metrics), agents, taskAgentLabelFromDefinitions(task, agentDefs))
+								@TaskDetailMetricsWithGoal(task, taskExecutionMetricsValue(metrics), agents, taskAgentLabelFromDefinitions(task, agentDefs),goal)
 							@SwarmContextPanel(task)
-                        @TaskGoalPanel(task.ID, goal)
-                        @TaskPromptPanel(task)
+						<div class="task-git-group">
                         @TaskAutoMergePanel(task)
 						{{ hasWorktree := task.WorktreeBranch != "" || task.WorktreePath != "" }}
 						<div
@@ -204,11 +207,12 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 							hx-swap="innerHTML"
 						>
 							if hasWorktree {
-								@WorktreeInfoPanel(task, nil)
+								@WorktreeInfoPanel(task)
 							}
 						</div>
+						</div>
 						<template data-worktree-template>
-							@worktreeInfoPanel(&models.Task{ID: task.ID}, nil, true)
+							@worktreeInfoPanel(&models.Task{ID: task.ID}, true)
 						</template>
 						<!-- Delete Confirmation Modal -->
 						<dialog id={ components.TaskPaneDOMID(ctx, task.ID, "delete-task-modal") } class="modal">
@@ -250,7 +254,6 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 								})();
 							</script>
 						</div>
-					@TaskDetailActions(taskDetailActionMetadata(task))
 					<!-- Edit Form -->
 					<div id={ components.TaskPaneDOMID(ctx, task.ID, "task-detail-edit") } class="hidden flex-1 overflow-y-auto min-h-0">
 						<form
@@ -433,36 +436,8 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 									</select>
 								</div>
 							}
-							<!-- Git Worktree: Automatic merge triggers -->
-							<div class="form-control mb-2">
-								<label class="label cursor-pointer justify-start gap-2">
-									<input type="hidden" name="auto_merge_present" value="1"/>
-									<input
-										type="checkbox"
-										name="auto_merge"
-										class="toggle toggle-sm toggle-primary"
-										if task.AutoMerge {
-											checked
-										}
-									/>
-									<span class="label-text">Auto-merge to target branch on successful completion</span>
-								</label>
-							</div>
-							<div class="form-control mb-4">
-								<label class="label cursor-pointer justify-start gap-2">
-									<input type="hidden" name="auto_merge_on_goal_achieved_present" value="1"/>
-									<input
-										type="checkbox"
-										name="auto_merge_on_goal_achieved"
-										class="toggle toggle-sm toggle-primary"
-										if task.AutoMergeOnGoalAchieved {
-											checked
-										}
-									/>
-									<span class="label-text">Auto-merge to target branch when goal is achieved</span>
-								</label>
-							</div>
-							<!-- Attachments Section -->
+							@TaskGitForm(task)
+<!-- Attachments Section -->
 							<div class="form-control mb-4">
 								<label class="label">
 									<span class="label-text">Attachments</span>
@@ -581,6 +556,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
                             .lifecycle-entry summary:hover { background:var(--ov-hover-subtle); background:color-mix(in srgb,currentColor 5%,transparent); }
                             .lifecycle-entry summary > span:first-child { min-width:0; overflow-wrap:anywhere; }
                             .lifecycle-subtitle { display:block; font-size:12px; opacity:.6; margin-top:4px; }
+                            .lifecycle-chevron { display:inline-flex; align-items:center; justify-content:center; width:14px; height:14px; flex-shrink:0; opacity:.5; transition:transform .15s; }
                             .lifecycle-entry[open] .lifecycle-chevron { transform:rotate(90deg); }
                             .lifecycle-entry-details { padding:8px 0 16px; overflow-wrap:anywhere; }
                             .lifecycle-evidence { display:flex; flex-direction:column; align-items:flex-start; gap:8px; margin-top:8px; min-width:0; }
@@ -791,7 +767,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
                             details += skills + renderBadgeRow('Selected memories', memoryLabels(row.selected_memories));
                             if (row.error) details += '<p class="text-sm text-error">' + escapeText(row.error) + '</p>';
                             if (row.parent_execution_id) details += '<button type="button" class="btn btn-ghost btn-sm" data-lifecycle-thread="' + escapeAttribute(row.parent_execution_id) + '">View in thread →</button>';
-                            return '<details data-lifecycle-execution-id="' + escapeAttribute(row.id) + '" class="lifecycle-entry"><summary><span><span class="text-sm font-semibold">' + escapeText(row.skill_key || phase || 'Lifecycle activity') + '</span> ' + statusBadge(row.status || '') + '<span class="lifecycle-subtitle">' + escapeText(phase) + ' · ' + escapeText(displayTime(row.started_at)) + ' · ' + escapeText(duration) + '</span></span><span class="lifecycle-chevron" aria-hidden="true">›</span></summary><div class="lifecycle-entry-details">' + details + '</div></details>';
+                            return '<details data-lifecycle-execution-id="' + escapeAttribute(row.id) + '" class="lifecycle-entry"><summary><span><span class="text-sm font-semibold">' + escapeText(row.skill_key || phase || 'Lifecycle activity') + '</span> ' + statusBadge(row.status || '') + '<span class="lifecycle-subtitle">' + escapeText(phase) + ' · ' + escapeText(displayTime(row.started_at)) + ' · ' + escapeText(duration) + '</span></span><span class="lifecycle-chevron" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span></summary><div class="lifecycle-entry-details">' + details + '</div></details>';
                         }
 
 						function gapMarkup(gap) {
@@ -1396,6 +1372,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 						}
 
 						function handleLiveConnected(event) {
+							if (root.closest('[data-retained-thread]')) return;
 							var detail = event && event.detail || {};
 							if (!detail.reconnected) return;
 							var container = element('lifecycle-activity-list');
@@ -1406,6 +1383,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 						}
 
 						function handleTaskEvent(event) {
+							if (root.closest('[data-retained-thread]')) return;
 							var data = event && event.detail || {};
 							if (typeof data === 'string') {
 								try { data = JSON.parse(data); } catch (error) { return; }
@@ -1748,6 +1726,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 				}
 
 			function _handleSharedFileChangeEvent(event) {
+				if (taskPageRoot.closest('[data-retained-thread]')) return;
 				if (!_fileChangesListening || !_fileChangesTaskId) return;
 				var data = event.detail || {};
 				if (!data.task_id || data.task_id !== _fileChangesTaskId) return;
@@ -1970,6 +1949,7 @@ var handlers = window._taskDetailFileChangesHandlers;
 
 				// Both the project snapshot and direct status events use this transition handler.
                 function _taskDetailTaskEventHandler(event) {
+                    if (taskPageRoot.closest('[data-retained-thread]')) return;
                     var data = event.detail || {};
                     if (!_taskDetailRoot || data.task_id !== _taskDetailRoot.dataset.taskId) return;
                     if (data.type === 'task_status_changed') {
@@ -1978,6 +1958,7 @@ var handlers = window._taskDetailFileChangesHandlers;
                 }
 
                 var _taskDetailLiveConnectedHandler = function(event) {
+						if (taskPageRoot.closest('[data-retained-thread]')) return;
 						var detail = event.detail || {};
 						// Initial page load already supplies the thread.
 						if (!detail.reconnected) return;
@@ -2045,7 +2026,7 @@ var handlers = window._taskDetailFileChangesHandlers;
                     if (run) {
                         run.disabled = nowActive;
                         if (nowActive) { run.removeAttribute('hx-post'); run.title = 'Task is already running or queued'; }
-                        else { run.setAttribute('hx-post', run.dataset.runUrl); run.removeAttribute('title'); }
+                        else { run.setAttribute('hx-post', run.dataset.runUrl); run.title = 'Run now'; }
                         htmx.process(run);
                     }
                     if (wasActive && nowDone) {
@@ -2110,6 +2091,9 @@ var handlers = window._taskDetailFileChangesHandlers;
 		</script>
         @TaskDetailEditors(task, agents, agentDefs)
 		@TaskWorkspaceScript()
+		if components.TaskPaneDOMID(ctx, task.ID, "task-thread-view") != "task-thread-view" {
+			<span hidden data-task-pane-complete></span>
+		}
 	</div>
 }
 
@@ -2117,23 +2101,29 @@ func taskDetailActionMetadata(task *models.Task) *models.TaskDetailActionMetadat
 	return &models.TaskDetailActionMetadata{ID: task.ID, Status: task.Status}
 }
 
-// TaskDetailActions renders the action buttons (Run Now / Delete) for the details tab.
+// TaskDetailActions renders the inline Run action button on the Execution header.
 templ TaskDetailActions(task *models.TaskDetailActionMetadata) {
-	<div id={ components.TaskPaneDOMID(ctx, task.ID, "task-detail-actions") } class="flex flex-shrink-0 justify-start gap-2 pt-3">
+	<span id={ components.TaskPaneDOMID(ctx, task.ID, "task-detail-actions") } class="inspector-header-actions">
 		<button
-            class="btn btn-primary btn-sm"
+            type="button"
+            class="inspector-header-icon-btn is-play"
+            aria-label="Run now"
             data-run-url={ fmt.Sprintf("/tasks/%s/run",task.ID) }
             if task.Status == models.StatusRunning || task.Status == models.StatusQueued {
                 disabled
                 title="Task is already running or queued"
             } else {
+                title="Run now"
                 hx-post={ fmt.Sprintf("/tasks/%s/run", task.ID) }
             }
             hx-swap="none"
             hx-on::after-request={ templ.ComponentScript{Call: fmt.Sprintf("if(event.detail.successful) { window._openTaskThreadAfterRun && window._openTaskThreadAfterRun('%s'); }", task.ID)} }
-        >Run Now</button>
-        <button type="button" class="btn btn-outline btn-error btn-sm" onclick="window.taskPaneElement(this.closest(':is(#task-detail-content,[id^=task-detail-content--])'), 'delete-task-modal').showModal()">Delete</button>
-	</div>
+        >
+			<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+				<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5.25 5.653c0-.856.917-1.398 1.667-.986l11.54 6.348a1.125 1.125 0 010 1.971l-11.54 6.347a1.125 1.125 0 01-1.667-.985V5.653z"></path>
+			</svg>
+		</button>
+	</span>
 }
 
 func taskExecutionMetricsValue(metrics *models.TaskExecutionMetrics) models.TaskExecutionMetrics {
@@ -2145,69 +2135,93 @@ func taskExecutionMetricsValue(metrics *models.TaskExecutionMetrics) models.Task
 
 // TaskDetailMetrics renders the inspector on initial load and live invalidation.
 templ TaskDetailMetrics(task *models.Task, metrics models.TaskExecutionMetrics, agents []models.LLMConfig, agentLabel string, projectRows ...templ.Component) {
+ @TaskDetailMetricsWithGoal(task, metrics, agents, agentLabel, nil, projectRows...)
+}
+
+templ TaskDetailMetricsWithGoal(task *models.Task, metrics models.TaskExecutionMetrics, agents []models.LLMConfig, agentLabel string, goal *models.TaskGoal, projectRows ...templ.Component) {
 	<div
 		id={ components.TaskPaneDOMID(ctx, task.ID, "task-detail-metrics") } data-workspace-role="task-detail-metrics"
-		class="grid gap-3 mb-4 text-sm"
+		class="grid text-sm"
 		data-task-status={ string(task.Status) }
 	>
 		<style>
-
 			:is(#task-detail-metrics,[data-workspace-role="task-detail-metrics"]) { grid-template-columns:minmax(0,1fr); }
-			:is(#task-detail-metrics,[data-workspace-role="task-detail-metrics"]) > div:not(.inspector-property-row):not([hidden]) { display:grid; grid-template-columns:7rem minmax(0,1fr); align-items:baseline; gap:0.75rem; min-width:0; }
-			:is(#task-detail-metrics,[data-workspace-role="task-detail-metrics"]) > div > span:last-child { min-width:0; overflow-wrap:anywhere; }
-			:is(#task-detail-metrics,[data-workspace-role="task-detail-metrics"]) .badge { justify-self:start; margin-left:0; max-width:100%; height:auto; min-height:1.25rem; white-space:normal; overflow-wrap:anywhere; flex-shrink:0; line-height:1.4; }
+			:is(#task-detail-metrics,[data-workspace-role="task-detail-metrics"]) [data-timing-row][hidden] { display:none !important; }
 		</style>
-        <h3 class="text-sm font-semibold">Task</h3>
-        for _, row := range projectRows {
-            @row
-        }
-        if label := templateui.ProjectLabel(ctx, task.ProjectID); task.ID != "" && label != "" && layout.WorkspaceProjectID(ctx, task.ProjectID) == models.AllProjectsID {
-            <section class="inspector-property-row" data-task-project>
-                <span class="opacity-60">Project:</span><span>{ label }</span>
-            </section>
-        }
-        if task.ID != "" && layout.TaskServersConfigured(ctx) {
-            <section class="inspector-property-row" data-task-server>
-                <span class="opacity-60">Server:</span><span>{ layout.TaskServerName(ctx, task.ProjectID) }</span>
-            </section>
-        }
-        @TaskPropertyRow("Model", "agent_id", taskDetailModelValue(task), taskModelLabel(task, agents))
-        @TaskPropertyRow("Agent", "agent_definition_id", detailPointerValue(task.AgentDefinitionID), taskAgentLabel(task, agentLabel))
-        @TaskPropertyRow("Category", "category", string(task.Category), string(task.Category))
-        @TaskPropertyRow("Priority", "priority", fmt.Sprint(task.Priority), components.PriorityLabel(task.Priority))
-        @TaskPropertyRow("Tag", "tag", string(task.Tag), taskDetailTagLabel(task.Tag), task.ID)
-        if task.ID != "" {
-            {{ running := task.Status == models.StatusRunning && metrics.LatestStartedAt != nil }}
-            {{ elapsedMs := metrics.ElapsedMs() }}
-            {{ hide := !running && metrics.LatestDurationMs <= 0 && task.Status != models.StatusRunning && task.Status != models.StatusCompleted && task.Status != models.StatusFailed }}
-            <h3 data-timing-row hidden?={ hide } class="text-sm font-semibold mt-4">Execution</h3>
-            <div data-timing-row hidden?={ hide }>
-                <span class="text-sm opacity-60">Status:</span>
-                <span data-live-execution-status class={ "ml-2 badge badge-sm", components.StatusBadgeClass(task.Status) }>{ components.StatusLabelForTask(task.Status, task.Category) }</span>
-            </div>
-            <div data-timing-row hidden?={ hide }>
-                <span data-time-label class="text-sm opacity-60">
-                    if running {
-                        Elapsed:
-                    } else {
-                        Duration:
-                    }
-                </span>
-                <span data-time-value class="min-w-0"
-                    if running {
-                        data-execution-elapsed-ms={ fmt.Sprint(elapsedMs) }
-                    }
-                >
-                    if running {
-                        { components.FormatDuration(elapsedMs) }
-                    } else if metrics.LatestDurationMs > 0 {
-                        { components.FormatDuration(metrics.LatestDurationMs) }
-                    } else {
-                        —
-                    }
-                </span>
-            </div>
-        }
+		<section class="inspector-section" data-details-section="execution">
+			<div class="inspector-section-header">
+				<h3 class="text-sm font-semibold">Execution</h3>
+				if task.ID != "" {
+					{{ running := task.Status == models.StatusRunning && metrics.LatestStartedAt != nil }}
+					{{ elapsedMs := metrics.ElapsedMs() }}
+					{{ hide := !running && metrics.LatestDurationMs <= 0 && task.Status != models.StatusRunning && task.Status != models.StatusCompleted && task.Status != models.StatusFailed }}
+					<div class="flex items-center gap-2 min-w-0" data-timing-row hidden?={ hide }>
+						<span data-live-execution-status class={ "badge badge-sm", components.StatusBadgeClass(task.Status) }>{ components.StatusLabelForTask(task.Status, task.Category) }</span>
+						<span data-time-label class="sr-only">
+							if running {
+								Elapsed:
+							} else {
+								Duration:
+							}
+						</span>
+						<span data-time-value class="text-xs opacity-60 tabular-nums shrink-0"
+							if running {
+								data-execution-elapsed-ms={ fmt.Sprint(elapsedMs) }
+							}
+						>
+							if running {
+								{ components.FormatDuration(elapsedMs) }
+							} else if metrics.LatestDurationMs > 0 {
+								{ components.FormatDuration(metrics.LatestDurationMs) }
+							} else {
+								—
+							}
+						</span>
+					</div>
+					@TaskDetailActions(taskDetailActionMetadata(task))
+				} else {
+					<span></span>
+					<span></span>
+				}
+			</div>
+			if task.ID != "" && layout.TaskServersConfigured(ctx) {
+				<section class="inspector-property-row" data-task-server>
+					<span class="opacity-60">Server</span><span>{ layout.TaskServerName(ctx, task.ProjectID) }</span>
+				</section>
+			}
+			@TaskPropertyRow("Model", "agent_id", taskDetailModelValue(task), taskModelLabel(task, agents))
+			@TaskPropertyRow("Agent", "agent_definition_id", detailPointerValue(task.AgentDefinitionID), taskAgentLabel(task, agentLabel))
+			@TaskPromptPanel(task)
+			@TaskGoalPanel(task.ID,goal)
+		</section>
+		<section class="inspector-section" data-details-section="task">
+			<div class="inspector-section-header">
+				<h3 class="text-sm font-semibold">Task</h3>
+				<span></span>
+				if task.ID != "" {
+					<span class="inspector-header-actions">
+						<button type="button" class="inspector-header-icon-btn is-danger" aria-label="Delete task" title="Delete task" onclick="window.taskPaneElement(this.closest(':is(#task-detail-content,[id^=task-detail-content--])'), 'delete-task-modal').showModal()">
+							<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+								<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path>
+							</svg>
+						</button>
+					</span>
+				} else {
+					<span></span>
+				}
+			</div>
+			for _, row := range projectRows {
+				@row
+			}
+			if label := templateui.ProjectLabel(ctx, task.ProjectID); task.ID != "" && label != "" && layout.WorkspaceProjectID(ctx, task.ProjectID) == models.AllProjectsID {
+				<section class="inspector-property-row" data-task-project>
+					<span class="opacity-60">Project</span><span>{ label }</span>
+				</section>
+			}
+			@TaskPropertyRow("Category", "category", string(task.Category), string(task.Category))
+			@TaskPropertyRow("Priority", "priority", fmt.Sprint(task.Priority), components.PriorityLabel(task.Priority))
+			@TaskPropertyRow("Tag", "tag", string(task.Tag), taskDetailTagLabel(task.Tag), task.ID)
+		</section>
 	</div>
 }
 
@@ -2273,30 +2287,20 @@ func taskDetailTagLabel(tag models.TaskTag) string {
 }
 
 templ TaskPromptPanel(task *models.Task) {
- if task.ID != "" {
- <section id={ components.TaskPaneDOMID(ctx, task.ID, "task-prompt-panel") } data-workspace-role="task-prompt-panel" class="mb-4 flex items-center justify-between gap-3">
-  <h3 class="text-sm font-semibold">Original prompt</h3>
-  <button type="button" class="btn btn-ghost btn-xs" data-detail-editor="prompt" data-value={ task.Prompt }>Edit</button>
+ <section id={ components.TaskPaneDOMID(ctx, task.ID, "task-prompt-panel") } data-workspace-role="task-prompt-panel">
+  <button type="button" class="task-property-row inspector-property-row w-full" data-detail-editor="prompt" data-value={ task.Prompt }>
+   @components.InspectorPropertyContent("Prompt", map[bool]string{true:"Add prompt",false:"View / Edit"}[task.ID==""])
+  </button>
  </section>
- }
 }
 
 templ TaskGoalPanel(taskID string, goal *models.TaskGoal) {
- <div id={ components.TaskPaneDOMID(ctx, taskID, "task-goal-panel") } data-workspace-role="task-goal-panel" class="mb-4 flex items-center justify-between gap-3" data-task-id={ taskID }>
-  <div class="flex items-center gap-3 min-w-0">
-   <h3 class="text-sm font-semibold">Goal</h3>
-   if goalValue(goal) != "" {
-    <span class="text-xs opacity-60">{ goalStatusLabel(goal) }</span>
-   }
-  </div>
-  <button type="button" class="btn btn-ghost btn-xs" data-detail-editor="goal" data-goal-status={ goalStatusLabel(goal) } data-value={ goalValue(goal) } aria-label="Edit goal">
-   if goalValue(goal) == "" {
-    +
-   } else {
-    Edit
-   }
+ <section id={ components.TaskPaneDOMID(ctx, taskID, "task-goal-panel") } data-workspace-role="task-goal-panel" data-task-id={ taskID }>
+  {{ label:=goalStatusLabel(goal); if goalValue(goal)=="" { label="Add goal" } else if label!="" {label=strings.ToUpper(label[:1])+label[1:]} }}
+  <button type="button" class="task-property-row inspector-property-row w-full" data-detail-editor="goal" data-goal-status={ goalStatusLabel(goal) } data-value={ goalValue(goal) } aria-label="Edit goal">
+   @components.InspectorPropertyContent("Goal",label)
   </button>
- </div>
+ </section>
 }
 
 func goalValue(goal *models.TaskGoal) string {

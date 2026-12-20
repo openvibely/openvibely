@@ -114,6 +114,12 @@ func TestPluginSidebarLoadsEnabledPagesBrowser(t *testing.T) {
  const headerRect=pageHeader.getBoundingClientRect(), toggleRect=toggle.getBoundingClientRect();
  if(Math.abs(toggleRect.top-headerRect.top-8)>1 || Math.abs(toggleRect.right-headerRect.right)>1 || toggleRect.width!==32 || toggleRect.height!==32)throw Error('Page toggle does not match standard thread toolbar alignment: '+JSON.stringify({header:headerRect,toggle:toggleRect}));
  if(getComputedStyle(pageHeader).flexShrink!=='0')throw Error('Page toolbar can shrink out of alignment');
+ toggle.click();
+ const pageChat=document.getElementById('page-side-chat'), pageChatDivider=document.getElementById('page-chat-divider');
+ await wait(()=>pageChat && !pageChat.hidden && pageChat.style.getPropertyValue('--superellipse-clip'),'Page chat did not open with shaped corners');
+ const pcLine=getComputedStyle(pageChatDivider,'::after'), pcHalo=getComputedStyle(pageChatDivider,'::before'), pcBorder=getComputedStyle(pageChat,'::before');
+ if(pcLine.width!=='1px'||pcHalo.width!=='6px'||pcBorder.borderLeftWidth!=='1px'||!pcLine.maskImage.includes('18%')||pcHalo.maskImage!==pcLine.maskImage||pcBorder.maskImage!==pcLine.maskImage||!pageChat.style.getPropertyValue('--superellipse-clip').includes('-5.00px'))throw Error('Page chat divider mismatch');
+ toggle.click();
  const oldHandle=document.querySelector('#plugin-page-root').getAttribute('data-plugin-handle');
  document.querySelector('#appearance-settings-nav a[data-nav-base="/settings/plugin-pages"]').click();
  await wait(()=>document.querySelector('#plugin-settings'),'Settings did not open');

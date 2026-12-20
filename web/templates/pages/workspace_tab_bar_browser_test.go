@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -42,7 +43,7 @@ func TestBrowserFunctional_WorkspaceTabMoveDuringSwitch(t *testing.T) {
 }
 
 func TestBrowserFunctional_WorkspaceTabProjectClose(t *testing.T) {
-	for _, scenario := range []string{"close-project-task", "close-project-reload", "close-project-unrelated", "close-project-active", "close-project-background"} {
+	for _, scenario := range []string{"close-project-task", "close-project-reload", "close-project-unrelated", "close-project-active", "close-project-unsaved", "close-project-background"} {
 		t.Run(scenario, func(t *testing.T) { runWorkspaceTabBar(t, scenario) })
 	}
 }
@@ -53,6 +54,10 @@ func TestBrowserFunctional_WorkspaceTabSingleSidebar(t *testing.T) {
 
 func TestBrowserFunctional_WorkspaceTabSplitSidebar(t *testing.T) {
 	runWorkspaceTabBar(t, "split-sidebar")
+}
+
+func TestBrowserFunctional_WorkspaceTabSplitMenu(t *testing.T) {
+	runWorkspaceTabBar(t, "split-menu")
 }
 
 func TestBrowserFunctional_WorkspaceTabFailedSwitch(t *testing.T) {
@@ -85,6 +90,23 @@ window.tabTextTop=el=>{const range=document.createRange();range.selectNodeConten
 	b.waitFor("equal composers before Details", `String(equalSplit())`, "true")
 	b.click(`[data-task-group-toggle]`)
 	b.waitFor("Details reserves space only once", `String(document.documentElement.hasAttribute('data-shell-frame') && !!document.querySelector('[data-side-panel]:not([hidden])') && equalSplit())`, "true")
+	// Check immediately, before a later auto-scroll can mask a one-frame jump.
+	if result := b.evaluate(`(()=>{
+ const left=splitBar.previousElementSibling,right=splitBar.nextElementSibling;
+ const messages=taskPaneElement(right.querySelector('[data-task-pane]'),'task-thread-messages');
+ const text=document.createElement('div');
+ text.style.flex='none';text.textContent='A long conversation that wraps when Details is open. '.repeat(180);
+ messages.prepend(text);
+ messages.scrollTop=messages.scrollHeight;
+ const gaps=[left,right].map(slot=>{
+   slot.querySelector('textarea[name=message]').focus();
+   if(!slot.querySelector('[data-side-panel]:not([hidden])'))return 'wrong owner';
+   return messages.scrollHeight-messages.clientHeight-messages.scrollTop;
+ });
+ text.remove();return gaps.join(',');
+})()`); result != "0,0" {
+		t.Fatalf("switching composers moved the right transcript away from the bottom: %s", result)
+	}
 	var center struct{ X, Y float64 }
 	if err := json.Unmarshal([]byte(b.evaluate(`JSON.stringify((()=>{const r=splitBar.getBoundingClientRect();return {X:r.x+r.width/2,Y:r.y+r.height/2}})())`)), &center); err != nil {
 		t.Fatal(err)
@@ -174,6 +196,10 @@ func TestBrowserFunctional_WorkspaceTabLastVisited(t *testing.T) {
 	runWorkspaceTabBar(t, "last-visited")
 }
 
+func TestBrowserFunctional_WorkspaceTabEvictedPane(t *testing.T) {
+	runWorkspaceTabBar(t, "evicted-pane")
+}
+
 func TestBrowserFunctional_WorkspaceTabLastVisitedFromProject(t *testing.T) {
 	runWorkspaceTabBar(t, "project-visit")
 }
@@ -181,6 +207,20 @@ func TestBrowserFunctional_WorkspaceTabLastVisitedFromProject(t *testing.T) {
 func TestBrowserFunctional_WorkspaceTabKeyboardClose(t *testing.T) {
 	for _, side := range []string{"left", "right"} {
 		t.Run(side, func(t *testing.T) { runWorkspaceTabBar(t, "keyboard-"+side) })
+	}
+}
+
+func TestBrowserFunctional_WorkspaceTabSidebarEdit(t *testing.T) {
+	runWorkspaceTabBar(t, "sidebar-edit")
+}
+
+func TestBrowserFunctional_WorkspaceTabSidebarHover(t *testing.T) {
+	runWorkspaceTabBar(t, "sidebar-hover")
+}
+
+func TestBrowserFunctional_WorkspaceTabSidebarDeletion(t *testing.T) {
+	for _, origin := range []string{"schedule", "tasks"} {
+		t.Run(origin, func(t *testing.T) { runWorkspaceTabBar(t, "sidebar-delete-"+origin) })
 	}
 }
 
@@ -202,6 +242,16 @@ func TestBrowserFunctional_WorkspaceTabMoveDuringDrag(t *testing.T) {
 	}
 }
 
+func TestBrowserFunctional_WorkspaceTabPanelRetry(t *testing.T) {
+	runWorkspaceTabBar(t, "panel-retry")
+}
+
+func TestBrowserFunctional_WorkspaceTabSidebarHandoff(t *testing.T) {
+	for _, mode := range []string{"sidebar-handoff", "sidebar-handoff-delayed", "sidebar-handoff-navigated"} {
+		t.Run(mode, func(t *testing.T) { runWorkspaceTabBar(t, mode) })
+	}
+}
+
 func TestBrowserFunctional_WorkspaceTabHandoff(t *testing.T) { runWorkspaceTabBar(t, "handoff") }
 
 func TestBrowserFunctional_WorkspaceTabMoveAlreadyOpen(t *testing.T) {
@@ -216,7 +266,55 @@ func TestBrowserFunctional_WorkspaceTabExternalMove(t *testing.T) {
 	}
 }
 
+func TestBrowserFunctional_WorkspaceTabFollowupResume(t *testing.T) {
+	runWorkspaceTabBar(t, "split-stream")
+}
+
+func checkWorkspaceFollowupResume(b *composerFocusCDP) {
+	// Keep the actual cache and pane lifecycle. Only replace the wire so we can
+	// finish the reply at an exact point while its DOM is parked.
+	b.evaluate(`window.replyStreams=[];
+		window.openVibelyLive.execution=(id,offset)=>{
+			const stream=Object.assign(new EventTarget(),{id,offset,close(){this.closed=true}});
+			replyStreams.push(stream);
+			return stream;
+		};
+		window.replyChunk=(text,done=false)=>{
+			const stream=replyStreams[0];
+			if(stream.closed) throw Error('stream closed while hidden');
+			stream.offset+=new TextEncoder().encode(text).length;
+			stream.onmessage({data:text});
+			if(done) stream.dispatchEvent(new MessageEvent('done',{data:'completed'}));
+			return 'sent';
+		};
+		window.replyText=()=>document.getElementById('streaming-message-followup')?.innerText.trim();
+		htmx.ajax('POST','/tasks/left/thread',{target:document.querySelector('[data-exec-id=exec-left]').parentElement,swap:'beforeend'});'sent'`)
+	b.waitFor("follow-up subscribed", `replyStreams[0]?.id`, "followup")
+	b.evaluate(`replyChunk('first ✓')`)
+	b.waitFor("partial reply", `replyText()`, "first ✓")
+	away := func() {
+		b.evaluate(`sessionStorage.setItem('openvibely.project-location.p2','/tasks?project_id=p2');document.querySelector('[data-project-tab=p2]').click();'switch'`)
+		b.waitFor("thread parked", `String(!!document.querySelector('[data-task-list-row=other]') && !document.getElementById('chat-execution-followup'))`, "true")
+	}
+	away()
+	b.evaluate(`replyChunk(' second')`)
+	b.click(`[data-workspace-tab="task:left"]`)
+	b.waitFor("replay missed bytes", `replyText()`, "first ✓ second")
+	b.evaluate(`replyChunk(' third')`)
+	b.waitFor("continue streaming", `replyText()`, "first ✓ second third")
+	away()
+	b.evaluate(`replyChunk(' final',true)`)
+	b.click(`[data-workspace-tab="task:left"]`)
+	b.waitFor("completed while away", `replyText()`, "first ✓ second third final")
+	b.waitFor("terminal state without a second subscription", `String(replyStreams.length===1 && document.getElementById('chat-execution-followup')?.dataset.execStatus==='completed' && document.getElementById('streaming-dots-resume-followup')?.classList.contains('hidden'))`, "true")
+}
+
 func runWorkspaceTabBar(t *testing.T, deletedSide string) {
+	resumeFollowup := deletedSide == "split-stream"
+	splitMenu := deletedSide == "split-menu"
+	if resumeFollowup || splitMenu {
+		deletedSide = "split-sidebar"
+	}
 	chrome := chatNavigationChromePath(t)
 	var mu sync.Mutex
 	saved := ""
@@ -289,13 +387,14 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	}
 	holdThird := false
 	retired := false
+	releaseChanges := make(chan struct{})
 	thirdStarted, thirdCanceled := make(chan struct{}), make(chan struct{})
 	tasks := []models.Task{{ID: "left", ProjectID: "p1", Title: "Left conversation", Status: models.StatusCompleted, Category: models.CategoryActive}, {ID: "right", ProjectID: "p2", Title: "Right conversation", Status: models.StatusCompleted, Category: models.CategoryActive}, {ID: "third", ProjectID: "p2", Title: "Third conversation", Status: models.StatusCompleted, Category: models.CategoryActive}}
-	if deletedSide == "project-visit" {
+	if deletedSide == "evicted-pane" || deletedSide == "project-visit" {
 		tasks[0].Prompt = "An earlier prompt"
 		tasks[2].ProjectID = "p1"
 	}
-	if deletedSide == "single-sidebar" || deletedSide == "project-visit" {
+	if deletedSide == "single-sidebar" || deletedSide == "project-visit" || deletedSide == "evicted-pane" {
 		saved = `{"version":1,"selected":"project:p1","tabs":[{"id":"project:p1","kind":"project","project_id":"p1"},{"id":"project:p2","kind":"project","project_id":"p2"},{"id":"task:left","kind":"task","tasks":[{"task_id":"left","project_id":"p1"}]},{"id":"task:right","kind":"task","tasks":[{"task_id":"right","project_id":"p2"}]}]}`
 	}
 	if deletedSide == "split-sidebar" {
@@ -318,6 +417,15 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	remoteID, remoteProject := "r-bbbbbbbbbbbbbbbb-"+moving.ID, "r-bbbbbbbbbbbbbbbb-"+moving.ProjectID
 	projects := []models.Project{{ID: "p1", Name: "Project one"}, {ID: "p2", Name: "Project two"}}
 	pinned := []string{"p1", "p2"}
+	sidebarDeletion := strings.HasPrefix(deletedSide, "sidebar-delete-")
+	sidebarHandoff := strings.HasPrefix(deletedSide, "sidebar-handoff")
+	var catalogReady bool
+	if sidebarHandoff {
+		tasks[1].ProjectID = "p1"
+		if deletedSide == "sidebar-handoff" {
+			projects = append(projects, models.Project{ID: remoteProject, Name: "Remote project"})
+		}
+	}
 	if deletedSide == "close-project-unrelated" {
 		projects = append(projects, models.Project{ID: "p3", Name: "Project three"})
 		pinned = append(pinned, "p3")
@@ -343,6 +451,12 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 		}
 		if deletedSide == "failed-switch" && r.URL.Path == "/tasks" && r.URL.Query().Get("project_id") == "p2" {
 			http.Error(w, "Project unavailable", 503)
+			return
+		}
+		if resumeFollowup && r.Method == http.MethodPost && r.URL.Path == "/tasks/left/thread" {
+			if err := components.TaskThreadFollowupResponse("Question", "followup", nil, "p1", models.Execution{ID: "followup", TaskID: "left", Status: models.ExecRunning}).Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
 			return
 		}
 		if settingsMove && r.URL.Path == "/events/ws" {
@@ -384,6 +498,19 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if sidebarHandoff && r.URL.Path == "/ui/project-catalog" {
+			mu.Lock()
+			ready := catalogReady
+			mu.Unlock()
+			catalog := projects
+			if ready {
+				catalog = append(catalog, models.Project{ID: remoteProject, Name: "Remote project"})
+			}
+			if err := layout.ProjectCatalog(catalog, r.URL.Query().Get("current")).Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
+			return
+		}
 		if r.URL.Path == "/ui/preferences" {
 			var data struct {
 				Workspace json.RawMessage `json:"workspace_tabs"`
@@ -411,11 +538,20 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 		}
 		if r.URL.Path == "/tasks/sidebar" {
 			project, rows := "p1", tasks
+			if sidebarHandoff && r.URL.Query().Get("project_id") == remoteProject {
+				project = remoteProject
+				rows = []models.Task{tasks[1]}
+				rows[0].ID, rows[0].ProjectID = movedID, remoteProject
+			}
 			if (deletedSide == "split-sidebar" || deletedSide == "single-sidebar") && r.URL.Query().Get("project_id") == "p2" {
 				project = "p2"
 				rows = []models.Task{{ID: "other", ProjectID: "p2", Title: "Other project", Category: models.CategoryActive, Status: models.StatusCompleted}}
 			}
-			if err := layout.TaskListPanelContent(project, layout.TaskListGroups(rows)).Render(r.Context(), w); err != nil {
+			var menus map[string]templ.Component
+			if deletedSide == "sidebar-edit" {
+				menus = map[string]templ.Component{tasks[0].ID: components.TaskListMenuItems(tasks[0])}
+			}
+			if err := layout.TaskListPanelContent(project, layout.TaskListGroups(rows), menus).Render(r.Context(), w); err != nil {
 				t.Error(err)
 			}
 			return
@@ -439,8 +575,15 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 		var task *models.Task
 		for i := range tasks {
 			changesPath := "/tasks/" + tasks[i].ID + "/changes"
-			if (deletedSide == "explorer" || deletedSide == "settings" || deletedSide == "settings-move-retained") && (r.URL.Path == changesPath || r.URL.Path == changesPath+"/file") {
+			if (deletedSide == "project-visit" || deletedSide == "explorer" || deletedSide == "settings" || deletedSide == "settings-move-retained") && (r.URL.Path == changesPath || r.URL.Path == changesPath+"/file") {
 				id := tasks[i].ID
+				if deletedSide == "project-visit" && id == "third" && r.URL.Path == changesPath {
+					select {
+					case <-releaseChanges:
+					case <-r.Context().Done():
+						return
+					}
+				}
 				diff := fmt.Sprintf("diff --git a/%[1]s.go b/%[1]s.go\n--- a/%[1]s.go\n+++ b/%[1]s.go\n@@ -0,0 +1,100 @@\n%s", id, strings.Repeat("+added\n", 100))
 				var changes templ.Component = TaskChangesContent(diff, id, nil)
 				if r.URL.Path == changesPath+"/file" {
@@ -453,16 +596,30 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 				}
 				return
 			}
-			if r.URL.Path == "/tasks/"+tasks[i].ID {
+			if r.URL.Path == "/tasks/"+tasks[i].ID || (deletedSide == "evicted-pane" && tasks[i].ID == "third" && r.URL.Path == "/tasks/third/thread") {
 				task = &tasks[i]
 			}
+		}
+		if deletedSide == "evicted-pane" && r.URL.Query().Has("waiting") {
+			if err := layout.ServerWaitingContent("Remote Mac").Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
+			return
+		}
+		if deletedSide == "evicted-pane" && r.URL.Query().Has("truncated") {
+			w.Header().Set("Content-Length", "50000")
+			w.WriteHeader(http.StatusOK)
+			fmt.Fprint(w, "<div>")
+			w.(http.Flusher).Flush()
+			time.Sleep(100 * time.Millisecond)
+			return
 		}
 		if moveDuringDrag && r.URL.Path == "/tasks/"+remoteID {
 			moved := moving
 			moved.ID, moved.ProjectID = remoteID, remoteProject
 			task = &moved
 		}
-		if deletedSide == "handoff" || external || settingsMove {
+		if deletedSide == "handoff" || sidebarHandoff || external || settingsMove {
 			moved := tasks[1]
 			moved.ID, moved.ProjectID = movedID, "r-bbbbbbbbbbbbbbbb-p2"
 			mu.Lock()
@@ -504,6 +661,21 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 		}
 		var content templ.Component = templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
 			_, err := fmt.Fprint(w, `<div data-project-page>Project task board</div>`)
+			if err == nil && deletedSide == "project-visit" && r.URL.Path == "/tasks" {
+				if err := historyExecutionCard(models.HistoryExecution{ProjectID: "p1", Execution: models.Execution{TaskID: "third", Status: models.ExecCompleted}, TaskTitle: "Third"}, "p1").Render(ctx, w); err != nil {
+					return err
+				}
+				if err := upcomingTaskCard(models.UpcomingTask{Task: models.Task{ID: "third", ProjectID: "p1", Title: "Third", Category: models.CategoryActive}}, "p1").Render(ctx, w); err != nil {
+					return err
+				}
+				taskURL := automationLiveNodeTaskURL(models.AutomationLiveNode{ID: "n", NodeType: models.AutomationNodeAgentTask}, []models.AutomationResourceSummary{{NodeID: "n", ResourceType: "task", ResourceID: "third"}}, "p1", "origin", "Build & review")
+				if _, err := fmt.Fprintf(w, `<a href="%[1]s" hx-get="%[1]s" hx-target="#main-content" hx-push-url="true" onclick="event.preventDefault();event.stopImmediatePropagation();window.openVibelyNavigate(this.getAttribute('href'));return false;" data-automation-node-task>Open task</a>`, html.EscapeString(taskURL)); err != nil {
+					return err
+				}
+				return components.SwarmDetails(models.Task{SwarmChildren: []models.Task{{
+					ID: "third", Title: "Third", ProjectID: "p1", Status: models.StatusCompleted, WorktreeBranch: "worker",
+				}}}).Render(ctx, w)
+			}
 			return err
 		})
 		ctx := r.Context()
@@ -512,21 +684,59 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 				ctx = components.WithTaskPane(ctx)
 			}
 			var executions []models.Execution
-			if deletedSide == "project-visit" || deletedSide == "split-sidebar" {
+			if deletedSide == "evicted-pane" || deletedSide == "project-visit" || deletedSide == "split-sidebar" {
 				executions = []models.Execution{{ID: "exec-" + task.ID, TaskID: task.ID, Status: models.ExecCompleted, PromptSent: "Prompt", Output: "Answer for " + task.ID, StartedAt: time.Unix(1, 0)}}
+			}
+			var goal *models.TaskGoal
+			var schedules []models.Schedule
+			if deletedSide == "evicted-pane" && task.ID == "third" {
+				paneTask := *task
+				task = &paneTask
+				task.Prompt = "Original prompt"
+				goal = &models.TaskGoal{TaskID: task.ID, GoalID: "g", Objective: "Original goal", Status: models.TaskGoalStatusActive}
+				if r.URL.Query().Has("updated") || r.URL.Path == "/tasks/third/thread" {
+					if r.URL.Query().Has("chain") {
+						task.ChainConfig = `{"enabled":true,"trigger":"on_planning_complete"}`
+						task.Prompt = "Revised prompt"
+						task.GitAutoAction = models.GitMerge
+					}
+					goal.Objective, goal.Status = "Updated goal", models.TaskGoalStatusPaused
+					schedules = []models.Schedule{{ID: "weekly", TaskID: task.ID, RepeatType: "weekly", RepeatInterval: 1, RunAt: time.Unix(1, 0)}}
+					executions[0].ID = "new-answer"
+					// Keep the transcript scrollable even when a refresh rebuilds its rows.
+					executions[0].Output = "Updated answer" + strings.Repeat("\n\nA long paragraph in the same conversation.", 70)
+				}
+				if r.URL.Path == "/tasks/third/thread" {
+					if err := components.TaskThreadSocketView(task, executions, nil, nil, nil, false, 5, map[string]bool{}).Render(ctx, w); err != nil {
+						t.Error(err)
+					}
+					return
+				}
+				for i := 1; i <= 6; i++ {
+					earlier := executions[0]
+					earlier.ID = fmt.Sprintf("earlier-%d", i)
+					earlier.Output = fmt.Sprintf("Earlier answer %d", i)
+					executions = append([]models.Execution{earlier}, executions...)
+				}
+			}
+			if deletedSide == "split-sidebar" {
+				executions[0].Output = strings.Repeat("Long paragraph.\n\n", 60) + executions[0].Output
 			}
 			if deletedSide == "project-visit" && task.ID == "left" {
 				// Enough rows to virtualize the prompt above the visible answer.
 				executions[0].Output = strings.Repeat("Earlier answer.\n\n[Using tool: shell | echo example]\n[Tool shell done]\nresult\n[/Tool]\n", 60) + strings.Repeat("Long response paragraph.\n\n", 70) + executions[0].Output
 			}
 			thread := components.TaskThreadView(task, executions, nil, nil, nil, nil, false, 30)
-			content = TaskDetailContent(task, nil, nil, nil, nil, nil, nil, "chat", nil, thread)
+			content = TaskDetailContent(task, goal, nil, schedules, nil, nil, nil, "chat", nil, thread)
 		} else if r.URL.Path == "/tasks/new" {
 			ctx = layout.WithDesktopMode(ctx, desktop)
 			content = NewTaskContent(&projects[0], nil, nil, projects...)
+		} else if r.URL.Path == "/alerts" && deletedSide == "project-visit" {
+			id := "third"
+			content = AlertsContent([]models.AlertSummary{{ID: "linked", ProjectID: "p1", TaskID: &id, Title: "Follow up", Type: models.AlertTaskNeedsFollowup, Severity: models.SeverityWarning}}, "p1", 1)
 		} else if r.URL.Path == "/themes" {
 			content = ThemesContent(nil)
-		} else if r.URL.Path != "/tasks" && r.URL.Path != "/analytics" && r.URL.Path != "/" {
+		} else if r.URL.Path != "/schedule" && r.URL.Path != "/tasks" && r.URL.Path != "/analytics" && r.URL.Path != "/" {
 			w.WriteHeader(204)
 			return
 		}
@@ -549,14 +759,303 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	runComposerFocusCDP(t, chrome, server.URL+startURL, "workspace-tab-bar", func(b *composerFocusCDP) {
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1800, "height": 1000, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.waitFor("sidebar and typed strip ready", `String(!!window.openVibelyTaskTabs && document.querySelectorAll('[data-task-list-row]').length===3)`, "true")
+		if deletedSide == "sidebar-edit" {
+			b.click(`[data-task-list-row=third]`)
+			b.waitFor("third task", `location.pathname`, "/tasks/third")
+			b.evaluate(`document.querySelector('[data-task-list-row=left]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:100,clientY:140}));'open'`)
+			const edit = `[data-task-list-context-menu] a[href*="tab=details"]`
+			b.waitFor("Edit visible", `String(!!document.querySelector('`+edit+`')?.offsetWidth)`, "true")
+			b.click(edit)
+			b.waitFor("left task details", `String(location.pathname === '/tasks/left' && !!document.querySelector('[data-task-pane-slot=left] [data-side-panel]:not([hidden])'))`, "true")
+			require.Equal(t, "false", b.evaluate(`String(document.querySelector('[data-task-list-context-menu]').hasAttribute('data-kanban-menu-open'))`))
+			b.waitFor("menu backdrop released", `String(!!document.querySelector('#ov-menu-backdrop')?.offsetWidth)`, "false")
+			return
+		}
+		if deletedSide == "sidebar-hover" {
+			const hidden = `String(document.querySelector('.task-list-hovercard').hidden)`
+			// A quick click must cancel the 450ms preview even if the pointer stays put.
+			b.click(`[data-task-list-row=left]`)
+			b.waitFor("left task", `location.pathname`, "/tasks/left")
+			require.Equal(t, "true", b.evaluateAwait(`new Promise(resolve => setTimeout(() => resolve(`+hidden+`), 650))`))
+
+			// Let the next preview open before clicking the same spot.
+			var center struct{ X, Y float64 }
+			require.NoError(t, json.Unmarshal([]byte(b.evaluate(`(() => {const r = document.querySelector('[data-task-list-row=third]').getBoundingClientRect(); return JSON.stringify({X:r.left+r.width/2, Y:r.top+r.height/2})})()`)), &center))
+			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": center.X, "y": center.Y}, nil)
+			b.waitFor("visible task preview", hidden, "false")
+			b.click(`[data-task-list-row=third]`)
+			b.waitFor("third task", `location.pathname`, "/tasks/third")
+			require.Equal(t, "true", b.evaluate(hidden))
+			return
+		}
+		// Revisit the earlier sidebar entry after its task has moved or been deleted.
+		checkSidebarHistory := func(other, destination string) {
+			for _, step := range []struct{ direction, id string }{
+				{"back", other}, {"back", destination}, {"forward", other}, {"forward", destination},
+			} {
+				b.evaluate(`history.` + step.direction + `(); 'navigate'`)
+				if step.id == "" {
+					b.waitFor("deleted task returns to list", `String(location.pathname+location.search==='/tasks?project_id=p1' &&
+						!!document.querySelector('[data-project-page]') &&
+						!document.querySelector('[data-task-list-row][aria-current], [data-task-pane-slot]:not([hidden])'))`, "true")
+					continue
+				}
+				project := "p1"
+				if step.id == movedID {
+					project = remoteProject
+				}
+				b.waitFor("history selects "+step.id, `String(location.pathname==='/tasks/`+step.id+`' &&
+					new URLSearchParams(location.search).get('project_id')==='`+project+`' &&
+					document.querySelector('#project-selector').value==='`+project+`' &&
+					!!document.querySelector('[data-task-list-row="`+step.id+`"][aria-current]') &&
+					!!document.querySelector('[data-task-pane-slot]:not([hidden]) form[hx-post^="/tasks/`+step.id+`/thread"] textarea[name=message]')?.offsetWidth)`, "true")
+			}
+		}
+		if sidebarDeletion {
+			b.click(`[data-task-list-row=left]`)
+			b.waitFor("sidebar task", `String(!!document.querySelector('[data-task-pane-slot=left] [data-task-pane]'))`, "true")
+			// Reuse the mounted pane, so the current origin must win over its initial URL.
+			b.evaluate(`openVibelyNavigate('/tasks/left?tab=chat&from=schedule&project_id=p1');'schedule'`)
+			b.waitFor("schedule origin", `String(location.search.includes('from=schedule'))`, "true")
+			if deletedSide == "sidebar-delete-tasks" {
+				b.click(`[data-task-list-row=third]`)
+				b.waitFor("intervening task", `location.pathname`, "/tasks/third")
+				b.click(`[data-task-list-row=left]`)
+				b.waitFor("sidebar origin", `String(location.search.includes('from=tasks'))`, "true")
+			}
+			b.evaluate(`taskPaneElement(document.querySelector('[data-task-pane][data-task-id=left]'),'delete-task-confirm-button').click();'delete'`)
+			b.waitFor("return to list", `String(!!document.querySelector('[data-project-page]') && location.pathname !== '/tasks/left')`, "true")
+			require.Equal(t, "/"+strings.TrimPrefix(deletedSide, "sidebar-delete-")+"?project_id=p1", b.evaluate(`location.pathname+location.search`))
+			if deletedSide == "sidebar-delete-tasks" {
+				checkSidebarHistory("third", "")
+			}
+			return
+		}
+		if deletedSide == "panel-retry" {
+			b.click(`[data-task-list-row=left]`)
+			b.waitFor("goal panel", `String(!!document.querySelector('[data-task-pane-slot=left] [id^=task-goal-panel]'))`, "true")
+			b.evaluate(`window.panelReads=[];
+                const snapshot=openVibelyLive.taskSnapshot;
+                openVibelyLive.taskSnapshot=function(root,name,...args){
+                    if(root.dataset.taskId!=='left' || !['goal','chain','schedule','reviews'].includes(name)) return snapshot.call(this,root,name,...args);
+                    panelReads.push(name);
+                    if(name!=='goal') return Promise.resolve({html:''});
+                    if(panelReads.length===1) return Promise.reject(new Error('retries exhausted'));
+                    const goal=taskPaneElement(root,'task-goal-panel').cloneNode(true);
+                    goal.dataset.refreshed='yes';
+                    return Promise.resolve({html:goal.outerHTML});
+                };
+                window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_goal_updated',task_id:'left',project_id:'p1'}}));'updated'`)
+			for i := 0; i < 2; i++ {
+				b.click(`[data-task-list-row=third]`)
+				b.waitFor("other conversation", `String(!!document.querySelector('[data-task-pane-slot=third] textarea[name=message]')?.offsetWidth)`, "true")
+				require.Equal(t, fmt.Sprint(i+1), b.evaluate(`String(panelReads.length)`))
+				b.click(`[data-task-list-row=left]`)
+				b.waitFor("returned conversation", `String(!!document.querySelector('[data-task-pane-slot=left] textarea[name=message]')?.offsetWidth)`, "true")
+				require.Equal(t, "goal,goal", b.evaluate(`panelReads.join(',')`))
+				b.waitFor("goal recovered", `String(!!document.querySelector('[data-task-pane-slot=left] [data-refreshed=yes]'))`, "true")
+			}
+			return
+		}
+		if sidebarHandoff {
+			if deletedSide == "sidebar-handoff" {
+				b.click(`[data-task-list-row=right]`)
+				b.waitFor("original task", `location.pathname`, "/tasks/right")
+				b.click(`[data-task-list-row=left]`)
+				b.waitFor("intervening task", `location.pathname`, "/tasks/left")
+			}
+			b.click(`[data-task-list-row=right]`)
+			b.waitFor("sidebar pane", `String(!!document.querySelector('[data-task-pane-slot=right] textarea[name=message]')?.offsetWidth)`, "true")
+			b.evaluate(`const form=document.querySelector('[data-task-server-switch][data-task-id=right]').closest('form');
+htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'move'`)
+			b.waitFor("destination pane", `String(!!document.querySelector('[data-task-pane-slot="`+movedID+`"] textarea[name=message]')?.offsetWidth)`, "true")
+			require.Equal(t, remoteProject, b.evaluate(`new URLSearchParams(location.search).get('project_id')`))
+			if deletedSide != "sidebar-handoff" {
+				require.Equal(t, "p1", b.evaluate(`document.querySelector('#project-selector').value`))
+				if deletedSide == "sidebar-handoff-navigated" {
+					b.click(`[data-task-list-row=left]`)
+					b.waitFor("different task", `location.pathname`, "/tasks/left")
+				}
+				mu.Lock()
+				catalogReady = true
+				mu.Unlock()
+				b.evaluate(`window.dispatchEvent(new Event('openvibely-servers-changed'));'refresh'`)
+				b.waitFor("destination in catalog", `String(!!document.querySelector('#project-selector option[value="`+remoteProject+`"]'))`, "true")
+				if deletedSide == "sidebar-handoff-navigated" {
+					require.Equal(t, "p1", b.evaluate(`document.querySelector('#project-selector').value`))
+					require.Equal(t, "/tasks/left", b.evaluate(`location.pathname`))
+					return
+				}
+			}
+			require.Equal(t, remoteProject, b.evaluate(`document.querySelector('#project-selector').value`))
+			b.waitFor("destination sidebar", `String(!!document.querySelector('[data-task-list-row="`+movedID+`"]'))`, "true")
+			if deletedSide == "sidebar-handoff" {
+				checkSidebarHistory("left", movedID)
+			}
+			return
+		}
+		if deletedSide == "evicted-pane" {
+			b.click(`[data-task-list-row=third]`)
+			b.evaluate(`window.thirdPane=()=>document.querySelector('[data-task-pane-slot=third] [data-task-pane]');'ready'`)
+			b.waitFor("initial pane", `String(!!thirdPane()?.querySelector('textarea[name=message]')?.offsetWidth)`, "true")
+			b.evaluate(`window.oldEditor=thirdPane().querySelector('textarea[name=message]');oldEditor.focus();'edit'`)
+			b.typeText("draft")
+			b.click(`[data-workspace-tab="task:left"]`)
+			b.waitFor("pinned sibling", `String(!!document.querySelector('[data-task-pane-slot=left] textarea[name=message]')?.offsetWidth)`, "true")
+			b.evaluate(`clearRenderedThreads();const realFetch=window.fetch;
+                window.fetch=(input,options)=>{
+                    const url=new URL(input,location.href);
+                    if(url.pathname==='/tasks/third' && url.searchParams.has('task_pane')){
+                        url.searchParams.set('updated','1');
+                        if(window.updateChain) url.searchParams.set('chain','1');
+                        window.paneRequests=(window.paneRequests||0)+1;
+                        window.paneSignal=options.signal;
+                        return new Promise(resolve=>window.resumePane=status=>{
+                            if(status==='empty') return resolve(new Response(''));
+                            if(status==='partial') return resolve(realFetch(url,options).then(async response=>{
+                                const html=await response.text();
+                                return new Response(html.slice(0,html.indexOf('</textarea>',html.indexOf('name="message"'))+11));
+                            }));
+                            if(status==='truncated' || status==='waiting') url.searchParams.set(status,'1');
+                            resolve(status===503 ? new Response(null,{status}) : realFetch(url,options));
+                        });
+                    }
+                    return realFetch(input,options);
+                };'hold'`)
+			require.Equal(t, "false", b.evaluate(`String(oldEditor.isConnected)`))
+			b.click(`[data-task-list-row=third]`)
+			b.waitFor("background request", `typeof window.resumePane`, "function")
+			require.Equal(t, "draft", b.evaluate(`window.rebuilt=thirdPane()?.querySelector('textarea[name=message]');rebuilt?.value || 'missing'`))
+			b.waitFor("cached output before network", `String(thirdPane().querySelector('[data-chat-transcript]').innerText.includes('Answer for third'))`, "true")
+			require.Equal(t, "5", b.evaluate(`String(thirdPane().querySelectorAll('[data-chat-transcript] > [data-execution-pair]').length)`))
+			require.Equal(t, "true", b.evaluate(`String(thirdPane().querySelector('[data-earlier-loader]')?.getAttribute('hx-get').includes('before=earlier-4'))`))
+			b.evaluate(`rebuilt.focus();rebuilt.setSelectionRange(5,5);'edit'`)
+			b.typeText("!")
+			require.Equal(t, "Original goal", b.evaluate(`window.goalButton=()=>thirdPane().querySelector('[data-detail-editor=goal]');goalButton().dataset.value`))
+			// Leaving during the refresh cancels it. Returning must retry in place.
+			b.click(`[data-workspace-tab="task:left"]`)
+			require.Equal(t, "true", b.evaluate(`resumePane();delete window.resumePane;String(paneSignal.aborted)`))
+			b.click(`[data-task-list-row=third]`)
+			b.waitFor("rebuilt editor returns", `String(!!rebuilt.offsetWidth)`, "true")
+			require.Equal(t, "2", b.evaluate(`String(paneRequests)`))
+			require.Equal(t, "draft!", b.evaluate(`rebuilt.value`))
+			// Both an unavailable server and a broken body after successful headers must preserve the editor.
+			for i, failure := range []string{"503", "'truncated'"} {
+				b.evaluate(`resumePane(` + failure + `);'unavailable'`)
+				b.waitFor("failed refresh settled", `String(!document.querySelector('[data-task-pane-slot=third]').hasAttribute('aria-busy'))`, "true")
+				require.Equal(t, "true", b.evaluate(`String(rebuilt.offsetWidth>0 && rebuilt.value==='draft!' && thirdPane().querySelector('[data-chat-transcript]').innerText.includes('Answer for third'))`))
+				require.Equal(t, fmt.Sprint(2+i), b.evaluate(`String(paneRequests)`))
+				b.click(`[data-workspace-tab="task:left"]`)
+				b.click(`[data-task-list-row=third]`)
+				b.waitFor("retry keeps editor", `String(rebuilt.offsetWidth>0 && rebuilt.value==='draft!')`, "true")
+				require.Equal(t, fmt.Sprint(3+i), b.evaluate(`String(paneRequests)`))
+			}
+			b.evaluate(`resumePane('empty');'empty'`)
+			b.waitFor("empty response handled", `String(paneRequests===5 || !rebuilt.isConnected)`, "true")
+			require.Equal(t, "5", b.evaluate(`String(paneRequests)`))
+			b.evaluate(`resumePane('empty');'empty again'`)
+			b.waitFor("empty retry settled", `String(!document.querySelector('[data-task-pane-slot=third]').hasAttribute('aria-busy'))`, "true")
+			require.Equal(t, "5", b.evaluate(`String(paneRequests)`))
+			require.Equal(t, "true", b.evaluate(`String(rebuilt.offsetWidth>0 && rebuilt.value==='draft!' && thirdPane().querySelector('[data-chat-transcript]').innerText.includes('Answer for third'))`))
+			b.click(`[data-workspace-tab="task:left"]`)
+			b.click(`[data-task-list-row=third]`)
+			b.waitFor("next visit retries empty refresh", `String(paneRequests)`, "6")
+			b.evaluate(`resumePane('waiting');'offline'`)
+			b.waitFor("server waiting response settled", `String(!document.querySelector('[data-task-pane-slot=third]').hasAttribute('aria-busy'))`, "true")
+			require.Equal(t, "true", b.evaluate(`String(rebuilt.offsetWidth>0 && rebuilt.value==='draft!' && thirdPane().querySelector('[data-chat-transcript]').innerText.includes('Answer for third'))`))
+			b.evaluate(`window.dispatchEvent(new Event('openvibely-servers-changed'));'reconnected'`)
+			b.waitFor("reconnect refreshes in place", `String(paneRequests)`, "7")
+			b.evaluate(`resumePane('partial');'incomplete'`)
+			b.waitFor("incomplete refresh retries", `String(paneRequests)`, "8")
+			require.Equal(t, "true", b.evaluate(`String(rebuilt.offsetWidth>0 && rebuilt.value==='draft!')`))
+			require.Equal(t, "Original goal", b.evaluate(`goalButton().dataset.value`))
+			b.evaluate(`window.originalChain=thirdPane().querySelector('[data-workspace-role=task-chain-panel]');
+                thirdPane().querySelector('[data-schedule-open]').click();'open'`)
+			b.waitFor("schedule editor open", `String(!!thirdPane().querySelector('[data-task-schedule-panel] dialog[open]'))`, "true")
+			b.evaluate(`window.scheduleEditor=thirdPane().querySelector('[data-task-schedule-panel] dialog[open]');'ready'`)
+			b.evaluate(`const snapshot=openVibelyLive.taskSnapshot;
+                openVibelyLive.taskSnapshot=(view,mode,...args)=>mode==='thread' && view.dataset.taskId==='third'
+                    ? realFetch('/tasks/third/thread?task_pane=1').then(async response=>({html:await response.text()}))
+                    : snapshot.call(openVibelyLive,view,mode,...args);
+                resumePane();'resume'`)
+			b.waitFor("refreshed answer", `String(thirdPane()?.querySelector('[data-chat-transcript]')?.innerText.includes('Updated answer'))`, "true")
+			require.Equal(t, "Updated goal:paused", b.evaluate(`goalButton().dataset.value+':'+goalButton().dataset.goalStatus`))
+			require.Equal(t, "true", b.evaluate(`String(scheduleEditor.isConnected && scheduleEditor.open && originalChain.isConnected)`))
+			b.evaluate(`scheduleEditor.close();'close'`)
+			b.waitFor("new schedule after closing editor", `String(!!thirdPane().querySelector('[data-task-schedule-panel] [aria-label="Schedule enabled"]'))`, "true")
+			require.Equal(t, "true", b.evaluate(`String(rebuilt.offsetWidth>0 && rebuilt.value==='draft!' && window._taskThreadDrafts['task-thread-draft-third']==='draft!')`))
+			b.click(`[data-workspace-tab="task:left"]`)
+			b.click(`[data-task-list-row=third]`)
+			b.waitFor("refreshed pane returns", `String(!!rebuilt.offsetWidth)`, "true")
+			require.Equal(t, "8", b.evaluate(`String(paneRequests)`))
+			b.click(`[data-workspace-tab="task:left"]`)
+			// A panel-only change must apply even when the transcript revision stays the same.
+			b.evaluate(`clearRenderedThreads();delete window.resumePane;window.updateChain=true;'evict'`)
+			b.click(`[data-task-list-row=third]`)
+			b.waitFor("second background request", `typeof window.resumePane`, "function")
+			require.Equal(t, "true", b.evaluate(`window.savedGoal=goalButton();window.savedThread=thirdPane().querySelector('[data-chat-transcript]');
+                String(thirdPane().querySelector('[data-chain-card]').hidden)`))
+			b.evaluate(`window.editPrompt=()=>thirdPane().querySelector('[data-detail-editor=prompt]').click();
+                editPrompt();window.promptEditor=thirdPane().querySelector('dialog[open] textarea');
+                promptEditor.value='Unsaved edit';resumePane();'resume'`)
+			b.waitFor("new follow-up", `String(!!thirdPane().querySelector('[data-chain-card]:not([hidden]) [data-chain-toggle]:checked'))`, "true")
+			require.Equal(t, "Unsaved edit", b.evaluate(`promptEditor.closest('dialog').open && promptEditor.value`))
+			require.Equal(t, models.GitMerge, b.evaluate(`thirdPane().querySelector('[data-detail-property=git_auto_action]').dataset.value`))
+			require.Equal(t, "Revised prompt", b.evaluate(`promptEditor.closest('dialog').close();editPrompt();promptEditor.value`))
+			// A retained pane outside the active board gets inspector events directly.
+			b.evaluate(`promptEditor.value='Still editing';thirdPane().dispatchEvent(new CustomEvent('task-pane-inspector',{detail:{
+                task_id:'third',project_id:'p1',priority:4,status:'completed',category:'completed',
+                prompt_preview:false,prompt:'Updated outside board',auto_merge:false,auto_merge_on_goal_achieved:false,
+                git_auto_action:'create_pr',git_auto_trigger:'goal_achieved',merge_target_branch:'release'
+            }}));'updated'`)
+			require.Equal(t, "Still editing", b.evaluate(`promptEditor.closest('dialog').open && promptEditor.value`))
+			require.Equal(t, "create_pr|goal_achieved|release", b.evaluate(`['git_auto_action','git_auto_trigger','merge_target_branch'].map(name=>thirdPane().querySelector('[data-detail-property='+name+']').dataset.value).join('|')`))
+			require.Equal(t, "Updated outside board", b.evaluate(`promptEditor.closest('dialog').close();editPrompt();promptEditor.value`))
+			b.evaluate(`promptEditor.closest('dialog').close();'closed'`)
+			require.Equal(t, "true", b.evaluate(`String(savedGoal===goalButton() && savedThread.isConnected)`))
+			b.click(`[data-workspace-tab="task:left"]`)
+			// A newly discovered execution invalidates the snapshot while its refresh is in flight.
+			b.evaluate(`clearRenderedThreads();delete window.resumePane;window.updateChain=false;'evict'`)
+			b.click(`[data-task-list-row=third]`)
+			b.waitFor("cached follow-up", `String(!!thirdPane()?.querySelector('[data-chain-card]:not([hidden]) [data-chain-toggle]:checked'))`, "true")
+			b.evaluate(`window.retryEditor=thirdPane().querySelector('textarea[name=message]');
+                openVibelyThreadCache.execution('new-run','p1','',retryEditor).close();resumePane();'invalidate'`)
+			b.waitFor("invalidated refresh settled", `String(!retryEditor.closest('[data-task-pane-slot]').hasAttribute('aria-busy'))`, "true")
+			require.Equal(t, "10", b.evaluate(`String(paneRequests)`))
+			b.evaluate(`window.retryTranscript=thirdPane().querySelector('[data-chat-transcript]');'ready'`)
+			b.waitFor("retry transcript rendered and scrollable", `String(!retryTranscript.hasAttribute('data-transcript-hydrating') && retryTranscript.scrollTop>120)`, "true")
+			b.evaluate(`retryTranscript.dispatchEvent(new WheelEvent('wheel',{deltaY:-100}));retryTranscript.scrollTop=120;'read'`)
+			b.click(`[data-workspace-tab="task:left"]`)
+			b.click(`[data-task-list-row=third]`)
+			require.Equal(t, "11", b.evaluate(`String(paneRequests)`))
+			// A newer board event owns prompt and merge settings even when an older refresh arrives last.
+			b.evaluate(`window.dispatchEvent(new CustomEvent('live-task-state',{detail:{tasks:{third:{
+                task_id:'third',project_id:'p1',title:'Third',priority:2,status:'completed',category:'completed',
+                prompt_preview:false,prompt:'Live prompt',auto_merge:false,auto_merge_on_goal_achieved:false,
+                git_auto_action:'create_pr',git_auto_trigger:'goal_achieved',merge_target_branch:'feature'
+            }}}}));resumePane();'retry'`)
+			b.waitFor("follow-up cleared in place", `String(thirdPane().querySelector('[data-chain-card]').hidden && retryEditor.offsetWidth>0 && retryEditor.value==='draft!')`, "true")
+			require.Equal(t, "Live prompt", b.evaluate(`thirdPane().querySelector('[data-detail-editor=prompt]').dataset.value`))
+			require.Equal(t, models.GitGoal, b.evaluate(`thirdPane().querySelector('[data-detail-property=git_auto_trigger]').dataset.value`))
+			require.Equal(t, "120", b.evaluate(`String(retryTranscript.scrollTop)`))
+			b.click(`[data-workspace-tab="task:left"]`)
+			b.evaluate(`openVibelyThreadCache.clear();delete window.resumePane;'clear'`)
+			b.click(`[data-task-list-row=third]`)
+			b.waitFor("cold request", `typeof window.resumePane`, "function")
+			require.Equal(t, "true", b.evaluate(`String(!thirdPane() && !!document.querySelector('[data-task-pane-slot=third] .task-pane-loading'))`))
+			b.evaluate(`resumePane();'resume'`)
+			b.waitFor("cold reply", `String(thirdPane()?.querySelector('textarea[name=message]')?.value==='draft!')`, "true")
+			return
+		}
 		if deletedSide == "project-visit" {
 			b.click(`[data-task-list-row=third]`)
-			ordinary := `String(!!document.querySelector('#task-detail-content[data-task-id=third]') && !document.querySelector('.htmx-settling'))`
+			ordinary := `String(!!document.querySelector('[data-task-pane-slot=third]:not([hidden]) [data-task-pane]') && !document.querySelector('.htmx-settling'))`
 			tab := `String(!!document.querySelector('[data-task-pane][data-task-id=left] textarea[name=message]')?.offsetWidth && !document.querySelector('.htmx-settling'))`
 			b.waitFor("ordinary task", ordinary, "true")
+			b.waitFor("initial sidebar transcript ready", `String(document.querySelector('[data-task-pane-slot=third]:not([hidden]) [data-chat-transcript]:not([data-transcript-hydrating])')?.innerText.includes('Answer for third'))`, "true")
 			b.click(`[data-workspace-tab="task:left"]`)
 			b.waitFor("task tab", tab, "true")
-			b.waitFor("tab transcript ready", `String(document.querySelector('[data-task-pane] [data-chat-transcript]:not([data-transcript-hydrating])')?.innerText.includes('Answer for left'))`, "true")
+			b.waitFor("tab transcript ready", `String(document.querySelector('[data-task-pane-slot=left] [data-chat-transcript]:not([data-transcript-hydrating])')?.innerText.includes('Answer for left'))`, "true")
 			b.evaluate(`window.answerTop=root=>{
                 const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
                 while(walker.nextNode()){
@@ -580,24 +1079,24 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
             const textBounds=node=>{const r=document.createRange();r.selectNodeContents(node);return r.getBoundingClientRect()};
             const git=textBounds(action.querySelector('[data-changes-primary]'));
             const icons=['label[aria-label="Attach files"] path','.stt-mic-icon path'].map(s=>live.querySelector(s).getAttribute('d'));
-            window.answerPositions={before:answerTop(document.querySelector('[data-task-pane] [data-chat-transcript]'))};
+            window.answerPositions={before:answerTop(document.querySelector('[data-task-pane-slot=left] [data-chat-transcript]'))};
             window.previewChecks={};new MutationObserver(()=>{
-                const pane=document.querySelector('[data-task-pane-preview]');
+                const pane=document.querySelector('[data-task-pane-slot=left]:not([hidden])');
                 if(pane){
                     answerPositions.preview ??= answerTop(pane);
-                    const transcript=pane.querySelector('[data-pane-transcript]');
+                    const transcript=pane.querySelector('[data-chat-transcript]')?.parentElement;
                     if(!transcript || gradient==='none' || fade(transcript)!==gradient) previewChecks.fadeMissing=true;
                     if(!pane.querySelector('svg rect + line')) previewChecks.panelMissing=true;
                     if(!pane.innerText.includes('Local')) previewChecks.serverMissing=true;
-                    const button=Array.from(pane.children).find(n=>n.innerText==='Fast-forward');
+                    const button=pane.querySelector('[data-changes-primary]');
                     const saved=button && textBounds(button);
                     if(!saved || ['left','top','width','height'].some(k=>Math.abs(git[k]-saved[k])>0.1)) previewChecks.gitMoved={git,saved};
-                    if(!pane.innerText.includes(hint)) previewChecks.hintMissing=true;
-                    if(!Array.from(pane.children).some(n=>n.innerText===label && getComputedStyle(n).opacity===opacity)) previewChecks.modelChanged=true;
+                    if(pane.querySelector('textarea[name=message]')?.placeholder!==hint) previewChecks.hintMissing=true;
+                    if(picker.innerText.trim()!==label || getComputedStyle(picker).opacity!==opacity) previewChecks.modelChanged=true;
                     if(!icons.every(d=>Array.from(pane.querySelectorAll('svg path')).some(path=>path.getAttribute('d')===d))) previewChecks.iconMissing=true;
                 }
-                if(pane?.inert && pane.textContent.includes('Answer for left') && pane.textContent.includes('Left conversation') && !pane.querySelector('input,textarea,form')) previewChecks.left=true;
-                if(document.querySelector('[data-thread-cached-preview]')?.textContent.includes('Answer for third')) previewChecks.third=true;
+                if(pane===live && pane.innerText.includes('Answer for left') && pane.querySelector('textarea'))previewChecks.left=true;
+                if(document.querySelector('[data-task-pane-slot=third]:not([hidden]) [data-task-thread-view]')?.textContent.includes('Answer for third')) previewChecks.third=true;
                 if(document.querySelector('.task-pane-loading')) previewChecks.spinner=true;
             }).observe(document.body,{childList:true,subtree:true});'watch'`)
 			last := `(()=>{const mac=/Mac|iPhone|iPad/.test(navigator.platform);return String(!document.body.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyL',shiftKey:true,metaKey:mac,ctrlKey:!mac,bubbles:true,cancelable:true})))})()`
@@ -611,10 +1110,10 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			if got := b.evaluate(`JSON.stringify(previewChecks)`); got != `{"third":true,"left":true}` {
 				t.Fatalf("cached project and tab previews: %s", got)
 			}
-			b.waitFor("tab transcript restored", `String(!document.querySelector('[data-thread-refresh-preview]') && !!document.querySelector('[data-task-pane] [data-chat-transcript]:not([data-transcript-hydrating])'))`, "true")
+			b.waitFor("tab transcript restored", `String(!document.querySelector('[data-thread-refresh-preview]') && !!document.querySelector('[data-task-pane-slot=left] [data-chat-transcript]:not([data-transcript-hydrating])'))`, "true")
 			if got := b.evaluate(`(()=>{
                 const {before,preview}=answerPositions;
-                const after=answerTop(document.querySelector('[data-task-pane] [data-chat-transcript]'));
+                const after=answerTop(document.querySelector('[data-task-pane-slot=left] [data-chat-transcript]'));
                 return Math.abs(before-preview)<1 && Math.abs(after-preview)<1 ? 'aligned' : JSON.stringify({before,preview,after});
             })()`); got != "aligned" {
 				t.Fatalf("tab answer moved: %s", got)
@@ -623,7 +1122,7 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.click(`[data-workspace-tab="task:right"]`)
 			b.waitFor("second tab", `String(!!document.querySelector('[data-task-pane][data-task-id=right]')?.offsetWidth)`, "true")
 			b.click(`[data-workspace-tab="task:left"]`)
-			b.waitFor("retained live pane", `String(originalPane.isConnected && !!originalPane.offsetWidth && !document.querySelector('[data-task-pane-preview]'))`, "true")
+			b.waitFor("retained live pane", `String(originalPane.isConnected && !!originalPane.offsetWidth)`, "true")
 			// Cross the project/tab boundary again before either refresh can finish.
 			if got := b.evaluate(`(()=>{
                 document.querySelector('[data-task-list-row=right]').hidden=true;
@@ -631,19 +1130,381 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
                 return ['ArrowDown','ArrowUp','ArrowDown','ArrowUp'].map(code=>{
                     document.body.dispatchEvent(new KeyboardEvent('keydown',{code,key:code,shiftKey:true,metaKey:mac,ctrlKey:!mac,bubbles:true,cancelable:true}));
                     const id=code==='ArrowDown'?'third':'left';
-                    return document.querySelector('[data-task-pane-preview],[data-thread-cached-preview]')?.innerText.includes('Answer for '+id) ? id : 'missing';
+                    return document.querySelector('#main-content')?.innerText.includes('Answer for '+id) ? id : 'missing';
                 }).join(',');
             })()`); got != "third,left,third,left" {
 				t.Fatalf("rapid shortcut previews: %s", got)
 			}
 			b.waitFor("final tab after shortcuts", tab, "true")
+			// A tab already hidden when the workspace leaves the document cannot
+			// be measured again until it is selected.
+			b.evaluateAwait(`(async()=>{
+                window.reading=originalPane.querySelector('[data-chat-transcript]');
+                reading.dispatchEvent(new WheelEvent('wheel',{deltaY:-280,bubbles:true}));
+                reading.scrollTop-=280;
+                await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+                window.readingTop=reading.scrollTop;
+                return 'saved';
+            })()`)
+			b.waitFor("reading above bottom", `String(readingTop>0 && reading.scrollHeight-reading.clientHeight-readingTop>250)`, "true")
+			right := `String(!!document.querySelector('[data-task-pane][data-task-id=right]')?.offsetWidth && !document.querySelector('.htmx-settling'))`
+			b.evaluate(`window.startElapsed=id=>{
+                const root=document.querySelector('[data-task-pane-slot='+id+'] [data-task-workspace-root]');
+                root.dispatchEvent(new CustomEvent('task-timing',{detail:{task_id:id,status:'running',started:1,elapsed_ms:5000}}));
+                return root.querySelector('[data-execution-elapsed-ms]');
+            };window.leftElapsed=startElapsed('left');'started'`)
+			b.click(`[data-workspace-tab="task:right"]`)
+			b.waitFor("right tab before sidebar", right, "true")
+			b.evaluate(`window.rightElapsed=startElapsed('right');'started'`)
+			b.click(`[data-task-list-row=third]`)
+			b.waitFor("sidebar with left tab hidden", ordinary, "true")
+			// A pinned tab remains in the document while hidden. Defer its board
+			// update and the debounced Git summary until the tab is selected.
+			b.evaluate(`window.leftPriority=originalPane.querySelector('[data-detail-property=priority]');
+                window.oldPriority=leftPriority.dataset.value;
+                window.leftSummaries=0;
+                window.originalJSON=window.openVibelyJSON;
+                window.openVibelyJSON=(kind,path,...args)=>{
+                    if(kind==='summary' && path.startsWith('/tasks/left/')) leftSummaries++;
+                    return originalJSON(kind,path,...args);
+                };
+                const leftUpdate={id:'left',project_id:'p1',title:'Left conversation',category:'active',status:'completed',priority:4};
+                openVibelyTasks.tasks.set('left',leftUpdate);
+                window.dispatchEvent(new CustomEvent('live-task-state',{detail:{tasks:{left:leftUpdate}}}));'updated'`)
+			if got := b.evaluateAwait(`(async()=>{
+                const times=()=>[leftElapsed.textContent,rightElapsed.textContent].join(',');
+                const before=times();
+                window.pausedLeft=leftElapsed.textContent;
+                await new Promise(resolve=>setTimeout(resolve,1100));
+                return times()===before ? 'paused' : before+' -> '+times();
+            })()`); got != "paused" {
+				t.Fatalf("hidden elapsed timers advanced: %s", got)
+			}
+			b.click(`[data-workspace-tab="task:right"]`)
+			b.waitFor("right tab after sidebar", right, "true")
+			require.Equal(t, "true,0", b.evaluate(`[oldPriority!=='4' && leftPriority.dataset.value===oldPriority,leftSummaries].join(',')`))
+			if got := b.evaluate(`String(leftElapsed.textContent===pausedLeft && parseInt(rightElapsed.textContent)>=6)`); got != "true" {
+				t.Fatal("only the visible tab should catch up after sidebar navigation")
+			}
+			b.click(`[data-workspace-tab="task:left"]`)
+			b.waitFor("left tab selected again", tab, "true")
+			require.Equal(t, "4", b.evaluate(`leftPriority.dataset.value`))
+			b.waitFor("Git summary on return", `String(leftSummaries>0)`, "true")
+			b.evaluate(`window.openVibelyJSON=originalJSON;'restored'`)
+			if got := b.evaluate(`String(parseInt(leftElapsed.textContent)>=6)`); got != "true" {
+				t.Fatal("background tab timer did not catch up on selection")
+			}
+			if got := b.evaluateAwait(`(async()=>{
+                await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+                return reading.clientHeight && Math.abs(reading.scrollTop-readingTop)<=2 ? 'restored' : JSON.stringify([readingTop,reading.scrollTop]);
+            })()`); got != "restored" {
+				t.Fatalf("background tab lost reading position [before, after]: %s", got)
+			}
+			// Closing a parked pane must deliver normal HTMX cleanup without
+			// disposing its sibling or the active sidebar conversation.
+			b.evaluate(`window.parkedRoot=id=>document.querySelector('[data-task-pane-slot='+id+'] [data-task-workspace-root]');
+                window.leftRoot=parkedRoot('left');window.rightRoot=parkedRoot('right');
+                window.leftCleanups=0;
+                document.addEventListener('htmx:beforeCleanupElement',event=>{if(event.target===leftRoot)leftCleanups++});'watch'`)
+			b.click(`[data-task-list-row=third]`)
+			b.waitFor("both tab controllers parked", `String(location.pathname==='/tasks/third' && !document.querySelector('.htmx-settling') && !!leftRoot.closest('[hidden]') && !!taskWorkspaceFor(leftRoot) && !!taskWorkspaceFor(rightRoot))`, "true")
+			b.evaluate(`window.sidebarRoot=parkedRoot('third');window.sidebarController=taskWorkspaceFor(sidebarRoot);'saved'`)
+			b.evaluate(`document.querySelector('[data-close-workspace-task=left]').click();'closed'`)
+			b.waitFor("closed tab becomes unpinned", `String(!!leftRoot.closest('[data-retained-thread]') && !openVibelyTaskTabs.hasTask('left'))`, "true")
+			b.evaluate(`clearRenderedThreads();'evict'`)
+			if got := b.evaluate(`JSON.stringify([leftCleanups,!!taskWorkspaceFor(leftRoot),!!taskWorkspaceFor(rightRoot),sidebarRoot.isConnected && !!sidebarController && taskWorkspaceFor(sidebarRoot)===sidebarController])`); got != `[1,false,true,true]` {
+				t.Fatalf("hidden tab cleanup [events, closed, sibling, sidebar]: %s", got)
+			}
+			b.evaluate(`document.querySelector('[data-close-workspace-task=right]').click();clearRenderedThreads();'closed'`)
+			b.waitFor("last parked controller released", `String(!rightRoot.isConnected && !taskWorkspaceFor(rightRoot) && sidebarRoot.isConnected && taskWorkspaceFor(sidebarRoot)===sidebarController)`, "true")
+			// Promote an ordinary conversation, edit it, then close the tab while
+			// viewing another task. The original editor must own the latest draft.
+			b.evaluate(`window.editor=sidebarRoot.querySelector('textarea[name=message]');editor.focus();'ready'`)
+			b.typeText("hello")
+			// Finish the initial diff request while the sidebar pane is parked.
+			// There is no live reconnect in this fixture to reload the missing diff.
+			b.evaluate(`window.diffRequests=0;window.diffFinished=false;
+                sidebarRoot.addEventListener('htmx:beforeRequest',e=>{
+                    if(e.detail.requestConfig.path.split('?')[0]!=='/tasks/third/changes') return;
+                    diffRequests++;
+                    e.detail.xhr.addEventListener('loadend',()=>{diffFinished=true});
+                });sidebarController.openChanges();'open'`)
+			b.waitFor("initial diff request", `String(diffRequests)`, "1")
+			visitLeft := func() {
+				b.evaluate(`document.querySelector('[data-task-list-row=left]').click();'left'`)
+				b.waitFor("away from Changes", tab, "true")
+			}
+			returnToChanges := func(want string) {
+				b.click(`[data-task-list-row=third]`)
+				b.waitFor("restored Changes", `String(sidebarController.changesView.offsetWidth>0)`, "true")
+				if got := b.evaluate(`String(diffRequests)`); got != want {
+					t.Fatalf("Changes requests on return: got %s, want %s", got, want)
+				}
+			}
+			visitLeft()
+			returnToChanges("1") // The original request is still in flight.
+			visitLeft()
+			close(releaseChanges)
+			b.waitFor("parked diff response finished", `String(diffFinished)`, "true")
+			returnToChanges("2")
+			b.waitFor("missing diff loaded", `String(sidebarController.changesView.innerText.includes('third.go'))`, "true")
+			visitLeft()
+			returnToChanges("2") // The loaded diff is retained.
+			b.evaluate(`sidebarController.openThread();'chat'`)
+			b.evaluate(`sidebarController.openChanges();const r=document.querySelector('#desktop-project-titlebar').getBoundingClientRect();openVibelyTaskTabs.drop({task_id:'third',project_id:'p1'},r.x+20,r.y+10);'pin'`)
+			b.waitFor("promotion retains Changes", `String(openVibelyTaskTabs.hasTask('third') && sidebarController.changesView.offsetWidth>0)`, "true")
+			b.evaluate(`sidebarController.openThread();'chat'`)
+			b.waitFor("promotion reuses editor", `String(openVibelyTaskTabs.hasTask('third') && editor.isConnected && editor.offsetWidth>0 && editor.value==='hello')`, "true")
+			b.click(`[data-project-tab=p1]`)
+			b.waitFor("project does not duplicate a promoted task", `String(location.pathname==='/tasks' && !!document.querySelector('[data-project-page]') && editor.isConnected)`, "true")
+			b.click(`[data-automation-node-task]`)
+			b.waitFor("automation reuses pinned pane", `String(location.search.includes('workspace_tab=') && editor.offsetWidth>0 && editor.value==='hello' && sidebarRoot.querySelector('[data-automation-url-base]').textContent.trim()==='Build & review')`, "true")
+			b.click(`[data-project-tab=p1]`)
+			b.waitFor("return to project list", `String(!!document.querySelector('[data-project-page]') && !document.querySelector('.htmx-settling'))`, "true")
+			b.evaluate(`openVibelyNavigate('/tasks/third');'direct link'`)
+			b.waitFor("project returns to original pinned draft", `String(location.search.includes('workspace_tab=') && editor.offsetWidth>0 && editor.value==='hello' && taskWorkspaceFor(sidebarRoot)===sidebarController)`, "true")
+			// Revisit from Automations before changing the project's last sidebar task.
+			b.click(`[data-project-tab=p1]`)
+			b.waitFor("automation link ready", `String(!!document.querySelector('[data-automation-node-task]') && !document.querySelector('.htmx-settling'))`, "true")
+			b.click(`[data-automation-node-task]`)
+			b.waitFor("automation origin restored", `String(editor.offsetWidth>0 && sidebarRoot.querySelector('[data-automation-url-base]').textContent.trim()==='Build & review')`, "true")
+			b.click(`[data-task-list-row=left]`)
+			b.waitFor("leave automation task", tab, "true")
+			b.click(`[data-task-list-row=third]`)
+			b.waitFor("sidebar resets pinned breadcrumb", `String(editor.offsetWidth>0 && sidebarRoot.querySelector('[data-automation-url-base]').textContent.trim()==='Tasks')`, "true")
+			b.evaluate(`history.back();'back'`)
+			b.waitFor("back to left", tab, "true")
+			b.evaluate(`history.back();'back'`)
+			b.waitFor("back to automation task", `String(editor.offsetWidth>0)`, "true")
+			require.Equal(t, "Build & review", b.evaluate(`sidebarRoot.querySelector('[data-automation-url-base]').textContent.trim()`))
+			require.Equal(t, "/automations/origin?project_id=p1", b.evaluate(`sidebarRoot.querySelector('[data-automation-url-base]').getAttribute('hx-get')`))
+			b.evaluate(`history.forward();'forward'`)
+			b.waitFor("forward to left", tab, "true")
+			b.evaluate(`history.forward();'forward'`)
+			b.waitFor("forward to sidebar task", `String(editor.offsetWidth>0 && sidebarRoot.querySelector('[data-automation-url-base]').textContent.trim()==='Tasks')`, "true")
+			b.evaluate(`editor.focus();editor.setSelectionRange(5,5);'edit'`)
+			b.typeText("world")
+			b.click(`[data-task-list-row=left]`)
+			b.waitFor("other sidebar task", tab, "true")
+			b.evaluate(`document.querySelector('[data-close-workspace-task=third]').click();
+                window.goalsRead=0;const snapshot=openVibelyLive.taskSnapshot;
+                openVibelyLive.taskSnapshot=function(root,name,...args){if(root===sidebarRoot && name==='goal'){goalsRead++;return Promise.resolve({html:''})}return snapshot.call(this,root,name,...args)};
+                for(const type of ['task_goal_updated','task_board_updated'])window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type,task_id:'third',project_id:'p1',task_name:'Updated third'}}));'unpin'`)
+			require.Equal(t, "0", b.evaluate(`String(goalsRead)`))
+			// Go back past left → third → left to the automation visit after closing its tab.
+			b.evaluate(`history.go(-3);'back'`)
+			b.waitFor("automation visit returns as sidebar task", `String(location.pathname==='/tasks/third' && editor.offsetWidth>0 && !openVibelyTaskTabs.hasTask('third'))`, "true")
+			require.Equal(t, "Build & review", b.evaluate(`sidebarRoot.querySelector('[data-automation-url-base]').textContent.trim()`))
+			require.Equal(t, "/automations/origin?project_id=p1", b.evaluate(`sidebarRoot.querySelector('[data-automation-url-base]').getAttribute('hx-get')`))
+			b.waitFor("unpinned pane applies missed changes", `String(goalsRead===1 && sidebarRoot.querySelector('[id^=task-breadcrumb-title]').textContent==='Updated third')`, "true")
+			b.waitFor("same unpinned editor and draft", `String(!openVibelyTaskTabs.hasTask('third') && location.pathname==='/tasks/third' && !location.search.includes('workspace_tab') && editor.offsetWidth>0 && editor.value==='helloworld' && document.activeElement===(editor.mentionEditor||editor) && taskWorkspaceFor(sidebarRoot)===sidebarController)`, "true")
+			// Multiple reconnects while parked should cause one refresh per panel on return.
+			b.click(`[data-task-list-row=left]`)
+			b.waitFor("sidebar pane parked", tab, "true")
+			b.evaluate(`window.panelReads=[];
+                openVibelyLive.taskSnapshot=function(root,name,...args){
+                    if(root!==sidebarRoot || !['goal','chain','schedule','reviews'].includes(name)) return snapshot.call(this,root,name,...args);
+                    panelReads.push(name);
+                    return Promise.resolve({html:name==='reviews'?'<div data-comment-count="0"></div>':''});
+                };
+                for(let i=0;i<2;i++) window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'reconnected'`)
+			require.Equal(t, "0", b.evaluate(`String(panelReads.length)`))
+			b.click(`[data-task-list-row=third]`)
+			b.waitFor("sidebar draft after reconnect", `String(editor.offsetWidth>0 && editor.value==='helloworld')`, "true")
+			require.Equal(t, "chain,goal,reviews,schedule", b.evaluate(`openVibelyLive.taskSnapshot=snapshot;panelReads.sort().join(',')`))
+			// Following a mention from another task must edit the retained draft.
+			b.click(`[data-task-list-row=left]`)
+			b.waitFor("mention source", tab, "true")
+			b.evaluate(`window.mention=document.createElement('button');mention.dataset.taskMention='third';mention.dataset.originProject='p1';parkedRoot('left').append(mention);mention.click();'mention'`)
+			b.waitFor("mention opens original editor", `String(location.pathname==='/tasks/third' && editor.offsetWidth>0 && taskWorkspaceFor(sidebarRoot)===sidebarController && !openVibelyTaskTabs.hasTask('third'))`, "true")
+			b.evaluate(`sidebarRoot.append(mention);mention.click();'repeat'`)
+			b.evaluate(`editor.focus();editor.setSelectionRange(10,10);'edit'`)
+			b.typeText("!")
+			b.click(`[data-task-list-row=left]`)
+			b.waitFor("leave mentioned task", tab, "true")
+			// A parked inspector skips board updates but must catch up before the first paint.
+			require.Equal(t, "true", b.evaluate(`(()=>{
+                const priority=sidebarRoot.querySelector('[data-detail-property=priority]');
+                const before=priority.dataset.value;
+                const task={id:'third',project_id:'p1',title:'Updated third',category:'active',status:'completed',priority:4};
+                openVibelyTasks.tasks.set('third',task);
+                window.dispatchEvent(new CustomEvent('live-task-state',{detail:{tasks:{third:task}}}));
+                return String(before!=='4' && priority.dataset.value===before);
+            })()`))
+			require.Equal(t, "4", b.evaluate(`document.querySelector('[data-task-list-row=third]').click();sidebarRoot.querySelector('[data-detail-property=priority]').dataset.value`))
+			b.waitFor("sidebar sees mention edit", `String(editor.offsetWidth>0 && editor.value==='helloworld!')`, "true")
+			b.evaluate(`editor.focus();editor.setSelectionRange(11,11);'edit'`)
+			b.typeText("?")
+			b.waitFor("next edit preserves draft", `String(window._taskThreadDrafts['task-thread-draft-third']==='helloworld!?')`, "true")
+			// History should change the remembered view without adding a new entry.
+			b.evaluate(`sidebarController.openChanges();history.back();'back'`)
+			b.waitFor("Back shows Chat", `String(editor.offsetWidth>0 && !location.search.includes('tab=changes'))`, "true")
+			require.Equal(t, "chat", b.evaluate(`sessionStorage.getItem('task-pane-view-p1:third')`))
+			b.evaluate(`history.forward();'forward'`)
+			b.waitFor("Forward shows Changes", `String(sidebarController.changesView.offsetWidth>0 && location.search.includes('tab=changes'))`, "true")
+			require.Equal(t, "changes", b.evaluate(`sessionStorage.getItem('task-pane-view-p1:third')`))
+			b.evaluate(`history.back();'back'`)
+			b.waitFor("Back restores editor", `String(editor.offsetWidth>0)`, "true")
+			b.click(`[data-task-list-row=left]`)
+			b.waitFor("leave restored Chat", tab, "true")
+			b.click(`[data-task-list-row=third]`)
+			b.waitFor("sidebar remembers Chat after Back", `String(editor.offsetWidth>0 && editor.value==='helloworld!?')`, "true")
+			// A bare sidebar URL must restore the view of that visit, even after a later diff link.
+			b.click(`[data-task-list-row=left]`)
+			b.waitFor("intermediate task", tab, "true")
+			b.evaluate(`openVibelyNavigate('/tasks/third?tab=changes&project_id=p1');'diff'`)
+			b.waitFor("later visit to Changes", `String(sidebarController.changesView.offsetWidth>0)`, "true")
+			b.evaluate(`history.back();'back'`)
+			b.waitFor("Back through intermediate task", tab, "true")
+			b.evaluate(`history.back();'back'`)
+			b.waitFor("original visit", `String(location.pathname==='/tasks/third' && !!sidebarRoot.offsetWidth)`, "true")
+			require.Equal(t, "true", b.evaluate(`String(editor.offsetWidth>0)`))
+			b.evaluate(`history.forward();'forward'`)
+			b.waitFor("Forward through intermediate task", tab, "true")
+			b.evaluate(`history.forward();'forward'`)
+			b.waitFor("Forward restores diff", `String(sidebarController.changesView.offsetWidth>0)`, "true")
+			// Revisiting via the sidebar remembers Changes without adding a tab query parameter.
+			b.evaluate(`document.querySelector('[data-task-list-row=left]').click();"clicked"`)
+			b.waitFor("leave Changes", tab, "true")
+			b.evaluate(`document.querySelector('[data-task-list-row=third]').click();"clicked"`)
+			b.waitFor("bare sidebar visit in Changes", `String(sidebarController.changesView.offsetWidth>0 && !new URLSearchParams(location.search).has('tab') && history.state?.sidebarTask?.view==='changes')`, "true")
+			b.evaluate(`sidebarController.openThread();history.back();'back'`)
+			b.waitFor("Back to bare sidebar URL", `String(!new URLSearchParams(location.search).has('tab'))`, "true")
+			require.Equal(t, "true", b.evaluate(`String(sidebarController.changesView.offsetWidth>0 && sessionStorage.getItem('task-pane-view-p1:third')==='changes')`))
+			b.evaluate(`history.forward();'forward'`)
+			b.waitFor("Forward returns to Chat with draft", `String(editor.offsetWidth>0 && editor.value==='helloworld!?' && location.search.includes('tab=chat'))`, "true")
+			// Both child links must reuse the same pane, even when Logs switches from Changes to Chat.
+			openChildLink := func(view string) {
+				b.click(`a[data-nav-base="/tasks"]`)
+				b.waitFor("swarm board", `String(!!document.querySelector('[data-project-page]') && !document.querySelector('.htmx-settling'))`, "true")
+				b.click(`#main-content details summary`)
+				b.click(`#main-content a[href*="tab=` + view + `"]`)
+			}
+			openChildLink("changes")
+			b.waitFor("diff link reuses existing pane", `String(sidebarController.changesView.offsetWidth>0 && taskWorkspaceFor(sidebarRoot)===sidebarController)`, "true")
+			openChildLink("thread")
+			b.waitFor("Logs returns to original editor", `String(editor.offsetWidth>0 && editor.value==='helloworld!?' && taskWorkspaceFor(sidebarRoot)===sidebarController)`, "true")
+			b.evaluate(`editor.focus();editor.setSelectionRange(12,12);'edit'`)
+			b.typeText("X")
+			b.click(`[data-task-list-row=left]`)
+			b.waitFor("leave child task", tab, "true")
+			b.click(`[data-task-list-row=third]`)
+			b.waitFor("sidebar keeps Logs edit", `String(editor.offsetWidth>0 && editor.value==='helloworld!?X')`, "true")
+			b.evaluate(`window.pinTask=id=>{const r=document.querySelector('#desktop-project-titlebar').getBoundingClientRect();return openVibelyTaskTabs.drop({task_id:id,project_id:'p1'},r.x+20,r.y+10)};
+                pinTask('left');window.pinnedRoot=parkedRoot('left');pinTask('third');document.querySelector('[data-close-workspace-task=third]').click();'close selected'`)
+			b.waitFor("selected tab demoted behind pinned sibling", `String(!!pinnedRoot?.offsetWidth && !openVibelyTaskTabs.hasTask('third') && !!editor.closest('[data-retained-thread]'))`, "true")
+			b.click(`[data-task-list-row=third]`)
+			b.waitFor("selected close kept original draft", `String(editor.offsetWidth>0 && editor.value==='helloworld!?X')`, "true")
+			draft := "helloworld!?X"
+			for _, card := range []string{`[onclick*="openHistoryTaskDialog"]`, `[data-upcoming-task-id=third]`, `[data-automation-node-task]`} {
+				b.click(`a[data-nav-base="/tasks"]`)
+				b.waitFor("cards rendered", `String(!!document.querySelector('[data-project-page]') && !document.querySelector('.htmx-settling'))`, "true")
+				b.click(card)
+				b.waitFor("card opened", `String(location.pathname==='/tasks/third' && !document.querySelector('.htmx-settling'))`, "true")
+				require.Equal(t, "true", b.evaluate(`String(editor.offsetWidth>0 && taskWorkspaceFor(sidebarRoot)===sidebarController)`), card)
+				if strings.Contains(card, "automation") {
+					require.Equal(t, "true", b.evaluate(`window.backLink=()=>sidebarRoot.querySelector('[data-automation-url-base]');String(backLink().textContent.trim()==='Build & review' && backLink().getAttribute('hx-get')==='/automations/origin?project_id=p1' && !sidebarRoot.querySelector('[data-automations-url]').hidden && sidebarRoot.querySelector('[name=automation_id]')?.value==='origin')`))
+				}
+				if strings.Contains(card, "upcoming") {
+					require.Equal(t, "true", b.evaluate(`String(sidebarController.isPanelOpen())`))
+				}
+				b.evaluate(`editor.focus();editor.setSelectionRange(100,100);'edit'`)
+				b.typeText("!")
+				draft += "!"
+				b.click(`[data-task-list-row=left]`)
+				b.waitFor("leave card task", tab, "true")
+				b.click(`[data-task-list-row=third]`)
+				b.waitFor("return to card draft", `String(editor.offsetWidth>0)`, "true")
+				if strings.Contains(card, "automation") {
+					require.Equal(t, "true", b.evaluate(`String(backLink().textContent.trim()==='Tasks' && sidebarRoot.querySelector('[data-automations-url]').hidden && !sidebarRoot.querySelector('[name=automation_id]'))`))
+					b.evaluate(`editor.focus();editor.setSelectionRange(100,100);'edit'`)
+					b.typeText("B")
+					draft += "B"
+				}
+				require.Equal(t, draft, b.evaluate(`editor.value`))
+			}
+			// Alerts must return to the same composer, including after a subsequent sidebar edit.
+			b.evaluate(`openVibelyNavigate('/alerts');'alerts'`)
+			b.waitFor("linked alert", `String(!!document.querySelector('[data-alert-id=linked]') && !document.querySelector('.htmx-settling'))`, "true")
+			b.evaluate(`document.querySelector('[data-alert-id=linked]').click();'open'`)
+			b.waitFor("alert destination", `String(location.pathname==='/tasks/third' && new URLSearchParams(location.search).get('from')==='alerts' && !document.querySelector('.htmx-settling'))`, "true")
+			require.Equal(t, "true", b.evaluate(`String(editor.offsetWidth>0 && taskWorkspaceFor(sidebarRoot)===sidebarController)`))
+			b.evaluate(`editor.focus();editor.setSelectionRange(editor.value.length,editor.value.length);'edit'`)
+			b.typeText("!")
+			b.click(`[data-task-list-row=left]`)
+			b.waitFor("leave alert task", tab, "true")
+			b.click(`[data-task-list-row=third]`)
+			b.waitFor("return to alert draft", `String(editor.offsetWidth>0)`, "true")
+			b.evaluate(`editor.focus();editor.setSelectionRange(editor.value.length,editor.value.length);'edit'`)
+			b.typeText("?")
+			require.Equal(t, draft+"!?", b.evaluate(`window._taskThreadDrafts['task-thread-draft-third']`))
+
+			// Back from another project must resume the retained editor, not a standalone copy.
+			b.evaluate(`window.savedTranscript=sidebarRoot.querySelector('[data-chat-transcript]');
+                savedTranscript.insertAdjacentHTML('afterbegin','<div style="height:3000px;flex:none"></div>');'extend'`)
+			b.waitFor("third transcript scrollable", `String(savedTranscript.scrollTop>120)`, "true")
+			b.evaluate(`savedTranscript.dispatchEvent(new WheelEvent('wheel',{deltaY:-100}));savedTranscript.scrollTop=120;'read'`)
+			b.waitFor("reading third", `String(savedTranscript.scrollTop===120)`, "true")
+			// Back and project-tab clicks both restore the project's last sidebar task.
+			expectedDraft := draft + "!?"
+			projectReturn := `document.querySelector('[data-project-tab=p1]').click();'return'`
+			for _, visit := range []struct {
+				restore, first, second string
+				pinned                 bool
+			}{
+				{`history.back();'back'`, "A", "B", false},
+				{projectReturn, "C", "D", false},
+				{projectReturn, "E", "F", true},
+			} {
+				if visit.pinned {
+					// The remembered sidebar URL still points to this task after promotion.
+					b.evaluate(`pinTask('third');'pin'`)
+					b.waitFor("pinned before leaving project", `String(openVibelyTaskTabs.hasTask('third') && editor.offsetWidth>0)`, "true")
+				}
+				b.evaluate(`sessionStorage.setItem('openvibely.project-location.p2','/tasks?project_id=p2');document.querySelector('[data-project-tab=p2]').click();'switch'`)
+				b.waitFor("other project", `String(location.search==='?project_id=p2' && !!document.querySelector('[data-project-page]'))`, "true")
+				b.evaluate(visit.restore)
+				b.waitFor("original project restored", `String(new URLSearchParams(location.search).get('project_id')==='p1' && document.querySelector('#project-selector').value==='p1' && !!document.querySelector('[data-task-list-row=third]') && !document.querySelector('.htmx-settling'))`, "true")
+				if visit.pinned {
+					require.Equal(t, "third", b.evaluate(`new URLSearchParams(location.search).get('workspace_task') || 'missing'`))
+				} else {
+					require.Equal(t, "/tasks/third", b.evaluate(`location.pathname`))
+				}
+				require.Equal(t, "true", b.evaluate(`String(editor.offsetWidth>0 && taskWorkspaceFor(sidebarRoot)===sidebarController)`))
+				require.Equal(t, "120", b.evaluate(`String(savedTranscript.scrollTop)`))
+				b.evaluate(`editor.focus();editor.setSelectionRange(editor.value.length,editor.value.length);'edit'`)
+				b.typeText(visit.first)
+				b.click(`[data-task-list-row=left]`)
+				b.waitFor("leave after project return", tab, "true")
+				b.click(`[data-task-list-row=third]`)
+				b.waitFor("return after project return", `String(editor.offsetWidth>0)`, "true")
+				b.evaluate(`editor.focus();editor.setSelectionRange(editor.value.length,editor.value.length);'edit'`)
+				b.typeText(visit.second)
+				expectedDraft += visit.first + visit.second
+				require.Equal(t, expectedDraft, b.evaluate(`window._taskThreadDrafts['task-thread-draft-third']`))
+			}
+			b.click(`[data-task-list-row=left]`)
+			b.evaluate(`document.querySelector('[data-close-workspace-task=third]').click();'unpin'`)
+			b.waitFor("unpinned draft inactive", `String(!!editor.closest('[data-retained-thread]'))`, "true")
+			b.evaluate(`const now=Date.now;try {Date.now=()=>now()+31*60000;openVibelyTaskTabs.activate(openVibelyTaskTabs.snapshot().selected,'left')}finally{Date.now=now};'expire'`)
+			b.waitFor("expiry cleans unpinned controller only", `String(!editor.isConnected && !taskWorkspaceFor(sidebarRoot) && pinnedRoot.offsetWidth>0 && !!taskWorkspaceFor(pinnedRoot))`, "true")
 			return
 		}
 		if deletedSide == "single-sidebar" {
-			b.evaluate(`sessionStorage.setItem('openvibely.project-location.p2','/tasks?project_id=p2');document.querySelector('[data-project-tab=p2]').click();'switch'`)
+			confirmTab := func(selector string) {
+				b.evaluate(`window.editorProject=document.getElementById('project-selector').value;window.editor=document.createElement('div');editor.dataset.automationYamlBuilder='';editor.hasUnsavedAutomationChanges=()=>true;document.getElementById('main-content').appendChild(editor);'ready'`)
+				b.click(selector)
+				b.waitFor("tab discard dialog", `String(document.getElementById('app_confirm_modal').open)`, "true")
+				b.cancelAppConfirmation()
+				b.waitFor("cancel keeps editor and project", `String(editor.isConnected && !!document.querySelector('[data-project-tab][aria-selected=true]') && document.getElementById('project-selector').value===editorProject)`, "true")
+				b.click(selector)
+				b.click(`#app_confirm_modal [data-confirm-accept]`)
+			}
+			b.evaluate(`sessionStorage.setItem('openvibely.project-location.p2','/tasks?project_id=p2');'ready'`)
+			confirmTab(`[data-project-tab=p2]`)
 			other := `String(!!document.querySelector('[data-project-page]') && !!document.querySelector('[data-task-list-row=other]'))`
 			b.waitFor("project two list", other, "true")
-			b.click(`[data-workspace-tab="task:left"]`)
+			confirmTab(`[data-workspace-tab="task:left"]`)
 			b.waitFor("single task selected", `String(!!document.querySelector('[data-workspace-tab="task:left"][aria-selected=true]'))`, "true")
 			if got := b.evaluate(`document.querySelector('#project-selector').value`); got != "p1" {
 				t.Fatalf("single task sidebar still on %s", got)
@@ -659,11 +1520,55 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 				t.Fatalf("after closing left, right task sidebar still on %s", got)
 			}
 			b.waitFor("next task owner rows restored", `String(location.search.includes('project_id=p2') && !!document.querySelector('[data-task-list-row=other]') && !document.querySelector('[data-task-list-row=left]'))`, "true")
+			// A sidebar click must wait for the app dialog before HTMX or the pane host navigates.
+			b.evaluate(`window.builder=document.createElement('div');builder.dataset.automationYamlBuilder='';builder.hasUnsavedAutomationChanges=()=>true;document.body.appendChild(builder);'ready'`)
+			b.click(`[data-task-list-row=other]`)
+			b.waitFor("sidebar discard dialog", `String(document.getElementById('app_confirm_modal').open)`, "true")
+			b.cancelAppConfirmation()
+			b.waitFor("cancel keeps current tab", `String(!document.getElementById('app_confirm_modal').open && !!document.querySelector('[data-workspace-tab="task:right"][aria-selected=true]'))`, "true")
+			b.click(`[data-task-list-row=other]`)
+			b.click(`#app_confirm_modal [data-confirm-accept]`)
+			b.waitFor("confirmed sidebar destination", `location.pathname`, "/tasks/other")
+			return
+		}
+		if splitMenu {
+			b.evaluate(`window.editor=document.createElement('div');editor.dataset.automationYamlBuilder='';editor.hasUnsavedAutomationChanges=()=>true;document.getElementById('main-content').appendChild(editor);'ready'`)
+			choose := func(label string) {
+				t.Helper()
+				b.evaluate(`(()=>{const tab=document.querySelector('.workspace-paired-tab');const r=tab.getBoundingClientRect();tab.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:r.x+30,clientY:r.bottom}));return 'menu'})()`)
+				b.evaluate(`document.querySelector('[data-menu-open] button:nth-child(2)').dispatchEvent(new PointerEvent('pointerenter'));'stationary'`)
+				require.Equal(t, "Swap sides", b.evaluate(`document.activeElement.textContent`))
+				b.evaluate(`Array.from(document.querySelectorAll('[data-menu-open] [role=menuitem]')).find(item=>item.textContent==='` + label + `').id='split-action';'ready'`)
+				b.click(`#split-action`)
+				b.waitFor("discard dialog", `String(document.getElementById('app_confirm_modal').open)`, "true")
+			}
+			for _, action := range []string{"Separate tabs", "Swap sides"} {
+				choose(action)
+				b.cancelAppConfirmation()
+				require.Equal(t, "true", b.evaluate(`String(editor.isConnected && openVibelyTaskTabs.snapshot().selected==='project:p1' && openVibelyTaskTabs.snapshot().tabs.find(t=>t.kind==='split')?.tasks[0].task_id==='left')`))
+			}
+			choose("Swap sides")
+			b.click(`#app_confirm_modal [data-confirm-accept]`)
+			b.waitFor("one split with reversed panes", `String(!editor.isConnected && document.querySelectorAll('[data-workspace-tab]').length===1 && !!document.querySelector('.workspace-paired-tab[aria-selected=true]') && Array.from(document.querySelectorAll('[data-task-pane-slot]:not([hidden])'),p=>p.dataset.taskPaneSlot).join(',')==='right,left')`, "true")
 			return
 		}
 		if deletedSide == "split-sidebar" {
+			b.evaluate(`window.sidebarRow=id=>document.querySelector('[data-task-list-row='+id+']');
+window.pairHighlighted=()=>{const color=id=>getComputedStyle(sidebarRow(id)).backgroundColor;return color('left')===color('right') && color('left')!==color('third')};'ready'`)
+			for _, id := range []string{"left", "right"} {
+				var center struct{ X, Y float64 }
+				require.NoError(t, json.Unmarshal([]byte(b.evaluate(`(()=>{const r=sidebarRow('`+id+`').getBoundingClientRect();return JSON.stringify({X:r.left+r.width/2,Y:r.top+r.height/2})})()`)), &center))
+				b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": center.X, "y": center.Y}, nil)
+				b.waitFor("hover highlights both from "+id, `String(sidebarRow('`+id+`').matches(':hover') && pairHighlighted())`, "true")
+			}
+			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 0, "y": 0}, nil)
+			b.waitFor("leaving clears both highlights", `String(['left','right'].every(id=>getComputedStyle(sidebarRow(id)).backgroundColor===getComputedStyle(sidebarRow('third')).backgroundColor))`, "true")
 			b.click(`[data-workspace-tab="task:left"]`)
 			b.waitFor("split in project one", `String(document.querySelectorAll('[data-task-pane]').length===2)`, "true")
+			if resumeFollowup {
+				checkWorkspaceFollowupResume(b)
+				return
+			}
 			b.evaluate(`sessionStorage.setItem('openvibely.project-location.p2','/tasks?project_id=p2');document.querySelector('[data-project-tab=p2]').click();'switch'`)
 			b.waitFor("project two list", `String(!!document.querySelector('[data-project-page]') && !!document.querySelector('[data-task-list-row=other]'))`, "true")
 			b.evaluate(`document.querySelector('[data-close-project=p1]').click();'close background project'`)
@@ -680,6 +1585,7 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 					t.Fatal("restoring the split sidebar reopened project one")
 				}
 			}
+			b.waitFor("both split rows selected after sidebar restore", `String(pairHighlighted() && sidebarRow('right').matches('[aria-current=page]') && !sidebarRow('left').hasAttribute('aria-current'))`, "true")
 			assertClosed()
 			b.evaluate(`history.back();'back'`)
 			b.waitFor("back restores project two", `String(!!document.querySelector('[data-project-page]') && !!document.querySelector('[data-task-list-row=other]'))`, "true")
@@ -687,6 +1593,13 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.waitFor("forward restores the split and its list", `String(document.querySelectorAll('[data-task-pane]').length===2 && !!document.querySelector('[data-task-list-row=right]') && !document.querySelector('[data-task-list-row=other]'))`, "true")
 			assertClosed()
 			b.waitFor("both transcripts rendered", `String(['left','right'].every(id=>document.querySelector('[data-task-pane-slot='+id+'] [data-chat-transcript]:not([data-transcript-hydrating])')?.innerText.includes('Answer for '+id)) && !document.querySelector('[data-thread-refresh-preview]'))`, "true")
+			b.waitFor("passage actions ready", `String(!!customElements.get('ov-task-checklist'))`, "true")
+			hoverAnswer := func(id string) {
+				t.Helper()
+				b.evaluate(`document.querySelector('[data-task-pane-slot=` + id + `] .chat-bubble-assistant-msg .chat-markdown p:last-child').dispatchEvent(new PointerEvent('pointermove',{bubbles:true,pointerType:'mouse'}));'hover'`)
+				b.waitFor("sparkle over "+id+" answer", `String(!!document.querySelector('.ov-spark'))`, "true")
+			}
+			hoverAnswer("right")
 			b.evaluate(`window.splitPreviews={};
                 const left=document.querySelector('[data-task-pane-slot=left]');
                 left.querySelector('[data-task-change-activity]').hidden=false;
@@ -694,28 +1607,53 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
                 left.querySelector('[data-composer-changes-action]').innerHTML='<div><button data-changes-primary>Fast-forward</button></div>';
                 left.querySelector('textarea[name=message]').value='private draft';
                 new MutationObserver(()=>{
-                    for(const slot of document.querySelectorAll('[data-task-pane-slot]')){
-                        const pane=slot.querySelector('[data-task-pane-preview]'), id=slot.dataset.taskPaneSlot;
+                    for(const slot of document.querySelectorAll('[data-task-pane-slot]:not([hidden])')){
+                        const pane=slot.querySelector('[data-chat-transcript]'), id=slot.dataset.taskPaneSlot;
+                        if(pane && id==='left' && !splitPreviews.left){
+                            pane.dispatchEvent(new WheelEvent('wheel',{deltaY:-99,bubbles:true}));
+                            pane.scrollTop-=99;
+                            resolveScrollTracker('scrollTracker_'+pane.id,pane).flushPendingScrollIntent();
+                        }
+                        if(id==='third')continue;
                         if(slot.querySelector('.task-pane-loading'))splitPreviews.spinner=true;
-                        if(pane && pane.inert && pane.innerText.includes('Answer for '+id) &&
-                            pane.innerText.includes('37 files')===(id==='left') && pane.innerText.includes('Fast-forward')===(id==='left') &&
-                            !pane.querySelector('button,textarea') && !pane.innerText.includes('private draft'))splitPreviews[id]=true;
+                        if(pane && pane.innerText.includes('Answer for '+id) && (id!=='left' ||
+                            (slot===left && slot.querySelector('textarea[name=message]').value==='private draft'))) splitPreviews[id]=true;
                     }
                 }).observe(document.body,{childList:true,subtree:true});'watch'`)
 			for _, page := range []struct{ name, link, content string }{
-				{"ordinary task", "[data-task-list-row=third]", "#task-detail-content[data-task-id=third]"},
+				{"ordinary task", "[data-task-list-row=third]", "[data-task-pane-slot=third]:not([hidden]) [data-task-pane]"},
 				{"Tasks list", `a[data-nav-base="/tasks"]`, "[data-project-page]"},
 				{"Analytics", `a[data-nav-base="/analytics"]`, "[data-project-page]"},
 			} {
 				b.evaluate(fmt.Sprintf(`document.querySelector(%q).click();'open project page'`, page.link))
 				b.waitFor(page.name+" selects its reopened project", fmt.Sprintf(`String(!!document.querySelector(%q) && !!document.querySelector('[data-project-tab=p1][aria-selected=true]') && openVibelyTaskTabs.snapshot().selected==='project:p1')`, page.content), "true")
+				if page.name == "ordinary task" {
+					require.Equal(t, "false", b.evaluate(`String(!!document.querySelector('.ov-spark'))`))
+					b.waitFor("third answer rendered", `String(document.querySelector('[data-task-pane-slot=third] [data-chat-transcript]:not([data-transcript-hydrating])')?.innerText.includes('Answer for third'))`, "true")
+					hoverAnswer("third")
+				}
 				b.evaluate(`document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',metaKey:true,shiftKey:true,bubbles:true}));'previous tab'`)
 				b.waitFor("keyboard returns to intact split", `String(!!document.querySelector('[data-workspace-tab="task:left"][aria-selected=true]') && document.querySelectorAll('[data-task-pane]').length===2)`, "true")
 				if page.name == "ordinary task" {
+					require.Equal(t, "false", b.evaluate(`String(!!document.querySelector('.ov-spark'))`), "sparkle followed keyboard switch")
 					if got := b.evaluate(`JSON.stringify(splitPreviews)`); got != `{"left":true,"right":true}` {
 						t.Fatalf("split previews: %s", got)
 					}
-					b.waitFor("split preview handoff", `String(!document.querySelector('[data-thread-refresh-preview],[data-task-pane-preview],[data-transcript-hydrating]'))`, "true")
+					b.waitFor("split preview handoff", `String(!document.querySelector('[data-thread-refresh-preview],[data-transcript-hydrating]'))`, "true")
+					const positions = `JSON.stringify(Array.from(document.querySelectorAll('[data-task-pane-slot]:not([hidden]) [data-chat-transcript]'), m=>Math.round(m.scrollHeight-m.scrollTop-m.clientHeight)))`
+					require.Equal(t, "[99,0]", b.evaluate(positions))
+					const widths = `JSON.stringify(['left','right'].map(id=>document.querySelector('[data-task-pane-slot='+id+']').offsetWidth))`
+					for i, want := range []string{"[0,99]", "[99,0]"} {
+						key := []string{"End", "ArrowRight"}[i]
+						before := b.evaluate(widths)
+						b.evaluate(`document.querySelector('[data-task-split-divider]').dispatchEvent(new KeyboardEvent('keydown',{key:'` + key + `'}));'resize'`)
+						resized := b.evaluate(widths)
+						require.NotEqual(t, before, resized)
+						b.evaluate(`document.querySelector('.workspace-paired-tab').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));'menu'`)
+						b.click(`[data-menu-open] button:first-child`)
+						require.Equal(t, resized, b.evaluate(widths), "Swap sides should preserve each task's width")
+						require.Equal(t, want, b.evaluate(positions), "Swap sides should preserve each transcript's reading position")
+					}
 				}
 				b.evaluate(`document.querySelector('[data-close-project=p1]').click();'close project again'`)
 				b.waitFor("project closed again", `String(!document.querySelector('[data-project-tab=p1]'))`, "true")
@@ -1129,12 +2067,26 @@ openVibelyLive.computer=(project,task,...args)=>{
 				b.waitFor("task selected", `String(!!document.querySelector('[data-task-pane][data-task-id=left]') && !document.querySelector('.htmx-settling'))`, "true")
 				b.evaluate(`window.originalPane=document.querySelector('[data-task-pane]');'ready'`)
 				selected = "task:left"
-			case "close-project-active":
+			case "close-project-active", "close-project-unsaved":
 				selected = "project:p2"
 			case "close-project-background":
 				closing = "p2"
 			}
-			b.evaluate(`window.oldURL=location.href;sessionStorage.setItem('openvibely.project-location.p2','/tasks?project_id=p2');document.querySelector('[data-close-project=` + closing + `]').click();'close'`)
+			b.evaluate(`window.oldURL=location.href;sessionStorage.setItem('openvibely.project-location.p2','/tasks?project_id=p2');'ready'`)
+			if deletedSide == "close-project-unsaved" || deletedSide == "close-project-background" {
+				b.evaluate(`window.editor=document.createElement('div');editor.dataset.automationYamlBuilder='';editor.hasUnsavedAutomationChanges=()=>true;document.getElementById('main-content').appendChild(editor);'ready'`)
+			}
+			if deletedSide == "close-project-unsaved" {
+				b.evaluate(`document.querySelector('[data-close-project=p1]').click();'close'`)
+				b.waitFor("discard dialog before closing", `String(document.getElementById('app_confirm_modal').open)`, "true")
+				b.cancelAppConfirmation()
+				b.waitFor("cancel keeps editor and enables close", `String(editor.isConnected && location.href===oldURL && openVibelyTaskTabs.snapshot().selected==='project:p1' && !!document.querySelector('[data-close-project=p1]:enabled'))`, "true")
+			}
+			b.evaluate(`document.querySelector('[data-close-project=` + closing + `]').click();'close'`)
+			if deletedSide == "close-project-unsaved" {
+				b.waitFor("discard dialog on retry", `String(document.getElementById('app_confirm_modal').open)`, "true")
+				b.click(`#app_confirm_modal [data-confirm-accept]`)
+			}
 			b.waitFor("project removed", `String(!document.querySelector('[data-project-tab=`+closing+`]') && !openVibelyTaskTabs.snapshot().tabs.some(t=>t.project_id==='`+closing+`'))`, "true")
 			if actual := b.evaluate(`openVibelyTaskTabs.snapshot().selected`); actual != selected {
 				t.Fatalf("selected %s, want %s", actual, selected)
@@ -1217,7 +2169,7 @@ openVibelyLive.computer=(project,task,...args)=>{
 			// Before HTMX binds the sidebar links, clicking A loads a new document and Back replaces the CDP context.
 			b.waitFor("sidebar links settled", `String(!!document.querySelector('#task-list-groups:not(.htmx-settling) [data-task-list-row=left]'))`, "true")
 			b.evaluate(`document.querySelector('[data-task-list-row=left]').click();'visit task A'`)
-			b.waitFor("ordinary task A", `String(!!document.querySelector('#task-detail-content[data-task-id=left]') && location.pathname==='/tasks/left' && !!document.querySelector('[data-task-list-row=right]'))`, "true")
+			b.waitFor("ordinary task A", `String(!!document.querySelector('[data-task-pane-slot=left]:not([hidden]) [data-task-pane]') && location.pathname==='/tasks/left' && !!document.querySelector('[data-task-list-row=right]'))`, "true")
 			b.evaluate(`window.entryCount=history.length;'count'`)
 			drag(`[data-task-list-row=right]`, `#main-content`)
 			b.waitFor("pair from ordinary task", `String(document.querySelectorAll('[data-task-pane]').length===2)`, "true")
@@ -1233,7 +2185,7 @@ openVibelyLive.computer=(project,task,...args)=>{
 			b.evaluate(`document.querySelector('[data-task-list-row=left]').click();'visit A'`)
 			b.waitFor("A active", `window.openVibelyTaskTabs.snapshot().selected`, "task:left")
 			b.evaluate(`document.querySelector('[data-close-workspace-task=right]').click();history.back();'visit closed B'`)
-			b.waitFor("Back visits B without recreating its tab", `String(location.pathname==='/tasks/right' && !!document.querySelector('#task-detail-content[data-task-id=right]') && !document.querySelector('[data-close-workspace-task=right]') && !!document.querySelector('[data-close-workspace-task=left]'))`, "true")
+			b.waitFor("Back visits B without recreating its tab", `String(location.pathname==='/tasks/right' && !!document.querySelector('[data-task-pane-slot=right]:not([hidden]) [data-task-pane]') && !document.querySelector('[data-close-workspace-task=right]') && !!document.querySelector('[data-close-workspace-task=left]'))`, "true")
 			b.evaluate(`history.forward();'forward to open A'`)
 			b.waitFor("Forward survives ordinary B visit", `String(!!document.querySelector('[data-task-pane][data-task-id=left]') && !document.querySelector('[data-close-workspace-task=right]'))`, "true")
 			return
@@ -1243,7 +2195,7 @@ openVibelyLive.computer=(project,task,...args)=>{
 		b.waitFor("single task controller ready", `String(!!window.taskWorkspaceFor(document.querySelector('[data-task-pane]')))`, "true")
 		if deletedSide == "drop-left" {
 			drag(`[data-task-list-row=right]`, `#main-content`)
-			b.waitFor("sidebar drop opens on the left", `String([...document.querySelectorAll('[data-task-pane-slot]')].map(el=>el.dataset.taskPaneSlot).join(',')==='right,left' && openVibelyTaskTabs.snapshot().tabs.some(t=>t.kind==='split' && t.focused_task_id==='right' && t.tasks[0].task_id==='right'))`, "true")
+			b.waitFor("sidebar drop opens on the left", `String([...document.querySelectorAll('[data-task-pane-slot]:not([hidden])')].map(el=>el.dataset.taskPaneSlot).join(',')==='right,left' && openVibelyTaskTabs.snapshot().tabs.some(t=>t.kind==='split' && t.focused_task_id==='right' && t.tasks[0].task_id==='right'))`, "true")
 			require.Eventually(t, func() bool {
 				mu.Lock()
 				defer mu.Unlock()
@@ -1251,7 +2203,7 @@ openVibelyLive.computer=(project,task,...args)=>{
 			}, 5*time.Second, 20*time.Millisecond, "left drop order saved")
 			b.evaluate(`window.beforeDropReload=true;'ready'`)
 			b.reload()
-			b.waitFor("left drop order restored", `String(!window.beforeDropReload && [...document.querySelectorAll('[data-task-pane-slot]')].map(el=>el.dataset.taskPaneSlot).join(',')==='right,left')`, "true")
+			b.waitFor("left drop order restored", `String(!window.beforeDropReload && [...document.querySelectorAll('[data-task-pane-slot]:not([hidden])')].map(el=>el.dataset.taskPaneSlot).join(',')==='right,left')`, "true")
 			return
 		}
 		if strings.HasPrefix(deletedSide, "return-") {
@@ -1369,7 +2321,7 @@ openVibelyLive.computer=(project,task,...args)=>{
 			return
 		}
 		b.evaluate(`window.renameTask=(task,title)=>window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_board_updated',task_id:task,task_name:title}}));window.originalTabButton=document.querySelector('[data-workspace-tab="task:left"]');renameTask('left','Renamed single task');'rename single'`)
-		b.waitFor("single tab title and accessible controls update in place", `String(originalTabButton===document.querySelector('[data-workspace-tab="task:left"]') && originalTabButton.textContent==='Renamed single task' && originalTabButton.getAttribute('aria-label')==='Renamed single task' && originalTabButton.firstElementChild.dataset.ovTooltip==='Renamed single task' && document.querySelector('[data-close-workspace-task=left]').getAttribute('aria-label')==='Close task tab: Renamed single task')`, "true")
+		b.waitFor("single tab title and accessible controls update in place", `String(originalTabButton===document.querySelector('[data-workspace-tab="task:left"]') && originalTabButton.textContent==='Renamed single task' && originalTabButton.getAttribute('aria-label')==='Renamed single task' && originalTabButton.dataset.ovTooltip===document.querySelector('[data-project-tab]').dataset.ovTooltip && !originalTabButton.querySelector('[title],[data-ov-tooltip]') && document.querySelector('[data-close-workspace-task=left]').getAttribute('aria-label')==='Close task tab: Renamed single task')`, "true")
 		b.evaluate(`window.taskWorkspaceFor(document.querySelector('[data-task-pane]')).openChanges();history.back();'single back'`)
 		b.waitFor("single task Back restores conversation", `String(window.taskPaneElement(document.querySelector('[data-task-pane]'),'tab-changes').classList.contains('hidden'))`, "true")
 		b.evaluate(`history.forward();'single forward'`)
@@ -1408,7 +2360,7 @@ window.diffOffsets=[` + expected + `];'positions'`)
 		}
 		b.evaluate(`window.taskWorkspaceFor(document.querySelector('[data-task-pane]')).openThread();'single conversation'`)
 		b.evaluate(`document.querySelector('[data-task-list-row=third]').click();'ordinary navigation'`)
-		b.waitFor("unopened sidebar task remains in project", `String(!!document.querySelector('#task-detail-content[data-task-id=third]') && document.querySelectorAll('[data-workspace-tab]').length===1)`, "true")
+		b.waitFor("unopened sidebar task remains in project", `String(!!document.querySelector('[data-task-pane-slot=third]:not([hidden]) [data-task-pane]') && document.querySelectorAll('[data-workspace-tab]').length===1)`, "true")
 		b.evaluate(`document.querySelector('[data-task-list-row=left]').click();'existing task'`)
 		b.waitFor("sidebar activates existing task tab", `String(!!document.querySelector('[data-workspace-tab][aria-selected=true]') && !!document.querySelector('[data-task-pane][data-task-id=left]'))`, "true")
 		drag(`[data-task-list-row="`+rightID+`"]`, `#main-content`)
@@ -1497,7 +2449,7 @@ fillDraft(draftInput(oldTask),'source draft');window.expectedDraft='source draft
 			b.evaluate(`localStorage.setItem('openvibely.lastSettingsSection','/themes#themes');
 window.leftTask=()=>document.querySelector('[data-task-pane][data-task-id=left]');
 window.rightTask=()=>document.querySelector('[data-task-pane][data-task-id=right]');
-const draft=taskPaneElement(rightTask(),'task-message-input');draft.value='keep draft';draft.dispatchEvent(new Event('input',{bubbles:true}));
+window.beforeSettings=rightTask();const draft=taskPaneElement(rightTask(),'task-message-input');draft.value='keep draft';draft.dispatchEvent(new Event('input',{bubbles:true}));
 taskWorkspaceFor(leftTask()).openChanges();'left changes'`)
 			for _, back := range []string{`document.querySelector('[data-settings-back]').click()`, `history.back()`} {
 				b.waitFor("split before Settings", `String(!!document.querySelector('[data-workspace-tab-host] [data-task-pane][data-task-id=right]') && !taskPaneElement(leftTask(),'tab-changes').classList.contains('hidden') && !document.querySelector('.htmx-settling'))`, "true")
@@ -1505,6 +2457,9 @@ taskWorkspaceFor(leftTask()).openChanges();'left changes'`)
 				b.waitFor("Settings over split", `String(!!document.querySelector('#settings-content #themes-container') && !document.querySelector('.htmx-settling'))`, "true")
 				b.evaluate(back + `;'back'`)
 				b.waitFor("split restored via "+back, `String(location.href===returnURL && !document.querySelector('#settings-content, #settings-retained-workspace') && document.querySelectorAll('[data-workspace-tab-host] [data-task-workspace-root]').length===2 && !taskPaneElement(leftTask(),'tab-changes').classList.contains('hidden') && taskPaneElement(rightTask(),'tab-changes').classList.contains('hidden'))`, "true")
+				if got := b.evaluate(`String(beforeSettings===rightTask())`); got != "true" {
+					t.Fatal("Settings replaced the live task pane")
+				}
 				b.waitFor("draft survives Settings", `taskPaneElement(rightTask(),'task-message-input')?.value`, "keep draft")
 			}
 			checkReviewDraft()
@@ -1685,6 +2640,7 @@ lastVisited(movedInput);'previous task'`)
 		b.waitFor("composer focus updates task-list highlight", `String(document.querySelector('[data-task-list-row=right]').getAttribute('aria-current')==='page')`, "true")
 		b.evaluate(`paneElement('left','task-message-input').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));'focus left composer'`)
 		b.waitFor("focused task highlighted", `String(document.querySelector('[data-task-list-row=left]').getAttribute('aria-current')==='page')`, "true")
+		require.Equal(t, "false", b.evaluate(`String(!!document.querySelector('[data-split-selected]'))`), "mixed-project split should only highlight the focused task")
 		b.evaluate(`taskListStep('left','ArrowDown');'next'`)
 		b.waitFor("composer shortcut selects existing paired member", `String(openVibelyTaskTabs.snapshot().tabs.find(t=>t.kind==='split').focused_task_id==='right' && document.querySelector('[data-task-list-row=right]').getAttribute('aria-current')==='page')`, "true")
 		b.evaluate(`taskListStep('right','ArrowUp');'previous'`)
@@ -1694,20 +2650,31 @@ lastVisited(movedInput);'previous task'`)
 		b.waitFor("absent focused task has no highlighted row", `String(!document.querySelector('[data-task-list-row][aria-current=page]'))`, "true")
 		b.evaluate(`taskListStep('right','ArrowDown');'first'`)
 		b.waitFor("absent focus starts at first task", `String(openVibelyTaskTabs.snapshot().tabs.find(t=>t.kind==='split').focused_task_id==='left')`, "true")
-		b.evaluate(`openVibelyTaskTabs.activate(openVibelyTaskTabs.snapshot().selected,'right');window.originalTaskNavigate=openVibelyNavigate;window.keyboardDestination='';window.openVibelyNavigate=async url=>{window.keyboardDestination=url;};'last setup'`)
+		b.evaluate(`openVibelyTaskTabs.activate(openVibelyTaskTabs.snapshot().selected,'right');'last setup'`)
 		b.evaluate(`taskListStep('right','ArrowUp');'last'`)
-		b.waitFor("absent focus starts at last task using normal navigation", `String(keyboardDestination.includes('/tasks/third') && new URLSearchParams(location.search).get('project_id')==='p1')`, "true")
-		b.evaluate(`window.openVibelyNavigate=originalTaskNavigate;rowParent.insertBefore(absentRow,rowNext);document.querySelector('[data-task-list-row=left]').click();'restore list'`)
+		b.waitFor("absent focus starts at last task using normal navigation", `String(location.pathname==='/tasks/third' && !!document.querySelector('[data-task-pane-slot=third]:not([hidden]) [data-task-pane]') && new URLSearchParams(location.search).get('project_id')==='p1')`, "true")
+		b.evaluate(`rowParent.insertBefore(absentRow,rowNext);document.querySelector('[data-task-list-row=left]').click();'restore list'`)
 		b.evaluate(`window.pairBeforeRename=openVibelyTaskTabs.snapshot();pairBeforeRename.tabs.find(t=>t.kind==='split').tasks[1].title='Renamed <review>';window.pairButton=document.querySelector('[data-workspace-tab="task:left"]');window.leftLabel=pairButton.firstElementChild.textContent;window.closeBeforeRename=document.querySelector('[data-close-workspace-task=right]');window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_board_updated',task_id:'right',task_name:'Renamed <review>'}}));'rename pair member'`)
-		b.waitFor("split rename updates only its member without replacing controls", `String(pairButton===document.querySelector('[data-workspace-tab="task:left"]') && pairButton.children[0].textContent===leftLabel && pairButton.children[1].textContent==='Renamed <review>' && pairButton.children[1].dataset.ovTooltip==='Renamed <review>' && !pairButton.querySelector('review') && pairButton.getAttribute('aria-label')===leftLabel+' / Renamed <review>' && closeBeforeRename===document.querySelector('[data-close-workspace-task=right]') && closeBeforeRename.getAttribute('aria-label')==='Close task tab: Renamed <review>' && JSON.stringify(pairBeforeRename)===JSON.stringify(openVibelyTaskTabs.snapshot()))`, "true")
+		b.waitFor("split rename updates only its member without replacing controls", `String(pairButton===document.querySelector('[data-workspace-tab="task:left"]') && pairButton.children[0].textContent===leftLabel && pairButton.children[1].textContent==='Renamed <review>' && pairButton.dataset.ovTooltip===document.querySelector('[data-project-tab]').dataset.ovTooltip && !pairButton.querySelector('[title],[data-ov-tooltip]') && !pairButton.querySelector('review') && pairButton.getAttribute('aria-label')===leftLabel+' / Renamed <review>' && closeBeforeRename===document.querySelector('[data-close-workspace-task=right]') && closeBeforeRename.getAttribute('aria-label')==='Close task tab: Renamed <review>' && JSON.stringify(pairBeforeRename)===JSON.stringify(openVibelyTaskTabs.snapshot()))`, "true")
 		b.evaluate(`window.taskPaneElement(document.querySelector('[data-task-id=left][data-task-pane]'),'task-message-input').value='keep left';window.taskPaneElement(document.querySelector('[data-task-id=right][data-task-pane]'),'task-message-input').value='keep right';'drafts'`)
 		b.evaluate(`document.querySelector('[data-close-workspace-task=right]').click();'closed right'`)
 		b.waitFor("closing one side leaves the other draft", `String(document.querySelectorAll('[data-task-pane]').length===1 && window.taskPaneElement(document.querySelector('[data-task-pane]'),'task-message-input').value==='keep left')`, "true")
 		// Open another explicit tab, select left, then drag right into the page. The
 		// pointer press must keep left visible; releasing into it combines the tasks.
+		b.evaluate(`window.builder=document.createElement('div');builder.dataset.automationYamlBuilder='';builder.hasUnsavedAutomationChanges=()=>true;document.body.appendChild(builder);'ready'`)
+		beforeDrop := b.evaluate(`JSON.stringify(openVibelyTaskTabs.snapshot())`)
 		drag(`[data-task-list-row=right]`, `#desktop-project-tabs`)
+		b.waitFor("drop discard dialog", `String(document.getElementById('app_confirm_modal').open)`, "true")
+		b.cancelAppConfirmation()
+		if got := b.evaluate(`JSON.stringify(openVibelyTaskTabs.snapshot())`); got != beforeDrop {
+			t.Fatalf("cancelled drop changed tabs: %s", got)
+		}
+		drag(`[data-task-list-row=right]`, `#desktop-project-tabs`)
+		b.click(`#app_confirm_modal [data-confirm-accept]`)
+		b.waitFor("confirmed drop selects right", `openVibelyTaskTabs.snapshot().selected`, "task:right")
+		b.evaluate(`builder.remove();'removed'`)
 		b.waitFor("second explicit tab", `String(document.querySelectorAll('[data-workspace-tab]').length===2 && !!document.getElementById('task-thread-runtime-right')?._transcript)`, "true")
-		b.evaluate(`document.querySelector('[data-task-list-row=left]').click();'left selected'`)
+		b.evaluate(`setTimeout(()=>document.querySelector('[data-task-list-row=left]').click(),0);'left selected'`)
 		b.waitFor("left selected before drag", `String(window.openVibelyTaskTabs.snapshot().tabs.find(t=>t.id===window.openVibelyTaskTabs.snapshot().selected).tasks[0].task_id==='left')`, "true")
 		beforeCancelledSplit := b.evaluate(`JSON.stringify(window.openVibelyTaskTabs.snapshot())`)
 		b.evaluate(`window.savedLayout=document.documentElement.dataset.layout;document.documentElement.dataset.layout='unified';'joined'`)
@@ -1736,11 +2703,11 @@ lastVisited(movedInput);'previous task'`)
 			t.Fatal("reload lost paired tab order", got)
 		}
 		b.evaluate(`document.querySelector('[data-task-list-row=third]').click();'project thread'`)
-		b.waitFor("project navigation after pair", `String(!!document.querySelector('#task-detail-content[data-task-id=third]'))`, "true")
+		b.waitFor("project navigation after pair", `String(!!document.querySelector('[data-task-pane-slot=third]:not([hidden]) [data-task-pane]'))`, "true")
 		b.evaluate(`history.back();'back'`)
 		b.waitFor("Back restores the real paired view", `String(document.querySelectorAll('[data-task-pane]').length===2 && !!document.querySelector('[data-workspace-tab][aria-selected=true]'))`, "true")
 		b.evaluate(`history.forward();'forward'`)
-		b.waitFor("Forward restores ordinary project thread and sidebar", `String(!!document.querySelector('#task-detail-content[data-task-id=third]') && !!document.querySelector('[data-task-list-row=left]'))`, "true")
+		b.waitFor("Forward restores ordinary project thread and sidebar", `String(!!document.querySelector('[data-task-pane-slot=third]:not([hidden]) [data-task-pane]') && !!document.querySelector('[data-task-list-row=left]'))`, "true")
 		b.evaluate(`document.querySelector('[data-task-list-row=left]').click();'pair selected'`)
 		b.waitFor("pair ready for menu", `String(document.querySelectorAll('[data-task-pane]').length===2)`, "true")
 		menuAction := func(label string) {
@@ -1754,7 +2721,7 @@ lastVisited(movedInput);'previous task'`)
 		menuAction("Separate tabs")
 		b.waitFor("separate restores two task tabs", `String(document.querySelectorAll('[data-workspace-tab]').length===2 && !window.openVibelyTaskTabs.snapshot().tabs.some(t=>t.kind==='split'))`, "true")
 		b.evaluate(`window.separateOrder=JSON.stringify(openVibelyTaskTabs.snapshot().tabs.map(t=>t.id));if(history.length!==beforeLayoutEdit)throw Error('layout added visits');history.back();'back after separating'`)
-		b.waitFor("Back visits third task without undoing separation", `String(!!document.querySelector('#task-detail-content[data-task-id=third]') && document.querySelectorAll('[data-workspace-tab]').length===2)`, "true")
+		b.waitFor("Back visits third task without undoing separation", `String(!!document.querySelector('[data-task-pane-slot=third]:not([hidden]) [data-task-pane]') && document.querySelectorAll('[data-workspace-tab]').length===2)`, "true")
 		b.evaluate(`history.forward();'forward after separating'`)
 		b.waitFor("Forward keeps separate order", `String(!!document.querySelector('[data-task-pane][data-task-id=left]') && JSON.stringify(openVibelyTaskTabs.snapshot().tabs.map(t=>t.id))===separateOrder && !!document.querySelector('[data-task-list-row=right]'))`, "true")
 		b.evaluate(`document.querySelector('[data-task-list-row=right]').click();'load right again'`)
@@ -1764,7 +2731,7 @@ lastVisited(movedInput);'previous task'`)
 		b.evaluate(`(()=>{const id=window.openVibelyTaskTabs.snapshot().tabs.find(t=>t.tasks?.[0].task_id==='left').id;document.querySelector('[data-workspace-tab="'+id+'"]').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,isPrimary:true}));document.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));return 'return to left tab'})()`)
 		b.waitFor("titlebar restores task-specific open preference", `String(!paneControl('left','task-details-panel').hidden && paneControl('right','task-details-panel').hidden)`, "true")
 		b.evaluate(`paneControl('left','task-details-opener').click();'close before drag'`)
-		b.evaluate(`document.querySelector('[data-task-list-row=left]').click();'left selected'`)
+		b.evaluate(`setTimeout(()=>document.querySelector('[data-task-list-row=left]').click(),0);'left selected'`)
 		rightTab := b.evaluate(`window.openVibelyTaskTabs.snapshot().tabs.find(t=>t.tasks?.[0].task_id==='right').id`)
 		drag(`[data-workspace-tab="`+rightTab+`"]`, `#main-content`)
 		b.waitFor("separated tabs combine again", `String(window.openVibelyTaskTabs.snapshot().tabs.some(t=>t.kind==='split'))`, "true")
@@ -1773,7 +2740,7 @@ lastVisited(movedInput);'previous task'`)
 		mu.Lock()
 		holdThird = true
 		mu.Unlock()
-		b.evaluate(`document.querySelector('[data-task-list-row=third]').click();'delayed project navigation'`)
+		b.evaluate(`clearRenderedThreads();document.querySelector('[data-task-list-row=third]').click();'delayed project navigation'`)
 		select {
 		case <-thirdStarted:
 		case <-time.After(3 * time.Second):
@@ -1816,7 +2783,7 @@ lastVisited(movedInput);'previous task'`)
 		}
 		return
 	}
-	if deletedSide == "project-visit" || deletedSide == "single-sidebar" || shortcutDuringSwitch || strings.HasPrefix(deletedSide, "delayed-title") || deletedSide == "new-task-drop" || deletedSide == "last-visited" || deletedSide == "navigation" || strings.HasPrefix(deletedSide, "settings-") {
+	if deletedSide == "evicted-pane" || deletedSide == "project-visit" || deletedSide == "single-sidebar" || sidebarHandoff || sidebarDeletion || deletedSide == "sidebar-edit" || deletedSide == "sidebar-hover" || deletedSide == "panel-retry" || shortcutDuringSwitch || strings.HasPrefix(deletedSide, "delayed-title") || deletedSide == "new-task-drop" || deletedSide == "last-visited" || deletedSide == "navigation" || strings.HasPrefix(deletedSide, "settings-") {
 		return
 	}
 	if deletedSide == "handoff" || external {

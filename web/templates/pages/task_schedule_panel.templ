@@ -21,10 +21,10 @@ func taskPanelScheduleContext(s models.Schedule) string {
 
 templ TaskSchedulePanel(task *models.Task, schedules []models.Schedule) {
  <div id={ components.TaskPaneDOMID(ctx, task.ID, "task-schedule-panel") } data-task-schedule-panel data-draft={ fmt.Sprint(task.ID == "") }>
-  <div class="flex items-center justify-between mb-3" style="height:20px">
+  <div class="flex items-center justify-between mb-1.5" style="height:20px">
    <h3 class="text-sm font-semibold">Schedule</h3>
    if len(schedules) == 0 {
-    <button type="button" class="btn btn-ghost btn-xs" aria-label="Add schedule" data-schedule-open={ components.TaskPaneDOMID(ctx, task.ID, "task-schedule-new") }>+</button>
+    <span class="inspector-header-actions"><button type="button" class="inspector-header-icon-btn" aria-label="Add schedule" data-schedule-open={ components.TaskPaneDOMID(ctx, task.ID, "task-schedule-new") }>@components.InspectorPlusIcon()</button></span>
    }
   </div>
   if task.Category == models.CategoryChat {
@@ -193,7 +193,13 @@ templ TaskSchedulePanelScript() {
     dialog.openScheduleEditor(draft?'':form.elements.run_at.defaultValue);
    };});
    if(draft){form.addEventListener('submit',function(event){event.preventDefault(); ['run_at','repeat_type','repeat_interval'].forEach(function(name){field(name).value=form.elements[name].value;}); if(form.elements.repeat_type.value==='once')field('repeat_interval').value='1'; field('clear_context_on_start').value=String(form.querySelector('[type="checkbox"]').checked); field('add_schedule').value='on'; renderDraft(); dialog.close();});
-    dialog.querySelector('[data-draft-schedule-remove]').onclick=function(){field('add_schedule').value=''; renderDraft(); dialog.close();};
+    dialog.querySelector('[data-draft-schedule-remove]').onclick=function(){
+     // Removal starts a fresh draft; editing and canceling keep the saved settings.
+     var defaults={add_schedule:'',run_at:'',repeat_type:'once',repeat_interval:'1',clear_context_on_start:'true',schedule_enabled:'true'};
+     Object.keys(defaults).forEach(function(name){field(name).value=defaults[name];});
+     root.querySelector('[data-draft-schedule-enabled]').checked=true;
+     renderDraft(); dialog.close();
+    };
    }
   });
   root.addEventListener('htmx:beforeRequest',function(event){if(!root.contains(event.target))return; var form=event.target.closest('form'); if(form)form.querySelectorAll('button, input[type=checkbox]').forEach(function(b){b.disabled=true;});});

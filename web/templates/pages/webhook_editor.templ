@@ -1,0 +1,393 @@
+package pages
+
+import (
+ "github.com/openvibely/openvibely/internal/models"
+ templateui "github.com/openvibely/openvibely/web/templates"
+ "github.com/openvibely/openvibely/web/templates/components"
+)
+
+templ webhookProperty(label, field, value, text string) {
+ <input type="hidden" id={ "webhook_" + field } name={ field } value={ value }/>
+ <button type="button" class="inspector-property-row" data-detail-property={ field } data-value={ value } aria-expanded="false" aria-haspopup="dialog" aria-controls="webhook-picker">
+  @components.InspectorPropertyContent(label, text)
+ </button>
+}
+
+templ webhookCredential(label, field string) {
+ <div id={ "webhook_"+field+"_row" } hidden>
+  <label class="label-text" for={ "webhook_"+field+"_display" }>{ label }</label>
+  <div class="relative">
+   if field == "secret" {
+    @components.SecretInput(components.SecretInputConfig{ID:"webhook_secret_display", Class:"input input-bordered w-full font-mono",AutoComplete:"off",AriaLabel:"Toggle secret visibility", ReadOnly:true})
+   } else {
+    <input class="input input-bordered w-full font-mono" id="webhook_url_display" readonly/>
+   }
+   <button type="button" class="btn btn-ghost btn-sm btn-square" data-copy-field={ field } aria-label={ "Copy " + label }>
+    <svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" fill="none" aria-hidden="true"><path d="M8 8h12v13H8zM5 15H3V3h12v2"></path></svg>
+   </button>
+  </div>
+ </div>
+}
+
+templ webhookEditor(view ChannelsSettingsView) {
+ <dialog id="webhook_modal" class="modal" data-webhook-base-url={ view.WebhookBaseURL } aria-labelledby="webhook_modal_title">
+  <div class="modal-box p-0 overflow-hidden">
+   <button data-tooltip-disabled type="button" class="btn btn-circle btn-ghost btn-xs ov-modal-close" onclick="closeWebhookModal()" aria-label="Close webhook configuration">
+    <svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 18L18 6M6 6l12 12"></path></svg>
+   </button>
+   <h3 id="webhook_modal_title" class="font-bold text-lg">Add Webhook</h3>
+   <form id="webhook_form" hx-post={ "/channels/webhooks?project_id="+view.CurrentProjectID } hx-swap="none" data-project-id={ view.CurrentProjectID } data-webhook-detail-ready="true">
+    <input type="hidden" name="project_id" value={ view.CurrentProjectID }/>
+    <div role="tablist" class="tabs tabs-bordered tabs-sm overflow-x-auto flex-nowrap">
+     for _, tab := range []struct{key,title string}{{"config","Webhook"},{"task","Task"},{"git","Git"}} {
+      <button type="button" role="tab" class="tab" data-webhook-section-tab={ tab.key } aria-controls={ "webhook-"+tab.key }>{ tab.title }</button>
+     }
+    </div>
+    <div id="webhook-config" role="tabpanel" data-webhook-section-panel="config">
+     <div class="webhook-identity">
+      <label><span class="label-text">Name</span><input id="webhook_name" name="name" class="input input-bordered w-full" placeholder="e.g. PagerDuty Alerts" required/></label>
+      <label><span class="label-text">Project</span>
+       <select id="webhook_project_owner" class="select select-bordered w-full" required disabled?={ !models.IsAggregateProject(view.CurrentProjectID) }>
+        if models.IsAggregateProject(view.CurrentProjectID) {
+         <option value="">Choose project</option>
+         for _, project := range templateui.ProjectOptions(ctx) {
+          <option value={ project.ID }>{ project.Name }</option>
+         }
+        } else {
+         <option value={ view.CurrentProjectID }>{ view.CurrentProjectName }</option>
+        }
+       </select>
+      </label>
+     </div>
+     @webhookCredential("URL","url")
+     @webhookCredential("Secret","secret")
+    </div>
+    <div id="webhook-task" role="tabpanel" data-webhook-section-panel="task" hidden>
+     <label><span class="label-text">Name</span><input id="webhook_title_template" name="title_template" class="input input-bordered w-full" placeholder="Enter a task name"/></label>
+     <label><span class="label-text">Prompt</span><textarea id="webhook_prompt_template" name="prompt_template" class="textarea textarea-bordered w-full" placeholder="Describe the task"></textarea></label>
+     <label><span class="label-text">Goal</span><textarea id="webhook_goal" name="goal" class="textarea textarea-bordered w-full" placeholder="Describe what each task must achieve"></textarea></label>
+     <div class="inspector-section">
+      @webhookProperty("Category","category","active","Active")
+      @webhookProperty("Priority","default_priority","2","Normal")
+      @webhookProperty("Tag","tag","","No tag")
+      @webhookProperty("Model","agent_id","default","Default")
+      @webhookProperty("Agent","agent_definition_id","","No agent")
+     </div>
+     <details><summary class="text-sm cursor-pointer">Advanced options</summary>@NewTaskAdvancedOptions()</details>
+    </div>
+    <div id="webhook-git" role="tabpanel" data-webhook-section-panel="git" hidden>
+     <div class="inspector-section">
+      @webhookProperty("Auto","git_auto_action","off","Off")
+      @webhookProperty("Trigger","git_auto_trigger","completion","Successful completion")
+      @webhookProperty("Target","merge_target_branch","","Default branch")
+     </div>
+    </div>
+    <div class="modal-action mt-0 border-t border-base-300">
+     <input id="webhook_enabled" name="enabled" type="checkbox" class="toggle toggle-sm toggle-primary mr-auto" checked aria-label="Webhook enabled" title="Enable or disable webhook"/>
+     <button type="button" class="btn" onclick="closeWebhookModal()">Cancel</button>
+     <button type="submit" id="webhook_submit_button" class="btn btn-primary">Save Webhook</button>
+    </div>
+   </form>
+  </div>
+  @components.InspectorPicker("webhook-picker",taskTagCreateRow()) {
+   @taskClassificationOptions()
+   @taskGitOptions()
+   <div data-options="agent_id"></div>
+   <div data-options="agent_definition_id" id="webhook_agent_list"></div>
+  }
+  <form method="dialog" class="modal-backdrop"><button aria-label="Dismiss webhook editor">close</button></form>
+ </dialog>
+ <style>
+ #webhook_modal { --wh-pad:26px; --inspector-label-width:84px; --inspector-col-gap:8px; }
+ #webhook_modal .modal-box {width:min(548px,calc(100vw - 24px));max-width:none;height:min(716px,calc(100dvh - 32px));max-height:none;display:flex;flex-direction:column}
+ #webhook_modal_title {padding:19px var(--wh-pad)}
+ #webhook_modal .ov-modal-close {top:21px;right:23px}
+ #webhook_form {display:flex;flex-direction:column;min-height:0;flex:1}
+ #webhook_form .tabs {margin:0 var(--wh-pad);flex:none}
+ #webhook_form [hidden] {display:none!important}
+ #webhook_form [role=tabpanel] {flex:1;min-height:0;overflow:auto;padding:15px var(--wh-pad);overscroll-behavior:contain}
+ #webhook_form #webhook-git {padding-top:10px}
+ #webhook_form .webhook-identity {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px}
+ #webhook_form label {display:block;min-width:0}
+ #webhook_form details label.label {display:flex}
+ #webhook_form [role=tabpanel]>:not(:first-child) {margin-top:10px}
+ #webhook_form :is(.label-text,summary) {opacity:.6;font-size:13px;line-height:20px;font-weight:500}
+ #webhook_form .label-text {display:block;margin-bottom:6px}
+ #webhook_form :is(.input,.select,.textarea){height:40px;min-height:0;font-size:14px;display:block}
+ #webhook_form #webhook_project_owner:disabled {color:inherit;opacity:1;background:transparent;border-color:color-mix(in srgb,currentColor 20%,transparent);cursor:default}
+ #webhook_form #webhook_prompt_template {height:78px}
+ #webhook_form #webhook_goal {height:60px}
+ #webhook_form .font-mono {padding-right:42px;font-size:12px;text-overflow:ellipsis}
+ #webhook_form #webhook_secret_display {padding-right:76px}
+ #webhook_form .password-toggle-btn {right:36px}
+ #webhook_form [data-copy-field] {position:absolute;right:4px;top:4px;width:32px;height:32px;min-height:0}
+ #webhook_form .inspector-property-row:active:hover {transform:none}
+ #webhook_form .modal-action {padding:0 var(--wh-pad);height:66px;align-items:center;flex:none}
+ #webhook_form .modal-action .btn {height:38px;min-height:0}
+ @media(max-width:767px){#webhook_modal{--wh-pad:24px}#webhook_form .webhook-identity{grid-template-columns:1fr}#webhook_modal_title{padding-block:14px}#webhook_modal .ov-modal-close{top:16px;right:14px}}
+ </style>
+ @webhookEditorScript()
+}
+
+templ webhookEditorScript() {
+ <script>
+ (function() {
+  const modal = document.getElementById('webhook_modal');
+  const form = modal.querySelector('#webhook_form');
+  const owner = form.querySelector('#webhook_project_owner');
+  const chooseProject = !owner.disabled;
+  const picker = modal.querySelector('#webhook-picker');
+  const search = picker.querySelector('input');
+  const createTag = picker.querySelector('[data-custom-tag]');
+  const field = name => form.elements.namedItem(name);
+  const group = name => picker.querySelector('[data-options="'+name+'"]:not(.ov-menu-create-row)');
+  const row = name => form.querySelector('[data-detail-property="'+name+'"]');
+  const checkbox = name => form.querySelector('input[type=checkbox][name="'+name+'"]');
+  const error = message => window.showToast?.(message,'failed');
+  const groups = {default_priority:'priority'};
+  let current, requests, legacyPrompt, menuRequest = 0;
+  function option(value, label) {
+   const b = document.createElement('button');
+   b.type='button'; b.dataset.value=value; b.className='ov-menu-option w-full'; b.textContent=label;
+   return b;
+  }
+  function lookup(key,value) {
+   return Array.from(group(groups[key] || key).children).find(b=>b.dataset.value===value);
+  }
+  function set(key,value) {
+   const trigger = row(key);
+   field(key).value=value;
+   trigger.dataset.value=value;
+   const selected = lookup(key,trigger.dataset.value);
+   if(key==='agent_definition_id') trigger.dataset.scope=selected?.dataset.scope || '';
+   const label = selected?.textContent || trigger.dataset.value;
+   trigger.querySelector('[data-property-label]').textContent=key==='category' ? label.charAt(0).toUpperCase()+label.slice(1) : label;
+   if(key==='git_auto_action') {
+    if(value==='off') set('merge_target_branch','');
+    row('git_auto_trigger').hidden=value==='off';
+    row('merge_target_branch').hidden=value==='off';
+   }
+  }
+  const ui = window.createInspectorPicker(modal,picker,null,b=>{
+   if(b!==createTag) return true;
+   const value=search.value.trim();
+   return current==='tag' && !!value && !Array.from(group('tag').children).some(t=>ui.searchPattern(value,true).test(t.dataset.value));
+  });
+  search.addEventListener('input',()=>{
+   createTag.dataset.value=search.value.trim();
+   createTag.querySelector('span').textContent='Add tag “'+createTag.dataset.value+'”';
+  },true);
+  async function loadList(key,request) {
+   const isTag=key==='tag';
+   if(!isTag) ui.setOptionsState('loading');
+   const url='/api/tasks/'+(isTag?'tags':'git-branches')+'?project_id='+encodeURIComponent(field('project_id').value);
+   try {
+    const response=await fetch(url,{signal:requests.signal});
+    if(!response.ok) throw Error();
+    const values=await response.json();
+    if(request!==menuRequest || !ui.isOpen()) return;
+    for(const value of values || []) {
+     if(lookup(key,value)) continue;
+     const item=option(value,value);
+     item.dataset.loaded=''; item.setAttribute('aria-pressed',String(value===field(key).value));
+     group(key).append(item);
+    }
+    search.dispatchEvent(new Event('input'));
+    if(!isTag) ui.setOptionsState('ready');
+   } catch(e) {
+    if(e.name==='AbortError' || request!==menuRequest || !ui.isOpen()) return;
+    if(!isTag) ui.setOptionsState('failed');
+    picker.querySelector('[data-property-error]').textContent=isTag?'Could not load tags.':'Could not load branches.';
+   }
+  }
+  group('tag').prepend(option('','No tag'));
+  form.querySelectorAll('[data-detail-property]').forEach(button=>button.addEventListener('click',()=>{
+   current=button.dataset.detailProperty;
+   const request=++menuRequest;
+   picker.querySelectorAll('[data-options]').forEach(g=>g.hidden=g.dataset.options!==(groups[current]||current));
+   picker.querySelectorAll('[data-loaded]').forEach(b=>b.remove());
+   if(current==='tag' && !lookup('tag',button.dataset.value)) {
+    const selected=option(button.dataset.value,button.dataset.value); selected.dataset.loaded=''; group('tag').append(selected);
+   }
+   search.placeholder=current==='tag'?'Search or create tag':'Search…';
+   ui.open(button);
+   if(catalogPickerOpen()) ui.setOptionsState(catalogState);
+   if(field('project_id').value && (current==='merge_target_branch'||current==='tag')) loadList(current,request);
+  }));
+  picker.addEventListener('click',event=>{
+   const choice=event.target.closest('button[data-value]');
+   if(!choice || !current) return;
+   set(current,choice.dataset.value);
+   ui.close(); ui.returnFocus(row(current));
+  });
+  form.querySelectorAll('[role=tabpanel]').forEach(panel=>panel.addEventListener('scroll',()=>ui.close()));
+  function section(key) {
+   ui.close();
+   resetSecretInputVisibility('webhook_secret_display');
+   form.querySelectorAll('[data-webhook-section-tab]').forEach(b=>{
+    const active=b.dataset.webhookSectionTab===key;
+    b.classList.toggle('tab-active',active); b.setAttribute('aria-selected',String(active));
+   });
+   form.querySelectorAll('[data-webhook-section-panel]').forEach(panel=>panel.hidden=panel.dataset.webhookSectionPanel!==key);
+  }
+  form.querySelectorAll('[data-webhook-section-tab]').forEach(b=>b.onclick=()=>section(b.dataset.webhookSectionTab));
+  form.querySelectorAll('[data-copy-field]').forEach(button=>button.onclick=()=>{
+   const value=form.querySelector('#webhook_'+button.dataset.copyField+'_display').value;
+   writeToClipboardWithFeedback(value,null,'Copied to clipboard','Failed to copy');
+  });
+  function setWebhookEditorState(enabled,label) {
+   form.dataset.webhookDetailReady=String(enabled);
+   for(const section of form.querySelectorAll('[role=tablist], [role=tabpanel]')) section.inert=!enabled;
+   field('enabled').disabled=!enabled;
+   const save=form.querySelector('#webhook_submit_button');
+   save.disabled=!enabled; save.textContent=label;
+  }
+  field('swarm_mode').addEventListener('change',()=>{field('swarm_max_workers').disabled=!field('swarm_mode').checked});
+  function validate() {
+   if(form.dataset.webhookDetailReady!=='true') return false;
+   if(field('git_auto_action').value==='off') return true;
+   if(field('git_auto_trigger').value==='goal_achieved' && !field('goal').value.trim()) {
+    section('task'); field('goal').focus(); error('Set a task goal for the Goal achieved trigger.'); return false;
+   }
+   if(field('swarm_mode').checked && !checkbox('swarm_merger_enabled').checked) {
+    section('task'); form.querySelector('details').open=true; checkbox('swarm_merger_enabled').focus();
+    error(field('swarm_mode').dataset.mergerRequired); return false;
+   }
+   return true;
+  }
+  form.addEventListener('invalid',event=>{
+   const panel=event.target.closest('[data-webhook-section-panel]');
+   if(panel) section(panel.dataset.webhookSectionPanel);
+   const details=event.target.closest('details'); if(details) details.open=true;
+  },true);
+  // Keep legacy literal instructions and the default prompt intact on unrelated edits.
+  // Editing the combined prompt moves both parts into the single template.
+  form.addEventListener('htmx:configRequest',event=>{
+   if(!legacyPrompt) return;
+   if(field('prompt_template').value===legacyPrompt.combined) event.detail.parameters.prompt_template=legacyPrompt.template;
+   else event.detail.parameters.system_instructions='';
+  });
+  form.addEventListener('htmx:beforeRequest',event=>{if(!validate())event.preventDefault()});
+  form.addEventListener('submit',event=>{if(!validate()){event.preventDefault();event.stopImmediatePropagation()}},true);
+  let catalogState;
+  const catalogPickerOpen=()=>ui.isOpen() && (current==='agent_definition_id'||current==='agent_id');
+  function resetCatalog(pid) {
+   catalogState=pid?'loading':'ready';
+   group('agent_definition_id').replaceChildren(option('','No agent'));
+   group('agent_id').replaceChildren(option('default','Default'),option('auto','Auto'));
+  }
+  async function loadCatalog(pid,signal) {
+   if(!pid) return;
+   const query='&project_id='+encodeURIComponent(pid);
+   async function fetchOptions(key) {
+    const selected=key==='model'?'&current_id='+encodeURIComponent(field('agent_id').value):'';
+    const response=await fetch('/tasks/new?'+key+'_options=1'+query+selected,{signal});
+    if(!response.ok) throw Error();
+    return key==='agent'?response.json():response.text();
+   }
+   try {
+    const [agents,html]=await Promise.all([fetchOptions('agent'),fetchOptions('model')]);
+    if(signal.aborted) return;
+    for(const a of agents) {
+     const item=option(a.id,a.name); item.dataset.scope=a.scope; group('agent_definition_id').append(item);
+    }
+    const fragment=document.createElement('template'); fragment.innerHTML=html;
+    for(const item of fragment.content.querySelectorAll('li[data-value]')) {
+     const id=item.dataset.value;
+     if(!lookup('agent_id',id) && (item.dataset.pickerHidden!=='true'||field('agent_id').value===id)) group('agent_id').append(option(id,item.textContent));
+    }
+    for(const key of ['agent_definition_id','agent_id']) set(key,field(key).value);
+    catalogState='ready';
+    if(catalogPickerOpen()) {
+     for(const item of group(current).children) item.setAttribute('aria-pressed',String(item.dataset.value===field(current).value));
+     search.dispatchEvent(new Event('input'));
+    }
+   } catch(e) {
+    if(signal.aborted) return;
+    catalogState='failed';
+    error('Could not load models and agents.');
+   }
+   if(catalogPickerOpen()) ui.setOptionsState(catalogState);
+  }
+  function hydrate(detail) {
+   const defaults=detail.task_defaults || {};
+   field('name').value=detail.name||'';
+   field('enabled').checked=detail.enabled!==false;
+   field('title_template').value=detail.title_template||'';
+   const prompt=field('prompt_template');
+   prompt.value=[detail.system_instructions,detail.prompt_template].filter(Boolean).join('\n\n');
+   legacyPrompt=detail.system_instructions ? {combined:prompt.value,template:detail.prompt_template||''} : null;
+   field('goal').value=defaults.goal||'';
+   set('category',defaults.category||'active');
+   set('default_priority',String(detail.default_priority||2));
+   set('tag',defaults.tag||'');
+   set('agent_id',defaults.agent_id||'default');
+   set('agent_definition_id',detail.agent_definition_id||'');
+   set('merge_target_branch',detail.merge_target_branch||'');
+   set('git_auto_action',detail.git_auto_action||'off');
+   set('git_auto_trigger',defaults.git_auto_trigger||'completion');
+   const swarm=defaults.swarm;
+   field('swarm_mode').checked=!!swarm;
+   field('swarm_mode').dispatchEvent(new Event('change'));
+   field('swarm_max_workers').value=swarm?.MaxWorkers||3;
+   field('swarm_worker_isolation').value=swarm?.WorkerIsolation||'worktree';
+   checkbox('swarm_reviewer_enabled').checked=swarm?.ReviewerEnabled!==false;
+   checkbox('swarm_merger_enabled').checked=swarm?.MergerEnabled!==false;
+   form.querySelector('#webhook_url_display').value=detail.path_token?webhookInboundBase()+'/webhooks/inbound/'+detail.path_token:'';
+   form.querySelector('#webhook_secret_display').value=detail.secret||'';
+   form.querySelector('#webhook_url_row').hidden=!detail.path_token;
+   form.querySelector('#webhook_secret_row').hidden=!detail.secret;
+  }
+  function configure(pid,id) {
+   requests?.abort(); requests=new AbortController();
+   resetCatalog(pid);
+   field('project_id').value=pid;
+   const path='/channels/webhooks'+(id?'/'+encodeURIComponent(id):'')+'?project_id='+encodeURIComponent(pid);
+   form.removeAttribute(id?'hx-post':'hx-put'); form.setAttribute(id?'hx-put':'hx-post',path);
+   htmx.process(form);
+   if(!id) loadCatalog(pid,requests.signal);
+   return path;
+  }
+  owner.onchange=()=>{
+   if(row('agent_definition_id').dataset.scope!=='global') set('agent_definition_id','');
+   configure(owner.value,'');
+   set('agent_id','default'); set('merge_target_branch','');
+  };
+  async function open(id) {
+   closeAllDropdownMenus();
+   const card=id && document.querySelector('[data-webhook-id="'+CSS.escape(id)+'"]');
+   const pid=card?.dataset.webhookProject || (chooseProject?'':form.dataset.projectId);
+   form.reset(); form.querySelector('details').open=false;
+   form.querySelectorAll('[role=tabpanel]').forEach(el=>el.scrollTop=0);
+   owner.disabled=!!id||!chooseProject; owner.value=pid;
+   modal.querySelector('#webhook_modal_title').textContent=id?'Edit Webhook':'Add Webhook';
+   setWebhookEditorState(!id,id?'Loading Webhook…':'Save Webhook');
+   const path=configure(pid,id);
+   const signal=requests.signal;
+   hydrate({}); section('config'); modal.showModal();
+   if(!id) return;
+   try {
+    const response=await fetch(path,{signal,headers:{Accept:'application/json'}});
+    if(await window.openVibelyPermissionErrors?.fetch(response)){if(!signal.aborted) modal.close();return}
+    if(!response.ok) throw Error();
+    const detail=await response.json();
+    if(signal.aborted || detail.id!==id) return;
+    hydrate(detail);
+    loadCatalog(pid,signal);
+    setWebhookEditorState(true,'Save Webhook');
+   } catch(e) {
+    if(signal.aborted) return;
+    setWebhookEditorState(false,'Load failed'); error('Failed to load webhook details');
+   }
+  }
+  modal.addEventListener('close',()=>{
+   if(modal.open) return;
+   requests?.abort(); ui.close(); resetSecretInputVisibility('webhook_secret_display');
+   form.querySelector('#webhook_secret_display').value='';
+  });
+  window.openWebhookCreateModal=event=>{event?.stopPropagation();open()};
+  window.openWebhookEditModal=open;
+  window.closeWebhookModal=()=>modal.close();
+ })();
+ </script>
+}

@@ -989,7 +989,13 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 							}
 							window._chatStreamInProgress = false;
 							if (window.refreshChatComposerAction) window.refreshChatComposerAction();
-							window.syncChatTranscriptRevision(execId);
+							// The project completion event carries the authoritative revision.
+							// Recover if only the execution stream reached this tab.
+							const pair = document.getElementById('chat-execution-' + execId);
+							if (!pair || !window.openVibelyLive?.chatSnapshots) window.syncChatTranscriptRevision(execId);
+							else if (!pair._chatDoneReceived) setTimeout(function() {
+							    if (pair.isConnected && !pair._chatDoneReceived && !window._chatStreamInProgress) window.syncChatTranscriptRevision(execId);
+							}, 500);
 						});
 
 							eventSource.addEventListener('error', function(event) {
@@ -1151,7 +1157,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 					};
 
 					// A newer message or navigation supersedes any outstanding recovery.
-					async function syncSocketChat(root, generation, expectedID, mode) {
+					async function syncSocketChat(root, generation, expectedID, mode, pushed) {
 						var messages = root.querySelector('#chat-messages');
 						if (!messages || messages.hasAttribute('data-prompt-history')) return false;
 						var pid = root.dataset.projectId;
@@ -1163,7 +1169,8 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						var options = {limit: Number(messages.dataset.windowLimit), exec_id: expectedID || ''};
 						var live = window.openVibelyLive;
 						if (mode !== 'thread') {
-							var {state, html} = await live.taskSnapshot(root, mode, options);
+							var {state, html} = mode === 'revision' && pushed?.chat_state && pushed.chat_window === options.limit
+								? {state: pushed.chat_state} : await live.taskSnapshot(root, mode, options);
 							if (!current()) return false;
 							// Plain text starts already have a streaming bubble. Only swap the bundled action.
 							if (mode === 'execution' && button && root.contains(button) && html) htmx.swap(button, html, {swapStyle:'outerHTML'});
@@ -1225,7 +1232,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						window.evaluatePlanCompletionPrompt?.();
 						return true;
 					}
-					window.syncChatTranscriptRevision = function(expectedExecID, mode = 'revision') {
+					window.syncChatTranscriptRevision = function(expectedExecID, mode = 'revision', pushed) {
 						var root = document.getElementById('chat-page-root');
 						if (!root || typeof fetch === 'undefined') return Promise.resolve(false);
 						var pid = root.getAttribute('data-project-id') || '';
@@ -1233,7 +1240,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						window._chatRevisionSyncGeneration = (window._chatRevisionSyncGeneration || 0) + 1;
 						var generation = window._chatRevisionSyncGeneration;
 						if (window.openVibelyLive?.chatSnapshots) {
-							return syncSocketChat(root, generation, expectedExecID, mode).catch(function(err) {
+							return syncSocketChat(root, generation, expectedExecID, mode, pushed).catch(function(err) {
 								console.warn('[chat] transcript recovery failed',err);
 								return false;
 							});
@@ -1633,9 +1640,9 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 								else if (!completedStatus || completedStatus === 'running' || completedStatus === 'pending' || completedStatus === 'queued') completedPair.setAttribute('data-exec-status', 'completed');
 								completedPair.setAttribute('hx-preserve', 'true');
 							}
-							window.syncChatTranscriptRevision(data.exec_id || '');
-
+							if (completedPair) completedPair._chatDoneReceived = true;
 							window._chatStreamInProgress = false;
+							window.syncChatTranscriptRevision(data.exec_id || '', 'revision', data);
 							if (window.evaluatePlanCompletionPrompt) {
 								window.evaluatePlanCompletionPrompt(data.completed_output);
 							}
@@ -1844,8 +1851,12 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                         !!form.querySelector('[data-pasted-text-cards]')?.children.length ||
                         form.dataset.destinationAttachmentsPending === 'true';
                 }
-                async function resumeConversation() {
+                async function resumeConversation(event) {
                     if (!form.isConnected) return;
+                    // Recheck a restored empty Chat without hiding the live composer.
+                    var restored = event?.type === 'openvibely:workspace-restored';
+                    if (restored && (composer.inert || navigating || hasDraft() || !form.getClientRects().length)) return;
+                    var navigation = window.openVibelyNavigationGeneration?.();
                     var project = destination.value;
                     if (!project || hasDraft() || form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationOffline === 'true') {
                         ++generation;
@@ -1854,8 +1865,8 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                         if (hasDraft() || form.dataset.destinationCatalogPending !== 'true') showComposer();
                         return;
                     }
-                    if (checked === project) return;
-                    showLoading();
+                    if (!restored && checked === project) return;
+                    if (!restored) showLoading();
                     checked = project;
                     var token = ++generation;
                     request?.abort();
@@ -1866,6 +1877,7 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                         if (!response.ok) throw new Error('Chat unavailable');
                         var html = await response.text();
                         if (token !== generation || !form.isConnected || destination.value !== project || hasDraft()) return;
+                        if (restored && (navigation !== window.openVibelyNavigationGeneration?.() || !form.getClientRects().length)) return;
                         // Empty destinations render the shared composer again. Only resume
                         // an existing conversation; never replace the draft with another draft.
                         var doc = new DOMParser().parseFromString(html, 'text/html');
@@ -1881,7 +1893,7 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                                 var responseURL = new URL(path, location.href);
                                 if (responseURL.pathname !== '/chat' || responseURL.searchParams.get('project_id') !== project) return;
                                 var result = new DOMParser().parseFromString(detail.xhr.responseText || '', 'text/html');
-                                if (!result.querySelector('#shared-chat-root')) return;
+                                if (!result.querySelector('#shared-chat-root') && !hasDraft()) return;
                                 event.preventDefault();
                                 ++generation;
                                 request.abort();
@@ -1890,7 +1902,8 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                             document.body.addEventListener('htmx:beforeOnLoad', stopEmptyNavigation);
                             try {
                                 navigating = true;
-                                await window.openVibelyNavigate(url, undefined, request.signal);
+                                await window.openVibelyNavigate(url, undefined, request.signal, undefined,
+                                    restored ? {replaceHistory: true, preserveOnError: true, refreshVisibleThread: true} : undefined);
                             } finally {
                                 navigating = false;
                                 document.body.removeEventListener('htmx:beforeOnLoad', stopEmptyNavigation);
@@ -1902,6 +1915,7 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                         }
                     } catch (_) {
                         if (token === generation && form.isConnected) {
+                            if (restored) return;
                             checked = '';
                             status.hidden = false;
                             status.style.display = 'flex';
@@ -1912,6 +1926,7 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                         }
                     }
                 }
+                document.addEventListener('openvibely:workspace-restored', resumeConversation);
                 retry.addEventListener('click', resumeConversation);
                 destination.addEventListener('change', resumeConversation);
                 var observer = new MutationObserver(function() {
@@ -1929,6 +1944,7 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                     // navigation finishes. Let the page navigator own cancellation
                     // once navigation starts, or it rolls back and resumes forever.
                     if (!navigating) request?.abort();
+                    document.removeEventListener('openvibely:workspace-restored', resumeConversation);
                     observer.disconnect();
                     cleanup.disconnect();
                 });

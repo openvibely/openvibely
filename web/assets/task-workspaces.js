@@ -83,10 +83,12 @@
     function displayInspector(root, state) {
         state.changing = true;
         const previous = views.get(state.owner);
-        if (previous && state.owner !== root) previous.closePanel(false, false);
         state.owner = root;
         const controller = views.get(root);
+        // Claim the shared width before closing the old inspector. Even a synchronous
+        // expansion can rewrap messages and clamp the transcript's scroll position.
         if (controller && state.open) controller.openPanel(undefined, false, false);
+        if (previous && previous !== controller) previous.closePanel(false, false);
         state.changing = false;
         syncToggle(root.closest('[data-task-pane-group]'));
     }

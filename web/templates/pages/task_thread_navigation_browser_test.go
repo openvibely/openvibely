@@ -188,7 +188,7 @@ window.addEventListener('DOMContentLoaded', function() {
     await waitForOther();
     await window.openVibelyNavigate('/tasks/task-browser?tab=chat');
     await waitForTask('direct reading return');
-    await assertFreshBottom('direct reading return');
+    if (Math.abs(messages().scrollTop - 80) > 2) fail('retained task lost reading position: ' + messages().scrollTop);
 
     var reopenedMessages = messages();
     reopenedMessages.dispatchEvent(new WheelEvent('wheel', {deltaY: -160, bubbles: true}));

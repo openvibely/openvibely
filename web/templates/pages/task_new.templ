@@ -47,7 +47,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
  </div>
  <div id="tab-attachments" class="task-tab-panel hidden">
      <div class="flex items-center justify-between mb-3" style="height:20px"><h3 class="text-sm font-semibold">Attachments</h3>
-     <button id="new-task-files" type="button" class="btn btn-ghost btn-xs" aria-label="Add attachments" onclick="document.getElementById('task-thread-form-file-input').click()">+</button></div>
+     <span class="inspector-header-actions"><button id="new-task-files" type="button" class="inspector-header-icon-btn" aria-label="Add attachments" onclick="document.getElementById('task-thread-form-file-input').click()">@components.InspectorPlusIcon()</button></span></div>
      <div id="draft-panel-attachments" class="space-y-2" data-image-gallery-group=""><p class="text-sm opacity-60">No attachments</p></div>
      <script>
       (()=>{
@@ -641,7 +641,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
 								@components.TaskTagInput(models.TagNone)
 							</div>
 								 @NewTaskAdvancedOptions()
- @TaskAutoMergeSwitches(&models.Task{})
+ @TaskGitForm(&models.Task{})
 }
 
 // Quick controls under the composer; they mirror the Details rows.
@@ -662,8 +662,11 @@ templ NewTaskOptionsRow() {
    </button>
   </div>
   <div class="ov-task-options-group">
-   <button type="button" class="ov-task-option" data-quick-auto-merge aria-pressed="false">
+   <button type="button" class="ov-task-option" data-quick-git="merge" aria-pressed="false">
     <span class="ov-task-option-dot" aria-hidden="true"></span><span>Auto-merge</span>
+   </button>
+   <button type="button" class="ov-task-option" data-quick-git="create_pr" aria-pressed="false">
+    <span class="ov-task-option-dot" aria-hidden="true"></span><span>Auto-PR</span>
    </button>
   </div>
   <style>
@@ -673,7 +676,7 @@ templ NewTaskOptionsRow() {
    .ov-task-options-group { display:flex; align-items:center; gap:2px; flex-wrap:wrap; min-width:0; }
    .ov-task-option { display:inline-flex; align-items:center; gap:5px; height:28px; padding:0 9px; border:0; border-radius:8px; background:transparent; color:oklch(var(--bc)/.52); font-size:12px; line-height:1; white-space:nowrap; cursor:pointer; transition:background .14s ease, color .14s ease; }
    .ov-task-option:hover, .ov-task-option[data-picker-return-focus] { background:oklch(var(--bc)/.06); color:oklch(var(--bc)/.9); }
-   .ov-task-option:disabled { opacity:.5; cursor:default; }
+   [data-detail-property="git_auto_action"]:disabled, .ov-task-option:disabled { opacity:.5; cursor:default; }
    .ov-task-option[data-on="true"] { color:oklch(var(--bc)/.9); }
    .ov-task-option svg { opacity:.78; flex-shrink:0; }
    .ov-task-option-dot { width:6px; height:6px; border-radius:50%; background:oklch(var(--bc)/.32); transition:background .15s ease; }
@@ -722,12 +725,6 @@ templ NewTaskOptionsRow() {
     });
     observer.observe(tagRow, {attributes:true, attributeFilter:['data-value'], childList:true, subtree:true, characterData:true});
     syncState();
-    var merge = row.querySelector('[data-quick-auto-merge]');
-    function autoMerge() { return details.querySelector('#task-auto-merge-panel [name="auto_merge"]'); }
-    function syncMerge() { var on = !!autoMerge()?.checked; merge.dataset.on = String(on); merge.setAttribute('aria-pressed', String(on)); }
-    merge.addEventListener('click', function() { var input = autoMerge(); if (!input) return; input.checked = !input.checked; input.dispatchEvent(new Event('change', {bubbles:true})); });
-    details.addEventListener('change', function(event) { if (event.target.name === 'auto_merge') syncMerge(); });
-    syncMerge();
    })();
   </script>
  </div>
@@ -737,7 +734,7 @@ templ NewTaskAdvancedOptions() {
 <div class="mt-3">
 									<div class="space-y-3">
 										<label class="label cursor-pointer justify-start gap-2 p-0">
-											<input type="checkbox" name="swarm_mode" id="create-task-swarm-mode-toggle" onchange="document.getElementById('create-task-swarm-options').classList.toggle('hidden', !this.checked)" class="toggle toggle-sm toggle-primary"/>
+											<input type="checkbox" name="swarm_mode" id="create-task-swarm-mode-toggle" data-merger-required={ models.ErrGitRequiresMerger.Error() } onchange="document.getElementById('create-task-swarm-options').classList.toggle('hidden', !this.checked)" class="toggle toggle-sm toggle-primary"/>
 											<span class="label-text font-medium">Swarm mode</span>
 										</label>
 										<div id="create-task-swarm-options" class="hidden space-y-3">
@@ -752,7 +749,6 @@ templ NewTaskAdvancedOptions() {
 													<select name="swarm_worker_isolation" class="select select-bordered">
 														<option value="worktree" selected>Worktree</option>
 														<option value="read_only">Read only</option>
-														<option value="shared">Shared</option>
 													</select>
 												</div>
 											</div>
@@ -778,12 +774,11 @@ templ NewTaskAdvancedOptions() {
 templ NewTaskDetails(agents []models.LLMConfig, agentDefs []persistence.AgentTaskUIOption, projectRows ...templ.Component) {
  <div class="min-w-0">
   @TaskDetailMetrics(&models.Task{Category:models.CategoryActive, Priority:2, AgentID: new("default")}, models.TaskExecutionMetrics{}, agents, "", projectRows...)
-  for _, field := range []struct{ Name, Value string }{{"agent_definition_id",""},{"category","active"},{"priority","2"},{"tag",""},{"goal",""}} {
+  for _, field := range []struct{ Name, Value string }{{"agent_definition_id",""},{"category","active"},{"priority","2"},{"tag",""},{"goal",""},{"git_auto_action","off"},{"git_auto_trigger","completion"},{"merge_target_branch",""}} {
    <input type="hidden" name={ field.Name } value={ field.Value } data-draft-property={ field.Name } form="task-thread-form"/>
   }
-  @TaskGoalPanel("", nil)
   @TaskAutoMergePanel(&models.Task{})
-  <p class="text-xs opacity-60 mb-4">Settings apply when you send your first message. Active tasks start immediately; Backlog tasks are saved without running.</p>
+  <p class="text-xs opacity-60 mt-4 mb-4">Settings apply when you send your first message. Active tasks start immediately; Backlog tasks are saved without running.</p>
   <details><summary class="text-sm cursor-pointer">Advanced options</summary>@NewTaskAdvancedOptions()</details>
  </div>
 }

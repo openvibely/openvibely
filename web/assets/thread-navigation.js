@@ -15,181 +15,33 @@
     const sendThreads = new WeakMap();
     const invalidatedViews = new WeakSet();
     let restoringEntry = null;
-    // Each split pane can finish hydration independently.
-    const refreshPreviews = new Map();
-    function clearRefreshPreview() {
-        refreshPreviews.forEach(cleanup => cleanup());
-    }
-    window.clearTaskPanePreview = slot => refreshPreviews.get(slot)?.();
-
-    const viewportLimit = 256 * 1024;
-
-    // Keep a bounded, display-only copy of the viewport, never the live DOM.
-    // Rebuild from presentation attributes only; no raw sources, IDs, listeners,
-    // form values, resource URLs or custom element constructors survive.
-    function captureViewport(messages) {
-        if (!messages?.checkVisibility?.({visibilityProperty:true}) || !messages.clientHeight ||
-            messages.hasAttribute('data-thread-transcript-handoff')) return;
-        const bounds = messages.getBoundingClientRect();
-        const root = document.createElement('div');
-        const posters = [];
-        let bytes = 0, nodes = 0;
-        const limit = viewportLimit;
-        function copy(node, depth = 0) {
-            if (depth > 100 || ++nodes > 1200 || bytes > limit) return null;
-            if (node.nodeType === 3) {
-                bytes += 2 * node.length;
-                return bytes <= limit ? document.createTextNode(node.data) : null;
-            }
-            // Freeze only visible, decoded video posters. Never retain an image
-            // URL or start a media request from a cached preview.
-            if (node.localName === 'img' && node.matches('.attachment-video-thumbnail > img') &&
-                node.complete && node.naturalWidth && node.naturalHeight && posters.length < 4) {
-                const rect = node.getBoundingClientRect();
-                if (rect.height && rect.bottom > bounds.top && rect.top < bounds.bottom && node.checkVisibility({visibilityProperty:true})) {
-                    const marker = document.createElement('span');
-                    posters.push({image:node, marker});
-                    return marker;
-                }
-            }
-            if (node.nodeType !== 1 || node.hidden || node.namespaceURI !== 'http://www.w3.org/1999/xhtml' || node.localName.includes('-') ||
-                node.matches('script,style,iframe,object,embed,link,meta,template,form,input,textarea,select,img,audio,video,canvas,svg,math,[data-chat-preview-pool]')) return null;
-            const el = document.createElement(node.localName);
-            el.className = node.className;
-            if (node.hasAttribute('data-task-mention')) el.classList.add('ov-preview-mention');
-            if (node.hasAttribute('style') && !/url\s*\(/i.test(node.style.cssText)) el.style.cssText = node.style.cssText;
-            if (node.hasAttribute('aria-current')) el.setAttribute('aria-current', node.getAttribute('aria-current'));
-            if (node.matches('.stream-activity-summary[aria-expanded]')) el.setAttribute('aria-expanded', node.getAttribute('aria-expanded'));
-            if (node.matches('details[open]')) el.open = true;
-            bytes += 160 + 2 * (el.className.length + el.style.cssText.length);
-            // A virtualized prompt still occupies space above its answer. Keep
-            // its empty box. Virtual owners below already position rows absolutely.
-            if (node.hasAttribute('data-virtual-chat-row')) return el;
-            if (node.matches('.tool-disclosure-caret') && node.querySelector(':scope > svg')) {
-                // Recreate fixed OV icons without copying arbitrary SVG.
-                el.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5l7 7-7 7"/></svg>';
-                nodes += 2;
-                bytes += 320;
-            } else if (node.hasAttribute('data-chat-virtual-owner')) {
-                // Absolute positions replace the potentially thousands of spacers.
-                const rect = node.getBoundingClientRect();
-                Object.assign(el.style, {position:'relative', height:rect.height+'px'});
-                for (const row of node.querySelectorAll(':scope > :not([data-virtual-chat-row])')) place(row, el, rect);
-            } else {
-                for (const child of node.childNodes) {
-                    if (nodes > 1200 || bytes > limit) break;
-                    if (node.matches('details:not([open])') && child.nodeName !== 'SUMMARY') continue;
-                    if (child.namespaceURI === 'http://www.w3.org/2000/svg' && node.matches('.stream-tool-summary') &&
-                        child.matches('svg.tool-status-icon:is(.tool-status-done,.tool-status-error)')) {
-                        const done = child.classList.contains('tool-status-done');
-                        const path = done ? 'M5 13l4 4L19 7' : 'M6 18L18 6M6 6l12 12';
-                        el.insertAdjacentHTML('beforeend', `<svg class="tool-status-icon ${done ? 'tool-status-done' : 'tool-status-error'}" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="${path}"/></svg>`);
-                        nodes += 2;
-                        bytes += 480;
-                        continue;
-                    }
-                    const part = copy(child, depth + 1);
-                    if (part) el.appendChild(part);
-                }
-            }
-            return el;
-        }
-        function place(node, parent, origin) {
-            const rect = node.getBoundingClientRect();
-            if (!rect.height || rect.bottom <= bounds.top || rect.top >= bounds.bottom) return;
-            const el = copy(node);
-            if (!el) return;
-            Object.assign(el.style, {position:'absolute', left:(rect.left-origin.left)+'px',
-                top:(rect.top-origin.top)+'px', width:rect.width+'px', margin:'0'});
-            parent.appendChild(el);
-        }
-        for (const pair of messages.querySelectorAll(':scope > [data-execution-pair]')) place(pair, root, bounds);
-        const earlier = messages.querySelector(':scope > [data-earlier-loader]');
-        if (earlier?.querySelector('[data-earlier-loader-idle]')?.getClientRects().length) place(earlier, root, bounds);
-        if (nodes > 1200 || bytes > limit || !root.textContent.trim()) return;
-        const snapshot = {root, bytes, width:bounds.width, height:bounds.height,
-            pinned: messages.scrollHeight - messages.scrollTop - messages.clientHeight < 3};
-        const rail = messages.parentElement.querySelector(':scope > [data-prompt-navigation][data-rail="true"] .ov-prompt-rail');
-        if (rail?.clientHeight) {
-            // Keep the same centering transform as the live rail. Flattening it
-            // to an absolute top can shift thin ticks by half a device pixel.
-            const rect = rail.parentElement.getBoundingClientRect();
-            const ticks = copy(rail);
-            if (ticks && nodes <= 1200 && bytes <= limit) {
-                // The scroll mask is driven by the live rail's scroll listener.
-                for (const edge of ['data-fade-top', 'data-fade-bottom']) ticks.toggleAttribute(edge, rail.hasAttribute(edge));
-                ticks.style.color = getComputedStyle(rail).color;
-                snapshot.rail = {ticks, top:rect.top - bounds.top, left:rect.left - bounds.left,
-                    height:rect.height, width:rail.offsetWidth, scrollTop:rail.scrollTop};
-                snapshot.bytes = bytes;
-            }
-        }
-        // Spend only the remaining viewport budget on 48px thumbnails at 2x.
-        const size = 96, cost = size * size * 4 + 160;
-        for (const {image, marker} of posters) {
-            if (snapshot.bytes + cost > limit) break;
-            const canvas = document.createElement('canvas');
-            canvas.width = canvas.height = size;
-            canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%';
-            const ctx = canvas.getContext('2d');
-            if (!ctx) continue;
-            const w = image.naturalWidth, h = image.naturalHeight, side = Math.min(w, h);
-            ctx.drawImage(image, (w-side)/2, (h-side)/2, side, side, 0, 0, size, size);
-            marker.replaceWith(canvas);
-            snapshot.bytes += cost;
-        }
-        return snapshot;
-    }
-
-    function cloneViewport(snapshot) {
-        const preview = snapshot.root.cloneNode(true);
-        // cloneNode copies the canvas element but leaves its bitmap blank.
-        const originals = snapshot.root.querySelectorAll('canvas');
-        preview.querySelectorAll('canvas').forEach((canvas, i) => canvas.getContext('2d')?.drawImage(originals[i], 0, 0));
-        return preview;
-    }
-
-    // Yield through a paint opportunity without stalling background windows.
-    function previewPaint() {
-        return new Promise(resolve => {
-            const timer = setTimeout(resolve, 100);
-            requestAnimationFrame(() => {
-                clearTimeout(timer);
-                setTimeout(resolve, 0);
-            });
-        });
-    }
+    let clearRefreshPreview = null;
 
     // Hold only the already-mounted view during hydration of a changed snapshot.
     // This is a visual handoff, never a source of conversation or streaming state.
-    function holdRefreshPreview(messages, xhr, snapshot, mounted = false, slot = null) {
-        if (slot) refreshPreviews.get(slot)?.();
-        else clearRefreshPreview();
-        if (!messages?.clientHeight || (!snapshot && !messages.checkVisibility?.({visibilityProperty: true}))) return;
+    function holdRefreshPreview(messages, xhr) {
+        clearRefreshPreview?.();
+        if (!messages?.checkVisibility?.({visibilityProperty: true}) || !messages.clientHeight) return;
         const bounds = messages.getBoundingClientRect();
-        if (snapshot && Math.abs(bounds.width - snapshot.width) > 1) return;
         const style = getComputedStyle(messages);
         // A sanitized clone can have different overflow from the virtualized
         // live transcript. Reserve its actual scrollbar space so classic
         // scrollbars cannot change the width of the frozen conversation.
         const scrollbar = messages.offsetWidth - messages.clientWidth -
             parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth);
-        const preview = snapshot ? cloneViewport(snapshot) : messages.cloneNode(true);
+        const preview = messages.cloneNode(true);
         preview.removeAttribute('id');
         preview.removeAttribute('data-transcript-hydrating');
         preview.setAttribute('data-thread-refresh-preview', 'true');
         preview.setAttribute('aria-hidden', 'true');
         preview.inert = true;
-        if (!snapshot) {
-            preview.querySelectorAll('script, iframe').forEach(el => el.remove());
-            [preview, ...preview.querySelectorAll('*')].forEach(el => {
-                if (el.hasAttribute('data-task-mention')) el.classList.add('ov-preview-mention');
-                Array.from(el.attributes).forEach(attr => {
-                    if (attr.name === 'id' || attr.name.startsWith('hx-') || attr.name.startsWith('on') ||
-                        (attr.name.startsWith('data-') && attr.name !== 'data-thread-refresh-preview')) el.removeAttribute(attr.name);
-                });
+        preview.querySelectorAll('script, iframe').forEach(el => el.remove());
+        [preview, ...preview.querySelectorAll('*')].forEach(el => {
+            Array.from(el.attributes).forEach(attr => {
+                if (attr.name === 'id' || attr.name.startsWith('hx-') || attr.name.startsWith('on') ||
+                    (attr.name.startsWith('data-') && attr.name !== 'data-thread-refresh-preview')) el.removeAttribute(attr.name);
             });
-        }
+        });
         Object.assign(preview.style, {position: 'fixed', top: bounds.top + 'px', left: bounds.left + 'px',
             width: bounds.width + 'px', height: bounds.height + 'px', boxSizing: 'border-box',
             margin: '0', zIndex: '10', pointerEvents: 'none', visibility: 'visible',
@@ -212,27 +64,15 @@
                 width: fadeStyle.width, height: fadeStyle.height, background: fadeStyle.background});
             document.body.appendChild(fadePreview);
         }
-        if (snapshot) {
-            preview.setAttribute('data-thread-cached-preview', '');
-            if (snapshot.pinned && snapshot.height !== bounds.height) {
-                for (const row of preview.children) row.style.top = parseFloat(row.style.top) + bounds.height - snapshot.height + 'px';
-            }
-        } else preview.scrollTop = messages.scrollTop;
+        preview.scrollTop = messages.scrollTop;
         // The rail is outside the transcript. Hold its painted state too, so
         // the same-thread replacement does not expose its hydration gap.
         const nav = messages.parentElement.querySelector(':scope > [data-prompt-navigation]');
         const rail = nav?.querySelector('.ov-prompt-rail');
         let railPreview = null;
-        const savedRail = snapshot?.rail;
-        if (savedRail || (nav?.checkVisibility({visibilityProperty: true}) && nav.dataset.rail === 'true' && rail)) {
-            const rect = savedRail ? {top:bounds.top + savedRail.top, left:bounds.left + savedRail.left,
-                height:savedRail.height} : nav.getBoundingClientRect();
-            if (savedRail) {
-                railPreview = document.createElement('nav');
-                railPreview.className = 'ov-prompt-navigation';
-                railPreview.dataset.rail = 'true';
-                railPreview.appendChild(savedRail.ticks.cloneNode(true));
-            } else railPreview = nav.cloneNode(true);
+        if (nav?.checkVisibility({visibilityProperty: true}) && nav.dataset.rail === 'true' && rail) {
+            const rect = rail.getBoundingClientRect();
+            railPreview = nav.cloneNode(true);
             railPreview.setAttribute('data-thread-rail-preview', 'true');
             railPreview.removeAttribute('data-prompt-navigation');
             railPreview.setAttribute('aria-hidden', 'true');
@@ -242,11 +82,11 @@
                 node.removeAttribute('id'); node.removeAttribute('aria-describedby');
             });
             Object.assign(railPreview.style, {position: 'fixed', top: rect.top + 'px', left: rect.left + 'px',
-                bottom: 'auto', right: 'auto', width: (savedRail?.width ?? rail.offsetWidth) + 'px', height: rect.height + 'px', zIndex: '25'});
+                bottom: 'auto', right: 'auto', width: rect.width + 'px', height: rect.height + 'px', zIndex: '25'});
             const frozenRail = railPreview.querySelector('.ov-prompt-rail');
-            frozenRail.style.pointerEvents = 'none';
+            Object.assign(frozenRail.style, {top: '0', transform: 'none', pointerEvents: 'none'});
             document.body.appendChild(railPreview);
-            frozenRail.scrollTop = savedRail?.scrollTop ?? rail.scrollTop;
+            frozenRail.scrollTop = rail.scrollTop;
         }
         let observer = null, timer = null, handoffFrame = null, replacementHost = null;
         let replacementTranscript = null;
@@ -267,13 +107,11 @@
             replacementHost?.removeAttribute('data-thread-rail-handoff');
             cancelAnimationFrame(handoffFrame);
             document.removeEventListener('htmx:afterSwap', swapped, true);
-            refreshPreviews.delete(slot);
+            if (clearRefreshPreview === cleanup) clearRefreshPreview = null;
         };
         const swapped = event => {
             if (event.detail.xhr !== xhr || event.detail.target?.id !== 'main-content') return;
-            watch(event.detail.target.querySelector('[data-chat-transcript]'));
-        };
-        const watch = next => {
+            const next = event.detail.target.querySelector('[data-chat-transcript]');
             replacementTranscript = next;
             next?.setAttribute('data-thread-transcript-handoff', '');
             if (railPreview && next) {
@@ -283,7 +121,6 @@
             const ready = () => {
                 if (!next?.isConnected) { cleanup(); return; }
                 if (!next.hasAttribute('data-transcript-hydrating') && handoffFrame === null) {
-                    if (snapshot && !railPreview) { cleanup(); return; }
                     // The rail schedules positioning after the hydration mutation.
                     // Let that frame finish before removing the visual handoff.
                     handoffFrame = requestAnimationFrame(() => {
@@ -297,21 +134,122 @@
             }
             ready();
         };
-        refreshPreviews.set(slot, cleanup);
+        clearRefreshPreview = cleanup;
+        document.addEventListener('htmx:afterSwap', swapped, true);
         // A failed/cancelled hydration must never leave an overlay behind.
         timer = setTimeout(cleanup, 10000);
-        if (mounted) watch(messages);
-        else document.addEventListener('htmx:afterSwap', swapped, true);
-        return true;
     }
-    window.addEventListener('pagehide', () => clearRefreshPreview());
-    window.addEventListener('resize', () => clearRefreshPreview());
-    // If the reader interacts during hydration, yield to the live page rather
-    // than leaving a static view over a moving or hidden viewport.
-    ['pointerdown', 'wheel', 'keydown'].forEach(type => {
-        document.addEventListener(type, () => clearRefreshPreview(), {capture: true, passive: true});
-    });
+    window.addEventListener('pagehide', () => clearRefreshPreview?.());
+    window.addEventListener('resize', () => clearRefreshPreview?.());
 
+    // Keep mounted controllers connected without exposing duplicate document IDs
+    // to selectors, forms, shortcuts, or HTMX out-of-band swaps.
+    const rendered = new Map();
+    // A cache miss hides the outgoing page before the response can park it.
+    // Keep its last visible measurements through redirects and superseded requests.
+    const readingPositions = new WeakMap();
+    function rememberPositions(main) {
+        for (const node of main.querySelectorAll('[data-chat-transcript]')) {
+            if (!node.clientHeight) continue;
+            const top = node.scrollTop;
+            readingPositions.set(node, {top, bottom:node.scrollHeight - node.clientHeight - top <= 2});
+        }
+    }
+    function restorePositions(root) {
+        for (const node of root.querySelectorAll('[data-chat-transcript]')) {
+            const position = readingPositions.get(node);
+            // A background tab stays hidden when the workspace returns. Keep its
+            // position until the pane host has laid out that tab again.
+            if (!position || !node.clientHeight) continue;
+            node.scrollTop = position.bottom ? node.scrollHeight : position.top;
+            readingPositions.delete(node);
+        }
+    }
+    window.openVibelyThreadPositions = {remember:rememberPositions, restore:restorePositions};
+    function park(main) {
+        const host = document.createElement('div');
+        host.hidden = true;
+        const slot = document.createElement('div');
+        slot.hidden = slot.inert = true;
+        slot.dataset.retainedThread = '';
+        slot.addEventListener('htmx:beforeRequest', event => event.preventDefault());
+        host.attachShadow({mode:'closed'}).append(slot);
+        rememberPositions(main);
+        document.body.append(host);
+        window.openVibelyThreadController?.detachWithin(main);
+        slot.append(...main.childNodes);
+        slot.querySelectorAll('[data-task-workspace-root]').forEach(root => root.dispatchEvent(new Event('task-pane-visibility')));
+        return {
+            restore() {
+                main.append(...slot.childNodes);
+                host.remove();
+                restorePositions(main);
+                window._initThreadStreaming?.();
+                main.querySelectorAll('[data-task-workspace-root]').forEach(root => root.dispatchEvent(new Event('task-pane-visibility')));
+            },
+            dispose() {
+                // HTMX cleanup events need to bubble to document-level listeners.
+                document.body.append(slot);
+                host.remove();
+                htmx.swap(slot, '', {swapStyle:'innerHTML', settleDelay:0});
+                slot.remove();
+            }
+        };
+    }
+    window.parkThreadContent = park;
+    function drop(id) {
+        const page = rendered.get(id);
+        rendered.delete(id);
+        page?.dispose();
+    }
+    function trimRendered() {
+        const cutoff = Date.now() - ttl;
+        for (const [id, page] of rendered) {
+            if (rendered.size <= maxEntries && page.time > cutoff) break;
+            drop(id);
+        }
+    }
+    function parkOutgoing(main, saveHistory = false) {
+        if (main.querySelector(':scope > [data-workspace-tab-host]')) {
+            if (saveHistory) keepOutgoingHistory(main);
+            window.parkWorkspaceTabs?.(main, park);
+            return;
+        }
+        const view = main.querySelector('#task-thread-view');
+        const id = key(activeURL);
+        if (!view || !id || window.openVibelyTaskTabs?.ownsPane?.(view.dataset.taskId) || new URL(id, location.href).pathname !== '/tasks/' + encodeURIComponent(view.dataset.taskId) ||
+            invalidatedViews.has(view) || view.closest('#settings-retained-workspace') ||
+            main.querySelector('[data-transcript-hydrating], [data-prompt-history], dialog[open], [aria-busy=true].chat-input-container')) return;
+        if (saveHistory) keepOutgoingHistory(main);
+        drop(id);
+        const threadKey = cache?.threadKey(view.dataset.projectId, view.dataset.taskId) || id;
+        rendered.set(id, {...park(main), threadKey, time:Date.now()});
+        trimRendered();
+    }
+    setInterval(trimRendered, 60000);
+    // Standalone project URLs still render full pages. Never restore a second
+    // editor for a task that has entered the shared pane host.
+    window.releaseStandaloneThread = taskID => {
+        const path = '/tasks/' + encodeURIComponent(taskID);
+        for (const id of rendered.keys()) if (new URL(id, location.href).pathname === path) drop(id);
+    };
+    window.clearRenderedThreads = () => {
+        rendered.forEach((_, id) => drop(id));
+        window.openVibelyTaskTabs?.clearInactive?.();
+    };
+    document.addEventListener('htmx:historyRestore', () => drop(key(location.href)));
+    document.addEventListener('workspace-task-removed', event => {
+        const task = event.detail?.task_id;
+        if (!task) return;
+        const path = '/tasks/' + encodeURIComponent(task);
+        for (const id of new Set([...rendered.keys(), ...entries.keys()])) {
+            if (new URL(id, location.href).pathname !== path) continue;
+            drop(id);
+            entries.delete(id);
+        }
+        const view = document.getElementById('task-thread-view');
+        if (view?.dataset.taskId === task) invalidatedViews.add(view);
+    });
 
     window.openVibelyDisplayedURL = function () {
         if (pending?.cached) return new URL(activeURL, location.href).href;
@@ -399,158 +337,13 @@
     // Only bridge the boundary where a project page replaces that host. Never
     // replay pane HTML, controllers, or subscriptions from the page cache.
     window.leaveProjectThreadForWorkspace = function (main) {
-        clearRefreshPreview();
+        clearRefreshPreview?.();
         if (!pending && !historySnapshot) activeURL = location.pathname + location.search;
         const view = main.querySelector('#task-thread-view');
-        if (view && new URL(activeURL, location.href).pathname === '/tasks/' + encodeURIComponent(view.dataset.taskId)) save(main);
+        if (view && new URL(activeURL, location.href).pathname === '/tasks/' + encodeURIComponent(view.dataset.taskId)) { save(main); parkOutgoing(main); }
         restoreSource(pending);
         pending = null;
         releaseHistorySnapshot();
-    };
-    // Only reproduce the geometry of known toolbar icons. Never clone SVG
-    // attributes that could load resources or attach behavior to the preview.
-    function paneIcon(source) {
-        const svg = document.createElementNS(source.namespaceURI, 'svg');
-        svg.setAttribute('viewBox', source.getAttribute('viewBox'));
-        svg.style.cssText = 'display:block;width:100%;height:100%';
-        svg.setAttribute('fill', source.getAttribute('fill') === 'none' ? 'none' : 'currentColor');
-        if (source.hasAttribute('stroke')) svg.setAttribute('stroke', 'currentColor');
-        for (const node of [source, ...source.children]) {
-            if (node !== source && !node.matches('path,polyline,rect,line')) continue;
-            const shape = node === source ? svg : document.createElementNS(svg.namespaceURI, node.localName);
-            for (const name of ['d','points','x','y','rx','x1','y1','x2','y2','stroke-linecap','stroke-linejoin','stroke-width','fill-rule']) {
-                if (node.hasAttribute(name)) shape.setAttribute(name, node.getAttribute(name));
-            }
-            if (shape !== svg) {
-                if (node.matches('.panel-toggle-fill') && source.parentElement.getAttribute('aria-expanded') === 'true') shape.setAttribute('fill', 'currentColor');
-                if (node.getAttribute('stroke') === 'none') shape.setAttribute('stroke', 'none');
-                if (node.matches('rect')) {
-                    shape.setAttribute('width', node.getAttribute('width'));
-                    shape.setAttribute('height', node.getAttribute('height'));
-                }
-                svg.appendChild(shape);
-            }
-        }
-        return svg;
-    }
-
-    // Preserve the visible frame around the messages while the pane request
-    // runs. Copy only fixed labels and boxes, never editor contents or menus.
-    function capturePaneFrame(slot, bounds, preview) {
-        const frame = document.createElement('div');
-        const selectors = '[data-page-header] > a, [data-page-header] > span, [data-breadcrumb-title], ' +
-            '.chat-input-container, [data-change-files], [data-change-additions], [data-change-deletions], ' +
-            '[data-breadcrumb-selector-caret], :is(#task-details-opener,[id^="task-details-opener--"]) > svg, .task-change-icon, .chat-input-container textarea[name=message]:placeholder-shown, ' +
-            '[data-composer-changes-action] :is([data-changes-primary],[data-linked-pr-action]), ' +
-            '[data-composer-changes-action] > button:first-child, [data-composer-changes-action] [aria-label="Action settings"] > svg, ' +
-            ':is(.chat-model-select,[data-composer-server]) > :is(.chat-custom-select-label,svg), .chat-input-container label[aria-label="Attach files"] > svg, ' +
-            '.stt-btn > .stt-mic-icon, .chat-send-button';
-        for (const node of slot.querySelectorAll(selectors)) {
-            if (!node.checkVisibility({visibilityProperty:true})) continue;
-            const rect = node.getBoundingClientRect();
-            if (!rect.width || !rect.height) continue;
-            const style = getComputedStyle(node);
-            const part = document.createElement('div');
-            const hint = node.matches('textarea') && getComputedStyle(node, '::placeholder');
-            if (hint) part.textContent = node.placeholder;
-            else if (node instanceof SVGSVGElement) part.appendChild(paneIcon(node));
-            else if (!node.matches('.chat-input-container, .chat-send-button')) part.textContent = node.textContent.trim();
-            const button = node.parentElement.closest('button, label');
-            const opacity = Number(hint ? hint.opacity : style.opacity) * (button ? Number(getComputedStyle(button).opacity) : 1);
-            Object.assign(part.style, {position:'absolute', left:(rect.left-bounds.left)+'px', top:(rect.top-bounds.top)+'px',
-                width:rect.width+'px', height:rect.height+'px', overflow:'hidden', whiteSpace:'nowrap', textOverflow:'ellipsis',
-                // The font shorthand can be empty for tabular diff counts.
-                color:hint ? hint.color : style.color, fontFamily:style.fontFamily, fontSize:style.fontSize, fontWeight:style.fontWeight,
-                fontVariantNumeric:style.fontVariantNumeric, letterSpacing:style.letterSpacing,
-                lineHeight:style.lineHeight, opacity,
-                backgroundColor:style.backgroundColor, borderRadius:style.borderRadius});
-            if (node.matches('button, [data-linked-pr-action]')) {
-                // Split Git actions have unequal inline padding and borders.
-                Object.assign(part.style, {display:'grid', placeItems:'center', boxSizing:'border-box',
-                    padding:style.padding, borderStyle:'solid', borderWidth:style.borderWidth, borderColor:'transparent'});
-            }
-            if (node.matches('.chat-send-button')) {
-                part.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M2 3l20 9-20 9 5-9-5-9z"/></svg>';
-            }
-            const bytes = 160 + 2 * (part.innerHTML.length + part.style.cssText.length);
-            if (preview.bytes + bytes > viewportLimit) break;
-            preview.bytes += bytes;
-            frame.appendChild(part);
-        }
-        return frame;
-    }
-    function captureFrame(slot, messages, preview) {
-        const bounds = slot.getBoundingClientRect(), rect = messages.getBoundingClientRect();
-        preview.frame = capturePaneFrame(slot, bounds, preview);
-        preview.slotWidth = bounds.width;
-        preview.windowHeight = window.innerHeight;
-        preview.left = rect.left - bounds.left;
-        preview.top = rect.top - bounds.top;
-    }
-    function savePanePreview(slot) {
-        const view = slot.querySelector('[data-task-thread-view]');
-        if (!view?.dataset.projectId || view.dataset.taskId !== slot.dataset.taskPaneSlot || invalidatedViews.has(view)) return;
-        const threadKey = cache.threadKey(view.dataset.projectId, view.dataset.taskId);
-        const id = 'pane:' + threadKey;
-        const messages = view.querySelector('[data-chat-transcript]');
-        if (messages?.hasAttribute('data-transcript-hydrating')) return;
-        entries.delete(id);
-        const preview = captureViewport(messages);
-        if (!preview) return;
-        captureFrame(slot, messages, preview);
-        entries.set(id, {threadKey, preview, html: '', sources: [], time: Date.now(), bytes: preview.bytes});
-        forgetExpired();
-    }
-    function mountFrame(slot, snapshot) {
-        // A second shortcut can tear down this pane before its fetch finishes.
-        // Keep the saved frame intact until we can capture a replacement.
-        const frame = snapshot.frame.cloneNode(true);
-        frame.inert = true;
-        frame.setAttribute('aria-hidden', 'true');
-        frame.setAttribute('data-task-pane-preview', '');
-        frame.style.cssText = 'position:relative;overflow:hidden;height:100%';
-        const preview = cloneViewport(snapshot);
-        preview.setAttribute('data-pane-transcript', '');
-        Object.assign(preview.style, {position:'absolute', overflow:'hidden', top:snapshot.top+'px', left:snapshot.left+'px',
-            width:snapshot.width+'px', height:snapshot.height+'px'});
-        frame.appendChild(preview);
-        const rail = snapshot.rail;
-        const ticks = rail?.ticks.cloneNode(true);
-        if (rail) {
-            const nav = document.createElement('nav');
-            nav.className = 'ov-prompt-navigation';
-            nav.dataset.rail = 'true';
-            Object.assign(nav.style, {position:'absolute', top:(snapshot.top + rail.top)+'px',
-                left:(snapshot.left + rail.left)+'px', width:rail.width+'px', height:rail.height+'px', bottom:'auto'});
-            nav.appendChild(ticks);
-            frame.appendChild(nav);
-        }
-        slot.replaceChildren(frame);
-        if (ticks) ticks.scrollTop = rail.scrollTop;
-        return frame;
-    }
-    if (cache) window.saveTaskPanePreview = savePanePreview;
-    window.showTaskPanePreview = function (slot, ref) {
-        if (!cache) return;
-        const id = 'pane:' + cache.threadKey(ref.project_id, ref.task_id);
-        if (!entries.has(id)) return;
-        forgetExpired();
-        const entry = entries.get(id);
-        const snapshot = entry?.preview;
-        if (!snapshot) return;
-        const bounds = slot.getBoundingClientRect();
-        if (Math.abs(bounds.width - snapshot.slotWidth) > 1 || window.innerHeight !== snapshot.windowHeight) return;
-        mountFrame(slot, snapshot);
-        return {
-            paint: previewPaint(),
-            discard() { if (entries.get(id) === entry) entries.delete(id); },
-            handoff() {
-                const messages = slot.querySelector('[data-chat-transcript][data-transcript-hydrating]');
-                if (messages && !slot.hidden) {
-                    holdRefreshPreview(messages, null, snapshot, true, slot);
-                }
-            }
-        };
     };
     function save(main) {
         const id = key(activeURL);
@@ -559,7 +352,7 @@
         if (thread.querySelector('[data-prompt-history]')) { entries.delete(id); return; }
         // A half-rendered shell has no usable viewport. Keep the last complete
         // snapshot when another navigation interrupts restoration.
-        if (entries.get(id)?.preview && thread.querySelector('[data-chat-transcript][data-transcript-hydrating]')) return;
+        if (entries.has(id) && thread.querySelector('[data-chat-transcript][data-transcript-hydrating]')) return;
         // Attachment selections and unresolved input controls have independent
         // lifetimes. Let their normal server/draft restoration handle navigation.
         if (Array.from(main.querySelectorAll('input[type="file"]')).some(input => input.files?.length)) return;
@@ -680,7 +473,7 @@
         }
         const html = clone.innerHTML;
         // Count each distinct retained string once. Sources and parsed models can
-        // share strings; the viewport copy is charged separately.
+        // share strings in the data cache.
         const strings = new Set([html]);
         sources.forEach(source => strings.add(source.text));
         let overhead = sources.length * 128;
@@ -691,14 +484,12 @@
                 overhead += 128;
             }));
         });
-        const preview = sources.length && thread.id === 'task-thread-view' ? captureViewport(thread.querySelector('[data-chat-transcript]')) : null;
-        if (preview) captureFrame(main, thread.querySelector('[data-chat-transcript]'), preview);
-        let bytes = overhead + (preview?.bytes || 0);
+        let bytes = overhead;
         strings.forEach(text => { bytes += text.length * 2; });
         entries.delete(id);
         const project = thread.getAttribute('data-project-id') || main.querySelector('[data-project-id]')?.getAttribute('data-project-id') || document.getElementById('project-selector')?.value || '';
         const task = thread.id === 'chat-page-root' ? 'chat' : thread.getAttribute('data-task-id');
-        if (cache || bytes <= maxBytes) entries.set(id, { preview, html: html, sources: sources, virtual: virtual, bytes: bytes, time: Date.now(),
+        if (cache || bytes <= maxBytes) entries.set(id, { html: html, sources: sources, virtual: virtual, bytes: bytes, time: Date.now(),
             threadKey: cache && task ? cache.threadKey(project, task) : id, executionIDs: Array.from(retained),
             runKeys: sources.filter(source => source.liveKey).map(source => source.liveKey) });
         forgetExpired();
@@ -746,66 +537,66 @@
         detail.shouldSwap = true;
         setTimeout(() => target.remove(), 0);
     }
-    let lastStep = -Infinity;
     window.showCachedThreadNavigation = function (detail) {
         if (detail.requestConfig?.verb !== 'get') return;
         const main = detail.target;
-        const now = performance.now();
-        const rapid = detail.xhr._ovTaskStep && now - lastStep < 180;
-        lastStep = detail.xhr._ovTaskStep ? now : -Infinity;
         if (!pending && !historySnapshot) activeURL = location.pathname + location.search;
         const url = detail.pathInfo?.finalRequestPath || detail.requestConfig.path;
         const id = key(url);
-        const host = main.querySelector(':scope > [data-workspace-tab-host]');
-        if (!host) save(main);
-        else if (cache) host.querySelectorAll(':scope > [data-task-pane-slot]:not([hidden])').forEach(savePanePreview);
+        // Settings already revealed the live thread. Reconcile it like a cache hit
+        // without saving or mounting another copy of the conversation.
+        if (detail.elt?.dataset?.refreshVisibleThread) {
+            const view = transcript(main);
+            const threadKey = view?.dataset.taskId && cache?.threadKey(view.dataset.projectId, view.dataset.taskId);
+            pending = {xhr: detail.xhr, url, threadKey, cached: true, source: detail.elt, pushURL: detail.elt.getAttribute('hx-push-url')};
+            activeURL = url;
+            if (view?.id === 'task-thread-view') detail.xhr.setRequestHeader('X-OpenVibely-Thread-Refresh', 'true');
+            return true;
+        }
+        if (!main.querySelector(':scope > [data-workspace-tab-host]')) save(main);
         forgetExpired();
+        trimRendered();
         const entry = id && entries.get(id);
-        pending = { xhr: detail.xhr, url: url, threadKey: entry?.threadKey, cached: false, source: detail.elt, pushURL: detail.elt?.getAttribute('hx-push-url') ?? null };
-        if (detail.elt?.dataset?.settingsReturn || !entry || key(activeURL) === id) return;
+        const page = rendered.get(id);
+        pending = { xhr: detail.xhr, url, threadKey: page?.threadKey || entry?.threadKey, cached: false, source: detail.elt, pushURL: detail.elt?.getAttribute('hx-push-url') ?? null };
+        if (detail.elt?.dataset?.settingsReturn || (!entry && !page) || key(activeURL) === id) {
+            rememberPositions(main);
+            return;
+        }
         // Non-thread tabs return a lazy shell; ask for the embedded transcript so
         // the refresh never replaces the preview with a loading placeholder.
         if (new URL(url, location.href).pathname.startsWith('/tasks/')) {
             detail.xhr.setRequestHeader('X-OpenVibely-Thread-Refresh', 'true');
         }
         keepOutgoingHistory(main);
-        const preview = Object.assign({}, detail, {
-            serverResponse: entry.html, shouldSwap: true, _ovCachedPreview: true
-        });
-        if (!htmx.trigger(main, 'htmx:beforeSwap', preview) || !preview.shouldSwap) return;
+        const swap = {...detail, serverResponse: entry?.html || '', shouldSwap: true, _ovCachedPreview: true};
+        if (page) rendered.delete(id);
+        parkOutgoing(main);
+        if (!htmx.trigger(main, 'htmx:beforeSwap', swap) || !swap.shouldSwap) {
+            page?.dispose();
+            return;
+        }
         pending.cached = true;
         activeURL = url;
-        entries.delete(id);
-        entries.set(id, entry);
-        restoringEntry = entry;
-        try {
-            // During a keyboard burst only the destination needs a live page.
-            // Clean up the outgoing HTMX page once. Subsequent frames contain
-            // no bindings, scripts or inputs and can be replaced directly.
-            const snapshot = entry.preview;
-            if (rapid && !host && snapshot?.frame && snapshot.windowHeight === window.innerHeight &&
-                Math.abs(main.getBoundingClientRect().width - snapshot.slotWidth) <= 1) {
-                if (!main.querySelector(':scope > [data-task-pane-preview]')) {
-                    htmx.swap(main, '', { swapStyle: 'innerHTML', settleDelay: 0 }, { eventInfo: preview });
-                }
-                const frame = mountFrame(main, snapshot);
-                // Main snapshots use the outer bounds, including page padding.
-                const style = getComputedStyle(main);
-                frame.style.marginLeft = '-' + style.paddingLeft;
-                frame.style.marginRight = '-' + style.paddingRight;
-                pending.stepFrame = snapshot;
-                detail.previewPaint = new Promise(resolve => setTimeout(resolve, 110));
-                return true;
-            }
-            htmx.swap(main, entry.html, { swapStyle: 'innerHTML', settleDelay: 0 }, { eventInfo: preview });
-            const messages = transcript(main)?.querySelector('[data-chat-transcript][data-transcript-hydrating]');
-            if (entry.preview && messages) {
-                pending.preview = entry.preview;
-                if (holdRefreshPreview(messages, detail.xhr, entry.preview, true)) detail.previewPaint = previewPaint();
-            }
-        } finally {
-            restoringEntry = null;
+        if (entry) {
+            entries.delete(id);
+            entries.set(id, entry);
         }
+        restoringEntry = entry || page;
+        try {
+            if (page) {
+                if (main.childNodes.length) htmx.swap(main, '', {swapStyle:'innerHTML', settleDelay:0});
+                page.restore();
+                window.openVibelyTaskWorkspaces?.activate(main.querySelector('[data-task-workspace-root]'));
+                // An existing transcript has already been positioned. Skip fresh-open pinning.
+                swap._ovThreadRefresh = true;
+                htmx.trigger(main, 'htmx:afterSwap', swap);
+                const input = main.querySelector('#task-thread-form [name=message]');
+                (input?.mentionEditor || input)?.focus({preventScroll:true});
+            } else {
+                htmx.swap(main, entry.html, {swapStyle:'innerHTML', settleDelay:0}, {eventInfo:swap});
+            }
+        } finally { restoringEntry = null; }
         return true;
     };
 
@@ -821,7 +612,7 @@
             // Even a detached target can apply out-of-band composer buttons
             // to the next thread. Keep the XHR result but skip that swap.
             function guardSwap(response) {
-                if (response.detail.xhr === detail.xhr && !target.isConnected) response.detail.shouldSwap = false;
+                if (response.detail.xhr === detail.xhr && (!target.isConnected || target.closest('[data-retained-thread]'))) response.detail.shouldSwap = false;
             }
             function sent(response) {
                 if (response.detail.xhr !== detail.xhr) return;
@@ -843,7 +634,7 @@
             const xhr = detail.xhr;
             const discardDetachedResponse = response => {
                 if (response.detail.xhr === xhr &&
-                    (!owner.isConnected || !target.isConnected || !owner.contains(target))) {
+                    (!owner.isConnected || owner.closest('[data-retained-thread]') || !target.isConnected || !owner.contains(target))) {
                     response.preventDefault();
                 }
             };
@@ -877,6 +668,7 @@
         return cache.threadKey(view.dataset.projectId, view.dataset.taskId);
     }
     function invalidatePages(threadKey) {
+        rendered.forEach((page, id) => { if (!threadKey || page.threadKey === threadKey) drop(id); });
         if (!threadKey) entries.clear();
         else entries.forEach((page, id) => {
             if (page.threadKey === threadKey) entries.delete(id);
@@ -914,6 +706,7 @@
             });
             composers.push({
                 form: live,
+                focusedEditor: live.querySelector('[name=message]:focus, .ov-mention-editor:focus'),
                 regions: ['pending-thread-inputs', id + '-primary-action'].map(regionID => ({
                     id: regionID, html: form.querySelector('#' + regionID)?.outerHTML
                 })),
@@ -921,12 +714,22 @@
             });
         });
     }
+    // Park before the outgoing page's bubbling beforeSwap handlers tear down
+    // its controllers. Settings owns a separate retained workspace.
+    document.addEventListener('htmx:beforeSwap', event => {
+        const detail = event.detail;
+        if (!pending || pending.cached || pending.xhr !== detail.xhr || detail._ovCachedPreview ||
+            detail.target?.id !== 'main-content' || !detail.shouldSwap || detail.xhr.status !== 200 ||
+            event.defaultPrevented ||
+            // Workspace URLs and the task list both have no thread cache key.
+            (key(activeURL) === key(pending.url) && !detail.target.querySelector(':scope > [data-workspace-tab-host]')) ||
+            window.isSettingsWorkspaceURL?.(detail.xhr.responseURL || pending.url)) return;
+        parkOutgoing(detail.target, true);
+    }, true);
     document.addEventListener('htmx:beforeSwap', function (event) {
         const detail = event.detail;
         if (detail.target?.matches?.('#main-content, :is(#thread-content,[id^=thread-content--]), #task-thread-view, #chat-page-root, [data-chat-transcript]')) {
-            const slot = detail.target.closest('[data-task-pane-slot]');
-            if (slot) window.clearTaskPanePreview(slot);
-            else clearRefreshPreview();
+            clearRefreshPreview?.();
         }
         if (detail._ovCachedPreview || detail.target?.id !== 'main-content') return;
         if (!pending || pending.xhr !== detail.xhr) return;
@@ -950,7 +753,6 @@
             detail.serverResponse = '<p role="alert">This thread could not be refreshed. Please reload or choose another thread.</p>';
             return;
         }
-        if (pending.stepFrame) return;
         if (pending.superseded) {
             noReplacement(detail);
             return;
@@ -1019,10 +821,7 @@
             }
         }
         if (nextMessages?.hasAttribute('data-transcript-hydrating') && nextMessages.getAttribute('hx-preserve') !== 'true') {
-            // A local response can beat the cached render. Bridge that second
-            // swap with the same viewport instead of cloning hidden placeholders.
-            holdRefreshPreview(currentMessages, detail.xhr,
-                currentMessages?.hasAttribute('data-transcript-hydrating') ? pending.preview : null);
+            holdRefreshPreview(currentMessages, detail.xhr);
         }
         preserveComposers(detail, next, currentRoot);
         detail.serverResponse = next.innerHTML;
@@ -1050,19 +849,17 @@
         if (event.detail._ovCachedPreview) return;
         if (event.detail.target?.id === 'main-content') {
             activeURL = pending?.url || location.pathname + location.search;
-            if (pending?.stepFrame && pending.xhr === event.detail.xhr && !pending.superseded) {
-                const root = transcript(event.detail.target);
-                const messages = root?.querySelector('[data-chat-transcript][data-transcript-hydrating]');
-                if (messages && cache?.threadKey(root.dataset.projectId, root.dataset.taskId) === pending.threadKey) {
-                    holdRefreshPreview(messages, null, pending.stepFrame, true);
-                }
-            }
             // HTMX copies only selected beforeSwap fields into afterSwap detail.
             // Carry the reconciliation data by request identity instead.
             const composers = composerRefreshes.get(event.detail.xhr) || [];
             composerRefreshes.delete(event.detail.xhr);
             composers.forEach(update => {
                 if (!update.form.isConnected) return;
+                // WebKit can blur the editor when HTMX temporarily detaches
+                // the preserved form. Never steal focus from another control.
+                if (update.focusedEditor && document.activeElement === document.body) {
+                    update.focusedEditor.focus({preventScroll:true});
+                }
                 const handoff = update.form.querySelector('[data-task-server-switch]');
                 if (handoff) handoff._followingMove = false;
                 update.regions.forEach(region => {

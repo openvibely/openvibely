@@ -13,12 +13,14 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/web/static"
+	"github.com/openvibely/openvibely/web/templates/components"
 )
 
 // Use real HTMX requests and page swaps, with small deterministic thread shells.
 func runThreadSendNavigation(t *testing.T, script string) {
 	t.Helper()
 	chrome := chatNavigationChromePath(t)
+	controller := renderTerminalBrowserComponent(t, components.ThreadControllerScript())
 	result := make(chan string, 1)
 	var revision atomic.Int32
 	release := make(chan struct{})
@@ -73,13 +75,20 @@ func runThreadSendNavigation(t *testing.T, script string) {
 		fragment := fmt.Sprintf(`<div id="task-thread-view" data-task-thread-view data-project-id="p" data-task-id="%s" data-task-status="%s" data-version="%d"><div id="task-thread-messages" data-chat-transcript><div data-execution-pair data-exec-id="run-%s">Task %s</div></div><form id="task-thread-form" hx-post="/tasks/%s/thread?project_id=p" hx-target="#task-thread-messages" hx-swap="beforeend"><input name="message" value="send"><button id="task-thread-form-primary-action">Send</button></form></div>`, task, status, revision.Add(1), task, task, task)
 		w.Header().Set("Content-Type", "text/html")
 		if r.Header.Get("HX-Request") == "true" {
+			if task == "slow" && r.Header.Get("X-OpenVibely-Thread-Refresh") == "true" {
+				select {
+				case <-release:
+				case <-r.Context().Done():
+					return
+				}
+			}
 			if task == "b" || task == "a" {
 				time.Sleep(120 * time.Millisecond)
 			}
 			fmt.Fprint(w, fragment)
 			return
 		}
-		fmt.Fprintf(w, `<!doctype html><script src="/static/vendor/htmx.min.js"></script><script src="/static/thread-snapshots.js"></script><script src="/static/thread-navigation.js"></script><script src="/static/page-navigation.js"></script><main id="main-content" hx-history-elt>%s</main>
+		fmt.Fprintf(w, `<!doctype html><script src="/static/vendor/htmx.min.js"></script><script src="/static/thread-snapshots.js"></script><script src="/static/thread-navigation.js"></script><script src="/static/page-navigation.js"></script><main id="main-content" hx-history-elt>%s</main>%s
 <script>window.addEventListener('DOMContentLoaded',async()=>{
  const cache=openVibelyThreadCache, pages=cache.pages, root=()=>document.getElementById('task-thread-view');
  const nav=id=>openVibelyNavigate('/tasks/'+id);
@@ -93,7 +102,7 @@ func runThreadSendNavigation(t *testing.T, script string) {
   });
  }
  try { %s } catch(e){await report(String(e)+' '+e.stack)}
-});</script>`, fragment, script)
+});</script>`, fragment, controller, script)
 	}))
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -176,119 +185,82 @@ func TestBrowserPerformance_ThreadPreviewAfterSend(t *testing.T) {
  await report('pass '+JSON.stringify({retained,hits,previewMS,firstMS:previewMS??refreshMS,refreshMS}));`)
 }
 
-func TestBrowserFunctional_CachedViewportSurvivesEarlyRefresh(t *testing.T) {
+func TestBrowserFunctional_RenderedSidebarRetention(t *testing.T) {
 	runThreadSendNavigation(t, `
- const messages=()=>root().querySelector('[data-chat-transcript]');
- const preview=()=>document.querySelector('[data-thread-cached-preview]');
- const pair=messages().firstElementChild;
- pair.innerHTML='<div data-virtual-chat-row style="height:240px;margin-bottom:16px"></div><div data-raw-content="source only" data-chat-virtual-owner><div data-chat-lazy-row="0"><b id="test-label" onclick="return false">Visible answer</b><button data-task-mention="private">One</button><div class="stream-tool-summary"><svg class="tool-status-icon tool-status-done"><title>private</title></svg>Context compacted</div><input value="private"><details><summary>More</summary>closed body</details></div><div data-virtual-chat-row style="height:5000px"></div><div data-chat-lazy-row="1">Offscreen answer</div></div>';
- messages().style.cssText='height:120px;overflow:auto';
- messages().scrollTop=250;
- const answerTop=pair.querySelector('b').getBoundingClientRect().top;
+ const a=root(), m=a.querySelector('[data-chat-transcript]'), input=a.querySelector('[name=message]');
+ m.style.cssText='height:120px;overflow:auto';
+ m.firstChild.innerHTML='<button data-task-mention>One</button><div style="height:900px">Answer</div><img src="/poster?thumbnail=1">';
+ const img=m.querySelector('img'); await img.decode();
+ m.scrollTop=123;input.value='draft';
  await nav('b');
- // Keep the first render blocked until the authoritative replacement arrives.
- window.addEventListener('htmx:beforeSwap',e=>{
-  if(!e.detail._ovCachedPreview && e.detail.target.id==='main-content')
-   e.detail.serverResponse=e.detail.serverResponse.replace('data-chat-transcript','data-chat-transcript data-transcript-hydrating="true"');
- },true);
+ assert(!a.offsetWidth && document.querySelectorAll('#task-thread-view').length===1,'hidden view leaked into document');
+ pages.delete('/tasks/a');
  const returning=nav('a');
- assert(preview()?.inert && preview().innerText.includes('Visible answer'),'missing initial preview');
- assert(Math.abs(preview().querySelector('b').getBoundingClientRect().top-answerTop)<1,'preview lost offscreen prompt spacing');
- assert(preview().querySelector('.ov-preview-mention')?.textContent==='One'&&!preview().querySelector('[data-task-mention]'),'missing mention styling or retained link');
- assert(preview().querySelector('.stream-tool-summary > svg.tool-status-done path'),'missing compaction check');
- assert(!preview().querySelector('[id],[onclick],[data-raw-content],input')&&!/private|closed body|Offscreen answer|source only/.test(preview().innerText),'preview retained offscreen or hidden data');
- const first=messages();await returning;
- assert(messages()!==first && preview()?.innerText.includes('Visible answer'),'fast refresh cleared preview');
- messages().removeAttribute('data-transcript-hydrating');await Promise.resolve();
- assert(!preview() && messages().textContent.includes('Task a'),'stale preview survived reveal');
- const output=messages().firstElementChild;
- output.dataset.rawContent='big';output.textContent='x'.repeat(150000);
- await nav('b');assert(pages.get('/tasks/a')&&!pages.get('/tasks/a').preview,'oversized snapshot retained');
+ assert(root()===a && m.scrollTop===123 && m.querySelector('img')===img && img.naturalWidth,'lost rendered content');
+ assert(document.activeElement===input && input.value==='draft','composer not immediately ready');
+ document.dispatchEvent(new KeyboardEvent('keydown',{key:'Meta',bubbles:true}));
+ m.scrollTop+=90;
+ assert(m.scrollTop===213,'lost native scroll');
+ input.setRangeText(' pasted',5,5,'end');
+ await returning;
+ assert(document.activeElement===input && input.value==='draft pasted','refresh replaced composer');
+ assert(performance.getEntriesByName(location.origin+'/poster?thumbnail=1').filter(e=>e.transferSize>0).length===1,'thumbnail transferred twice');
  await report('pass');`)
 }
 
-func TestBrowserFunctional_CachedVideoThumbnail(t *testing.T) {
+func TestBrowserFunctional_RenderedSidebarStreamResume(t *testing.T) {
 	runThreadSendNavigation(t, `
- const pair=root().querySelector('[data-execution-pair]');
- pair.innerHTML='<div data-raw-content="source"><span class="attachment-video-thumbnail" style="display:block;position:relative;width:48px;height:48px"><img src="/poster?thumbnail=1" style="width:48px;height:48px"><span class="attachment-video-play">&#9654;</span></span></div>';
- pair.parentElement.style.height='120px';
- await pair.querySelector('img').decode();
- await nav('b');
- const returning=nav('a');
- const preview=document.querySelector('[data-thread-cached-preview] .attachment-video-thumbnail');
- const poster=preview?.querySelector('canvas');
- assert(poster?.getContext('2d').getImageData(1,1,1,1).data[3]===255,'missing thumbnail pixels');
- assert(!preview.querySelector('[src]') && preview.querySelector('.attachment-video-play'),'preview retained media source or lost play icon');
- await returning;
- assert(performance.getEntriesByName(location.origin+'/poster?thumbnail=1').filter(e=>e.transferSize>0).length===1,'thumbnail fetched again');
+ const a=root(), node=a.querySelector('[data-execution-pair]');
+ const stream={addEventListener(){},close(){this.closed=true}};
+ window.openVibelyLive={execution:()=>stream};
+ let delivered='';
+ window._initThreadStreaming=()=>{
+  if(root()!==a)return;
+  const view=openVibelyThreadController.attach('run-a','p',delivered,node,delivered.length);
+  view.onmessage=e=>delivered+=e.data;
+ };
+ _initThreadStreaming(); await nav('b');
+ const run=cache.runs.get(cache.runKey('p','run-a'));
+ assert(!run.views.size&&!stream.closed,'hidden view still subscribed or stream stopped');
+ stream.offset=4;stream.onmessage({data:'live'});
+ assert(!delivered&&run.output==='live','hidden renderer received output or cache missed it');
+ const back=nav('a');await Promise.resolve();
+ assert(root()===a&&delivered==='live'&&run.views.size===1,'missed replay on resume');await back;
+ await nav('b');document.dispatchEvent(new CustomEvent('workspace-task-removed',{detail:{task_id:'a'}}));
+ assert(!a.isConnected&&!pages.has('/tasks/a'),'removed task retained');
  await report('pass');`)
 }
 
-func TestBrowserFunctional_FastRefreshYieldsToCachedViewport(t *testing.T) {
+func TestBrowserFunctional_RenderedSidebarEviction(t *testing.T) {
 	runThreadSendNavigation(t, `
- await nav('fast');
- root().querySelector('[data-chat-transcript]').style.height='120px';
- const pair=root().querySelector('[data-execution-pair]');
- pair.innerHTML='<div data-raw-content="source">Saved answer</div>';
- pair.insertAdjacentHTML('beforebegin','<div data-earlier-loader hx-get="/earlier"><span data-earlier-loader-idle>Scroll up</span></div>');
- await nav('other');
- const started=performance.now();
- const returning=nav('fast');
- const preview=document.querySelector('[data-thread-cached-preview]');
- assert(preview?.textContent.includes('Saved answer'),'missing saved answer');
- assert(preview.innerText.includes('Scroll up')&&!preview.querySelector('[hx-get]'),'missing or active earlier messages hint');
- await new Promise(resolve=>requestAnimationFrame(resolve));
- assert(preview.isConnected,'server replaced preview before first frame '+(performance.now()-started)+' '+document.visibilityState);
- await returning;
- assert(!preview.isConnected && root().innerText.includes('Task fast'),'refresh failed');
+ const first=root();
+ await nav('one');const second=root();
+ const shell=pages.get('/tasks/a');
+ for(let i=2;i<=20;i++)await nav('item'+i);
+ assert(first.isConnected && second.isConnected,'evicted before capacity');
+ const revisit=nav('a');assert(root()===first,'missed oldest retained page'); await revisit;
+ await nav('extra');
+ assert(!second.isConnected,'LRU not released');
+ const now=Date.now; Date.now=()=>now()+31*60*1000;
+ const last=root();await nav('end');Date.now=now;
+ assert(!first.isConnected && last.isConnected,'expiry failed');
+ pages.set('/tasks/a',{...shell,time:now()});
+ const local=nav('a');assert(root()!==first && root().dataset.taskId==='a','data-only fallback failed');await local;
+ cache.clear();assert(!last.isConnected,'retained pages survived cache clear');
  await report('pass');`)
 }
 
 func TestBrowserFunctional_RapidTaskSteps(t *testing.T) {
 	runThreadSendNavigation(t, `
- for(const id of ['b','c','d']) {
-  root().querySelector('[data-chat-transcript]').style.height='120px';
-  root().querySelector('[data-execution-pair]').innerHTML='<div data-raw-content="source">Answer '+root().dataset.taskId+'</div>';
-  await nav(id);
- }
- const step=id=>openVibelyNavigate('/tasks/'+id,null,null,false,{taskStep:true});
- const frame=()=>document.querySelector('#main-content > [data-task-pane-preview]');
- const first=step('c').catch(e=>e.name);
- const middle=step('b').catch(e=>e.name);
- assert(frame()?.inert && frame().innerText.includes('Answer b')&&!root(),'intermediate page rebuilt or missing');
- const last=step('a');
- assert(frame()?.innerText.includes('Answer a')&&!frame().querySelector('form'),'incorrect destination preview');
- await last;
- assert(await first==='AbortError' && await middle==='AbortError','intermediate navigation committed');
- assert(!frame() && root().dataset.taskId==='a' && location.pathname==='/tasks/a','final step did not settle');
- root().querySelector('form input').focus();
- assert(document.activeElement.name==='message','composer unavailable');
- await report('pass');
- `)
-}
-
-func TestBrowserFunctional_SupersededCachedRefreshCannotSwap(t *testing.T) {
-	runThreadSendNavigation(t, `
- await nav('fast');
- root().querySelector('[data-chat-transcript]').style.height='120px';
- root().querySelector('[data-execution-pair]').innerHTML='<div data-raw-content="source">Saved answer</div>';
+ const original=root();await nav('slow');const slow=root(), input=slow.querySelector('[name=message]');
  await nav('other');
- // Hold the refresh after the response arrives, when aborting the XHR alone
- // can no longer stop a late swap or history update.
- let release,arrived;
- const gate=new Promise(r=>release=r),received=new Promise(r=>arrived=r);
- document.addEventListener('htmx:beforeRequest',e=>{
-  if(e.detail.previewPaint){e.detail.previewPaint=gate;e.detail.xhr.addEventListener('loadend',arrived)}
- },{once:true});
- const first=nav('fast').then(()=> 'unexpected success',e=>e.name);
- await received;
- const second=nav('newer');release();
- await second;
- assert(await first==='AbortError','superseded refresh completed');
- assert(root().dataset.taskId==='newer' && location.pathname==='/tasks/newer','late replacement');
- assert(!document.querySelector('[data-thread-cached-preview]'),'stale overlay');
- const back=nav('fast');
- assert(document.querySelector('[data-thread-cached-preview]')?.innerText.includes('Saved answer'),'interrupted return lost preview');
- await back;
+ const pending=[];
+ for(let i=0;i<16;i++){
+  pending.push(nav(i%2?'slow':'a').catch(e=>e.name));
+  assert(root()===(i%2?slow:original) && document.activeElement===root().querySelector('[name=message]'),'wrong selection or focus at '+i);
+ }
+ input.value='first key';
+ await fetch('/release');await Promise.all(pending);
+ assert(location.pathname==='/tasks/slow' && document.activeElement===input && input.value==='first key','stale navigation or draft loss');
  await report('pass');`)
 }

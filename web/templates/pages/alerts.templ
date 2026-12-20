@@ -316,7 +316,8 @@ templ alertsContent(alerts []models.AlertSummary, currentProjectID string, unrea
 					setFeedback('Copy failed', true);
 				});
 			}
-			function openAlertTaskDialog(taskId) {
+		function openAlertTaskDialog(taskId) {
+			if (window.openVibelyTaskTabs?.openTaskLink?.('/tasks/' + taskId + '?tab=chat&from=alerts')) return;
 			window.openVibelyNavigate(
 				'/tasks/' + taskId + '?tab=history&from=alerts',
 				'/tasks/' + taskId + '?from=alerts'

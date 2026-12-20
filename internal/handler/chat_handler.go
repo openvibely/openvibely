@@ -850,6 +850,10 @@ func (h *Handler) stageMessageAttachmentsForDelivery(ctx context.Context, sessio
 	}
 
 	usedNames := make(map[string]bool)
+	names, err := apiChatPendingNames(pendingDir)
+	if err != nil {
+		return "", nil, nil, nil, err
+	}
 	var contextFiles []chatAttachmentModelContextFile
 	var chatAttachments []models.ChatAttachment
 	var staged []attachmentPublication
@@ -884,7 +888,7 @@ func (h *Handler) stageMessageAttachmentsForDelivery(ctx context.Context, sessio
 		}
 		mediaType := mediaTypeFromExtension(file.Name())
 		attachment := &models.ChatAttachment{
-			ExecutionID: execID, FileName: file.Name(), FilePath: destPath,
+			ExecutionID: execID, FileName: pendingAttachmentDisplayName(names, file.Name()), FilePath: destPath,
 			MediaType: mediaType, FileSize: info.Size(),
 		}
 		if err := createMetadata(ctx, attachment); err != nil {
@@ -896,7 +900,7 @@ func (h *Handler) stageMessageAttachmentsForDelivery(ctx context.Context, sessio
 		chatAttachments = append(chatAttachments, *attachment)
 
 		contextFiles = append(contextFiles, chatAttachmentModelContextFile{
-			FileName:  file.Name(),
+			FileName:  pendingAttachmentDisplayName(names, file.Name()),
 			FilePath:  destPath,
 			MediaType: mediaType,
 			FileSize:  info.Size(),
@@ -930,6 +934,10 @@ func (h *Handler) previewPendingAttachments(sessionID string) (string, []models.
 	if err != nil {
 		return "", nil, fmt.Errorf("reading pending directory: %w", err)
 	}
+	names, err := apiChatPendingNames(pendingDir)
+	if err != nil {
+		return "", nil, err
+	}
 	var contextFiles []chatAttachmentModelContextFile
 	for _, file := range files {
 		if file.IsDir() {
@@ -941,7 +949,7 @@ func (h *Handler) previewPendingAttachments(sessionID string) (string, []models.
 			return "", nil, fmt.Errorf("getting file info %s: %w", file.Name(), err)
 		}
 		contextFiles = append(contextFiles, chatAttachmentModelContextFile{
-			FileName:  file.Name(),
+			FileName:  pendingAttachmentDisplayName(names, file.Name()),
 			FilePath:  path,
 			MediaType: mediaTypeFromExtension(file.Name()),
 			FileSize:  info.Size(),

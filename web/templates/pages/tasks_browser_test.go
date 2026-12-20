@@ -1566,18 +1566,24 @@ func TestBrowserFunctional_TaskCardMergeOptionLoaderDeduplicatesRetriesAndRedire
 		(async function(){
 			var card=document.getElementById('task-merge-loader-browser-task');var trigger=card.querySelector('[data-task-card-menu-trigger]');trigger.focus();if(trigger.getAttribute('aria-expanded')==='true')fail('focus alone opened task menu');trigger.click();
 			await waitFor(function(){var options=card.querySelector('[data-task-card-merge-options]');return options&&options.getAttribute('aria-busy')==='true'},'keyboard loader start');
-			var options=card.querySelector('[data-task-card-merge-options]');var loading=options.querySelector('[data-task-card-merge-options-loading-status]');await waitFor(function(){return !loading.classList.contains('hidden')},'visible loading spinner');
+			var options=card.querySelector('[data-task-card-merge-options]');var rows=options.querySelectorAll('button:disabled:not(.hidden)');
+			if(!Array.from(rows).every(b=>b.querySelector('.loading-spinner.loading-xs')))fail('missing Git spinners');
+			if(Array.from(rows,b=>b.textContent.trim()).join(',')!=='Local merge,GitHub')fail('expected disabled Git rows while loading');
 			if(document.activeElement!==trigger)fail('merge option loading moved focus from the menu trigger');await htmx.ajax('GET','/board-refresh',{target:'#kanban-board',swap:'outerHTML'});
 			await waitFor(function(){var current=document.querySelector('[data-task-card-merge-options]');return current&&current.getAttribute('aria-busy')==='true'},'automatic replacement loader start');
 			if((await fetch('/option-count').then(function(r){return r.text()})).trim()!=='1')fail('board refresh duplicated the in-flight Git request');
+			var pendingRows=document.querySelectorAll('[data-task-card-merge-options] > button:disabled:not(.hidden)');
+			function heights(buttons){return Array.from(buttons,b=>b.getBoundingClientRect().height).join(',')}
+			var pendingHeights=heights(pendingRows);
 			await fetch('/release-first',{method:'POST'});await waitFor(function(){return !!document.querySelector('[data-task-card-local-submenu]')},'shared request hydration');
+			if(pendingHeights!==heights(document.querySelectorAll('[data-task-card-local-submenu] > button,[data-task-card-github-submenu] > button')))fail('Git menu row heights changed after loading');
 			card=document.getElementById('task-merge-loader-browser-task');trigger=card.querySelector('[data-task-card-menu-trigger]');if(document.activeElement!==trigger)fail('shared request hydration lost trigger focus');await htmx.ajax('GET','/board-refresh',{target:'#kanban-board',swap:'outerHTML'});
 			await waitFor(function(){return !!document.querySelector('[data-task-card-local-submenu]')},'settled request replacement hydration');if((await fetch('/option-count').then(function(r){return r.text()})).trim()!=='2')fail('settled request replacement did not start a fresh Git request');
 			var dropdown=document.querySelector('[data-kanban-menu-key="task-merge-loader-browser-task"]');if(window.closeKanbanMenu)window.closeKanbanMenu(dropdown,false);
 			await fetch('/set-mode?mode=fail',{method:'POST'});await htmx.ajax('GET','/board-refresh',{target:'#kanban-board',swap:'outerHTML'});card=document.getElementById('task-merge-loader-browser-task');trigger=card.querySelector('[data-task-card-menu-trigger]');trigger.focus();if(trigger.getAttribute('aria-expanded')==='true')fail('focus alone opened task menu');trigger.click();
 			await waitFor(function(){var retry=card.querySelector('[data-task-card-merge-options-retry]');return retry&&!retry.classList.contains('hidden')},'visible retry');
 			await fetch('/set-mode?mode=auth',{method:'POST'});card.querySelector('[data-task-card-merge-options-retry]').click();
-			await waitFor(function(){var current=card.querySelector('[data-task-card-merge-options]');var retry=current.querySelector('[data-task-card-merge-options-retry]');var loading=current.querySelector('[data-task-card-merge-options-loading-status]');return current.getAttribute('aria-busy')==='true'&&retry.classList.contains('hidden')&&!loading.classList.contains('hidden')},'visible retry progress');
+			await waitFor(function(){var current=card.querySelector('[data-task-card-merge-options]');var retry=current.querySelector('[data-task-card-merge-options-retry]');return current.getAttribute('aria-busy')==='true'&&retry.classList.contains('hidden')&&current.querySelectorAll('button:disabled:not(.hidden)').length===2},'visible retry progress');
 		})().catch(function(error){fetch('/browser-result?status=fail&message='+encodeURIComponent(String(error&&error.stack||error)),{method:'POST'})})
 	});</script>`
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -463,7 +463,7 @@
     var connectionRetry = window.openVibelyRetry(connect, {initialDelay:250, jitter:250});
     // The connection owns these requests. Unlike subscriptions they are never
     // reissued when a connection is lost, even if the reply never arrived.
-    let uiCommands = false, gitActions = false, initialConnection;
+    let uiCommands = false, gitProperties = false, gitActions = false, initialConnection;
     const uiPending = new Map();
     function uiReady() { return connected && uiCommands && socket?.readyState === WebSocket.OPEN; }
     function uiFields(params) {
@@ -510,6 +510,7 @@
             });
             await initialConnection;
         }
+        if (mode === 'property' && !gitProperties && ['git_auto_action','git_auto_trigger','merge_target_branch'].includes(options.body.get('field'))) return fetch(path, options);
         if (mode.startsWith('git_')) {
             // Never replay a write on a different transport after a disconnect.
             if (gitActions && !uiReady()) throw Error('Connection interrupted. Reconnect and try again.');
@@ -674,9 +675,33 @@
         if (entry['on' + type]) callbacks.push(entry['on' + type]);
         callbacks.forEach(function (fn) { try { fn(event); } catch (error) { console.error('[live] subscriber callback', error); } });
     }
-    function command(entry) {
-        return Object.assign({}, entry.command, {offset: entry.offset});
+    function chatWindow(projectID) {
+        const chat = document.getElementById('chat-page-root');
+        return chat?.dataset.projectId === projectID ? Number(chat.querySelector('#chat-messages')?.dataset.windowLimit) || 0 : 0;
     }
+    function command(entry) {
+        const cmd = Object.assign({}, entry.command, {offset: entry.offset});
+        if (cmd.task_state) {
+            entry.chatWindow = chatWindow(cmd.project_id);
+            if (entry.chatWindow) cmd.chat_window = entry.chatWindow;
+        }
+        return cmd;
+    }
+    // Navigation within a project keeps its board subscription and sequence.
+    function syncChatWindow() {
+        if (!connected) return;
+        subscriptions.forEach(entry => {
+            if (!entry.command.task_state) return;
+            const limit = chatWindow(entry.command.project_id);
+            if (limit === entry.chatWindow) return;
+            entry.chatWindow = limit;
+            send({op:'set_chat_window', id:entry.command.id, chat_window:limit});
+        });
+    }
+    document.addEventListener('htmx:afterSwap', event => {
+        if (event.detail?.target?.id === 'main-content') syncChatWindow();
+    });
+    document.addEventListener('htmx:historyRestore', syncChatWindow);
     async function nativeTicket() {
         var controller = new AbortController();
         var deadline;
@@ -725,6 +750,7 @@
             if (frame.event === 'ui_result') { uiPending.get(frame.id)?.(frame.data); return; }
             if (frame.event === 'ready') {
                 uiCommands = frame.data?.ui_commands === '1';
+                gitProperties = frame.data?.git_properties === '1';
                 gitActions = frame.data?.git_actions === '1';
                 window.openVibelyLive.executionDiscovery = frame.data?.execution_discovery === '1';
                 window.openVibelyLive.executionInputs = frame.data?.execution_inputs === '1';
@@ -775,9 +801,9 @@
                 window.dispatchEvent(new CustomEvent('live-system-update', {detail: frame.data}));
                 return;
             }
-            if (frame.event === 'servers_changed') window.dispatchEvent(new CustomEvent('openvibely-servers-changed'));
+            if (frame.event === 'servers_changed') window.dispatchEvent(new CustomEvent('openvibely-servers-changed', {detail:frame.data}));
             if (frame.event === 'reconcile' || frame.event === 'servers_changed') {
-                if (frame.event === 'servers_changed' || !window._sidebarSSE?.taskRecovery) taskState.refresh();
+                if (frame.event === 'servers_changed' ? !frame.data?.board_refresh : !window._sidebarSSE?.taskRecovery) taskState.refresh();
                 // Renew thread access after notification loss so the owner can confirm
                 // a missed deletion. Absence from the project snapshot isn't proof.
                 if (frame.event === 'reconcile') subscriptions.forEach(function (entry, id) {
@@ -847,6 +873,11 @@
                 entry.retry.dispose();
                 entry.readyState = 2;
             }
+            if (frame.prompt_reference) frame.data.prompt_reference = frame.prompt_reference;
+            if (frame.chat_state) {
+                frame.data.chat_state = frame.chat_state;
+                frame.data.chat_window = frame.chat_window;
+            }
             notify(entry, frame.event, typeof frame.data === 'string' ? frame.data : JSON.stringify(frame.data));
         };
         ws.onclose = function () {
@@ -878,6 +909,10 @@
             if (connected && subscriptions.get(id) === entry) send(command(entry));
             else entry.retry.cancel();
         });
+        if (cmd.prompt_task_ids) entry.setPromptTasks = function (ids) {
+            cmd.prompt_task_ids = ids; // Also used on reconnect.
+            if (connected && subscriptions.has(id)) send({op:'set_prompt_tasks', id, prompt_task_ids:ids});
+        };
         entry.addEventListener = function (name, fn) { (entry.listeners[name] || (entry.listeners[name] = [])).push(fn); };
         entry.close = function () {
             if (!subscriptions.has(id)) return;
@@ -1008,7 +1043,7 @@
         live: function (projectID, taskID, handlers) {
             // Notification scope is independent of execution subscriptions, which
             // may stay live in the thread snapshot owner after navigation.
-            return subscribe({op: 'live', project_id: projectID, task_id: taskID || '', ...(handlers?.alertBadge ? {alert_badge:true} : {}), ...(handlers?.taskPane ? {task_pane:true, checklist:true} : {}), ...(handlers?.timing ? {timing:true} : {}), ...(handlers?.taskState ? {task_state:true, ...sortOptions} : {})}, handlers);
+            return subscribe({op: 'live', project_id: projectID, task_id: taskID || '', ...(handlers?.promptTaskIDs ? {prompt_task_ids:handlers.promptTaskIDs} : {}), ...(handlers?.alertBadge ? {alert_badge:true} : {}), ...(handlers?.taskPane ? {task_pane:true, checklist:true} : {}), ...(handlers?.timing ? {timing:true} : {}), ...(handlers?.taskState ? {task_state:true, ...sortOptions} : {})}, handlers);
         }
     };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { connectionRetry.start(); }, {once: true});

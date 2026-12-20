@@ -84,7 +84,7 @@ func (h *Handler) runUICommand(ctx context.Context, e *echo.Echo, session *http.
 	}
 	if cmd.Mode == "property" {
 		switch cmd.Fields.Get("field") {
-		case "category", "priority", "tag", "agent_id", "agent_definition_id":
+		case "category", "priority", "tag", "agent_id", "agent_definition_id", "git_auto_action", "git_auto_trigger", "merge_target_branch":
 		default:
 			return bad
 		}

@@ -495,5 +495,6 @@ func scheduleLabel(s *models.Schedule) string {
 }
 
 script openUpcomingTaskDialog(taskID string) {
+	if (window.openVibelyTaskTabs?.openTaskLink?.('/tasks/' + taskID + '?tab=details')) return;
 	window.openVibelyNavigate('/tasks/' + taskID + '?tab=details', '/tasks/' + taskID)
 }

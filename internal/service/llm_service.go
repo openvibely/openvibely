@@ -698,6 +698,9 @@ func (s *LLMService) prepareAutomationTaskCreation(ctx context.Context, projectI
 	}
 	prompt, _ := config["prompt"].(string)
 	prompt = strings.TrimSpace(prompt)
+	if strings.HasPrefix(prompt, "Implement the assigned GitHub issue in the current project.") && strings.Contains(prompt, "Supply pr_body with a concise factual Markdown summary") {
+		prompt = strings.Replace(prompt, "and use github_open_pull_request to open or reuse the reviewable pull request when implementation is complete. Supply pr_body with a concise factual Markdown summary of the changes and validation, followed by Closes #<source issue number>.", "and summarize the changes and validation results for automatic publication.", 1)
+	}
 	if prompt == "" {
 		return errors.New("published GitHub task configuration has no prompt")
 	}
@@ -719,8 +722,9 @@ func (s *LLMService) prepareAutomationTaskCreation(ctx context.Context, projectI
 			}
 			instructions, _ := prConfig["instructions"].(string)
 			base, _ := prConfig["base"].(string)
-			draft, _ := prConfig["draft"].(bool)
-			prompt += "\n\nPull request handoff:\n" + strings.TrimSpace(instructions) + "\nAfter implementation and validation, call github_open_pull_request for this task and source issue using base \"" + strings.TrimSpace(base) + "\" and draft=" + fmt.Sprintf("%t", draft) + ". Human review and merge remain authoritative."
+			request.GitAutoAction, request.GitAutoTrigger, request.MergeTargetBranch = models.GitCreatePR, models.GitCompletion, strings.TrimSpace(base)
+			request.AutoMerge, request.AutoMergeOnGoalAchieved = false, false
+			prompt += gitHubPublicationHandoff(instructions)
 		}
 		break
 	}
@@ -926,7 +930,7 @@ func (s *LLMService) createPreparedAutomationTask(ctx context.Context, projectID
 	category := resolveTaskCreationCategory(request, selectedAgentID, agents)
 	task := &models.Task{ProjectID: projectID, Title: request.Title, Prompt: request.Prompt,
 		Status: models.StatusPending, Category: category, Priority: request.Priority,
-		AutoMerge: request.AutoMerge, AutoMergeOnGoalAchieved: request.AutoMergeOnGoalAchieved,
+		GitAutoAction: request.GitAutoAction, GitAutoTrigger: request.GitAutoTrigger, AutoMerge: request.AutoMerge, AutoMergeOnGoalAchieved: request.AutoMergeOnGoalAchieved,
 		MergeTargetBranch: strings.TrimSpace(request.MergeTargetBranch),
 		CreatedVia:        persistence.AutomationCompilerTaskCreatedVia(plan.sourceBinding.AutomationID, plan.targetNode.NodeKey)}
 	if selectedAgentID != "" {
@@ -1794,7 +1798,7 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		return completeCancelled()
 	}
 
-	if err := s.commitPreparedTaskSteering(ctx, exec.ID, preparedSteering); err != nil {
+	if err := s.finishWorkerSteering(ctx, exec.ID, preparedSteering); err != nil {
 		s.requeuePendingTaskSteeringForExecution(finalizeCtx, exec.ID)
 		applog.Infof("[agent-svc] ExecuteTaskWithAgent error committing steering task=%s exec=%s: %v", task.ID, exec.ID, err)
 		if completeErr := s.execRepo.Complete(finalizeCtx, exec.ID, models.ExecFailed, output, err.Error(), tokensUsed, durationMs); completeErr != nil {
@@ -1852,8 +1856,51 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 	if statusCheckOutput == "" {
 		statusCheckOutput = output
 	}
-	if reason, found := llmoutput.ExtractMarker(statusCheckOutput, "[STATUS: FAILED |"); found {
-		applog.Infof("[agent-svc] ExecuteTaskWithAgent agent reported STATUS FAILED task=%s reason=%q", task.ID, reason)
+	reason, failed := llmoutput.ExtractMarker(statusCheckOutput, "[STATUS: FAILED |")
+	var finalizedTaskOutput WorktreeTaskOutputFinalizationResult
+	if !failed {
+		// Capture git diff of changes made during execution. Only a worktree
+		// successfully established for this execution may use target-relative review
+		// capture; persisted task metadata can refer to stale historical lineage.
+
+		if workDir != "" {
+			if managedWorktree {
+				finalizedTaskOutput = s.captureWorktreeDiffAfterExecution(finalizeCtx, exec, &task, repoDir, output, agent)
+				if finalizedTaskOutput.DiffOutput != "" {
+					exec.DiffOutput = finalizedTaskOutput.DiffOutput
+				}
+			} else if diffOutput := s.CaptureGitDiff(workDir); diffOutput != "" {
+				if diffErr := s.execRepo.UpdateDiffOutput(finalizeCtx, exec.ID, diffOutput); diffErr != nil {
+					applog.Infof("[agent-svc] ExecuteTaskWithAgent error saving diff output: %v", diffErr)
+				} else {
+					exec.DiffOutput = diffOutput
+					applog.Infof("[agent-svc] ExecuteTaskWithAgent captured diff output for exec=%s (%d bytes)", exec.ID, len(diffOutput))
+					PublishDiffSnapshotIfChanged(finalizeCtx, nil, s.fileChangeBroadcaster, &DiffSnapshotState{}, task.ID, exec.ID, diffOutput, true)
+				}
+			}
+		}
+
+		if s.worktreeSvc != nil && managedWorktree {
+			if finalizedTaskOutput.CommitError != nil {
+				_ = s.taskRepo.UpdateMergeStatus(finalizeCtx, task.ID, models.MergeStatusFailed)
+			} else if finalizedTaskOutput.DiffOutput != "" {
+				_ = s.taskRepo.UpdateMergeStatus(finalizeCtx, task.ID, models.MergeStatusPending)
+			}
+			checkpoint := *exec
+			checkpoint.Output = output
+			checkpoint.TokensUsed = tokensUsed
+			checkpoint.DurationMs = durationMs
+			if gitErr := s.worktreeSvc.FinalizeGit(finalizeCtx, task.ID, &checkpoint, finalizedTaskOutput.CommitError); gitErr != nil {
+				failed = true
+				reason = gitErr.Error()
+			}
+		} else if task.HasGitAutomation() && !models.IsSwarmChildRole(task.SwarmRole) {
+			failed = true
+			reason = "Git automation requires a managed worktree."
+		}
+	}
+	if failed {
+		applog.Infof("[agent-svc] ExecuteTaskWithAgent execution failed task=%s reason=%q", task.ID, reason)
 		// Preserve the assistant's visible failure transcript so task-thread follow-ups
 		// can replay the failed turn chronologically instead of looking like a blank task.
 		if completeErr := s.execRepo.Complete(finalizeCtx, exec.ID, models.ExecFailed, output, reason, tokensUsed, durationMs); completeErr != nil {
@@ -1909,49 +1956,26 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		applog.Infof("[agent-svc] ExecuteTaskWithAgent error completing execution: %v", completeErr)
 	} else {
 		completedExecution = true
-		// Closing the execution first makes steering admission and recovery
-		// ordered so input accepted before the terminal
-		// boundary is queued for the next turn; input after it is rejected.
-		s.requeuePendingTaskSteeringForExecution(finalizeCtx, exec.ID)
 	}
 	RecordUsageFromResult(finalizeCtx, s.usageRepo, UsageCapture{ProjectID: task.ProjectID, TaskID: task.ID, ExecutionID: exec.ID, TurnID: exec.ID, Operation: string(llmcontracts.OperationTask), Status: string(models.ExecCompleted), LatencyMs: durationMs, OccurredAt: time.Now().UTC()}, agent, result)
 
-	// Capture git diff of changes made during execution. Only a worktree
-	// successfully established for this execution may use target-relative review
-	// capture; persisted task metadata can refer to stale historical lineage.
-	var finalizedTaskOutput WorktreeTaskOutputFinalizationResult
-	if workDir != "" {
-		if managedWorktree {
-			finalizedTaskOutput = s.captureWorktreeDiffAfterExecution(finalizeCtx, exec, &task, repoDir, output, agent)
-			if finalizedTaskOutput.DiffOutput != "" {
-				exec.DiffOutput = finalizedTaskOutput.DiffOutput
-			}
-		} else if diffOutput := s.CaptureGitDiff(workDir); diffOutput != "" {
-			if diffErr := s.execRepo.UpdateDiffOutput(finalizeCtx, exec.ID, diffOutput); diffErr != nil {
-				applog.Infof("[agent-svc] ExecuteTaskWithAgent error saving diff output: %v", diffErr)
-			} else {
-				exec.DiffOutput = diffOutput
-				applog.Infof("[agent-svc] ExecuteTaskWithAgent captured diff output for exec=%s (%d bytes)", exec.ID, len(diffOutput))
-				PublishDiffSnapshotIfChanged(finalizeCtx, nil, s.fileChangeBroadcaster, &DiffSnapshotState{}, task.ID, exec.ID, diffOutput, true)
-			}
-		}
-	}
-
-	// Merge and update worktree status only for the managed worktree established
-	// for this execution, reusing the commit/diff finalization result instead of
-	// rebuilding and attempting a second task-output commit.
-	if managedWorktree && s.worktreeSvc != nil && repoDir != "" {
-		s.worktreeSvc.HandlePostExecutionWithFinalizedTaskOutput(finalizeCtx, &task, exec, repoDir, finalizedTaskOutput)
-	}
-	// Keep the task non-terminal until all managed-worktree commit, diff, merge,
-	// and cleanup writers have left the shared repository mutation boundary.
+	// Persist completion before automatic cleanup clears the Git recovery checkpoint.
 	// Card/manual actions gate on this status and cannot enter finalization early.
-	if statusErr := s.taskRepo.UpdateStatus(finalizeCtx, task.ID, models.StatusCompleted); statusErr != nil {
+	var statusErr error
+	// Completion reads the current Git settings in the status transaction.
+	if managedWorktree && completedExecution && finalizedTaskOutput.CommitError == nil {
+		statusErr = s.taskRepo.CompleteManagedGitRun(finalizeCtx, task.ID, exec.ID)
+	} else {
+		statusErr = s.taskRepo.UpdateStatus(finalizeCtx, task.ID, models.StatusCompleted)
+	}
+	if statusErr != nil {
 		applog.Infof("[agent-svc] ExecuteTaskWithAgent error updating task status to completed: %v", statusErr)
 	} else if managedWorktree && s.worktreeSvc != nil {
 		// An achieved goal may have arrived while finalization held the repository
 		// lease or while the task was intentionally still non-terminal.
-		s.worktreeSvc.ReconcileGoalAutoMerge(finalizeCtx, task.ID)
+		if completedExecution && finalizedTaskOutput.CommitError == nil {
+			s.worktreeSvc.ReconcilePendingGit(finalizeCtx, task.ID)
+		}
 	}
 	if completedExecution {
 		s.publishExecutionTerminal(exec.ID, models.ExecCompleted, "")
@@ -2056,8 +2080,8 @@ func (s *LLMService) publishTaskThreadInputQueuedEvents(inputs []models.ThreadIn
 	}
 }
 
-func (s *LLMService) commitPreparedTaskSteering(ctx context.Context, execID string, inputs []models.ThreadInput) error {
-	if s.threadInputRepo == nil || len(inputs) == 0 {
+func (s *LLMService) finishWorkerSteering(ctx context.Context, execID string, inputs []models.ThreadInput) error {
+	if s.threadInputRepo == nil {
 		return nil
 	}
 	for _, input := range inputs {
@@ -2065,6 +2089,13 @@ func (s *LLMService) commitPreparedTaskSteering(ctx context.Context, execID stri
 			return err
 		}
 	}
+	// Workers have no further model turn. Queue undelivered input and close
+	// steering before Git runs, even if publication subsequently fails.
+	queued, err := s.threadInputRepo.CloseWorkerSteering(context.WithoutCancel(ctx), execID)
+	if err != nil {
+		return err
+	}
+	s.publishTaskThreadInputQueuedEvents(queued)
 	return nil
 }
 

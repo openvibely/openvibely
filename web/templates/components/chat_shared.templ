@@ -566,6 +566,12 @@ templ ChatBubbleStreaming(role, execID, messagesContainerID, pausePollingTargetI
 							}
 							if (!force && renderScheduled) return;
 							var runRender = function() {
+								// Delayed frames can outlive navigation. Do not rebind the shared
+								// scroll tracker or render output into the removed transcript.
+								if (container.isConnected === false) {
+									renderScheduled = false;
+									return;
+								}
 							var sourceLength = textBuffer.length;
 							var renderText = textBuffer;
 							if (Object.prototype.hasOwnProperty.call(container, '_authoritativeTerminalContent')) {
@@ -933,11 +939,11 @@ templ ChatBubbleStreamingResume(role, partialContent, execID, messagesContainerI
 // after each authoritative transcript morph.
 templ ChatStreamingResumeInitScript() {
 	<script type="text/javascript">
-		window._initThreadStreaming = function() {
-			var containers = document.querySelectorAll('[data-streaming-resume="true"]');
+		window._initThreadStreaming = function(root) {
+			var containers = (root || document).querySelectorAll('[data-streaming-resume="true"]');
 			containers.forEach(function(container) {
 				// Skip if already connected
-				if (container._sseConnected) return;
+				if (container._sseConnected || container.closest('[data-task-pane-slot][hidden]')) return;
 				container._sseConnected = true;
 
 					var execId = container.getAttribute('data-exec-id');
@@ -1083,6 +1089,12 @@ templ ChatStreamingResumeInitScript() {
 					}
 					if (!force && renderScheduled) return;
 						var runRender = function() {
+								// Delayed frames can outlive navigation. Do not rebind the shared
+								// scroll tracker or render output into the removed transcript.
+								if (container.isConnected === false) {
+									renderScheduled = false;
+									return;
+								}
 							var sourceLength = cumulativeContent.length;
 							var renderText = cumulativeContent;
 							if (Object.prototype.hasOwnProperty.call(container, '_authoritativeTerminalContent')) {
@@ -1556,7 +1568,16 @@ templ ChatFollowupResponse(message, execID, messagesContainerID, pausePollingTar
 		} else {
 			@ChatBubble("User", message, executionAuthorName(execution))
 		}
-		@ChatBubbleStreaming("Assistant", execID, messagesContainerID, pausePollingTargetID, isThread)
+		if isThread {
+			// A parked task pane releases its listener. Use the same resumable
+			// bubble as a reopened task so it can replay output on return.
+			@ChatBubbleStreamingResume("Assistant", "", execID, messagesContainerID, pausePollingTargetID)
+			<script>
+				window._initThreadStreaming(document.currentScript.parentElement);
+			</script>
+		} else {
+			@ChatBubbleStreaming("Assistant", execID, messagesContainerID, pausePollingTargetID, isThread)
+		}
 	</div>
 }
 

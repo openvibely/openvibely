@@ -1383,11 +1383,12 @@ func scheduleLabel(s *models.Schedule) string {
 
 func openUpcomingTaskDialog(taskID string) templ.ComponentScript {
 	return templ.ComponentScript{
-		Name: `__templ_openUpcomingTaskDialog_f27c`,
-		Function: `function __templ_openUpcomingTaskDialog_f27c(taskID){window.openVibelyNavigate('/tasks/' + taskID + '?tab=details', '/tasks/' + taskID)
+		Name: `__templ_openUpcomingTaskDialog_6a2f`,
+		Function: `function __templ_openUpcomingTaskDialog_6a2f(taskID){if (window.openVibelyTaskTabs?.openTaskLink?.('/tasks/' + taskID + '?tab=details')) return;
+	window.openVibelyNavigate('/tasks/' + taskID + '?tab=details', '/tasks/' + taskID)
 }`,
-		Call:       templ.SafeScript(`__templ_openUpcomingTaskDialog_f27c`, taskID),
-		CallInline: templ.SafeScriptInline(`__templ_openUpcomingTaskDialog_f27c`, taskID),
+		Call:       templ.SafeScript(`__templ_openUpcomingTaskDialog_6a2f`, taskID),
+		CallInline: templ.SafeScriptInline(`__templ_openUpcomingTaskDialog_6a2f`, taskID),
 	}
 }
 

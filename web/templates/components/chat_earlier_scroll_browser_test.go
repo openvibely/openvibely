@@ -193,7 +193,11 @@ func TestBrowserFunctional_EarlierKeysOnlyPageFocusedTranscript(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "text/html")
 		fmt.Fprintf(w, `<!doctype html><body data-test-result="pending"><script src="%s"></script>%s<script>
-try {
+(async function() {
+ // Chrome can defer focusin until the headless window receives focus.
+ // Begin keyboard interaction only after that prerequisite is satisfied.
+ if (!document.hasFocus()) await new Promise(resolve => window.addEventListener('focus', resolve, {once:true}));
+ try {
  const loads = [];
  const key = (target, key) => target.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles:true}));
  for (const id of ['left','right','inactive']) {
@@ -218,6 +222,7 @@ try {
  if (loads.join() !== 'right,left') throw Error('left selected, loaded '+loads);
  document.body.dataset.testResult='pass';
 } catch (error) { document.body.dataset.testResult='fail'; document.body.dataset.testError=error.stack || String(error); }
+})();
 </script>`, static.URL("task-workspaces.js"), script.String())
 	}))
 	defer server.Close()

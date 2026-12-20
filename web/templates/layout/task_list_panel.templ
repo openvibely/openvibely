@@ -304,6 +304,9 @@ templ TaskListPanel(currentProjectID string) {
                 });
             }
             function hasWorkspaceDraft(workspace) {
+                // An empty Chat binds its composer to a destination input outside the form.
+                // Keep both mounted so returning from Settings cannot restart the loading screen.
+                if (workspace?.querySelector('#shared-chat-root')) return true;
                 // New Task owns unsent properties outside the composer as well as files.
                 if (workspace?.querySelector('#task-detail-content[data-task-id=""] [data-new-task-transcript]')) return true;
                 // Keep the draft on its original diff line until the reviewer saves or cancels.
@@ -337,10 +340,23 @@ templ TaskListPanel(currentProjectID string) {
             function reloadWorkspace(url, push) {
                 if (settingsRequest && settingsRequest.readyState !== 4) settingsRequest.abort();
                 settingsRequest = null;
-                var sameWorkspace = savedWorkspaceURL === new URL(url, location.href).href;
-                if (sameWorkspace && hasWorkspaceDraft(retainedWorkspace)) {
-                    if (push) commitURL(url);
-                    return revealWorkspace(retainedWorkspace);
+                var destination = new URL(url, location.href);
+                var sameWorkspace = savedWorkspaceURL === destination.href;
+                if (sameWorkspace && retainedWorkspace) {
+                    var draft = hasWorkspaceDraft(retainedWorkspace);
+                    // Closing the last task in Settings leaves its host behind, but Back now targets a project page.
+                    var task = /^\/tasks\/[^/]+$/.test(destination.pathname);
+                    var panes = (task || destination.searchParams.has('workspace_tab')) && retainedWorkspace.querySelector('[data-workspace-tab-host]');
+                    var thread = destination.pathname === '/chat' ? retainedWorkspace.querySelector('#chat-page-root') :
+                        task && !retainedWorkspace.querySelector('#tab-chat.hidden') && retainedWorkspace.querySelector('#task-thread-view');
+                    if (draft || panes || thread) {
+                        if (push) commitURL(url);
+                        revealWorkspace(retainedWorkspace);
+                        if (draft) return true;
+                        if (panes) window.openVibelyTaskTabs.refreshVisible();
+                        else window.openVibelyNavigate(url, 'false', undefined, false, {refreshVisibleThread:true}).catch(function() {});
+                        return true;
+                    }
                 }
                 var source = document.createElement('a');
                 source.hidden = true;
@@ -400,6 +416,11 @@ templ TaskListPanel(currentProjectID string) {
                 if (!localTask) return false;
                 if (settingsRequest && settingsRequest.readyState !== 4) settingsRequest.abort();
                 if (push) commitURL(next.href);
+                // A sidebar visit can restore Changes without a tab in the address bar.
+                const saved = !push && history.state?.sidebarTask;
+                if (saved?.view && next.pathname === '/tasks/' + encodeURIComponent(saved.task_id) && !next.searchParams.has('tab')) {
+                    next.searchParams.set('tab', saved.view);
+                }
                 taskView.show(next);
                 if (window.syncAppearanceSettings) window.syncAppearanceSettings();
                 if (window.syncOpenVibelyPageTitle) window.syncOpenVibelyPageTitle(document.getElementById('main-content'));
@@ -838,19 +859,37 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
 				});
                 layoutTaskPreviews();
 			}
-			function focusedTaskID() {
+			function focusedTaskID(state = window.openVibelyTaskTabs?.snapshot()) {
                 var selectionURL = window.openVibelyNavigationSelectionURL?.();
-                var tabs = window.openVibelyTaskTabs;
-                var state = tabs && tabs.snapshot();
                 var tab = state && state.tabs.find(function(tab) { return tab.id === state.selected; });
                 if (!selectionURL && tab && tab.tasks) return tab.focused_task_id || tab.tasks[0].task_id;
                 var url = new URL(selectionURL || (window.openVibelyDisplayedURL ? window.openVibelyDisplayedURL() : location.href), location.href);
                 var match = url.pathname.match(/^\/tasks\/([^/]+)$/);
                 return match ? match[1] : '';
             }
+            const splitPartners = new Map();
+            function syncSplitHover(row) {
+                groups.querySelector('[data-split-hover]')?.removeAttribute('data-split-hover');
+                const partner = splitPartners.get(row?.dataset.taskListRow);
+                if (partner) groups.querySelector('[data-task-list-row="' + CSS.escape(partner) + '"]')?.setAttribute('data-split-hover', '');
+            }
             function syncActiveRow() {
-                var id = focusedTaskID();
+                const state = window.openVibelyTaskTabs?.snapshot();
+                const id = focusedTaskID(state);
+                let partner;
+                splitPartners.clear();
+                for (const tab of state?.tabs || []) {
+                    if (tab.kind !== 'split') continue;
+                    const [left, right] = tab.tasks;
+                    if (left.project_id !== right.project_id) continue;
+                    splitPartners.set(left.task_id, right.task_id);
+                    splitPartners.set(right.task_id, left.task_id);
+                    if (tab.id === state.selected) partner = splitPartners.get(id);
+                }
+                syncSplitHover(groups.querySelector('[data-task-list-row]:hover'));
+                // Only the focused row is current for keyboard navigation.
 				groups.querySelectorAll('[data-task-list-row]').forEach(function(row) {
+					row.toggleAttribute('data-split-selected', row.dataset.taskListRow === partner);
 					if (row.getAttribute('data-task-list-row') === id) row.setAttribute('aria-current', 'page');
 					else row.removeAttribute('aria-current');
 				});
@@ -886,14 +925,11 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 if (next < 0 || next >= rows.length) return;
                 var builder = document.querySelector('[data-automation-yaml-builder]');
                 if (builder && builder.hasUnsavedAutomationChanges && builder.hasUnsavedAutomationChanges() &&
-                    !window.confirm('Discard unsaved automation changes and leave this page?')) return;
+                    !await window.openVibelyConfirm('Discard unsaved automation changes and leave this page?')) return;
                 var generation = window.openVibelyNavigationGeneration();
                 try {
                     var tabs = window.openVibelyTaskTabs;
-                    var state = tabs && tabs.snapshot();
-                    var taskID = rows[next].dataset.taskListRow;
-                    var owner = state && state.tabs.find(function(tab) { return tab.tasks && tab.tasks.some(function(task) { return task.task_id === taskID; }); });
-                    var navigation = owner ? tabs.activate(owner.id, taskID) : window.openVibelyNavigate(rows[next].href, null, null, false, {taskStep:true});
+                    var navigation = tabs?.openSidebar?.(rows[next]) || window.openVibelyNavigate(rows[next].href);
                     // The shared owner includes clicks and history navigation, so
                     // their cancellations cannot report a stale keyboard error.
                     generation = window.openVibelyNavigationGeneration();
@@ -1101,15 +1137,16 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 else showHoverCard(hoverRow);
             });
 			groups.addEventListener('mouseover', function(e) {
+                var row = e.target.closest('[data-task-list-row]');
+                syncSplitHover(row);
                 if (window.isDragging) { hideHoverCard(); return; }
-				var row = e.target.closest('[data-task-list-row]');
 				if (row === hoverRow) return;
 				clearTimeout(hoverTimer);
 				hoverRow = row;
 				if (!row) { hoverCard.hidden = true; return; }
 				hoverTimer = setTimeout(function() { if (hoverRow === row && row.isConnected) showHoverCard(row); }, hoverCard.hidden ? 450 : 60);
 			});
-			groups.addEventListener('mouseleave', hideHoverCard);
+			groups.addEventListener('mouseleave', function() { syncSplitHover(null); hideHoverCard(); });
 			groups.addEventListener('scroll', function(e) {
                 hideHoverCard();
                 if (e.target.matches('.task-list-rows')) {
@@ -1118,6 +1155,8 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                     browseScroll[taskListGroupKey(group)] = e.target.scrollTop;
                 }
             }, { passive: true, capture: true });
+			// Shared pane navigation intercepts clicks before they reach the list.
+			groups.addEventListener('pointerdown', hideHoverCard);
 			groups.addEventListener('click', hideHoverCard);
             groups.addEventListener('wheel', function(event) {
                 var control = event.target.closest('.task-list-group[data-browsing]:not([data-searching]) :is(.task-list-browse-controls, .task-list-scroll-rail)');
@@ -1325,7 +1364,7 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
             contextMenu.setAttribute('data-menu-dropdown', '');
             contextMenu.setAttribute('data-task-list-context-menu', '');
             contextMenu.setAttribute('data-kanban-menu-key', 'task-list-context');
-            contextMenu.innerHTML = '<button type="button" tabindex="-1" data-kanban-menu-trigger data-task-card-menu-trigger aria-label="Task actions" style="position:fixed;width:0;height:0;overflow:hidden;opacity:0"></button><ul tabindex="-1" aria-label="Task actions" data-menu-content data-kanban-menu-content class="ov-menu ov-menu-actions ov-menu-scroll dropdown-content menu w-52 max-w-[calc(100vw-2rem)]"></ul>';
+            contextMenu.innerHTML = '<button type="button" tabindex="-1" data-kanban-menu-trigger data-task-card-menu-trigger aria-label="Task actions" style="position:fixed;width:0;height:0;overflow:hidden;opacity:0"></button><ul tabindex="-1" style="outline:none" aria-label="Task actions" data-menu-content data-kanban-menu-content class="ov-menu ov-menu-actions ov-menu-scroll dropdown-content menu w-52 max-w-[calc(100vw-2rem)]"></ul>';
             document.body.appendChild(contextMenu);
             var contextRow = null;
             function taskContextMenuOpen() {
@@ -1361,7 +1400,7 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                     if (focused) edit.querySelector('a').focus({preventScroll:true});
                 }
             }
-            function openTaskContextMenu(row, x, y) {
+            function openTaskContextMenu(row, x, y, keyboard) {
                 var template = row.nextElementSibling;
                 if (!template || !template.matches('[data-task-list-menu]')) return;
                 closeTaskContextMenu(false);
@@ -1378,8 +1417,8 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 htmx.process(contextMenu);
                 var trigger = contextMenu.querySelector('[data-kanban-menu-trigger]');
                 handleDropdownToggle({currentTarget: trigger, stopPropagation: function() {}, preventDefault: function() {}});
-                var first = menu.querySelector('button:not(:disabled), a[href]');
-                contextMenu.__openVibelyPendingMenuFocus = first;
+                // A right-click should not preselect an action such as Cancel.
+                contextMenu.__openVibelyPendingMenuFocus = keyboard ? menu.querySelector('button:not(:disabled), a[href]') : menu;
             }
             groups.addEventListener('contextmenu', function(event) {
                 var row = event.target.closest('[data-task-list-row]');
@@ -1393,7 +1432,7 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 if (!row) return;
                 event.preventDefault();
                 var rect = row.getBoundingClientRect();
-                openTaskContextMenu(row, rect.left, rect.bottom);
+                openTaskContextMenu(row, rect.left, rect.bottom, true);
             });
             document.addEventListener('keydown', function(event) {
                 if (!taskContextMenuOpen()) return;
@@ -1408,7 +1447,7 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                     event.preventDefault();
                     var index = items.indexOf(document.activeElement);
                     if (event.key === 'Home') index = 0;
-                    else if (event.key === 'End') index = items.length - 1;
+                    else if (event.key === 'End' || (index < 0 && event.key === 'ArrowUp')) index = items.length - 1;
                     else index = (index + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length;
                     items[index].focus({preventScroll: true});
                 }

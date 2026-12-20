@@ -41,7 +41,8 @@ func TestBrowserFunctional_ConversationUploadsAfterSettings(t *testing.T) {
 		}
 		if r.Header.Get("HX-Request") == "true" {
 			if r.URL.Path != "/agents" && failReturn.Swap(false) {
-				http.Error(w, "Unavailable", http.StatusServiceUnavailable)
+				// A 5xx keeps the restored composer visible. A 429 shows the retry screen.
+				http.Error(w, "Too Many Requests", http.StatusTooManyRequests)
 				return
 			}
 			if err := content.Render(r.Context(), w); err != nil {

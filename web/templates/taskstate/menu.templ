@@ -61,8 +61,12 @@ templ MergePlaceholder(task models.Task, projectID string) {
 		role="status"
 		aria-live="polite"
 	>
-		<span data-task-card-merge-options-label class="opacity-60">Merge options</span>
-		<span data-task-card-merge-options-loading-status class="hidden opacity-60"><span class="loading loading-spinner loading-xs" aria-hidden="true"></span> Loading Git actions...</span>
+		for _, label := range []string{"Local merge", "GitHub"} {
+			<button type="button" class="justify-between" disabled>
+				<span>{ label }</span>
+				<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>
+			</button>
+		}
 		<span data-task-card-merge-options-error class="hidden text-error">Could not load Git actions.</span>
 		<button type="button" data-task-card-merge-options-retry class="hidden text-error text-left">Retry</button>
 	</li>

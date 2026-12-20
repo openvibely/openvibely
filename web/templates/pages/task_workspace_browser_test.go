@@ -3,6 +3,7 @@ package pages
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"hash/fnv"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/openvibely/openvibely/web/templates/components"
+	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
 func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
@@ -42,7 +44,7 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		task := &models.Task{ID: "details-task", ProjectID: project.ID, Title: "Task", Prompt: "Original prompt", Status: models.StatusCompleted, Category: models.CategoryCompleted, Tag: models.TaskTag(tag.Load().(string)), Priority: int(priority.Load()), AutoMerge: autoMerge.Load()}
+		task := &models.Task{ID: "details-task", ProjectID: project.ID, Title: "Task", Prompt: "Original prompt", Status: models.StatusCompleted, Category: models.CategoryCompleted, Tag: models.TaskTag(tag.Load().(string)), Priority: int(priority.Load()), AutoMerge: autoMerge.Load(), MergeTargetBranch: "release", WorktreeBranch: "task/example"}
 		var component templ.Component
 		switch r.URL.Path {
 		case "/events/ws":
@@ -83,6 +85,11 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 				return
 			}
 			component = components.BreadcrumbSelectorResults("Task", "", []models.BreadcrumbSelectorItem{{ID: "t1", Name: "Tab expansion"}}, false, false, project.ID)
+		case "/api/tasks/git-branches":
+			fmt.Fprint(w, `["task/example","release"]`)
+			return
+		case "/tasks/details-task/worktree":
+			component = WorktreeInfoPanel(task)
 		case "/tasks/details-task/detail-status":
 			component = TaskDetailMetrics(task, models.TaskExecutionMetrics{}, agents, "")
 		case "/tasks/details-task/details/property":
@@ -97,9 +104,12 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 			} else if r.FormValue("field") == "priority" {
 				priority.Store(4)
 				task.Priority = 4
-			} else if r.FormValue("field") == "auto_merge" {
-				autoMerge.Store(r.FormValue("value") == "true")
+			} else if r.FormValue("field") == "git_auto_action" {
+				autoMerge.Store(r.FormValue("value") == "merge")
 				task.AutoMerge = autoMerge.Load()
+				component = TaskAutoMergePanel(task)
+			} else if r.FormValue("field") == "merge_target_branch" {
+				task.MergeTargetBranch = r.FormValue("value")
 				component = TaskAutoMergePanel(task)
 			} else if r.FormValue("field") == "prompt" {
 				task.Prompt = strings.TrimSpace(r.FormValue("value"))
@@ -299,11 +309,11 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		b.waitFor("details keyboard navigation retained", `document.activeElement.id`, "inspector-tab-details")
 		b.click("#task-panel-divider")
 		b.waitFor("thin tab baseline and stronger selected underline", `(function(){var row=document.querySelector('#task-details-panel [role="tablist"]'),active=getComputedStyle(row.querySelector('[aria-selected="true"]')),inactive=getComputedStyle(row.querySelector('[aria-selected="false"]'));return String(getComputedStyle(row).boxShadow.includes('0px -1px') && active.borderBottomWidth==='2px' && active.borderBottomColor===active.color && inactive.borderBottomColor==='rgba(0, 0, 0, 0)')})()`, "true")
-		b.waitFor("muted resize hover line", `getComputedStyle(document.getElementById('task-panel-divider'),'::after').opacity`, "0.45")
+		b.waitFor("muted resize hover line", `getComputedStyle(document.getElementById('task-panel-divider'),'::after').opacity`, "0.18")
 		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 10, "y": 10}, nil)
 		b.waitFor("resize line fades after leaving", `getComputedStyle(document.getElementById('task-panel-divider'),'::after').opacity`, "0")
 		b.evaluate(`document.getElementById('task-panel-divider').dispatchEvent(new PointerEvent('pointerdown',{button:0,pointerId:1})); 'drag'`)
-		b.waitFor("resize line persists during drag", `getComputedStyle(document.getElementById('task-panel-divider'),'::after').opacity`, "0.45")
+		b.waitFor("resize line persists during drag", `getComputedStyle(document.getElementById('task-panel-divider'),'::after').opacity`, "0.18")
 		b.evaluate(`document.getElementById('task-panel-divider').dispatchEvent(new PointerEvent('pointercancel')); 'cancel'`)
 		b.waitFor("resize line clears on cancel", `getComputedStyle(document.getElementById('task-panel-divider'),'::after').opacity`, "0")
 
@@ -314,8 +324,8 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		b.evaluate(`window.gutterNavigationSettled=false; window.openVibelyNavigate('/tasks/details-task?tab=details').then(function(){window.gutterNavigationSettled=true}); 'started'`)
 		b.waitFor("in-app task navigation settled", `String(window.gutterNavigationSettled)`, "true")
 		b.waitFor("saved details ready", `String(Boolean(document.querySelector('#task-detail-content[data-task-id="details-task"]') && document.querySelector('#task-thread-form textarea')))`, "true")
-		assertFooter := func() {
-			b.waitFor("actions inset from panel bottom and left", `(function(){var panel=document.getElementById('task-details-panel').getBoundingClientRect(),actions=document.getElementById('task-detail-actions'),first=actions.firstElementChild.getBoundingClientRect();return String(Math.abs(panel.bottom-first.bottom-12)<1 && Math.abs(first.left-panel.left-25)<1 && !document.getElementById('task-detail-view').contains(actions))})()`, "true")
+		assertHeaderActions := func() {
+			b.waitFor("inline header actions present and aligned", `(function(){var view=document.getElementById('task-detail-view'),run=document.querySelector('#task-detail-actions [data-run-url]'),del=view.querySelector('[aria-label="Delete task"]');return String(Boolean(run && del && view.contains(run) && view.contains(del) && Math.abs(run.getBoundingClientRect().right-del.getBoundingClientRect().right)<1))})()`, "true")
 		}
 		assertTabGutters()
 		liveSavedTask.Store(true)
@@ -323,36 +333,107 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		b.reload()
 		b.waitFor("saved details after reload", `String(!window.beforeGutterReload && Boolean(document.querySelector('#task-detail-content[data-task-id="details-task"]') && document.querySelector('#task-thread-form textarea')))`, "true")
 		assertTabGutters()
-		assertFooter()
+		assertHeaderActions()
 		result := b.evaluateAwait(`(async()=>{
  const originalFetch=window.fetch,originalToast=window.showToast;const toasts=[];
  window.fetch=async()=>new Response(JSON.stringify({message:'Editor access required'}),{status:403,headers:{'X-OpenVibely-Permission-Denied':'true'}});window.showToast=m=>toasts.push(m);
- const toggle=document.querySelector('#task-auto-merge-panel input[name="auto_merge"]'),checked=toggle.checked;toggle.click();
- for(let i=0;i<100&&toggle.disabled;i++)await new Promise(r=>setTimeout(r,10));
- if(toggle.checked!==checked||document.querySelector('[data-auto-merge-error]').textContent)return 'toggle changed';
+ const row=document.querySelector('[data-detail-property="git_auto_action"]'),value=row.dataset.value;row.click();
+ const option=document.querySelector('[data-options="git_auto_action"] [data-value="merge"]');option.click();
+ if(row.dataset.value!=='merge'||option.disabled||document.querySelector('#task-property-picker').matches(':popover-open'))return 'selection was not immediate';
+ for(let i=0;i<150&&row.dataset.value!==value;i++)await new Promise(r=>setTimeout(r,10));
+ if(row.dataset.value!==value)return 'action changed';
+ document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
  document.querySelector('[data-detail-editor="prompt"]').click();const dialog=document.getElementById('task-detail-text-editor');dialog.querySelector('textarea').value='Keep draft';dialog.querySelector('[type="submit"]').click();
  for(let i=0;i<100&&dialog.querySelector('[type="submit"]').disabled;i++)await new Promise(r=>setTimeout(r,10));
  const ok=toasts.length===2&&toasts.every(m=>m==='Editor access required')&&dialog.open&&dialog.querySelector('textarea').value==='Keep draft'&&!dialog.querySelector('[data-editor-error]').textContent;
- dialog.close();window.fetch=originalFetch;window.showToast=originalToast;return ok?'ok':'editor changed';})()`)
+ dialog.close();window.fetch=originalFetch;window.showToast=originalToast;return ok?'ok':JSON.stringify({toasts,open:dialog.open,draft:dialog.querySelector('textarea').value});})()`)
 		if result != "ok" {
 			t.Fatal(result)
 		}
-		b.click(`#task-auto-merge-panel input[name="auto_merge"]`)
-		b.waitFor("auto merge saved and directly visible", `String(document.querySelector('#task-auto-merge-panel').tagName === 'SECTION' && document.querySelector('#task-auto-merge-panel input[name="auto_merge"]').hasAttribute("checked") && !document.querySelector('#task-auto-merge-panel input').disabled)`, "true")
-		if !autoMerge.Load() {
-			t.Fatal("auto merge switch was not saved")
+		for _, action := range []string{"merge", "off"} {
+			b.evaluate(`document.querySelector('[data-detail-property="git_auto_action"]').click();document.querySelector('[data-options="git_auto_action"] [data-value="` + action + `"]').click();'select'`)
+			b.waitFor("git action saved", `document.querySelector('[data-detail-property="git_auto_action"]').dataset.value`, action)
+			if action == "off" {
+				b.waitFor("target request held", `typeof window.releaseTarget`, "function")
+				b.evaluate(`for(const edit of window.ovTaskPropertyEdits.values())edit.flush?.();'flush'`)
+				if got := b.evaluate(`window.gitWrites.join(',')`); got != "merge_target_branch" {
+					t.Fatalf("Auto saved before Target completed: %s", got)
+				}
+				b.evaluate(`window.releaseTarget();'released'`)
+			}
+			for deadline := time.Now().Add(3 * time.Second); autoMerge.Load() != (action == "merge") && time.Now().Before(deadline); {
+				time.Sleep(10 * time.Millisecond)
+			}
+			if autoMerge.Load() != (action == "merge") {
+				t.Fatal("Git action was not saved")
+			}
+			if action == "merge" {
+				b.evaluate(`window.originalBranchFetch=window.fetch; window.branchSaves=0;
+window.fetch=(url,...args)=>{
+ if(String(url).includes('/api/tasks/git-branches?')) return new Promise(resolve=>window.loadBranches=()=>resolve(window.originalBranchFetch(url,...args)));
+ if(String(url).includes('/details/property')) window.branchSaves++;
+ return window.originalBranchFetch(url,...args);
+};
+document.querySelector('[data-detail-property="merge_target_branch"]').click();'open'`)
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter"}, nil)
+				if saves := b.evaluate(`String(window.branchSaves)`); saves != "0" {
+					t.Fatalf("Enter submitted %s updates before branches loaded", saves)
+				}
+				b.evaluate(`window.fetch=window.originalBranchFetch; window.loadBranches(); 'loaded'`)
+				b.waitFor("exclude task branch", `Array.from(document.querySelectorAll('[data-options="merge_target_branch"] button'), item=>item.dataset.value).join(',')`, ",release")
+				b.waitFor("saved branch highlighted with search focused", `document.activeElement.tagName + ':' + Array.from(document.querySelectorAll('[data-options="merge_target_branch"] button[data-active]'), item=>item.dataset.value).join(',')`, "INPUT:release")
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter"}, nil)
+				b.waitFor("Enter preserves saved branch", `document.activeElement.dataset.detailProperty + ':' + document.activeElement.dataset.value`, "merge_target_branch:release")
+				b.evaluate(`document.activeElement.click(); document.activeElement.value='default'; document.activeElement.dispatchEvent(new Event('input')); 'search'`)
+				b.waitFor("branch load preserves search and filters saved branch", `document.activeElement.value + ':' + document.querySelector('[data-options="merge_target_branch"] [data-value="release"]')?.hidden`, "default:true")
+				b.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));'close'`)
+				b.evaluate(`window.fetch=(url,...args)=>{
+ if(String(url).includes('/api/tasks/git-branches?')) return Promise.resolve(new Response(null,{status:503}));
+ if(String(url).includes('/details/property')) window.branchSaves++;
+ return window.originalBranchFetch(url,...args);
+};
+document.querySelector('[data-detail-property="merge_target_branch"]').click();'open'`)
+				b.waitFor("branch load failure shown", `document.querySelector('#task-property-picker [data-property-error]').textContent`, "Could not load local branches.")
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter"}, nil)
+				if saves := b.evaluate(`String(window.branchSaves)`); saves != "0" {
+					t.Fatalf("Enter submitted %s updates after branch loading failed", saves)
+				}
+				b.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+window.fetch=async()=>new Response(JSON.stringify(['main']));
+document.querySelector('[data-detail-property="merge_target_branch"]').click();'open'`)
+				b.waitFor("missing branch error toast", `String(Array.from(document.querySelectorAll('#toast-container .alert-error')).some(el=>el.textContent.includes('Saved branch “release” no longer exists.')))`, "true")
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter"}, nil)
+				b.waitFor("missing branch stays unselected", `String(!document.querySelector('#task-property-picker [data-active]') && document.querySelector('[data-detail-property="merge_target_branch"]').dataset.value==='release' && document.activeElement.matches('#task-property-picker input'))`, "true")
+				b.evaluate(`window.fetch=window.originalBranchFetch;'restored'`)
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "ArrowDown"}, nil)
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter"}, nil)
+				b.waitFor("explicit Default branch selection still works", `document.activeElement.dataset.detailProperty + ':' + document.activeElement.dataset.value`, "merge_target_branch:")
+				b.click(`[data-detail-property="merge_target_branch"]`)
+				b.waitFor("release available", `String(!!document.querySelector('[data-options="merge_target_branch"] [data-value="release"]'))`, "true")
+				b.evaluate(`window.gitWrites=[];
+window.fetch=async(url,options)=>{
+ if(String(url).includes('/details/property')){
+  const field=options.body.get('field');window.gitWrites.push(field);
+  if(field==='merge_target_branch')await new Promise(resolve=>window.releaseTarget=resolve);
+ }
+ return window.originalBranchFetch(url,options);
+};'hold target'`)
+				b.click(`[data-options="merge_target_branch"] [data-value="release"]`)
+			} else {
+				b.waitFor("Auto saved after Target", `window.gitWrites.join(',')`, "merge_target_branch,git_auto_action")
+				b.evaluate(`window.fetch=window.originalBranchFetch;'restored'`)
+				b.waitFor("Auto Off retains worktree target", `String(!window.ovTaskPropertyEdits.size && document.querySelector('[data-detail-property="merge_target_branch"]').dataset.value==='release')`, "true")
+			}
 		}
-		b.click(`#task-auto-merge-panel input[name="auto_merge"]`)
-		b.waitFor("auto merge disabled", `String(!document.querySelector('#task-auto-merge-panel input[name="auto_merge"]').hasAttribute("checked") && !document.querySelector('#task-auto-merge-panel input').disabled)`, "true")
 
 		for _, width := range []int{340, 420, 720} {
 			b.evaluate(fmt.Sprintf(`document.getElementById('task-detail-content').style.setProperty('--side-panel-width','%dpx'); document.querySelector('#task-detail-view [data-property-label]').textContent='long-model-name-'.repeat(30); 'sized'`, width))
 
-			b.waitFor("Details fits horizontally", `(function(){return String(['task-details-panel','task-inspector-body','tab-details','task-detail-view'].every(function(id){var el=document.getElementById(id);return el.scrollWidth<=el.clientWidth}) && Array.from(document.querySelectorAll('#task-detail-view .task-property-row')).every(function(row){var r=row.getBoundingClientRect(),v=document.getElementById('task-detail-view').getBoundingClientRect();return r.left>=v.left && r.right<=v.right}))})()`, "true")
+			b.waitFor("Details fits horizontally", `(function(){return String(['task-details-panel','task-inspector-body','tab-details','task-detail-view'].every(function(id){var el=document.getElementById(id);return el.scrollWidth<=el.clientWidth}) && Array.from(document.querySelectorAll('#task-detail-view .task-property-row')).every(function(row){if(row.closest('[hidden]'))return true;var r=row.getBoundingClientRect(),v=document.getElementById('task-detail-view').getBoundingClientRect();return r.left>=v.left && r.right<=v.right}))})()`, "true")
 		}
 		b.evaluate(`var content=document.getElementById('task-detail-view'),filler=document.createElement('div'); filler.style.height='2000px'; content.appendChild(filler); content.scrollTop=content.scrollHeight; 'scrolled'`)
-		assertFooter()
 		b.evaluate(`var content=document.getElementById('task-detail-view'); content.lastElementChild.remove(); content.scrollTop=0; 'restored'`)
+		assertHeaderActions()
 		b.waitFor("legacy Edit removed", `String(!document.querySelector('[data-task-detail-edit]'))`, "true")
 		b.evaluate(`window.retainedThread=document.getElementById('task-thread-form'); 'saved'`)
 		b.click(`[data-detail-property="priority"]`)
@@ -366,15 +447,17 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		b.click(`[data-custom-tag]`)
 		b.waitFor("saved custom tag", `document.querySelector('[data-detail-property="tag"]').dataset.value`, "Docs/Security")
 		b.waitFor("custom tag uses primary badge", `document.querySelector('[data-tag-badge].badge-primary [data-property-label]').textContent`, "Docs/Security")
+		b.waitFor("first tag persisted", `String(window.ovTaskPropertyEdits.size===0)`, "true")
+		b.evaluate(`window.tagError='';window.savedToast=window.showToast;window.showToast=m=>window.tagError=m;'ready'`)
 		b.click(tagArrow)
 		setSearch(strings.Repeat("x", 65))
 		b.waitFor("new tag can be added after refresh", addVisible, "true")
 		b.waitFor("no divider below lone Add action", `getComputedStyle(document.querySelector('#task-property-picker .ov-menu-create-row')).borderBottomWidth`, "0px")
 
 		b.click(`[data-custom-tag]`)
-		b.waitFor("tag validation visible", `String(document.querySelector('#task-property-picker [data-property-error]').textContent.includes('64 characters'))`, "true")
-		setSearch("")
-		b.clickMenuBackdrop(`[data-detail-property="tag"]`)
+		b.waitFor("tag validation visible", `String(window.tagError.includes('64 characters'))`, "true")
+		b.waitFor("rejected tag restored", `document.querySelector('[data-detail-property="tag"]').dataset.value`, "Docs/Security")
+		b.evaluate(`window.showToast=window.savedToast;'ok'`)
 		b.evaluate(`const originalRemoveFetch = window.fetch;
 window.fetch = (url, ...args) => {
  if (!String(url).includes('/details/property')) return originalRemoveFetch(url, ...args);
@@ -523,6 +606,11 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 	var unexpected atomic.Int32
 	var sends atomic.Int32
 	server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/tasks/git-branches" {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `["main","release"]`)
+			return
+		}
 		if r.URL.Path == "/tasks/sidebar" {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -627,6 +715,33 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 		b.waitFor("new workspace navigation", `location.pathname+':'+String(Boolean(document.querySelector('#task-detail-content textarea[name="message"]')))`, "/tasks/new:true")
 		b.waitFor("no creation dialog", `String(document.querySelector('dialog[open]')===null)`, "true")
 		b.waitFor("initial composer settled", `String(!document.querySelector('.htmx-settling, .htmx-swapping, .htmx-request'))`, "true")
+		for _, choice := range []string{"merge", "create_pr", "off"} {
+			button := choice
+			if choice == "off" {
+				button = "create_pr"
+			}
+			b.click(`[data-quick-git="` + button + `"]`)
+			b.waitFor("composer and Git settings agree", `String(new FormData(document.querySelector('#task-thread-form')).get('git_auto_action')==='`+choice+`' && document.querySelector('[data-detail-property="git_auto_action"]').dataset.value==='`+choice+`' && [...document.querySelectorAll('[data-quick-git]')].every(el=>el.getAttribute('aria-pressed')===String(el.dataset.quickGit==='`+choice+`')))`, "true")
+		}
+		b.click(`[data-quick-git="create_pr"]`)
+		b.evaluate(`document.querySelector('[name="swarm_mode"]').click();document.querySelector('input[type=checkbox][name="swarm_merger_enabled"]').click();'unchecked'`)
+		b.waitFor("swarm without merger clears and disables automation", `String(new FormData(document.querySelector('#task-thread-form')).get('git_auto_action')==='off' && document.querySelector('[data-git-settings]').hidden && [...document.querySelectorAll('[data-quick-git],[data-detail-property="git_auto_action"]')].every(el=>el.disabled && el.dataset.ovTooltip==='Git automation requires the swarm Merger to be enabled.'))`, "true")
+		b.evaluate(`document.querySelector('input[type=checkbox][name="swarm_merger_enabled"]').click();'checked'`)
+		b.waitFor("restoring merger leaves automation off", `String([...document.querySelectorAll('[data-quick-git],[data-detail-property="git_auto_action"]')].every(el=>!el.disabled && !el.dataset.ovTooltip && el.getAttribute('aria-pressed')!=='true') && document.querySelector('[data-detail-property="git_auto_action"]').dataset.value==='off')`, "true")
+		b.evaluate(`document.querySelector('[name="swarm_mode"]').click();'regular'`)
+		b.click(`[data-quick-git="create_pr"]`)
+		for _, field := range []struct{ name, value string }{{"git_auto_trigger", "goal_achieved"}, {"merge_target_branch", "release"}} {
+			b.evaluate(`document.querySelector('[data-detail-property="` + field.name + `"]').click();'open'`)
+			option := `[data-options="` + field.name + `"] [data-value="` + field.value + `"]`
+			b.waitFor("Git option available", `String(!!document.querySelector('`+option+`')?.getClientRects().length)`, "true")
+			if field.name == "merge_target_branch" {
+				b.waitFor("only Default branch is highlighted", `Array.from(document.querySelectorAll('[data-options="merge_target_branch"] button[data-active]'), item => item.textContent).join(',')`, "Default branch")
+			}
+			b.evaluate(`document.querySelector('` + option + `').click();'choose'`)
+			b.waitFor("Git selection submitted", `new FormData(document.querySelector('#task-thread-form')).get('`+field.name+`')`, field.value)
+		}
+		b.click(`[data-quick-git="create_pr"]`)
+		b.waitFor("Auto Off clears draft target", `new FormData(document.querySelector('#task-thread-form')).get('merge_target_branch')`, "")
 		b.waitFor("restored draft shows the task badge", `document.querySelector('#task-thread-form .ov-mention-editor [data-task-mention="t1"]')?.textContent || ''`, "One")
 		b.waitFor("restored draft keeps the task reference", `document.getElementById('task-message-input').value`, "Review [One](ov://task/t1)")
 		b.evaluate(`var draftInput=document.getElementById('task-message-input'); draftInput.value=''; draftInput.dispatchEvent(new Event('input',{bubbles:true})); 'reset'`)
@@ -881,10 +996,11 @@ func TestBrowserFunctional_TaskWorkspacePanelAndDiff(t *testing.T) {
 			const panel = document.getElementById('task-details-panel');
 			const handle = document.getElementById('task-panel-divider');
 			const line = getComputedStyle(handle, '::after');
+			const halo = getComputedStyle(handle, '::before');
 			const border = getComputedStyle(panel, '::before');
 			return String(handle.getBoundingClientRect().top === document.getElementById('desktop-project-titlebar').getBoundingClientRect().bottom &&
-				handle.offsetHeight === panel.offsetHeight && line.width === '2px' && border.borderLeftWidth === '1px' &&
-				line.maskImage === border.maskImage && line.maskImage.includes('18%') && line.maskImage.includes('82%'));
+				handle.offsetHeight === panel.offsetHeight && line.width === '1px' && halo.width === '6px' && border.borderLeftWidth === '1px' &&
+				line.maskImage === border.maskImage && halo.maskImage === border.maskImage && line.maskImage.includes('18%') && line.maskImage.includes('82%'));
 		})()`, "true")
 		b.waitFor("task outer shell cannot rubber-band away from fixed inspector", `(function(){return String([document.documentElement,document.body,document.getElementById('main-content')].every(function(el){return getComputedStyle(el).overscrollBehaviorY==='none'}))})()`, "true")
 		b.waitFor("single toggle and no panel heading", `String(document.querySelector('#task-details-panel h2')===null && document.querySelector('#task-details-panel [aria-label="Collapse details panel"]')===null && document.querySelector('#task-details-opener line').getAttribute('x1')==='15')`, "true")
@@ -2015,9 +2131,9 @@ func TestBrowserFunctional_TaskInspectorDeferredTagDuringPrioritySave(t *testing
 		open()
 		events <- `{"type":"task_state","scope":"details-project","sequence":1,"snapshot":true,"tasks":{"details-task":{"project_id":"details-project","priority":2,"tag":"Bug","tag_value":"bug","title":"Task","category":"active","status":"running","status_label":"In Progress"}}}`
 		b.waitFor("remote tag received", `String(window.openVibelyTasks.tasks.get('details-task')?.tag)`, "Bug")
-		b.evaluate(save)
-		b.waitFor("save failed", `String(document.querySelector('#task-property-picker [data-property-error]').textContent.includes('save failed'))`, "true")
-		b.evaluate(`document.querySelector('#task-property-picker').hidePopover();'closed'`)
+		b.evaluate(`window.saveErrors=[];window.showToast=message=>saveErrors.push(message);` + save)
+		b.waitFor("save failed", `String(saveErrors.some(message=>message.includes('save failed')))`, "true")
+		b.waitFor("rejected priority restored", `document.querySelector('[data-detail-property="priority"]').dataset.value`, "2")
 		b.waitFor("deferred tag after failure", tag, "bug")
 		// The execution can finish before the priority acknowledgment arrives.
 		open()
@@ -2038,5 +2154,46 @@ func TestBrowserFunctional_TaskInspectorDeferredTagDuringPrioritySave(t *testing
 		b.waitFor("newer tag after success", tag, "feature")
 		b.waitFor("saved priority", `document.querySelector('[data-detail-property="priority"]').dataset.value`, "3")
 		b.waitFor("completion survives acknowledgment", `String(window.savedInspector===document.querySelector('#task-detail-metrics') && window.savedInspector.dataset.taskStatus==='completed' && window.savedInspector.querySelector('[data-time-value]').textContent==='42s' && !document.querySelector('#task-property-picker').matches(':popover-open'))`, "true")
+	})
+}
+
+func TestBrowserFunctional_TaskPanelHoverDivider(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	project := models.Project{ID: "divider-project", Name: "Divider"}
+	server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path != "/tasks/new" || r.URL.Query().Has("agent_options") {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		ctx := layout.WithDesktopMode(r.Context(), true)
+		if err := NewTask([]models.Project{project}, &project, nil, nil).Render(ctx, w); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/tasks/new?tab=details", "task-panel-divider", func(b *composerFocusCDP) {
+		b.waitFor("task panel ready", `String(document.readyState === 'complete' && document.getElementById('task-details-panel')?.offsetWidth > 0)`, "true")
+		for _, theme := range []string{"dark", "light"} {
+			b.evaluate(fmt.Sprintf(`window.applyOpenVibelyTheme(%q, false); 'ok'`, "openvibely-"+theme))
+			b.waitFor("theme applied", `document.documentElement.dataset.theme`, theme)
+			// Hover inside the panel, away from the resize handle.
+			var point struct{ X, Y float64 }
+			if err := json.Unmarshal([]byte(b.evaluate(`JSON.stringify((() => {
+				const r = document.getElementById('task-details-panel').getBoundingClientRect();
+				return {X:r.left+r.width/2, Y:r.top+r.height/2};
+			})())`)), &point); err != nil {
+				t.Fatal(err)
+			}
+			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": point.X, "y": point.Y}, nil)
+			b.waitFor("task panel hover reveals divider "+theme, `(() => {
+				const panel = document.getElementById('task-details-panel');
+				const line = getComputedStyle(panel, '::before');
+				return String(panel.matches(':hover') && line.borderLeftWidth === '1px' && line.borderLeftColor !== getComputedStyle(panel).backgroundColor);
+			})()`, "true")
+		}
 	})
 }

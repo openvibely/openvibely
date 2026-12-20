@@ -102,9 +102,9 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
  @media (min-width: 1024px) {
   html[data-openvibely-runtime="web"] { --project-titlebar-height: 54px; }
   [data-openvibely-runtime="web"] #desktop-project-titlebar { display: flex; }
-  [data-openvibely-runtime="web"] body > .drawer { height: calc(100% - 54px); }
-  [data-openvibely-runtime="web"] #sidebar { height: calc(100dvh - 54px); }
-  [data-openvibely-runtime="web"] .drawer-side { height: calc(100dvh - 54px); }
+  [data-openvibely-runtime="web"] body > .drawer { height: calc(100% - var(--project-titlebar-height)); }
+  [data-openvibely-runtime="web"] #sidebar { height: calc(100dvh - var(--project-titlebar-height)); }
+  [data-openvibely-runtime="web"] .drawer-side { height: calc(100dvh - var(--project-titlebar-height)); }
   [data-openvibely-runtime="web"] .sidebar-header { display: none; }
  }
 
@@ -238,6 +238,7 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
    var list = document.getElementById('desktop-project-tabs');
    var menu = document.getElementById('project-tab-menu');
    var projectTabShortcut = (bar.dataset.platform === 'darwin' || (bar.dataset.platform === 'web' && /Mac|iPhone|iPad/.test(navigator.platform))) ? '⌘⇧' : 'Ctrl+Shift+';
+   var tabTooltip = 'Next tab (' + projectTabShortcut + '→)\nPrevious tab (' + projectTabShortcut + '←)';
    if (typeof menu.showPopover !== 'function') menu.removeAttribute('popover');
    function hideMenu() {
     if (typeof menu.hidePopover === 'function') menu.hidePopover();
@@ -316,7 +317,7 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
    // A tab whose server is still connecting stays in ids, hidden until its project loads.
    var ids = Array.from(new Set((Array.isArray(recoveredTabs) ? recoveredTabs : JSON.parse(bar.dataset.pinnedProjects)).map(tabFor)));
    function shown() { return ids.filter(has); }
- var workspaceTabs = window.openVibelyInstallWorkspaceTabs({list:list, select:select, add:add, projects:function(){return ids.slice();}, project:function(){return tabFor(select.value);}, switchProject:switchProject, deferRender:function(){if (!drag) return false; pendingTabRender = true; return true;}});
+ var workspaceTabs = window.openVibelyInstallWorkspaceTabs({list:list, tabTooltip:tabTooltip, select:select, add:add, projects:function(){return ids.slice();}, project:function(){return tabFor(select.value);}, switchProject:switchProject, deferRender:function(){if (!drag) return false; pendingTabRender = true; return true;}});
  var closedActive = "";
  var pendingCloses = new Set();
    function saveTabs() {
@@ -341,7 +342,7 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
     if (!taskTab && active === closedActive && (projectPage || document.querySelector('#main-content #task-detail-content'))) closedActive = '';
     if (active && !ids.includes(active) && active !== closedActive) { ids.push(active); saveTabs(); render(); return; }
     list.querySelectorAll('[data-project-tab]').forEach(function(tab, index) {
-     tab.dataset.ovTooltip = 'Next project (' + projectTabShortcut + '→)\nPrevious project (' + projectTabShortcut + '←)';
+     tab.dataset.ovTooltip = tabTooltip;
      tab.setAttribute('aria-selected', String(tab.dataset.projectTab === active));
      tab.parentElement.dataset.selected = String(tab.dataset.projectTab === active);
      tab.tabIndex = tab.dataset.projectTab === active || (ids.indexOf(active) === -1 && index === 0) ? 0 : -1;
@@ -476,8 +477,7 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
     ended.wrapper.style.zIndex = '';
     if (!ended.started) {
      if (event.type === 'pointerup') {
-      if (ended.tab.dataset.workspaceTab) workspaceTabs.activate(ended.tab.dataset.workspaceTab);
-      else switchProject(ended.tab.dataset.projectTab);
+      workspaceTabs.activateTab(ended.tab);
      }
      // A move can change the close button's task ID before the drag threshold.
      if (pendingTabRender || event.type === 'workspace-task-removed') render();
@@ -573,11 +573,9 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
      if (option.dataset.projectId === select.value || tabFor(option.dataset.projectId) === tabFor(select.value)) sync();
      return;
     }
-    var taskTab = event.target.closest('[data-workspace-tab]');
-    if (taskTab) { if (event.detail === 0) workspaceTabs.activate(taskTab.dataset.workspaceTab); return; }
-    var tab = event.target.closest('[data-project-tab]');
+    var tab = event.target.closest('[data-workspace-tab],[data-project-tab]');
     // Pointer activation already happened on release; retain keyboard activation.
-    if (tab) { if (event.detail === 0) switchProject(tab.dataset.projectTab); return; }
+    if (tab) { if (event.detail === 0) workspaceTabs.activateTab(tab); return; }
     var close = event.target.closest('[data-close-project]');
     if (!close || shown().length <= 1) return;
     var visible = shown();
@@ -592,6 +590,8 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
      var state = workspaceTabs.snapshot();
      var selected = state.tabs.find(function(entry) { return entry.id === state.selected; });
      if (selected?.kind === 'project' && selected.project_id === closingID && next) {
+      var confirmation = workspaceTabs.confirmAutomationDiscard();
+      if (confirmation && (!await confirmation || workspaceTabs.snapshot().selected !== selected.id || !shown().includes(next))) return;
       var request = {};
       if (!switchProject(next, request) || !request.navigation || !await request.navigation) return;
       if (tabFor(select.value) !== next) return;
@@ -652,7 +652,7 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
     if (index < 0) return;
     event.preventDefault();
     index = (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
-    if (tabs[index].dataset.workspaceTab) workspaceTabs.activate(tabs[index].dataset.workspaceTab); else switchProject(tabs[index].dataset.projectTab);
+    workspaceTabs.activateTab(tabs[index]);
    });
    window.openVibelyProjectTabsSync = sync;
    window.openVibelyProjectTabsRender = render;

@@ -281,6 +281,9 @@ templ TaskThreadLiveEventsScript(taskID string) {
  };
  window.applyTaskThreadSnapshot = function(target, html, style) {
   if (!target.isConnected || !html) return;
+  // Parked panes are connected, but HTMX cannot find preserved rows or the
+  // composer in their shadow root. Reopening subscribes and reconciles again.
+  if (target.closest('[data-retained-thread], [data-task-pane-slot][hidden]')) return;
   // htmx.swap alone skips beforeSwap. Run the same preservation and duplicate
   // checks for socket snapshots as for user-initiated form responses.
   var detail = {target:target, shouldSwap:true, serverResponse:html, swapOverride:style, threadSnapshot:true};
@@ -396,7 +399,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 						function currentTaskThreadView() {
 							if (disposed) return null;
 							var view = runtime ? runtime.closest(':is(#task-thread-view,[data-task-thread-view])') : threadView;
-							return view && view.isConnected && view.getAttribute('data-task-id') === taskId ? view : null;
+							return view && view.isConnected && !view.closest('[data-retained-thread]') && view.getAttribute('data-task-id') === taskId ? view : null;
 						}
                         function threadQuery(selector) {
                             var view = currentTaskThreadView();
@@ -762,7 +765,8 @@ templ TaskThreadLiveEventsScript(taskID string) {
                                 owner._revisionSyncGeneration = (owner._revisionSyncGeneration || 0) + 1;
                             }
                             var fragment = snapshot ? snapshot.then(function(result) {
-                                if (!messages.isConnected || owner._pendingStart !== snapshot) return false;
+                                // A warm refresh can preserve the transcript under a new task view.
+                                if (!messages.isConnected || !owner.contains(messages) || owner._pendingStart !== snapshot) return false;
                                 delete owner._pendingStart;
                                 if (messages.hasAttribute('data-prompt-history')) {
                                     window.openVibelyLive.applySnapshotAction(owner, startButton, result.html);
@@ -1365,7 +1369,7 @@ templ TaskThreadTranscriptScript() {
                 var threadState = {tracker:null, userScrolledUp:false, dispose:dispose};
                 runtime._transcript = threadState;
                 function currentView() {
-                    return !lifetime.signal.aborted && runtime.isConnected ? runtime.closest(':is(#task-thread-view,[data-task-thread-view])') : null;
+                    return !lifetime.signal.aborted && runtime.isConnected && !runtime.closest('[data-retained-thread]') ? runtime.closest(':is(#task-thread-view,[data-task-thread-view])') : null;
                 }
                 function threadElement(id) {
                     var view = currentView();
@@ -1436,6 +1440,20 @@ templ TaskThreadTranscriptScript() {
 					? tracker.snapshot()
 					: { scrollTop: messages.scrollTop || 0, userScrolledUp: userScrolledUp, pinned: !userScrolledUp };
 				window._taskThreadScrollStates = window._taskThreadScrollStates || {};
+				// A refreshed streaming reply can have different estimated row heights.
+				// Keep the visible row at its viewport offset as those estimates settle.
+				if (snapshot.userScrolledUp && messages.hasAttribute('data-thread-transcript-handoff')) {
+					var top = messages.getBoundingClientRect().top;
+					for (var row of messages.querySelectorAll('[data-chat-lazy-row]:not([data-virtual-chat-row])')) {
+						var rect = row.getBoundingClientRect();
+						if (rect.bottom <= top) continue;
+						var pair = row.closest('[data-execution-pair]');
+						if (pair && pair.id && rect.top < top + messages.clientHeight) {
+							snapshot.rowAnchor = {pair:pair.id, index:row.dataset.chatLazyRow, offset:rect.top - top};
+						}
+						break;
+					}
+				}
 				window._taskThreadScrollStates[key] = snapshot;
 				threadState.userScrolledUp = !!snapshot.userScrolledUp;
 			}

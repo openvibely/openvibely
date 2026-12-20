@@ -320,7 +320,7 @@ func authorizeExecutionActor(ctx context.Context, exec sqlExecutor, taskID, user
 	}
 	var projectID, origin string
 	var manage bool
-	if err := exec.QueryRowContext(ctx, `SELECT project_id,created_via,(auto_merge OR auto_merge_on_goal_achieved) FROM tasks WHERE id=?`, taskID).Scan(&projectID, &origin, &manage); err != nil {
+	if err := exec.QueryRowContext(ctx, `SELECT project_id,created_via,((auto_merge OR git_auto_action='create_pr') OR auto_merge_on_goal_achieved) FROM tasks WHERE id=?`, taskID).Scan(&projectID, &origin, &manage); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", persistence.ErrProjectDenied
 		}
@@ -758,30 +758,22 @@ func (r *ExecutionRepo) CancelActiveByTaskThroughHistoryOrderReturningIDs(ctx co
 	return ids, nil
 }
 
-// SuccessCompletionReadiness reports whether an execution can currently be
-// completed without mutating execution or automation state. The subsequent
-// completeSuccessIfNoPendingSteering call remains the atomic authority if
-// steering arrives after this check.
+// SuccessCompletionReadiness closes steering atomically with the last input
+// check. The execution remains running while its changes are committed and published.
 func (r *ExecutionRepo) SuccessCompletionReadiness(ctx context.Context, id string) (persistence.CompleteSuccessOutcome, error) {
-	var status models.ExecutionStatus
-	var hasPendingSteering bool
-	err := r.db.QueryRowContext(ctx, `SELECT status, EXISTS (
+	var closed bool
+	err := queryRowBoundSQLite(ctx, r.db, `UPDATE executions SET steering_closed = NOT EXISTS (
 		SELECT 1 FROM thread_inputs
-		WHERE run_execution_id = executions.id
-		  AND turn_id = executions.id
-		  AND input_mode = 'steering'
-		  AND input_status = 'pending'
-	) FROM executions WHERE id = ?`, id).Scan(&status, &hasPendingSteering)
+		WHERE run_execution_id = executions.id AND turn_id = executions.id
+		  AND input_mode = 'steering' AND input_status = 'pending'
+	) WHERE id = ? AND status = 'running' RETURNING steering_closed`, id).Scan(&closed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return persistence.CompleteSuccessAlreadyTerminal, nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("checking execution completion readiness: %w", err)
+		return "", fmt.Errorf("closing execution steering: %w", err)
 	}
-	if status != models.ExecRunning {
-		return persistence.CompleteSuccessAlreadyTerminal, nil
-	}
-	if hasPendingSteering {
+	if !closed {
 		return persistence.CompleteSuccessPendingSteering, nil
 	}
 	return persistence.CompleteSuccessCompleted, nil
@@ -1433,6 +1425,12 @@ func (r *ExecutionRepo) UpsertSwarmParentResult(ctx context.Context, parentTaskI
 		err := tx.QueryRowContext(ctx, `SELECT id FROM executions WHERE task_id=? AND prompt_sent=? AND status=? ORDER BY rowid DESC LIMIT 1`, parentTaskID, prompt, models.ExecCompleted).Scan(&id)
 		if err == sql.ErrNoRows {
 			err = tx.QueryRowContext(ctx, `INSERT INTO executions(id,task_id,status,prompt_sent,duration_ms,completed_at) VALUES(lower(hex(randomblob(16))),?,?,?,?,datetime('now')) RETURNING id`, parentTaskID, models.ExecCompleted, prompt, durationMs).Scan(&id)
+			if err != nil {
+				return err
+			}
+			// Snapshot the parent's run identity once. The merger may run as a different user.
+			_, err = tx.ExecContext(ctx, `INSERT INTO execution_run_identities(execution_id,user_id)
+				SELECT ?,user_id FROM task_run_identities WHERE task_id=?`, id, parentTaskID)
 		} else if err == nil {
 			_, err = tx.ExecContext(ctx, `UPDATE executions SET duration_ms=?,completed_at=datetime('now') WHERE id=?`, durationMs, id)
 		}

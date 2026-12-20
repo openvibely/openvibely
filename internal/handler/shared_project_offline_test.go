@@ -195,7 +195,9 @@ func TestLivePagesHearWhenRemoteServerChanges(t *testing.T) {
 	t.Cleanup(server.Close)
 	client := dialLive(t, server.URL)
 	h.remoteSessions.serverChanged(models.BootstrapUserID, "box")
-	client.next(t, "", "servers_changed")
+	data := client.next(t, "", "servers_changed").Data.(map[string]any)
+	require.Equal(t, true, data["board_refresh"])
+	require.Contains(t, data, "statuses")
 }
 
 func TestBoxOnlyTabWaitsForItsServer(t *testing.T) {

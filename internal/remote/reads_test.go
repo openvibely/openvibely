@@ -99,7 +99,7 @@ var writeMethods = map[string][]string{
 		"UpdateStatus",
 	},
 	"TaskPullRequests": {
-		"SetNeedsRepublish", "Upsert",
+		"SavePendingHead", "SetNeedsRepublish", "Upsert",
 	},
 	"Tasks": {
 		"SaveTaskChecklist",
@@ -110,14 +110,14 @@ var writeMethods = map[string][]string{
 		"ClearActiveMergeConflictOwner", "ClearWorktreeInfo", "CompleteExecutionSuccess",
 		"ConfirmAutomationChainedTaskAdmission", "Create", "CreateInTx", "CreateWithGoalAndCallback", "Delete",
 		"DeleteBlockedChildrenByParent", "DeleteWithCleanupManifest", "DeleteWithCleanupManifestIfCategory",
-		"DeleteWithCleanupManifestIfObserved", "FinalizeExecutionCancellation",
+		"DeleteWithCleanupManifestIfObserved", "FailWebhookStartup", "FinalizeExecutionCancellation",
 		"MoveCancelledToBacklogIfStillCancelled", "MoveCompletedActiveToCompleted", "MoveTasksToActiveLane",
 		"NormalizeProjectedActiveTerminalTasks", "PreparePlannerFollowup", "PrepareSwarmParentForActiveLane",
 		"PrepareSwarmRerun", "PrepareSwarmSuccessor", "ReclaimStaleQueuedTask", "ReorderTask", "ReorderTaskRelative",
 		"ReserveCalendarPlanner", "ResetOrphanedRunning", "RestoreBoardState", "SetActiveMergeConflictOwner",
 		"SetModelEffort", "SetModelOverrides", "SetModelServiceTier", "SetPendingIfNotRunningOrQueued",
 		"SetPendingIfNotRunningOrQueuedForEnabledSchedule", "TaskModelSettings", "Update", "UpdateAgentDefinition",
-		"UpdateAgentID", "UpdateAutoMerge", "UpdateAutoMergeSettings", "UpdateCategory", "UpdateDetailProperty",
+		"BeginGitAction", "CompleteManagedGitRun", "FinishGitPublication", "UpdateAgentID", "UpdateAutoMerge", "UpdateAutoMergeSettings", "UpdateCategory", "UpdateDetailProperty",
 		"UpdateDiscordOrigin", "UpdateEmailOrigin", "UpdateGeneratedTitle", "UpdateMergeStatus",
 		"UpdateMergeTargetBranch", "UpdatePreservingTitle", "UpdateSlackOrigin", "UpdateStatus", "UpdateSwarmFields",
 		"UpdateTelegramOrigin", "UpdateWorktreeInfo", "UpdateXOrigin", "UpdateXOriginInTx",
@@ -129,14 +129,14 @@ var writeMethods = map[string][]string{
 		"ConvertQueuedToSteering", "CreateQueued", "CreateQueuedInTx", "CreateQueuedWithAutomationContext",
 		"CreateSteeringForActiveExecution", "EditPending", "MarkApplied", "MarkProviderSteeringAmbiguous",
 		"PreparePendingSteering", "PreparePendingTextSteering", "ReleaseExpiredEditHolds", "RenewEditHold",
-		"RequeuePendingSteering", "RequeuePendingSteeringForExecution", "RestorePreparedSteering",
+		"CloseWorkerSteering", "RequeuePendingSteering", "RequeuePendingSteeringForExecution", "RestorePreparedSteering",
 		"RetireAttachmentSessionIfUnowned", "SetEditHold", "SubscribeSteeringWakeups",
 	},
 	"Usage": {
 		"RecordUsageEvent",
 	},
 	"Webhooks": {
-		"Create", "DeleteBulk", "DeleteForProject", "RotateSecret", "SetEndpointAgents", "SetTaskAgentAssignments",
+		"Create", "DeleteBulk", "DeleteForProject", "RotateSecret",
 		"SetTaskAgentAssignmentsInTx", "Update",
 	},
 	"Workers": {

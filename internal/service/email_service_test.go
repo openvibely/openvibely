@@ -1319,7 +1319,10 @@ func BenchmarkEmailPollAddressSnapshotContention(b *testing.B) {
 }
 
 func TestEmailPollOnceLeavesParseFailuresUnread(t *testing.T) {
-	client := newFakeEmailIMAPClient(testIMAPMessage(1, "malformed", ""))
+	broken := testIMAPMessage(2, "bad charset", "alice@example.com")
+	broken.Body = testIMAPBodySections("Content-Type: multipart/mixed; boundary=B\r\n\r\n" +
+		"--B\r\nContent-Type: text/plain; charset=x-unknown\r\n\r\nhello\r\n--B--\r\n")
+	client := newFakeEmailIMAPClient(testIMAPMessage(1, "malformed", ""), broken)
 	svc := &EmailService{}
 	processed := 0
 	svc.processIncomingMessageFn = func(context.Context, EmailInboundMessage) bool {
@@ -1336,6 +1339,30 @@ func TestEmailPollOnceLeavesParseFailuresUnread(t *testing.T) {
 	assert.Zero(t, processed)
 	assert.Equal(t, 4, client.fetchCount)
 	assert.Equal(t, 2, client.fullBodyFetches)
+	assert.Equal(t, [][]uint32{{1, 2}, {1, 2}}, client.fullBodyFetchIDs)
+	for _, items := range client.fetchItems {
+		assert.NotContains(t, items, imap.FetchItem("BODY[]"))
+	}
+}
+
+func TestEmailParseRejectsDecodeErrors(t *testing.T) {
+	for name, raw := range map[string]string{
+		"unknown charset": "Content-Type: text/plain; charset=x-unknown\r\n\r\nhello",
+		"invalid body":    "Content-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\nYWJj!!!!",
+		"invalid attachment": "Content-Type: multipart/mixed; boundary=B\r\n\r\n" +
+			"--B\r\nContent-Type: text/plain\r\n\r\nhello\r\n" +
+			"--B\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=file.bin\r\n" +
+			"Content-Transfer-Encoding: base64\r\n\r\nYWJj!!!!\r\n--B--\r\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			msg := testIMAPMessage(1, name, "alice@example.com")
+			msg.Body = testIMAPBodySections(raw)
+			inbound, err := parseIMAPMessage(msg, &imap.BodySectionName{}, false)
+			require.Error(t, err)
+			assert.Empty(t, inbound.Body)
+			assert.Empty(t, inbound.Attachments)
+		})
+	}
 }
 
 type fakeEmailIMAPClient struct {
@@ -1508,7 +1535,7 @@ func (c *fakeEmailIMAPClient) UidFetch(uidset *imap.SeqSet, items []imap.FetchIt
 	c.fetchIDs = append(c.fetchIDs, append([]uint32(nil), fetchedUIDs...))
 	fullBody := false
 	for _, item := range items {
-		if item == (&imap.BodySectionName{}).FetchItem() {
+		if item == "BODY[]" || item == "BODY.PEEK[]" {
 			fullBody = true
 			break
 		}
@@ -3546,4 +3573,26 @@ func TestEmailService_QueuedChatAttachmentStoresPendingSession(t *testing.T) {
 	entries, err := os.ReadDir(pendingDir)
 	require.NoError(t, err)
 	require.Len(t, entries, 1, "exactly one staged attachment expected")
+}
+
+func TestReadEmailParts_DecodesWindows1252BodyBeforeAttachment(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("Content-Type: multipart/mixed; boundary=BOUND\r\n\r\n")
+	b.WriteString("--BOUND\r\n")
+	b.WriteString("Content-Type: text/plain; charset=windows-1252\r\n")
+	b.WriteString("Content-Transfer-Encoding: quoted-printable\r\n\r\n")
+	b.WriteString("Please review the caf=E9 menu.\r\n")
+	b.WriteString("--BOUND\r\n")
+	b.WriteString("Content-Type: text/plain; charset=utf-8\r\n")
+	b.WriteString("Content-Disposition: attachment; filename=\"menu.txt\"\r\n")
+	b.WriteString("Content-Transfer-Encoding: base64\r\n\r\n")
+	b.WriteString(base64.StdEncoding.EncodeToString([]byte("menu contents")) + "\r\n")
+	b.WriteString("--BOUND--\r\n")
+
+	mr, err := messagemail.CreateReader(strings.NewReader(b.String()))
+	require.NoError(t, err)
+	body, attachments := readEmailParts(mr, false)
+	require.Equal(t, "Please review the café menu.", body)
+	require.Len(t, attachments, 1)
+	require.Equal(t, "menu.txt", attachments[0].FileName)
 }

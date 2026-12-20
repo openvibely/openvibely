@@ -40,20 +40,6 @@
         }
         if (previous && previous !== detail.xhr && previous.readyState !== 4) previous.abort();
         const cached = window.showCachedThreadNavigation && window.showCachedThreadNavigation(detail);
-        if (cached && detail.previewPaint) {
-            // Keep the request in flight. Only defer processing a successful
-            // response that would replace the viewport before its first paint.
-            const xhr = detail.xhr, load = xhr.onload;
-            xhr.onload = function(event) {
-                if (xhr.status !== 200) return load.call(xhr, event);
-                detail.previewPaint.then(() => {
-                    // A completed XHR cannot be aborted by cancelPageNavigation.
-                    // Settle HTMX without processing stale swaps or redirects.
-                    if (xhr !== currentPageRequest) xhr.onabort();
-                    else load.call(xhr, event);
-                });
-            };
-        }
         if (!cached && detail.requestConfig?.verb === 'get') {
             detail.target.setAttribute('data-page-loading', '');
         }
@@ -191,6 +177,10 @@
     });
     window.openVibelyNavigate = function(url, historyURL, signal, restoreWorkspace, options) {
         if (signal?.aborted) return Promise.reject(new DOMException('Navigation cancelled', 'AbortError'));
+        // Only ordinary links can reuse a pane. Project restores, redirects and
+        // explicit reloads still need the HTTP response from page navigation.
+        if (!historyURL && !signal && !restoreWorkspace && !options &&
+            window.openVibelyTaskTabs?.openTaskLink?.(url)) return Promise.resolve();
         var source = document.createElement('a');
         source.className = 'hidden';
         source.setAttribute('aria-hidden', 'true');
@@ -199,6 +189,7 @@
         source.setAttribute('hx-get', url);
         source.setAttribute('hx-target', '#main-content');
         source.setAttribute('hx-swap', 'innerHTML');
+        if (options?.refreshVisibleThread) source.dataset.refreshVisibleThread = 'true';
         source.setAttribute(options?.replaceHistory ? 'hx-replace-url' : 'hx-push-url', historyURL || 'true');
         document.body.appendChild(source);
         let response = null;
@@ -207,11 +198,14 @@
         let redirectLocation = null;
         source.addEventListener('htmx:sendAbort', function() { navigationAborted = true; });
         let workspaceUnavailable = false;
+        const ownsRecovery = restoreWorkspace || options?.captureLocation || options?.preserveOnError;
         // Restoring a tab must not strand the whole workspace on a
         // sleeping/deleted server's last-opened item. Stop HTMX before
         // it swaps a waiting page or follows the reconnect redirect.
         source.addEventListener('htmx:beforeOnLoad', function(event) {
             const xhr = event.detail.xhr;
+            // Keep a visible thread on transport and server failures, but replace it on denied or deleted content.
+            if (options?.refreshVisibleThread && xhr.status < 500) xhr._ovOwnsRecovery = ownsRecovery;
             // HTMX otherwise follows HX-Location outside this request's promise.
             if (options?.captureLocation && xhr.status === 200) {
                 redirectLocation = xhr.getResponseHeader('HX-Location');
@@ -234,8 +228,7 @@
         }
         source.addEventListener('htmx:beforeRequest', function(event) {
             navigationXHR = event.detail.xhr;
-            if (options?.taskStep) navigationXHR._ovTaskStep = true;
-            navigationXHR._ovOwnsRecovery = restoreWorkspace || options?.captureLocation || options?.preserveOnError;
+            navigationXHR._ovOwnsRecovery = ownsRecovery || options?.refreshVisibleThread;
             if (signal?.aborted) event.preventDefault();
         });
         signal?.addEventListener('abort', cancelNavigation, {once: true});
@@ -271,6 +264,8 @@
 
     // Project and conversation pickers roll back to the current page on failure.
     window.openVibelyNavigateProject = function(url, restoreWorkspace = false) {
+        // A project's last URL can belong to an editor still mounted in the pane host.
+        if (window.openVibelyTaskTabs?.restoreSidebarPage?.(url, true)) return Promise.resolve();
         return window.openVibelyNavigate(url, undefined, undefined, restoreWorkspace, {preserveOnError: true});
     };
 

@@ -260,7 +260,7 @@ var actSubmitReview = defineAction("review.submit", ownTaskRef[TaskRef], func(h 
 	priorHistory := filterChatHistory(priorExecs, exec.ID)
 	agentDef := h.resolveTaskAgentDefinitionForTask(ctx, taskID, nil)
 	systemContext := combineContexts(buildThreadSystemContext(task.Title, len(priorHistory) > 0, ""), h.taskGoalContext(ctx, task.ID, agentDef))
-	workDir, worktreeContext, republishOpenPR, workDirErr := h.resolveWorktreeWorkDir(ctx, task)
+	workDir, worktreeContext, workDirErr := h.resolveWorktreeWorkDir(ctx, task)
 	if workDirErr != nil {
 		h.completeWithFailure(ctx, exec.ID, taskID, workDirErr.Error(), 0)
 		go h.startNextQueuedTurnAfter(context.Background(), streamingResponseParams{ProjectID: task.ProjectID, TaskID: taskID, IsTaskFollowup: true}, exec.ID)
@@ -268,17 +268,16 @@ var actSubmitReview = defineAction("review.submit", ownTaskRef[TaskRef], func(h 
 	}
 
 	if err := h.startDirectTaskFollowup(task, streamingResponseParams{
-		ExecID:                          exec.ID,
-		TaskID:                          taskID,
-		Message:                         reviewMessage,
-		Agent:                           *agent,
-		AgentDefinition:                 agentDef,
-		ChatHistory:                     priorHistory,
-		ProjectID:                       task.ProjectID,
-		SystemContext:                   combineContexts(systemContext, worktreeContext),
-		WorkDir:                         workDir,
-		IsTaskFollowup:                  true,
-		RepublishOpenPRAfterStartupSync: republishOpenPR,
+		ExecID:          exec.ID,
+		TaskID:          taskID,
+		Message:         reviewMessage,
+		Agent:           *agent,
+		AgentDefinition: agentDef,
+		ChatHistory:     priorHistory,
+		ProjectID:       task.ProjectID,
+		SystemContext:   combineContexts(systemContext, worktreeContext),
+		WorkDir:         workDir,
+		IsTaskFollowup:  true,
 	}); err != nil {
 		return "", statusErr(http.StatusServiceUnavailable, err.Error())
 	}

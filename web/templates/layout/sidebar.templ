@@ -622,8 +622,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                     // Mark only enabled actions so a failure never unlocks an ineligible option.
                     function lockMergeMenus(id) {
                         const card = '[data-task-card-merge-action][data-task-id="'+CSS.escape(id)+'"]:enabled';
-                        const details = '#merge-dropdown [hx-post="/tasks/'+CSS.escape(id)+'/worktree/merge"]:enabled';
-                        document.querySelectorAll(card+', '+details).forEach(button => {
+                        document.querySelectorAll(card).forEach(button => {
                             button.dataset.pendingMerge = id;
                             button.disabled = true;
                         });

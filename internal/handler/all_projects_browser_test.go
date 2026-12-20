@@ -61,6 +61,7 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
  function assert(ok,msg){if(!ok)throw Error(msg)}
  let liveReady=false;window.addEventListener('sse-live-connected',()=>liveReady=true);
  async function liveRefresh(target,type){await wait(()=>liveReady);const marker=document.createElement('span');marker.textContent='stale';document.querySelector(target).append(marker);await fetch('/browser-publish?project=` + project.ID + `&type='+type,{method:'POST'});await wait(()=>!marker.isConnected);}
+ let outcome='pass';
  try {
  await wait(()=>window.openVibelyNavigate && document.getElementById('kanban-board'));
  async function navigate(path, selector){window.openVibelyNavigate(path+'?project_id=__all_projects__');await wait(()=>location.pathname===path && document.querySelector(selector));assert(document.getElementById('project-selector').value==='__all_projects__','lost workspace: '+path);assert(!document.getElementById('all-projects-results'),'custom page rendered');}
@@ -93,7 +94,8 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
  assert(card,'native task card missing');
  assert(document.activeElement===taskLink(),'task title lost focus before navigation');
  document.activeElement.click();
- await wait(()=>location.pathname==='/tasks/` + task.ID + `' && document.getElementById('task-detail-content'));
+ const taskPane=()=>document.querySelector('#main-content [data-task-pane-slot]:not([hidden]) [data-task-pane][data-task-id="` + task.ID + `"]');
+ await wait(()=>location.pathname==='/tasks/` + task.ID + `' && taskPane());
  assert(document.getElementById('project-selector').value==='__all_projects__','task switched workspace');
  const results=document.createElement('div');
  results.textContent='"Created task" (backlog) [TASK_ID:` + task.ID + `]\n"Edited task" (updated: title) [TASK_EDITED:` + task.ID + `]';
@@ -116,9 +118,14 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
  await wait(()=>results.querySelector('button').textContent.includes('Started'));
  results.remove();
 
- const owner=document.querySelector('#task-detail-metrics [data-task-project]');
+ function assertProjectRow(row) {
+  assert(row.matches('[data-workspace-role=task-detail-metrics] > [data-details-section=task] > .inspector-property-row'),'project must be in the Task section of the property grid');
+  const header=row.previousElementSibling;
+  assert(header?.matches('.inspector-section-header') && header.querySelector(':scope > h3')?.textContent==='Task','project must follow Task heading');
+ }
+ const owner=taskPane().querySelector('[data-workspace-role=task-detail-metrics] [data-task-project]');
  assert(owner && owner.textContent.includes('` + project.Name + `'),'task owner missing from Details');
- assert(owner.previousElementSibling.tagName==='H3' && owner.previousElementSibling.textContent==='Task','project must follow Task heading');
+ assertProjectRow(owner);
 
  await navigate('/upcoming','#upcoming-container');
  await navigate('/history','#history-container');
@@ -143,8 +150,8 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
  await navigate('/tasks/new','#new-task-project');
  assert(document.getElementById('new-task-project'),'inline destination missing');
  const projectRow=document.getElementById('new-task-project').closest('.inspector-property-row');
- assert(projectRow && projectRow.parentElement.id==='task-detail-metrics','project selector must share the task property grid');
- assert(projectRow.previousElementSibling.tagName==='H3' && projectRow.previousElementSibling.textContent==='Task','new project selector must follow Task heading');
+ assert(projectRow?.closest('[data-workspace-role=task-detail-metrics]')?.id==='task-detail-metrics','project selector must share the task property grid');
+ assertProjectRow(projectRow);
  window.taskWorkspace.openPanel('details');
  assert(projectRow.tagName==='BUTTON','project must use property button');
  const arrow=projectRow.querySelector('[aria-hidden="true"]');
@@ -283,11 +290,9 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
    assert(new URL(detail.path,location.href).searchParams.get('project_id')===scope,'worktree action missing scope: '+scope+' '+action);
   }
  }
-
-
-
- await fetch('/browser-result',{method:'POST',body:'pass'});
- }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)+' url='+location.href})}
+ }catch(e){outcome=String(e.stack||e)+' url='+location.href}
+ // Closing Chrome after receipt can abort the response. Report only once per viewport.
+ await fetch('/browser-result',{method:'POST',body:outcome});
  })();</script>`
 	result := make(chan string, 1)
 	startTaskScope := make(chan string, 1)

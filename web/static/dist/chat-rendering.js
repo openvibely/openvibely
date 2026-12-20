@@ -2559,7 +2559,7 @@
                     return {name:toolDisplayName(seg.name), status:seg.completed ? (seg.resultStatus === 'error' ? 'error' : 'done') : 'running'};
                 });
                 var toggle = existingActivity?.querySelector('.stream-activity-summary') || document.createElement('button'); toggle.type = 'button'; toggle.className = 'stream-activity-summary';
-                toggle.innerHTML = '<span class="tool-disclosure-caret" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5l7 7-7 7"/></svg></span><span class="stream-activity-label"></span>';
+                toggle.innerHTML = '<span class="tool-disclosure-caret" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span><span class="stream-activity-label"></span>';
                 var content = existingActivity?.querySelector('.stream-activity-body') || document.createElement('div'); content.className = 'stream-activity-body';
                 if (!existingActivity) activity.append(toggle, content);
                 activity._ensureActivityContent = function(expanded) {
@@ -2663,7 +2663,7 @@
 			// and causes extra spacing in markdown/task-link elements)
 			var renderFragment = document.createDocumentFragment();
 
-			var chevronSvg = '<svg class="thinking-toggle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5l7 7-7 7"/></svg>';
+			var chevronSvg = '<svg class="thinking-toggle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>';
 			var checkSvg = '<svg class="tool-status-icon tool-status-done" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>';
 			var errorSvg = '<svg class="tool-status-icon tool-status-error" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>';
 

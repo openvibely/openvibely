@@ -195,7 +195,7 @@
     css.textContent = `
     ov-task-checklist,.ov-mini {--accent:var(--ov-primary,var(--ov-primary-action-color))}
     ov-task-checklist:empty, .ov-mini [hidden],ov-task-checklist [hidden] {display:none!important}
-    ov-task-checklist {display:block;background:var(--ov-input-bg,oklch(var(--b1)));padding:4px 8px;margin-bottom:8px;border-radius:17px;clip-path:var(--superellipse-clip);font-size:13px}
+    ov-task-checklist {display:block;background:var(--shell-card,var(--ov-input-bg,oklch(var(--b1))));padding:4px 8px;margin-bottom:8px;border-radius:17px;clip-path:var(--superellipse-clip);font-size:13px}
     ov-task-checklist:has([aria-expanded=false]) {border-radius:0}
     ov-task-checklist button {color:inherit}
     .ov-list-head,.ov-list-row,.ov-list-toggle {display:flex;align-items:center;gap:9px;min-width:0;text-align:left}
@@ -210,7 +210,7 @@
     .ov-list-row .btn {opacity:.55}.ov-list-row .btn:hover {opacity:1}
     .ov-spark.btn {position:fixed;z-index:101;width:24px;height:24px;min-height:0;padding:0;transition:none;animation:none}
     ::highlight(ov-passage) {background-color:color-mix(in srgb,var(--ov-primary,var(--ov-primary-action-color)) 26%, transparent)}
-    .ov-mini {position:fixed;z-index:102;width:min(360px,calc(100vw - 16px));padding:12px 16px;border-radius:18px;box-shadow:0 8px 32px #0004,0 0 0 1px #8883;font-size:14px;background:var(--ov-input-bg,oklch(var(--b1)))}
+    .ov-mini {position:fixed;z-index:102;width:min(360px,calc(100vw - 16px));padding:12px 16px;border-radius:18px;box-shadow:0 8px 32px #0004,0 0 0 1px #8883;font-size:14px;background:var(--shell-card,var(--ov-input-bg,oklch(var(--b1))))}
     .ov-mini textarea {display:block;width:100%;background:none;border:none;resize:none;outline:none;margin:0 0 8px;padding:0;line-height:1.5}
     .ov-mini .ov-menu {position:absolute;left:10px;width:172px;z-index:1;padding:5px;display:grid;background:var(--ov-input-bg,oklch(var(--b1)));box-shadow:0 4px 20px #0003;border-radius:12px}
     .ov-mini .ov-menu button {text-align:left;padding:6px 10px;border-radius:6px;font-size:13px}
@@ -218,7 +218,7 @@
     .ov-mini output {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
     `;
     document.head.append(css);
-    const arrow = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="m6 9 6 6 6-6"/></svg>';
+    const arrow = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
     const trash = '<svg width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>';
     let hovered, mini, frame, pointer;
     class TaskChecklist extends HTMLElement {
@@ -232,7 +232,9 @@
         disconnectedCallback() {
             this.store?.hosts.delete(this);
             // HTMX temporarily detaches preserved children during a morph.
-            queueMicrotask(() => { if (!this.isConnected && hovered?.host === this) close(); });
+            queueMicrotask(() => {
+                if (hovered?.host === this && (!this.isConnected || this.closest('[data-retained-thread]'))) close();
+            });
         }
         render() {
             const s = this.store, {items, collapsed} = s.view, selected = s.selected;
@@ -345,20 +347,20 @@
     function reveal(node, range, selectedText) {
         const root = node?.closest(threadSelector);
         const host = root?.querySelector('ov-task-checklist');
-        if (!host || !node.closest('.chat-bubble-assistant-msg .chat-markdown')) return close();
+        const markdown = node?.closest('.chat-bubble-assistant-msg .chat-markdown');
+        if (!host || !markdown) return close();
         if (hovered?.node === node && !range && !hovered.range) return;
         if (moving(host.nextElementSibling)) return close();
-        // Use the hover gutter even when the selection starts mid-line or inside bold text.
-        const block = node.getBoundingClientRect();
         // Center the 24px button on the first text line in either state.
         const text = range || document.createRange();
         if (!range) text.selectNodeContents(node);
         const bounds = root.querySelector(messagesSelector).getBoundingClientRect();
-        const rect = range ? range.getBoundingClientRect() : block;
-        if (rect.bottom < bounds.top || rect.top > bounds.bottom) return close();
+        const rect = (range || node).getBoundingClientRect();
+        if (!bounds.height || rect.bottom < bounds.top || rect.top > bounds.bottom) return close();
         const line = text.getClientRects()[0] || rect;
         hovered = {node, range, selectedText, host};
-        const left = block.left - (node.matches('li') ? 54 : 34);
+        // Keep the 24px button 10px outside the message, even for indented content.
+        const left = markdown.getBoundingClientRect().left - 34;
         spark.style.left = Math.max(bounds.left, left) + 'px';
         const top = left < bounds.left ? line.top - 25 : line.top + (line.height - 24) / 2;
         spark.style.top = Math.max(bounds.top, Math.min(bounds.bottom-24, top)) + 'px';
@@ -443,6 +445,10 @@
         const anchor = pointer?.target ?? hovered?.node;
         if (anchor && e.target.contains(anchor)) close();
     }, {capture:true,passive:true});
+    // The floating control lives on body, outside the tab that owns its text.
+    document.addEventListener('task-pane-visibility', e => {
+        if (hovered && e.target.contains(hovered.host) && e.target.closest('[data-task-pane-slot][hidden]')) close();
+    }, true);
     document.addEventListener('htmx:afterSwap', () => {
         if (hovered && (!hovered.host.isConnected || !hovered.node.isConnected)) close();
     });

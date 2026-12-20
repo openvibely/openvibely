@@ -29,6 +29,8 @@ type TaskCreationRequest struct {
 	AgentDefinitionID       string                     `json:"agent_definition_id"` // Optional: known agent definition ID
 	Agent                   string                     `json:"agent"`               // Optional: agent definition name (resolved to AgentDefinitionID)
 	Chain                   *models.ChainConfiguration `json:"chain,omitempty"`     // Optional: chain config for sequential task execution
+	GitAutoAction           string                     `json:"git_auto_action,omitempty"`
+	GitAutoTrigger          string                     `json:"git_auto_trigger,omitempty"`
 	AutoMerge               bool                       `json:"auto_merge,omitempty"`
 	AutoMergeOnGoalAchieved bool                       `json:"auto_merge_on_goal_achieved,omitempty"`
 	MergeTargetBranch       string                     `json:"merge_target_branch,omitempty"`
@@ -166,6 +168,8 @@ func ExecuteTaskCreationsWithIndexedReturnAndPersistence(ctx context.Context, re
 			Status:                  models.StatusPending,
 			Category:                category,
 			Priority:                req.Priority,
+			GitAutoAction:           req.GitAutoAction,
+			GitAutoTrigger:          req.GitAutoTrigger,
 			AutoMerge:               req.AutoMerge,
 			AutoMergeOnGoalAchieved: req.AutoMergeOnGoalAchieved,
 			MergeTargetBranch:       strings.TrimSpace(req.MergeTargetBranch),
@@ -304,12 +308,14 @@ type TaskEditRequest struct {
 	PrioritySet             bool                       `json:"-"`                  // Internal: true when JSON explicitly supplied priority
 	Tag                     string                     `json:"tag,omitempty"`      // Optional: new tag; empty clears when explicitly supplied
 	TagSet                  bool                       `json:"-"`
-	AgentID                 string                     `json:"agent_id,omitempty"`                    // Optional: new model config ID (empty = leave unchanged)
-	AgentConfigID           string                     `json:"agent_config_id,omitempty"`             // Optional: alias for agent_id (for compatibility)
-	AgentDefinitionID       string                     `json:"agent_definition_id,omitempty"`         // Optional: known primary Agent definition ID
-	Agent                   string                     `json:"agent,omitempty"`                       // Optional: exact primary Agent definition name
-	ClearAgentDefinition    bool                       `json:"clear_agent_definition,omitempty"`      // Optional: explicitly clear the primary Agent definition
-	Chain                   *models.ChainConfiguration `json:"chain,omitempty"`                       // Optional: chain config for sequential task execution
+	AgentID                 string                     `json:"agent_id,omitempty"`               // Optional: new model config ID (empty = leave unchanged)
+	AgentConfigID           string                     `json:"agent_config_id,omitempty"`        // Optional: alias for agent_id (for compatibility)
+	AgentDefinitionID       string                     `json:"agent_definition_id,omitempty"`    // Optional: known primary Agent definition ID
+	Agent                   string                     `json:"agent,omitempty"`                  // Optional: exact primary Agent definition name
+	ClearAgentDefinition    bool                       `json:"clear_agent_definition,omitempty"` // Optional: explicitly clear the primary Agent definition
+	Chain                   *models.ChainConfiguration `json:"chain,omitempty"`                  // Optional: chain config for sequential task execution
+	GitAutoAction           string                     `json:"git_auto_action,omitempty"`
+	GitAutoTrigger          string                     `json:"git_auto_trigger,omitempty"`
 	AutoMerge               *bool                      `json:"auto_merge,omitempty"`                  // Optional: merge after successful execution completion
 	AutoMergeOnGoalAchieved *bool                      `json:"auto_merge_on_goal_achieved,omitempty"` // Optional: merge when the stored goal becomes achieved
 	MergeTargetBranch       *string                    `json:"merge_target_branch,omitempty"`         // Optional: replacement merge target branch
@@ -412,6 +418,19 @@ func ExecuteTaskEdits(ctx context.Context, requests []TaskEditRequest, projectID
 				task.Tag = newTag
 				changes = append(changes, "tag")
 			}
+		}
+		if req.AutoMerge != nil || req.AutoMergeOnGoalAchieved != nil {
+			task.GitAutoAction = ""
+			task.GitAutoTrigger = ""
+			changes = append(changes, "legacy merge settings")
+		}
+		if req.GitAutoAction != "" {
+			task.GitAutoAction = req.GitAutoAction
+			changes = append(changes, "git_auto_action")
+		}
+		if req.GitAutoTrigger != "" {
+			task.GitAutoTrigger = req.GitAutoTrigger
+			changes = append(changes, "git_auto_trigger")
 		}
 		if req.AutoMerge != nil && task.AutoMerge != *req.AutoMerge {
 			task.AutoMerge = *req.AutoMerge

@@ -11,6 +11,27 @@ import (
 	"testing"
 )
 
+func TestBrowserFunctional_ChangesSplitActionPush(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := worktreeActionsFixtureForTask(t, "", nil, &models.Task{ID: "layer-task", ProjectID: "remote-owner", WorktreeBranch: "task/layer", MergeStatus: models.MergeStatusPending})
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/", "changes-push", func(b *composerFocusCDP) {
+		b.waitFor("ready", `String(document.querySelector('[data-changes-primary]')?.textContent==='Create PR')`, "true")
+		b.evaluate(`window.reads=[];window.openVibelyJSON=async mode=>{reads.push(mode);throw Error(mode)};
+ window.dispatchEvent(new CustomEvent('git-action-changed',{detail:{task_id:'layer-task',preferences:{mode:'pr',method:'merge',repository:'https://github.com/upstream/repo',branch:'feature'}}}));'ok'`)
+		b.waitFor("pushed branch selected without another read", `JSON.stringify([document.querySelector('[data-changes-branch]').value,reads])`, `["feature",[]]`)
+		b.evaluate(`window.openVibelyJSON=async mode=>{
+ reads.push(mode);
+ return new Response(JSON.stringify({merge_available:false,reason:'Target unavailable'}));
+};
+window.pushLocal=method=>window.dispatchEvent(new CustomEvent('git-action-changed',{detail:{task_id:'layer-task',preferences:{mode:'local',method,local_branch:'develop'}}}));
+pushLocal('merge');'ok'`)
+		b.waitFor("merge unavailable", `document.querySelector('[data-changes-error]').textContent`, "Target unavailable")
+		b.evaluate(`pushLocal('squash');'ok'`)
+		b.waitFor("method change preserves the warning without another read", `JSON.stringify([document.querySelector('[data-changes-primary]').textContent,document.querySelector('[data-changes-primary]').disabled,document.querySelector('[data-changes-error]').hidden,document.querySelector('[data-changes-error]').textContent,reads])`, `["Squash merge",true,false,"Target unavailable",["git_local"]]`)
+	})
+}
+
 func TestBrowserFunctional_ChangesSplitActionPreferencesAndOneClick(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	server := worktreeActionsFixtureForTask(t, "", nil, &models.Task{ID: "layer-task", ProjectID: "remote-owner", WorktreeBranch: "task/layer", MergeStatus: models.MergeStatusPending})
@@ -229,6 +250,8 @@ func TestBrowserFunctional_ChangesSplitActionWithoutNativePopover(t *testing.T) 
 		b.waitFor("closed fallback releases workspace shortcut", `String(document.querySelector('#tab-changes').classList.contains('hidden'))`, "true")
 		b.evaluate(`window.toggleChangesShortcut();'ok'`)
 		b.waitFor("workspace shortcut returns to changes", `String(!document.querySelector('#tab-changes').classList.contains('hidden'))`, "true")
+		// Returning to Changes revalidates settings before enabling the menu.
+		b.waitFor("returned changes settings ready", `String(document.querySelector('[data-changes-settings-toggle]')?.disabled===false)`, "true")
 		b.click(`[data-changes-settings-toggle]`)
 		b.evaluate(`window.oldSplit=document.querySelector('[data-changes-split]');htmx.ajax('GET','/tasks/layer-task/changes',{target:'#changes-content',swap:'innerHTML'});'ok'`)
 		b.waitFor("swap closes menu and restores settings", `String(document.querySelector('[data-changes-split]')!==window.oldSplit&&document.querySelector('#changes-split-settings').hidden&&document.querySelector('[data-changes-primary]').getAttribute('aria-disabled')==='false')`, "true")

@@ -215,7 +215,8 @@ func TestBrowserFunctional_PopoverCompatibility(t *testing.T) {
 					b.waitFor("panel tabs have no hover highlight", `getComputedStyle(document.getElementById('inspector-tab-schedules')).backgroundColor`, "rgba(0, 0, 0, 0)")
 					if legacy {
 						hover(`#task-panel-divider`)
-						b.waitFor("resize divider hover", `getComputedStyle(document.getElementById('task-panel-divider'),'::after').opacity`, "0.45")
+						b.waitFor("resize divider hover", `getComputedStyle(document.getElementById('task-panel-divider'),'::after').opacity`, "0.18")
+						b.waitFor("legacy side panel divider stays faint", `String((()=>{const p=document.getElementById('task-details-panel'),b=getComputedStyle(p,'::before').borderLeftColor;return b!==getComputedStyle(p).color && b.startsWith('rgba(');})())`, "true")
 					}
 					if theme == "light" {
 						b.waitFor("light title bar background", `getComputedStyle(document.getElementById('desktop-project-titlebar')).backgroundColor`, "rgb(250, 250, 250)")
