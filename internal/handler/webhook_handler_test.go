@@ -82,28 +82,11 @@ func (wtc *webhookTestContext) createProjectAgent(t *testing.T, projectID, name 
 	return a
 }
 
-func (wtc *webhookTestContext) endpointAgentIDs(t *testing.T, endpointID string) []string {
+func (wtc *webhookTestContext) expectEndpointAgent(t *testing.T, endpointID, want string) {
 	t.Helper()
-	assigned, err := wtc.webhookRepo.GetEndpointAgents(context.Background(), endpointID)
-	if err != nil {
-		t.Fatalf("GetEndpointAgents: %v", err)
-	}
-	ids := make([]string, 0, len(assigned))
-	for _, assignment := range assigned {
-		ids = append(ids, assignment.AgentDefinitionID)
-	}
-	return ids
-}
-
-func expectStringSlice(t *testing.T, got, want []string) {
-	t.Helper()
-	if len(got) != len(want) {
-		t.Fatalf("got %d values %#v, want %d values %#v", len(got), got, len(want), want)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("value %d = %q in %#v, want %q in %#v", i, got[i], got, want[i], want)
-		}
+	w, err := wtc.webhookRepo.GetByID(t.Context(), endpointID)
+	if err != nil || w == nil || w.AgentDefinitionID == nil || *w.AgentDefinitionID != want {
+		t.Fatalf("expected webhook %s to have agent %q: %v", endpointID, want, err)
 	}
 }
 
@@ -760,7 +743,8 @@ func TestWebhookCRUD_RejectsUnavailableAgentsWithoutMutation(t *testing.T) {
 	}
 
 	endpoint := wtc.createEndpoint(t, projectA.ID, "Original Webhook", true)
-	if err := wtc.webhookRepo.SetEndpointAgents(context.Background(), endpoint.ID, []string{validAgent.ID}); err != nil {
+	endpoint.AgentDefinitionID = &validAgent.ID
+	if err := wtc.webhookRepo.Update(t.Context(), endpoint); err != nil {
 		t.Fatalf("set initial endpoint agent: %v", err)
 	}
 	for _, testCase := range []struct {
@@ -775,9 +759,9 @@ func TestWebhookCRUD_RejectsUnavailableAgentsWithoutMutation(t *testing.T) {
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			updateForm := url.Values{
-				"name":      {"Should Not Save"},
-				"enabled":   {"true"},
-				"agent_ids": {testCase.agentID},
+				"name":                {"Should Not Save"},
+				"enabled":             {"true"},
+				"agent_definition_id": {testCase.agentID},
 			}
 			updateReq := httptest.NewRequest("PUT", "/channels/webhooks/"+endpoint.ID+"?project_id="+projectA.ID, strings.NewReader(updateForm.Encode()))
 			updateReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -794,7 +778,7 @@ func TestWebhookCRUD_RejectsUnavailableAgentsWithoutMutation(t *testing.T) {
 			if updated == nil || updated.Name != endpoint.Name {
 				t.Fatalf("rejected update changed endpoint: %#v", updated)
 			}
-			expectStringSlice(t, wtc.endpointAgentIDs(t, endpoint.ID), []string{validAgent.ID})
+			wtc.expectEndpointAgent(t, endpoint.ID, validAgent.ID)
 		})
 	}
 }
@@ -805,7 +789,8 @@ func TestWebhookInboundAndTest_RejectIncompatibleLegacyAssignment(t *testing.T) 
 	projectB := wtc.CreateProject().WithName("Legacy Webhook B").Build()
 	foreignAgent := wtc.createProjectAgent(t, projectB.ID, "Legacy Foreign Agent")
 	endpoint := wtc.createEndpoint(t, projectA.ID, "Legacy Assignment Webhook", true)
-	if err := wtc.webhookRepo.SetEndpointAgents(context.Background(), endpoint.ID, []string{foreignAgent.ID}); err != nil {
+	endpoint.AgentDefinitionID = &foreignAgent.ID
+	if err := wtc.webhookRepo.Update(t.Context(), endpoint); err != nil {
 		t.Fatalf("seed legacy endpoint assignment: %v", err)
 	}
 
@@ -829,21 +814,19 @@ func TestWebhookInboundAndTest_RejectIncompatibleLegacyAssignment(t *testing.T) 
 	if len(tasks) != 0 {
 		t.Fatalf("incompatible legacy assignment created %d task(s)", len(tasks))
 	}
-	expectStringSlice(t, wtc.endpointAgentIDs(t, endpoint.ID), []string{foreignAgent.ID})
+	wtc.expectEndpointAgent(t, endpoint.ID, foreignAgent.ID)
 }
 
 func TestWebhookInbound_PrimaryAgentMapping(t *testing.T) {
 	wtc := newWebhookTestContext(t)
 	project := wtc.CreateProject().WithName("WH Agent").Build()
 	agent1 := wtc.createAgent(t, "Primary Agent")
-	agent2 := wtc.createAgent(t, "Secondary Agent")
 
 	endpoint := wtc.createEndpoint(t, project.ID, "AgentMap", true)
 
-	// Assign agents (agent1 first, agent2 second)
-	if err := wtc.webhookRepo.SetEndpointAgents(context.Background(), endpoint.ID,
-		[]string{agent1.ID, agent2.ID}); err != nil {
-		t.Fatalf("SetEndpointAgents: %v", err)
+	endpoint.AgentDefinitionID = &agent1.ID
+	if err := wtc.webhookRepo.Update(t.Context(), endpoint); err != nil {
+		t.Fatalf("Update endpoint agent: %v", err)
 	}
 
 	payload := `{"event_type":"test"}`
@@ -859,7 +842,6 @@ func TestWebhookInbound_PrimaryAgentMapping(t *testing.T) {
 	}
 
 	task := tasks[0]
-	// Primary agent should be the first one
 	if task.AgentDefinitionID == nil {
 		t.Fatal("expected non-nil AgentDefinitionID")
 	}
@@ -872,12 +854,11 @@ func TestWebhookInbound_TaskAgentAssignmentsPersisted(t *testing.T) {
 	wtc := newWebhookTestContext(t)
 	project := wtc.CreateProject().WithName("WH Assignments").Build()
 	agent1 := wtc.createAgent(t, "First")
-	agent2 := wtc.createProjectAgent(t, project.ID, "Second")
 
 	endpoint := wtc.createEndpoint(t, project.ID, "AssignTest", true)
-	if err := wtc.webhookRepo.SetEndpointAgents(context.Background(), endpoint.ID,
-		[]string{agent1.ID, agent2.ID}); err != nil {
-		t.Fatalf("SetEndpointAgents: %v", err)
+	endpoint.AgentDefinitionID = &agent1.ID
+	if err := wtc.webhookRepo.Update(t.Context(), endpoint); err != nil {
+		t.Fatalf("Update endpoint agent: %v", err)
 	}
 
 	payload := `{"event_type":"deploy"}`
@@ -896,22 +877,19 @@ func TestWebhookInbound_TaskAgentAssignmentsPersisted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetTaskAgentAssignments: %v", err)
 	}
-	if len(assignments) != 2 {
-		t.Fatalf("expected 2 task agent assignments, got %d", len(assignments))
+	if len(assignments) != 1 {
+		t.Fatalf("expected 1 task agent assignment, got %d", len(assignments))
 	}
 	if assignments[0].AgentDefinitionID != agent1.ID {
 		t.Errorf("first assignment = %q, want %q", assignments[0].AgentDefinitionID, agent1.ID)
 	}
-	if assignments[1].AgentDefinitionID != agent2.ID {
-		t.Errorf("second assignment = %q, want %q", assignments[1].AgentDefinitionID, agent2.ID)
-	}
+
 }
 
-func TestWebhookDetail_ReturnsFullEditPayloadAndSelectedAgents(t *testing.T) {
+func TestWebhookDetail_ReturnsFullEditPayloadAndSelectedAgent(t *testing.T) {
 	wtc := newWebhookTestContext(t)
 	project := wtc.CreateProject().WithName("WH Detail").Build()
 	otherProject := wtc.CreateProject().WithName("WH Detail Other").Build()
-	agent1 := wtc.createAgent(t, "Agent One")
 	agent2 := wtc.createAgent(t, "Agent Two")
 
 	endpoint := &models.WebhookEndpoint{
@@ -926,7 +904,8 @@ func TestWebhookDetail_ReturnsFullEditPayloadAndSelectedAgents(t *testing.T) {
 	if err := wtc.webhookRepo.Create(context.Background(), endpoint); err != nil {
 		t.Fatalf("create webhook endpoint: %v", err)
 	}
-	if err := wtc.webhookRepo.SetEndpointAgents(context.Background(), endpoint.ID, []string{agent2.ID, agent1.ID}); err != nil {
+	endpoint.AgentDefinitionID = &agent2.ID
+	if err := wtc.webhookRepo.Update(t.Context(), endpoint); err != nil {
 		t.Fatalf("set endpoint agents: %v", err)
 	}
 
@@ -947,8 +926,8 @@ func TestWebhookDetail_ReturnsFullEditPayloadAndSelectedAgents(t *testing.T) {
 	if detail.Secret != endpoint.Secret || detail.SystemInstructions != endpoint.SystemInstructions || detail.TitleTemplate != endpoint.TitleTemplate || detail.PromptTemplate != endpoint.PromptTemplate || detail.DefaultPriority != endpoint.DefaultPriority {
 		t.Fatalf("detail missing full edit payload: %#v", detail)
 	}
-	if len(detail.AgentIDs) != 2 || detail.AgentIDs[0] != agent2.ID || detail.AgentIDs[1] != agent1.ID {
-		t.Fatalf("detail agent IDs = %#v, want selected agents in position order", detail.AgentIDs)
+	if detail.AgentDefinitionID == nil || *detail.AgentDefinitionID != agent2.ID {
+		t.Fatalf("expected selected agent %s", agent2.ID)
 	}
 
 	crossProjectReq := httptest.NewRequest("GET", "/channels/webhooks/"+endpoint.ID+"?project_id="+otherProject.ID, nil)
@@ -987,7 +966,7 @@ func TestWebhookCRUD_CreateViaForm(t *testing.T) {
 	if webhooks[0].Name != "My Webhook" {
 		t.Errorf("name = %q, want My Webhook", webhooks[0].Name)
 	}
-	expectStringSlice(t, wtc.endpointAgentIDs(t, webhooks[0].ID), []string{agent1.ID, agent2.ID})
+	wtc.expectEndpointAgent(t, webhooks[0].ID, agent1.ID)
 }
 
 func TestWebhookCRUD_CreatePreservesEnabledFormValue(t *testing.T) {
@@ -1123,7 +1102,7 @@ func TestWebhookCRUD_CreateAndUpdateNormalizeEditableFieldsAndAgents(t *testing.
 	if created.PathToken == "" || created.Secret == "" {
 		t.Fatalf("created webhook missing generated token/secret: %#v", created)
 	}
-	expectStringSlice(t, wtc.endpointAgentIDs(t, created.ID), []string{agent1.ID, agent2.ID, agent3.ID})
+	wtc.expectEndpointAgent(t, created.ID, agent1.ID)
 
 	updateForm := url.Values{
 		"name":                {"  Updated Hook  "},
@@ -1131,7 +1110,7 @@ func TestWebhookCRUD_CreateAndUpdateNormalizeEditableFieldsAndAgents(t *testing.
 		"default_priority":    {"3"},
 		"title_template":      {"  Updated {{event_type}}  "},
 		"prompt_template":     {"  Updated prompt  "},
-		"agent_ids":           {agent3.ID + "," + agent1.ID},
+		"agent_definition_id": {agent3.ID},
 	}
 	updateReq := httptest.NewRequest("PUT", "/channels/webhooks/"+created.ID+"?project_id="+created.ProjectID, strings.NewReader(updateForm.Encode()))
 	updateReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -1151,7 +1130,7 @@ func TestWebhookCRUD_CreateAndUpdateNormalizeEditableFieldsAndAgents(t *testing.
 	if updated.PathToken != created.PathToken || updated.Secret != created.Secret {
 		t.Fatalf("update changed generated token/secret: before=%#v after=%#v", created, updated)
 	}
-	expectStringSlice(t, wtc.endpointAgentIDs(t, updated.ID), []string{agent3.ID, agent1.ID})
+	wtc.expectEndpointAgent(t, updated.ID, agent3.ID)
 }
 
 func TestWebhookCRUD_BlankNameLifecycleBehavior(t *testing.T) {
@@ -1584,14 +1563,14 @@ func TestWebhookCRUD_MissingMutationsReturnNotFound(t *testing.T) {
 	}
 }
 
-func TestWebhookCRUD_TestRepeatedClicksCreateUniqueTasksWithAgentsAndWorkerSubmissions(t *testing.T) {
+func TestWebhookCRUD_TestRepeatedClicksCreateUniqueTasksWithAgentAndWorkerSubmissions(t *testing.T) {
 	wtc := newWebhookTestContext(t)
 	project := wtc.CreateProject().WithName("WH Test").Build()
 	agent1 := wtc.createAgent(t, "Primary Test Agent")
-	agent2 := wtc.createAgent(t, "Secondary Test Agent")
 	endpoint := wtc.createEndpoint(t, project.ID, "TestEndpoint", true)
-	if err := wtc.webhookRepo.SetEndpointAgents(context.Background(), endpoint.ID, []string{agent1.ID, agent2.ID}); err != nil {
-		t.Fatalf("SetEndpointAgents: %v", err)
+	endpoint.AgentDefinitionID = &agent1.ID
+	if err := wtc.webhookRepo.Update(t.Context(), endpoint); err != nil {
+		t.Fatalf("Update endpoint agent: %v", err)
 	}
 
 	for i := 1; i <= 2; i++ {
@@ -1637,8 +1616,8 @@ func TestWebhookCRUD_TestRepeatedClicksCreateUniqueTasksWithAgentsAndWorkerSubmi
 		if err != nil {
 			t.Fatalf("GetTaskAgentAssignments(%s): %v", task.ID, err)
 		}
-		if len(assignments) != 2 || assignments[0].AgentDefinitionID != agent1.ID || assignments[1].AgentDefinitionID != agent2.ID {
-			t.Fatalf("task %s assignments = %#v, want [%s %s] in order", task.ID, assignments, agent1.ID, agent2.ID)
+		if len(assignments) != 1 || assignments[0].AgentDefinitionID != agent1.ID {
+			t.Fatalf("task %s assignments = %#v, want [%s]", task.ID, assignments, agent1.ID)
 		}
 	}
 }
@@ -1755,7 +1734,7 @@ func TestChannelsUI_WebhookCardsRender(t *testing.T) {
 	if !strings.Contains(body, `data-webhook-section-tab="config"`) {
 		t.Error("expected webhook config tab")
 	}
-	for _, want := range []string{`data-webhook-section-tab="task"`, `data-webhook-section-tab="git"`, `data-webhook-section-panel="config"`, `data-webhook-section-panel="task"`, `data-webhook-section-panel="git"`, `id="webhook-picker"`, `id="webhook_agent_ids"`, `name="swarm_mode"`, `name="goal"`, `copyWebhookEndpointUrl`} {
+	for _, want := range []string{`data-webhook-section-tab="task"`, `data-webhook-section-tab="git"`, `data-webhook-section-panel="config"`, `data-webhook-section-panel="task"`, `data-webhook-section-panel="git"`, `id="webhook-picker"`, `id="webhook_agent_definition_id"`, `name="swarm_mode"`, `name="goal"`, `copyWebhookEndpointUrl`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing webhook control %s", want)
 		}
@@ -1922,7 +1901,7 @@ func TestWebhookTaskDefaults(t *testing.T) {
 			model := w.CreateLLMConfig().Build()
 			agent := w.createProjectAgent(t, project.ID, "Developer")
 			endpoint := w.createEndpoint(t, project.ID, "Incident", true)
-			values := url.Values{"enabled": {"on"}, "category": {test.category}, "goal": {"Resolve {{event_type}} for {{name}} / {{summary}}"}, "tag": {" Release "}, "agent_id": {model.ID}, "agent_ids": {agent.ID}, "git_auto_action": {test.action}, "default_priority": {"3"}}
+			values := url.Values{"enabled": {"on"}, "category": {test.category}, "goal": {"Resolve {{event_type}} for {{name}} / {{summary}}"}, "tag": {" Release "}, "agent_id": {model.ID}, "agent_definition_id": {agent.ID}, "git_auto_action": {test.action}, "default_priority": {"3"}}
 			if test.action != models.GitOff {
 				values.Set("git_auto_trigger", models.GitGoal)
 			}

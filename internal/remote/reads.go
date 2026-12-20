@@ -134,7 +134,7 @@ var readMethods = map[string]map[string]bool{
 		"GetUsageRateBucketsByModel": true, "GetUsageTotals": true,
 	},
 	"Webhooks": {
-		"GetByID": true, "GetByIDForProject": true, "GetByPathToken": true, "GetEndpointAgents": true,
+		"GetByID": true, "GetByIDForProject": true, "GetByPathToken": true,
 		"ListCardsByProject": true, "ListCardsByProjectPageFiltered": true,
 	},
 	"Workers": {

@@ -259,98 +259,48 @@ func TestWebhookRepo_UniquePathToken(t *testing.T) {
 	}
 }
 
-func TestWebhookRepo_EndpointAgents(t *testing.T) {
+func TestWebhookRepo_PrimaryAgent(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewWebhookRepo(db)
-	projectRepo := NewProjectRepo(db)
-	agentRepo := NewAgentRepo(db)
-	project := createWebhookTestProject(t, projectRepo)
-
-	agent1 := createWebhookTestAgent(t, agentRepo, "Agent 1")
-	agent2 := createWebhookTestAgent(t, agentRepo, "Agent 2")
-
-	w := &models.WebhookEndpoint{ProjectID: project.ID, Name: "AgentTest", Enabled: true}
-	if err := repo.Create(context.Background(), w); err != nil {
-		t.Fatalf("Create: %v", err)
+	agents := NewAgentRepo(db)
+	project := createWebhookTestProject(t, NewProjectRepo(db))
+	agent := createWebhookTestAgent(t, agents, "Agent")
+	ctx := t.Context()
+	w := &models.WebhookEndpoint{ProjectID: project.ID, Name: "Original", Enabled: true, AgentDefinitionID: &agent.ID}
+	if err := repo.Create(ctx, w); err != nil {
+		t.Fatal(err)
 	}
-
-	// Set agents in order
-	if err := repo.SetEndpointAgents(context.Background(), w.ID, []string{agent2.ID, agent1.ID}); err != nil {
-		t.Fatalf("SetEndpointAgents: %v", err)
-	}
-
-	agents, err := repo.GetEndpointAgents(context.Background(), w.ID)
-	if err != nil {
-		t.Fatalf("GetEndpointAgents: %v", err)
-	}
-	if len(agents) != 2 {
-		t.Fatalf("expected 2 agents, got %d", len(agents))
-	}
-	if agents[0].AgentDefinitionID != agent2.ID {
-		t.Errorf("first agent = %q, want %q", agents[0].AgentDefinitionID, agent2.ID)
-	}
-	if agents[0].Position != 0 {
-		t.Errorf("first position = %d, want 0", agents[0].Position)
-	}
-	if agents[1].AgentDefinitionID != agent1.ID {
-		t.Errorf("second agent = %q, want %q", agents[1].AgentDefinitionID, agent1.ID)
-	}
-	if agents[1].Position != 1 {
-		t.Errorf("second position = %d, want 1", agents[1].Position)
-	}
-
-	assertAssignments := func(t *testing.T, wantIDs ...string) {
+	check := func(name, id string) {
 		t.Helper()
-		got, err := repo.GetEndpointAgents(context.Background(), w.ID)
-		if err != nil {
-			t.Fatalf("GetEndpointAgents: %v", err)
+		got, err := repo.GetByPathToken(ctx, w.PathToken)
+		if err != nil || got == nil || got.Name != name {
+			t.Fatalf("expected endpoint %q: %v", name, err)
 		}
-		if len(got) != len(wantIDs) {
-			t.Fatalf("assignments = %+v, want agents %v", got, wantIDs)
-		}
-		for i, id := range wantIDs {
-			if got[i].WebhookEndpointID != w.ID || got[i].AgentDefinitionID != id || got[i].Position != i {
-				t.Errorf("assignment %d = %+v, want owner %q, agent %q, position %d", i, got[i], w.ID, id, i)
-			}
+		if id == "" && got.AgentDefinitionID != nil || id != "" && (got.AgentDefinitionID == nil || *got.AgentDefinitionID != id) {
+			t.Fatalf("expected agent %q, got %v", id, got.AgentDefinitionID)
 		}
 	}
-
-	t.Run("reordered replacement", func(t *testing.T) {
-		if err := repo.SetEndpointAgents(context.Background(), w.ID, []string{agent1.ID, agent2.ID}); err != nil {
-			t.Fatalf("reorder: %v", err)
-		}
-		assertAssignments(t, agent1.ID, agent2.ID)
-	})
-
-	for _, tc := range []struct {
-		name string
-		ids  []string
-	}{
-		{"duplicate rolls back", []string{agent2.ID, agent2.ID}},
-		{"foreign key rolls back", []string{agent2.ID, "missing-agent"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			err := repo.SetEndpointAgents(context.Background(), w.ID, tc.ids)
-			if err == nil || !strings.HasPrefix(err.Error(), "inserting endpoint agent: ") || errors.Unwrap(err) == nil {
-				t.Fatalf("expected wrapped insertion error, got %v", err)
-			}
-			assertAssignments(t, agent1.ID, agent2.ID)
-		})
+	check("Original", agent.ID)
+	missing := "missing-agent"
+	w.Name, w.AgentDefinitionID = "Updated", &missing
+	if err := repo.Update(ctx, w); err == nil {
+		t.Fatal("expected foreign key failure")
 	}
-
-	t.Run("shorter replacement", func(t *testing.T) {
-		if err := repo.SetEndpointAgents(context.Background(), w.ID, []string{agent1.ID}); err != nil {
-			t.Fatalf("replace: %v", err)
-		}
-		assertAssignments(t, agent1.ID)
-	})
-
-	t.Run("empty replacement", func(t *testing.T) {
-		if err := repo.SetEndpointAgents(context.Background(), w.ID, nil); err != nil {
-			t.Fatalf("clear: %v", err)
-		}
-		assertAssignments(t)
-	})
+	check("Original", agent.ID)
+	w.AgentDefinitionID = nil
+	if err := repo.Update(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	check("Updated", "")
+	w.AgentDefinitionID = &agent.ID
+	if err := repo.Update(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	check("Updated", agent.ID)
+	if err := agents.Delete(ctx, agent.ID); err != nil {
+		t.Fatal(err)
+	}
+	check("Updated", "")
 }
 
 func TestWebhookRepo_TaskAgentAssignments(t *testing.T) {
@@ -456,33 +406,5 @@ func TestWebhookRepo_GetByPathToken_NotFound(t *testing.T) {
 	}
 	if got != nil {
 		t.Error("expected nil for nonexistent token")
-	}
-}
-
-func TestWebhookRepo_CascadeDeleteEndpointAgents(t *testing.T) {
-	db := testutil.NewTestDB(t)
-	repo := NewWebhookRepo(db)
-	projectRepo := NewProjectRepo(db)
-	agentRepo := NewAgentRepo(db)
-	project := createWebhookTestProject(t, projectRepo)
-
-	agent := createWebhookTestAgent(t, agentRepo, "CascadeAgent")
-
-	w := &models.WebhookEndpoint{ProjectID: project.ID, Name: "CascadeTest", Enabled: true}
-	if err := repo.Create(context.Background(), w); err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-	if err := repo.SetEndpointAgents(context.Background(), w.ID, []string{agent.ID}); err != nil {
-		t.Fatalf("SetEndpointAgents: %v", err)
-	}
-
-	// Delete endpoint should cascade to agents
-	if err := repo.Delete(context.Background(), w.ID); err != nil {
-		t.Fatalf("Delete: %v", err)
-	}
-
-	agents, _ := repo.GetEndpointAgents(context.Background(), w.ID)
-	if len(agents) != 0 {
-		t.Errorf("expected 0 agents after cascade delete, got %d", len(agents))
 	}
 }

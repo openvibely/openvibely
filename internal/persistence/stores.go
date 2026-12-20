@@ -860,11 +860,9 @@ type WebhookStore interface {
 	GetByID(ctx context.Context, id string) (*models.WebhookEndpoint, error)
 	GetByIDForProject(ctx context.Context, id string, projectID string) (*models.WebhookEndpoint, error)
 	GetByPathToken(ctx context.Context, pathToken string) (*models.WebhookEndpoint, error)
-	GetEndpointAgents(ctx context.Context, endpointID string) ([]models.WebhookEndpointAgent, error)
 	ListCardsByProject(ctx context.Context, projectID string) ([]models.WebhookEndpoint, error)
 	ListCardsByProjectPageFiltered(ctx context.Context, projectID string, limit int, offset int, filter WebhookCardFilter) ([]models.WebhookEndpoint, error)
 	RotateSecret(ctx context.Context, id string) (string, error)
-	SetEndpointAgents(ctx context.Context, endpointID string, agentIDs []string) error
 	SetTaskAgentAssignments(ctx context.Context, taskID string, agentIDs []string) error
 	SetTaskAgentAssignmentsInTx(ctx context.Context, tx Tx, taskID string, agentIDs []string) error
 	Update(ctx context.Context, w *models.WebhookEndpoint) error

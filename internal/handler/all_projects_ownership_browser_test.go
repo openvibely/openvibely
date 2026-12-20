@@ -78,20 +78,20 @@ func TestAllProjectsOwnershipInChrome(t *testing.T) {
  const selectAgent=name=>{
   const button=Array.from(document.querySelectorAll('#webhook_agent_list button')).find(el=>el.textContent.includes(name));
   document.querySelector('[data-webhook-section-tab=task]').click();
-  document.querySelector('#webhook_form [data-detail-property=agent_ids]').click();
+  document.querySelector('#webhook_form [data-detail-property=agent_definition_id]').click();
   assert(button.getClientRects().length,'Agent picker did not open');
   button.click();
-  assert(document.getElementById('webhook_agent_ids').value===button.dataset.value,'wrong agent selected');
+  assert(document.getElementById('webhook_agent_definition_id').value===button.dataset.value,'wrong agent selected');
   document.querySelector('[data-webhook-section-tab=config]').click();
   return button.dataset.value;
  };
  await changeProject('` + a.ID + `','Owner Alpha agent');
  const shared=selectAgent('Shared webhook agent');
  await changeProject('` + b.ID + `','Owner Beta agent');
- assert(document.getElementById('webhook_agent_ids').value===shared,'project switch must preserve global Agent');
+ assert(document.getElementById('webhook_agent_definition_id').value===shared,'project switch must preserve global Agent');
  selectAgent('Owner Beta agent');
  await changeProject('` + a.ID + `','Owner Alpha agent');
- assert(!document.getElementById('webhook_agent_ids').value,'project switch must clear foreign Agent');
+ assert(!document.getElementById('webhook_agent_definition_id').value,'project switch must clear foreign Agent');
  assert(!document.getElementById('webhook_agent_list').textContent.includes('Owner Beta agent'),'previous owner Agent remains');
  closeWebhookModal();
  const editID=document.querySelector('[data-webhook-project="` + a.ID + `"]').dataset.webhookId;
@@ -102,6 +102,8 @@ func TestAllProjectsOwnershipInChrome(t *testing.T) {
   return document.getElementById('webhook_form');
  };
  const webhook=await editWebhook();
+ await wait(()=>document.getElementById('webhook_agent_list').textContent.includes('Owner Alpha agent'));
+ const selectedAgent=selectAgent('Owner Alpha agent');
  const box=webhook.closest('.modal-box');
  const size=[box.offsetWidth,box.offsetHeight].join();
  const tab=key=>{
@@ -132,6 +134,7 @@ func TestAllProjectsOwnershipInChrome(t *testing.T) {
  webhook.requestSubmit();
  await wait(()=>!document.getElementById('webhook_modal').open);
  const saved=(await editWebhook()).elements;
+ assert(saved.agent_definition_id.value===selectedAgent,'lost webhook agent');
  assert(saved.prompt_template.value==='Preserve this instruction','lost or duplicated webhook instructions');
  assert(saved.category.value==='backlog'&&saved.tag.value==='Incident'&&saved.goal.value==='Verify incident'&&saved.swarm_mode.checked&&saved.swarm_max_workers.value==='4','lost webhook task settings');
  assert(saved.git_auto_action.value==='create_pr'&&saved.git_auto_trigger.value==='goal_achieved','lost Git settings');

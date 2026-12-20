@@ -7,6 +7,7 @@ const TaskOriginWebhook = "webhook"
 
 // WebhookEndpoint represents a configured inbound webhook for a project.
 type WebhookEndpoint struct {
+	AgentDefinitionID  *string             `json:"agent_definition_id"`
 	TaskDefaults       WebhookTaskDefaults `json:"task_defaults"`
 	RunAsUserID        string              `json:"run_as_user_id"`
 	ID                 string              `json:"id"`
@@ -23,13 +24,6 @@ type WebhookEndpoint struct {
 	MergeTargetBranch  string              `json:"merge_target_branch"`
 	CreatedAt          time.Time           `json:"created_at"`
 	UpdatedAt          time.Time           `json:"updated_at"`
-}
-
-// WebhookEndpointAgent links an agent to a webhook endpoint with ordering.
-type WebhookEndpointAgent struct {
-	WebhookEndpointID string `json:"webhook_endpoint_id"`
-	AgentDefinitionID string `json:"agent_definition_id"`
-	Position          int    `json:"position"`
 }
 
 // TaskAgentAssignment stores a multi-agent assignment on a task for future execution.
