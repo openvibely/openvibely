@@ -149,7 +149,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 						root.setAttribute('data-surface-step', prefs.step === 'on' ? 'on' : 'off');
 						root.setAttribute('data-usage-meter-style', ['logos', 'circle-dots', 'circle-dots-number', 'fill', 'bars'].includes(prefs.meters) ? prefs.meters : 'circle-dots');
 						root.setAttribute('data-tab-style', prefs.tabs === 'attached' ? 'attached' : 'detached');
-						root.setAttribute('data-chrome-style', prefs.chrome === 'new' ? 'new' : 'current');
+						root.setAttribute('data-chrome-style', prefs.chrome === 'current' ? 'current' : 'new');
 						root.setAttribute('data-thread-width', prefs.thread === 'full' ? 'full' : 'focused');
 						root.setAttribute('data-assistant-bubbles', prefs.bubbles === 'on' ? 'on' : 'off');
 						root.setAttribute('data-board-columns', ['filled', 'inset', 'tintstrip'].indexOf(prefs.columns) !== -1 ? prefs.columns : 'tint');
@@ -167,7 +167,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 						step: { key: 'openvibely.surfaceStep', attr: 'data-surface-step', values: ['off', 'on'] },
 						meters: { key: 'openvibely.usageMeterStyle', attr: 'data-usage-meter-style', values: ['circle-dots', 'logos', 'circle-dots-number', 'fill', 'bars'] },
 						tabs: { key: 'openvibely.tabStyle', attr: 'data-tab-style', values: ['detached', 'attached'] },
-						chrome: { key: 'openvibely.chromeStyle', attr: 'data-chrome-style', values: ['current', 'new'] },
+						chrome: { key: 'openvibely.chromeStyle', attr: 'data-chrome-style', values: ['new', 'current'] },
 						bubbles: { key: 'openvibely.assistantBubbles', attr: 'data-assistant-bubbles', values: ['off', 'on'] },
 						columns: { key: 'openvibely.boardColumns', attr: 'data-board-columns', values: ['tint', 'filled', 'inset', 'tintstrip'] }
 					};

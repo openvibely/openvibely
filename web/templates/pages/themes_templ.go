@@ -115,7 +115,7 @@ func ThemesContent(catalog []themes.Theme) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = displayToggle("chrome", "Frame", "Choose between the current bar sizes and a slimmer top bar, left rail, and faded tab dividers.", "current", "Current", "new", "New", "54px top bar, 54px left rail, and solid 2px tab dividers.", "48px top bar, 52px left rail, and faded 1px tab dividers.").Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = displayToggle("chrome", "Frame", "Choose the size of the top bar and left rail and the style of tab dividers.", "current", "Classic", "new", "New", "54px top bar, 54px left rail, and solid 2px tab dividers.", "48px top bar, 52px left rail, and faded 1px tab dividers.").Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

@@ -65,7 +65,7 @@ func TestBrowserFunctional_DesktopSidebarAtNarrowWidths(t *testing.T) {
 					}
 					toastTop := gap
 					if !wantMobile {
-						toastTop += 54
+						toastTop += 48
 					}
 					for _, modal := range []bool{false, true} {
 						if modal {
@@ -82,13 +82,13 @@ func TestBrowserFunctional_DesktopSidebarAtNarrowWidths(t *testing.T) {
 					b.evaluate(`openVibelyHandleSystemUpdateSnapshot(railUpdate); 'ok'`)
 					b.waitFor("update snapshot respects layout", `String(document.getElementById('alerts-nav-link').getAttribute('aria-label'))`, map[bool]string{true: "null", false: "Alerts · Update available"}[wantMobile])
 					if !wantMobile {
-						b.waitFor("top and left shell frame match at 54px", `JSON.stringify([Math.round(document.getElementById('desktop-project-titlebar').getBoundingClientRect().height), Math.round(document.getElementById('sidebar').getBoundingClientRect().width), Math.round(document.querySelector('.drawer-content').getBoundingClientRect().left)])`, `[54,54,54]`)
+						b.waitFor("New frame uses a 48px title bar and 52px rail", `JSON.stringify([Math.round(document.getElementById('desktop-project-titlebar').getBoundingClientRect().height), Math.round(document.getElementById('sidebar').getBoundingClientRect().width), Math.round(document.querySelector('.drawer-content').getBoundingClientRect().left)])`, `[48,52,52]`)
 					}
 					if desktop {
 						b.evaluate(`document.getElementById('task-list-toggle').click(); 'ok'`)
 						b.waitFor("task list collapsed", `String(document.documentElement.classList.contains('task-list-collapsed') && !document.getElementById('task-list-panel').getClientRects().length)`, "true")
 						b.waitFor("collapsed toggle header matches button width", `String(Math.round(document.getElementById('task-list-header').getBoundingClientRect().width))`, "32")
-						b.waitFor("linux native controls geometry across left insets", `(()=>{const root=document.documentElement,bar=document.getElementById('desktop-project-titlebar'),header=document.getElementById('task-list-header'),prevPlatform=bar.dataset.platform;bar.dataset.platform='linux';root.setAttribute('data-native-linux-controls','');const out=[0,48,110].map(inset=>{root.style.setProperty('--native-controls-left',inset+'px');return [Math.round(header.getBoundingClientRect().left),Math.round(parseFloat(getComputedStyle(bar).paddingLeft))];});root.removeAttribute('data-native-linux-controls');root.style.removeProperty('--native-controls-left');bar.dataset.platform=prevPlatform;return JSON.stringify(out);})()`, `[[11,54],[56,96],[118,158]]`)
+						b.waitFor("linux native controls geometry across left insets", `(()=>{const root=document.documentElement,bar=document.getElementById('desktop-project-titlebar'),header=document.getElementById('task-list-header'),prevPlatform=bar.dataset.platform;bar.dataset.platform='linux';root.setAttribute('data-native-linux-controls','');const out=[0,48,110].map(inset=>{root.style.setProperty('--native-controls-left',inset+'px');return [Math.round(header.getBoundingClientRect().left),Math.round(parseFloat(getComputedStyle(bar).paddingLeft))];});root.removeAttribute('data-native-linux-controls');root.style.removeProperty('--native-controls-left');bar.dataset.platform=prevPlatform;return JSON.stringify(out);})()`, `[[10,52],[56,96],[118,158]]`)
 						b.evaluate(`document.getElementById('task-list-toggle').click(); 'ok'`)
 						b.waitFor("task list restored", `String(!document.documentElement.classList.contains('task-list-collapsed') && !!document.getElementById('task-list-panel').getClientRects().length)`, "true")
 					}
