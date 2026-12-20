@@ -4421,12 +4421,9 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 
 			function setTaskCardMergeOptionsStatus(options, mode, dropdown, label) {
 				if (!options) return;
-				const idle = options.querySelector('[data-task-card-merge-options-label]');
-				const loading = options.querySelector('[data-task-card-merge-options-loading-status]');
 				const error = options.querySelector('[data-task-card-merge-options-error]');
 				const retry = options.querySelector('[data-task-card-merge-options-retry]');
-				if (idle) idle.classList.toggle('hidden', mode !== 'idle');
-				if (loading) loading.classList.toggle('hidden', mode !== 'loading');
+				options.querySelectorAll('button:not([data-task-card-merge-options-retry])').forEach(button => button.classList.toggle('hidden', mode === 'error'));
 				if (error) error.classList.toggle('hidden', mode !== 'error');
 				if (retry) {
 					retry.classList.toggle('hidden', mode !== 'error');

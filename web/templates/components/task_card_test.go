@@ -362,7 +362,8 @@ func TestTaskCardDefersMergeSubmenusUntilMenuOpen(t *testing.T) {
 		`data-task-card-merge-options-url="/tasks/merge-card-task/card/merge-options?project_id=project-1"`,
 		`role="status"`,
 		`w-52`,
-		`Merge options`,
+		`>Local</span>`,
+		`>GitHub</span>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("expected lazy task card menu contract %q, body=%s", want, body)

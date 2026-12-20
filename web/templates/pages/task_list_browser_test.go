@@ -311,8 +311,17 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 		b.waitFor("sidebar loaded", `String(!!document.querySelector('[data-task-list-row="menu-task"]'))`, "true")
 		b.evaluate(`document.querySelector('.task-list-group').open=true; 'open category'`)
 		open := `(()=>{var row=document.querySelector('[data-task-list-row="menu-task"]');row.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:innerWidth-5,clientY:innerHeight-5}));return 'opened'})()`
+		b.evaluate(`const originalFetch=window.fetch;window.fetch=async(url,options)=>{
+			if(String(url).includes('/card/merge-options')){window.fetch=originalFetch;await new Promise(resolve=>window.releaseGit=resolve)}
+			return originalFetch(url,options)
+		};'ok'`)
 		b.evaluate(open)
+		b.waitFor("Git rows pending", `String(!!window.releaseGit && document.activeElement.matches('[data-task-list-context-menu] button[hx-post]'))`, "true")
+		b.evaluate(`window.menuPositions=()=>Array.from(document.querySelectorAll('[data-task-list-context-menu] [data-menu-content] > li > button'),b=>[b.textContent.trim(),b.getBoundingClientRect()]).filter(([name,r])=>r.height&&['Local','GitHub','Delete'].includes(name)).map(([name,r])=>[name,r.top,r.height]);window.beforeGit=menuPositions();'ok'`)
+		b.waitFor("pending rows visible", `beforeGit.map(row=>row[0]).join(',')`, "Local,GitHub,Delete")
+		b.evaluate(`releaseGit();'ok'`)
 		b.waitFor("shared Git actions loaded", `String(!!document.querySelector('[data-task-list-context-menu] [data-merge-type="ff"]'))`, "true")
+		b.waitFor("Git rows and Delete stay in place", `JSON.stringify(menuPositions())`, b.evaluate(`JSON.stringify(beforeGit)`))
 		b.waitFor("menu fits viewport", `(()=>{var menu=document.querySelector('[data-task-list-context-menu] [data-menu-content]');var r=menu.getBoundingClientRect();return String(r.width>0 && r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight)})()`, "true")
 		b.waitFor("Edit preserves All projects", `String(document.querySelector('[data-task-list-context-menu] a[hx-get]').getAttribute('href').includes('project_id=__all_projects__'))`, "true")
 		b.waitFor("menu shown", `String(document.activeElement.matches('[data-task-list-context-menu] button[hx-post]'))`, "true")
