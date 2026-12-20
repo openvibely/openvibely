@@ -1640,10 +1640,13 @@ window.pairHighlighted=()=>{const color=id=>getComputedStyle(sidebarRow(id)).bac
 						t.Fatalf("split previews: %s", got)
 					}
 					b.waitFor("split preview handoff", `String(!document.querySelector('[data-thread-refresh-preview],[data-transcript-hydrating]'))`, "true")
-					require.Equal(t, "[99,0]", b.evaluate(`JSON.stringify(['left','right'].map(id=>{
-                        const m=document.querySelector('[data-task-pane-slot='+id+'] [data-chat-transcript]');
-                        return Math.round(m.scrollHeight-m.scrollTop-m.clientHeight);
-                    }))`))
+					const positions = `JSON.stringify(Array.from(document.querySelectorAll('[data-task-pane-slot]:not([hidden]) [data-chat-transcript]'), m=>Math.round(m.scrollHeight-m.scrollTop-m.clientHeight)))`
+					require.Equal(t, "[99,0]", b.evaluate(positions))
+					for _, want := range []string{"[0,99]", "[99,0]"} {
+						b.evaluate(`document.querySelector('.workspace-paired-tab').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));'menu'`)
+						b.click(`[data-menu-open] button:first-child`)
+						require.Equal(t, want, b.evaluate(positions), "Swap sides should preserve each transcript's reading position")
+					}
 				}
 				b.evaluate(`document.querySelector('[data-close-project=p1]').click();'close project again'`)
 				b.waitFor("project closed again", `String(!document.querySelector('[data-project-tab=p1]'))`, "true")
