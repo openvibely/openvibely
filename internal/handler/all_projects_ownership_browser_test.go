@@ -60,8 +60,14 @@ func TestAllProjectsOwnershipInChrome(t *testing.T) {
  for(const owner of ['` + a.ID + `','` + b.ID + `']){
   const card=document.querySelector('[data-webhook-project="'+owner+'"]');
   assert(card.querySelector('[data-project-label]'),'missing webhook project badge');
-  openWebhookEditModal(card.dataset.webhookId);
-  await wait(()=>document.getElementById('webhook_form').dataset.webhookDetailReady==='true');
+  const loading=openWebhookEditModal(card.dataset.webhookId);
+  const name=document.getElementById('webhook_name');
+  const enabled=document.getElementById('webhook_enabled');
+  name.focus();
+  assert(document.activeElement!==name && enabled.disabled,'webhook editable before details loaded');
+  await loading;
+  name.focus();
+  assert(document.activeElement===name && !enabled.disabled && name.value===card.dataset.webhookName,'loaded webhook not ready for editing');
   assert(document.querySelector('#webhook_form [name=project_id]').value===owner,'wrong webhook owner');
   assert(document.getElementById('webhook_project_owner').value===owner,'wrong webhook owner label');
   await wait(()=>document.getElementById('webhook_agent_list').textContent.includes(card.dataset.webhookName.replace(' webhook',' agent')));
