@@ -230,16 +230,38 @@ func TestAllProjectsOwnershipInChrome(t *testing.T) {
  }
  const preview=()=>({url:document.getElementById('webhook_url_display').value,secret:document.getElementById('webhook_secret_display').value});
  openWebhookCreateModal();
+ const urlCopy=document.querySelector('[data-copy-field="url"]');
+ const projectChoice=document.getElementById('webhook_project_owner');
+ const chooseOwner=id=>{projectChoice.value=id;projectChoice.dispatchEvent(new Event('change',{bubbles:true}))};
+ assert(!preview().url && urlCopy.disabled && preview().secret,'URL available before selecting a project');
+ chooseOwner('` + a.ID + `');
  const cancelled=preview();
  assert(document.getElementById('webhook_url_display').getClientRects().length && document.getElementById('webhook_secret_display').getClientRects().length,'missing credential preview');
  assert(document.getElementById('webhook_secret_display').type==='password','unmasked preview');
  closeWebhookModal();
  openWebhookCreateModal();
+ assert(!preview().url && urlCopy.disabled,'reopening retained the last URL');
+ chooseOwner('` + a.ID + `');
  const draft=preview();
+ assert(!urlCopy.disabled,'local URL copy disabled');
  assert(draft.url!==cancelled.url && draft.secret!==cancelled.secret,'reused cancelled credentials');
  assert(draft.url.startsWith(location.origin+'/webhooks/inbound/') && /^[0-9a-f]{32}$/.test(draft.url.split('/').pop()) && /^[0-9a-f]{64}$/.test(draft.secret),'invalid preview');
- const projectChoice=document.getElementById('webhook_project_owner');
- projectChoice.value='` + a.ID + `';projectChoice.dispatchEvent(new Event('change',{bubbles:true}));
+ const remoteCard=document.querySelector('[data-webhook-project="` + b.ID + `"]');
+ const remoteOption=projectChoice.querySelector('option[value="` + b.ID + `"]');
+ remoteOption.dataset.webhookBase='https://remote.example/';
+ const originalCopy=window.writeToClipboardWithFeedback;
+ let copied;
+ window.writeToClipboardWithFeedback=text=>{copied=text};
+ try {
+  copyWebhookEndpointUrl(remoteCard.dataset.webhookId,null);
+  assert(copied==='https://remote.example/webhooks/inbound/'+remoteCard.dataset.webhookToken,'card used the selected project instead of its owner');
+  chooseOwner(remoteOption.value);
+  urlCopy.click();
+  assert(copied===draft.url.replace(location.origin,'https://remote.example') && preview().url===copied,'incorrect remote preview or clipboard URL');
+ } finally {window.writeToClipboardWithFeedback=originalCopy; delete remoteOption.dataset.webhookBase}
+ chooseOwner('');
+ assert(urlCopy.disabled && !preview().url,'clearing project left URL available');
+ chooseOwner('` + a.ID + `');
  assert(preview().url===draft.url && preview().secret===draft.secret,'project selection regenerated credentials');
  document.getElementById('webhook_name').value='Credential preview';
  document.getElementById('webhook_form').requestSubmit();
