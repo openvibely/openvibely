@@ -158,7 +158,9 @@ templ webhookEditorScript() {
    const trigger = row(key);
    field(key).value=value;
    trigger.dataset.value=value;
-   const label = lookup(key,trigger.dataset.value)?.textContent || trigger.dataset.value;
+   const selected = lookup(key,trigger.dataset.value);
+   if(key==='agent_definition_id') trigger.dataset.scope=selected?.dataset.scope || '';
+   const label = selected?.textContent || trigger.dataset.value;
    trigger.querySelector('[data-property-label]').textContent=key==='category' ? label.charAt(0).toUpperCase()+label.slice(1) : label;
    if(key==='git_auto_action') {
     if(value==='off') set('merge_target_branch','');
@@ -347,10 +349,9 @@ templ webhookEditorScript() {
    return path;
   }
   owner.onchange=()=>{
-   const agent=field('agent_definition_id').value;
-   const keep=lookup('agent_definition_id',agent)?.dataset.scope==='global';
+   if(row('agent_definition_id').dataset.scope!=='global') set('agent_definition_id','');
    configure(owner.value,'');
-   set('agent_definition_id',keep?agent:''); set('agent_id','default'); set('merge_target_branch','');
+   set('agent_id','default'); set('merge_target_branch','');
   };
   async function open(id) {
    closeAllDropdownMenus();
