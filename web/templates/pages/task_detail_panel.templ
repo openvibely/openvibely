@@ -58,7 +58,6 @@ templ TaskDetailPanel(taskIDs ...string) {
 		:is(#tab-details,[id^=tab-details--]) .task-git-group .worktree-header-slot { position:absolute; top:0; left:calc(var(--inspector-label-width, 5.25rem) + var(--inspector-col-gap, 8px)); right:0; height:20px; display:flex; align-items:center; justify-content:space-between; gap:8px; pointer-events:none; }
 		:is(#tab-details,[id^=tab-details--]) .task-git-group .worktree-header-slot > * { pointer-events:auto; }
 		:is(#tab-details,[id^=tab-details--]) .task-git-group .worktree-header-slot [data-worktree-cleanup] { margin-left:auto; margin-right:-4px; }
-		:is(#tab-details,[id^=tab-details--]) [data-worktree-badge] { height:auto; min-height:1.25rem; line-height:1.4; flex-shrink:0; }
 		:is(#tab-details,[id^=tab-details--]) [data-worktree-badge][hidden] { display:none !important; }
 
 	</style>
