@@ -94,9 +94,9 @@ func TestRunningOutputWindowInChrome(t *testing.T) {
  assert((n.getAttribute('data-raw-content').match(/pending\]/g)||[]).length===1,'paging duplicated pending call');
  assert(Number(n.dataset.initialByteLength)===%d,'paging changed absolute stream offset');
  }
- await openVibelyNavigate(%q);
+ await openVibelyNavigateProject(%q);
  await until(()=>document.getElementById('task-thread-view')?.dataset.taskId===%q,'navigate away');
- await openVibelyNavigate(%q);
+ await openVibelyNavigateProject(%q);
  await until(()=>node()?._sseConnected,'resume bounded view');
  const reopened=node();
  await fetch('/fixture-append',{method:'POST'});

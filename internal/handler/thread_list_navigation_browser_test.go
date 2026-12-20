@@ -90,7 +90,7 @@ window.addEventListener('DOMContentLoaded',function(){
        assert(rect.width>100 && rect.height>100,path+' has collapsed layout '+JSON.stringify(rect));
        await until(()=>location.pathname===path,path+' URL update');
      }
-     await openVibelyNavigate(%q);
+     await openVibelyNavigateProject(%q);
      await until(()=>document.querySelector('#task-thread-view'),'return to thread');
      await until(()=>document.querySelector('.chat-stream-content')?._renderedRevision,'returned messages rendered');
      await wait(100); // Include HTMX's delayed attribute settling.
