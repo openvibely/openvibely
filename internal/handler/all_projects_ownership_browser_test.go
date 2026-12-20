@@ -150,6 +150,10 @@ func TestAllProjectsOwnershipInChrome(t *testing.T) {
   await wait(()=>branchPicker.querySelector('[data-property-error]').textContent);
   assert(!enterBranch() && unchanged(),'Enter reset target after load failure');
   target.click();target.click();
+  respond(new Response(JSON.stringify(['main'])));
+  await wait(()=>Array.from(document.querySelectorAll('#toast-container .alert-error')).some(el=>el.textContent.includes('Saved branch “develop” no longer exists.')));
+  assert(!branchPicker.querySelector('[data-active]') && !enterBranch() && unchanged(),'missing target implicitly replaced');
+  target.click();target.click();
   respond(new Response(JSON.stringify(['develop'])));
   await wait(branch);
   enterBranch();

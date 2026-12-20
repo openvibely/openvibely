@@ -388,6 +388,12 @@ document.querySelector('[data-detail-property="merge_target_branch"]').click();'
 				if saves := b.evaluate(`String(window.branchSaves)`); saves != "0" {
 					t.Fatalf("Enter submitted %s updates after branch loading failed", saves)
 				}
+				b.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+window.fetch=async()=>new Response(JSON.stringify(['main']));
+document.querySelector('[data-detail-property="merge_target_branch"]').click();'open'`)
+				b.waitFor("missing branch error toast", `String(Array.from(document.querySelectorAll('#toast-container .alert-error')).some(el=>el.textContent.includes('Saved branch “release” no longer exists.')))`, "true")
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter"}, nil)
+				b.waitFor("missing branch stays unselected", `String(!document.querySelector('#task-property-picker [data-active]') && document.querySelector('[data-detail-property="merge_target_branch"]').dataset.value==='release' && document.activeElement.matches('#task-property-picker input'))`, "true")
 				b.evaluate(`window.fetch=window.originalBranchFetch;'restored'`)
 				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "ArrowDown"}, nil)
 				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter"}, nil)

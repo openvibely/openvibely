@@ -144,9 +144,15 @@ templ InspectorPickerScript() {
   var optionsState='ready';
   function setOptionsState(state){
    optionsState=state;
-   if(state==='ready' && current?.dataset.value && !search.value.trim() && document.activeElement===search){
-    const saved=options().find(b=>b.dataset.value===current.dataset.value);
-    if(saved)highlight(saved);
+   if(state!=='ready' || !current?.dataset.value)return;
+   // Search can hide a saved branch that still exists in the loaded list.
+   const saved=Array.from(picker.querySelectorAll('[data-options]:not([hidden]) button[data-value]')).find(b=>b.dataset.value===current.dataset.value);
+   if(!saved && current.dataset.detailProperty==='merge_target_branch'){
+    optionsState='missing';
+    highlight(null);
+    window.showToast?.('Saved branch “'+current.dataset.value+'” no longer exists.', 'error');
+   }else if(saved && !search.value.trim() && document.activeElement===search){
+    highlight(saved);
    }
   }
   function show(row){optionsState='ready';current=row;search.value='';picker.querySelector('[data-property-error]').textContent='';picker.querySelectorAll('button[data-value]').forEach(function(b){b.hidden=!!available&&!available(b);if(!b.closest('.ov-menu-create-row')){b.setAttribute('aria-pressed',String(b.dataset.value===row.dataset.value));}});highlight(options().find(function(b){return b.dataset.value===row.dataset.value;})||(picker.hasAttribute('data-picker-no-default-highlight')?null:options()[0]));picker.style.visibility='hidden';if(nativePopover)picker.showPopover();else picker.setAttribute('data-openvibely-picker-open','true');place(row);picker.style.visibility='';search.focus();}
@@ -165,15 +171,16 @@ templ InspectorPickerScript() {
    var exact = query && document.activeElement === search && items.find(function(option) {
     return option.parentElement.hasAttribute('data-prefer-exact-value') && equals.test(option.dataset.value);
    });
-   if (exact) highlight(exact);
+   if (optionsState==='missing') highlight(null);
+   else if (exact) highlight(exact);
    else if (!items.includes(active)) highlight((!query && items.find(option => option.dataset.value === current.dataset.value)) || (picker.hasAttribute('data-picker-no-default-highlight')?null:items[0]));
   });
   // Pointer hover is CSS-only; it must not change the keyboard/search choice.
   on(picker,'focusin',function(e){if(e.target.matches('button[data-value]'))highlight(e.target);});
   on(picker, 'keydown', function(e) {
    if(e.defaultPrevented||e.isComposing||e.keyCode===229)return;
-   // After a failed load, require explicit focus before accepting the fallback option.
-   if(e.key==='Enter' && (optionsState==='loading' || (optionsState==='failed' && e.target===search))){e.preventDefault();return;}
+   // Require explicit focus when the saved selection cannot be verified.
+   if(e.key==='Enter' && (optionsState==='loading' || (optionsState!=='ready' && e.target===search))){e.preventDefault();return;}
    if((isBusy&&isBusy())||e.altKey||e.ctrlKey||e.metaKey||!['ArrowDown','ArrowUp','Enter'].includes(e.key))return;var items=options();if(!items.length)return;e.preventDefault();var focused=items.includes(document.activeElement)?document.activeElement:active;var i=items.indexOf(focused);if(e.key==='Enter'){if(i<0&&picker.hasAttribute('data-picker-no-default-highlight'))return;(items[i]||items[0]).click();return;}i=i<0?(e.key==='ArrowDown'?0:items.length-1):(i+(e.key==='ArrowDown'?1:items.length-1))%items.length;items[i].focus({preventScroll:true});window.openVibelyScrollIntoPanel(items[i]);
   });
   function dispose(){hide();abort.abort();}
