@@ -43,15 +43,21 @@ templ TaskDetailPanel(taskIDs ...string) {
 		:is(#tab-changes,[id^=tab-changes--]) .diff-file-header { top:0; }
 			:is(#task-detail-content,[id^=task-detail-content--])[data-inspector-overlay="true"] :is(#task-details-opener,[id^=task-details-opener--]) { position:fixed; top:var(--side-panel-top,0px); right:0; z-index:61; }
 
-		:is(#task-detail-actions,[id^=task-detail-actions--]) { margin-bottom:max(0px, calc(var(--task-actions-bottom, 24px) - 12px)); }
 		/* Keep gutters local to each tab, independent of active-tab visibility.
 		   Existing Details owns a separate scrollport and applies its gutter there. */
 		:is(#task-inspector-body,[id^=task-inspector-body--]) { padding-inline:0; overflow-x:hidden; }
 		:is(#task-inspector-body,[id^=task-inspector-body--]) > .task-tab-panel { min-height:0; padding-inline:24px; }
 		:is(#task-inspector-body,[id^=task-inspector-body--]) > .task-details-scroll-panel { padding-inline:0; }
-		:is(#task-detail-view,[id^=task-detail-view--]), :is(#task-detail-edit,[id^=task-detail-edit--]) { min-width:0; padding-inline:24px; overflow-x:hidden; overflow-wrap:anywhere; }
-		:is(#tab-details,[id^=tab-details--]) { min-width:0; }
-		:is(#tab-details,[id^=tab-details--]) :is(#task-detail-actions,[id^=task-detail-actions--]) { margin-inline:24px; flex-wrap:wrap; }
+		:is(#task-detail-view,[id^=task-detail-view--]), :is(#task-detail-edit,[id^=task-detail-edit--]) { min-width:0; padding-inline:24px; padding-bottom:16px; overflow-x:hidden; overflow-wrap:anywhere; }
+		:is(#tab-details,[id^=tab-details--]) { min-width:0; --inspector-label-width:5.25rem; --inspector-col-gap:8px; }
+		:is(#tab-details,[id^=tab-details--]) [data-tag-remove-error]:empty { display:none; }
+		:is(#tab-details,[id^=tab-details--]) :is(#task-auto-merge-panel,[data-workspace-role="task-auto-merge-panel"]) { margin-top:18px; }
+		:is(#tab-details,[id^=tab-details--]) .task-git-group { position:relative; margin-top:18px; }
+		:is(#tab-details,[id^=tab-details--]) .task-git-group :is(#task-auto-merge-panel,[data-workspace-role="task-auto-merge-panel"]) { margin-top:0; }
+		:is(#tab-details,[id^=tab-details--]) .task-git-group :is(#worktree-info-panel,[id^=worktree-info-panel--]) { margin-top:2px; }
+		:is(#tab-details,[id^=tab-details--]) .task-git-group .worktree-header-slot { position:absolute; top:0; left:calc(var(--inspector-label-width, 5.25rem) + var(--inspector-col-gap, 8px)); right:0; height:20px; display:flex; align-items:center; justify-content:space-between; gap:8px; pointer-events:none; }
+		:is(#tab-details,[id^=tab-details--]) .task-git-group .worktree-header-slot > * { pointer-events:auto; }
+		:is(#tab-details,[id^=tab-details--]) .task-git-group .worktree-header-slot [data-worktree-cleanup] { margin-left:auto; margin-right:-4px; }
 
 	</style>
 }

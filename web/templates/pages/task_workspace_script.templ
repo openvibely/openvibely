@@ -560,7 +560,7 @@ templ TaskWorkspaceScript() {
             metrics.dataset.taskStatus = task.status;
             const badge = metrics.querySelector('[data-live-execution-status]');
             if (badge) {
-                badge.className = 'ml-2 badge badge-sm ' + task.status_class;
+                badge.className = 'badge badge-sm ' + task.status_class;
                 badge.textContent = task.status_label;
             }
         }

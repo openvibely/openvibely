@@ -66,7 +66,7 @@ func threadEmptyMessage(ctx context.Context) string {
 	if threadProjectID(ctx) != "" {
 		return "Ask a question about this page."
 	}
-	return "No messages yet. Click \"Run Now\" to start, then follow up here."
+	return "No messages yet. Click Run in Details to start, then follow up here."
 }
 
 // Keep the click bound to the turn displayed before any queue promotion.
