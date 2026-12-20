@@ -354,7 +354,7 @@ templ searchableSelectorScript() {
                     if (!next || !context.root.isConnected) return;
                     var builder = document.querySelector('[data-automation-yaml-builder]');
                     if (builder && builder.hasUnsavedAutomationChanges && builder.hasUnsavedAutomationChanges() &&
-                        !window.confirm('Discard unsaved automation changes and switch automation?')) return;
+                        !await window.openVibelyConfirm('Discard unsaved automation changes and switch automation?')) return;
                     visits.expected = next;
                     context.save();
                     await window.openVibelyNavigate(context.destination(next));

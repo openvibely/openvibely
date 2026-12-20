@@ -1505,6 +1505,15 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
 				t.Fatalf("after closing left, right task sidebar still on %s", got)
 			}
 			b.waitFor("next task owner rows restored", `String(location.search.includes('project_id=p2') && !!document.querySelector('[data-task-list-row=other]') && !document.querySelector('[data-task-list-row=left]'))`, "true")
+			// A sidebar click must wait for the app dialog before HTMX or the pane host navigates.
+			b.evaluate(`window.builder=document.createElement('div');builder.dataset.automationYamlBuilder='';builder.hasUnsavedAutomationChanges=()=>true;document.body.appendChild(builder);'ready'`)
+			b.click(`[data-task-list-row=other]`)
+			b.waitFor("sidebar discard dialog", `String(document.getElementById('app_confirm_modal').open)`, "true")
+			b.cancelAppConfirmation()
+			b.waitFor("cancel keeps current tab", `String(!document.getElementById('app_confirm_modal').open && !!document.querySelector('[data-workspace-tab="task:right"][aria-selected=true]'))`, "true")
+			b.click(`[data-task-list-row=other]`)
+			b.click(`#app_confirm_modal [data-confirm-accept]`)
+			b.waitFor("confirmed sidebar destination", `location.pathname`, "/tasks/other")
 			return
 		}
 		if deletedSide == "split-sidebar" {
