@@ -233,7 +233,10 @@ templ webhookEditorScript() {
    const value=form.querySelector('#webhook_'+button.dataset.copyField+'_display').value;
    writeToClipboardWithFeedback(value,null,'Copied to clipboard','Failed to copy');
   });
-  function setWebhookSubmitState(enabled,label) {
+  function setWebhookEditorState(enabled,label) {
+   form.dataset.webhookDetailReady=String(enabled);
+   for(const section of form.querySelectorAll('[role=tablist], [role=tabpanel]')) section.inert=!enabled;
+   field('enabled').disabled=!enabled;
    const save=form.querySelector('#webhook_submit_button');
    save.disabled=!enabled; save.textContent=label;
   }
@@ -358,8 +361,7 @@ templ webhookEditorScript() {
    owner.disabled=!!id||!chooseProject; owner.value=pid;
    modal.querySelector('#webhook_modal_title').textContent=id?'Edit Webhook':'Add Webhook';
    form.dataset.webhookMode=id?'edit':'create';
-   form.dataset.webhookDetailReady=String(!id);
-   setWebhookSubmitState(!id,id?'Loading Webhook…':'Save Webhook');
+   setWebhookEditorState(!id,id?'Loading Webhook…':'Save Webhook');
    const path=configure(pid,id);
    const signal=requests.signal;
    hydrate({}); section('config'); modal.showModal();
@@ -372,11 +374,10 @@ templ webhookEditorScript() {
     if(signal.aborted || detail.id!==id) return;
     hydrate(detail);
     loadCatalog(pid,signal);
-    form.dataset.webhookDetailReady='true';
-    setWebhookSubmitState(true,'Save Webhook');
+    setWebhookEditorState(true,'Save Webhook');
    } catch(e) {
     if(signal.aborted) return;
-    setWebhookSubmitState(false,'Load failed'); error('Failed to load webhook details');
+    setWebhookEditorState(false,'Load failed'); error('Failed to load webhook details');
    }
   }
   modal.addEventListener('close',()=>{

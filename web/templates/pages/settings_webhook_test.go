@@ -58,13 +58,14 @@ func TestSettingsContent_WebhookEditBlocksSaveUntilDetailsHydrate(t *testing.T) 
 		`id="webhook_submit_button"`,
 		`id="webhook_git_auto_action" name="git_auto_action"`,
 		`id="webhook_merge_target_branch" name="merge_target_branch"`,
-		`form.dataset.webhookDetailReady=String(!id)`,
-		`setWebhookSubmitState(!id,id?'Loading Webhook…':'Save Webhook')`,
+		`form.dataset.webhookDetailReady=String(enabled)`,
+		`setWebhookEditorState(!id,id?'Loading Webhook…':'Save Webhook')`,
 		`if(form.dataset.webhookDetailReady!=='true') return false`,
 		`if(signal.aborted || detail.id!==id) return`,
-		`form.dataset.webhookDetailReady='true'`,
-		`setWebhookSubmitState(true,'Save Webhook')`,
-		`setWebhookSubmitState(false,'Load failed')`,
+		`section.inert=!enabled`,
+		`field('enabled').disabled=!enabled`,
+		`setWebhookEditorState(true,'Save Webhook')`,
+		`setWebhookEditorState(false,'Load failed')`,
 	} {
 		if !strings.Contains(out, expected) {
 			t.Fatalf("rendered Settings HTML missing webhook edit hydration guard %q", expected)
