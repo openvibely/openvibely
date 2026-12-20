@@ -67,6 +67,7 @@ func fileViewerPDFWithPageHeights(pageHeights []int) string {
 }
 
 func TestBrowserFunctional_FileViewers(t *testing.T) {
+	const splitEmoji = `{"label":"A\ud83d","other":"A�"}`
 	chrome := chatNavigationChromePath(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
@@ -91,7 +92,7 @@ func TestBrowserFunctional_FileViewers(t *testing.T) {
 		if strings.HasPrefix(r.URL.Path, "/fixture/") {
 			name := strings.TrimPrefix(r.URL.Path, "/fixture/")
 			kind := components.FilePreviewKind(name)
-			text := map[string]string{"example.txt": "const sample = 42;", "data.json": `{"amount":12345678901234567890,"nested":{"ok":true}}`, "table.csv": "Name,Value\nAlpha,42\n,\nBeta,84", "wide.csv": strings.Repeat("value,", 100) + "outside preview", "unicode.csv": "Name,City\nJosé,Zürich\n李雷,東京\n", "demo.html": "<button id='demo' onclick='this.textContent=\"Clicked\"'>Click</button>", "math.md": "# Report\n\nMath: $x^2$\n\nA readable paragraph."}[name]
+			text := map[string]string{"example.txt": "const sample = 42;", "labels.json": splitEmoji, "data.json": `{"amount":12345678901234567890,"nested":{"ok":true}}`, "table.csv": "Name,Value\nAlpha,42\n,\nBeta,84", "wide.csv": strings.Repeat("value,", 100) + "outside preview", "unicode.csv": "Name,City\nJosé,Zürich\n李雷,東京\n", "demo.html": "<button id='demo' onclick='this.textContent=\"Clicked\"'>Click</button>", "math.md": "# Report\n\nMath: $x^2$\n\nA readable paragraph."}[name]
 			if r.URL.Query().Get("view") == "1" {
 				w.Header().Set("Content-Type", "text/html")
 				if name == "document.docx" {
@@ -126,7 +127,7 @@ func TestBrowserFunctional_FileViewers(t *testing.T) {
 			return
 		}
 		child := templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
-			_, err := io.WriteString(w, `<div id="mixed-files" data-image-gallery-group><a id="mixed-image" href="/fixture/robot.svg" data-image-gallery-item data-image-name="robot.svg">Robot</a><a id="mixed-pdf" href="/fixture/mixed.pdf" data-file-preview>mixed.pdf</a><a id="mixed-docx" href="/fixture/document.docx" data-file-preview>document.docx</a></div><a id="generated" href="/files/abcdef">Generated artifact</a> <a id="json" data-file-preview href="/fixture/data.json">JSON</a> <a id="sheet" data-file-preview href="/fixture/table.csv">Sheet</a> <a id="wide-sheet" data-file-preview href="/fixture/wide.csv">Wide sheet</a> <a id="unicode-sheet" data-file-preview href="/fixture/unicode.csv">Unicode sheet</a><a id="pdf" data-file-preview href="/fixture/sample.pdf">PDF</a> <a id="html" data-file-preview href="/fixture/demo.html">HTML</a> <a id="math" data-file-preview href="/fixture/math.md">Math</a>`)
+			_, err := io.WriteString(w, `<div id="mixed-files" data-image-gallery-group><a id="mixed-image" href="/fixture/robot.svg" data-image-gallery-item data-image-name="robot.svg">Robot</a><a id="mixed-pdf" href="/fixture/mixed.pdf" data-file-preview>mixed.pdf</a><a id="mixed-docx" href="/fixture/document.docx" data-file-preview>document.docx</a></div><a id="generated" href="/files/abcdef">Generated artifact</a> <a id="json" data-file-preview href="/fixture/data.json">JSON</a> <a id="labels" data-file-preview href="/fixture/labels.json">Labels</a> <a id="sheet" data-file-preview href="/fixture/table.csv">Sheet</a> <a id="wide-sheet" data-file-preview href="/fixture/wide.csv">Wide sheet</a> <a id="unicode-sheet" data-file-preview href="/fixture/unicode.csv">Unicode sheet</a><a id="pdf" data-file-preview href="/fixture/sample.pdf">PDF</a> <a id="html" data-file-preview href="/fixture/demo.html">HTML</a> <a id="math" data-file-preview href="/fixture/math.md">Math</a>`)
 			return err
 		})
 		_ = layout.Base("Viewers", []models.Project{{ID: "p", Name: "P"}}, "p").Render(templ.WithChildren(r.Context(), child), w)
@@ -307,6 +308,14 @@ window.renderChatMarkdownAsync=function(text){
 
 		b.click("#json")
 		b.waitFor("exact JSON number", `String(document.querySelector('[data-json-tree]')?.textContent.includes('12345678901234567890'))`, "true")
+		b.click("[data-file-close]")
+		b.click("#labels")
+		b.waitFor("split emoji escape preserved in JSON source", `document.querySelector('[data-file-viewer="json"] pre code')?.textContent ?? ""`, splitEmoji)
+		download := `fetch(document.querySelector('[data-gallery-download]').href)
+			.then(r => r.arrayBuffer()).then(bytes => new Uint8Array(bytes).toString())`
+		if got, want := b.evaluateAwait(download), b.evaluate(fmt.Sprintf(`new TextEncoder().encode(%q).toString()`, splitEmoji)); got != want {
+			t.Fatalf("JSON download bytes changed: got %s, want %s", got, want)
+		}
 		b.click("[data-file-close]")
 		b.click("#sheet")
 		b.waitFor("spreadsheet cells", `String(document.querySelector('[data-sheet-grid]')?.textContent.includes('Alpha'))`, "true")
