@@ -4692,3 +4692,84 @@ func TestTelegramService_OutboundStopsAtFailedChunk(t *testing.T) {
 		})
 	}
 }
+
+func TestTelegramService_SendChatResponse_RichDraftDisabledMidTurnFallsBackToLegacySend(t *testing.T) {
+	cases := []struct {
+		name       string
+		output     string
+		errMsg     string
+		failChunk  int
+		wantChunks int
+		wantClear  bool
+	}{
+		{name: "short result", output: "All tests passed", wantChunks: 1, wantClear: true},
+		{name: "error response", errMsg: "boom", wantChunks: 1, wantClear: true},
+		{name: "multi chunk fully delivered", output: strings.Repeat("a", maxMessageLength+1), wantChunks: 2, wantClear: true},
+		{name: "multi chunk partial failure keeps placeholder", output: strings.Repeat("b", maxMessageLength+1), failChunk: 2, wantChunks: 2, wantClear: false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := teststores.New(t)
+			require.NoError(t, env.Settings.Set(context.Background(), TelegramSettingRichMessagesV2, "false"))
+
+			var requests []string
+			var sent []string
+			placeholderCleared := false
+			svc := &TelegramService{
+				settingsRepo: env.Settings,
+				makeRequestFunc: func(endpoint string, params tgbotapi.Params) (*tgbotapi.APIResponse, error) {
+					requests = append(requests, endpoint)
+					return nil, fmt.Errorf("unexpected Telegram API request %s", endpoint)
+				},
+				sendConfigFunc: func(c tgbotapi.Chattable) (tgbotapi.Message, error) {
+					switch msg := c.(type) {
+					case tgbotapi.MessageConfig:
+						require.Equal(t, int64(42), msg.ChatID)
+						sent = append(sent, msg.Text)
+						if tc.failChunk > 0 && len(sent) == tc.failChunk {
+							return tgbotapi.Message{}, fmt.Errorf("Bad Request: message rejected")
+						}
+						return tgbotapi.Message{}, nil
+					case tgbotapi.EditMessageTextConfig:
+						require.Equal(t, int64(42), msg.ChatID)
+						require.Equal(t, 99, msg.MessageID)
+						placeholderCleared = true
+						return tgbotapi.Message{MessageID: 99}, nil
+					default:
+						t.Fatalf("unexpected Telegram config type %T", c)
+					}
+					return tgbotapi.Message{}, nil
+				},
+			}
+
+			done := svc.beginTelegramPreview(42, 99)
+			require.True(t, svc.withActiveTelegramPreview(42, 99, done, func(state *telegramPreviewState) bool {
+				state.richDraftID = 123
+				state.richDraftVisible = true
+				return true
+			}))
+			t.Cleanup(func() {
+				select {
+				case <-done:
+				default:
+					svc.finishTelegramPreview(42, 99)
+				}
+			})
+
+			task := models.Task{ID: "task-1", Category: models.CategoryChat, CreatedVia: models.TaskOriginTelegram, TelegramChatID: 42}
+			svc.SendChatResponse(context.Background(), task, tc.output, tc.errMsg, 99)
+
+			require.Empty(t, requests, "no rich request may be made once the preference is off")
+			require.Len(t, sent, tc.wantChunks)
+			require.Equal(t, tc.wantClear, placeholderCleared)
+			if tc.failChunk == 0 {
+				expected := tc.output
+				if tc.errMsg != "" {
+					expected = "❌ Error: " + tc.errMsg
+				}
+				require.Equal(t, expected, strings.Join(sent, ""))
+			}
+		})
+	}
+}
