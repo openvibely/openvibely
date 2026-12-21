@@ -330,6 +330,123 @@ if (selected.store['openvibely.colorTheme'] !== 'vscode-default-high-contrast') 
 	}
 }
 
+func TestBuiltInThemeRuntimeSerializesPreferenceSaves(t *testing.T) {
+	var buf bytes.Buffer
+	if err := Base("Test", []models.Project{}, "").Render(context.Background(), &buf); err != nil {
+		t.Fatalf("render Base: %v", err)
+	}
+	html := buf.String()
+	marker := "var exactKey = 'openvibely.colorTheme';"
+	idx := strings.Index(html, marker)
+	if idx < 0 {
+		t.Fatal("theme init script not rendered")
+	}
+	start := strings.LastIndex(html[:idx], "<script>")
+	if start < 0 {
+		t.Fatal("theme init script start not found")
+	}
+	start += len("<script>")
+	endRel := strings.Index(html[start:], "</script>")
+	if endRel < 0 {
+		t.Fatal("theme init script end not found")
+	}
+	themeScript := html[start : start+endRel]
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is required to execute the rendered built-in theme script")
+	}
+	js := `
+	const themeScript = ` + strconv.Quote(themeScript) + `;
+	const catalogJSON = ` + strconv.Quote(themes.RuntimeCatalogJSON()) + `;
+	const flush = () => new Promise(r => setTimeout(r, 0));
+	// Each page holds /ui/preferences requests in flight until the test settles them,
+	// so the test controls delivery order the way a slow network would.
+	function page() {
+	  const store = {};
+	  const attrs = {};
+	  const styleVars = {};
+	  const inflight = [];
+	  const server = { theme: '' };
+	  global.localStorage = {
+	    getItem(k) { return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; },
+	    setItem(k, v) { store[k] = String(v); },
+	    removeItem(k) { delete store[k]; }
+	  };
+	  global.window = { location: { protocol: 'http:' }, matchMedia() { return { matches: false }; } };
+	  global.fetch = function(url, opts) {
+	    const body = JSON.parse(opts.body);
+	    return new Promise((resolve, reject) => inflight.push({ theme: body.theme, resolve, reject }));
+	  };
+	  global.document = {
+	    readyState: 'loading',
+	    addEventListener() {},
+	    documentElement: {
+	      setAttribute(k, v) { attrs[k] = String(v); },
+	      getAttribute(k) { return attrs[k] || ''; },
+	      removeAttribute(k) { delete attrs[k]; },
+	      style: { removeProperty(k) { delete styleVars[k]; }, setProperty(k, v) { styleVars[k] = String(v); } }
+	    },
+	    getElementById(id) { return id === 'ov-theme-catalog' ? { getAttribute() { return catalogJSON; } } : null; },
+	    querySelectorAll() { return []; }
+	  };
+	  const p = { attrs, inflight, server };
+	  p.load = function() { eval(themeScript); p.api = window.openVibelyThemes; };
+	  // settle resolves the oldest in-flight save; ok=true means the server stored it.
+	  p.settle = async function(ok) {
+	    const req = inflight.shift();
+	    if (!req) throw new Error('no preference save is in flight');
+	    if (ok) { server.theme = req.theme; req.resolve({ ok: true }); } else { req.reject(new Error('network down')); }
+	    await flush();
+	  };
+	  return p;
+	}
+	// reload simulates a full page load: the server renders the stored preference into data-ui-theme.
+	function reload(p) {
+	  Object.keys(p.attrs).forEach(k => delete p.attrs[k]);
+	  p.attrs['data-ui-theme'] = p.server.theme;
+	  p.load();
+	  return p.attrs['data-color-theme'];
+	}
+	(async () => {
+	  let p = page();
+	  p.load();
+	  p.api.apply('openvibely-light');
+	  p.api.apply('openvibely-dark');
+	  if (p.attrs['data-color-theme'] !== 'openvibely-dark') throw new Error('UI did not switch to the second theme immediately');
+	  if (p.inflight.length !== 1) throw new Error('second theme save was sent before the first finished (in flight: ' + p.inflight.length + ')');
+	  await p.settle(true);
+	  if (p.inflight.length !== 1) throw new Error('queued theme save was not sent after the first finished');
+	  await p.settle(true);
+	  if (p.server.theme !== 'openvibely-dark') throw new Error('stored preference is ' + p.server.theme + ', want openvibely-dark');
+	  if (reload(p) !== 'openvibely-dark') throw new Error('reloaded theme did not match the second choice');
+
+	  p = page();
+	  p.load();
+	  p.api.apply('openvibely-light');
+	  p.api.apply('openvibely-dark');
+	  p.api.apply('openvibely-indigo');
+	  if (p.inflight.length !== 1) throw new Error('three rapid theme choices sent more than one save at a time (in flight: ' + p.inflight.length + ')');
+	  while (p.inflight.length) await p.settle(true);
+	  if (p.server.theme !== 'openvibely-indigo') throw new Error('three rapid choices stored ' + p.server.theme + ', want openvibely-indigo');
+	  if (reload(p) !== 'openvibely-indigo') throw new Error('reloaded theme did not match the final of three choices');
+
+	  p = page();
+	  p.load();
+	  p.api.apply('openvibely-light');
+	  p.api.apply('openvibely-dark');
+	  if (p.inflight.length !== 1) throw new Error('rejected-save case sent a second save too early (in flight: ' + p.inflight.length + ')');
+	  await p.settle(false);
+	  if (p.inflight.length !== 1) throw new Error('rejected theme save blocked the later choice');
+	  await p.settle(true);
+	  if (p.server.theme !== 'openvibely-dark') throw new Error('final choice was not stored after a rejected save, stored ' + p.server.theme);
+	  if (reload(p) !== 'openvibely-dark') throw new Error('reloaded theme did not match the final choice after a rejected save');
+	})().catch(e => { console.error(e.message); process.exitCode = 1; });
+`
+	if output, err := exec.Command(node, "-e", js).CombinedOutput(); err != nil {
+		t.Fatalf("theme preference saves were not serialized: %v\n%s", err, output)
+	}
+}
+
 func TestVSCodeThemeAttributionDocumentsFallbackRules(t *testing.T) {
 	data, err := os.ReadFile("../../../docs/licenses/vscode-built-in-themes.md")
 	if err != nil {
