@@ -75,7 +75,11 @@ templ MergePlaceholder(task models.Task, projectID string) {
 templ ListMenu(task models.Task) {
 	@Actions(task, string(task.Category), "#task-list-groups", "none")
 	@MergePlaceholder(task, task.ProjectID)
+	@DeleteMenuItem(task.ID, "#task-list-groups", "none")
+}
+
+templ DeleteMenuItem(taskID, actionTarget, actionSwap string) {
 	<li>
-		<button type="button" class="text-error" hx-delete={ fmt.Sprintf("/tasks/%s", task.ID) } hx-target="#task-list-groups" hx-swap="none">Delete</button>
+		<button type="button" class="text-error" hx-delete={ fmt.Sprintf("/tasks/%s", taskID) } hx-target={ actionTarget } hx-swap={ actionSwap }>Delete</button>
 	</li>
 }

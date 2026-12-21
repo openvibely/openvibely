@@ -250,7 +250,7 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 			if deleted.Load() {
 				tasks = nil
 			}
-			if err := TasksContent(&models.Project{ID: models.AllProjectsID}, tasks, nil, nil, "", "").Render(r.Context(), w); err != nil {
+			if err := TasksContent(&models.Project{ID: models.AllProjectsID}, tasks, nil, nil, "", "", map[string]components.TaskCardMergeMenuState{task.ID: {}}).Render(r.Context(), w); err != nil {
 				t.Error(err)
 			}
 		case "/tasks/menu-task/card/merge-options":
@@ -436,7 +436,7 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 		b.waitFor("board card loaded", `String(!!document.getElementById('task-menu-task'))`, "true")
 		rejectDelete.Store(true)
 		b.evaluate(`window.deleteRejected=false;document.body.addEventListener('htmx:responseError',e=>{if(e.detail.xhr.status===409)window.deleteRejected=true}); 'watch'`)
-		b.click(`#task-menu-task [hx-delete]`)
+		b.click(`#task-menu-task > [aria-label="Delete task"]`)
 		b.waitFor("delete rejected", `String(window.deleteRejected)`, "true")
 		b.waitFor("failed delete keeps both entries", `String(!!document.getElementById('task-menu-task') && !!document.querySelector('[data-task-list-row="menu-task"]'))`, "true")
 		rejectDelete.Store(false)
@@ -452,7 +452,8 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 		b.evaluate(`htmx.trigger(document.getElementById('task-list-groups'),'taskListRefresh'); htmx.ajax('GET','/test-board',{target:'#main-content',swap:'innerHTML'}); 'restore for card'`)
 		b.waitFor("card deletion row ready", `String(!!document.querySelector('[data-task-list-row="menu-task"]'))`, "true")
 		b.waitFor("card deletion card ready", `String(!!document.getElementById('task-menu-task'))`, "true")
-		b.click(`#task-menu-task [hx-delete]`)
+		b.click(`#task-menu-task [data-task-card-menu-trigger]`)
+		b.click(`[data-kanban-menu-content] button[hx-delete="/tasks/menu-task"][hx-target="#kanban-board"]`)
 		b.waitFor("card delete removes both entries", `String(!document.querySelector('[data-task-list-row="menu-task"]') && !document.getElementById('task-menu-task') && !!document.getElementById('kanban-board'))`, "true")
 		// Restore the fixture, then exercise a deletion arriving from another session.
 		deleted.Store(false)
