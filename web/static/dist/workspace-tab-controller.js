@@ -451,10 +451,9 @@
         });
         function currentConversation() {
             const controller = window.openVibelyTaskWorkspaces.current();
-            const root = document.querySelector('[data-task-pane-group] [data-task-workspace-root]:not([hidden])');
-            const candidates = Array.from(document.querySelectorAll('#main-content [data-task-id][data-project-id]'));
-            const active = candidates.find(node => window.openVibelyTaskWorkspaces.get(node) === controller) || root || candidates.find(node => node.matches('#task-detail-content'));
-            if (!active?.dataset.taskId || active.closest('[hidden], [inert]') || active.querySelector('[id^="tab-chat"]')?.classList.contains('hidden')) return null;
+            const roots = Array.from(document.querySelectorAll('#main-content :is([data-task-workspace-root], #task-detail-content)'));
+            const active = controller ? roots.find(root => window.openVibelyTaskWorkspaces.get(root) === controller) : roots.find(root => !root.closest('[hidden], [inert]'));
+            if (!active?.dataset.taskId || !active.dataset.projectId || active.closest('[hidden], [inert]') || !active.querySelector('[id^="tab-chat"]')?.getClientRects().length) return null;
             return {task_id: active.dataset.taskId, project_id: active.dataset.projectId};
         }
         let dropPreview = null;

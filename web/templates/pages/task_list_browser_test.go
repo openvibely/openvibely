@@ -246,7 +246,9 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 				t.Error(err)
 			}
 		case "/test-board", "/tasks":
-			tasks := []models.Task{task}
+			other := task
+			other.ID, other.Title = "other", "Other task"
+			tasks := []models.Task{task, other}
 			if deleted.Load() {
 				tasks = nil
 			}
@@ -439,6 +441,14 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 		b.evaluate(`htmx.ajax('GET','/test-board',{target:'#main-content',swap:'innerHTML'}); 'board'`)
 		b.waitFor("board card loaded", `String(!!document.getElementById('task-menu-task'))`, "true")
 		b.click(`#task-menu-task [data-task-card-menu-trigger]`)
+		b.waitFor("Git actions present on board", `String(!!document.querySelector('#task-menu-task [data-task-card-merge-action]'))`, "true")
+		key("Escape")
+		b.click(`#task-other [data-task-card-menu-trigger]`)
+		if b.evaluate(`String(!!window.openVibelyTaskTabs.currentConversation() || !!document.querySelector('#task-other [data-tab-group=split]'))`) != "false" {
+			t.Error("hidden Git actions offered a split on the Tasks board")
+		}
+		key("Escape")
+		b.click(`#task-menu-task [data-task-card-menu-trigger]`)
 		b.waitFor("card groups", `Array.from(document.querySelectorAll('#task-menu-task [data-kanban-menu-content] > li'),li=>li.role==='separator'?'|':li.firstElementChild.textContent.trim()).join(',')`, "Open in new tab,Open in background tab,|,Run,Edit,Local merge,GitHub,|,Delete")
 		b.click(`#task-menu-task [data-tab-action=background]`)
 		b.waitFor("background tab preserves board and uses actual owner", `String(window.openVibelyTaskTabs.task('task:menu-task')?.project_id==='owner' && document.querySelector('[data-project-tab][aria-selected=true]') && !!document.getElementById('task-menu-task'))`, "true")
@@ -477,6 +487,28 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 		b.evaluate(`htmx.swap('#main-content','<div id="task-detail-content" data-task-id="menu-task">Deleted thread</div>',{swapStyle:'innerHTML'}); window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_deleted',task_id:'menu-task',project_id:'owner'}})); 'detail deleted'`)
 		b.waitFor("deleted detail navigates to scoped tasks", `String(location.pathname==='/tasks' && new URLSearchParams(location.search).get('project_id')==='__all_projects__' && !document.getElementById('task-detail-content') && !!document.getElementById('kanban-board'))`, "true")
 		b.waitFor("Delete preserves workspace", `String(!!document.getElementById('main-content') && !document.getElementById('unexpected-delete-board'))`, "true")
+
+		// Live updates rebuild both menus from the pending-task templates.
+		b.evaluate(`window.openVibelyTasks.begin('__all_projects__',true);
+			window.updateMenuTask=(sequence,status)=>window.openVibelyTasks.accept({scope:'__all_projects__',sequence,snapshot:sequence===1,
+				tasks:{live:{project_id:'owner',title:'Live task',category:'active',status,icon:status}}});
+			updateMenuTask(1,'pending'); 'ready'`)
+		const liveMenus = `(()=>{
+			const row=document.querySelector('[data-task-list-menu="live"]')?.content;
+			const card=document.querySelector('#task-live [data-kanban-menu-content]');
+			return [row,card].map(menu=>{
+				if (!menu?.querySelector('[data-tab-task="live"][data-tab-title="Live task"]')) return 'missing';
+				const edit = menu.querySelector('a[hx-get*="tab=details"]');
+				if (edit && menu.querySelector('.ov-menu-rule + li > [hx-delete]')) return 'edit';
+				if (!edit && menu.querySelector('.ov-menu-rule + li:has(> [hx-post$="/cancel"]) + li > [hx-delete]')) return 'cancel';
+				return 'wrong order';
+			}).join(',');
+		})()`
+		b.waitFor("pending menus", liveMenus, "edit,edit")
+		b.evaluate(`updateMenuTask(2,'running'); 'running'`)
+		b.waitFor("live Cancel between divider and Delete", liveMenus, "cancel,cancel")
+		b.evaluate(`updateMenuTask(3,'pending'); 'pending'`)
+		b.waitFor("Edit restored after running", liveMenus, "edit,edit")
 	})
 }
 

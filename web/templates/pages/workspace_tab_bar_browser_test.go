@@ -2264,7 +2264,8 @@ openVibelyLive.computer=(project,task,...args)=>{
 			b.waitFor("sidebar after Forward", `String(!!document.querySelector('[data-task-list-row=right]'))`, "true")
 			drag(`[data-task-list-row=right]`, `#desktop-project-titlebar`)
 			b.waitFor("B loaded separately", `String(!!document.querySelector('[data-task-pane][data-task-id=right]'))`, "true")
-			b.evaluate(`document.querySelector('[data-task-list-row=left]').click();'visit A'`)
+			// Use a separate pointer gesture so the drag's synthetic click guard has cleared.
+			b.click(`[data-task-list-row=left]`)
 			b.waitFor("A active", `window.openVibelyTaskTabs.snapshot().selected`, "task:left")
 			b.evaluate(`document.querySelector('[data-close-workspace-task=right]').click();history.back();'visit closed B'`)
 			b.waitFor("Back visits B without recreating its tab", `String(location.pathname==='/tasks/right' && !!document.querySelector('[data-task-pane-slot=right]:not([hidden]) [data-task-pane]') && !document.querySelector('[data-close-workspace-task=right]') && !!document.querySelector('[data-close-workspace-task=left]'))`, "true")
