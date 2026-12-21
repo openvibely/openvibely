@@ -181,6 +181,12 @@ templ ScheduleDateTime(value string) {
        column.scrollTop=cycleHeight*2+((column.scrollTop%cycleHeight)+cycleHeight)%cycleHeight;
       }
      };
+     // WebKit can miss native wheel scrolling in floating popups.
+     column.onwheel=event=>{
+      if(!looping || event.ctrlKey || event.metaKey || !event.deltaY || Math.abs(event.deltaX)>Math.abs(event.deltaY))return;
+      event.preventDefault();
+      column.scrollTop+=event.deltaY*(event.deltaMode===1?rowHeight:event.deltaMode===2?column.clientHeight:1);
+     };
      column.onkeydown=event=>{
       const value=kind==='hour'?(state.selected.getHours()%12||12):kind==='minute'?state.selected.getMinutes():Math.floor(state.selected.getHours()/12);
       const index=kind==='hour'?value-1:looping?value:Array.from(column.children).findIndex(option=>Number(option.dataset.value)===value);
