@@ -332,7 +332,14 @@ func (h *Handler) exportTaskMove(ctx context.Context, task *models.Task, id, rep
 		if project == nil {
 			return fmt.Errorf("Source project no longer exists")
 		}
-		err = service.WithRepositoryMutation(project.RepoPath, func() error { return snapshotTaskGit(ctx, task.WorktreePath, dir, &s, destinationCommits...) })
+		err = service.WithRepositoryMutation(project.RepoPath, func() error {
+			// Without its .git file, a task directory can resolve to the parent checkout.
+			if err := verifyTaskCheckout(ctx, project.RepoPath, task.WorktreePath); err != nil {
+				applog.Infof("[task-handoff] source checkout verification failed task=%s error=%v", task.ID, err)
+				return fmt.Errorf("Could not verify the source task checkout. Restore it before moving the task")
+			}
+			return snapshotTaskGit(ctx, task.WorktreePath, dir, &s, destinationCommits...)
+		})
 		if err != nil {
 			return err
 		}

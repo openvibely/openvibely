@@ -625,6 +625,39 @@ func TestTaskMoveRejectsRunningAndReleasesFailedSnapshot(t *testing.T) {
 	require.Nil(t, move)
 }
 
+func TestTaskMoveRejectsInvalidSourceCheckout(t *testing.T) {
+	h, _ := setupHubHandler(t)
+	ctx := t.Context()
+	source, other := moveTestRepo(t)
+	project := createProject(t, h, "Source validation")
+	project.RepoPath, project.RepoURL = source, "https://github.com/acme/task-move.git"
+	require.NoError(t, h.projectSvc.Update(ctx, project))
+
+	damaged := filepath.Join(source, ".worktrees", "damaged")
+	moveTestGit(t, source, "worktree", "add", "-b", "task/damaged", damaged, "HEAD")
+	require.NoError(t, os.Remove(filepath.Join(damaged, ".git")))
+	require.Equal(t, moveTestGit(t, source, "rev-parse", "--show-toplevel"), moveTestGit(t, damaged, "rev-parse", "--show-toplevel"))
+
+	for name, path := range map[string]string{"missing git file": damaged, "unrelated clone": other} {
+		t.Run(name, func(t *testing.T) {
+			task := createTask(t, h, project.ID, name, func(task *models.Task) {
+				task.Status = models.StatusCompleted
+				task.Category = models.CategoryCompleted
+				task.WorktreePath = path
+				task.WorktreeBranch = "task/damaged"
+			})
+			_, grant, release, err := h.reserveMove(ctx, task.ID, false)
+			require.NoError(t, err)
+			defer release()
+			_, err = actPrepareTaskMove(h, ctx, taskMoveArgs{TaskID: task.ID, Lease: grant.LeaseID, Destination: "remote"})
+			require.ErrorContains(t, err, "Could not verify the source task checkout")
+			move, err := h.taskRepo.GetTaskMove(ctx, task.ID)
+			require.NoError(t, err)
+			require.Nil(t, move, "failed verification must release the source task")
+		})
+	}
+}
+
 func TestTaskMoveGitRoundTripRemovesDeletedUntrackedFiles(t *testing.T) {
 	source, target := moveTestRepo(t)
 	ctx := context.Background()
