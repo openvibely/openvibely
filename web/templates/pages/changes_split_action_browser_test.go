@@ -540,20 +540,29 @@ func TestBrowserFunctional_ChangesSplitActionBranchPaging(t *testing.T) {
 		b.evaluate(`window.pages=[];window.openVibelyJSON=async(mode,path,opts)=>{
 		 if(mode!=='git_branches')return fetch(path,opts);
 		 const page=Number(new URL(path,location.href).searchParams.get('page'));pages.push(page);
+		 if(page===2)await new Promise(resolve=>window.releaseSecond=resolve);
 		 if(page===3&&pages.length===3)return new Response('{}',{status:503});
-		 return Response.json({branches:page===3?['release-final']:Array.from({length:100},(_,i)=>'feature-'+page+'-'+i),has_more:page<3});
+		 if(page===4)await new Promise(resolve=>window.releaseFourth=resolve);
+		 return Response.json({branches:page===3?['release-final']:Array.from({length:100},(_,i)=>'feature-'+page+'-'+i),has_more:page<5});
 		};'ok'`)
 		b.click(`[data-changes-settings-toggle]`)
 		b.click(`#changes-target-branch`)
-		b.waitFor("first page", `String(document.querySelectorAll('.ov-changes-options [data-options] button').length)`, "101")
-		b.evaluate(`const results=document.querySelector('.ov-changes-options [data-options]');results.scrollTop=results.scrollHeight;'ok'`)
-		b.waitFor("next page on scroll", `String(results.childElementCount)`, "201")
+		b.waitFor("second page requested without scrolling", `typeof window.releaseSecond`, "function")
+		b.evaluate(`const results=document.querySelector('.ov-changes-options [data-options]');const firstRow=results.firstElementChild;'ok'`)
+		b.waitFor("first page visible during loading", `String(results.childElementCount)`, "101")
+		b.evaluate(`releaseSecond();'ok'`)
+		b.waitFor("next page appended in place", `String(results.childElementCount===201&&results.firstElementChild===firstRow)`, "true")
 		b.evaluate(`const search=document.querySelector('.ov-changes-options input');search.value='FINAL';search.dispatchEvent(new Event('input'));'ok'`)
 		b.waitFor("retry on failed search page", `String(!document.querySelector('[data-branch-retry]').hidden)`, "true")
 		b.click(`[data-branch-retry]`)
-		b.waitFor("match on later page", `JSON.stringify([results.textContent,pages])`, `["release-final",[1,2,3,3]]`)
+		b.waitFor("match on later page", `JSON.stringify([results.textContent,pages])`, `["release-final",[1,2,3,3,4]]`)
 		b.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));'ok'`)
 		b.waitFor("only nested menu dismissed", `String(document.activeElement.id==='changes-target-branch'&&document.querySelector('#changes-split-settings').matches(':popover-open'))`, "true")
+		b.evaluate(`releaseFourth();'ok'`)
+		b.waitFor("pending page finished", `String(document.querySelector('[data-changes-branch]').options.length)`, "302")
+		b.waitFor("no further pages while closed", `JSON.stringify(pages)`, `[1,2,3,3,4]`)
+		b.click(`#changes-target-branch`)
+		b.waitFor("resume from next page", `JSON.stringify(pages)`, `[1,2,3,3,4,5]`)
 	})
 }
 
@@ -588,7 +597,7 @@ func TestBrowserFunctional_ChangesSplitActionExactBranch(t *testing.T) {
 		b.waitFor("ready", `String(document.querySelector('#changes-target-branch')?.textContent==='main')`, "true")
 		b.evaluate(`window.openVibelyJSON=async(mode,path,opts)=>{
 		 if(mode!=='git_branches')return fetch(path,opts);
-		 if(new URL(path,location.href).searchParams.get('page')==='1')return Response.json({branches:['feature/develop','Develop'],has_more:true});
+		 if(new URL(path,location.href).searchParams.get('page')==='1')return Response.json({branches:['Develop',...Array.from({length:99},(_,i)=>'feature/develop-'+i)],has_more:true});
 		 await new Promise(resolve=>window.releaseExact=resolve);
 		 return Response.json({branches:['develop'],has_more:false});
 		};'ok'`)
