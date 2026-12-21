@@ -21,7 +21,7 @@ templ worktreeBadge(status models.MergeStatus) {
 
 templ worktreeInfoPanel(task *models.Task, prototype bool) {
  <div id={ components.TaskPaneDOMID(ctx, task.ID, "worktree-info-panel") } class="inspector-section text-sm" data-merge-status={ string(task.MergeStatus) }>
-  if prototype || task.WorktreeBranch!="" {
+  if prototype || task.WorktreeBranch!="" || task.MergeStatus == models.MergeStatusMerged {
    <div class="worktree-header-slot flex items-center justify-between gap-2" data-worktree-header>
     <div class="flex items-center min-w-0">
      if prototype {
