@@ -41,7 +41,7 @@ function button() {
  return {style:{},disabled:false,span,path,setAttribute(){},querySelector(s){return s==='span'?span:path;},addEventListener(event,fn){this.click=fn;},remove(){this.parent.btn=null;}};
 }
 global.document = {
- activeElement:{isConnected:true,focus(){restoredFocus++;}},
+ activeElement:{isConnected:true,closest(){return null;},focus(){restoredFocus++;}},
  body:{appendChild(el){temporary.push(el);}},
  createElement(tag){
   if(tag==='button') return button();
@@ -72,7 +72,10 @@ const click = b => b.click({preventDefault(){},stopPropagation(){}});
  assert.equal(copied.pop(),'echo two\n'); assert.equal(second.btn.span.textContent,'Copied');
  assert.equal(fallbackCalls,1); assert.equal(restoredFocus,1); assert.equal(restoredRanges,1); assert.equal(temporary.length,0);
  navigator.clipboard=undefined;
+ let modalCopies=0;
+ document.activeElement.closest=selector=>{assert.equal(selector,'dialog[open]');return {appendChild(el){modalCopies++;temporary.push(el);}};};
  await click(raw.btn); assert.equal(copied.pop(),'plain\n');
+ assert.equal(modalCopies,1);
  resetTimers(); assert.equal(second.btn.path.d,copyPath);
  fallbackOK=false;
  await click(first.btn); assert.equal(first.btn.span.textContent,'Copy failed'); assert.equal(first.btn.disabled,false);
