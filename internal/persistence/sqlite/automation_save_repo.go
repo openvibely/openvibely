@@ -525,9 +525,27 @@ func (r *AutomationRepo) SaveCurrentGraph(ctx context.Context, in persistence.Au
 		if err := archiveAutomationLaunchAuthority(ctx, conn, in.ProjectID, in.AutomationID, in.GraphID); err != nil {
 			return nil, nil, err
 		}
+		reviews, err := carryPublicationReviews(ctx, conn, in, nodeIDs, taskIDs)
+		if err != nil {
+			return nil, nil, fmt.Errorf("carrying publication reviews: %w", err)
+		}
 		if _, err := conn.ExecContext(ctx, `DELETE FROM automation_versions WHERE id <> ? AND automation_id = ? AND project_id = ?`,
 			in.GraphID, in.AutomationID, in.ProjectID); err != nil {
 			return nil, nil, err
+		}
+		// Old work items cascade on graph deletion. Restore their live positions
+		// without claiming the alert or starting a new execution.
+		for _, review := range reviews {
+			a := review.alert
+			ac := models.AutomationContext{ProjectID: in.ProjectID, Bindings: []models.AutomationBinding{review.producer}}
+			if err := recordAlertCreatedProjection(ctx, conn, a, ac); err != nil {
+				return nil, nil, err
+			}
+			if a.DecisionState == models.AlertDecisionApproved {
+				if err := recordAlertDecisionProjection(ctx, conn, in.ProjectID, a.ID, a.DecisionState, a.Publication.Revision); err != nil {
+					return nil, nil, err
+				}
+			}
 		}
 		if _, err := conn.ExecContext(ctx, `UPDATE automation_versions SET version = 1 WHERE id = ? AND automation_id = ? AND project_id = ?`,
 			in.GraphID, in.AutomationID, in.ProjectID); err != nil {
