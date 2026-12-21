@@ -249,23 +249,46 @@ func TestAllProjectsOwnershipInChrome(t *testing.T) {
  const remoteCard=document.querySelector('[data-webhook-project="` + b.ID + `"]');
  const remoteOption=projectChoice.querySelector('option[value="` + b.ID + `"]');
  remoteOption.dataset.webhookBase='https://remote.example/';
+ const curl=document.getElementById('webhook-curl');
+ await wait(()=>curl.querySelector('.code-copy-btn'));
+ const example=()=>curl.querySelector('code').textContent;
+ assert(!curl.hidden && example().includes(draft.url) && example().includes('X-Webhook-Secret') && !example().includes(draft.secret),'invalid direct example');
+ document.querySelector('[data-webhook-section-tab=task]').click();
+ const tips=document.querySelectorAll('#webhook-task [data-model-help]');
+ assert(tips.length===2,'missing template help');
+ for(const help of tips){
+  help.click();
+  const tip=document.getElementById('ov-shared-tooltip');
+  assert(!tip.hidden && Array.from(tip.querySelectorAll('kbd'),k=>k.textContent).join(' ')==='{{name}} {{event_type}} {{summary}}','missing placeholder badges');
+  assert(tip.textContent.startsWith('The full JSON payload')===(help===tips[1]),'wrong payload note');
+  help.click();
+ }
+ document.querySelector('[data-webhook-section-tab=config]').click();
+ const originalCodeCopy=window.copyCodeText;
  const originalCopy=window.writeToClipboardWithFeedback;
  let copied;
  window.writeToClipboardWithFeedback=text=>{copied=text};
  try {
+  window.copyCodeText=text=>{copied=text};
   copyWebhookEndpointUrl(remoteCard.dataset.webhookId,null);
   assert(copied==='https://remote.example/webhooks/inbound/'+remoteCard.dataset.webhookToken,'card used the selected project instead of its owner');
   chooseOwner(remoteOption.value);
   urlCopy.click();
   assert(copied===draft.url.replace(location.origin,'https://remote.example') && preview().url===copied,'incorrect remote preview or clipboard URL');
+  curl.querySelector('[data-auth=hmac]').click();
+  curl.querySelector('.code-copy-btn').click();
+  assert(copied===example() && copied.includes(preview().url) && copied.includes('X-Hub-Signature-256') && !copied.includes(draft.secret),'incorrect signed command');
+  document.querySelector('[data-copy-field=secret]').click();
+  assert(copied===draft.secret && document.getElementById('webhook_secret_display').type==='password','copy exposed secret');
   remoteOption.dataset.webhookBase='';
   remoteOption.setAttribute('data-url-unavailable','');
   chooseOwner(remoteOption.value);
   assert(!preview().url && urlCopy.disabled && preview().secret===draft.secret,'missing remote address fell back to local URL');
+  assert(curl.hidden && !example(),'stale curl command');
   copied=null;
   copyWebhookEndpointUrl(remoteCard.dataset.webhookId,null);
   assert(copied===null,'card copied a local URL for an unavailable remote project');
- } finally {window.writeToClipboardWithFeedback=originalCopy; delete remoteOption.dataset.webhookBase; remoteOption.removeAttribute('data-url-unavailable')}
+ } finally {window.copyCodeText=originalCodeCopy;window.writeToClipboardWithFeedback=originalCopy; delete remoteOption.dataset.webhookBase; remoteOption.removeAttribute('data-url-unavailable')}
  chooseOwner('');
  assert(urlCopy.disabled && !preview().url,'clearing project left URL available');
  chooseOwner('` + a.ID + `');

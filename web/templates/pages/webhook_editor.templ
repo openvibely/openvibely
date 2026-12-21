@@ -23,9 +23,15 @@ templ webhookCredential(label, field string) {
     <input class="input input-bordered w-full font-mono" id="webhook_url_display" readonly/>
    }
    <button type="button" class="btn btn-ghost btn-sm btn-square" data-copy-field={ field } aria-label={ "Copy " + label }>
-    <svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" fill="none" aria-hidden="true"><path d="M8 8h12v13H8zM5 15H3V3h12v2"></path></svg>
    </button>
   </div>
+ </div>
+}
+
+templ webhookTemplateLabel(label, id, help string) {
+ <div class="webhook-template-label">
+  <label class="label-text" for={ id }>{ label }</label>
+  @infoTip(label, help+"\n{{name}} Webhook name\n{{event_type}} Event type\n{{summary}} Event summary")
  </div>
 }
 
@@ -61,10 +67,27 @@ templ webhookEditor(view ChannelsSettingsView) {
      </div>
      @webhookCredential("URL","url")
      @webhookCredential("Secret","secret")
+     <section id="webhook-curl" hidden>
+      <div class="flex items-center justify-between flex-wrap gap-1">
+       <strong class="text-sm">cURL examples</strong>
+       <div class="flex bg-base-300 rounded-lg p-1" role="group" aria-label="Authentication">
+        <button type="button" class="btn btn-ghost btn-xs" data-auth="direct" aria-pressed="true">Direct secret</button>
+        <button type="button" class="btn btn-ghost btn-xs" data-auth="hmac" aria-pressed="false">HMAC-SHA256</button>
+       </div>
+      </div>
+      <p class="text-xs opacity-70 mt-1">Run in Bash or Zsh. A live webhook creates a task.</p>
+      <pre class="relative bg-base-300 rounded-lg mt-2"><code></code></pre>
+     </section>
     </div>
     <div id="webhook-task" role="tabpanel" data-webhook-section-panel="task" hidden>
-     <label><span class="label-text">Name</span><input id="webhook_title_template" name="title_template" class="input input-bordered w-full" placeholder="Enter a task name"/></label>
-     <label><span class="label-text">Prompt</span><textarea id="webhook_prompt_template" name="prompt_template" class="textarea textarea-bordered w-full" placeholder="Describe the task"></textarea></label>
+     <div>
+      @webhookTemplateLabel("Name","webhook_title_template","Use templates to name each task using webhook details.")
+      <input id="webhook_title_template" name="title_template" class="input input-bordered w-full" placeholder="Enter a task name"/>
+     </div>
+     <div>
+      @webhookTemplateLabel("Prompt","webhook_prompt_template","The full JSON payload is appended automatically. Use templates to include webhook details in each task’s prompt.")
+      <textarea id="webhook_prompt_template" name="prompt_template" class="textarea textarea-bordered w-full" placeholder="Describe the task"></textarea>
+     </div>
      <label><span class="label-text">Goal</span><textarea id="webhook_goal" name="goal" class="textarea textarea-bordered w-full" placeholder="Describe what each task must achieve"></textarea></label>
      <div class="inspector-section">
       @webhookProperty("Category","category","active","Active")
@@ -121,6 +144,12 @@ templ webhookEditor(view ChannelsSettingsView) {
  #webhook_form #webhook_secret_display {padding-right:76px}
  #webhook_form .password-toggle-btn {right:36px}
  #webhook_form [data-copy-field] {position:absolute;right:4px;top:4px;width:32px;height:32px;min-height:0}
+ #webhook_form .webhook-template-label {display:flex;align-items:center;height:20px;margin-bottom:6px}
+ #webhook_form .webhook-template-label label {margin:0}
+ #webhook_form #webhook-curl {margin-top:20px;border-top:1px solid oklch(var(--bc)/.12);padding-top:12px}
+ #webhook-curl [aria-pressed=true] {background:oklch(var(--bc)/.12)}
+ #webhook-curl pre {padding:10px 12px;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.42 ui-monospace,monospace}
+ #webhook-curl .code-copy-btn {position:absolute;right:6px;top:6px}
  #webhook_form .inspector-property-row:active:hover {transform:none}
  #webhook_form .modal-action {padding:0 var(--wh-pad);height:66px;align-items:center;flex:none}
  #webhook_form .modal-action .btn {height:38px;min-height:0}
@@ -149,10 +178,30 @@ templ webhookEditorScript() {
   function randomHex(bytes) {
    return Array.from(crypto.getRandomValues(new Uint8Array(bytes)),b=>b.toString(16).padStart(2,'0')).join('');
   }
+  const curl=form.querySelector('#webhook-curl');
+  const authButtons=curl.querySelectorAll('[data-auth]');
+  function renderCurl() {
+   const url=form.querySelector('#webhook_url_display').value;
+   const code=curl.querySelector('code');
+   curl.hidden=!url;
+   if(!url){code.textContent='';return;}
+   const signed=curl.querySelector('[aria-pressed=true]').dataset.auth==='hmac';
+   const lines=['( printf "Webhook secret: "', '  read -rs secret || exit 1; echo', `  body='{"summary":"Test from curl"}'`];
+   if(signed) lines.push('  sig=$(printf %s "$body" | openssl dgst -sha256 \\',`    -hmac "$secret" | awk '{print $NF}')`);
+   const header=signed?'X-Hub-Signature-256: sha256=$sig':'X-Webhook-Secret: $secret';
+   lines.push(`  printf '%s\\n' "${header}" |`, '  curl -i \\', `    -H @- -H 'Content-Type: application/json' \\`,
+    '    --data-raw "$body" \\', `    '${url.replaceAll("'", "'\\''")}' )`);
+   code.textContent=lines.join('\n');
+  }
+  authButtons.forEach(button=>button.onclick=()=>{
+   authButtons.forEach(b=>b.setAttribute('aria-pressed',String(b===button)));
+   renderCurl();
+  });
   function showURL(token) {
    const url=webhookInboundURL(owner.value,token);
    const display=form.querySelector('#webhook_url_display');
    display.value=url;
+   renderCurl();
    display.placeholder=owner.value?'Webhook URL unavailable':'Select a project to see the URL';
    form.querySelector('[data-copy-field="url"]').disabled=!url;
   }
@@ -241,10 +290,15 @@ templ webhookEditorScript() {
    form.querySelectorAll('[data-webhook-section-panel]').forEach(panel=>panel.hidden=panel.dataset.webhookSectionPanel!==key);
   }
   form.querySelectorAll('[data-webhook-section-tab]').forEach(b=>b.onclick=()=>section(b.dataset.webhookSectionTab));
-  form.querySelectorAll('[data-copy-field]').forEach(button=>button.onclick=()=>{
-   const value=form.querySelector('#webhook_'+button.dataset.copyField+'_display').value;
-   writeToClipboardWithFeedback(value,null,'Copied to clipboard','Failed to copy');
-  });
+  function initCopy() {
+   form.querySelectorAll('[data-copy-field]').forEach(button=>{
+    window.bindCodeCopyButton(button,()=>form.querySelector('#webhook_'+button.dataset.copyField+'_display').value);
+   });
+   window.addCodeCopyButtons(curl);
+   curl.querySelector('.code-copy-btn').setAttribute('aria-label','Copy cURL command');
+  }
+  if(window.bindCodeCopyButton) initCopy();
+  else window.ensureCodeCopyButtons().then(initCopy).catch(()=>error('Could not load copy controls'));
   function setWebhookEditorState(enabled,label) {
    form.dataset.webhookDetailReady=String(enabled);
    for(const section of form.querySelectorAll('[role=tablist], [role=tabpanel]')) section.inert=!enabled;
