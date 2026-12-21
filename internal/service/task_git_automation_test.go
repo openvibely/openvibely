@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/openvibely/openvibely/internal/httpretry"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
@@ -311,7 +312,7 @@ func TestAutomaticGitPublicationInterruptedFirstPR(t *testing.T) {
 		}, createPRFn: func(context.Context, *GitHubRepoRef, GitHubCreatePullRequestRequest) (*GitHubPullRequest, error) {
 			creates++
 			if creates == 1 {
-				return nil, errors.New("GitHub unavailable after push")
+				return nil, &httpretry.ResponseError{StatusCode: 403, Err: errors.New("sensitive provider response")}
 			}
 			return &GitHubPullRequest{Number: 7, State: "open", URL: p.RepoURL + "/pull/7", HeadRef: branch, HeadRepoFullName: "openvibely/openvibely", HeadSHA: remote}, nil
 		}}
@@ -338,7 +339,11 @@ func TestAutomaticGitPublicationInterruptedFirstPR(t *testing.T) {
 	require.Zero(t, pushes)
 	require.Zero(t, creates)
 	remote = ""
-	require.Error(t, run())
+	const want = "Branch published, but PR creation failed. GitHub returned HTTP 403. Check repository permissions for the connected GitHub account or app."
+	require.EqualError(t, run(), want)
+	failed, err = db.Tasks.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, want, failed.GitAutoError)
 	require.Equal(t, 1, creates)
 	record, err := db.TaskPullRequests.GetByTaskID(ctx, task.ID)
 	require.NoError(t, err)
@@ -476,5 +481,22 @@ func TestDeferredGitReportsRevokedManagePermission(t *testing.T) {
 			require.Contains(t, failed.GitAutoError, "Manage permission")
 			require.Empty(t, failed.GitAutoRun)
 		})
+	}
+}
+
+func TestGitPublicationError(t *testing.T) {
+	for _, tc := range []struct {
+		cause error
+		want  string
+	}{
+		{context.Canceled, "The operation was canceled."},
+		{context.DeadlineExceeded, "The operation timed out."},
+		{&httpretry.ResponseError{StatusCode: 422, Err: errors.New("No commits between private-base and private-branch")}, "GitHub returned HTTP 422. GitHub found no commits between the base and task branches."},
+		{&httpretry.ResponseError{StatusCode: 401, Err: errors.New("private credentials")}, "GitHub returned HTTP 401. Reconnect GitHub to refresh your credentials."},
+		{errors.New("private details"), ""},
+	} {
+		err := &gitPublicationError{message: "Branch published, but PR creation failed.", cause: tc.cause}
+		require.EqualError(t, err, strings.TrimSpace(err.message+" "+tc.want))
+		require.ErrorIs(t, err, tc.cause)
 	}
 }
