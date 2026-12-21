@@ -187,7 +187,7 @@ func worktreeInfoPanel(task *models.Task, prototype bool) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		if prototype || task.WorktreeBranch != "" {
+		if prototype || task.WorktreeBranch != "" || task.MergeStatus == models.MergeStatusMerged {
 			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 11, "<div class=\"worktree-header-slot flex items-center justify-between gap-2\" data-worktree-header><div class=\"flex items-center min-w-0\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err

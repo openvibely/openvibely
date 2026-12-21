@@ -423,13 +423,15 @@ templ TaskWorkspaceScript() {
             if (value.has_worktree === false) {
                 // A delayed panel response must not restore a deleted worktree.
                 worktreeVersion++;
-                wrapper.replaceChildren();
-                return;
+                if (value.merge_status !== 'merged') {
+                    wrapper.replaceChildren();
+                    return;
+                }
             }
-            const branch = value.worktree_branch, path = value.worktree_path;
+            const branch = value.worktree_branch || '', path = value.worktree_path || '';
             const status = value.merge_status;
-            if (value.has_worktree === true && (info?.dataset.mergeStatus !== status ||
-                info?.querySelector('[data-worktree-branch]')?.textContent !== branch ||
+            if (typeof value.has_worktree === 'boolean' && (info?.dataset.mergeStatus !== status ||
+                (info?.querySelector('[data-worktree-branch]')?.textContent || '') !== branch ||
                 (info?.querySelector('[data-worktree-path]')?.textContent || '') !== path)) {
                 worktreeVersion++;
                 const panel = root.querySelector('template[data-worktree-template]').content.firstElementChild.cloneNode(true);
@@ -438,7 +440,9 @@ templ TaskWorkspaceScript() {
                 panel.querySelectorAll('[data-worktree-badge]').forEach(badge => {
                     if (badge.dataset.worktreeBadge !== status) badge.remove();
                 });
-                panel.querySelector('[data-worktree-branch]').textContent = branch;
+                const branchLabel = panel.querySelector('[data-worktree-branch]');
+                if (branch) branchLabel.textContent = branch;
+                else branchLabel.parentElement.remove();
                 const location = panel.querySelector('[data-worktree-path]');
                 const cleanup = panel.querySelector('[data-worktree-cleanup]');
                 if (path) {
