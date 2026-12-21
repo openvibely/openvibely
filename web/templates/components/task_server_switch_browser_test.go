@@ -20,7 +20,7 @@ func TestBrowserFunctional_TaskServerSwitchSingleSend(t *testing.T) {
 		t.Run(fmt.Sprintf("accepted=%t/mini=%t", accepted, mini), func(t *testing.T) {
 			chrome := testChromePath(t)
 			var content bytes.Buffer
-			if err := ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "message", PostEndpoint: "/send", TargetID: "messages", TaskID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ProjectID: "local-project", AllowTaskServerMove: true, TaskHasCheckout: accepted, ShowModelSelector: true, RememberTaskModel: true}).Render(WithTaskSelection(context.Background(), TaskModelPreference{AgentID: "auto"}), &content); err != nil {
+			if err := ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "message", PostEndpoint: "/send", TargetID: "messages", TaskID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ProjectID: "local-project", AllowTaskServerMove: true, ShowModelSelector: true, RememberTaskModel: true}).Render(WithTaskSelection(context.Background(), TaskModelPreference{AgentID: "auto"}), &content); err != nil {
 				t.Fatal(err)
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -96,7 +96,7 @@ setTimeout(async()=>{try{
  failPopup();
  const saved=JSON.parse(sessionStorage.getItem(recoveryKey));if(saved.destination!=='bbbbbbbbbbbbbbbb'||saved.message!=='Keep my prompt')throw Error('retry state not saved');
  const mini=%t,accepted=%t;
- if(progress!==(accepted?'Moving task and code to Cloud…':'Moving conversation to Cloud…'))throw Error('unexpected move notice '+progress);
+ if(progress!=='Moving task to Cloud…')throw Error('unexpected move notice '+progress);
  const payload=mini?{mini:'popup',unsentDraft:window.saveChatPendingAttachmentState(form)}:{};
  if(!source.store.selected)throw Error('failed move cleared checklist selection');
  const target='r-bbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -482,7 +482,7 @@ func TestBrowserFunctional_TaskServerSwitchUserNavigationWins(t *testing.T) {
 	const moved = "r-bbbbbbbbbbbbbbbb-" + source
 	const other = "cccccccccccccccccccccccccccccccc"
 	var switcher bytes.Buffer
-	if err := TaskServerSwitch(source, "local-project", false).Render(context.Background(), &switcher); err != nil {
+	if err := TaskServerSwitch(source, "local-project").Render(context.Background(), &switcher); err != nil {
 		t.Fatal(err)
 	}
 	for _, mode := range []string{"control", "delayedMove", "delayedSend", "failedSelection", "deniedSelection", "failedSettings"} {
@@ -606,7 +606,7 @@ func TestBrowserFunctional_TaskServerSwitchRedirectRetry(t *testing.T) {
 	const moved = "r-bbbbbbbbbbbbbbbb-" + source
 	const final = "r-cccccccccccccccc-" + source
 	var switcher bytes.Buffer
-	if err := TaskServerSwitch(source, "local-project", false).Render(context.Background(), &switcher); err != nil {
+	if err := TaskServerSwitch(source, "local-project").Render(context.Background(), &switcher); err != nil {
 		t.Fatal(err)
 	}
 	var attempts atomic.Int32
