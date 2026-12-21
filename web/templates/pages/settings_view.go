@@ -23,7 +23,7 @@ type ChannelsSettingsView struct {
 	XSendResponses         bool
 	CurrentProjectID       string
 	CurrentProjectName     string
-	// WebhookBaseURL is the owning server's URL for remote projects; only local projects use this origin.
+	// WebhookBaseURL overrides the browser origin for remote projects and native windows.
 	WebhookBaseURL               string
 	WebhookProjectURLs           map[string]string
 	SendResponses                bool

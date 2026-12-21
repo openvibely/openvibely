@@ -31,6 +31,18 @@ func (h *Handler) SetDesktopInvitationBaseURL(base string) {
 	h.desktopInvitationBaseURL = strings.TrimRight(base, "/")
 }
 
+// Native windows have an internal asset origin. Browser clients must retain
+// their own reachable origin, including when accessed over a LAN.
+func (h *Handler) nativeLinkBaseURL(c echo.Context) string {
+	if h.desktopMode && c.Request().Header.Get("X-OpenVibely-Native-Window") == "1" {
+		if base := strings.TrimRight(h.appBaseURL, "/"); base != "" {
+			return base
+		}
+		return h.desktopInvitationBaseURL
+	}
+	return ""
+}
+
 func requireOrgSameOrigin(c echo.Context) error {
 	raw := c.Request().Header.Get("Origin")
 	if raw == "" {
@@ -413,10 +425,8 @@ func (h *Handler) CreateOrgInvitation(c echo.Context) error {
 		return err
 	}
 	base := strings.TrimRight(h.appBaseURL, "/")
-	// Only native-window requests need the bound address: browser requests
-	// must retain their reachable host, including when accessed over a LAN.
-	if base == "" && h.desktopMode && c.Request().Header.Get("X-OpenVibely-Native-Window") == "1" {
-		base = h.desktopInvitationBaseURL
+	if base == "" {
+		base = h.nativeLinkBaseURL(c)
 	}
 	if base == "" {
 		base = c.Scheme() + "://" + c.Request().Host

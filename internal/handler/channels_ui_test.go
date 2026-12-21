@@ -17,6 +17,32 @@ import (
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 )
 
+func TestChannelsWebhookDesktopURL(t *testing.T) {
+	h, e, _ := setupTestHandler(t)
+	h.SetDesktopMode(true)
+	h.SetDesktopInvitationBaseURL("http://127.0.0.1:43210/")
+	for _, tt := range []struct {
+		project, public, want string
+		native                bool
+	}{
+		{"default", "", "http://127.0.0.1:43210", true},
+		{models.AllProjectsID, "", "http://127.0.0.1:43210", true},
+		{"default", "https://app.example.org/", "https://app.example.org", true},
+		{"default", "", "", false},
+	} {
+		h.SetAppBaseURL(tt.public)
+		req := httptest.NewRequest(http.MethodGet, "/channels?project_id="+tt.project, nil)
+		if tt.native {
+			req.Header.Set("X-OpenVibely-Native-Window", "1")
+		}
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `data-webhook-base-url="`+tt.want+`"`) {
+			t.Errorf("project %s native=%v expected webhook base %q, status %d", tt.project, tt.native, tt.want, rec.Code)
+		}
+	}
+}
+
 func TestChannelsPageRendersConfiguredXWithoutOAuthSecrets(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	ctx := context.Background()
