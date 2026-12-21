@@ -1367,11 +1367,18 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
             contextMenu.innerHTML = '<button type="button" tabindex="-1" data-kanban-menu-trigger data-task-card-menu-trigger aria-label="Task actions" style="position:fixed;width:0;height:0;overflow:hidden;opacity:0"></button><ul tabindex="-1" style="outline:none" aria-label="Task actions" data-menu-content data-kanban-menu-content class="ov-menu ov-menu-actions ov-menu-scroll dropdown-content menu w-52 max-w-[calc(100vw-2rem)]"></ul>';
             document.body.appendChild(contextMenu);
             var contextRow = null;
+            function setContextRow(row) {
+                contextRow?.removeAttribute('data-context-menu-open');
+                contextRow = row;
+                contextRow?.setAttribute('data-context-menu-open', '');
+            }
             function taskContextMenuOpen() {
                 return contextMenu.getAttribute('data-kanban-menu-open') === 'true';
             }
             // Shared handlers also close menus on request start and navigation.
             new MutationObserver(function() {
+                // Keep the row for focus restoration after asynchronous actions.
+                if (!taskContextMenuOpen()) contextRow?.removeAttribute('data-context-menu-open');
                 flushDeferredRefresh();
             }).observe(contextMenu, {attributes: true, attributeFilter: ['data-kanban-menu-open']});
             function closeTaskContextMenu(restoreFocus) {
@@ -1405,7 +1412,7 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 if (!template || !template.matches('[data-task-list-menu]')) return;
                 closeTaskContextMenu(false);
                 hideHoverCard();
-                contextRow = row;
+                setContextRow(row);
                 contextMenu.__openVibelyMenuReturnFocus = row;
                 var menu = contextMenu.querySelector('ul');
                 menu.replaceChildren(template.content.cloneNode(true));
@@ -1486,7 +1493,7 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 const row = id => groups.querySelector('[data-task-list-row="'+CSS.escape(id)+'"]');
                 if (focus) row(focus)?.focus({preventScroll:true});
                 if (openID && !groups.contains(contextRow)) {
-                    contextRow = row(openID);
+                    setContextRow(row(openID));
                     if (!contextRow) { closeTaskContextMenu(false); return; }
                     contextMenu.__openVibelyMenuReturnFocus = contextRow;
                     const menu = contextMenu.querySelector('ul');
