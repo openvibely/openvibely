@@ -1397,10 +1397,11 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
             function showCompletedTaskMenu(menu) {
                 const template = menu?.querySelector('template[data-task-list-edit]');
                 if (!template) return;
-                const cancel = template.closest('li');
+                const cancel = menu.querySelector('[hx-post$="/cancel"]')?.closest('li');
                 const edit = template.content.firstElementChild.cloneNode(true);
-                const focused = cancel.contains(document.activeElement);
-                cancel.replaceWith(edit);
+                const focused = cancel?.contains(document.activeElement);
+                cancel?.remove();
+                template.replaceWith(edit);
                 if (menu === contextMenu) {
                     scopeTaskMenuLinks(edit);
                     htmx.process(edit);

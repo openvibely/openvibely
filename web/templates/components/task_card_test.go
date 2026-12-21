@@ -659,7 +659,7 @@ func TestRunningTaskCancelControlRendersForTaskCardAndExecutionHistory(t *testin
 		`hx-target="#kanban-board"`,
 		`hx-swap="outerHTML"`,
 		`hx-confirm="Cancel this running task?"`,
-		">Cancel</button></li>",
+		`>Cancel</button></li><li><button type="button" class="text-error" hx-delete="/tasks/running-cancel-task"`,
 	} {
 		if !strings.Contains(card.String(), want) {
 			t.Errorf("running task card cancel control missing %q; body=%s", want, card.String())

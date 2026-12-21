@@ -42,15 +42,10 @@ templ Actions(task models.Task, viewingCategory, actionTarget, actionSwap string
 			</button>
 		</li>
 	}
-	if task.Status == models.StatusRunning {
-		<li>
-			@CancelButton(task.ID, "Cancel", actionTarget, actionSwap, "text-error")
-			if actionTarget == "#task-list-groups" {
-				<template data-task-list-edit>@taskEditMenuItem(task.ID)</template>
-			}
-		</li>
-	} else {
+	if task.Status != models.StatusRunning {
 		@taskEditMenuItem(task.ID)
+	} else if actionTarget == "#task-list-groups" {
+		<template data-task-list-edit>@taskEditMenuItem(task.ID)</template>
 	}
 }
 
@@ -75,11 +70,16 @@ templ MergePlaceholder(task models.Task, projectID string) {
 templ ListMenu(task models.Task) {
 	@Actions(task, string(task.Category), "#task-list-groups", "none")
 	@MergePlaceholder(task, task.ProjectID)
-	@DeleteMenuItem(task.ID, "#task-list-groups", "none")
+	@CancelAndDelete(task, "#task-list-groups", "none")
 }
 
-templ DeleteMenuItem(taskID, actionTarget, actionSwap string) {
+templ CancelAndDelete(task models.Task, actionTarget, actionSwap string) {
+	if task.Status == models.StatusRunning {
+		<li>
+			@CancelButton(task.ID, "Cancel", actionTarget, actionSwap, "text-error")
+		</li>
+	}
 	<li>
-		<button type="button" class="text-error" hx-delete={ fmt.Sprintf("/tasks/%s", taskID) } hx-target={ actionTarget } hx-swap={ actionSwap }>Delete</button>
+		<button type="button" class="text-error" hx-delete={ fmt.Sprintf("/tasks/%s", task.ID) } hx-target={ actionTarget } hx-swap={ actionSwap }>Delete</button>
 	</li>
 }

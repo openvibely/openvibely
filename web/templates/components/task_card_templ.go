@@ -1000,7 +1000,7 @@ func TaskCardMenuItems(task models.Task, projectID string, viewingCategory strin
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = taskstate.DeleteMenuItem(task.ID, actionTarget, actionSwap).Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = taskstate.CancelAndDelete(task, actionTarget, actionSwap).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

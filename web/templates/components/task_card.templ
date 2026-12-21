@@ -469,7 +469,7 @@ templ TaskCardMenuItems(task models.Task, projectID string, viewingCategory stri
 				} else {
 					@taskstate.MergePlaceholder(task,projectID)
 				}
-				@taskstate.DeleteMenuItem(task.ID, actionTarget, actionSwap)
+				@taskstate.CancelAndDelete(task, actionTarget, actionSwap)
 }
 
 templ TaskListMenuItems(task models.Task) {
