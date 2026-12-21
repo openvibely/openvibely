@@ -350,7 +350,7 @@ templ changesSplitActionScript() {
     const exact=list.querySelector('[data-active]');
     if(event.key==='Enter'&&event.target===search){
      event.preventDefault();
-     if(!exact&&active===branch&&loading&&search.value.trim())return;
+     if(!exact&&active===branch&&hasMore&&search.value.trim())return;
      (exact||options.querySelector('button:enabled:not([hidden])'))?.click();
      return;
     }

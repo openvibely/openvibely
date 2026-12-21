@@ -598,7 +598,10 @@ func TestBrowserFunctional_ChangesSplitActionExactBranch(t *testing.T) {
 		b.evaluate(`window.openVibelyJSON=async(mode,path,opts)=>{
 		 if(mode!=='git_branches')return fetch(path,opts);
 		 if(new URL(path,location.href).searchParams.get('page')==='1')return Response.json({branches:['Develop',...Array.from({length:99},(_,i)=>'feature/develop-'+i)],has_more:true});
-		 await new Promise(resolve=>window.releaseExact=resolve);
+		 if(!window.releaseExact){
+		  await new Promise(resolve=>window.releaseExact=resolve);
+		  return new Response('{}',{status:503});
+		 }
 		 return Response.json({branches:['develop'],has_more:false});
 		};'ok'`)
 		b.click(`[data-changes-settings-toggle]`)
@@ -611,6 +614,12 @@ func TestBrowserFunctional_ChangesSplitActionExactBranch(t *testing.T) {
 		enter()
 		b.waitFor("partial matches wait while loading", `String(document.activeElement===search&&!document.querySelector('.ov-changes-options [data-active]'))`, "true")
 		b.evaluate(`releaseExact();'ok'`)
+		b.waitFor("second page failed", `String(!document.querySelector('[data-branch-retry]').hidden)`, "true")
+		enter()
+		if got := b.evaluate(`JSON.stringify([document.activeElement===search,document.querySelector('#changes-target-branch').textContent])`); got != `[true,"main"]` {
+			t.Fatalf("Enter should leave search open and branch unchanged after failure, got %s", got)
+		}
+		b.click(`[data-branch-retry]`)
 		b.waitFor("case-sensitive exact branch highlighted", `document.querySelector('.ov-changes-options [data-active]')?.value||''`, "develop")
 		enter()
 		b.waitFor("Enter selects exact branch", `document.querySelector('#changes-target-branch').textContent`, "develop")
