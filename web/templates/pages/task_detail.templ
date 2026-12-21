@@ -206,7 +206,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 							}
 							hx-swap="innerHTML"
 						>
-							if hasWorktree || task.MergeStatus == models.MergeStatusMerged {
+							if hasWorktree || mergeStatusOutlivesWorktree(task.MergeStatus) {
 								@WorktreeInfoPanel(task)
 							}
 						</div>
