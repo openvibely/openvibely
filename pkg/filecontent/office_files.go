@@ -809,6 +809,11 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 					}
 				}
 			}
+			if token.Name.Local == "rPrChange" {
+				// The nested rPr in a formatting revision is the formatting before the change; skip it.
+				skipDepth = depth
+				continue
+			}
 			switch token.Name.Local {
 			case "tbl":
 				if err := appendBlock(); err != nil {
