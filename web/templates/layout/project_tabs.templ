@@ -92,6 +92,23 @@ func projectBarPlatform(ctx context.Context) string {
 }
 
 templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
+	<template id="task-tab-actions">
+		<li data-tab-group="open"><button type="button" data-tab-action="open">Open in new tab</button></li>
+		<li data-tab-group="open"><button type="button" data-tab-action="background">Open in background tab</button></li>
+		<li data-tab-group="split" class="group relative">
+			<button type="button" class="justify-between" onclick="positionMenuSubmenu(this.parentElement)" onkeydown="handleMenuSubmenuKeydown(event, this.parentElement)">
+				<span>Split view</span>
+				<span class="ov-menu-chevron" aria-hidden="true"><svg class="inspector-chevron-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"></path></svg></span>
+			</button>
+			<ul tabindex="-1" data-menu-submenu-panel class="ov-menu ov-menu-actions ov-menu-scroll menu absolute right-0 top-full z-[110] hidden w-56 max-w-[calc(100vw-2rem)]">
+				<li><button type="button" data-tab-action="left">Open on left</button></li>
+				<li><button type="button" data-tab-action="right">Open on right</button></li>
+			</ul>
+		</li>
+		<li data-tab-group="pair"><button type="button" data-tab-action="swap">Swap sides</button></li>
+		<li data-tab-group="pair"><button type="button" data-tab-action="separate">Separate tabs</button></li>
+		<li data-tab-group="divider" class="ov-menu-rule" role="separator"></li>
+	</template>
 	<style>
  html[data-openvibely-runtime="desktop"] { --project-titlebar-height: 54px; }
  [data-openvibely-runtime="web"] #desktop-project-titlebar { display: none; --wails-draggable: no-drag; }

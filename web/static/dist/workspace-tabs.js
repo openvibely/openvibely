@@ -105,7 +105,7 @@
                     next.selected = tab.id;
                 });
             },
-            openTask(task, at) {
+            openTask(task, at, background = false) {
                 if (!task || !reference(task.task_id) || !reference(task.project_id)) return false;
                 return commit(next => {
                     let tab = owner(next, task.task_id);
@@ -114,8 +114,10 @@
                         const position = Number.isInteger(at) ? Math.max(0, Math.min(at, next.tabs.length)) : next.tabs.length;
                         next.tabs.splice(position, 0, tab);
                     }
-                    tab.focused_task_id = task.task_id;
-                    next.selected = tab.id;
+                    if (!background) {
+                        tab.focused_task_id = task.task_id;
+                        next.selected = tab.id;
+                    }
                 });
             },
             // Destination may be an ordinary project task with no explicit tab.

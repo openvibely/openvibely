@@ -504,7 +504,9 @@
                 target = destination === undefined ? currentConversation() : destination;
                 if (target && staleDragRef(target)) return false;
             }
-            const side = target ? splitPlacement(target, x)?.side : undefined;
+            return openTabOrSplit(task, target, target ? splitPlacement(target, x)?.side : undefined);
+        }
+        function openTabOrSplit(task, target, side) {
             return confirmNavigation(() => {
                 // A task may have moved or been deleted while the dialog was open.
                 if (staleDragRef(task) || (target && staleDragRef(target))) return false;
@@ -765,6 +767,39 @@
             open:point=>{ menu.hidden=false; menu.setAttribute('data-menu-open',''); menu.showPopover?.(); menu.style.left=Math.max(0,Math.min(point.x,innerWidth-menu.offsetWidth))+'px';menu.style.top=Math.max(0,Math.min(point.y,innerHeight-menu.offsetHeight))+'px';menu.querySelector('button')?.focus(); },
             close:()=>{ menu.hidePopover?.();menu.removeAttribute('data-menu-open');menu.hidden=true; }
         });
+        function changeSplit(entry, change) {
+            confirmNavigation(() => {
+                // Either task may have closed while the discard dialog was open.
+                const pair = model.owner(entry.tasks[0].task_id);
+                if (pair?.id !== entry.id || pair.kind !== 'split' || !pair.tasks.some(task => task.task_id === entry.tasks[1].task_id)) return;
+                model.select(entry.id);
+                change(entry.id);
+                show(false);
+            });
+        }
+        function prepareTaskMenu(dropdown) {
+            const marker = dropdown.querySelector('template[data-tab-task]');
+            if (!marker) return;
+            const menu = marker.parentElement;
+            menu.querySelectorAll(':scope > [data-tab-group]').forEach(item => item.remove());
+            const {tabTask, tabProject, tabTitle} = marker.dataset;
+            const task = {task_id: tabTask, project_id: tabProject, title: tabTitle};
+            const entry = model.owner(tabTask);
+            if (!list.offsetWidth || !tabProject || staleDragRef(task) || entry?.kind === 'task') return;
+            const target = currentConversation();
+            const canSplit = !entry && target && target.task_id !== tabTask && !staleDragRef(target) && model.owner(target.task_id)?.kind !== 'split';
+            const items = document.getElementById('task-tab-actions').content.cloneNode(true);
+            items.querySelectorAll(entry ? '[data-tab-group="open"]' : '[data-tab-group="pair"]').forEach(item => item.remove());
+            if (!canSplit) items.querySelector('[data-tab-group="split"]').remove();
+            menu.prepend(items);
+            dropdown.__runTaskTabAction = action => {
+                if (entry) return changeSplit(entry, action === 'swap' ? model.swap : model.separate);
+                if (model.owner(tabTask) || staleDragRef(task)) return;
+                if (action === 'background') return model.openTask(task, undefined, true);
+                if (action === 'open') return openTabOrSplit(task);
+                if (canSplit && currentConversation()?.task_id === target.task_id) openTabOrSplit(task, target, action);
+            };
+        }
         function openMenu(button,x,y) {
             const entry=model.snapshot().tabs.find(tab=>tab.id===button.dataset.workspaceTab);
             if (!entry) return;
@@ -782,19 +817,9 @@
                 menu.append(item);
             }
             if (entry.kind === 'split') {
-                function changeSplit(change) {
-                    confirmNavigation(() => {
-                        // Either task may have closed while the discard dialog was open.
-                        const pair = model.owner(entry.tasks[0].task_id);
-                        if (pair?.id !== entry.id || pair.kind !== 'split' || !pair.tasks.some(task => task.task_id === entry.tasks[1].task_id)) return;
-                        model.select(entry.id);
-                        change(entry.id);
-                        show(false);
-                    });
-                }
                 // The first item receives keyboard focus. Keep the pair intact by default.
-                action('Swap sides', () => changeSplit(model.swap));
-                action('Separate tabs', () => changeSplit(model.separate));
+                action('Swap sides', () => changeSplit(entry, model.swap));
+                action('Separate tabs', () => changeSplit(entry, model.separate));
             }
             action('Close tab',()=>closeTask(entry.id));
             menuController.open({x,y});
@@ -915,7 +940,7 @@
             return true;
         }
         const api = {
-            confirmAutomationDiscard,
+            confirmAutomationDiscard, prepareTaskMenu,
             activateTab(tab) {
                 const {workspaceTab, projectTab} = tab.dataset;
                 const selectTab = () => workspaceTab ? activate(workspaceTab) : options.switchProject(projectTab);
