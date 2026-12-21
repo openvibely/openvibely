@@ -22,8 +22,14 @@ let clicks=0,secondClicks=0,scrolled=null,noDefault=false;
 const option={click(){clicks++},focus(){pickerDocument.activeElement=this}};
 const secondOption={click(){secondClicks++},focus(){pickerDocument.activeElement=this}};
 let body=between(read('../components/inspector_controls.templ'),"on(picker, 'keydown', function(e) {",'\n  });');
-let handler=new Function('document','window','picker','return function(e,isBusy,options,active){'+body+'}')(pickerDocument,{openVibelyScrollIntoPanel(item){scrolled=item}},{hasAttribute(){return noDefault}});
+let handler=new Function('document','window','picker','return function(e,isBusy,options,active,optionsState="ready",search=null){'+body+'}')(pickerDocument,{openVibelyScrollIntoPanel(item){scrolled=item}},{hasAttribute(){return noDefault}});
 for(const extra of [{isComposing:true},{keyCode:229},{defaultPrevented:true},{metaKey:true},{ctrlKey:true},{altKey:true}]) handler(event(extra),()=>false,()=>[option],option);
+const search={};
+for(const state of ['loading','missing']) {
+ const enter=event({target:search});
+ handler(enter,()=>false,()=>[option],option,state,search);
+ assert.equal(enter.defaultPrevented,true);
+}
 assert.equal(clicks,0); handler(event(),()=>false,()=>[option],option);assert.equal(clicks,1);
 handler(event({key:'ArrowDown'}),()=>false,()=>[option,secondOption],option);
 assert.equal(pickerDocument.activeElement,secondOption);assert.equal(scrolled,secondOption);

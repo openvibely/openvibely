@@ -86,7 +86,11 @@ func TestTaskCardMachineBadges(t *testing.T) {
 			if err := components.TaskCard(models.Task{ID: "task", ProjectID: project, Title: "Example"}, scope, "backlog", nil, nil).Render(ctx, &out); err != nil {
 				t.Fatal(err)
 			}
-			s := out.String()
+			// The action menu above the card body includes a Local merge command.
+			_, s, found := strings.Cut(out.String(), `class="card-body `)
+			if !found {
+				t.Fatal("missing task card body")
+			}
 			if strings.Contains(s, "Local") || strings.Contains(s, "Foo ·") {
 				t.Fatal("redundant server label on card")
 			}
