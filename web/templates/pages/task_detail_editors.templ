@@ -374,13 +374,26 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    if(quick) gitAction(quick.dataset.on==='true'?'off':quick.dataset.quickGit);
    var copy=event.target.closest('[data-copy-git]');
    if(copy){
+    if(copy.copying) return;
+    copy.copying=true;
+    clearTimeout(copy.copyTimer);
+    var path=copy.querySelector('path');
+    var copyPath=path.dataset.copyPath||(path.dataset.copyPath=path.getAttribute('d'));
+    var label=copy.dataset.copyLabel||(copy.dataset.copyLabel=copy.getAttribute('aria-label'));
     try {
-     await navigator.clipboard.writeText(copy.children[1].textContent);
-     var path=copy.querySelector('path');
-     path.setAttribute('d','M4 12l5 5L20 6');
-     clearTimeout(copy.copyTimer);
-     copy.copyTimer=setTimeout(()=>path.setAttribute('d','M9 9h12v12H9zM6 15H3V3h12v3'),1500);
-    }catch(_){window.showToast?.('Could not copy to clipboard','error');}
+     var text=copy.children[1].textContent;
+     if(window.copyCodeText) await window.copyCodeText(text);
+     else await navigator.clipboard.writeText(text);
+     path.setAttribute('d','M5 13l4 4L19 7');
+     copy.setAttribute('aria-label','Copied');
+    }catch(_){
+     path.setAttribute('d','M6 18L18 6M6 6l12 12');
+     copy.setAttribute('aria-label','Copy failed');
+     window.showToast?.('Could not copy to clipboard','error');
+    }finally{
+     copy.copying=false;
+     copy.copyTimer=setTimeout(function(){path.setAttribute('d',copyPath);copy.setAttribute('aria-label',label);},2000);
+    }
    }
   });
   let pendingBranches=null;
