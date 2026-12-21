@@ -426,7 +426,7 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 		b.evaluate(`htmx.trigger(document.getElementById('task-list-groups'),'taskListRefresh'); 'refresh'`)
 		b.waitFor("running state loaded", `String(!!document.querySelector('[data-task-list-menu]').content.querySelector('[hx-post$="/cancel"]'))`, "true")
 		b.evaluate(open)
-		b.waitFor("Cancel ready", `String(!!document.querySelector('[data-task-list-context-menu] [hx-post$="/cancel"]') && document.activeElement.matches('[data-task-list-context-menu] > ul'))`, "true")
+		b.waitFor("Cancel immediately before Delete", `String(!!document.querySelector('[data-task-list-context-menu] li:has(> [hx-post$="/cancel"]) + li > [hx-delete]') && document.activeElement.matches('[data-task-list-context-menu] > ul'))`, "true")
 		b.click(`[data-task-list-context-menu] [hx-post$="/cancel"]`)
 		b.waitFor("Cancel confirmation", `String(document.getElementById("app_confirm_modal").open)`, "true")
 		b.click(`#app_confirm_modal [data-confirm-accept]`)
