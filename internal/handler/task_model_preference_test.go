@@ -1416,3 +1416,69 @@ func TestInheritedTaskModelInChrome(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskModelControlsAfterFailedSelectionInChrome(t *testing.T) {
+	for _, edit := range []string{"fast", "reasoning", "overlap", "send recovery"} {
+		t.Run(edit, func(t *testing.T) {
+			h, e, r := setupTestHandler(t)
+			e.GET("/events/ws", h.LiveWebSocket)
+			a := createAgent(t, r, func(m *models.LLMConfig) {
+				m.Provider = models.ProviderOpenAI
+				m.Model = "gpt-6.1-sol"
+				m.IsDefault = true
+			})
+			b := createAgent(t, r, func(m *models.LLMConfig) {
+				m.Name = "Second"
+				m.Provider = models.ProviderOpenAI
+				m.Model = "gpt-6.2-sol"
+				m.IsDefault = false
+			})
+			task := createTask(t, h, "default", "Inherited", func(tk *models.Task) { tk.Status = models.StatusCompleted })
+			ctx := t.Context()
+			require.NoError(t, h.taskRepo.UpdateAgentID(ctx, task.ID, models.TaskModelDefault))
+			runTaskModelScenario(t, e, "/tasks/"+task.ID+"?project_id=default", `
+ const p=document.getElementById('task-thread-form-agent-select'), edit='`+edit+`';
+ await wait(()=>p?._ovModelState && !p.disabled);
+ assert(p.dataset.currentValue==='`+a.ID+`','wrong initial model');
+ const value='`+b.ID+`', save=window.saveTaskModel;
+ let release, writes=0;
+ window.saveTaskModel=async(...args)=>{
+   if(++writes===1){await new Promise(r=>release=r);throw Error('offline')}
+   if(edit==='send recovery')throw Error('still offline');
+   return save(...args);
+ };
+ window._setChatCustomSelectValue(p,value);
+ p.dispatchEvent(new CustomEvent('chat-select-change',{bubbles:true,detail:{value}}));
+ await wait(()=>!!release);
+ if(edit!=='overlap'){release();await wait(()=>p._ovModelState.failedSave)}
+ p.click();
+ if(edit==='reasoning'){
+   const slider=document.querySelector('#conversation-model-picker input[type=range]');
+   slider.value=2;slider.dispatchEvent(new Event('input'));slider.dispatchEvent(new Event('change'));
+ }else document.querySelector('.ov-mp-fast-toggle').click();
+ window.ovModelPicker.close();
+ if(edit==='overlap')release();
+ await p._ovModelState.pending.catch(()=>{});
+ if(edit==='send recovery'){
+   assert(p._ovModelState.failedSave,'lost save failure');
+   const input=document.getElementById('task-message-input');input.value='Recover';input.dispatchEvent(new Event('input',{bubbles:true}));
+   p.form.requestSubmit();await wait(()=>!p._ovModelState.failedSave);
+ }
+ assert(writes===2 && !p._ovModelState.failedSave,'unexpected writes or failed recovery');`)
+			stored, err := h.taskRepo.GetByID(ctx, task.ID)
+			require.NoError(t, err)
+			require.Equal(t, b.ID, stored.ModelChoice())
+			original, err := h.taskRepo.TaskModelSettings(ctx, task.ID, a.ID)
+			require.NoError(t, err)
+			require.Empty(t, original.ServiceTier)
+			require.Empty(t, original.Effort)
+			selected, err := h.taskRepo.TaskModelSettings(ctx, task.ID, b.ID)
+			require.NoError(t, err)
+			if edit == "reasoning" {
+				require.Equal(t, "high", selected.Effort)
+			} else {
+				require.Equal(t, "priority", selected.ServiceTier)
+			}
+		})
+	}
+}
