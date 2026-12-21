@@ -623,7 +623,7 @@
         catalog.id = 'task_catalog-' + (++nextID);
         send({op:'task_catalog', id:catalog.id, server_id:catalog.server === 'local' ? '' : catalog.server,
             task_pane:!!pane, follow_up_ids:[catalog.followUp, catalog.editingFollowUp],
-            current_id:catalog.current, default_id:catalog.defaultID, project_id:catalog.project});
+            current_id:catalog.current, default_id:catalog.defaultID, project_id:catalog.project, task_id:catalog.task});
     }
     function releaseCatalog(pane) {
         const catalog = catalogs.get(pane);
@@ -638,7 +638,7 @@
     });
     window.watchTaskCatalog = function (request, pane = null) {
         let catalog = catalogs.get(pane);
-        const changed = !catalog || ['server','current','defaultID','project','followUp','editingFollowUp'].some(key => (request[key] || '') !== (catalog[key] || ''));
+        const changed = !catalog || ['server','current','defaultID','project','task','followUp','editingFollowUp'].some(key => (request[key] || '') !== (catalog[key] || ''));
         if (changed || catalog.error) {
             releaseCatalog(pane);
             catalog = {...request};

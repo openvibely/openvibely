@@ -406,13 +406,19 @@
     return [draft?.querySelector('[data-chain-draft="chain_child_agent_id"]')?.value,
       draft?.querySelector('#task-chain-editor[open] select[name="chain_child_agent_id"]')?.value];
   }
-  async function taskCatalogOptions(btn, project, selected, server = taskServer(project)) {
+  async function taskCatalogOptions(btn, project, selected, server) {
+    return (await taskCatalogSnapshot(btn, project, selected, server)).html;
+  }
+  async function taskCatalogSnapshot(btn, project, selected, server = taskServer(project)) {
     const scope = serverScope(server);
     const pane = btn.closest('[data-task-pane]');
     const owner = (pane || btn.closest('#task-detail-content'))?.dataset.projectId;
     const localProject = project.replace(/^r-[a-f0-9]{16}-/, '');
     const request = {server};
-    if (owner === project || (btn.form.dataset.handoffDestination === 'false' && !btn.closest('#task-detail-content[data-task-id=""]'))) request.defaultID = btn._ovProjectDefault;
+    if (btn.dataset.savedAgent === 'default' && btn.form.dataset.conversationTaskId && btn.form.dataset.handoffDestination !== 'true') {
+      request.project = new URL(settingsEndpoint(btn), location.href).searchParams.get('project_id') || project;
+      request.task = btn.form.dataset.conversationTaskId;
+    } else if (owner === project || (btn.form.dataset.handoffDestination === 'false' && !btn.closest('#task-detail-content[data-task-id=""]'))) request.defaultID = btn._ovProjectDefault;
     else if (localProject && !localProject.startsWith('__')) request.project = project;
     if (selected && !['auto','default'].includes(selected) && !scope.visible?.has(selected)) request.current = selected;
     const draft = btn.closest('#task-detail-content[data-task-id=""]');
@@ -426,7 +432,7 @@
     // The first socket event may have preceded this script. Later events update
     // the shared scope synchronously, including while a picker is disabled.
     if (!scope.html) acceptCatalog(snapshot);
-    return snapshot.html;
+    return snapshot;
   }
 
   function remembered(scope, m) {
@@ -1429,7 +1435,7 @@
         refreshModelCatalog(btn, project, true);
         return;
       }
-      refreshModelCatalog(btn, project, true, template.content);
+      refreshModelCatalog(btn, project, true, template.content, detail.inherited);
     });
   });
   function refreshComposerModels(event) {
@@ -1541,7 +1547,7 @@
       throw Error(errorMessage);
     }
   }
-  async function refreshModelCatalog(btn, project, background = false, snapshot = null) {
+  async function refreshModelCatalog(btn, project, background = false, snapshot = null, controls = null) {
     const s = state(btn);
     btn._ovCatalogController?.abort();
     const controller = new AbortController();
@@ -1557,7 +1563,9 @@
       let incoming = snapshot;
       if (!incoming && btn.hasAttribute('data-remember-task-model')) {
         const template = document.createElement('template');
-        template.innerHTML = await taskCatalogOptions(btn, project, requested);
+        const catalog = await taskCatalogSnapshot(btn, project, requested);
+        template.innerHTML = catalog.html;
+        controls = catalog.inherited;
         incoming = template.content;
       }
       if (!incoming) incoming = await fetchModelOptions(params, "Could not refresh models. Reopen the picker to retry.", controller.signal);
@@ -1575,8 +1583,14 @@
         !s.selectionPending && !s.failedSave && selected === inheritedTaskID(btn);
       container.replaceChildren(incoming);
       if (inherited) {
+        if (controls) btn._ovProjectDefault = container.querySelector('li[data-value="default"]')?.dataset.projectDefault;
         selected = inheritedTaskID(btn);
         btn.dataset.currentValue = selected;
+        if (controls?.agent_id === selected && selected !== previousModel?.id) {
+          const id = key(current(btn));
+          s.efforts[id] = btn.dataset.savedEffort = controls.reasoning_effort;
+          s.tiers[id] = btn.dataset.savedTier = controls.service_tier;
+        }
         btn.form.elements.agent_id.value = selected;
       }
       if (snapshot && s.catalogError) {

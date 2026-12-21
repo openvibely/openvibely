@@ -1482,3 +1482,72 @@ func TestTaskModelControlsAfterFailedSelectionInChrome(t *testing.T) {
 		})
 	}
 }
+
+func TestInheritedTaskModelLiveDefaultInChrome(t *testing.T) {
+	for _, scope := range []string{"global", "project"} {
+		t.Run(scope, func(t *testing.T) {
+			h, e, r := setupTestHandler(t)
+			e.GET("/events/ws", h.LiveWebSocket)
+			a := createAgent(t, r, func(m *models.LLMConfig) {
+				m.Provider = models.ProviderOpenAI
+				m.Model = "gpt-6.1-sol"
+				m.IsDefault = true
+			})
+			b := createAgent(t, r, func(m *models.LLMConfig) {
+				m.Name = "Second"
+				m.Provider = models.ProviderOpenAI
+				m.Model = "gpt-6.2-sol"
+				m.IsDefault = false
+			})
+			p := createProject(t, h, "Inherited")
+			task := createTask(t, h, p.ID, "Inherited", func(tk *models.Task) { tk.Status = models.StatusCompleted })
+			ctx := t.Context()
+			require.NoError(t, h.taskRepo.UpdateAgentID(ctx, task.ID, "default"))
+			effort, tier := "high", "priority"
+			require.NoError(t, h.taskRepo.SetModelOverrides(ctx, task.ID, *b, &effort, &tier))
+			e.POST("/test/change", func(c echo.Context) error {
+				if scope == "global" {
+					if err := r.SetDefault(ctx, b.ID); err != nil {
+						return err
+					}
+					h.broadcastProviderCatalog()
+				} else {
+					result, err := actUpdateProject(h, c.Request().Context(), projectEditArgs{
+						ProjectID: p.ID, AgentID: b.ID, Values: map[string]string{"name": p.Name, "repo_path": p.RepoPath},
+					})
+					if err != nil {
+						return err
+					}
+					if result.Code != 0 {
+						return c.String(result.Code, result.Message)
+					}
+				}
+				return c.String(200, "ok")
+			})
+			runTaskModelScenario(t, e, "/tasks/"+task.ID+"?project_id="+p.ID, `
+ const p=document.getElementById('task-thread-form-agent-select');await wait(()=>p?._ovModelState && !p.disabled);
+ assert(p.dataset.currentValue==='`+a.ID+`','wrong initial');
+ const label=()=>p.querySelector('.chat-custom-select-label').textContent;
+ const before=label(), after=p.parentElement.querySelector('li[data-value="`+b.ID+`"]').dataset.pickerDisplayName;
+ const labels=[];const observer=new MutationObserver(()=>labels.push(label()));
+ observer.observe(p,{subtree:true,childList:true,characterData:true});
+ const resp=await fetch('/test/change',{method:'POST'});assert(resp.ok,await resp.text());
+ await wait(()=>p.dataset.currentValue==='`+b.ID+`');
+ observer.disconnect();
+ assert(label()===after && labels.every(v=>v===before || v===after),'unexpected labels '+labels);
+ const f=new FormData(p.form);
+ assert(p.dataset.savedAgent==='default' && f.get('agent_id')==='`+b.ID+`','wrong inherited selection');
+ assert(f.get('reasoning_effort')==='high' && f.get('service_tier')==='priority','missing task controls');
+ const input=document.getElementById('task-message-input');input.value='Follow up';input.dispatchEvent(new Event('input',{bubbles:true}));
+ let status;p.form.addEventListener('htmx:afterRequest',ev=>{if(ev.detail.elt===p.form)status=ev.detail.xhr.status});
+ p.form.requestSubmit();await wait(()=>status!==undefined);assert(status===200,'send '+status);`)
+			runs, err := h.execRepo.ListByTaskChronological(ctx, task.ID)
+			require.NoError(t, err)
+			require.NotEmpty(t, runs)
+			require.Equal(t, b.ID, runs[len(runs)-1].AgentConfigID)
+			stored, err := h.taskRepo.GetByID(ctx, task.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.TaskModelDefault, stored.ModelChoice())
+		})
+	}
+}

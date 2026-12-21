@@ -3989,30 +3989,29 @@ func (h *Handler) taskThreadRenderTaskWithEffectiveAgent(ctx context.Context, ta
 	if task == nil || task.AgentID != nil || task.ModelSelection == models.TaskModelAuto {
 		return task
 	}
-	resolvedID := ""
+	var projectDefault *string
 	if h.projectRepo != nil && strings.TrimSpace(task.ProjectID) != "" {
-		defaultAgentConfigID, err := h.projectRepo.GetDefaultAgentConfigID(ctx, task.ProjectID)
-		if err == nil && defaultAgentConfigID != nil {
-			candidateID := strings.TrimSpace(*defaultAgentConfigID)
-			if taskThreadAgentIDInBadgeOptions(agents, candidateID) {
-				resolvedID = candidateID
-			}
-		}
+		projectDefault, _ = h.projectRepo.GetDefaultAgentConfigID(ctx, task.ProjectID)
 	}
-	if resolvedID == "" {
-		for _, agent := range agents {
-			if agent.IsDefault && strings.TrimSpace(agent.ID) != "" {
-				resolvedID = agent.ID
-				break
-			}
-		}
-	}
+	resolvedID := taskThreadDefaultID(agents, optionalString(projectDefault))
 	if resolvedID == "" {
 		return task
 	}
 	renderTask := *task
 	renderTask.AgentID = &resolvedID
 	return &renderTask
+}
+
+func taskThreadDefaultID(agents []models.LLMConfig, projectDefault string) string {
+	if id := strings.TrimSpace(projectDefault); taskThreadAgentIDInBadgeOptions(agents, id) {
+		return id
+	}
+	for _, agent := range agents {
+		if agent.IsDefault && strings.TrimSpace(agent.ID) != "" {
+			return agent.ID
+		}
+	}
+	return ""
 }
 
 func taskThreadAgentIDInBadgeOptions(agents []models.LLMConfig, id string) bool {

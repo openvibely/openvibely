@@ -115,6 +115,7 @@ var actUpdateProject = defineAction("project.update", func(h *Handler, ctx conte
 
 	p.Name = settings.Name
 	p.Description = settings.Description
+	defaultChanged := optionalString(p.DefaultAgentConfigID) != optionalString(settings.DefaultAgentConfigID)
 	p.DefaultAgentConfigID = settings.DefaultAgentConfigID
 	p.MaxWorkers = settings.MaxWorkers
 	if a.Knowledge != nil {
@@ -152,6 +153,9 @@ var actUpdateProject = defineAction("project.update", func(h *Handler, ctx conte
 	if err := h.projectSvc.Update(ctx, p); err != nil {
 		applog.Infof("[handler] UpdateProject error: %v", err)
 		return projectUpdateResult{Code: http.StatusBadRequest, Message: err.Error()}, nil
+	}
+	if defaultChanged {
+		h.broadcastProviderCatalog()
 	}
 	applog.Infof("[handler] UpdateProject success id=%s", projectID)
 	if h.workerSvc != nil {
