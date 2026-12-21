@@ -769,7 +769,8 @@ func carryPublicationReviews(ctx context.Context, c *sql.Conn, in persistence.Au
             JOIN automation_nodes pub ON pub.version_id=r.version_id AND pub.id=?
             JOIN automation_nodes next ON next.version_id=? AND next.node_key=pub.node_key
               AND coalesce(json_extract(next.config_json,'$.destination_mode'),'fixed')=coalesce(json_extract(pub.config_json,'$.destination_mode'),'fixed')
-              AND json_extract(next.config_json,'$.destination') IS json_extract(pub.config_json,'$.destination')
+              AND (json_extract(pub.config_json,'$.destination_mode')='matching'
+                   OR json_extract(next.config_json,'$.destination') IS json_extract(pub.config_json,'$.destination'))
             WHERE r.project_id=? AND r.automation_id=? AND r.version_id=? AND r.resource_type='task' AND r.resource_id=?`, p.InboxID, p.NodeID, in.GraphID, a.ProjectID, p.AutomationID, p.VersionID, *a.SourceTaskID).Scan(&key, &inboxKey, &publishKey)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
