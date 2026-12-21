@@ -77,6 +77,9 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
    }
  }
  try {
+   // The live snapshot can arrive while the parser is still loading deferred
+   // scripts. Wait for those scripts before invoking the board's click handlers.
+   if(document.readyState==='loading') await new Promise(resolve=>document.addEventListener('DOMContentLoaded',resolve,{once:true}));
    const sel=document.getElementById('project-selector');
    const local=sel.value;
    const board=document.getElementById('kanban-board');

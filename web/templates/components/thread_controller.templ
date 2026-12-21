@@ -9,6 +9,7 @@ templ ThreadControllerScript() {
         if (window.openVibelyThreadController) return;
         var controller = {};
         var views = new Map();
+        var restorations = new WeakMap();
         // Every conversation supplies its container, scope and optional scroll policy.
         controller.prepareTranscript = function(messages) {
             if (!messages) return Promise.resolve(false);
@@ -72,6 +73,8 @@ templ ThreadControllerScript() {
             return source;
         };
         controller.releaseTranscript = function(messages) {
+            // A history window reuses the viewport, but owns its own scroll position.
+            restorations.delete(messages);
             views.forEach(function(source, container) {
                 if (messages.contains(container)) source.close();
             });
@@ -115,6 +118,11 @@ templ ThreadControllerScript() {
 				options = options || {};
 				var messages = options.messages;
 				if (!messages) return Promise.resolve(false);
+				var restoration = {};
+				restorations.set(messages, restoration);
+				function isCurrent() {
+					return messages.isConnected && restorations.get(messages) === restoration;
+				}
 				var tracker = typeof options.getTracker === 'function' ? options.getTracker() : options.tracker;
 				var state = options.state || window.getChatTranscriptScrollState(options.stateKey);
 				var pinned = state ? state.pinned !== false && !state.userScrolledUp : options.defaultPinned !== false;
@@ -143,21 +151,23 @@ templ ThreadControllerScript() {
 				});
 				var rendered = Promise.resolve(options.renderPromise).catch(function() { return false; }).then(async function() {
 					do {
-						if (!messages.isConnected) return false;
+						if (!isCurrent()) return false;
 						if (window.waitForChatTranscriptViewport && !await window.waitForChatTranscriptViewport(messages)) return false;
+						if (!isCurrent()) return false;
 						tracker = typeof options.getTracker === 'function' ? options.getTracker() : tracker;
 						if (tracker && tracker.flushPendingScrollIntent) tracker.flushPendingScrollIntent();
 						var intentChanged = tracker && tracker.intentRevision !== initialIntentRevision;
 						if (intentChanged ? !tracker.userScrolledUp : pinned) messages.scrollTop = messages.scrollHeight;
 						else if (state && !intentChanged) restoreReadingPosition();
 						if (window.renderVisibleChatRows) await window.renderVisibleChatRows(messages);
+						if (!isCurrent()) return false;
 						// Live controls and row measurements settle on the next layout frames.
 						// Keep cold history hidden until its final scroll position is ready.
 						if (messages.hasAttribute('data-transcript-hydrating')) await waitForLayout();
 						// The reader may switch panels while async Markdown is rendering.
 						// Never mark a hidden, unmeasured viewport ready for first display.
-					} while (messages.isConnected && window.waitForChatTranscriptViewport && !messages.clientHeight);
-					if (!messages.isConnected) return false;
+					} while (isCurrent() && window.waitForChatTranscriptViewport && !messages.clientHeight);
+					if (!isCurrent()) return false;
 					tracker = typeof options.getTracker === 'function' ? options.getTracker() : tracker;
 					if (tracker && tracker.flushPendingScrollIntent) tracker.flushPendingScrollIntent();
 					var intentChanged = tracker && tracker.intentRevision !== initialIntentRevision;
@@ -170,6 +180,7 @@ templ ThreadControllerScript() {
 				});
 
 				function waitForImages() {
+					if (!isCurrent()) return Promise.resolve();
 					if (!options.waitForImages) return Promise.resolve();
 					var images = messages.querySelectorAll('img[data-chat-attachment-image="true"]');
 					return Promise.all(Array.prototype.map.call(images, function(img) {
@@ -206,7 +217,7 @@ templ ThreadControllerScript() {
 					}));
 				}
 				function waitForFonts() {
-					if (!document.fonts || !document.fonts.ready) return Promise.resolve();
+					if (!isCurrent() || !document.fonts || !document.fonts.ready) return Promise.resolve();
 					return Promise.race([
 						Promise.resolve(document.fonts.ready).catch(function() {}),
 						new Promise(function(resolve) { setTimeout(resolve, 1000); })
@@ -218,7 +229,7 @@ templ ThreadControllerScript() {
 					});
 				}
 				return rendered.then(waitForImages).then(waitForFonts).then(waitForLayout).then(function() {
-					if (!messages.isConnected) return false;
+					if (!isCurrent()) return false;
 					tracker = typeof options.getTracker === 'function' ? options.getTracker() : tracker;
 					if (tracker && tracker.flushPendingScrollIntent) tracker.flushPendingScrollIntent();
 					var intentChanged = tracker && tracker.intentRevision !== initialIntentRevision;

@@ -169,7 +169,9 @@ func runIncrementalChatBrowser(t *testing.T, script string) json.RawMessage {
 		_, _ = w.Write([]byte(fixture))
 	}))
 	defer server.Close()
-	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--no-first-run", server.URL)
+	// Startup infobars can shrink the viewport after output is pinned (and
+	// change its 52vh scroll box). Test mode suppresses those browser UI bars.
+	cmd := exec.Command(chrome, "--headless=new", "--test-type", "--no-sandbox", "--disable-gpu", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--no-first-run", server.URL)
 	if profileDir != "" {
 		cmd.Args = append(cmd.Args, "--remote-debugging-port=0")
 	}
@@ -613,6 +615,35 @@ func TestBrowserFunctional_TranscriptHydrationRevealsTogether(t *testing.T) {
  }
  await cachedRestore;
  window.renderStreamingContent=render;
+ return {};
+ `)
+}
+
+func TestBrowserFunctional_ReleasedTranscriptCancelsScrollRestoration(t *testing.T) {
+	runIncrementalChatBrowser(t, `
+ const messages=document.getElementById('messages');
+ for(const phase of ['render','image']) {
+   messages.innerHTML='<div style="height:2400px">Latest transcript</div>';
+   let release, entered;
+   const gate=new Promise(resolve=>release=resolve);
+   const waiting=new Promise(resolve=>entered=resolve);
+   if(phase==='image') {
+     const image=document.createElement('img'); image.dataset.chatAttachmentImage='true';
+     Object.defineProperty(image,'complete',{value:true});
+     image.decode=()=>{entered();return gate};
+     messages.appendChild(image);
+   }
+   const restoring=restoreChatTranscriptScroll({messages,defaultPinned:true,
+     renderPromise:phase==='render'?gate:Promise.resolve(),waitForImages:true});
+   if(phase==='image') await waiting;
+   // Prompt history releases the old transcript, but retains its viewport.
+   openVibelyThreadController.releaseTranscript(messages);
+   messages.innerHTML='<div style="height:2400px">History window</div>';
+   messages.scrollTop=80;
+   release();
+   assert(await restoring===false,phase+' restoration survived transcript release');
+   assert(messages.scrollTop===80,phase+' restoration moved the history viewport');
+ }
  return {};
  `)
 }
