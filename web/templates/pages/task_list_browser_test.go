@@ -315,8 +315,13 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 			if(String(url).includes('/card/merge-options')){window.fetch=originalFetch;await new Promise(resolve=>window.releaseGit=resolve)}
 			return originalFetch(url,options)
 		};'ok'`)
+		rowBackground := `getComputedStyle(document.querySelector('[data-task-list-row="menu-task"]')).backgroundColor`
+		idleBackground := b.evaluate(rowBackground)
 		b.evaluate(open)
 		b.waitFor("Git rows pending", `String(!!window.releaseGit && document.activeElement.matches('[data-task-list-context-menu] > ul'))`, "true")
+		if b.evaluate(rowBackground) == idleBackground {
+			t.Fatal("context menu did not highlight its task row")
+		}
 		b.evaluate(`window.menuPositions=()=>Array.from(document.querySelectorAll('[data-task-list-context-menu] [data-menu-content] > li > button'),b=>[b.textContent.trim(),b.getBoundingClientRect()]).filter(([name,r])=>r.height&&['Local merge','GitHub','Delete'].includes(name)).map(([name,r])=>[name,r.top,r.height]);window.beforeGit=menuPositions();'ok'`)
 		b.waitFor("pending rows visible", `beforeGit.map(row=>row[0]).join(',')`, "Local merge,GitHub,Delete")
 		b.waitFor("both Git rows show spinners", `String(document.querySelectorAll('[data-task-list-context-menu] button:disabled .loading-spinner.loading-xs').length===2)`, "true")
@@ -328,6 +333,7 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 		b.waitFor("menu shown", `String(document.activeElement.matches('[data-task-list-context-menu] > ul'))`, "true")
 		b.click(`[data-task-list-context-menu] button[hx-post]`)
 		b.waitFor("Run closes menu", `String(!document.querySelector('[data-task-list-context-menu]').hasAttribute('data-kanban-menu-open'))`, "true")
+		b.waitFor("task highlight cleared", rowBackground, idleBackground)
 		select {
 		case <-runReceived:
 		case <-time.After(10 * time.Second):
@@ -351,6 +357,12 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 		b.waitFor("keyboard focus settled before Escape", `String(document.activeElement.matches('[data-task-list-context-menu] button[hx-post]'))`, "true")
 		b.evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true})); 'closed'`)
 		b.waitFor("Escape closes and restores row focus", `String(!document.querySelector('[data-task-list-context-menu]').hasAttribute('data-kanban-menu-open') && document.activeElement.matches('[data-task-list-row="menu-task"]'))`, "true")
+		b.waitFor("task highlight cleared", rowBackground, idleBackground)
+
+		b.evaluate(open)
+		b.waitFor("menu ready for outside click", `String(document.activeElement.matches('[data-task-list-context-menu] > ul'))`, "true")
+		b.clickMenuBackdrop(`#main-content`)
+		b.waitFor("outside click clears task highlight", rowBackground, idleBackground)
 
 		key := func(key string) {
 			b.evaluate(fmt.Sprintf(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:%q,bubbles:true,cancelable:true})); 'key'`, key))
