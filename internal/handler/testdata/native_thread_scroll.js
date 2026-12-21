@@ -143,20 +143,35 @@
                     if (!range || range.startContainer.nodeType !== 3 || !range.startContainer.textContent.trim() ||
                         !m.contains(range.startContainer) || !range.startContainer.parentElement.closest('[data-execution-pair]')) continue;
                     const rect = range.getBoundingClientRect();
-                    if (rect.height && Math.abs(rect.top - y) < 40) ranges.push({range, top: rect.top});
+                    if (rect.height && Math.abs(rect.top - y) < 40) {
+                        const text = range.startContainer;
+                        const node = text.parentElement.closest('[data-chat-lazy-row]');
+                        const row = node?.parentElement._chatVirtualRows?.[node.dataset.chatLazyRow];
+                        ranges.push({range, text, top:rect.top, row, rowTop:node?.getBoundingClientRect().top});
+                    }
                 }
             }
             await new Promise(resolve => requestAnimationFrame(resolve));
             const expected = reachableInput - startReachableInput;
-            for (const {range, top} of ranges) {
+            for (const {range, text, top, row, rowTop} of ranges) {
                 measured++;
-                if (!range.startContainer.isConnected) throw Error('Reading text detached during native scroll');
-                const shift = range.getBoundingClientRect().top - top - expected;
+                let actual = range.getBoundingClientRect().top - top;
+                // A large coalesced gesture can carry a row beyond the virtual window
+                // in one frame. DOM removal retargets its live Range to the parent.
+                // Only accept eviction below the viewport, and measure the same row.
+                if (range.startContainer !== text || !text.isConnected) {
+                    const placeholder = row?.placeholder;
+                    if (top + expected < b.bottom || text.isConnected || !row?.node?.contains(text) ||
+                        !m.contains(placeholder) || placeholder.getBoundingClientRect().top < b.bottom)
+                        throw Error('Reading text detached during native scroll');
+                    actual = placeholder.getBoundingClientRect().top - rowTop;
+                }
+                const shift = actual - expected;
                 // Allow event/frame coalescing, but not a page-sized offset overwrite.
                 if (Math.abs(shift) > 10) {
                     recordingScrollWrites = false;
                     const failure = {
-                        expected,actual:range.getBoundingClientRect().top-top,before,after:m.scrollTop,
+                        expected,actual,before,after:m.scrollTop,
                         startInput,input,startReachableInput,reachableInput,events,loaded,burstDone:!!window._nativeBurstDone,
                         restoring:m.dataset.earlierAnchorRestoring,hydrating:m.dataset.transcriptHydrating,
                         height:m.scrollHeight,viewport:m.clientHeight,webkit,wheelScale,
