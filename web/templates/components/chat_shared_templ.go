@@ -122,31 +122,31 @@ func jsStringLength(s string) int {
 
 // ChatInputFormConfig holds configuration for the shared chat input form.
 type ChatInputFormConfig struct {
-	FormID                 string
-	DraftScope             string // optional page identity for isolated drafts and message history
-	InputID                string
-	PostEndpoint           string
-	TargetID               string
-	Agents                 []models.LLMConfig
-	ShowModelSelector      bool
-	RememberTaskModel      bool
-	TaskModelUnknown       bool
-	AllowTaskServerMove    bool
-	ProjectSetupID         string
-	ShowChangesSummary     bool // task workspace review card above attachments and pending inputs
-	ShowModeSelector       bool
-	ChatMode               models.ChatMode // default when not persisted
-	TaskID                 string
-	DiscardDraftOnLeave    bool // new-task composers must not restore previous unsaved tasks
-	IsRunning              bool
-	ActiveTurnID           string
-	StopEndpoint           string // non-empty turns the send button into a stop button while IsRunning
-	SteerEndpoint          string // guarded explicit steering endpoint used by the platform modifier-click shortcut
-	ProjectID              string // non-empty enables model selection persistence via localStorage
-	SelectedAgentID        string // initial model selection; defaults to auto when empty
-	DefaultAgentID         string // project default, when different from the global default
-	PendingInputs          []models.ThreadInput
-	QueuedSteerEndpointFor func(models.ThreadInput) string
+	FormID                               string
+	DraftScope                           string // optional page identity for isolated drafts and message history
+	InputID                              string
+	PostEndpoint                         string
+	TargetID                             string
+	Agents                               []models.LLMConfig
+	ShowModelSelector                    bool
+	RememberTaskModel                    bool
+	TaskModelUnknown                     bool
+	AllowTaskServerMove, TaskHasCheckout bool
+	ProjectSetupID                       string
+	ShowChangesSummary                   bool // task workspace review card above attachments and pending inputs
+	ShowModeSelector                     bool
+	ChatMode                             models.ChatMode // default when not persisted
+	TaskID                               string
+	DiscardDraftOnLeave                  bool // new-task composers must not restore previous unsaved tasks
+	IsRunning                            bool
+	ActiveTurnID                         string
+	StopEndpoint                         string // non-empty turns the send button into a stop button while IsRunning
+	SteerEndpoint                        string // guarded explicit steering endpoint used by the platform modifier-click shortcut
+	ProjectID                            string // non-empty enables model selection persistence via localStorage
+	SelectedAgentID                      string // initial model selection; defaults to auto when empty
+	DefaultAgentID                       string // project default, when different from the global default
+	PendingInputs                        []models.ThreadInput
+	QueuedSteerEndpointFor               func(models.ThreadInput) string
 	// ProjectChoices adds a composer project picker; sending waits until one is chosen.
 	ProjectChoices      []models.Project
 	ProjectDestinations map[string]models.Project // concrete destination metadata; All Projects only
@@ -4200,7 +4200,7 @@ func ChatInputForm(config ChatInputFormConfig) templ.Component {
 			}
 		}
 		if config.AllowTaskServerMove && config.TaskID != "" {
-			templ_7745c5c3_Err = TaskServerSwitch(config.TaskID, config.ProjectID).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = TaskServerSwitch(config.TaskID, config.ProjectID, config.TaskHasCheckout).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

@@ -37,6 +37,8 @@ var actStageTaskMove = defineAction("task.move.stage", importMoveOwner, func(h *
 })
 
 type taskMoveArgs struct {
+	ConversationTitle  string `remote:"raw" json:",omitempty"`
+	ConversationOnly   bool   `json:",omitempty"`
 	ImportProjectID    string
 	Lease              string `remote:"raw"`
 	TaskID             string
@@ -137,7 +139,10 @@ var actTaskMoveCommonCommits = defineAction("task.move.common_commits", taskMove
 		return nil, statusErr(http.StatusNotFound, "Task not found")
 	}
 	if task.WorktreePath == "" {
-		return nil, statusErr(http.StatusBadRequest, "This task has no checkout to transfer")
+		return nil, statusErr(http.StatusBadRequest, "Task checkout changed. Refresh the task and retry the transfer")
+	}
+	if info, e := os.Stat(task.WorktreePath); e != nil || !info.IsDir() {
+		return nil, statusErr(http.StatusConflict, "The task checkout is missing or inaccessible. Restore it before moving the task")
 	}
 	return taskMoveCommonCommits(ctx, task.WorktreePath, a.DestinationCommits)
 })
@@ -180,7 +185,13 @@ var actPrepareTaskMove = defineAction("task.move.prepare", taskMoveOwner, func(h
 	if err != nil {
 		return result, err
 	}
-	if err = h.exportTaskMove(ctx, task, result.Move.ID, result.Source.RepoURL, path, a.DestinationCommits...); err != nil {
+	// Recheck the frozen source. Never silently downgrade a checkout move.
+	if (task.WorktreePath == "") != a.ConversationOnly {
+		err = fmt.Errorf("Task checkout changed. Refresh the task and retry the transfer")
+	} else {
+		err = h.exportTaskMove(ctx, task, result.Move.ID, result.Source.RepoURL, path, a.DestinationCommits...)
+	}
+	if err != nil {
 		_ = h.taskRepo.AbortTaskMove(context.WithoutCancel(ctx), a.TaskID, result.Move.ID)
 		return result, statusErr(http.StatusBadRequest, err.Error())
 	}
@@ -275,9 +286,6 @@ var actImportTaskMove = defineAction("task.move.import", importMoveOwner, func(h
 })
 
 func (h *Handler) exportTaskMove(ctx context.Context, task *models.Task, id, repoURL, path string, destinationCommits ...string) error {
-	if task.WorktreePath == "" {
-		return fmt.Errorf("This task has no checkout to transfer")
-	}
 	dir, err := os.MkdirTemp("", "ov-task-move-")
 	if err != nil {
 		return err
@@ -310,18 +318,25 @@ func (h *Handler) exportTaskMove(ctx context.Context, task *models.Task, id, rep
 	s.Task.AgentID = nil
 	s.Task.ModelSelection = models.TaskModelDefault
 	s.Task.AgentDefinitionID = nil
-	project, err := h.projectRepo.GetByID(ctx, task.ProjectID)
-	if err != nil {
-		return err
+	s.Mode = models.TaskMoveCheckout
+	if task.WorktreePath == "" {
+		s.Mode = models.TaskMoveConversation
+		if err := validateConversationMove(s); err != nil {
+			return err
+		}
+	} else {
+		project, err := h.projectRepo.GetByID(ctx, task.ProjectID)
+		if err != nil {
+			return err
+		}
+		if project == nil {
+			return fmt.Errorf("Source project no longer exists")
+		}
+		err = service.WithRepositoryMutation(project.RepoPath, func() error { return snapshotTaskGit(ctx, task.WorktreePath, dir, &s, destinationCommits...) })
+		if err != nil {
+			return err
+		}
 	}
-	if project == nil {
-		return fmt.Errorf("Source project no longer exists")
-	}
-	err = service.WithRepositoryMutation(project.RepoPath, func() error { return snapshotTaskGit(ctx, task.WorktreePath, dir, &s, destinationCommits...) })
-	if err != nil {
-		return err
-	}
-
 	var historyBytes int
 	for offset := 0; ; {
 		turns, err := h.execRepo.ListByTaskChronologicalPage(ctx, task.ID, offset, 100)
@@ -404,8 +419,10 @@ func (h *Handler) exportTaskMove(ctx context.Context, task *models.Task, id, rep
 		}
 		return add(name, f)
 	}
-	if err = addFile("code.bundle", filepath.Join(dir, "code.bundle")); err != nil {
-		return err
+	if s.Mode == models.TaskMoveCheckout {
+		if err = addFile("code.bundle", filepath.Join(dir, "code.bundle")); err != nil {
+			return err
+		}
 	}
 	for i, a := range s.Attachments {
 		if err = addFile(fmt.Sprintf("attachments/%d", i), a.FilePath); err != nil {
@@ -476,6 +493,52 @@ func (h *Handler) exportTaskMove(ctx context.Context, task *models.Task, id, rep
 	return nil
 }
 
+func validateConversationMove(s models.TaskMoveSnapshot) error {
+	t := s.Task
+	unmerged := t.MergeStatus != models.MergeStatusNone && t.MergeStatus != models.MergeStatusMerged
+	unpublished := s.PullRequest != nil && s.PullRequest.NeedsRepublish
+	if t.WorktreePath != "" || t.WorktreeBranch != "" || unmerged || unpublished {
+		return fmt.Errorf("Task has Git state but no usable checkout. Restore the checkout before moving the task")
+	}
+	if s.Head != "" || s.Index != "" || s.Worktree != "" {
+		return fmt.Errorf("Unexpected Git data in conversation transfer")
+	}
+	return nil
+}
+
+func validateTaskMoveArchive(s models.TaskMoveSnapshot, hasBundle bool) error {
+	switch s.Mode {
+	case "", models.TaskMoveCheckout: // Older archives always included code.
+		if !hasBundle || !validMoveCommit(s.Head) || !validMoveCommit(s.Index) || !validMoveCommit(s.Worktree) {
+			return fmt.Errorf("Missing or invalid Git snapshot in task transfer")
+		}
+	case models.TaskMoveConversation:
+		if hasBundle {
+			return fmt.Errorf("Unexpected Git bundle in conversation transfer")
+		}
+		return validateConversationMove(s)
+	default:
+		return fmt.Errorf("Unsupported task transfer mode")
+	}
+	return nil
+}
+
+func checkConversationDestination(ctx context.Context, repoRoot, worktree, branch string) error {
+	// Follow-up setup reuses the standard path or branch if present. Never
+	// attach an abandoned checkout to an incoming conversation.
+	if _, e := os.Lstat(worktree); !os.IsNotExist(e) {
+		return fmt.Errorf("Destination task worktree already exists or is inaccessible")
+	}
+	refs, e := moveGit(ctx, repoRoot, nil, "for-each-ref", "--format=%(refname)", "refs/heads/"+branch)
+	if e != nil {
+		return e
+	}
+	if refs != "" {
+		return fmt.Errorf("Destination task branch already exists. Resolve it before continuing the transfer")
+	}
+	return nil
+}
+
 func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (taskMoveResult, error) {
 	var result taskMoveResult
 	if _, err := taskMovePath(a.TransferID); err != nil {
@@ -524,6 +587,9 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 	}
 	var s models.TaskMoveSnapshot
 	if err = json.Unmarshal(metadata, &s); err != nil {
+		return result, err
+	}
+	if err = validateTaskMoveArchive(s, entries["code.bundle"] != nil); err != nil {
 		return result, err
 	}
 	if s.Checklist != nil && !validChecklist(*s.Checklist) {
@@ -588,38 +654,44 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 			return result, nil
 		}
 	}
-	// A retired task may have left its branch checked out in a follow-up
-	// directory. Locate that checkout before falling back to the initial path.
-	if found, e := findTaskMoveCheckout(ctx, repoRoot, s.Task.ID, branch); e != nil {
-		return result, e
-	} else if found != "" {
-		worktree = found
-	}
-	// Reuse only a checkout belonging to this task and repository. Its file
-	// contents are deliberately replaced by the incoming state.
-	if _, e := os.Stat(worktree); e == nil {
-		got, e := moveGit(ctx, worktree, nil, "symbolic-ref", "--short", "HEAD")
-		if e != nil {
-			return result, e
-		}
-		if existing != nil && existing.WorktreeBranch != "" {
-			if got != existing.WorktreeBranch {
-				return result, fmt.Errorf("Transfer checkout belongs to another branch")
-			}
-		} else if !strings.HasPrefix(got, "task/"+s.Task.ID[:8]+"-") {
-			return result, fmt.Errorf("Transfer checkout belongs to another task")
-		}
-		checkoutRoot, pathErr := filepath.EvalSymlinks(worktree)
-		repositoryRoot, repoErr := filepath.EvalSymlinks(repoRoot)
-		if pathErr != nil || repoErr != nil || checkoutRoot == repositoryRoot {
-			return result, fmt.Errorf("Transfer destination must be a task worktree, not the project checkout")
-		}
-		if err = verifyTaskCheckout(ctx, repoRoot, worktree); err != nil {
+	if s.Mode == models.TaskMoveConversation {
+		if err = checkConversationDestination(ctx, repoRoot, worktree, branch); err != nil {
 			return result, err
 		}
-		existingBranch = got
-	} else if !os.IsNotExist(e) {
-		return result, e
+	} else {
+		// A retired task may have left its branch checked out in a follow-up
+		// directory. Locate that checkout before falling back to the initial path.
+		if found, e := findTaskMoveCheckout(ctx, repoRoot, s.Task.ID, branch); e != nil {
+			return result, e
+		} else if found != "" {
+			worktree = found
+		}
+		// Reuse only a checkout belonging to this task and repository. Its file
+		// contents are deliberately replaced by the incoming state.
+		if _, e := os.Stat(worktree); e == nil {
+			got, e := moveGit(ctx, worktree, nil, "symbolic-ref", "--short", "HEAD")
+			if e != nil {
+				return result, e
+			}
+			if existing != nil && existing.WorktreeBranch != "" {
+				if got != existing.WorktreeBranch {
+					return result, fmt.Errorf("Transfer checkout belongs to another branch")
+				}
+			} else if !strings.HasPrefix(got, "task/"+s.Task.ID[:8]+"-") {
+				return result, fmt.Errorf("Transfer checkout belongs to another task")
+			}
+			checkoutRoot, pathErr := filepath.EvalSymlinks(worktree)
+			repositoryRoot, repoErr := filepath.EvalSymlinks(repoRoot)
+			if pathErr != nil || repoErr != nil || checkoutRoot == repositoryRoot {
+				return result, fmt.Errorf("Transfer destination must be a task worktree, not the project checkout")
+			}
+			if err = verifyTaskCheckout(ctx, repoRoot, worktree); err != nil {
+				return result, err
+			}
+			existingBranch = got
+		} else if !os.IsNotExist(e) {
+			return result, e
+		}
 	}
 	imported, err := h.taskRepo.ImportTaskMove(ctx, s)
 	if err != nil {
@@ -655,6 +727,9 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 				return result, err
 			}
 		}
+	}
+	if s.Mode == models.TaskMoveConversation {
+		return result, h.taskRepo.FinishTaskMoveImport(ctx, imported.TaskID, a.TransferID, "", "")
 	}
 	bundle, err := read("code.bundle")
 	if err != nil {
@@ -746,11 +821,12 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string, draft m
 		return taskMoveResult{}, err
 	}
 	owner, _ := remoteid.ServerOf(taskID)
-	ctx, lease, release, err := h.reserveMove(ctx, taskID, owner != "")
+	ctx, sourceGrant, release, err := h.reserveMove(ctx, taskID, owner != "")
 	if err != nil {
 		return taskMoveResult{}, actionHTTPError(err)
 	}
 	defer release()
+	lease := sourceGrant.LeaseID
 	move, err := h.taskRepo.GetTaskMove(ctx, taskID)
 	if err != nil {
 		return taskMoveResult{}, actionHTTPError(err)
@@ -785,6 +861,7 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string, draft m
 		return taskMoveResult{}, echo.NewHTTPError(http.StatusConflict, "Wait for this task to finish or stop it before switching servers")
 	}
 	_, localID, _ := remoteid.Split(taskID)
+	var destinationGrant moveGrant
 	incoming := taskMoveImportArgs{TaskID: localID, Token: generateSessionID()}
 	if move != nil && move.State == "preparing" {
 		stage = "retry-reservation"
@@ -795,6 +872,7 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string, draft m
 		grant, reserveErr := actReserveMoveRetry(h, ctx, taskMoveArgs{TaskID: targetID})
 		var httpErr *echo.HTTPError
 		if reserveErr == nil {
+			destinationGrant = grant
 			incoming.ProjectID, incoming.Lease = grant.ProjectID, grant.LeaseID
 			var releaseRetry func()
 			ctx, releaseRetry = h.maintainMove(ctx, incoming.reservation())
@@ -839,17 +917,27 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string, draft m
 	if copied.ProjectID == "" {
 		return taskMoveResult{}, errMoveMentions
 	}
+	conversationOnly := task.WorktreePath == ""
 	if incoming.Lease == "" {
 		stage = "destination-reservation"
 		incoming.ProjectID = copied.ProjectID
 		var releaseDestination func()
-		ctx, incoming.Lease, releaseDestination, err = h.reserveExpiringMove(ctx, incoming.reservation())
+		reservation := incoming.reservation()
+		if conversationOnly {
+			reservation.ConversationOnly = true
+			reservation.ConversationTitle = task.Title
+		}
+		ctx, destinationGrant, releaseDestination, err = h.reserveExpiringMove(ctx, reservation)
+		incoming.Lease = destinationGrant.LeaseID
 		if err != nil {
 			return taskMoveResult{}, actionHTTPError(err)
 		}
 		defer releaseDestination()
 	} else if incoming.ProjectID != copied.ProjectID {
 		return taskMoveResult{}, echo.NewHTTPError(http.StatusConflict, "Destination project changed during retry")
+	}
+	if conversationOnly && (!sourceGrant.ConversationMoves || !destinationGrant.ConversationMoves) {
+		return taskMoveResult{}, echo.NewHTTPError(http.StatusConflict, "Update OpenVibely on the connected computer to move tasks without a checkout")
 	}
 	// Check the destination before freezing the source. The normal send still
 	// canonicalizes all mentions after import, including self-references.
@@ -861,17 +949,20 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string, draft m
 	if err := prepareDraft(ctx, copied.ProjectID); err != nil {
 		return taskMoveResult{}, err
 	}
-	stage = "destination-history"
-	known, err := negotiateTaskMoveHistory(ctx, func(offset int) ([]string, error) {
-		return actTaskMoveKnownCommits(h, ctx, taskMoveHistoryArgs{ProjectID: copied.ProjectID, Branch: task.WorktreeBranch, Offset: offset})
-	}, func(commits []string) ([]string, error) {
-		return actTaskMoveCommonCommits(h, ctx, taskMoveArgs{TaskID: taskID, DestinationCommits: commits})
-	})
-	if err != nil {
-		return taskMoveResult{}, actionHTTPError(err)
+	var known []string
+	if !conversationOnly {
+		stage = "destination-history"
+		known, err = negotiateTaskMoveHistory(ctx, func(offset int) ([]string, error) {
+			return actTaskMoveKnownCommits(h, ctx, taskMoveHistoryArgs{ProjectID: copied.ProjectID, Branch: task.WorktreeBranch, Offset: offset})
+		}, func(commits []string) ([]string, error) {
+			return actTaskMoveCommonCommits(h, ctx, taskMoveArgs{TaskID: taskID, DestinationCommits: commits})
+		})
+		if err != nil {
+			return taskMoveResult{}, actionHTTPError(err)
+		}
 	}
 	stage = "prepare"
-	exported, err := actPrepareTaskMove(h, ctx, taskMoveArgs{TaskID: taskID, Lease: lease, Destination: serverID, DestinationCommits: known})
+	exported, err := actPrepareTaskMove(h, ctx, taskMoveArgs{ConversationOnly: conversationOnly, TaskID: taskID, Lease: lease, Destination: serverID, DestinationCommits: known})
 	if err != nil {
 		return taskMoveResult{}, actionHTTPError(err)
 	}
@@ -1027,7 +1118,12 @@ func (h *Handler) sendTaskOnServer(c echo.Context) error {
 			setHTMXToast(c, err.Error(), "failed")
 			return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 		}
-		setHTMXToast(c, "Task transfer failed. Your message is kept; retry Send. "+err.Error(), "failed")
+		message := err.Error()
+		var httpErr *echo.HTTPError
+		if errors.As(err, &httpErr) {
+			message = fmt.Sprint(httpErr.Message)
+		}
+		setHTMXToast(c, "Task transfer failed. Your message was kept. "+message, "failed")
 		return err
 	}
 	// Render no old-server fragments: navigation loads controls with the existing

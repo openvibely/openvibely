@@ -6,7 +6,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/remoteid"
+	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
 
@@ -97,8 +99,9 @@ func (h *Handler) pinMove(a taskMoveArgs) (func(), error) {
 }
 
 type moveGrant struct {
-	LeaseID   string `remote:"raw"`
-	ProjectID string `json:",omitempty"`
+	ConversationMoves bool   `json:",omitempty"`
+	LeaseID           string `remote:"raw"`
+	ProjectID         string `json:",omitempty"`
 }
 
 // On retry the destination task may already exist. Reserve it by task ID
@@ -126,7 +129,7 @@ var actReserveMoveRetry = defineAction("task.move.reserve_retry", taskMoveOwner,
 		return moveGrant{}, err
 	}
 	l.importProject = task.ProjectID
-	return moveGrant{LeaseID: token, ProjectID: task.ProjectID}, nil
+	return moveGrant{ConversationMoves: true, LeaseID: token, ProjectID: task.ProjectID}, nil
 })
 
 // An incoming task may not exist yet. Authorize its destination project and
@@ -147,12 +150,27 @@ var actAcquireMove = defineAction("task.move.acquire", moveLeaseOwner, func(h *H
 		if err != nil {
 			return moveGrant{}, err
 		}
+		// Reject a stale checkout before freezing the source. The importer
+		// repeats this check against the actual snapshot before writing the task.
+		if task == nil && a.ConversationOnly {
+			project, err := h.projectRepo.GetByID(ctx, a.ImportProjectID)
+			if err != nil {
+				return moveGrant{}, err
+			}
+			if project == nil || project.RepoPath == "" {
+				return moveGrant{}, statusErr(http.StatusConflict, "Destination has no repository checkout")
+			}
+			branch := service.TaskWorktreeBranch(&models.Task{ID: a.TaskID, Title: a.ConversationTitle})
+			if err := checkConversationDestination(ctx, project.RepoPath, service.TaskWorktreePath(project.RepoPath, a.TaskID), branch); err != nil {
+				return moveGrant{}, statusErr(http.StatusConflict, err.Error())
+			}
+		}
 		if task != nil && task.ProjectID != a.ImportProjectID {
 			return moveGrant{}, statusErr(http.StatusConflict, "Task belongs to a different project")
 		}
 	}
 	token, err := h.acquireMove(a.TaskID, a.ImportProjectID, taskMoveTTL)
-	return moveGrant{LeaseID: token}, err
+	return moveGrant{ConversationMoves: true, LeaseID: token}, err
 })
 var actRenewMove = defineAction("task.move.renew", moveLeaseOwner, func(h *Handler, ctx context.Context, a taskMoveArgs) (struct{}, error) {
 	l, err := h.lockMoveLease(a)
@@ -173,15 +191,15 @@ var actReleaseMove = defineAction("task.move.release", moveLeaseOwner, func(h *H
 	return struct{}{}, nil
 })
 
-func (h *Handler) reserveMove(ctx context.Context, id string, remoteSource bool) (context.Context, string, func(), error) {
+func (h *Handler) reserveMove(ctx context.Context, id string, remoteSource bool) (context.Context, moveGrant, func(), error) {
 	a := taskMoveArgs{TaskID: id}
 	if !remoteSource {
 		token, err := h.acquireMove(id, "", 0)
 		if err != nil {
-			return ctx, "", nil, err
+			return ctx, moveGrant{}, nil, err
 		}
 		a.Lease = token
-		return ctx, token, func() {
+		return ctx, moveGrant{ConversationMoves: true, LeaseID: token}, func() {
 			if l, e := h.lockMoveLease(a); e == nil {
 				l.close(h, id)
 				l.mu.Unlock()
@@ -191,14 +209,14 @@ func (h *Handler) reserveMove(ctx context.Context, id string, remoteSource bool)
 	return h.reserveExpiringMove(ctx, a)
 }
 
-func (h *Handler) reserveExpiringMove(ctx context.Context, a taskMoveArgs) (context.Context, string, func(), error) {
+func (h *Handler) reserveExpiringMove(ctx context.Context, a taskMoveArgs) (context.Context, moveGrant, func(), error) {
 	grant, err := actAcquireMove(h, ctx, a)
 	if err != nil {
-		return ctx, "", nil, err
+		return ctx, moveGrant{}, nil, err
 	}
 	a.Lease = grant.LeaseID
 	run, release := h.maintainMove(ctx, a)
-	return run, a.Lease, release, nil
+	return run, grant, release, nil
 }
 
 func (h *Handler) maintainMove(ctx context.Context, a taskMoveArgs) (context.Context, func()) {

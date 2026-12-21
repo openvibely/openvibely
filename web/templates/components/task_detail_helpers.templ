@@ -237,6 +237,7 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 					ShowModelSelector:      true,
 					RememberTaskModel: threadProjectID(ctx) == "" && task.SwarmRole == "",
 					ShowChangesSummary:     threadProjectID(ctx) == "",
+					TaskHasCheckout: task.WorktreePath != "",
 					AllowTaskServerMove: threadProjectID(ctx) == "" && task.SwarmRole == "" && task.ParentTaskID == nil,
 					TaskID:                 task.ID,
 					ProjectID:              task.ProjectID,
