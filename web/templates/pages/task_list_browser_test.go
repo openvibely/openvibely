@@ -505,10 +505,18 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 			}).join(',');
 		})()`
 		b.waitFor("pending menus", liveMenus, "edit,edit")
+		b.evaluate(`document.querySelector('[data-task-list-row="live"]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:110,clientY:180})); 'opened'`)
+		const visibleTabActions = `(()=>{
+			const menu=document.querySelector('[data-task-list-context-menu][data-kanban-menu-open]');
+			return String(!!menu?.querySelector('[data-tab-action=open]')?.offsetWidth && !!menu.querySelector('[data-tab-action=background]')?.offsetWidth);
+		})()`
+		b.waitFor("open pending task menu shows tab actions", visibleTabActions, "true")
 		b.evaluate(`updateMenuTask(2,'running'); 'running'`)
 		b.waitFor("live Cancel between divider and Delete", liveMenus, "cancel,cancel")
+		b.waitFor("sidebar menu keeps tab actions when running", visibleTabActions, "true")
 		b.evaluate(`updateMenuTask(3,'pending'); 'pending'`)
 		b.waitFor("Edit restored after running", liveMenus, "edit,edit")
+		b.waitFor("sidebar menu keeps tab actions when pending", visibleTabActions, "true")
 	})
 }
 

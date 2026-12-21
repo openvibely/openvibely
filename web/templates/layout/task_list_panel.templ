@@ -1500,6 +1500,7 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                     const menu = contextMenu.querySelector('ul');
                     menu.replaceChildren(contextRow.nextElementSibling.content.cloneNode(true));
                     scopeTaskMenuLinks(menu);
+                    window.openVibelyTaskTabs?.prepareTaskMenu(contextMenu);
                     htmx.process(menu);
                     window.loadTaskCardMergeOptions(contextMenu, contextMenu.querySelector('[data-kanban-menu-trigger]'));
                 }
