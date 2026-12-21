@@ -1000,11 +1000,14 @@ func TaskCardMenuItems(task models.Task, projectID string, viewingCategory strin
 				return templ_7745c5c3_Err
 			}
 		}
+		templ_7745c5c3_Err = taskstate.DeleteMenuItem(task.ID, actionTarget, actionSwap).Render(ctx, templ_7745c5c3_Buffer)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
 		return nil
 	})
 }
 
-// TaskListMenuItems includes the separate card delete control in the sidebar menu.
 func TaskListMenuItems(task models.Task) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
