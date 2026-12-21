@@ -295,12 +295,12 @@ templ changesSplitActionScript() {
     if(exact.value!==previous)exact.scrollIntoView({block:'nearest'});
    }
    search.addEventListener('focus',()=>highlightExact());
-   function renderOptions(){
+   function renderOptions(added=null){
     const query=search.value.trim(),remote=active===branch;
     const contains=window.ovMenuController.searchPattern(query);
     const rows=document.createDocumentFragment();
     const focused=document.activeElement;
-    for(const option of active.options){
+    for(const option of added||active.options){
      if(!option.value||option.hidden||!contains.test(option.textContent))continue;
      const row=document.createElement('button');
      row.type='button';row.className='ov-menu-option ov-menu-choice';
@@ -308,15 +308,15 @@ templ changesSplitActionScript() {
      row.setAttribute('aria-pressed',String(option.selected));
      rows.append(row);
     }
-    const restore=list.contains(focused);
+    const restore=!added&&list.contains(focused);
     const previous=list.querySelector('[data-active]')?.value;
-    list.replaceChildren(rows);
+    if(added)list.append(rows);else list.replaceChildren(rows);
     if(restore)Array.from(list.children).find(row=>row.value===focused.value)?.focus({preventScroll:true});
     if(focused===search)highlightExact(previous);
     branchRetry.hidden=!remote||!branchError;
     status.textContent=remote&&branchError?branchError:remote&&loading?'Loading branches…':list.childElementCount?'':'No matches';
     positionOptions();
-    loadNearEnd();
+    if(remote&&hasMore&&!branchError)loadBranches();
    }
    for(const select of selects){
     const button=select.previousElementSibling;
@@ -367,14 +367,10 @@ templ changesSplitActionScript() {
     closeOptions();page=0;branchVersion++;hasMore=true;loading=false;branchError='';
     branch.replaceChildren();render();
    }
-   function loadNearEnd(){
-    if(active===branch&&hasMore&&!loading&&!branchError&&list.scrollHeight-list.scrollTop<=list.clientHeight+64)loadBranches();
-   }
-   list.addEventListener('scroll',loadNearEnd);
    branchRetry.addEventListener('click',loadBranches);
    async function loadBranches(){
-    if(!root.isConnected||loading||linked||!prefs?.repository)return;
-    const version=branchVersion,next=page+1;
+    if(!root.isConnected||active!==branch||!hasMore||loading||linked||!prefs?.repository)return;
+    const version=branchVersion,next=page+1,added=[];
     if(document.activeElement===branchRetry)search.focus({preventScroll:true});
     loading=true;branchError='';branchRetry.hidden=true;status.textContent='Loading branches…';
     try{
@@ -383,12 +379,12 @@ templ changesSplitActionScript() {
      const known=new Set(Array.from(branch.options,o=>o.value));
      for(const name of data.branches){
       if(known.has(name))continue;
-      known.add(name);branch.append(new Option(name,name));
+      known.add(name);added.push(new Option(name,name));
      }
-     page=next;hasMore=data.has_more;
+     branch.append(...added);page=next;hasMore=data.has_more;
     }catch(err){if(version===branchVersion)branchError=err.message;}
     finally{
-     if(version===branchVersion){loading=false;if(root.isConnected&&active===branch)renderOptions();}
+     if(version===branchVersion){loading=false;if(root.isConnected&&active===branch)renderOptions(added);}
     }
    }
    async function loadLocalEligibility(){
