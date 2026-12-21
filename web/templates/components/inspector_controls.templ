@@ -156,21 +156,15 @@ templ InspectorPickerScript() {
    }
   }
   function show(row){optionsState='ready';current=row;search.value='';picker.querySelector('[data-property-error]').textContent='';picker.querySelectorAll('button[data-value]').forEach(function(b){b.hidden=!!available&&!available(b);if(!b.closest('.ov-menu-create-row')){b.setAttribute('aria-pressed',String(b.dataset.value===row.dataset.value));}});highlight(options().find(function(b){return b.dataset.value===row.dataset.value;})||(picker.hasAttribute('data-picker-no-default-highlight')?null:options()[0]));picker.style.visibility='hidden';if(nativePopover)picker.showPopover();else picker.setAttribute('data-openvibely-picker-open','true');place(row);picker.style.visibility='';search.focus();}
-  function searchPattern(text, exact) {
-   var literal = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-   return new RegExp(exact ? '^' + literal + '$' : literal, 'iu');
-  }
+  var searchPattern = window.ovMenuController.searchPattern;
   on(search,'input',function(){
    var query = search.value.trim();
    var contains = searchPattern(query);
-   var equals = searchPattern(query, true);
    picker.querySelectorAll('button[data-value]').forEach(function(option) {
     option.hidden = (!!available && !available(option)) || !contains.test(option.textContent);
    });
    var items = options();
-   var exact = query && document.activeElement === search && items.find(function(option) {
-    return option.parentElement.hasAttribute('data-prefer-exact-value') && equals.test(option.dataset.value);
-   });
+   var exact = document.activeElement === search && window.ovMenuController.exactOption(items, query);
    if (optionsState==='missing') highlight(null);
    else if (exact) highlight(exact);
    else if (!items.includes(active)) highlight((!query && items.find(option => option.dataset.value === current.dataset.value)) || (picker.hasAttribute('data-picker-no-default-highlight')?null:items[0]));

@@ -71,7 +71,7 @@ templ changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, 
    </div>
    <div class="ov-menu ov-changes-options" data-menu-content hidden popover="manual" role="group">
     <div class="ov-menu-search"><input type="text" autocomplete="off" placeholder="Search branches" aria-label="Search branches"/></div>
-    <div class="ov-menu-list ov-menu-scroll" data-options></div>
+    <div class="ov-menu-list ov-menu-scroll" data-options data-prefer-exact-value="case-sensitive"></div>
     <div role="status" class="px-3 py-2 text-xs"></div>
     <button type="button" class="ov-menu-option" data-branch-retry hidden>Retry loading branches</button>
    </div>
@@ -288,12 +288,20 @@ templ changesSplitActionScript() {
     button.setAttribute('aria-expanded','false');
     if(restore)button.focus({preventScroll:true});
    }
+   function highlightExact(previous){
+    const exact=window.ovMenuController.exactOption(list.children,search.value.trim());
+    if(!exact)return;
+    exact.setAttribute('data-active','');
+    if(exact.value!==previous)exact.scrollIntoView({block:'nearest'});
+   }
+   search.addEventListener('focus',()=>highlightExact());
    function renderOptions(){
-    const query=search.value.trim().toLowerCase(),remote=active===branch;
+    const query=search.value.trim(),remote=active===branch;
+    const contains=window.ovMenuController.searchPattern(query);
     const rows=document.createDocumentFragment();
     const focused=document.activeElement;
     for(const option of active.options){
-     if(!option.value||option.hidden||!option.textContent.toLowerCase().includes(query))continue;
+     if(!option.value||option.hidden||!contains.test(option.textContent))continue;
      const row=document.createElement('button');
      row.type='button';row.className='ov-menu-option ov-menu-choice';
      row.value=option.value;row.textContent=option.textContent;row.disabled=option.disabled;
@@ -301,8 +309,10 @@ templ changesSplitActionScript() {
      rows.append(row);
     }
     const restore=list.contains(focused);
+    const previous=list.querySelector('[data-active]')?.value;
     list.replaceChildren(rows);
     if(restore)Array.from(list.children).find(row=>row.value===focused.value)?.focus({preventScroll:true});
+    if(focused===search)highlightExact(previous);
     branchRetry.hidden=!remote||!branchError;
     status.textContent=remote&&branchError?branchError:remote&&loading?'Loading branches…':list.childElementCount?'':'No matches';
     positionOptions();
@@ -337,14 +347,21 @@ templ changesSplitActionScript() {
    options.addEventListener('keydown',event=>{
     if(event.isComposing)return;
     if(event.key==='Tab'){closeOptions(true);return;}
-    if(event.key==='Enter'&&event.target===search){event.preventDefault();options.querySelector('button:enabled:not([hidden])')?.click();return;}
+    const exact=list.querySelector('[data-active]');
+    if(event.key==='Enter'&&event.target===search){
+     event.preventDefault();
+     if(!exact&&active===branch&&loading&&search.value.trim())return;
+     (exact||options.querySelector('button:enabled:not([hidden])'))?.click();
+     return;
+    }
     if(!['ArrowDown','ArrowUp'].includes(event.key))return;
     event.preventDefault();
     const rows=Array.from(list.querySelectorAll(':enabled'));
     if(!search.parentElement.hidden)rows.unshift(search);
     if(!branchRetry.hidden)rows.push(branchRetry);
-    const index=rows.indexOf(event.target)+(event.key==='ArrowDown'?1:-1);
-    rows[index]?.focus();
+    const start=event.target===search&&exact?exact:event.target;
+    const index=rows.indexOf(start)+(event.key==='ArrowDown'?1:-1);
+    if(rows[index]){exact?.removeAttribute('data-active');rows[index].focus();}
    });
    function resetBranches(){
     closeOptions();page=0;branchVersion++;hasMore=true;loading=false;branchError='';
