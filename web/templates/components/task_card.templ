@@ -469,9 +469,9 @@ templ TaskCardMenuItems(task models.Task, projectID string, viewingCategory stri
 				} else {
 					@taskstate.MergePlaceholder(task,projectID)
 				}
+				@taskstate.DeleteMenuItem(task.ID, actionTarget, actionSwap)
 }
 
-// TaskListMenuItems includes the separate card delete control in the sidebar menu.
 templ TaskListMenuItems(task models.Task) {
  @taskstate.ListMenu(task)
 }
