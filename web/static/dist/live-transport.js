@@ -206,7 +206,13 @@
         const el = content.firstElementChild;
         const menu = row ? el.nextElementSibling.content : el;
         if ((row ? task.category : lane) === 'active' || !row && ['running','pending'].includes(lane)) menu.querySelector('[hx-post$="/run"]').closest('li').remove();
-        if (task.status === 'running') menu.querySelector('a[hx-get*="tab=details"]').replaceWith(blueprint('task-cancel-'+field,id,task.project_id,scope));
+        menu.querySelector('[data-tab-task]').dataset.tabTitle = task.title;
+        if (task.status === 'running') {
+            const edit = menu.querySelector('a[hx-get*="tab=details"]');
+            const item = edit.closest('li');
+            edit.replaceWith(blueprint('task-cancel-'+field,id,task.project_id,scope));
+            menu.querySelector('li > [hx-delete]').closest('li').before(item);
+        }
         const icons = document.getElementById('live-task-icons').content;
         const icon = icons.querySelector('[data-task-state="'+CSS.escape(task.icon)+'"]').cloneNode(true);
         if (task.icon === 'queued' && task.status === 'pending') icon.setAttribute('aria-label','Task state: '+task.status_label);
