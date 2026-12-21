@@ -539,6 +539,10 @@ func (h *Handler) handleChannels(c echo.Context) error {
 	}
 	setCardPageResponse(c, webhooksHasMore)
 
+	webhookBase := h.nativeLinkBaseURL(c)
+	if _, remote := remoteid.ServerOf(resolvedProjectID); remote {
+		webhookBase = h.remoteServerURL(ctx, resolvedProjectID)
+	}
 	channelView := pages.ChannelsSettingsView{
 		TelegramToken:                token,
 		IsBotRunning:                 isBotRunning,
@@ -554,7 +558,7 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		XPollIntervalSeconds:         xPollIntervalSeconds,
 		XSendResponses:               xSendResponses,
 		CurrentProjectID:             resolvedProjectID,
-		WebhookBaseURL:               h.remoteServerURL(ctx, resolvedProjectID),
+		WebhookBaseURL:               webhookBase,
 		SendResponses:                sendResponses,
 		RichMessagesV2:               richMessagesV2,
 		GitHubStatus:                 githubStatus,
