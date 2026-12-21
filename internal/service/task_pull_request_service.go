@@ -548,7 +548,7 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 			}
 			if existingPR.NeedsRepublish {
 				if err := s.repo.SetNeedsRepublish(ctx, task.ID, false); err != nil {
-					return nil, publicationError("PR published, but the local task still shows a pending update.", fmt.Errorf("clearing pull request publication requirement: %w", err))
+					return nil, publicationError("PR published, but its local publication status could not be updated.", fmt.Errorf("clearing pull request publication requirement: %w", err))
 				}
 				existingPR.NeedsRepublish = false
 			}
@@ -630,7 +630,7 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		return nil, publicationError("PR published, but its record could not be saved locally.", fmt.Errorf("saving pull request record: %w", err))
 	}
 	if err := s.repo.SetNeedsRepublish(ctx, task.ID, false); err != nil {
-		return nil, publicationError("PR published, but the local task still shows a pending update.", fmt.Errorf("clearing pull request publication requirement: %w", err))
+		return nil, publicationError("PR published, but its local publication status could not be updated.", fmt.Errorf("clearing pull request publication requirement: %w", err))
 	}
 	record.NeedsRepublish = false
 	return &OpenTaskPullRequestResult{
