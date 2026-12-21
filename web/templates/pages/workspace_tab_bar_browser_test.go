@@ -287,9 +287,9 @@ func checkWorkspaceFollowupResume(b *composerFocusCDP) {
 			if(done) stream.dispatchEvent(new MessageEvent('done',{data:'completed'}));
 			return 'sent';
 		};
-		window.replyText=()=>document.getElementById('streaming-message-followup')?.innerText.trim();
+		window.replyText=()=>document.getElementById('streaming-message-followup')?.innerText.trim() ?? '';
 		htmx.ajax('POST','/tasks/left/thread',{target:document.querySelector('[data-exec-id=exec-left]').parentElement,swap:'beforeend'});'sent'`)
-	b.waitFor("follow-up subscribed", `replyStreams[0]?.id`, "followup")
+	b.waitFor("follow-up subscribed", `replyStreams[0]?.id ?? ''`, "followup")
 	b.evaluate(`replyChunk('first ✓')`)
 	b.waitFor("partial reply", `replyText()`, "first ✓")
 	away := func() {
