@@ -4206,6 +4206,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                         const button = trigger();
                         dropdown.removeAttribute('data-menu-dismissed');
                         if (kanban) {
+                            window.openVibelyTaskTabs?.prepareTaskMenu(dropdown);
                             prepareKanbanMenuPosition(dropdown, button);
                             openKanbanMenuKey = dropdown.getAttribute('data-kanban-menu-key') || '';
                             const board = dropdown.closest('#kanban-board');
@@ -4284,6 +4285,11 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                 if (action.parentElement.querySelector(':scope > [data-menu-submenu-panel]')) return;
                 const owner = menuDropdownForTarget(action);
                 if (!owner) return;
+                if (action.dataset.tabAction && owner.__runTaskTabAction) {
+                    dropdownController(owner).close(true);
+                    owner.__runTaskTabAction(action.dataset.tabAction);
+                    return;
+                }
                 // Let delegated actions finish before removing a portaled submenu.
                 setTimeout(() => {
                     // A context menu can reopen with new items before this deferred
@@ -5294,6 +5300,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 						return;
 					}
 					const trigger = dropdown.querySelector('[data-kanban-menu-trigger]');
+					window.openVibelyTaskTabs?.prepareTaskMenu(dropdown);
 					let focusTarget = trigger;
 					if (snapshot.focusRole === 'content') focusTarget = dropdown.querySelector('[data-kanban-menu-content]') || trigger;
 					if (snapshot.focusRole === 'item') {

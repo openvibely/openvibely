@@ -214,6 +214,12 @@ func TestBrowserFunctional_WorkspaceTabKeyboardClose(t *testing.T) {
 	}
 }
 
+func TestBrowserFunctional_WorkspaceTabTaskMenu(t *testing.T) {
+	for _, side := range []string{"left", "right"} {
+		t.Run(side, func(t *testing.T) { runWorkspaceTabBar(t, "task-menu-"+side) })
+	}
+}
+
 func TestBrowserFunctional_WorkspaceTabSidebarEdit(t *testing.T) {
 	runWorkspaceTabBar(t, "sidebar-edit")
 }
@@ -314,6 +320,7 @@ func checkWorkspaceFollowupResume(b *composerFocusCDP) {
 }
 
 func runWorkspaceTabBar(t *testing.T, deletedSide string) {
+	taskMenu := strings.HasPrefix(deletedSide, "task-menu-")
 	resumeFollowup := deletedSide == "split-stream"
 	splitMenu := deletedSide == "split-menu"
 	if resumeFollowup || splitMenu {
@@ -400,6 +407,9 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	}
 	if deletedSide == "parked-inspector" || deletedSide == "single-sidebar" || deletedSide == "project-visit" || deletedSide == "evicted-pane" {
 		saved = `{"version":1,"selected":"project:p1","tabs":[{"id":"project:p1","kind":"project","project_id":"p1"},{"id":"project:p2","kind":"project","project_id":"p2"},{"id":"task:left","kind":"task","tasks":[{"task_id":"left","project_id":"p1"}]},{"id":"task:right","kind":"task","tasks":[{"task_id":"right","project_id":"p2"}]}]}`
+	}
+	if taskMenu {
+		tasks[1].ProjectID, tasks[2].ProjectID = "p1", "p1"
 	}
 	if deletedSide == "split-sidebar" {
 		tasks[1].ProjectID, tasks[2].ProjectID = "p1", "p1"
@@ -552,8 +562,11 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 				rows = []models.Task{{ID: "other", ProjectID: "p2", Title: "Other project", Category: models.CategoryActive, Status: models.StatusCompleted}}
 			}
 			var menus map[string]templ.Component
-			if deletedSide == "sidebar-edit" {
-				menus = map[string]templ.Component{tasks[0].ID: components.TaskListMenuItems(tasks[0])}
+			if deletedSide == "sidebar-edit" || taskMenu {
+				menus = map[string]templ.Component{}
+				for _, row := range rows {
+					menus[row.ID] = components.TaskListMenuItems(row)
+				}
 			}
 			if err := layout.TaskListPanelContent(project, layout.TaskListGroups(rows), menus).Render(r.Context(), w); err != nil {
 				t.Error(err)
@@ -763,6 +776,46 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	runComposerFocusCDP(t, chrome, server.URL+startURL, "workspace-tab-bar", func(b *composerFocusCDP) {
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1800, "height": 1000, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.waitFor("sidebar and typed strip ready", `String(!!window.openVibelyTaskTabs && document.querySelectorAll('[data-task-list-row]').length===3)`, "true")
+		if taskMenu {
+			const menu = `[data-task-list-context-menu] `
+			open := func(id string) {
+				b.evaluate(`document.querySelector('[data-task-list-row=` + id + `]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:100,clientY:140}));'open'`)
+				b.waitFor("menu visible", `String(document.activeElement.matches('`+menu+`> ul'))`, "true")
+			}
+			side := strings.TrimPrefix(deletedSide, "task-menu-")
+			if side == "left" {
+				open("left")
+				b.click(menu + `[data-tab-action=open]`)
+				b.waitFor("task tab selected", `window.openVibelyTaskTabs.snapshot().selected`, "task:left")
+			} else {
+				b.click(`[data-task-list-row=left]`)
+				b.waitFor("ordinary task in project", `location.pathname`, "/tasks/left")
+			}
+			b.waitFor("foreground conversation", `window.openVibelyTaskTabs.currentConversation()?.task_id || ''`, "left")
+			open("right")
+			b.click(menu + `[data-tab-group=split] > button`)
+			b.click(`[data-menu-submenu-portaled=true] [data-tab-action=` + side + `]`)
+			const order = `Array.from(document.querySelectorAll('[data-task-pane-slot]:not([hidden])'),el=>el.dataset.taskPaneSlot).join(',')`
+			initial, swapped := "left,right", "right,left"
+			if side == "left" {
+				initial, swapped = swapped, initial
+			}
+			b.waitFor("split placement", order, initial)
+			open("third")
+			require.Equal(t, "false", b.evaluate(`String(!!document.querySelector('`+menu+`[data-tab-group=split]'))`))
+			before := b.evaluate(`location.href`)
+			b.click(menu + `[data-tab-action=background]`)
+			b.waitFor("background tab added", `String(window.openVibelyTaskTabs.hasTask('third'))`, "true")
+			require.Equal(t, before, b.evaluate(`location.href`))
+			require.Equal(t, initial, b.evaluate(order))
+			open("left")
+			b.click(menu + `[data-tab-action=swap]`)
+			b.waitFor("swapped", order, swapped)
+			open("right")
+			b.click(menu + `[data-tab-action=separate]`)
+			b.waitFor("separated tabs and background task", `String(window.openVibelyTaskTabs.snapshot().tabs.filter(tab=>tab.kind==='task').length)`, "3")
+			return
+		}
 		if deletedSide == "parked-inspector" {
 			const thirdOpen = `String(!!document.querySelector('[data-task-pane-slot=third] [data-side-panel]')?.offsetWidth)`
 			b.click(`[data-task-list-row=third]`)
@@ -2812,7 +2865,7 @@ lastVisited(movedInput);'previous task'`)
 		}
 		return
 	}
-	if deletedSide == "evicted-pane" || deletedSide == "project-visit" || deletedSide == "single-sidebar" || sidebarHandoff || sidebarDeletion || deletedSide == "sidebar-edit" || deletedSide == "sidebar-hover" || deletedSide == "panel-retry" || shortcutDuringSwitch || strings.HasPrefix(deletedSide, "delayed-title") || deletedSide == "new-task-drop" || deletedSide == "last-visited" || deletedSide == "navigation" || strings.HasPrefix(deletedSide, "settings-") {
+	if taskMenu || deletedSide == "evicted-pane" || deletedSide == "project-visit" || deletedSide == "single-sidebar" || sidebarHandoff || sidebarDeletion || deletedSide == "sidebar-edit" || deletedSide == "sidebar-hover" || deletedSide == "panel-retry" || shortcutDuringSwitch || strings.HasPrefix(deletedSide, "delayed-title") || deletedSide == "new-task-drop" || deletedSide == "last-visited" || deletedSide == "navigation" || strings.HasPrefix(deletedSide, "settings-") {
 		return
 	}
 	if deletedSide == "handoff" || external {
