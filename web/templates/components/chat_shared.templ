@@ -117,7 +117,7 @@ type ChatInputFormConfig struct {
 	ShowModelSelector      bool
  RememberTaskModel bool
  TaskModelUnknown bool
-	AllowTaskServerMove, TaskHasCheckout bool
+	AllowTaskServerMove bool
  ProjectSetupID string
  ShowChangesSummary     bool // task workspace review card above attachments and pending inputs
 	ShowModeSelector       bool
@@ -1824,7 +1824,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                         </div>
                     }
  if config.AllowTaskServerMove && config.TaskID != "" {
- @TaskServerSwitch(config.TaskID, config.ProjectID, config.TaskHasCheckout)
+ @TaskServerSwitch(config.TaskID, config.ProjectID)
  }
 					if len(config.ProjectChoices) > 0 || config.DestinationScope != "" {
 						<div class={ "relative min-w-0", templ.KV("inline-flex", models.IsAggregateProject(config.DestinationScope) || config.ProjectNavigateURL != "") } hidden?={ (config.ProjectNavigateURL != "" && len(config.ProjectChoices) <= 1) || (config.ProjectNavigateURL == "" && !models.IsAggregateProject(config.DestinationScope)) }>

@@ -2,8 +2,8 @@ package components
 
 import templateui "github.com/openvibely/openvibely/web/templates"
 
-templ TaskServerSwitch(taskID, projectID string, hasCheckout bool) {
- <div id={ "task-server-switch-" + taskID } class="contents" data-task-server-switch data-task-has-checkout?={ hasCheckout } data-task-id={ taskID } data-current-server={ composerDestinationServer(projectID) } data-current-server-name={ templateui.ProjectServerName(ctx, projectID) }>
+templ TaskServerSwitch(taskID, projectID string) {
+ <div id={ "task-server-switch-" + taskID } class="contents" data-task-server-switch data-task-id={ taskID } data-current-server={ composerDestinationServer(projectID) } data-current-server-name={ templateui.ProjectServerName(ctx, projectID) }>
   <input type="hidden" name="server_id" value={ composerDestinationServer(projectID) }/>
   <script>
    (()=>{
@@ -266,8 +266,7 @@ templ TaskServerSwitch(taskID, projectID string, hasCheckout bool) {
      if(!payload?.mini){
       try{sessionStorage.setItem(pendingKey,JSON.stringify({destination,message:submittedText}));}catch(_){}
      }
-     const moving=root.hasAttribute('data-task-has-checkout')?'Moving task and code to ':'Moving conversation to ';
-     notify(moving+(servers.find(s=>s.id===destination)?.name||currentName)+'…');
+     notify('Moving task to '+(servers.find(s=>s.id===destination)?.name||currentName)+'…');
     });
     form.addEventListener('htmx:afterRequest',event=>{
      if(event.detail.elt!==form)return;button.disabled=false;root._handoffInFlight=false;
