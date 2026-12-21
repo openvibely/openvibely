@@ -21,7 +21,7 @@ templ worktreeBadge(status models.MergeStatus) {
 
 templ worktreeInfoPanel(task *models.Task, prototype bool) {
  <div id={ components.TaskPaneDOMID(ctx, task.ID, "worktree-info-panel") } class="inspector-section text-sm" data-merge-status={ string(task.MergeStatus) }>
-  if prototype || task.WorktreeBranch!="" || task.MergeStatus == models.MergeStatusMerged {
+  if prototype || task.WorktreeBranch!="" || mergeStatusOutlivesWorktree(task.MergeStatus) {
    <div class="worktree-header-slot flex items-center justify-between gap-2" data-worktree-header>
     <div class="flex items-center min-w-0">
      if prototype {
@@ -187,6 +187,10 @@ templ changesToolbarActions(task *models.Task, taskPR *models.TaskPullRequest, l
 }
 
 // Helper functions for worktree templates
+
+func mergeStatusOutlivesWorktree(status models.MergeStatus) bool {
+	return status == models.MergeStatusMerged || status == models.MergeStatusFailed || status == models.MergeStatusConflict
+}
 
 func mergeStatusBadgeClass(status models.MergeStatus) string {
 	switch status {

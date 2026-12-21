@@ -423,7 +423,7 @@ templ TaskWorkspaceScript() {
             if (value.has_worktree === false) {
                 // A delayed panel response must not restore a deleted worktree.
                 worktreeVersion++;
-                if (value.merge_status !== 'merged') {
+                if (!['merged', 'failed', 'conflict'].includes(value.merge_status)) {
                     wrapper.replaceChildren();
                     return;
                 }
