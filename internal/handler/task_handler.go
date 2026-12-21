@@ -1274,18 +1274,17 @@ func gitRefExists(ctx context.Context, repoDir, ref string) bool {
 	return cmd.Run() == nil
 }
 
-func gitBranchHasCommitsBeyondTarget(ctx context.Context, repoDir, targetRef, branchRef string) bool {
-	if repoDir == "" || targetRef == "" || branchRef == "" {
-		return false
-	}
-	cmd := exec.CommandContext(ctx, "git", "rev-list", "--count", fmt.Sprintf("%s..%s", targetRef, branchRef))
+// A target rebase can rewrite fast-forwarded commits without changing their
+// patches. Only unmatched commits on the task side should reopen the merge.
+func gitBranchHasUnmatchedCommits(ctx context.Context, repoDir, targetRef, branchRef string) (bool, error) {
+	cmd := exec.CommandContext(ctx, "git", "rev-list", "--cherry-pick", "--right-only", "--count", "--end-of-options", targetRef+"..."+branchRef, "--")
 	cmd.WaitDelay = time.Second
 	cmd.Dir = repoDir
 	out, err := cmd.Output()
 	if err != nil {
-		return false
+		return false, err
 	}
-	return strings.TrimSpace(string(out)) != "0"
+	return strings.TrimSpace(string(out)) != "0", nil
 }
 
 func worktreeCurrentBranch(ctx context.Context, worktreePath string) string {
@@ -1366,7 +1365,11 @@ func (h *Handler) recoverTaskWorktreeState(ctx context.Context, task *models.Tas
 		return changed
 	}
 
-	if task.MergeStatus == models.MergeStatusMerged && gitBranchHasCommitsBeyondTarget(ctx, project.RepoPath, targetBranch, task.WorktreeBranch) {
+	if task.MergeStatus == models.MergeStatusMerged {
+		ahead, err := gitBranchHasUnmatchedCommits(ctx, project.RepoPath, targetBranch, task.WorktreeBranch)
+		if err != nil || !ahead {
+			return changed
+		}
 		if err := h.taskRepo.UpdateMergeStatus(ctx, task.ID, models.MergeStatusPending); err != nil {
 			applog.Infof("[handler] recoverTaskWorktreeState: failed to reset stale merge_status for task %s: %v", task.ID, err)
 		} else {
@@ -1424,7 +1427,32 @@ func taskBranchAlreadyMergedForProject(ctx context.Context, task *models.Task, p
 	if targetBranch == "" {
 		return false
 	}
-	return service.IsBranchTipMergedInto(ctx, project.RepoPath, task.WorktreeBranch, targetBranch)
+	if service.IsBranchTipMergedInto(ctx, project.RepoPath, task.WorktreeBranch, targetBranch) {
+		return true
+	}
+	// Older versions reset merged tasks to pending after a target rebase.
+	// Require evidence that this exact task tip was once the target tip too.
+	if task.MergeStatus != models.MergeStatusPending || models.IsSelfTarget(task.WorktreeBranch, targetBranch) {
+		return false
+	}
+	branchRef := "refs/heads/" + task.WorktreeBranch
+	targetRef := "refs/heads/" + targetBranch
+	ahead, err := gitBranchHasUnmatchedCommits(ctx, project.RepoPath, targetRef, branchRef)
+	if err != nil || ahead {
+		return false
+	}
+	fork := exec.CommandContext(ctx, "git", "merge-base", "--fork-point", targetRef, branchRef)
+	fork.Dir = project.RepoPath
+	fork.WaitDelay = time.Second
+	point, err := fork.Output()
+	if err != nil {
+		return false
+	}
+	tip := exec.CommandContext(ctx, "git", "rev-parse", "--verify", branchRef)
+	tip.Dir = project.RepoPath
+	tip.WaitDelay = time.Second
+	head, err := tip.Output()
+	return err == nil && string(head) == string(point)
 }
 
 func (h *Handler) reconcileAlreadyMergedBranch(ctx context.Context, task *models.Task) bool {
