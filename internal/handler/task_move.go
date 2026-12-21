@@ -338,6 +338,13 @@ func (h *Handler) exportTaskMove(ctx context.Context, task *models.Task, id, rep
 				applog.Infof("[task-handoff] source checkout verification failed task=%s error=%v", task.ID, err)
 				return fmt.Errorf("Could not verify the source task checkout. Restore it before moving the task")
 			}
+			if task.WorktreeBranch == "" {
+				return fmt.Errorf("No source branch is recorded for this task. Restore the task checkout before moving it")
+			}
+			head, err := moveGit(ctx, task.WorktreePath, nil, "symbolic-ref", "HEAD")
+			if err != nil || head != "refs/heads/"+task.WorktreeBranch {
+				return fmt.Errorf("Switch the source task worktree back to %q before moving the task", task.WorktreeBranch)
+			}
 			return snapshotTaskGit(ctx, task.WorktreePath, dir, &s, destinationCommits...)
 		})
 		if err != nil {
