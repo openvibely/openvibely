@@ -579,3 +579,31 @@ func TestBrowserFunctional_ChangesSplitActionBranchPagingAfterRemoval(t *testing
 		}
 	})
 }
+
+func TestBrowserFunctional_ChangesSplitActionExactBranch(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := worktreeActionsFixture(t, "", nil)
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/", "changes-exact-branch", func(b *composerFocusCDP) {
+		b.waitFor("ready", `String(document.querySelector('#changes-target-branch')?.textContent==='main')`, "true")
+		b.evaluate(`window.openVibelyJSON=async(mode,path,opts)=>{
+		 if(mode!=='git_branches')return fetch(path,opts);
+		 if(new URL(path,location.href).searchParams.get('page')==='1')return Response.json({branches:['feature/develop','Develop'],has_more:true});
+		 await new Promise(resolve=>window.releaseExact=resolve);
+		 return Response.json({branches:['develop'],has_more:false});
+		};'ok'`)
+		b.click(`[data-changes-settings-toggle]`)
+		b.click(`#changes-target-branch`)
+		b.waitFor("second page pending", `typeof window.releaseExact`, "function")
+		b.evaluate(`const search=document.querySelector('.ov-changes-options input');search.value='develop';search.dispatchEvent(new Event('input'));'ok'`)
+		enter := func() {
+			b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter", "code": "Enter"}, nil)
+		}
+		enter()
+		b.waitFor("partial matches wait while loading", `String(document.activeElement===search&&!document.querySelector('.ov-changes-options [data-active]'))`, "true")
+		b.evaluate(`releaseExact();'ok'`)
+		b.waitFor("case-sensitive exact branch highlighted", `document.querySelector('.ov-changes-options [data-active]')?.value||''`, "develop")
+		enter()
+		b.waitFor("Enter selects exact branch", `document.querySelector('#changes-target-branch').textContent`, "develop")
+	})
+}

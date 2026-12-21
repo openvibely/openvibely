@@ -102,5 +102,21 @@
       else if (!menu.isOpen()) active.delete(menu);
     }
   }).observe(document.documentElement, {childList: true, subtree: true});
-  window.ovMenuController = {create};
+  function searchPattern(text, exact) {
+    const literal = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(exact ? '^' + literal + '$' : literal, 'iu');
+  }
+  // Only opted-in groups participate, so actions like “Add tag” cannot win.
+  function exactOption(items, query) {
+    if (!query) return null;
+    const equals = searchPattern(query, true);
+    for (const item of items) {
+      const mode = item.parentElement.dataset.preferExactValue;
+      if (mode === undefined || item.disabled || item.hidden) continue;
+      const value = item.dataset.value ?? item.value;
+      if (mode === 'case-sensitive' ? value === query : equals.test(value)) return item;
+    }
+    return null;
+  }
+  window.ovMenuController = {create, searchPattern, exactOption};
 })();
