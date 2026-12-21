@@ -218,7 +218,7 @@ func TestBrowserFunctional_CatalogCardsSuppressPointerFocusFlashButKeepKeyboardF
 			return document.readyState === 'complete' && document.querySelector('[data-automation-url]') && document.querySelector('[data-skill-handle="focus_skill"]') ? 'ready' : 'waiting';
 		})()`, "ready")
 
-		mousePress := func(selector string) {
+		mousePress := func(selector string) string {
 			coords := browser.evaluate(fmt.Sprintf(`(function(){
 				var el = document.querySelector(%q);
 				if (!el) return 'missing';
@@ -234,7 +234,10 @@ func TestBrowserFunctional_CatalogCardsSuppressPointerFocusFlashButKeepKeyboardF
 				t.Fatalf("decode mouse-down coordinates for %s: %v", selector, err)
 			}
 			browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": point.X, "y": point.Y}, nil)
+			// Hover has its own border color. Isolate the change caused by mouse-down.
+			beforeBorder := browser.evaluate(fmt.Sprintf(`getComputedStyle(document.querySelector(%q)).borderTopColor`, selector))
 			browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": point.X, "y": point.Y, "button": "left", "buttons": 1, "clickCount": 1}, nil)
+			return beforeBorder
 		}
 		mouseRelease := func(selector string) {
 			coords := browser.evaluate(fmt.Sprintf(`(function(){var r=document.querySelector(%q).getBoundingClientRect();return JSON.stringify({x:r.left+r.width/2,y:r.top+r.height/2});})()`, selector))
@@ -253,8 +256,7 @@ func TestBrowserFunctional_CatalogCardsSuppressPointerFocusFlashButKeepKeyboardF
 		}
 
 		for _, selector := range []string{`[data-automation-url]`, `[data-skill-handle="focus_skill"]`} {
-			beforeBorder := browser.evaluate(fmt.Sprintf(`getComputedStyle(document.querySelector(%q)).borderTopColor`, selector))
-			mousePress(selector)
+			beforeBorder := mousePress(selector)
 			got := visualState(selector)
 			parts := strings.Split(got, "|")
 			if len(parts) != 6 {
