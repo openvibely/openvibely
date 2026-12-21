@@ -724,3 +724,91 @@ func cancelDeletedPublications(ctx context.Context, conn *sql.Conn, predicate st
 	}
 	return pending, nil
 }
+
+type carriedPublication struct {
+	alert    *models.Alert
+	producer models.AutomationBinding
+}
+
+// A graph save replaces every node ID. Move only outstanding reviews whose
+// producer, approval path and publishing destination still exist. The deletion
+// trigger dismisses everything left on the old version.
+func carryPublicationReviews(ctx context.Context, c *sql.Conn, in persistence.AutomationSaveWrite, nodes, tasks map[string]string) ([]carriedPublication, error) {
+	rows, err := c.QueryContext(ctx, `SELECT `+alertSelectColumns+` FROM alerts
+        WHERE publication_json IS NOT NULL AND project_id=? AND decision_state IN ('pending','approved') AND processing_state='unclaimed'
+          AND json_extract(publication_json,'$.automation_id')=? AND json_extract(publication_json,'$.version_id')=?`, in.ProjectID, in.AutomationID, in.ExpectedCurrentGraphID)
+	if err != nil {
+		return nil, err
+	}
+	var candidates []*models.Alert
+	for rows.Next() {
+		a, err := scanAlert(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		candidates = append(candidates, a)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var kept []carriedPublication
+	for _, a := range candidates {
+		p := a.Publication
+		nonce, _, _ := strings.Cut(p.Revision, ".")
+		if a.SourceTaskID == nil || publicationRevision(a.Body, p, nonce) != p.Revision {
+			continue
+		}
+		var key, inboxKey, publishKey string
+		err := c.QueryRowContext(ctx, `SELECT producer.node_key, inbox.node_key, pub.node_key
+            FROM automation_definition_resources r JOIN automation_nodes producer ON producer.id=r.node_id
+            JOIN automation_nodes inbox ON inbox.version_id=r.version_id AND inbox.id=?
+            JOIN automation_nodes pub ON pub.version_id=r.version_id AND pub.id=?
+            JOIN automation_nodes next ON next.version_id=? AND next.node_key=pub.node_key
+              AND coalesce(json_extract(next.config_json,'$.destination_mode'),'fixed')=coalesce(json_extract(pub.config_json,'$.destination_mode'),'fixed')
+              AND json_extract(next.config_json,'$.destination') IS json_extract(pub.config_json,'$.destination')
+            WHERE r.project_id=? AND r.automation_id=? AND r.version_id=? AND r.resource_type='task' AND r.resource_id=?`, p.InboxID, p.NodeID, in.GraphID, a.ProjectID, p.AutomationID, p.VersionID, *a.SourceTaskID).Scan(&key, &inboxKey, &publishKey)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if tasks[key] != *a.SourceTaskID {
+			continue
+		}
+		_, _, inbox, found, err := alertHandoffNodeIDs(ctx, c, a.ProjectID, p.AutomationID, in.GraphID, nodes[key])
+		if err != nil {
+			return nil, err
+		}
+		if !found || inbox != nodes[inboxKey] {
+			continue
+		}
+		node, err := automationTargetNodeIDByRole(ctx, c, a.ProjectID, p.AutomationID, in.GraphID, inbox, "publish_to_channel")
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if node != nodes[publishKey] {
+			continue
+		}
+		// Retain the reviewed snapshot. Approval and dispatch still check the live
+		// address and sender against it. Stale browser requests must refresh.
+		p.VersionID, p.InboxID, p.NodeID, p.AutomationName = in.GraphID, inbox, node, in.Candidate.Name
+		p.Revision = publicationRevision(a.Body, p, persistence.NewID())
+		raw, err := json.Marshal(p)
+		if err != nil {
+			return nil, err
+		}
+		if _, err = c.ExecContext(ctx, `UPDATE alerts SET publication_json=?,updated_at=CURRENT_TIMESTAMP WHERE project_id=? AND id=?`, string(raw), a.ProjectID, a.ID); err != nil {
+			return nil, err
+		}
+		kept = append(kept, carriedPublication{alert: a, producer: models.AutomationBinding{AutomationID: p.AutomationID, VersionID: p.VersionID, NodeID: nodes[key]}})
+	}
+	return kept, nil
+}

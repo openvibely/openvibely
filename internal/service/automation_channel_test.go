@@ -1435,3 +1435,73 @@ func TestPublicationDispatchWithBusyModel(t *testing.T) {
 	defer mock.mu.Unlock()
 	require.Equal(t, []string{"team@example.org|Reviewed|Approved message"}, mock.calls)
 }
+
+func TestPublicationInboxScheduleEdit(t *testing.T) {
+	ctx := t.Context()
+	h := newAutomationSaveStoreHarness(t, "Publish edit")
+	project := h.project.ID
+	target := models.ChannelTarget{ID: "news", ProjectID: project, Name: "news", Platform: "email", TargetKind: "email", TargetID: "team@example.org"}
+	other := target
+	other.ID, other.Name, other.TargetID = "other", "other", "other@example.org"
+	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target, other}))
+	h.drafts.SetPublicationTargets(h.stores.ChannelTargets)
+	c := scheduledPublication()
+	publish, _ := findDraftNode(c, "publish")
+	publish.Config["destination"] = target.ID
+	req := AutomationSaveRequest{ProjectID: project, Source: "manual", CreatedVia: "web", Candidate: c}
+	save := func() *models.AutomationDefinition {
+		saved, err := h.compiler.Save(ctx, req)
+		require.NoError(t, err)
+		req.AutomationID = saved.Definition.Automation.ID
+		return saved.Definition
+	}
+	d := save()
+	binding := func(key string) models.AutomationBinding {
+		return models.AutomationBinding{AutomationID: d.Automation.ID, VersionID: d.Version.ID, NodeID: automationNodeByKey(t, d, key).ID}
+	}
+	src := WithAutomationContext(ctx, models.AutomationContext{ProjectID: project, Bindings: []models.AutomationBinding{binding("schedule")}})
+	task := automationResourceID(t, d, "schedule", "task")
+	svc := NewAlertService(h.stores.Alerts, nil)
+	draft := func(body string) *models.Alert {
+		a, err := svc.CreateActionable(src, &models.Alert{ProjectID: project, SourceTaskID: &task, Title: "Test", Body: body})
+		require.NoError(t, err)
+		return a
+	}
+	get := func(a *models.Alert) *models.Alert {
+		v, err := svc.GetByID(ctx, project, a.ID)
+		require.NoError(t, err)
+		return v
+	}
+	human := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	approve := func(a *models.Alert) error {
+		return svc.ReviewPublication(human, project, a.ID, a.Publication.Revision, "approve", "", "")
+	}
+	approved, pending := draft("queued"), draft("pending")
+	require.NoError(t, approve(approved))
+	old := binding("inbox")
+	inbox, _ := findDraftNode(c, "inbox")
+	inbox.Config["repeat_type"], inbox.Config["repeat_interval"], inbox.Config["run_at"] = "minutes", 10, "13:00"
+	d = save()
+	require.Equal(t, models.AlertDecisionApproved, get(approved).DecisionState)
+	require.Equal(t, models.AlertDecisionPending, get(pending).DecisionState)
+	require.NoError(t, h.lifecycle.Pause(ctx, project, d.Automation.ID))
+	inbox.Config["repeat_interval"] = 5
+	d = save()
+	require.NoError(t, h.lifecycle.Resume(ctx, project, d.Automation.ID))
+	require.Error(t, approve(pending))
+	router := NewChannelMessageRouter(h.stores.ChannelTargets, h.stores.Settings)
+	mock := &publicationMock{}
+	router.SetEmailService(mock)
+	require.NoError(t, svc.deliverPublications(ctx, router, project, old))
+	require.Empty(t, mock.calls)
+	for range 2 {
+		require.NoError(t, svc.deliverPublications(ctx, router, project, binding("inbox")))
+	}
+	require.Equal(t, []string{"team@example.org|Test|queued"}, mock.calls)
+	require.NoError(t, approve(get(pending)))
+	publish.Config["destination"] = other.ID
+	d = save()
+	require.Equal(t, models.AlertDecisionDismissed, get(pending).DecisionState)
+	require.NoError(t, svc.deliverPublications(ctx, router, project, binding("inbox")))
+	require.Len(t, mock.calls, 1)
+}
