@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/openvibely/openvibely/internal/httpretry"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 )
@@ -381,7 +383,11 @@ func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Proj
 		return errRemotePRChanged
 	}
 	if err != nil {
-		return errors.New("PR publication failed. Check GitHub access, branch and linked PR.")
+		var failure *gitPublicationError
+		if errors.As(err, &failure) {
+			return failure
+		}
+		return errors.New("Could not start PR publication. Check the task branch and repository configuration.")
 	}
 	if result == nil || result.Record == nil || result.PullRequest == nil || !IsOpenPullRequestState(result.PullRequest.State) || result.Record.PublishedHeadSHA == "" || result.PullRequest.HeadSHA != result.Record.PublishedHeadSHA {
 		return errors.New("Could not verify the published GitHub pull request.")
@@ -397,4 +403,57 @@ func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Proj
 		s.clearGitHubPublicationGoalBlocker(t.ID, result)
 	}
 	return nil
+}
+
+// Never include raw provider errors, response bodies or Git output in task history.
+type gitPublicationError struct {
+	message string
+	cause   error
+}
+
+func (e *gitPublicationError) Unwrap() error { return e.cause }
+
+func (e *gitPublicationError) Error() string {
+	var response *httpretry.ResponseError
+	var network net.Error
+	switch {
+	case errors.Is(e.cause, context.Canceled):
+		return e.message + " The operation was canceled."
+	case errors.Is(e.cause, context.DeadlineExceeded):
+		return e.message + " The operation timed out."
+	case errors.As(e.cause, &response):
+		message := fmt.Sprintf("%s GitHub returned HTTP %d.", e.message, response.StatusCode)
+		switch response.StatusCode {
+		case 401:
+			return message + " Reconnect GitHub to refresh your credentials."
+		case 403:
+			if response.Header.Get("X-RateLimit-Remaining") == "0" || response.Header.Get("Retry-After") != "" {
+				return message + " Wait for the rate limit to reset before retrying."
+			}
+			return message + " Check repository permissions for the connected GitHub account or app."
+		case 404:
+			return message + " The resource is missing or inaccessible to the GitHub connection."
+		case 422:
+			detail := strings.ToLower(response.Error())
+			switch {
+			case strings.Contains(detail, "no commits between"):
+				return message + " GitHub found no commits between the base and task branches."
+			case strings.Contains(detail, "pull request already exists"):
+				return message + " A PR already exists for this branch."
+			}
+			return message + " GitHub rejected the request. Check the source and target branches."
+		case 429:
+			return message + " Wait for the rate limit to reset before retrying."
+		}
+		if response.StatusCode >= 500 {
+			return message + " Retry when GitHub is available."
+		}
+		return message
+	case errors.As(e.cause, &network):
+		if network.Timeout() {
+			return e.message + " The network request timed out."
+		}
+		return e.message + " Check the network connection to GitHub."
+	}
+	return e.message
 }
