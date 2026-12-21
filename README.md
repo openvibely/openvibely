@@ -18,8 +18,6 @@ Each project keeps its own code, context, history, memory, agents, and workflows
 
 Use the desktop app, self-host a single Go binary with SQLite, or run it on a VPS or with Docker.
 
-https://github.com/user-attachments/assets/0eb135ec-bd88-4031-86dc-5ec3d0ffaef5
-
 ## A Dependable Engineering System
 
 Keep the agents you already trust. Add the structure that turns separate runs into a dependable engineering system.
