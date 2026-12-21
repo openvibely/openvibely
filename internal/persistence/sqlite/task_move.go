@@ -285,7 +285,11 @@ func (r *TaskRepo) FinishTaskMoveImport(ctx context.Context, taskID, transferID,
 		if ready {
 			return nil
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET worktree_path=?,worktree_branch=?,status='completed',category='completed',merge_status='pending' WHERE id=?`, worktreePath, branch, taskID); err != nil {
+		mergeStatus := models.MergeStatusNone
+		if worktreePath != "" && branch != "" {
+			mergeStatus = models.MergeStatusPending
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET worktree_path=?,worktree_branch=?,status='completed',category='completed',merge_status=? WHERE id=?`, worktreePath, branch, mergeStatus, taskID); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE task_move_imports SET ready=1 WHERE task_id=? AND transfer_id=?`, taskID, transferID)

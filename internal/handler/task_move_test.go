@@ -258,6 +258,7 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/tasks/"+task.ID+"/thread", url.Values{"message": {"Review [myself](ov://task/" + task.ID + ")"}, "server_id": {sid}}))
 	require.Equal(t, "none", rec.Header().Get("HX-Reswap"))
 	require.Contains(t, rec.Header().Get("HX-Trigger"), "Task transfer failed")
+	require.NotContains(t, rec.Header().Get("HX-Trigger"), "code=400")
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 	untouched, err := h.taskRepo.GetTaskMove(ctx, task.ID)
 	require.NoError(t, err)
@@ -397,7 +398,7 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	incoming := taskMoveImportArgs{ProjectID: imported.ProjectID, TaskID: imported.ID, Token: token, TransferID: result.TransferID, Data: packageData}
 	_, importLease, releaseImport, err := owner.reserveExpiringMove(ctx, incoming.reservation())
 	require.NoError(t, err)
-	incoming.Lease = importLease
+	incoming.Lease = importLease.LeaseID
 	_, err = actStageTaskMove(owner, ctx, incoming)
 	require.NoError(t, err)
 	newWork := filepath.Join(imported.WorktreePath, "after-import.txt")
@@ -601,17 +602,24 @@ func TestTaskMoveRejectsRunningAndReleasesFailedSnapshot(t *testing.T) {
 	_, taskLease, taskRelease, err := h.reserveMove(ctx, task.ID, false)
 	require.NoError(t, err)
 	defer taskRelease()
-	_, err = actPrepareTaskMove(h, ctx, taskMoveArgs{TaskID: task.ID, Lease: taskLease, Destination: "remote"})
+	_, err = actPrepareTaskMove(h, ctx, taskMoveArgs{TaskID: task.ID, Lease: taskLease.LeaseID, Destination: "remote"})
 	require.ErrorContains(t, err, "finish or stop")
 	move, err := h.taskRepo.GetTaskMove(ctx, task.ID)
 	require.NoError(t, err)
 	require.Nil(t, move)
-	finished := createTask(t, h, project.ID, "No checkout", func(task *models.Task) { task.Status = models.StatusCompleted })
+	missing := createTask(t, h, project.ID, "Deleted checkout", func(task *models.Task) {
+		task.Status = models.StatusCompleted
+		task.WorktreePath = filepath.Join(t.TempDir(), "missing")
+		task.WorktreeBranch = "task/deleted"
+	})
+	_, err = actTaskMoveCommonCommits(h, ctx, taskMoveArgs{TaskID: missing.ID})
+	require.ErrorContains(t, err, "missing or inaccessible")
+	finished := createTask(t, h, project.ID, "Missing checkout", func(task *models.Task) { task.Status = models.StatusCompleted; task.WorktreeBranch = "task/missing" })
 	_, finishedLease, finishedRelease, err := h.reserveMove(ctx, finished.ID, false)
 	require.NoError(t, err)
 	defer finishedRelease()
-	_, err = actPrepareTaskMove(h, ctx, taskMoveArgs{TaskID: finished.ID, Lease: finishedLease, Destination: "remote"})
-	require.ErrorContains(t, err, "no checkout")
+	_, err = actPrepareTaskMove(h, ctx, taskMoveArgs{TaskID: finished.ID, Lease: finishedLease.LeaseID, ConversationOnly: true, Destination: "remote"})
+	require.ErrorContains(t, err, "no usable checkout")
 	move, err = h.taskRepo.GetTaskMove(ctx, finished.ID)
 	require.NoError(t, err)
 	require.Nil(t, move)
@@ -666,7 +674,7 @@ func TestTaskMoveUploadLimit(t *testing.T) {
 	_, lease, release, err := h.reserveExpiringMove(ctx, args.reservation())
 	require.NoError(t, err)
 	defer release()
-	args.Lease = lease
+	args.Lease = lease.LeaseID
 	_, err = actStageTaskMove(h, ctx, args)
 	require.NoError(t, err)
 	path, err := stagedUploadPath(project.ID, args.Token, "move.zip")
@@ -716,12 +724,14 @@ func (rejectMoveExecution) CreateDirectTaskFollowupOrQueue(context.Context, *mod
 }
 
 func TestTaskMoveSingleSendFromRemoteToLocal(t *testing.T) {
-	t.Run("auto", func(t *testing.T) { testTaskMoveSend(t, false, true) })
-	t.Run("accepted", func(t *testing.T) { testTaskMoveSend(t, false, false) })
-	t.Run("retry transferred draft", func(t *testing.T) { testTaskMoveSend(t, true, false) })
+	t.Run("conversation", func(t *testing.T) { testTaskMoveSend(t, false, false, true) })
+	t.Run("retry conversation", func(t *testing.T) { testTaskMoveSend(t, true, false, true) })
+	t.Run("auto", func(t *testing.T) { testTaskMoveSend(t, false, true, false) })
+	t.Run("accepted", func(t *testing.T) { testTaskMoveSend(t, false, false, false) })
+	t.Run("retry transferred draft", func(t *testing.T) { testTaskMoveSend(t, true, false, false) })
 }
 
-func testTaskMoveSend(t *testing.T, reject, auto bool) {
+func testTaskMoveSend(t *testing.T, reject, auto, conversation bool) {
 	hub := &remote.Hub{}
 	stores := remote.Wrap(teststores.New(t).Stores, &remote.Router{Hub: hub})
 	env := wireTestHandler(t, stores, testHandlerOptions{})
@@ -749,16 +759,20 @@ func testTaskMoveSend(t *testing.T, reject, auto bool) {
 	task := createTask(t, owner, remoteProject.ID, "Remote-first task", func(task *models.Task) {
 		task.Status = models.StatusCompleted
 		task.Category = models.CategoryCompleted
-		task.WorktreePath = source
-		task.WorktreeBranch = "main"
+		if !conversation {
+			task.WorktreePath = source
+			task.WorktreeBranch = "main"
+		}
 	})
-	branch := service.TaskWorktreeBranch(task)
-	path := service.TaskWorktreePath(source, task.ID)
-	bundleDir := t.TempDir()
-	snapshot := models.TaskMoveSnapshot{TransferID: generateSessionID()}
-	require.NoError(t, snapshotTaskGit(ctx, source, bundleDir, &snapshot))
-	require.NoError(t, restoreTaskGit(ctx, source, filepath.Join(bundleDir, "code.bundle"), path, branch, snapshot))
-	require.NoError(t, owner.taskRepo.UpdateWorktreeInfo(ctx, task.ID, path, branch))
+	if !conversation {
+		branch := service.TaskWorktreeBranch(task)
+		path := service.TaskWorktreePath(source, task.ID)
+		bundleDir := t.TempDir()
+		snapshot := models.TaskMoveSnapshot{TransferID: generateSessionID()}
+		require.NoError(t, snapshotTaskGit(ctx, source, bundleDir, &snapshot))
+		require.NoError(t, restoreTaskGit(ctx, source, filepath.Join(bundleDir, "code.bundle"), path, branch, snapshot))
+		require.NoError(t, owner.taskRepo.UpdateWorktreeInfo(ctx, task.ID, path, branch))
+	}
 	sibling := createTask(t, owner, remoteProject.ID, "Sibling", backlog)
 	local := createTask(t, h, localProject.ID, "Local target", backlog)
 	oldID := remoteid.ID("1234567890abcdef", local.ID)
@@ -776,7 +790,7 @@ func testTaskMoveSend(t *testing.T, reject, auto bool) {
 	_, lease, release, err := h.reserveMove(ctx, remoteTaskID, true)
 	require.NoError(t, err)
 	require.NotEmpty(t, lease)
-	_, err = actRenewMove(h, ctx, taskMoveArgs{TaskID: remoteTaskID, Lease: lease})
+	_, err = actRenewMove(h, ctx, taskMoveArgs{TaskID: remoteTaskID, Lease: lease.LeaseID})
 	require.NoError(t, err)
 	_, err = owner.taskRepo.BeginTaskMove(ctx, task.ID, "local")
 	require.NoError(t, err)
@@ -901,7 +915,12 @@ func testTaskMoveSend(t *testing.T, reject, auto bool) {
 	}
 	data, err := os.ReadFile(filepath.Join(imported.WorktreePath, "file.txt"))
 	require.NoError(t, err)
-	require.Equal(t, "unstaged\n", string(data))
+	if conversation {
+		require.Equal(t, "base\n", string(data))
+		require.NotEqual(t, target, imported.WorktreePath)
+	} else {
+		require.Equal(t, "unstaged\n", string(data))
+	}
 	turns, err := h.execRepo.ListByTaskChronological(ctx, task.ID)
 	require.NoError(t, err)
 	require.Len(t, turns, 2)
@@ -1223,7 +1242,7 @@ func TestTaskMoveDeleteAbandonedImport(t *testing.T) {
 		ctx, lease, release, err := env.h.reserveExpiringMove(env.ctx, retry.reservation())
 		require.NoError(t, err)
 		defer release()
-		retry.Lease = lease
+		retry.Lease = lease.LeaseID
 		_, res := runAction[string](t, env.h, env.ctx, "task.delete", ref)
 		require.Equal(t, "status:409", res.Code, "delete before first chunk")
 		retry.Data = []byte("partial archive")
@@ -1334,4 +1353,97 @@ func TestTaskMoveBulkDeleteSkipsReservedSource(t *testing.T) {
 			require.NotNil(t, env.reload(t, task.ID))
 		})
 	}
+}
+
+func TestTaskMoveConversationRoundTrip(t *testing.T) {
+	h, e := setupHubHandler(t)
+	previous := uploadsDir
+	uploadsDir = t.TempDir()
+	t.Cleanup(func() { uploadsDir = previous })
+	srv, _, owner := fakeRemoteOV(t, "secret")
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	source, target := moveTestRepo(t)
+	project := createProject(t, h, "Local origin")
+	project.RepoPath, project.RepoURL = source, "https://github.com/acme/task-move.git"
+	require.NoError(t, h.projectSvc.Update(ctx, project))
+	dest := createProject(t, owner, "Remote copy")
+	dest.RepoPath, dest.RepoURL = target, project.RepoURL
+	require.NoError(t, owner.projectSvc.Update(ctx, dest))
+	task := createTask(t, h, project.ID, "Review only", func(task *models.Task) {
+		task.Status = models.StatusCompleted
+		task.Category = models.CategoryCompleted
+	})
+	_, _, err := h.taskRepo.SaveTaskChecklist(ctx, task.ID, models.TaskChecklist{Items: []models.ChecklistItem{{ID: "one", Title: "Verify", Content: "Check the test output"}}, Mutation: "save"})
+	require.NoError(t, err)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Cloud"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}))
+	require.Equal(t, 200, rec.Code, rec.Body.String())
+	sid := savedServerID(t, h)
+	require.Eventually(t, func() bool { return len(h.remoteServerGroups(ctx)) == 1 }, 5*time.Second, 10*time.Millisecond)
+	branch := service.TaskWorktreeBranch(task)
+	moveTestGit(t, target, "branch", branch)
+	_, err = h.moveTask(ctx, task.ID, sid, moveDraft{}, nil)
+	require.ErrorContains(t, err, "branch already exists")
+	move, err := h.taskRepo.GetTaskMove(ctx, task.ID)
+	require.NoError(t, err)
+	require.Nil(t, move, "collision must not freeze source")
+	moveTestGit(t, target, "branch", "-d", branch)
+	for _, step := range []struct {
+		from, to string
+		handler  *Handler
+		repo     string
+	}{{task.ID, sid, owner, target}, {remoteid.ID(sid, task.ID), "local", h, source}} {
+		result, err := h.moveTask(ctx, step.from, step.to, moveDraft{}, nil)
+		require.NoError(t, err)
+		imported, err := step.handler.taskRepo.GetByID(ctx, task.ID)
+		require.NoError(t, err)
+		require.NotNil(t, imported)
+		require.Empty(t, imported.WorktreePath)
+		require.Empty(t, imported.WorktreeBranch)
+		require.Equal(t, models.MergeStatusNone, imported.MergeStatus)
+		require.NoDirExists(t, service.TaskWorktreePath(step.repo, task.ID))
+		checklist, err := step.handler.taskRepo.GetTaskChecklist(ctx, task.ID)
+		require.NoError(t, err)
+		require.Len(t, checklist.Items, 1)
+		require.Equal(t, "Verify", checklist.Items[0].Title)
+		_, err = actRetireTaskMove(h, ctx, taskMoveArgs{TaskID: step.from, TransferID: result.TransferID})
+		require.NoError(t, err)
+		_, err = actAcknowledgeTaskMove(h, ctx, taskMoveArgs{TaskID: result.TaskID, TransferID: result.TransferID})
+		require.NoError(t, err)
+	}
+}
+
+func TestTaskMoveArchiveModes(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	legacy := models.TaskMoveSnapshot{Head: sha, Index: sha, Worktree: sha}
+	require.NoError(t, validateTaskMoveArchive(legacy, true))
+	require.Error(t, validateTaskMoveArchive(legacy, false))
+	require.Error(t, validateTaskMoveArchive(models.TaskMoveSnapshot{}, false))
+	legacy.Mode = models.TaskMoveConversation
+	require.Error(t, validateTaskMoveArchive(legacy, false))
+	conversation := models.TaskMoveSnapshot{Mode: models.TaskMoveConversation}
+	require.NoError(t, validateTaskMoveArchive(conversation, false))
+	require.Error(t, validateTaskMoveArchive(conversation, true))
+	conversation.Task.MergeStatus = models.MergeStatusPending
+	require.Error(t, validateTaskMoveArchive(conversation, false))
+	conversation.Task.MergeStatus = models.MergeStatusNone
+	conversation.PullRequest = &models.TaskPullRequest{NeedsRepublish: true}
+	require.Error(t, validateTaskMoveArchive(conversation, false))
+	require.Error(t, validateTaskMoveArchive(models.TaskMoveSnapshot{Mode: "unknown"}, false))
+}
+
+func TestTaskMoveLegacyGrant(t *testing.T) {
+	type legacyGrant struct{ LeaseID, ProjectID string }
+	old := legacyGrant{LeaseID: generateSessionID(), ProjectID: generateSessionID()}
+	data, err := remote.Encode(old)
+	require.NoError(t, err)
+	var grant moveGrant
+	require.NoError(t, remote.Decode(data, &grant))
+	require.False(t, grant.ConversationMoves)
+	grant.ConversationMoves = true
+	data, err = remote.Encode(grant)
+	require.NoError(t, err)
+	var decoded legacyGrant
+	require.NoError(t, remote.Decode(data, &decoded))
+	require.Equal(t, old, decoded)
 }
