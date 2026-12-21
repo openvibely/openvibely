@@ -1437,6 +1437,11 @@ func TestPublicationDispatchWithBusyModel(t *testing.T) {
 }
 
 func TestPublicationInboxScheduleEdit(t *testing.T) {
+	t.Run("fixed", func(t *testing.T) { testPublicationInboxScheduleEdit(t, false) })
+	t.Run("matching", func(t *testing.T) { testPublicationInboxScheduleEdit(t, true) })
+}
+
+func testPublicationInboxScheduleEdit(t *testing.T, matching bool) {
 	ctx := t.Context()
 	h := newAutomationSaveStoreHarness(t, "Publish edit")
 	project := h.project.ID
@@ -1448,6 +1453,10 @@ func TestPublicationInboxScheduleEdit(t *testing.T) {
 	c := scheduledPublication()
 	publish, _ := findDraftNode(c, "publish")
 	publish.Config["destination"] = target.ID
+	if matching {
+		publish.Config["destination_mode"] = "matching"
+		publish.Config["destination"] = ""
+	}
 	req := AutomationSaveRequest{ProjectID: project, Source: "manual", CreatedVia: "web", Candidate: c}
 	save := func() *models.AutomationDefinition {
 		saved, err := h.compiler.Save(ctx, req)
@@ -1463,7 +1472,8 @@ func TestPublicationInboxScheduleEdit(t *testing.T) {
 	task := automationResourceID(t, d, "schedule", "task")
 	svc := NewAlertService(h.stores.Alerts, nil)
 	draft := func(body string) *models.Alert {
-		a, err := svc.CreateActionable(src, &models.Alert{ProjectID: project, SourceTaskID: &task, Title: "Test", Body: body})
+		a, err := svc.CreateActionable(src, &models.Alert{ProjectID: project, SourceTaskID: &task, Title: "Test", Body: body,
+			Metadata: map[string]any{"platform": target.Platform, "target_kind": target.TargetKind, "target_id": target.TargetID, "thread_id": ""}})
 		require.NoError(t, err)
 		return a
 	}
@@ -1479,6 +1489,10 @@ func TestPublicationInboxScheduleEdit(t *testing.T) {
 	approved, pending := draft("queued"), draft("pending")
 	require.NoError(t, approve(approved))
 	old := binding("inbox")
+	if matching {
+		// The graph builder omits the empty fixed destination from imported YAML.
+		delete(publish.Config, "destination")
+	}
 	inbox, _ := findDraftNode(c, "inbox")
 	inbox.Config["repeat_type"], inbox.Config["repeat_interval"], inbox.Config["run_at"] = "minutes", 10, "13:00"
 	d = save()
@@ -1499,6 +1513,7 @@ func TestPublicationInboxScheduleEdit(t *testing.T) {
 	}
 	require.Equal(t, []string{"team@example.org|Test|queued"}, mock.calls)
 	require.NoError(t, approve(get(pending)))
+	publish.Config["destination_mode"] = "fixed"
 	publish.Config["destination"] = other.ID
 	d = save()
 	require.Equal(t, models.AlertDecisionDismissed, get(pending).DecisionState)
