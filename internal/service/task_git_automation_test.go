@@ -174,12 +174,13 @@ func TestAutomaticGitPublicationRechecksManageAfterPush(t *testing.T) {
 		},
 	}
 	ws.SetLLMService(&LLMService{execRepo: db.Executions, githubIssueRuntime: github, taskPullRequestRepo: db.TaskPullRequests})
-	require.Error(t, ws.FinalizeGit(ctx, task.ID, e, nil))
+	const want = "Branch published, but PR creation failed. OpenVibely denied access. Check that the task runner has Manage permission on this project."
+	require.EqualError(t, ws.FinalizeGit(ctx, task.ID, e, nil), want)
 	fresh, err := db.Tasks.GetByID(ctx, task.ID)
 	require.NoError(t, err)
 	require.True(t, pushed, fresh.GitAutoError)
 	require.False(t, created)
-	require.NotEmpty(t, fresh.GitAutoError)
+	require.Equal(t, want, fresh.GitAutoError)
 }
 
 func TestAutomaticGitPublicationForAuthenticatedSwarmParent(t *testing.T) {

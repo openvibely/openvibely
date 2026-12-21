@@ -421,6 +421,8 @@ func (e *gitPublicationError) Error() string {
 		return e.message + " The operation was canceled."
 	case errors.Is(e.cause, context.DeadlineExceeded):
 		return e.message + " The operation timed out."
+	case errors.Is(e.cause, persistence.ErrProjectDenied):
+		return e.message + " OpenVibely denied access. Check that the task runner has Manage permission on this project."
 	case errors.As(e.cause, &response):
 		message := fmt.Sprintf("%s GitHub returned HTTP %d.", e.message, response.StatusCode)
 		switch response.StatusCode {
