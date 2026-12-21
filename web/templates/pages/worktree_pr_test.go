@@ -345,8 +345,11 @@ func TestTaskChangesWorktreeContent_FailedMergedStatusHidesLocalSection(t *testi
 	}
 }
 
-func TestWorktreeInfoPanel_KeepsMergedBadgeAfterCleanup(t *testing.T) {
-	for status, want := range map[models.MergeStatus]bool{models.MergeStatusMerged: true, models.MergeStatusPending: false} {
+func TestWorktreeInfoPanel_KeepsMergeResultBadgeAfterCleanup(t *testing.T) {
+	for status, want := range map[models.MergeStatus]bool{
+		models.MergeStatusMerged: true, models.MergeStatusFailed: true, models.MergeStatusConflict: true,
+		models.MergeStatusPending: false, models.MergeStatusNone: false,
+	} {
 		var buf bytes.Buffer
 		if err := WorktreeInfoPanel(&models.Task{ID: "task-1", MergeStatus: status}).Render(context.Background(), &buf); err != nil {
 			t.Fatal(err)
