@@ -2117,9 +2117,14 @@
 			}
 
             function renderUpload(job) {
-                // A delayed response can arrive on another page or after a remount.
+                // A retained composer lives in a closed shadow root while another
+                // conversation is visible, so document lookup cannot find it.
+                // Update it too, or a completed upload stays pending on return.
                 var current = document.getElementById(formId);
-                if (current && (uploadKey ? current.dataset.attachmentStateKey === uploadKey : current === form)) {
+                if (!uploadKey || form.dataset.attachmentStateKey === uploadKey) {
+                    form._renderConversationUpload?.(job);
+                }
+                if (current && current !== form && uploadKey && current.dataset.attachmentStateKey === uploadKey) {
                     current._renderConversationUpload?.(job);
                 }
             }

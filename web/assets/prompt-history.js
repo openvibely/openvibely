@@ -295,6 +295,11 @@
                 await window.openVibelyThreadController?.prepareTranscript(viewport);
                 await window.renderVisibleChatRows?.(viewport);
                 if (state.controller.signal.aborted || !viewport.isConnected || state.renderedWindow !== renderedWindow) return;
+                // This window now owns visibility as well as scroll position;
+                // the released transcript's hydration must not reveal it later.
+                viewport.style.visibility = '';
+                viewport.removeAttribute('data-transcript-hydrating');
+                window.releaseInitialTranscriptRender?.(viewport);
                 // Paging belongs to the displayed window, even if a nearby marker
                 // cancelled the original jump while its rows were rendering.
                 bindPaging(viewport, page);

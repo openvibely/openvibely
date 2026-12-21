@@ -191,7 +191,8 @@ func TestBrowserFunctional_ChatSocketRecovery(t *testing.T) {
 			}))
 			defer server.Close()
 			runComposerFocusCDP(t, chrome, server.URL+path+"?project_id="+project.ID, "chat-socket", func(b *composerFocusCDP) {
-				b.waitFor("chat ready", `String(!!window.openVibelyLive?.chatSnapshots && !!document.querySelector('#message-input,#task-message-input'))`, "true")
+				// Live snapshots can arrive before deferred prompt-history scripts load.
+				b.waitFor("chat ready", `String(document.readyState==='complete' && !!window.openVibelyLive?.chatSnapshots && !!document.querySelector('#message-input,#task-message-input'))`, "true")
 				b.evaluate(`window.savedDraft=document.querySelector('#message-input,#task-message-input');savedDraft.value='retain me';savedDraft.dispatchEvent(new Event('input',{bubbles:true}));'ready'`)
 				events <- "disconnect"
 				b.waitFor("recovered reply", `String(!!document.querySelector('[data-exec-id="recovered"] [data-raw-content="Recovered reply"]'))`, "true")
@@ -262,7 +263,7 @@ func TestBrowserFunctional_ChatSocketRecovery(t *testing.T) {
 					b.waitFor("opened history", `String(!!document.querySelector('[data-prompt-history] #past') && viewport.scrollTop===80)`, "true")
 					b.evaluate(`window.releaseStart();'ok'`)
 					b.waitForTimeout("bundled Stop in history", `String(!!document.querySelector('[data-active-turn-id="new-turn"][data-composer-running="true"]'))`, "true", 3*time.Second)
-					b.waitFor("history preserved", `String(viewport.isConnected && viewport.scrollTop===80 && viewport.querySelector('#past') && !viewport.querySelector('#chat-execution-new-turn') && savedDraft.isConnected && savedDraft.value==='retain me')`, "true")
+					b.waitFor("history preserved", `String(viewport.isConnected && getComputedStyle(viewport).visibility==='visible' && viewport.scrollTop===80 && viewport.querySelector('#past') && !viewport.querySelector('#chat-execution-new-turn') && savedDraft.isConnected && savedDraft.value==='retain me')`, "true")
 					if starts.Load()+threads.Load()-beforeThreads != 1 || actions.Load() != beforeActions || revisions.Load() != beforeRevisions {
 						t.Errorf("starts %d transcripts %d extra actions %d extra revisions %d", starts.Load(), threads.Load()-beforeThreads, actions.Load()-beforeActions, revisions.Load()-beforeRevisions)
 					}
