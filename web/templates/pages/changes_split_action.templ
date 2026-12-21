@@ -356,7 +356,7 @@ templ changesSplitActionScript() {
    list.addEventListener('scroll',loadNearEnd);
    branchRetry.addEventListener('click',loadBranches);
    async function loadBranches(){
-    if(loading||linked||!prefs?.repository)return;
+    if(!root.isConnected||loading||linked||!prefs?.repository)return;
     const version=branchVersion,next=page+1;
     if(document.activeElement===branchRetry)search.focus({preventScroll:true});
     loading=true;branchError='';branchRetry.hidden=true;status.textContent='Loading branches…';
@@ -371,7 +371,7 @@ templ changesSplitActionScript() {
      page=next;hasMore=data.has_more;
     }catch(err){if(version===branchVersion)branchError=err.message;}
     finally{
-     if(version===branchVersion){loading=false;if(active===branch)renderOptions();}
+     if(version===branchVersion){loading=false;if(root.isConnected&&active===branch)renderOptions();}
     }
    }
    async function loadLocalEligibility(){

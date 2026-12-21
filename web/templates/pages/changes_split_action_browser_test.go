@@ -556,3 +556,26 @@ func TestBrowserFunctional_ChangesSplitActionBranchPaging(t *testing.T) {
 		b.waitFor("only nested menu dismissed", `String(document.activeElement.id==='changes-target-branch'&&document.querySelector('#changes-split-settings').matches(':popover-open'))`, "true")
 	})
 }
+
+func TestBrowserFunctional_ChangesSplitActionBranchPagingAfterRemoval(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := worktreeActionsFixture(t, "", nil)
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/", "changes-branch-removal", func(b *composerFocusCDP) {
+		b.waitFor("ready", `String(document.querySelector('#changes-target-branch')?.textContent==='main')`, "true")
+		b.evaluate(`window.branchRequests=0;window.openVibelyJSON=async(mode,path,opts)=>{
+		 if(mode!=='git_branches')return fetch(path,opts);
+		 if(++branchRequests>1)throw Error('unexpected branch request');
+		 await new Promise(resolve=>window.releaseBranches=resolve);
+		 return {ok:true,json:()=>({branches:['develop'],has_more:true})};
+		};'ok'`)
+		b.click(`[data-changes-settings-toggle]`)
+		b.click(`#changes-target-branch`)
+		b.waitFor("request pending", `typeof window.releaseBranches`, "function")
+		got := b.evaluateAwait(`document.querySelector('#changes-target-branch').closest('[data-changes-split]').remove();
+		 releaseBranches();new Promise(resolve=>setTimeout(()=>resolve(String(branchRequests)),0))`)
+		if got != "1" {
+			t.Fatalf("expected only the original branch request, got %s", got)
+		}
+	})
+}
