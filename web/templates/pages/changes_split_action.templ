@@ -17,6 +17,13 @@ templ ComposerChangesAction(task *models.Task, taskPR *models.TaskPullRequest, l
  }
 }
 
+templ changesPickerButton(id, label string) {
+ <label for={ id }>{ label }</label>
+ <button type="button" id={ id } class="select select-bordered select-sm w-full" data-changes-picker={ label } aria-expanded="false" disabled>
+  <span class="block truncate"></span>
+ </button>
+}
+
 templ changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, localUnavailable, composer bool) {
  {{ prefix := "changes"; if composer { prefix = "composer-changes" } }}
  @templates.MenuStyles()
@@ -46,22 +53,27 @@ templ changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, 
     <button type="button" class="btn btn-sm join-item flex-1" data-changes-mode="local" aria-pressed="false">Local merge</button>
    </div>
    <div data-changes-pr-fields>
-    <label for={ prefix + "-target-repo" }>Target repository</label>
-    <select id={ prefix + "-target-repo" } class="select select-bordered select-sm w-full" data-changes-repo></select>
-    <label for={ prefix + "-target-branch" }>Target branch</label>
-    <select id={ prefix + "-target-branch" } class="select select-bordered select-sm w-full" data-changes-branch></select>
-    <button type="button" class="btn btn-ghost btn-xs mt-2" data-changes-more hidden>Load more branches</button>
+    @changesPickerButton(prefix + "-target-repo", "Target repository")
+    <select hidden data-changes-repo></select>
+    @changesPickerButton(prefix + "-target-branch", "Target branch")
+    <select hidden data-changes-branch></select>
     <p class="text-xs opacity-60 mt-2" data-changes-linked-note hidden>The linked PR keeps its original destination.</p>
    </div>
    <div data-changes-local-fields hidden>
-    <label for={ prefix + "-local-branch" }>Target branch</label>
-    <select id={ prefix + "-local-branch" } class="select select-bordered select-sm w-full" data-changes-local-branch></select>
-    <label for={ prefix + "-merge-method" }>Merge method</label>
-    <select id={ prefix + "-merge-method" } class="select select-bordered select-sm w-full" data-changes-method>
+    @changesPickerButton(prefix + "-local-branch", "Target branch")
+    <select hidden data-changes-local-branch></select>
+    @changesPickerButton(prefix + "-merge-method", "Merge method")
+    <select hidden data-changes-method>
      for _, action := range components.TaskWorktreeMergeActions() {
       <option value={ action.MergeType }>{ action.Label }</option>
      }
     </select>
+   </div>
+   <div class="ov-menu ov-changes-options" data-menu-content hidden popover="manual" role="group">
+    <div class="ov-menu-search"><input type="text" autocomplete="off" placeholder="Search branches" aria-label="Search branches"/></div>
+    <div class="ov-menu-list ov-menu-scroll" data-options></div>
+    <div role="status" class="px-3 py-2 text-xs"></div>
+    <button type="button" class="ov-menu-option" data-branch-retry hidden>Retry loading branches</button>
    </div>
    <p class="text-xs opacity-60 mt-4" data-changes-save-state role="status" hidden>Preferences were not saved. Change a setting to retry.</p>
    <p class="text-xs text-error mt-2" data-changes-error role="alert" hidden></p>
@@ -92,6 +104,11 @@ templ changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, 
   /* Keep the hit area fixed between pointer press and release, including the edges. */
   .ov-changes-settings { width:320px;max-width:calc(100vw - 16px);padding:16px;overflow:auto; }
   .ov-changes-settings label { display:block;font-size:12px;opacity:.75;margin:14px 0 6px; }
+  .ov-changes-settings [data-changes-picker] { display:block;text-align:left; }
+  .ov-changes-options { position:fixed;inset:auto;margin:0;display:flex;flex-direction:column;overflow:hidden;z-index:1; }
+  .ov-changes-options .ov-menu-option { width:100%;overflow-wrap:anywhere; }
+  .ov-changes-options .ov-menu-scroll { overscroll-behavior:contain; }
+  .ov-changes-options [role="status"]:empty { display:none; }
   [data-changes-split] [hidden] { display:none !important; }
   @media(prefers-reduced-motion:reduce) { .ov-changes-split > .btn { transition:none; } }
 
@@ -145,7 +162,7 @@ templ changesSplitActionScript() {
    document.querySelectorAll('[data-changes-split]').forEach(root=>{
    if(states.has(root))return;
    const find=s=>root.querySelector(s),primary=find('[data-changes-primary]'),toggle=find('[data-changes-settings-toggle]'),panel=find('[data-changes-settings]');
-   const repo=find('[data-changes-repo]'),branch=find('[data-changes-branch]'),localBranch=find('[data-changes-local-branch]'),method=find('[data-changes-method]'),error=find('[data-changes-error]'),saveState=find('[data-changes-save-state]'),more=find('[data-changes-more]'),retry=find('[data-changes-retry]');
+   const repo=find('[data-changes-repo]'),branch=find('[data-changes-branch]'),localBranch=find('[data-changes-local-branch]'),method=find('[data-changes-method]'),error=find('[data-changes-error]'),saveState=find('[data-changes-save-state]'),retry=find('[data-changes-retry]');
    const endpoint='/tasks/'+encodeURIComponent(root.dataset.taskId)+'/worktree/';
    let settingsLoading=true,prefs=null,linkedTarget=null,choices=[],pending=Promise.resolve(),saveFailed=false,busy=false,saveCount=0,page=0,branchVersion=0,githubError='',localError='',localVersion=0,localChecked='',localLoading=false,mergeAllowed=false,rebaseAllowed=false;
    const linked=root.dataset.linkedPr==='true',canLocal=root.dataset.localAvailable==='true';
@@ -170,8 +187,8 @@ templ changesSplitActionScript() {
    const nativePopover=typeof panel.showPopover==='function'&&typeof panel.hidePopover==='function';
    if(!nativePopover){panel.removeAttribute('popover');toggle.removeAttribute('popovertarget');}
    function isOpen(){return nativePopover?panel.matches(':popover-open'):!panel.hidden;}
-   function position(){if(!isOpen())return;const r=toggle.getBoundingClientRect();panel.style.maxHeight=Math.max(0,innerHeight-16)+'px';panel.style.left=Math.max(8,Math.min(r.right-panel.offsetWidth,innerWidth-panel.offsetWidth-8))+'px';panel.style.top=Math.max(8,Math.min(root.dataset.composerAction==='true'?r.top-panel.offsetHeight-8:r.bottom+4,innerHeight-panel.offsetHeight-8))+'px';}
-   const controller=window.ovMenuController.create({trigger:()=>toggle,panels:[panel],isOpen,open:()=>{if(toggle.disabled)return;panel.hidden=false;if(nativePopover)panel.showPopover();else panel.setAttribute('data-menu-open','true');toggle.setAttribute('aria-expanded','true');position();},close:()=>{if(nativePopover)panel.hidePopover();panel.hidden=true;panel.removeAttribute('data-menu-open');toggle.setAttribute('aria-expanded','false');}});
+   function position(){if(!isOpen())return;const r=toggle.getBoundingClientRect();panel.style.maxHeight=Math.max(0,innerHeight-16)+'px';panel.style.left=Math.max(8,Math.min(r.right-panel.offsetWidth,innerWidth-panel.offsetWidth-8))+'px';panel.style.top=Math.max(8,Math.min(root.dataset.composerAction==='true'?r.top-panel.offsetHeight-8:r.bottom+4,innerHeight-panel.offsetHeight-8))+'px';positionOptions();}
+   const controller=window.ovMenuController.create({trigger:()=>toggle,panels:[panel],isOpen,escape:()=>{if(active){closeOptions(true);return false;}},open:()=>{if(toggle.disabled)return;panel.hidden=false;if(nativePopover)panel.showPopover();else panel.setAttribute('data-menu-open','true');toggle.setAttribute('aria-expanded','true');position();},close:()=>{closeOptions();if(nativePopover)panel.hidePopover();panel.hidden=true;panel.removeAttribute('data-menu-open');toggle.setAttribute('aria-expanded','false');}});
    toggle.addEventListener('click',event=>{event.preventDefault();if(!toggle.disabled)controller.toggle(event);});
    panel.addEventListener('toggle',position);
    // Scope the echo to this control, even when another picker shows the same task.
@@ -202,6 +219,14 @@ templ changesSplitActionScript() {
     root.querySelectorAll('[data-changes-mode]').forEach(button=>{const selected=button.dataset.changesMode===prefs.mode;button.classList.toggle('btn-active',selected);button.setAttribute('aria-pressed',String(selected));});
     repo.value=linkedTarget?.repository||prefs.repository;const selectedBranch=linkedTarget?linkedTarget.branch:prefs.branch;if(!Array.from(branch.options).some(o=>o.value===selectedBranch)){const option=document.createElement('option');option.value=selectedBranch;option.textContent=selectedBranch||(linkedTarget?'See linked PR':'Select a branch');branch.append(option);}branch.value=selectedBranch;localBranch.value=prefs.local_branch;method.value=prefs.method;
     repo.disabled=linked;branch.disabled=linked;find('[data-changes-linked-note]').hidden=!linked;
+    for(const select of selects){
+     const button=select.previousElementSibling;
+     const text=select.selectedOptions[0]?.textContent||'Select '+button.dataset.changesPicker.toLowerCase();
+     button.firstElementChild.textContent=text;
+     button.setAttribute('aria-label',button.dataset.changesPicker+': '+text);
+     button.disabled=select.disabled||!select.options.length;
+    }
+    if(active===method)renderOptions();
     const view=find('[data-linked-pr-action]');if(view)view.hidden=!pr;primary.hidden=pr&&linked;
     const destinations={merge:'Merge into ',ff:'Fast-forward ',rebase:'Rebase onto ',squash:'Squash merge into '};
     primary.textContent=actionName(prefs);
@@ -236,13 +261,118 @@ templ changesSplitActionScript() {
      saveFailed=true;showError(err.message);
     }).finally(()=>{saveCount--;render();});
    }
-   async function loadBranches(reset){
-    if(linked||!prefs||!prefs.repository)return;
-    if(reset){page=0;branchVersion++;more.hidden=true;more.textContent='Load more branches';branch.replaceChildren();render();}
-    const version=branchVersion,repository=prefs.repository,next=page+1;more.disabled=true;
-    try{const data=await request('git_branches',endpoint+'action-branches?repository='+encodeURIComponent(repository)+'&page='+next);if(version!==branchVersion||!root.isConnected)return;page=next;for(const name of data.branches){if(Array.from(branch.options).some(o=>o.value===name))continue;const option=document.createElement('option');option.value=name;option.textContent=name;branch.append(option);}more.hidden=!data.has_more;}
-    catch(err){if(version===branchVersion){showError(err.message);more.hidden=false;more.textContent='Retry loading branches';}}
-    finally{if(version===branchVersion)more.disabled=false;position();}
+   // Keep the selects as the source of values and change events. The nested
+   // popover shares the settings controller so Escape dismisses one level.
+   const selects=[repo,branch,localBranch,method];
+   const options=find('.ov-changes-options'),search=options.querySelector('input'),list=options.querySelector('[data-options]');
+   const status=options.querySelector('[role="status"]'),branchRetry=find('[data-branch-retry]');
+   let active=null,hasMore=true,loading=false,branchError='';
+   if(!nativePopover)options.removeAttribute('popover');
+   function positionOptions(){
+    if(!active)return;
+    const r=active.previousElementSibling.getBoundingClientRect();
+    const below=innerHeight-r.bottom-12,above=r.top-12;
+    const up=below<300&&above>below;
+    options.style.width=r.width+'px';
+    options.style.left=r.left+'px';
+    options.style.maxHeight=Math.min(300,up?above:below)+'px';
+    options.style.top=up?'auto':r.bottom+4+'px';
+    options.style.bottom=up?innerHeight-r.top+4+'px':'auto';
+   }
+   function closeOptions(restore=false){
+    if(!active)return;
+    const button=active.previousElementSibling;
+    active=null;
+    if(nativePopover)options.hidePopover();
+    options.hidden=true;
+    button.setAttribute('aria-expanded','false');
+    if(restore)button.focus({preventScroll:true});
+   }
+   function renderOptions(){
+    const query=search.value.trim().toLowerCase(),remote=active===branch;
+    const rows=document.createDocumentFragment();
+    const focused=document.activeElement;
+    for(const option of active.options){
+     if(!option.value||option.hidden||!option.textContent.toLowerCase().includes(query))continue;
+     const row=document.createElement('button');
+     row.type='button';row.className='ov-menu-option ov-menu-choice';
+     row.value=option.value;row.textContent=option.textContent;row.disabled=option.disabled;
+     row.setAttribute('aria-pressed',String(option.selected));
+     rows.append(row);
+    }
+    const restore=list.contains(focused);
+    list.replaceChildren(rows);
+    if(restore)Array.from(list.children).find(row=>row.value===focused.value)?.focus({preventScroll:true});
+    branchRetry.hidden=!remote||!branchError;
+    status.textContent=remote&&branchError?branchError:remote&&loading?'Loading branches…':list.childElementCount?'':'No matches';
+    positionOptions();
+    loadNearEnd();
+   }
+   for(const select of selects){
+    const button=select.previousElementSibling;
+    button.addEventListener('click',()=>{
+     if(active===select)return closeOptions(true);
+     closeOptions();active=select;
+     button.setAttribute('aria-expanded','true');
+     options.setAttribute('aria-label',button.dataset.changesPicker);
+     search.parentElement.hidden=select!==branch&&select!==localBranch;
+     search.value='';options.hidden=false;
+     if(nativePopover)options.showPopover();
+     list.scrollTop=0;renderOptions();
+     const selected=list.querySelector('[aria-pressed="true"]:enabled');
+     selected?.scrollIntoView({block:'nearest'});
+     (search.parentElement.hidden?selected||list.querySelector(':enabled'):search)?.focus({preventScroll:true});
+    });
+   }
+   panel.addEventListener('click',event=>{
+    if(!options.contains(event.target)&&!event.target.closest('[data-changes-picker]'))closeOptions();
+   },true);
+   list.addEventListener('click',event=>{
+    const row=event.target.closest('button');if(!row||!active)return;
+    const select=active;closeOptions(true);
+    if(row.value===select.value)return;
+    select.value=row.value;select.dispatchEvent(new Event('change',{bubbles:true}));
+   });
+   search.addEventListener('input',()=>{list.scrollTop=0;renderOptions();});
+   options.addEventListener('keydown',event=>{
+    if(event.isComposing)return;
+    if(event.key==='Tab'){closeOptions(true);return;}
+    if(event.key==='Enter'&&event.target===search){event.preventDefault();options.querySelector('button:enabled:not([hidden])')?.click();return;}
+    if(!['ArrowDown','ArrowUp'].includes(event.key))return;
+    event.preventDefault();
+    const rows=Array.from(list.querySelectorAll(':enabled'));
+    if(!search.parentElement.hidden)rows.unshift(search);
+    if(!branchRetry.hidden)rows.push(branchRetry);
+    const index=rows.indexOf(event.target)+(event.key==='ArrowDown'?1:-1);
+    rows[index]?.focus();
+   });
+   function resetBranches(){
+    closeOptions();page=0;branchVersion++;hasMore=true;loading=false;branchError='';
+    branch.replaceChildren();render();
+   }
+   function loadNearEnd(){
+    if(active===branch&&hasMore&&!loading&&!branchError&&list.scrollHeight-list.scrollTop<=list.clientHeight+64)loadBranches();
+   }
+   list.addEventListener('scroll',loadNearEnd);
+   branchRetry.addEventListener('click',loadBranches);
+   async function loadBranches(){
+    if(loading||linked||!prefs?.repository)return;
+    const version=branchVersion,next=page+1;
+    if(document.activeElement===branchRetry)search.focus({preventScroll:true});
+    loading=true;branchError='';branchRetry.hidden=true;status.textContent='Loading branches…';
+    try{
+     const data=await request('git_branches',endpoint+'action-branches?repository='+encodeURIComponent(prefs.repository)+'&page='+next);
+     if(version!==branchVersion||!root.isConnected)return;
+     const known=new Set(Array.from(branch.options,o=>o.value));
+     for(const name of data.branches){
+      if(known.has(name))continue;
+      known.add(name);branch.append(new Option(name,name));
+     }
+     page=next;hasMore=data.has_more;
+    }catch(err){if(version===branchVersion)branchError=err.message;}
+    finally{
+     if(version===branchVersion){loading=false;if(active===branch)renderOptions();}
+    }
    }
    async function loadLocalEligibility(){
     const target=prefs.local_branch,version=++localVersion;
@@ -258,12 +388,11 @@ templ changesSplitActionScript() {
     }catch(err){if(version===localVersion)localError=err.message;}
     finally{if(version===localVersion){localLoading=false;if(prefs?.mode==='local'&&!saveFailed)showError(localError);render();}}
    }
-   root.querySelectorAll('[data-changes-mode]').forEach(button=>button.addEventListener('click',()=>{if(!prefs)return;prefs.mode=button.dataset.changesMode;render();save();if(prefs.mode==='pr')loadBranches(true);else loadLocalEligibility();}));
-   repo.addEventListener('change',()=>{prefs.repository=repo.value;prefs.branch=choices.find(c=>c.url===repo.value)?.default_branch||'';render();save();loadBranches(true);});
+   root.querySelectorAll('[data-changes-mode]').forEach(button=>button.addEventListener('click',()=>{if(!prefs)return;prefs.mode=button.dataset.changesMode;render();save();if(prefs.mode==='pr')resetBranches();else loadLocalEligibility();}));
+   repo.addEventListener('change',()=>{prefs.repository=repo.value;prefs.branch=choices.find(c=>c.url===repo.value)?.default_branch||'';render();save();resetBranches();});
    branch.addEventListener('change',()=>{prefs.branch=branch.value.trim();render();save();});
    localBranch.addEventListener('change',()=>{prefs.local_branch=localBranch.value;loadLocalEligibility();save();});
    method.addEventListener('change',()=>{prefs.method=method.value;render();save();});
-   more.addEventListener('click',()=>loadBranches(false));
    primary.addEventListener('click',async()=>{
     if(primary.disabled||primary.getAttribute('aria-disabled')==='true'||!prefs)return;
     await pending;if(primary.disabled||primary.getAttribute('aria-disabled')==='true'||!prefs)return;
@@ -293,7 +422,7 @@ templ changesSplitActionScript() {
     fill(repo,choices.map(c=>({value:c.url,label:c.name})));
     if(prefs.repository&&!choices.some(c=>c.url===prefs.repository)){const option=document.createElement('option');option.value=prefs.repository;option.textContent=prefs.repository.replace(/^https:\/\//,'')+' · Unavailable';option.disabled=true;repo.append(option);}
     fill(localBranch,data.local_branches.map(name=>({value:name,label:name})));
-    showError(prefs.mode==='pr'?githubError:localError);retry.hidden=!githubError;settingsLoading=false;loadLocalEligibility();if(prefs.mode==='pr')loadBranches(true);
+    showError(prefs.mode==='pr'?githubError:localError);retry.hidden=!githubError;settingsLoading=false;loadLocalEligibility();if(prefs.mode==='pr')resetBranches();
    }catch(err){
     if(version!==loadVersion||!root.isConnected)return;
     delete root.dataset.revalidating;snapshots.delete(cacheKey);labels.delete(root.dataset.taskId);
@@ -307,13 +436,14 @@ templ changesSplitActionScript() {
     if(!next||!prefs||settingsLoading||linked||
        (next.mode==='pr'&&!choices.some(c=>c.url===next.repository))||
        (next.mode==='local'&&!Array.from(localBranch.options).some(o=>o.value===next.local_branch)))return load();
+    closeOptions();
     const previous=prefs;
     prefs={...prefs,mode:next.mode,method:next.method};
     if(next.mode==='local')prefs.local_branch=next.local_branch;
     else {prefs.repository=next.repository;prefs.branch=next.branch;}
     saveFailed=false;showError(prefs.mode==='pr'?githubError:localError);
     if(prefs.mode==='local'&&(previous.local_branch!==prefs.local_branch||previous.mode!=='local'))loadLocalEligibility();
-    else if(prefs.mode==='pr'&&(previous.repository!==prefs.repository||previous.mode!=='pr'))loadBranches(true);
+    else if(prefs.mode==='pr'&&(previous.repository!==prefs.repository||previous.mode!=='pr'))resetBranches();
     render();
    };
    retry.addEventListener('click',load);state.load=load;load();
