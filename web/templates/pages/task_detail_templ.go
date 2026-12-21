@@ -747,7 +747,7 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			if hasWorktree {
+			if hasWorktree || task.MergeStatus == models.MergeStatusMerged {
 				templ_7745c5c3_Err = WorktreeInfoPanel(task).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err

@@ -345,6 +345,22 @@ func TestTaskChangesWorktreeContent_FailedMergedStatusHidesLocalSection(t *testi
 	}
 }
 
+func TestWorktreeInfoPanel_KeepsMergedBadgeAfterCleanup(t *testing.T) {
+	for status, want := range map[models.MergeStatus]bool{models.MergeStatusMerged: true, models.MergeStatusPending: false} {
+		var buf bytes.Buffer
+		if err := WorktreeInfoPanel(&models.Task{ID: "task-1", MergeStatus: status}).Render(context.Background(), &buf); err != nil {
+			t.Fatal(err)
+		}
+		out := buf.String()
+		if strings.Contains(out, "data-worktree-badge") != want {
+			t.Errorf("status %q: badge shown = %t, want %t", status, !want, want)
+		}
+		if strings.Contains(out, "<button") {
+			t.Errorf("status %q: removed worktree still has actions", status)
+		}
+	}
+}
+
 func TestWorktreeInfoPanel_CopyAndStatusOnly(t *testing.T) {
 	task := &models.Task{
 		ID:                "task-1",
