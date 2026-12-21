@@ -758,6 +758,13 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
     });
     const request = () => writeSettings(endpoint, {body}, "Could not save model settings. Try again.");
     const job = change && scheduleTaskChange(change, endpoint, body);
+    // A control edit can follow a failed model switch or overlap its save.
+    // Carry the task choice forward without replaying a personal preference.
+    if (job && !job.model) {
+      const prior = s.failedSave ? s.failedJob : change.scope.saving.get(endpoint);
+      if (prior?.endpoint === endpoint && prior.key === job.key && !prior.model?.fromInspector)
+        job.model = prior.model;
+    }
     s.pending = job ? job.promise : s.pending.catch(() => {}).then(request);
     if (s.flushOnReady && change) flushTaskChanges(change.scope);
     s.flushOnReady = false;
