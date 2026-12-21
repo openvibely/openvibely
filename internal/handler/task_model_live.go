@@ -62,27 +62,29 @@ func (h *Handler) pushTaskCatalog(ctx context.Context, cmd liveCommand, changed 
 		defer stop()
 		updates = ch
 	}
-	// Aggregate pages can change destinations without loading a project page.
-	if project != "" {
-		owner, _ := remoteid.ServerOf(project)
-		if owner != server {
-			send(taskCatalogError(ctx, cmd))
-			return
-		}
-		p, err := h.projectSvc.GetByID(ctx, project)
-		if err != nil || p == nil {
-			send(taskCatalogError(ctx, cmd))
-			return
-		}
-		defaultID = ""
-		if p.DefaultAgentConfigID != nil {
-			defaultID = *p.DefaultAgentConfigID
-		}
+	owner, _ := remoteid.ServerOf(project)
+	taskOwner, _ := remoteid.ServerOf(cmd.TaskID)
+	if (project != "" && owner != server) || (cmd.TaskID != "" && (project == "" || taskOwner != server)) {
+		send(taskCatalogError(ctx, cmd))
+		return
 	}
 	var agents []models.LLMConfig
 	full := true
 	for {
 		if full {
+			// A subscription can outlive the project's default selection.
+			if project != "" {
+				if cmd.TaskID != "" && server == "" && h.requireActionProject(ctx, project, authz.View) != nil {
+					send(taskCatalogError(ctx, cmd))
+					return
+				}
+				p, err := h.projectSvc.GetByID(ctx, project)
+				if err != nil || p == nil {
+					send(taskCatalogError(ctx, cmd))
+					return
+				}
+				defaultID = optionalString(p.DefaultAgentConfigID)
+			}
 			next, err := h.llmConfigRepo.ListPickerOptions(ctx)
 			for _, id := range []string{current, defaultID, cmd.FollowUpIDs[0], cmd.FollowUpIDs[1]} {
 				if id == "" || id == "default" || id == "auto" {
@@ -108,6 +110,20 @@ func (h *Handler) pushTaskCatalog(ctx context.Context, cmd liveCommand, changed 
 			}
 			data["html"] = html.String()
 			data["current_id"] = current
+			if cmd.TaskID != "" {
+				var controls conversationModelResult
+				if id := taskThreadDefaultID(agents, defaultID); id != "" {
+					var err error
+					controls, err = actConversationModel(h, ctx, conversationModelArgs{
+						ProjectID: project, TaskID: cmd.TaskID, Request: conversationModelRequest{AgentID: id},
+					})
+					if err != nil {
+						send(taskCatalogError(ctx, cmd))
+						return
+					}
+				}
+				data["inherited"] = controls
+			}
 		}
 		// Keep provider discovery and rendering outside the save critical section.
 		order.Lock()
