@@ -46,7 +46,10 @@ func TestBrowserFunctional_ChangesSplitActionPreferencesAndOneClick(t *testing.T
 		b.waitFor("settings open", `String(document.querySelector('#changes-split-settings').matches(':popover-open'))`, "true")
 		b.click(`[data-changes-mode="local"]`)
 		b.waitFor("local default saved", `String(document.querySelector('[data-changes-primary]').textContent==='Merge'&&!document.querySelector('[data-changes-primary]').matches(':disabled,[aria-disabled="true"]'))`, "true")
-		b.evaluate(`(()=>{const branch=document.querySelector('[data-changes-local-branch]');branch.value='develop';branch.dispatchEvent(new Event('change',{bubbles:true}));const method=document.querySelector('[data-changes-method]');method.value='squash';method.dispatchEvent(new Event('change',{bubbles:true}));return 'ok';})()`)
+		b.click(`#changes-local-branch`)
+		b.click(`.ov-changes-options button[value="develop"]`)
+		b.click(`#changes-merge-method`)
+		b.click(`.ov-changes-options button[value="squash"]`)
 		b.waitFor("squash preference saved", `String(document.querySelector('[data-changes-primary]').textContent==='Squash merge'&&!document.querySelector('[data-changes-primary]').matches(':disabled,[aria-disabled="true"]'))`, "true")
 		b.clickMenuBackdrop(`[data-changes-settings-toggle]`)
 		b.click(`[data-changes-primary]`)
@@ -167,12 +170,20 @@ func TestBrowserFunctional_ChangesSplitActionBranchDropdown(t *testing.T) {
 	server := worktreeActionsFixture(t, "", nil)
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL+"/", "changes-branch-dropdown", func(b *composerFocusCDP) {
-		b.waitFor("branches loaded", `(()=>{const el=document.querySelector('[data-changes-branch]');return String(el?.tagName==='SELECT'&&el.value==='main'&&Array.from(el.options).map(o=>o.value).join(',')==='main,develop');})()`, "true")
+		b.waitFor("selected branch only", `String(document.querySelector('[data-changes-branch]')?.options.length===1)`, "true")
 		b.click(`[data-changes-settings-toggle]`)
-		b.evaluate(`(()=>{const el=document.querySelector('[data-changes-branch]');el.value='develop';el.dispatchEvent(new Event('change',{bubbles:true}));return 'ok';})()`)
+		b.click(`#changes-target-repo`)
+		b.waitFor("repository choices", `String(document.querySelectorAll('.ov-changes-options:popover-open [data-options] button').length)`, "2")
+		b.click(`.ov-changes-options button[aria-pressed="true"]`)
+		b.click(`#changes-target-branch`)
+		b.waitFor("branch menu matches trigger", `String(document.querySelector('.ov-changes-options:popover-open button[value="develop"]')!=null&&document.querySelector('.ov-changes-options').offsetWidth===document.querySelector('#changes-target-branch').offsetWidth)`, "true")
+		b.click(`.ov-changes-options button[value="develop"]`)
 		b.waitFor("selection saved", `String(document.querySelector('[data-changes-primary]').getAttribute('aria-disabled')==='false'&&document.querySelector('[data-changes-branch]').value==='develop')`, "true")
 		b.evaluate(`window.oldSplit=document.querySelector('[data-changes-split]');htmx.ajax('GET','/tasks/layer-task/changes',{target:'#changes-content',swap:'innerHTML'});'ok'`)
-		b.waitFor("saved selection and full list restored", `(()=>{const el=document.querySelector('[data-changes-branch]');return String(document.querySelector('[data-changes-split]')!==window.oldSplit&&el?.value==='develop'&&el.options.length===2&&Array.from(el.options).some(o=>o.value==='main'));})()`, "true")
+		b.waitFor("saved selection restored", `String(document.querySelector('[data-changes-split]')!==window.oldSplit&&document.querySelector('#changes-target-branch')?.textContent==='develop')`, "true")
+		b.click(`[data-changes-settings-toggle]`)
+		b.click(`#changes-target-branch`)
+		b.waitFor("full list restored", `String(document.querySelector('[data-changes-branch]').options.length===2&&!!document.querySelector('.ov-changes-options button[value="main"]'))`, "true")
 	})
 }
 
@@ -512,10 +523,36 @@ func TestBrowserFunctional_ChangesSplitActionBackgroundValidation(t *testing.T) 
 		b.evaluateAwait(`new Promise(resolve=>setTimeout(()=>resolve('settled'),350))`)
 		b.waitFor("same resting appearance", `gitStyle()===resting?'true':gitStyle()+' vs '+resting`, "true")
 		b.evaluate(`releaseGit();'ok'`)
-		b.waitFor("revalidated", `String(!gitButton().disabled && gitCalls.includes('git_local') && gitCalls.includes('git_branches'))`, "true")
+		b.waitFor("revalidated", `String(!gitButton().disabled && gitCalls.includes('git_local') && !gitCalls.includes('git_branches'))`, "true")
 		b.evaluate(`gitCalls.length=0;window.dispatchEvent(new CustomEvent('git-action-changed',{detail:{task_id:'layer-task'}}));'ok'`)
 		b.waitFor("other window save refreshes", `String(gitCalls.includes('git_settings')&&!gitButton().disabled)`, "true")
 		b.evaluate(`gitCalls.length=0;window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
 		b.waitFor("reconnect only reads", `String(gitCalls.includes('git_settings')&&!gitCalls.includes('git_save')&&!gitButton().disabled)`, "true")
+	})
+}
+
+func TestBrowserFunctional_ChangesSplitActionBranchPaging(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := worktreeActionsFixture(t, "", nil)
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/", "changes-branch-pages", func(b *composerFocusCDP) {
+		b.waitFor("ready", `String(document.querySelector('#changes-target-branch')?.textContent==='main')`, "true")
+		b.evaluate(`window.pages=[];window.openVibelyJSON=async(mode,path,opts)=>{
+		 if(mode!=='git_branches')return fetch(path,opts);
+		 const page=Number(new URL(path,location.href).searchParams.get('page'));pages.push(page);
+		 if(page===3&&pages.length===3)return new Response('{}',{status:503});
+		 return Response.json({branches:page===3?['release-final']:Array.from({length:100},(_,i)=>'feature-'+page+'-'+i),has_more:page<3});
+		};'ok'`)
+		b.click(`[data-changes-settings-toggle]`)
+		b.click(`#changes-target-branch`)
+		b.waitFor("first page", `String(document.querySelectorAll('.ov-changes-options [data-options] button').length)`, "101")
+		b.evaluate(`const results=document.querySelector('.ov-changes-options [data-options]');results.scrollTop=results.scrollHeight;'ok'`)
+		b.waitFor("next page on scroll", `String(results.childElementCount)`, "201")
+		b.evaluate(`const search=document.querySelector('.ov-changes-options input');search.value='FINAL';search.dispatchEvent(new Event('input'));'ok'`)
+		b.waitFor("retry on failed search page", `String(!document.querySelector('[data-branch-retry]').hidden)`, "true")
+		b.click(`[data-branch-retry]`)
+		b.waitFor("match on later page", `JSON.stringify([results.textContent,pages])`, `["release-final",[1,2,3,3]]`)
+		b.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));'ok'`)
+		b.waitFor("only nested menu dismissed", `String(document.activeElement.id==='changes-target-branch'&&document.querySelector('#changes-split-settings').matches(':popover-open'))`, "true")
 	})
 }
