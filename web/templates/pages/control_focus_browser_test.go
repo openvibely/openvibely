@@ -40,7 +40,7 @@ func TestBrowserFunctional_NeutralControlFocus(t *testing.T) {
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Tab", "code": "Tab"}, nil)
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "Tab", "code": "Tab"}, nil)
 		for _, theme := range []string{"dark", "light"} {
-			b.evaluate(`document.documentElement.setAttribute('data-theme','` + theme + `');'ready'`)
+			b.evaluate(`window.applyOpenVibelyTheme('openvibely-` + theme + `', false);'ready'`)
 			b.waitFor("actions retain colors with neutral focus in "+theme, `(function(){
  const reference=document.createElement('span');reference.style.outline='1px solid oklch(var(--bc) / .5)';document.body.append(reference);
  const neutral=getComputedStyle(reference).outlineColor;reference.remove();

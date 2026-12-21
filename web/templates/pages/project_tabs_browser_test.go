@@ -171,7 +171,9 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 				if got := browser.evaluate(`String(document.querySelector('.drawer-content').getBoundingClientRect().bottom <= innerHeight + 1)`); got != "true" {
 					t.Fatal("shared page shell extends below viewport", got)
 				}
-				browser.evaluate(`window.originalDividerTabStyle=document.documentElement.getAttribute('data-tab-style'); 'ready'`)
+				// These geometry and focus checks target the Classic frame and native dark theme.
+				browser.evaluate(`window.applyOpenVibelyTheme('openvibely-dark', false); 'ready'`)
+				browser.evaluate(`window.openVibelyDisplay.set('chrome','current'); window.originalDividerTabStyle=document.documentElement.getAttribute('data-tab-style'); 'ready'`)
 				for _, style := range []string{"detached", "attached"} {
 					browser.evaluate(`document.documentElement.setAttribute('data-tab-style','` + style + `'); 'ready'`)
 					var divider struct{ X, Y, Gap float64 }

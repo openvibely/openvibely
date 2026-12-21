@@ -63,7 +63,7 @@ func TestBrowserFunctional_PermissionErrorsPreserveForms(t *testing.T) {
 				if static.ServeAsset(w, r) {
 					return
 				}
-				fmt.Fprintf(w, `<!doctype html><html><body><script>window.permissionToasts=[];window.showToast=(message,status)=>permissionToasts.push({message,status});window.htmx={process(){}};</script><script src="%s"></script><main id="main-content">%s</main></body></html>`, static.URL("permission-errors.js"), page.String())
+				fmt.Fprintf(w, `<!doctype html><html><body><script>window.permissionToasts=[];window.showToast=(message,status)=>permissionToasts.push({message,status});window.htmx={process(){}};</script><script src="%s"></script><script src="%s"></script><main id="main-content">%s</main></body></html>`, static.URL("permission-errors.js"), static.URL("code-copy.js"), page.String())
 			}))
 			defer server.Close()
 			runComposerFocusCDP(t, chrome, server.URL, "permission-"+tc.name, func(browser *composerFocusCDP) {
