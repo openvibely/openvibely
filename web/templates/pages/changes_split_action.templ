@@ -292,7 +292,7 @@ templ changesSplitActionScript() {
     const exact=window.ovMenuController.exactOption(list.children,search.value.trim());
     if(!exact)return;
     exact.setAttribute('data-active','');
-    if(exact.value!==previous)exact.scrollIntoView({block:'nearest'});
+    if(exact.value!==previous)window.openVibelyScrollIntoPanel(exact,{container:list});
    }
    search.addEventListener('focus',()=>highlightExact());
    function renderOptions(added=null){
@@ -330,7 +330,7 @@ templ changesSplitActionScript() {
      if(nativePopover)options.showPopover();
      list.scrollTop=0;renderOptions();
      const selected=list.querySelector('[aria-pressed="true"]:enabled');
-     selected?.scrollIntoView({block:'nearest'});
+     window.openVibelyScrollIntoPanel(selected,{container:list});
      (search.parentElement.hidden?selected||list.querySelector(':enabled'):search)?.focus({preventScroll:true});
     });
    }
