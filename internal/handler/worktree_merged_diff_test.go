@@ -1500,3 +1500,56 @@ func TestHandler_FinalDiffValidityAcrossReruns(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskMergeStateAfterFastForwardAndTargetRebase(t *testing.T) {
+	h, _, _, db := setupTestHandlerWithStores(t)
+	defer db.Close()
+	ctx := context.Background()
+	repo := createHandlerTestGitRepo(t)
+	target := gitCurrentBranch(t, repo)
+	project := &models.Project{Name: "Rebased target", RepoPath: repo}
+	if err := db.Projects.Create(ctx, project); err != nil {
+		t.Fatal(err)
+	}
+	branch := "task/webhooks"
+	worktree := filepath.Join(t.TempDir(), "task")
+	runGit(t, repo, "worktree", "add", "-b", branch, worktree)
+	commit := func(dir, name string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(name+"\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		runGit(t, dir, "add", name)
+		runGit(t, dir, "commit", "-m", name)
+	}
+	runGit(t, repo, "checkout", "-b", "upstream-changes")
+	commit(repo, "upstream.txt")
+	runGit(t, repo, "checkout", target)
+	commit(worktree, "webhooks.txt")
+	runGit(t, repo, "merge", "--ff-only", branch)
+	runGit(t, repo, "rebase", "upstream-changes")
+	task := &models.Task{ProjectID: project.ID, Title: "Webhooks", Status: models.StatusCompleted, Category: models.CategoryCompleted,
+		WorktreePath: worktree, WorktreeBranch: branch, MergeTargetBranch: target, MergeStatus: models.MergeStatusMerged}
+	if err := db.Tasks.Create(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	state := h.resolveTaskMergeActionStateForProject(ctx, task, project)
+	if task.MergeStatus != models.MergeStatusMerged || state.RebaseAvailable {
+		t.Fatal("target rebase reopened an already merged task")
+	}
+	pending := *task
+	pending.MergeStatus = models.MergeStatusPending
+	if !taskBranchAlreadyMergedForProject(ctx, &pending, project) {
+		t.Fatal("expected previous fast-forward to be recognized for stale pending task")
+	}
+	// A different tip with the same patch has no recorded fast-forward.
+	runGit(t, worktree, "commit", "--amend", "-m", "independent patch")
+	if taskBranchAlreadyMergedForProject(ctx, &pending, project) {
+		t.Fatal("patch equivalence alone should not hide pending merge actions")
+	}
+	commit(worktree, "followup.txt")
+	state = h.resolveTaskMergeActionStateForProject(ctx, task, project)
+	if task.MergeStatus != models.MergeStatusPending || state.BranchAlreadyMerged {
+		t.Fatal("new task commit should restore merge actions")
+	}
+}
