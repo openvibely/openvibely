@@ -658,6 +658,48 @@ func TestTaskMoveRejectsInvalidSourceCheckout(t *testing.T) {
 	}
 }
 
+func TestTaskMoveRejectsSourceBranchMismatch(t *testing.T) {
+	h, _ := setupHubHandler(t)
+	ctx := t.Context()
+	source, _ := moveTestRepo(t)
+	project := createProject(t, h, "Source branch validation")
+	project.RepoPath, project.RepoURL = source, "https://github.com/acme/task-move.git"
+	require.NoError(t, h.projectSvc.Update(ctx, project))
+	for _, tc := range []struct{ name, branch, checkout, want string }{
+		{"wrong branch", "task/review", "other", `Switch the source task worktree back to "task/review"`},
+		{"missing branch record", "", "unrecorded", "No source branch is recorded"},
+		{"detached HEAD", "task/review", "", `Switch the source task worktree back to "task/review"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(source, ".worktrees", tc.name)
+			if tc.checkout == "" {
+				moveTestGit(t, source, "worktree", "add", "--detach", path, "HEAD")
+			} else {
+				moveTestGit(t, source, "worktree", "add", "-b", tc.checkout, path, "HEAD")
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(path, "file.txt"), []byte("unsaved edit"), 0600))
+			before := moveTestGit(t, path, "status", "--porcelain", "--branch")
+			task := createTask(t, h, project.ID, tc.name, func(task *models.Task) {
+				task.Status = models.StatusCompleted
+				task.Category = models.CategoryCompleted
+				task.WorktreePath, task.WorktreeBranch = path, tc.branch
+			})
+			_, grant, release, err := h.reserveMove(ctx, task.ID, false)
+			require.NoError(t, err)
+			defer release()
+			_, err = actPrepareTaskMove(h, ctx, taskMoveArgs{TaskID: task.ID, Lease: grant.LeaseID, Destination: "remote"})
+			require.ErrorContains(t, err, tc.want)
+			move, err := h.taskRepo.GetTaskMove(ctx, task.ID)
+			require.NoError(t, err)
+			require.Nil(t, move)
+			require.Equal(t, before, moveTestGit(t, path, "status", "--porcelain", "--branch"))
+			data, err := os.ReadFile(filepath.Join(path, "file.txt"))
+			require.NoError(t, err)
+			require.Equal(t, "unsaved edit", string(data))
+		})
+	}
+}
+
 func TestTaskMoveGitRoundTripRemovesDeletedUntrackedFiles(t *testing.T) {
 	source, target := moveTestRepo(t)
 	ctx := context.Background()
