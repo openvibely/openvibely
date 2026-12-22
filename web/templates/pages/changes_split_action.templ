@@ -272,8 +272,10 @@ templ changesSplitActionScript() {
     if(!active)return;
     const r=active.previousElementSibling.getBoundingClientRect();
     const below=innerHeight-r.bottom-12,above=r.top-12;
-    const up=below<300&&above>below;
     options.style.width=r.width+'px';
+    // Prefer a scrollable dropdown with room for search and a few rows.
+    const minimum=search.parentElement.hidden?Math.min(140,list.scrollHeight+2):140;
+    const up=below<minimum&&above>below;
     options.style.left=r.left+'px';
     options.style.maxHeight=Math.min(300,up?above:below)+'px';
     options.style.top=up?'auto':r.bottom+4+'px';
