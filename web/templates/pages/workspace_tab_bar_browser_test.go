@@ -48,6 +48,10 @@ func TestBrowserFunctional_WorkspaceTabProjectClose(t *testing.T) {
 	}
 }
 
+func TestBrowserFunctional_WorkspaceTabParkedInspector(t *testing.T) {
+	runWorkspaceTabBar(t, "parked-inspector")
+}
+
 func TestBrowserFunctional_WorkspaceTabSingleSidebar(t *testing.T) {
 	runWorkspaceTabBar(t, "single-sidebar")
 }
@@ -390,11 +394,11 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	releaseChanges := make(chan struct{})
 	thirdStarted, thirdCanceled := make(chan struct{}), make(chan struct{})
 	tasks := []models.Task{{ID: "left", ProjectID: "p1", Title: "Left conversation", Status: models.StatusCompleted, Category: models.CategoryActive}, {ID: "right", ProjectID: "p2", Title: "Right conversation", Status: models.StatusCompleted, Category: models.CategoryActive}, {ID: "third", ProjectID: "p2", Title: "Third conversation", Status: models.StatusCompleted, Category: models.CategoryActive}}
-	if deletedSide == "evicted-pane" || deletedSide == "project-visit" {
+	if deletedSide == "parked-inspector" || deletedSide == "evicted-pane" || deletedSide == "project-visit" {
 		tasks[0].Prompt = "An earlier prompt"
 		tasks[2].ProjectID = "p1"
 	}
-	if deletedSide == "single-sidebar" || deletedSide == "project-visit" || deletedSide == "evicted-pane" {
+	if deletedSide == "parked-inspector" || deletedSide == "single-sidebar" || deletedSide == "project-visit" || deletedSide == "evicted-pane" {
 		saved = `{"version":1,"selected":"project:p1","tabs":[{"id":"project:p1","kind":"project","project_id":"p1"},{"id":"project:p2","kind":"project","project_id":"p2"},{"id":"task:left","kind":"task","tasks":[{"task_id":"left","project_id":"p1"}]},{"id":"task:right","kind":"task","tasks":[{"task_id":"right","project_id":"p2"}]}]}`
 	}
 	if deletedSide == "split-sidebar" {
@@ -759,6 +763,31 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	runComposerFocusCDP(t, chrome, server.URL+startURL, "workspace-tab-bar", func(b *composerFocusCDP) {
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1800, "height": 1000, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.waitFor("sidebar and typed strip ready", `String(!!window.openVibelyTaskTabs && document.querySelectorAll('[data-task-list-row]').length===3)`, "true")
+		if deletedSide == "parked-inspector" {
+			const thirdOpen = `String(!!document.querySelector('[data-task-pane-slot=third] [data-side-panel]')?.offsetWidth)`
+			b.click(`[data-task-list-row=third]`)
+			b.waitFor("sidebar task ready", `String(!!document.querySelector('[data-task-pane-slot=third] [data-side-panel-root]'))`, "true")
+			b.click(`[data-task-pane-slot=third] [id^=task-details-opener]`)
+			b.waitFor("sidebar details open", thirdOpen, "true")
+			b.evaluateAwait(`window.openVibelyNavigate('/tasks?project_id=p1').then(()=>'done')`)
+			b.waitFor("task list", `String(!!document.querySelector('[data-project-page]'))`, "true")
+			b.click(`[data-task-list-row=left]`)
+			b.waitFor("pinned task ready", `String(!!document.querySelector('[data-task-pane-slot=left] [data-side-panel-root]'))`, "true")
+			// Allow resize observers on the parked task to run after each layout change.
+			padding := func() string {
+				return b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(getComputedStyle(document.querySelector('[data-task-pane-group]')).paddingRight))))`)
+			}
+			require.Equal(t, "0px", padding())
+			const toggle = `[data-task-pane-slot=left] [id^=task-details-opener]`
+			b.click(toggle)
+			require.NotEqual(t, "0px", padding())
+			b.click(toggle)
+			require.Equal(t, "0px", padding())
+			b.click(`[data-task-list-row=third]`)
+			b.waitFor("sidebar details restored", thirdOpen, "true")
+			require.NotEqual(t, "0px", padding())
+			return
+		}
 		if deletedSide == "sidebar-edit" {
 			b.click(`[data-task-list-row=third]`)
 			b.waitFor("third task", `location.pathname`, "/tasks/third")
