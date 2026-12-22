@@ -123,7 +123,9 @@ func TestBaseIncludesBuiltInThemeSystem(t *testing.T) {
 		`[data-ov-theme-layer="custom"] .btn-error{--ov-btn-bg:var(--ov-error);--ov-btn-fg:var(--ov-error-foreground);`,
 		`[data-ov-theme-layer="custom"] .btn:not(.btn-link):not(.btn-ghost):not(.btn-outline),`,
 		`background:var(--ov-btn-bg,var(--ov-surface-raised))!important;`,
-		`background:var(--ov-btn-hover-bg,var(--ov-hover-bg))!important;`,
+		`--ov-filled-hover-bg:color-mix(in srgb,var(--ov-btn-hover-bg,var(--ov-hover-bg)) 90%,black);`,
+		`background:var(--ov-filled-hover-bg)!important;`,
+		`border-color:var(--ov-btn-hover-border,var(--ov-filled-hover-bg))!important;`,
 		`[data-ov-theme-layer="custom"] .btn-outline:hover:not(:disabled):not(.btn-disabled){background:var(--ov-btn-hover-bg,var(--ov-button-hover-bg))!important;`,
 	} {
 		if !strings.Contains(html, fragment) {
