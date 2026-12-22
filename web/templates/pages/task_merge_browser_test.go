@@ -787,7 +787,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					b.evaluate(`window.taskWorkspace.openPanel('details');'ok'`)
 					const ff = `document.querySelector('#composer-changes-action [data-changes-primary]')`
 					for _, status := range []string{"409", "204"} {
-						b.waitFor("composer merge available", `String(!!document.querySelector('#composer-changes-action [data-changes-primary]:enabled'))`, "true")
+						b.waitFor("composer merge available", `String(!!document.querySelector('#composer-changes-action [data-changes-primary]:enabled[aria-disabled="false"]'))`, "true")
 						b.evaluate(ff + `.click();'ok'`)
 
 						if status == "409" {
