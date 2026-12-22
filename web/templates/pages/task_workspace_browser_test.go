@@ -1606,6 +1606,27 @@ func composerNavigationServer(t *testing.T, merged, failAction *atomic.Bool) *ht
 	}))
 }
 
+func TestBrowserFunctional_ComposerActionDropdowns(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	var merged, failAction atomic.Bool
+	server := composerNavigationServer(t, &merged, &failAction)
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/tasks/ready", "composer-action-dropdowns", func(b *composerFocusCDP) {
+		const toggle = "#composer-changes-action [data-changes-settings-toggle]"
+		b.waitFor("settings ready", `String(!!document.querySelector('`+toggle+`:enabled'))`, "true")
+		b.click(toggle)
+		const openMenus = `JSON.stringify(Array.from(document.querySelectorAll('#composer-changes-split-settings:popover-open, #composer-changes-split-settings [data-changes-picker][aria-expanded="true"]'), el=>el.id))`
+		b.click("#composer-changes-target-branch")
+		// A background response with no content leaves the composer in place.
+		b.evaluateAwait(`htmx.ajax('GET','/tasks/ready/no-content',{target:'#thread-content'}).then(()=>'done')`)
+		b.waitFor("branch picker stays open", openMenus, `["composer-changes-split-settings","composer-changes-target-branch"]`)
+		b.click("#composer-changes-target-repo")
+		b.waitFor("switching fields keeps settings open", openMenus, `["composer-changes-split-settings","composer-changes-target-repo"]`)
+		b.click("#composer-changes-target-repo")
+		b.waitFor("only repository picker closes", openMenus, `["composer-changes-split-settings"]`)
+	})
+}
+
 func TestBrowserFunctional_ComposerActionTaskNavigation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	var merged, failAction atomic.Bool
