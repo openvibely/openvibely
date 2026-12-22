@@ -2612,6 +2612,9 @@ func runChannelModifySchedule(ctx context.Context, opts channelUtilityActionHand
 		case actionErr != nil && actionErr.Kind == ScheduleActionReferenceError:
 			return fmt.Sprintf("Could not find schedule: %v", err)
 		case actionErr != nil && actionErr.Kind == ScheduleActionTimeError:
+			if actionErr.Value == "" {
+				return err.Error()
+			}
 			return fmt.Sprintf("Invalid time %q.", req.Time)
 		case actionErr != nil && actionErr.Kind == ScheduleActionRepeatError:
 			return fmt.Sprintf("Unknown repeat type %q.", req.Repeat)

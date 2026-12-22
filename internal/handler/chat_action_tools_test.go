@@ -1457,6 +1457,33 @@ func TestScheduleTaskRuntimeToolExecutesTypedRequest(t *testing.T) {
 	}
 }
 
+func TestChatModifyScheduleOneTimeTimezone(t *testing.T) {
+	h, _, _, _ := setupTestHandlerWithStores(t)
+	ctx := context.Background()
+	project := createProject(t, h, "Timezone edits")
+	task := createTask(t, h, project.ID, "One-time task")
+	runAt := time.Now().UTC().Add(time.Hour).Truncate(time.Minute)
+	schedule := &models.Schedule{TaskID: task.ID, Timezone: "UTC", RunAt: runAt, RepeatType: models.RepeatOnce, RepeatInterval: 1, Enabled: true}
+	require.NoError(t, h.scheduleRepo.Create(ctx, schedule))
+	modify := func(zone string) string {
+		return h.executeChatModifyScheduleRequests(ctx, project.ID, []service.ModifyScheduleRequest{{ScheduleID: schedule.ID, Timezone: zone}})
+	}
+	// The same date and clock time in Tokyo is already eight hours overdue.
+	require.Contains(t, modify("Asia/Tokyo"), "Run at must be in the future.")
+	stored, err := h.scheduleRepo.GetByID(ctx, schedule.ID)
+	require.NoError(t, err)
+	require.Equal(t, "UTC", stored.Timezone)
+	require.True(t, stored.RunAt.Equal(runAt))
+	require.True(t, stored.NextRun.Equal(runAt))
+
+	require.Contains(t, modify("Pacific/Honolulu"), "Updated schedule")
+	stored, err = h.scheduleRepo.GetByID(ctx, schedule.ID)
+	require.NoError(t, err)
+	require.Equal(t, "Pacific/Honolulu", stored.Timezone)
+	require.True(t, stored.RunAt.Equal(runAt.Add(10*time.Hour)))
+	require.True(t, stored.NextRun.Equal(stored.RunAt))
+}
+
 func TestExecuteChatScheduleRequestsWeeklyLabels(t *testing.T) {
 	for _, tc := range []struct {
 		interval int

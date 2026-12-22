@@ -3681,6 +3681,9 @@ func (h *Handler) executeChatModifyScheduleRequests(ctx context.Context, project
 				applog.Infof("[handler] executeChatModifyScheduleRequests error resolving schedule: %v", err)
 				return fmt.Sprintf("- Could not find schedule: %v", err)
 			case actionErr != nil && actionErr.Kind == service.ScheduleActionTimeError:
+				if actionErr.Value == "" {
+					return fmt.Sprintf("- %s", err)
+				}
 				applog.Infof("[handler] executeChatModifyScheduleRequests invalid time: %s", req.Time)
 				return fmt.Sprintf("- Invalid time %q for schedule on task \"%s\" (expected HH:MM, 00:00-23:59)", req.Time, title)
 			case actionErr != nil && actionErr.Kind == service.ScheduleActionRepeatError:
