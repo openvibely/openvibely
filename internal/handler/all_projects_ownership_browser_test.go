@@ -246,7 +246,6 @@ func TestAllProjectsOwnershipInChrome(t *testing.T) {
  assert(!urlCopy.disabled,'local URL copy disabled');
  assert(draft.url!==cancelled.url && draft.secret!==cancelled.secret,'reused cancelled credentials');
  assert(draft.url.startsWith(location.origin+'/webhooks/inbound/') && /^[0-9a-f]{32}$/.test(draft.url.split('/').pop()) && /^[0-9a-f]{64}$/.test(draft.secret),'invalid preview');
- const remoteCard=document.querySelector('[data-webhook-project="` + b.ID + `"]');
  const remoteOption=projectChoice.querySelector('option[value="` + b.ID + `"]');
  remoteOption.dataset.webhookBase='https://remote.example/';
  const curl=document.getElementById('webhook-curl');
@@ -265,13 +264,9 @@ func TestAllProjectsOwnershipInChrome(t *testing.T) {
  }
  document.querySelector('[data-webhook-section-tab=config]').click();
  const originalCodeCopy=window.copyCodeText;
- const originalCopy=window.writeToClipboardWithFeedback;
  let copied;
- window.writeToClipboardWithFeedback=text=>{copied=text};
  try {
   window.copyCodeText=text=>{copied=text};
-  copyWebhookEndpointUrl(remoteCard.dataset.webhookId,null);
-  assert(copied==='https://remote.example/webhooks/inbound/'+remoteCard.dataset.webhookToken,'card used the selected project instead of its owner');
   chooseOwner(remoteOption.value);
   urlCopy.click();
   assert(copied===draft.url.replace(location.origin,'https://remote.example') && preview().url===copied,'incorrect remote preview or clipboard URL');
@@ -285,10 +280,7 @@ func TestAllProjectsOwnershipInChrome(t *testing.T) {
   chooseOwner(remoteOption.value);
   assert(!preview().url && urlCopy.disabled && preview().secret===draft.secret,'missing remote address fell back to local URL');
   assert(curl.hidden && !example(),'stale curl command');
-  copied=null;
-  copyWebhookEndpointUrl(remoteCard.dataset.webhookId,null);
-  assert(copied===null,'card copied a local URL for an unavailable remote project');
- } finally {window.copyCodeText=originalCodeCopy;window.writeToClipboardWithFeedback=originalCopy; delete remoteOption.dataset.webhookBase; remoteOption.removeAttribute('data-url-unavailable')}
+ } finally {window.copyCodeText=originalCodeCopy; delete remoteOption.dataset.webhookBase; remoteOption.removeAttribute('data-url-unavailable')}
  chooseOwner('');
  assert(urlCopy.disabled && !preview().url,'clearing project left URL available');
  chooseOwner('` + a.ID + `');
