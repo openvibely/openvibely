@@ -1347,3 +1347,72 @@ func TestInspectorModelRollbackAfterReopenInChrome(t *testing.T) {
 	require.NotEmpty(t, executions)
 	require.Equal(t, a.ID, executions[len(executions)-1].AgentConfigID)
 }
+
+func TestInheritedTaskModelInChrome(t *testing.T) {
+	for _, scope := range []string{"global", "project"} {
+		t.Run(scope, func(t *testing.T) {
+			h, e, r := setupTestHandler(t)
+			e.GET("/events/ws", h.LiveWebSocket)
+			a := createAgent(t, r, func(m *models.LLMConfig) {
+				m.Provider = models.ProviderOpenAI
+				m.Model = "gpt-6.1-sol"
+				m.IsDefault = true
+			})
+			p := createProject(t, h, "Inherited")
+			if scope == "project" {
+				a = createAgent(t, r, func(m *models.LLMConfig) {
+					m.Provider = models.ProviderOpenAI
+					m.Model = "gpt-6.2-sol"
+					m.Name = "Project model"
+					m.IsDefault = false
+				})
+				p.DefaultAgentConfigID = &a.ID
+				require.NoError(t, h.projectRepo.Update(t.Context(), p))
+			}
+			task := createTask(t, h, p.ID, "Use project default", func(tk *models.Task) { tk.Status = models.StatusCompleted })
+			require.NoError(t, h.taskRepo.UpdateAgentID(t.Context(), task.ID, models.TaskModelDefault))
+			effort, tier := "high", "priority"
+			require.NoError(t, h.taskRepo.SetModelOverrides(t.Context(), task.ID, *a, &effort, &tier))
+			runTaskModelScenario(t, e, "/tasks/"+task.ID+"?project_id="+p.ID, `
+ const b=document.getElementById('task-thread-form-agent-select'), id='`+a.ID+`';
+ await wait(()=>b?._ovModelState && !b.disabled && !b.closest('.htmx-settling'));
+ const label=()=>b.querySelector('.chat-custom-select-label').textContent;
+ const expected=b.parentElement.querySelector('li[data-value="'+id+'"]').dataset.pickerDisplayName;
+ const check=()=>{
+  const f=new FormData(b.form);
+  assert(label()===expected && f.get('agent_id')===id && b.dataset.savedAgent==='default','inherited model '+label()+' '+f.get('agent_id'));
+  assert(f.get('reasoning_effort')==='high' && f.get('service_tier')==='priority','missing task controls');
+  assert(!b.form.dataset.modelCatalogPending && !b._ovModelState.catalogError,'Send blocked');
+ };
+ check();
+ window.ovModelPicker.applyTaskModel(b,'default','Default','high','priority');
+ check();
+ const watch=window.watchTaskCatalog;let release;
+ window.watchTaskCatalog=async(...args)=>{await new Promise(resolve=>release=resolve);return watch(...args)};
+ document.dispatchEvent(new CustomEvent('openvibely:workspace-restored'));
+ await wait(()=>!!release);
+ assert(label()===expected,'label changed during refresh');release();await wait(()=>!b.disabled);check();
+ window.watchTaskCatalog=watch;
+ const failSave='`+scope+`'==='global';
+ if(failSave) window.saveTaskModel=async()=>{throw Error('test failed control save')};
+ b.click();document.querySelector('.ov-mp-fast-toggle').click();window.ovModelPicker.close();
+ await b._ovModelState.pending.catch(()=>{});
+ assert(!!b._ovModelState.failedSave===failSave,'unexpected autosave result');
+ assert(b.dataset.savedAgent==='default' && b.form.elements.service_tier.value==='default','Fast mode pinned the inherited model');
+ const input=document.getElementById('task-message-input');input.value='Follow up';input.dispatchEvent(new Event('input',{bubbles:true}));
+ let status;b.form.addEventListener('htmx:afterRequest',ev=>{if(ev.detail.elt===b.form)status=ev.detail.xhr.status});
+ b.form.requestSubmit();await wait(()=>status!==undefined);assert(status===200,'send '+status);`)
+			saved, err := h.taskRepo.GetByID(t.Context(), task.ID)
+			require.NoError(t, err)
+			require.Nil(t, saved.AgentID)
+			require.Equal(t, models.TaskModelDefault, saved.ModelSelection)
+			controls, err := h.taskRepo.TaskModelSettings(t.Context(), task.ID, a.ID)
+			require.NoError(t, err)
+			require.Equal(t, "default", controls.ServiceTier)
+			runs, err := h.execRepo.ListByTaskChronological(t.Context(), task.ID)
+			require.NoError(t, err)
+			require.NotEmpty(t, runs)
+			require.Equal(t, a.ID, runs[len(runs)-1].AgentConfigID)
+		})
+	}
+}

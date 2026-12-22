@@ -183,6 +183,7 @@
         defaultEffort: li.dataset.pickerDefault || "",
         fast: li.dataset.pickerFast === "true",
         defaultTier: li.dataset.pickerTier || "",
+        globalDefault: li.dataset.pickerGlobal === "true",
         effectiveID: li.dataset.pickerEffectiveId || "",
         detail: li.dataset.pickerDetail || "",
       }),
@@ -444,6 +445,14 @@
     s.tiers[id] = overrides?.tier ?? saved.tier;
   }
 
+  // Existing tasks inherit only a configured default. Drafts can also pick
+  // the first available model. Keep the saved choice for conflict checks.
+  function inheritedTaskID(btn) {
+    const all = options(btn);
+    return all.find(m => m.id === btn._ovProjectDefault && m.provider)?.id ||
+      all.find(m => m.globalDefault)?.id || 'default';
+  }
+
   // Keep the shared catalog's Default row as resolution metadata only.
   function initialTaskModel(btn) {
     const all = options(btn);
@@ -492,9 +501,11 @@
     const change = model || effort || tier;
     if (!job.endpoint && !change) return;
     const params = job.endpoint && new URL(job.endpoint, location.href).searchParams;
+    // Editing effort or Fast mode alone must not pin the inherited model.
+    job.inherited = !job.model && job.confirmed?.previous_agent_id === 'default';
     const save = {
       user: scope.user, model_key: job.key,
-      agent_id: job.body?.get('agent_id') ?? change.agent_id,
+      agent_id: job.inherited ? 'default' : job.body?.get('agent_id') ?? change.agent_id,
       reasoning_effort: job.body?.get('reasoning_effort') ?? effort?.reasoning_effort ?? '',
       service_tier: job.body?.get('service_tier') ?? tier?.service_tier ?? '',
       remember_model: !!model, remember_effort: !!effort, remember_tier: !!tier,
@@ -647,7 +658,7 @@
         // Advance the recovery baseline even when a newer edit owns the UI.
         // Coalesced edits share one promise, so read the final request body.
         if (job) {
-          const id = job.body.get('agent_id');
+          const id = job.inherited ? 'default' : job.body.get('agent_id');
           job.confirmed.previous_agent_id = id;
           job.confirmed.previous_effort = job.body.get('reasoning_effort');
           job.confirmed.previous_tier = job.body.get('service_tier');
@@ -708,10 +719,14 @@
       if (initial && btn.hasAttribute('data-remember-task-model') && btn.hasAttribute('data-saved-agent')) {
         const job = queued || scope?.saving.get(endpoint);
         const body = job?.body;
-        const id = body?.get('agent_id') ?? (btn.dataset.savedAgent || 'auto');
+        const saved = body?.get('agent_id') ?? (btn.dataset.savedAgent || 'auto');
+        const id = saved === 'default' ? inheritedTaskID(btn) : saved;
         const selected = options(btn).find(item => item.id === id);
         if (selected) {
-          window._setChatCustomSelectValue(btn, id);
+          if (id === 'default') {
+            btn.dataset.currentValue = id;
+            requireReplacement(btn);
+          } else window._setChatCustomSelectValue(btn, id);
           btn.form.elements.agent_id.value = id;
           s.efforts[key(selected)] = body?.get('reasoning_effort') ?? btn.dataset.savedEffort;
           s.tiers[key(selected)] = body?.get('service_tier') ?? btn.dataset.savedTier;
@@ -1549,7 +1564,14 @@
       // A selection made during the fetch may need a retained, retired option.
       if (background && selected !== requested) return refreshModelCatalog(btn, project, true);
       const previousModel = current(btn);
+      const inherited = btn.dataset.savedAgent === 'default' && btn.form.dataset.handoffDestination !== 'true' &&
+        !s.selectionPending && !s.failedSave && selected === inheritedTaskID(btn);
       container.replaceChildren(incoming);
+      if (inherited) {
+        selected = inheritedTaskID(btn);
+        btn.dataset.currentValue = selected;
+        btn.form.elements.agent_id.value = selected;
+      }
       if (snapshot && s.catalogError) {
         s.catalogError = '';
         updateCatalogSendLock(btn, false);
@@ -1714,6 +1736,7 @@
         btn.dataset.savedEffort = effort;
         btn.dataset.savedTier = tier;
       }
+      if (value === 'default' && btn.dataset.savedAgent === 'default') value = inheritedTaskID(btn);
       // An earlier settings response must not restore the old model.
       s.loadToken++;
       s.initialLoad = false;
@@ -2042,6 +2065,7 @@
                 failed.body.get('reasoning_effort') === payload.reasoningEffort &&
                 failed.body.get('service_tier') === payload.serviceTier) {
               Object.assign(payload.parameters, failed.confirmed);
+              if (failed.inherited) payload.parameters.preserve_default = '1';
               payload.recoverModelSave = pending;
             }
           });

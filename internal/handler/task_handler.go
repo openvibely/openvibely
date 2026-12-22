@@ -3298,6 +3298,7 @@ func (h *Handler) TaskThreadSend(c echo.Context) error {
 		TaskRef: TaskRef{TaskID: taskID}, Message: c.FormValue("message"), AgentID: c.FormValue("agent_id"),
 		Checklist: checklistSelection(c), SessionID: c.FormValue("attachment_session_id"), Effort: parseEffortForm(c),
 		ManagedModelSelection: c.FormValue("model_selection_managed") == "1", Previous: previousTaskModel(c),
+		PreserveDefault: c.FormValue("preserve_default") == "1",
 	})
 	if err != nil {
 		if _, remoteTask := remoteid.ServerOf(taskID); !remoteTask && isActionNotFound(err) {
@@ -3364,6 +3365,7 @@ type threadSendArgs struct {
 	SessionID             string
 	Effort                effortForm
 	ManagedModelSelection bool
+	PreserveDefault       bool
 	Previous              *models.TaskModelSnapshot
 }
 
@@ -3529,6 +3531,9 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 			choice := agentID
 			if choice == models.TaskModelDefault {
 				choice = agent.ID
+			}
+			if a.PreserveDefault && a.Previous.AgentID == models.TaskModelDefault {
+				choice = models.TaskModelDefault
 			}
 			if agentID == "auto" {
 				selection = nil // The resolved model is only for this message.
