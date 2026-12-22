@@ -190,8 +190,10 @@ func (s *ScheduleActionService) ModifyAbsolute(ctx context.Context, req ModifyAb
 		timingChanged = timingChanged || schedule.RepeatInterval != req.RepeatInterval
 	}
 	now := time.Now()
-	if timingChanged && req.RepeatType == models.RepeatOnce && !req.RunAt.After(now) {
-		return result, actionError(ScheduleActionTimeError, "", fmt.Errorf("Run at must be in the future. Check the date and AM/PM."))
+	if timingChanged && req.RepeatType == models.RepeatOnce {
+		if err := validateOneTimeRunAt(req.RunAt, now); err != nil {
+			return result, err
+		}
 	}
 	schedule.Timezone = req.Timezone
 	schedule.RunAt = req.RunAt
@@ -344,6 +346,13 @@ func (s *ScheduleActionService) Create(ctx context.Context, projectID string, re
 	return result, nil
 }
 
+func validateOneTimeRunAt(runAt, now time.Time) error {
+	if !runAt.After(now) {
+		return actionError(ScheduleActionTimeError, "", fmt.Errorf("Run at must be in the future. Check the date and AM/PM."))
+	}
+	return nil
+}
+
 func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, req ModifyScheduleRequest) (*ScheduleActionResult, error) {
 	schedule, task, err := s.resolveSchedule(ctx, projectID, req.ScheduleID, req.TaskID, req.Title)
 	if err != nil {
@@ -465,6 +474,9 @@ func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, re
 	}
 	if timeChanged {
 		if schedule.RepeatType == models.RepeatOnce {
+			if err := validateOneTimeRunAt(schedule.RunAt, time.Now()); err != nil {
+				return result, err
+			}
 			runAt := schedule.RunAt
 			schedule.NextRun = &runAt
 		} else {
