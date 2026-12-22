@@ -896,9 +896,12 @@ func BuildScheduleContextString(tasks []models.Task, scheduleMap map[string][]mo
 		// Recurrence pattern
 		sb.WriteString(fmt.Sprintf(" repeat:%s", FormatRepeatPattern(st.schedule.RepeatType, st.schedule.RepeatInterval)))
 
+		if st.schedule.Timezone != "" {
+			sb.WriteString(" timezone:" + st.schedule.Timezone)
+		}
 		// Next run
 		if st.schedule.NextRun != nil {
-			localNext := st.schedule.NextRun.Local()
+			localNext := st.schedule.NextRun.In(st.schedule.Location())
 			sb.WriteString(fmt.Sprintf(" next_run:%s", localNext.Format("2006-01-02 15:04")))
 		} else {
 			sb.WriteString(" next_run:none")
@@ -906,7 +909,7 @@ func BuildScheduleContextString(tasks []models.Task, scheduleMap map[string][]mo
 
 		// Last run
 		if st.schedule.LastRun != nil {
-			localLast := st.schedule.LastRun.Local()
+			localLast := st.schedule.LastRun.In(st.schedule.Location())
 			sb.WriteString(fmt.Sprintf(" last_run:%s", localLast.Format("2006-01-02 15:04")))
 		}
 
@@ -1102,6 +1105,7 @@ type SendToTaskRequest struct {
 
 // ScheduleTaskRequest represents a typed request to schedule a task.
 type ScheduleTaskRequest struct {
+	Timezone            string   `json:"timezone,omitempty"`
 	TaskID              string   `json:"task_id"`                // Task ID to schedule
 	Title               string   `json:"title"`                  // Optional: task title for fuzzy search
 	Time                string   `json:"time"`                   // Required: HH:MM format (24-hour)
@@ -1120,6 +1124,7 @@ type DeleteScheduleRequest struct {
 
 // ModifyScheduleRequest represents a typed request to modify a schedule entry.
 type ModifyScheduleRequest struct {
+	Timezone            string   `json:"timezone,omitempty"`
 	ScheduleID          string   `json:"schedule_id"`            // Direct schedule ID
 	TaskID              string   `json:"task_id"`                // Task ID to find schedule for
 	Title               string   `json:"title"`                  // Optional: task title for fuzzy search

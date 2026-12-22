@@ -190,7 +190,7 @@ func (h *Handler) DuplicateAutomationBuilder(c echo.Context) error {
 	for _, node := range candidate.Nodes {
 		if base, ok := candidate.ScheduleBaseline[node.Key]; ok && base.NextRun != "" {
 			node.Config["run_at"] = base.NextRun
-			starts[node.Key] = models.AutomationScheduleBaseline{NextRun: base.NextRun, NextRunExact: base.NextRunExact}
+			starts[node.Key] = models.AutomationScheduleBaseline{NextRun: base.NextRun, NextRunExact: base.NextRunExact, Timezone: base.Timezone}
 		}
 	}
 	candidate.ScheduleBaseline = starts
@@ -472,6 +472,9 @@ func applyAutomationDraftFormValues(c echo.Context, candidate *models.Automation
 		}
 		if _, ok := node.Config["run_at"]; ok {
 			node.Config["enabled"] = true
+			if zone, ok := automationDraftFormValue(c, prefix+"timezone"); ok && zone != "" {
+				node.Config["timezone"] = zone
+			}
 			if value, exists := automationDraftFormValue(c, prefix+"run_at"); exists {
 				node.Config["run_at"] = value
 			}

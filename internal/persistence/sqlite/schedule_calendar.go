@@ -165,7 +165,7 @@ func applyCalendarAction(ctx context.Context, exec sqlExecutor, projectID string
 		schedules := map[string]models.Schedule{}
 		for id := range ids {
 			var s models.Schedule
-			err := exec.QueryRowContext(ctx, `SELECT s.id, s.run_at, s.repeat_type, s.repeat_interval, s.enabled, s.next_run FROM schedules s JOIN tasks t ON t.id = s.task_id WHERE s.id = ? AND t.project_id = ?`, id, projectID).Scan(&s.ID, &s.RunAt, &s.RepeatType, &s.RepeatInterval, &s.Enabled, &s.NextRun)
+			err := exec.QueryRowContext(ctx, `SELECT s.id, s.run_at, s.timezone, s.repeat_type, s.repeat_interval, s.enabled, s.next_run FROM schedules s JOIN tasks t ON t.id = s.task_id WHERE s.id = ? AND t.project_id = ?`, id, projectID).Scan(&s.ID, &s.RunAt, &s.Timezone, &s.RepeatType, &s.RepeatInterval, &s.Enabled, &s.NextRun)
 			if errors.Is(err, sql.ErrNoRows) {
 				return persistence.ErrScheduleCalendarSelection
 			}
@@ -313,14 +313,14 @@ func applyCalendarAction(ctx context.Context, exec sqlExecutor, projectID string
 			}
 			// Reconcile missed starts even when no scheduler tick occurred during
 			// the pause. Keep each schedule's independently enabled/paused state.
-			rows, err := exec.QueryContext(ctx, `SELECT s.id, s.run_at, s.repeat_type, s.repeat_interval, s.next_run FROM schedules s JOIN tasks t ON t.id = s.task_id WHERE t.project_id = ? AND s.enabled = 1 AND s.next_run IS NOT NULL AND s.next_run <= ?`, projectID, now)
+			rows, err := exec.QueryContext(ctx, `SELECT s.id, s.run_at, s.timezone, s.repeat_type, s.repeat_interval, s.next_run FROM schedules s JOIN tasks t ON t.id = s.task_id WHERE t.project_id = ? AND s.enabled = 1 AND s.next_run IS NOT NULL AND s.next_run <= ?`, projectID, now)
 			if err != nil {
 				return err
 			}
 			var overdue []models.Schedule
 			for rows.Next() {
 				var schedule models.Schedule
-				if err := rows.Scan(&schedule.ID, &schedule.RunAt, &schedule.RepeatType, &schedule.RepeatInterval, &schedule.NextRun); err != nil {
+				if err := rows.Scan(&schedule.ID, &schedule.RunAt, &schedule.Timezone, &schedule.RepeatType, &schedule.RepeatInterval, &schedule.NextRun); err != nil {
 					rows.Close()
 					return err
 				}

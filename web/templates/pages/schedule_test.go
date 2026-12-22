@@ -1740,3 +1740,17 @@ func TestScheduleContentSubDailyRepeatLabels(t *testing.T) {
 		})
 	}
 }
+
+func TestScheduleViewerTimezoneAcrossWeekBoundary(t *testing.T) {
+	ctx := WithScheduleToday(context.Background(), "2026-12-26", "America/Los_Angeles")
+	// Sunday in Tokyo is still Saturday in Los Angeles.
+	anchor := time.Date(2026, 12, 27, 0, 15, 0, 0, time.UTC)
+	for _, repeat := range []models.RepeatType{models.RepeatOnce, models.RepeatDaily, models.RepeatWeekly, models.RepeatMonthly, models.RepeatHours} {
+		s := &models.Schedule{RunAt: anchor, Timezone: "Asia/Tokyo", RepeatType: repeat, RepeatInterval: 1}
+		week := buildWeekData([]persistence.TaskWithSchedule{{Schedule: s}}, 0, scheduleReferenceDate(ctx))
+		cards := week.TasksByDateTime["2026-12-26-16"]
+		if len(cards) != 1 || !cards[0].OccurrenceTime.Equal(anchor) || scheduleCardInterval(cards[0]).StartAt > anchor.Unix() {
+			t.Errorf("%s projected incorrectly: %+v", repeat, cards)
+		}
+	}
+}

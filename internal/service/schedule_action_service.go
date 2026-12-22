@@ -59,6 +59,7 @@ type ScheduleActionService struct {
 // contract used after each surface has parsed its own input format. It persists
 // only the schedule row; higher-level create methods apply linked task effects.
 type CreateScheduleForTaskRequest struct {
+	Timezone            string
 	TaskID              string
 	RunAt               time.Time
 	RepeatType          models.RepeatType
@@ -69,6 +70,7 @@ type CreateScheduleForTaskRequest struct {
 // CreateAbsoluteScheduleForTaskRequest is the browser-form creation contract:
 // the form has already parsed an absolute local datetime into RunAt.
 type CreateAbsoluteScheduleForTaskRequest struct {
+	Timezone               string
 	ProjectID              string
 	TaskID                 string
 	RunAt                  time.Time
@@ -83,6 +85,7 @@ type CreateAbsoluteScheduleForTaskRequest struct {
 // replaces the schedule timing with an absolute RunAt value rather than the
 // runtime-tool HH:MM grammar.
 type ModifyAbsoluteScheduleRequest struct {
+	Timezone               string
 	ProjectID              string
 	ScheduleID             string
 	RunAt                  time.Time
@@ -111,6 +114,9 @@ func (s *ScheduleActionService) CreateForTask(ctx context.Context, req CreateSch
 	if s.scheduleRepo == nil {
 		return nil, fmt.Errorf("schedule repository not available")
 	}
+	if _, err := models.ScheduleLocation(req.Timezone); err != nil {
+		return nil, err
+	}
 	interval := req.RepeatInterval
 	if interval == 0 {
 		interval = 1
@@ -124,6 +130,7 @@ func (s *ScheduleActionService) CreateForTask(ctx context.Context, req CreateSch
 	}
 	schedule := &models.Schedule{
 		TaskID:              req.TaskID,
+		Timezone:            req.Timezone,
 		RunAt:               req.RunAt,
 		RepeatType:          req.RepeatType,
 		RepeatInterval:      interval,
@@ -146,6 +153,7 @@ func (s *ScheduleActionService) CreateAbsoluteForTask(ctx context.Context, req C
 	result := &ScheduleActionResult{Task: task}
 	schedule, err := s.CreateForTask(ctx, CreateScheduleForTaskRequest{
 		TaskID:              task.ID,
+		Timezone:            req.Timezone,
 		RunAt:               req.RunAt,
 		RepeatType:          req.RepeatType,
 		RepeatInterval:      req.RepeatInterval,
@@ -174,7 +182,10 @@ func (s *ScheduleActionService) ModifyAbsolute(ctx context.Context, req ModifyAb
 	if err := models.ValidateScheduleRepeatInterval(req.RepeatInterval); err != nil {
 		return result, actionError(ScheduleActionIntervalError, fmt.Sprintf("%d", req.RepeatInterval), err)
 	}
-	timingChanged := !schedule.RunAt.Equal(req.RunAt) || schedule.RepeatType != req.RepeatType
+	if _, err := models.ScheduleLocation(req.Timezone); err != nil {
+		return result, actionError(ScheduleActionTimeError, req.Timezone, err)
+	}
+	timingChanged := schedule.Timezone != req.Timezone || !schedule.RunAt.Equal(req.RunAt) || schedule.RepeatType != req.RepeatType
 	if req.RepeatType != models.RepeatOnce {
 		timingChanged = timingChanged || schedule.RepeatInterval != req.RepeatInterval
 	}
@@ -182,6 +193,7 @@ func (s *ScheduleActionService) ModifyAbsolute(ctx context.Context, req ModifyAb
 	if timingChanged && req.RepeatType == models.RepeatOnce && !req.RunAt.After(now) {
 		return result, actionError(ScheduleActionTimeError, "", fmt.Errorf("Run at must be in the future. Check the date and AM/PM."))
 	}
+	schedule.Timezone = req.Timezone
 	schedule.RunAt = req.RunAt
 	schedule.RepeatType = req.RepeatType
 	schedule.RepeatInterval = req.RepeatInterval
@@ -307,10 +319,15 @@ func (s *ScheduleActionService) Create(ctx context.Context, projectID string, re
 	if err := models.ValidateScheduleRepeatInterval(interval); err != nil {
 		return result, actionError(ScheduleActionIntervalError, fmt.Sprintf("%d", interval), err)
 	}
-	now := time.Now().Local()
+	loc, err := models.ScheduleLocation(req.Timezone)
+	if err != nil {
+		return result, actionError(ScheduleActionTimeError, req.Timezone, err)
+	}
+	now := time.Now().In(loc)
 	runAt := scheduleActionRunAt(now, hour, minute, repeatType, req.Days)
 	schedule, err := s.CreateForTask(ctx, CreateScheduleForTaskRequest{
 		TaskID:              task.ID,
+		Timezone:            req.Timezone,
 		RunAt:               runAt.UTC(),
 		RepeatType:          repeatType,
 		RepeatInterval:      interval,
@@ -362,10 +379,22 @@ func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, re
 		}
 	}
 
-	if req.Time != "" {
-		oldLocal := schedule.RunAt.Local()
-		schedule.RunAt = time.Date(oldLocal.Year(), oldLocal.Month(), oldLocal.Day(), hour, minute, 0, 0, time.Local).UTC()
-		changes = append(changes, fmt.Sprintf("time→%s", req.Time))
+	if req.Time != "" || req.Timezone != "" && req.Timezone != schedule.Timezone {
+		oldLocal := schedule.RunAt.In(schedule.Location())
+		if req.Timezone != "" {
+			if _, err := models.ScheduleLocation(req.Timezone); err != nil {
+				return result, actionError(ScheduleActionTimeError, req.Timezone, err)
+			}
+			schedule.Timezone = req.Timezone
+			changes = append(changes, "timezone→"+req.Timezone)
+		}
+		if req.Time == "" {
+			hour, minute = oldLocal.Hour(), oldLocal.Minute()
+		}
+		schedule.RunAt = time.Date(oldLocal.Year(), oldLocal.Month(), oldLocal.Day(), hour, minute, 0, 0, schedule.Location()).UTC()
+		if req.Time != "" {
+			changes = append(changes, fmt.Sprintf("time→%s", req.Time))
+		}
 		timeChanged = true
 	}
 	if req.Repeat != "" {
@@ -388,9 +417,9 @@ func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, re
 		timeChanged = true
 	}
 	if len(req.Days) > 0 && schedule.RepeatType == models.RepeatWeekly {
-		now := time.Now().Local()
-		runAt := schedule.RunAt.Local()
-		base := time.Date(now.Year(), now.Month(), now.Day(), runAt.Hour(), runAt.Minute(), 0, 0, time.Local)
+		now := time.Now().In(schedule.Location())
+		runAt := schedule.RunAt.In(schedule.Location())
+		base := time.Date(now.Year(), now.Month(), now.Day(), runAt.Hour(), runAt.Minute(), 0, 0, now.Location())
 		schedule.RunAt = nextScheduleActionWeekday(base, now, req.Days).UTC()
 		changes = append(changes, fmt.Sprintf("days→%s", strings.Join(req.Days, ",")))
 		timeChanged = true
@@ -682,7 +711,7 @@ func scheduleActionWeekday(day string) (time.Weekday, bool) {
 }
 
 func scheduleActionRunAt(now time.Time, hour, minute int, repeatType models.RepeatType, days []string) time.Time {
-	runAt := time.Date(now.Year(), now.Month(), now.Day(), hour, minute, 0, 0, time.Local)
+	runAt := time.Date(now.Year(), now.Month(), now.Day(), hour, minute, 0, 0, now.Location())
 	if repeatType == models.RepeatWeekly && len(days) > 0 {
 		if next := nextScheduleActionWeekday(runAt, now, days); !next.IsZero() {
 			return next
