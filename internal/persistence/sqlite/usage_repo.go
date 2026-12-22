@@ -610,11 +610,11 @@ func usageWhere(ctx context.Context, filter persistence.UsageFilter) (string, []
 	}
 	if !filter.DateFrom.IsZero() {
 		clauses = append(clauses, "occurred_at >= ?")
-		args = append(args, formatSQLiteTime(filter.DateFrom))
+		args = append(args, formatSQLiteQueryBound(filter.DateFrom))
 	}
 	if !filter.DateTo.IsZero() {
 		clauses = append(clauses, "occurred_at < ?")
-		args = append(args, formatSQLiteTime(filter.DateTo))
+		args = append(args, formatSQLiteQueryBound(filter.DateTo))
 	}
 	return "WHERE " + strings.Join(clauses, " AND "), args
 }
@@ -645,6 +645,18 @@ func nullStringArg(value string) any {
 
 func formatSQLiteTime(t time.Time) string {
 	return t.UTC().Format("2006-01-02 15:04:05")
+}
+
+// formatSQLiteQueryBound encodes a usage query bound. Stored events have
+// whole-second precision, so a fractional bound is rounded up to the next
+// second: this keeps an inclusive start after a boundary event and keeps an
+// exclusive end at a boundary event included.
+func formatSQLiteQueryBound(t time.Time) string {
+	t = t.UTC()
+	if t.Nanosecond() != 0 {
+		t = t.Truncate(time.Second).Add(time.Second)
+	}
+	return formatSQLiteTime(t)
 }
 
 func parseSQLiteTime(value string) time.Time {
