@@ -328,6 +328,26 @@ func TestTaskChecklistBrowser(t *testing.T) {
  firstLine.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));
  await wait(()=>$('.ov-spark'),'line break hover');sendQuote();
  check(quoted==='> Quoted context\n> Start Old value: 10\n> New value: 20\n\ncompare','block breaks '+quoted);
+ // Markdown tables use a row for body cells and the entire table for header cells.
+ const table=document.createElement('table');
+ table.innerHTML='<thead><tr><th>Severity</th><th>Finding</th></tr></thead><tbody><tr><td>High</td><td><strong>Login fails</strong></td></tr><tr><td>Low</td><td>Typo</td></tr></tbody>';
+ fixture.before(table);
+ const finding=table.querySelector('strong');
+ const quoteCell=async(target,expected)=>{
+   target.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));
+   await new Promise(requestAnimationFrame);
+   const button=$('.ov-spark');
+   check(button && Math.abs(button.getBoundingClientRect().right+10-firstLine.getBoundingClientRect().left)<1,'missing table sparkle in gutter');
+   sendQuote();
+   check(quoted==='> Quoted context\n> '+expected+'\n\ncompare','table quote '+quoted);
+ };
+ await quoteCell(finding,'High\tLogin fails');
+ await quoteCell(table.querySelector('th'),'Severity\tFinding\n> High\tLogin fails\n> Low\tTypo');
+ getSelection().setBaseAndExtent(finding.firstChild,0,finding.firstChild,5);
+ finding.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
+ sendQuote();
+ check(quoted==='> Quoted context\n> Login\n\ncompare','expanded cell selection '+quoted);
+ table.remove();
  const selectLines=()=>{
    getSelection().setBaseAndExtent(firstLine.firstChild,6,fixture.lastChild.firstChild,3);
    firstLine.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
