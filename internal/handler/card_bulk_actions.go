@@ -85,6 +85,10 @@ func (h *Handler) cardBulk(ctx context.Context, kind, operation, project string,
 			if !h.remoteSignedIn(ctx, server) {
 				return reconnectError{server}
 			}
+			if _, scoped := models.ScopeProjects(ctx); scoped && models.IsSharedProjectID(project) {
+				// Shared IDs only resolve here; membership was verified above.
+				a.ProjectID = models.AllProjectsID
+			}
 			var out struct{}
 			return actionHTTPError(h.remoteHub().Act(ctx, server, "cards.bulk", a, &out))
 		}
