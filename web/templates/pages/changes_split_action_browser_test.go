@@ -167,12 +167,20 @@ func TestBrowserFunctional_ChangesSplitActionBranchDropdown(t *testing.T) {
 	server := worktreeActionsFixture(t, "", nil)
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL+"/", "changes-branch-dropdown", func(b *composerFocusCDP) {
-		b.waitFor("branches loaded", `(()=>{const el=document.querySelector('[data-changes-branch]');return String(el?.tagName==='SELECT'&&el.value==='main'&&Array.from(el.options).map(o=>o.value).join(',')==='main,develop');})()`, "true")
+		b.waitFor("selected branch only", `String(document.querySelector('[data-changes-branch]')?.options.length===1)`, "true")
 		b.click(`[data-changes-settings-toggle]`)
-		b.evaluate(`(()=>{const el=document.querySelector('[data-changes-branch]');el.value='develop';el.dispatchEvent(new Event('change',{bubbles:true}));return 'ok';})()`)
+		b.click(`#changes-target-repo`)
+		b.waitFor("repository choices", `String(document.querySelectorAll('.ov-changes-options:popover-open [data-options] button').length)`, "2")
+		b.click(`.ov-changes-options button[aria-pressed="true"]`)
+		b.click(`#changes-target-branch`)
+		b.waitFor("branch menu matches trigger", `String(document.querySelector('.ov-changes-options:popover-open button[value="develop"]')!=null&&document.querySelector('.ov-changes-options').offsetWidth===document.querySelector('#changes-target-branch').offsetWidth)`, "true")
+		b.click(`.ov-changes-options button[value="develop"]`)
 		b.waitFor("selection saved", `String(document.querySelector('[data-changes-primary]').getAttribute('aria-disabled')==='false'&&document.querySelector('[data-changes-branch]').value==='develop')`, "true")
 		b.evaluate(`window.oldSplit=document.querySelector('[data-changes-split]');htmx.ajax('GET','/tasks/layer-task/changes',{target:'#changes-content',swap:'innerHTML'});'ok'`)
-		b.waitFor("saved selection and full list restored", `(()=>{const el=document.querySelector('[data-changes-branch]');return String(document.querySelector('[data-changes-split]')!==window.oldSplit&&el?.value==='develop'&&el.options.length===2&&Array.from(el.options).some(o=>o.value==='main'));})()`, "true")
+		b.waitFor("saved selection restored", `String(document.querySelector('[data-changes-split]')!==window.oldSplit&&document.querySelector('#changes-target-branch')?.textContent==='develop')`, "true")
+		b.click(`[data-changes-settings-toggle]`)
+		b.click(`#changes-target-branch`)
+		b.waitFor("full list restored", `String(document.querySelector('[data-changes-branch]').options.length===2&&!!document.querySelector('.ov-changes-options button[value="main"]'))`, "true")
 	})
 }
 
@@ -360,7 +368,7 @@ func TestBrowserFunctional_ChangesSplitActionComposer(t *testing.T) {
 	if err := components.TaskChangeActivity("layer-task").Render(context.Background(), &activity); err != nil {
 		t.Fatal(err)
 	}
-	server := worktreeActionsFixture(t, `<form hx-target="#composer-thread-sentinel" style="position:fixed;bottom:20px;left:20px;width:650px;z-index:90;background:#22272e;padding:16px"><div id="composer-thread-sentinel">Thread retained</div>`+activity.String()+`</form>`, nil)
+	server := worktreeActionsFixture(t, `<form hx-target="#composer-thread-sentinel" style="position:fixed;bottom:105px;left:20px;width:650px;z-index:90;background:#22272e;padding:16px"><div id="composer-thread-sentinel">Thread retained</div>`+activity.String()+`</form>`, nil)
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL+"/", "changes-composer", func(b *composerFocusCDP) {
 		b.waitFor("composer summary mounted", `String(!!document.querySelector('#task-change-activity'))`, "true")
@@ -374,6 +382,19 @@ func TestBrowserFunctional_ChangesSplitActionComposer(t *testing.T) {
 		b.click(`#composer-changes-action [data-changes-settings-toggle]`)
 		b.waitFor("no preference reminder", `String(document.querySelector('#composer-changes-action [data-changes-save-state]').hidden)`, "true")
 		b.waitFor("composer popup above trigger", `(()=>{const p=document.querySelector('#composer-changes-split-settings'),b=document.querySelector('#composer-changes-action [data-changes-settings-toggle]');return String(p.matches(':popover-open')&&p.getBoundingClientRect().bottom<=b.getBoundingClientRect().top)})()`, "true")
+		// Leave room for a compact dropdown below each field, but less than its 300px maximum.
+		checkDropdown := func(field string) {
+			b.click("#composer-changes-" + field)
+			b.waitFor(field+" opens below its button", `(()=>{
+			 const panel=document.querySelector('#composer-changes-split-settings');
+			 const button=panel.querySelector('[data-changes-picker][aria-expanded="true"]').getBoundingClientRect();
+			 const menu=panel.querySelector('.ov-changes-options:popover-open').getBoundingClientRect();
+			 return String(menu.top>=button.bottom&&menu.bottom<=innerHeight&&menu.width===button.width);
+			})()`, "true")
+			b.click("#composer-changes-" + field)
+		}
+		checkDropdown("target-repo")
+		checkDropdown("target-branch")
 		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 5, "y": 5}, nil)
 		b.waitFor("open highlight persists", `(()=>{const a=document.querySelector('#composer-changes-action [data-changes-primary]'),b=document.querySelector('#composer-changes-action [data-changes-settings-toggle]');return String(!a.matches(':hover')&&!b.matches(':hover')&&b.getAttribute('aria-expanded')==='true'&&getComputedStyle(b).opacity==='1'&&getComputedStyle(a).backgroundColor!=='rgba(0, 0, 0, 0)'&&getComputedStyle(b).backgroundColor!==getComputedStyle(a).backgroundColor)})()`, "true")
 		b.evaluate(`window.popupTop=()=>document.querySelector('#composer-changes-split-settings').getBoundingClientRect().top;
@@ -385,6 +406,8 @@ func TestBrowserFunctional_ChangesSplitActionComposer(t *testing.T) {
 		b.click(`#composer-changes-action [data-changes-mode="local"]`)
 		b.waitFor("local action enabled", `String(document.querySelector('#composer-changes-action [data-changes-primary]').textContent==='Merge'&&!document.querySelector('#composer-changes-action [data-changes-primary]').disabled&&document.querySelector('#composer-changes-action [data-changes-primary]').getAttribute('aria-busy')==='false')`, "true")
 		b.waitFor("switching to local keeps the popup in place", `String(popupTop()===prTop)`, "true")
+		checkDropdown("local-branch")
+		checkDropdown("merge-method")
 		b.waitFor("hidden toolbar is not synchronized", `String(document.querySelector('[data-composer-action="false"] [data-changes-primary]').textContent==='Create PR')`, "true")
 		// A save acknowledgment can arrive before the notification on the same socket.
 		b.evaluate(`window.dispatchEvent(new CustomEvent('git-action-changed',{detail:{task_id:'layer-task',picker_id:window.savedPicker}}));'ok'`)
@@ -513,7 +536,7 @@ func TestBrowserFunctional_ChangesSplitActionBackgroundValidation(t *testing.T) 
 		b.evaluateAwait(`new Promise(resolve=>setTimeout(()=>resolve('settled'),350))`)
 		b.waitFor("same resting appearance", `gitStyle()===resting?'true':gitStyle()+' vs '+resting`, "true")
 		b.evaluate(`releaseGit();'ok'`)
-		b.waitFor("revalidated", `String(!gitButton().disabled && gitCalls.includes('git_local') && gitCalls.includes('git_branches'))`, "true")
+		b.waitFor("revalidated", `String(!gitButton().disabled && gitCalls.includes('git_local') && !gitCalls.includes('git_branches'))`, "true")
 		b.evaluate(`gitCalls.length=0;window.dispatchEvent(new CustomEvent('git-action-changed',{detail:{task_id:'layer-task'}}));'ok'`)
 		b.waitFor("other window save refreshes", `String(gitCalls.includes('git_settings')&&!gitButton().disabled)`, "true")
 		b.evaluate(`gitCalls.length=0;window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
