@@ -193,7 +193,7 @@ templ changesSplitActionScript() {
    panel.addEventListener('toggle',position);
    // Scope the echo to this control, even when another picker shows the same task.
    const pickerID=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
-   const state={pickerID,position,render,close:()=>controller.close(false),merged:confirmed=>{
+   const state={pickerID,position,render,merged:confirmed=>{
     snapshots.delete(cacheKey);
     controller.close(false);
     // A follow-up can restore the original server metadata without changing the diff.
@@ -490,7 +490,6 @@ templ changesSplitActionScript() {
   }
   window.ovChangesSplit={init,renderTask,syncMerged,refresh:container=>container.querySelectorAll('[data-changes-split]').forEach(root=>states.get(root)?.load())};
   document.addEventListener('htmx:afterSwap',init);
-  document.addEventListener('htmx:beforeSwap',event=>{document.querySelectorAll('[data-changes-split]').forEach(root=>{if(event.detail?.target?.contains(root))states.get(root)?.close();});},true);
   window.addEventListener('resize',()=>document.querySelectorAll('[data-changes-split]').forEach(root=>states.get(root)?.position()));
   document.addEventListener('scroll',()=>document.querySelectorAll('[data-changes-split]').forEach(root=>states.get(root)?.position()),true);
   init();
