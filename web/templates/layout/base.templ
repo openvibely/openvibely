@@ -3326,7 +3326,8 @@ box-shadow: 0 1.25rem 3.5rem rgba(0, 0, 0, 0.45) !important;
 --ov-schedule-grid-border: var(--ov-border);
 --ov-schedule-task-hover-bg: var(--ov-selection-bg);
 --ov-schedule-task-border: var(--ov-link);
---ov-schedule-today-bg: var(--ov-hover-bg);
+--ov-schedule-today-bg: color-mix(in srgb, var(--ov-primary) 10%, transparent);
+--ov-schedule-today-cell-bg: color-mix(in srgb, var(--ov-primary) 5%, transparent);
 --ov-schedule-today-border: var(--ov-subtle-border);
 --ov-schedule-drop-valid-bg: var(--ov-selection-bg);
 --ov-schedule-drop-valid-outline: var(--ov-focus);
@@ -3449,6 +3450,7 @@ border-color: var(--ov-text) !important;
 [data-ov-theme-layer="custom"] #schedule-timeline-container .bg-base-200,
 [data-ov-theme-layer="custom"] #schedule-timeline-container .schedule-time-label { background-color: var(--ov-surface-raised) !important; color: var(--ov-text-muted) !important; }
 [data-ov-theme-layer="custom"] #schedule-content .bg-indigo-900 { background-color: var(--ov-schedule-today-bg) !important; }
+[data-ov-theme-layer="custom"] #schedule-content .bg-indigo-900:where(.bg-opacity-5) { background-color: var(--ov-schedule-today-cell-bg) !important; }
 [data-ov-theme-layer="custom"] #schedule-content .bg-indigo-600 { background-color: var(--ov-schedule-task-bg) !important; }
 [data-ov-theme-layer="custom"] #schedule-content .bg-indigo-600:hover { background-color: var(--ov-schedule-task-hover-bg) !important; }
 [data-ov-theme-layer="custom"] #schedule-content .text-indigo-400 { color: var(--ov-link) !important; }
