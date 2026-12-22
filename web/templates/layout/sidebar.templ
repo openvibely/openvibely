@@ -381,6 +381,9 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 						if (window.openVibelyIsAggregateProject(newProjectId) && !['/chat', '/tasks', '/analytics', '/automations'].includes(currentPath)) newUrl = '/tasks?project_id=' + encodeURIComponent(newProjectId);
 						rememberProjectLocation();
 						if (desktopProjectNavigation || matchMedia('(min-width: 1024px)').matches) newUrl = projectLocation(newProjectId);
+                        if (isTaskTabURL(new URL(location.href)) && window.openVibelyTaskTabs) {
+                            newUrl = window.openVibelyTaskTabs.projectReturnPath(newUrl);
+                        }
 
 
 						// HTMX owns the content swap, URL update, and history cache.
@@ -497,6 +500,11 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 						if (url.origin === window.location.origin && !url.searchParams.has('project_id') && !detail.parameters.project_id) detail.parameters.project_id = requestProject;
 					});
 					document.addEventListener('htmx:pushedIntoHistory', function() { syncProjectSelectorFromURL(); rememberProjectLocation(); });
+                    // Ordinary task panes push their URL directly, without an HTMX history event.
+                    window.addEventListener('openvibely-task-tab-selection', () => {
+                        const task = history.state?.sidebarTask;
+                        if (task && window.openVibelyProjectInScope(task.project_id, new URLSearchParams(location.search).get('project_id'))) rememberProjectLocation();
+                    });
                     document.addEventListener('htmx:historyRestore', rememberProjectLocation);
                     window.addEventListener('hashchange', rememberProjectLocation);
                     window.addEventListener('pagehide', rememberProjectLocation);

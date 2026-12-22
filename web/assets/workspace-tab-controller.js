@@ -299,12 +299,12 @@
             if (hostElement?.isConnected) window.workspaceNavigation?.reveal?.(hostElement);
             return show(push, {followTask: true, linkView, origin});
         }
-        function projectPath(id) {
-            const path = projectPages.get(id);
+        function projectReturnPath(path) {
             // A promoted sidebar task already has an owner in the tab strip.
             // Do not open a second, standalone editor under its project tab.
             const task = path && /^\/tasks\/([^/]+)$/.exec(new URL(path, location.href).pathname);
-            if (path && !(task && model.owner(decodeURIComponent(task[1])))) return path;
+            const id = task && decodeURIComponent(task[1]);
+            if (path && !(id && (model.owner(id) || deletedTasks.has(id)))) return path;
             return '/tasks?project_id=' + encodeURIComponent(select.value);
         }
         function projectSelected(id) {
@@ -313,7 +313,7 @@
             // its host. Cancelled and failed switches never reach afterSwap.
             if (!wasTask || !hostElement?.isConnected) model.openProject(id);
             else if (options.project() === id) {
-                const path = projectPath(id);
+                const path = projectReturnPath(projectPages.get(id));
                 if (!restoreSidebarPage(path, true)) window.openVibelyNavigate(path);
                 return true;
             }
@@ -346,7 +346,7 @@
                 model.openProject(projectID);
             }
             if (hostElement?.isConnected) {
-                const path = projectPath(projectID);
+                const path = projectReturnPath(projectPages.get(projectID));
                 if (!window.workspaceNavigation?.updateRetainedURL?.(hostElement, path)) returnToPage(path);
             }
         }
@@ -968,7 +968,7 @@
                 if (input?.offsetWidth) input.focus({preventScroll:true});
                 return true;
             },
-            decorate, sync, activate, projectSelected, currentConversation, drop, previewDrop, clearDropPreview, openMenu, deleteTask, revalidateProject,
+            decorate, sync, activate, projectSelected, projectReturnPath, currentConversation, drop, previewDrop, clearDropPreview, openMenu, deleteTask, revalidateProject,
             snapshot: () => model.snapshot(),
             task: id => model.snapshot().tabs.find(tab => tab.id === id && tab.kind === 'task')?.tasks[0],
             reconcileProjects(ids) {
