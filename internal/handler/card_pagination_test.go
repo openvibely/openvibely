@@ -394,8 +394,8 @@ func TestChannelsSortContractOrdersMixedVisibleCardsByName(t *testing.T) {
 		sort     string
 		expected []string
 	}{
-		{name: "ascending", sort: "name_asc", expected: []string{"Alpha webhook", "Email", "GitHub", "Outbound Message Targets", "Slack", "X (formerly Twitter)", "Zulu webhook", "Äz webhook", "äa webhook"}},
-		{name: "descending", sort: "name_desc", expected: []string{"äa webhook", "Äz webhook", "Zulu webhook", "X (formerly Twitter)", "Slack", "Outbound Message Targets", "GitHub", "Email", "Alpha webhook"}},
+		{name: "ascending", sort: "name_asc", expected: []string{"Outbound Message Targets", "Alpha webhook", "Email", "GitHub", "Slack", "X (formerly Twitter)", "Zulu webhook", "Äz webhook", "äa webhook"}},
+		{name: "descending", sort: "name_desc", expected: []string{"Outbound Message Targets", "äa webhook", "Äz webhook", "Zulu webhook", "X (formerly Twitter)", "Slack", "GitHub", "Email", "Alpha webhook"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			view := baseView

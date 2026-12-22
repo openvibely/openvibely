@@ -133,8 +133,8 @@ func TestChannelsNameSortBrowserOrdersMixedCards(t *testing.T) {
 				}
 				return leftPoints.length < rightPoints.length ? -1 : (leftPoints.length > rightPoints.length ? 1 : 0);
 			}
-			var sorted = names.every(function(name, index) {
-				if (!index) return true;
+			var sorted = names[0] === 'Outbound Message Targets' && names.every(function(name, index) {
+				if (index < 2) return true;
 				return compareCodePoints(foldASCII(names[index - 1]), foldASCII(name)) >= 0;
 			});
 			var fixedGitHub = root.querySelector('[data-channel-type="github"]');
