@@ -539,6 +539,47 @@ console.log(JSON.stringify(fixtures));`).Output()
 	})
 }
 
+// A grid that grows after its first render must draw the rows it now shows.
+func TestBrowserFunctional_SpreadsheetGridGrowsWithHeight(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	var csv strings.Builder
+	for i := 1; i <= 100; i++ {
+		fmt.Fprintf(&csv, "row%d\n", i)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path == "/fixture/long.csv" {
+			if r.URL.Query().Get("view") == "1" {
+				_ = components.FilePreview("long.csv", components.FilePreviewKind("long.csv"), "", r.URL.String()).Render(r.Context(), w)
+			} else {
+				_, _ = io.WriteString(w, csv.String())
+			}
+			return
+		}
+		if r.URL.Path != "/sheets" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		_ = layout.Base("Sheets", []models.Project{{ID: "p", Name: "P"}}, "p").Render(r.Context(), w)
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/sheets", "spreadsheet-grid-growth", func(b *composerFocusCDP) {
+		b.waitFor("viewer ready", `String(!!window.OVFileViewer)`, "true")
+		b.evaluate(`const style=document.createElement('style');style.id='sheet-height-fixture';style.textContent='[data-sheet-grid]{max-height:140px!important}#image-gallery,#image-gallery .image-gallery-shell{max-height:none!important;height:auto!important}[data-sheet-grid]{flex:none!important;box-sizing:content-box!important}';document.head.append(style);window.OVFileViewer.open('/fixture/long.csv');'ok'`)
+		b.waitFor("short grid rendered", `String(!!document.querySelector('[data-sheet-grid] [aria-label=A1]'))`, "true")
+		b.evaluate(`document.getElementById('sheet-height-fixture').textContent='[data-sheet-grid]{max-height:840px!important;box-sizing:content-box!important}#image-gallery,#image-gallery .image-gallery-shell{max-height:none!important;height:auto!important}[data-sheet-grid]{flex:none!important;box-sizing:content-box!important}';'ok'`)
+		b.waitFor("row 25 rendered after growth without scrolling", `document.querySelector('[data-sheet-grid] [aria-label=A25]')?.textContent||''`, "row25")
+		b.click("[data-sheet-grid] [aria-label=A25]")
+		b.waitFor("row 25 selected after growth", `document.querySelector('[data-sheet-address]').textContent`, "A25")
+		b.evaluate(`document.querySelector('[data-sheet-grid]').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); 'ok'`)
+		b.evaluate(`document.querySelector('[data-sheet-grid]').dispatchEvent(new KeyboardEvent('keydown',{key:'PageDown',bubbles:true})); 'ok'`)
+		b.waitFor("page down selects A30", `document.querySelector('[data-sheet-address]').textContent`, "A30")
+		b.waitFor("page down shows selected row30", `document.querySelector('[data-sheet-grid] [aria-label=A30][aria-selected=true]')?.textContent||''`, "row30")
+	})
+}
+
 // pdfZoomRepaintServer serves a two-page landscape PDF on a page with a file preview.
 func pdfZoomRepaintServer() *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
