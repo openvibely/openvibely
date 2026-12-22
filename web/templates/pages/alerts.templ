@@ -784,10 +784,7 @@ templ publicationReview(alert models.Alert, p models.AlertPublication, state Car
 		}
 		<div class="rounded-box border border-base-300 p-3 space-y-2">
 			<p>
-				<strong>Destination</strong> { p.Target.Platform } · { p.Target.Name } · { p.Target.TargetKind } { p.Target.TargetID }
-				if p.Target.ThreadID != "" {
-					<span>· Thread { p.Target.ThreadID }</span>
-				}
+				<strong>Destination</strong> { publicationDestinationLabel(p.Target) }
 			</p>
 			<p class="break-all">Account { p.Account }</p>
 			<p><strong>Subject (where supported)</strong> <span class="whitespace-pre-wrap">{ p.Subject }</span></p>
