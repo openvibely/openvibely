@@ -32,12 +32,12 @@ func (s *GitHubService) publishTaskHistory(ctx context.Context, repo *GitHubRepo
 	}
 	token, err := s.createOperationAccessToken(ctx, githubAPIBaseURLForRepo(repo, s.apiBaseURL))
 	if err != nil {
-		return nil, err
+		return nil, publishStepError("authenticate with GitHub to publish branch", branch, err)
 	}
 	if req.RequireNewBranch || req.ExpectedHeadSHA != "" {
 		remoteHead, err := s.githubBranchCommitSHA(ctx, token, repo, branch)
 		if err != nil && !isGitHubRefMissingError(err) {
-			return nil, fmt.Errorf("checking remote task branch: %w", err)
+			return nil, publishStepError("look up task branch", branch, fmt.Errorf("checking remote task branch: %w", err))
 		}
 		if req.RequireNewBranch && remoteHead != "" {
 			return nil, errRemoteBranchExists
@@ -114,7 +114,7 @@ func (s *GitHubService) publishTaskHistory(ctx context.Context, repo *GitHubRepo
 		}
 	}
 	if err != nil {
-		return nil, fmt.Errorf("publishing task history failed (remote history must fast-forward): %w", err)
+		return nil, publishStepError("push commit history for branch", branch, fmt.Errorf("publishing task history failed (remote history must fast-forward): %w", err))
 	}
 	result := &GitHubPublishBranchResult{HeadSHA: sha, CreatedCommit: created}
 	if created {
