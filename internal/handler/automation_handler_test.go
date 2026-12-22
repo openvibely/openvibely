@@ -1468,6 +1468,7 @@ func TestAutomationBuilderRejectsEmptyYAMLWithoutSideEffects(t *testing.T) {
 		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 		require.Empty(t, response.Header().Get("HX-Redirect"))
 		require.Contains(t, response.Body.String(), "YAML did not parse")
+		require.Contains(t, response.Body.String(), `name="initial_view" value="yaml"`)
 		require.Regexp(t, `(?s)<textarea[^>]*name="automation_yaml"[^>]*>\s*</textarea>`, response.Body.String())
 		require.Zero(t, automationHandlerState(t, tc).Automations)
 		require.Zero(t, automationHandlerState(t, tc).Tasks)
@@ -1496,6 +1497,7 @@ func TestAutomationBuilderRejectsEmptyYAMLWithoutSideEffects(t *testing.T) {
 		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 		require.Empty(t, response.Header().Get("HX-Redirect"))
 		require.Contains(t, response.Body.String(), "YAML did not parse")
+		require.Contains(t, response.Body.String(), `name="initial_view" value="yaml"`)
 		require.Regexp(t, `(?s)<textarea[^>]*name="automation_yaml"[^>]*>\s*</textarea>`, response.Body.String())
 		require.Equal(t, &versionID, storedAutomationHandler(t, tc, project.ID, automationID).PublishedVersionID)
 		after, err := automationRepo.GetDefinition(context.Background(), project.ID, automationID)
@@ -1518,6 +1520,7 @@ func TestAutomationBuilderRejectsMalformedYAMLWithoutSideEffects(t *testing.T) {
 	}).Execute()
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	require.Contains(t, response.Body.String(), "YAML did not parse")
+	require.Contains(t, response.Body.String(), `name="initial_view" value="yaml"`)
 	require.Contains(t, response.Body.String(), `name="automation_yaml"`)
 	require.Contains(t, response.Body.String(), "name: duplicate")
 	require.Zero(t, automationHandlerState(t, tc).Automations)
@@ -4352,6 +4355,14 @@ func testPublicationReviewLifecycle(t *testing.T, change string) {
 	opened := tc.HTMX().Post("/automations/builder?project_id=" + project.ID).WithForm(url.Values{"project_id": {project.ID}, "source": {"blank"}, "automation_yaml": {doc}}).Execute()
 	require.Equal(t, http.StatusOK, opened.Code)
 	require.Contains(t, opened.Body.String(), target.TargetID)
+	if change == "unchanged" {
+		require.Contains(t, opened.Body.String(), `data-node-key="publish"`)
+		require.NotContains(t, opened.Body.String(), "Save did not apply")
+		blocked := tc.HTMX().Post("/automations/builder?project_id=" + project.ID).WithForm(url.Values{"project_id": {project.ID}, "builder_source": {"blank"}, "automation_yaml": {doc}, "save_changes": {"true"}}).Execute()
+		require.Contains(t, blocked.Body.String(), "Save did not apply")
+		require.Contains(t, blocked.Body.String(), "Select a saved outbound destination.")
+		require.Zero(t, automationHandlerState(t, tc).Automations)
+	}
 	for _, node := range candidate.Nodes {
 		if node.Role == "publish_to_channel" {
 			if change == "removed-match" {
