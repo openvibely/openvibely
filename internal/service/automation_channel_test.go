@@ -1520,3 +1520,55 @@ func testPublicationInboxScheduleEdit(t *testing.T, matching bool) {
 	require.NoError(t, svc.deliverPublications(ctx, router, project, binding("inbox")))
 	require.Len(t, mock.calls, 1)
 }
+
+func TestPublicationSchedulePauseResume(t *testing.T) {
+	for _, mode := range []string{"manual", "scheduled"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			h := newAutomationSaveStoreHarness(t, "Resume publication")
+			project := h.project.ID
+			c := scheduledPublication()
+			publish, _ := findDraftNode(c, "publish")
+			publish.Config["destination_mode"] = "matching"
+			saved, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: project, Source: "manual", CreatedVia: "web", Candidate: c})
+			require.NoError(t, err)
+			id := saved.Definition.Automation.ID
+			draft := automationResourceID(t, saved.Definition, "schedule", "task")
+			inbox := automationResourceID(t, saved.Definition, "inbox", "task")
+			check := func(taskID string, enabled bool) models.Schedule {
+				t.Helper()
+				task, err := h.taskRepo.GetByID(ctx, taskID)
+				require.NoError(t, err)
+				require.Equal(t, models.CategoryScheduled, task.Category)
+				require.Equal(t, models.StatusPending, task.Status)
+				schedules, err := h.scheduleRepo.ListByTask(ctx, taskID)
+				require.NoError(t, err)
+				require.Len(t, schedules, 1)
+				require.Equal(t, enabled, schedules[0].Enabled)
+				return schedules[0]
+			}
+			before := check(draft, true)
+			require.NoError(t, h.lifecycle.Pause(ctx, project, id))
+			check(inbox, false)
+			check(draft, false)
+			if mode == "manual" {
+				// Older versions moved pending trigger tasks to Backlog on pause.
+				require.NoError(t, h.taskRepo.UpdateCategory(ctx, draft, models.CategoryBacklog))
+			}
+			require.NoError(t, h.lifecycle.Resume(ctx, project, id))
+			check(inbox, true)
+			after := check(draft, true)
+			require.Equal(t, before.NextRun, after.NextRun)
+			if mode == "manual" {
+				_, dispatches, err := h.lifecycle.RunNow(ctx, project, id)
+				require.NoError(t, err)
+				require.Len(t, dispatches, 2)
+			} else {
+				due := *after.NextRun
+				_, dispatch, err := h.automationRepo.ClaimScheduledOccurrence(ctx, after, due, after.ComputeNextRun(due))
+				require.NoError(t, err)
+				require.NotNil(t, dispatch)
+			}
+		})
+	}
+}
