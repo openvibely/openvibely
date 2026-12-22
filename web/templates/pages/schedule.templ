@@ -688,6 +688,7 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 					<div class="divider text-xs opacity-60">Schedule Configuration</div>
 					<div>
       @scheduleFields(models.Schedule{RepeatType:models.RepeatDaily,RepeatInterval:1},"sched",true)
+      <p role="alert" data-schedule-error class="text-error text-sm"></p>
       <div class="form-control md:col-span-2">
 							<input type="hidden" name="clear_context_on_start" value="false"/>
 							<label class="label cursor-pointer justify-start gap-3">
@@ -878,10 +879,25 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 					if (!form) return;
      form.reset();
      form.refreshScheduleFields();
+     form.querySelector('[data-schedule-error]').textContent = '';
      if (titleError) titleError.classList.add('hidden');
      if (titleInput) titleInput.classList.remove('input-error');
      modal.showModal();
     }
+
+			{
+				const createForm = document.querySelector('#new_scheduled_task_modal form');
+				const createError = createForm.querySelector('[data-schedule-error]');
+				createForm.addEventListener('htmx:beforeRequest', () => { createError.textContent = ''; });
+				createForm.addEventListener('htmx:responseError', event => {
+				 const xhr = event.detail.xhr;
+				 if (xhr.status !== 400) return;
+				 let message = xhr.responseText;
+				 try { message = JSON.parse(message).message || message; } catch (_) {}
+				 createError.textContent = message;
+				 createError.scrollIntoView({block:'nearest'});
+				});
+			}
 
    // Handle duplicate task title errors for scheduled task form
 			if (!window._scheduleTitleErrorHandlerAttached) {
