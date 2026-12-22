@@ -408,8 +408,9 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                             if (generation !== projectSwitchGeneration || new URLSearchParams(location.search).get('project_id') !== id) return false;
                             persistSelectedProject(id);
                             return true;
-                        } catch (_) {
-                            if (generation !== projectSwitchGeneration) return false;
+                        } catch (error) {
+                            // A task tab can cancel this request without starting another project switch.
+                            if (generation !== projectSwitchGeneration || error?.name === 'AbortError') return false;
                             syncProjectSelectorFromURL();
                             if (window.openVibelyRetargetLiveEvents) {
                                 window.openVibelyRetargetLiveEvents(sel.value);
