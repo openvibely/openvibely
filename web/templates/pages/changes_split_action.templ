@@ -332,7 +332,10 @@ templ changesSplitActionScript() {
     });
    }
    panel.addEventListener('click',event=>{
-    if(!options.contains(event.target)&&!event.target.closest('[data-changes-picker]'))closeOptions();
+    if(!active||options.contains(event.target)||event.target.closest('[data-changes-picker]'))return;
+    // A label would forward this click to its button and reopen the dropdown.
+    if(event.target.closest('label'))event.preventDefault();
+    closeOptions();
    },true);
    list.addEventListener('click',event=>{
     const row=event.target.closest('button');if(!row||!active)return;
