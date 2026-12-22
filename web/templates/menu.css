@@ -146,7 +146,7 @@
 /* Unavailable actions must not look clickable when Git state disables them. */
 .ov-menu.ov-menu-actions :is(a, button, summary):is(:disabled, [aria-disabled="true"]) {
   opacity: 0.45;
-  cursor: not-allowed;
+  cursor: not-allowed !important;
 }
 
 /* Create actions sit outside the padded results so the divider spans the panel. */
