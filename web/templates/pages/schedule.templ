@@ -13,7 +13,6 @@ import (
 
 type WeekDay struct {
 	Date    time.Time
-	IsToday bool
 	Tasks   []persistence.TaskWithSchedule
 }
 
@@ -297,18 +296,10 @@ func buildWeekTimeline(weekOffset int) []WeekDay {
 	// Build the 7 days of the week
 	var weekDays []WeekDay
 	currentDate := startOfWeek
-	today := time.Now()
 
 	for i := 0; i < 7; i++ {
-		// Only highlight today when viewing the current week
-		isToday := weekOffset == 0 &&
-			currentDate.Year() == today.Year() &&
-			currentDate.Month() == today.Month() &&
-			currentDate.Day() == today.Day()
-
 		weekDays = append(weekDays, WeekDay{
 			Date:    currentDate,
-			IsToday: isToday,
 			Tasks:   []persistence.TaskWithSchedule{}, // Not used anymore
 		})
 		currentDate = currentDate.AddDate(0, 0, 1)
@@ -538,13 +529,10 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 							data-end={ fmt.Sprint(day.Date.AddDate(0, 0, 1).Unix()) }
 							role="button" tabindex="0" aria-pressed="false"
 							aria-label={ "Select " + day.Date.Format("Monday January 2, 2006") }
-							class={
-								"p-2 text-center last:border-r-0",
-								templ.KV("bg-indigo-900 bg-opacity-10", day.IsToday),
-							}
+							class="p-2 text-center last:border-r-0"
 							style="border-right: 1px solid var(--ov-schedule-grid-border);"
 						>
-							<div class={ "font-semibold text-xs", templ.KV("font-bold text-indigo-400", day.IsToday) }>
+							<div data-calendar-day-label class="font-semibold text-xs">
 								{ day.Date.Weekday().String()[:3] }
 							</div>
 							<div class="text-[10px] opacity-60">
@@ -565,10 +553,7 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 							for _, day := range weekData.WeekDays {
                                 {{ hourInterval := scheduleHourInterval(day.Date, slot.Hour) }}
 								<div
-									class={
-										"p-0.5 min-h-[32px] min-w-0 last:border-r-0 drop-zone",
-										templ.KV("bg-indigo-900 bg-opacity-5", day.IsToday),
-									}
+									class="p-0.5 min-h-[32px] min-w-0 last:border-r-0 drop-zone"
 									data-date={ day.Date.Format("2006-01-02") }
 									data-hour={ fmt.Sprintf("%d", slot.Hour) }
                                     data-start={ fmt.Sprint(hourInterval.StartAt) }
@@ -1447,15 +1432,29 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 				const todayStr = now.getFullYear() + '-' +
 					String(now.getMonth() + 1).padStart(2, '0') + '-' +
 					String(now.getDate()).padStart(2, '0');
+				// Use the same browser-local date for the column highlight and time line.
+				const calendar = document.getElementById('schedule-content');
+				if (!calendar) return;
+				calendar.querySelectorAll('[data-calendar-day]').forEach(header => {
+					const isToday = header.dataset.calendarDay === todayStr;
+					header.classList.toggle('bg-indigo-900', isToday);
+					header.classList.toggle('bg-opacity-10', isToday);
+					const label = header.querySelector('[data-calendar-day-label]');
+					if (label) {
+						label.classList.toggle('font-bold', isToday);
+						label.classList.toggle('text-indigo-400', isToday);
+					}
+				});
+				calendar.querySelectorAll('[data-date][data-hour]').forEach(cell => {
+					const isToday = cell.dataset.date === todayStr;
+					cell.classList.toggle('bg-indigo-900', isToday);
+					cell.classList.toggle('bg-opacity-5', isToday);
+				});
 				const currentHour = now.getHours();
 				const currentMinute = now.getMinutes();
 
-				// Get the URL params to check which week we're viewing
-				const urlParams = new URLSearchParams(window.location.search);
-				const weekOffset = parseInt(urlParams.get('week') || '0');
-
 				// Find all day columns
-				const dayCells = document.querySelectorAll('[data-date]');
+				const dayCells = calendar.querySelectorAll('[data-date]');
 				if (dayCells.length === 0) {
 					timelineBefore.classList.add('hidden');
 					timelineCurrent.classList.add('hidden');
@@ -1526,8 +1525,8 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 				// Start after the time column
 				const firstDayLeft = timeColumnWidthPct;
 
-				// Determine what to show based on week offset and today's position
-				if (weekOffset < 0) {
+				// Compare displayed dates with browser-local today, including at week boundaries.
+				if (todayStr > uniqueDates[uniqueDates.length - 1]) {
 					// Previous week - all days are in the past, show dashed line across all days
 					const beforeLeft = firstDayLeft;
 					const beforeWidth = 7 * dayColumnWidthPct; // All 7 days
@@ -1536,7 +1535,7 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 					timelineBefore.style.top = topPosition + 'px';
 					timelineBefore.classList.remove('hidden');
 					timelineCurrent.classList.add('hidden');
-				} else if (weekOffset > 0) {
+				} else if (todayStr < uniqueDates[0]) {
 					// Future week - hide all timelines
 					timelineBefore.classList.add('hidden');
 					timelineCurrent.classList.add('hidden');
