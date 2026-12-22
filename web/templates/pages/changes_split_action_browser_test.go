@@ -397,12 +397,15 @@ func TestBrowserFunctional_ChangesSplitActionComposer(t *testing.T) {
 			 const lower=panel.querySelector('#composer-changes-target-branch[aria-expanded="true"],#composer-changes-merge-method[aria-expanded="true"]');
 			 return String((!lower||innerHeight-button.bottom<140)&&menu.top>=button.bottom&&menu.height>0&&menu.bottom<=innerHeight&&menu.width===button.width);
 			})()`, "true")
-			b.click(`label[for="composer-changes-` + field + `"]`)
-			if got := b.evaluate(`(()=>{
+			// The first label click dismisses the list. The next must leave it closed.
+			for click := 1; click <= 2; click++ {
+				b.click(`label[for="composer-changes-` + field + `"]`)
+				if got := b.evaluate(`(()=>{
 			 const panel=document.querySelector('#composer-changes-split-settings');
 			 return String(panel.matches(':popover-open')&&panel.querySelector('.ov-changes-options').hidden&&!panel.querySelector('[data-changes-picker][aria-expanded="true"]'));
 			})()`); got != "true" {
-				t.Fatalf("clicking the %s label should close only the dropdown", field)
+					t.Fatalf("%s label click %d should leave only settings open", field, click)
+				}
 			}
 		}
 		checkDropdown("target-repo")
