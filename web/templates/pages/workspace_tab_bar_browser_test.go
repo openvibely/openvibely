@@ -1526,7 +1526,7 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
                 savedTranscript.insertAdjacentHTML('afterbegin','<div style="height:3000px;flex:none"></div>');'extend'`)
 			b.waitFor("third transcript scrollable", `String(savedTranscript.scrollTop>120)`, "true")
 			b.evaluate(`savedTranscript.dispatchEvent(new WheelEvent('wheel',{deltaY:-100}));savedTranscript.scrollTop=120;'read'`)
-			b.waitFor("reading third", `String(savedTranscript.scrollTop===120)`, "true")
+			b.waitFor("reading third", `String(savedTranscript.scrollTop===120 && resolveScrollTracker('scrollTracker_task-thread-messages',savedTranscript).userScrolledUp)`, "true")
 			// Back and project-tab clicks both restore the project's last sidebar task.
 			expectedDraft := draft + "!?"
 			projectReturn := `document.querySelector('[data-project-tab=p1]').click();'return'`

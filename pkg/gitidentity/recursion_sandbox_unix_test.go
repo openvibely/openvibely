@@ -17,6 +17,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const forkProbe = "probe-fork-limit"
+
 // Invoked before TestMain initializes anything. Apply limits only to this child,
 // then replace it with the wrapper. A limit of one forbids additional forks even
 // when the identity guard is removed. Never lower the parent test runner's limit.
@@ -32,6 +34,19 @@ func runRecursionSandboxHelper() {
 	if err := unix.Setrlimit(unix.RLIMIT_NPROC, &unix.Rlimit{Cur: 1, Max: 1}); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(124)
+	}
+	if target == forkProbe {
+		// Check the kernel refusal directly. Some shells retry fork until the
+		// sandbox deadline expires, while others exit immediately.
+		pid, err := syscall.ForkExec("/bin/sh", []string{"sh", "-c", "exit 0"}, &syscall.ProcAttr{})
+		if err == syscall.EAGAIN {
+			os.Exit(0)
+		}
+		if err == nil {
+			_, _ = syscall.Wait4(pid, nil, 0, nil)
+		}
+		fmt.Fprintf(os.Stderr, "expected fork refusal, got pid=%d err=%v\n", pid, err)
+		os.Exit(1)
 	}
 	if err := syscall.Exec(target, []string{target, "--version"}, os.Environ()); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -88,17 +103,8 @@ func TestWrapperRejectsItselfBeforeIdentityLookup(t *testing.T) {
 }
 
 func TestRecursionSandboxPreventsChildProcesses(t *testing.T) {
-	script := filepath.Join(t.TempDir(), "try-one-child")
-	// Attempt exactly one child, never recursion. Both branches leave a command
-	// after the attempt so the shell cannot optimize it into an exec.
-	if err := os.WriteFile(script, []byte("#!/bin/sh\nif /bin/sh -c 'exit 0'; then exit 0; else exit 42; fi\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	out, err := runLimitedWrapper(t, script, "unused")
-	exit, ok := err.(*exec.ExitError)
-	// Shells report fork refusal differently (dash: 2, macOS sh: 128).
-	if !ok || (exit.ExitCode() != 2 && exit.ExitCode() != 42 && exit.ExitCode() != 128) {
-		t.Fatalf("expected shell fork refusal, got %v: %s", err, out)
+	if out, err := runLimitedWrapper(t, forkProbe, "unused"); err != nil {
+		t.Fatalf("sandbox fork probe: %v: %s", err, out)
 	}
 }
 
