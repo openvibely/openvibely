@@ -174,13 +174,16 @@ func TestWebhookRemoteURLAvailability(t *testing.T) {
 	if view.webhookURLUnavailable(remote) {
 		t.Fatal("remote project address unavailable in All Projects")
 	}
-	ctx := templateui.WithProjectNames(t.Context(), []models.Project{{ID: remote, Name: "Cloud"}})
-	var html bytes.Buffer
-	if err := webhookEditor(view).Render(ctx, &html); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(html.String(), `value="`+remote+`" data-webhook-base="https://remote.example">Cloud</option>`) {
-		t.Fatal("connected project added at render time did not receive its server URL")
+	for _, scope := range []string{models.AllProjectsID, models.SharedProjectID("github.com/team/ov")} {
+		view.CurrentProjectID = scope
+		ctx := templateui.WithProjectNames(t.Context(), []models.Project{{ID: "local", Name: "ov · Local"}, {ID: remote, Name: "ov · Cloud"}})
+		var html bytes.Buffer
+		if err := webhookEditor(view).Render(ctx, &html); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(html.String(), `value="`+remote+`" data-webhook-base="https://remote.example">ov · Cloud</option>`) {
+			t.Fatalf("scope %s: connected project added at render time did not receive its server URL", scope)
+		}
 	}
 	view = ChannelsSettingsView{CurrentProjectID: remote}
 	if !view.webhookURLUnavailable(remote) {
