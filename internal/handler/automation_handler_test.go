@@ -2165,7 +2165,8 @@ func TestAutomationBuilderWebSaveIsBrowserLocalUntilAtomicSaveAndProjectScoped(t
 	body := portfolio.Body.String()
 	for _, marker := range []string{
 		`<button type="button" tabindex="0" class="sidebar-toggle-btn header-action-btn btn btn-ghost btn-sm btn-square" aria-label="New Automation" data-tooltip-disabled onclick="handleDropdownToggle(event)">`,
-		`Create one from Template, Describe, or Custom.`,
+		`Choose Template, Describe, Custom, or Import from the New Automation menu.`,
+		`data-automation-new-import`,
 		`data-automation-new-menu`,
 		`data-automation-new-template`,
 		`data-automation-new-describe`,

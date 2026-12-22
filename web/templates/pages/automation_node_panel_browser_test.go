@@ -420,3 +420,99 @@ func TestBrowserFunctional_AutomationIncompleteYAMLPreview(t *testing.T) {
 		b.waitFor("node edit after returning to graph", `String(!document.querySelector('[data-automation-graph-panel]').hidden && document.querySelector('[name="node_draft_prompt"]').value==='Keep this draft edit')`, "true")
 	})
 }
+
+func TestBrowserFunctional_AutomationImport(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	raw, err := service.EncodeAutomationDraftYAML(automationfixture.Publication())
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, _ := json.Marshal(raw)
+	const remote = "r-0123456789abcdef-project"
+	for _, tc := range []struct {
+		name, destination string
+		desktop, file     bool
+	}{
+		{"desktop", "project", true, true}, {"hosted", "project", false, false}, {"connected", remote, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var posts atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if static.ServeAsset(w, r) {
+					return
+				}
+				if r.URL.Path == "/ui/preferences" {
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
+				if r.URL.Path == "/automations/yaml/parse" && posts.Load() == 1 {
+					if r.URL.Query().Get("project_id") != tc.destination {
+						t.Errorf("wrong parse destination %s", r.URL)
+					}
+					fmt.Fprint(w, `{"valid":true}`)
+					return
+				}
+				if r.Method == http.MethodPost {
+					posts.Add(1)
+					if r.URL.Path != "/automations/builder" || r.URL.Query().Get("project_id") != tc.destination || r.FormValue("project_id") != tc.destination || r.FormValue("automation_yaml") != raw || r.FormValue("save_changes") != "" || r.MultipartForm != nil {
+						t.Errorf("unexpected preview %s %v", r.URL, r.PostForm)
+					}
+					candidate, err := service.DecodeAutomationDraftYAML([]byte(r.FormValue("automation_yaml")))
+					if err == nil {
+						candidate, err = service.NewAutomationDraftService(nil, nil).NormalizeCandidate(candidate)
+					}
+					if err != nil {
+						t.Error(err)
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					page := models.AutomationBuilderPage{Source: "blank", YAML: raw, UnsavedChanges: true, Result: models.AutomationDraftResult{Candidate: candidate}}
+					if err := AutomationBuilderContent(page, tc.destination).Render(r.Context(), w); err != nil {
+						t.Error(err)
+					}
+					return
+				}
+				if r.URL.Path != "/automations" {
+					w.WriteHeader(204)
+					return
+				}
+				ctx := layout.WithDesktopMode(r.Context(), tc.desktop)
+				ctx = layout.WithRemoteServers(ctx, []layout.RemoteServer{{ID: "0123456789abcdef", Name: "Office", Projects: []layout.RemoteProject{{ID: remote, Name: "Demo"}}}})
+				if err := Automations([]models.Project{{ID: "project", Name: "Demo"}}, "project", nil).Render(ctx, w); err != nil {
+					t.Error(err)
+				}
+			}))
+			defer server.Close()
+			runComposerFocusCDP(t, chrome, server.URL+"/automations?project_id=project", "import-"+tc.name, func(b *composerFocusCDP) {
+				b.waitFor("portfolio", `String(document.readyState==='complete' && !!document.querySelector('[data-automation-new-import]'))`, "true")
+				b.evaluate(`document.querySelector('[data-automation-new-import]').click(); var modal=document.querySelector('#automation-import-modal'), f=modal.querySelector('form'), y=f.elements.automation_yaml,p=f.elements.project_id, file=f.querySelector('input[type=file]');'open'`)
+				b.waitFor("current project", `String(modal.open && p.value==='project' && p.selectedOptions[0].text.includes(location.host))`, "true")
+				if tc.name == "hosted" {
+					b.evaluate(`y.value='é'.repeat(32769); y.dispatchEvent(new Event('input'));'oversized'`)
+					b.waitFor("byte limit", `String(!f.querySelector('[role=alert]').hidden && f.querySelector('[type=submit]').disabled)`, "true")
+					b.click(`#automation-import-modal .modal-action button[type=button]`)
+					b.waitFor("cancel clears text", `String(!modal.open && y.value==='')`, "true")
+					b.evaluate(`document.querySelector('[data-automation-new-import]').click();'reopened'`)
+				}
+				if tc.destination == remote {
+					b.evaluate(`p.value='` + remote + `';'selected'`)
+					b.waitFor("server name", `p.selectedOptions[0].text`, "Demo · Office")
+				}
+				if tc.file {
+					b.evaluate(`var transfer=new DataTransfer();transfer.items.add(new File([` + string(text) + `], 'private.yml'));file.files=transfer.files;file.dispatchEvent(new Event('change'));'loaded'`)
+				} else {
+					b.evaluate(`y.value=` + string(text) + `; y.dispatchEvent(new Event('input'));'pasted'`)
+				}
+				b.waitFor("local preview", `String(y.value===`+string(text)+` && !f.querySelector('[type=submit]').disabled)`, "true")
+				if posts.Load() != 0 {
+					t.Fatal("sent before Import")
+				}
+				b.click(`#automation-import-modal button[type=submit]`)
+				b.waitFor("builder preview", `String(!!document.querySelector('[data-node-key="publish"]') && !document.querySelector('[data-automation-graph-panel]').hidden)`, "true")
+				if posts.Load() != 1 {
+					t.Fatalf("got %d POSTs", posts.Load())
+				}
+			})
+		})
+	}
+}
