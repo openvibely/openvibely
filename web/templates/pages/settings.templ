@@ -699,7 +699,6 @@ templ settingsContent(view ChannelsSettingsView) {
 						data-webhook-project={ wh.ProjectID }
 						data-webhook-name={ wh.Name }
 						data-webhook-enabled={ fmt.Sprintf("%t", wh.Enabled) }
-						data-webhook-token={ wh.PathToken }
 						data-card-select-id={ wh.ID }
 						data-card-select-eligible="true"
 						onclick={ templ.ComponentScript{Call: fmt.Sprintf("if (event.target !== this && event.target.closest('button, a, input, select, textarea, summary, details, label')) return; openWebhookEditModal('%s')", wh.ID)} }
@@ -756,9 +755,6 @@ templ settingsContent(view ChannelsSettingsView) {
 									} else {
 										<span class="badge badge-sm badge-ghost">Disabled</span>
 									}
-								</div>
-								<div class="mt-2" onclick="event.stopPropagation()">
-									<button type="button" class="btn btn-xs" disabled?={ view.webhookURLUnavailable(wh.ProjectID) } onclick={ templ.ComponentScript{Call: fmt.Sprintf("copyWebhookEndpointUrl('%s', this)", wh.ID)} }>Copy URL</button>
 								</div>
 							<div id={ "webhook-test-" + wh.ID } class="mt-2"></div>
 						</div>
@@ -1489,86 +1485,6 @@ templ settingsContent(view ChannelsSettingsView) {
 				if (eyeClosed) eyeClosed.classList.remove('hidden');
 				button.setAttribute('aria-pressed', 'false');
 			}
-
-				function writeToClipboardWithFeedback(text, button, successMessage, failureMessage) {
-						if (!text) {
-							if (window.showToast) window.showToast(failureMessage || 'Nothing to copy', 'failed');
-							return;
-						}
-
-						function onCopySuccess() {
-							if (button) {
-								var original = button.textContent;
-								button.textContent = 'Copied';
-								setTimeout(function() { button.textContent = original; }, 1000);
-							}
-							if (window.showToast) window.showToast(successMessage || 'Copied to clipboard', 'completed');
-						}
-
-						function onCopyFailure() {
-							if (window.showToast) window.showToast(failureMessage || 'Failed to copy to clipboard', 'failed');
-						}
-
-						if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-							navigator.clipboard.writeText(text).then(onCopySuccess).catch(function() {
-								var textarea = document.createElement('textarea');
-								textarea.value = text;
-								textarea.setAttribute('readonly', '');
-								textarea.style.position = 'fixed';
-								textarea.style.opacity = '0';
-								document.body.appendChild(textarea);
-								textarea.select();
-								textarea.setSelectionRange(0, textarea.value.length);
-								try {
-									if (document.execCommand('copy')) {
-										onCopySuccess();
-									} else {
-										onCopyFailure();
-									}
-								} catch (e) {
-									onCopyFailure();
-								} finally {
-									document.body.removeChild(textarea);
-								}
-							});
-							return;
-						}
-
-						var fallbackTextarea = document.createElement('textarea');
-						fallbackTextarea.value = text;
-						fallbackTextarea.setAttribute('readonly', '');
-						fallbackTextarea.style.position = 'fixed';
-						fallbackTextarea.style.opacity = '0';
-						document.body.appendChild(fallbackTextarea);
-						fallbackTextarea.select();
-						fallbackTextarea.setSelectionRange(0, fallbackTextarea.value.length);
-						try {
-							if (document.execCommand('copy')) {
-								onCopySuccess();
-							} else {
-								onCopyFailure();
-							}
-						} catch (e) {
-							onCopyFailure();
-						} finally {
-							document.body.removeChild(fallbackTextarea);
-						}
-					}
-
-				function copyWebhookEndpointUrl(webhookID, button) {
-					var card = document.querySelector('[data-webhook-id="' + webhookID + '"]');
-					if (!card) {
-						if (window.showToast) window.showToast('Webhook URL not available', 'failed');
-						return;
-					}
-					var token = (card.getAttribute('data-webhook-token') || '').trim();
-					var url = webhookInboundURL(card.dataset.webhookProject, token);
-					if (!url) {
-						if (window.showToast) window.showToast('Webhook URL not available', 'failed');
-						return;
-					}
-					writeToClipboardWithFeedback(url, button, 'Webhook URL copied', 'Failed to copy webhook URL');
-				}
 
 				function webhookInboundURL(projectID, token) {
 					if (!projectID || !token) return '';
