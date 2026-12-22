@@ -11,8 +11,11 @@ Open `/automations`, select `New Automation`, and choose a starting point.
 | `Template` | Starts from Native SDLC or GitHub SDLC. |
 | `Describe` | Generates a browser-local design from a natural-language description for you to review. |
 | `Custom` | Opens the builder with an empty custom graph. |
+| `Import` | Opens a `.yaml` or `.yml` file or pasted YAML as a new draft. |
 
-All three paths use the same builder and validation rules. Nothing becomes active until Save succeeds. Refreshing or navigating away discards unsaved edits.
+For Import, choose the destination project and check its server. The YAML (up to 64 KiB) stays in your browser until you click `Import`. That sends the text through the current OpenVibely instance to the selected project for preview. Complete any missing settings in Graph. If parsing fails, correct the text in YAML view.
+
+All four paths use the same builder and validation rules. Nothing becomes active until Save succeeds. Refreshing or navigating away discards unsaved edits.
 
 To reuse an eligible saved design, open its card or Live actions menu and select `Duplicate`. Internal Vision Driver Automations remain editable but are not eligible for duplication. Duplicate opens the same builder with the complete saved graph, an editable `Copy of <name>` default name, and no saved Automation identity. Opening, refreshing, or abandoning this draft creates nothing. Save validates and atomically creates a new Automation with independently owned Tasks and Schedules while leaving the source Automation and its lifecycle, resources, and history unchanged.
 
