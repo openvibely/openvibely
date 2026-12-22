@@ -31,12 +31,12 @@ func TestSettingsContent_WebhookCardsOmitEditOnlyPayloads(t *testing.T) {
 	}}
 
 	out := renderSettingsContentForWebhookTest(t, webhooks)
-	for _, forbidden := range []string{secret, largeSystem, largeTitle, largePrompt, `data-webhook-secret=`, `data-webhook-system=`, `data-webhook-agent-ids=`} {
+	for _, forbidden := range []string{secret, largeSystem, largeTitle, largePrompt, `data-webhook-token=`, `data-webhook-secret=`, `data-webhook-system=`, `data-webhook-agent-ids=`} {
 		if strings.Contains(out, forbidden) {
 			t.Fatalf("initial Settings HTML contained edit-only webhook payload/attribute %q", forbidden[:min(len(forbidden), 64)])
 		}
 	}
-	for _, expected := range []string{`data-webhook-id="wh-1"`, `data-webhook-token="token-1"`, "PagerDuty Alerts", "openWebhookEditModal('wh-1')"} {
+	for _, expected := range []string{`data-webhook-id="wh-1"`, "PagerDuty Alerts", "openWebhookEditModal('wh-1')"} {
 		if !strings.Contains(out, expected) {
 			t.Fatalf("initial Settings HTML missing expected compact webhook content %q", expected)
 		}

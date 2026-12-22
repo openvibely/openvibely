@@ -1737,8 +1737,8 @@ func TestChannelsUI_WebhookCardsRender(t *testing.T) {
 	if strings.Contains(activeVisibleCard, "/webhooks/inbound/") || strings.Contains(disabledVisibleCard, "/webhooks/inbound/") {
 		t.Error("did not expect raw webhook endpoint URL text rendered on webhook cards")
 	}
-	if !strings.Contains(activeCard, ">Copy URL<") || !strings.Contains(disabledCard, ">Copy URL<") {
-		t.Error("expected Copy URL button on webhook cards")
+	if strings.Contains(activeCard, ">Copy URL<") || strings.Contains(disabledCard, ">Copy URL<") {
+		t.Error("unexpected Copy URL button on webhook cards")
 	}
 	if !strings.Contains(activeCard, "badge badge-sm badge-success\">Active") {
 		t.Error("expected webhook active badge to match shared channel badge style")
@@ -1762,7 +1762,7 @@ func TestChannelsUI_WebhookCardsRender(t *testing.T) {
 	if !strings.Contains(body, `data-webhook-section-tab="config"`) {
 		t.Error("expected webhook config tab")
 	}
-	for _, want := range []string{`data-webhook-section-tab="task"`, `data-webhook-section-tab="git"`, `data-webhook-section-panel="config"`, `data-webhook-section-panel="task"`, `data-webhook-section-panel="git"`, `id="webhook-picker"`, `id="webhook_agent_definition_id"`, `name="swarm_mode"`, `name="goal"`, `copyWebhookEndpointUrl`} {
+	for _, want := range []string{`data-webhook-section-tab="task"`, `data-webhook-section-tab="git"`, `data-webhook-section-panel="config"`, `data-webhook-section-panel="task"`, `data-webhook-section-panel="git"`, `id="webhook-picker"`, `id="webhook_agent_definition_id"`, `name="swarm_mode"`, `name="goal"`, `data-copy-field="url"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing webhook control %s", want)
 		}
