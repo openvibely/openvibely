@@ -281,6 +281,7 @@ templ ScheduleCalendarScript() {
     window._scheduleCalendarScroll = {project: project, week: new URLSearchParams(location.search).get('week') || '0', top: timeline.scrollTop, left: timeline.scrollLeft};
     var url = new URL('/schedule', window.location.origin);
     url.searchParams.set('project_id', project);
+    url.searchParams.set('calendar_today', root.dataset.calendarToday);
     url.searchParams.set('week', new URLSearchParams(window.location.search).get('week') || '0');
     await htmx.ajax('GET', url.pathname + url.search, {target: '#schedule-content', swap: 'outerHTML show:none'});
    } catch (error) {
@@ -337,6 +338,7 @@ templ ScheduleCalendarScript() {
     }
     gesture = {x: event.clientX, y: event.clientY, pointer: event.pointerId, previous: new Set(selectedScheduleCards)};
    } else return;
+   root.dataset.selectingDates = 'true';
    event.preventDefault();
   }, {signal: signal});
   window.addEventListener('pointermove', function(event) {
@@ -368,7 +370,7 @@ templ ScheduleCalendarScript() {
    });
    window.updateScheduleSelection();
   }, {signal:signal,passive:false});
-  function cancelGesture() { if (gesture && gesture.box) gesture.box.remove(); gesture = null; }
+  function cancelGesture() { if (gesture && gesture.box) gesture.box.remove(); gesture = null; delete root.dataset.selectingDates; }
   window.addEventListener('pointerup',cancelGesture,{signal:signal});
   window.addEventListener('pointercancel',cancelGesture,{signal:signal});
   signal.addEventListener('abort',cancelGesture);

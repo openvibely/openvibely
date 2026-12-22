@@ -280,21 +280,7 @@ func addSubDailyOccurrences(tasksByDateTime map[string][]TaskOccurrence, task pe
 }
 
 func buildWeekTimeline(weekOffset int, reference ...time.Time) []WeekDay {
-	now := time.Now()
-	if len(reference) > 0 {
-		now = reference[0]
-	}
-
-	// Get the start of the current week (Sunday)
-	startOfWeek := now
-	for startOfWeek.Weekday() != time.Sunday {
-		startOfWeek = startOfWeek.AddDate(0, 0, -1)
-	}
-	// Set to start of day
-	startOfWeek = time.Date(startOfWeek.Year(), startOfWeek.Month(), startOfWeek.Day(), 0, 0, 0, 0, startOfWeek.Location())
-
-	// Apply week offset
-	startOfWeek = startOfWeek.AddDate(0, 0, weekOffset*7)
+	startOfWeek := getStartOfWeek(weekOffset, reference...)
 
 	// Build the 7 days of the week
 	var weekDays []WeekDay
@@ -1437,28 +1423,36 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 
 				const now = new Date();
 				// Use local date, NOT UTC, to match the day columns
-				const todayStr = now.getFullYear() + '-' +
-					String(now.getMonth() + 1).padStart(2, '0') + '-' +
-					String(now.getDate()).padStart(2, '0');
+				const localDate = date => date.getFullYear() + '-' +
+					String(date.getMonth() + 1).padStart(2, '0') + '-' +
+					String(date.getDate()).padStart(2, '0');
+				const todayStr = localDate(now);
 				// Use the same browser-local date for the column highlight and time line.
 				const calendar = document.getElementById('schedule-content');
 				if (!calendar) return;
-                // Refresh the server-rendered week using the browser's date on first
-                // load and after midnight. Navigation offsets remain browser-relative.
-                if (calendar.dataset.calendarToday !== todayStr && window.htmx) {
-                    if (!calendar.dataset.dateRefreshPending) {
-                        calendar.dataset.dateRefreshPending = 'true';
-                        const url = new URL('/schedule', location.origin);
-                        url.searchParams.set('project_id', calendar.dataset.projectId || '');
-                        url.searchParams.set('week', calendar.dataset.weekOffset || '0');
-                        url.searchParams.set('calendar_today', todayStr);
-                        window.htmx.ajax('GET', url.pathname + url.search, {
-                            target: '#schedule-content', swap: 'outerHTML show:none'
-                        }).catch(function() {}).finally(function() {
-                            delete calendar.dataset.dateRefreshPending;
-                        });
-                    }
-                }
+				// Daily highlights update in place. Only replace the calendar if its week changed.
+				const sunday = new Date(now);
+				sunday.setDate(now.getDate() - now.getDay() + 7 * Number(calendar.dataset.weekOffset));
+				const firstDay = calendar.querySelector('[data-calendar-day]');
+				const refreshBlocked = () => calendar.querySelector('dialog[open]') || _schedulePointerDrag ||
+					calendar.dataset.calendarBusy === 'true' || calendar.dataset.selectingDates;
+				if (window.htmx && firstDay && firstDay.dataset.calendarDay !== localDate(sunday) &&
+					!calendar.dataset.dateRefreshPending && !refreshBlocked()) {
+					calendar.dataset.dateRefreshPending = 'true';
+					const params = new URLSearchParams({project_id: calendar.dataset.projectId,
+						week: calendar.dataset.weekOffset, calendar_today: todayStr});
+					// An edit or drag may start while the request is in flight.
+					const guardSwap = event => {
+						if (event.detail.requestConfig.elt === calendar && refreshBlocked()) event.preventDefault();
+					};
+					calendar.addEventListener('htmx:beforeSwap', guardSwap);
+					window.htmx.ajax('GET', '/schedule?' + params, {
+						source: calendar, target: calendar, swap: 'outerHTML show:none'
+					}).catch(console.error).finally(() => {
+						calendar.removeEventListener('htmx:beforeSwap', guardSwap);
+						delete calendar.dataset.dateRefreshPending;
+					});
+				}
 				calendar.querySelectorAll('[data-calendar-day]').forEach(header => {
 					const isToday = header.dataset.calendarDay === todayStr;
 					header.classList.toggle('bg-indigo-900', isToday);
