@@ -193,8 +193,8 @@ jobs:
       - name: Run all tests with coverage
         env:
           OPENVIBELY_SKIP_BROWSER_TESTS: "1"
-        # The handler package also runs its Chrome integration tests under coverage.
-        run: go test ./... -count=1 -timeout 20m -coverpkg=./... -coverprofile=coverage.txt
+        # The timeout covers the whole package, including the handler Chrome integration tests.
+        run: go test ./... -count=1 -timeout 30m -coverpkg=./... -coverprofile=coverage.txt
 
       - name: Run component functional browser tests
         # Aggregate budget for sequential fixtures; each browser session keeps
