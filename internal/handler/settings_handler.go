@@ -610,15 +610,10 @@ func (h *Handler) handleChannels(c echo.Context) error {
 	}
 	if models.IsAggregateProject(resolvedProjectID) {
 		servers, _ := h.loadSavedServers(ctx)
-		bases := make(map[string]string, len(servers))
+		// The renderer adds connected projects to the selector after this handler runs.
+		channelView.WebhookServerURLs = make(map[string]string, len(servers))
 		for _, server := range servers {
-			bases[server.ID] = server.URL
-		}
-		channelView.WebhookProjectURLs = make(map[string]string)
-		for _, project := range projects {
-			if id, remote := remoteid.ServerOf(project.ID); remote {
-				channelView.WebhookProjectURLs[project.ID] = bases[id]
-			}
+			channelView.WebhookServerURLs[server.ID] = server.URL
 		}
 	}
 	for _, project := range projects {

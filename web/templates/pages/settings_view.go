@@ -25,7 +25,7 @@ type ChannelsSettingsView struct {
 	CurrentProjectName     string
 	// WebhookBaseURL overrides the browser origin for remote projects and native windows.
 	WebhookBaseURL               string
-	WebhookProjectURLs           map[string]string
+	WebhookServerURLs            map[string]string
 	SendResponses                bool
 	RichMessagesV2               bool
 	GitHubStatus                 service.GitHubConnectionStatus
@@ -80,12 +80,15 @@ type ChannelsSettingsView struct {
 	SendMessageExplicitTargets   bool
 }
 
-func (v ChannelsSettingsView) webhookURLUnavailable(projectID string) bool {
-	if _, remote := remoteid.ServerOf(projectID); !remote {
-		return false
-	}
+func (v ChannelsSettingsView) webhookProjectBase(projectID string) string {
 	if projectID == v.CurrentProjectID {
-		return v.WebhookBaseURL == ""
+		return v.WebhookBaseURL
 	}
-	return v.WebhookProjectURLs[projectID] == ""
+	server, _ := remoteid.ServerOf(projectID)
+	return v.WebhookServerURLs[server]
+}
+
+func (v ChannelsSettingsView) webhookURLUnavailable(projectID string) bool {
+	_, remote := remoteid.ServerOf(projectID)
+	return remote && v.webhookProjectBase(projectID) == ""
 }

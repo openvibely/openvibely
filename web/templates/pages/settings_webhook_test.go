@@ -10,6 +10,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/remoteid"
+	templateui "github.com/openvibely/openvibely/web/templates"
 )
 
 func TestSettingsContent_WebhookCardsOmitEditOnlyPayloads(t *testing.T) {
@@ -169,9 +170,17 @@ func TestWebhookRemoteURLAvailability(t *testing.T) {
 	if view.webhookURLUnavailable("local") || !view.webhookURLUnavailable(remote) {
 		t.Fatal("only local projects can use the browser origin")
 	}
-	view.WebhookProjectURLs = map[string]string{remote: "https://remote.example"}
+	view.WebhookServerURLs = map[string]string{"0123456789abcdef": "https://remote.example"}
 	if view.webhookURLUnavailable(remote) {
 		t.Fatal("remote project address unavailable in All Projects")
+	}
+	ctx := templateui.WithProjectNames(t.Context(), []models.Project{{ID: remote, Name: "Cloud"}})
+	var html bytes.Buffer
+	if err := webhookEditor(view).Render(ctx, &html); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(html.String(), `value="`+remote+`" data-webhook-base="https://remote.example">Cloud</option>`) {
+		t.Fatal("connected project added at render time did not receive its server URL")
 	}
 	view = ChannelsSettingsView{CurrentProjectID: remote}
 	if !view.webhookURLUnavailable(remote) {
