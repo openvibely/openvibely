@@ -1356,7 +1356,7 @@ func TestBrowserFunctional_TaskScheduleModal(t *testing.T) {
 			return
 		}
 		if r.Method == http.MethodPut {
-			if r.FormValue("original_repeat_type") != "minutes" || r.FormValue("original_repeat_interval") != "30" || r.FormValue("original_clear_context_on_start") != "true" {
+			if r.FormValue("original_timezone") != "America/New_York" || r.FormValue("original_repeat_type") != "minutes" || r.FormValue("original_repeat_interval") != "30" || r.FormValue("original_clear_context_on_start") != "true" {
 				t.Error("schedule update lost the original picker values")
 			}
 			interval.Store(45)
@@ -1376,7 +1376,7 @@ func TestBrowserFunctional_TaskScheduleModal(t *testing.T) {
 		if r.Method == http.MethodDelete {
 			removed.Store(true)
 		}
-		schedules := []models.Schedule{{ID: "saved", TaskID: task.ID, RepeatType: models.RepeatMinutes, RepeatInterval: int(interval.Load()), Enabled: enabled.Load(), ClearContextOnStart: clear.Load(), RunAt: time.Date(2035, 1, 2, 9, 30, 0, 0, time.Local)}}
+		schedules := []models.Schedule{{ID: "saved", TaskID: task.ID, Timezone: "America/New_York", RepeatType: models.RepeatMinutes, RepeatInterval: int(interval.Load()), Enabled: enabled.Load(), ClearContextOnStart: clear.Load(), RunAt: time.Date(2035, 1, 2, 9, 30, 0, 0, time.Local)}}
 		if removed.Load() {
 			schedules = nil
 		}

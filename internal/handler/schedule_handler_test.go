@@ -1937,12 +1937,13 @@ func TestTaskPanelPreservesConcurrentScheduleEdits(t *testing.T) {
 	next := futureScheduleFormTime().UTC().Add(47 * time.Second)
 	anchor := next.Add(-24 * time.Hour)
 	// The task picker opened on hourly runs before another editor changed the schedule.
-	schedule := &models.Schedule{TaskID: task.ID, RunAt: anchor, NextRun: &next, RepeatType: models.RepeatMinutes, RepeatInterval: 3, Enabled: true, ClearContextOnStart: true}
+	schedule := &models.Schedule{TaskID: task.ID, Timezone: "America/Los_Angeles", RunAt: anchor, NextRun: &next, RepeatType: models.RepeatMinutes, RepeatInterval: 3, Enabled: true, ClearContextOnStart: true}
 	require.NoError(t, tc.scheduleRepo.Create(ctx, schedule))
 	endpoint := "/schedules/" + schedule.ID + "?project_id=" + project.ID + "&from=task-panel"
 	edit := func(unit, interval string, clear ...string) *models.Schedule {
 		t.Helper()
 		form := url.Values{
+			"original_timezone": {"America/New_York"}, "timezone": {"America/New_York"},
 			"original_run_at": {"2020-01-01T12:00"}, "run_at": {"2020-01-01T12:00"},
 			"original_repeat_type": {"hours"}, "repeat_type": {unit},
 			"original_repeat_interval": {"1"}, "repeat_interval": {interval},
@@ -1952,6 +1953,7 @@ func TestTaskPanelPreservesConcurrentScheduleEdits(t *testing.T) {
 		require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
 		stored, err := tc.scheduleRepo.GetByID(ctx, schedule.ID)
 		require.NoError(t, err)
+		require.Equal(t, "America/Los_Angeles", stored.Timezone)
 		return stored
 	}
 	contextEdit := edit("hours", "1", "false")
@@ -2175,6 +2177,7 @@ func TestScheduleTimezoneCreateEditAndDrag(t *testing.T) {
 	require.Equal(t, "America/New_York", sched.Timezone)
 	require.Equal(t, "2040-01-02T14:15:00Z", sched.NextRun.UTC().Format(time.RFC3339))
 	form.Set("original_run_at", form.Get("run_at"))
+	form.Set("original_timezone", form.Get("timezone"))
 	form.Set("timezone", "America/Los_Angeles")
 	endpoint := "/schedules/" + sched.ID
 	rec = tc.HTTP().Put(endpoint).WithForm(form).Execute()
