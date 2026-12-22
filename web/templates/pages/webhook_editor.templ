@@ -233,6 +233,7 @@ templ webhookEditorScript() {
    return current==='tag' && !!value && !Array.from(group('tag').children).some(t=>ui.searchPattern(value,true).test(t.dataset.value));
   });
   search.addEventListener('input',()=>{
+   if(current!=='tag') return;
    createTag.dataset.value=search.value.trim();
    createTag.querySelector('span').textContent='Add tag “'+createTag.dataset.value+'”';
   },true);
