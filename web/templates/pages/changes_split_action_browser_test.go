@@ -368,7 +368,7 @@ func TestBrowserFunctional_ChangesSplitActionComposer(t *testing.T) {
 	if err := components.TaskChangeActivity("layer-task").Render(context.Background(), &activity); err != nil {
 		t.Fatal(err)
 	}
-	server := worktreeActionsFixture(t, `<form hx-target="#composer-thread-sentinel" style="position:fixed;bottom:105px;left:20px;width:650px;z-index:90;background:#22272e;padding:16px"><div id="composer-thread-sentinel">Thread retained</div>`+activity.String()+`</form>`, nil)
+	server := worktreeActionsFixture(t, `<form hx-target="#composer-thread-sentinel" style="position:fixed;bottom:45px;left:20px;width:650px;z-index:90;background:#22272e;padding:16px"><div id="composer-thread-sentinel">Thread retained</div>`+activity.String()+`</form>`, nil)
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL+"/", "changes-composer", func(b *composerFocusCDP) {
 		b.waitFor("composer summary mounted", `String(!!document.querySelector('#task-change-activity'))`, "true")
@@ -382,14 +382,15 @@ func TestBrowserFunctional_ChangesSplitActionComposer(t *testing.T) {
 		b.click(`#composer-changes-action [data-changes-settings-toggle]`)
 		b.waitFor("no preference reminder", `String(document.querySelector('#composer-changes-action [data-changes-save-state]').hidden)`, "true")
 		b.waitFor("composer popup above trigger", `(()=>{const p=document.querySelector('#composer-changes-split-settings'),b=document.querySelector('#composer-changes-action [data-changes-settings-toggle]');return String(p.matches(':popover-open')&&p.getBoundingClientRect().bottom<=b.getBoundingClientRect().top)})()`, "true")
-		// Leave room for a compact dropdown below each field, but less than its 300px maximum.
+		// The lower fields have less than 140px below them. They must still open down.
 		checkDropdown := func(field string) {
 			b.click("#composer-changes-" + field)
 			b.waitFor(field+" opens below its button", `(()=>{
 			 const panel=document.querySelector('#composer-changes-split-settings');
 			 const button=panel.querySelector('[data-changes-picker][aria-expanded="true"]').getBoundingClientRect();
 			 const menu=panel.querySelector('.ov-changes-options:popover-open').getBoundingClientRect();
-			 return String(menu.top>=button.bottom&&menu.bottom<=innerHeight&&menu.width===button.width);
+			 const lower=panel.querySelector('#composer-changes-target-branch[aria-expanded="true"],#composer-changes-merge-method[aria-expanded="true"]');
+			 return String((!lower||innerHeight-button.bottom<140)&&menu.top>=button.bottom&&menu.height>0&&menu.bottom<=innerHeight&&menu.width===button.width);
 			})()`, "true")
 			b.click("#composer-changes-" + field)
 		}
