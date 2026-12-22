@@ -56,3 +56,23 @@ func TestAutomationLiveInboxModelDisplay(t *testing.T) {
 		})
 	}
 }
+
+func TestPublicationDestinationLabel(t *testing.T) {
+	for _, tc := range []struct {
+		target models.ChannelTarget
+		want   string
+	}{
+		{models.ChannelTarget{Platform: "telegram", TargetKind: "chat", Name: "  ", TargetID: "123"}, "Telegram · Chat 123"},
+		{models.ChannelTarget{Platform: "email", TargetKind: "email", TargetID: "team@example.org"}, "Email · team@example.org"},
+		{models.ChannelTarget{Platform: "slack", Name: "Announcements", TargetKind: "channel", TargetID: "#general", ThreadID: "123.45"}, "Slack · Announcements · #general · Thread 123.45"},
+	} {
+		if got := publicationDestinationLabel(tc.target); got != tc.want {
+			t.Errorf("got %q, want %q", got, tc.want)
+		}
+	}
+	node := models.AutomationLiveNode{AutomationNode: models.AutomationNode{Role: "publish_to_channel", ConfigJSON: `{"destination":"missing-id"}`}}
+	fields := automationLiveCardFields(models.AutomationLiveGraph{}, node)
+	if len(fields) != 1 || fields[0].Value != "Unavailable destination" {
+		t.Fatalf("missing target: %+v", fields)
+	}
+}

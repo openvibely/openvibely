@@ -957,6 +957,20 @@ func automationStateTextClass(state string) string { return "automation-node-sta
 func automationNodeCountLabel(c models.AutomationNodeCounts) string { values := []string{}; if c.Running > 0 { values = append(values, fmt.Sprintf("%d running", c.Running)) }; if c.Waiting > 0 { values = append(values, fmt.Sprintf("%d waiting", c.Waiting)) }; if c.Blocked > 0 { values = append(values, fmt.Sprintf("%d blocked", c.Blocked)) }; if c.Failed > 0 { values = append(values, fmt.Sprintf("%d failed", c.Failed)) }; if c.CompletedRecently > 0 { values = append(values, fmt.Sprintf("%d recent", c.CompletedRecently)) }; if len(values) == 0 { return "No active work" }; return strings.Join(values, " · ") }
 func automationLiveNodeAria(node models.AutomationLiveNode) string { return node.Name + ", " + automationStateLabel(node.DisplayState) + ", " + automationNodeCountLabel(node.Counts) }
 
+func publicationDestinationLabel(t models.ChannelTarget) string {
+	parts := []string{strings.Title(t.Platform)}
+	if name := strings.TrimSpace(t.Name); name != "" && name != t.TargetID {
+		parts = append(parts, name)
+	}
+	address := t.TargetID
+	if t.TargetKind != "" && t.TargetKind != t.Platform && !strings.HasPrefix(address, "#") && !strings.HasPrefix(address, "@") {
+		address = strings.TrimSpace(strings.Title(t.TargetKind) + " " + address)
+	}
+	if address != "" { parts = append(parts, address) }
+	if t.ThreadID != "" { parts = append(parts, "Thread " + t.ThreadID) }
+	return strings.Join(parts, " · ")
+}
+
 type automationLiveCardField struct { Key string; Label string; Value string }
 func automationLiveCardFields(graph models.AutomationLiveGraph, node models.AutomationLiveNode) []automationLiveCardField {
 	var config map[string]any
@@ -986,6 +1000,17 @@ func automationLiveCardFields(graph models.AutomationLiveGraph, node models.Auto
 		default: encoded, err := json.Marshal(configured); if err == nil { value = string(encoded) }
 		}
 		label := strings.Title(strings.ReplaceAll(key, "_", " "))
+		if node.Role == "publish_to_channel" && key == "destination" {
+			if config["destination_mode"] == "matching" { continue }
+			id := value
+			value = "Unavailable destination"
+			for _, target := range graph.OutboundTargets {
+				if target.ID == id {
+					value = publicationDestinationLabel(target)
+					break
+				}
+			}
+		}
 		if key == "model_config_id" {
 			if livePublicationInboxNode(graph, node) { continue }
 			label = "Model"
@@ -1135,7 +1160,7 @@ templ automationBuilderDetailsPanel(page models.AutomationBuilderPage, currentPr
 									<select class="select select-bordered w-full" name={ "node_" + node.Key + "_destination" }>
 										<option value="">Choose a saved target</option>
 										for _, t := range page.OutboundTargets {
-											<option value={ t.ID } selected?={ node.Config["destination"] == t.ID }>{ t.Platform + " · " + t.Name + " · " + t.TargetKind + " " + t.TargetID + " " + t.ThreadID }</option>
+											<option value={ t.ID } selected?={ node.Config["destination"] == t.ID }>{ publicationDestinationLabel(t) }</option>
 										}
 									</select>
 								</label>
