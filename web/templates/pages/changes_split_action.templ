@@ -332,8 +332,8 @@ templ changesSplitActionScript() {
     });
    }
    panel.addEventListener('click',event=>{
-    if(!active||options.contains(event.target)||event.target.closest('[data-changes-picker]'))return;
-    // A label would forward this click to its button and reopen the dropdown.
+    if(options.contains(event.target)||event.target.closest('[data-changes-picker]'))return;
+    // Labels dismiss the list without forwarding the click to their buttons.
     if(event.target.closest('label'))event.preventDefault();
     closeOptions();
    },true);
