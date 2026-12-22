@@ -4413,6 +4413,14 @@ func testPublicationReviewLifecycle(t *testing.T, change string) {
 		require.Equal(t, http.StatusOK, rec.Code)
 		return rec.Body.String()
 	}
+	if change == "unchanged" {
+		const label = "Email · newsletter · newsletter@example.org"
+		require.Contains(t, opened.Body.String(), label)
+		require.Contains(t, reviewHTML(), label)
+		live := tc.HTMX().Get("/automations/" + d.Automation.ID + "?project_id=" + project.ID).Execute()
+		require.Equal(t, http.StatusOK, live.Code)
+		require.Contains(t, live.Body.String(), label)
+	}
 	checkRejectOnly := func() {
 		t.Helper()
 		html := reviewHTML()

@@ -400,6 +400,7 @@ type AutomationExternalState struct {
 }
 
 type AutomationLiveGraph struct {
+	OutboundTargets  []ChannelTarget                       `json:"-"`
 	ScheduleBaseline map[string]AutomationScheduleBaseline `json:"-"`
 
 	Automation              Automation                  `json:"automation"`
