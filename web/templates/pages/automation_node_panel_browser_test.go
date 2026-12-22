@@ -431,9 +431,9 @@ func TestBrowserFunctional_AutomationImport(t *testing.T) {
 	const remote = "r-0123456789abcdef-project"
 	for _, tc := range []struct {
 		name, destination string
-		desktop, file     bool
+		desktop           bool
 	}{
-		{"desktop", "project", true, true}, {"hosted", "project", false, false}, {"connected", remote, false, true},
+		{"desktop", "project", true}, {"hosted", "project", false}, {"connected", remote, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var posts atomic.Int32
@@ -485,25 +485,23 @@ func TestBrowserFunctional_AutomationImport(t *testing.T) {
 			defer server.Close()
 			runComposerFocusCDP(t, chrome, server.URL+"/automations?project_id=project", "import-"+tc.name, func(b *composerFocusCDP) {
 				b.waitFor("portfolio", `String(document.readyState==='complete' && !!document.querySelector('[data-automation-new-import]'))`, "true")
-				b.evaluate(`document.querySelector('[data-automation-new-import]').click(); var modal=document.querySelector('#automation-import-modal'), f=modal.querySelector('form'), y=f.elements.automation_yaml,p=f.elements.project_id, file=f.querySelector('input[type=file]');'open'`)
+				b.evaluate(`document.querySelector('[data-automation-new-import]').click(); var modal=document.querySelector('#automation-import-modal'), f=modal.querySelector('form'), p=f.elements.project_id, file=f.querySelector('input[type=file]');'open'`)
 				b.waitFor("current project", `String(modal.open && p.value==='project' && p.selectedOptions[0].text.includes(location.host))`, "true")
+				b.waitFor("file only", `String(!f.querySelector('textarea') && file.required && f.querySelector('[type=submit]').disabled)`, "true")
+				b.evaluate(`function choose(name,text){var transfer=new DataTransfer();transfer.items.add(new File([text],name));file.files=transfer.files;file.dispatchEvent(new Event('change'));} 'ready'`)
 				if tc.name == "hosted" {
-					b.evaluate(`y.value='é'.repeat(32769); y.dispatchEvent(new Event('input'));'oversized'`)
+					b.evaluate(`choose('large.yaml','é'.repeat(32769));'oversized'`)
 					b.waitFor("byte limit", `String(!f.querySelector('[role=alert]').hidden && f.querySelector('[type=submit]').disabled)`, "true")
 					b.click(`#automation-import-modal .modal-action button[type=button]`)
-					b.waitFor("cancel clears text", `String(!modal.open && y.value==='')`, "true")
+					b.waitFor("cancel clears file", `String(!modal.open && !file.files.length)`, "true")
 					b.evaluate(`document.querySelector('[data-automation-new-import]').click();'reopened'`)
 				}
 				if tc.destination == remote {
 					b.evaluate(`p.value='` + remote + `';'selected'`)
 					b.waitFor("server name", `p.selectedOptions[0].text`, "Demo · Office")
 				}
-				if tc.file {
-					b.evaluate(`var transfer=new DataTransfer();transfer.items.add(new File([` + string(text) + `], 'private.yml'));file.files=transfer.files;file.dispatchEvent(new Event('change'));'loaded'`)
-				} else {
-					b.evaluate(`y.value=` + string(text) + `; y.dispatchEvent(new Event('input'));'pasted'`)
-				}
-				b.waitFor("local preview", `String(y.value===`+string(text)+` && !f.querySelector('[type=submit]').disabled)`, "true")
+				b.evaluate(`choose('private.yml',` + string(text) + `);'loaded'`)
+				b.waitFor("file ready", `String(!f.querySelector('[type=submit]').disabled)`, "true")
 				if posts.Load() != 0 {
 					t.Fatal("sent before Import")
 				}

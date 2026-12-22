@@ -2862,17 +2862,13 @@ templ automationImportModal(currentProjectID string) {
 				</label>
 				<label class="form-control">
 					<span class="label-text mb-1 font-medium">YAML file (up to 64 KiB)</span>
-					<input type="file" accept=".yaml,.yml" class="file-input file-input-bordered w-full"/>
-				</label>
-				<label class="form-control">
-					<span class="label-text mb-1 font-medium">Or paste YAML</span>
-					<textarea name="automation_yaml" required spellcheck="false" autocomplete="off" class="textarea textarea-bordered h-40 w-full font-mono text-sm" placeholder="schema_version: 1"></textarea>
+					<input type="file" accept=".yaml,.yml" required class="file-input file-input-bordered w-full"/>
 				</label>
 				<p class="text-sm text-base-content/70">Import sends the YAML through <strong data-import-host></strong> to the selected project for preview. Choose Save in the builder to create the automation.</p>
 				<p class="text-sm text-error" role="alert" hidden></p>
 				<div class="modal-action">
 					<button class="btn" type="button" onclick="document.getElementById('automation-import-modal').close()">Cancel</button>
-					<button class="btn btn-primary" type="submit">Import</button>
+					<button class="btn btn-primary" type="submit" disabled>Import</button>
 				</div>
 			</form>
 		</div>
@@ -2882,7 +2878,8 @@ templ automationImportModal(currentProjectID string) {
 		(function() {
 			const dialog = document.getElementById('automation-import-modal');
 			const form = dialog.querySelector('form');
-			const project = form.elements.project_id, yaml = form.elements.automation_yaml;
+			const project = form.elements.project_id;
+			let yaml = '';
 			const file = form.querySelector('input[type=file]'), error = form.querySelector('[role=alert]');
 			const submit = form.querySelector('button[type=submit]');
 			form.querySelector('[data-import-host]').textContent = location.host;
@@ -2902,34 +2899,33 @@ templ automationImportModal(currentProjectID string) {
 				error.textContent = message;
 				error.hidden = !message;
 			}
-			function validate() {
-				const message = new Blob([yaml.value]).size > 65536 ? 'YAML must be 64 KiB or smaller.' : '';
-				showError(message);
-				submit.disabled = !!message || !yaml.value.trim();
+			function clearSelection() {
+				yaml = '';
+				submit.disabled = true;
+				showError('');
 			}
 			file.addEventListener('change', async function() {
+				clearSelection();
 				const selected = file.files[0];
 				if (!selected) return;
-				yaml.value = '';
-				submit.disabled = true;
 				if (!/\.ya?ml$/i.test(selected.name)) return showError('Choose a .yaml or .yml file.');
 				if (selected.size > 65536) return showError('YAML must be 64 KiB or smaller.');
 				try {
 					const text = await selected.text();
 					if (file.files[0] !== selected) return;
-					yaml.value = text;
-					validate();
-					if (!text.trim()) showError('The file is empty.');
+					if (!text.trim()) return showError('The file is empty.');
+					yaml = text;
+					submit.disabled = false;
 				} catch (_) {
-					if (file.files[0] === selected) showError('Could not read the file. Paste the YAML instead.');
+					if (file.files[0] === selected) showError('Could not read the file. Choose another YAML file.');
 				}
 			});
-			yaml.addEventListener('input', function() { file.value = ''; validate(); });
-			dialog.addEventListener('close', function() { form.reset(); validate(); });
+			dialog.addEventListener('close', function() { form.reset(); clearSelection(); });
 			form.addEventListener('htmx:configRequest', function(event) {
+				if (!yaml) return event.preventDefault();
+				event.detail.parameters.automation_yaml = yaml;
 				event.detail.path = '/automations/builder?project_id=' + encodeURIComponent(project.value);
 			});
-			validate();
 		})();
 	</script>
 }
