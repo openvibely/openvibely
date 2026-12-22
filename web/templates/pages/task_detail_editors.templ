@@ -230,10 +230,14 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
     picker.querySelector('[data-property-error]').textContent = 'Could not refresh project tags.';
    }
   }
+  // Reuse a text node so typing doesn't trigger document-wide child list observers.
+  var tagActionLabel = document.createTextNode('');
+  createTag.querySelector('span').replaceChildren(tagActionLabel);
   function updateTagAction() {
+   if (field !== 'tag') return;
    var query = search.value.trim();
    createTag.dataset.value = query;
-   createTag.querySelector('span').textContent = 'Add tag “' + query + '”';
+   tagActionLabel.data = 'Add tag “' + query + '”';
   }
   on(search, 'input', updateTagAction);
   var pickerUI = window.createInspectorPicker(root, picker, function() { return busy; }, available);
