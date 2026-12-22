@@ -5,10 +5,33 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/static"
 )
+
+func TestTaskPanelScheduleSummary(t *testing.T) {
+	for repeat, unit := range map[models.RepeatType]string{models.RepeatSeconds: "second", models.RepeatMinutes: "minute", models.RepeatHours: "hour", models.RepeatDaily: "day", models.RepeatWeekly: "week", models.RepeatMonthly: "month"} {
+		for interval, want := range map[int]string{1: "Every " + unit, 2: "Every 2 " + unit + "s"} {
+			if got := taskPanelScheduleLabel(models.Schedule{RepeatType: repeat, RepeatInterval: interval}); got != want {
+				t.Errorf("got %q, want %q", got, want)
+			}
+		}
+	}
+	next := time.Date(2026, 12, 22, 19, 28, 0, 0, time.Local)
+	s := models.Schedule{RepeatType: models.RepeatOnce, Enabled: true, NextRun: &next}
+	if got := taskPanelScheduleTiming(s); got != "Next: Dec 22, 2026 at 7:28 PM" {
+		t.Error(got)
+	}
+	if got := taskPanelScheduleLabel(s); got != "Run once" {
+		t.Error(got)
+	}
+	s.Enabled = false
+	if got := taskPanelScheduleTiming(s); got != "Paused" {
+		t.Error(got)
+	}
+}
 
 // Regression for #1976: explicitly removing a schedule must discard its pause
 // and other settings, while editing or canceling must retain the saved draft.
@@ -44,7 +67,8 @@ func TestBrowserFunctional_TaskScheduleDraftRemoval(t *testing.T) {
 		b.click(`[data-schedule-save]`)
 		b.waitFor("replacement enabled toggle", `String(document.querySelector('[data-draft-schedule-enabled]').checked)`, "true")
 		b.waitFor("replacement enabled submission", `new FormData(document.getElementById('task-thread-form')).get('schedule_enabled')`, "true")
-		b.waitFor("replacement start time", `document.querySelector('[data-summary-timing]').textContent`, "Starts at: 2099-02-01 10:30")
+		b.waitFor("one time label", `document.querySelector('[data-summary-title]').textContent`, "Run once")
+		b.waitFor("replacement start time", `document.querySelector('[data-summary-timing]').textContent`, "Starts: Feb 1, 2099 at 10:30 AM")
 		b.waitFor("replacement submitted time", `new FormData(document.getElementById('task-thread-form')).get('run_at')`, "2099-02-01T10:30")
 
 		// Saving edits keeps the pause; canceling discards every unsaved editor field.

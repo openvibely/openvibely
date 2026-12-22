@@ -1035,7 +1035,7 @@ templ automationLiveDetailsPanel(graph models.AutomationLiveGraph, currentProjec
 	<div data-automation-live-details-panel class="inspector-body" aria-label="Saved automation details">
 		<div data-automation-live-node-details>
 			for _, node := range graph.Nodes {
-				<section data-automation-live-node-detail={ node.NodeKey } data-automation-node-type={ string(node.NodeType) } hidden>
+				<section data-automation-live-node-detail={ node.NodeKey } data-next-run={ graph.ScheduleBaseline[node.NodeKey].NextRun } data-schedule-paused?={ graph.Automation.LifecycleState == models.AutomationPaused } data-automation-node-type={ string(node.NodeType) } hidden>
                     <h3 class="text-sm font-semibold mb-3" data-inspector-type-heading>{ automationNodeDetailsHeading(node.NodeType) }</h3>
 
                     if taskURL := automationLiveNodeTaskURL(node, graph.Resources, layout.WorkspaceProjectID(ctx, currentProjectID), graph.Automation.ID, graph.Automation.Name); taskURL != "" {
@@ -1089,7 +1089,7 @@ templ automationBuilderDetailsPanel(page models.AutomationBuilderPage, currentPr
 			<input type="hidden" name="candidate_json" value={ automationDraftCandidateJSON(page.Result.Candidate) }/>
 			<div data-automation-node-details>
 				for _, node := range page.Result.Candidate.Nodes {
-					<section data-automation-node-detail={ node.Key } data-automation-node-type={ string(node.Type) } hidden>
+					<section data-automation-node-detail={ node.Key } data-schedule-paused?={ page.LifecycleState == models.AutomationPaused } data-automation-node-type={ string(node.Type) } hidden>
                         <h3 class="text-sm font-semibold mb-3" data-inspector-type-heading>{ automationNodeDetailsHeading(node.Type) }</h3>
                         if notice := maintainedVisionSourceNotice(page.Result, node.Key); notice != "" {
                             <p class="mb-3 text-xs text-base-content/70" data-automation-vision-source={ node.Key }>{ notice }</p>
