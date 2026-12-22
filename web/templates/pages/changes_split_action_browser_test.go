@@ -174,6 +174,11 @@ func TestBrowserFunctional_ChangesSplitActionBranchDropdown(t *testing.T) {
 		b.click(`.ov-changes-options button[aria-pressed="true"]`)
 		b.click(`#changes-target-branch`)
 		b.waitFor("branch menu matches trigger", `String(document.querySelector('.ov-changes-options:popover-open button[value="develop"]')!=null&&document.querySelector('.ov-changes-options').offsetWidth===document.querySelector('#changes-target-branch').offsetWidth)`, "true")
+		b.waitFor("search divider spans the menu", `(()=>{
+		 const menu=document.querySelector('.ov-changes-options:popover-open');
+		 const search=menu.querySelector('.ov-menu-search');
+		 return String(search.offsetLeft===0&&search.offsetWidth===menu.clientWidth);
+		})()`, "true")
 		b.click(`.ov-changes-options button[value="develop"]`)
 		b.waitFor("selection saved", `String(document.querySelector('[data-changes-primary]').getAttribute('aria-disabled')==='false'&&document.querySelector('[data-changes-branch]').value==='develop')`, "true")
 		b.evaluate(`window.oldSplit=document.querySelector('[data-changes-split]');htmx.ajax('GET','/tasks/layer-task/changes',{target:'#changes-content',swap:'innerHTML'});'ok'`)
