@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"github.com/openvibely/openvibely/internal/models"
+	templateui "github.com/openvibely/openvibely/web/templates"
 	"github.com/openvibely/openvibely/web/templates/components"
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
@@ -120,6 +121,7 @@ templ automationsContent(cards []models.AutomationCard, currentProjectID string,
 					<li><button type="button" data-automation-new-template onclick="openAutomationNewModal(event, 'automation-template-modal')">Template</button></li>
 					<li><button type="button" data-automation-new-describe onclick="openAutomationNewModal(event, 'automation-describe-modal')">Describe</button></li>
 					<li><button type="button" data-automation-new-custom onclick="submitAutomationCustom(event)">Custom</button></li>
+					<li><button type="button" data-automation-new-import onclick="openAutomationNewModal(event, 'automation-import-modal')">Import</button></li>
 				</ul>
 			</div>
 			<form id="automation-custom-form" class="hidden" method="post" action={ templ.SafeURL(fmt.Sprintf("/automations/builder?project_id=%s", currentProjectID)) } hx-post={ fmt.Sprintf("/automations/builder?project_id=%s", currentProjectID) } hx-target="#main-content">
@@ -132,7 +134,7 @@ templ automationsContent(cards []models.AutomationCard, currentProjectID string,
 			if len(cards) == 0 {
 				<div class="rounded-box bg-base-200/60 p-8 text-center" data-search-empty-state>
 				<h3 class="font-semibold">No saved automations</h3>
-				<p class="mt-2 text-sm text-base-content/65">Create one from Template, Describe, or Custom. Maintained Native and GitHub setup can also register newly created resources. Existing tasks and schedules are never inferred or backfilled.</p>
+				<p class="mt-2 text-sm text-base-content/65">Choose Template, Describe, Custom, or Import from the New Automation menu. Maintained Native and GitHub setup can also register newly created resources. Existing tasks and schedules are never inferred or backfilled.</p>
 			</div>
 		} else {
 			<div class="grid grid-cols-1 gap-4 min-w-0 max-w-full">
@@ -256,6 +258,7 @@ templ automationsContent(cards []models.AutomationCard, currentProjectID string,
 			</div>
 			<form method="dialog" class="modal-backdrop"><button>Cancel</button></form>
 		</dialog>
+		@automationImportModal(currentProjectID)
 		<dialog id="automation-describe-modal" class="modal" open?={ errorMessage != "" }>
 			<div id="automation-describe-modal-content" class="modal-box">
 				@ModalCloseButton("document.getElementById('automation-describe-modal')", "Close Automation description")
@@ -306,7 +309,9 @@ templ automationsContent(cards []models.AutomationCard, currentProjectID string,
 				var toggle = menu ? menu.querySelector('[tabindex="0"]') : null;
 				if (toggle) toggle.blur();
 				var modal = document.getElementById(modalID);
-				if (modal) modal.showModal();
+				if (!modal) return;
+				if (modalID === 'automation-import-modal') modal.refreshProjects();
+				modal.showModal();
 			};
 
 			window.submitAutomationCustom = function(event) {
@@ -2835,4 +2840,96 @@ func livePublicationInboxNode(graph models.AutomationLiveGraph, node models.Auto
         }
     }
     return false
+}
+
+templ automationImportModal(currentProjectID string) {
+	<dialog id="automation-import-modal" class="modal" aria-labelledby="automation-import-title">
+		<div class="modal-box">
+			@ModalCloseButton("document.getElementById('automation-import-modal')", "Close automation import")
+			<h3 id="automation-import-title" class="pr-10 text-lg font-bold">Import automation</h3>
+			<form hx-post="/automations/builder" hx-target="#main-content" hx-disabled-elt="button[type=submit]" method="post" class="mt-4 space-y-4">
+				<input type="hidden" name="source" value="blank"/>
+				<label class="form-control">
+					<span class="label-text mb-1 font-medium">Destination project</span>
+					<select name="project_id" required class="select select-bordered w-full" data-current={ currentProjectID } data-shared={ fmt.Sprint(models.IsSharedProjectID(currentProjectID)) }>
+						<option value="">Choose project</option>
+						if models.IsSharedProjectID(currentProjectID) {
+							for _, project := range templateui.ProjectOptions(ctx) {
+								<option value={ project.ID }>{ project.Name }</option>
+							}
+						}
+					</select>
+				</label>
+				<label class="form-control">
+					<span class="label-text mb-1 font-medium">YAML file (up to 64 KiB)</span>
+					<input type="file" accept=".yaml,.yml" class="file-input file-input-bordered w-full"/>
+				</label>
+				<label class="form-control">
+					<span class="label-text mb-1 font-medium">Or paste YAML</span>
+					<textarea name="automation_yaml" required spellcheck="false" autocomplete="off" class="textarea textarea-bordered h-40 w-full font-mono text-sm" placeholder="schema_version: 1"></textarea>
+				</label>
+				<p class="text-sm text-base-content/70">Import sends the YAML through <strong data-import-host></strong> to the selected project for preview. Choose Save in the builder to create the automation.</p>
+				<p class="text-sm text-error" role="alert" hidden></p>
+				<div class="modal-action">
+					<button class="btn" type="button" onclick="document.getElementById('automation-import-modal').close()">Cancel</button>
+					<button class="btn btn-primary" type="submit">Import</button>
+				</div>
+			</form>
+		</div>
+		<form method="dialog" class="modal-backdrop"><button>Cancel</button></form>
+	</dialog>
+	<script>
+		(function() {
+			const dialog = document.getElementById('automation-import-modal');
+			const form = dialog.querySelector('form');
+			const project = form.elements.project_id, yaml = form.elements.automation_yaml;
+			const file = form.querySelector('input[type=file]'), error = form.querySelector('[role=alert]');
+			const submit = form.querySelector('button[type=submit]');
+			form.querySelector('[data-import-host]').textContent = location.host;
+			// Reuse the shell's concrete project copies, including their server-qualified IDs.
+			// Shared workspaces already contain just their member copies.
+			dialog.refreshProjects = function() {
+				if (project.dataset.shared === 'true') return;
+				project.options.length = 1;
+				document.querySelectorAll('#project-selector option').forEach(function(option) {
+					if (!option.value || option.value === '__all_projects__' || option.value.startsWith('__repo_')) return;
+					const label = option.textContent + ' · ' + (option.dataset.serverName || location.host);
+					const current = option.value === project.dataset.current;
+					project.add(new Option(label, option.value, current, current));
+				});
+			};
+			function showError(message) {
+				error.textContent = message;
+				error.hidden = !message;
+			}
+			function validate() {
+				const message = new Blob([yaml.value]).size > 65536 ? 'YAML must be 64 KiB or smaller.' : '';
+				showError(message);
+				submit.disabled = !!message || !yaml.value.trim();
+			}
+			file.addEventListener('change', async function() {
+				const selected = file.files[0];
+				if (!selected) return;
+				yaml.value = '';
+				submit.disabled = true;
+				if (!/\.ya?ml$/i.test(selected.name)) return showError('Choose a .yaml or .yml file.');
+				if (selected.size > 65536) return showError('YAML must be 64 KiB or smaller.');
+				try {
+					const text = await selected.text();
+					if (file.files[0] !== selected) return;
+					yaml.value = text;
+					validate();
+					if (!text.trim()) showError('The file is empty.');
+				} catch (_) {
+					if (file.files[0] === selected) showError('Could not read the file. Paste the YAML instead.');
+				}
+			});
+			yaml.addEventListener('input', function() { file.value = ''; validate(); });
+			dialog.addEventListener('close', function() { form.reset(); validate(); });
+			form.addEventListener('htmx:configRequest', function(event) {
+				event.detail.path = '/automations/builder?project_id=' + encodeURIComponent(project.value);
+			});
+			validate();
+		})();
+	</script>
 }
