@@ -79,6 +79,7 @@ templ ScheduleEditor(task *models.Task, s models.Schedule, id string) {
     }
    >
      if s.ID != "" {
+      <input type="hidden" name="original_timezone" value={ s.Timezone }/>
       <input type="hidden" name="original_run_at" value={ components.GetScheduleEditTime(s) }/>
       <input type="hidden" name="original_repeat_type" value={ string(s.RepeatType) }/>
       <input type="hidden" name="original_repeat_interval" value={ fmt.Sprint(s.RepeatInterval) }/>

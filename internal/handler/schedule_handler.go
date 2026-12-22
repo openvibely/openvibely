@@ -62,22 +62,29 @@ type scheduleFormValues struct {
 	repeatInterval int
 }
 
-func parseScheduleForm(c echo.Context, defaultRepeatType models.RepeatType, fallback ...string) (scheduleFormValues, error) {
+func parseScheduleForm(c echo.Context, defaultRepeatType models.RepeatType, existing ...*models.Schedule) (scheduleFormValues, error) {
 	repeatInterval, err := parseScheduleRepeatInterval(c.FormValue("repeat_interval"))
 	if err != nil {
 		return scheduleFormValues{}, err
 	}
 	zone := c.FormValue("timezone")
-	if zone == "" && len(fallback) > 0 {
-		zone = fallback[0]
+	const layout = "2006-01-02T15:04"
+	start := c.FormValue("run_at")
+	if len(existing) > 0 && (zone == "" || zone == c.FormValue("original_timezone")) {
+		stored := existing[0]
+		// An unchanged picker must not undo another editor's timezone change.
+		// The old clock reading may even fall in a DST gap in the new zone.
+		if zone != stored.Timezone && start != "" && start == c.FormValue("original_run_at") {
+			start = stored.RunAt.In(stored.Location()).Format(layout)
+		}
+		zone = stored.Timezone
 	}
 	loc, err := models.ScheduleLocation(zone)
 	if err != nil {
 		return scheduleFormValues{}, echo.NewHTTPError(http.StatusBadRequest, "invalid timezone")
 	}
-	const layout = "2006-01-02T15:04"
-	runAt, err := time.ParseInLocation(layout, c.FormValue("run_at"), loc)
-	if err == nil && runAt.Format(layout) != c.FormValue("run_at") {
+	runAt, err := time.ParseInLocation(layout, start, loc)
+	if err == nil && runAt.Format(layout) != start {
 		return scheduleFormValues{}, echo.NewHTTPError(http.StatusBadRequest, "time does not exist in the selected timezone")
 	}
 	if err != nil {
@@ -301,7 +308,7 @@ func (h *Handler) UpdateSchedule(c echo.Context) error {
 		return err
 	}
 
-	formValues, err := parseScheduleForm(c, models.RepeatOnce, schedule.Timezone)
+	formValues, err := parseScheduleForm(c, models.RepeatOnce, schedule)
 	if err != nil {
 		if _, ok := err.(*time.ParseError); ok {
 			applog.Infof("[handler] UpdateSchedule invalid date: %v", err)
