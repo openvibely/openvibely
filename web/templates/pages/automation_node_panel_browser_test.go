@@ -43,6 +43,7 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 		if r.URL.Path == "/preview" {
 			config, _ := json.Marshal(candidate.Nodes[0].Config)
 			graph := models.AutomationLiveGraph{Automation: models.Automation{ID: "panel-live", Name: candidate.Name}, Nodes: []models.AutomationLiveNode{{AutomationNode: models.AutomationNode{ID: "live-first", NodeKey: "first", Name: "Review", NodeType: models.AutomationNodeAgentTask, ConfigJSON: string(config)}, DisplayState: "idle"}}}
+			graph.ScheduleBaseline = map[string]models.AutomationScheduleBaseline{"first": {NextRun: "2026-12-22T19:28", RepeatType: models.RepeatDaily, RepeatInterval: 2}}
 			if r.Header.Get("HX-Request") == "true" {
 				if err := AutomationLiveContent(graph, project.ID, false).Render(r.Context(), w); err != nil {
 					t.Error(err)
@@ -143,7 +144,7 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 		b.evaluate(`var search=document.querySelector('#automation-property-picker input');search.value='Urgent';search.dispatchEvent(new Event('input',{bubbles:true}));search.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'chosen'`)
 		b.waitFor("searchable picker updates priority", `document.querySelector('[name="node_first_priority"]').value`, "4")
 		b.click(`#automation-inspector-tab-schedule`)
-		b.waitFor("schedule summary replaces inline form", `String(document.querySelector('[data-automation-node-detail="first"] [data-summary-title]').textContent==='Every 1 days' && document.querySelector('[name="node_first_run_at"]').getClientRects().length===0)`, "true")
+		b.waitFor("schedule summary replaces inline form", `String(document.querySelector('[data-automation-node-detail="first"] [data-summary-title]').textContent==='Every day' && document.querySelector('[name="node_first_run_at"]').getClientRects().length===0)`, "true")
 		b.click(`[data-automation-node-detail="first"] [data-inspector-schedule-open]`)
 		b.waitFor("legacy time opens in shared date picker", `String(document.querySelector('[data-schedule-editor][open] [data-run-at-picker]').value.endsWith('09:00 AM') && !!document.querySelector('[data-schedule-editor] option[value=seconds]'))`, "true")
 		b.click(`[data-schedule-editor] [data-run-at-picker]`)
@@ -161,6 +162,7 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 		b.evaluate(`document.querySelector('[data-schedule-editor] [name="run_at"]').value='2040-03-04T10:30';window.refreshScheduleDateTimes(document.querySelector('#automation-schedule-editor'));document.querySelector('[data-schedule-editor] input[type=checkbox]').checked=false;'edited'`)
 		b.click(`[data-schedule-save]`)
 		b.waitFor("schedule draft updated", `String(document.querySelector('[name="node_first_run_at"]').value==='2040-03-04T10:30' && !document.querySelector('[name="node_first_clear_context_on_start"]').checked)`, "true")
+		b.waitFor("Starts: Mar 4, 2040 at 10:30 AM", `document.querySelector('[data-automation-node-detail="first"] [data-summary-timing]').textContent`, "Starts: Mar 4, 2040 at 10:30 AM")
 
 		b.click(`[data-node-key="second"] rect`)
 		b.waitFor("task falls back to Details", `String(document.querySelector('#automation-inspector-tab-schedule').hidden && document.querySelector('#automation-inspector-tab-details').getAttribute('aria-selected')==='true')`, "true")
@@ -235,6 +237,8 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 		b.waitFor("preview is read-only", `String(!document.getElementById('automation-node-panel').hidden && !document.getElementById('automation-node-panel').querySelector('input,textarea,select') && document.getElementById('automation-node-panel').textContent.includes('Review the code'))`, "true")
 		b.click("#automation-inspector-tab-schedule")
 		b.waitFor("preview schedule summary read only", `String(document.querySelector('[data-automation-live-node-detail="first"] [data-inspector-schedule-open]').disabled && !document.getElementById('automation-node-panel').querySelector('input,textarea,select'))`, "true")
+		b.waitFor("Every 2 days", `document.querySelector('[data-automation-live-node-detail="first"] [data-summary-title]').textContent`, "Every 2 days")
+		b.waitFor("Next: Dec 22, 2026 at 7:28 PM", `document.querySelector('[data-automation-live-node-detail="first"] [data-summary-timing]').textContent`, "Next: Dec 22, 2026 at 7:28 PM")
 		b.click("#automation-inspector-tab-details")
 		b.evaluate(`window.rejectedPreview=document.getElementById('automation-live');window.rejectedRefreshDone=false;htmx.ajax('GET','/preview',{target:'#automation-live',swap:'outerHTML'}).finally(function(){window.rejectedRefreshDone=true;});'requested'`)
 		b.waitFor("stale refresh rejected", `String(window.rejectedRefreshDone && document.getElementById('automation-live')===window.rejectedPreview)`, "true")
@@ -250,6 +254,7 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 		b.click("#automation-inspector-tab-schedule")
 		b.click(`[data-automation-node-detail="first"] [data-inspector-schedule-open]`)
 		b.waitFor("linked picker shows next run and current context", `String(document.querySelector('#automation-schedule-editor [name=run_at]').value==='2040-04-05T12:00' && !document.querySelector('#automation-schedule-editor input[type=checkbox]').checked)`, "true")
+		b.waitFor("Next: Apr 5, 2040 at 12:00 PM", `document.querySelector('[data-automation-node-detail="first"] [data-summary-timing]').textContent`, "Next: Apr 5, 2040 at 12:00 PM")
 		b.click(`[data-schedule-save]`)
 		b.waitFor("unchanged Apply preserves recurring start", `document.querySelector('[name="node_first_run_at"]').value`, "2020-01-02T09:00")
 		b.click(`[data-automation-node-detail="first"] [data-inspector-schedule-open]`)
