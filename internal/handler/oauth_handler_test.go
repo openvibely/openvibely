@@ -775,6 +775,7 @@ func stopOpenAIOAuthCallbackServerForTest(t *testing.T) {
 }
 
 func TestHandler_OAuthInitiate(t *testing.T) {
+	t.Setenv("OAUTH_REDIRECT_MODE", oauthRedirectModeAuto)
 	t.Setenv("APP_BASE_URL", "")
 
 	t.Run("custom oauth uses configured loopback host and path with an automatic port", func(t *testing.T) {
