@@ -144,7 +144,7 @@ const swarmChildTaskSelectColumns = `id, project_id, title, category, priority, 
 const scheduleCalendarTaskSelectColumns = `t.id, t.project_id, t.title, t.category, t.status`
 
 const scheduleCalendarQuery = `SELECT ` + scheduleCalendarTaskSelectColumns + `,
-		 s.id, s.task_id, s.run_at, s.repeat_type, s.repeat_interval, s.enabled, s.clear_context_on_start, s.next_run, s.last_run, s.created_at, s.updated_at,
+		 s.id, s.task_id, s.run_at, COALESCE(s.timezone,''), s.repeat_type, s.repeat_interval, s.enabled, s.clear_context_on_start, s.next_run, s.last_run, s.created_at, s.updated_at,
 		 COALESCE(automation_node.name, '')
 		 FROM tasks t
 		 LEFT JOIN schedules s ON t.id = s.task_id
@@ -3034,13 +3034,14 @@ func (r *TaskRepo) listWithSchedulesByProjectQuery(ctx context.Context, query, p
 	for rows.Next() {
 		var tws persistence.TaskWithSchedule
 		var schedID, schedTaskID sql.NullString
+		var schedTimezone string
 		var schedRunAt, schedCreatedAt, schedUpdatedAt sql.NullTime
 		var schedRepeatType, schedRepeatInterval, schedEnabled, schedClearContext sql.NullString
 		var schedNextRun, schedLastRun sql.NullTime
 
 		if err := rows.Scan(
 			&tws.Task.ID, &tws.Task.ProjectID, &tws.Task.Title, &tws.Task.Category, &tws.Task.Status,
-			&schedID, &schedTaskID, &schedRunAt, &schedRepeatType, &schedRepeatInterval, &schedEnabled, &schedClearContext, &schedNextRun, &schedLastRun, &schedCreatedAt, &schedUpdatedAt,
+			&schedID, &schedTaskID, &schedRunAt, &schedTimezone, &schedRepeatType, &schedRepeatInterval, &schedEnabled, &schedClearContext, &schedNextRun, &schedLastRun, &schedCreatedAt, &schedUpdatedAt,
 			&tws.AutomationScheduleName,
 		); err != nil {
 			return nil, fmt.Errorf("scanning task with schedule: %w", err)
@@ -3059,6 +3060,7 @@ func (r *TaskRepo) listWithSchedulesByProjectQuery(ctx context.Context, query, p
 				ID:                  schedID.String,
 				TaskID:              schedTaskID.String,
 				RunAt:               schedRunAt.Time,
+				Timezone:            schedTimezone,
 				RepeatType:          models.RepeatType(schedRepeatType.String),
 				RepeatInterval:      repeatInterval,
 				Enabled:             enabled,

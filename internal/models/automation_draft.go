@@ -8,6 +8,7 @@ import (
 // AutomationScheduleBaseline captures what the editor loaded. NextRun is for
 // display only; it must never replace the recurrence anchor on an unrelated save.
 type AutomationScheduleBaseline struct {
+	Timezone            string
 	RunAt               string
 	NextRun             string
 	NextRunExact        string `json:",omitempty"`

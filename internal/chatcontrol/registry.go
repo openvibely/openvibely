@@ -1626,6 +1626,7 @@ var registry = []ActionDef{
 					Type: "string"},
 				"title": {
 					Type: "string"},
+				"timezone": {Type: "string", Description: "Optional IANA timezone such as America/New_York. Defaults to the existing schedule zone or server local time."},
 				"time": {
 					Type:        "string",
 					Pattern:     "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$",
@@ -1696,6 +1697,7 @@ var registry = []ActionDef{
 					Type: "string"},
 				"title": {
 					Type: "string"},
+				"timezone": {Type: "string", Description: "Optional IANA timezone such as America/New_York. Defaults to the existing schedule zone or server local time."},
 				"time": {
 					Type:        "string",
 					Pattern:     "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$",

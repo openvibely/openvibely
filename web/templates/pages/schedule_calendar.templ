@@ -6,7 +6,7 @@ import (
  "github.com/openvibely/openvibely/internal/models"
 )
 
-// scheduleHourInterval follows server-local wall time, including repeated or missing DST hours.
+// scheduleHourInterval follows viewer-local wall time, including repeated or missing DST hours.
 func scheduleHourInterval(day time.Time, hour int) models.ScheduleSkip {
  result := models.ScheduleSkip{}
  end := day.AddDate(0, 0, 1)
@@ -281,6 +281,7 @@ templ ScheduleCalendarScript() {
     window._scheduleCalendarScroll = {project: project, week: new URLSearchParams(location.search).get('week') || '0', top: timeline.scrollTop, left: timeline.scrollLeft};
     var url = new URL('/schedule', window.location.origin);
     url.searchParams.set('project_id', project);
+    url.searchParams.set('calendar_timezone', Intl.DateTimeFormat().resolvedOptions().timeZone);
     url.searchParams.set('calendar_today', root.dataset.calendarToday);
     url.searchParams.set('week', new URLSearchParams(window.location.search).get('week') || '0');
     await htmx.ajax('GET', url.pathname + url.search, {target: '#schedule-content', swap: 'outerHTML show:none'});

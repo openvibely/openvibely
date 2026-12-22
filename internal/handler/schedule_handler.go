@@ -56,17 +56,30 @@ func parseScheduleRepeatInterval(raw string) (int, error) {
 }
 
 type scheduleFormValues struct {
+	timezone       string
 	runAt          time.Time
 	repeatType     models.RepeatType
 	repeatInterval int
 }
 
-func parseScheduleForm(c echo.Context, defaultRepeatType models.RepeatType) (scheduleFormValues, error) {
+func parseScheduleForm(c echo.Context, defaultRepeatType models.RepeatType, fallback ...string) (scheduleFormValues, error) {
 	repeatInterval, err := parseScheduleRepeatInterval(c.FormValue("repeat_interval"))
 	if err != nil {
 		return scheduleFormValues{}, err
 	}
-	runAt, err := time.ParseInLocation("2006-01-02T15:04", c.FormValue("run_at"), time.Local)
+	zone := c.FormValue("timezone")
+	if zone == "" && len(fallback) > 0 {
+		zone = fallback[0]
+	}
+	loc, err := models.ScheduleLocation(zone)
+	if err != nil {
+		return scheduleFormValues{}, echo.NewHTTPError(http.StatusBadRequest, "invalid timezone")
+	}
+	const layout = "2006-01-02T15:04"
+	runAt, err := time.ParseInLocation(layout, c.FormValue("run_at"), loc)
+	if err == nil && runAt.Format(layout) != c.FormValue("run_at") {
+		return scheduleFormValues{}, echo.NewHTTPError(http.StatusBadRequest, "time does not exist in the selected timezone")
+	}
 	if err != nil {
 		return scheduleFormValues{}, err
 	}
@@ -81,6 +94,7 @@ func parseScheduleForm(c echo.Context, defaultRepeatType models.RepeatType) (sch
 		return scheduleFormValues{}, echo.NewHTTPError(http.StatusBadRequest, "invalid repeat type")
 	}
 	return scheduleFormValues{
+		timezone:       zone,
 		runAt:          runAt.UTC(),
 		repeatType:     repeatType,
 		repeatInterval: repeatInterval,
@@ -242,6 +256,7 @@ func (h *Handler) CreateSchedule(c echo.Context) error {
 	result, err := actCreateSchedule(h, c.Request().Context(), service.CreateAbsoluteScheduleForTaskRequest{
 		ProjectID:              h.mutationProjectID(c),
 		TaskID:                 taskID,
+		Timezone:               formValues.timezone,
 		RunAt:                  formValues.runAt,
 		RepeatType:             formValues.repeatType,
 		RepeatInterval:         formValues.repeatInterval,
@@ -286,7 +301,7 @@ func (h *Handler) UpdateSchedule(c echo.Context) error {
 		return err
 	}
 
-	formValues, err := parseScheduleForm(c, models.RepeatOnce)
+	formValues, err := parseScheduleForm(c, models.RepeatOnce, schedule.Timezone)
 	if err != nil {
 		if _, ok := err.(*time.ParseError); ok {
 			applog.Infof("[handler] UpdateSchedule invalid date: %v", err)
@@ -305,11 +320,11 @@ func (h *Handler) UpdateSchedule(c echo.Context) error {
 	// anchor for context edits, or the exact upcoming run for cadence edits.
 	original := c.FormValue("original_run_at")
 	submitted := c.FormValue("run_at")
-	changed := original != "" && original != submitted
+	changed := formValues.timezone != schedule.Timezone || original != "" && original != submitted
 	if original == "" && schedule.NextRun != nil {
-		original = schedule.NextRun.Local().Format("2006-01-02T15:04")
+		original = schedule.NextRun.In(schedule.Location()).Format("2006-01-02T15:04")
 	}
-	if schedule.NextRun != nil && submitted == original {
+	if schedule.NextRun != nil && submitted == original && !changed {
 		if formValues.repeatType == schedule.RepeatType && (formValues.repeatType == models.RepeatOnce || formValues.repeatInterval == schedule.RepeatInterval) {
 			formValues.runAt = schedule.RunAt
 		} else {
@@ -335,6 +350,7 @@ func (h *Handler) UpdateSchedule(c echo.Context) error {
 	result, err := actModifySchedule(h, c.Request().Context(), service.ModifyAbsoluteScheduleRequest{
 		ProjectID:              h.mutationProjectID(c),
 		ScheduleID:             schedule.ID,
+		Timezone:               formValues.timezone,
 		RunAt:                  formValues.runAt,
 		RepeatType:             formValues.repeatType,
 		RepeatInterval:         formValues.repeatInterval,
@@ -412,7 +428,7 @@ func (h *Handler) renderScheduleContentForProject(c echo.Context, projectID stri
 	if err != nil {
 		return err
 	}
-	c.SetRequest(c.Request().WithContext(pages.WithScheduleToday(c.Request().Context(), c.QueryParam("calendar_today"))))
+	c.SetRequest(c.Request().WithContext(pages.WithScheduleToday(c.Request().Context(), c.QueryParam("calendar_today"), c.QueryParam("calendar_timezone"))))
 	return render(c, http.StatusOK, pages.ScheduleContent(currentProject, tasks, scheduleWeekOffset(c), agents, agentDefs, calendarState))
 }
 
@@ -772,7 +788,7 @@ func (h *Handler) RescheduleTask(c echo.Context) error {
 	}
 	projectID := h.mutationProjectID(c)
 
-	if _, err := actReschedule(h, c.Request().Context(), rescheduleArgs{ScheduleID: scheduleID, ProjectID: projectID, ScheduleIDs: ids, Date: newDate, Hour: hour, SourceDate: c.FormValue("source_date"), SourceHour: c.FormValue("source_hour")}); err != nil {
+	if _, err := actReschedule(h, c.Request().Context(), rescheduleArgs{Timezone: c.FormValue("calendar_timezone"), ScheduleID: scheduleID, ProjectID: projectID, ScheduleIDs: ids, Date: newDate, Hour: hour, SourceDate: c.FormValue("source_date"), SourceHour: c.FormValue("source_hour")}); err != nil {
 		return err
 	}
 

@@ -3,6 +3,7 @@ package models
 import (
 	"fmt"
 	"time"
+	_ "time/tzdata"
 )
 
 type RepeatType string
@@ -31,7 +32,27 @@ func (rt RepeatType) IsSubDaily() bool {
 	return rt == RepeatSeconds || rt == RepeatMinutes || rt == RepeatHours
 }
 
+// ScheduleLocation preserves server-local semantics for schedules created before timezone support.
+func ScheduleLocation(zone string) (*time.Location, error) {
+	if zone == "" {
+		return time.Local, nil
+	}
+	if zone == "Local" {
+		return nil, fmt.Errorf("use an IANA timezone")
+	}
+	return time.LoadLocation(zone)
+}
+
+func (s Schedule) Location() *time.Location {
+	loc, err := ScheduleLocation(s.Timezone)
+	if err != nil {
+		return time.Local
+	}
+	return loc
+}
+
 type Schedule struct {
+	Timezone            string     `json:"timezone,omitempty"`
 	ID                  string     `json:"id"`
 	TaskID              string     `json:"task_id"`
 	RunAt               time.Time  `json:"run_at"`
@@ -98,8 +119,8 @@ func (s *Schedule) ComputeNextRun(from time.Time) *time.Time {
 	case RepeatDaily:
 		// Resolve each occurrence from the original local anchor so a DST-gap
 		// adjustment does not shift later occurrences.
-		anchor := s.RunAt.Local()
-		fromLocal := from.Local()
+		anchor := s.RunAt.In(s.Location())
+		fromLocal := from.In(anchor.Location())
 		days := 0
 		next := anchor
 		for !next.After(fromLocal) {
@@ -112,8 +133,8 @@ func (s *Schedule) ComputeNextRun(from time.Time) *time.Time {
 	case RepeatWeekly:
 		// Resolve each occurrence from the original local anchor so a DST-gap
 		// adjustment does not shift later occurrences.
-		anchor := s.RunAt.Local()
-		fromLocal := from.Local()
+		anchor := s.RunAt.In(s.Location())
+		fromLocal := from.In(anchor.Location())
 		days := 0
 		next := anchor
 		for !next.After(fromLocal) {
@@ -130,8 +151,8 @@ func (s *Schedule) ComputeNextRun(from time.Time) *time.Time {
 		// This emits exactly one occurrence per interval without skipping short
 		// months (e.g. Jan 31 -> Feb 28 -> Mar 31) and recovers the anchor day in
 		// months that contain it.
-		anchor := s.RunAt.Local()
-		fromLocal := from.Local()
+		anchor := s.RunAt.In(s.Location())
+		fromLocal := from.In(anchor.Location())
 		months := 0
 		next := anchor
 		for !next.After(fromLocal) {
