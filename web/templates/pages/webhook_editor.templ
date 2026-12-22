@@ -57,7 +57,7 @@ templ webhookEditor(view ChannelsSettingsView) {
         if models.IsAggregateProject(view.CurrentProjectID) {
          <option value="">Choose project</option>
          for _, project := range templateui.ProjectOptions(ctx) {
-          <option value={ project.ID } data-webhook-base={ view.WebhookProjectURLs[project.ID] } data-url-unavailable?={ view.webhookURLUnavailable(project.ID) }>{ project.Name }</option>
+          <option value={ project.ID } data-webhook-base={ view.webhookProjectBase(project.ID) } data-url-unavailable?={ view.webhookURLUnavailable(project.ID) }>{ project.Name }</option>
          }
         } else {
          <option value={ view.CurrentProjectID } data-url-unavailable?={ view.webhookURLUnavailable(view.CurrentProjectID) }>{ view.CurrentProjectName }</option>
