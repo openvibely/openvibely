@@ -970,10 +970,31 @@ func TestCreateScheduledTask_AutoMergeIntent(t *testing.T) {
 	}
 }
 
+func TestCreateScheduledTask_CalendarValidatesStartInSelectedTimezone(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().Build()
+	endpoint := "/tasks?project_id=" + project.ID + "&from=schedule"
+	// The same clock reading is still ahead in UTC but already past in Tokyo.
+	form := url.Values{"title": {"Calendar start"}, "prompt": {"Run later"}, "category": {"scheduled"}, "priority": {"2"},
+		"run_at": {time.Now().UTC().Add(time.Hour).Format("2006-01-02T15:04")}, "timezone": {"Asia/Tokyo"}}
+	for _, repeat := range []string{"once", "daily"} {
+		form.Set("repeat_type", repeat)
+		rec := tc.HTMX().Post(endpoint).WithForm(form).Execute()
+		require.Equal(t, http.StatusBadRequest, rec.Code)
+		require.Contains(t, rec.Body.String(), "Run at must be in the future")
+	}
+	tasks, err := tc.taskRepo.ListByProject(context.Background(), project.ID, "")
+	require.NoError(t, err)
+	require.Empty(t, tasks)
+	form.Set("timezone", "UTC")
+	rec := tc.HTMX().Post(endpoint).WithForm(form).Execute()
+	require.Equal(t, http.StatusOK, rec.Code)
+}
+
 func TestCreateScheduledTask_NativeFormRedirectsToProjectSchedule(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	project := tc.CreateProject().Build()
-	runAt := time.Now().Add(-2 * time.Minute).Format("2006-01-02T15:04")
+	runAt := futureScheduleFormTime().Format("2006-01-02T15:04")
 
 	rec := tc.HTTP().Post("/tasks?project_id=" + project.ID + "&from=schedule").WithForm(url.Values{
 		"title":           {"Native Scheduled Task"},

@@ -163,6 +163,12 @@ func TestBrowserFunctional_SchedulePageDateTimePicker(t *testing.T) {
 		if static.ServeAsset(w, r) {
 			return
 		}
+		if r.URL.Path == "/tasks" && r.Method == http.MethodPost {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprint(w, `{"message":"Run at must be in the future. Check the date and AM/PM."}`)
+			return
+		}
 		if r.URL.Path != "/schedule" {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -193,6 +199,8 @@ func TestBrowserFunctional_SchedulePageDateTimePicker(t *testing.T) {
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "Escape"}, nil)
 		b.click(`#sched-task-title-input`)
 		b.waitFor("local date and time ready to submit", `String(document.querySelector('[data-run-at-picker]').checkValidity() && document.getElementById('new_scheduled_task_modal').open)`, "true")
+		b.evaluate(`(()=>{const f=document.querySelector('#new_scheduled_task_modal form'); f.elements.title.value='Keep title'; f.elements.prompt.value='Keep prompt'; f.requestSubmit(); return 'submitted'})()`)
+		b.waitFor("past start error preserves calendar draft", `String(document.querySelector('#new_scheduled_task_modal').open && document.querySelector('#new_scheduled_task_modal [data-schedule-error]').textContent.startsWith('Run at must be in the future') && document.querySelector('#sched-task-title-input').value==='Keep title')`, "true")
 		b.evaluate(`document.getElementById('new_scheduled_task_modal').close();openNewScheduledTaskModal();'reset'`)
 		b.waitFor("new schedule defaults to future minute", `String(new Date(document.querySelector('[name="run_at"]').value).getTime()>Date.now() && !!document.querySelector('.schedule-datetime-icon'))`, "true")
 		b.call("Emulation.setTimezoneOverride", map[string]any{"timezoneId": "America/New_York"}, nil)

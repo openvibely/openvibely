@@ -648,7 +648,7 @@ func (h *Handler) CreateTask(c echo.Context) error {
 			return scheduleFormHTTPError(err)
 		}
 	}
-	if scheduledDraft {
+	if scheduledDraft || (category == models.CategoryScheduled && c.QueryParam("from") == "schedule") {
 		if err := validatePanelScheduleStart(scheduledFormValues.runAt); err != nil {
 			return err
 		}
