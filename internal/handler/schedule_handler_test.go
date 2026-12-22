@@ -2191,3 +2191,40 @@ func TestScheduleTimezoneCreateEditAndDrag(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
 	checkRun("2040-01-02T23:15:00Z")
 }
+
+func TestRescheduleTask_SpringForwardGap(t *testing.T) {
+	for _, mode := range []string{"single", "group"} {
+		t.Run(mode, func(t *testing.T) {
+			tc := NewStoreTestContext(t)
+			project := tc.CreateProject().Build()
+			zone, err := time.LoadLocation("America/New_York")
+			require.NoError(t, err)
+			create := func(hour int) string {
+				task := tc.CreateTask(project.ID).WithTitle(fmt.Sprintf("DST %d", hour)).Build()
+				start := time.Date(2036, 3, 8, hour, 30, 0, 0, zone).UTC()
+				return tc.CreateSchedule(task.ID).WithRepeatType(models.RepeatOnce).WithRunAt(start).Build().ID
+			}
+			id := create(1)
+			form := url.Values{"calendar_timezone": {zone.String()}, "new_date": {"2036-03-09"}, "hour": {"2"}}
+			ids := []string{id}
+			if mode == "group" {
+				// Moving 02:30 the previous day by one day and one hour must also
+				// land at 03:30, without normalizing the intermediate 02:30.
+				second := create(2)
+				form.Set("schedule_ids", id+","+second)
+				form.Set("source_date", "2036-03-08")
+				form.Set("source_hour", "1")
+				ids = append(ids, second)
+			}
+			rec := tc.HTMX().Patch("/schedules/" + id + "/reschedule?project_id=" + project.ID).WithForm(form).Execute()
+			require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+			for _, scheduleID := range ids {
+				saved, err := tc.scheduleRepo.GetByID(context.Background(), scheduleID)
+				require.NoError(t, err)
+				require.Equal(t, "2036-03-09T03:30", saved.RunAt.In(zone).Format("2006-01-02T15:04"))
+				require.NotNil(t, saved.NextRun)
+				require.True(t, saved.NextRun.Equal(saved.RunAt))
+			}
+		})
+	}
+}
