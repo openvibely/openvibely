@@ -3887,8 +3887,8 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				/* Paint the side panel divider separately so only the line fades, not the panel contents.
 				   The clip polygon extends slightly past x=0 on the left so the straddling handle and halo are never clipped. */
 				html[data-shell-frame] [data-side-panel] { right: var(--shell-gap); bottom: var(--shell-gap); background-color: var(--shell-page) !important; border-color: var(--shell-divider) !important; border-left-width: 0; padding-left: 1px; }
-				html[data-shell-frame] [data-side-panel]::before { content: ""; position: absolute; inset: 0 auto 0 0; pointer-events: none; border-left: 1px solid; border-left-color: inherit; -webkit-mask-image: var(--task-divider-mask); mask-image: var(--task-divider-mask); }
-				/* The passive surface border can match the page. Reveal the divider on panel hover. */
+				html[data-shell-frame] [data-side-panel]::before { content: ""; position: absolute; inset: 0 auto 0 0; pointer-events: none; border-left: 1px solid transparent; -webkit-mask-image: var(--task-divider-mask); mask-image: var(--task-divider-mask); }
+				/* Keep the divider hidden at rest in every theme; reveal it on panel hover. */
 				html[data-shell-frame] [data-side-panel]:hover::before { border-left-color: var(--shell-divider); }
 				html[data-shell-frame] [data-side-panel-divider] { left: -4px; width: 9px; }
 				html[data-shell-frame] [data-side-panel-divider]::before { left: 1.5px; -webkit-mask-image: var(--task-divider-mask); mask-image: var(--task-divider-mask); }
