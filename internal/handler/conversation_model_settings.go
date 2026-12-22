@@ -111,6 +111,7 @@ func (h *Handler) conversationModel(ctx context.Context, args conversationModelA
 
 type conversationModelArgs struct {
 	ProjectID, TaskID string
+	OverrideAgentID   string
 	Write             bool
 	Request           conversationModelRequest
 }
@@ -203,7 +204,9 @@ var actConversationModel = defineAction("conversation.model", func(h *Handler, c
 	}
 	var agent *models.LLMConfig
 	if selected != "" && selected != "auto" {
-		if selected == "default" {
+		if selected == models.TaskModelDefault && a.OverrideAgentID != "" {
+			agent, err = h.llmConfigRepo.GetByID(ctx, a.OverrideAgentID)
+		} else if selected == "default" {
 			agent, err = h.selectTaskAgent(ctx, projectID, selected, "", false)
 		} else {
 			agent, err = h.llmConfigRepo.GetByID(ctx, selected)

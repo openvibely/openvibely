@@ -1503,7 +1503,7 @@ func TestInheritedTaskModelLiveDefaultInChrome(t *testing.T) {
 			task := createTask(t, h, p.ID, "Inherited", func(tk *models.Task) { tk.Status = models.StatusCompleted })
 			ctx := t.Context()
 			require.NoError(t, h.taskRepo.UpdateAgentID(ctx, task.ID, "default"))
-			effort, tier := "high", "priority"
+			effort, tier := "high", "default"
 			require.NoError(t, h.taskRepo.SetModelOverrides(ctx, task.ID, *b, &effort, &tier))
 			e.POST("/test/change", func(c echo.Context) error {
 				if scope == "global" {
@@ -1527,20 +1527,35 @@ func TestInheritedTaskModelLiveDefaultInChrome(t *testing.T) {
 			runTaskModelScenario(t, e, "/tasks/"+task.ID+"?project_id="+p.ID, `
  const p=document.getElementById('task-thread-form-agent-select');await wait(()=>p?._ovModelState && !p.disabled);
  assert(p.dataset.currentValue==='`+a.ID+`','wrong initial');
+ // Hold the inherited Fast mode edit until the new default has arrived.
+ const save=window.saveTaskModel;
+ let release;
+ window.saveTaskModel=async(...args)=>{await new Promise(resolve=>release=resolve);return save(...args)};
+ p.click();document.querySelector('.ov-mp-fast-toggle').click();window.ovModelPicker.close();
+ await wait(()=>!!release);
  const label=()=>p.querySelector('.chat-custom-select-label').textContent;
  const before=label(), after=p.parentElement.querySelector('li[data-value="`+b.ID+`"]').dataset.pickerDisplayName;
  const labels=[];const observer=new MutationObserver(()=>labels.push(label()));
  observer.observe(p,{subtree:true,childList:true,characterData:true});
  const resp=await fetch('/test/change',{method:'POST'});assert(resp.ok,await resp.text());
  await wait(()=>p.dataset.currentValue==='`+b.ID+`');
+ release();await p._ovModelState.pending;
  observer.disconnect();
  assert(label()===after && labels.every(v=>v===before || v===after),'unexpected labels '+labels);
  const f=new FormData(p.form);
  assert(p.dataset.savedAgent==='default' && f.get('agent_id')==='`+b.ID+`','wrong inherited selection');
- assert(f.get('reasoning_effort')==='high' && f.get('service_tier')==='priority','missing task controls');
+ assert(f.get('reasoning_effort')==='high' && f.get('service_tier')==='default','missing task controls');
+ assert(p.dataset.savedEffort==='high' && p.dataset.savedTier==='default','old save replaced new recovery settings');
  const input=document.getElementById('task-message-input');input.value='Follow up';input.dispatchEvent(new Event('input',{bubbles:true}));
  let status;p.form.addEventListener('htmx:afterRequest',ev=>{if(ev.detail.elt===p.form)status=ev.detail.xhr.status});
  p.form.requestSubmit();await wait(()=>status!==undefined);assert(status===200,'send '+status);`)
+			original, err := h.taskRepo.TaskModelSettings(ctx, task.ID, a.ID)
+			require.NoError(t, err)
+			require.Equal(t, "priority", original.ServiceTier)
+			replacement, err := h.taskRepo.TaskModelSettings(ctx, task.ID, b.ID)
+			require.NoError(t, err)
+			require.Equal(t, "high", replacement.Effort)
+			require.Equal(t, "default", replacement.ServiceTier)
 			runs, err := h.execRepo.ListByTaskChronological(ctx, task.ID)
 			require.NoError(t, err)
 			require.NotEmpty(t, runs)

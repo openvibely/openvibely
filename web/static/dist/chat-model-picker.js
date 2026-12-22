@@ -791,7 +791,8 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
       () => {
         // Advance the recovery baseline even when a newer edit owns the UI.
         // Coalesced edits share one promise, so read the final request body.
-        if (job) {
+        // An inherited edit can finish after a different default took over.
+        if (job && !(job.inherited && job.body.get('agent_id') !== btn.dataset.currentValue)) {
           const id = job.inherited ? 'default' : job.body.get('agent_id');
           job.confirmed.previous_agent_id = id;
           job.confirmed.previous_effort = job.body.get('reasoning_effort');
