@@ -115,7 +115,7 @@ func (h *Handler) BuildAutomationWeb(c echo.Context) error {
 			}
 			fallback.ScheduleBaseline = candidate.ScheduleBaseline
 			return h.renderAutomationBuilder(c, models.AutomationBuilderPage{
-				Result: models.AutomationDraftResult{Candidate: fallback}, Source: source, YAML: rawYAML, YAMLProvided: true, InitialView: automationBuilderInitialView(c),
+				Result: models.AutomationDraftResult{Candidate: fallback}, Source: source, YAML: rawYAML, YAMLProvided: true, InitialView: "yaml",
 				Error: "YAML did not parse: " + err.Error(),
 			})
 		}
@@ -274,7 +274,7 @@ func (h *Handler) EditAutomationBuilder(c echo.Context) error {
 			return h.renderAutomationBuilder(c, models.AutomationBuilderPage{
 				Result: *validated, AutomationID: automationID, Source: opened.Definition.Version.Source,
 				TemplateUpdateAvailable: templateUpdateAvailable, LifecycleState: opened.Definition.Automation.LifecycleState,
-				YAML: rawYAML, YAMLProvided: true, Error: "YAML did not parse: " + err.Error(),
+				YAML: rawYAML, YAMLProvided: true, InitialView: "yaml", Error: "YAML did not parse: " + err.Error(),
 			})
 		}
 		candidate.ScheduleBaseline = baseline

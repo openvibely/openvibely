@@ -13,6 +13,7 @@ import (
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/testutil/automationfixture"
 	"github.com/openvibely/openvibely/web/static"
+	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
 func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
@@ -342,5 +343,80 @@ func testPublicationInboxPanel(t *testing.T, implementation bool) {
 		b.waitFor("fixed picker hidden", `String(document.querySelector('[data-automation-node-detail="publish"] [data-inspector-property="destination"]').hidden)`, "true")
 		b.evaluate(`document.querySelector('[data-automation-view-yaml]').click();'yaml'`)
 		b.waitFor("matching replaces fixed target in YAML", `String((v=>v.includes('matching')&&!v.includes('saved-id'))(document.querySelector('[data-automation-yaml-editor]').value))`, "true")
+	})
+}
+
+func TestBrowserFunctional_AutomationIncompleteYAMLPreview(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	project := models.Project{ID: "test-project", Name: "Test"}
+	drafts := service.NewAutomationDraftService(nil, nil)
+	raw, err := service.EncodeAutomationDraftYAML(automationfixture.Publication())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pasted, _ := json.Marshal(raw)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path != "/automations/builder" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		ctx := layout.WithWorkspaceProject(r.Context(), models.AllProjectsID)
+		page := models.AutomationBuilderPage{Source: "blank", Projects: []models.Project{project}, InitialView: r.FormValue("initial_view")}
+		owner := models.AllProjectsID
+		c, err := drafts.BlankCandidate("")
+		if r.Method == http.MethodPost {
+			owner = r.FormValue("destination_project")
+			c, err = service.DecodeAutomationDraftYAML([]byte(r.FormValue("automation_yaml")))
+			if err == nil {
+				c, err = drafts.NormalizeCandidate(c)
+			}
+			page.Result.ValidationErrors = drafts.ValidateCandidate(c)
+			if r.FormValue("save_changes") == "true" {
+				t.Error("preview attempted to save")
+			}
+		}
+		if err != nil {
+			t.Error(err)
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		page.Result.Candidate = c
+		page.YAML, _ = service.EncodeAutomationDraftYAML(c)
+		if r.Header.Get("HX-Request") == "true" {
+			err = AutomationBuilderContent(page, owner).Render(ctx, w)
+		} else {
+			err = AutomationBuilder([]models.Project{project}, owner, page).Render(ctx, w)
+		}
+		if err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/automations/builder?project_id="+models.AllProjectsID, "incomplete-yaml", func(b *composerFocusCDP) {
+		b.waitFor("ready", `String(document.readyState==='complete' && !!document.querySelector('#automation-builder')?.hasUnsavedAutomationChanges)`, "true")
+		b.evaluate(`document.querySelector('[data-automation-view-yaml]').click();
+ var y=document.querySelector('[data-automation-yaml-editor]');
+ y.value=` + string(pasted) + `;
+ y.dispatchEvent(new Event('input',{bubbles:true}));
+ var p=document.querySelector('#automation-destination-project');
+ p.value='test-project';
+ p.dispatchEvent(new Event('change',{bubbles:true}));'ok'`)
+		b.waitFor("project change retains YAML", `String(!document.querySelector(".htmx-settling") && !!document.querySelector('[data-node-key="publish"]') && !document.querySelector('[data-automation-yaml-panel]').hidden)`, "true")
+		b.evaluate(`document.querySelector('[data-automation-view-graph]').click();'graph'`)
+		b.waitFor("graph despite missing destination", `String(!document.querySelector('.htmx-settling') && !!document.querySelector('[data-node-key="publish"]') && !document.querySelector('[data-automation-graph-panel]').hidden)`, "true")
+		b.evaluate(`document.querySelector('[data-node-key="draft"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));'opened'`)
+		b.click(`[data-automation-node-detail="draft"] [data-inspector-text="prompt"]`)
+		b.evaluate(`document.querySelector('[data-inspector-editor-field="prompt"]').value='Keep this draft edit';'typed'`)
+		b.click(`[data-inspector-editor-form] button[type="submit"]`)
+		b.evaluate(`document.querySelector('[data-node-key="publish"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));'opened'`)
+		b.waitFor("switch nodes while incomplete", `String(!document.querySelector('[data-automation-node-detail="publish"]').hidden)`, "true")
+		b.click("#automation-details-opener")
+		b.evaluate(`document.querySelector('[data-automation-view-yaml]').click();'yaml'`)
+		b.waitFor("node edit in YAML", `String(document.querySelector('[data-automation-yaml-editor]').value.includes('Keep this draft edit'))`, "true")
+		b.evaluate(`document.querySelector('[data-automation-view-graph]').click();'graph'`)
+		b.waitFor("node edit after returning to graph", `String(!document.querySelector('[data-automation-graph-panel]').hidden && document.querySelector('[name="node_draft_prompt"]').value==='Keep this draft edit')`, "true")
 	})
 }

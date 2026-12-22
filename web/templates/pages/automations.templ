@@ -2379,6 +2379,8 @@ yamlViewport.scrollTop = 0;
 						}
 						function previewYAMLThenSelect(view) {
 							var form = document.getElementById('automation-design-form');
+							// A project change can restore YAML. An explicit Graph preview supersedes it.
+							if (form) form.elements.initial_view.value = '';
 							if (yamlEditor && form && automationYAMLValue() !== visualCandidateYAML()) {
 								form.requestSubmit();
 								return;
