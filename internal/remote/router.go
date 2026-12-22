@@ -125,7 +125,12 @@ func (r *Router) Remote(ctx context.Context, store, method string, args []any, l
 		*errPtr = ErrUnsupported
 		return true
 	}
-	*errPtr = r.call(ctx, server, store, method, args, nil, results)
+	var scope []string
+	if models.IsSharedProjectID(aggregateArg(ids)) {
+		_, scopes := sharedScopes(ctx, nil)
+		scope = scopes[server]
+	}
+	*errPtr = r.call(ctx, server, store, method, args, scope, results)
 	return true
 }
 

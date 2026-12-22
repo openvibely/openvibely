@@ -17,6 +17,14 @@ type alertMutationArgs struct {
 }
 
 func (h *Handler) mutateAlert(ctx context.Context, a alertMutationArgs) error {
+	if a.AlertID != "" && models.IsSharedProjectID(a.ProjectID) {
+		// The owning server cannot resolve this machine's shared project ID.
+		alert, err := h.alertSvc.GetByID(ctx, a.ProjectID, a.AlertID)
+		if err != nil {
+			return err
+		}
+		a.ProjectID = alert.ProjectID
+	}
 	_, err := actAlertMutation(h, ctx, a)
 	return err
 }
