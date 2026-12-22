@@ -412,6 +412,7 @@ func (h *Handler) renderScheduleContentForProject(c echo.Context, projectID stri
 	if err != nil {
 		return err
 	}
+	c.SetRequest(c.Request().WithContext(pages.WithScheduleToday(c.Request().Context(), c.QueryParam("calendar_today"))))
 	return render(c, http.StatusOK, pages.ScheduleContent(currentProject, tasks, scheduleWeekOffset(c), agents, agentDefs, calendarState))
 }
 
