@@ -148,6 +148,12 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 		b.waitFor("searchable picker updates priority", `document.querySelector('[name="node_first_priority"]').value`, "4")
 		b.click(`#automation-inspector-tab-schedule`)
 		b.waitFor("schedule summary replaces inline form", `String(document.querySelector('[data-automation-node-detail="first"] [data-summary-title]').textContent==='Every day' && document.querySelector('[name="node_first_run_at"]').getClientRects().length===0)`, "true")
+		b.waitFor("clock-only start time", `document.querySelector('[data-automation-node-detail="first"] [data-summary-timing]').textContent`, "Starts: 9:00 AM")
+		b.waitFor("single-digit hour matches padded time", `(() => {
+			const card = document.querySelector('[data-automation-node-detail="first"] [data-inspector-schedule]').cloneNode(true);
+			window.renderScheduleSummary(card, 'daily', 1, '9:00', '', false);
+			return card.querySelector('[data-summary-timing]').textContent;
+		})()`, "Starts: 9:00 AM")
 		b.click(`[data-automation-node-detail="first"] [data-inspector-schedule-open]`)
 		b.waitFor("legacy time opens in shared date picker", `String(document.querySelector('[data-schedule-editor][open] [data-run-at-picker]').value.endsWith('09:00 AM') && !!document.querySelector('[data-schedule-editor] option[value=seconds]'))`, "true")
 		b.click(`[data-schedule-editor] [data-run-at-picker]`)
