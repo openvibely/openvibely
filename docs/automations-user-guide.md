@@ -11,7 +11,7 @@ Open `/automations`, select `New Automation`, and choose a starting point.
 | `Template` | Starts from Native SDLC or GitHub SDLC. |
 | `Describe` | Generates a browser-local design from a natural-language description for you to review. |
 | `Custom` | Opens the builder with an empty custom graph. |
-| `Import` | Opens a `.yaml` or `.yml` file or pasted YAML as a new draft. |
+| `Import` | Opens a `.yaml` or `.yml` file as a new draft. |
 
 For Import, choose the destination project and check its server. The YAML (up to 64 KiB) stays in your browser until you click `Import`. That sends the text through the current OpenVibely instance to the selected project for preview. Complete any missing settings in Graph. If parsing fails, correct the text in YAML view.
 
