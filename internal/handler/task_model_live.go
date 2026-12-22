@@ -178,6 +178,16 @@ func (h *Handler) saveLiveTaskModel(ctx context.Context, cmd liveCommand) error 
 		}
 	}
 	req := conversationModelRequest{AgentID: s.AgentID, Effort: s.Effort, Tier: s.Tier, RememberModel: s.RememberModel, RememberEffort: s.RememberEffort, RememberTier: s.RememberTier}
-	_, err := h.conversationModel(ctx, conversationModelArgs{ProjectID: cmd.ProjectID, TaskID: cmd.TaskID, Write: true, Request: req})
+	args := conversationModelArgs{ProjectID: cmd.ProjectID, TaskID: cmd.TaskID, Write: true, Request: req}
+	// The picker captures configID:model when the user edits the controls.
+	// The project or global default may change before the debounced write.
+	if s.AgentID == models.TaskModelDefault && s.ModelKey != "" {
+		id, _, ok := strings.Cut(s.ModelKey, ":")
+		if owner, _ := remoteid.ServerOf(id); !ok || id == "" || owner != server {
+			return authz.ErrDenied
+		}
+		args.OverrideAgentID = id
+	}
+	_, err := h.conversationModel(ctx, args)
 	return err
 }
