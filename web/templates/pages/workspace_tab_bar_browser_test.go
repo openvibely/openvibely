@@ -64,6 +64,12 @@ func TestBrowserFunctional_WorkspaceTabSplitMenu(t *testing.T) {
 	runWorkspaceTabBar(t, "split-menu")
 }
 
+func TestBrowserFunctional_WorkspaceTabRapidSwitch(t *testing.T) {
+	for _, scenario := range []string{"rapid-task", "rapid-split"} {
+		t.Run(scenario, func(t *testing.T) { runWorkspaceTabBar(t, scenario) })
+	}
+}
+
 func TestBrowserFunctional_WorkspaceTabFailedSwitch(t *testing.T) {
 	runWorkspaceTabBar(t, "failed-switch")
 }
@@ -405,13 +411,13 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 		tasks[0].Prompt = "An earlier prompt"
 		tasks[2].ProjectID = "p1"
 	}
-	if deletedSide == "parked-inspector" || deletedSide == "single-sidebar" || deletedSide == "project-visit" || deletedSide == "evicted-pane" {
+	if deletedSide == "rapid-task" || deletedSide == "parked-inspector" || deletedSide == "single-sidebar" || deletedSide == "project-visit" || deletedSide == "evicted-pane" {
 		saved = `{"version":1,"selected":"project:p1","tabs":[{"id":"project:p1","kind":"project","project_id":"p1"},{"id":"project:p2","kind":"project","project_id":"p2"},{"id":"task:left","kind":"task","tasks":[{"task_id":"left","project_id":"p1"}]},{"id":"task:right","kind":"task","tasks":[{"task_id":"right","project_id":"p2"}]}]}`
 	}
 	if taskMenu {
 		tasks[1].ProjectID, tasks[2].ProjectID = "p1", "p1"
 	}
-	if deletedSide == "split-sidebar" {
+	if deletedSide == "split-sidebar" || deletedSide == "rapid-split" {
 		tasks[1].ProjectID, tasks[2].ProjectID = "p1", "p1"
 		saved = `{"version":1,"selected":"project:p1","tabs":[{"id":"project:p1","kind":"project","project_id":"p1"},{"id":"project:p2","kind":"project","project_id":"p2"},{"id":"task:left","kind":"split","focused_task_id":"right","tasks":[{"task_id":"left","project_id":"p1"},{"task_id":"right","project_id":"p1"}]}]}`
 	}
@@ -446,10 +452,11 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	}
 	deleteDuringSwitch := strings.HasPrefix(deletedSide, "delete-switch-")
 	moveDuringSwitch := strings.HasPrefix(deletedSide, "external-switch-")
+	rapidSwitch := strings.HasPrefix(deletedSide, "rapid-")
 	shortcutDuringSwitch := deletedSide == "shortcut-switch"
 	releaseSwitch := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if (deleteDuringSwitch || moveDuringSwitch || shortcutDuringSwitch) && r.URL.Path == "/tasks" && r.URL.Query().Get("project_id") == "p2" {
+		if (rapidSwitch || deleteDuringSwitch || moveDuringSwitch || shortcutDuringSwitch) && r.URL.Path == "/tasks" && r.URL.Query().Get("project_id") == "p2" {
 			select {
 			case <-releaseSwitch:
 			case <-r.Context().Done():
@@ -776,6 +783,22 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	runComposerFocusCDP(t, chrome, server.URL+startURL, "workspace-tab-bar", func(b *composerFocusCDP) {
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1800, "height": 1000, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.waitFor("sidebar and typed strip ready", `String(!!window.openVibelyTaskTabs && document.querySelectorAll('[data-task-list-row]').length===3)`, "true")
+		if rapidSwitch || deletedSide == "failed-switch" {
+			b.evaluate(`window.switchErrors=[];window.showToast=message=>switchErrors.push(message);'watch'`)
+		}
+		if rapidSwitch {
+			b.evaluate(`sessionStorage.setItem('openvibely.project-location.p2','/tasks?project_id=p2');
+                window.nextTab=()=>document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',metaKey:true,shiftKey:true,bubbles:true,cancelable:true}));
+                document.querySelector('#project-selector').addEventListener('change',e=>e.detail.navigation.then(ok=>window.switched=String(ok)),{once:true});
+                nextTab();'switch'`)
+			b.waitFor("project request in flight", `String(openVibelyNavigationSelectionURL()?.includes('project_id=p2'))`, "true")
+			b.evaluate(`nextTab();'move on'`)
+			b.waitFor("project switch superseded", `String(window.switched)`, "false")
+			close(releaseSwitch)
+			b.waitFor("task tab owns navigation", `String(openVibelyTaskTabs.snapshot().selected==='task:left' && document.querySelector('#project-selector').value==='p1' && !window.openVibelyProtectedProjectID && !!document.querySelector('[data-task-pane][data-task-id=left]'))`, "true")
+			require.Equal(t, "[]", b.evaluate(`JSON.stringify(switchErrors)`))
+			return
+		}
 		if taskMenu {
 			const menu = `[data-task-list-context-menu] `
 			open := func(id string) {
@@ -2209,6 +2232,7 @@ openVibelyLive.computer=(project,task,...args)=>{
 			b.waitFor("task selected", `String(!!document.querySelector('[data-task-pane][data-task-id=left]') && !document.querySelector('.htmx-settling'))`, "true")
 			b.evaluate(`window.originalPane=document.querySelector('[data-task-pane]');window.oldURL=location.href;window.switched='pending';sessionStorage.setItem('openvibely.project-location.p2','/tasks?project_id=p2');document.querySelector('#project-selector').addEventListener('change',e=>e.detail.navigation.then(ok=>window.switched=String(ok)),{once:true});document.querySelector('[data-project-tab=p2]').click();'switch'`)
 			b.waitFor("switch failed", `String(window.switched)`, "false")
+			require.Contains(t, b.evaluate(`JSON.stringify(switchErrors)`), "Could not switch projects")
 			b.waitFor("failed switch retains active task", `String(originalPane.isConnected && location.href===oldURL && document.querySelector('#project-selector').value==='p1' && openVibelyTaskTabs.snapshot().selected==='task:left' && !!document.querySelector('[data-workspace-tab][aria-selected=true]'))`, "true")
 			b.evaluate(`document.querySelector('[data-project-tab=p1]').click();'return'`)
 			b.waitFor("original project remains clickable", `String(!!document.querySelector('[data-project-page]') && openVibelyTaskTabs.snapshot().selected==='project:p1' && !!document.querySelector('[data-workspace-tab]'))`, "true")
@@ -2866,7 +2890,7 @@ lastVisited(movedInput);'previous task'`)
 		}
 		return
 	}
-	if taskMenu || deletedSide == "evicted-pane" || deletedSide == "project-visit" || deletedSide == "single-sidebar" || sidebarHandoff || sidebarDeletion || deletedSide == "sidebar-edit" || deletedSide == "sidebar-hover" || deletedSide == "panel-retry" || shortcutDuringSwitch || strings.HasPrefix(deletedSide, "delayed-title") || deletedSide == "new-task-drop" || deletedSide == "last-visited" || deletedSide == "navigation" || strings.HasPrefix(deletedSide, "settings-") {
+	if rapidSwitch || taskMenu || deletedSide == "evicted-pane" || deletedSide == "project-visit" || deletedSide == "single-sidebar" || sidebarHandoff || sidebarDeletion || deletedSide == "sidebar-edit" || deletedSide == "sidebar-hover" || deletedSide == "panel-retry" || shortcutDuringSwitch || strings.HasPrefix(deletedSide, "delayed-title") || deletedSide == "new-task-drop" || deletedSide == "last-visited" || deletedSide == "navigation" || strings.HasPrefix(deletedSide, "settings-") {
 		return
 	}
 	if deletedSide == "handoff" || external {
