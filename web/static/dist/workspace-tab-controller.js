@@ -118,7 +118,10 @@
                 page = new URL(back);
                 if (page.origin !== location.origin || page.searchParams.get('project_id') !== select.value) return;
             }
-            if (!page.searchParams.has('workspace_tab')) projectPages.set(options.project(), page.pathname + page.search + page.hash);
+            if (page.searchParams.has('workspace_tab')) return;
+            // The selector may already point to a project that is still loading.
+            const project = window.openVibelyProjectTab(page.searchParams.get('project_id') || select.value);
+            projectPages.set(project, page.pathname + page.search + page.hash);
         }
         const paneViews = new Map();
         const viewNames = new Set(['chat', 'changes', 'details', 'schedules', 'chaining', 'attachments', 'lifecycle', 'computer']);
