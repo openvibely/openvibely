@@ -724,7 +724,8 @@ func TestDeletedTaskModelInChrome(t *testing.T) {
    assert(response.ok,'failed to create replacement');
    const id=await response.text();
    await wait(()=>p.parentElement.querySelector('li[data-value="'+id+'"]'));
-   assert(send.disabled,'added model was selected without user input');
+   assert(!send.disabled && p.dataset.currentValue===id && p.dataset.savedAgent==='default','new global default did not restore inheritance');
+   // An explicit choice of that same model must still pin it.
    window._setChatCustomSelectValue(p,id);
    p.dispatchEvent(new CustomEvent('chat-select-change',{bubbles:true,detail:{value:id}}));
    await p._ovModelState.pending;
