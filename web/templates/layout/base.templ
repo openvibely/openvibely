@@ -7155,9 +7155,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 						}
 
 						function loadedCardSortIdentity(card) {
-							var kind = card.getAttribute('data-channel-type') || '';
-							if (kind === 'outbound-targets') kind = 'outbound_targets';
-							return kind + (card.getAttribute('data-webhook-id') || '');
+							return (card.getAttribute('data-channel-type') || '') + (card.getAttribute('data-webhook-id') || '');
 						}
 
 						function foldASCIICardSortName(value) {
@@ -7189,6 +7187,9 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 							var sortControl = state.root.querySelector('[data-card-sort]');
 							var descending = sortControl && sortControl.value === 'name_desc';
 							cards.sort(function(left, right) {
+								var leftPinned = left.getAttribute('data-channel-type') === 'outbound-targets';
+								var rightPinned = right.getAttribute('data-channel-type') === 'outbound-targets';
+								if (leftPinned !== rightPinned) return leftPinned ? -1 : 1;
 								var leftOriginal = left.getAttribute('data-card-sort-name') || '';
 								var rightOriginal = right.getAttribute('data-card-sort-name') || '';
 								var result = compareCardSortText(foldASCIICardSortName(leftOriginal), foldASCIICardSortName(rightOriginal));
