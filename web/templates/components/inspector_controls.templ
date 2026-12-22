@@ -121,7 +121,12 @@ templ InspectorPickerScript() {
   function hide(){if(nativePopover && isOpen())picker.hidePopover();picker.removeAttribute('data-openvibely-picker-open');}
   function returnFocus(row){if(!row||!row.isConnected)return;row.setAttribute('data-picker-return-focus','');row.focus({preventScroll:true});row.addEventListener('blur',function(){row.removeAttribute('data-picker-return-focus');},{once:true});}
   function options(){return Array.from(picker.querySelectorAll('[data-options]:not([hidden]) button[data-value]:not([hidden])')).filter(function(b){return !b.disabled;});}
-  function highlight(option){if(active===option&&(!option||option.hasAttribute('data-active')))return;active=option;picker.querySelectorAll('button[data-value]').forEach(function(b){b.toggleAttribute('data-active',b===option);});}
+  function highlight(option){
+   if(active===option && (!option || option.hasAttribute('data-active'))) return;
+   if(active) active.removeAttribute('data-active');
+   active=option;
+   if(active) active.setAttribute('data-active','');
+  }
   if(!nativePopover)picker.removeAttribute('popover');
   // Own vertical wheel scrolling for top-layer pickers, including WebKit.
   var list=picker.querySelector('.ov-menu-scroll');
@@ -160,10 +165,16 @@ templ InspectorPickerScript() {
   on(search,'input',function(){
    var query = search.value.trim();
    var contains = searchPattern(query);
-   picker.querySelectorAll('button[data-value]').forEach(function(option) {
-    option.hidden = (!!available && !available(option)) || !contains.test(option.textContent);
+   // A picker shares its DOM across properties. Only filter the open groups,
+   // including options hidden by a previous query and newly loaded results.
+   var items = [];
+   picker.querySelectorAll('[data-options]:not([hidden])').forEach(function(group) {
+    group.querySelectorAll('button[data-value]').forEach(function(option) {
+     var hidden = (!!available && !available(option)) || !contains.test(option.textContent);
+     if (option.hidden !== hidden) option.hidden = hidden;
+     if (!hidden && !option.disabled) items.push(option);
+    });
    });
-   var items = options();
    var exact = document.activeElement === search && window.ovMenuController.exactOption(items, query);
    if (optionsState==='missing') highlight(null);
    else if (exact) highlight(exact);
@@ -177,7 +188,7 @@ templ InspectorPickerScript() {
    if(e.key==='Enter' && (optionsState==='loading' || (optionsState!=='ready' && e.target===search))){e.preventDefault();return;}
    if((isBusy&&isBusy())||e.altKey||e.ctrlKey||e.metaKey||!['ArrowDown','ArrowUp','Enter'].includes(e.key))return;var items=options();if(!items.length)return;e.preventDefault();var focused=items.includes(document.activeElement)?document.activeElement:active;var i=items.indexOf(focused);if(e.key==='Enter'){if(i<0&&picker.hasAttribute('data-picker-no-default-highlight'))return;(items[i]||items[0]).click();return;}i=i<0?(e.key==='ArrowDown'?0:items.length-1):(i+(e.key==='ArrowDown'?1:items.length-1))%items.length;items[i].focus({preventScroll:true});window.openVibelyScrollIntoPanel(items[i]);
   });
-  function dispose(){hide();abort.abort();}
+  function dispose(){hide();highlight(null);abort.abort();}
   on(root,'htmx:beforeCleanupElement',function(e){if(e.target===root)dispose();});
   return {open:open,close:close,isOpen:isOpen,setOptionsState:setOptionsState,returnFocus:returnFocus,searchPattern:searchPattern,dispose:dispose};
  };
