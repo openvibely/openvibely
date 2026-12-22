@@ -1035,7 +1035,11 @@ templ automationLiveDetailsPanel(graph models.AutomationLiveGraph, currentProjec
 	<div data-automation-live-details-panel class="inspector-body" aria-label="Saved automation details">
 		<div data-automation-live-node-details>
 			for _, node := range graph.Nodes {
-				<section data-automation-live-node-detail={ node.NodeKey } data-next-run={ graph.ScheduleBaseline[node.NodeKey].NextRun } data-schedule-paused?={ graph.Automation.LifecycleState == models.AutomationPaused } data-automation-node-type={ string(node.NodeType) } hidden>
+				<section data-automation-live-node-detail={ node.NodeKey }
+                    if base, ok := graph.ScheduleBaseline[node.NodeKey]; ok {
+                        data-next-run={ base.NextRun }
+                    }
+                    data-schedule-paused?={ graph.Automation.LifecycleState == models.AutomationPaused } data-automation-node-type={ string(node.NodeType) } hidden>
                     <h3 class="text-sm font-semibold mb-3" data-inspector-type-heading>{ automationNodeDetailsHeading(node.NodeType) }</h3>
 
                     if taskURL := automationLiveNodeTaskURL(node, graph.Resources, layout.WorkspaceProjectID(ctx, currentProjectID), graph.Automation.ID, graph.Automation.Name); taskURL != "" {
