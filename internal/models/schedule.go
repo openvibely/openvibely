@@ -176,21 +176,26 @@ func localCalendarOccurrence(anchor time.Time, days int) time.Time {
 	return localWallTimeOnDate(anchor, year, month, day)
 }
 
-// localWallTimeOnDate returns the anchor's local wall-clock time on the given
-// calendar date. If that wall time is skipped by a forward timezone transition,
-// it shifts the result forward by the transition gap.
 func localWallTimeOnDate(anchor time.Time, year int, month time.Month, day int) time.Time {
-	occurrence := time.Date(year, month, day, anchor.Hour(), anchor.Minute(), anchor.Second(), anchor.Nanosecond(), anchor.Location())
+	wall := time.Date(year, month, day, anchor.Hour(), anchor.Minute(), anchor.Second(), anchor.Nanosecond(), time.UTC)
+	return ResolveScheduleWallTime(wall, anchor.Location())
+}
+
+// ResolveScheduleWallTime interprets the supplied calendar and clock fields in loc.
+// A skipped wall time moves forward by the size of the daylight-saving gap.
+func ResolveScheduleWallTime(wall time.Time, loc *time.Location) time.Time {
+	year, month, day := wall.Date()
+	occurrence := time.Date(year, month, day, wall.Hour(), wall.Minute(), wall.Second(), wall.Nanosecond(), loc)
 	if occurrence.Year() == year && occurrence.Month() == month && occurrence.Day() == day &&
-		occurrence.Hour() == anchor.Hour() && occurrence.Minute() == anchor.Minute() &&
-		occurrence.Second() == anchor.Second() && occurrence.Nanosecond() == anchor.Nanosecond() {
+		occurrence.Hour() == wall.Hour() && occurrence.Minute() == wall.Minute() &&
+		occurrence.Second() == wall.Second() && occurrence.Nanosecond() == wall.Nanosecond() {
 		return occurrence
 	}
 
 	// time.Date may normalize a missing wall time to either side of a DST gap.
 	// When it picks the earlier side, adding the difference between the requested
 	// and normalized wall times shifts by the gap while retaining the offset into it.
-	requestedWall := time.Date(year, month, day, anchor.Hour(), anchor.Minute(), anchor.Second(), anchor.Nanosecond(), time.UTC)
+	requestedWall := time.Date(year, month, day, wall.Hour(), wall.Minute(), wall.Second(), wall.Nanosecond(), time.UTC)
 	actualWall := time.Date(occurrence.Year(), occurrence.Month(), occurrence.Day(),
 		occurrence.Hour(), occurrence.Minute(), occurrence.Second(), occurrence.Nanosecond(), time.UTC)
 	if actualWall.Before(requestedWall) {
