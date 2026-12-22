@@ -92,7 +92,7 @@ func TestBaseIncludesBuiltInThemeSystem(t *testing.T) {
 		"[data-ov-theme-layer=\"custom\"] .card.task-selected {\noutline: none;\nbackground: transparent !important;\nbox-shadow: none;\nborder-color: var(--ov-text) !important;\n}",
 		`[data-ov-theme-layer="custom"] .category-drop-zone,`,
 		`[data-ov-theme-layer="custom"] .category-drop-zone.drag-over,`,
-		`[data-ov-theme-layer="custom"] .task-drop-zone.drag-over { border-color: var(--ov-focus) !important; background-color: var(--ov-selection-bg) !important; }`,
+		`[data-ov-theme-layer="custom"] .task-drop-zone.drag-over { border-color: var(--ov-focus) !important; background-color: transparent !important; }`,
 		`[data-ov-theme-layer="custom"] #schedule-timeline-container { background-color: var(--ov-surface) !important; border-color: var(--ov-border) !important; }`, `[data-ov-theme-layer="custom"] #schedule-content .bg-indigo-600 { background-color: var(--ov-schedule-task-bg) !important; }`,
 		`[data-ov-theme-layer="custom"] #schedule-content .border-indigo-500 { border-color: var(--ov-schedule-task-border) !important; }`,
 		`[data-ov-theme-layer="custom"] .chat-bubble-user-msg,`,
@@ -175,7 +175,7 @@ func TestBaseIncludesBuiltInThemeSystem(t *testing.T) {
 		t.Fatal("imported-theme chat input should use the same subtle border as chat bubbles")
 	}
 	dropzoneBaseline := strings.Index(html, `[data-ov-theme-layer="custom"] .task-drop-zone { border-color: transparent !important; }`)
-	dropzoneDragOver := strings.Index(html, `[data-ov-theme-layer="custom"] .task-drop-zone.drag-over { border-color: var(--ov-focus) !important; background-color: var(--ov-selection-bg) !important; }`)
+	dropzoneDragOver := strings.Index(html, `[data-ov-theme-layer="custom"] .task-drop-zone.drag-over { border-color: var(--ov-focus) !important; background-color: transparent !important; }`)
 	if dropzoneBaseline < 0 || dropzoneDragOver < 0 || dropzoneDragOver < dropzoneBaseline {
 		t.Fatal("imported-theme task dropzone drag-over border must override the transparent baseline while preserving dashed geometry")
 	}
