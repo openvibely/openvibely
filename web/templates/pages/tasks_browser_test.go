@@ -1236,6 +1236,15 @@ func TestBrowserFunctional_ThemeAwarePrimaryAndSecondaryActionColorsInChrome(t *
 	if pageState != "complete:true:true:true" {
 		t.Fatalf("Chrome page did not finish loading the action-color fixture; final state %q", pageState)
 	}
+	// Let Chrome serialize the imported theme's 10% darker hover color.
+	importedHover := evaluate(t, `(() => {
+		const sample = document.createElement('span');
+		sample.style.backgroundColor = 'color-mix(in srgb, rgb(4, 5, 6) 90%, black)';
+		document.body.append(sample);
+		const color = getComputedStyle(sample).backgroundColor;
+		sample.remove();
+		return color;
+	})()`)
 	type themeCase struct {
 		name      string
 		mode      string
@@ -1245,7 +1254,7 @@ func TestBrowserFunctional_ThemeAwarePrimaryAndSecondaryActionColorsInChrome(t *
 	for _, tc := range []themeCase{
 		{name: "native dark", mode: "dark", id: "openvibely-dark", wantHover: "rgb(100, 111, 228)"},
 		{name: "native light", mode: "light", id: "openvibely-light", wantHover: "rgb(79, 60, 184)"},
-		{name: "imported", mode: "dark", id: "vscode-test", wantHover: "rgb(4, 5, 6)"},
+		{name: "imported", mode: "dark", id: "vscode-test", wantHover: importedHover},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			movePointer(t, 1000, 1000)

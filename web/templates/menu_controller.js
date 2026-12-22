@@ -87,6 +87,13 @@
     if (!menu) return;
     event.preventDefault(); menu.close(true);
   }, true);
+  document.addEventListener('htmx:beforeSwap', event => {
+    const target = event.detail?.target;
+    if (!target || event.detail.shouldSwap === false) return;
+    for (const menu of Array.from(active)) {
+      if (target.contains(menu.trigger()) || menu.panels().some(panel => target.contains(panel))) menu.close(false);
+    }
+  }, true);
   document.addEventListener('htmx:beforeCleanupElement', event => {
     const node = event.detail?.elt || event.target;
     for (const menu of Array.from(active)) {
