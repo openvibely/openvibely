@@ -802,7 +802,7 @@ func TestConversationScheduleActions(t *testing.T) {
 				svc := NewScheduleActionService(tasks, schedules)
 				task := &models.Task{ProjectID: "default", Title: "Conversation", Prompt: "test", Category: models.CategoryChat, Status: models.StatusCompleted}
 				require.NoError(t, tasks.Create(ctx, task))
-				runAt := time.Now().Add(time.Hour).UTC()
+				runAt := time.Now().AddDate(0, 0, 1).UTC()
 				legacy := &models.Schedule{TaskID: task.ID, RunAt: runAt, RepeatType: repeat, RepeatInterval: 1, Enabled: true}
 				if action != "browser create" && action != "runtime create" {
 					legacy.Enabled = action != "browser resume" && action != "runtime resume"
