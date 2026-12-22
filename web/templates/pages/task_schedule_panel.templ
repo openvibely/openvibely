@@ -2,6 +2,7 @@ package pages
 
 import (
  "fmt"
+ "strings"
  "github.com/openvibely/openvibely/internal/models"
  "github.com/openvibely/openvibely/web/templates/components"
 )
@@ -9,6 +10,7 @@ import (
 func taskPanelScheduleLabel(s models.Schedule) string {
  if s.RepeatType == models.RepeatOnce { return "Run once" }
  units := map[models.RepeatType]string{models.RepeatSeconds:"seconds",models.RepeatMinutes:"minutes",models.RepeatHours:"hours",models.RepeatDaily:"days",models.RepeatWeekly:"weeks",models.RepeatMonthly:"months"}
+ if s.RepeatInterval == 1 { return "Every " + strings.TrimSuffix(units[s.RepeatType], "s") }
  return fmt.Sprintf("Every %d %s",s.RepeatInterval,units[s.RepeatType])
 }
 
@@ -163,7 +165,28 @@ if automation {
  }
 }
 
+templ scheduleSummaryScript() {
+ <script>
+ window.renderScheduleSummary = function(card, type, interval, start, next, paused) {
+  var units={seconds:'second',minutes:'minute',hours:'hour',daily:'day',weekly:'week',monthly:'month'};
+  var unit=units[type]||type;
+  card.querySelector('[data-summary-title]').textContent=type==='once'?'Run once':Number(interval)===1?'Every '+unit:'Every '+interval+' '+unit+'s';
+  // Dates and time-only inputs already represent the scheduler's local clock.
+  var value=next||start||'';
+  var match=/^(?:(\d{4})-(\d{2})-(\d{2})[T ])?(\d{2}):(\d{2})$/.exec(value);
+  if(match){
+   var months=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+   var date=match[1]?months[Number(match[2])-1]+' '+Number(match[3])+', '+match[1]+' at ':'';
+   var hour=Number(match[4]);
+   value=date+(hour%12||12)+':'+match[5]+(hour<12?' AM':' PM');
+  }
+  card.querySelector('[data-summary-timing]').textContent=paused?'Paused':!value?'No upcoming run':(next?'Next: ':'Starts: ')+value;
+ };
+ </script>
+}
+
 templ TaskSchedulePanelScript() {
+ @scheduleSummaryScript()
  <script>
  (function(){
   var root=document.currentScript.closest('[data-task-schedule-panel]');
@@ -175,9 +198,7 @@ templ TaskSchedulePanelScript() {
    root.querySelector('[data-draft-schedule-card]').hidden=!exists;
    root.querySelector('[aria-label="Add schedule"]').hidden=exists;
    var type=field('repeat_type').value, interval=field('repeat_interval').value;
-   var units={seconds:'seconds',minutes:'minutes',hours:'hours',daily:'days',weekly:'weeks',monthly:'months'};
-   root.querySelector('[data-summary-title]').textContent=type==='once'?'Run once':'Every '+interval+' '+units[type];
-   root.querySelector('[data-summary-timing]').textContent=field('schedule_enabled').value==='false'?'Paused':'Starts at: '+field('run_at').value.replace('T',' ');
+   window.renderScheduleSummary(root,type,interval,field('run_at').value,'',field('schedule_enabled').value==='false');
    root.querySelector('[data-summary-context]').textContent=field('clear_context_on_start').value==='true'?'Fresh context each run':'Continue previous context';
   }
   root.querySelectorAll('[data-schedule-editor]').forEach(function(dialog){
