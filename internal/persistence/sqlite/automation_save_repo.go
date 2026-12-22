@@ -443,9 +443,9 @@ func (r *AutomationRepo) SaveCurrentGraph(ctx context.Context, in persistence.Au
 		if scheduleID == "" {
 			nextRun := write.RunAt
 			if err := conn.QueryRowContext(ctx, `INSERT INTO schedules
-				(id, task_id, run_at, repeat_type, repeat_interval, enabled, clear_context_on_start, next_run)
-				VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, ?)
-				RETURNING id`, taskID, write.RunAt, write.RepeatType, write.RepeatInterval, enabled, write.ClearContextOnStart, nextRun).Scan(&scheduleID); err != nil {
+				(id, task_id, run_at, timezone, repeat_type, repeat_interval, enabled, clear_context_on_start, next_run)
+				VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, ?, ?)
+				RETURNING id`, taskID, write.RunAt, write.Timezone, write.RepeatType, write.RepeatInterval, enabled, write.ClearContextOnStart, nextRun).Scan(&scheduleID); err != nil {
 				return nil, nil, fmt.Errorf("creating schedule for node %q: %w", write.NodeKey, err)
 			}
 			if identified {
@@ -473,8 +473,8 @@ func (r *AutomationRepo) SaveCurrentGraph(ctx context.Context, in persistence.Au
 					return nil, nil, fmt.Errorf("schedule for node %q no longer targets the task bound to that same node", write.NodeKey)
 				}
 			} else {
-				result, err := conn.ExecContext(ctx, `UPDATE schedules SET task_id = ?, run_at = ?, repeat_type = ?, repeat_interval = ?, enabled = ?,
-					clear_context_on_start = CASE WHEN ? THEN clear_context_on_start ELSE ? END, next_run = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND task_id = ?`, taskID, write.RunAt, write.RepeatType,
+				result, err := conn.ExecContext(ctx, `UPDATE schedules SET task_id = ?, run_at = ?, timezone = ?, repeat_type = ?, repeat_interval = ?, enabled = ?,
+					clear_context_on_start = CASE WHEN ? THEN clear_context_on_start ELSE ? END, next_run = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND task_id = ?`, taskID, write.RunAt, write.Timezone, write.RepeatType,
 					write.RepeatInterval, enabled, write.PreserveContext, write.ClearContextOnStart, write.RunAt, scheduleID, taskID)
 				if err != nil {
 					return nil, nil, fmt.Errorf("updating schedule for node %q: %w", write.NodeKey, err)

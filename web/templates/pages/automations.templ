@@ -976,7 +976,8 @@ func automationLiveCardFields(graph models.AutomationLiveGraph, node models.Auto
 	var config map[string]any
 	if json.Unmarshal([]byte(node.ConfigJSON), &config) != nil || len(config) == 0 { return nil }
 	if base, ok := graph.ScheduleBaseline[node.NodeKey]; ok {
-		config["run_at"] = base.RunAt
+		if base.Timezone!="" {config["timezone"]=base.Timezone}
+ config["run_at"] = base.RunAt
 		if base.NextRun != "" { config["run_at"] = base.NextRun }
 		config["repeat_type"] = string(base.RepeatType)
 		config["repeat_interval"] = base.RepeatInterval
@@ -1138,6 +1139,9 @@ templ automationBuilderDetailsPanel(page models.AutomationBuilderPage, currentPr
 							}
 							if node.Type == models.AutomationNodeTrigger && automationDraftHasConfig(node, "run_at") {
 								<div data-automation-schedule-fields hidden
+									if _, linked := page.Result.Candidate.ScheduleBaseline[node.Key]; !linked {
+										data-new-schedule
+									}
 									if base, ok := page.Result.Candidate.ScheduleBaseline[node.Key]; ok && base.NextRunExact != "" {
 										data-next-run-exact={ base.NextRunExact }
 									}
@@ -1145,6 +1149,7 @@ templ automationBuilderDetailsPanel(page models.AutomationBuilderPage, currentPr
 										data-next-run={ base.NextRun }
 									}
 								>
+									<input type="hidden" name={ "node_" + node.Key + "_timezone" } value={ automationDraftStringConfig(node, "timezone") }/>
 									<input type="hidden" name={ "node_" + node.Key + "_run_at" } value={ automationDraftStringConfig(node, "run_at") }/>
 									<input type="hidden" name={ "node_" + node.Key + "_repeat_type" } value={ automationDraftStringConfig(node, "repeat_type") }/>
 									<input type="hidden" name={ "node_" + node.Key + "_repeat_interval" } value={ fmt.Sprint(automationDraftIntConfig(node, "repeat_interval")) }/>

@@ -334,7 +334,7 @@ func (c *AutomationCompiler) Save(ctx context.Context, request AutomationSaveReq
 		if err != nil {
 			return nil, err
 		}
-		scheduleWrite := persistence.AutomationSaveSchedule{NodeKey: node.Key, TaskNodeKey: taskNodeKey, RunAt: schedule.RunAt,
+		scheduleWrite := persistence.AutomationSaveSchedule{NodeKey: node.Key, TaskNodeKey: taskNodeKey, Timezone: schedule.Timezone, RunAt: schedule.RunAt,
 			RepeatType: schedule.RepeatType, RepeatInterval: schedule.RepeatInterval, Enabled: schedule.Enabled, ClearContextOnStart: schedule.ClearContextOnStart}
 		if existing := existingResources[node.Key+"\x00schedule"]; existing.ResourceID != "" {
 			scheduleWrite.ExistingScheduleID = existing.ResourceID
@@ -353,17 +353,21 @@ func (c *AutomationCompiler) Save(ctx context.Context, request AutomationSaveReq
 					node.Config["repeat_type"] = string(stored.RepeatType)
 					node.Config["repeat_interval"] = stored.RepeatInterval
 				}
-				if frequencyUnchanged && runAtText == base.RunAt {
+				if frequencyUnchanged && schedule.Timezone == base.Timezone && runAtText == base.RunAt {
 					scheduleWrite.PreserveTiming = true
+					scheduleWrite.Timezone = stored.Timezone
+					if stored.Timezone != "" {
+						node.Config["timezone"] = stored.Timezone
+					}
 					scheduleWrite.RunAt = stored.RunAt
-					node.Config["run_at"] = stored.RunAt.Local().Format("2006-01-02T15:04")
+					node.Config["run_at"] = stored.RunAt.In(stored.Location()).Format("2006-01-02T15:04")
 				} else {
 					layout := automationRunAtLayout(runAtText)
-					scheduleWrite.PreserveTiming = stored.RunAt.Local().Format(layout) == schedule.RunAt.Local().Format(layout) &&
+					scheduleWrite.PreserveTiming = schedule.Timezone == stored.Timezone && stored.RunAt.In(stored.Location()).Format(layout) == schedule.RunAt.In(schedule.Location()).Format(layout) &&
 						stored.RepeatType == scheduleWrite.RepeatType && stored.RepeatInterval == scheduleWrite.RepeatInterval
-					if opened && !scheduleWrite.PreserveTiming && stored.NextRun != nil {
+					if opened && schedule.Timezone == stored.Timezone && !scheduleWrite.PreserveTiming && stored.NextRun != nil {
 						// Recover the exact occurrence for an unchanged start or next minute.
-						nextMinute := stored.NextRun.Local().Format("2006-01-02T15:04")
+						nextMinute := stored.NextRun.In(stored.Location()).Format("2006-01-02T15:04")
 						if runAtText == base.RunAt || (runAtText == base.NextRun && runAtText == nextMinute) {
 							scheduleWrite.RunAt = *stored.NextRun
 							node.Config["run_at"] = nextMinute
@@ -379,7 +383,7 @@ func (c *AutomationCompiler) Save(ctx context.Context, request AutomationSaveReq
 		} else if base, ok := candidate.ScheduleBaseline[node.Key]; ok && request.AutomationID == "" && node.Config["run_at"] == base.NextRun {
 			// A duplicate has no linked row. Only accept precision within the selected local minute.
 			exact, err := time.Parse(time.RFC3339Nano, base.NextRunExact)
-			if err == nil && exact.Local().Format("2006-01-02T15:04") == base.NextRun {
+			if err == nil && schedule.Timezone == base.Timezone && exact.In(schedule.Location()).Format("2006-01-02T15:04") == base.NextRun {
 				scheduleWrite.RunAt = exact.UTC()
 			}
 		}
@@ -459,13 +463,18 @@ func (c *AutomationCompiler) resolveSaveAgentDefinitions(ctx context.Context, pr
 func (c *AutomationCompiler) scheduleFromNode(taskID string, node models.AutomationDraftNode) (models.Schedule, error) {
 	runAtText, _ := node.Config["run_at"].(string)
 	layout := automationRunAtLayout(runAtText)
-	runAt, err := time.ParseInLocation(layout, runAtText, time.Local)
+	zone, _ := node.Config["timezone"].(string)
+	loc, err := models.ScheduleLocation(zone)
+	if err != nil {
+		return models.Schedule{}, err
+	}
+	runAt, err := time.ParseInLocation(layout, runAtText, loc)
 	if err != nil || (layout != "15:04" && runAt.Format(layout) != runAtText) {
 		return models.Schedule{}, fmt.Errorf("invalid trigger time for %q", node.Key)
 	}
 	if layout == "15:04" {
-		now := c.now().Local()
-		runAt = time.Date(now.Year(), now.Month(), now.Day(), runAt.Hour(), runAt.Minute(), 0, 0, time.Local)
+		now := c.now().In(loc)
+		runAt = time.Date(now.Year(), now.Month(), now.Day(), runAt.Hour(), runAt.Minute(), 0, 0, loc)
 		if !runAt.After(now) {
 			runAt = runAt.AddDate(0, 0, 1)
 		}
@@ -479,7 +488,7 @@ func (c *AutomationCompiler) scheduleFromNode(taskID string, node models.Automat
 	if !present {
 		clearContextOnStart = true
 	}
-	return models.Schedule{TaskID: taskID, RunAt: runAt.UTC(), RepeatType: models.RepeatType(repeat), RepeatInterval: interval, Enabled: true, ClearContextOnStart: clearContextOnStart}, nil
+	return models.Schedule{Timezone: zone, TaskID: taskID, RunAt: runAt.UTC(), RepeatType: models.RepeatType(repeat), RepeatInterval: interval, Enabled: true, ClearContextOnStart: clearContextOnStart}, nil
 }
 
 type AutomationLifecycleService struct {

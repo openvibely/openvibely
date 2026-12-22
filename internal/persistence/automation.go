@@ -29,6 +29,7 @@ type AutomationTaskResource struct {
 // AutomationScheduleResource is the persisted schedule configuration bound to
 // an Automation node.
 type AutomationScheduleResource struct {
+	Timezone            string
 	TaskID              string
 	RunAt               time.Time
 	RepeatType          models.RepeatType

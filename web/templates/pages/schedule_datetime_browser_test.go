@@ -137,6 +137,11 @@ func TestBrowserFunctional_ScheduleDateTimePicker(t *testing.T) {
 		b.waitFor("DST date normalizes stored time", `document.querySelector('[name="run_at"]').value`, "2036-03-09T03:30")
 		b.waitFor("DST date synchronizes time columns", `document.querySelector('[data-time-column="hour"] [aria-selected="true"]').textContent + ':' + document.querySelector('[data-time-column="minute"] [aria-selected="true"]').textContent + document.querySelector('[data-time-column="period"] [aria-selected="true"]').textContent`, "03:30AM")
 		b.waitFor("DST date synchronizes displayed value", `document.querySelector('[data-run-at-picker]').value`, "03/09/2036, 03:30 AM")
+		b.clickMenuBackdrop(`#outside`)
+		b.evaluate(`document.getElementById('schedule').insertAdjacentHTML('beforeend','<input type="hidden" name="timezone" value="UTC">'); document.querySelector('[name="run_at"]').value='2036-03-08T02:30'; window.refreshScheduleDateTimes(document); 'configured'`)
+		b.click(`[data-run-at-picker]`)
+		b.click(`[data-date="2036-03-09"]`)
+		b.waitFor("UTC selection ignores browser DST gap", `document.querySelector('[name="run_at"]').value`, "2036-03-09T02:30")
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 360, "height": 640, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.waitFor("popup fits narrow viewport", `(function(){var r=document.querySelector('.schedule-datetime-popup').getBoundingClientRect(); return String(r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight)})()`, "true")
 		for i := 0; i < 6; i++ {
@@ -163,7 +168,7 @@ func TestBrowserFunctional_SchedulePageDateTimePicker(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		if err := Schedule([]models.Project{project}, &project, nil, 0, nil, nil).Render(r.Context(), w); err != nil {
+		if err := Schedule([]models.Project{project}, &project, nil, 0, nil, nil).Render(WithScheduleToday(r.Context(), r.URL.Query().Get("calendar_today"), r.URL.Query().Get("calendar_timezone")), w); err != nil {
 			t.Error(err)
 		}
 	}))
@@ -183,7 +188,7 @@ func TestBrowserFunctional_SchedulePageDateTimePicker(t *testing.T) {
 		b.clickMenuBackdrop(`#sched-repeat-type-select`)
 		b.waitFor("first repeat click only dismisses picker", `String(!window.pickerClosedBeforeRepeat && !document.querySelector('.schedule-datetime-popup').matches(':popover-open') && document.activeElement.id!=='sched-repeat-type-select' && document.getElementById('new_scheduled_task_modal').open)`, "true")
 		b.click(`#sched-repeat-type-select`)
-		b.waitFor("second repeat click reaches native select", `String(window.pickerClosedBeforeRepeat && document.activeElement.id==='sched-repeat-type-select')`, "true")
+		b.waitFor("second repeat click opens repeat menu", `String(window.pickerClosedBeforeRepeat && document.querySelector('#sched-repeat-menu').matches(':popover-open') && document.activeElement.dataset.value==='daily')`, "true")
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Escape"}, nil)
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "Escape"}, nil)
 		b.click(`#sched-task-title-input`)

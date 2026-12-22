@@ -90,9 +90,9 @@ func TaskQueuedSteerEndpoint(input models.ThreadInput) string {
 
 func GetScheduleEditTime(s models.Schedule) string {
 	if s.NextRun != nil {
-		return s.NextRun.Local().Format("2006-01-02T15:04")
+		return s.NextRun.In(s.Location()).Format("2006-01-02T15:04")
 	}
-	return s.RunAt.Local().Format("2006-01-02T15:04")
+	return s.RunAt.In(s.Location()).Format("2006-01-02T15:04")
 }
 
 func formatDuration(ms int64) string {

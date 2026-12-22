@@ -219,7 +219,10 @@ func (s *AutomationRegistrationService) registeredNodeConfig(ctx context.Context
 			return "", fmt.Errorf("schedule resource %q does not exist or belongs to another project", scheduleID)
 		}
 		config["target_node_key"] = adapterScheduleTarget(adapter, node.Key)
-		config["run_at"] = schedule.RunAt.Local().Format("15:04")
+		if schedule.Timezone != "" {
+			config["timezone"] = schedule.Timezone
+		}
+		config["run_at"] = schedule.RunAt.In(models.Schedule{Timezone: schedule.Timezone}.Location()).Format("15:04")
 		config["repeat_type"] = string(schedule.RepeatType)
 		config["repeat_interval"] = schedule.RepeatInterval
 		config["enabled"] = true

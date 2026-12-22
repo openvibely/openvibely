@@ -97,6 +97,7 @@ func (h *Handler) toggleScheduleEnabled(ctx context.Context, id, projectID strin
 }
 
 type rescheduleArgs struct {
+	Timezone               string
 	ScheduleID, ProjectID  string
 	ScheduleIDs            []string
 	Date                   time.Time
@@ -108,6 +109,10 @@ var actReschedule = defineAction("schedule.move", func(h *Handler, ctx context.C
 	return ownSchedule(h, ctx, scheduleRef{a.ScheduleID, a.ProjectID})
 }, func(h *Handler, ctx context.Context, a rescheduleArgs) (struct{}, error) {
 	scheduleID, projectID, ids, newDate, hour := a.ScheduleID, a.ProjectID, a.ScheduleIDs, a.Date, a.Hour
+	loc, err := models.ScheduleLocation(a.Timezone)
+	if err != nil {
+		return struct{}{}, statusErr(http.StatusBadRequest, "invalid timezone")
+	}
 	if hour < 0 || hour > 23 || len(ids) == 0 {
 		return struct{}{}, statusErr(http.StatusBadRequest, "invalid schedule move")
 	}
@@ -117,8 +122,8 @@ var actReschedule = defineAction("schedule.move", func(h *Handler, ctx context.C
 		if err != nil {
 			return struct{}{}, err
 		}
-		runAtLocal := schedule.RunAt.Local()
-		newScheduleTime := time.Date(newDate.Year(), newDate.Month(), newDate.Day(), hour, runAtLocal.Minute(), runAtLocal.Second(), 0, time.Local).UTC()
+		runAtLocal := schedule.RunAt.In(loc)
+		newScheduleTime := time.Date(newDate.Year(), newDate.Month(), newDate.Day(), hour, runAtLocal.Minute(), runAtLocal.Second(), 0, loc).UTC()
 		updateScheduleAfterMove(schedule, func(time.Time) time.Time { return newScheduleTime }, time.Now())
 		if err := h.scheduleRepo.UpdateForTask(ctx, schedule, task.ID); err != nil {
 			applog.Infof("[handler] RescheduleTask error updating schedule: %v", err)
@@ -140,9 +145,9 @@ var actReschedule = defineAction("schedule.move", func(h *Handler, ctx context.C
 			Sub(time.Date(sourceDate.Year(), sourceDate.Month(), sourceDate.Day(), 0, 0, 0, 0, time.UTC)).Hours() / 24)
 		hourDelta := hour - sourceHour
 		move := func(value time.Time) time.Time {
-			local := value.Local().AddDate(0, 0, calendarDayDelta)
+			local := value.In(loc).AddDate(0, 0, calendarDayDelta)
 			moved := time.Date(local.Year(), local.Month(), local.Day(), local.Hour()+hourDelta,
-				local.Minute(), local.Second(), local.Nanosecond(), time.Local)
+				local.Minute(), local.Second(), local.Nanosecond(), loc)
 			return moved.UTC()
 		}
 		for _, id := range ids {

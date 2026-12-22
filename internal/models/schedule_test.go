@@ -426,3 +426,26 @@ func TestRepeatType_IsSubDaily(t *testing.T) {
 		}
 	}
 }
+
+func TestScheduleTimezoneRecurrence(t *testing.T) {
+	// 9 AM New York on the day before the spring clock change.
+	anchor := time.Date(2026, 3, 7, 14, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		repeat   RepeatType
+		interval int
+		want     string
+	}{
+		{RepeatDaily, 1, "2026-03-08T13:00:00Z"},
+		{RepeatWeekly, 1, "2026-03-14T13:00:00Z"},
+		{RepeatMonthly, 1, "2026-04-07T13:00:00Z"},
+		{RepeatHours, 24, "2026-03-08T14:00:00Z"},
+	} {
+		s := Schedule{Timezone: "America/New_York", RunAt: anchor, RepeatType: tc.repeat, RepeatInterval: tc.interval}
+		if got := s.ComputeNextRun(anchor); got == nil || got.UTC().Format(time.RFC3339) != tc.want {
+			t.Errorf("%s got %v, want %s", tc.repeat, got, tc.want)
+		}
+	}
+	if (Schedule{}).Location() != time.Local {
+		t.Fatal("legacy schedules must retain server local time")
+	}
+}

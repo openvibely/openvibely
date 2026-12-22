@@ -2116,3 +2116,57 @@ func TestUpdateSchedule_OneTimeRunValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestParseScheduleFormTimezone(t *testing.T) {
+	for _, tc := range []struct{ zone, date, want string }{
+		{"America/New_York", "2026-12-22T09:00", "2026-12-22T14:00:00Z"},
+		{"Asia/Kathmandu", "2026-12-22T00:30", "2026-12-21T18:45:00Z"},
+		{"America/New_York", "2026-03-08T02:30", ""},
+		{"Mars/Invalid", "2026-12-22T09:00", ""},
+	} {
+		form := url.Values{"timezone": {tc.zone}, "run_at": {tc.date}}
+		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(form.Encode()))
+		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationForm)
+		got, err := parseScheduleForm(echo.New().NewContext(req, httptest.NewRecorder()), models.RepeatDaily)
+		if tc.want == "" {
+			var httpErr *echo.HTTPError
+			require.ErrorAs(t, err, &httpErr)
+			require.Equal(t, 400, httpErr.Code)
+			continue
+		}
+		require.NoError(t, err)
+		require.Equal(t, tc.zone, got.timezone)
+		require.Equal(t, tc.want, got.runAt.Format(time.RFC3339))
+	}
+}
+
+func TestScheduleTimezoneCreateEditAndDrag(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().Build()
+	task := tc.CreateTask(project.ID).Build()
+	form := url.Values{"run_at": {"2040-01-02T09:15"}, "repeat_type": {"daily"}, "repeat_interval": {"1"}, "timezone": {"America/New_York"}}
+	rec := tc.HTTP().Post("/tasks/" + task.ID + "/schedule").WithForm(form).Execute()
+	require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
+	schedules, err := tc.scheduleRepo.ListByTask(context.Background(), task.ID)
+	require.NoError(t, err)
+	require.Len(t, schedules, 1)
+	sched := schedules[0]
+	require.Equal(t, "America/New_York", sched.Timezone)
+	require.Equal(t, "2040-01-02T14:15:00Z", sched.NextRun.UTC().Format(time.RFC3339))
+	form.Set("original_run_at", form.Get("run_at"))
+	form.Set("timezone", "America/Los_Angeles")
+	endpoint := "/schedules/" + sched.ID
+	rec = tc.HTTP().Put(endpoint).WithForm(form).Execute()
+	require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
+	checkRun := func(want string) {
+		t.Helper()
+		saved, err := tc.scheduleRepo.GetByID(context.Background(), sched.ID)
+		require.NoError(t, err)
+		require.Equal(t, "America/Los_Angeles", saved.Timezone)
+		require.Equal(t, want, saved.NextRun.UTC().Format(time.RFC3339))
+	}
+	checkRun("2040-01-02T17:15:00Z")
+	rec = tc.HTTP().Patch(endpoint + "/reschedule").WithForm(url.Values{"calendar_timezone": {"Asia/Tokyo"}, "new_date": {"2040-01-03"}, "hour": {"8"}}).Execute()
+	require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
+	checkRun("2040-01-02T23:15:00Z")
+}
