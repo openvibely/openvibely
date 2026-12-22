@@ -44,6 +44,9 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 			config, _ := json.Marshal(candidate.Nodes[0].Config)
 			graph := models.AutomationLiveGraph{Automation: models.Automation{ID: "panel-live", Name: candidate.Name}, Nodes: []models.AutomationLiveNode{{AutomationNode: models.AutomationNode{ID: "live-first", NodeKey: "first", Name: "Review", NodeType: models.AutomationNodeAgentTask, ConfigJSON: string(config)}, DisplayState: "idle"}}}
 			graph.ScheduleBaseline = map[string]models.AutomationScheduleBaseline{"first": {NextRun: "2026-12-22T19:28", RepeatType: models.RepeatDaily, RepeatInterval: 2}}
+			if r.URL.Query().Has("finished") {
+				graph.ScheduleBaseline["first"] = models.AutomationScheduleBaseline{RunAt: "2020-01-02T09:00", RepeatType: models.RepeatOnce, RepeatInterval: 1}
+			}
 			if r.Header.Get("HX-Request") == "true" {
 				if err := AutomationLiveContent(graph, project.ID, false).Render(r.Context(), w); err != nil {
 					t.Error(err)
@@ -247,6 +250,12 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 		b.evaluate(`document.querySelector('[data-automation-live-node]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'opened'`)
 		b.evaluate(`window.previousPreview = document.getElementById('automation-live'); window.openVibelyAutomationLiveRefresh('GET', '/preview?project_id=panel-project'); 'refreshing'`)
 		b.waitFor("preview refresh preserves selected node", `String(document.getElementById('automation-live') !== window.previousPreview && !document.getElementById('automation-node-panel').hidden && document.querySelector('[data-automation-live-node-detail="first"]').hidden === false)`, "true")
+
+		b.call("Page.navigate", map[string]any{"url": server.URL + "/preview?finished=true&project_id=" + project.ID}, nil)
+		b.waitFor("finished schedule loaded", `String(document.readyState==='complete' && !!document.querySelector('[data-automation-live-node-detail="first"][data-next-run=""]'))`, "true")
+		b.evaluate(`document.querySelector('[data-automation-live-node]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'opened'`)
+		b.click("#automation-inspector-tab-schedule")
+		b.waitFor("finished one-time schedule", `document.querySelector('[data-automation-live-node-detail="first"] [data-summary-timing]').textContent`, "No upcoming run")
 
 		b.call("Page.navigate", map[string]any{"url": server.URL + "/edit?linked=true&project_id=" + project.ID}, nil)
 		b.waitFor("linked schedule loaded", `String(document.readyState==='complete' && !!document.querySelector('[data-next-run="2040-04-05T12:00"]'))`, "true")
