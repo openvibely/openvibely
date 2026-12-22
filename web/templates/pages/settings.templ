@@ -67,6 +67,8 @@ func channelSettingsCards(view ChannelsSettingsView) []channelSettingsCard {
 	if channelCardMatchesFilters(view, "outbound_targets", len(view.ChannelTargets) > 0, len(view.ChannelTargets) > 0, "Outbound Message Targets send_message Slack Telegram Email Discord X") {
 		cards = append(cards, channelSettingsCard{Kind: "outbound_targets", Name: "Outbound Message Targets"})
 	}
+	// Outbound targets gate all outbound sends, so they stay first in every sort order.
+	pinned := len(cards)
 	for _, fixed := range []struct {
 		kind    string
 		name    string
@@ -86,14 +88,15 @@ func channelSettingsCards(view ChannelsSettingsView) []channelSettingsCard {
 	for _, webhook := range view.Webhooks {
 		cards = append(cards, channelSettingsCard{Kind: "webhook", Name: webhook.Name, Webhook: webhook})
 	}
-	sort.SliceStable(cards, func(i, j int) bool {
-		left, right := asciiFoldCardSortName(cards[i].Name), asciiFoldCardSortName(cards[j].Name)
+	sortable := cards[pinned:]
+	sort.SliceStable(sortable, func(i, j int) bool {
+		left, right := asciiFoldCardSortName(sortable[i].Name), asciiFoldCardSortName(sortable[j].Name)
 		if left == right {
-			left, right = cards[i].Name, cards[j].Name
+			left, right = sortable[i].Name, sortable[j].Name
 		}
 		if left == right {
-			left = cards[i].Kind + cards[i].Webhook.ID
-			right = cards[j].Kind + cards[j].Webhook.ID
+			left = sortable[i].Kind + sortable[i].Webhook.ID
+			right = sortable[j].Kind + sortable[j].Webhook.ID
 		}
 		if view.Sort == "name_desc" {
 			return left > right
