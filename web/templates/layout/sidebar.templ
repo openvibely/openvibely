@@ -381,7 +381,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 						if (window.openVibelyIsAggregateProject(newProjectId) && !['/chat', '/tasks', '/analytics', '/automations'].includes(currentPath)) newUrl = '/tasks?project_id=' + encodeURIComponent(newProjectId);
 						rememberProjectLocation();
 						if (desktopProjectNavigation || matchMedia('(min-width: 1024px)').matches) newUrl = projectLocation(newProjectId);
-                        if (isTaskTabURL(new URL(location.href)) && window.openVibelyTaskTabs) {
+                        if (window.openVibelyTaskTabs) {
                             newUrl = window.openVibelyTaskTabs.projectReturnPath(newUrl);
                         }
 

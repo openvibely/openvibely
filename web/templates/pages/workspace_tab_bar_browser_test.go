@@ -1622,7 +1622,10 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
 				b.evaluate(visit.restore)
 				b.waitFor("original project restored", `String(new URLSearchParams(location.search).get('project_id')==='p1' && document.querySelector('#project-selector').value==='p1' && !!document.querySelector('[data-task-list-row=third]') && !document.querySelector('.htmx-settling'))`, "true")
 				if visit.pinned {
-					require.Equal(t, "third", b.evaluate(`new URLSearchParams(location.search).get('workspace_task') || 'missing'`))
+					require.Equal(t, "project:p1", b.evaluate(`openVibelyTaskTabs.snapshot().selected`))
+					require.Equal(t, "true", b.evaluate(`String(location.pathname==='/tasks' && !!document.querySelector('[data-project-page]'))`))
+					b.click(`[data-workspace-tab="task:third"]`)
+					b.waitFor("pinned task restores its editor", `String(editor.offsetWidth>0 && location.search.includes('workspace_task=third'))`, "true")
 				} else {
 					require.Equal(t, "/tasks/third", b.evaluate(`location.pathname`))
 				}
