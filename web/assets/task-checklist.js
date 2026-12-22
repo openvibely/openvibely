@@ -342,6 +342,8 @@
         if (event.detail.elt === form && moving(form)) close();
     });
     function passageBlock(el) {
+        const row = el.closest('tr');
+        if (row) return row.closest('thead') ? row.closest('table') : row;
         return el.closest('li') || el.closest(blockSelector);
     }
     function reveal(node, range, selectedText) {
