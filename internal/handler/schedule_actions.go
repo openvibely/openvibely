@@ -123,7 +123,8 @@ var actReschedule = defineAction("schedule.move", func(h *Handler, ctx context.C
 			return struct{}{}, err
 		}
 		runAtLocal := schedule.RunAt.In(loc)
-		newScheduleTime := time.Date(newDate.Year(), newDate.Month(), newDate.Day(), hour, runAtLocal.Minute(), runAtLocal.Second(), 0, loc).UTC()
+		wall := time.Date(newDate.Year(), newDate.Month(), newDate.Day(), hour, runAtLocal.Minute(), runAtLocal.Second(), 0, time.UTC)
+		newScheduleTime := models.ResolveScheduleWallTime(wall, loc).UTC()
 		updateScheduleAfterMove(schedule, func(time.Time) time.Time { return newScheduleTime }, time.Now())
 		if err := h.scheduleRepo.UpdateForTask(ctx, schedule, task.ID); err != nil {
 			applog.Infof("[handler] RescheduleTask error updating schedule: %v", err)
@@ -145,10 +146,11 @@ var actReschedule = defineAction("schedule.move", func(h *Handler, ctx context.C
 			Sub(time.Date(sourceDate.Year(), sourceDate.Month(), sourceDate.Day(), 0, 0, 0, 0, time.UTC)).Hours() / 24)
 		hourDelta := hour - sourceHour
 		move := func(value time.Time) time.Time {
-			local := value.In(loc).AddDate(0, 0, calendarDayDelta)
-			moved := time.Date(local.Year(), local.Month(), local.Day(), local.Hour()+hourDelta,
-				local.Minute(), local.Second(), local.Nanosecond(), loc)
-			return moved.UTC()
+			// Apply both offsets before resolving DST so an intermediate gap cannot shift the target.
+			local := value.In(loc)
+			wall := time.Date(local.Year(), local.Month(), local.Day()+calendarDayDelta, local.Hour()+hourDelta,
+				local.Minute(), local.Second(), local.Nanosecond(), time.UTC)
+			return models.ResolveScheduleWallTime(wall, loc).UTC()
 		}
 		for _, id := range ids {
 			if _, _, err := h.requireScheduleInRequestProject(ctx, id, projectID); err != nil {
