@@ -65,7 +65,7 @@ func TestBrowserFunctional_WorkspaceTabSplitMenu(t *testing.T) {
 }
 
 func TestBrowserFunctional_WorkspaceTabRapidSwitch(t *testing.T) {
-	for _, scenario := range []string{"rapid-task", "rapid-split"} {
+	for _, scenario := range []string{"rapid-task", "rapid-split", "rapid-cycle"} {
 		t.Run(scenario, func(t *testing.T) { runWorkspaceTabBar(t, scenario) })
 	}
 }
@@ -452,6 +452,19 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	}
 	deleteDuringSwitch := strings.HasPrefix(deletedSide, "delete-switch-")
 	moveDuringSwitch := strings.HasPrefix(deletedSide, "external-switch-")
+	if deletedSide == "rapid-cycle" {
+		startURL = "/analytics?project_id=p1"
+		for _, id := range []string{"four", "five"} {
+			tasks = append(tasks, models.Task{ID: id, ProjectID: "p1", Title: id, Status: models.StatusCompleted, Category: models.CategoryActive})
+		}
+		saved = `{"version":1,"selected":"project:p1","tabs":[
+            {"id":"project:p1","kind":"project","project_id":"p1"},
+            {"id":"task:left","kind":"task","tasks":[{"task_id":"left","project_id":"p1"}]},
+            {"id":"task:four","kind":"task","tasks":[{"task_id":"four","project_id":"p1"}]},
+            {"id":"task:right","kind":"split","tasks":[{"task_id":"right","project_id":"p2"},{"task_id":"third","project_id":"p2"}]},
+            {"id":"project:p2","kind":"project","project_id":"p2"},
+            {"id":"task:five","kind":"task","tasks":[{"task_id":"five","project_id":"p1"}]}]}`
+	}
 	rapidSwitch := strings.HasPrefix(deletedSide, "rapid-")
 	shortcutDuringSwitch := deletedSide == "shortcut-switch"
 	releaseSwitch := make(chan struct{})
@@ -782,9 +795,31 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL+startURL, "workspace-tab-bar", func(b *composerFocusCDP) {
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1800, "height": 1000, "deviceScaleFactor": 1, "mobile": false}, nil)
-		b.waitFor("sidebar and typed strip ready", `String(!!window.openVibelyTaskTabs && document.querySelectorAll('[data-task-list-row]').length===3)`, "true")
+		b.waitFor("sidebar and typed strip ready", fmt.Sprintf(`String(!!window.openVibelyTaskTabs && document.querySelectorAll('[data-task-list-row]').length===%d)`, len(tasks)), "true")
 		if rapidSwitch || deletedSide == "failed-switch" {
 			b.evaluate(`window.switchErrors=[];window.showToast=message=>switchErrors.push(message);'watch'`)
+		}
+		if deletedSide == "rapid-cycle" {
+			// Interrupt the project request while p1's Analytics page is still displayed.
+			b.evaluate(`sessionStorage.setItem('openvibely.project-location.p2','/tasks?project_id=p2');
+                window.stepTab=key=>document.body.dispatchEvent(new KeyboardEvent('keydown',{key,metaKey:true,shiftKey:true,bubbles:true,cancelable:true}));
+                document.querySelector('[data-project-tab=p2]').click();'switch'`)
+			b.waitFor("second project loading", `String(openVibelyNavigationSelectionURL()?.includes('project_id=p2'))`, "true")
+			b.evaluate(`stepTab('ArrowLeft');'interrupt'`)
+			b.waitFor("split selected", `String(openVibelyTaskTabs.snapshot().selected==='task:right' && !!document.querySelector('[data-task-pane][data-task-id=right]') && !window.openVibelyProtectedProjectID)`, "true")
+			close(releaseSwitch)
+			for _, id := range []string{"project:p2", "task:five", "project:p1", "task:left", "task:four", "task:right"} {
+				b.evaluate(`stepTab('ArrowRight');'next'`)
+				b.waitFor("keyboard reaches "+id, `openVibelyTaskTabs.snapshot().selected`, id)
+				if id == "project:p2" {
+					b.waitFor("second project board", `location.pathname+location.search`, "/tasks?project_id=p2")
+				}
+				if id == "project:p1" {
+					b.waitFor("first project remembers Analytics", `location.pathname+location.search`, "/analytics?project_id=p1")
+				}
+			}
+			require.Equal(t, "[]", b.evaluate(`JSON.stringify(switchErrors)`))
+			return
 		}
 		if rapidSwitch {
 			b.evaluate(`sessionStorage.setItem('openvibely.project-location.p2','/tasks?project_id=p2');
