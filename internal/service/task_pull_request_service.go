@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -292,6 +293,19 @@ func (s *TaskPullRequestService) openForTaskWithRepositoryMutation(ctx context.C
 	return result, err
 }
 
+func branchPublicationMessage(repo *GitHubRepoRef, branch string, err error) string {
+	operation := "publish task branch"
+	var step *githubPublishStepError
+	if errors.As(err, &step) {
+		operation = step.operation
+		if step.branch != "" {
+			branch = step.branch
+		}
+	}
+	// Never interpolate the remote URL, provider response, or local Git output.
+	return fmt.Sprintf("Could not %s %q in %q.", operation, branch, repo.Owner+"/"+repo.Name)
+}
+
 func (s *TaskPullRequestService) openForTask(ctx context.Context, project *models.Project, task *models.Task, opts OpenTaskPullRequestOptions) (*OpenTaskPullRequestResult, error) {
 	if task == nil {
 		return nil, fmt.Errorf("task is required")
@@ -480,7 +494,7 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		CommitterEmail:       "bot@openvibely.ai",
 	})
 	if err != nil {
-		return nil, publicationError("Could not publish the task branch. Check the remote base branch and branch protection rules.", fmt.Errorf("publishing branch: %w", err))
+		return nil, publicationError(branchPublicationMessage(headRepo, task.WorktreeBranch, err), fmt.Errorf("publishing branch: %w", err))
 	}
 	publishedHeadSHA := ""
 	if publishResult != nil {

@@ -3,6 +3,9 @@ package service
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -499,5 +502,76 @@ func TestGitPublicationError(t *testing.T) {
 		err := &gitPublicationError{message: "Branch published, but PR creation failed.", cause: tc.cause}
 		require.EqualError(t, err, strings.TrimSpace(err.message+" "+tc.want))
 		require.ErrorIs(t, err, tc.cause)
+	}
+}
+
+func TestAutomaticGitPublicationStepErrors(t *testing.T) {
+	ctx := t.Context()
+	db := teststores.New(t).Stores
+	require.NoError(t, db.Settings.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT))
+	require.NoError(t, db.Settings.Set(ctx, GitHubSettingPAT, "ghp_private_token"))
+	project := &models.Project{Name: "Publish", RepoPath: createTestGitRepo(t), RepoURL: "https://github.com/openvibely/openvibely"}
+	require.NoError(t, db.Projects.Create(ctx, project))
+	task := &models.Task{ProjectID: project.ID, Title: "Publish", Category: models.CategoryActive, Status: models.StatusRunning, Priority: 2, WorktreeBranch: "task/publish", WorktreePath: project.RepoPath}
+	require.NoError(t, db.Tasks.Create(ctx, task))
+	runGitTest(t, project.RepoPath, "checkout", "-b", task.WorktreeBranch)
+	writeAndCommitTestFile(t, project.RepoPath, "private-file.txt", "content", "Test change")
+	const baseSHA = "1111111111111111111111111111111111111111"
+	const missing = ` GitHub returned HTTP 404. The resource is missing or inaccessible to the GitHub connection.`
+	const denied = ` GitHub returned HTTP 403. Check repository permissions for the connected GitHub account or app.`
+	for _, tc := range []struct {
+		request string
+		status  int
+		want    string
+	}{
+		{"GET ref/heads/main", 404, `Could not look up base branch "main" in "openvibely/openvibely".` + missing},
+		{"GET ref/heads/task/publish", 403, `Could not look up task branch "task/publish" in "openvibely/openvibely".` + denied},
+		{"GET commits/" + baseSHA, 404, `Could not read the remote commit for base branch "main" in "openvibely/openvibely".` + missing},
+		{"POST blobs", 404, `Could not upload file contents for branch "task/publish" in "openvibely/openvibely".` + missing},
+		{"POST trees", 404, `Could not create the Git tree for branch "task/publish" in "openvibely/openvibely".` + missing},
+		{"POST commits", 404, `Could not create the Git commit for branch "task/publish" in "openvibely/openvibely".` + missing},
+		{"POST refs", 404, `Could not create branch "task/publish" in "openvibely/openvibely".` + missing},
+		{"PATCH refs/heads/task/publish", 403, `Could not update branch "task/publish" in "openvibely/openvibely".` + denied},
+	} {
+		t.Run(tc.request, func(t *testing.T) {
+			update := strings.HasPrefix(tc.request, "PATCH")
+			if update {
+				require.NoError(t, db.TaskPullRequests.SavePendingHead(ctx, task.ID, project.RepoURL, task.WorktreeBranch, baseSHA))
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				step := r.Method + " " + strings.TrimPrefix(r.URL.Path, "/repos/openvibely/openvibely/git/")
+				if step == tc.request {
+					w.WriteHeader(tc.status)
+					io.WriteString(w, `{"message":"sensitive provider response ghp_private_token"}`)
+					return
+				}
+				switch step {
+				case "GET ref/heads/main", "GET ref/heads/task/publish":
+					if step == "GET ref/heads/task/publish" && !update {
+						w.WriteHeader(404)
+						return
+					}
+					io.WriteString(w, `{"object":{"sha":"`+baseSHA+`"}}`)
+				case "GET commits/" + baseSHA:
+					io.WriteString(w, `{"tree":{"sha":"base-tree"}}`)
+				case "POST blobs", "POST trees", "POST commits":
+					io.WriteString(w, `{"sha":"new-object"}`)
+				default:
+					t.Errorf("unexpected request %s", step)
+					w.WriteHeader(400)
+				}
+			}))
+			defer server.Close()
+			github := NewGitHubService(db.Settings, "", "", "", "")
+			provider := &fakeGitHubIssueRuntimeProvider{publishBranchFn: func(ctx context.Context, repo *GitHubRepoRef, req GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
+				repo.APIBaseURL = server.URL
+				return github.PublishBranch(ctx, repo, req)
+			}}
+			_, err := NewTaskPullRequestService(provider, db.TaskPullRequests).openForTask(ctx, project, task, OpenTaskPullRequestOptions{Base: "main", automatic: true})
+			require.EqualError(t, err, tc.want)
+			var response *httpretry.ResponseError
+			require.ErrorAs(t, err, &response)
+			require.Equal(t, tc.status, response.StatusCode)
+		})
 	}
 }
