@@ -2352,25 +2352,37 @@
 					});
 					var hasText = false;
 					var finishing = null;
-					var pendingDraft;
+					var pendingDraft = messageInput.value;
+					var finalReady = false;
+					function complete() {
+						var send = !manualStop && messageInput.value === pendingDraft && form.isConnected;
+						stopListening();
+						if (send) safeSubmit();
+					}
 					function receive(event) {
 						var detail = event.detail;
-						if (detail?.id !== id || recognition !== adapter) return;
-						if (finishing && messageInput.value !== pendingDraft) return stopListening();
+						if (detail?.id !== id || recognition !== adapter || finalReady) return;
+						if (messageInput.value !== pendingDraft) return stopListening();
 						if (detail.kind === 'error') return adapter.onerror({error: detail.value});
 						if (detail.kind === 'partial' || detail.kind === 'final') {
 							// Apple revises the entire utterance on each update.
-							if (finishing && !detail.value.trim()) return stopListening();
+							if (detail.kind === 'final' && !detail.value.trim()) return stopListening();
 							hasText = !!detail.value.trim();
 							adapter.onresult({resultIndex: 0, results: [[{transcript: detail.value}]]});
 							pendingDraft = messageInput.value;
 						}
+						if (detail.kind === 'final') {
+							finalReady = true;
+							if (finishing) return complete();
+							// Speech ended early. Keep the existing silence deadline, or
+							// start one if macOS delivered no partial results.
+							messageInput.addEventListener('input', stopListening);
+							startSilenceTimer();
+							return;
+						}
 						clearSilenceTimer();
 						clearCountdown();
-						if (detail.kind === 'final') {
-							if (hasText && finishing && !manualStop) autoSubmitVoiceFeedback();
-							else stopListening();
-						} else if (hasText && !finishing) startSilenceTimer();
+						if (hasText && !finishing) startSilenceTimer();
 					}
 					var adapter = {
 						start: function() {
@@ -2380,14 +2392,16 @@
 							bridge.postMessage({action: 'start', id: id, language: adapter.lang});
 						},
 						finish: function() {
+							if (finalReady) return complete();
+							if (messageInput.value !== pendingDraft) return stopListening();
 							// Stop capture once, even if Stop is clicked during silence finalization.
 							if (finishing) return;
-							pendingDraft = messageInput.value;
 							finishing = setTimeout(stopListening, 5000);
 							bridge.postMessage({action: 'finish', id: id});
 						},
 						stop: function() {
 							clearTimeout(finishing);
+							messageInput.removeEventListener('input', stopListening);
 							observer.disconnect();
 							window.removeEventListener('ov-dictation', receive);
 							window.removeEventListener('pagehide', stopListening);
