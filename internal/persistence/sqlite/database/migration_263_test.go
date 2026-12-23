@@ -48,3 +48,33 @@ func TestChannelUpgrade263(t *testing.T) {
 		}
 	}
 }
+
+func TestChannelUpgrade263SlackCredentials(t *testing.T) {
+	goose.SetBaseFS(migrations.FS)
+	require.NoError(t, goose.SetDialect("sqlite3"))
+	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "slack.db"))
+	require.NoError(t, goose.UpTo(db, ".", 262))
+	for _, tc := range []struct{ name, mode, manual, oauth, want string }{
+		{"manual only", "manual", "fixture-manual", "", "settings:slack"},
+		{"manual fallback", "manual", "  ", "fixture-oauth", "settings:slack"},
+		{"oauth ignores inactive override", "oauth", "fixture-manual", "", ""},
+		{"oauth only", "oauth", "", "fixture-oauth", "settings:slack"},
+		{"missing credentials", "manual", "", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := db.Exec(`INSERT OR REPLACE INTO app_settings(key,value) VALUES
+				('slack_bot_token_source',?),('slack_bot_token_override',?),('slack_bot_token',?)`, tc.mode, tc.manual, tc.oauth)
+			require.NoError(t, err)
+			require.NoError(t, goose.UpTo(db, ".", 263))
+			var ref, manual, oauth string
+			require.NoError(t, db.QueryRow(`SELECT credential_ref,
+				(SELECT value FROM app_settings WHERE key='slack_bot_token_override'),
+				(SELECT value FROM app_settings WHERE key='slack_bot_token')
+				FROM channel_connections WHERE id='legacy:slack'`).Scan(&ref, &manual, &oauth))
+			require.Equal(t, tc.want, ref)
+			require.Equal(t, tc.manual, manual)
+			require.Equal(t, tc.oauth, oauth)
+			require.NoError(t, goose.DownTo(db, ".", 262))
+		})
+	}
+}
