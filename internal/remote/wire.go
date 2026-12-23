@@ -120,6 +120,9 @@ func errorCode(err error) (string, string) {
 
 func resultError(r Result) error {
 	switch {
+	case r.Code == "" && r.Error == ErrUnsupported.Error():
+		// Older servers return unknown actions as an untyped error.
+		return ErrUnsupported
 	case r.Code == "denied":
 		return persistence.ErrProjectDenied
 	case r.Code == "not_found":
