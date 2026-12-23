@@ -69,7 +69,7 @@ Why use per-model pools:
 - Prevent expensive/slower models from consuming all worker slots.
 - Give critical models predictable throughput.
 
-Model pool limits are configured from `/models`.
+In **Settings → Providers**, set **Max workers** to `0` to inherit the global limit. If the global limit is positive, saving a higher model limit shows an error and leaves your changes unsaved.
 
 ## Reading Status Quickly
 
