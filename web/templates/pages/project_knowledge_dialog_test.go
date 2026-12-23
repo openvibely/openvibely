@@ -20,7 +20,7 @@ func TestBrowserFunctional_ProjectKnowledgeDialog(t *testing.T) {
 			t.Error(err)
 		}
 		fmt.Fprint(w, `<section id="test-general" data-project-panel="general"><input name="name" required>`)
-		if err := ProjectDefaultsFields("test", &models.Project{}, nil, 4).Render(models.WithPrincipal(r.Context(), models.Principal{UserID: models.BootstrapUserID, IsServerAdmin: true}), w); err != nil {
+		if err := ProjectDefaultsFields("test", &models.Project{}, nil, 4, true).Render(r.Context(), w); err != nil {
 			t.Error(err)
 		}
 		fmt.Fprint(w, "</section>")
@@ -73,7 +73,7 @@ func TestBrowserFunctional_ProjectDialogStableTabHeight(t *testing.T) {
 				fmt.Fprintf(w, `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="%s"><link rel="stylesheet" href="%s"><style>*,*::before,*::after { animation: none !important; transition: none !important; }</style></head><body>`, static.URL("app.css"), static.URL("app-utilities.css"))
 				dialog := NewProjectDialog(nil, true, 4)
 				if mode == "edit" {
-					dialog = EditProjectDialog(&models.Project{ID: "test", Name: "Test project", RepoPath: "/tmp/project", IsDefault: true}, nil, true, 4, models.ProjectRepoPathHealth{})
+					dialog = EditProjectDialog(&models.Project{ID: "test", Name: "Test project", RepoPath: "/tmp/project", IsDefault: true}, nil, true, 4, models.ProjectRepoPathHealth{}, true, false)
 				}
 				if err := dialog.Render(models.WithPrincipal(r.Context(), models.Principal{UserID: models.BootstrapUserID, IsServerAdmin: true}), w); err != nil {
 					t.Error(err)
@@ -134,7 +134,7 @@ func TestBrowserFunctional_ProjectRepoRecovery(t *testing.T) {
 			return
 		}
 		fmt.Fprintf(w, `<!doctype html><html><head><link rel="stylesheet" href="%s"><link rel="stylesheet" href="%s"></head><body>`, static.URL("app.css"), static.URL("app-utilities.css"))
-		if err := EditProjectDialog(&models.Project{ID: "recover-test", Name: "Test", RepoURL: "https://github.com/acme/widgets", RepoPath: "/missing", IsDefault: true}, nil, true, 4, models.ProjectRepoPathHealth{Status: models.RepoPathHealthMissing}).Render(r.Context(), w); err != nil {
+		if err := EditProjectDialog(&models.Project{ID: "recover-test", Name: "Test", RepoURL: "https://github.com/acme/widgets", RepoPath: "/missing", IsDefault: true}, nil, true, 4, models.ProjectRepoPathHealth{Status: models.RepoPathHealthMissing}, false, false).Render(r.Context(), w); err != nil {
 			t.Error(err)
 		}
 		fmt.Fprint(w, `<script src="/static/permission-errors.js"></script></body></html>`)
@@ -183,7 +183,7 @@ func TestBrowserFunctional_ProjectRepositorySourceVisibility(t *testing.T) {
 					if mode == "edit-remote" {
 						project.RepoURL = "https://github.com/acme/widgets"
 					}
-					dialog = EditProjectDialog(project, nil, mode != "edit-legacy-local", 4, models.ProjectRepoPathHealth{})
+					dialog = EditProjectDialog(project, nil, mode != "edit-legacy-local", 4, models.ProjectRepoPathHealth{}, true, false)
 				}
 				if err := dialog.Render(r.Context(), w); err != nil {
 					t.Error(err)
@@ -262,7 +262,7 @@ func TestBrowserFunctional_ProjectSubmitProgress(t *testing.T) {
 					if tc.mode == "edit-remote" {
 						project.RepoURL = "https://github.com/acme/new"
 					}
-					dialog = EditProjectDialog(project, nil, true, 4, models.ProjectRepoPathHealth{})
+					dialog = EditProjectDialog(project, nil, true, 4, models.ProjectRepoPathHealth{}, true, false)
 				}
 				if err := dialog.Render(r.Context(), w); err != nil {
 					t.Error(err)

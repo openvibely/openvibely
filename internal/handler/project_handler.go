@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -513,31 +512,18 @@ func (h *Handler) EditProjectDialog(c echo.Context) error {
 	}
 
 	agents, _ := h.llmConfigRepo.ListChatSelectionOptions(c.Request().Context())
-	globalMaxWorkers, err := h.configuredGlobalWorkerLimit(c.Request().Context())
+	ctx := c.Request().Context()
+	args := projectPathArgs{ProjectID: projectID}
+	repoPathHealth, err := actProjectPathHealth(h, ctx, args)
 	if err != nil {
 		return err
 	}
-
-	repoPathHealth, err := actProjectPathHealth(h, c.Request().Context(), projectPathArgs{ProjectID: projectID})
+	settings, err := actProjectInfrastructure(h, ctx, args)
 	if err != nil {
 		return err
-	}
-	enabled := false
-	if _, remote := remoteid.ServerOf(projectID); remote {
-		if enabled, err = actComputerEnabled(h, c.Request().Context(), ComputerArgs{ProjectID: projectID}); err != nil {
-			return err
-		}
-	} else if h.computerSvc != nil {
-		state, err := h.computerSvc.Get(c.Request().Context(), projectID)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		if state != nil {
-			enabled = state.Enabled
-		}
 	}
 	_, remoteProject := remoteid.ServerOf(projectID)
-	return render(c, http.StatusOK, pages.EditProjectDialog(p, agents, h.isLocalRepoPathEnabled() && !remoteProject, globalMaxWorkers, repoPathHealth, enabled))
+	return render(c, http.StatusOK, pages.EditProjectDialog(p, agents, h.isLocalRepoPathEnabled() && !remoteProject, settings.GlobalMaxWorkers, repoPathHealth, settings.CanManage, settings.ComputerEnabled))
 }
 
 func (h *Handler) DeleteProject(c echo.Context) error {
