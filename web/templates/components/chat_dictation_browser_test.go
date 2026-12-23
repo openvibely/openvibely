@@ -21,6 +21,8 @@ let current, failStart = false, errors = [];
 window.alert = () => errors.push('unexpected alert');
 window.showToast = (text, status) => errors.push(status + ': ' + text);
 window.webkitSpeechRecognition = undefined;
+const calls = [];
+if (location.search === '?mac') window.webkit = {messageHandlers: {ovDictation: {postMessage: data => calls.push(data)}}};
 window.SpeechRecognition = location.search ? undefined : class {
  constructor() { current = this; }
  start() { if (failStart) throw new Error('failed'); }
@@ -37,7 +39,28 @@ window.addEventListener('load', () => {
    }
    errors = [];
   }
-  if (location.search) {
+  if (location.search === '?mac') {
+   const input = document.querySelector('#message-input');
+   input.value = 'before after';
+   input.setSelectionRange(6, 6);
+   const emit = (id, kind, value) => window.dispatchEvent(new CustomEvent('ov-dictation', {detail:{id,kind,value}}));
+   mic.click();
+   const start = calls[0];
+   if (start.action !== 'start' || !start.language) throw Error('native start missing');
+   emit(start.id, 'partial', 'some');
+   emit(start.id, 'partial', 'some words');
+   if (input.value !== 'before some words after') throw Error(input.value);
+   mic.click();
+   if (calls[1].action !== 'stop' || calls[1].id !== start.id) throw Error('native stop missing');
+   check('');
+   for (const [code, permission] of [['speech-denied','Speech Recognition'],['microphone-denied','Microphone']]) {
+    mic.click();
+    emit(start.id, 'final', 'stale');
+    if (input.value !== 'before some words after') throw Error('late result');
+    emit(calls.at(-1).id, 'error', code);
+    check('Allow OpenVibely in System Settings → Privacy & Security → ' + permission);
+   }
+  } else if (location.search) {
    mic.click();
    check('Dictation is unavailable');
   } else {
@@ -64,7 +87,7 @@ window.addEventListener('load', () => {
 		_, _ = w.Write([]byte(fixture))
 	}))
 	defer server.Close()
-	for _, query := range []string{"", "?unsupported"} {
+	for _, query := range []string{"", "?unsupported", "?mac"} {
 		runHeadlessChromeFixture(t, chrome, server.URL+"/"+query, "dictation errors"+query, 5000, 20*time.Second)
 	}
 }
