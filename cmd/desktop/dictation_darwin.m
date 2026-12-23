@@ -114,7 +114,11 @@
     NSDictionary *body = message.body;
     if (![body isKindOfClass:NSDictionary.class] || ![body[@"id"] isKindOfClass:NSString.class]) return;
     if ([body[@"action"] isEqual:@"finish"]) {
-        if ([session isEqual:body[@"id"]]) [self finishAudio];
+        if ([session isEqual:body[@"id"]]) {
+            // Stop during permission prompts must prevent a later microphone start.
+            if (engine) [self finishAudio];
+            else if (!task) [self fail:@"aborted"];
+        }
         return;
     }
     if ([body[@"action"] isEqual:@"stop"]) {
