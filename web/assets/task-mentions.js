@@ -371,13 +371,16 @@
         }, {signal:events.signal});
         root.addEventListener('htmx:afterSwap', () => {
             results.inert = false;
-            if (!dialog.open || (!pendingKey && !pasted)) return;
+            if (!dialog.open) return;
             const rows = Array.from(results.querySelectorAll('[data-searchable-selector-option]'));
             const query = search.value.trim().toLowerCase();
-            const exact = rows.filter(row => row.querySelector('.truncate')?.textContent.trim().toLowerCase() === query);
-            // A pasted title is complete. Leave duplicate titles for the user to disambiguate.
-            if (exact.length === 1) exact[0].click();
-            else if (pendingKey) rows[0]?.click();
+            const exact = query && rows.find(row => row.querySelector('.truncate')?.textContent.trim().toLowerCase() === query);
+            if (pendingKey) (exact || rows[0])?.click();
+            else if (pasted && exact && rows.length === 1) exact.click();
+            else if (exact) {
+                picker.highlight(root, exact);
+                window.openVibelyScrollIntoPanel?.(exact);
+            }
             pasted = false;
             pendingKey = false;
         }, {signal:events.signal});
