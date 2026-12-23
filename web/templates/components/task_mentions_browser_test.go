@@ -51,9 +51,25 @@ window.SpeechRecognition = class {
  set(input,'Review\n@');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
  window.dispatchEvent(new Event('openvibely-project-catalog-updated'));
  check(dialog.open && document.activeElement===pastedTitle,'catalog refresh dismissed picker');
- pastedTitle.value='Tab expansion';
- pastedTitle.dispatchEvent(new InputEvent('input',{inputType:'insertFromPaste',bubbles:true}));
- await wait(()=>!dialog.open);
+ const pasteTitle=value=>{
+   pastedTitle.value=value;
+   pastedTitle.dispatchEvent(new InputEvent('input',{inputType:'insertFromPaste',bubbles:true}));
+ };
+ pasteTitle('Tab');
+ await wait(()=>dialog.querySelectorAll('[data-searchable-selector-option]').length===1);
+ check(dialog.open && input.value==='Review\n@','partial match inserted');
+ pasteTitle('Tab expansion');
+ await wait(()=>dialog.querySelectorAll('[data-searchable-selector-option]').length===2);
+ check(dialog.open && document.activeElement===pastedTitle && dialog.querySelector('[data-selector-active]')?.dataset.searchableSelectorId==='t2','exact title should be highlighted');
+ key(pastedTitle,'ArrowUp');key(pastedTitle,'Enter');
+ check(input.value==='Review\n[Debug JSON error in Tab expansion](ov://task/t1) ','could not choose partial match');
+ set(input,'@');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
+ pasteTitle('One');await wait(()=>!dialog.open);
+ check(input.value==='[One](ov://task/t1) ','sole exact title not inserted');
+ set(input,'Review\n@');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
+ pasteTitle('Tab expansion');
+ await wait(()=>dialog.querySelectorAll('[data-searchable-selector-option]').length===2);
+ key(pastedTitle,'Enter');
  const line='Review\n[Tab expansion](ov://task/t2)';
  check(input.value===line+' ','exact pasted title lost to partial match '+input.value);
  for(const tail of [' ', '', '\nnext']) {
@@ -81,8 +97,7 @@ window.SpeechRecognition = class {
    check(input.value===lines+'!','multiple tags '+mode+' '+JSON.stringify(input.value));
  }
  set(input,'@');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
- pastedTitle.value='Duplicate';
- pastedTitle.dispatchEvent(new InputEvent('input',{inputType:'insertFromPaste',bubbles:true}));
+ pasteTitle('Duplicate');
  await wait(()=>dialog.querySelectorAll('.truncate').length===2 && dialog.querySelector('.truncate').textContent==='Duplicate');
  check(dialog.open && input.value==='@','ambiguous title inserted');
  dialog.querySelector('[data-searchable-selector-id="t2"]').click();
@@ -296,7 +311,9 @@ window.SpeechRecognition = class {
 				return
 			}
 			items := []models.BreadcrumbSelectorItem{{ID: "t1", Name: "One"}, {ID: "t2", Name: "Tab expansion"}}
-			if r.FormValue("search") == "Tab" {
+			if r.FormValue("search") == "One" {
+				items = items[:1]
+			} else if r.FormValue("search") == "Tab" {
 				items = items[1:]
 			} else if r.FormValue("search") == "Tab expansion" {
 				items[0].Name = "Debug JSON error in Tab expansion"
