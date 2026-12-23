@@ -2347,22 +2347,26 @@
 
 				function macRecognition(bridge) {
 					var id = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+					// Inactive workspace tabs keep their composers mounted.
+					function activeComposer() {
+						return form.isConnected && micBtn.isConnected && !micBtn.closest('[hidden], [inert]');
+					}
 					var observer = new MutationObserver(function() {
-						if (!form.isConnected || !micBtn.isConnected) stopListening();
+						if (!activeComposer()) stopListening();
 					});
 					var hasText = false;
 					var finishing = null;
 					var pendingDraft = messageInput.value;
 					var finalReady = false;
 					function complete() {
-						var send = !manualStop && messageInput.value === pendingDraft && form.isConnected;
+						var send = !manualStop && messageInput.value === pendingDraft && activeComposer();
 						stopListening();
 						if (send) safeSubmit();
 					}
 					function receive(event) {
 						var detail = event.detail;
 						if (detail?.id !== id || recognition !== adapter || finalReady) return;
-						if (messageInput.value !== pendingDraft) return stopListening();
+						if (!activeComposer() || messageInput.value !== pendingDraft) return stopListening();
 						if (detail.kind === 'error') return adapter.onerror({error: detail.value});
 						if (detail.kind === 'partial' || detail.kind === 'final') {
 							// Apple revises the entire utterance on each update.
@@ -2388,12 +2392,12 @@
 						start: function() {
 							window.addEventListener('ov-dictation', receive);
 							window.addEventListener('pagehide', stopListening);
-							observer.observe(document.body, {childList: true, subtree: true});
+							observer.observe(document.body, {childList: true, subtree: true, attributeFilter: ['hidden', 'inert']});
 							bridge.postMessage({action: 'start', id: id, language: adapter.lang});
 						},
 						finish: function() {
 							if (finalReady) return complete();
-							if (messageInput.value !== pendingDraft) return stopListening();
+							if (!activeComposer() || messageInput.value !== pendingDraft) return stopListening();
 							// Stop capture once, even if Stop is clicked during silence finalization.
 							if (finishing) return;
 							finishing = setTimeout(stopListening, 5000);
