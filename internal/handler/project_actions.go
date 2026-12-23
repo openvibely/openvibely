@@ -50,6 +50,33 @@ var actDeleteProject = defineAction("project.delete", func(h *Handler, ctx conte
 	return cleanupWarning, nil
 })
 
+type projectInfrastructure struct {
+	CanManage        bool
+	GlobalMaxWorkers int
+	ComputerEnabled  bool
+}
+
+// The connected account can have different privileges on the project's server.
+var actProjectInfrastructure = defineAction("project.infrastructure", func(h *Handler, ctx context.Context, a projectPathArgs) (string, authz.Permission, error) {
+	return a.ProjectID, authz.Manage, nil
+}, func(h *Handler, ctx context.Context, a projectPathArgs) (projectInfrastructure, error) {
+	var settings projectInfrastructure
+	if err := h.requireServerAdmin(ctx); err != nil {
+		if errors.Is(err, authz.ErrDenied) {
+			return settings, nil
+		}
+		return settings, err
+	}
+	settings.CanManage = true
+	limit, err := h.configuredGlobalWorkerLimit(ctx)
+	if err != nil {
+		return settings, err
+	}
+	settings.GlobalMaxWorkers = limit
+	settings.ComputerEnabled, err = actComputerEnabled(h, ctx, ComputerArgs{ProjectID: a.ProjectID})
+	return settings, err
+})
+
 type projectEditArgs struct {
 	ProjectID, AgentID string
 	Values             map[string]string `remote:"raw"`
