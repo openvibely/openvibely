@@ -188,7 +188,7 @@ func (m *Manager) start(c Connection, force bool) {
 		if s.ctx.Err() != nil {
 			return
 		}
-		if !c.Enabled || c.Legacy || f == nil || c.CredentialRef == "" || c.Account == "" {
+		if !c.Enabled || f == nil || c.CredentialRef == "" || c.Account == "" {
 			m.mu.Lock()
 			s.health.State = "disconnected"
 			m.mu.Unlock()
