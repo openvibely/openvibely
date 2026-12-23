@@ -2467,3 +2467,26 @@ func TestScheduleTimezoneAfterOccurrenceMove(t *testing.T) {
 	following := localNine.AddDate(0, 0, 1)
 	require.Equal(t, &following, saved.ComputeNextRun(localEleven))
 }
+
+func TestScheduleDragAfterSavedTimezoneChange(t *testing.T) {
+	ctx := context.Background()
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().Build()
+	task := tc.CreateTask(project.ID).Build()
+	today := time.Date(2040, 1, 2, 14, 0, 0, 0, time.UTC)
+	tomorrow := today.AddDate(0, 0, 1)
+	now := today.Add(time.Hour)
+	s := models.Schedule{TaskID: task.ID, Timezone: "America/New_York", RunAt: today, NextRun: &tomorrow, RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true}
+	repo := tc.scheduleRepo
+	require.NoError(t, repo.Create(ctx, &s))
+	s = s.WithCalendarTimezone("America/Los_Angeles", now)
+	require.NoError(t, repo.UpdateForTask(ctx, &s, task.ID))
+	eleven := tomorrow.Add(5 * time.Hour)
+	require.NoError(t, repo.UpdateBatchForProject(ctx, project.ID, []string{s.ID}, func(stored *models.Schedule) error {
+		return stored.MoveOccurrences([]int64{stored.NextRun.Unix()}, func(time.Time) time.Time { return eleven }, now)
+	}))
+	saved, err := repo.GetByID(ctx, s.ID)
+	require.NoError(t, err)
+	require.Equal(t, &eleven, saved.NextRun)
+	require.Equal(t, &eleven, saved.ComputeNextRun(now))
+}
