@@ -12,6 +12,9 @@ func (h *Handler) publishChatEvent(event events.ChatEvent) bool {
 	if h.chatBroadcaster == nil {
 		return false
 	}
+	if !h.authEnabled() {
+		event.AuthorName = ""
+	}
 	if event.ProjectID == models.AllProjectsID && h.projectAccessSvc != nil {
 		kind, id := "execution", event.ExecID
 		if event.PendingInputID != "" {
