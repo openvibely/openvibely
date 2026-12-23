@@ -2442,9 +2442,26 @@ func TestNormalizeBrowserModelFormNewOAuthConnectionDoesNotCopyExistingCredentia
 	}
 }
 
+func TestModelWorkerLimitSave(t *testing.T) {
+	h, e, repo := setupTestHandler(t)
+	ctx := t.Context()
+	require.NoError(t, h.workerRepo.SetMaxWorkers(ctx, 2))
+	form := url.Values{"name": {"Worker limit"}, "provider": {"anthropic"}, "anthropic_auth_type": {"api_key"}, "model": {"claude-sonnet-4-6"}, "model_max_workers": {"10"}}
+	before, err := repo.List(ctx)
+	require.NoError(t, err)
+	rec := postForm(e, "/models", form)
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Header().Get("HX-Trigger"), "global worker limit of 2")
+	after, err := repo.List(ctx)
+	require.NoError(t, err)
+	require.Len(t, after, len(before))
+	require.NoError(t, h.validateModelWorkerLimit(ctx, 0))
+	require.NoError(t, h.validateModelWorkerLimit(ctx, 2))
+}
+
 func TestNormalizeBrowserModelFormCommonWorkerAndCheckboxSettings(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-
+	require.NoError(t, h.workerRepo.SetMaxWorkers(t.Context(), 0))
 	createForm := url.Values{
 		"name":                {"Worker Create"},
 		"provider":            {"anthropic"},
