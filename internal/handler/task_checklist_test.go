@@ -347,7 +347,16 @@ func TestTaskChecklistBrowser(t *testing.T) {
  finding.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
  sendQuote();
  check(quoted==='> Quoted context\n> Login\n\ncompare','expanded cell selection '+quoted);
+ table.tBodies[0].insertRow(1).innerHTML='<td>High</td><td>Logout fails</td>';
+ table.querySelector('th').dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));
+ await wait(()=>$('.ov-spark'),'table checklist hover');
+ $('.ov-spark').click();choose('Add to checklist');$('.ov-mini [aria-label="Send message"]').click();
+ await wait(()=>!s.busy && s.base.items.length,'save table rows');
+ const rows=s.base.items.map(i=>i.content);
+ check(rows.join('\n')==='High\tLogin fails\nHigh\tLogout fails\nLow\tTypo' && rows.length===3,'expected one item per data row '+JSON.stringify(rows));
  table.remove();
+ document.querySelectorAll('.ov-list-row .btn').forEach(button=>button.click());
+ await wait(()=>!s.busy && !host.firstChild,'cleanup table rows');
  const selectLines=()=>{
    getSelection().setBaseAndExtent(firstLine.firstChild,6,fixture.lastChild.firstChild,3);
    firstLine.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
