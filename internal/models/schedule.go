@@ -82,6 +82,43 @@ type Schedule struct {
 	UpdatedAt           time.Time       `json:"updated_at"`
 }
 
+// WithRecurringTimezone changes the local start without making a moved run
+// the anchor of the series. Callers supply a validated recurring schedule.
+func (s Schedule) WithRecurringTimezone(zone string, now time.Time) Schedule {
+	if s.RepeatType.IsCalendarRepeat() {
+		return s.WithCalendarTimezone(zone, now)
+	}
+	// Start at the first unelapsed regular slot. Moving west must not replay
+	// completed intervals, even on a schedule that runs every second.
+	oldLoc := s.Location()
+	first := s.nextRegularRun(now)
+	if first == nil {
+		return s
+	}
+	s.Timezone = zone
+	loc := s.Location()
+	s.RunAt = ResolveScheduleWallTime(first.In(oldLoc), loc).UTC()
+	shift := s.RunAt.Unix() - first.Unix()
+	moves := s.OccurrenceMoves
+	s.OccurrenceMoves = make(map[int64]int64, len(moves))
+	for original, actual := range moves {
+		if original < first.Unix() && actual <= now.Unix() {
+			continue
+		}
+		// Original slots stay on the fixed interval grid across DST. Only
+		// the replacement has its own independently selected clock time.
+		slot := original + shift
+		if actual > now.Unix() {
+			actual = ResolveScheduleWallTime(time.Unix(actual, 0).In(oldLoc), loc).Unix()
+		}
+		if slot != actual {
+			s.OccurrenceMoves[slot] = actual
+		}
+	}
+	s.NextRun = s.ComputeNextRun(now)
+	return s
+}
+
 // WithCalendarTimezone keeps the rule and each individual move at their
 // respective local clock times. Resolve each date separately across DST.
 func (s Schedule) WithCalendarTimezone(zone string, now time.Time) Schedule {
