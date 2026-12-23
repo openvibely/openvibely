@@ -21,7 +21,7 @@ const (
 	PromptProfileCodexGPT6Sol    PromptProfile = "codex/gpt-6-sol.md"
 	PromptProfileCodexGPT6Luna   PromptProfile = "codex/gpt-6-luna.md"
 	PromptProfileCodexGPT55      PromptProfile = "codex/gpt-5.5.md"
-	PromptProfileClaudeOpus56    PromptProfile = "anthropic_opus_5_6.md"
+	PromptProfileClaudeOpus56    PromptProfile = "anthropic/claude-opus-5-6.md"
 	PromptProfileClaudeCode      PromptProfile = "anthropic_system_prompt.md"
 )
 

@@ -63,16 +63,25 @@ func TestAnthropicChatSystemPrompt(t *testing.T) {
 	}
 }
 
-func TestOpus56PromptGuidance(t *testing.T) {
-	const guidance = "accelerator kernel optimization"
-	for _, model := range []string{"claude-opus-5-6", "claude-opus-5-5", "claude-opus-5-6"} {
-		for _, got := range []string{
-			BuildAnthropicAgentSystemPrompt(model, ""),
-			BuildAnthropicChatSystemPrompt(model, true, models.ChatModeOrchestrate, "", false),
-		} {
-			if !strings.Contains(got, AnthropicAgentSystemPrompt) || strings.Contains(got, guidance) != (model == "claude-opus-5-6") {
-				t.Errorf("incorrect shared prompt or model guidance for %s", model)
-			}
+func TestOpus56PromptProfile(t *testing.T) {
+	const model = "claude-opus-5-6"
+	snapshot := anthropicSnapshot(model)
+	for _, want := range []string{"You are an agent working with the user", "The training of Opus 5.6 included measures", "read_file", "# Context management"} {
+		if !strings.Contains(snapshot, want) {
+			t.Errorf("missing Opus 5.6 instruction %q", want)
 		}
+	}
+	for _, unwanted := range []string{AnthropicAgentSystemPrompt, ".claude/projects", "# Memory", "via Skill", "/fast"} {
+		if strings.Contains(snapshot, unwanted) {
+			t.Error("Opus 5.6 includes shared or CLI-only instructions")
+		}
+	}
+	for _, other := range []string{"claude-opus-5-5", "claude-sonnet-5-5", "unknown"} {
+		if anthropicSnapshot(other) != AnthropicAgentSystemPrompt {
+			t.Errorf("unexpected prompt for %s", other)
+		}
+	}
+	if got := BuildAnthropicChatSystemPrompt(model, true, models.ChatModeOrchestrate, "FOLLOWUP_CONTEXT", false); got != snapshot+taskFollowupConstraints+recurringTaskInstructions+"\nFOLLOWUP_CONTEXT" {
+		t.Error("Opus 5.6 follow-up lost its profile or application instructions")
 	}
 }
