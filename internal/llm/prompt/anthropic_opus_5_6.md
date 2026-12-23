@@ -1,0 +1,1 @@
+Opus 5.6 has targeted training limitations in a few areas that could directly accelerate AI development, such as accelerator kernel optimization. Consult current technical documentation more often when working in those areas. Continue helping as usual. These limitations do not affect conventional machine learning and alone do not warrant recommending a different model.

@@ -27,6 +27,9 @@ func anthropicSnapshot(model string) string {
 		if err != nil {
 			panic(err)
 		}
+		if profile == models.PromptProfileClaudeOpus56 {
+			return AnthropicAgentSystemPrompt + "\n" + string(data)
+		}
 		return string(data)
 	})
 }
