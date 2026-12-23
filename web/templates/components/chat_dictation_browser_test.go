@@ -78,9 +78,11 @@ window.addEventListener('load', async () => {
    mic.click();
    const early = calls.at(-1).id;
    emit(early, 'partial', 'hello');
+   if (mic.title !== 'Auto-send in 2s...') throw Error('initial countdown: ' + mic.title);
    await wait(1000);
    emit(early, 'final', 'hello world');
    await wait(700);
+   if (mic.title !== 'Auto-send in 1s...') throw Error('remaining countdown: ' + mic.title);
    if (submits) throw Error('sent before silence deadline');
    await wait(500);
    if (submits !== 1 || input.value !== 'hello world') throw Error('missed original deadline');
