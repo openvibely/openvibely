@@ -70,8 +70,18 @@ func TestOpus56PromptProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snapshot != string(data) || !strings.Contains(snapshot, "The training of Opus 5.6 included measures") {
-		t.Fatal("expected the unmodified Opus 5.6 prompt profile")
+	if snapshot != string(data) {
+		t.Fatal("expected the standalone Opus 5.6 prompt profile")
+	}
+	for _, want := range []string{"read_file, edit_file, write_file, list_files, grep_search", "shell", "The training of Opus 5.6 included measures", "# Context management"} {
+		if !strings.Contains(snapshot, want) {
+			t.Errorf("missing Opus 5.6 instruction %q", want)
+		}
+	}
+	for _, unwanted := range []string{"in a terminal", "permission mode", "Hooks may", "<pasted_content>", "# Session-specific guidance", "via Skill", "# Memory", ".claude/projects", "# Environment", "/fast"} {
+		if strings.Contains(snapshot, unwanted) {
+			t.Errorf("unexpected Claude Code instruction %q", unwanted)
+		}
 	}
 	for _, other := range []string{"claude-opus-5-5", "claude-sonnet-5-5", "unknown"} {
 		if anthropicSnapshot(other) != AnthropicAgentSystemPrompt {
