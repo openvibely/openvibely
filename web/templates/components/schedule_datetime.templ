@@ -1,6 +1,8 @@
 package components
 
 import "time"
+import "strconv"
+import "github.com/openvibely/openvibely/internal/models"
 import templateui "github.com/openvibely/openvibely/web/templates"
 
 func scheduleDateTimeLabel(value string) string {
@@ -12,7 +14,8 @@ func scheduleDateTimeLabel(value string) string {
 // ScheduleDateTime keeps the existing local run_at form contract in every editor.
 templ ScheduleDateTime(value string) {
  @templateui.MenuStyles()
- <div data-schedule-datetime style="position:relative">
+ {{ _, offset := time.Now().Zone() }}
+ <div data-schedule-datetime data-server-zone={ models.ServerScheduleTimezone() } data-server-offset={ strconv.Itoa(offset) } style="position:relative">
   <input type="text" hidden name="run_at" value={ value }/>
   <input type="text" value={ scheduleDateTimeLabel(value) } data-run-at-picker class="input input-bordered cursor-pointer w-full" required placeholder="Choose date and time" onbeforeinput="event.preventDefault()" aria-label="Run at" aria-haspopup="dialog" aria-expanded="false" autocomplete="off" onclick="window.openScheduleDateTime(this)" onkeydown="if(event.key==='ArrowDown'||event.key==='Enter'||event.key===' '){event.preventDefault();window.openScheduleDateTime(this)}"/>
   <svg class="schedule-datetime-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"></rect><path d="M16 3v4M8 3v4M3 11h18"></path></svg>
@@ -70,8 +73,15 @@ templ ScheduleDateTime(value string) {
   const stored = input => input.parentElement.querySelector('[name="run_at"]');
   // The picker edits wall-clock fields. Use UTC accessors so the browser's
   // DST rules cannot normalize a valid time in another zone.
+  function pickerZone(input) {
+   const zone=input.form?.elements.timezone?.value;
+   return zone==='' ? input.parentElement.dataset.serverZone : zone;
+  }
   function wallClock(input,instant) {
-   const timeZone=input.form?.elements.timezone?.value||undefined;
+   const timeZone=pickerZone(input);
+   // An unnamed server zone has no browser-side DST rules. Use its current
+   // offset for Today and leave entered wall times for the server to validate.
+   if(timeZone==='')return new Date(Number(instant)+Number(input.parentElement.dataset.serverOffset)*1000);
    const parts=new Intl.DateTimeFormat('en-GB',{timeZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(instant);
    const p=Object.fromEntries(parts.map(part=>[part.type,part.value]));
    return new Date(Date.UTC(p.year,p.month-1,p.day,p.hour,p.minute));
@@ -80,7 +90,8 @@ templ ScheduleDateTime(value string) {
    const now=Date.now();
    let next=Math.floor(now/60000)*60000+60000;
    // During a repeated hour the earlier occurrence may have passed.
-   if (!input.form?.elements.timezone?.value || input.form.elements.timezone.value===Intl.DateTimeFormat().resolvedOptions().timeZone) {
+   const zone=pickerZone(input);
+   if (zone===undefined || zone===Intl.DateTimeFormat().resolvedOptions().timeZone) {
     while(new Date(localValue(wallClock(input,next))).getTime()<=now) next+=60000;
    }
    return wallClock(input,next);
