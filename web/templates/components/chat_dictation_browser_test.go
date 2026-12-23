@@ -28,7 +28,7 @@ window.SpeechRecognition = location.search ? undefined : class {
  start() { if (failStart) throw new Error('failed'); }
  stop() {}
 };
-</script>` + form.String() + `<script>
+</script><div data-task-pane-slot>` + form.String() + `</div><script>
 window.addEventListener('load', async () => {
  try {
   const mic = document.querySelector('.stt-btn');
@@ -94,8 +94,23 @@ window.addEventListener('load', async () => {
    input.value = 'my edit';
    input.dispatchEvent(new Event('input', {bubbles:true}));
    check('');
+   if (input.value !== 'my edit') throw Error('lost edit');
+   const pane = mic.closest('[data-task-pane-slot]');
+   for (const [kind, attr] of [['partial','hidden'], ['final','hidden'], ['partial','inert']]) {
+    input.value = '';
+    mic.click();
+    const session = calls.at(-1).id;
+    emit(session, kind, 'keep draft');
+    pane.setAttribute(attr, '');
+    await wait(0);
+    if (calls.at(-1).action !== 'stop' || calls.at(-1).id !== session) throw Error('hidden pane still listening');
+    check('');
+    pane.removeAttribute(attr);
+    emit(session, 'final', 'late result');
+    if (input.value !== 'keep draft') throw Error('lost hidden draft');
+   }
    await wait(2200);
-   if (submits !== 1 || input.value !== 'my edit') throw Error('sent after cancellation');
+   if (submits !== 1) throw Error('sent after cancellation');
   } else if (location.search) {
    mic.click();
    check('Dictation is unavailable');
