@@ -113,11 +113,36 @@ func TestScheduleCardRunCountAfterHourlyChange(t *testing.T) {
 	card := TaskOccurrence{Task: persistence.TaskWithSchedule{Schedule: &s}, OccurrenceTime: eleven}
 	window := scheduleCardInterval(card)
 	require.EqualValues(t, 1, scheduleCardRunCount(card, window))
-	// Moving the exception away leaves the regular 11 AM slot occupied.
+	// The moved and regular slots form a single draggable execution.
 	later := eleven.Add(15 * time.Minute)
 	require.NoError(t, s.MoveOccurrences([]int64{eleven.Unix()}, func(time.Time) time.Time { return later }, nine.Add(-time.Hour)))
-	require.EqualValues(t, 2, scheduleCardRunCount(card, window))
-	// Two exceptions at the same off-grid time still represent one execution.
-	s.OccurrenceMoves[eleven.Unix()] = later.Unix()
+	require.Equal(t, later, *s.ComputeNextRun(eleven.Add(-time.Minute)))
 	require.EqualValues(t, 1, scheduleCardRunCount(card, window))
+}
+
+func TestScheduleCalendarDragOverlappingRuns(t *testing.T) {
+	nine := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)
+	now := nine.Add(-time.Hour)
+	eleven := nine.Add(2 * time.Hour)
+	noon := eleven.Add(time.Hour)
+	one := noon.Add(time.Hour)
+	s := models.Schedule{Timezone: "UTC", RunAt: nine, RepeatType: models.RepeatDaily, RepeatInterval: 1, NextRun: &nine}
+	drag := func(from, to time.Time) error {
+		return s.MoveOccurrences([]int64{from.Unix()}, func(time.Time) time.Time { return to }, now)
+	}
+	require.NoError(t, drag(nine, eleven))
+	s = s.WithCadence(models.RepeatHours, 2, now)
+	require.Error(t, drag(eleven, one))
+	require.Equal(t, eleven, *s.NextRun)
+	for _, dest := range []time.Time{noon, nine.Add(time.Hour), eleven, noon} {
+		require.NoError(t, drag(*s.NextRun, dest))
+		require.Equal(t, dest, *s.NextRun)
+		require.Equal(t, one, *s.ComputeNextRun(dest))
+		card := TaskOccurrence{Task: persistence.TaskWithSchedule{Schedule: &s}, OccurrenceTime: dest}
+		require.EqualValues(t, 1, scheduleCardRunCount(card, scheduleCardInterval(card)))
+		if dest != eleven {
+			card.OccurrenceTime = eleven
+			require.Zero(t, scheduleCardRunCount(card, scheduleCardInterval(card)))
+		}
+	}
 }

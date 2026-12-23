@@ -227,12 +227,12 @@ func (s *Schedule) MoveOccurrences(sources []int64, move func(time.Time) time.Ti
 		return fmt.Errorf("expected recurring occurrences")
 	}
 	moves := make(map[int64]int64, len(s.OccurrenceMoves)+len(sources))
-	originals := make(map[int64]int64, len(s.OccurrenceMoves))
+	originals := make(map[int64][]int64, len(s.OccurrenceMoves))
 	for original, actual := range s.OccurrenceMoves {
 		moves[original] = actual
-		originals[actual] = original
+		originals[actual] = append(originals[actual], original)
 	}
-	targets := make(map[int64]int64, len(sources))
+	targets := make(map[int64]bool, len(sources)) // true when restoring a slot to its original time
 	for _, source := range sources {
 		at := time.Unix(source, 0).UTC()
 		if at.Year() > 9999 {
@@ -241,13 +241,16 @@ func (s *Schedule) MoveOccurrences(sources []int64, move func(time.Time) time.Ti
 		if !at.After(now) {
 			return fmt.Errorf("cannot move a past run")
 		}
-		original, ok := originals[source]
-		if !ok {
-			regular := s.nextRegularRun(at.Add(-time.Nanosecond))
-			if _, moved := s.OccurrenceMoves[source]; moved || regular == nil || regular.Unix() != source {
-				return fmt.Errorf("occurrence has changed")
+		// A cadence change can put several moved runs and a regular slot
+		// on one card. All of them must leave the displayed time together.
+		slots := originals[source]
+		if _, moved := s.OccurrenceMoves[source]; !moved {
+			if regular := s.nextRegularRun(at.Add(-time.Nanosecond)); regular != nil && regular.Unix() == source {
+				slots = append(slots, source)
 			}
-			original = source
+		}
+		if len(slots) == 0 {
+			return fmt.Errorf("occurrence has changed")
 		}
 		dest := move(at).Unix()
 		if time.Unix(dest, 0).UTC().Year() > 9999 {
@@ -259,19 +262,22 @@ func (s *Schedule) MoveOccurrences(sources []int64, move func(time.Time) time.Ti
 		if _, exists := targets[dest]; exists {
 			return fmt.Errorf("two occurrences cannot run at the same time")
 		}
-		targets[dest] = original
+		targets[dest] = false
 		delete(originals, source)
-		if dest == original {
-			delete(moves, original)
-		} else {
-			moves[original] = dest
+		for _, original := range slots {
+			if dest == original {
+				delete(moves, original)
+				targets[dest] = true
+			} else {
+				moves[original] = dest
+			}
 		}
 	}
-	for dest, original := range targets {
+	for dest, restored := range targets {
 		_, occupied := originals[dest]
 		_, vacated := moves[dest]
 		regular := s.nextRegularRun(time.Unix(dest, -1))
-		if occupied || (dest != original && !vacated && regular != nil && regular.Unix() == dest) {
+		if occupied || (!restored && !vacated && regular != nil && regular.Unix() == dest) {
 			return fmt.Errorf("another occurrence already runs at that time")
 		}
 	}
