@@ -29,7 +29,7 @@ window.SpeechRecognition = location.search ? undefined : class {
  stop() {}
 };
 </script>` + form.String() + `<script>
-window.addEventListener('load', () => {
+window.addEventListener('load', async () => {
  try {
   const mic = document.querySelector('.stt-btn');
   function check(expected) {
@@ -41,6 +41,8 @@ window.addEventListener('load', () => {
   }
   if (location.search === '?mac') {
    const input = document.querySelector('#message-input');
+   let submits = 0;
+   input.form.requestSubmit = () => submits++;
    input.value = 'before after';
    input.setSelectionRange(6, 6);
    const emit = (id, kind, value) => window.dispatchEvent(new CustomEvent('ov-dictation', {detail:{id,kind,value}}));
@@ -51,12 +53,23 @@ window.addEventListener('load', () => {
    emit(start.id, 'partial', 'some words');
    if (input.value !== 'before some words after') throw Error(input.value);
    mic.click();
-   if (calls[1].action !== 'stop' || calls[1].id !== start.id) throw Error('native stop missing');
+   if (calls[1].action !== 'finish' || calls[1].id !== start.id) throw Error('native finish missing');
+   check('');
+   emit(start.id, 'final', 'some more words');
+   await new Promise(resolve => setTimeout(resolve, 600));
+   if (submits) throw Error('manual stop sent the message');
+   if (input.value !== 'before some more words after' || calls.at(-1).action !== 'stop') throw Error('lost final words');
+   mic.click();
+   const editing = calls.at(-1).id;
+   mic.click();
+   input.value = 'edited';
+   emit(editing, 'final', 'late words');
+   if (input.value !== 'edited') throw Error('overwrote edits');
    check('');
    for (const [code, permission] of [['speech-denied','Speech Recognition'],['microphone-denied','Microphone']]) {
     mic.click();
     emit(start.id, 'final', 'stale');
-    if (input.value !== 'before some words after') throw Error('late result');
+    if (input.value !== 'edited') throw Error('late result');
     emit(calls.at(-1).id, 'error', code);
     check('Allow OpenVibely in System Settings → Privacy & Security → ' + permission);
    }
