@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -132,7 +133,7 @@ func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, re
 		if problem := outboundContentError(t.Platform, req.Message); problem != "" {
 			return beforeSendError(problem)
 		}
-		result := r.sendBound(ctx, a)
+		result := r.sendBound(ctx, a, nil)
 		if !result.OK {
 			return SendMessageResult{SafeToRetry: result.SafeToRetry, MessageID: result.MessageID, Error: "channel delivery blocked or unconfirmed"}
 		}
@@ -156,23 +157,42 @@ func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, re
 	}
 	return r.dispatch(ctx, req, t)
 }
-func (r *ChannelMessageRouter) sendBound(ctx context.Context, a channel.Action) channel.Result {
+func (r *ChannelMessageRouter) sendBound(ctx context.Context, a channel.Action, renew func(context.Context) error) channel.Result {
 	o := a.Origin
 	if r.manager == nil || r.connections == nil || r.policy == nil || o.Assignment == 0 || o.Principal == "" || o.ConnectionID == "" || a.Target == "" {
-		return channel.Result{}
+		return channel.Result{Blocked: true}
 	}
 	ctx = models.WithPrincipal(ctx, models.Principal{UserID: o.Principal})
-	return r.manager.Send(ctx, a, r.authorizeDelivery)
+	var checkErr error
+	result := r.manager.Send(ctx, a, func(ctx context.Context, a channel.Action) error {
+		// Manager invokes this after all waits. Check ownership last, since
+		// permission checks can themselves block.
+		checkErr = r.authorizeDelivery(ctx, a)
+		if checkErr != nil || renew == nil {
+			return checkErr
+		}
+		return renew(ctx)
+	})
+	if checkErr != nil {
+		return preSendFailure(checkErr)
+	}
+	return result
 }
 
 // Called after rate-limit waits and lease renewal, immediately before the write.
 func (r *ChannelMessageRouter) authorizeDelivery(ctx context.Context, a channel.Action) error {
 	o := a.Origin
-	if r.requireProject(ctx, o.Project, authz.Edit) != nil || r.policy(ctx, a) != nil {
+	if err := r.requireProject(ctx, o.Project, authz.Edit); err != nil {
+		return err
+	}
+	if r.policy(ctx, a) != nil {
 		return authz.ErrDenied
 	}
 	live, err := r.connections.Resolve(ctx, o.Project, o.Provider, o.ConnectionID)
-	if err != nil || !live.Matches(o) {
+	if err != nil {
+		return err
+	}
+	if !live.Matches(o) {
 		return channel.ErrUnavailable
 	}
 	return nil
@@ -215,8 +235,14 @@ func (r *ChannelMessageRouter) Receive(ctx context.Context, e channel.Event, ver
 	return r.connections.Accept(ctx, e, func(tx persistence.Tx) (string, error) { return work(ctx, tx, o) })
 }
 
-// DeliverJob claims exactly once. A crash after claim leaves an unknown outcome.
+// The delivery claim is independent of the connection runtime lease.
 func (r *ChannelMessageRouter) DeliverJob(ctx context.Context, id string) error {
+	ticker := time.NewTicker(20 * time.Second)
+	defer ticker.Stop()
+	return r.deliverJob(ctx, id, ticker.C)
+}
+
+func (r *ChannelMessageRouter) deliverJob(ctx context.Context, id string, ticks <-chan time.Time) error {
 	if r.connections == nil || r.manager == nil || r.policy == nil {
 		return channel.ErrUnavailable
 	}
@@ -224,22 +250,65 @@ func (r *ChannelMessageRouter) DeliverJob(ctx context.Context, id string) error 
 	if err != nil {
 		return err
 	}
+	work, cancel := context.WithCancelCause(ctx)
+	renew := func(ctx context.Context) error {
+		err := r.connections.RenewDelivery(ctx, id, claim)
+		if err != nil {
+			cancel(err)
+		}
+		return err
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-work.Done():
+				return
+			case <-ticks:
+				if renew(work) != nil {
+					return
+				}
+			}
+		}
+	}()
+	defer func() {
+		cancel(nil)
+		<-done
+	}()
+
+	result := r.dispatchDelivery(work, a, renew)
+	if err := context.Cause(work); err != nil {
+		// Do not commit after ownership loss. Recovery quarantines abandoned sends.
+		return err
+	}
+	return r.connections.Finish(work, id, claim, result, deliveryRetryDue(time.Now(), result))
+}
+
+// Classify failures only before dispatch. A provider's empty result is uncertain.
+func preSendFailure(err error) channel.Result {
+	if errors.Is(err, authz.ErrDenied) || errors.Is(err, channel.ErrUnavailable) {
+		return channel.Result{Blocked: true}
+	}
+	return channel.Result{SafeToRetry: true}
+}
+
+func (r *ChannelMessageRouter) dispatchDelivery(ctx context.Context, a channel.Action, renew func(context.Context) error) channel.Result {
 	o := a.Origin
 	live, err := r.connections.Resolve(ctx, o.Project, o.Provider, o.ConnectionID)
 	if err != nil {
-		return r.connections.Finish(ctx, id, claim, channel.Result{SafeToRetry: true}, time.Now().Add(time.Minute))
+		return preSendFailure(err)
 	}
 	var ok bool
 	a.Origin, ok = refreshDeliveryOrigin(o, live)
 	if !ok {
-		return r.connections.Finish(ctx, id, claim, channel.Result{SafeToRetry: true}, time.Time{})
+		return preSendFailure(channel.ErrUnavailable)
 	}
-	result := r.sendBound(ctx, a)
-	return r.connections.Finish(ctx, id, claim, result, deliveryRetryDue(time.Now(), result))
+	return r.sendBound(ctx, a, renew)
 }
 
 func deliveryRetryDue(now time.Time, result channel.Result) time.Time {
-	if result.OK || !result.SafeToRetry || result.MessageID != "" {
+	if result.OK || result.Blocked || !result.SafeToRetry || result.MessageID != "" {
 		return time.Time{}
 	}
 	delay := result.RetryAfter
