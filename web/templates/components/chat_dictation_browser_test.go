@@ -73,6 +73,29 @@ window.addEventListener('load', async () => {
     emit(calls.at(-1).id, 'error', code);
     check('Allow OpenVibely in System Settings → Privacy & Security → ' + permission);
    }
+   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+   input.value = '';
+   mic.click();
+   const early = calls.at(-1).id;
+   emit(early, 'partial', 'hello');
+   await wait(1000);
+   emit(early, 'final', 'hello world');
+   await wait(700);
+   if (submits) throw Error('sent before silence deadline');
+   await wait(500);
+   if (submits !== 1 || input.value !== 'hello world') throw Error('missed original deadline');
+   check('');
+   mic.click();
+   emit(calls.at(-1).id, 'final', 'cancel');
+   mic.click();
+   check('');
+   mic.click();
+   emit(calls.at(-1).id, 'final', 'revise');
+   input.value = 'my edit';
+   input.dispatchEvent(new Event('input', {bubbles:true}));
+   check('');
+   await wait(2200);
+   if (submits !== 1 || input.value !== 'my edit') throw Error('sent after cancellation');
   } else if (location.search) {
    mic.click();
    check('Dictation is unavailable');
@@ -101,6 +124,6 @@ window.addEventListener('load', async () => {
 	}))
 	defer server.Close()
 	for _, query := range []string{"", "?unsupported", "?mac"} {
-		runHeadlessChromeFixture(t, chrome, server.URL+"/"+query, "dictation errors"+query, 5000, 20*time.Second)
+		runHeadlessChromeFixture(t, chrome, server.URL+"/"+query, "dictation errors"+query, 8000, 20*time.Second)
 	}
 }
