@@ -630,6 +630,8 @@ func (h *Handler) lifecycleHookDeclsForAgent(ctx context.Context, agentID string
 			var runPolicy map[string]string
 			if err := json.Unmarshal([]byte(hook.RunPolicyJSON), &runPolicy); err == nil {
 				decl.RunPolicy = strings.TrimSpace(runPolicy["when"])
+				decl.WorkingDirectory = runPolicy["working_directory"]
+				decl.Condition = runPolicy["condition"]
 			}
 		}
 		if strings.TrimSpace(hook.ScheduleJSON) != "" {
