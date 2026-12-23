@@ -554,6 +554,9 @@ func (r *ExecutionRepo) CreateDirectTaskFollowupOrQueue(ctx context.Context, e *
 			}
 		}
 		started = true
+		if input.Source != models.TaskOriginSystemAgent {
+			return notifyTaskMentions(ctx, dbexec, e.TaskID, "execution:"+e.ID, input.Content)
+		}
 		return nil
 	})
 	if err == nil && started {

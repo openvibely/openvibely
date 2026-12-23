@@ -1,0 +1,38 @@
+package database
+
+import (
+	"path/filepath"
+	"testing"
+
+	"github.com/openvibely/openvibely/internal/persistence/sqlite/database/migrations"
+	"github.com/pressly/goose/v3"
+	"github.com/stretchr/testify/require"
+)
+
+func TestMigration263PersonalReadBackfillAndRoundTrip(t *testing.T) {
+	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "notifications.db"))
+	goose.SetBaseFS(migrations.FS)
+	require.NoError(t, goose.SetDialect("sqlite3"))
+	require.NoError(t, goose.UpTo(db, ".", 262))
+	_, err := db.Exec(`INSERT INTO users(id,username) VALUES('alice','alice'),('bob','bob'); INSERT INTO alerts(id,project_id,type,severity,title,is_read) VALUES('old-read','default','custom','info','Read',1),('old-unread','default','custom','info','Unread',0)`)
+	require.NoError(t, err)
+	require.NoError(t, goose.UpTo(db, ".", 263))
+	var count int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM alert_reads WHERE alert_id='old-read' AND user_id IN ('alice','bob')`).Scan(&count))
+	require.Equal(t, 2, count)
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM alert_reads WHERE alert_id='old-unread'`).Scan(&count))
+	require.Zero(t, count)
+	_, err = db.Exec(`INSERT INTO users(id,username) VALUES('new','new')`)
+	require.NoError(t, err)
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM alert_reads WHERE user_id='new'`).Scan(&count))
+	require.Zero(t, count)
+	require.NoError(t, goose.DownTo(db, ".", 262))
+	require.NoError(t, goose.UpTo(db, ".", 263))
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM alerts WHERE id IN ('old-read','old-unread')`).Scan(&count))
+	require.Equal(t, 2, count)
+	rows, err := db.Query(`PRAGMA foreign_key_check`)
+	require.NoError(t, err)
+	defer rows.Close()
+	require.False(t, rows.Next())
+	require.NoError(t, rows.Err())
+}

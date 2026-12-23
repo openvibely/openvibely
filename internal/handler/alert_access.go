@@ -24,7 +24,7 @@ func (h *Handler) authorizeAlertResource(c echo.Context) error {
 		return err
 	}
 	permission := authz.Edit
-	if c.Request().Method == http.MethodGet || c.Request().Method == http.MethodHead {
+	if c.Request().Method == http.MethodGet || c.Request().Method == http.MethodHead || path == "/alerts/:id/read" || path == "/alerts/read-all" || path == "/alerts/read-bulk" {
 		permission = authz.View
 	}
 	if err := h.projectAccessSvc.Require(c.Request().Context(), projectID, permission); err != nil {
