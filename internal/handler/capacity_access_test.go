@@ -17,6 +17,7 @@ func TestCapacityHTTPAccessAndRevocation(t *testing.T) {
 	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
 	org := service.NewOrganizationService(tc.stores.Organizations, "secret")
 	h.SetOrganizationService(org)
+	require.NoError(t, org.Bootstrap(ctx, "alice", "alice-password-long", true))
 	token, err := org.Invite(ctx, models.BootstrapUserID, "member")
 	require.NoError(t, err)
 	user, err := org.Accept(ctx, token, "capacity-user", "long-password-value", "")
@@ -47,11 +48,7 @@ func TestCapacityHTTPAccessAndRevocation(t *testing.T) {
 	for _, role := range []string{"viewer", "editor", "maintainer"} {
 		require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project.ID, user.UserID, role))
 		require.Equal(t, 204, request("GET", "/api/capacity/projects/"+project.ID, principal))
-		want := 403
-		if role == "maintainer" {
-			want = 204
-		}
-		require.Equal(t, want, request("POST", "/workers/projects/"+project.ID+"/limit", principal))
+		require.Equal(t, 404, request("POST", "/workers/projects/"+project.ID+"/limit", principal))
 		require.Equal(t, 404, request("POST", "/workers", principal))
 		require.Equal(t, 404, request("POST", "/settings/worktree", principal))
 		require.Equal(t, 404, request("GET", "/api/capacity/global", principal))
@@ -67,7 +64,11 @@ func TestCapacityHTTPAccessAndRevocation(t *testing.T) {
 	h.authMode = auth.AuthModeDisabled
 	require.Equal(t, 204, request("GET", "/api/capacity/global", models.Principal{UserID: models.BootstrapUserID}))
 	require.NoError(t, tc.stores.Organizations.ChangeMember(ctx, models.BootstrapUserID, user.UserID, "admin", false))
-	require.Equal(t, 204, request("GET", "/api/capacity/global", principal))
+	require.Equal(t, 404, request("GET", "/api/capacity/global", principal))
+	require.NoError(t, org.Store.SetServerAdmin(ctx, models.BootstrapUserID, user.UserID, true))
 	require.NoError(t, tc.stores.Organizations.ChangeMember(ctx, models.BootstrapUserID, user.UserID, "member", false))
+	require.Equal(t, 204, request("GET", "/api/capacity/global", principal))
+	require.Equal(t, 404, request("POST", "/workers/projects/"+project.ID+"/limit", principal))
+	require.NoError(t, org.Store.SetServerAdmin(ctx, models.BootstrapUserID, user.UserID, false))
 	require.Equal(t, 404, request("GET", "/api/capacity/global", principal))
 }

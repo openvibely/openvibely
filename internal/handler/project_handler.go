@@ -309,6 +309,11 @@ func (h *Handler) PickProjectFolder(c echo.Context) error {
 }
 
 func (h *Handler) CreateProject(c echo.Context) error {
+	if c.FormValue("computer_setting_present") == "1" || c.FormValue("max_workers") != "" {
+		if err := h.requireServerAdmin(c.Request().Context()); err != nil {
+			return err
+		}
+	}
 	localRepoPathEnabled := h.isLocalRepoPathEnabled()
 	globalMaxWorkers, err := h.configuredGlobalWorkerLimit(c.Request().Context())
 	if err != nil {
@@ -416,8 +421,11 @@ func (h *Handler) UpdateProject(c echo.Context) error {
 	applog.Infof("[handler] UpdateProject id=%s", projectID)
 
 	form := projectEditArgs{ProjectID: projectID, AgentID: c.FormValue("default_agent_config_id"), Values: map[string]string{}}
-	for _, key := range []string{"name", "description", "repo_source", "repo_url", "repo_path", "max_workers"} {
+	for _, key := range []string{"name", "description", "repo_source", "repo_url", "repo_path"} {
 		form.Values[key] = c.FormValue(key)
+	}
+	if _, ok := c.Request().Form["max_workers"]; ok {
+		form.Values["max_workers"] = c.FormValue("max_workers")
 	}
 	knowledge := &models.Project{}
 	applyProjectKnowledgeForm(c, knowledge)

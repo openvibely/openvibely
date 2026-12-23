@@ -20,7 +20,7 @@ func TestBrowserFunctional_ProjectKnowledgeDialog(t *testing.T) {
 			t.Error(err)
 		}
 		fmt.Fprint(w, `<section id="test-general" data-project-panel="general"><input name="name" required>`)
-		if err := ProjectDefaultsFields("test", &models.Project{}, nil, 4).Render(r.Context(), w); err != nil {
+		if err := ProjectDefaultsFields("test", &models.Project{}, nil, 4).Render(models.WithPrincipal(r.Context(), models.Principal{UserID: models.BootstrapUserID, IsServerAdmin: true}), w); err != nil {
 			t.Error(err)
 		}
 		fmt.Fprint(w, "</section>")
@@ -75,7 +75,7 @@ func TestBrowserFunctional_ProjectDialogStableTabHeight(t *testing.T) {
 				if mode == "edit" {
 					dialog = EditProjectDialog(&models.Project{ID: "test", Name: "Test project", RepoPath: "/tmp/project", IsDefault: true}, nil, true, 4, models.ProjectRepoPathHealth{})
 				}
-				if err := dialog.Render(r.Context(), w); err != nil {
+				if err := dialog.Render(models.WithPrincipal(r.Context(), models.Principal{UserID: models.BootstrapUserID, IsServerAdmin: true}), w); err != nil {
 					t.Error(err)
 				}
 				fmt.Fprint(w, `<input id="standard-modal-input" class="input input-bordered" aria-label="Standard input" style="position:fixed;visibility:hidden"></body></html>`)

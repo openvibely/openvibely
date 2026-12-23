@@ -80,6 +80,9 @@ func (h *Handler) organizationAuth(c echo.Context, next echo.HandlerFunc) error 
 		}
 	}
 	if principal != nil && !principal.Disabled && principal.Role != "" {
+		if h.hostedServer() {
+			principal.IsServerAdmin = false
+		}
 		c.SetRequest(c.Request().WithContext(models.WithPrincipal(c.Request().Context(), principal.Principal)))
 		if session.localToken != "" {
 			h.renewLocalSession(c, session.localToken, principal)
@@ -206,7 +209,7 @@ func orgActionError(err error) error {
 		return echo.NewHTTPError(http.StatusForbidden, err.Error())
 	case errors.Is(err, persistence.ErrNotFound):
 		return echo.NewHTTPError(http.StatusNotFound, "not found")
-	case errors.Is(err, persistence.ErrLastOwner), errors.Is(err, persistence.ErrAccountExists):
+	case errors.Is(err, persistence.ErrLastServerAdmin), errors.Is(err, persistence.ErrLastOwner), errors.Is(err, persistence.ErrAccountExists):
 		return echo.NewHTTPError(http.StatusConflict, err.Error())
 	case errors.Is(err, persistence.ErrInvitationInvalid), errors.Is(err, service.ErrOrgCredentials), errors.Is(err, service.ErrOrgLogin):
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())

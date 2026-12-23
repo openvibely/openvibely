@@ -34,7 +34,11 @@ func TestOrganizationSettingsNavigationPermissionToasts(t *testing.T) {
 			require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
 			require.Equal(t, "true", rec.Header().Get("X-OpenVibely-Permission-Denied"))
 			require.Equal(t, "none", rec.Header().Get("HX-Reswap"), "current page must stay intact")
-			require.Contains(t, rec.Header().Get("HX-Trigger"), "Organization admin access is required to open "+section+" settings.")
+			scope := "Organization"
+			if section == "Workers" {
+				scope = "Server"
+			}
+			require.Contains(t, rec.Header().Get("HX-Trigger"), scope+" admin access is required to open "+section+" settings.")
 		})
 	}
 	req := httptest.NewRequest(http.MethodGet, "/channels?project_id="+env.projA.ID, nil).WithContext(models.WithPrincipal(t.Context(), user.Principal))
