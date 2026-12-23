@@ -34,6 +34,7 @@ type ChatEvent struct {
 	ExecID          string                 `json:"exec_id"`
 	TaskID          string                 `json:"task_id,omitempty"`
 	Message         string                 `json:"message,omitempty"`
+	AuthorName      string                 `json:"author_name,omitempty"`
 	Source          string                 `json:"source,omitempty"` // "telegram", "web", "api"
 	AgentName       string                 `json:"agent_name,omitempty"`
 	CompletedOutput string                 `json:"completed_output,omitempty"` // Final assistant output for ChatResponseDone; enables plan-completion prompt without DOM scan

@@ -1879,6 +1879,7 @@ func (h *Handler) startQueuedChatInput(ctx context.Context, input models.ThreadI
 	if h.chatBroadcaster != nil {
 		h.publishChatEvent(events.ChatEvent{
 			Type:           events.ChatNewMessage,
+			AuthorName:     exec.AuthorName,
 			ProjectID:      input.ProjectID,
 			ExecID:         exec.ID,
 			TaskID:         task.ID,
