@@ -202,7 +202,7 @@ func (s *ScheduleActionService) ModifyAbsolute(ctx context.Context, req ModifyAb
 			return result, err
 		}
 	}
-	if req.TimezoneOnly && schedule.RepeatType.IsCalendarRepeat() && len(schedule.OccurrenceMoves) > 0 {
+	if req.TimezoneOnly && schedule.RepeatType.IsCalendarRepeat() && schedule.NextRun != nil {
 		*schedule = schedule.WithCalendarTimezone(req.Timezone, now)
 	} else if req.CadenceOnly && schedule.NextRun != nil && req.RepeatType != models.RepeatOnce {
 		*schedule = schedule.WithCadence(req.RepeatType, req.RepeatInterval, now)
@@ -456,7 +456,7 @@ func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, re
 	}
 	cadenceChanged := original.RepeatType != repeatType || original.RepeatInterval != schedule.RepeatInterval
 	cadenceOnly := cadenceChanged && !startChanged && original.NextRun != nil && repeatType != models.RepeatOnce
-	zoneOnly := timezoneChanged && req.Time == "" && !weekdayChanged && !cadenceChanged && repeatType.IsCalendarRepeat() && len(original.OccurrenceMoves) > 0
+	zoneOnly := timezoneChanged && req.Time == "" && !weekdayChanged && !cadenceChanged && repeatType.IsCalendarRepeat() && original.NextRun != nil
 	if zoneOnly {
 		*schedule = original.WithCalendarTimezone(req.Timezone, time.Now())
 	} else if cadenceOnly {
