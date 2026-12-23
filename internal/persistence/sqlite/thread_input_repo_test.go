@@ -2472,3 +2472,42 @@ func TestThreadInputRepo_ChatPromotionPreservesEmailSessions(t *testing.T) {
 		})
 	}
 }
+
+func TestThreadInputRepo_FollowupApproval(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	repo := NewThreadInputRepo(db)
+	project := createThreadInputProject(t, ctx, db)
+	task := createThreadInputTask(t, ctx, db, project.ID)
+	_, err := db.Exec(`UPDATE tasks SET status='completed' WHERE id=?`, task.ID)
+	require.NoError(t, err)
+	agent := createThreadInputLLMConfig(t, ctx, db)
+	createExec := func() {
+		require.NoError(t, NewExecutionRepo(db).Create(ctx, &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecCompleted, PromptSent: "implement"}))
+	}
+	createExec()
+	alerts := NewAlertRepo(db)
+	notify := func(body string) *models.Alert {
+		a, err := alerts.CreateIdempotent(ctx, &models.Alert{ProjectID: project.ID, Scope: models.AlertScopeProject, Type: models.AlertCustom, Severity: models.SeverityInfo, SourceTaskID: &task.ID, DecisionState: models.AlertDecisionPending, ProcessingState: models.AlertProcessingUnclaimed, IdempotencyKey: models.AlertFollowupPrefix, Body: body, Title: "Suggestion"})
+		require.NoError(t, err)
+		return a
+	}
+	a := notify("fix the issue")
+	require.Equal(t, a.ID, notify(a.Body).ID)
+	require.Error(t, alerts.SetDecision(ctx, project.ID, a.ID, models.AlertDecisionApproved))
+	queue := func(id, body string) error {
+		return repo.CreateQueued(ctx, &models.ThreadInput{Scope: models.ThreadInputScopeTask, TaskID: task.ID, ProjectID: project.ID, AgentConfigID: agent.ID, Content: body, ApprovedAlertID: id})
+	}
+	require.Error(t, queue(a.ID, "different"))
+	require.NoError(t, queue(a.ID, a.Body))
+	require.Error(t, queue(a.ID, a.Body))
+	rejected := notify("rejected")
+	require.NoError(t, alerts.SetDecision(ctx, project.ID, rejected.ID, models.AlertDecisionRejected))
+	require.Error(t, queue(rejected.ID, rejected.Body))
+	stale := notify("obsolete")
+	createExec()
+	require.Error(t, queue(stale.ID, stale.Body))
+	next, err := repo.FindOldestQueuedForTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, a.Body, next.Content)
+}

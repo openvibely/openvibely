@@ -20,6 +20,7 @@ type lifecycleTurnContextKey struct{}
 // lifecycleTurnContext carries the app-owned, frozen-per-turn skill catalog and
 // prepared prompt blocks from lifecycle hooks into LLMService prompt assembly.
 type lifecycleTurnContext struct {
+	Changed                   bool
 	Catalog                   *agentskills.Catalog
 	SkillIndex                string
 	PreparedBlocks            string
