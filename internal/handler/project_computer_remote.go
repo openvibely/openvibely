@@ -84,8 +84,12 @@ func computerLifecyclePermission(action string) authz.Permission {
 	return authz.Edit
 }
 
-var actComputerLifecycle = defineAction("computer.lifecycle", func(_ *Handler, _ context.Context, a computerLifecycleArgs) (string, authz.Permission, error) {
-	return a.ProjectID, computerLifecyclePermission(a.Action), nil
+var actComputerLifecycle = defineAction("computer.lifecycle", func(h *Handler, ctx context.Context, a computerLifecycleArgs) (string, authz.Permission, error) {
+	permission := computerLifecyclePermission(a.Action)
+	if permission == authz.Manage {
+		return a.ProjectID, permission, h.requireServerAdmin(ctx)
+	}
+	return a.ProjectID, permission, nil
 }, func(h *Handler, ctx context.Context, a computerLifecycleArgs) (struct{}, error) {
 	svc, err := h.computerFor(ctx, a.ComputerArgs)
 	if err != nil {

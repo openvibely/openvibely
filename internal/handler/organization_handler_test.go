@@ -216,6 +216,13 @@ func TestOrganizationHostedLogoutRevokesSignedCookie(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, orgRequest(e, http.MethodGet, "/auth/me", nil, cookie).Code)
 	require.NoError(t, h.organizationSvc.RegisterHostedSession(t.Context(), token, models.BootstrapUserID, claims.ExpiresAt))
 	require.Equal(t, http.StatusOK, orgRequest(e, http.MethodGet, "/auth/me", nil, cookie).Code)
+	// This fixture switched from local to hosted with a persisted local grant.
+	page := orgRequest(e, "GET", "/settings/account", nil, cookie)
+	require.Equal(t, http.StatusOK, page.Code)
+	for _, path := range []string{"/settings/server", "/settings/computer", "/settings/updates", "/workers"} {
+		require.NotContains(t, page.Body.String(), `data-nav-base="`+path+`"`)
+		require.Equal(t, http.StatusNotFound, orgRequest(e, "POST", path, nil, cookie).Code, path)
+	}
 	require.Equal(t, http.StatusFound, orgRequest(e, http.MethodPost, "/logout", nil, cookie).Code)
 	require.Equal(t, http.StatusUnauthorized, orgRequest(e, http.MethodGet, "/auth/me", nil, cookie).Code)
 }

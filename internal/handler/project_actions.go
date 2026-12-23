@@ -74,6 +74,12 @@ var actUpdateProject = defineAction("project.update", func(h *Handler, ctx conte
 	return a.ProjectID, authz.Manage, nil
 }, func(h *Handler, ctx context.Context, a projectEditArgs) (projectUpdateResult, error) {
 	projectID := a.ProjectID
+	_, limitSubmitted := a.Values["max_workers"]
+	if a.Computer != nil || limitSubmitted {
+		if err := h.requireServerAdmin(ctx); err != nil {
+			return projectUpdateResult{}, err
+		}
+	}
 	p, err := h.projectSvc.GetByID(ctx, projectID)
 	if err != nil {
 		applog.Infof("[handler] UpdateProject fetch error: %v", err)
@@ -117,7 +123,9 @@ var actUpdateProject = defineAction("project.update", func(h *Handler, ctx conte
 	p.Description = settings.Description
 	defaultChanged := optionalString(p.DefaultAgentConfigID) != optionalString(settings.DefaultAgentConfigID)
 	p.DefaultAgentConfigID = settings.DefaultAgentConfigID
-	p.MaxWorkers = settings.MaxWorkers
+	if limitSubmitted {
+		p.MaxWorkers = settings.MaxWorkers
+	}
 	if a.Knowledge != nil {
 		p.SkillMemoryPermissions = a.Knowledge
 	}
@@ -202,7 +210,7 @@ type workerLimitResult struct {
 }
 
 var actProjectWorkerLimit = defineAction("project.worker_limit", func(h *Handler, ctx context.Context, a projectWorkerLimitArgs) (string, authz.Permission, error) {
-	return a.ProjectID, authz.Manage, nil
+	return a.ProjectID, authz.Manage, h.requireServerAdmin(ctx)
 }, func(h *Handler, ctx context.Context, a projectWorkerLimitArgs) (workerLimitResult, error) {
 	projectID, maxWorkers := a.ProjectID, a.Limit
 	if maxWorkers < 0 {

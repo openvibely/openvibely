@@ -1,6 +1,6 @@
 # Workers User Guide
 
-Open **Settings → Workers** (`/workers`) to control execution concurrency and monitor queue pressure.
+[Server admins](design/organization-phase-one.md#server-administration) can open **Settings → Workers** (`/workers`) to control execution concurrency and monitor queue pressure.
 
 ## What This Page Is For
 
@@ -21,7 +21,7 @@ When you open Workers you see three things:
 - **Tasks Running** — how many slots are active right now, shown as `running / pool size`
 - **Queue** — how many tasks are waiting for a free slot
 
-**Worker Capacity & Utilization table** — Global and every project in one view. The table auto-refreshes every 3 seconds. Columns:
+**Worker Capacity & Utilization table** — Global totals and projects you can access. Changing a project limit also requires project management access. The table auto-refreshes every 3 seconds. Columns:
 
 - `Scope`: whether the row is `Global` (all projects) or a single project.
 - `Name`: the project name (or `All Projects` for global).

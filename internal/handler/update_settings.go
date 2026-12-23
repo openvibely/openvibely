@@ -11,7 +11,7 @@ func (h *Handler) UpdateSettings(c echo.Context) error {
 	if h.updateCoordinator == nil {
 		return echo.NewHTTPError(http.StatusServiceUnavailable, "App updates are unavailable")
 	}
-	canManage := h.projectAccessSvc == nil || h.requireCurrentOrgAdmin(c) == nil
+	canManage := h.requireServerAdmin(c.Request().Context()) == nil
 	saved := false
 	message := ""
 	var attemptedValue *bool

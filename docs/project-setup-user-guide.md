@@ -35,8 +35,8 @@ Why this matters:
 Project computers provide Linux desktops and Chromium for browser and desktop work. They are optional and disabled by default. Existing projects without a saved computer setting also remain disabled.
 
 1. Make the `docker` command available to OpenVibely and start the Docker daemon.
-2. Open **Settings → Project Computer**, select the project, enable its computer, and save. This permits computer use; it does not enable every task.
-3. Open a task's **Computer** tab and enable **Use computer for this task**. See [task computer controls](tasks-user-guide.md#using-a-task-computer).
+2. As a [server admin](design/organization-phase-one.md#server-administration) with project management access, open **Settings → Project Computer**, select the project, enable its computer, and save. This permits computer use; it does not enable every task.
+3. With editor access or higher, open a task's **Computer** tab and enable **Use computer for this task**. See [task computer controls](tasks-user-guide.md#using-a-task-computer).
 
 The local provisioner creates one container per project, with separate task desktops, files, and browser profiles. The first use builds a missing image from source bundled with the app; this can take several minutes and requires network access. Startup and settings reconciliation check the expected image and replace outdated containers while preserving their volumes. Set `OPENVIBELY_COMPUTER_IMAGE` to use a prebuilt image instead; see [configuration](environment.md#project-computers).
 
@@ -191,7 +191,7 @@ Important:
 - Add a repository path or URL before expecting worktree diffs and review flows.
 - Choose a default model if most tasks should use the same provider.
 - Let project-scoped memory and skills capture repository conventions as work completes.
-- Set a worker limit if the project should not consume unlimited execution slots.
+- Server admins with project management access can set a worker limit to cap execution slots.
 - Add channels only after the project is stable enough for team use.
 
 ## Troubleshooting

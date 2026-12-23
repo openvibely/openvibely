@@ -21,6 +21,7 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service"
+	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/web/templates/pages"
 )
 
@@ -181,6 +182,11 @@ func (h *Handler) ProjectComputerLifecycle(c echo.Context) error {
 	}
 	if !computerSameOrigin(c.Request()) {
 		return echo.NewHTTPError(403, "Cross-origin computer request rejected")
+	}
+	if computerLifecyclePermission(c.Param("action")) == authz.Manage {
+		if err := h.requireServerAdmin(c.Request().Context()); err != nil {
+			return err
+		}
 	}
 	ctx, cancel := context.WithTimeout(c.Request().Context(), 15*time.Minute)
 	defer cancel()

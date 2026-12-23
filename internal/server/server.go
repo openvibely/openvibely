@@ -579,7 +579,11 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	if cfg.AuthMode == auth.AuthModeLocal {
 		bootstrapUsername, bootstrapPassword = authCfg.Username, authCfg.Password
 	}
-	if err := organizationSvc.Bootstrap(ctx, bootstrapUsername, bootstrapPassword, authCfg.Enabled || cfg.AuthMode == auth.AuthModeHostedSSO); err != nil {
+	bootstrap := organizationSvc.Bootstrap
+	if cfg.AuthMode == auth.AuthModeHostedSSO || cfg.UpdateMode == buildinfo.ModeHosted {
+		bootstrap = organizationSvc.BootstrapAccounts
+	}
+	if err := bootstrap(ctx, bootstrapUsername, bootstrapPassword, authCfg.Enabled || cfg.AuthMode == auth.AuthModeHostedSSO); err != nil {
 		closeDatabase()
 		return nil, fmt.Errorf("initialize organization: %w", err)
 	}
