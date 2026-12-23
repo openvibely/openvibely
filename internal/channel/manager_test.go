@@ -134,7 +134,7 @@ func TestChannelManagerTerminalAndLimits(t *testing.T) {
 		opened.Add(1)
 		return &fake{c, &opened, events}, nil
 	})
-	good := Connection{ID: "one", Provider: "x", Scope: "app", Account: "one", Revision: 1, Enabled: true, CredentialRef: "ref"}
+	good := Connection{ID: "one", Provider: "x", Scope: "app", Account: "one", OwnerKind: "user", OwnerID: "owner", Revision: 1, Enabled: true, CredentialRef: "ref"}
 	bad, missing := good, good
 	bad.ID, bad.Account = "revoked", "two"
 	missing.ID, missing.Account, missing.CredentialRef = "missing", "three", ""
@@ -154,6 +154,8 @@ func TestChannelManagerTerminalAndLimits(t *testing.T) {
 	require.Zero(t, m.Status("revoked", 0).Retries)
 	a := Action{Origin: Origin{Provider: "x", ConnectionID: "one", Scope: "app", Account: "one", Revision: 1}, Operation: "send", Kind: "account"}
 	allow := func(context.Context, Action) error { return nil }
+	require.True(t, m.Send(ctx, a, allow).Blocked)
+	a.Origin.Principal = good.OwnerID
 	limited := m.Send(ctx, a, allow)
 	require.False(t, limited.OK)
 	require.True(t, limited.SafeToRetry)

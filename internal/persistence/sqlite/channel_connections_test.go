@@ -185,3 +185,56 @@ func TestChannelQueuedChatPreservesTaskOrigin(t *testing.T) {
 		require.Equal(t, origin, got, kind)
 	}
 }
+
+func TestChannelDeliveryClaimOwnership(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID})
+	p := createThreadInputProject(t, t.Context(), db)
+	s := NewChannelStore(db)
+	c := channel.Connection{ID: "bot", Provider: "x", Scope: "app", Account: "42", OwnerKind: "organization", OwnerID: "default", Enabled: true, CredentialRef: "fixture"}
+	require.NoError(t, s.Save(ctx, c, 0))
+	require.NoError(t, s.Assign(ctx, p.ID, c.ID, true, false, 0))
+	o, err := s.Resolve(ctx, p.ID, c.Provider, c.ID)
+	require.NoError(t, err)
+	o.Principal = models.BootstrapUserID
+	a := channel.Action{Origin: o, Operation: "send", Kind: "account", Target: "me"}
+	claim := func(id string) string {
+		t.Helper()
+		require.NoError(t, s.Queue(ctx, id, a, time.Now()))
+		_, token, err := s.Claim(ctx, id)
+		require.NoError(t, err)
+		var remaining int
+		require.NoError(t, db.QueryRow(`SELECT expires-unixepoch() FROM channel_deliveries WHERE id=?`, id).Scan(&remaining))
+		require.InDelta(t, 60, remaining, 1)
+		return token
+	}
+	old := claim("replaced")
+	expired := claim("expired")
+	require.ErrorIs(t, s.RenewDelivery(ctx, "expired", old), channel.ErrConflict)
+	_, err = db.Exec(`UPDATE channel_deliveries SET claim='new' WHERE id='replaced'`)
+	require.NoError(t, err)
+	_, err = db.Exec(`UPDATE channel_deliveries SET expires=unixepoch() WHERE id='expired'`)
+	require.NoError(t, err)
+	for id, token := range map[string]string{"expired": expired, "replaced": old} {
+		require.ErrorIs(t, s.RenewDelivery(ctx, id, token), channel.ErrConflict)
+		require.ErrorIs(t, s.Finish(ctx, id, token, channel.Result{OK: true}, time.Time{}), channel.ErrConflict)
+	}
+	require.NoError(t, s.RenewDelivery(ctx, "replaced", "new"))
+	require.NoError(t, s.Finish(ctx, "replaced", "new", channel.Result{OK: true}, time.Time{}))
+	require.ErrorIs(t, s.Finish(ctx, "replaced", old, channel.Result{}, time.Time{}), channel.ErrConflict)
+	// A restarted worker can quarantine the expired attempt, never reclaim it.
+	s = NewChannelStore(db)
+	ids, err := s.Due(ctx)
+	require.NoError(t, err)
+	require.Equal(t, []string{"expired"}, ids)
+	_, _, err = s.Claim(ctx, "expired")
+	require.ErrorIs(t, err, channel.ErrUnavailable)
+	_, err = db.Exec(`UPDATE channel_deliveries SET expires=unixepoch()+60 WHERE id='expired'`)
+	require.NoError(t, err)
+	require.ErrorIs(t, s.RenewDelivery(ctx, "expired", expired), channel.ErrConflict)
+	for id, want := range map[string]string{"expired": "unknown", "replaced": "sent"} {
+		var state string
+		require.NoError(t, db.QueryRow(`SELECT state FROM channel_deliveries WHERE id=?`, id).Scan(&state))
+		require.Equal(t, want, state)
+	}
+}
