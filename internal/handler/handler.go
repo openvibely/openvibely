@@ -678,6 +678,9 @@ func (h *Handler) SetRemote(hub *remote.Hub, executor *remote.Executor) {
 		hub.OnProjects = h.remoteSessions.projectsChanged
 		hub.OnProjectChanges = h.remoteSessions.projectDelta
 	}
+	if executor != nil {
+		executor.RequireServerAdmin = h.requireServerAdmin
+	}
 	h.remoteExecutor = executor
 }
 
