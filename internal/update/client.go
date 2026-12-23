@@ -209,12 +209,34 @@ func NewClient(cfg ClientConfig) *Client {
 	return &Client{cfg: cfg}
 }
 
+const (
+	// scheduleClockTolerance allows small forward clock adjustments before a
+	// persisted success timestamp is treated as written by a clock that was ahead.
+	scheduleClockTolerance = 5 * time.Minute
+	// maxScheduleDelay is the longest legitimate persisted wait: the daily
+	// success interval plus its jitter.
+	maxScheduleDelay = 25 * time.Hour
+)
+
+// sanitizeScheduleTimes drops scheduling timestamps that cannot have been
+// written by a clock at or before now, so a corrected clock is not blocked
+// until the original, future-dated deadline passes.
+func sanitizeScheduleTimes(state *persistedClientState, now time.Time) {
+	if state.LastSuccessfulCheck.After(now.Add(scheduleClockTolerance)) {
+		state.LastSuccessfulCheck = time.Time{}
+	}
+	if state.NextAttempt.After(now.Add(maxScheduleDelay)) {
+		state.NextAttempt = time.Time{}
+	}
+}
+
 func (c *Client) CheckIfDue(ctx context.Context, current CurrentBuild) (*VerifiedRelease, bool, error) {
 	state, err := c.loadState()
 	if err != nil {
 		return nil, false, fmt.Errorf("load update rollback-protection state: %w", err)
 	}
 	now := c.cfg.Now()
+	sanitizeScheduleTimes(&state, now)
 	if !state.LastSuccessfulCheck.IsZero() && now.Sub(state.LastSuccessfulCheck) < 24*time.Hour {
 		return c.cachedReleaseForCurrent(state, current, now), false, nil
 	}
