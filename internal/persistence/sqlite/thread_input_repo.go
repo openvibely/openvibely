@@ -1575,6 +1575,9 @@ func (r *ThreadInputRepo) ClaimQueuedForChatExecution(ctx context.Context, input
 		if err := snapshotPromotedInputIdentity(ctx, tx, promoted, exec.ID); err != nil {
 			return err
 		}
+		if err := copyChannelOrigin(ctx, tx, "execution", exec.ID, "task", task.ID); err != nil {
+			return err
+		}
 
 		res, err := tx.ExecContext(ctx, `
 				UPDATE thread_inputs
