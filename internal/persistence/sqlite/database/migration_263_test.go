@@ -78,3 +78,21 @@ func TestChannelUpgrade263SlackCredentials(t *testing.T) {
 		})
 	}
 }
+
+func TestChannelUpgrade264PreservesGrantRevision(t *testing.T) {
+	goose.SetBaseFS(migrations.FS)
+	require.NoError(t, goose.SetDialect("sqlite3"))
+	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "assignment.db"))
+	require.NoError(t, goose.UpTo(db, ".", 263))
+	_, err := db.Exec(`INSERT INTO channel_connections(id,provider,owner_kind,owner_id,scope,account,display_name,credential_ref,enabled)
+		VALUES('bot','x','organization','default','app','42','Bot','fixture',1);
+		INSERT INTO channel_assignments(project_id,connection_id,provider,revision) VALUES('default','bot','x',7)`)
+	require.NoError(t, err)
+	for range 2 {
+		require.NoError(t, goose.UpTo(db, ".", 264))
+		var grant int
+		require.NoError(t, db.QueryRow(`SELECT grant_revision FROM channel_assignments WHERE connection_id='bot'`).Scan(&grant))
+		require.Equal(t, 7, grant)
+		require.NoError(t, goose.DownTo(db, ".", 263))
+	}
+}
