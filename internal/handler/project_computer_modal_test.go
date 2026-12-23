@@ -10,7 +10,8 @@ import (
 )
 
 func TestProjectModalComputerPreference(t *testing.T) {
-	tc := NewStoreTestContext(t)
+	tc, app := organizationTestApp(t, false)
+	tc.echo = app
 	tc.handler.computerSvc = service.NewProjectComputerService(tc.handler.projectRepo, liveComputerFixture{})
 	form := url.Values{"name": {"Computer project"}, "repo_source": {"local"}, "repo_path": {""}, "computer_setting_present": {"1"}}
 	rec := tc.HTTP().Post("/projects").WithForm(form).Execute()

@@ -30,11 +30,11 @@ func (r *OrganizationRepo) Organization(ctx context.Context) (*models.Organizati
 	return o, err
 }
 
-const orgUserSelect = `SELECT u.id,COALESCE(m.org_id,''),u.username,u.display_name,COALESCE(m.role,''),u.password_hash,u.disabled FROM users u LEFT JOIN org_memberships m ON m.user_id=u.id AND m.org_id='default' `
+const orgUserSelect = `SELECT u.id,COALESCE(m.org_id,''),u.username,u.display_name,COALESCE(m.role,''),u.password_hash,u.disabled,u.is_server_admin FROM users u LEFT JOIN org_memberships m ON m.user_id=u.id AND m.org_id='default' `
 
 func scanOrgUser(row interface{ Scan(...any) error }) (*models.OrgUser, error) {
 	u := &models.OrgUser{}
-	err := row.Scan(&u.UserID, &u.OrgID, &u.Username, &u.DisplayName, &u.Role, &u.PasswordHash, &u.Disabled)
+	err := row.Scan(&u.UserID, &u.OrgID, &u.Username, &u.DisplayName, &u.Role, &u.PasswordHash, &u.Disabled, &u.IsServerAdmin)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -114,6 +114,9 @@ func (r *OrganizationRepo) ChangeMember(ctx context.Context, actor, id, role str
 			}
 		}
 		if remove {
+			if err := protectLastServerAdmin(ctx, tx, id); err != nil {
+				return err
+			}
 			_, err = tx.ExecContext(ctx, `DELETE FROM org_memberships WHERE org_id='default' AND user_id=?`, id)
 		} else {
 			_, err = tx.ExecContext(ctx, `UPDATE org_memberships SET role=? WHERE org_id='default' AND user_id=?`, role, id)
@@ -265,7 +268,7 @@ func (r *OrganizationRepo) CreateSession(ctx context.Context, hash, id string, e
 func (r *OrganizationRepo) SessionUser(ctx context.Context, hash string, now int64) (*models.OrgUser, error) {
 	query := strings.Replace(orgUserSelect, "SELECT ", "SELECT s.expires_at,", 1) + `JOIN user_sessions s ON s.user_id=u.id WHERE s.token_hash=? AND s.expires_at>? AND u.disabled=0 AND m.org_id='default'`
 	u := &models.OrgUser{}
-	err := r.db.QueryRowContext(ctx, query, hash, now).Scan(&u.SessionExpiresAt, &u.UserID, &u.OrgID, &u.Username, &u.DisplayName, &u.Role, &u.PasswordHash, &u.Disabled)
+	err := r.db.QueryRowContext(ctx, query, hash, now).Scan(&u.SessionExpiresAt, &u.UserID, &u.OrgID, &u.Username, &u.DisplayName, &u.Role, &u.PasswordHash, &u.Disabled, &u.IsServerAdmin)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

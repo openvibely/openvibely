@@ -19,6 +19,7 @@ func TestGlobalRuntimeToolsRequireCurrentOrgAdmin(t *testing.T) {
 	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
 	org := service.NewOrganizationService(tc.stores.Organizations, "secret")
 	h.SetOrganizationService(org)
+	require.NoError(t, org.Bootstrap(ctx, "alice", "alice-password-long", true))
 	token, err := org.Invite(ctx, models.BootstrapUserID, "member")
 	require.NoError(t, err)
 	user, err := org.Accept(ctx, token, "global-tools-user", "long-password-value", "")
@@ -41,12 +42,16 @@ func TestGlobalRuntimeToolsRequireCurrentOrgAdmin(t *testing.T) {
 	}
 	require.Zero(t, calls)
 	require.NoError(t, tc.stores.Organizations.ChangeMember(ctx, models.BootstrapUserID, user.UserID, "admin", false))
+	_, err = handlers["view_system_update"](userCtx, json.RawMessage(`{}`))
+	require.ErrorIs(t, err, authz.ErrDenied)
+	require.NoError(t, org.Store.SetServerAdmin(ctx, models.BootstrapUserID, user.UserID, true))
 	for _, name := range names {
 		_, err := handlers[name](userCtx, json.RawMessage(`{}`))
 		require.NoError(t, err, name)
 	}
 	require.Equal(t, len(names), calls)
 	require.NoError(t, tc.stores.Organizations.ChangeMember(ctx, models.BootstrapUserID, user.UserID, "member", false))
+	require.NoError(t, org.Store.SetServerAdmin(ctx, models.BootstrapUserID, user.UserID, false))
 	for _, name := range names {
 		_, err := handlers[name](userCtx, json.RawMessage(`{}`))
 		require.ErrorIs(t, err, authz.ErrDenied, name)

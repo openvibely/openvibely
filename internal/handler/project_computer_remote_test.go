@@ -54,7 +54,7 @@ func TestRemoteProjectComputerRunsOnRemote(t *testing.T) {
 	remoteProject := remoteid.ID(server, project.ID)
 
 	rec = httptest.NewRecorder()
-	e.ServeHTTP(rec, serversRequest(http.MethodGet, "/projects/"+remoteProject+"/edit", nil))
+	e.ServeHTTP(rec, serversRequest(http.MethodGet, "/projects/"+remoteProject+"/edit", nil).WithContext(models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, IsServerAdmin: true})))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Regexp(t, `name="computer_enabled"[^>]*checked`, rec.Body.String())
 
