@@ -12,7 +12,7 @@ import (
 //go:embed anthropic_system_prompt.md
 var AnthropicAgentSystemPrompt string
 
-//go:embed *.md
+//go:embed anthropic_system_prompt.md anthropic/*.md
 var anthropicPrompts embed.FS
 
 var anthropicSnapshots profileCache
@@ -26,9 +26,6 @@ func anthropicSnapshot(model string) string {
 		data, err := anthropicPrompts.ReadFile(string(profile))
 		if err != nil {
 			panic(err)
-		}
-		if profile == models.PromptProfileClaudeOpus56 {
-			return AnthropicAgentSystemPrompt + "\n" + string(data)
 		}
 		return string(data)
 	})
