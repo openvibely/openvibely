@@ -409,3 +409,52 @@ func TestChannelFollowupKeepsCallerOrigin(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, caller, got)
 }
+
+func TestChannelSharedDestinationUsesOriginatingAccount(t *testing.T) {
+	ctx, env, _, _, _, _, _, project, router, _, _, _, _ := setupChannelMessageRouterTest(t)
+	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	store := env.ChannelConnections
+	manager := channel.NewManager(2, store)
+	defer manager.Shutdown(ctx)
+	started := map[string]chan channel.Generation{"sales": make(chan channel.Generation, 1), "support": make(chan channel.Generation, 1)}
+	writes := make(chan channel.Action, 8)
+	manager.Register("slack", func(_ context.Context, c channel.Connection) (channel.Runtime, error) {
+		return &channelFixture{c, started[c.ID], writes}, nil
+	})
+	router.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
+	router.ConfigureConnections(store, manager, func(context.Context, channel.Action) error { return nil })
+	var targets []models.ChannelTarget
+	for id := range started {
+		c := channel.Connection{ID: id, Provider: "slack", Scope: "team", Account: id, OwnerKind: "organization", OwnerID: "default", Enabled: true, CredentialRef: "fixture"}
+		require.NoError(t, store.Save(ctx, c, 0))
+		require.NoError(t, store.Assign(ctx, project.ID, id, true, false, 0))
+		targets = append(targets, models.ChannelTarget{ID: id, ProjectID: project.ID, Platform: "slack", ConnectionID: id, TargetKind: "channel", TargetID: "C123", Name: id})
+	}
+	require.NoError(t, env.ChannelTargets.ReplaceProjectTargets(ctx, project.ID, targets))
+	require.NoError(t, router.ReloadConnections(ctx))
+	req := SendMessageRequest{Target: "slack:C123", Message: "fixture"}
+	require.False(t, router.Send(ctx, project.ID, req).OK)
+	for id, ready := range started {
+		var g channel.Generation
+		select {
+		case g = <-ready:
+		case <-time.After(5 * time.Second):
+			t.Fatal("fixture startup timed out")
+		}
+		o, err := store.Inbound(ctx, id, "C123", "")
+		require.NoError(t, err)
+		o.Sender, o.Principal = "sender", models.BootstrapUserID
+		taskID := "task-" + id
+		accepted, err := store.Accept(ctx, channel.Event{Origin: o, Lease: g.Lease, Kind: "message", ID: "event", WorkKind: "task"}, func(persistence.Tx) (string, error) { return taskID, nil })
+		require.NoError(t, err)
+		require.True(t, accepted)
+		result := router.ForWork(taskID).Send(ctx, project.ID, req)
+		require.True(t, result.OK, result.Error)
+		require.Equal(t, id, result.MessageID)
+		require.Len(t, writes, 1)
+		require.Equal(t, id, (<-writes).Origin.ConnectionID)
+	}
+	req.ConnectionID = "support"
+	require.False(t, router.ForWork("task-sales").Send(ctx, project.ID, req).OK)
+	require.Empty(t, writes)
+}
