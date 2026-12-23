@@ -1062,6 +1062,9 @@ func (r *TaskRepo) createWithID(ctx context.Context, exec sqlExecutor, t *models
 		if err != nil {
 			return err
 		}
+		if err := notifyTaskMentions(ctx, exec, t.ID, "task:"+t.ID, t.Prompt); err != nil {
+			return err
+		}
 		if err := saveTelegramTaskProvenance(ctx, exec, t.ID); err != nil {
 			return err
 		}

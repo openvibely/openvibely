@@ -30,7 +30,12 @@ func saveInputAuthor(ctx context.Context, db sqlExecutor, input *models.ThreadIn
 	if p, ok := models.PrincipalFromContext(ctx); ok {
 		input.AuthorUserID, input.AuthorName = p.UserID, messageAuthorName(ctx, db, p)
 		_, err := db.ExecContext(ctx, `UPDATE thread_inputs SET author_user_id=?, author_name=? WHERE id=?`, input.AuthorUserID, input.AuthorName, input.ID)
-		return err
+		if err != nil {
+			return err
+		}
+		if input.Source != models.TaskOriginSystemAgent {
+			return notifyTaskMentions(ctx, db, input.TaskID, "input:"+input.ID, input.Content)
+		}
 	}
 	return nil
 }
