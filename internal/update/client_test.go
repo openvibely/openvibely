@@ -317,6 +317,126 @@ func TestCheckIfDueRetriesAfterReleaseVerificationFailureWithoutSuccessThrottle(
 	}
 }
 
+func TestCheckIfDueRecoversFromFutureScheduleTimestamps(t *testing.T) {
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unsetEnvForTest(t, installIDOptOutEnvForTest)
+	corrected := time.Unix(1704067200, 0).UTC() // January 1 noon UTC
+	ahead := corrected.Add(30 * 24 * time.Hour)
+	metadata := ReleaseMetadata{
+		SchemaVersion:         1,
+		Version:               "0.6.0",
+		Commit:                "def",
+		Channel:               "stable",
+		PublishedAt:           corrected.Add(-time.Hour),
+		ExpiresAt:             corrected.Add(24 * time.Hour),
+		ReleaseNotesURL:       "https://openvibely.ai/releases/0.6.0",
+		MinimumUpdaterVersion: "0.1.0",
+		Targets: []Target{{
+			ID:       "binary-linux-amd64",
+			Kind:     "executable",
+			OS:       "linux",
+			Arch:     "amd64",
+			URL:      "https://downloads.openvibely.ai/openvibely",
+			Filename: "openvibely",
+			Filetype: "binary",
+			Size:     3,
+			SHA256:   hex.EncodeToString(make([]byte, 32)),
+		}},
+	}
+	current := CurrentBuild{Build: buildinfo.Build{Version: "0.5.0", Commit: "abc", OS: "linux", Arch: "amd64"}, Distribution: buildinfo.DistributionBinary}
+	requests, failures := 0, 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		if requests <= failures {
+			w.Header().Set("Retry-After", "121") // Keep the failure a single HTTP attempt.
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		if err := json.NewEncoder(w).Encode(signedCheckResponse(t, private, metadata)); err != nil {
+			t.Fatal(err)
+		}
+	}))
+	defer srv.Close()
+	statePath := filepath.Join(t.TempDir(), "update-state.json")
+	// newClient simulates a process started at the given time with the shared state path.
+	newClient := func(now time.Time) *Client {
+		return NewClient(ClientConfig{ServiceURL: srv.URL, Channel: "stable", StatePath: statePath, HTTPClient: srv.Client(), PublicKeys: map[string]ed25519.PublicKey{"release": public}, Now: func() time.Time { return now }, Random: func(time.Duration) time.Duration { return 0 }})
+	}
+
+	t.Run("valid offer after correction survives restart", func(t *testing.T) {
+		requests, failures = 0, 0
+		if err := newClient(corrected).saveState(persistedClientState{LastSuccessfulCheck: ahead, NextAttempt: ahead.Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+		release, checked, err := newClient(corrected).CheckIfDue(context.Background(), current)
+		if err != nil || !checked || requests != 1 || release == nil || release.Metadata.Version != "0.6.0" {
+			t.Fatalf("clock-corrected state suppressed the update check: release=%#v checked=%v err=%v requests=%d", release, checked, err, requests)
+		}
+		state, err := newClient(corrected).loadState()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !state.LastSuccessfulCheck.Equal(corrected) || !state.NextAttempt.Equal(corrected.Add(24*time.Hour)) {
+			t.Fatalf("persisted timing after correction: last=%v next=%v", state.LastSuccessfulCheck, state.NextAttempt)
+		}
+		// After a restart within the daily window the success throttle applies and no request is sent.
+		if release, checked, err := newClient(corrected.Add(time.Hour)).CheckIfDue(context.Background(), current); err != nil || checked || release == nil || requests != 1 {
+			t.Fatalf("restart inside daily window: release=%#v checked=%v err=%v requests=%d", release, checked, err, requests)
+		}
+	})
+
+	t.Run("failed first request after correction retries with backoff", func(t *testing.T) {
+		requests, failures = 0, 1
+		if err := newClient(corrected).saveState(persistedClientState{LastSuccessfulCheck: ahead, NextAttempt: ahead.Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+		if release, checked, err := newClient(corrected).CheckIfDue(context.Background(), current); err == nil || !checked || release != nil {
+			t.Fatalf("first failed request: release=%#v checked=%v err=%v", release, checked, err)
+		}
+		state, err := newClient(corrected).loadState()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !state.LastSuccessfulCheck.IsZero() || state.Failures != 1 || !state.NextAttempt.Equal(corrected.Add(time.Minute)) {
+			t.Fatalf("failure after correction persisted last=%v failures=%d next=%v", state.LastSuccessfulCheck, state.Failures, state.NextAttempt)
+		}
+		// A restart before the one-minute retry must not send a request.
+		if _, checked, err := newClient(corrected.Add(30*time.Second)).CheckIfDue(context.Background(), current); checked || err != nil || requests != 1 {
+			t.Fatalf("before retry: checked=%v err=%v requests=%d", checked, err, requests)
+		}
+		// Fail the recovery retry too: the next backoff is two minutes from the retry time.
+		failures = 2
+		if _, checked, err := newClient(corrected.Add(time.Minute)).CheckIfDue(context.Background(), current); !checked || err == nil || requests != 2 {
+			t.Fatalf("failed recovery retry: checked=%v err=%v requests=%d", checked, err, requests)
+		}
+		state, err = newClient(corrected).loadState()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if state.Failures != 2 || !state.NextAttempt.Equal(corrected.Add(3*time.Minute)) {
+			t.Fatalf("second failure next=%v failures=%d", state.NextAttempt, state.Failures)
+		}
+		// A successful retry after restart returns the fresh offer.
+		release, checked, err := newClient(corrected.Add(3*time.Minute)).CheckIfDue(context.Background(), current)
+		if err != nil || !checked || release == nil || release.Metadata.Version != "0.6.0" || requests != 3 {
+			t.Fatalf("recovered retry: release=%#v checked=%v err=%v requests=%d", release, checked, err, requests)
+		}
+	})
+
+	t.Run("legitimate three-failure cooldown still skips network", func(t *testing.T) {
+		requests, failures = 0, 0
+		if err := newClient(corrected).saveState(persistedClientState{Failures: 3, NextAttempt: corrected.Add(24 * time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+		if _, checked, err := newClient(corrected).CheckIfDue(context.Background(), current); checked || err != nil || requests != 0 {
+			t.Fatalf("cooldown bypassed: checked=%v err=%v requests=%d", checked, err, requests)
+		}
+	})
+}
+
 func TestClientPausesForDayAfterThreeFailures(t *testing.T) {
 	for _, status := range []int{http.StatusBadRequest, http.StatusServiceUnavailable} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
