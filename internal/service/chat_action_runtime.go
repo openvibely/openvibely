@@ -1594,7 +1594,14 @@ func ExecuteUpdateProjectSettingsRuntime(ctx context.Context, opts UpdateProject
 	shouldDispatch := modelChanged || projectLimitIncrease
 
 	if len(updatedFields) > 0 {
-		if err := opts.ProjectSvc.Update(ctx, &updated); err != nil {
+		save := opts.ProjectSvc.UpdateSettings
+		if workerChanged {
+			save = opts.ProjectSvc.Update
+			if len(updatedFields) == 1 {
+				save = opts.ProjectSvc.UpdateWorkerLimit
+			}
+		}
+		if err := save(ctx, &updated); err != nil {
 			return fail(err.Error())
 		}
 		project = &updated
@@ -1827,7 +1834,7 @@ func ExecuteCreateGitHubProjectRuntime(ctx context.Context, input json.RawMessag
 	}
 	p.RepoPath = clonedPath
 	p.RepoURL = normalizedURL
-	if err := opts.ProjectSvc.Update(ctx, p); err != nil {
+	if err := opts.ProjectSvc.UpdateSettings(ctx, p); err != nil {
 		_ = opts.ProjectSvc.Delete(ctx, p.ID)
 		return fail("failed to save cloned repository settings")
 	}

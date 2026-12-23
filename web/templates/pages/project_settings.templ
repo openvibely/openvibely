@@ -411,7 +411,11 @@ templ EditProjectDialog(project *models.Project, agents []models.LLMConfig, loca
             m.saveProjectSettings = async function() {
                 if (modalSaving) return;
                 var settings = new URLSearchParams(new FormData(editForm));
-                var settingsChanged = settings.toString() !== savedSettings;
+                var currentSettings = settings.toString();
+                var settingsChanged = currentSettings !== savedSettings;
+                if (settings.get('max_workers') === new URLSearchParams(savedSettings).get('max_workers')) {
+                    settings.delete('max_workers');
+                }
                 if (settingsChanged && !editForm.checkValidity()) {
                     window.selectProjectSettingsTab(m.querySelector('[data-project-tab="general"]'));
                     editForm.reportValidity();
@@ -441,7 +445,7 @@ templ EditProjectDialog(project *models.Project, agents []models.LLMConfig, loca
                     if (settingsChanged) {
                         var response = await fetch(editForm.getAttribute('hx-put'), {method:'PUT',headers:{'HX-Request':'true'},body:settings});
                         if (!await accepted(response, true)) return;
-                        savedSettings = settings.toString();
+                        savedSettings = currentSettings;
                         savedGeneralThisTime = true;
                         settingsNeedRefresh = true;
                     }

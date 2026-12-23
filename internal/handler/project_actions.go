@@ -185,7 +185,11 @@ var actUpdateProject = defineAction("project.update", func(h *Handler, ctx conte
 			return projectUpdateResult{}, statusErr(http.StatusBadRequest, err.Error())
 		}
 	}
-	if err := h.projectSvc.Update(ctx, p); err != nil {
+	save := h.projectSvc.UpdateSettings
+	if limitSubmitted {
+		save = h.projectSvc.Update
+	}
+	if err := save(ctx, p); err != nil {
 		applog.Infof("[handler] UpdateProject error: %v", err)
 		return projectUpdateResult{Code: http.StatusBadRequest, Message: err.Error()}, nil
 	}
@@ -271,7 +275,7 @@ var actProjectWorkerLimit = defineAction("project.worker_limit", func(h *Handler
 		project.MaxWorkers = &maxWorkers
 	}
 
-	if err := h.projectSvc.Update(ctx, project); err != nil {
+	if err := h.projectSvc.UpdateWorkerLimit(ctx, project); err != nil {
 		applog.Infof("[handler] UpdateProjectWorkerLimit error updating project: %v", err)
 		return workerLimitResult{}, err
 	}

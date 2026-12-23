@@ -358,7 +358,7 @@ func (h *Handler) CreateProject(c echo.Context) error {
 		}
 		p.RepoPath = clonedPath
 		p.RepoURL = normalizedURL
-		if err := h.projectSvc.Update(c.Request().Context(), p); err != nil {
+		if err := h.projectSvc.UpdateSettings(c.Request().Context(), p); err != nil {
 			_ = h.projectSvc.Delete(c.Request().Context(), p.ID)
 			return h.projectErrorResponse(c, http.StatusInternalServerError, "failed to save cloned repository settings")
 		}
@@ -387,7 +387,7 @@ func (h *Handler) CreateProject(c echo.Context) error {
 			}
 			applog.Infof("[handler] CreateProject created directory: %s", dirPath)
 			p.RepoPath = dirPath
-			if err := h.projectSvc.Update(c.Request().Context(), p); err != nil {
+			if err := h.projectSvc.UpdateSettings(c.Request().Context(), p); err != nil {
 				_ = h.projectSvc.Delete(c.Request().Context(), p.ID)
 				return h.projectErrorResponse(c, http.StatusInternalServerError, "failed to update repository path")
 			}
