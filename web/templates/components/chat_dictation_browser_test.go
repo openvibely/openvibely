@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	templateui "github.com/openvibely/openvibely/web/templates"
 )
 
 func TestBrowserFunctional_ComposerDictationErrors(t *testing.T) {
@@ -15,7 +17,11 @@ func TestBrowserFunctional_ComposerDictationErrors(t *testing.T) {
 	if err := ChatInputForm(ChatInputFormConfig{FormID: "chat-form", InputID: "message-input", PostEndpoint: "/chat/send", TargetID: "chat-messages"}).Render(context.Background(), &form); err != nil {
 		t.Fatal(err)
 	}
-	fixture := `<!doctype html><body data-test-result="pending"><div id="browser-result"></div><div id="chat-messages"></div>
+	var tooltips bytes.Buffer
+	if err := templateui.Tooltips().Render(context.Background(), &tooltips); err != nil {
+		t.Fatal(err)
+	}
+	fixture := `<!doctype html><style>.hidden {display:none}</style><body data-test-result="pending"><div id="browser-result"></div><div id="chat-messages"></div>
 <script>
 let current, failStart = false, errors = [];
 window.alert = () => errors.push('unexpected alert');
@@ -28,7 +34,7 @@ window.SpeechRecognition = location.search ? undefined : class {
  start() { if (failStart) throw new Error('failed'); }
  stop() {}
 };
-</script><div data-task-pane-slot>` + form.String() + `</div><script>
+</script><div data-task-pane-slot>` + form.String() + `</div>` + tooltips.String() + `<script>
 window.addEventListener('load', async () => {
  try {
   const mic = document.querySelector('.stt-btn');
@@ -78,11 +84,19 @@ window.addEventListener('load', async () => {
    mic.click();
    const early = calls.at(-1).id;
    emit(early, 'partial', 'hello');
-   if (mic.title !== 'Auto-send in 2s...') throw Error('initial countdown: ' + mic.title);
-   await wait(1000);
+   const tip = document.getElementById('ov-shared-tooltip');
+   function checkCountdown(seconds) {
+    if (tip.hidden || !tip.getClientRects().length || tip.textContent !== 'Auto-send in ' + seconds + 's...') {
+     throw Error('expected visible countdown ' + seconds + ', got ' + tip.textContent);
+    }
+   }
+   mic.dispatchEvent(new PointerEvent('pointerover', {bubbles:true}));
+   await wait(600);
+   checkCountdown(2);
+   await wait(400);
    emit(early, 'final', 'hello world');
    await wait(700);
-   if (mic.title !== 'Auto-send in 1s...') throw Error('remaining countdown: ' + mic.title);
+   checkCountdown(1);
    if (submits) throw Error('sent before silence deadline');
    await wait(500);
    if (submits !== 1 || input.value !== 'hello world') throw Error('missed original deadline');
