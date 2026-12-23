@@ -457,7 +457,7 @@ templ searchableSelectorScript() {
             listen(document, 'pointermove', function(event) {
                 var root = rootFor(event.target); if (!root) return;
                 var option = event.target.closest('[data-searchable-selector-option]');
-                if (option || event.target.closest('[data-searchable-selector-dialog]')) highlight(root, option);
+                if (option || (!root.mentionAnchor && event.target.closest('[data-searchable-selector-dialog]'))) highlight(root, option);
                 // Keep return-focus suppression until focus leaves the trigger.
                 // Pointer hover must not restore a keyboard outline.
             });
@@ -493,7 +493,7 @@ templ searchableSelectorScript() {
 			listen(window, 'resize', function() { document.querySelectorAll('[data-searchable-selector]').forEach(position); });
 			listen(document, 'scroll', function(event) { if (rootFor(event.target) && event.target.closest('[data-searchable-selector-dialog]')) return; document.querySelectorAll('[data-searchable-selector]').forEach(position); }, true);
 			listen(window, 'popstate', function() { document.querySelectorAll('[data-searchable-selector-dialog][open]').forEach(function(dialog) { close(rootFor(dialog), false); }); });
-			window.openVibelySearchableSelector = { sync: syncLocal, filter: applyLocalFilter, position: position, close: close };
+			window.openVibelySearchableSelector = { sync: syncLocal, filter: applyLocalFilter, position: position, highlight: highlight, close: close };
 		})();
 	</script>
 	}
