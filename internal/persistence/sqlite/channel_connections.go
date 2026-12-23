@@ -72,6 +72,31 @@ func (s *ChannelStore) Desired(ctx context.Context) ([]channel.Connection, error
 	return all, rows.Err()
 }
 
+// Assignment also returns inactive rows so an owner can restore access safely.
+func (s *ChannelStore) Assignment(ctx context.Context, project, id string) (channel.Assignment, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return channel.Assignment{}, err
+	}
+	defer tx.Rollback()
+	var a channel.Assignment
+	var kind, owner string
+	err = tx.QueryRowContext(ctx, `SELECT a.active, a.is_default, a.revision, c.owner_kind, c.owner_id
+		FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
+		WHERE a.project_id=? AND a.connection_id=? AND c.legacy=0`, project, id).
+		Scan(&a.Active, &a.Default, &a.Revision, &kind, &owner)
+	if err == sql.ErrNoRows {
+		return channel.Assignment{}, channel.ErrUnavailable
+	}
+	if err != nil {
+		return channel.Assignment{}, err
+	}
+	if err := authorizeChannelOwner(ctx, tx, kind, owner, project); err != nil {
+		return channel.Assignment{}, err
+	}
+	return a, nil
+}
+
 // Tombstones prevent falling back to a singleton after the last revocation.
 func (s *ChannelStore) Assign(ctx context.Context, project, id string, active, def bool, expected int64) error {
 	return withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
