@@ -62,3 +62,17 @@ func TestAnthropicChatSystemPrompt(t *testing.T) {
 		}
 	}
 }
+
+func TestOpus56PromptGuidance(t *testing.T) {
+	const guidance = "accelerator kernel optimization"
+	for _, model := range []string{"claude-opus-5-6", "claude-opus-5-5", "claude-opus-5-6"} {
+		for _, got := range []string{
+			BuildAnthropicAgentSystemPrompt(model, ""),
+			BuildAnthropicChatSystemPrompt(model, true, models.ChatModeOrchestrate, "", false),
+		} {
+			if !strings.Contains(got, AnthropicAgentSystemPrompt) || strings.Contains(got, guidance) != (model == "claude-opus-5-6") {
+				t.Errorf("incorrect shared prompt or model guidance for %s", model)
+			}
+		}
+	}
+}
