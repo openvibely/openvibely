@@ -2553,7 +2553,6 @@
 					console.log('[STT] Silence detected, starting timer...');
 
 					// Start countdown visual feedback
-					countdownSeconds = Math.ceil(silenceThreshold / 1000);
 					startCountdown();
 
 					silenceTimer = setTimeout(function() {
@@ -2571,7 +2570,7 @@
 
 				function startCountdown() {
 					clearCountdown();
-
+					countdownSeconds = Math.ceil(silenceThreshold / 1000);
 					updateCountdownDisplay();
 
 					countdownInterval = setInterval(function() {
