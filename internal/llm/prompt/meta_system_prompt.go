@@ -27,6 +27,8 @@ func compatibleBasePrompt(model string, autonomous bool, tools ...string) string
 		return MetaAgentSystemPrompt
 	case strings.HasPrefix(name, "gpt-"):
 		return CodexSystemPrompt(name)
+	case name == "claude-opus-5.6":
+		return anthropicSnapshot("claude-opus-5-6")
 	case strings.HasPrefix(name, "claude-"):
 		return anthropicSnapshot(name)
 	case strings.HasPrefix(name, "gemini-"):
