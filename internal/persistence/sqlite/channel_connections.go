@@ -85,7 +85,12 @@ func (s *ChannelStore) Assign(ctx context.Context, project, id string, active, d
 		if expected == 0 {
 			return channelChange(q.ExecContext(ctx, `INSERT INTO channel_assignments(project_id,connection_id,provider,active,is_default) SELECT ?,id,provider,?,? FROM channel_connections WHERE id=? AND legacy=0`, project, active, def, id))
 		}
-		return channelChange(q.ExecContext(ctx, `UPDATE channel_assignments SET active=?,is_default=?,revision=revision+1 WHERE project_id=? AND connection_id=? AND revision=? AND connection_id IN (SELECT id FROM channel_connections WHERE legacy=0)`, active, def, project, id, expected))
+		// Fence stale edits on every save, but only invalidate work when access changes.
+		return channelChange(q.ExecContext(ctx, `UPDATE channel_assignments
+			SET active=?1, is_default=?2, revision=revision+1,
+			    grant_revision=CASE WHEN active<>?1 THEN revision+1 ELSE grant_revision END
+			WHERE project_id=?3 AND connection_id=?4 AND revision=?5
+			AND connection_id IN (SELECT id FROM channel_connections WHERE legacy=0)`, active, def, project, id, expected))
 	})
 }
 
@@ -114,7 +119,7 @@ func resolveChannel(ctx context.Context, q sqlExecutor, project, provider, id st
 	var count int
 	// Keep disabled and revoked rows in the result so an empty eligible set
 	// cannot fall through to the legacy sender.
-	err := q.QueryRowContext(ctx, `SELECT c.id,c.account,c.scope,c.revision,a.revision,c.enabled,a.active,a.is_default,
+	err := q.QueryRowContext(ctx, `SELECT c.id,c.account,c.scope,c.revision,a.grant_revision,c.enabled,a.active,a.is_default,
 		count(*) FILTER (WHERE a.active=1 AND c.enabled=1) OVER ()
 		FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
 		WHERE a.project_id=? AND a.provider=? AND c.legacy=0 AND (?='' OR c.id=?)
