@@ -692,7 +692,8 @@ Delivered: explicit project grants and the Sharing tab; personal all-projects ch
 - Org-wide audit view for org admins/owners, combining existing audit records across projects. Deferred from Phase 2; audit recording and project-level audit access are already implemented.
 
 ### Phase 4: Collaboration
-- Per-user alert read state, `@mentions`, and notification subscriptions on the existing WebSocket. Derive the user ID from the authenticated principal; clients cannot subscribe as another user.
+- Implemented: **Notify me** in the task breadcrumb menu, stored per authenticated user/task (off by default). Subscribers receive in-app alerts for completed/failed executions and requests for input, including skill-installation approval questions. `@username` in accepted task prompts and follow-up/queued/steering messages notifies that project member even without a subscription; code spans/fenced examples and email addresses are excluded. This does not add mention autocomplete or external email/push delivery.
+- Implemented: per-user alert read receipts and recipient-filtered lists/counts/details, including remote servers. Live sidebar badges refresh through the existing WebSocket. Membership and disabled-account checks apply at delivery and read time. Shared automation approval/decision workflows remain shared; read state is personal. Migration 263 preserves historical read state for existing users.
 - `tasks.version` optimistic concurrency: a second concurrent save is rejected instead of overwriting. `actor_user_id` on live events.
 - Milestone: reading an alert affects only that user; mentions notify the intended user; concurrent task edits cannot silently overwrite each other.
 - Separate named/private/shared Chat-page conversations and participant controls are deferred below. Existing project chats, personal all-projects chats, and task threads stay unchanged.

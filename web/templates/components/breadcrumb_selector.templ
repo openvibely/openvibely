@@ -128,3 +128,8 @@ func breadcrumbSelectorSectionLabel(item models.BreadcrumbSelectorItem, searchAc
 	}
 	return "Recent"
 }
+
+templ SubscribedTaskBreadcrumb(currentID string, subscribed bool, items []models.BreadcrumbSelectorItem, hasMore bool, searchActive bool, projectID string) {
+ @TaskSubscription(currentID,subscribed)
+ @BreadcrumbSelectorResults("Task",currentID,items,hasMore,searchActive,projectID)
+}

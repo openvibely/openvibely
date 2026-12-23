@@ -1131,7 +1131,7 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 		// Repository tabs can cover multiple copies while Chat belongs to one
 		// concrete project. Receive those copies' events and filter below, just
 		// as for task events, instead of subscribing to the synthetic tab ID.
-		if hubInputs || models.IsSharedProjectID(cmd.ProjectID) {
+		if hubInputs || models.IsSharedProjectID(cmd.ProjectID) || (cmd.AlertBadge && cmd.ProjectID == models.AllProjectsID) {
 			chats, err = h.chatBroadcaster.Subscribe()
 		} else {
 			chats, err = h.chatBroadcaster.SubscribeProject(cmd.ProjectID)
@@ -1279,7 +1279,7 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 				continue
 			}
 			if ev.RemoteUserID == "" || ev.RemoteUserID == principalUserID(ctx) {
-				if ev.Type == events.AlertCreated {
+				if ev.Type == events.AlertCreated || strings.HasPrefix(string(ev.Type), "task_") {
 					cmd.signalBadge()
 				}
 				if cmd.updates != nil && ev.TaskID != "" && ev.Type != events.TaskFilesChanged && strings.HasPrefix(string(ev.Type), "task_") {
@@ -1313,6 +1313,13 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 			if cmd.LocalOnly && ev.RemoteUserID != "" {
 				continue
 			}
+			// All-project badge subscriptions need invalidation, not other projects' chat frames.
+			if cmd.AlertBadge && !cmd.LocalOnly && cmd.ProjectID == models.AllProjectsID && ev.ProjectID != models.AllProjectsID {
+				if ev.Type == events.ChatUserInputRequested || ev.ChangesExecutions() {
+					cmd.signalBadge()
+				}
+				continue
+			}
 			if hubInputs && ev.ProjectID != models.AllProjectsID && ev.Type != events.ChatUserInputRequested && ev.Type != events.ChatUserInputResolved {
 				// Let peers discover project chats without forwarding their transcript.
 				if ev.ChangesExecutions() && !send(liveFrame{Event: "execution_change", Data: events.ChatEvent{ProjectID: ev.ProjectID}}) {
@@ -1322,6 +1329,9 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 			}
 			if models.IsSharedProjectID(cmd.ProjectID) && !members[ev.ProjectID] {
 				continue
+			}
+			if ev.Type == events.ChatUserInputRequested || ev.ChangesExecutions() {
+				cmd.signalBadge()
 			}
 			frame := liveFrame{Event: string(ev.Type), Data: ev}
 			if !cmd.LocalOnly && cmd.ProjectID == ev.ProjectID && !ev.IsTaskFollowup && ev.ExecID != "" && (ev.RemoteUserID == "" || ev.RemoteUserID == principalUserID(ctx)) {

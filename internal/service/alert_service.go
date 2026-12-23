@@ -79,14 +79,14 @@ func (s *AlertService) GetByIDAdmin(ctx context.Context, id string) (*models.Ale
 func (s *AlertService) CreateTaskFailedAlert(ctx context.Context, projectID, taskID, executionID, taskTitle, errMsg string) error {
 	a := &models.Alert{ProjectID: projectID, TaskID: &taskID, ExecutionID: &executionID, SourceTaskID: &taskID,
 		Type: models.AlertTaskFailed, Severity: models.SeverityError, Title: fmt.Sprintf("Task failed: %s", taskTitle),
-		Message: errMsg, Body: errMsg, Source: "task_execution"}
+		Message: errMsg, Body: errMsg, Source: "task_execution", IdempotencyKey: "task-event:failed:" + executionID}
 	return s.Create(ctx, a)
 }
 
 func (s *AlertService) CreateTaskNeedsFollowupAlert(ctx context.Context, projectID, taskID, executionID, taskTitle, reason string) error {
 	a := &models.Alert{ProjectID: projectID, TaskID: &taskID, ExecutionID: &executionID, SourceTaskID: &taskID,
 		Type: models.AlertTaskNeedsFollowup, Severity: models.SeverityWarning, Title: fmt.Sprintf("Follow-up needed: %s", taskTitle),
-		Message: reason, Body: reason, Source: "task_execution"}
+		Message: reason, Body: reason, Source: "task_execution", IdempotencyKey: "task-event:needs-followup:" + executionID}
 	return s.Create(ctx, a)
 }
 
@@ -409,4 +409,11 @@ func (s *AlertService) alertChangeOwners(ctx context.Context, projectID string, 
 		return []string{projectID}, nil
 	}
 	return s.alertRepo.ListOwnerProjectIDs(ctx, projectID, ids)
+}
+
+func (s *AlertService) TaskSubscribed(ctx context.Context, taskID string) (bool, error) {
+	return s.alertRepo.TaskSubscribed(ctx, taskID)
+}
+func (s *AlertService) SetTaskSubscribed(ctx context.Context, taskID string, subscribed bool) error {
+	return s.alertRepo.SetTaskSubscribed(ctx, taskID, subscribed)
 }
