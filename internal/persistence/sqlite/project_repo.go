@@ -257,6 +257,11 @@ func (r *ProjectRepo) Create(ctx context.Context, p *models.Project) error {
 		return err
 	}
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if principal, ok := models.PrincipalFromContext(ctx); ok && p.MaxWorkers != nil {
+			if err := requireProjectWorkerAdmin(ctx, tx, principal.UserID); err != nil {
+				return err
+			}
+		}
 		err := tx.QueryRowContext(ctx,
 			`INSERT INTO projects (id, name, description, repo_path, repo_url, default_agent_config_id, max_workers, skill_memory_permissions)
 			 VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, COALESCE(?, '{"read_skills":true,"write_skills":false,"read_memories":true,"write_memories":true}'))
@@ -332,6 +337,17 @@ func (r *ProjectRepo) UpdateWorkerLimit(ctx context.Context, id string, limit *i
 	})
 }
 
+func requireProjectWorkerAdmin(ctx context.Context, tx sqlExecutor, userID string) error {
+	var admin bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id=? AND disabled=0 AND is_server_admin=1)`, userID).Scan(&admin); err != nil {
+		return err
+	}
+	if !admin {
+		return persistence.ErrProjectDenied
+	}
+	return nil
+}
+
 func writeProjectWorkerLimit(ctx context.Context, tx sqlExecutor, id string, limit *int) error {
 	if err := models.ValidateProjectWorkerLimit(limit, 0); err != nil {
 		return err
@@ -345,12 +361,8 @@ func writeProjectWorkerLimit(ctx context.Context, tx sqlExecutor, id string, lim
 	}
 	principal, identified := models.PrincipalFromContext(ctx)
 	if identified {
-		var admin bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id=? AND disabled=0 AND is_server_admin=1)`, principal.UserID).Scan(&admin); err != nil {
+		if err := requireProjectWorkerAdmin(ctx, tx, principal.UserID); err != nil {
 			return err
-		}
-		if !admin {
-			return persistence.ErrProjectDenied
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE projects SET max_workers=?, updated_at=datetime('now') WHERE id=?`, limit, id); err != nil {

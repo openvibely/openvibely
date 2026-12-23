@@ -88,3 +88,29 @@ func TestViewSettingsGlobalWorkerLimitRequiresCurrentServerAdmin(t *testing.T) {
 	require.Contains(t, settings, "Configured models")
 	require.Contains(t, settings, "Per-project worker limits")
 }
+
+func TestWebChatCreateProjectWorkerLimitAuthModes(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	h, ctx := tc.handler, t.Context()
+	org := service.NewOrganizationService(tc.stores.Organizations, "secret")
+	require.NoError(t, org.Bootstrap(ctx, "", "", false))
+	h.SetOrganizationService(org)
+	clones := 0
+	h.SetGitHubService(&fakeGitHubService{cloneFn: func(ctx context.Context, id, url string) (string, string, error) {
+		clones++
+		return "/repos/" + id, url, nil
+	}})
+	run := h.chatActionExecutor(streamingResponseParams{ProjectID: "default"}, nil, models.ChatModeOrchestrate, chatcontrol.SurfaceWeb)
+	input := json.RawMessage(`{"name":"Limited","repo_url":"https://github.com/acme/widgets","max_workers":1}`)
+	h.SetAuthMode(auth.AuthModeHostedSSO)
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, IsServerAdmin: true})
+	out, _, _, err := run(owner, "create_project", input)
+	require.NoError(t, err)
+	require.Contains(t, out, "Server admin")
+	require.Zero(t, clones)
+	h.SetAuthMode(auth.AuthModeDisabled)
+	out, _, _, err = run(ctx, "create_project", input)
+	require.NoError(t, err)
+	require.Contains(t, out, `"ok":true`)
+	require.Equal(t, 1, clones)
+}
