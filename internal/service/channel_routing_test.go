@@ -476,3 +476,16 @@ func TestChannelSharedDestinationUsesOriginatingAccount(t *testing.T) {
 	require.False(t, router.ForWork("task-sales").Send(ctx, project.ID, req).OK)
 	require.Empty(t, writes)
 }
+
+func TestChannelDeliveryRetryDue(t *testing.T) {
+	now := time.Unix(100, 0)
+	result := channel.Result{SafeToRetry: true}
+	require.Equal(t, now.Add(time.Minute), deliveryRetryDue(now, result))
+	result.RetryAfter = 15 * time.Minute
+	require.Equal(t, now.Add(15*time.Minute), deliveryRetryDue(now, result))
+	result.RetryAfter = 5 * time.Second
+	require.Equal(t, now.Add(6*time.Second), deliveryRetryDue(now.Add(time.Millisecond), result))
+	result.MessageID = "partial"
+	require.Zero(t, deliveryRetryDue(now, result))
+	require.Zero(t, deliveryRetryDue(now, channel.Result{RetryAfter: time.Minute}))
+}
