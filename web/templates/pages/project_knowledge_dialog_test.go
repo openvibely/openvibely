@@ -245,6 +245,14 @@ func TestBrowserFunctional_ProjectSubmitProgress(t *testing.T) {
 					return
 				}
 				if r.URL.Path == "/submit" {
+					if tc.mode != "new" {
+						if err := r.ParseForm(); err != nil {
+							t.Error(err)
+						}
+						if r.PostForm.Has("max_workers") {
+							t.Error("unchanged worker limit included in project edit")
+						}
+					}
 					select {
 					case status := <-responses:
 						w.WriteHeader(status)
@@ -258,7 +266,8 @@ func TestBrowserFunctional_ProjectSubmitProgress(t *testing.T) {
 				}
 				dialog := NewProjectDialog(nil, true, 4)
 				if tc.mode != "new" {
-					project := &models.Project{ID: "test", Name: "Test", RepoPath: "/tmp/project"}
+					limit := 2
+					project := &models.Project{ID: "test", Name: "Test", RepoPath: "/tmp/project", MaxWorkers: &limit}
 					if tc.mode == "edit-remote" {
 						project.RepoURL = "https://github.com/acme/new"
 					}

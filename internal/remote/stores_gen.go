@@ -570,6 +570,8 @@ var paramNames = map[string]map[string][]string{
 		"ListSelectorOptions":        {},
 		"ListWorkerCapacityProjects": {},
 		"Update":                     {"p"},
+		"UpdateSettings":             {"p"},
+		"UpdateWorkerLimit":          {"id", "limit"},
 	},
 	"ReviewComments": {
 		"Create":               {"c"},
@@ -4355,6 +4357,20 @@ func (s *ProjectStore) Update(ctx context.Context, a1 *models.Project) (r0 error
 		return
 	}
 	return s.local.Update(ctx, a1)
+}
+
+func (s *ProjectStore) UpdateSettings(ctx context.Context, a1 *models.Project) (r0 error) {
+	if s.r.Remote(ctx, "Projects", "UpdateSettings", []any{a1}, func() []any { r0 = s.local.UpdateSettings(ctx, a1); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.UpdateSettings(ctx, a1)
+}
+
+func (s *ProjectStore) UpdateWorkerLimit(ctx context.Context, a1 string, a2 *int) (r0 error) {
+	if s.r.Remote(ctx, "Projects", "UpdateWorkerLimit", []any{a1, a2}, func() []any { r0 = s.local.UpdateWorkerLimit(ctx, a1, a2); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.UpdateWorkerLimit(ctx, a1, a2)
 }
 
 type ReviewCommentStore struct {
