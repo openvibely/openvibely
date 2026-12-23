@@ -145,6 +145,18 @@ Why task detail matters:
 - `Thread` and `Changes` are the two most important tabs during active debugging/build work.
 - `Lifecycle` shows which skills and memories were involved in each hook invocation.
 
+## Task tabs and split view
+
+Open a task's menu in the sidebar or on its card and choose **Open in new tab**. Use **Split view** or drag a conversation to either side of another to see both threads. Drag the divider to resize them. Reopen a saved tab to return to its conversations.
+
+To continue an idle task on another computer, select its server and model in the composer and send a follow-up. Read [Moving tasks between servers](remote-projects.md#continue-an-existing-task-on-another-server) first, especially if the destination already has a checkout for this task.
+
+## Task references and checklists
+
+Type `@` in a project conversation or task prompt to reference another task. Choose the matching task from the list, including tasks on connected servers you can access.
+
+To collect follow-ups while reading a thread, select text and open the sparkle menu. Choose **Add to checklist**, add a note or files if needed, and save. Select the items you want to send together in your next message. Saving an item alone doesn't send it to the agent.
+
 ## Thread Follow-Ups And Steering
 
 Send follow-up messages from the `Thread` tab to continue a task after its initial run. Follow-ups queue when task capacity is full and dispatch when a slot frees.
