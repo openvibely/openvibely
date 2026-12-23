@@ -2628,9 +2628,47 @@ func (f fakeProjectCloneProvider) CloneProjectRepo(ctx context.Context, projectI
 	return "/tmp/openvibely-test/" + projectID, "https://github.com/acme/widgets", nil
 }
 
+func projectCreationAdmin(t *testing.T, store persistence.OrganizationStore) context.Context {
+	t.Helper()
+	require.NoError(t, store.InitializeServerAdmin(t.Context(), true))
+	return models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, IsServerAdmin: true})
+}
+
+func TestCreateProjectWorkerLimitRequiresServerAdmin(t *testing.T) {
+	env := teststores.New(t)
+	ctx := t.Context()
+	// The organization owner has no stored server grant, despite the stale flag.
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner", IsServerAdmin: true})
+	clones := 0
+	opts := CreateGitHubProjectRuntimeOptions{ProjectSvc: NewProjectService(env.Projects), GitHubSvc: fakeProjectCloneProvider{cloneFn: func(ctx context.Context, id, url string) (string, string, error) {
+		clones++
+		return "/repos/" + id, url, nil
+	}}}
+	before, err := env.Projects.List(ctx)
+	require.NoError(t, err)
+	for _, caller := range []context.Context{ctx, owner} {
+		out, err := ExecuteCreateGitHubProjectRuntime(caller, json.RawMessage(`{"name":"Limited","repo_url":"https://github.com/acme/widgets","max_workers":2}`), opts)
+		require.NoError(t, err)
+		var resp createGitHubProjectRuntimeResponse
+		require.NoError(t, json.Unmarshal([]byte(out), &resp))
+		require.False(t, resp.OK)
+		require.Contains(t, resp.Error, "Server admin")
+	}
+	after, err := env.Projects.List(ctx)
+	require.NoError(t, err)
+	require.Len(t, after, len(before))
+	require.Zero(t, clones)
+	out, err := ExecuteCreateGitHubProjectRuntime(owner, json.RawMessage(`{"name":"Ordinary","repo_url":"https://github.com/acme/widgets"}`), opts)
+	require.NoError(t, err)
+	var resp createGitHubProjectRuntimeResponse
+	require.NoError(t, json.Unmarshal([]byte(out), &resp))
+	require.True(t, resp.OK, resp.Error)
+	require.Equal(t, 1, clones)
+}
+
 func TestExecuteCreateGitHubProjectRuntimeCreatesGitHubBackedProject(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := projectCreationAdmin(t, env.Organizations)
 	projectRepo := env.Projects
 	projectSvc := NewProjectService(projectRepo)
 	modelRepo := env.LLMConfigs
@@ -2674,7 +2712,7 @@ func TestExecuteCreateGitHubProjectRuntimeCreatesGitHubBackedProject(t *testing.
 
 func TestExecuteCreateGitHubProjectRuntimeRejectsUnsupportedWorkerLimitsBeforeSideEffects(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := projectCreationAdmin(t, env.Organizations)
 	projectRepo := env.Projects
 	projectSvc := NewProjectService(projectRepo)
 	cloneCalls := 0
@@ -2716,7 +2754,7 @@ func TestExecuteCreateGitHubProjectRuntimeRejectsUnsupportedWorkerLimitsBeforeSi
 
 func TestExecuteCreateGitHubProjectRuntimeAllowsWorkerLimitAboveTen(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := projectCreationAdmin(t, env.Organizations)
 	projectRepo := env.Projects
 	projectSvc := NewProjectService(projectRepo)
 	cloneCalls := 0
@@ -2743,7 +2781,7 @@ func TestExecuteCreateGitHubProjectRuntimeAllowsWorkerLimitAboveTen(t *testing.T
 
 func TestExecuteCreateGitHubProjectRuntimeHonorsFiniteGlobalWorkerLimit(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := projectCreationAdmin(t, env.Organizations)
 	projectRepo := env.Projects
 	projectSvc := NewProjectService(projectRepo)
 	workerSvc := NewWorkerService(nil, 25, projectRepo)
@@ -3193,7 +3231,7 @@ func TestBuildChannelProjectActionHandlersUpdateProjectSettings(t *testing.T) {
 
 func TestBuildChannelProjectActionHandlersCreateProjectUsesOuterWorkerService(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := projectCreationAdmin(t, env.Organizations)
 	projectRepo := env.Projects
 	projectSvc := NewProjectService(projectRepo)
 	workerSvc := NewWorkerService(nil, 25, projectRepo)

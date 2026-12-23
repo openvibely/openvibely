@@ -166,6 +166,7 @@ type CreateGitHubProjectRuntimeInput struct {
 }
 
 type CreateGitHubProjectRuntimeOptions struct {
+	RequireServerAdmin         func(context.Context) error
 	ProjectSvc                 *ProjectService
 	GitHubSvc                  GitHubProjectCloneProvider
 	WorkerSvc                  *WorkerService
@@ -1804,6 +1805,11 @@ func ExecuteCreateGitHubProjectRuntime(ctx context.Context, input json.RawMessag
 		return fail("repo_url must be a GitHub repository URL; local filesystem paths and bare local paths are not supported")
 	}
 	if req.MaxWorkers != nil {
+		// Channel calls must also carry an identity for the transactional grant check.
+		actor, ok := models.PrincipalFromContext(ctx)
+		if !ok || actor.UserID == "" || (opts.RequireServerAdmin != nil && opts.RequireServerAdmin(ctx) != nil) {
+			return fail("Server admin access is required to set max_workers")
+		}
 		if *req.MaxWorkers <= 0 {
 			return fail("max_workers must be a positive integer")
 		}
@@ -1824,6 +1830,9 @@ func ExecuteCreateGitHubProjectRuntime(ctx context.Context, input json.RawMessag
 		MaxWorkers:           req.MaxWorkers,
 	}
 	if err := opts.ProjectSvc.Create(ctx, p); err != nil {
+		if req.MaxWorkers != nil && errors.Is(err, persistence.ErrProjectDenied) {
+			return fail("Server admin access is required to set max_workers")
+		}
 		return fail(err.Error())
 	}
 
