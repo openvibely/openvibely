@@ -2352,19 +2352,23 @@
 					});
 					var hasText = false;
 					var finishing = null;
+					var pendingDraft;
 					function receive(event) {
 						var detail = event.detail;
 						if (detail?.id !== id || recognition !== adapter) return;
+						if (finishing && messageInput.value !== pendingDraft) return stopListening();
 						if (detail.kind === 'error') return adapter.onerror({error: detail.value});
 						if (detail.kind === 'partial' || detail.kind === 'final') {
 							// Apple revises the entire utterance on each update.
+							if (finishing && !detail.value.trim()) return stopListening();
 							hasText = !!detail.value.trim();
 							adapter.onresult({resultIndex: 0, results: [[{transcript: detail.value}]]});
+							pendingDraft = messageInput.value;
 						}
 						clearSilenceTimer();
 						clearCountdown();
 						if (detail.kind === 'final') {
-							if (hasText && finishing) autoSubmitVoiceFeedback();
+							if (hasText && finishing && !manualStop) autoSubmitVoiceFeedback();
 							else stopListening();
 						} else if (hasText && !finishing) startSilenceTimer();
 					}
@@ -2376,7 +2380,9 @@
 							bridge.postMessage({action: 'start', id: id, language: adapter.lang});
 						},
 						finish: function() {
-							// Let Speech revise the last words before sending. Keep the draft on timeout.
+							// Stop capture once, even if Stop is clicked during silence finalization.
+							if (finishing) return;
+							pendingDraft = messageInput.value;
 							finishing = setTimeout(stopListening, 5000);
 							bridge.postMessage({action: 'finish', id: id});
 						},
@@ -2604,16 +2610,11 @@
 							}					}, 500);
 				}
 
-				function stopListening() {
+				function resetRecordingUI() {
 					isRecording = false;
 					clearSilenceTimer();
 					clearCountdown();
 					stopAudioAnalysis();
-
-					if (recognition) {
-						try { recognition.stop(); } catch (e) { /* ignore */ }
-						recognition = null;
-					}
 
 					micBtn.classList.remove('stt-recording');
 					micBtn.classList.add('opacity-50');
@@ -2623,12 +2624,24 @@
 					if (stopIcon) stopIcon.classList.add('hidden');
 				}
 
+				function stopListening() {
+					resetRecordingUI();
+					if (recognition) {
+						try { recognition.stop(); } catch (e) { /* ignore */ }
+						recognition = null;
+					}
+				}
+
 				micBtn.addEventListener('click', function(e) {
 					e.preventDefault();
 					if (isRecording) {
 						manualStop = true;
-						stopListening();
+						if (recognition?.finish) {
+							resetRecordingUI();
+							recognition.finish();
+						} else stopListening();
 					} else {
+						if (recognition) stopListening();
 						try {
 							startRecording();
 						} catch (err) {
@@ -2639,9 +2652,9 @@
 					}
 				});
 
-				// Stop recording on form submit
+				// Discard pending results when the draft is submitted.
 				form.addEventListener('submit', function() {
-					if (isRecording) {
+					if (recognition) {
 						manualStop = true;
 						stopListening();
 					}
