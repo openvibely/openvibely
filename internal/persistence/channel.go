@@ -13,6 +13,7 @@ type ChannelStore interface {
 	channel.Ownership
 	Save(context.Context, channel.Connection, int64) error
 	Desired(context.Context) ([]channel.Connection, error)
+	Assignment(context.Context, string, string) (channel.Assignment, error)
 	Assign(context.Context, string, string, bool, bool, int64) error
 	Bind(context.Context, string, string, string, string) error
 	Resolve(context.Context, string, string, string) (channel.Origin, error)

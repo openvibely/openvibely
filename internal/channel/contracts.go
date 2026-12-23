@@ -20,6 +20,14 @@ type Connection struct {
 	Enabled, Legacy                           bool
 	Revision                                  int64
 }
+
+// Assignment is an editable project setting. Revision guards edits, while
+// Origin.Assignment tracks the access grant used by ongoing work.
+type Assignment struct {
+	Active, Default bool
+	Revision        int64
+}
+
 type Origin struct {
 	Project, Provider, ConnectionID, Account, Scope     string
 	TargetKind, Sender, Principal, Conversation, Parent string
