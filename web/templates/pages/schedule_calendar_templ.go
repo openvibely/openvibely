@@ -64,13 +64,24 @@ func scheduleCardRunCount(occurrence TaskOccurrence, window models.ScheduleSkip)
 	if first != nil && first.Unix() < window.EndAt {
 		count = 1 + (window.EndAt-1-first.Unix())/step
 	}
-	for from, to := range occurrence.Task.Schedule.OccurrenceMoves {
-		if from >= window.StartAt && from < window.EndAt {
+	moves := occurrence.Task.Schedule.OccurrenceMoves
+	added := make(map[int64]bool)
+	regularSlot := func(at int64) bool {
+		return first != nil && at >= first.Unix() && at < window.EndAt && (at-first.Unix())%step == 0
+	}
+	for from, to := range moves {
+		if regularSlot(from) {
 			count--
 		}
-		if to >= window.StartAt && to < window.EndAt {
-			count++
+		if to < window.StartAt || to >= window.EndAt || added[to] {
+			continue
 		}
+		// A move adds a run only if the regular slot is absent or moved away.
+		if _, vacated := moves[to]; regularSlot(to) && !vacated {
+			continue
+		}
+		added[to] = true
+		count++
 	}
 	return count
 }
@@ -124,7 +135,7 @@ func ScheduleCalendarControls(states []models.ScheduleCalendarState) templ.Compo
 		var templ_7745c5c3_Var2 string
 		templ_7745c5c3_Var2, templ_7745c5c3_Err = templruntime.NewAttributeExpression(scheduleCalendarJSON(states)).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `schedule_calendar.templ`, Line: 103, Col: 79}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/schedule_calendar.templ`, Line: 112, Col: 79}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var2)
 		if templ_7745c5c3_Err != nil {

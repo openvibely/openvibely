@@ -104,3 +104,20 @@ func TestCalendarDragAfterTimezoneChangeDoesNotReplayToday(t *testing.T) {
 	require.Len(t, cards["2040-01-03-12"], 1)
 	require.Len(t, cards["2040-01-04-09"], 1)
 }
+
+func TestScheduleCardRunCountAfterHourlyChange(t *testing.T) {
+	nine := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)
+	eleven := nine.Add(2 * time.Hour)
+	s := models.Schedule{Timezone: "UTC", RunAt: nine, RepeatType: models.RepeatDaily, RepeatInterval: 1, NextRun: &eleven, OccurrenceMoves: map[int64]int64{nine.Unix(): eleven.Unix()}}
+	s = s.WithCadence(models.RepeatHours, 1, nine.Add(-time.Hour))
+	card := TaskOccurrence{Task: persistence.TaskWithSchedule{Schedule: &s}, OccurrenceTime: eleven}
+	window := scheduleCardInterval(card)
+	require.EqualValues(t, 1, scheduleCardRunCount(card, window))
+	// Moving the exception away leaves the regular 11 AM slot occupied.
+	later := eleven.Add(15 * time.Minute)
+	require.NoError(t, s.MoveOccurrences([]int64{eleven.Unix()}, func(time.Time) time.Time { return later }, nine.Add(-time.Hour)))
+	require.EqualValues(t, 2, scheduleCardRunCount(card, window))
+	// Two exceptions at the same off-grid time still represent one execution.
+	s.OccurrenceMoves[eleven.Unix()] = later.Unix()
+	require.EqualValues(t, 1, scheduleCardRunCount(card, window))
+}
