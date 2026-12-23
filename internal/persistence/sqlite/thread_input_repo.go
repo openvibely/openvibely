@@ -175,6 +175,20 @@ func (r *ThreadInputRepo) CreateQueuedInTx(ctx context.Context, tx persistence.T
 }
 
 func (r *ThreadInputRepo) createQueuedWithExecutor(ctx context.Context, exec sqlExecutor, input *models.ThreadInput) error {
+	if input.ApprovedAlertID != "" {
+		// Consume the exact displayed instructions in the same transaction as
+		// the queue insert. A retry, changed source, or newer turn cannot win.
+		result, err := exec.ExecContext(ctx, `UPDATE alerts SET decision_state='approved',decided_at=CURRENT_TIMESTAMP,processing_state='completed',updated_at=CURRENT_TIMESTAMP
+        WHERE id=? AND project_id=? AND source_task_id=? AND body=? AND idempotency_key LIKE 'task-followup:%'
+        AND decision_state='pending' AND publication_json IS NULL AND processing_state='unclaimed'
+        AND execution_id=(SELECT e.id FROM executions e JOIN tasks t ON e.task_id=t.id WHERE t.id=? AND t.project_id=? AND t.category NOT IN ('chat','scheduled') AND t.status IN ('completed','failed') AND COALESCE(t.merge_status,'') <> 'merged' ORDER BY e.started_at DESC,e.rowid DESC LIMIT 1)`, input.ApprovedAlertID, input.ProjectID, input.TaskID, input.Content, input.TaskID, input.ProjectID)
+		if err != nil {
+			return err
+		}
+		if n, err := result.RowsAffected(); err != nil || n != 1 {
+			return errors.New("follow-up unavailable, already queued, or superseded by a newer execution")
+		}
+	}
 	if input.InputMode == "" {
 		input.InputMode = models.ThreadInputModeQueued
 	}

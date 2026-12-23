@@ -70,6 +70,7 @@ func (w *WorkerService) PrepareLifecycleTurn(ctx context.Context, task models.Ta
 		return LifecycleTurn{Ctx: ctx, Task: task, AfterComplete: func(error, llmcontracts.ChatContext) {}}
 	}
 
+	ctx = w.prepareHookBaseline(ctx, task.ProjectID)
 	runID := newLifecycleTaskRunID(task.ID)
 	incomingTurn := lifecycleTurnFromContext(ctx)
 	projectRoot := projectSkillRoot(ctx, w.projectRepo, task.ProjectID)
@@ -240,6 +241,8 @@ func (w *WorkerService) PrepareLifecycleTurn(ctx context.Context, task models.Ta
 			applog.Infof("[lifecycle-turn] skipping after_complete for cancelled task=%s run=%s: %v", task.ID, runID, err)
 			return
 		}
+		baseline, _ := ctx.Value(hookBaselineKey{}).(*hookBaseline)
+		changed := err == nil && baseline.changed(ctx)
 		// Run after_complete in a detached goroutine so it never blocks
 		// caller dispatch. Runbook §Execution And Queueing line 1806.
 		go func(t models.Task, taskRunID string, runErr error, taskChatContext llmcontracts.ChatContext, rt *llmcontracts.RuntimeTools, turn lifecycleTurnContext) {
@@ -256,6 +259,9 @@ func (w *WorkerService) PrepareLifecycleTurn(ctx context.Context, task models.Ta
 			if principal, ok := models.PrincipalFromContext(ctx); ok {
 				bgCtx = models.WithPrincipal(bgCtx, principal)
 			}
+			if baseline != nil && baseline.executionID != "" {
+				bgCtx = llmcontracts.WithArtifactExecutionID(bgCtx, baseline.executionID)
+			}
 			bgCtx = agenttools.WithProcessLifetime(bgCtx)
 			bgCtx = withLifecycleTurnContext(bgCtx, turn)
 			if rt != nil {
@@ -267,7 +273,7 @@ func (w *WorkerService) PrepareLifecycleTurn(ctx context.Context, task models.Ta
 			}
 			result := w.runLifecycleSlotFiltered(bgCtx, models.LifecycleAfterComplete, t, taskRunID, runErr, taskChatContext, w.afterCompleteHookEligible(bgCtx, t))
 			w.publishGoalEvaluationAfterComplete(bgCtx, t, result)
-		}(task, runID, err, chatContext, llmcontracts.CompositeRuntimeTools(hookMutationTools, afterCompleteRuntimeTools), lifecycleTurnContext{Catalog: taskCatalog, SelectedSkillHandles: selectedSkillHandles, SelectedSkillsProvenance: selectedSkillsProvenance, AssignedAgent: assignedAgent, AfterCompleteRuntimeTools: afterCompleteRuntimeTools, TaskThreadTurn: incomingTurn.TaskThreadTurn, TurnPrompt: incomingTurn.TurnPrompt, TaskRunID: runID})
+		}(task, runID, err, chatContext, llmcontracts.CompositeRuntimeTools(hookMutationTools, afterCompleteRuntimeTools), lifecycleTurnContext{Changed: changed, Catalog: taskCatalog, SelectedSkillHandles: selectedSkillHandles, SelectedSkillsProvenance: selectedSkillsProvenance, AssignedAgent: assignedAgent, AfterCompleteRuntimeTools: afterCompleteRuntimeTools, TaskThreadTurn: incomingTurn.TaskThreadTurn, TurnPrompt: incomingTurn.TurnPrompt, TaskRunID: runID})
 	}
 	ctx = w.prepareMainModelKnowledge(ctx, task, false)
 	return LifecycleTurn{Ctx: ctx, Task: task, AfterComplete: after}
