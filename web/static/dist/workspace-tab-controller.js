@@ -49,18 +49,21 @@
             queueMicrotask(() => window.openVibelySyncProjectLiveTabs?.());
         }
         function selected() { const state = model.snapshot(); return state.tabs.find(tab => tab.id === state.selected); }
+        function tabStructure(tabs) {
+            return JSON.stringify(tabs.map(tab => [tab.id, tab.kind, tab.project_id, tab.tasks?.map(ref => ref.task_id)]));
+        }
         function changed(state) {
             if (parkedTabs) retainPanes(state);
             persist(state);
             queueMicrotask(() => window.dispatchEvent(new Event('openvibely-task-tab-selection')));
-            const nextStructure = JSON.stringify(state.tabs.map(tab => [tab.id, tab.kind, tab.project_id, tab.tasks?.map(ref => ref.task_id)]));
+            const nextStructure = tabStructure(state.tabs);
             if (nextStructure !== structure) { structure = nextStructure; if (!rendering) decorate(); }
             else sync();
         }
         const seed = withoutDeleted(initial());
         if (!seed.tabs.some(tab => tab.id === seed.selected)) seed.selected = seed.tabs[0].id;
         model = window.openVibelyWorkspaceTabs.create(seed, changed);
-        structure = JSON.stringify(seed.tabs.map(tab => [tab.id, tab.kind, tab.project_id, tab.tasks?.map(ref => ref.task_id)]));
+        structure = tabStructure(seed.tabs);
         function label(ref) { return ref.title || 'Task'; }
         function decorate() {
             if (rendering || options.deferRender?.()) return;
