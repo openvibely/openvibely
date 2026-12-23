@@ -43,9 +43,18 @@ func scheduleCardRunCount(occurrence TaskOccurrence, window models.ScheduleSkip)
  if first != nil && first.Unix() < window.EndAt {
   count = 1 + (window.EndAt-1-first.Unix())/step
  }
- for from, to := range occurrence.Task.Schedule.OccurrenceMoves {
-  if from >= window.StartAt && from < window.EndAt { count-- }
-  if to >= window.StartAt && to < window.EndAt { count++ }
+ moves := occurrence.Task.Schedule.OccurrenceMoves
+ added := make(map[int64]bool)
+ regularSlot := func(at int64) bool {
+  return first != nil && at >= first.Unix() && at < window.EndAt && (at-first.Unix())%step == 0
+ }
+ for from, to := range moves {
+  if regularSlot(from) { count-- }
+  if to < window.StartAt || to >= window.EndAt || added[to] { continue }
+  // A move adds a run only if the regular slot is absent or moved away.
+  if _, vacated := moves[to]; regularSlot(to) && !vacated { continue }
+  added[to] = true
+  count++
  }
  return count
 }
