@@ -70,6 +70,9 @@ func TestChannelWorkSurvivesConnectionEdits(t *testing.T) {
 	job := channel.Action{Origin: o, Operation: "send", Kind: "account", Target: "me", Body: "queued"}
 	require.NoError(t, store.Queue(ctx, "job", job, time.Now()))
 	work := router.ForWork("task", "run")
+	// Default selection changes should not invalidate work already bound to this account.
+	require.NoError(t, store.Assign(ctx, project.ID, c.ID, true, true, 1))
+	require.ErrorIs(t, store.Assign(ctx, project.ID, c.ID, true, false, 1), channel.ErrConflict)
 	c.DisplayName = "renamed"
 	require.NoError(t, store.Save(ctx, c, 1))
 	reload()
@@ -82,6 +85,7 @@ func TestChannelWorkSurvivesConnectionEdits(t *testing.T) {
 	require.NoError(t, store.Save(ctx, c, 2))
 	require.False(t, work.Send(ctx, project.ID, req).OK)
 	reload()
+	require.NoError(t, store.Assign(ctx, project.ID, c.ID, true, false, 2))
 	require.NoError(t, router.DeliverJob(ctx, "job"))
 	require.Len(t, writes, 1)
 	require.EqualValues(t, 3, (<-writes).Origin.Revision)
@@ -92,8 +96,8 @@ func TestChannelWorkSurvivesConnectionEdits(t *testing.T) {
 	require.Equal(t, "conversation", reply.Target)
 	o.Revision = 3
 	require.Equal(t, o, reply.Origin)
-	require.NoError(t, store.Assign(ctx, project.ID, c.ID, false, false, 1))
-	require.NoError(t, store.Assign(ctx, project.ID, c.ID, true, false, 2))
+	require.NoError(t, store.Assign(ctx, project.ID, c.ID, false, false, 3))
+	require.NoError(t, store.Assign(ctx, project.ID, c.ID, true, false, 4))
 	require.False(t, work.Send(ctx, project.ID, req).OK)
 	require.Empty(t, writes)
 }
