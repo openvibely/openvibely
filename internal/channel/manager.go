@@ -129,6 +129,10 @@ func (m *Manager) Reload(all []Connection) error {
 	seen := map[string]bool{}
 	identities := map[[3]string]bool{}
 	for _, c := range all {
+		// Legacy identities can change in place and belong to singleton listeners.
+		if c.Legacy {
+			continue
+		}
 		key := [3]string{c.Provider, c.Scope, c.Account}
 		if seen[c.ID] || c.ID == "" || c.Enabled && identities[key] {
 			return ErrConflict
@@ -147,7 +151,9 @@ func (m *Manager) Reload(all []Connection) error {
 		}
 	}
 	for _, c := range all {
-		m.start(c, false)
+		if !c.Legacy {
+			m.start(c, false)
+		}
 	}
 	return nil
 }
