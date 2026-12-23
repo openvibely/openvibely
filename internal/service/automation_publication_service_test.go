@@ -2032,3 +2032,56 @@ func TestAutomationYAMLIntervalEditUsesNextRun(t *testing.T) {
 	require.Equal(t, next, stored.RunAt)
 	require.Equal(t, next, *stored.NextRun)
 }
+
+func TestAutomationScheduleStaleTimezone(t *testing.T) {
+	for _, edit := range []string{"frequency", "start", "timezone"} {
+		t.Run(edit, func(t *testing.T) {
+			h := newAutomationSaveStoreHarness(t, "Schedule timezone")
+			ctx := context.Background()
+			candidate := customScheduledTaskCandidate("Scheduled review", "Review one request.")
+			config := candidate.Nodes[0].Config
+			date := time.Now().UTC().AddDate(0, 0, 3).Format("2006-01-02")
+			config["run_at"], config["timezone"] = date+"T09:00", "America/New_York"
+			config["repeat_type"], config["repeat_interval"] = "daily", 1
+			request := AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate}
+			first, err := h.compiler.Save(ctx, request)
+			require.NoError(t, err)
+			id := automationResourceID(t, first.Definition, "schedule", "schedule")
+			request.AutomationID = first.Definition.Automation.ID
+			opened, err := h.drafts.LoadCurrentCandidate(ctx, h.project.ID, request.AutomationID)
+			require.NoError(t, err)
+			request.Candidate = opened.Candidate
+			config = automationDraftNodeByKey(t, request.Candidate, "schedule").Config
+
+			// The task panel changes the linked schedule while the automation is open.
+			linked, err := h.scheduleRepo.GetByID(ctx, id)
+			require.NoError(t, err)
+			linked.Timezone = "America/Los_Angeles"
+			start, err := time.ParseInLocation("2006-01-02T15:04", date+"T09:00", linked.Location())
+			require.NoError(t, err)
+			linked.RunAt, linked.NextRun = start.UTC(), &start
+			require.NoError(t, h.scheduleRepo.Update(ctx, linked))
+
+			zone, clock, repeat := linked.Timezone, "09:00", models.RepeatDaily
+			switch edit {
+			case "frequency":
+				repeat = models.RepeatWeekly
+				config["repeat_type"] = string(repeat)
+			case "start":
+				clock = "11:00"
+				config["run_at"] = date + "T" + clock
+			case "timezone":
+				zone = "Asia/Tokyo"
+				config["timezone"] = zone
+			}
+			_, err = h.compiler.Save(ctx, request)
+			require.NoError(t, err)
+			saved, err := h.scheduleRepo.GetByID(ctx, id)
+			require.NoError(t, err)
+			require.Equal(t, zone, saved.Timezone)
+			require.Equal(t, repeat, saved.RepeatType)
+			require.Equal(t, date+"T"+clock, saved.RunAt.In(saved.Location()).Format("2006-01-02T15:04"))
+			require.Equal(t, saved.RunAt, *saved.NextRun)
+		})
+	}
+}
