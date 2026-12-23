@@ -46,7 +46,12 @@ CREATE INDEX channel_claim_expiry ON channel_deliveries(state,expires);
 
 WITH installs(provider,identity_key,secret_key,scope_key) AS (VALUES
  ('x','x_account_id','x_access_token',NULL),('discord','discord_bot_user_id','discord_bot_token',NULL),
- ('slack','slack_bot_user_id','slack_bot_token','slack_team_id'),('github','github_app_installation_id','github_app_private_key','github_api_endpoint'),
+ -- Match SlackService.resolveBotToken without copying either token.
+ ('slack','slack_bot_user_id',CASE
+    WHEN (SELECT lower(trim(value)) FROM app_settings WHERE key='slack_bot_token_source')='manual'
+     AND EXISTS(SELECT 1 FROM app_settings WHERE key='slack_bot_token_override' AND trim(value)<>'')
+    THEN 'slack_bot_token_override' ELSE 'slack_bot_token' END,'slack_team_id'),
+ ('github','github_app_installation_id','github_app_private_key','github_api_endpoint'),
  ('telegram',NULL,'telegram_bot_token',NULL),('email',NULL,'email_password',NULL))
 INSERT INTO channel_connections(id,provider,owner_kind,owner_id,scope,account,display_name,credential_ref,enabled,legacy)
 SELECT 'legacy:'||provider,provider,'organization','default',coalesce(nullif(trim(s.value),''),provider),
@@ -152,4 +157,3 @@ ON channel_targets(project_id, platform, target_id, thread_id);
 
 CREATE INDEX IF NOT EXISTS idx_channel_targets_project_list_order
 ON channel_targets(project_id, platform ASC, is_home DESC, name ASC, target_id ASC, target_kind, thread_id, default_subject);
-
