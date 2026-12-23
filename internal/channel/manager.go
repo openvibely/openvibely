@@ -340,7 +340,11 @@ func (m *Manager) Send(ctx context.Context, a Action, authorize Policy) Result {
 	o := a.Origin
 	m.mu.Lock()
 	s := m.slots[o.ConnectionID]
-	if s == nil || s.ctx.Err() != nil || s.runtime == nil || s.conn.OwnerKind == "user" && s.conn.OwnerID != o.Principal || s.conn.Provider != o.Provider || s.conn.Account != o.Account || s.conn.Scope != o.Scope || s.conn.Revision != o.Revision || !Supports(o.Provider, a.Operation, a.Kind) {
+	if s != nil && s.conn.OwnerKind == "user" && s.conn.OwnerID != o.Principal {
+		m.mu.Unlock()
+		return Result{Blocked: true}
+	}
+	if s == nil || s.ctx.Err() != nil || s.runtime == nil || s.conn.Provider != o.Provider || s.conn.Account != o.Account || s.conn.Scope != o.Scope || s.conn.Revision != o.Revision || !Supports(o.Provider, a.Operation, a.Kind) {
 		m.mu.Unlock()
 		return fail
 	}

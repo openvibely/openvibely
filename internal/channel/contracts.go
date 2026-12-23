@@ -39,6 +39,7 @@ type Action struct {
 }
 type Result struct {
 	OK, SafeToRetry bool
+	Blocked         bool // Confirmed rejection before a provider write.
 	MessageID       string
 	RetryAfter      time.Duration // Provider delay for confirmed retryable failures.
 }

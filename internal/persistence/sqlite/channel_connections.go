@@ -308,6 +308,9 @@ func (s *ChannelStore) Due(ctx context.Context) ([]string, error) {
 	}
 	return out, rows.Err()
 }
+
+const deliveryLeaseSeconds = 60
+
 func (s *ChannelStore) Claim(ctx context.Context, id string) (channel.Action, string, error) {
 	var a channel.Action
 	var data []byte
@@ -316,7 +319,7 @@ func (s *ChannelStore) Claim(ctx context.Context, id string) (channel.Action, st
 		if _, err := q.ExecContext(ctx, `UPDATE channel_deliveries SET state='unknown' WHERE id=? AND state='sending' AND expires<=unixepoch()`, id); err != nil {
 			return err
 		}
-		err := q.QueryRowContext(ctx, `UPDATE channel_deliveries SET state='sending',attempts=attempts+1,claim=?,expires=unixepoch()+300 WHERE id=? AND state IN ('queued','retry') AND due<=unixepoch() RETURNING action`, claim, id).Scan(&data)
+		err := q.QueryRowContext(ctx, `UPDATE channel_deliveries SET state='sending',attempts=attempts+1,claim=?,expires=unixepoch()+? WHERE id=? AND state IN ('queued','retry') AND due<=unixepoch() RETURNING action`, claim, deliveryLeaseSeconds, id).Scan(&data)
 		if err == sql.ErrNoRows {
 			return nil
 		}
@@ -331,17 +334,27 @@ func (s *ChannelStore) Claim(ctx context.Context, id string) (channel.Action, st
 	err = json.Unmarshal(data, &a)
 	return a, claim, err
 }
+
+// RenewDelivery also fences dispatch. Only the live owner can extend a claim,
+// even if recovery has not yet quarantined an expired row.
+func (s *ChannelStore) RenewDelivery(ctx context.Context, id, claim string) error {
+	return channelChange(execBoundSQLite(ctx, s.db, `UPDATE channel_deliveries SET expires=unixepoch()+?
+		WHERE id=? AND state='sending' AND claim=? AND expires>unixepoch()`, deliveryLeaseSeconds, id, claim))
+}
+
 func (s *ChannelStore) Finish(ctx context.Context, id, claim string, result channel.Result, due time.Time) error {
 	state := "unknown"
 	if result.OK {
 		state = "sent"
+	} else if result.Blocked && result.MessageID == "" {
+		state = "blocked"
 	} else if result.SafeToRetry && result.MessageID == "" {
 		state = "retry"
 		if due.IsZero() {
 			state = "blocked"
 		}
 	}
-	return channelChange(execBoundSQLite(ctx, s.db, `UPDATE channel_deliveries SET state=CASE WHEN attempts>=5 AND ?='retry' THEN 'blocked' ELSE ? END,due=?,claim='',expires=0 WHERE id=? AND state='sending' AND claim=?`, state, state, due.Unix(), id, claim))
+	return channelChange(execBoundSQLite(ctx, s.db, `UPDATE channel_deliveries SET state=CASE WHEN attempts>=5 AND ?='retry' THEN 'blocked' ELSE ? END,due=?,claim='',expires=0 WHERE id=? AND state='sending' AND claim=? AND expires>unixepoch()`, state, state, due.Unix(), id, claim))
 }
 
 // Check the database role, including disabled users, inside the mutation transaction.

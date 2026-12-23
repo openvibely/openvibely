@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -29,6 +30,223 @@ func (f *channelFixture) Send(_ context.Context, a channel.Action) channel.Resul
 	f.writes <- a
 	return channel.Result{OK: true, MessageID: f.ID}
 }
+
+type deliveryTestStore struct {
+	persistence.ChannelStore
+	renew func(context.Context, string, string) error
+}
+
+func (s deliveryTestStore) RenewDelivery(ctx context.Context, id, token string) error {
+	return s.renew(ctx, id, token)
+}
+
+type deliveryProvider struct {
+	channelFixture
+	afterWrite func(context.Context) channel.Result
+}
+
+func (p *deliveryProvider) Send(ctx context.Context, a channel.Action) channel.Result {
+	result := p.channelFixture.Send(ctx, a)
+	if p.afterWrite != nil {
+		return p.afterWrite(ctx)
+	}
+	return result
+}
+
+func TestChannelDeliveryLease(t *testing.T) {
+	ctx, env, _, _, _, _, _, project, router, _, _, _, _ := setupChannelMessageRouterTest(t)
+	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	store := env.ChannelConnections
+	manager := channel.NewManager(1, store)
+	defer manager.Shutdown(ctx)
+	started := make(chan channel.Generation, 1)
+	writes := make(chan channel.Action, 4)
+	provider := &deliveryProvider{}
+	manager.Register("x", func(_ context.Context, c channel.Connection) (channel.Runtime, error) {
+		provider.channelFixture = channelFixture{c, started, writes}
+		return provider, nil
+	})
+	router.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
+	router.ConfigureConnections(store, manager, func(context.Context, channel.Action) error { return nil })
+	c := channel.Connection{ID: "bot", Provider: "x", Scope: "fixture", Account: "42", OwnerKind: "organization", OwnerID: "default", Enabled: true, CredentialRef: "original"}
+	require.NoError(t, store.Save(ctx, c, 0))
+	require.NoError(t, store.Assign(ctx, project.ID, c.ID, true, false, 0))
+	require.NoError(t, router.ReloadConnections(ctx))
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("fixture failed to start")
+	}
+	o, err := store.Resolve(ctx, project.ID, c.Provider, c.ID)
+	require.NoError(t, err)
+	o.Principal = models.BootstrapUserID
+	job := channel.Action{Origin: o, Operation: "send", Kind: "account", Target: "me"}
+	checkState := func(t *testing.T, id, want string) {
+		t.Helper()
+		state, err := env.Fixtures.ChannelDeliveryState(ctx, id)
+		require.NoError(t, err)
+		require.Equal(t, want, state)
+	}
+	t.Run("quarantined during rate limit", func(t *testing.T) {
+		const id = "expired"
+		require.NoError(t, store.Queue(ctx, id, job, time.Now()))
+		manager.SetLimit("x", func(context.Context, channel.Connection, string) error {
+			require.NoError(t, env.Fixtures.AgeChannelDelivery(ctx, id, 301))
+			_, _, err := store.Claim(ctx, id)
+			require.ErrorIs(t, err, channel.ErrUnavailable)
+			checkState(t, id, "unknown")
+			return nil
+		})
+		require.ErrorIs(t, router.DeliverJob(ctx, id), channel.ErrConflict)
+		require.Empty(t, writes)
+		checkState(t, id, "unknown")
+	})
+	t.Run("denied at dispatch", func(t *testing.T) {
+		const id = "denied"
+		require.NoError(t, store.Queue(ctx, id, job, time.Now()))
+		allowed := true
+		r := *router
+		r.policy = func(context.Context, channel.Action) error {
+			if !allowed {
+				return authz.ErrDenied
+			}
+			return nil
+		}
+		manager.SetLimit("x", func(context.Context, channel.Connection, string) error {
+			allowed = false
+			return nil
+		})
+		require.NoError(t, r.DeliverJob(ctx, id))
+		checkState(t, id, "blocked")
+		require.Empty(t, writes)
+		require.ErrorIs(t, r.DeliverJob(ctx, id), channel.ErrUnavailable)
+	})
+	t.Run("renew through a wait longer than five minutes", func(t *testing.T) {
+		const id = "healthy"
+		require.NoError(t, store.Queue(ctx, id, job, time.Now()))
+		ticks := make(chan time.Time, 1)
+		renewed := make(chan error, 1)
+		r := *router
+		r.connections = deliveryTestStore{store, func(ctx context.Context, id, token string) error {
+			err := store.RenewDelivery(ctx, id, token)
+			renewed <- err
+			return err
+		}}
+		manager.SetLimit("x", func(context.Context, channel.Connection, string) error {
+			for range 16 {
+				require.NoError(t, env.Fixtures.AgeChannelDelivery(ctx, id, 20))
+				ticks <- time.Now()
+				select {
+				case err := <-renewed:
+					require.NoError(t, err)
+				case <-time.After(3 * time.Second):
+					t.Fatal("heartbeat did not renew")
+				}
+				_, _, err := store.Claim(ctx, id)
+				require.ErrorIs(t, err, channel.ErrUnavailable)
+				checkState(t, id, "sending")
+			}
+			return nil
+		})
+		require.NoError(t, r.deliverJob(ctx, id, ticks))
+		checkState(t, id, "sent")
+		require.Len(t, writes, 1)
+		<-writes
+	})
+	t.Run("failed heartbeat cancels wait", func(t *testing.T) {
+		const id = "failed"
+		require.NoError(t, store.Queue(ctx, id, job, time.Now()))
+		ticks := make(chan time.Time, 1)
+		r := *router
+		failure := errors.New("fixture renewal failure")
+		r.connections = deliveryTestStore{store, func(context.Context, string, string) error { return failure }}
+		manager.SetLimit("x", func(wait context.Context, _ channel.Connection, _ string) error {
+			ticks <- time.Now()
+			<-wait.Done()
+			return wait.Err()
+		})
+		bounded, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		require.ErrorIs(t, r.deliverJob(bounded, id, ticks), failure)
+		require.Empty(t, writes)
+		require.NoError(t, env.Fixtures.AgeChannelDelivery(ctx, id, 61))
+		require.NoError(t, router.RunDeliveryPass(ctx))
+		checkState(t, id, "unknown")
+	})
+	t.Run("transient rate limit keeps retry", func(t *testing.T) {
+		const id = "limited"
+		require.NoError(t, store.Queue(ctx, id, job, time.Now()))
+		manager.SetLimit("x", func(context.Context, channel.Connection, string) error {
+			return channel.RetryAfter{Delay: 15 * time.Minute}
+		})
+		require.NoError(t, router.DeliverJob(ctx, id))
+		checkState(t, id, "retry")
+		require.ErrorIs(t, router.DeliverJob(ctx, id), channel.ErrUnavailable)
+		require.Empty(t, writes)
+	})
+	t.Run("unconfirmed provider response", func(t *testing.T) {
+		const id = "unconfirmed"
+		require.NoError(t, store.Queue(ctx, id, job, time.Now()))
+		manager.SetLimit("x", nil)
+		provider.afterWrite = func(context.Context) channel.Result { return channel.Result{} }
+		defer func() { provider.afterWrite = nil }()
+		require.NoError(t, router.DeliverJob(ctx, id))
+		checkState(t, id, "unknown")
+		require.NoError(t, router.RunDeliveryPass(ctx))
+		require.ErrorIs(t, router.DeliverJob(ctx, id), channel.ErrUnavailable)
+		require.Len(t, writes, 1)
+		<-writes
+	})
+	t.Run("shutdown joins renewal during uncertain write", func(t *testing.T) {
+		const id = "interrupted"
+		require.NoError(t, store.Queue(ctx, id, job, time.Now()))
+		manager.SetLimit("x", nil)
+		worker, shutdown := context.WithTimeout(ctx, 3*time.Second)
+		defer shutdown()
+		ticks := make(chan time.Time, 1)
+		stopped := make(chan struct{})
+		r := *router
+		r.connections = deliveryTestStore{store, func(ctx context.Context, id, token string) error {
+			if len(writes) == 0 { // final check before provider dispatch
+				return store.RenewDelivery(ctx, id, token)
+			}
+			defer close(stopped)
+			shutdown()
+			<-ctx.Done()
+			return ctx.Err()
+		}}
+		provider.afterWrite = func(ctx context.Context) channel.Result {
+			ticks <- time.Now()
+			<-ctx.Done()
+			return channel.Result{}
+		}
+		defer func() { provider.afterWrite = nil }()
+		require.ErrorIs(t, r.deliverJob(worker, id, ticks), context.Canceled)
+		select {
+		case <-stopped:
+		default:
+			t.Fatal("worker returned before renewal stopped")
+		}
+		require.NoError(t, env.Fixtures.AgeChannelDelivery(ctx, id, 61))
+		for range 2 {
+			require.NoError(t, router.RunDeliveryPass(ctx))
+			checkState(t, id, "unknown")
+		}
+		require.Len(t, writes, 1)
+		<-writes
+	})
+	t.Run("assignment revoked during rate limit", func(t *testing.T) {
+		const id = "revoked"
+		require.NoError(t, store.Queue(ctx, id, job, time.Now()))
+		manager.SetLimit("x", func(context.Context, channel.Connection, string) error {
+			return store.Assign(ctx, project.ID, c.ID, false, false, 1)
+		})
+		require.NoError(t, router.DeliverJob(ctx, id))
+		checkState(t, id, "blocked")
+		require.Empty(t, writes)
+	})
+}
+
 func TestChannelWorkSurvivesConnectionEdits(t *testing.T) {
 	ctx, env, _, _, _, _, _, project, router, _, _, _, _ := setupChannelMessageRouterTest(t)
 	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
