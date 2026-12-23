@@ -154,7 +154,10 @@ func TestChannelManagerTerminalAndLimits(t *testing.T) {
 	require.Zero(t, m.Status("revoked", 0).Retries)
 	a := Action{Origin: Origin{Provider: "x", ConnectionID: "one", Scope: "app", Account: "one", Revision: 1}, Operation: "send", Kind: "account"}
 	allow := func(context.Context, Action) error { return nil }
-	require.False(t, m.Send(ctx, a, allow).OK)
+	limited := m.Send(ctx, a, allow)
+	require.False(t, limited.OK)
+	require.True(t, limited.SafeToRetry)
+	require.Equal(t, time.Hour, limited.RetryAfter)
 	m.SetLimit("x", nil)
 	require.True(t, m.Send(ctx, a, allow).OK)
 	a.Origin.Account = "two"

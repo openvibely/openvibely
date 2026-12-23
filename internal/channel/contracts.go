@@ -40,6 +40,7 @@ type Action struct {
 type Result struct {
 	OK, SafeToRetry bool
 	MessageID       string
+	RetryAfter      time.Duration // Provider delay for confirmed retryable failures.
 }
 type Policy func(context.Context, Action) error
 

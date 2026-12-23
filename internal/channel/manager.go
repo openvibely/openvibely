@@ -352,7 +352,11 @@ func (m *Manager) Send(ctx context.Context, a Action, authorize Policy) Result {
 	defer cancel()
 	stop := context.AfterFunc(attempt, cancel)
 	defer stop()
-	if m.wait(ctx, s.conn, a.Operation) != nil {
+	if err := m.wait(ctx, s.conn, a.Operation); err != nil {
+		var retry RetryAfter
+		if errors.As(err, &retry) {
+			fail.RetryAfter = retry.Delay
+		}
 		return fail
 	}
 	select {
