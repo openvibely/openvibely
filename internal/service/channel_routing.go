@@ -235,11 +235,23 @@ func (r *ChannelMessageRouter) DeliverJob(ctx context.Context, id string) error 
 		return r.connections.Finish(ctx, id, claim, channel.Result{SafeToRetry: true}, time.Time{})
 	}
 	result := r.sendBound(ctx, a)
-	due := time.Time{}
-	if result.SafeToRetry {
-		due = time.Now().Add(time.Minute)
+	return r.connections.Finish(ctx, id, claim, result, deliveryRetryDue(time.Now(), result))
+}
+
+func deliveryRetryDue(now time.Time, result channel.Result) time.Time {
+	if result.OK || !result.SafeToRetry || result.MessageID != "" {
+		return time.Time{}
 	}
-	return r.connections.Finish(ctx, id, claim, result, due)
+	delay := result.RetryAfter
+	if delay <= 0 {
+		delay = time.Minute
+	}
+	// SQLite stores whole seconds. Round up so the provider window has elapsed.
+	due := now.Add(delay)
+	if due.Nanosecond() != 0 {
+		due = due.Truncate(time.Second).Add(time.Second)
+	}
+	return due
 }
 
 // HandleReply returns true even on a blocked managed reply: the singleton must
