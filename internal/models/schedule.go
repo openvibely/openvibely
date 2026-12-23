@@ -92,28 +92,30 @@ func (s Schedule) WithCalendarTimezone(zone string, now time.Time) Schedule {
 	s.LocalTime = ScheduleLocalTime(s.RepeatType, anchor.Format("15:04"), s.RunAt.In(loc))
 	s.OccurrenceMoves = make(map[int64]int64, len(moves))
 	// Recover the rule's clock even for slots shifted out of a DST gap.
-	regularSlot := func(at time.Time) time.Time {
-		day := at.In(oldLoc)
+	regularSlot := func(day time.Time, zone *time.Location) time.Time {
 		wall := time.Date(day.Year(), day.Month(), day.Day(), anchor.Hour(), anchor.Minute(), anchor.Second(), 0, time.UTC)
-		return ResolveScheduleWallTime(wall, loc)
-	}
-	var pending time.Time
-	if s.NextRun != nil {
-		pending = regularSlot(*s.NextRun)
+		return ResolveScheduleWallTime(wall, zone)
 	}
 	for original, actual := range moves {
-		slot := regularSlot(time.Unix(original, 0))
-		moved := ResolveScheduleWallTime(time.Unix(actual, 0).In(oldLoc), loc)
-		if s.NextRun != nil && actual == s.NextRun.Unix() {
-			pending = moved
+		slot := regularSlot(time.Unix(original, 0).In(oldLoc), loc)
+		moved := time.Unix(actual, 0)
+		if moved.After(now) {
+			moved = ResolveScheduleWallTime(moved.In(oldLoc), loc)
 		}
 		if slot.Unix() != moved.Unix() {
 			s.OccurrenceMoves[slot.Unix()] = moved.Unix()
 		}
 	}
-	// Moving west must not replay a run already completed in the old zone.
-	if pending.After(now) {
-		now = pending.Add(-time.Nanosecond)
+	// Moving west can put an elapsed slot back in the future. Keep its old
+	// instant so the calendar and subsequent drags also see it as elapsed.
+	for slot := s.nextRegularRun(now); slot != nil; slot = s.nextRegularRun(*slot) {
+		old := regularSlot(slot.In(loc), oldLoc)
+		if old.After(now) || s.NextRun == nil || !old.Before(*s.NextRun) {
+			break
+		}
+		if _, moved := s.OccurrenceMoves[slot.Unix()]; !moved {
+			s.OccurrenceMoves[slot.Unix()] = old.Unix()
+		}
 	}
 	s.NextRun = s.ComputeNextRun(now)
 	return s

@@ -85,3 +85,22 @@ func TestScheduleCardRunCount(t *testing.T) {
 	s.RepeatInterval = 1
 	require.EqualValues(t, 3600, count(start.Add(time.Hour)))
 }
+
+func TestCalendarDragAfterTimezoneChangeDoesNotReplayToday(t *testing.T) {
+	// At 10 AM in New York, today's 9 AM run is complete. It's 7 AM in LA.
+	today := time.Date(2040, 1, 2, 14, 0, 0, 0, time.UTC)
+	now := today.Add(time.Hour)
+	tomorrow := today.AddDate(0, 0, 1)
+	moved := tomorrow.Add(2 * time.Hour)
+	s := models.Schedule{Timezone: "America/New_York", RepeatType: models.RepeatDaily, RepeatInterval: 1, RunAt: today, LastRun: &today, NextRun: &moved, OccurrenceMoves: map[int64]int64{tomorrow.Unix(): moved.Unix()}}
+	s = s.WithCalendarTimezone("America/Los_Angeles", now)
+	loc := s.Location()
+	noon := time.Date(2040, 1, 3, 12, 0, 0, 0, loc)
+	require.NoError(t, s.MoveOccurrences([]int64{s.NextRun.Unix()}, func(time.Time) time.Time { return noon }, now))
+	require.Equal(t, noon.UTC(), *s.NextRun)
+	require.Equal(t, time.Date(2040, 1, 4, 9, 0, 0, 0, loc).UTC(), *s.ComputeNextRun(noon))
+	cards := buildTaskOccurrenceMap([]persistence.TaskWithSchedule{{Schedule: &s}}, time.Date(2040, 1, 1, 0, 0, 0, 0, loc))
+	require.Empty(t, cards["2040-01-02-09"])
+	require.Len(t, cards["2040-01-03-12"], 1)
+	require.Len(t, cards["2040-01-04-09"], 1)
+}
