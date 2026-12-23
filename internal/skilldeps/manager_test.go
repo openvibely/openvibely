@@ -1,11 +1,14 @@
 package skilldeps
 
 import (
+	"archive/tar"
 	"archive/zip"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -85,6 +88,109 @@ func TestInstallConcurrentCacheAndCorruption(t *testing.T) {
 		t.Fatalf("used broken cache: %v %v", result, err)
 	}
 }
+
+// A server that labels the archive's own gzip layer as HTTP content encoding
+// must still deliver the pinned bytes, not a transparently decoded tar stream.
+func TestDownloadKeepsPinnedArchiveBytesWhenServerLabelsGzip(t *testing.T) {
+	var raw bytes.Buffer
+	gz := gzip.NewWriter(&raw)
+	tw := tar.NewWriter(gz)
+	if err := tw.WriteHeader(&tar.Header{Name: "tool", Mode: 0755, Size: 3, Typeflag: tar.TypeReg}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write([]byte("abc")); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data := raw.Bytes()
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Write(data)
+	}))
+	defer server.Close()
+	p := Package{URL: server.URL, SHA256: fmt.Sprintf("%x", sha256.Sum256(data)), Format: "tar.gz", Executable: "tool"}
+	m := &Manager{Client: server.Client()}
+	archive := filepath.Join(t.TempDir(), "package")
+	if err := m.download(context.Background(), p, archive, "tool"); err != nil {
+		t.Fatalf("download: %v", err)
+	}
+	saved, err := os.ReadFile(archive)
+	if err != nil || !bytes.Equal(saved, data) {
+		t.Fatalf("saved %d bytes, want the %d pinned archive bytes: %v", len(saved), len(data), err)
+	}
+	root := t.TempDir()
+	if err := prepare(context.Background(), p, archive, root); err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	f, err := os.Open(filepath.Join(root, "tool"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	body, err := io.ReadAll(f)
+	if err != nil || string(body) != "abc" {
+		t.Fatalf("extracted tool %q: %v", body, err)
+	}
+}
+
+// Covers the control endpoint, ordinary and HTTPS-redirected downloads, and a
+// changed archive presented with the old digest.
+func TestDownloadControlRedirectAndDigestMismatch(t *testing.T) {
+	archive := zipTool(t, "tool", "abc")
+	digest := fmt.Sprintf("%x", sha256.Sum256(archive))
+	mux := http.NewServeMux()
+	mux.HandleFunc("/control", func(w http.ResponseWriter, r *http.Request) {
+		w.Write(archive)
+	})
+	mux.HandleFunc("/labelled", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Write(archive)
+	})
+	mux.HandleFunc("/changed", func(w http.ResponseWriter, r *http.Request) {
+		w.Write(zipTool(t, "tool", "xyz"))
+	})
+	mux.HandleFunc("/redirect", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/control", http.StatusFound)
+	})
+	server := httptest.NewTLSServer(mux)
+	defer server.Close()
+	m := &Manager{Client: server.Client()}
+	cases := []struct {
+		name, path, sha string
+		wantErr         string
+	}{
+		{"control", "/control", digest, ""},
+		{"redirect", "/redirect", digest, ""},
+		{"labelled", "/labelled", digest, ""},
+		{"changed archive with old digest", "/changed", digest, "dependency archive checksum mismatch"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := Package{URL: server.URL + tc.path, SHA256: tc.sha, Format: "zip", Executable: "tool"}
+			dest := filepath.Join(t.TempDir(), "package")
+			err := m.download(context.Background(), p, dest, "tool")
+			if tc.wantErr != "" {
+				if err == nil || err.Error() != tc.wantErr {
+					t.Fatalf("download error %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("download: %v", err)
+			}
+			saved, err := os.ReadFile(dest)
+			if err != nil || !bytes.Equal(saved, archive) {
+				t.Fatalf("saved %d bytes, want %d archive bytes: %v", len(saved), len(archive), err)
+			}
+		})
+	}
+}
+
 func TestUnsupportedAndLocalOverrides(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fixture uses a shell executable")

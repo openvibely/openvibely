@@ -332,6 +332,9 @@ func (m *Manager) download(ctx context.Context, p Package, destination, name str
 	if err != nil {
 		return err
 	}
+	// Request the pinned bytes unchanged. Explicit identity disables the
+	// transport's transparent gzip decoding, which would hash the wrong stream.
+	req.Header.Set("Accept-Encoding", "identity")
 	resp, err := httpretry.DoRequest(&client, req)
 	if err != nil {
 		return errors.New("dependency download failed; check network access")
