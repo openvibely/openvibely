@@ -22,14 +22,16 @@ func Capture(workDir string) string {
 		return ""
 	}
 
-	// Capture both staged and unstaged changes
+	// Capture both staged and unstaged changes. Pin the standard a/ and b/
+	// prefixes so user settings such as diff.mnemonicPrefix (c/, w/, i/, o/)
+	// or diff.noPrefix do not change the path headers we parse.
 	limiter := NewLimiter()
-	cmd := exec.Command("git", "diff", "HEAD")
+	cmd := exec.Command("git", "diff", "--src-prefix=a/", "--dst-prefix=b/", "HEAD")
 	cmd.Dir = workDir
 	if err := limiter.RunGit(cmd); err != nil {
 		// If HEAD doesn't exist (new repo), try just `git diff`
 		limiter = NewLimiter()
-		cmd2 := exec.Command("git", "diff")
+		cmd2 := exec.Command("git", "diff", "--src-prefix=a/", "--dst-prefix=b/")
 		cmd2.Dir = workDir
 		if err := limiter.RunGit(cmd2); err != nil {
 			applog.Infof("[agent-svc] captureGitDiff error: %v", err)
