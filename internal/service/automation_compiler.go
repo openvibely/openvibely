@@ -330,57 +330,65 @@ func (c *AutomationCompiler) Save(ctx context.Context, request AutomationSaveReq
 		if !automationNodeUsesCustomTopology(adapter, node.Key) {
 			taskNodeKey, _ = node.Config["target_node_key"].(string)
 		}
+		existing := existingResources[node.Key+"\x00schedule"]
+		base, opened := candidate.ScheduleBaseline[node.Key]
+		zone, _ := node.Config["timezone"].(string)
+		zoneUnchanged := opened && zone == base.Timezone
+		var stored *models.Schedule
+		if existing.ResourceID != "" {
+			stored, err = c.scheduleRepo.GetByID(ctx, existing.ResourceID)
+			if err != nil {
+				return nil, err
+			}
+			// Resolve the zone before interpreting any edited wall-clock time.
+			if stored != nil && zoneUnchanged && zone != stored.Timezone {
+				if stored.Timezone == "" {
+					delete(node.Config, "timezone")
+				} else {
+					node.Config["timezone"] = stored.Timezone
+				}
+			}
+		}
 		schedule, err := c.scheduleFromNode("", node)
 		if err != nil {
 			return nil, err
 		}
 		scheduleWrite := persistence.AutomationSaveSchedule{NodeKey: node.Key, TaskNodeKey: taskNodeKey, Timezone: schedule.Timezone, RunAt: schedule.RunAt,
 			RepeatType: schedule.RepeatType, RepeatInterval: schedule.RepeatInterval, Enabled: schedule.Enabled, ClearContextOnStart: schedule.ClearContextOnStart}
-		if existing := existingResources[node.Key+"\x00schedule"]; existing.ResourceID != "" {
-			scheduleWrite.ExistingScheduleID = existing.ResourceID
-			stored, err := c.scheduleRepo.GetByID(ctx, existing.ResourceID)
-			if err != nil {
-				return nil, err
+		scheduleWrite.ExistingScheduleID = existing.ResourceID
+		if stored != nil {
+			runAtText, _ := node.Config["run_at"].(string)
+			// A date-only edit must keep the linked task's latest frequency.
+			frequencyUnchanged := opened && schedule.RepeatType == base.RepeatType && schedule.RepeatInterval == base.RepeatInterval
+			if frequencyUnchanged {
+				scheduleWrite.RepeatType = stored.RepeatType
+				scheduleWrite.RepeatInterval = stored.RepeatInterval
+				node.Config["repeat_type"] = string(stored.RepeatType)
+				node.Config["repeat_interval"] = stored.RepeatInterval
 			}
-			if stored != nil {
-				base, opened := candidate.ScheduleBaseline[node.Key]
-				runAtText, _ := node.Config["run_at"].(string)
-				// A date-only edit must keep the linked task's latest frequency.
-				frequencyUnchanged := opened && schedule.RepeatType == base.RepeatType && schedule.RepeatInterval == base.RepeatInterval
-				if frequencyUnchanged {
-					scheduleWrite.RepeatType = stored.RepeatType
-					scheduleWrite.RepeatInterval = stored.RepeatInterval
-					node.Config["repeat_type"] = string(stored.RepeatType)
-					node.Config["repeat_interval"] = stored.RepeatInterval
-				}
-				if frequencyUnchanged && schedule.Timezone == base.Timezone && runAtText == base.RunAt {
-					scheduleWrite.PreserveTiming = true
-					scheduleWrite.Timezone = stored.Timezone
-					if stored.Timezone != "" {
-						node.Config["timezone"] = stored.Timezone
-					}
-					scheduleWrite.RunAt = stored.RunAt
-					node.Config["run_at"] = stored.RunAt.In(stored.Location()).Format("2006-01-02T15:04")
-				} else {
-					layout := automationRunAtLayout(runAtText)
-					scheduleWrite.PreserveTiming = schedule.Timezone == stored.Timezone && stored.RunAt.In(stored.Location()).Format(layout) == schedule.RunAt.In(schedule.Location()).Format(layout) &&
-						stored.RepeatType == scheduleWrite.RepeatType && stored.RepeatInterval == scheduleWrite.RepeatInterval
-					if opened && schedule.Timezone == stored.Timezone && !scheduleWrite.PreserveTiming && stored.NextRun != nil {
-						// Recover the exact occurrence for an unchanged start or next minute.
-						nextMinute := stored.NextRun.In(stored.Location()).Format("2006-01-02T15:04")
-						if runAtText == base.RunAt || (runAtText == base.NextRun && runAtText == nextMinute) {
-							scheduleWrite.RunAt = *stored.NextRun
-							node.Config["run_at"] = nextMinute
-						}
+			if frequencyUnchanged && zoneUnchanged && runAtText == base.RunAt {
+				scheduleWrite.PreserveTiming = true
+				scheduleWrite.RunAt = stored.RunAt
+				node.Config["run_at"] = stored.RunAt.In(stored.Location()).Format("2006-01-02T15:04")
+			} else {
+				layout := automationRunAtLayout(runAtText)
+				scheduleWrite.PreserveTiming = schedule.Timezone == stored.Timezone && stored.RunAt.In(stored.Location()).Format(layout) == schedule.RunAt.In(schedule.Location()).Format(layout) &&
+					stored.RepeatType == scheduleWrite.RepeatType && stored.RepeatInterval == scheduleWrite.RepeatInterval
+				if opened && schedule.Timezone == stored.Timezone && !scheduleWrite.PreserveTiming && stored.NextRun != nil {
+					// Recover the exact occurrence for an unchanged start or next minute.
+					nextMinute := stored.NextRun.In(stored.Location()).Format("2006-01-02T15:04")
+					if runAtText == base.RunAt || (runAtText == base.NextRun && runAtText == nextMinute) {
+						scheduleWrite.RunAt = *stored.NextRun
+						node.Config["run_at"] = nextMinute
 					}
 				}
-				if !clearContextConfigured || (opened && schedule.ClearContextOnStart == base.ClearContextOnStart) {
-					scheduleWrite.PreserveContext = true
-					scheduleWrite.ClearContextOnStart = stored.ClearContextOnStart
-					node.Config["clear_context_on_start"] = stored.ClearContextOnStart
-				}
 			}
-		} else if base, ok := candidate.ScheduleBaseline[node.Key]; ok && request.AutomationID == "" && node.Config["run_at"] == base.NextRun {
+			if !clearContextConfigured || (opened && schedule.ClearContextOnStart == base.ClearContextOnStart) {
+				scheduleWrite.PreserveContext = true
+				scheduleWrite.ClearContextOnStart = stored.ClearContextOnStart
+				node.Config["clear_context_on_start"] = stored.ClearContextOnStart
+			}
+		} else if opened && request.AutomationID == "" && node.Config["run_at"] == base.NextRun {
 			// A duplicate has no linked row. Only accept precision within the selected local minute.
 			exact, err := time.Parse(time.RFC3339Nano, base.NextRunExact)
 			if err == nil && schedule.Timezone == base.Timezone && exact.In(schedule.Location()).Format("2006-01-02T15:04") == base.NextRun {
