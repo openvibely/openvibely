@@ -190,3 +190,37 @@ func TestChannelManagerResetsRetriesAfterSuccessfulPoll(t *testing.T) {
 	require.Equal(t, int32(9+7), attempts.Load())
 	require.Equal(t, 7, m.Status(c.ID, 0).Retries)
 }
+
+func TestChannelManagerLegacyEditDoesNotBlockRestart(t *testing.T) {
+	m := NewManager(1, nil)
+	defer m.Shutdown(context.Background())
+	var active atomic.Int32
+	started := make(chan Generation, 2)
+	m.Register("x", func(_ context.Context, c Connection) (Runtime, error) {
+		active.Add(1)
+		return &fake{c, &active, started}, nil
+	})
+	legacy := Connection{ID: "legacy:discord", Provider: "discord", Scope: "discord", Account: "old", Legacy: true, Revision: 1}
+	managed := Connection{ID: "one", Provider: "x", Scope: "app", Account: "42", Enabled: true, Revision: 1, CredentialRef: "fixture"}
+	start := func() Generation {
+		t.Helper()
+		require.NoError(t, m.Reload([]Connection{legacy, managed}))
+		select {
+		case g := <-started:
+			return g
+		case <-time.After(3 * time.Second):
+			t.Fatal("X listener did not start")
+			return Generation{}
+		}
+	}
+	first := start()
+	require.NoError(t, m.Reload(nil))
+	legacy.Account = "replacement"
+	legacy.Revision++
+	second := start()
+	require.False(t, first.Pulse())
+	require.True(t, second.Pulse())
+	managed.Account = "different"
+	managed.Revision++
+	require.ErrorIs(t, m.Reload([]Connection{legacy, managed}), ErrConflict)
+}
