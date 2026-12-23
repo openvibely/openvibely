@@ -66,15 +66,12 @@ func TestAnthropicChatSystemPrompt(t *testing.T) {
 func TestOpus56PromptProfile(t *testing.T) {
 	const model = "claude-opus-5-6"
 	snapshot := anthropicSnapshot(model)
-	for _, want := range []string{"You are an agent working with the user", "The training of Opus 5.6 included measures", "read_file", "# Context management"} {
-		if !strings.Contains(snapshot, want) {
-			t.Errorf("missing Opus 5.6 instruction %q", want)
-		}
+	data, err := anthropicPrompts.ReadFile(string(models.PromptProfileClaudeOpus56))
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, unwanted := range []string{AnthropicAgentSystemPrompt, ".claude/projects", "# Memory", "via Skill", "/fast"} {
-		if strings.Contains(snapshot, unwanted) {
-			t.Error("Opus 5.6 includes shared or CLI-only instructions")
-		}
+	if snapshot != string(data) || !strings.Contains(snapshot, "The training of Opus 5.6 included measures") {
+		t.Fatal("expected the unmodified Opus 5.6 prompt profile")
 	}
 	for _, other := range []string{"claude-opus-5-5", "claude-sonnet-5-5", "unknown"} {
 		if anthropicSnapshot(other) != AnthropicAgentSystemPrompt {
