@@ -120,15 +120,17 @@ type ModelDefaultsBlock struct {
 // LifecycleHooks names the `when` slot (route_task | before_run | after_complete
 // | scheduled), or `primary` for the agent's primary-mode flag.
 type HookDecl struct {
-	Enabled        *bool           `yaml:"enabled"`
-	Skill          string          `yaml:"skill"`
-	Blocking       bool            `yaml:"blocking"`
-	OutputContract string          `yaml:"output_contract"`
-	PromptOverride string          `yaml:"prompt_override"`
-	ScheduleCron   string          `yaml:"schedule_cron"`
-	Schedule       string          `yaml:"schedule"`
-	RunPolicy      string          `yaml:"run_policy"`
-	Permissions    map[string]bool `yaml:"permissions"`
+	Enabled          *bool           `yaml:"enabled"`
+	Skill            string          `yaml:"skill"`
+	Blocking         bool            `yaml:"blocking"`
+	OutputContract   string          `yaml:"output_contract"`
+	PromptOverride   string          `yaml:"prompt_override"`
+	ScheduleCron     string          `yaml:"schedule_cron"`
+	Schedule         string          `yaml:"schedule"`
+	RunPolicy        string          `yaml:"run_policy"`
+	WorkingDirectory string          `yaml:"working_directory,omitempty"`
+	Condition        string          `yaml:"condition,omitempty"`
+	Permissions      map[string]bool `yaml:"permissions"`
 	// Payload names the lifecycle context blocks this hook's skill reads, for
 	// example conversation_transcript or task_goal. Omit it to receive every
 	// block the slot produced; declare it to keep unread context out of the
