@@ -8,7 +8,7 @@ const {chromium, webkit} = require('playwright');
 
 const layout = readFileSync(join(__dirname, '../templates/layout/base.templ'), 'utf8');
 const styles = layout.split('\n').filter(line =>
-    /^\s*(?:\[data-task-mention\]|textarea\[data-mention-source\]|\.ov-mention-editor\s*\{)/.test(line)
+    /^\s*(?:\[data-task-mention\]|textarea\[data-mention-source\]|\.ov-mention-editor\b)/.test(line)
 ).join('\n');
 
 for (const engine of [chromium, webkit]) {
@@ -16,8 +16,11 @@ for (const engine of [chromium, webkit]) {
         const browser = await engine.launch();
         t.after(() => browser.close());
         const page = await browser.newPage();
-        await page.setContent(`<style>${styles}</style><form><textarea data-mention-project="p"></textarea></form>`);
+        await page.setContent(`<style>${styles}</style><form><textarea class="text-sm leading-relaxed" data-mention-project="p"></textarea></form>`);
         await page.addScriptTag({path: join(__dirname, '../assets/task-mentions.js')});
+        for (const name of ['app', 'app-utilities']) {
+            await page.addStyleTag({path: join(__dirname, `../static/dist/${name}.css`)});
+        }
         const draft = page.locator('textarea');
         const tag = '[Tab expansion](ov://task/t2)';
         for (const [before, after, spaceOffset] of [
@@ -34,6 +37,12 @@ for (const engine of [chromium, webkit]) {
             }, before + after);
             const badge = page.locator('[data-task-mention="t2"]');
             const box = await badge.boundingBox();
+            const textHeight = await badge.evaluate(button => {
+                const range = document.createRange();
+                range.selectNodeContents(button);
+                return range.getBoundingClientRect().height;
+            });
+            assert.ok(box.height <= textHeight + 1, 'badge expands the native caret beyond text height');
             const y = box.y + box.height / 2;
             const x = spaceOffset === undefined ? box.x + box.width + 30 : await badge.evaluate((button, offset) => {
                 const range = document.createRange();
