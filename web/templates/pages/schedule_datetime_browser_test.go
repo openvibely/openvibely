@@ -142,6 +142,17 @@ func TestBrowserFunctional_ScheduleDateTimePicker(t *testing.T) {
 		b.click(`[data-run-at-picker]`)
 		b.click(`[data-date="2036-03-09"]`)
 		b.waitFor("UTC selection ignores browser DST gap", `document.querySelector('[name="run_at"]').value`, "2036-03-09T02:30")
+		for _, zone := range []string{"UTC", "", "America/New_York"} {
+			b.clickMenuBackdrop(`#outside`)
+			b.evaluate(fmt.Sprintf(`document.querySelector('[name="timezone"]').value=''; document.querySelector('[data-schedule-datetime]').dataset.serverZone=%q; document.querySelector('[name="run_at"]').value='2036-03-08T02:30'; window.refreshScheduleDateTimes(document); 'configured'`, zone))
+			b.click(`[data-run-at-picker]`)
+			b.click(`[data-date="2036-03-09"]`)
+			want := "2036-03-09T02:30"
+			if zone == "America/New_York" {
+				want = "2036-03-09T03:30"
+			}
+			b.waitFor("server-local DST in "+zone, `document.querySelector('[name="run_at"]').value`, want)
+		}
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 360, "height": 640, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.waitFor("popup fits narrow viewport", `(function(){var r=document.querySelector('.schedule-datetime-popup').getBoundingClientRect(); return String(r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight)})()`, "true")
 		for i := 0; i < 6; i++ {
