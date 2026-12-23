@@ -1031,16 +1031,19 @@ func TestScheduleActionModifyAfterOccurrenceMove(t *testing.T) {
 	two := 2
 	for _, tc := range []struct {
 		name            string
+		repeat          models.RepeatType
+		interval        int
 		edit            ModifyScheduleRequest
 		next, following time.Time
 	}{
-		{"timezone", ModifyScheduleRequest{Timezone: "America/Los_Angeles"}, eleven.Add(8 * time.Hour), nine.AddDate(0, 0, 1).Add(8 * time.Hour)},
-		{"weekly", ModifyScheduleRequest{Repeat: "weekly"}, eleven, nine.AddDate(0, 0, 7)},
-		{"interval only", ModifyScheduleRequest{Interval: &two}, eleven, nine.AddDate(0, 0, 2)},
-		{"hourly", ModifyScheduleRequest{Repeat: "hours"}, nine.Add(time.Hour), eleven},
+		{"six hours timezone", models.RepeatHours, 6, ModifyScheduleRequest{Timezone: "America/Los_Angeles"}, eleven.Add(8 * time.Hour), nine.Add(14 * time.Hour)},
+		{"timezone", models.RepeatDaily, 1, ModifyScheduleRequest{Timezone: "America/Los_Angeles"}, eleven.Add(8 * time.Hour), nine.AddDate(0, 0, 1).Add(8 * time.Hour)},
+		{"weekly", models.RepeatDaily, 1, ModifyScheduleRequest{Repeat: "weekly"}, eleven, nine.AddDate(0, 0, 7)},
+		{"interval only", models.RepeatDaily, 1, ModifyScheduleRequest{Interval: &two}, eleven, nine.AddDate(0, 0, 2)},
+		{"hourly", models.RepeatDaily, 1, ModifyScheduleRequest{Repeat: "hours"}, nine.Add(time.Hour), eleven},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := &models.Schedule{TaskID: task.ID, Timezone: "UTC", RunAt: nine, RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true}
+			s := &models.Schedule{TaskID: task.ID, Timezone: "UTC", RunAt: nine, RepeatType: tc.repeat, RepeatInterval: tc.interval, Enabled: true}
 			require.NoError(t, env.Schedules.Create(ctx, s))
 			require.NoError(t, env.Schedules.UpdateBatchForProject(ctx, project.ID, []string{s.ID}, func(stored *models.Schedule) error {
 				return stored.MoveOccurrences([]int64{nine.Unix()}, func(time.Time) time.Time { return eleven }, time.Now())

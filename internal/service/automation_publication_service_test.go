@@ -2149,6 +2149,11 @@ func TestScheduleCadenceAfterOccurrenceMove(t *testing.T) {
 }
 
 func TestScheduleTimezoneAfterOccurrenceMove(t *testing.T) {
+	t.Run("daily", func(t *testing.T) { testScheduleTimezoneAfterMove(t, models.RepeatDaily, 1, 24*time.Hour) })
+	t.Run("six hours", func(t *testing.T) { testScheduleTimezoneAfterMove(t, models.RepeatHours, 6, 6*time.Hour) })
+}
+
+func testScheduleTimezoneAfterMove(t *testing.T, repeat models.RepeatType, interval int, step time.Duration) {
 	ctx := context.Background()
 	nine := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)
 	eleven := nine.Add(2 * time.Hour)
@@ -2156,7 +2161,7 @@ func TestScheduleTimezoneAfterOccurrenceMove(t *testing.T) {
 	candidate := customScheduledTaskCandidate("Scheduled review", "Review one request.")
 	config := candidate.Nodes[0].Config
 	config["run_at"], config["timezone"] = "2040-01-02T09:00", "UTC"
-	config["repeat_type"], config["repeat_interval"] = "daily", 1
+	config["repeat_type"], config["repeat_interval"] = string(repeat), interval
 	request := AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate}
 	first, err := h.compiler.Save(ctx, request)
 	require.NoError(t, err)
@@ -2181,6 +2186,6 @@ func TestScheduleTimezoneAfterOccurrenceMove(t *testing.T) {
 	require.Equal(t, localNine, saved.RunAt)
 	require.Equal(t, localEleven.Unix(), saved.OccurrenceMoves[localNine.Unix()])
 	require.Equal(t, &localEleven, saved.NextRun)
-	following := localNine.AddDate(0, 0, 1)
+	following := localNine.Add(step)
 	require.Equal(t, &following, saved.ComputeNextRun(localEleven))
 }

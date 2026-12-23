@@ -478,3 +478,33 @@ func TestScheduleTimezoneMoveDoesNotReplayCompletedRun(t *testing.T) {
 		t.Fatalf("expected tomorrow at 11 AM Pacific, got %v", updated.NextRun)
 	}
 }
+
+func TestScheduleIntervalTimezonePreservesMoves(t *testing.T) {
+	// Today's 3 AM ran in New York. Switching at 4 AM must not replay it in LA.
+	three := time.Date(2040, 1, 2, 8, 0, 0, 0, time.UTC)
+	nine := three.Add(6 * time.Hour)
+	eleven := nine.Add(2 * time.Hour)
+	s := Schedule{Timezone: "America/New_York", RepeatType: RepeatHours, RepeatInterval: 6, RunAt: three, NextRun: &eleven, OccurrenceMoves: map[int64]int64{nine.Unix(): eleven.Unix()}}
+	changed := s.WithRecurringTimezone("America/Los_Angeles", three.Add(time.Hour))
+	next := changed.NextRun
+	for _, want := range []string{"02 11:00", "02 15:00", "02 21:00", "03 03:00"} {
+		if next == nil || next.In(changed.Location()).Format("02 15:04") != want {
+			t.Fatalf("got %v, want Pacific day and time %s", next, want)
+		}
+		next = changed.ComputeNextRun(*next)
+	}
+}
+
+func TestScheduleIntervalTimezoneMovesAcrossDST(t *testing.T) {
+	// Six hours after midnight is 7 AM on spring-forward Sunday in New York.
+	start := time.Date(2026, 3, 8, 0, 0, 0, 0, time.UTC)
+	s := Schedule{Timezone: "UTC", RepeatType: RepeatHours, RepeatInterval: 6, RunAt: start, NextRun: &start, OccurrenceMoves: map[int64]int64{start.Add(6 * time.Hour).Unix(): start.Add(8 * time.Hour).Unix()}}
+	changed := s.WithRecurringTimezone("America/New_York", start.Add(-time.Hour))
+	next := changed.NextRun
+	for _, want := range []string{"00:00", "08:00", "13:00"} {
+		if next == nil || next.In(changed.Location()).Format("15:04") != want {
+			t.Fatalf("got %v, want New York time %s", next, want)
+		}
+		next = changed.ComputeNextRun(*next)
+	}
+}
