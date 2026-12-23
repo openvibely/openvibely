@@ -293,16 +293,17 @@ func (r *ChannelMessageRouter) Send(ctx context.Context, projectID string, req S
 	if strings.TrimSpace(req.Message) == "" {
 		return r.auditAndReturn(ctx, projectID, "", "", "", "", req.Message, beforeSendError("send_message requires message"))
 	}
-	// Native IDs are account-local. Resolve x:me before the directory lookup,
-	// while aliases and home targets choose their own pinned account.
-	if platform, ref, _, _ := parseSendMessageTarget(req.Target); r.connections != nil && req.ConnectionID == "" && platform == "x" && ref == "me" {
+	// Native IDs can repeat across accounts. Scope the lookup to the task's
+	// sender before checking for duplicates. Aliases and home targets are project-wide.
+	platform, ref, _, parseErr := parseSendMessageTarget(req.Target)
+	if parseErr == nil && r.connections != nil && req.ConnectionID == "" && ref != "" && !strings.HasPrefix(ref, "#") {
 		work, err := r.workOrigin(ctx)
 		if err != nil {
 			return beforeSendError(channel.ErrUnavailable.Error())
 		}
-		if work.Provider == "x" {
+		if work.Provider == platform {
 			req.ConnectionID = work.ConnectionID
-		} else {
+		} else if platform == "x" && ref == "me" {
 			o, err := r.connections.Resolve(ctx, projectID, "x", "")
 			if err != nil {
 				return beforeSendError(channel.ErrUnavailable.Error())
