@@ -209,3 +209,54 @@ func TestComputerSettingsIgnoresRemoteNavigationButRejectsRemoteSave(t *testing.
 	require.Contains(t, rec.Body.String(), local.Name)
 	require.NotContains(t, rec.Body.String(), "value=\""+remoteProject+"\"")
 }
+
+func TestRemoteProjectEditUsesOwningServerPermissions(t *testing.T) {
+	ctx := t.Context()
+	hub, app := setupHubHandler(t)
+	srv, _, owner := fakeRemoteOV(t, "secret")
+	stores := owner.remoteExecutor.Stores
+	org := service.NewOrganizationService(stores.Organizations, "secret")
+	owner.SetOrganizationService(org)
+	owner.SetProjectAccessService(service.NewProjectAccessService(stores.ProjectAccess))
+	require.NoError(t, org.Bootstrap(ctx, "alice", "alice-long-password", true))
+	const alice = models.BootstrapUserID
+	token, err := org.Invite(ctx, alice, "member")
+	require.NoError(t, err)
+	bob, err := org.Accept(ctx, token, "bob", "bob-long-password", "")
+	require.NoError(t, err)
+	require.NoError(t, org.Store.SetServerAdmin(ctx, alice, bob.UserID, true))
+	project := createProject(t, owner, "Original")
+	policy, err := stores.ProjectAccess.Get(ctx, project.ID)
+	require.NoError(t, err)
+	policy.OwnerUserID = bob.UserID
+	require.NoError(t, stores.ProjectAccess.Update(ctx, alice, *policy))
+	require.NoError(t, stores.ProjectAccess.SetMember(ctx, bob.UserID, project.ID, alice, "maintainer"))
+	require.NoError(t, owner.workerRepo.SetMaxWorkers(ctx, 7))
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Remote"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}))
+	require.Equal(t, 200, rec.Code, rec.Body.String())
+	server := savedServerID(t, hub)
+	require.Eventually(t, func() bool { return hub.remoteSignedIn(ctx, server) && !hub.remoteDown(ctx, server) }, 5*time.Second, 50*time.Millisecond)
+	path := "/projects/" + remoteid.ID(server, project.ID)
+	request := func(method, target string, localAdmin bool, form url.Values) *httptest.ResponseRecorder {
+		req := serversRequest(method, target, form).WithContext(models.WithPrincipal(ctx, models.Principal{UserID: alice, IsServerAdmin: localAdmin}))
+		res := httptest.NewRecorder()
+		app.ServeHTTP(res, req)
+		return res
+	}
+	rec = request("GET", path+"/edit", false, nil)
+	require.Equal(t, 200, rec.Code, rec.Body.String())
+	require.Regexp(t, `name="max_workers"[^>]*max="7"`, rec.Body.String())
+	require.Contains(t, rec.Body.String(), `name="computer_setting_present"`)
+	require.NoError(t, org.Store.SetServerAdmin(ctx, alice, alice, false))
+	rec = request("GET", path+"/edit", true, nil)
+	require.Equal(t, 200, rec.Code, rec.Body.String())
+	for _, field := range []string{"max_workers", "computer_setting_present", "computer_enabled"} {
+		require.NotRegexp(t, `<input[^>]*name="`+field+`"`, rec.Body.String())
+	}
+	rec = request("PUT", path, true, url.Values{"name": {"Renamed"}, "repo_source": {"local"}})
+	require.Equal(t, 200, rec.Code, rec.Body.String())
+	updated, err := owner.projectRepo.GetByID(ctx, project.ID)
+	require.NoError(t, err)
+	require.Equal(t, "Renamed", updated.Name)
+}
