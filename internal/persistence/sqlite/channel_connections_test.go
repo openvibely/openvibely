@@ -152,3 +152,36 @@ func TestChannelSenderSelectionIgnoresDisabledAccounts(t *testing.T) {
 	check("personal", "")
 	check("marketing", "marketing")
 }
+
+func TestChannelQueuedChatPreservesTaskOrigin(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := t.Context()
+	project := createThreadInputProject(t, ctx, db)
+	agent := createThreadInputLLMConfig(t, ctx, db)
+	store := NewChannelStore(db)
+	inputs := NewThreadInputRepo(db)
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	bot := channel.Connection{ID: "bot", Provider: "discord", Scope: "fixture", Account: "42", OwnerKind: "organization", OwnerID: "default", Enabled: true, Revision: 1, CredentialRef: "fixture"}
+	require.NoError(t, store.Save(owner, bot, 0))
+	require.NoError(t, store.Assign(owner, project.ID, bot.ID, true, false, 0))
+	require.NoError(t, store.Acquire(ctx, bot, "lease"))
+	origin, err := store.Inbound(ctx, bot.ID, "room", "")
+	require.NoError(t, err)
+	origin.Principal, origin.Sender, origin.TargetKind, origin.Parent = models.BootstrapUserID, "sender", "channel", "thread"
+	input := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: project.ID, AgentConfigID: agent.ID, Content: "queued", Source: models.TaskOriginDiscord}
+	event := channel.Event{Origin: origin, Lease: "lease", Kind: "message", ID: "event", WorkKind: "input"}
+	accepted, err := store.Accept(ctx, event, func(tx persistence.Tx) (string, error) {
+		err := inputs.CreateQueuedInTx(ctx, tx, input)
+		return input.ID, err
+	})
+	require.NoError(t, err)
+	require.True(t, accepted)
+	task := &models.Task{ProjectID: project.ID, Title: "Chat", Category: models.CategoryChat, Status: models.StatusRunning, CreatedVia: models.TaskOriginDiscord}
+	exec := &models.Execution{AgentConfigID: agent.ID, Status: models.ExecRunning}
+	require.NoError(t, inputs.ClaimQueuedForChatExecution(ctx, input.ID, task, exec, nil, nil, nil))
+	for kind, id := range map[string]string{"task": task.ID, "execution": exec.ID} {
+		got, err := store.Origin(ctx, kind, id)
+		require.NoError(t, err)
+		require.Equal(t, origin, got, kind)
+	}
+}
