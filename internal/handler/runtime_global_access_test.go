@@ -64,3 +64,27 @@ func TestGlobalRuntimeToolsRequireCurrentOrgAdmin(t *testing.T) {
 	_, err = handlers["view_settings"](ctx, json.RawMessage(`{}`))
 	require.NoError(t, err)
 }
+
+func TestViewSettingsGlobalWorkerLimitRequiresCurrentServerAdmin(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	h, ctx := tc.handler, t.Context()
+	org := service.NewOrganizationService(tc.stores.Organizations, "secret")
+	h.SetOrganizationService(org)
+	h.authMode = auth.AuthModeLocal
+	require.NoError(t, org.Bootstrap(ctx, "alice", "alice-password-long", true))
+	token, err := org.Invite(ctx, models.BootstrapUserID, "admin")
+	require.NoError(t, err)
+	user, err := org.Accept(ctx, token, "bob", "bob-password-long", "")
+	require.NoError(t, err)
+	require.NoError(t, h.workerRepo.SetMaxWorkers(ctx, 7))
+	require.NoError(t, org.Store.SetServerAdmin(ctx, models.BootstrapUserID, user.UserID, true))
+	user, err = org.Store.UserByID(ctx, user.UserID)
+	require.NoError(t, err)
+	userCtx := models.WithPrincipal(ctx, user.Principal)
+	require.Contains(t, h.executeViewSettings(userCtx), "Global max workers:** 7")
+	require.NoError(t, org.Store.SetServerAdmin(ctx, models.BootstrapUserID, user.UserID, false))
+	settings := h.executeViewSettings(userCtx)
+	require.NotContains(t, settings, "Global max workers")
+	require.Contains(t, settings, "Configured models")
+	require.Contains(t, settings, "Per-project worker limits")
+}
