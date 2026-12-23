@@ -848,3 +848,52 @@ func TestHandler_DeleteAllAlerts(t *testing.T) {
 }
 
 // Helper function to check if string contains substring
+
+func TestCustomHookRuntimeGrants(t *testing.T) {
+	h, _, _ := setupTestHandler(t)
+	project := createProject(t, h, "Hook tools")
+	ctx := context.Background()
+	task := models.Task{ID: "source", ProjectID: project.ID}
+	agent := &models.Agent{Tools: []string{"create_notification", "get_alert", "view_task_thread", "decide_alert"}}
+	rt := h.CustomHookRuntimeTools(ctx, task, agent, models.LifecycleAfterComplete)
+	require.NotNil(t, rt)
+	for _, name := range []string{"create_notification", "get_alert", "view_task_thread"} {
+		require.True(t, rt.HasDefinition(name), name)
+	}
+	for _, name := range []string{"decide_alert", "list_alerts", "send_to_task"} {
+		require.False(t, rt.HasDefinition(name), name)
+		_, handled, _, _ := rt.Executor(ctx, name, nil)
+		require.False(t, handled)
+	}
+}
+
+func TestCustomHookFollowupNotificationDetail(t *testing.T) {
+	h, e, configs, db := setupTestHandlerWithStores(t)
+	project := createProject(t, h, "Hook alert")
+	ctx := t.Context()
+	task := models.Task{ProjectID: project.ID, Title: "source task", Category: models.CategoryCompleted, Status: models.StatusCompleted, Priority: 2}
+	require.NoError(t, db.Tasks.Create(ctx, &task))
+	config := createAgent(t, configs)
+	exec := &models.Execution{TaskID: task.ID, AgentConfigID: config.ID, Status: models.ExecCompleted, PromptSent: "implement"}
+	require.NoError(t, db.Executions.Create(ctx, exec))
+	rt := h.CustomHookRuntimeTools(ctx, task, &models.Agent{Tools: []string{"create_notification"}}, models.LifecycleAfterComplete)
+	out, handled, bad, err := rt.Executor(ctx, "create_notification", []byte(`{"action":"follow_up","title":"Check","type":"suggestion","body":"Verify the proposed fix"}`))
+	require.NoError(t, err)
+	require.True(t, handled)
+	require.False(t, bad, out)
+	var response struct {
+		Notification models.Alert `json:"notification"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &response), out)
+	a := response.Notification
+	require.Equal(t, &task.ID, a.SourceTaskID)
+	require.Equal(t, &exec.ID, a.ExecutionID)
+	req := httptest.NewRequest(http.MethodGet, "/alerts/"+a.ID+"?project_id="+project.ID, nil)
+	rec := httptest.NewRecorder()
+	c := e.NewContext(req, rec)
+	c.SetParamNames("id")
+	c.SetParamValues(a.ID)
+	require.NoError(t, h.GetAlertDetail(c))
+	require.Contains(t, rec.Body.String(), "Verify the proposed fix")
+	require.Contains(t, rec.Body.String(), "Approve and queue follow-up")
+}

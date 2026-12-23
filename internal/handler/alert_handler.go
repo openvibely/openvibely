@@ -229,7 +229,10 @@ func (h *Handler) setAlertDecision(c echo.Context, state models.AlertDecisionSta
 	ctx := c.Request().Context()
 	projectID, _ := h.getCurrentProjectID(c)
 	args := alertMutationArgs{ProjectID: projectID, AlertID: c.Param("id"), Operation: "decision", State: state}
-	if revision := c.FormValue("publication_revision"); revision != "" {
+	if key := c.FormValue("followup_revision"); key != "" && state == models.AlertDecisionApproved {
+		args.Operation = "follow_up"
+		args.Revision = key
+	} else if revision := c.FormValue("publication_revision"); revision != "" {
 		args.Operation = "publication"
 		args.Revision = revision
 		args.PublicationAction = c.FormValue("publication_action")
@@ -240,6 +243,9 @@ func (h *Handler) setAlertDecision(c echo.Context, state models.AlertDecisionSta
 		}
 	}
 	if err := h.mutateAlert(ctx, args); err != nil {
+		if args.Operation == "follow_up" {
+			return echo.NewHTTPError(http.StatusConflict, "Follow-up unavailable. Check whether the source task is busy or has changed and refresh Alerts.")
+		}
 		if args.Operation == "publication" {
 			if args.PublicationAction == "regenerate" {
 				return echo.NewHTTPError(http.StatusConflict, "Could not queue regeneration. Any existing approval may still lead to delivery. Refresh Alerts to check the draft and retry.")

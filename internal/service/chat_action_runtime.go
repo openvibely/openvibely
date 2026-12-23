@@ -2868,6 +2868,7 @@ func BuildAlertRuntimeActionHandlers(opts AlertRuntimeOptions) map[string]chatco
 		},
 		"create_notification": func(ctx context.Context, input json.RawMessage) (string, error) {
 			var req struct {
+				Action    string         `json:"action"`
 				ProjectID string         `json:"project_id"`
 				Type      string         `json:"type"`
 				Title     string         `json:"title"`
@@ -2922,6 +2923,26 @@ func BuildAlertRuntimeActionHandlers(opts AlertRuntimeOptions) map[string]chatco
 			if opts.CallerTaskID != "" {
 				sourceTaskID := opts.CallerTaskID
 				a.SourceTaskID = &sourceTaskID
+			}
+			switch req.Action {
+			case "", "create_task":
+			case "follow_up":
+				if err := requireCaller(); err != nil {
+					return "", err
+				}
+				if _, automation := AutomationContextFromContext(ctx); automation {
+					return "", errors.New("automation notifications use their configured approval workflow")
+				}
+				a.Body = strings.TrimSpace(a.Body)
+				if a.Body == "" {
+					return "", errors.New("follow_up requires instructions in body")
+				}
+				if execID := llmcontracts.ArtifactExecutionIDFromContext(ctx); execID != "" {
+					a.ExecutionID = &execID
+				}
+				a.IdempotencyKey = models.AlertFollowupPrefix
+			default:
+				return "", errors.New("invalid notification action")
 			}
 			created, err := opts.AlertSvc.CreateActionable(ctx, a)
 			if err != nil {
