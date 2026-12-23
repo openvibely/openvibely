@@ -576,7 +576,8 @@ func (h *Handler) chatActionHandlers(params streamingResponseParams, collector *
 			return strings.TrimSpace(h.executeListProjects(ctx, params.ProjectID)), nil
 		},
 		"create_project": func(ctx context.Context, input json.RawMessage) (string, error) {
-			return service.ExecuteCreateGitHubProjectRuntime(ctx, input, service.CreateGitHubProjectRuntimeOptions{
+			return service.ExecuteCreateGitHubProjectRuntime(h.projectRuntimePrincipalContext(ctx), input, service.CreateGitHubProjectRuntimeOptions{
+				RequireServerAdmin:         h.requireServerAdmin,
 				ProjectSvc:                 h.projectSvc,
 				GitHubSvc:                  h.githubSvc,
 				WorkerSvc:                  h.workerSvc,

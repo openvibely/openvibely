@@ -400,7 +400,7 @@ var createProjectParams = &toolschema.Schema{
 		"max_workers": {
 			Type:        "integer",
 			Minimum:     toolschema.Number("1"),
-			Description: "Optional positive per-project worker limit. It must not exceed the configured finite global worker limit.",
+			Description: "Optional positive per-project worker limit for server admins only. It must not exceed the configured finite global worker limit.",
 		},
 		"switch_after_create": {
 			Type:        "boolean",
