@@ -986,7 +986,7 @@ func (h *Handler) configureSlackOnOwner(ctx context.Context, form url.Values) er
 	if h.settingsRepo == nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "settings repository not configured")
 	}
-	keys := []string{service.SlackSettingClientID, service.SlackSettingClientSecret, service.SlackSettingAppToken, service.SlackSettingBotToken, service.SlackSettingBotTokenOverride, service.SlackSettingBotTokenSource, service.SlackSettingSendResponses}
+	keys := []string{service.SlackSettingClientID, service.SlackSettingClientSecret, service.SlackSettingAppToken, service.SlackSettingBotToken, service.SlackSettingBotTokenOverride, service.SlackSettingBotTokenSource, service.SlackSettingSendResponses, service.SlackSettingBotUserID, service.SlackSettingTeamID}
 	snapshot, err := h.settingsRepo.GetMany(ctx, keys)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "failed to read Slack configuration").SetInternal(err)
@@ -1032,13 +1032,17 @@ func (h *Handler) configureSlackOnOwner(ctx context.Context, form url.Values) er
 	if mode == service.SlackBotTokenSourceManual {
 		botToken = token
 	}
+	values := map[string]string{service.SlackSettingClientID: clientID, service.SlackSettingClientSecret: clientSecret, service.SlackSettingAppToken: appToken, service.SlackSettingBotTokenSource: mode}
 	modeChanged := (mode == service.SlackBotTokenSourceManual) != (snapshot[service.SlackSettingBotTokenSource] == service.SlackBotTokenSourceManual)
 	if botToken != "" && (modeChanged || mode == service.SlackBotTokenSourceManual && token != snapshot[service.SlackSettingBotTokenOverride]) {
-		if _, err := h.verifyChannelToken(ctx, slackBotProbe, botToken); err != nil {
+		identity, err := h.verifyChannelToken(ctx, slackBotProbe, botToken)
+		if err != nil {
 			return err
 		}
+		values[service.SlackSettingBotUserID] = identity.userID
+		values[service.SlackSettingTeamID] = identity.teamID
+		values[service.SlackSettingTeamName] = identity.teamName
 	}
-	values := map[string]string{service.SlackSettingClientID: clientID, service.SlackSettingClientSecret: clientSecret, service.SlackSettingAppToken: appToken, service.SlackSettingBotTokenSource: mode}
 	if mode == service.SlackBotTokenSourceManual {
 		values[service.SlackSettingBotTokenOverride] = token
 	}
@@ -1177,11 +1181,11 @@ func (h *Handler) configureDiscordOnOwner(ctx context.Context, form url.Values) 
 	}
 	values := map[string]string{service.DiscordSettingBotToken: botToken}
 	if botToken != snapshot[service.DiscordSettingBotToken] {
-		botID, err := h.verifyChannelToken(ctx, discordBotProbe, botToken)
+		identity, err := h.verifyChannelToken(ctx, discordBotProbe, botToken)
 		if err != nil {
 			return err
 		}
-		values[service.DiscordSettingBotUserID] = botID
+		values[service.DiscordSettingBotUserID] = identity.userID
 	}
 	if sendResponses == "true" || sendResponses == "false" {
 		values[service.DiscordSettingSendResponses] = sendResponses
