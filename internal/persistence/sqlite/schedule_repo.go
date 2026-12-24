@@ -338,8 +338,12 @@ func (r *ScheduleRepo) UpdateBatchForProject(ctx context.Context, projectID stri
 				return fmt.Errorf("loading schedule %s in batch: %w", scheduleID, err)
 			}
 			changed[schedule.TaskID] = true
+			before := schedule
 			if err := move(&schedule); err != nil {
 				return fmt.Errorf("moving schedule %s in batch: %w", scheduleID, err)
+			}
+			if err := moveScheduleSkips(ctx, exec, projectID, before, schedule); err != nil {
+				return fmt.Errorf("moving schedule skips: %w", err)
 			}
 			schedule.RunAt = normalizeScheduleTime(schedule.RunAt)
 			schedule.NextRun = normalizeScheduleNextRun(schedule.NextRun)

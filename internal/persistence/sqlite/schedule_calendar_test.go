@@ -736,3 +736,96 @@ func TestScheduleCadenceDoesNotReplayRunCompletedEarly(t *testing.T) {
 	require.Equal(t, &following, saved.ComputeNextRun(tuesday))
 	require.Equal(t, early.Unix(), saved.OccurrenceMoves[friday.Unix()])
 }
+
+func TestScheduleDragPreservesIndividualSkip(t *testing.T) {
+	for _, repeat := range []models.RepeatType{models.RepeatOnce, models.RepeatDaily, models.RepeatHours} {
+		t.Run(string(repeat), func(t *testing.T) {
+			ctx := context.Background()
+			db := testutil.NewTestDB(t)
+			repo := NewScheduleRepo(db)
+			task := createTestTask(t, NewTaskRepo(db, nil))
+			nine := time.Date(2040, 1, 2, 9, 15, 0, 0, time.UTC)
+			now := nine.Add(-time.Hour)
+			eleven := nine.Add(2 * time.Hour)
+			s := models.Schedule{TaskID: task.ID, Timezone: "UTC", RunAt: nine, NextRun: &nine, RepeatType: repeat, RepeatInterval: 1, Enabled: true}
+			if repeat == models.RepeatHours {
+				s.RepeatInterval = 6
+			}
+			require.NoError(t, repo.Create(ctx, &s))
+			action := func(name string, at time.Time) {
+				t.Helper()
+				skip := models.ScheduleSkip{ScheduleID: s.ID, StartAt: at.Unix(), EndAt: at.Unix() + 1}
+				if repeat.IsSubDaily() {
+					skip.StartAt = at.Truncate(time.Hour).Unix()
+					skip.EndAt = skip.StartAt + 3600
+				}
+				_, err := repo.ApplyCalendarAction(ctx, task.ProjectID, models.ScheduleCalendarAction{Action: name, Skips: []models.ScheduleSkip{skip}}, now)
+				require.NoError(t, err)
+			}
+			check := func(at time.Time, want bool) {
+				t.Helper()
+				got, _, err := repo.SuppressedOccurrence(ctx, s.ID, at)
+				require.NoError(t, err)
+				require.Equal(t, want, got, at.String())
+			}
+			drag := func(from, to time.Time) {
+				t.Helper()
+				require.NoError(t, repo.UpdateBatchForProject(ctx, task.ProjectID, []string{s.ID}, func(row *models.Schedule) error {
+					if repeat == models.RepeatOnce {
+						row.RunAt = to
+						row.NextRun = &to
+						return nil
+					}
+					return row.MoveOccurrences([]int64{from.Unix()}, func(time.Time) time.Time { return to }, now)
+				}))
+			}
+			action("skip", nine)
+			drag(nine, eleven)
+			check(eleven, true)
+			check(nine, false)
+			drag(eleven, nine)
+			check(nine, true)
+			check(eleven, false)
+			action("restore", nine)
+			check(nine, false)
+		})
+	}
+}
+
+func TestScheduleGroupDragMovesOnlyIndividualSkip(t *testing.T) {
+	ctx := context.Background()
+	db := testutil.NewTestDB(t)
+	repo := NewScheduleRepo(db)
+	task := createTestTask(t, NewTaskRepo(db, nil))
+	first := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)
+	now := first.Add(-time.Hour)
+	second, third := first.AddDate(0, 0, 1), first.AddDate(0, 0, 2)
+	s := models.Schedule{TaskID: task.ID, Timezone: "UTC", RunAt: first, NextRun: &first, RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true}
+	require.NoError(t, repo.Create(ctx, &s))
+	// Move the skipped run into the next run's slot. The project blackout
+	// covering that next run must not follow it to the third day.
+	_, err := repo.ApplyCalendarAction(ctx, task.ProjectID, models.ScheduleCalendarAction{Action: "skip", Skips: []models.ScheduleSkip{
+		{ScheduleID: s.ID, StartAt: first.Unix(), EndAt: first.Unix() + 1},
+		{StartAt: second.Unix(), EndAt: second.Unix() + 3600},
+	}}, now)
+	require.NoError(t, err)
+	move := func(row *models.Schedule) error {
+		return row.MoveOccurrences([]int64{first.Unix(), second.Unix()}, func(at time.Time) time.Time {
+			if at.Equal(first) {
+				return second
+			}
+			return third.Add(time.Hour)
+		}, now)
+	}
+	require.Error(t, repo.UpdateBatchForProject(ctx, task.ProjectID, []string{s.ID, "missing"}, move))
+	skipped, _, err := repo.SuppressedOccurrence(ctx, s.ID, first)
+	require.NoError(t, err)
+	require.True(t, skipped)
+	require.NoError(t, repo.UpdateBatchForProject(ctx, task.ProjectID, []string{s.ID}, move))
+	state, err := repo.CalendarState(ctx, task.ProjectID)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []models.ScheduleSkip{
+		{ScheduleID: s.ID, StartAt: second.Unix(), EndAt: second.Unix() + 1},
+		{StartAt: second.Unix(), EndAt: second.Unix() + 3600},
+	}, state.Skips)
+}
