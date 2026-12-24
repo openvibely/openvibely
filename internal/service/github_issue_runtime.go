@@ -282,7 +282,7 @@ func buildGitHubIssueRuntimeHandlers(opts githubIssueRuntimeOptions) map[string]
 					EnsureLabels: native && len(requiredLabels) > 0,
 				})
 			}
-			if dispatch != nil && !dispatch.Dispatched {
+			if dispatch != nil && (!dispatch.Dispatched || dispatch.ConfirmedUnsent) {
 				// Pending reviews carry the source needed to claim the issue again on approval.
 				return "", errors.Join(err, releaseIssueDispatch(ctx, dispatch), releaseGitHubIssueActivityReservationsDetached(ctx, opts, reservedBindings, activityKey))
 			}

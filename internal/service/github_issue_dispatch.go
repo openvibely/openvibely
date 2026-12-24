@@ -52,12 +52,14 @@ func (r *ChannelMessageRouter) sendReviewedIssue(ctx context.Context, review per
 	if claim.IssueNumber != 0 {
 		return blocked, channel.ErrConflict
 	}
-	result := r.sendBound(persistence.WithIssueDispatch(ctx, d), review.Action, nil)
-	if !d.Dispatched {
+	ctx = persistence.WithIssueDispatch(ctx, d)
+	result := r.sendBound(ctx, review.Action, nil)
+	if !d.Dispatched || d.ConfirmedUnsent {
 		return blocked, releaseIssueDispatch(ctx, d)
 	}
 	if !result.OK {
-		return result, nil
+		// Conflicting provider evidence must also appear as uncertain in Alerts.
+		return channel.Result{}, nil
 	}
 	var issue GitHubIssue
 	if json.Unmarshal(result.Data, &issue) != nil || issue.Number <= 0 {
