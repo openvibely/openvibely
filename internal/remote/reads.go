@@ -11,7 +11,7 @@ var readMethods = map[string]map[string]bool{
 		"AlertOwnedByAutomation": true, "CountPending": true, "CountUnread": true, "GetByIDAdmin": true,
 		"GetByIDForProject": true, "GetByIdempotencyKey": true, "ListByProject": true, "ListFiltered": true,
 		"ListFilteredSummaries": true, "ListOwnerProjectIDs": true, "ListSummariesByProject": true,
-		"NativeInboxBindings": true, "TaskSubscribed": true,
+		"NativeInboxBindings": true, "TaskSubscribed": true, "ListMentionPeople": true,
 	},
 	"Attachments": {
 		"GeneratedFile": true, "GetByID": true, "GetByIDForProject": true, "ListByExecutionIDs": true, "ListByTask": true, "ListGeneratedFiles": true, "ListUploadedFiles": true,

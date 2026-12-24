@@ -12,6 +12,7 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/static"
 	templateui "github.com/openvibely/openvibely/web/templates"
+	"github.com/openvibely/openvibely/web/templates/layout"
 	"github.com/stretchr/testify/require"
 )
 
@@ -27,6 +28,9 @@ window.SpeechRecognition = class {
 };
 </script><div id="chat-page-root"><div id="messages"></div>`)
 	require.NoError(t, ChatInputForm(ChatInputFormConfig{FormID: "chat-form", InputID: "message-input", ProjectID: "p", PostEndpoint: "/send", TargetID: "messages"}).Render(ctx, &page))
+	require.NoError(t, layout.MentionBadgeStyles().Render(ctx, &page))
+	page.WriteString(`</div><div id="sent-mentions" style="--p:60% 0.2 265">`)
+	require.NoError(t, taskMentionText("[alice](ov://user/person1) [alice](ov://task/same)").Render(ctx, &page))
 	page.WriteString(`</div><div id="task-thread-view">`)
 	require.NoError(t, ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "task-message-input", ProjectID: "p", TaskID: "other", AllowTaskServerMove: true, PostEndpoint: "/send", TargetID: "messages"}).Render(ctx, &page))
 	page.WriteString(`</div><input name="destination_project" type="hidden" form="new-form" id="new-task-project">`)
@@ -41,6 +45,45 @@ window.SpeechRecognition = class {
  const check=(value,msg)=>{if(!value)throw Error(msg)};
  async function wait(fn){for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,15))}throw Error('timeout '+fn)}
  try {
+ const trigger=thread.form.querySelector('[data-mention-trigger]');
+ set(thread,'Review this');thread.setSelectionRange(7,11);trigger.focus();trigger.click();
+ await wait(()=>dialog.open && dialog.querySelector('[data-mention-username]'));
+ check(thread.value==='Review this','opening toolbar picker changed draft');
+ set($('#task-mention-search'),'alice');key($('#task-mention-search'),'Escape');
+ await wait(()=>!dialog.open && document.activeElement===thread);
+ check(thread.value==='Review this' && thread.selectionStart===7 && thread.selectionEnd===11,'cancel lost draft selection '+thread.value+' '+thread.getSelection());
+ trigger.click();
+ await wait(()=>dialog.open && dialog.querySelector('[data-mention-username]'));
+ check([...dialog.querySelectorAll('[data-breadcrumb-selector-section]')].map(n=>n.textContent.trim()).join(',')==='People,Tasks','section headings');
+ const personSearch=$('#task-mention-search');
+ set(personSearch,'alice');key(personSearch,'Enter');await wait(()=>!dialog.open);
+ check(thread.querySelector('[data-user-mention]')?.textContent==='alice' && thread.value==='Review [alice](ov://user/person1) ','person chip '+thread.value);
+ check(new FormData(thread.form).get('message')===thread.value,'plain username submission');
+ document.execCommand('insertText',false,'@');await wait(()=>dialog.open && dialog.querySelector('[data-mention-username]'));
+ dialog.querySelector('[data-searchable-selector-id="same"]').click();await wait(()=>!dialog.open);
+ check(thread.value==='Review [alice](ov://user/person1) [alice](ov://task/same) ' && thread.querySelector('[data-user-mention]') && thread.querySelector('[data-task-mention]'),'mixed chips '+thread.value);
+ for(const container of [thread,$('#sent-mentions')]){
+   const user=container.querySelector('[data-user-mention]'), task=container.querySelector('[data-task-mention]');
+   check(user.textContent==='alice','unexpected badge label '+user.textContent);
+   const u=getComputedStyle(user), t=getComputedStyle(task);
+   check(u.backgroundColor!=='rgba(0, 0, 0, 0)' && u.borderRadius!=='0px','missing badge styling '+container.id);
+   for(const prop of ['backgroundColor','color','borderRadius','padding','fontWeight','lineHeight']) check(u[prop]===t[prop],'different '+prop+' in '+container.id);
+   check(user.matches('span') && u.cursor!=='pointer' && task.matches('button') && t.cursor==='pointer','mention interactions '+container.id);
+ }
+ thread.setSelectionRange(7,7+'[alice](ov://user/person1)'.length);
+ const personClip=new DataTransfer();
+ thread.dispatchEvent(new ClipboardEvent('cut',{bubbles:true,cancelable:true,clipboardData:personClip}));
+ check(personClip.getData('text/plain')==='@alice' && thread.value==='Review  [alice](ov://task/same) ','cut lost username or adjacent task '+thread.value);
+ thread.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:personClip}));
+ check(thread.value==='Review [alice](ov://user/person1) [alice](ov://task/same) ' && thread.querySelector('[data-user-mention]')?.textContent==='alice','person paste '+thread.value);
+ set(input,'');input.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:personClip}));
+ check(input.querySelector('[data-user-mention="person1"]') && input.value==='[alice](ov://user/person1)','cross-composer paste '+input.value);
+ const plainClip=new DataTransfer(),plainMessage='@alice @lalalla npm install @types/node';
+ plainClip.setData('text/plain', plainMessage);
+ set(thread,'');thread.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:plainClip}));
+ check(thread.value===plainMessage && !thread.querySelector('[data-user-mention]'),'plain text became a mention '+thread.value);
+ set(thread,'[alice](ov://user/person1)');check(thread.querySelector('[data-user-mention="person1"]'),'restored draft lost mention');
+ set(thread,'');
  set(input,'a@');check(!dialog.open,'email opened picker');
  for(let i=0;i<2;i++) {
    set(input,'@');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
@@ -117,16 +160,16 @@ window.SpeechRecognition = class {
    set(draft,'');
  }
  // New Task saves the draft locally, while the thread renders the server-local link.
- const historyKey=thread.form.dataset.messageHistoryKey, saved='See [One](ov://task/p/t1) ';
+ const historyKey=thread.form.dataset.messageHistoryKey, saved='See [alice](ov://user/person1) [One](ov://task/p/t1) ';
  localStorage.setItem(historyKey,JSON.stringify(['Earlier',saved]));
  const historyRow=document.createElement('div');historyRow.className='chat-bubble-user-msg';
- historyRow.innerHTML='<div class="chat-bubble-inner"><div>See <button data-task-mention="t1">One</button></div></div>';
+ historyRow.innerHTML='<div class="chat-bubble-inner"><div>See <span data-user-mention="person1">alice</span> <button data-task-mention="t1">One</button></div></div>';
  $('#task-thread-view').prepend(historyRow);
  thread.focus();key(thread,'ArrowUp');
- check(thread.value===saved && thread.querySelector('[data-origin-project="p"]'),'recall lost draft origin: '+thread.value);
+ check(thread.value===saved && thread.querySelector('[data-user-mention]') && thread.querySelector('[data-origin-project="p"]'),'recall lost draft origin: '+thread.value);
  key(thread,'ArrowUp');check(thread.value==='Earlier','duplicate initial prompt: '+thread.value);
  key(thread,'Escape');
- const foreign='See [One](ov://task/other-project/t1)';
+ const foreign='See [alice](ov://user/person1) [One](ov://task/other-project/t1)';
  localStorage.setItem(historyKey,JSON.stringify([foreign,saved]));
  key(thread,'ArrowUp');check(thread.value===saved,'same task ID from a different project matched');
  key(thread,'ArrowUp');check(thread.value===foreign,'different project lost from history');
@@ -216,13 +259,16 @@ window.SpeechRecognition = class {
  $('#messages [data-task-mention]').click();check(window.visited==='/tasks/t2?project_id=p','badge navigation');
  // A copy event for transcript text can target the body, outside the source pane.
  const sent=$('#messages [data-task-mention]');
- const copySent=()=>{
-   const r=document.createRange();r.selectNode(sent);selection.removeAllRanges();selection.addRange(r);
+ const copySent=(element=sent,plainText='Tab expansion')=>{
+   const r=document.createRange();r.selectNode(element);selection.removeAllRanges();selection.addRange(r);
    const clip=new DataTransfer();document.body.dispatchEvent(new ClipboardEvent('copy',{bubbles:true,cancelable:true,clipboardData:clip}));
-   check(clip.getData('text/plain')==='Tab expansion','plain text clipboard');
+   check(clip.getData('text/plain')===plainText,'plain text clipboard');
    return clip;
  };
  const pasteSent=(target,clip)=>target.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:clip}));
+ const sentPerson=copySent($('#sent-mentions [data-user-mention]'),'@alice');
+ set(thread,'');pasteSent(thread,sentPerson);
+ check(thread.value==='[alice](ov://user/person1)' && thread.querySelector('[data-user-mention="person1"]'),'sent person paste '+thread.value);
  const localClip=copySent();
  set(thread,'');pasteSent(thread,localClip);
  check(thread.value==='[Tab expansion](ov://task/t2)','same project paste '+thread.value);
@@ -310,6 +356,10 @@ window.SpeechRecognition = class {
 				_ = BreadcrumbSelectorResults("Task", "", items, false, true, r.FormValue("project_id")).Render(ctx, w)
 				return
 			}
+			if r.FormValue("people") == "1" && (r.FormValue("search") == "alice" || r.FormValue("search") == "") && r.FormValue("project_id") == "p" {
+				_ = MentionResults([]models.MentionPerson{{UserID: "person1", Username: "alice", DisplayName: "Alice Chen"}}, []models.BreadcrumbSelectorItem{{ID: "same", Name: "alice", ProjectID: "p"}, {ID: "t1", Name: "One", ProjectID: "p"}}, false, "p").Render(ctx, w)
+				return
+			}
 			if r.FormValue("project_id") != "p" {
 				http.Error(w, "missing scope", 400)
 				return
@@ -344,4 +394,12 @@ func TestTaskMentionProjectComposer(t *testing.T) {
 	config := ChatInputFormConfig{FormID: "example-form", InputID: "example-input", ProjectID: "p"}
 	require.NoError(t, ChatInputForm(config).Render(t.Context(), &html))
 	require.Contains(t, html.String(), `data-mention-project="p"`)
+}
+
+func TestTaskMentionTranscript(t *testing.T) {
+	var buf bytes.Buffer
+	require.NoError(t, taskMentionText("Ask @alice @lalalla npm install @types/node [alice](ov://user/person1) about [@bob](ov://task/t1) and `@code`").Render(t.Context(), &buf))
+	require.Contains(t, buf.String(), `Ask @alice @lalalla npm install @types/node <span data-user-mention="person1">alice</span> about `)
+	require.Contains(t, buf.String(), `data-task-mention="t1">@bob</button>`)
+	require.Equal(t, 1, bytes.Count(buf.Bytes(), []byte("data-user-mention")))
 }

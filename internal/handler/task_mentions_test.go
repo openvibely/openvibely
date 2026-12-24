@@ -44,9 +44,10 @@ func TestTaskMentionScopeAndDelivery(t *testing.T) {
 				require.Equal(t, http.StatusBadRequest, rec.Code, route+rec.Body.String())
 				require.NotContains(t, rec.Body.String(), foreign.Title)
 			}
-			form.Set("message", "Review "+taskmention.Link("stale", target.ID))
+			form.Set("message", "Review [alice](ov://user/u1) "+taskmention.Link("stale", target.ID))
 			rec := htmxPost(e, route, form)
 			require.Equal(t, http.StatusOK, rec.Code, route+rec.Body.String())
+			require.Contains(t, rec.Body.String(), `data-user-mention="u1">alice</span>`)
 			require.Contains(t, rec.Body.String(), `data-task-mention="`+target.ID+`">Tab expansion</button>`)
 			require.NotContains(t, rec.Body.String(), "stale")
 		}
@@ -54,10 +55,10 @@ func TestTaskMentionScopeAndDelivery(t *testing.T) {
 	queued, err := h.threadInputRepo.ListPendingForChat(ctx, project.ID)
 	require.NoError(t, err)
 	require.NotEmpty(t, queued)
-	stored := "Review " + taskmention.Link(target.Title, target.ID)
+	stored := "Review [alice](ov://user/u1) " + taskmention.Link(target.Title, target.ID)
 	require.Equal(t, stored, queued[0].Content)
 	history := []models.Execution{{PromptSent: stored}}
-	require.Equal(t, "Review [Task: Tab expansion, task_id="+target.ID+"]", historyForModel(history, taskmention.Prompt)[0].PromptSent)
+	require.Equal(t, "Review @alice [Task: Tab expansion, task_id="+target.ID+"]", historyForModel(history, taskmention.Prompt)[0].PromptSent)
 	require.Equal(t, stored, history[0].PromptSent)
 }
 

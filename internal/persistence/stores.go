@@ -41,6 +41,7 @@ type AgentStore interface {
 
 // AlertStore persists project alerts and actionable notifications.
 type AlertStore interface {
+	ListMentionPeople(ctx context.Context, projectID, search string) ([]models.MentionPerson, error)
 	TaskSubscribed(ctx context.Context, taskID string) (bool, error)
 	SetTaskSubscribed(ctx context.Context, taskID string, subscribed bool) error
 	ListOwnerProjectIDs(ctx context.Context, projectID string, ids []string) ([]string, error)
