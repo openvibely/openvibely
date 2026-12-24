@@ -2472,3 +2472,65 @@ func TestThreadInputRepo_ChatPromotionPreservesEmailSessions(t *testing.T) {
 		})
 	}
 }
+
+func TestThreadInputRepo_FollowupApproval(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	repo := NewThreadInputRepo(db)
+	project := createThreadInputProject(t, ctx, db)
+	task := createThreadInputTask(t, ctx, db, project.ID)
+	_, err := db.Exec(`UPDATE tasks SET status='completed' WHERE id=?`, task.ID)
+	require.NoError(t, err)
+	agent := createThreadInputLLMConfig(t, ctx, db)
+	createExec := func() {
+		require.NoError(t, NewExecutionRepo(db).Create(ctx, &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecCompleted, PromptSent: "implement"}))
+	}
+	createExec()
+	alerts := NewAlertRepo(db)
+	notify := func(body string) *models.Alert {
+		a, err := alerts.CreateIdempotent(ctx, &models.Alert{ProjectID: project.ID, Scope: models.AlertScopeProject, Type: models.AlertCustom, Severity: models.SeverityInfo, SourceTaskID: &task.ID, DecisionState: models.AlertDecisionPending, ProcessingState: models.AlertProcessingUnclaimed, IdempotencyKey: models.AlertFollowupPrefix, Body: body, Title: "Suggestion"})
+		require.NoError(t, err)
+		return a
+	}
+	a := notify("fix the issue")
+	require.Equal(t, a.ID, notify(a.Body).ID)
+	require.Error(t, alerts.SetDecision(ctx, project.ID, a.ID, models.AlertDecisionApproved))
+	queue := func(id, body string) error {
+		return repo.CreateQueued(ctx, &models.ThreadInput{Scope: models.ThreadInputScopeTask, TaskID: task.ID, ProjectID: project.ID, AgentConfigID: agent.ID, Content: models.FollowupVerification + body, ApprovedAlertID: id, BindActiveTurn: true})
+	}
+	require.Error(t, queue(a.ID, "different"))
+	require.NoError(t, queue(a.ID, a.Body))
+	require.Error(t, queue(a.ID, a.Body))
+	rejected := notify("rejected")
+	require.NoError(t, alerts.SetDecision(ctx, project.ID, rejected.ID, models.AlertDecisionRejected))
+	require.Error(t, queue(rejected.ID, rejected.Body))
+	second := notify("second finding")
+	third := notify("third finding")
+	later := notify("later finding")
+	merged := notify("merged task")
+	first, err := repo.FindOldestQueuedForTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, a.FollowupInstructions(), first.Content)
+	active := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: first.Content, IsFollowup: true}
+	require.NoError(t, repo.ClaimQueuedForTaskExecution(ctx, first.ID, active))
+	require.NoError(t, queue(second.ID, second.Body))
+	execs := NewExecutionRepo(db)
+	require.NoError(t, execs.MarkRunning(ctx, active.ID))
+	require.NoError(t, queue(third.ID, third.Body))
+	require.Error(t, queue(second.ID, second.Body))
+	pending, err := repo.ListPendingForTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, pending, 2)
+	require.Equal(t, second.FollowupInstructions(), pending[0].Content)
+	require.Equal(t, third.FollowupInstructions(), pending[1].Content)
+	require.Equal(t, active.ID, pending[1].RunExecutionID)
+	require.NoError(t, execs.Complete(ctx, active.ID, models.ExecCompleted, "done", "", 0, 0))
+	require.NoError(t, NewTaskRepo(db, nil).UpdateStatus(ctx, task.ID, models.StatusCompleted))
+	createExec() // An unrelated turn also leaves existing approvals available.
+	require.NoError(t, queue(later.ID, later.Body))
+	_, err = db.Exec(`UPDATE tasks SET merge_status='merged' WHERE id=?`, task.ID)
+	require.NoError(t, err)
+	require.Error(t, queue(merged.ID, merged.Body))
+	require.NoError(t, NewTaskRepo(db, nil).Delete(ctx, task.ID))
+	require.Error(t, queue(merged.ID, merged.Body))
+}
