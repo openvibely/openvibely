@@ -887,7 +887,8 @@ func (s *SwarmService) onChildCompletedLocked(ctx context.Context, childTaskID s
 
 func nextSwarmReview(children []models.Task, generation int) *models.Task {
 	reviewer := findChild(children, models.SwarmRoleReviewer)
-	if reviewer == nil || reviewer.SwarmExecutionActive || reviewer.SwarmInputPending {
+	// PrepareSwarmSuccessor checks whether pending input must wait for the first review.
+	if reviewer == nil || reviewer.SwarmExecutionActive {
 		return nil
 	}
 	cfg, err := models.ParseSwarmConfig(reviewer.SwarmConfig)
