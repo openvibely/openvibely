@@ -406,5 +406,9 @@ func (s *OrganizationService) ChangePassword(ctx context.Context, p models.Princ
 	if err != nil {
 		return err
 	}
-	return s.Store.ChangePassword(ctx, p.UserID, user.PasswordHash, string(hash), s.tokenHash(token))
+	if err := s.Store.ChangePassword(ctx, p.UserID, user.PasswordHash, string(hash), s.tokenHash(token)); err != nil {
+		return err
+	}
+	s.changes.notify(AccessChange{UserID: p.UserID, CloseConnections: true})
+	return nil
 }
