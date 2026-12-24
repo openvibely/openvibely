@@ -232,7 +232,7 @@
             }
             projectBadges(el,task,true,scope);
         } else {
-            Object.assign(el.dataset,{taskTitle:task.title, taskPriority:task.priority, taskGoalMet:!!task.goal_met,
+            Object.assign(el.dataset,{taskTitle:task.title, taskTag:task.tag || '', taskPriority:task.priority, taskGoalMet:!!task.goal_met,
                 taskMerge:task.merge_status, taskBranch:task.worktree_branch, displayOrder:task.order});
             el.querySelector('[data-task-title]').textContent = task.title;
             el.querySelector('[data-kanban-checkbox] input').setAttribute('aria-label','Select '+task.title);

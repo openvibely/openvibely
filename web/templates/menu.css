@@ -9,6 +9,15 @@
 .dropdown[data-menu-open="true"] > .dropdown-content:not([popover]) {
   visibility: visible !important; opacity: 1 !important; pointer-events: auto !important;
 }
+/* A column popup stays open as focus moves into a portal. Keep its scale
+   stable so the pointer can cross directly into the next panel. */
+[data-kanban-menu-key^="column-"] > [data-kanban-menu-content] {
+  transform: none !important;
+}
+/* Allow three 180px panels plus the viewport margins. */
+@media (min-width: 556px) {
+  [data-kanban-menu-key^="column-"] > [data-kanban-menu-content] { max-width: calc((100vw - 16px) / 3); }
+}
 /* Shared popup appearance. Position and dimensions belong to each menu. */
 .ov-menu {
   box-sizing: border-box;
@@ -59,7 +68,7 @@
 .ov-menu .ov-menu-option:is([data-picker-active], [data-selector-active], [data-active]),
 .ov-menu-actions > li:not(.menu-title) > :is(a, button, summary):not(:disabled):not([aria-disabled="true"]):is(:hover, :focus-visible, .active):where(:not(.ov-menu-choice)),
 .ov-menu-actions > :is(a, button):not(:disabled):is(:hover, :focus-visible),
-.ov-menu-actions .ov-menu-option:not(:disabled):is(:hover, :focus-visible),
+.ov-menu-actions .ov-menu-option:where(:not(:disabled)):is(:hover, :focus-visible),
 .ov-menu [data-options] > .ov-menu-option:is(:hover, :focus-visible) {
   background: var(--ov-menu-active);
 }
@@ -85,7 +94,7 @@
 .ov-menu .ov-mp-row[data-selected="true"],
 .ov-menu .ov-mp-rail-btn[aria-selected="true"],
 .ov-menu :is(.ov-menu-choice, :where(.inspector-picker [data-options]:not(.ov-menu-create-row)) > button[data-value]):not(:disabled)[aria-pressed="true"],
-.ov-menu.ov-menu-actions > li > .ov-menu-choice[aria-pressed="true"] {
+.ov-menu.ov-menu-actions > li > .ov-menu-choice:not(:disabled)[aria-pressed="true"] {
   background: var(--ov-menu-active);
 }
 @supports (color: color-mix(in srgb, oklch(0 0 0) 10%, transparent)) {
@@ -93,10 +102,13 @@
   .ov-menu .ov-mp-row[data-selected="true"],
   .ov-menu .ov-mp-rail-btn[aria-selected="true"],
   .ov-menu :is(.ov-menu-choice, :where(.inspector-picker [data-options]:not(.ov-menu-create-row)) > button[data-value]):not(:disabled)[aria-pressed="true"],
-  .ov-menu.ov-menu-actions > li > .ov-menu-choice[aria-pressed="true"] {
-    background: var(--shell-row-selected, color-mix(in srgb, oklch(var(--bc)) 10%, transparent));
+  .ov-menu.ov-menu-actions > li > .ov-menu-choice:not(:disabled)[aria-pressed="true"] {
+    background: var(--ov-shell-row-selected, var(--shell-row-selected, color-mix(in srgb, oklch(var(--bc)) 10%, transparent)));
   }
 }
+.ov-menu[data-filter-panel] .ov-menu-search { margin: -6px -6px 6px; }
+.ov-menu[data-filter-panel] [data-filter-options] { max-height: min(18rem, 48dvh); overflow-y: auto; }
+.ov-menu[data-filter-panel] [data-filter-options] button { overflow-wrap: anywhere; }
 .ov-menu .ov-menu-option:focus-visible { outline: none; }
 .ov-menu-actions > li > :is(a, button, summary) > svg { width: 16px; height: 16px; flex-shrink: 0; }
 .ov-menu-chevron { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; flex-shrink: 0; }
