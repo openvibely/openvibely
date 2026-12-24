@@ -1514,7 +1514,7 @@ func TestScheduleTaskRuntimeToolDefaultsScheduleFields(t *testing.T) {
 	project := createProject(t, h, "Runtime Schedule Defaults Project")
 	task := createTask(t, h, project.ID, "Schedule defaults")
 	handlers := h.chatActionHandlers(
-		streamingResponseParams{ExecID: "schedule-defaults-exec", ProjectID: project.ID},
+		streamingResponseParams{ExecID: "schedule-defaults-exec", ScheduleTimezone: "America/New_York", ProjectID: project.ID},
 		nil,
 		models.ChatModeOrchestrate,
 		chatcontrol.SurfaceWeb,
@@ -1527,12 +1527,26 @@ func TestScheduleTaskRuntimeToolDefaultsScheduleFields(t *testing.T) {
 	schedules, err := h.scheduleRepo.ListByTask(ctx, task.ID)
 	require.NoError(t, err)
 	require.Len(t, schedules, 1)
-	require.Equal(t, models.RepeatDaily, schedules[0].RepeatType)
+	require.Equal(t, models.RepeatOnce, schedules[0].RepeatType)
+	require.Equal(t, "America/New_York", schedules[0].Timezone)
+	require.Contains(t, out, "First run "+schedules[0].RunAt.In(schedules[0].Location()).Format("2006-01-02 15:04:05 MST")+" (America/New_York)")
 	require.Equal(t, 1, schedules[0].RepeatInterval)
 	require.True(t, schedules[0].Enabled)
 	require.True(t, schedules[0].ClearContextOnStart)
 	require.NotNil(t, schedules[0].NextRun)
 	require.WithinDuration(t, schedules[0].RunAt, *schedules[0].NextRun, time.Second)
+
+	other := createTask(t, h, project.ID, "Timezone override")
+	out, err = handlers["schedule_task"](ctx, json.RawMessage(`{"task_id":"`+other.ID+`","time":"09:30","date":"yesterday","timezone":"Asia/Tokyo"}`))
+	require.NoError(t, err)
+	require.Contains(t, out, "Run at must be in the future")
+	out, err = handlers["schedule_task"](ctx, json.RawMessage(`{"task_id":"`+other.ID+`","time":"09:30","date":"tomorrow","timezone":"Asia/Tokyo"}`))
+	require.NoError(t, err)
+	schedules, err = h.scheduleRepo.ListByTask(ctx, other.ID)
+	require.NoError(t, err)
+	require.Len(t, schedules, 1)
+	require.Equal(t, "Asia/Tokyo", schedules[0].Timezone)
+	require.Contains(t, out, "09:30:00 JST (Asia/Tokyo)")
 }
 
 func TestScheduleRuntimeToolValidationErrorsAndNoChange(t *testing.T) {

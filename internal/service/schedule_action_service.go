@@ -183,7 +183,7 @@ func (s *ScheduleActionService) ModifyAbsolute(ctx context.Context, req ModifyAb
 		return result, actionError(ScheduleActionIntervalError, fmt.Sprintf("%d", req.RepeatInterval), err)
 	}
 	if _, err := models.ScheduleLocation(req.Timezone); err != nil {
-		return result, actionError(ScheduleActionTimeError, req.Timezone, err)
+		return result, actionError(ScheduleActionTimeError, "", fmt.Errorf("Invalid timezone %q", req.Timezone))
 	}
 	timingChanged := schedule.Timezone != req.Timezone || !schedule.RunAt.Equal(req.RunAt) || schedule.RepeatType != req.RepeatType
 	if req.RepeatType != models.RepeatOnce {
@@ -326,7 +326,10 @@ func (s *ScheduleActionService) Create(ctx context.Context, projectID string, re
 		return result, actionError(ScheduleActionTimeError, req.Timezone, err)
 	}
 	now := time.Now().In(loc)
-	runAt := scheduleActionRunAt(now, hour, minute, repeatType, req.Days)
+	runAt, err := scheduleActionRunAt(now, hour, minute, repeatType, interval, req)
+	if err != nil {
+		return result, err
+	}
 	schedule, err := s.CreateForTask(ctx, CreateScheduleForTaskRequest{
 		TaskID:              task.ID,
 		Timezone:            req.Timezone,
@@ -666,7 +669,7 @@ func parseScheduleActionTime(raw string) (int, int, error) {
 	return hour, minute, nil
 }
 
-func scheduleActionRepeatType(raw string, defaultDaily bool) (models.RepeatType, bool) {
+func scheduleActionRepeatType(raw string, allowDefault bool) (models.RepeatType, bool) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "once":
 		return models.RepeatOnce, true
@@ -683,7 +686,7 @@ func scheduleActionRepeatType(raw string, defaultDaily bool) (models.RepeatType,
 	case "seconds":
 		return models.RepeatSeconds, true
 	case "":
-		return models.RepeatDaily, defaultDaily
+		return models.RepeatOnce, allowDefault
 	default:
 		return models.RepeatDaily, false
 	}
@@ -722,14 +725,58 @@ func scheduleActionWeekday(day string) (time.Weekday, bool) {
 	}
 }
 
-func scheduleActionRunAt(now time.Time, hour, minute int, repeatType models.RepeatType, days []string) time.Time {
-	runAt := time.Date(now.Year(), now.Month(), now.Day(), hour, minute, 0, 0, now.Location())
-	if repeatType == models.RepeatWeekly && len(days) > 0 {
-		if next := nextScheduleActionWeekday(runAt, now, days); !next.IsZero() {
-			return next
+func scheduleActionRunAt(now time.Time, hour, minute int, repeatType models.RepeatType, interval int, req ScheduleTaskRequest) (time.Time, error) {
+	// Do calendar arithmetic before resolving the wall time so DST gaps move forward.
+	date := strings.ToLower(strings.TrimSpace(req.Date))
+	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	switch date {
+	case "", "today":
+	case "tomorrow":
+		day = day.AddDate(0, 0, 1)
+	case "yesterday":
+		day = day.AddDate(0, 0, -1)
+	default:
+		parsed, err := time.Parse(time.DateOnly, date)
+		if err != nil {
+			return time.Time{}, actionError(ScheduleActionTimeError, "", fmt.Errorf("Expected a date in YYYY-MM-DD format, today, tomorrow or yesterday."))
 		}
+		day = parsed
 	}
-	return runAt
+	if repeatType == models.RepeatWeekly && len(req.Days) > 0 {
+		target, _ := scheduleActionWeekday(req.Days[0])
+		if date != "" && day.Weekday() != target {
+			return time.Time{}, actionError(ScheduleActionTimeError, "", fmt.Errorf("Start date must match the selected weekday."))
+		}
+		day = day.AddDate(0, 0, (int(target-day.Weekday())+7)%7)
+	}
+	wall := day.Add(time.Duration(hour)*time.Hour + time.Duration(minute)*time.Minute)
+	runAt := models.ResolveScheduleWallTime(wall, now.Location())
+	if date != "" || runAt.After(now) {
+		return runAt, validateOneTimeRunAt(runAt, now)
+	}
+	if repeatType == models.RepeatOnce {
+		return models.ResolveScheduleWallTime(wall.AddDate(0, 0, 1), now.Location()), nil
+	}
+	anchor := models.Schedule{RunAt: runAt, Timezone: req.Timezone, RepeatType: repeatType, RepeatInterval: interval}
+	next := anchor.ComputeNextRun(now)
+	if next == nil {
+		return time.Time{}, actionError(ScheduleActionTimeError, "", fmt.Errorf("Cannot calculate the next run."))
+	}
+	return *next, nil
+}
+
+func (r *ScheduleActionResult) CreationMessage(days []string) string {
+	repeat := FormatRepeatPattern(r.Schedule.RepeatType, r.Schedule.RepeatInterval)
+	if r.Schedule.RepeatType == models.RepeatWeekly && len(days) > 0 {
+		repeat += " on " + strings.Join(days, ", ")
+	}
+	when := r.Schedule.RunAt.In(r.Schedule.Location())
+	zone := r.Schedule.Timezone
+	if zone == "" {
+		zone = "server local"
+	}
+	return fmt.Sprintf("Scheduled task %q [TASK_ID:%s] at %s (%s). First run %s (%s).",
+		r.Task.Title, r.Task.ID, when.Format("15:04"), repeat, when.Format("2006-01-02 15:04:05 MST"), zone)
 }
 
 func nextScheduleActionWeekday(base, now time.Time, days []string) time.Time {

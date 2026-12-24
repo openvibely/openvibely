@@ -1105,11 +1105,12 @@ type SendToTaskRequest struct {
 
 // ScheduleTaskRequest represents a typed request to schedule a task.
 type ScheduleTaskRequest struct {
+	Date                string   `json:"date,omitempty"`
 	Timezone            string   `json:"timezone,omitempty"`
 	TaskID              string   `json:"task_id"`                // Task ID to schedule
 	Title               string   `json:"title"`                  // Optional: task title for fuzzy search
 	Time                string   `json:"time"`                   // Required: HH:MM format (24-hour)
-	Repeat              string   `json:"repeat"`                 // once, daily, weekly, monthly, hours, minutes, seconds (default: daily)
+	Repeat              string   `json:"repeat"`                 // once, daily, weekly, monthly, hours, minutes, seconds (default: once)
 	Interval            int      `json:"interval"`               // Optional: repeat interval (e.g., 2 = every 2 days/hours/etc., default: 1)
 	Days                []string `json:"days"`                   // Optional: at most one day abbreviation for weekly (mon,tue,wed,thu,fri,sat,sun)
 	ClearContextOnStart *bool    `json:"clear_context_on_start"` // Optional; defaults to true for new schedules

@@ -812,6 +812,7 @@
 						}, true);
 						form.addEventListener('htmx:configRequest', function(event) {
 							if (event.detail.elt !== form) return;
+							event.detail.parameters.schedule_timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
 							var sourceEvent = event.detail.triggeringEvent;
 							var payload = sourceEvent && sourceEvent._chatSubmissionPayload;
 							if (!payload) return;
