@@ -182,19 +182,47 @@ func TestDiscordService_GetConnectionStatusRequiresRunningGateway(t *testing.T) 
 }
 
 func TestDiscordService_SendOutboundMessageUsesChannelAndThread(t *testing.T) {
-	svc, _, _, _, _, _, _ := newDiscordServiceForTest(t)
-	var gotChannelID, gotMessageID, gotText string
-	svc.sendMessageFunc = func(channelID, messageID, text string) (string, error) {
-		gotChannelID, gotMessageID, gotText = channelID, messageID, text
-		return "discord-msg-1", nil
+	session, err := discordgo.New("Bot fixture")
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	res := svc.SendOutboundMessage(context.Background(), "chan-1", "thread-1", "hello discord")
-	if !res.OK || res.Platform != "discord" || res.Target != "discord:chan-1:thread-1" || res.MessageID != "discord-msg-1" {
-		t.Fatalf("unexpected outbound result: %#v", res)
-	}
-	if gotChannelID != "thread-1" || gotMessageID != "" || gotText != "hello discord" {
-		t.Fatalf("unexpected outbound send channel=%q message=%q text=%q", gotChannelID, gotMessageID, gotText)
+	svc := &DiscordService{session: session}
+	for _, tc := range []struct {
+		name, body string
+		allowed    bool
+	}{
+		{"matching", `{"id":"222","type":11,"parent_id":"111"}`, true},
+		{"wrong parent", `{"id":"222","type":11,"parent_id":"333"}`, false},
+		{"wrong thread", `{"id":"333","type":11,"parent_id":"111"}`, false},
+		{"ordinary channel", `{"id":"222","type":0,"parent_id":"111"}`, false},
+		{"lookup failed", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			session.Client = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.Method != "GET" || !strings.HasSuffix(req.URL.Path, "/channels/222") {
+					t.Fatalf("unexpected request %s", req.URL.Path)
+				}
+				if tc.body == "" {
+					return nil, context.DeadlineExceeded
+				}
+				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+			})}
+			writes := 0
+			svc.sendMessageFunc = func(channelID, messageID, text string) (string, error) {
+				writes++
+				if channelID != "222" || messageID != "" || text != "hello discord" {
+					t.Fatal("wrong destination or content")
+				}
+				return "discord-msg-1", nil
+			}
+			res := svc.SendOutboundMessage(t.Context(), "111", "222", "hello discord")
+			if res.OK != tc.allowed || res.Platform != "discord" || res.Target != "discord:111:222" {
+				t.Fatalf("unexpected result: %#v", res)
+			}
+			if tc.allowed && (writes != 1 || res.MessageID != "discord-msg-1") || !tc.allowed && (writes != 0 || !res.SafeToRetry) {
+				t.Fatalf("unexpected outbound result: %#v, writes %d", res, writes)
+			}
+		})
 	}
 }
 
@@ -307,9 +335,24 @@ func TestDiscordActionHandlersSendMessageUsesChannelRouter(t *testing.T) {
 	router := NewChannelMessageRouter(targetRepo, settingsRepo)
 	router.SetDiscordService(svc)
 	svc.SetChannelMessageRouter(router)
-	if err := db.Fixtures.SeedChannelTarget(ctx, models.ChannelTarget{ID: "discord-target", ProjectID: project.ID, Platform: "discord", Name: "ops", TargetID: "chan-1", ThreadID: "thread-1"}); err != nil {
+	if err := db.Fixtures.SeedChannelTarget(ctx, models.ChannelTarget{ID: "discord-target", ProjectID: project.ID, Platform: "discord", Name: "ops", TargetID: "111", ThreadID: "222"}); err != nil {
 		t.Fatalf("save target: %v", err)
 	}
+	session, err := discordgo.New("Bot fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session.Client = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Method != http.MethodGet || !strings.HasSuffix(req.URL.Path, "/channels/222") {
+			t.Fatalf("unexpected request %s %s", req.Method, req.URL.Path)
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"id":"222","type":11,"parent_id":"111"}`)),
+		}, nil
+	})}
+	svc.session = session
 	var gotChannelID, gotMessageID, gotText string
 	svc.sendMessageFunc = func(channelID, messageID, text string) (string, error) {
 		gotChannelID, gotMessageID, gotText = channelID, messageID, text
@@ -324,7 +367,7 @@ func TestDiscordActionHandlersSendMessageUsesChannelRouter(t *testing.T) {
 	if !strings.Contains(out, `"ok":true`) || !strings.Contains(out, `discord-msg-2`) {
 		t.Fatalf("unexpected send_message output: %s", out)
 	}
-	if gotChannelID != "thread-1" || gotMessageID != "" || gotText != "hello ops" {
+	if gotChannelID != "222" || gotMessageID != "" || gotText != "hello ops" {
 		t.Fatalf("unexpected routed send channel=%q message=%q text=%q", gotChannelID, gotMessageID, gotText)
 	}
 }
@@ -2138,6 +2181,9 @@ func TestDiscordService_MessageReplaySafety(t *testing.T) {
 			}
 			calls := 0
 			session.Client = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.Method == "GET" && strings.HasSuffix(req.URL.Path, "/channels/222") {
+					return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"id":"222","type":11,"parent_id":"111"}`))}, nil
+				}
 				if calls >= len(tc.wantRefs) {
 					t.Fatal("unexpected additional send")
 				}
@@ -2178,6 +2224,42 @@ func TestDiscordService_MessageReplaySafety(t *testing.T) {
 			}
 			if calls != len(tc.wantRefs) || !tc.wantErr && id != "123" {
 				t.Fatalf("got %d requests, message id %q", calls, id)
+			}
+		})
+	}
+}
+
+func TestChannelDiscordDMRecipient(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, recipient string
+		blocked               bool
+	}{
+		{"guild", `{"id":"111","type":0,"guild_id":"222"}`, "", false},
+		{"dm", `{"id":"111","type":1,"recipients":[{"id":"333"}]}`, "333", false},
+		{"missing recipient", `{"id":"111","type":1}`, "", true},
+		{"group dm", `{"id":"111","type":3,"recipients":[{"id":"333"}]}`, "", true},
+		{"wrong id", `{"id":"444","type":0,"guild_id":"222"}`, "", true},
+		{"thread without parent check", `{"id":"111","type":11,"guild_id":"222"}`, "", true},
+		{"missing guild", `{"id":"111","type":0}`, "", true},
+		{"lookup failed", "", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			session, err := discordgo.New("Bot fixture")
+			if err != nil {
+				t.Fatal(err)
+			}
+			session.Client = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.Method != "GET" || !strings.HasSuffix(req.URL.Path, "/channels/111") {
+					t.Fatalf("unexpected request %s", req.URL.Path)
+				}
+				if tc.body == "" {
+					return nil, context.DeadlineExceeded
+				}
+				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+			})}
+			got, err := (DiscordThreadLookup{Session: session}).DiscordDMRecipient(t.Context(), "111")
+			if got != tc.recipient || (err != nil) != tc.blocked {
+				t.Fatalf("recipient %q, error %v", got, err)
 			}
 		})
 	}

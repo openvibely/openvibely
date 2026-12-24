@@ -104,6 +104,7 @@ func (h *Handler) handleOutboundTargetDraftTest(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "Project is required")
 	}
 	target := service.ChannelTarget{
+		ConnectionID:   strings.TrimSpace(c.FormValue("target_connection_id")),
 		ProjectID:      projectID,
 		Platform:       strings.TrimSpace(c.FormValue("target_platform")),
 		TargetKind:     strings.TrimSpace(c.FormValue("target_kind")),

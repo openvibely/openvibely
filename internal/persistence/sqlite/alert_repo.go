@@ -727,6 +727,13 @@ func (r *AlertRepo) SetDecision(ctx context.Context, projectID, id string, state
 		return fmt.Errorf("invalid alert decision state %q", state)
 	}
 	return r.withImmediateAlertMutation(ctx, func(conn *sql.Conn) error {
+		var review bool
+		if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM channel_reviews WHERE alert_id=?)`, id).Scan(&review); err != nil {
+			return err
+		}
+		if review {
+			return persistence.ErrAlertNotFound
+		}
 		if state == models.AlertDecisionDismissed {
 			result, err := conn.ExecContext(ctx, `UPDATE alerts SET decision_state='dismissed', is_read=1, decided_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP
                 WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+` AND `+alertAudience(ctx)+` AND id=? AND publication_json IS NULL AND processing_state='not_applicable'
