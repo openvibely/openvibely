@@ -32,68 +32,6 @@ type TimeSlot struct {
 	Label string
 }
 
-// schedNextOccurrence returns the next occurrence after t, preserving local time-of-day across DST.
-func schedNextOccurrence(t, anchor time.Time, repeatType models.RepeatType, interval int) time.Time {
-	switch repeatType {
-	case models.RepeatSeconds:
-		return t.Add(time.Duration(interval) * time.Second)
-	case models.RepeatMinutes:
-		return t.Add(time.Duration(interval) * time.Minute)
-	case models.RepeatHours:
-		return t.Add(time.Duration(interval) * time.Hour)
-	case models.RepeatDaily:
-		return t.AddDate(0, 0, interval)
-	case models.RepeatWeekly:
-		return t.AddDate(0, 0, 7*interval)
-	case models.RepeatMonthly:
-		return schedMonthlyOccurrence(anchor, t, interval)
-	default:
-		return t.AddDate(0, 0, 1)
-	}
-}
-
-// schedPrevOccurrence returns the previous occurrence before t, preserving local time-of-day across DST.
-func schedPrevOccurrence(t, anchor time.Time, repeatType models.RepeatType, interval int) time.Time {
-	switch repeatType {
-	case models.RepeatSeconds:
-		return t.Add(-time.Duration(interval) * time.Second)
-	case models.RepeatMinutes:
-		return t.Add(-time.Duration(interval) * time.Minute)
-	case models.RepeatHours:
-		return t.Add(-time.Duration(interval) * time.Hour)
-	case models.RepeatDaily:
-		return t.AddDate(0, 0, -interval)
-	case models.RepeatWeekly:
-		return t.AddDate(0, 0, -7*interval)
-	case models.RepeatMonthly:
-		return schedMonthlyOccurrence(anchor, t, -interval)
-	default:
-		return t.AddDate(0, 0, -1)
-	}
-}
-
-func schedMonthlyOccurrence(anchor, current time.Time, monthDelta int) time.Time {
-	monthsFromAnchor := (current.Year()-anchor.Year())*12 + int(current.Month()-anchor.Month())
-	return models.AddMonthsClamped(anchor, monthsFromAnchor+monthDelta)
-}
-
-// occurrencesPerHour calculates how many times a sub-daily task runs per hour.
-func occurrencesPerHour(repeatType models.RepeatType, interval int) int {
-	switch repeatType {
-	case models.RepeatSeconds:
-		return 3600 / interval
-	case models.RepeatMinutes:
-		return 60 / interval
-	case models.RepeatHours:
-		if interval <= 1 {
-			return 1
-		}
-		return 0 // less than once per hour
-	default:
-		return 0
-	}
-}
-
 func buildTaskOccurrenceMap(tasks []persistence.TaskWithSchedule, startOfWeek time.Time) map[string][]TaskOccurrence {
 	// End of week (Saturday)
 	endOfWeek := startOfWeek.AddDate(0, 0, 6)
