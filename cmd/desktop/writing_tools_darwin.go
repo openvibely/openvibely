@@ -10,6 +10,14 @@ package main
 // Wails creates the configuration internally. WebKit copies it during init,
 // so changing the view's configuration after launch would have no effect.
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 150000
+// WebKit hides this declaration for deployment targets below macOS 15.
+// The runtime availability check below still guards the call on older Macs.
+#if __MAC_OS_X_VERSION_MIN_REQUIRED < 150000
+@interface WKWebViewConfiguration (OVWritingTools)
+@property (nonatomic) NSWritingToolsBehavior writingToolsBehavior API_AVAILABLE(macos(15.0));
+@end
+#endif
+
 typedef id (*OVWebViewInit)(id, SEL, NSRect, WKWebViewConfiguration *);
 static OVWebViewInit ovOriginalWebViewInit;
 
