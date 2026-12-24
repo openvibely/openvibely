@@ -2,6 +2,7 @@ package agenttools
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -96,5 +97,24 @@ func TestSearchFilesPoliciesAndLimits(t *testing.T) {
 	}
 	if _, err := SearchFiles(ctx, root, "[", opts); err == nil {
 		t.Fatal("invalid regex accepted")
+	}
+}
+
+func TestSearchFilesRejectsInvalidIncludeBeforeWalking(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "sample.go")
+	if err := os.WriteFile(file, []byte("needle"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, root := range []string{file, dir, t.TempDir()} {
+		for _, glob := range []string{"[", "*.go["} {
+			for _, ignore := range []bool{false, true} {
+				opts := SearchOptions{Include: glob, IgnoreWalkErrors: ignore}
+				got, err := SearchFiles(context.Background(), root, "needle", opts)
+				if len(got) != 0 || !errors.Is(err, filepath.ErrBadPattern) {
+					t.Errorf("root=%q include=%q ignore=%v: got %v, err=%v", root, glob, ignore, got, err)
+				}
+			}
+		}
 	}
 }

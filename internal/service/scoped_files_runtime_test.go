@@ -102,6 +102,11 @@ func TestScopedFilesRuntimeWriteEditListDeleteAndExplicitScopes(t *testing.T) {
 		t.Fatalf("grep failed handled=%v isErr=%v err=%v out=%q", handled, isErr, err, out)
 	}
 
+	out, handled, isErr, err = rt.Executor(context.Background(), "grep_search", json.RawMessage(`{"pattern":"gamma","include":"*.md["}`))
+	if !handled || !isErr || err == nil || !strings.Contains(err.Error(), "invalid include") || out != "" {
+		t.Fatalf("invalid grep include handled=%v isErr=%v err=%v out=%q", handled, isErr, err, out)
+	}
+
 	out, handled, isErr, err = rt.Executor(context.Background(), "delete_file", json.RawMessage(`{"file_path":"guide.md"}`))
 	if err != nil || isErr || !handled || !strings.Contains(out, "Deleted guide.md") {
 		t.Fatalf("delete failed handled=%v isErr=%v err=%v out=%q", handled, isErr, err, out)
