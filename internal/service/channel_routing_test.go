@@ -344,8 +344,18 @@ func TestChannelWorkSurvivesConnectionEdits(t *testing.T) {
 	current := readAssignment()
 	require.True(t, current.Default)
 	require.Greater(t, current.Revision, initial.Revision)
-	c.DisplayName = "renamed"
-	require.NoError(t, store.Save(ctx, c, 1))
+	// The edit lands after authorization, while waiting for the final lease renewal.
+	r := *router
+	r.connections = dispatchTestStore{store, func() {
+		c.DisplayName = "renamed"
+		require.NoError(t, store.Save(ctx, c, 1))
+	}}
+	require.NoError(t, r.DeliverJob(ctx, "job"))
+	require.Empty(t, writes)
+	state, err := env.Fixtures.ChannelDeliveryState(ctx, "job")
+	require.NoError(t, err)
+	require.Equal(t, "retry", state)
+	require.NoError(t, env.Fixtures.AgeChannelDelivery(ctx, "job", 62))
 	reload()
 	req := SendMessageRequest{Target: "x:me", Message: "update"}
 	result := work.Send(ctx, project.ID, req)
@@ -360,6 +370,8 @@ func TestChannelWorkSurvivesConnectionEdits(t *testing.T) {
 	require.NoError(t, router.DeliverJob(ctx, "job"))
 	require.Len(t, writes, 1)
 	require.EqualValues(t, 3, (<-writes).Origin.Revision)
+	require.ErrorIs(t, router.DeliverJob(ctx, "job"), channel.ErrUnavailable)
+	require.Empty(t, writes)
 	require.True(t, work.HandleReply(ctx, &models.Task{ProjectID: project.ID}, ChannelReplyContext{}, "done", ""))
 	require.Len(t, writes, 1)
 	reply := <-writes

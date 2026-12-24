@@ -162,8 +162,16 @@ func TestChannelManagerTerminalAndLimits(t *testing.T) {
 	require.Equal(t, time.Hour, limited.RetryAfter)
 	m.SetLimit("x", nil)
 	require.True(t, m.Send(ctx, a, allow).OK)
-	a.Origin.Account = "two"
-	require.False(t, m.Send(ctx, a, allow).OK)
+	wrong := a
+	wrong.Origin.Account = "two"
+	require.False(t, m.Send(ctx, wrong, allow).OK)
+	stopped := m.Send(ctx, a, func(attempt context.Context, _ Action) error {
+		m.Stop(good.ID)
+		<-attempt.Done()
+		return nil
+	})
+	require.False(t, stopped.OK)
+	require.True(t, stopped.SafeToRetry)
 }
 
 type intermittentRuntime struct {
