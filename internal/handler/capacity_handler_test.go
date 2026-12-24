@@ -427,7 +427,7 @@ func TestHandler_ProjectCapacityCollectionAndDetailPreserveJSONBytes(t *testing.
 		wantSlots       *int
 	}{
 		{name: "nil limit", wantHasCapacity: true},
-		{name: "explicit zero limit", updatedLimit: intPtr(0), wantMaxWorkers: intPtr(0), wantHasCapacity: true},
+		{name: "explicit zero limit", initialLimit: intPtr(0), wantMaxWorkers: intPtr(0), wantHasCapacity: true},
 		{name: "spare finite limit", initialLimit: intPtr(3), running: 1, wantMaxWorkers: intPtr(3), wantHasCapacity: true, wantSlots: intPtr(2)},
 		{name: "at finite limit", initialLimit: intPtr(2), running: 2, wantMaxWorkers: intPtr(2), wantHasCapacity: false, wantSlots: intPtr(0)},
 		{name: "over finite limit", initialLimit: intPtr(2), updatedLimit: intPtr(1), running: 2, wantMaxWorkers: intPtr(1), wantHasCapacity: false, wantSlots: intPtr(0)},
@@ -440,7 +440,8 @@ func TestHandler_ProjectCapacityCollectionAndDetailPreserveJSONBytes(t *testing.
 	projects := make([]*models.Project, len(tests))
 	for i, tt := range tests {
 		project := &models.Project{Name: "Exact capacity " + tt.name, MaxWorkers: tt.initialLimit}
-		require.NoError(t, h.projectSvc.Create(ctx, project))
+		// Insert directly to preserve stored zero, which the service normalizes to nil.
+		require.NoError(t, h.projectRepo.Create(ctx, project))
 		for j := 0; j < tt.running; j++ {
 			require.True(t, h.workerSvc.TryAcquireProjectSlot(project.ID))
 		}
@@ -514,12 +515,8 @@ func TestHandler_ProjectCapacityInheritedLimitsOmitAvailableSlots(t *testing.T) 
 			h, e, _ := setupTestHandler(t)
 			ctx := context.Background()
 
-			project := &models.Project{Name: "Inherited Limit"}
-			require.NoError(t, h.projectSvc.Create(ctx, project))
-			if tt.maxWorkers != nil {
-				project.MaxWorkers = tt.maxWorkers
-				require.NoError(t, h.projectRepo.Update(ctx, project))
-			}
+			project := &models.Project{Name: "Inherited Limit", MaxWorkers: tt.maxWorkers}
+			require.NoError(t, h.projectRepo.Create(ctx, project))
 			h.workerSvc.SetProjectRepo(h.projectRepo)
 
 			collectionReq := httptest.NewRequest(http.MethodGet, "/api/capacity/projects", nil)

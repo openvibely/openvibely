@@ -77,3 +77,26 @@ func TestTaskListOpenPullRequestIcon(t *testing.T) {
 		t.Fatal("missing PR icon in navigation")
 	}
 }
+
+func TestTaskListGroupsBlockedSwarm(t *testing.T) {
+	for _, tt := range []struct {
+		child models.TaskStatus
+		want  string
+	}{
+		{models.StatusFailed, "Backlog"},
+		{models.StatusBlocked, "Backlog"},
+		{models.StatusRunning, "Active"},
+		{models.StatusQueued, "Active"},
+		{models.StatusPending, "Active"},
+	} {
+		for _, saved := range []models.TaskCategory{models.CategoryActive, models.CategoryBacklog} {
+			parent := models.Task{Category: saved, Status: models.StatusBlocked, SwarmRole: models.SwarmRoleParent,
+				SwarmChildren: []models.Task{{Status: tt.child}},
+			}
+			groups := TaskListGroups([]models.Task{parent})
+			if len(groups) != 1 || groups[0].Label != tt.want || groups[0].Tasks[0].Category != saved {
+				t.Fatalf("child %s: expected saved %s task in %s, got %+v", tt.child, saved, tt.want, groups)
+			}
+		}
+	}
+}
