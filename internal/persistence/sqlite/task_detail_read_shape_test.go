@@ -19,7 +19,7 @@ func TestTaskDetailReadShapes(t *testing.T) {
 		prefix    string
 		forbidden []string
 	}{
-		{"thread metadata", func() error { _, err := NewTaskRepo(db, nil).GetThreadRenderMetadata(ctx, "missing"); return err }, "select id, project_id, category, status, agent_id, agent_definition_id", []string{"prompt", "chain_config", "swarm_config"}},
+		{"thread metadata", func() error { _, err := NewTaskRepo(db, nil).GetThreadRenderMetadata(ctx, "missing"); return err }, "select id, project_id, category, status, agent_id, model_selection, agent_definition_id", []string{"prompt", "chain_config", "swarm_config"}},
 		{"agent picker", func() error { _, err := NewAgentRepo(db).ListPickerOptionsForProject(ctx, "default"); return err }, "select id, name", []string{"description", "system_prompt", "tools", "tool_config", "plugins", "mcp_servers", "skills", "permission_defaults_json", "model_defaults_json", "source_refs_json", "created_at", "updated_at"}},
 		{"execution metrics", func() error { _, err := NewExecutionRepo(db).GetTaskExecutionMetrics(ctx, "missing"); return err }, "select", []string{"prompt_sent", "output", "error_message", "reasoning_content", "diff_output", "order by started_at asc, rowid asc"}},
 	}

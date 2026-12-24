@@ -26,7 +26,7 @@ func authorizeDiscordTask(ctx context.Context, tx sqlExecutor, task models.Task)
 	if err != nil {
 		return err
 	}
-	manage := task.AutoMerge || task.AutoMergeOnGoalAchieved || task.CreatedVia == models.TaskOriginWebhook || persistence.IsAutomationTaskCreatedVia(task.CreatedVia)
+	manage := task.HasGitAutomation() || task.CreatedVia == models.TaskOriginWebhook || persistence.IsAutomationTaskCreatedVia(task.CreatedVia)
 	if role != "owner" && role != "maintainer" && (role != "editor" || manage) {
 		return persistence.ErrProjectDenied
 	}
@@ -53,7 +53,7 @@ func requireDiscordTaskProvenance(ctx context.Context, tx sqlExecutor, taskID, u
 		return persistence.ErrProjectDenied
 	}
 	task := models.Task{ID: taskID}
-	if err := tx.QueryRowContext(ctx, `SELECT project_id,created_via,auto_merge,auto_merge_on_goal_achieved FROM tasks WHERE id=?`, taskID).Scan(&task.ProjectID, &task.CreatedVia, &task.AutoMerge, &task.AutoMergeOnGoalAchieved); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT project_id,created_via,(auto_merge OR git_auto_action='create_pr'),auto_merge_on_goal_achieved FROM tasks WHERE id=?`, taskID).Scan(&task.ProjectID, &task.CreatedVia, &task.AutoMerge, &task.AutoMergeOnGoalAchieved); err != nil {
 		return err
 	}
 	saved := models.WithDiscordIngressIdentity(models.WithPrincipal(ctx, models.Principal{UserID: userID}), identity)

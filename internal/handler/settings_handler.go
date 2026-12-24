@@ -539,14 +539,10 @@ func (h *Handler) handleChannels(c echo.Context) error {
 	}
 	setCardPageResponse(c, webhooksHasMore)
 
-	// Load compact agents for webhook agent selection in the current project.
-	var agentPickerOptions []persistence.AgentPickerOption
-	if h.agentRepo != nil && resolvedProjectID != "" {
-		agentPickerOptions, _ = h.agentRepo.ListPickerOptionsForProject(ctx, resolvedProjectID)
+	webhookBase := h.nativeLinkBaseURL(c)
+	if _, remote := remoteid.ServerOf(resolvedProjectID); remote {
+		webhookBase = h.remoteServerURL(ctx, resolvedProjectID)
 	}
-
-	webhookAgents := map[string][]models.WebhookEndpointAgent{}
-
 	channelView := pages.ChannelsSettingsView{
 		TelegramToken:                token,
 		IsBotRunning:                 isBotRunning,
@@ -562,7 +558,7 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		XPollIntervalSeconds:         xPollIntervalSeconds,
 		XSendResponses:               xSendResponses,
 		CurrentProjectID:             resolvedProjectID,
-		WebhookBaseURL:               h.remoteServerURL(ctx, resolvedProjectID),
+		WebhookBaseURL:               webhookBase,
 		SendResponses:                sendResponses,
 		RichMessagesV2:               richMessagesV2,
 		GitHubStatus:                 githubStatus,
@@ -609,10 +605,22 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		WebhookEnabledFilter:         webhookEnabledFilter,
 		Sort:                         channelSort,
 		WebhooksHasMore:              webhooksHasMore,
-		AgentPickerOptions:           agentPickerOptions,
-		WebhookAgents:                webhookAgents,
 		ChannelTargets:               channelTargets,
 		SendMessageExplicitTargets:   sendMessageExplicitTargets,
+	}
+	if models.IsAggregateProject(resolvedProjectID) {
+		servers, _ := h.loadSavedServers(ctx)
+		// The renderer adds connected projects to the selector after this handler runs.
+		channelView.WebhookServerURLs = make(map[string]string, len(servers))
+		for _, server := range servers {
+			channelView.WebhookServerURLs[server.ID] = server.URL
+		}
+	}
+	for _, project := range projects {
+		if project.ID == resolvedProjectID {
+			channelView.CurrentProjectName = project.Name
+			break
+		}
 	}
 	// Members may manage their sender mappings, but never receive shared secrets.
 	if options := models.SenderOptions(ctx); (options.Authenticated || h.authEnabled()) && !options.Actor.IsOrgAdmin() {

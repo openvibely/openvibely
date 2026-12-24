@@ -10,7 +10,7 @@ import (
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 )
 
-func TestHandlerHasConfiguredModelsUsesExistenceQuery(t *testing.T) {
+func TestHandlerHasConfiguredModelsUsesCompactCompatibilityQuery(t *testing.T) {
 	env := teststores.New(t, teststores.WithIOCounting())
 	counter := env.IO
 	repo := env.LLMConfigs
@@ -29,8 +29,8 @@ func TestHandlerHasConfiguredModelsUsesExistenceQuery(t *testing.T) {
 	}
 
 	observed := counter.Snapshot()
-	if observed.Requests != 1 || observed.ReadTextBytes != 0 {
-		t.Fatalf("unexpected physical existence IO: %+v", observed)
+	if observed.Requests != 1 || observed.ReadTextBytes > 256 || observed.ModelFullCatalogReads != 0 {
+		t.Fatalf("unexpected compatibility check IO: %+v", observed)
 	}
 }
 

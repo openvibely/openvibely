@@ -374,7 +374,6 @@ var paramNames = map[string]map[string][]string{
 		"FindActiveTaskExecution":                           {"taskID", "excludeExecID"},
 		"FindActiveTaskThreadExecution":                     {"taskID", "excludeExecID"},
 		"FindLatestActiveChatExecution":                     {"projectID"},
-		"FindLatestActiveEmailChatExecution":                {"projectID", "sessionKey"},
 		"GetAPIChatStatusByID":                              {"id"},
 		"GetAgentUsageByProject":                            {"projectID", "bounds"},
 		"GetAnalyticsDashboard":                             {"filter"},
@@ -657,7 +656,9 @@ var paramNames = map[string]map[string][]string{
 	},
 	"TaskPullRequests": {
 		"GetByTaskID":         {"taskID"},
+		"GetPendingHead":      {"taskID", "repoURL", "branch"},
 		"ListOpenByProjectID": {"projectID"},
+		"SavePendingHead":     {"taskID", "repoURL", "branch", "sha"},
 		"SetNeedsRepublish":   {"taskID", "needsRepublish"},
 		"Upsert":              {"pr"},
 	},
@@ -670,6 +671,7 @@ var paramNames = map[string]map[string][]string{
 		"AdmitScheduledCalendarOccurrence":                 {"schedule", "now", "next"},
 		"ApplyModelEffort":                                 {"taskID", "agent"},
 		"ApplySwarmPlan":                                   {"commit"},
+		"BeginGitAction":                                   {"id", "executionID", "output", "tokens", "duration", "deferred"},
 		"BeginTaskMove":                                    {"taskID", "destination"},
 		"ClaimAutomationDispatch":                          {"dispatchID", "claimant"},
 		"ClaimQueuedAutomationDispatch":                    {"dispatchID"},
@@ -680,6 +682,7 @@ var paramNames = map[string]map[string][]string{
 		"ClearActiveMergeConflictOwner":                    {"taskID"},
 		"ClearWorktreeInfo":                                {"id"},
 		"CompleteExecutionSuccess":                         {"executionID", "output", "tokensUsed", "durationMs"},
+		"CompleteManagedGitRun":                            {"id", "executionID"},
 		"ConfirmAutomationChainedTaskAdmission":            {"projectID", "binding", "taskID"},
 		"CountBacklogByPriority":                           {"projectID"},
 		"CountByProjectAndCategory":                        {"projectID"},
@@ -694,17 +697,21 @@ var paramNames = map[string]map[string][]string{
 		"DeleteWithCleanupManifest":                        {"id", "beforeDelete"},
 		"DeleteWithCleanupManifestIfCategory":              {"id", "projectID", "category", "beforeDelete"},
 		"DeleteWithCleanupManifestIfObserved":              {"task", "beforeDelete"},
+		"FailWebhookStartup":                               {"taskID", "message"},
 		"FilterNonChatTaskIDs":                             {"ids"},
 		"FinalizeExecutionCancellation":                    {"taskID", "executionID"},
 		"FindBlockedChildByParent":                         {"parentTaskID"},
 		"FindChainChildByParent":                           {"parentTaskID"},
 		"FindSwarmChildByRole":                             {"parentTaskID", "role"},
+		"FinishGitPublication":                             {"id", "run", "message"},
 		"FinishTaskMove":                                   {"taskID", "transferID", "target"},
 		"FinishTaskMoveImport":                             {"taskID", "transferID", "worktreePath", "branch"},
+		"GetBoardTaskForProject":                           {"projectID", "taskID"},
 		"GetByID":                                          {"id"},
 		"GetByIDForProject":                                {"projectID", "id"},
 		"GetByProjectAndTitle":                             {"projectID", "title"},
 		"GetDetailActionMetadata":                          {"id"},
+		"GetTaskChecklist":                                 {"taskID"},
 		"GetTaskForSwarmInspection":                        {"projectID", "taskID", "title"},
 		"GetTaskMove":                                      {"taskID"},
 		"GetThreadRenderMetadata":                          {"id"},
@@ -731,6 +738,7 @@ var paramNames = map[string]map[string][]string{
 		"ListTasksForDiscovery":                            {"projectID", "filter"},
 		"ListWithSchedulesByProject":                       {"projectID"},
 		"ListWithWorktrees":                                {},
+		"MissingFromProject":                               {"projectID", "candidateID"},
 		"ModelEffort":                                      {"taskID", "agent"},
 		"ModelServiceTier":                                 {"taskID", "agent"},
 		"MoveCancelledToBacklogIfStillCancelled":           {"id"},
@@ -748,6 +756,7 @@ var paramNames = map[string]map[string][]string{
 		"ResetOrphanedRunning":                             {},
 		"RestoreBoardState":                                {"task"},
 		"RetireTaskMove":                                   {"taskID", "transferID"},
+		"SaveTaskChecklist":                                {"taskID", "state"},
 		"SearchByTitle":                                    {"projectID", "titleQuery"},
 		"SetActiveMergeConflictOwner":                      {"projectID", "taskID"},
 		"SetModelEffort":                                   {"taskID", "agent", "effort"},
@@ -802,6 +811,7 @@ var paramNames = map[string]map[string][]string{
 		"ClaimQueuedForPageExecution":              {"inputID", "exec"},
 		"ClaimQueuedForTaskExecutionWithModel":     {"inputID", "exec", "expectedAgentID", "agent"},
 		"ClearProviderSteering":                    {"steeringIDs"},
+		"CloseWorkerSteering":                      {"runExecutionID"},
 		"CommitLocalSteering":                      {"commit"},
 		"ConvertQueuedToSteering":                  {"id", "runExecutionID", "expectedTurnID"},
 		"CreateQueued":                             {"input"},
@@ -860,12 +870,10 @@ var paramNames = map[string]map[string][]string{
 		"GetByID":                        {"id"},
 		"GetByIDForProject":              {"id", "projectID"},
 		"GetByPathToken":                 {"pathToken"},
-		"GetEndpointAgents":              {"endpointID"},
 		"ListCardsByProject":             {"projectID"},
 		"ListCardsByProjectPageFiltered": {"projectID", "limit", "offset", "filter"},
 		"RotateSecret":                   {"id"},
-		"SetEndpointAgents":              {"endpointID", "agentIDs"},
-		"SetTaskAgentAssignments":        {"taskID", "agentIDs"},
+		"SetTaskAgentAssignmentsInTx":    {"tx", "taskID", "agentIDs"},
 		"Update":                         {"w"},
 	},
 	"Workers": {
@@ -2967,13 +2975,6 @@ func (s *ExecutionStore) FindLatestActiveChatExecution(ctx context.Context, a1 s
 	return s.local.FindLatestActiveChatExecution(ctx, a1)
 }
 
-func (s *ExecutionStore) FindLatestActiveEmailChatExecution(ctx context.Context, a1 string, a2 string) (r0 *models.Execution, r1 error) {
-	if s.r.Remote(ctx, "Executions", "FindLatestActiveEmailChatExecution", []any{a1, a2}, func() []any { r0, r1 = s.local.FindLatestActiveEmailChatExecution(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
-		return
-	}
-	return s.local.FindLatestActiveEmailChatExecution(ctx, a1, a2)
-}
-
 func (s *ExecutionStore) GetAPIChatStatusByID(ctx context.Context, a1 string) (r0 *models.Execution, r1 error) {
 	if s.r.Remote(ctx, "Executions", "GetAPIChatStatusByID", []any{a1}, func() []any { r0, r1 = s.local.GetAPIChatStatusByID(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
 		return
@@ -4882,11 +4883,25 @@ func (s *TaskPullRequestStore) GetByTaskID(ctx context.Context, a1 string) (r0 *
 	return s.local.GetByTaskID(ctx, a1)
 }
 
+func (s *TaskPullRequestStore) GetPendingHead(ctx context.Context, a1 string, a2 string, a3 string) (r0 string, r1 error) {
+	if s.r.Remote(ctx, "TaskPullRequests", "GetPendingHead", []any{a1, a2, a3}, func() []any { r0, r1 = s.local.GetPendingHead(ctx, a1, a2, a3); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.GetPendingHead(ctx, a1, a2, a3)
+}
+
 func (s *TaskPullRequestStore) ListOpenByProjectID(ctx context.Context, a1 string) (r0 []models.TaskPullRequest, r1 error) {
 	if s.r.Remote(ctx, "TaskPullRequests", "ListOpenByProjectID", []any{a1}, func() []any { r0, r1 = s.local.ListOpenByProjectID(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
 		return
 	}
 	return s.local.ListOpenByProjectID(ctx, a1)
+}
+
+func (s *TaskPullRequestStore) SavePendingHead(ctx context.Context, a1 string, a2 string, a3 string, a4 string) (r0 error) {
+	if s.r.Remote(ctx, "TaskPullRequests", "SavePendingHead", []any{a1, a2, a3, a4}, func() []any { r0 = s.local.SavePendingHead(ctx, a1, a2, a3, a4); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.SavePendingHead(ctx, a1, a2, a3, a4)
 }
 
 func (s *TaskPullRequestStore) SetNeedsRepublish(ctx context.Context, a1 string, a2 bool) (r0 error) {
@@ -4969,6 +4984,13 @@ func (s *TaskStore) ApplySwarmPlan(ctx context.Context, a1 persistence.SwarmPlan
 	return s.local.ApplySwarmPlan(ctx, a1)
 }
 
+func (s *TaskStore) BeginGitAction(ctx context.Context, a1 string, a2 string, a3 string, a4 int, a5 int64, a6 bool) (r0 error) {
+	if s.r.Remote(ctx, "Tasks", "BeginGitAction", []any{a1, a2, a3, a4, a5, a6}, func() []any { r0 = s.local.BeginGitAction(ctx, a1, a2, a3, a4, a5, a6); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.BeginGitAction(ctx, a1, a2, a3, a4, a5, a6)
+}
+
 func (s *TaskStore) BeginTaskMove(ctx context.Context, a1 string, a2 string) (r0 *models.TaskMove, r1 error) {
 	if s.r.Remote(ctx, "Tasks", "BeginTaskMove", []any{a1, a2}, func() []any { r0, r1 = s.local.BeginTaskMove(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
 		return
@@ -5037,6 +5059,13 @@ func (s *TaskStore) CompleteExecutionSuccess(ctx context.Context, a1 string, a2 
 		return
 	}
 	return s.local.CompleteExecutionSuccess(ctx, a1, a2, a3, a4)
+}
+
+func (s *TaskStore) CompleteManagedGitRun(ctx context.Context, a1 string, a2 string) (r0 error) {
+	if s.r.Remote(ctx, "Tasks", "CompleteManagedGitRun", []any{a1, a2}, func() []any { r0 = s.local.CompleteManagedGitRun(ctx, a1, a2); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.CompleteManagedGitRun(ctx, a1, a2)
 }
 
 func (s *TaskStore) ConfirmAutomationChainedTaskAdmission(ctx context.Context, a1 string, a2 models.AutomationBinding, a3 string) (r0 bool, r1 error) {
@@ -5145,6 +5174,13 @@ func (s *TaskStore) DeleteWithCleanupManifestIfObserved(ctx context.Context, a1 
 	return s.local.DeleteWithCleanupManifestIfObserved(ctx, a1, a2)
 }
 
+func (s *TaskStore) FailWebhookStartup(ctx context.Context, a1 string, a2 string) (r0 bool, r1 error) {
+	if s.r.Remote(ctx, "Tasks", "FailWebhookStartup", []any{a1, a2}, func() []any { r0, r1 = s.local.FailWebhookStartup(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.FailWebhookStartup(ctx, a1, a2)
+}
+
 func (s *TaskStore) FilterNonChatTaskIDs(ctx context.Context, a1 []string) (r0 map[string]bool, r1 error) {
 	if s.r.Remote(ctx, "Tasks", "FilterNonChatTaskIDs", []any{a1}, func() []any { r0, r1 = s.local.FilterNonChatTaskIDs(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
 		return
@@ -5180,6 +5216,13 @@ func (s *TaskStore) FindSwarmChildByRole(ctx context.Context, a1 string, a2 mode
 	return s.local.FindSwarmChildByRole(ctx, a1, a2)
 }
 
+func (s *TaskStore) FinishGitPublication(ctx context.Context, a1 string, a2 string, a3 string) (r0 error) {
+	if s.r.Remote(ctx, "Tasks", "FinishGitPublication", []any{a1, a2, a3}, func() []any { r0 = s.local.FinishGitPublication(ctx, a1, a2, a3); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.FinishGitPublication(ctx, a1, a2, a3)
+}
+
 func (s *TaskStore) FinishTaskMove(ctx context.Context, a1 string, a2 string, a3 string) (r0 error) {
 	if s.r.Remote(ctx, "Tasks", "FinishTaskMove", []any{a1, a2, a3}, func() []any { r0 = s.local.FinishTaskMove(ctx, a1, a2, a3); return []any{r0} }, &r0) {
 		return
@@ -5192,6 +5235,13 @@ func (s *TaskStore) FinishTaskMoveImport(ctx context.Context, a1 string, a2 stri
 		return
 	}
 	return s.local.FinishTaskMoveImport(ctx, a1, a2, a3, a4)
+}
+
+func (s *TaskStore) GetBoardTaskForProject(ctx context.Context, a1 string, a2 string) (r0 *models.Task, r1 error) {
+	if s.r.Remote(ctx, "Tasks", "GetBoardTaskForProject", []any{a1, a2}, func() []any { r0, r1 = s.local.GetBoardTaskForProject(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.GetBoardTaskForProject(ctx, a1, a2)
 }
 
 func (s *TaskStore) GetByID(ctx context.Context, a1 string) (r0 *models.Task, r1 error) {
@@ -5220,6 +5270,13 @@ func (s *TaskStore) GetDetailActionMetadata(ctx context.Context, a1 string) (r0 
 		return
 	}
 	return s.local.GetDetailActionMetadata(ctx, a1)
+}
+
+func (s *TaskStore) GetTaskChecklist(ctx context.Context, a1 string) (r0 models.TaskChecklist, r1 error) {
+	if s.r.Remote(ctx, "Tasks", "GetTaskChecklist", []any{a1}, func() []any { r0, r1 = s.local.GetTaskChecklist(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.GetTaskChecklist(ctx, a1)
 }
 
 func (s *TaskStore) GetTaskForSwarmInspection(ctx context.Context, a1 string, a2 string, a3 string) (r0 *models.Task, r1 error) {
@@ -5410,6 +5467,13 @@ func (s *TaskStore) ListWithWorktrees(ctx context.Context) (r0 []models.Task, r1
 	return s.local.ListWithWorktrees(ctx)
 }
 
+func (s *TaskStore) MissingFromProject(ctx context.Context, a1 string, a2 string) (r0 bool, r1 error) {
+	if s.r.Remote(ctx, "Tasks", "MissingFromProject", []any{a1, a2}, func() []any { r0, r1 = s.local.MissingFromProject(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.MissingFromProject(ctx, a1, a2)
+}
+
 func (s *TaskStore) ModelEffort(ctx context.Context, a1 string, a2 models.LLMConfig) (r0 string, r1 error) {
 	if s.r.Remote(ctx, "Tasks", "ModelEffort", []any{a1, a2}, func() []any { r0, r1 = s.local.ModelEffort(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
 		return
@@ -5528,6 +5592,13 @@ func (s *TaskStore) RetireTaskMove(ctx context.Context, a1 string, a2 string) (r
 		return
 	}
 	return s.local.RetireTaskMove(ctx, a1, a2)
+}
+
+func (s *TaskStore) SaveTaskChecklist(ctx context.Context, a1 string, a2 models.TaskChecklist) (r0 models.TaskChecklist, r1 bool, r2 error) {
+	if s.r.Remote(ctx, "Tasks", "SaveTaskChecklist", []any{a1, a2}, func() []any { r0, r1, r2 = s.local.SaveTaskChecklist(ctx, a1, a2); return []any{r0, r1, r2} }, &r0, &r1, &r2) {
+		return
+	}
+	return s.local.SaveTaskChecklist(ctx, a1, a2)
 }
 
 func (s *TaskStore) SearchByTitle(ctx context.Context, a1 string, a2 string) (r0 []models.Task, r1 error) {
@@ -5889,6 +5960,13 @@ func (s *ThreadInputStore) ClearProviderSteering(ctx context.Context, a1 []strin
 		return
 	}
 	return s.local.ClearProviderSteering(ctx, a1)
+}
+
+func (s *ThreadInputStore) CloseWorkerSteering(ctx context.Context, a1 string) (r0 []models.ThreadInput, r1 error) {
+	if s.r.Remote(ctx, "ThreadInputs", "CloseWorkerSteering", []any{a1}, func() []any { r0, r1 = s.local.CloseWorkerSteering(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.CloseWorkerSteering(ctx, a1)
 }
 
 func (s *ThreadInputStore) CommitLocalSteering(ctx context.Context, a1 persistence.LocalSteeringCommit) (r0 error) {
@@ -6277,13 +6355,6 @@ func (s *WebhookStore) GetByPathToken(ctx context.Context, a1 string) (r0 *model
 	return s.local.GetByPathToken(ctx, a1)
 }
 
-func (s *WebhookStore) GetEndpointAgents(ctx context.Context, a1 string) (r0 []models.WebhookEndpointAgent, r1 error) {
-	if s.r.Remote(ctx, "Webhooks", "GetEndpointAgents", []any{a1}, func() []any { r0, r1 = s.local.GetEndpointAgents(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
-		return
-	}
-	return s.local.GetEndpointAgents(ctx, a1)
-}
-
 func (s *WebhookStore) ListCardsByProject(ctx context.Context, a1 string) (r0 []models.WebhookEndpoint, r1 error) {
 	if s.r.Remote(ctx, "Webhooks", "ListCardsByProject", []any{a1}, func() []any { r0, r1 = s.local.ListCardsByProject(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
 		return
@@ -6308,18 +6379,12 @@ func (s *WebhookStore) RotateSecret(ctx context.Context, a1 string) (r0 string, 
 	return s.local.RotateSecret(ctx, a1)
 }
 
-func (s *WebhookStore) SetEndpointAgents(ctx context.Context, a1 string, a2 []string) (r0 error) {
-	if s.r.Remote(ctx, "Webhooks", "SetEndpointAgents", []any{a1, a2}, func() []any { r0 = s.local.SetEndpointAgents(ctx, a1, a2); return []any{r0} }, &r0) {
+func (s *WebhookStore) SetTaskAgentAssignmentsInTx(ctx context.Context, a1 persistence.Tx, a2 string, a3 []string) (r0 error) {
+	if s.r.Refuse(ctx, "Webhooks", "SetTaskAgentAssignmentsInTx", []any{nil, a2, a3}) {
+		r0 = ErrUnsupported
 		return
 	}
-	return s.local.SetEndpointAgents(ctx, a1, a2)
-}
-
-func (s *WebhookStore) SetTaskAgentAssignments(ctx context.Context, a1 string, a2 []string) (r0 error) {
-	if s.r.Remote(ctx, "Webhooks", "SetTaskAgentAssignments", []any{a1, a2}, func() []any { r0 = s.local.SetTaskAgentAssignments(ctx, a1, a2); return []any{r0} }, &r0) {
-		return
-	}
-	return s.local.SetTaskAgentAssignments(ctx, a1, a2)
+	return s.local.SetTaskAgentAssignmentsInTx(ctx, a1, a2, a3)
 }
 
 func (s *WebhookStore) Update(ctx context.Context, a1 *models.WebhookEndpoint) (r0 error) {

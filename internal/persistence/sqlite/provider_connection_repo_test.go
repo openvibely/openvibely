@@ -425,3 +425,100 @@ func TestGeminiAccountTypeSurvivesLegacySignout(t *testing.T) {
 		})
 	}
 }
+
+func TestProviderRemovalPinsOnlyAffectedRegularTasks(t *testing.T) {
+	ctx := t.Context()
+	db := testutil.NewTestDB(t)
+	repo := NewLLMConfigRepo(db)
+	projects := NewProjectRepo(db)
+	tasks := NewTaskRepo(db, nil)
+	global, err := repo.GetDefault(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, global)
+	seed := &models.LLMConfig{Name: "Removed", Provider: models.ProviderOpenAI, Model: "legacy", APIKey: "test"}
+	connection, err := repo.CreateProviderConnection(ctx, seed, seed.Name)
+	require.NoError(t, err)
+	require.NoError(t, repo.SaveProviderCatalog(ctx, connection.ID, []models.DiscoveredModel{{ID: "first", Visible: true}, {ID: "second", Visible: true}}, "live"))
+	configs, err := repo.ListPickerOptions(ctx)
+	require.NoError(t, err)
+	var deleted []string
+	for _, m := range configs {
+		if m.ProviderConnectionID == connection.ID {
+			deleted = append(deleted, m.ID)
+		}
+	}
+	require.Len(t, deleted, 2)
+	project := &models.Project{Name: "Project", DefaultAgentConfigID: &deleted[1]}
+	require.NoError(t, projects.Create(ctx, project))
+	create := func(name string, id *string, mode string) string {
+		task := &models.Task{ProjectID: project.ID, Title: name, Status: models.StatusPending, Category: models.CategoryBacklog, AgentID: id, ModelSelection: mode}
+		require.NoError(t, tasks.Create(ctx, task))
+		return task.ID
+	}
+	other := &models.LLMConfig{Name: "Other", Provider: models.ProviderTest, Model: "other"}
+	require.NoError(t, repo.Create(ctx, other))
+	expected := map[string]string{
+		create("First", &deleted[0], models.TaskModelExplicit):   global.ID,
+		create("Second", &deleted[1], models.TaskModelExplicit):  global.ID,
+		create("Auto", nil, models.TaskModelAuto):                models.TaskModelAuto,
+		create("Unrelated", &other.ID, models.TaskModelExplicit): other.ID,
+	}
+	require.NoError(t, repo.DeleteProviderConnection(ctx, connection.ID))
+	require.NoError(t, repo.SetDefault(ctx, other.ID))
+	for id, want := range expected {
+		task, err := tasks.GetByID(ctx, id)
+		require.NoError(t, err)
+		require.Equal(t, want, task.ModelChoice(), task.Title)
+	}
+}
+
+func TestDeletedModelReplacementSkipsUnsupportedDefaults(t *testing.T) {
+	for _, tc := range []struct {
+		name                         string
+		providerRemoval, staleGlobal bool
+	}{
+		{name: "model"}, {name: "provider", providerRemoval: true}, {name: "neither default supported", staleGlobal: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			db := testutil.NewTestDB(t)
+			repo := NewLLMConfigRepo(db)
+			tasks := NewTaskRepo(db, nil)
+			global, err := repo.GetDefault(ctx)
+			require.NoError(t, err)
+			require.NotNil(t, global)
+			retired := &models.LLMConfig{Name: "Retired project default", Provider: models.ProviderOpenAI, Model: "gpt-5.2-codex"}
+			require.False(t, retired.SupportedForConnection())
+			require.NoError(t, repo.Create(ctx, retired))
+			project := &models.Project{Name: "Project", DefaultAgentConfigID: &retired.ID}
+			require.NoError(t, NewProjectRepo(db).Create(ctx, project))
+			removed := &models.LLMConfig{Name: "Removed", Provider: models.ProviderOpenAI, Model: "gpt-6.1-sol", APIKey: "test"}
+			var remove func() error
+			if tc.providerRemoval {
+				connection, err := repo.CreateProviderConnection(ctx, removed, removed.Name)
+				require.NoError(t, err)
+				remove = func() error { return repo.DeleteProviderConnection(ctx, connection.ID) }
+			} else {
+				require.NoError(t, repo.Create(ctx, removed))
+				remove = func() error { return repo.Delete(ctx, removed.ID) }
+			}
+			task := &models.Task{ProjectID: project.ID, Title: "Pinned", Category: models.CategoryBacklog, Status: models.StatusPending, AgentID: &removed.ID, ModelSelection: models.TaskModelExplicit}
+			require.NoError(t, tasks.Create(ctx, task))
+			if tc.staleGlobal {
+				// A previously supported global default can outlive its catalog entry.
+				_, err = db.ExecContext(ctx, `UPDATE agent_configs SET provider=?, model=? WHERE id=?`, retired.Provider, retired.Model, global.ID)
+				require.NoError(t, err)
+				require.NoError(t, repo.Create(ctx, &models.LLMConfig{Name: "Not a default", Provider: models.ProviderTest, Model: "other"}))
+			}
+			require.NoError(t, remove())
+			saved, err := tasks.GetByID(ctx, task.ID)
+			require.NoError(t, err)
+			if tc.staleGlobal {
+				require.Nil(t, saved.AgentID)
+				require.NotEqual(t, models.TaskModelAuto, saved.ModelSelection)
+			} else {
+				require.Equal(t, &global.ID, saved.AgentID)
+			}
+		})
+	}
+}

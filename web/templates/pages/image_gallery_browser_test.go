@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"runtime"
 	"strings"
 	"testing"
@@ -21,7 +20,7 @@ import (
 func TestBrowserFunctional_SharedImageGallery(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	project := models.Project{ID: "images", Name: "Images"}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/wails/runtime.js" {
 			w.Header().Set("Content-Type", "application/javascript")
 			io.WriteString(w, `export const Events={On:()=>{},Emit:(name,data)=>{window.nativeControlEvents=window.nativeControlEvents||{};window.nativeControlEvents[name]=data;}};`)
@@ -107,7 +106,9 @@ func TestBrowserFunctional_SharedImageGallery(t *testing.T) {
 	})
 	runComposerFocusCDP(t, chrome, server.URL+"/gallery", "native-visibility-recovery", func(b *composerFocusCDP) {
 		b.waitFor("native bridge ready", `String(window.nativeControlEvents?.['desktop:controls-visibility']?.hidden)`, "false")
-		b.evaluate(`document.querySelector('[data-computer-preview]').hidden=false;document.querySelector('[data-computer-preview-open]').click();'opened'`)
+		b.evaluate(`document.querySelector('[data-computer-preview]').hidden=false;window.previewSpinner=document.querySelector('[data-computer-connection] [aria-hidden]');window.firstRotation=getComputedStyle(previewSpinner).transform;'preview'`)
+		b.waitFor("mini preview spinner rotates while connecting", `String(previewSpinner.offsetWidth>0 && getComputedStyle(previewSpinner).transform!==firstRotation && getComputedStyle(previewSpinner).transform!=='none')`, "true")
+		b.evaluate(`document.querySelector('[data-computer-preview-open]').click();'opened'`)
 		b.waitFor("computer shell hides native controls", `String(window.nativeControlEvents['desktop:controls-visibility'].hidden)`, "true")
 		b.waitFor("computer shell fills viewport", `String(document.querySelector('[data-computer-dialog]').getBoundingClientRect().width===innerWidth && document.querySelector('[data-computer-dialog]').getBoundingClientRect().height===innerHeight)`, "true")
 		b.waitFor("computer uses gallery backdrop and close button", `String((()=>{const c=document.querySelector('[data-computer-dialog]'),g=document.getElementById('image-gallery');return getComputedStyle(c,'::backdrop').backgroundColor===getComputedStyle(g,'::backdrop').backgroundColor && getComputedStyle(c.querySelector('[data-fullscreen-close]')).borderRadius==='50%' && ['borderRadius','width','height','backgroundColor','padding'].every(key=>getComputedStyle(c.querySelector('[data-fullscreen-close]'))[key]===getComputedStyle(g.querySelector('[data-fullscreen-close]'))[key]) && getComputedStyle(c.querySelector('[data-fullscreen-header]')).padding===getComputedStyle(g.querySelector('[data-fullscreen-header]')).padding && getComputedStyle(c).backgroundColor==='rgba(0, 0, 0, 0)'})())`, "true")

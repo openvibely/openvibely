@@ -56,8 +56,8 @@ func TestTaskDetailsUsesSimpleSections(t *testing.T) {
 	if err := TaskDetailMetrics(task, models.TaskExecutionMetrics{}, nil, "").Render(context.Background(), &buf); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(buf.String(), "badge-outline") || !strings.Contains(buf.String(), "grid-template-columns:7rem minmax(0,1fr)") {
-		t.Fatal("metadata should use plain label/value rows, with only status badged")
+	if strings.Contains(buf.String(), "badge-outline") || !strings.Contains(buf.String(), `data-details-section="execution"`) || !strings.Contains(buf.String(), `data-details-section="task"`) {
+		t.Fatal("metadata should use plain Execution and Task sections, with only status badged")
 	}
 	buf.Reset()
 	if err := TaskPromptPanel(task).Render(context.Background(), &buf); err != nil {
@@ -286,7 +286,7 @@ func TestTaskDetailMetrics_StatusBadgeVisibility(t *testing.T) {
 			}
 
 			// Check if status badge visibility matches expectation
-			hasStatusLabel := strings.Contains(output, "Status:")
+			hasStatusLabel := strings.Contains(output, "data-live-execution-status") && !strings.Contains(output, "data-timing-row hidden")
 			if hasStatusLabel != tt.shouldShowStatus {
 				t.Errorf("status badge visibility = %v, want %v", hasStatusLabel, tt.shouldShowStatus)
 			}
@@ -401,7 +401,7 @@ func TestTaskDetailContent_FileChangesRefreshRequiresActiveTab(t *testing.T) {
 	if !strings.Contains(output, "if (!_isChangesTabActive()) return;") {
 		t.Fatal("expected diff viewer refresh to no-op when changes tab is inactive")
 	}
-	if !strings.Contains(output, "if (triggerEl.id === 'changes-content' && !_isChangesTabActive()) {") {
+	if !strings.Contains(output, "if (triggerEl.matches(':is(#changes-content,[id^=changes-content--])') && !_isChangesTabActive()) {") {
 		t.Fatal("expected beforeRequest guard to block hidden-tab refreshChanges requests")
 	}
 }
@@ -422,10 +422,10 @@ func TestTaskDetailContent_FileChangesListenersRebindAndCleanup(t *testing.T) {
 	}
 
 	output := buf.String()
-	if !strings.Contains(output, "if (window._taskDetailFileChangesHandlers) {") {
+	if !strings.Contains(output, "var previous = handlers.get(taskPageRoot);") {
 		t.Fatal("expected previous task-detail file-change handlers to be removed before rebinding")
 	}
-	if !strings.Contains(output, "window._taskDetailFileChangesHandlers = {") {
+	if !strings.Contains(output, "handlers.set(taskPageRoot, {") {
 		t.Fatal("expected task-detail file-change handlers to be stored for future cleanup")
 	}
 	if !strings.Contains(output, "document.body.addEventListener('htmx:beforeCleanupElement', _taskDetailCleanupHandler);") {
@@ -504,7 +504,7 @@ func TestTaskDetailContent_DetailsTabRendersScrollablePlainSections(t *testing.T
 	if !strings.Contains(output, `id="task-detail-view" class="flex-1 overflow-y-auto min-h-0 pr-1"`) {
 		t.Fatal("expected Details view to be the scroll container")
 	}
-	sectionIDs := []string{`id="task-goal-panel"`, `id="task-prompt-panel"`, `id="worktree-info-panel"`}
+	sectionIDs := []string{`id="task-prompt-panel"`, `id="task-goal-panel"`, `id="task-auto-merge-panel"`, `id="worktree-info-panel"`}
 	lastIndex := -1
 	for _, id := range sectionIDs {
 		idx := strings.Index(output, id)
@@ -512,14 +512,14 @@ func TestTaskDetailContent_DetailsTabRendersScrollablePlainSections(t *testing.T
 			t.Fatalf("expected details section card %s", id)
 		}
 		if idx <= lastIndex {
-			t.Fatalf("expected details sections in Goal, Prompt, Git Worktree order; %s rendered out of order", id)
+			t.Fatalf("expected details sections in Prompt, Goal, Git order; %s rendered out of order", id)
 		}
 		lastIndex = idx
 	}
 	if strings.Contains(output, `class="card bg-base-200/50 border border-base-300 mb-4"`) {
 		t.Fatal("details sections should not have nested cards")
 	}
-	if !strings.Contains(output, `Original prompt</h3>`) {
+	if !strings.Contains(output, `data-detail-editor="prompt"`) {
 		t.Fatal("expected compact original prompt editor row")
 	}
 
@@ -529,7 +529,7 @@ func TestTaskDetailContent_DetailsTabRendersScrollablePlainSections(t *testing.T
 	if strings.Contains(output, `<pre class="p-4 bg-base-100/60 border border-base-300 rounded-lg text-sm`) {
 		t.Fatal("prompt should not render with the old monospace pre styling")
 	}
-	for _, required := range []string{"Model One", "Agent One", "Feature", `name="goal"`, `name="goal_active"`, `name="auto_merge"`, `name="auto_merge_on_goal_achieved"`, "on successful completion", "when goal is achieved", `>active</span>`} {
+	for _, required := range []string{"Model One", "Agent One", "Feature", `name="goal"`, `name="goal_active"`, `name="git_auto_action"`, `name="git_auto_trigger"`, "Successful completion", "Goal achieved", `>Active</span>`} {
 		if !strings.Contains(output, required) {
 			t.Fatalf("expected task details/edit markup to include %q", required)
 		}
@@ -543,9 +543,9 @@ func TestTaskDetailContent_DetailsTabRendersScrollablePlainSections(t *testing.T
 		t.Fatal("expected task detail view before edit form")
 	}
 	viewOnly := output[viewStart:editStart]
-	for _, field := range []string{"auto_merge", "auto_merge_on_goal_achieved"} {
-		if !strings.Contains(viewOnly, `name="`+field+`" class="toggle toggle-sm toggle-primary shrink-0" checked`) {
-			t.Fatalf("expected enabled auto-merge control %s in visible Details", field)
+	for _, field := range []string{"git_auto_action", "git_auto_trigger", "merge_target_branch"} {
+		if !strings.Contains(viewOnly, `data-detail-property="`+field+`"`) {
+			t.Fatalf("missing Git property %s", field)
 		}
 	}
 	for _, forbidden := range []string{"Add goal", "Pause", "Resume", "Clear"} {
@@ -569,7 +569,7 @@ func TestTaskDetailMetrics_ShowsMissingTagModelAndAgentClearly(t *testing.T) {
 		t.Fatalf("render failed: %v", err)
 	}
 	output := buf.String()
-	for _, required := range []string{"Tag:", "Model:", "Auto", "Agent:", "No agent", "Priority:", "Normal"} {
+	for _, required := range []string{"Tag", "Model", "Auto", "Agent", "No agent", "Priority", "Normal"} {
 		if !strings.Contains(output, required) {
 			t.Fatalf("expected metrics to include %q, got: %s", required, output)
 		}
@@ -625,13 +625,13 @@ func TestTaskDetailContent_ThreadTabLazyLoadsOnDemand(t *testing.T) {
 	if strings.Contains(output, "id=\"task-thread-view\"") {
 		t.Fatal("did not expect eager thread view render for inactive thread tab")
 	}
-	if !strings.Contains(output, "function _loadThreadContent(taskId, forceReload, expectedExecId) {") {
+	if !strings.Contains(output, "function _loadThreadContent(taskId, forceReload) {") {
 		t.Fatal("expected on-demand thread loader helper")
 	}
 	if !strings.Contains(output, "htmx.ajax('GET', '/tasks/' + taskId + '/thread'") {
 		t.Fatal("expected thread loader to fetch /tasks/:id/thread via HTMX")
 	}
-	if !strings.Contains(output, "if (document.getElementById('thread-content')) {") || !strings.Contains(output, "_loadThreadContent(taskId).then(function() {") {
+	if !strings.Contains(output, "if (pageElement('thread-content')) {") || !strings.Contains(output, "_loadThreadContent(taskId).then(function() {") {
 		t.Fatal("expected chat tab switch to trigger thread lazy load")
 	}
 }
@@ -717,7 +717,7 @@ func TestTaskDetailContent_DiffUpdateUsesPreSwapFingerprint(t *testing.T) {
 	}
 	if !strings.Contains(output, "// Restore diff view mode (inline/split) without saving during refresh restore.\n") ||
 		!strings.Contains(output, "if ((viewMode === 'inline' || viewMode === 'split') && typeof switchDiffView === 'function') {") ||
-		!strings.Contains(output, "switchDiffView(viewMode, false)") {
+		!strings.Contains(output, "switchDiffView(viewMode, false, changesContent.querySelector('[data-diff-viewer], #diff-viewer'))") {
 		t.Fatal("expected syntactically valid diff view restoration block")
 	}
 }
@@ -741,7 +741,7 @@ func TestTaskDetailContent_ThreadAutoLoadsWhenChatTabInitiallyActive(t *testing.
 	if !strings.Contains(output, "Thread is loading...") {
 		t.Fatal("expected loading placeholder when chat tab is initially active")
 	}
-	if !strings.Contains(output, "if (document.getElementById('thread-content')) {") {
+	if !strings.Contains(output, "if (pageElement('thread-content')) {") {
 		t.Fatal("expected initial-load handler to detect active chat tab")
 	}
 	if !strings.Contains(output, "_loadThreadContent(taskId).then(function() {") {
@@ -765,27 +765,22 @@ func TestTaskDetailContent_ThreadStartEventsUseFragmentAppendNotFullReload(t *te
 	output := buf.String()
 
 	required := []string{
-		"function _closeTaskThreadEventSourcesForRefresh() {",
-		"function _loadThreadContent(taskId, forceReload, expectedExecId) {",
+		"function _closeTaskThreadEventSourcesForRefresh(root) {",
+		"function _loadThreadContent(taskId, forceReload) {",
 		"if (!threadContent || !taskId || threadContent.dataset.taskId !== taskId) return Promise.resolve(false);",
-		"if (!forceReload && threadContent.dataset.loaded === 'true' && (!expectedExecId || _threadHasExecution(expectedExecId))) return Promise.resolve(true);",
-		"if (forceReload) _closeTaskThreadEventSourcesForRefresh();",
-		"target: '#thread-content[data-task-id=",
-		"taskId.replace",
+		"if (!forceReload && threadContent.dataset.loaded === 'true') return Promise.resolve(true);",
+		"if (forceReload) _closeTaskThreadEventSourcesForRefresh(threadContent);",
+		"target: threadContent,",
 		"if (!updated || updated.dataset.taskId !== taskId) return false;",
 		"if (window.htmx && typeof htmx.process === 'function') htmx.process(updated);",
-		"if (expectedExecId && !_threadHasExecution(expectedExecId)) return false;",
-		"function _refreshActiveThreadContent(taskId, forceReload, expectedExecId, attempt) {",
+		"function _refreshActiveThreadContent(taskId, attempt) {",
 		"if (!taskId || !_isChatTabActive() || !threadContent || threadContent.dataset.taskId !== taskId) return;",
-		"_loadThreadContent(taskId, forceReload, expectedExecId).then(function(loaded) {",
+		"_loadThreadContent(taskId, true).then(function(loaded) {",
 		"if (!currentThreadContent || currentThreadContent.dataset.taskId !== taskId) return;",
-		"setTimeout(function() { _refreshActiveThreadContent(taskId, true, expectedExecId, attempt + 1); }, 150 * (attempt + 1));",
-		"if (data.type === 'task_thread_execution_started' || data.type === 'task_thread_input_applied') {",
-		"TaskThreadLiveEventsScript owns these events",
-		"without replacing #thread-content or closing the fresh stream",
+		"setTimeout(function() { _refreshActiveThreadContent(taskId, attempt + 1); }, 150 * (attempt + 1));",
 		"if (data.type === 'task_status_changed') {",
-		"var activeStatuses = { pending: true, queued: true, running: true };",
-		"_refreshActiveThreadContent(data.task_id, true, data.exec_id || '', 0);",
+		"_applyExecutionStatus(data.status);",
+		"window.reconcileTaskThreadState?.(taskID)",
 		"window.addEventListener('sse-live-connected', _taskDetailLiveConnectedHandler);",
 	}
 	for _, s := range required {
@@ -837,7 +832,12 @@ func TestTaskDetailContent_LiveConnectedHandler_ReconcilesWithoutForcedThreadRel
 	}
 	output := buf.String()
 
-	if strings.Contains(output, "_refreshActiveThreadContent(taskId, true);") {
+	_, reconnect, found := strings.Cut(output, "var _taskDetailLiveConnectedHandler = function(event)")
+	if !found {
+		t.Fatal("missing reconnect handler")
+	}
+	reconnect, _, found = strings.Cut(reconnect, "var _taskDetailBeforeUnloadHandler")
+	if !found || strings.Contains(reconnect, "_refreshActiveThreadContent(") || strings.Contains(reconnect, "_loadThreadContent(taskId, true)") {
 		t.Fatal("focus reconnect must not blindly replace the loaded task thread")
 	}
 	for _, required := range []string{
@@ -845,7 +845,7 @@ func TestTaskDetailContent_LiveConnectedHandler_ReconcilesWithoutForcedThreadRel
 		"if (_isChangesTabActive()) { _updateDiffViewer(); return; }",
 		"if (!_isChatTabActive()) return;",
 		"threadContent.dataset.loaded !== 'true'",
-		"window.reconcileTaskThreadState(taskId)",
+		"on(root, 'task-timing', function(event)",
 	} {
 		if !strings.Contains(output, required) {
 			t.Fatalf("expected state-aware reconnect hook %q", required)
@@ -875,7 +875,7 @@ func TestTaskDetailContent_LiveConnectedHandler_PreservesPendingAttachmentOnReco
 
 	// The handler must read the session input by the stable element ID so it
 	// can detect a pending upload and bail out before replacing the composer.
-	if !strings.Contains(output, "var sessionInput = document.getElementById('task-thread-form-session-id');") {
+	if !strings.Contains(output, "var sessionInput = pageElement('task-thread-form-session-id');") {
 		t.Fatal("expected _taskDetailLiveConnectedHandler to read attachment session input by ID")
 	}
 	if !strings.Contains(output, "if (sessionInput && sessionInput.value) return;") {
@@ -903,47 +903,36 @@ func TestTaskDetailContent_TaskEventHandler_DoesNotFullReloadOnExecutionStarted(
 	}
 	output := buf.String()
 
-	branchStart := strings.Index(output, "if (data.type === 'task_thread_execution_started' || data.type === 'task_thread_input_applied') {")
+	branchStart := strings.Index(output, "on(window, 'live-task-state'")
 	if branchStart < 0 {
-		t.Fatal("expected execution start/applied branch")
+		t.Fatal("missing task state listener")
 	}
-	branchEnd := strings.Index(output[branchStart:], "if (data.type === 'task_status_changed') {")
-	if branchEnd < 0 {
-		t.Fatal("expected status branch after execution start/applied branch")
-	}
-	branch := output[branchStart : branchStart+branchEnd]
-	if !strings.Contains(branch, "TaskThreadLiveEventsScript owns these events") {
-		t.Fatal("expected execution start/applied branch to defer to TaskThreadLiveEventsScript")
-	}
-	if strings.Contains(branch, "_refreshActiveThreadContent") || strings.Contains(branch, "task-thread-form-session-id") {
-		t.Fatal("execution start/applied branch must not full-reload thread content or depend on attachment-session guards")
+	branch, _, ok := strings.Cut(output[branchStart:], "on(window, 'sse-live-connected'")
+	if !ok || strings.Contains(branch, "task_thread_execution_started") || strings.Contains(branch, "task_thread_input_applied") || strings.Contains(branch, "_refreshActiveThreadContent") {
+		t.Fatal("start and applied events must leave transcript updates to the fragment handler")
 	}
 }
 
-// TestTaskDetailContent_TaskEventHandler_PreservesPendingAttachmentOnStatusChanged
-// verifies that the task_status_changed → active-status branch of
-// _taskDetailTaskEventHandler also guards the full thread reload when a pending
-// attachment upload session is active, covering the analogous live-event path.
+// Status changes and reconnects share the mounted thread's upload guard.
 func TestTaskDetailContent_TaskEventHandler_PreservesPendingAttachmentOnStatusChanged(t *testing.T) {
-	task := &models.Task{
-		ID:        "task-attach-status-change",
-		Title:     "Task",
-		ProjectID: "project-1",
-		Status:    models.StatusRunning,
-		Category:  models.CategoryActive,
-	}
-
+	task := &models.Task{ID: "task-attach-status-change", ProjectID: "project-1", Status: models.StatusRunning, Category: models.CategoryActive}
 	var buf bytes.Buffer
-	if err := TaskDetailContent(task, nil, nil, nil, nil, nil, nil, "chat", nil).Render(context.Background(), &buf); err != nil {
-		t.Fatalf("render failed: %v", err)
+	thread := components.TaskThreadView(task, nil, nil, nil, nil, nil, false, 30)
+	if err := TaskDetailContent(task, nil, nil, nil, nil, nil, nil, "chat", nil, thread).Render(context.Background(), &buf); err != nil {
+		t.Fatal(err)
 	}
-	output := buf.String()
-
-	if !strings.Contains(output, "var sessionInputSC = document.getElementById('task-thread-form-session-id');") {
-		t.Fatal("expected task_status_changed handler to read attachment session input by ID")
-	}
-	if !strings.Contains(output, "if (!sessionInputSC || !sessionInputSC.value) {") {
-		t.Fatal("expected task_status_changed handler to guard _refreshActiveThreadContent behind attachment session check")
+	for _, hook := range []string{
+		"if (data.type === 'task_status_changed') refreshThread(data.status)",
+		"if (data.type === 'task_category_changed') refreshThread()",
+		"window.reconcileTaskThreadState?.(taskID)",
+		"if (!snapshot && attachmentSession && attachmentSession.value)",
+		"if (!event.detail.threadSnapshot && attachmentSession && attachmentSession.value)",
+		"observer.observe(attachmentSession",
+		"if (view.isConnected) window.reconcileTaskThreadState(reconnectTaskId)",
+	} {
+		if !strings.Contains(buf.String(), hook) {
+			t.Errorf("missing deferred attachment reconciliation hook %q", hook)
+		}
 	}
 }
 
@@ -988,9 +977,9 @@ func TestTaskDetailContent_ThreadTabRestoresPerTaskScrollState(t *testing.T) {
 		"function _restoreThreadScrollOrBottom(taskId, forceBottom) {",
 		"chatMessages.scrollTop = state.userScrolledUp ? (state.scrollTop || 0) : chatMessages.scrollHeight;",
 		"userScrolledUp: userScrolledUp, pinned: !userScrolledUp",
-		"if (document.getElementById('thread-content')) {",
+		"if (pageElement('thread-content')) {",
 		"scrollTop: messages.scrollTop,",
-		"userScrolledUp: tracker ? !!tracker.userScrolledUp : !!window._taskThreadUserScrolledUp",
+		"userScrolledUp: tracker ? !!tracker.userScrolledUp : false",
 		"messages.scrollTop = scrollState.userScrolledUp ? scrollState.scrollTop : messages.scrollHeight;",
 		"_restoreThreadScrollOrBottom(taskId, false);",
 	}

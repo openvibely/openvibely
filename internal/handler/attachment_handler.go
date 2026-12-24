@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -101,6 +102,14 @@ func parseTaskAttachmentForm(c echo.Context, logScope string) (*multipart.Form, 
 	form, err := parseBoundedMultipartForm(c, filecontent.MaxVideoBytes, maxTaskAttachmentFilesPerRequest)
 	if err == nil {
 		if form != nil {
+			// Only the "files" field is persisted by task attachment handlers, so only it is counted.
+			if count := len(form.File["files"]); count > maxTaskAttachmentFilesPerRequest {
+				_ = form.RemoveAll()
+				if isHTMX(c) {
+					setHTMXToast(c, fmt.Sprintf("You selected %d files, which exceeds the limit of %d per upload.", count, maxTaskAttachmentFilesPerRequest), "failed")
+				}
+				return nil, echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("maximum %d files per upload", maxTaskAttachmentFilesPerRequest))
+			}
 			for _, files := range form.File {
 				for _, file := range files {
 					if validationErr := validateFileUpload(file); validationErr != nil {
@@ -321,6 +330,9 @@ func SetUploadsDir(dir string) {
 }
 
 func (h *Handler) UploadAttachment(c echo.Context) error {
+	if c.QueryParam("checklist") == "1" {
+		return echo.NewHTTPError(409, "Reload before attaching checklist files")
+	}
 	taskID := c.Param("taskId")
 	applog.Infof("[handler] UploadAttachment task=%s", taskID)
 	ctx := c.Request().Context()
@@ -416,7 +428,7 @@ func (h *Handler) renderTaskAttachmentList(c echo.Context, taskID, projectID str
 	if err != nil {
 		return err
 	}
-	return render(c, http.StatusOK, components.TaskFilesList(attachments, projectID, [][]models.ChatAttachment{messages}, generated))
+	return render(c, http.StatusOK, components.TaskFilesList(attachments, projectID, [][]models.ChatAttachment{messages}, generated, taskID))
 }
 
 type taskAttachmentUploadResult struct {
@@ -599,7 +611,16 @@ func (h *Handler) DownloadTaskAttachment(c echo.Context) error {
 // saveDeferredTaskUploads publishes draft files before returning a non-running task.
 // Such tasks have no execution to own message attachments yet.
 func (h *Handler) saveDeferredTaskUploads(ctx context.Context, taskID, sessionID string) error {
+	return h.withTaskUploads(ctx, taskID, sessionID, nil)
+}
+
+// Parent follow-ups need task files during routing. Undo publication if
+// routing rejects the message so the files stay private to the checklist.
+func (h *Handler) withTaskUploads(ctx context.Context, taskID, sessionID string, route func() error) error {
 	if sessionID == "" {
+		if route != nil {
+			return route()
+		}
 		return nil
 	}
 	if !isValidPendingAttachmentSessionID(sessionID) {
@@ -638,6 +659,12 @@ func (h *Handler) saveDeferredTaskUploads(ctx context.Context, taskID, sessionID
 			return err
 		}
 		staged = append(staged, attachmentPublication{id: attachment.ID, path: path})
+	}
+	if route != nil {
+		if err := route(); err != nil {
+			rollback()
+			return err
+		}
 	}
 	return nil
 }

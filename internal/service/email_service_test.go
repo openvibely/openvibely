@@ -706,7 +706,10 @@ func TestEmailPollOnceMixedBatchRetriesRealTaskCreationFailure(t *testing.T) {
 	llmSvc.SetLLMCaller(testutil.NewMockLLMCaller())
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, nil)
 	svc := NewEmailService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, db.Schedules, taskSvc, llmSvc, nil, emailAuthRepo, emailTaskContextRepo)
-	svc.SetChannelChatRunner(func(context.Context, ChannelChatRunRequest) {})
+	// Finish the first request so the second exercises task creation, not queueing.
+	svc.SetChannelChatRunner(func(ctx context.Context, req ChannelChatRunRequest) {
+		require.NoError(t, execRepo.Complete(ctx, req.ExecID, models.ExecCompleted, "done", "", 0, 0))
+	})
 	svc.SetEmailInboundReceiptRepo(db.EmailInboundReceipts)
 	client := newFakeEmailIMAPClient(
 		testIMAPMessageWithBody(1, "successful", "alice@example.com", "normal request"),
@@ -1316,7 +1319,10 @@ func BenchmarkEmailPollAddressSnapshotContention(b *testing.B) {
 }
 
 func TestEmailPollOnceLeavesParseFailuresUnread(t *testing.T) {
-	client := newFakeEmailIMAPClient(testIMAPMessage(1, "malformed", ""))
+	broken := testIMAPMessage(2, "bad charset", "alice@example.com")
+	broken.Body = testIMAPBodySections("Content-Type: multipart/mixed; boundary=B\r\n\r\n" +
+		"--B\r\nContent-Type: text/plain; charset=x-unknown\r\n\r\nhello\r\n--B--\r\n")
+	client := newFakeEmailIMAPClient(testIMAPMessage(1, "malformed", ""), broken)
 	svc := &EmailService{}
 	processed := 0
 	svc.processIncomingMessageFn = func(context.Context, EmailInboundMessage) bool {
@@ -1333,6 +1339,30 @@ func TestEmailPollOnceLeavesParseFailuresUnread(t *testing.T) {
 	assert.Zero(t, processed)
 	assert.Equal(t, 4, client.fetchCount)
 	assert.Equal(t, 2, client.fullBodyFetches)
+	assert.Equal(t, [][]uint32{{1, 2}, {1, 2}}, client.fullBodyFetchIDs)
+	for _, items := range client.fetchItems {
+		assert.NotContains(t, items, imap.FetchItem("BODY[]"))
+	}
+}
+
+func TestEmailParseRejectsDecodeErrors(t *testing.T) {
+	for name, raw := range map[string]string{
+		"unknown charset": "Content-Type: text/plain; charset=x-unknown\r\n\r\nhello",
+		"invalid body":    "Content-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\nYWJj!!!!",
+		"invalid attachment": "Content-Type: multipart/mixed; boundary=B\r\n\r\n" +
+			"--B\r\nContent-Type: text/plain\r\n\r\nhello\r\n" +
+			"--B\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=file.bin\r\n" +
+			"Content-Transfer-Encoding: base64\r\n\r\nYWJj!!!!\r\n--B--\r\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			msg := testIMAPMessage(1, name, "alice@example.com")
+			msg.Body = testIMAPBodySections(raw)
+			inbound, err := parseIMAPMessage(msg, &imap.BodySectionName{}, false)
+			require.Error(t, err)
+			assert.Empty(t, inbound.Body)
+			assert.Empty(t, inbound.Attachments)
+		})
+	}
 }
 
 type fakeEmailIMAPClient struct {
@@ -1505,7 +1535,7 @@ func (c *fakeEmailIMAPClient) UidFetch(uidset *imap.SeqSet, items []imap.FetchIt
 	c.fetchIDs = append(c.fetchIDs, append([]uint32(nil), fetchedUIDs...))
 	fullBody := false
 	for _, item := range items {
-		if item == (&imap.BodySectionName{}).FetchItem() {
+		if item == "BODY[]" || item == "BODY.PEEK[]" {
 			fullBody = true
 			break
 		}
@@ -2113,6 +2143,7 @@ func TestEmailService_UsesOutboundResponseIDForCompletedHistory(t *testing.T) {
 	require.Len(t, runReq.ChatHistory, 1)
 	assert.Equal(t, priorExec.ID, runReq.ChatHistory[0].ID)
 
+	require.NoError(t, execRepo.Complete(ctx, runReq.ExecID, models.ExecCompleted, "done", "", 0, 0))
 	runReq = ChannelChatRunRequest{}
 	require.True(t, svc.ProcessIncoming(ctx, EmailInboundMessage{FromAddress: "alice@example.com", Subject: "Unknown Root", Body: "unknown bot response", MessageID: "<unknown-followup@example.com>", InReplyTo: "<foreign-bot-response@example.com>"}))
 
@@ -2121,7 +2152,7 @@ func TestEmailService_UsesOutboundResponseIDForCompletedHistory(t *testing.T) {
 	assert.Empty(t, runReq.ChatHistory)
 }
 
-func TestEmailService_UsesThreadScopedSessionForActiveChatAndHistory(t *testing.T) {
+func TestEmailService_QueuesBehindProjectChatAcrossSessions(t *testing.T) {
 	env := teststores.New(t)
 	ctx := context.Background()
 	settingsRepo := env.Settings
@@ -2159,15 +2190,26 @@ func TestEmailService_UsesThreadScopedSessionForActiveChatAndHistory(t *testing.
 	svc.SetThreadInputRepo(env.ThreadInputs)
 	var runReq ChannelChatRunRequest
 	svc.SetChannelChatRunner(func(_ context.Context, req ChannelChatRunRequest) { runReq = req })
-	svc.ProcessIncoming(ctx, EmailInboundMessage{FromAddress: "alice@example.com", Subject: "Other", Body: "continue other", MessageID: "<other-2@example.com>", References: "<other@example.com>"})
-
-	require.NotEmpty(t, runReq.ExecID)
-	require.Equal(t, "email:alice@example.com:<other@example.com>", runReq.ReplyContext.EmailSessionKey)
-	require.Len(t, runReq.ChatHistory, 1)
-	require.Equal(t, completedExec.ID, runReq.ChatHistory[0].ID)
+	web := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: project.ID, AgentConfigID: agent.ID, RunExecutionID: activeExec.ID, Content: "web first", Source: models.TaskOriginWeb}
+	require.NoError(t, env.ThreadInputs.CreateQueued(ctx, web))
+	require.True(t, svc.ProcessIncoming(ctx, EmailInboundMessage{FromAddress: "alice@example.com", Subject: "Other", Body: "continue other", MessageID: "<other-2@example.com>", References: "<other@example.com>"}))
+	require.Empty(t, runReq.ExecID)
 	pending, err := env.ThreadInputs.ListPendingForChat(ctx, project.ID)
 	require.NoError(t, err)
-	require.Empty(t, pending)
+	require.Len(t, pending, 2)
+	require.Equal(t, web.ID, pending[0].ID)
+	require.Equal(t, "email:alice@example.com:<other@example.com>", pending[1].EmailSessionKey)
+	require.Equal(t, "<other-2@example.com>", pending[1].EmailMessageID)
+
+	// The next email must also wait in the gap between completion and promotion.
+	require.NoError(t, execRepo.Complete(ctx, activeExec.ID, models.ExecCompleted, "done", "", 0, 0))
+	require.True(t, svc.ProcessIncoming(ctx, EmailInboundMessage{FromAddress: "alice@example.com", Subject: "New", Body: "new conversation", MessageID: "<new@example.com>"}))
+	require.Empty(t, runReq.ExecID)
+	pending, err = env.ThreadInputs.ListPendingForChat(ctx, project.ID)
+	require.NoError(t, err)
+	require.Len(t, pending, 3)
+	require.Equal(t, web.ID, pending[0].ID)
+	require.Equal(t, "<new@example.com>", pending[2].EmailMessageID)
 }
 
 func TestEmailService_SendResponsesDisabledSkipsReplies(t *testing.T) {
@@ -2404,9 +2446,11 @@ func TestEmailService_SendOutboundMessage_ValidationAndMissingConfig(t *testing.
 	invalid := svc.SendOutboundMessage(context.Background(), "not-an-email", "Subject", "body")
 	require.False(t, invalid.OK)
 	require.Contains(t, invalid.Error, "invalid email recipient")
+	require.True(t, invalid.SafeToRetry)
 	missing := svc.SendOutboundMessage(context.Background(), "person@example.com", "Subject", "body")
 	require.False(t, missing.OK)
 	require.Contains(t, missing.Error, "email channel is not fully configured")
+	require.True(t, missing.SafeToRetry)
 }
 
 func BenchmarkEmailServiceSettingsBurst(b *testing.B) {
@@ -3529,4 +3573,26 @@ func TestEmailService_QueuedChatAttachmentStoresPendingSession(t *testing.T) {
 	entries, err := os.ReadDir(pendingDir)
 	require.NoError(t, err)
 	require.Len(t, entries, 1, "exactly one staged attachment expected")
+}
+
+func TestReadEmailParts_DecodesWindows1252BodyBeforeAttachment(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("Content-Type: multipart/mixed; boundary=BOUND\r\n\r\n")
+	b.WriteString("--BOUND\r\n")
+	b.WriteString("Content-Type: text/plain; charset=windows-1252\r\n")
+	b.WriteString("Content-Transfer-Encoding: quoted-printable\r\n\r\n")
+	b.WriteString("Please review the caf=E9 menu.\r\n")
+	b.WriteString("--BOUND\r\n")
+	b.WriteString("Content-Type: text/plain; charset=utf-8\r\n")
+	b.WriteString("Content-Disposition: attachment; filename=\"menu.txt\"\r\n")
+	b.WriteString("Content-Transfer-Encoding: base64\r\n\r\n")
+	b.WriteString(base64.StdEncoding.EncodeToString([]byte("menu contents")) + "\r\n")
+	b.WriteString("--BOUND--\r\n")
+
+	mr, err := messagemail.CreateReader(strings.NewReader(b.String()))
+	require.NoError(t, err)
+	body, attachments := readEmailParts(mr, false)
+	require.Equal(t, "Please review the café menu.", body)
+	require.Len(t, attachments, 1)
+	require.Equal(t, "menu.txt", attachments[0].FileName)
 }

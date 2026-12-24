@@ -56,11 +56,14 @@ type Hub struct {
 	// OnChange runs after a server's socket connects or drops.
 	OnChange           func(userID, serverID string)
 	OnProjectionChange func(userID, serverID string)
+	OnProviderCatalog  func(userID, serverID string)
 
-	mu     sync.Mutex
-	conns  map[connKey]*Conn
-	closed bool
-	wg     sync.WaitGroup
+	mu             sync.Mutex
+	conns          map[connKey]*Conn
+	executionViews map[chan<- struct{}]connKey
+	reconcileViews map[chan<- struct{}]connKey
+	closed         bool
+	wg             sync.WaitGroup
 }
 
 // Connect replaces any socket for the user and server. onExpired runs when the
@@ -162,22 +165,6 @@ func (h *Hub) Servers(userID string) []string {
 	return out
 }
 
-// AllServers lists every server the user has a socket for, including down ones.
-func (h *Hub) AllServers(userID string) []string {
-	if h == nil {
-		return nil
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	var out []string
-	for k := range h.conns {
-		if k.userID == userID {
-			out = append(out, k.serverID)
-		}
-	}
-	return out
-}
-
 type subscription struct {
 	ch       chan Frame
 	overflow atomic.Bool
@@ -185,6 +172,7 @@ type subscription struct {
 
 // Conn is one live socket to a remote server. It reconnects until closed.
 type Conn struct {
+	boards      BoardSnapshots
 	authorize   func(context.Context, http.Header) error
 	hub         *Hub
 	userID      string
@@ -207,7 +195,7 @@ type Conn struct {
 	subs            map[string]*subscription
 	projectUpdates  sync.Mutex
 	projectRevision uint64
-	projections     map[string]*projectionEntry
+	projectList     projectionEntry
 	version         string
 	machineType     string
 	down            bool
@@ -391,9 +379,7 @@ func (c *Conn) session() (expired bool, err error) {
 	c.version = hello.Version
 	c.machineType = machinetype.Normalize(hello.MachineType)
 	c.down = false
-	for _, entry := range c.projections {
-		entry.next = time.Time{}
-	}
+	c.projectList.next = time.Time{}
 	close(c.ready)
 	c.mu.Unlock()
 	defer c.disconnected()
@@ -451,6 +437,9 @@ func monitorSocket(ctx context.Context, ws *websocket.Conn, lastHeard *atomic.In
 }
 
 func (c *Conn) disconnected() {
+	c.boards.mu.Lock()
+	c.boards.entries = nil
+	c.boards.mu.Unlock()
 	c.mu.Lock()
 	c.ws = nil
 	c.ready = make(chan struct{})
@@ -465,7 +454,73 @@ func (c *Conn) disconnected() {
 	}
 }
 
+// WatchExecutionChanges wakes only discovery readers of this user's peer.
+func (h *Hub) WatchExecutionChanges(userID, serverID string, changed chan<- struct{}) func() {
+	h.mu.Lock()
+	if h.executionViews == nil {
+		h.executionViews = make(map[chan<- struct{}]connKey)
+	}
+	h.executionViews[changed] = connKey{userID, serverID}
+	h.mu.Unlock()
+	return func() {
+		h.mu.Lock()
+		delete(h.executionViews, changed)
+		h.mu.Unlock()
+	}
+}
+
+// WatchReconcile registers a task reader's buffered invalidation channel. An
+// empty serverID covers aggregate views that can include multiple peers.
+func (h *Hub) WatchReconcile(userID, serverID string, changed chan<- struct{}) func() {
+	h.mu.Lock()
+	if h.reconcileViews == nil {
+		h.reconcileViews = make(map[chan<- struct{}]connKey)
+	}
+	h.reconcileViews[changed] = connKey{userID, serverID}
+	h.mu.Unlock()
+	return func() {
+		h.mu.Lock()
+		delete(h.reconcileViews, changed)
+		h.mu.Unlock()
+	}
+}
+
 func (c *Conn) dispatch(f Frame) {
+	if f.ID == "" && f.Event == "provider_models_updated" {
+		if c.hub.OnProviderCatalog != nil {
+			c.hub.OnProviderCatalog(c.userID, c.serverID)
+		}
+		return
+	}
+	// A new peer subscription can also follow a gap in event delivery.
+	loss := f.ID == "" && f.Event == "reconcile"
+	if loss || (f.ID == liveSubscriptionID && (f.Event == "subscribed" || f.Event == "execution_change")) {
+		c.hub.mu.Lock()
+		defer c.hub.mu.Unlock()
+		for changed, scope := range c.hub.executionViews {
+			if scope == (connKey{c.userID, c.serverID}) {
+				select {
+				case changed <- struct{}{}:
+				default:
+				}
+			}
+		}
+		if !loss {
+			return
+		}
+		// Loss is socket-wide. Wake local readers without relaying the signal
+		// to peers or discarding the versions used for incremental board reads.
+		for changed, scope := range c.hub.reconcileViews {
+			if scope.userID != c.userID || (scope.serverID != "" && scope.serverID != c.serverID) {
+				continue
+			}
+			select {
+			case changed <- struct{}{}:
+			default:
+			}
+		}
+		return
+	}
 	if f.ID == "" && (f.Event == "repository_projects" || f.Event == "repository_project_changes") {
 		c.projectUpdates.Lock()
 		defer c.projectUpdates.Unlock()
@@ -496,7 +551,6 @@ func (c *Conn) dispatch(f Frame) {
 
 	if f.ID == liveSubscriptionID {
 		switch f.Event {
-		case "subscribed":
 		case "retry", "error", "done":
 			go func() {
 				select {
@@ -637,7 +691,27 @@ func (c *Conn) waitReady(ctx context.Context) error {
 
 // Call runs one read on the remote server.
 func (c *Conn) Call(ctx context.Context, read Read) (Result, error) {
-	return c.request(ctx, map[string]any{"op": "read", "read": read}, 60*time.Second)
+	var prev *boardSnapshot
+	var key [32]byte
+	if read.isBoard() {
+		key = read.boardKey()
+		finish, err := c.boards.begin(ctx, key)
+		if err != nil {
+			return Result{}, err
+		}
+		defer finish()
+		prev = c.boards.get(key)
+		base := ""
+		if prev != nil {
+			base = prev.version
+		}
+		read.BoardBase = &base
+	}
+	result, err := c.request(ctx, map[string]any{"op": "read", "read": read}, 60*time.Second)
+	if err != nil || result.Error != "" || result.BoardDelta == nil || !read.isBoard() {
+		return result, err
+	}
+	return c.boards.restore(key, prev, result)
 }
 
 // Act runs one named action on the remote server.
@@ -681,12 +755,6 @@ func (c *Conn) request(ctx context.Context, cmd map[string]any, timeout time.Dur
 	case <-wait.Done():
 		return Result{}, ErrUnavailable
 	}
-}
-
-// Stream relays one execution subscription. The returned channel closes when the
-// stream ends; overflowed reports whether it ended because the reader fell behind.
-func (c *Conn) Stream(ctx context.Context, projectID, taskID, execID string, offset int) (<-chan Frame, func() bool, func(), error) {
-	return c.Subscribe(ctx, map[string]any{"op": "execution", "project_id": projectID, "task_id": taskID, "exec_id": execID, "offset": offset})
 }
 
 // Subscribe relays one live subscription command, such as "op":"computer".

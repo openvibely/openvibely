@@ -33,7 +33,7 @@ func TestBrowserFunctional_ComposerPastedText(t *testing.T) {
 			fmt.Fprint(w, markup.String())
 		case "/controls":
 			w.Header().Set("Content-Type", "text/html")
-			if err := ChatQueuedInputRow("audit", "Queued message", "/queue-steer", false).Render(r.Context(), w); err != nil {
+			if err := ChatQueuedInputRow("audit", "Queued message", "/queue-steer", false, "active").Render(r.Context(), w); err != nil {
 				t.Error(err)
 			}
 		case "/thread-inputs/audit/cancel", "/queue-steer":
@@ -50,7 +50,7 @@ func TestBrowserFunctional_ComposerPastedText(t *testing.T) {
 			fmt.Fprint(w, html.EscapeString(r.FormValue("message")))
 		default:
 			w.Header().Set("Content-Type", "text/html")
-			fmt.Fprintf(w, `<!doctype html><html><body data-test-result="pending" hx-ext="morph"><script src="/htmx.js"></script><script src="%s"></script><div id="messages"></div><div id="pending-thread-inputs"></div><div id="composer-fixture">%s</div><div id="browser-result"></div><script>
+			fmt.Fprintf(w, `<!doctype html><html><body data-test-result="pending" hx-ext="morph"><script src="/htmx.js"></script><script src="%s"></script><div id="messages"></div><div id="composer-fixture">%s</div><div id="browser-result"></div><script>
 (async function() {
  let form=document.getElementById('paste-form'), input=document.getElementById('paste-input');
  const assert=(ok,msg)=>{if(!ok)throw Error(msg)};

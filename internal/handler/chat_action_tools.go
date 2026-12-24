@@ -519,7 +519,7 @@ func (h *Handler) chatActionHandlers(params streamingResponseParams, collector *
 			if err != nil {
 				return "", err
 			}
-			out, _, err := service.ExecuteCreateAgentRuntime(ctx, service.CreateAgentRuntimeOptions{
+			out, saved, err := service.ExecuteCreateAgentRuntime(ctx, service.CreateAgentRuntimeOptions{
 				ProjectID:     params.ProjectID,
 				Input:         req,
 				AgentRepo:     h.agentRepo,
@@ -532,6 +532,9 @@ func (h *Handler) chatActionHandlers(params streamingResponseParams, collector *
 					return h.cleanupRuntimeAgentMaterializationFromChat(ctx, params.ProjectID, agent)
 				},
 			})
+			if err == nil && saved != nil {
+				h.publishAgentChanges(saved)
+			}
 			return out, err
 		},
 		"update_agent": func(ctx context.Context, input json.RawMessage) (string, error) {
@@ -539,7 +542,7 @@ func (h *Handler) chatActionHandlers(params streamingResponseParams, collector *
 			if err != nil {
 				return "", err
 			}
-			out, _, err := service.ExecuteUpdateAgentRuntime(ctx, service.UpdateAgentRuntimeOptions{
+			out, saved, err := service.ExecuteUpdateAgentRuntime(ctx, service.UpdateAgentRuntimeOptions{
 				ProjectID:     params.ProjectID,
 				Input:         req,
 				AgentRepo:     h.agentRepo,
@@ -549,6 +552,9 @@ func (h *Handler) chatActionHandlers(params streamingResponseParams, collector *
 					return h.materializeRuntimeAgentFromChat(ctx, params.ProjectID, agent)
 				},
 			})
+			if err == nil && saved != nil {
+				h.publishAgentChanges(saved)
+			}
 			return out, err
 		},
 		"view_settings": func(ctx context.Context, _ json.RawMessage) (string, error) {
@@ -678,6 +684,7 @@ func (h *Handler) chatActionHandlers(params streamingResponseParams, collector *
 		handlers[name] = handler
 	}
 	h.installTaskServerTools(params, collector, surface, handlers)
+	h.installPeerTaskTools(params, collector, surface, handlers)
 	h.authorizeProjectRuntimeHandlers(params.ProjectID, handlers)
 	return handlers
 }
@@ -1413,12 +1420,15 @@ func filterRuntimeToolDefs(defs []llmcontracts.RuntimeToolDefinition, allowed ma
 }
 
 // initialTaskRuntimeTools reuses the task-thread policy and handlers for tools
-// not owned by the service runtime (thread messaging, swarm inspection, etc.).
+// not owned by the service runtime, including thread reads and messaging.
 func (h *Handler) initialTaskRuntimeTools(ctx context.Context, task models.Task, executionID string, missing map[string]bool) *llmcontracts.RuntimeTools {
 	if len(missing) == 0 {
 		return nil
 	}
 	params := streamingResponseParams{ProjectID: task.ProjectID, TaskID: task.ID, Task: &task, ExecID: executionID, IsTaskFollowup: true, ChatMode: models.ChatModeOrchestrate}
+	if automation, ok := service.AutomationContextFromContext(ctx); ok {
+		params.AutomationContext = &automation
+	}
 	defs := filterRuntimeToolDefs(chatcontrol.ToolDefsForContext(models.ChatModeOrchestrate, chatcontrol.SurfaceWeb, true), missing)
 	return &llmcontracts.RuntimeTools{Definitions: defs, Executor: h.authorizeProjectRuntimeExecutor(params.ProjectID, chatcontrol.BuildRuntimeToolExecutorForActions(models.ChatModeOrchestrate, chatcontrol.SurfaceWeb, h.chatActionHandlers(params, nil, models.ChatModeOrchestrate, chatcontrol.SurfaceWeb), missing))}
 }

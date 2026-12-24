@@ -1,4 +1,5 @@
 (function () {
+    const chatVersion = document.currentScript?.dataset?.chatVersion;
     // One owner for full-page fragment navigation, including sidebar links.
     let currentPageRequest = null;
     let pageNavigationGeneration = 0;
@@ -14,13 +15,18 @@
     });
     // Capture runs before HTMX restores cached history or starts a
     // cache-miss request. A late response must not replace history.
-    if (window.addEventListener) window.addEventListener('popstate', function() {
+    function cancelPageNavigation() {
         const previous = currentPageRequest;
         currentPageRequest = null;
         pageNavigationGeneration++;
         syncNavigationSelection(null);
         if (previous && previous.readyState !== 4) previous.abort();
-    }, true);
+    }
+    if (window.addEventListener) window.addEventListener('popstate', cancelPageNavigation, true);
+    window.openVibelyCancelPageNavigation = function() {
+        cancelPageNavigation();
+        clearPageLoading();
+    };
     document.addEventListener('htmx:beforeRequest', function(event) {
         const detail = event.detail;
         if (event.defaultPrevented || !detail.target || detail.target.id !== 'main-content') return;
@@ -171,6 +177,10 @@
     });
     window.openVibelyNavigate = function(url, historyURL, signal, restoreWorkspace, options) {
         if (signal?.aborted) return Promise.reject(new DOMException('Navigation cancelled', 'AbortError'));
+        // Only ordinary links can reuse a pane. Project restores, redirects and
+        // explicit reloads still need the HTTP response from page navigation.
+        if (!historyURL && !signal && !restoreWorkspace && !options &&
+            window.openVibelyTaskTabs?.openTaskLink?.(url)) return Promise.resolve();
         var source = document.createElement('a');
         source.className = 'hidden';
         source.setAttribute('aria-hidden', 'true');
@@ -179,7 +189,8 @@
         source.setAttribute('hx-get', url);
         source.setAttribute('hx-target', '#main-content');
         source.setAttribute('hx-swap', 'innerHTML');
-        source.setAttribute('hx-push-url', historyURL || 'true');
+        if (options?.refreshVisibleThread) source.dataset.refreshVisibleThread = 'true';
+        source.setAttribute(options?.replaceHistory ? 'hx-replace-url' : 'hx-push-url', historyURL || 'true');
         document.body.appendChild(source);
         let response = null;
         let navigationXHR = null;
@@ -187,11 +198,14 @@
         let redirectLocation = null;
         source.addEventListener('htmx:sendAbort', function() { navigationAborted = true; });
         let workspaceUnavailable = false;
+        const ownsRecovery = restoreWorkspace || options?.captureLocation || options?.preserveOnError;
         // Restoring a tab must not strand the whole workspace on a
         // sleeping/deleted server's last-opened item. Stop HTMX before
         // it swaps a waiting page or follows the reconnect redirect.
         source.addEventListener('htmx:beforeOnLoad', function(event) {
             const xhr = event.detail.xhr;
+            // Keep a visible thread on transport and server failures, but replace it on denied or deleted content.
+            if (options?.refreshVisibleThread && xhr.status < 500) xhr._ovOwnsRecovery = ownsRecovery;
             // HTMX otherwise follows HX-Location outside this request's promise.
             if (options?.captureLocation && xhr.status === 200) {
                 redirectLocation = xhr.getResponseHeader('HX-Location');
@@ -214,7 +228,7 @@
         }
         source.addEventListener('htmx:beforeRequest', function(event) {
             navigationXHR = event.detail.xhr;
-            navigationXHR._ovOwnsRecovery = restoreWorkspace || options?.captureLocation;
+            navigationXHR._ovOwnsRecovery = ownsRecovery || options?.refreshVisibleThread;
             if (signal?.aborted) event.preventDefault();
         });
         signal?.addEventListener('abort', cancelNavigation, {once: true});
@@ -226,6 +240,8 @@
         }
         source.addEventListener('htmx:afterRequest', function(event) { response = event.detail.xhr; });
         var request = htmx.ajax('GET', url, {
+            headers: chatVersion && window.ovInitChatComposer && window.cleanAssistantMessages && window.ovModelPicker
+                ? {'X-OV-Chat-Scripts': chatVersion} : {},
             source: source,
             target: '#main-content',
             swap: 'innerHTML'
@@ -246,12 +262,25 @@
         });
     };
 
+    // Project and conversation pickers roll back to the current page on failure.
+    window.openVibelyNavigateProject = function(url, restoreWorkspace = false) {
+        // A project's last URL can belong to an editor still mounted in the pane host.
+        if (window.openVibelyTaskTabs?.restoreSidebarPage?.(url, true)) return Promise.resolve();
+        return window.openVibelyNavigate(url, undefined, undefined, restoreWorkspace, {preserveOnError: true});
+    };
+
     window.syncOpenVibelyPageTitle = function(root) {
         if (!root) return;
         var marker = root.matches && root.matches('[data-openvibely-page-title]')
             ? root
             : root.querySelector && root.querySelector('[data-openvibely-page-title]');
         if (!marker) return;
+        // A pane's HTMX swap can finish after another conversation gained focus.
+        const pane = marker.closest?.('[data-task-pane]');
+        if (pane) {
+            const current = window.openVibelyTaskWorkspaces?.current();
+            if (!current || current !== window.openVibelyTaskWorkspaces.get(pane)) return;
+        }
         document.title = marker.getAttribute('data-openvibely-page-title');
     };
 

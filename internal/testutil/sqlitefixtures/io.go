@@ -76,7 +76,7 @@ func (c *ioCounter) Snapshot() storefixture.IOStats {
 			stats.AgentLabelReads++
 		}
 		if strings.Contains(q, "from tasks") && strings.Contains(q, "where id = ?") {
-			if strings.HasPrefix(q, "select id, project_id, category, status, agent_id, agent_definition_id") {
+			if strings.HasPrefix(q, "select id, project_id, category, status, agent_id, model_selection, agent_definition_id") {
 				stats.ThreadMetadataReads++
 			}
 			if strings.Contains(q, "prompt") || strings.Contains(q, "chain_config") || strings.Contains(q, "swarm_config") {

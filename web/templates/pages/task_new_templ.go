@@ -146,7 +146,7 @@ func NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDef
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "</nav><button id=\"task-workspace-back\" type=\"button\" hidden></button> <button id=\"task-details-opener\" type=\"button\" class=\"sidebar-toggle-btn btn btn-ghost btn-sm btn-square\" aria-label=\"Open details panel\" aria-controls=\"task-details-panel\" aria-expanded=\"false\" onclick=\"window.taskWorkspace.togglePanel()\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><path class=\"panel-toggle-fill\" d=\"M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4Z\" stroke=\"none\"></path><rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"></rect><line x1=\"15\" y1=\"3\" x2=\"15\" y2=\"21\"></line></svg></button></div><div id=\"task-workspaces\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "</nav><button id=\"task-workspace-back\" type=\"button\" hidden></button> <button id=\"task-details-opener\" type=\"button\" class=\"sidebar-toggle-btn btn btn-ghost btn-sm btn-square\" aria-label=\"Open details panel\" aria-controls=\"task-details-panel\" aria-expanded=\"false\" onclick=\"window.taskWorkspaceFor(this).togglePanel()\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><path class=\"panel-toggle-fill\" d=\"M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4Z\" stroke=\"none\"></path><rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"></rect><line x1=\"15\" y1=\"3\" x2=\"15\" y2=\"21\"></line></svg></button></div><div id=\"task-workspaces\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -178,7 +178,15 @@ func NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDef
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 9, "</div><div id=\"tab-attachments\" class=\"task-tab-panel hidden\"><div class=\"flex items-center justify-between mb-3\" style=\"height:20px\"><h3 class=\"text-sm font-semibold\">Attachments</h3><button id=\"new-task-files\" type=\"button\" class=\"btn btn-ghost btn-xs\" aria-label=\"Add attachments\" onclick=\"document.getElementById('task-thread-form-file-input').click()\">+</button></div><div id=\"draft-panel-attachments\" class=\"space-y-2\" data-image-gallery-group=\"\"><p class=\"text-sm opacity-60\">No attachments</p></div><script>\n      (()=>{\n       const panel=document.getElementById('draft-panel-attachments'),root=panel.closest('#task-detail-content');\n       const update=()=>{const list=root.querySelector('[id$=\"-attachments-list\"]');if(!list)return;panel.replaceChildren(...Array.from(list.children).map(row=>{const clone=row.cloneNode(true);clone.removeAttribute('id');\n        clone.className='attachment-gallery-row';\n        const link=clone.querySelector('a'),size=clone.querySelector(':scope > span:last-child');\n        if(link){link.className='attachment-gallery-open';const name=link.querySelector('span');const text=document.createElement('span');text.className='min-w-0';name.className='block text-sm break-all';text.appendChild(name);if(size){size.className='block text-xs opacity-60';text.appendChild(size);}link.appendChild(text);}\n        return clone;}));if(!panel.children.length)panel.innerHTML='<p class=\"text-sm opacity-60\">No attachments</p>';};\n       const observer=new MutationObserver(()=>{if(!root.isConnected){observer.disconnect();return;}update();});\n       const start=()=>{const list=root.querySelector('[id$=\"-attachments-list\"]');if(list){observer.observe(list,{childList:true,subtree:true});update();}};\n       if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else requestAnimationFrame(start);\n       document.body.addEventListener('htmx:beforeCleanupElement',function cleanup(e){if(e.detail.elt===root){observer.disconnect();document.body.removeEventListener('htmx:beforeCleanupElement',cleanup);}});\n      })();\n     </script></div><div id=\"tab-schedules\" class=\"task-tab-panel hidden\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 9, "</div><div id=\"tab-attachments\" class=\"task-tab-panel hidden\"><div class=\"flex items-center justify-between mb-3\" style=\"height:20px\"><h3 class=\"text-sm font-semibold\">Attachments</h3><span class=\"inspector-header-actions\"><button id=\"new-task-files\" type=\"button\" class=\"inspector-header-icon-btn\" aria-label=\"Add attachments\" onclick=\"document.getElementById('task-thread-form-file-input').click()\">")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = components.InspectorPlusIcon().Render(ctx, templ_7745c5c3_Buffer)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 10, "</button></span></div><div id=\"draft-panel-attachments\" class=\"space-y-2\" data-image-gallery-group=\"\"><p class=\"text-sm opacity-60\">No attachments</p></div><script>\n      (()=>{\n       const panel=document.getElementById('draft-panel-attachments'),root=panel.closest(':is(#task-detail-content,[id^=task-detail-content--])');\n       const update=()=>{const list=root.querySelector('[id$=\"-attachments-list\"]');if(!list)return;panel.replaceChildren(...Array.from(list.children).map(row=>{const clone=row.cloneNode(true);clone.removeAttribute('id');\n        clone.className='attachment-gallery-row';\n        const link=clone.querySelector('a'),size=clone.querySelector(':scope > span:last-child');\n        if(link){link.className='attachment-gallery-open';const name=link.querySelector('span');const text=document.createElement('span');text.className='min-w-0';name.className='block text-sm break-all';text.appendChild(name);if(size){size.className='block text-xs opacity-60';text.appendChild(size);}link.appendChild(text);}\n        return clone;}));if(!panel.children.length)panel.innerHTML='<p class=\"text-sm opacity-60\">No attachments</p>';};\n       const observer=new MutationObserver(()=>{if(!root.isConnected){observer.disconnect();return;}update();});\n       const start=()=>{const list=root.querySelector('[id$=\"-attachments-list\"]');if(list){observer.observe(list,{childList:true,subtree:true});update();}};\n       if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else requestAnimationFrame(start);\n       document.body.addEventListener('htmx:beforeCleanupElement',function cleanup(e){if(e.detail.elt===root){observer.disconnect();document.body.removeEventListener('htmx:beforeCleanupElement',cleanup);}});\n      })();\n     </script></div><div id=\"tab-schedules\" class=\"task-tab-panel hidden\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -186,7 +194,7 @@ func NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDef
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 10, "</div><div id=\"tab-chaining\" class=\"task-tab-panel hidden\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 11, "</div><div id=\"tab-chaining\" class=\"task-tab-panel hidden\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -194,12 +202,12 @@ func NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDef
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 11, "</div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 12, "</div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			for _, tab := range []string{"lifecycle"} {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 12, "<div id=\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 13, "<div id=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -212,7 +220,7 @@ func NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDef
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 13, "\" class=\"task-tab-panel hidden\"><p class=\"text-sm opacity-60\">Available after the task is created.</p></div>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 14, "\" class=\"task-tab-panel hidden\"><p class=\"text-sm opacity-60\">Available after the task is created.</p></div>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -223,7 +231,7 @@ func NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDef
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 14, "<div id=\"tab-changes\" class=\"hidden\"></div><div id=\"tab-chat\" class=\"flex flex-col flex-1 min-h-0\"><div id=\"task-thread-messages\" data-chat-transcript data-new-task-transcript class=\"flex-1 min-h-0 overflow-y-auto\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 15, "<div id=\"tab-changes\" class=\"hidden\"></div><div id=\"tab-chat\" class=\"flex flex-col flex-1 min-h-0\"><div id=\"task-thread-messages\" data-chat-transcript data-new-task-transcript class=\"flex-1 min-h-0 overflow-y-auto\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -231,14 +239,14 @@ func NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDef
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 15, "</div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 16, "</div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		templ_7745c5c3_Err = components.ChatInputForm(components.ChatInputFormConfig{
 			FormID: "task-thread-form", InputID: "task-message-input",
 			PostEndpoint: newTaskPostURL(ctx, project.ID),
-			TargetID:     "main-content", DiscardDraftOnLeave: true, SelectedAgentID: "default", DefaultAgentID: projectDefaultAgentID(project), Agents: agents, ShowModelSelector: true,
+			TargetID:     "main-content", DiscardDraftOnLeave: true, SelectedAgentID: "default", RememberTaskModel: true, TaskModelUnknown: true, DefaultAgentID: projectDefaultAgentID(project), Agents: agents, ShowModelSelector: true,
 			ProjectServerOnly:   models.IsSharedProjectID(layout.WorkspaceProjectID(ctx, project.ID)),
 			DestinationScope:    layout.WorkspaceProjectID(ctx, project.ID),
 			ProjectSetupID:      layout.WorkspaceProjectID(ctx, project.ID),
@@ -252,7 +260,7 @@ func NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDef
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 16, "</div></div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 17, "</div></div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -264,7 +272,7 @@ func NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDef
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 17, "<script>\n   (function() {\n    var root = document.getElementById('task-detail-content');\n    var destination = root.querySelector('#new-task-project');\n    if (destination) {\n     var modelRequest = 0;\n     var serverPicker = root.querySelector('[data-composer-server]');\n     function modelDestination() {\n      if (destination.value) return destination.value;\n      var server = serverPicker?.dataset.currentValue;\n      if (!server) return '';\n      // Use an available copy to route the server-wide catalog without selecting\n      // it as the task's destination. Submission still requires destination.value.\n      var option = Array.from(root.querySelectorAll('[id$=\"-project-select\"]')).flatMap(function(picker) {\n       return Array.from(picker.parentElement.querySelectorAll('li[data-value]'));\n      }).find(function(option) { return option.dataset.destinationServer === server && option.dataset.offline !== 'true'; });\n      return option?.dataset.value || '';\n     }\n     // The rendered catalog belongs to the page's project, not an automatically\n     // selected destination. Aggregate pages initially render the local catalog.\n     var initialModelProject = root.dataset.projectId;\n     var modelServer = initialModelProject.startsWith('r-') ? initialModelProject.slice(0, 19) : 'local';\n     // Startup/reconnect can restore models without changing the destination.\n     // Keep the current selection while replacing that destination's catalog.\n     root.querySelector('#task-thread-form').addEventListener('composer-destination-catalog-updated', function(event) {\n      event.preventDefault();\n      refreshDestinationModels(event.detail?.requireFresh);\n     });\n     // Silent catalog updates already refreshed the composer. Mirror its options\n     // into the draft's other pickers without restarting destination loading.\n     root.querySelector('#task-thread-form').addEventListener('composer-model-options-updated', function(event) {\n      if (event.target.id !== 'task-thread-form-agent-select') return;\n      syncDetailModels(event.target.parentElement.querySelector('.chat-custom-select-options'), false, true);\n     });\n     function syncDetailModels(options, loading, preserve) {\n      root.querySelector('#task-chain-panel')?.dispatchEvent(new CustomEvent('draft-destination-models', {detail: {\n       loading: loading,\n       preserve: preserve,\n       models: Array.from(options.querySelectorAll('li[data-value]')).filter(function(option) {\n        return option.dataset.value !== 'default' && option.dataset.value !== 'auto';\n       }).map(function(option) { return {id: option.dataset.value, name: option.dataset.pickerName || option.textContent}; })\n      }}));\n      var menu = root.querySelector('#task-property-picker [data-options=\"agent_id\"]');\n      var row = root.querySelector('[data-detail-property=\"agent_id\"]');\n      if (!menu || !row) return;\n      menu.replaceChildren();\n      options.querySelectorAll('li[data-value]:not([data-picker-hidden=\"true\"])').forEach(function(option) {\n       var button = document.createElement('button');\n       button.type = 'button';\n       button.disabled = loading;\n       button.className = 'ov-menu-option w-full';\n       button.dataset.value = option.dataset.value === 'auto' ? '' : option.dataset.value;\n       button.textContent = option.dataset.pickerName || option.textContent;\n       menu.appendChild(button);\n      });\n      if (!preserve) {\n       row.dataset.value = 'default';\n       row.querySelector('[data-property-label]').textContent = 'Default';\n      }\n      row.disabled = loading;\n     }\n     var agentRequest = 0;\n     async function refreshDestinationAgents() {\n      var token = ++agentRequest;\n      var menu = root.querySelector('#task-property-picker [data-options=\"agent_definition_id\"]');\n      var row = root.querySelector('#tab-details [data-detail-property=\"agent_definition_id\"]');\n      var input = root.querySelector('[data-draft-property=\"agent_definition_id\"]');\n      if (!menu || !row || !input) return;\n      input.value = '';\n      row.dataset.value = '';\n      row.querySelector('[data-property-label]').textContent = 'No agent';\n      row.disabled = true;\n      menu.replaceChildren();\n      var empty = document.createElement('button');\n      empty.type = 'button';\n      empty.className = 'ov-menu-option w-full';\n      empty.dataset.value = '';\n      empty.textContent = 'No agent';\n      menu.appendChild(empty);\n      if (!destination.value || destination.value.endsWith('-__all_projects__')) { row.disabled = false; return; }\n      try {\n       var response = await fetch('/tasks/new?agent_options=1&project_id=' + encodeURIComponent(destination.value));\n       if (!response.ok) throw new Error('Could not load agents');\n       var agents = await response.json();\n       if (token !== agentRequest || !root.isConnected) return;\n       agents.forEach(function(agent) {\n        var button = document.createElement('button');\n        button.type = 'button';\n        button.className = 'ov-menu-option w-full';\n        button.dataset.value = agent.id;\n        button.dataset.agentScope = agent.scope;\n        button.dataset.agentProject = agent.project;\n        button.textContent = agent.name;\n        menu.appendChild(button);\n       });\n       row.disabled = false;\n       row.title = '';\n      } catch (_) {\n       if (token !== agentRequest || !root.isConnected) return;\n       row.querySelector('[data-property-label]').textContent = 'Agents unavailable';\n       row.title = 'Select the project again to retry loading its agents.';\n      }\n     }\n     async function refreshDestinationModels(requireFresh = false) {\n      var project = modelDestination();\n      if (!requireFresh && root._modelRefreshProject === project) return;\n      root._modelRefreshProject = project;\n      var token = ++modelRequest;\n      var server = project.startsWith('r-') ? project.slice(0, 19) : (project ? 'local' : '');\n      var form = root.querySelector('#task-thread-form');\n      var previousModel = form.querySelector('[name=\"agent_id\"]')?.value || 'default';\n      var preserve = !!server && server === modelServer;\n      modelServer = server;\n      form.dataset.modelProject = project;\n      form.dataset.handoffDestination = String(project.endsWith('-__all_projects__'));\n      var send = form.querySelector('[id$=\"-primary-action\"] button[type=\"submit\"]');\n      var picker = root.querySelector('#task-thread-form-agent-select');\n      var input = root.querySelector('#task-thread-form-agent-id');\n      if (!picker || !input) return;\n      // An enabled picker already has a usable catalog for this server. A\n      // background refresh must not discard it or block submission on failure.\n      // After a server switch the disabled picker cannot supply that fallback.\n      var options = picker.parentElement.querySelector('.chat-custom-select-options');\n      var keepModels = preserve && !root._pendingDraftModel && !picker.disabled && !!options.querySelector('li[data-value]:not([data-value=\"default\"]):not([data-value=\"auto\"])');\n      // Keep cached options for recovery, but do not allow choices during reload.\n      form.dataset.destinationModelsPending = 'true';\n      if (send) send.disabled = true;\n      window.ovModelPicker?.close();\n      picker.disabled = true;\n      picker.querySelector('.chat-custom-select-label').textContent = 'Loading models…';\n      if (keepModels) {\n       syncDetailModels(options, true, true);\n      }\n      if (!keepModels) {\n       window.ovModelPicker?.close();\n       if (!preserve) {\n        input.value = 'default';\n        window._setChatCustomSelectValue?.(picker, 'default');\n       }\n       options.innerHTML = '<li data-value=\"default\">Default</li>';\n       syncDetailModels(options, true, preserve);\n       if (!preserve) root.querySelectorAll('[name=\"reasoning_effort\"], [name=\"service_tier\"]').forEach(function(field) { field.value = ''; });\n       picker.disabled = true;\n       picker.querySelector('.chat-custom-select-label').textContent = project ? 'Loading models…' : 'Model';\n      }\n      if (!project) {\n       delete root._modelRefreshProject;\n       form.dataset.destinationModelsPending = 'false';\n       if (send) send.disabled = form.dataset.modelCatalogPending === 'true' || form.dataset.destinationAttachmentsPending === 'true' || form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationOffline === 'true';\n       return;\n      }\n      var desiredModel = root._pendingDraftModel ?? (preserve ? previousModel : input.value);\n      var refreshed = false;\n      try {\n       var modelURL = project.endsWith('-__all_projects__') ? '/conversation/model-options?server_id=' + encodeURIComponent(project.slice(2,18)) : '/tasks/new?model_options=1&project_id=' + encodeURIComponent(project) + '&current_id=' + encodeURIComponent(desiredModel);\n       var response = await fetch(modelURL);\n       if (!response.ok) throw new Error('Could not load models');\n       var html = await response.text();\n       if (token !== modelRequest || !root.isConnected) return;\n       // A restored draft may need a different identity included in the response.\n       var latestDesired = root._pendingDraftModel ?? (keepModels ? input.value : desiredModel);\n       if (latestDesired !== desiredModel) { delete root._modelRefreshProject; refreshDestinationModels(requireFresh); return; }\n       options.innerHTML = html;\n       refreshed = true;\n      } catch (_) {\n       if (token !== modelRequest || !root.isConnected) return;\n       if (!keepModels || requireFresh) {\n        picker.querySelector('.chat-custom-select-label').textContent = 'Models unavailable';\n        picker.title = 'Select the project again to retry loading its models.';\n        return;\n       }\n       // Apply the current draft selection to the last successful catalog.\n       desiredModel = root._pendingDraftModel ?? input.value;\n      } finally {\n       if (token === modelRequest) delete root._modelRefreshProject;\n      }\n      syncDetailModels(options, false, preserve);\n      input.value = desiredModel;\n      picker.disabled = false;\n      var found = Array.from(options.querySelectorAll('li[data-value]')).some(function(option) { return option.dataset.value === desiredModel; });\n      if (!found) {\n       picker.dataset.currentValue = desiredModel;\n       form.dataset.destinationModelChoiceRequired = 'true';\n       form.dataset.destinationModelsPending = 'true';\n       if (send) send.disabled = true;\n       var unavailableLabel = 'Saved model unavailable — choose a model';\n       picker.querySelector('.chat-custom-select-label').textContent = unavailableLabel;\n       setDetailsModel(root, desiredModel, unavailableLabel);\n       return;\n      }\n      delete root._pendingDraftModel;\n      delete form.dataset.destinationModelChoiceRequired;\n      picker.title = '';\n      window._setChatCustomSelectValue?.(picker, desiredModel);\n      setDetailsModel(root, desiredModel, picker.querySelector('.chat-custom-select-label').textContent);\n      if (refreshed || desiredModel !== previousModel) window.ovModelPicker?.changed(picker);\n      form.dataset.destinationModelsPending = 'false';\n      if (send) send.disabled = form.dataset.modelCatalogPending === 'true' || form.dataset.destinationAttachmentsPending === 'true' || form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationOffline === 'true';\n     }\n     if (serverPicker) {\n      var serverObserver = new MutationObserver(function() {\n       if (!root.isConnected) { serverObserver.disconnect(); return; }\n       if (!destination.value && modelDestination() !== root.querySelector('#task-thread-form').dataset.modelProject) refreshDestinationModels();\n      });\n      // Covers both explicit choices and server defaults restored after reconnect.\n      serverObserver.observe(serverPicker, {attributes:true, attributeFilter:['data-current-value']});\n      var lifetimeObserver = new MutationObserver(function() {\n       if (!root.isConnected) { serverObserver.disconnect(); lifetimeObserver.disconnect(); }\n      });\n      lifetimeObserver.observe(document.body, {childList:true, subtree:true});\n      refreshDestinationModels();\n     }\n     // The composer picker and the Details row edit the same input.\n     destination.addEventListener('change', function() {\n      refreshDestinationModels();\n      refreshDestinationAgents();\n      var row = destination.closest('[data-detail-property=\"destination_project\"]');\n      var option = root.querySelector('#task-property-picker [data-options=\"destination_project\"] button[data-value=\"' + CSS.escape(destination.value) + '\"]');\n      row.dataset.value = destination.value;\n      row.querySelector('[data-property-label]').textContent = option ? option.textContent.trim() : row.dataset.placeholder;\n     });\n    }\n    root.querySelectorAll('#tab-details input, #tab-details select, #tab-details textarea').forEach(function(input) {\n     input.setAttribute('form', 'task-thread-form');\n    });\n    function titleDraftRoot(node) {\n     var candidate = node && node.closest ? node.closest('#task-detail-content') : null;\n     return candidate && candidate.getAttribute('data-task-id') === '' ? candidate : null;\n    }\n    function titleDraftKey(pageRoot) {\n     return 'openvibely.new-task-title.' + pageRoot.getAttribute('data-project-id');\n    }\n    function titleDraftInput(pageRoot) {\n     return pageRoot && pageRoot.querySelector('input[name=\"title\"][form=\"task-thread-form\"]');\n    }\n    function composerDraftKey(pageRoot) {\n     return 'openvibely.new-task-composer.' + pageRoot.getAttribute('data-project-id');\n    }\n    function saveComposerDraft(pageRoot) {\n     if (!pageRoot || pageRoot.__openVibelyTaskCreationSucceeded) return;\n     var message = pageRoot.querySelector('#task-message-input');\n     var model = pageRoot.querySelector('#task-thread-form-agent-id');\n     if (!message || !model) return;\n     try { sessionStorage.setItem(composerDraftKey(pageRoot), JSON.stringify({message: message.value, model: model.value})); } catch (_) {}\n    }\n    function setDetailsModel(pageRoot, value, label) {\n     var row = pageRoot.querySelector('[data-detail-property=\"agent_id\"]');\n     if (row) {\n      row.dataset.value = value === 'auto' ? '' : value;\n      row.querySelector('[data-property-label]').textContent = label;\n     }\n    }\n    function hydrateComposerDraft(pageRoot) {\n     if (!pageRoot) return;\n     var saved;\n     try { saved = JSON.parse(sessionStorage.getItem(composerDraftKey(pageRoot))); } catch (_) { return; }\n     if (!saved) return;\n     var message = pageRoot.querySelector('#task-message-input');\n     var model = pageRoot.querySelector('#task-thread-form-agent-id');\n     var picker = pageRoot.querySelector('#task-thread-form-agent-select');\n     if (message && typeof saved.message === 'string') {\n      message.value = saved.message;\n      message.style.height = 'auto';\n      // A draft can be restored before the composer becomes visible.\n      var height = message.scrollHeight;\n      if (height > 0) message.style.height = Math.min(height, 200) + 'px';\n     }\n     if (model && picker && typeof saved.model === 'string') {\n      // Preserve the saved identity even if navigation interrupts its lookup.\n      model.value = saved.model;\n      var option = Array.from(picker.parentElement.querySelectorAll('li[data-value]')).find(function(item) { return item.dataset.value === saved.model; });\n      if (option) setDetailsModel(pageRoot, saved.model, option.dataset.pickerDisplayName || option.dataset.pickerName || option.textContent.trim());\n      if (picker.closest('form').dataset.destinationModelsPending === 'true') {\n       pageRoot._pendingDraftModel = saved.model;\n       return;\n      }\n      if (option) {\n       if (window._setChatCustomSelectValue) window._setChatCustomSelectValue(picker, saved.model);\n       if (window.ovModelPicker) window.ovModelPicker.changed(picker);\n      } else {\n       pageRoot._pendingDraftModel = saved.model;\n       picker.closest('form').dispatchEvent(new Event('composer-destination-catalog-updated'));\n      }\n     }\n    }\n    function saveTitleDraft(pageRoot) {\n     if (!pageRoot || pageRoot.__openVibelyTaskCreationSucceeded) return;\n     var input = titleDraftInput(pageRoot);\n     if (!input) return;\n     try { sessionStorage.setItem(titleDraftKey(pageRoot), input.value); } catch (_) {}\n    }\n    function clearTitleDraft(pageRoot) {\n     if (!pageRoot) return;\n     pageRoot.__openVibelyTaskCreationSucceeded = true;\n     try { sessionStorage.removeItem(titleDraftKey(pageRoot)); sessionStorage.removeItem(composerDraftKey(pageRoot)); } catch (_) {}\n    }\n    function hydrateTitleDraft(pageRoot) {\n     if (!pageRoot) return;\n     var input = titleDraftInput(pageRoot);\n     if (!input) return;\n     try {\n      var savedTitle = sessionStorage.getItem(titleDraftKey(pageRoot));\n      input.value = savedTitle === null ? '' : savedTitle;\n     } catch (_) {}\n    }\n    function resetCreationDraft(pageRoot, saveTitle) {\n     if (!pageRoot) return;\n     if (saveTitle || !pageRoot.__openVibelyTaskTitleSavedForCleanup) { saveTitleDraft(pageRoot); saveComposerDraft(pageRoot); }\n     pageRoot.__openVibelyTaskTitleSavedForCleanup = true;\n     var pageForm = pageRoot.querySelector('#task-thread-form');\n     if (pageForm) {\n      pageForm.reset();\n      var clear = window[pageForm.getAttribute('data-clear-func-name')];\n      if (clear) clear();\n     }\n     var messageInput = pageRoot.querySelector('#task-message-input');\n     if (messageInput) messageInput.value = '';\n    }\n    function handleTaskCreationAfterRequest(pageRoot, event) {\n     var detail = event.detail || {};\n     var submittedForm = pageRoot && pageRoot.querySelector('#task-thread-form');\n     if (!submittedForm || detail.elt !== submittedForm) return;\n     var xhr = detail.xhr;\n     // A 204 model-setup guard is successful HTTP, but creates no task.\n     // Normal creation acknowledges the ID; swarm creation redirects to its task.\n     var succeeded = xhr && xhr.status >= 200 && xhr.status < 300 && typeof xhr.getResponseHeader === 'function' &&\n      (xhr.getResponseHeader('X-Created-Task-ID') || (xhr.getResponseHeader('HX-Location') || '').indexOf('/tasks/') === 0);\n     if (succeeded) {\n      clearTitleDraft(pageRoot);\n      return;\n     }\n     if (!pageRoot.isConnected || (xhr && xhr.status >= 200 && xhr.status < 400)) return;\n     // The shared HTMX bridge already displays server-provided toasts.\n     if (xhr && typeof xhr.getResponseHeader === 'function') {\n      try {\n       var triggers = JSON.parse(xhr.getResponseHeader('HX-Trigger') || '{}');\n       if (triggers.openvibelyToast) return;\n      } catch (_) {}\n     }\n     var message = 'Unable to create the task. Please try again.';\n     if (xhr && typeof xhr.getResponseHeader === 'function') {\n      var contentType = xhr.getResponseHeader('Content-Type') || '';\n      if (contentType.indexOf('application/json') !== -1) {\n       try { var body = JSON.parse(xhr.responseText); if (typeof body.message === 'string') message = body.message; } catch (_) {}\n      } else if (contentType.indexOf('text/plain') !== -1 && xhr.responseText.trim()) {\n       message = xhr.responseText;\n      }\n     }\n     if (window.showToast) window.showToast(message, 'failed');\n    }\n    function bindTaskCreationAfterRequest(pageRoot) {\n     var pageForm = pageRoot && pageRoot.querySelector('#task-thread-form');\n     if (!pageForm || pageForm.__openVibelyTaskCreationAfterRequestInstalled) return;\n     pageForm.__openVibelyTaskCreationAfterRequestInstalled = true;\n     pageForm.addEventListener('htmx:afterRequest', function(event) {\n      handleTaskCreationAfterRequest(pageRoot, event);\n     });\n    }\n    if (!window.openVibelyNewTaskTitleDraftLifecycleInstalled) {\n     window.openVibelyNewTaskTitleDraftLifecycleInstalled = true;\n     document.body.addEventListener('input', function(event) {\n      var input = event.target;\n      if (!input || !input.matches || !input.matches('input[name=\"title\"][form=\"task-thread-form\"], #task-message-input')) return;\n      var pageRoot = titleDraftRoot(input);\n      if (!pageRoot) return;\n      pageRoot.__openVibelyTaskTitleSavedForCleanup = false;\n      saveTitleDraft(pageRoot);\n      saveComposerDraft(pageRoot);\n     });\n     document.body.addEventListener('chat-select-change', function(event) {\n      if (event.target.id !== 'task-thread-form-agent-select') return;\n      var pageRoot = titleDraftRoot(event.target);\n      if (!pageRoot) return;\n      pageRoot.__openVibelyTaskTitleSavedForCleanup = false;\n      saveComposerDraft(pageRoot);\n     });\n     document.body.addEventListener('htmx:beforeHistorySave', function() {\n      resetCreationDraft(titleDraftRoot(document.getElementById('task-detail-content')), true);\n     });\n     document.body.addEventListener('htmx:beforeCleanupElement', function(event) {\n      var pageRoot = document.getElementById('task-detail-content');\n      if (pageRoot && event.detail && event.detail.elt === pageRoot) resetCreationDraft(titleDraftRoot(pageRoot), false);\n     });\n     document.body.addEventListener('htmx:historyRestore', function() {\n      var restoredRoot = titleDraftRoot(document.getElementById('task-detail-content'));\n      if (restoredRoot) {\n       hydrateTitleDraft(restoredRoot);\n       hydrateComposerDraft(restoredRoot);\n       bindTaskCreationAfterRequest(restoredRoot);\n      }\n     });\n    }\n    root.addEventListener('chat-select-change', function(event) {\n     // Clear the saved choice before the server picker's handler starts a new lookup.\n     if (event.target.matches('[data-composer-server], .chat-model-select')) delete root._pendingDraftModel;\n     var form = root.querySelector('#task-thread-form');\n     if (event.target.matches('.chat-model-select') && form.dataset.destinationModelChoiceRequired === 'true') {\n      delete form.dataset.destinationModelChoiceRequired;\n      form.dataset.destinationModelsPending = 'false';\n      var send = form.querySelector('[id$=\"-primary-action\"] button[type=\"submit\"]');\n      if (send) send.disabled = form.dataset.modelCatalogPending === 'true' || form.dataset.destinationAttachmentsPending === 'true' || form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationOffline === 'true';\n     }\n    }, true);\n    bindTaskCreationAfterRequest(titleDraftRoot(root));\n    hydrateTitleDraft(titleDraftRoot(root));\n    hydrateComposerDraft(titleDraftRoot(root));\n    // Keep creation fields out of HTMX history; the app-level lifecycle handler\n    // saves the title, message and model before resetting and restores cached views.\n   })();\n  </script></div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 18, "<script>\n   (function() {\n    var root = document.getElementById('task-detail-content');\n    var destination = root.querySelector('#new-task-project');\n    if (destination) {\n     var modelRequest = 0;\n     // A server-wide catalog can use a project for routing before the user picks one.\n     var appliedDestination = destination.value;\n     var serverPicker = root.querySelector('[data-composer-server]');\n     function modelDestination() {\n      if (destination.value) return destination.value;\n      var server = serverPicker?.dataset.currentValue;\n      if (!server) return '';\n      // Use an available copy to route the server-wide catalog without selecting\n      // it as the task's destination. Submission still requires destination.value.\n      var option = Array.from(root.querySelectorAll('[id$=\"-project-select\"]')).flatMap(function(picker) {\n       return Array.from(picker.parentElement.querySelectorAll('li[data-value]'));\n      }).find(function(option) { return option.dataset.destinationServer === server && option.dataset.offline !== 'true'; });\n      return option?.dataset.value || '';\n     }\n     // The rendered catalog belongs to the page's project, not an automatically\n     // selected destination. Aggregate pages initially render the local catalog.\n     var initialModelProject = root.dataset.projectId;\n     var modelServer = initialModelProject.startsWith('r-') ? initialModelProject.slice(0, 19) : 'local';\n     // Startup/reconnect can restore models without changing the destination.\n     // Keep the current selection while replacing that destination's catalog.\n     root.querySelector('#task-thread-form').addEventListener('composer-destination-catalog-updated', function(event) {\n      event.preventDefault();\n      refreshDestinationModels(event.detail?.requireFresh);\n     });\n     // Silent catalog updates already refreshed the composer. Mirror its options\n     // into the draft's other pickers without restarting destination loading.\n     root.querySelector('#task-thread-form').addEventListener('composer-model-options-updated', function(event) {\n      if (event.target.id !== 'task-thread-form-agent-select') return;\n      syncDetailModels(event.target.parentElement.querySelector('.chat-custom-select-options'), false, true);\n      setDetailsModel(root, event.target.dataset.currentValue, event.target.querySelector('.chat-custom-select-label').textContent);\n     });\n     function syncDetailModels(options, loading, preserve) {\n      root.querySelector('#task-chain-panel')?.dispatchEvent(new CustomEvent('draft-destination-models', {detail: {\n       loading: loading,\n       preserve: preserve,\n       models: Array.from(options.querySelectorAll('li[data-value]')).filter(function(option) {\n        return option.dataset.value && option.dataset.value !== 'default' && option.dataset.value !== 'auto';\n       }).map(function(option) { return {id: option.dataset.value, name: option.dataset.pickerName || option.textContent, hidden: option.dataset.pickerHidden === 'true'}; })\n      }}));\n      var menu = root.querySelector('#task-property-picker [data-options=\"agent_id\"]');\n      var row = root.querySelector('[data-detail-property=\"agent_id\"]');\n      if (!menu || !row) return;\n      menu.replaceChildren();\n      options.querySelectorAll('li[data-value]:not([data-picker-hidden=\"true\"])').forEach(function(option) {\n       if (option.dataset.value === 'default') return;\n       var button = document.createElement('button');\n       button.type = 'button';\n       button.disabled = loading;\n       button.className = 'ov-menu-option w-full';\n       button.dataset.value = option.dataset.value === 'auto' ? '' : option.dataset.value;\n       button.textContent = option.dataset.pickerName || option.textContent;\n       menu.appendChild(button);\n      });\n      if (!preserve) {\n       row.dataset.value = 'default';\n       row.querySelector('[data-property-label]').textContent = 'Model';\n      }\n      row.disabled = loading;\n     }\n     var agentRequest = 0;\n     async function refreshDestinationAgents() {\n      var token = ++agentRequest;\n      var menu = root.querySelector('#task-property-picker [data-options=\"agent_definition_id\"]');\n      var row = root.querySelector(':is(#tab-details,[id^=tab-details--]) [data-detail-property=\"agent_definition_id\"]');\n      var input = root.querySelector('[data-draft-property=\"agent_definition_id\"]');\n      if (!menu || !row || !input) return;\n      input.value = '';\n      row.dataset.value = '';\n      row.querySelector('[data-property-label]').textContent = 'No agent';\n      row.disabled = true;\n      menu.replaceChildren();\n      var empty = document.createElement('button');\n      empty.type = 'button';\n      empty.className = 'ov-menu-option w-full';\n      empty.dataset.value = '';\n      empty.textContent = 'No agent';\n      menu.appendChild(empty);\n      if (!destination.value || destination.value.endsWith('-__all_projects__')) { row.disabled = false; return; }\n      try {\n       var response = await fetch('/tasks/new?agent_options=1&project_id=' + encodeURIComponent(destination.value));\n       if (!response.ok) throw new Error('Could not load agents');\n       var agents = await response.json();\n       if (token !== agentRequest || !root.isConnected) return;\n       agents.forEach(function(agent) {\n        var button = document.createElement('button');\n        button.type = 'button';\n        button.className = 'ov-menu-option w-full';\n        button.dataset.value = agent.id;\n        button.dataset.agentScope = agent.scope;\n        button.dataset.agentProject = agent.project;\n        button.textContent = agent.name;\n        menu.appendChild(button);\n       });\n       row.disabled = false;\n       row.title = '';\n      } catch (_) {\n       if (token !== agentRequest || !root.isConnected) return;\n       row.querySelector('[data-property-label]').textContent = 'Agents unavailable';\n       row.title = 'Select the project again to retry loading its agents.';\n      }\n     }\n     async function refreshDestinationModels(requireFresh = false) {\n      var project = modelDestination();\n      if (!requireFresh && root._modelRefreshProject === project) return;\n      root._modelRefreshProject = project;\n      var token = ++modelRequest;\n      var server = project.startsWith('r-') ? project.slice(0, 19) : (project ? 'local' : '');\n      var form = root.querySelector('#task-thread-form');\n      var previousModel = form.querySelector('[name=\"agent_id\"]')?.value || 'default';\n      var preserve = !!server && server === modelServer;\n      modelServer = server;\n      form.dataset.modelProject = project;\n      form.dataset.handoffDestination = String(project.endsWith('-__all_projects__'));\n      var send = form.querySelector('[id$=\"-primary-action\"] button[type=\"submit\"]');\n      var picker = root.querySelector('#task-thread-form-agent-select');\n      var input = root.querySelector('#task-thread-form-agent-id');\n      if (!picker || !input) return;\n      delete picker.dataset.catalogFailed;\n      // A cached server catalog cannot resolve a different project's default.\n      var resolvingDefault = destination.value && destination.value !== appliedDestination && !root._explicitModel && !root._pendingDraftModel;\n      var options = picker.parentElement.querySelector('.chat-custom-select-options');\n      var keepModels = preserve && !resolvingDefault && !root._pendingDraftModel && !picker.disabled && !!options.querySelector('li[data-picker-provider]');\n      // Keep cached options for recovery, but do not allow choices during reload.\n      form.dataset.destinationModelsPending = 'true';\n      if (send) send.disabled = true;\n      window.ovModelPicker?.close();\n      picker.disabled = true;\n      picker.setAttribute('aria-busy', 'true');\n      if (resolvingDefault) window.ovModelPicker.pendingTaskModel(picker);\n      else if (picker.hasAttribute('data-model-skeleton') || !preserve) window.ovModelPicker.pendingTaskModel(picker, project);\n      if (!preserve) {\n       delete root._draftModelReady;\n       delete root._explicitModel;\n       delete root._modelOverrides;\n      }\n      if (keepModels) {\n       syncDetailModels(options, true, true);\n      }\n      if (!keepModels) {\n       if (!preserve) {\n        input.value = 'default';\n        picker.dataset.currentValue = 'default';\n       }\n       options.innerHTML = '<li data-value=\"default\">Default</li>';\n       syncDetailModels(options, true, preserve);\n       if (!preserve) root.querySelectorAll('[name=\"reasoning_effort\"], [name=\"service_tier\"]').forEach(function(field) { field.value = ''; });\n      }\n      if (!project) {\n       window.ovModelPicker?.endTaskLoading(picker);\n       picker.querySelector('.chat-custom-select-label').textContent = 'Model';\n       delete root._modelRefreshProject;\n       form.dataset.destinationModelsPending = 'false';\n       if (send) send.disabled = form.dataset.modelCatalogPending === 'true' || form.dataset.destinationAttachmentsPending === 'true' || form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationOffline === 'true';\n       return;\n      }\n      var desiredModel = root._pendingDraftModel ?? (preserve ? previousModel : input.value);\n      var refreshed = false;\n      try {\n       var html = await window.ovModelPicker.taskCatalogOptions(picker, project, desiredModel);\n       if (token !== modelRequest || !root.isConnected) return;\n       // A restored draft may need a different identity included in the response.\n       var latestDesired = root._pendingDraftModel ?? (keepModels ? input.value : desiredModel);\n       if (latestDesired !== desiredModel) { delete root._modelRefreshProject; refreshDestinationModels(requireFresh); return; }\n       options.innerHTML = html;\n       refreshed = true;\n      } catch (_) {\n       if (token !== modelRequest || !root.isConnected) return;\n       if (!keepModels || requireFresh) {\n        picker.dataset.catalogFailed = 'true';\n        window.ovModelPicker?.endTaskLoading(picker);\n        picker.querySelector('.chat-custom-select-label').textContent = 'Models unavailable';\n        picker.title = 'Select the project again to retry loading its models.';\n        return;\n       }\n       // Apply the current draft selection to the last successful catalog.\n       desiredModel = root._pendingDraftModel ?? input.value;\n      } finally {\n       if (token === modelRequest) delete root._modelRefreshProject;\n      }\n      window.ovModelPicker?.endTaskLoading(picker);\n      var destinationID = destination.value;\n      // Re-resolve automatic choices only for a new project, never for a\n      // background refresh of the same draft. Server switches initialize separately.\n      if (refreshed && !root._pendingDraftModel) {\n       if (preserve && destinationID && destinationID !== appliedDestination && !root._explicitModel) {\n        desiredModel = 'default';\n       } else if (!root._draftModelReady) {\n        desiredModel = window.ovModelPicker?.applyTaskPreference(picker, root) ?? desiredModel;\n       }\n      }\n      if (refreshed) appliedDestination = destinationID;\n      var fellBack = !root._explicitModel && !Array.from(options.children).some(function(option) {\n       return option.dataset.value === desiredModel && option.dataset.pickerHidden !== 'true';\n      });\n      if (fellBack || desiredModel === 'default') {\n       desiredModel = window.ovModelPicker.initialTaskModel(picker)?.id ?? '';\n       fellBack = true;\n      }\n      syncDetailModels(options, false, preserve);\n      input.value = desiredModel;\n      picker.disabled = false;\n      var found = Array.from(options.querySelectorAll('li[data-value]')).some(function(option) { return option.dataset.value === desiredModel; });\n      if (!found) {\n       picker.dataset.currentValue = desiredModel;\n       form.dataset.destinationModelChoiceRequired = 'true';\n       form.dataset.destinationModelsPending = 'true';\n       if (send) send.disabled = true;\n       var unavailableLabel = 'Saved model unavailable — choose a model';\n       picker.querySelector('.chat-custom-select-label').textContent = unavailableLabel;\n       setDetailsModel(root, desiredModel, unavailableLabel);\n       return;\n      }\n      delete root._pendingDraftModel;\n      delete form.dataset.destinationModelChoiceRequired;\n      picker.title = '';\n      window._setChatCustomSelectValue?.(picker, desiredModel);\n      setDetailsModel(root, desiredModel, picker.querySelector('.chat-custom-select-label').textContent);\n      if (fellBack || root._pendingDraftSettings) {\n       window.ovModelPicker?.restoreDraftSettings(picker, root._pendingDraftSettings?.controls);\n       delete root._pendingDraftSettings;\n      }\n      if (refreshed || desiredModel !== previousModel) window.ovModelPicker?.changed(picker);\n      root._draftModelReady = true;\n      form.dataset.destinationModelsPending = 'false';\n      if (send) send.disabled = form.dataset.modelCatalogPending === 'true' || form.dataset.destinationAttachmentsPending === 'true' || form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationOffline === 'true';\n     }\n     if (serverPicker) {\n      var serverObserver = new MutationObserver(function() {\n       if (!root.isConnected) { serverObserver.disconnect(); return; }\n       if (!destination.value && modelDestination() !== root.querySelector('#task-thread-form').dataset.modelProject) refreshDestinationModels();\n      });\n      // Covers both explicit choices and server defaults restored after reconnect.\n      serverObserver.observe(serverPicker, {attributes:true, attributeFilter:['data-current-value']});\n      var lifetimeObserver = new MutationObserver(function() {\n       if (!root.isConnected) { serverObserver.disconnect(); lifetimeObserver.disconnect(); }\n      });\n      lifetimeObserver.observe(document.body, {childList:true, subtree:true});\n     }\n     refreshDestinationModels();\n     // The composer picker and the Details row edit the same input.\n     destination.addEventListener('change', function() {\n      refreshDestinationModels();\n      refreshDestinationAgents();\n      var row = destination.closest('[data-detail-property=\"destination_project\"]');\n      var option = root.querySelector('#task-property-picker [data-options=\"destination_project\"] button[data-value=\"' + CSS.escape(destination.value) + '\"]');\n      row.dataset.value = destination.value;\n      row.querySelector('[data-property-label]').textContent = option ? option.textContent.trim() : row.dataset.placeholder;\n     });\n    }\n    root.querySelectorAll(':is(#tab-details,[id^=tab-details--]) input, :is(#tab-details,[id^=tab-details--]) select, :is(#tab-details,[id^=tab-details--]) textarea').forEach(function(input) {\n     input.setAttribute('form', 'task-thread-form');\n    });\n    function titleDraftRoot(node) {\n     var candidate = node && node.closest ? node.closest(':is(#task-detail-content,[id^=task-detail-content--])') : null;\n     return candidate && candidate.getAttribute('data-task-id') === '' ? candidate : null;\n    }\n    function titleDraftKey(pageRoot) {\n     return 'openvibely.new-task-title.' + pageRoot.getAttribute('data-project-id');\n    }\n    function titleDraftInput(pageRoot) {\n     return pageRoot && pageRoot.querySelector('input[name=\"title\"][form=\"task-thread-form\"]');\n    }\n    function composerDraftKey(pageRoot) {\n     return 'openvibely.new-task-composer.' + pageRoot.getAttribute('data-project-id');\n    }\n    function saveComposerDraft(pageRoot) {\n     if (!pageRoot || pageRoot.__openVibelyTaskCreationSucceeded) return;\n     var message = pageRoot.querySelector('#task-message-input');\n     var model = pageRoot.querySelector('#task-thread-form-agent-id');\n     if (!message || !model) return;\n     // An untouched form is not a draft. It must not pin an old preference.\n     if (!message.value && !titleDraftInput(pageRoot)?.value && !pageRoot._explicitModel && !Object.keys(pageRoot._modelOverrides || {}).length) {\n      try { sessionStorage.removeItem(composerDraftKey(pageRoot)); } catch (_) {}\n      return;\n     }\n     var draft = {message: message.value};\n     if (pageRoot._draftModelReady || pageRoot._explicitModel || pageRoot._pendingDraftModel) draft.model = model.value;\n     if (!pageRoot._explicitModel) draft.inheritModel = true;\n     draft.modelOverrides = pageRoot._modelOverrides;\n     // A snapshot restores this model without pinning inherited controls as manual overrides.\n     if (pageRoot._pendingDraftSettings) draft.controls = pageRoot._pendingDraftSettings.controls;\n     else if (pageRoot._draftModelReady) draft.controls = window.ovModelPicker.draftControls(pageRoot.querySelector('#task-thread-form-agent-select'));\n     try { sessionStorage.setItem(composerDraftKey(pageRoot), JSON.stringify(draft)); } catch (_) {}\n    }\n    function setDetailsModel(pageRoot, value, label) {\n     var row = pageRoot.querySelector('[data-detail-property=\"agent_id\"]');\n     if (row) {\n      row.dataset.value = value === 'auto' ? '' : value;\n      row.querySelector('[data-property-label]').textContent = label;\n     }\n    }\n    function hydrateComposerDraft(pageRoot) {\n     if (!pageRoot) return;\n     var saved;\n     try { saved = JSON.parse(sessionStorage.getItem(composerDraftKey(pageRoot))); } catch (_) { return; }\n     if (!saved) return;\n     var message = pageRoot.querySelector('#task-message-input');\n     var model = pageRoot.querySelector('#task-thread-form-agent-id');\n     var picker = pageRoot.querySelector('#task-thread-form-agent-select');\n     if (message && typeof saved.message === 'string') {\n      message.value = saved.message;\n      window.ovTaskMentions?.sync(message);\n      message.style.height = 'auto';\n      // A draft can be restored before the composer becomes visible.\n      var height = message.scrollHeight;\n      if (height > 0) message.style.height = Math.min(height, 200) + 'px';\n     }\n     if (model && picker && typeof saved.model === 'string') {\n      pageRoot._explicitModel = !saved.inheritModel;\n      pageRoot._modelOverrides = saved.modelOverrides || {};\n      // Older drafts stored just the active model's overrides.\n      if (saved.modelKey) {\n       var overrides = pageRoot._modelOverrides[saved.modelKey] = {};\n       if ('effort' in saved) overrides.effort = saved.effort;\n       if ('tier' in saved) overrides.tier = saved.tier;\n      }\n      pageRoot._draftModelReady = true;\n      // Older drafts saved the Default placeholder. Resolve it once the catalog is ready.\n      if (saved.model === 'default' && !picker.disabled && picker.form.dataset.destinationModelsPending !== 'true') {\n       saved.model = window.ovModelPicker?.initialTaskModel(picker)?.id || saved.model;\n      }\n      // Preserve the saved identity even if navigation interrupts its lookup.\n      model.value = saved.model;\n      var option = saved.model !== 'default' && Array.from(picker.parentElement.querySelectorAll('li[data-value]')).find(function(item) { return item.dataset.value === saved.model; });\n      if (option) {\n       window._setChatCustomSelectValue?.(picker, saved.model);\n       window.ovModelPicker?.restoreDraftSettings(picker, saved.controls);\n       setDetailsModel(pageRoot, saved.model, option.dataset.pickerDisplayName || option.dataset.pickerName || option.textContent.trim());\n      }\n      if (!option || picker.closest('form').dataset.destinationModelsPending === 'true') {\n       pageRoot._pendingDraftSettings = saved;\n       if (!option) window.ovModelPicker?.pendingTaskModel(picker);\n      }\n      if (picker.closest('form').dataset.destinationModelsPending === 'true') {\n       pageRoot._pendingDraftModel = saved.model;\n       return;\n      }\n      if (option) {\n       if (window.ovModelPicker) window.ovModelPicker.changed(picker);\n      } else {\n       pageRoot._pendingDraftModel = saved.model;\n       picker.closest('form').dispatchEvent(new Event('composer-destination-catalog-updated'));\n      }\n     }\n    }\n    function saveTitleDraft(pageRoot) {\n     if (!pageRoot || pageRoot.__openVibelyTaskCreationSucceeded) return;\n     var input = titleDraftInput(pageRoot);\n     if (!input) return;\n     try { sessionStorage.setItem(titleDraftKey(pageRoot), input.value); } catch (_) {}\n    }\n    function clearTitleDraft(pageRoot) {\n     if (!pageRoot) return;\n     pageRoot.__openVibelyTaskCreationSucceeded = true;\n     try { sessionStorage.removeItem(titleDraftKey(pageRoot)); sessionStorage.removeItem(composerDraftKey(pageRoot)); } catch (_) {}\n    }\n    function hydrateTitleDraft(pageRoot) {\n     if (!pageRoot) return;\n     var input = titleDraftInput(pageRoot);\n     if (!input) return;\n     try {\n      var savedTitle = sessionStorage.getItem(titleDraftKey(pageRoot));\n      input.value = savedTitle === null ? '' : savedTitle;\n     } catch (_) {}\n    }\n    function resetCreationDraft(pageRoot, saveTitle) {\n     if (!pageRoot) return;\n     if (saveTitle || !pageRoot.__openVibelyTaskTitleSavedForCleanup) { saveTitleDraft(pageRoot); saveComposerDraft(pageRoot); }\n     pageRoot.__openVibelyTaskTitleSavedForCleanup = true;\n     var pageForm = pageRoot.querySelector('#task-thread-form');\n     if (pageForm) {\n      pageForm.reset();\n      var clear = window[pageForm.getAttribute('data-clear-func-name')];\n      if (clear) clear();\n     }\n     var messageInput = pageRoot.querySelector('#task-message-input');\n     if (messageInput) messageInput.value = '';\n    }\n    function handleTaskCreationAfterRequest(pageRoot, event) {\n     var detail = event.detail || {};\n     var submittedForm = pageRoot && pageRoot.querySelector('#task-thread-form');\n     if (!submittedForm || detail.elt !== submittedForm) return;\n     var xhr = detail.xhr;\n     // A 204 model-setup guard is successful HTTP, but creates no task.\n     // Normal creation acknowledges the ID; swarm creation redirects to its task.\n     var succeeded = xhr && xhr.status >= 200 && xhr.status < 300 && typeof xhr.getResponseHeader === 'function' &&\n      (xhr.getResponseHeader('X-Created-Task-ID') || (xhr.getResponseHeader('HX-Location') || '').indexOf('/tasks/') === 0);\n     if (succeeded) {\n      clearTitleDraft(pageRoot);\n      return;\n     }\n     if (!pageRoot.isConnected || (xhr && xhr.status >= 200 && xhr.status < 400)) return;\n     if (xhr?._mentionErrorHandled) return;\n     // The shared HTMX bridge already displays server-provided toasts.\n     if (xhr && typeof xhr.getResponseHeader === 'function') {\n      try {\n       var triggers = JSON.parse(xhr.getResponseHeader('HX-Trigger') || '{}');\n       if (triggers.openvibelyToast) return;\n      } catch (_) {}\n     }\n     var message = 'Unable to create the task. Please try again.';\n     if (xhr && typeof xhr.getResponseHeader === 'function') {\n      var contentType = xhr.getResponseHeader('Content-Type') || '';\n      if (contentType.indexOf('application/json') !== -1) {\n       try { var body = JSON.parse(xhr.responseText); if (typeof body.message === 'string') message = body.message; } catch (_) {}\n      } else if (contentType.indexOf('text/plain') !== -1 && xhr.responseText.trim()) {\n       message = xhr.responseText;\n      }\n     }\n     if (window.showToast) window.showToast(message, 'failed');\n    }\n    function bindTaskCreationAfterRequest(pageRoot) {\n     var pageForm = pageRoot && pageRoot.querySelector('#task-thread-form');\n     if (!pageForm || pageForm.__openVibelyTaskCreationAfterRequestInstalled) return;\n     pageForm.__openVibelyTaskCreationAfterRequestInstalled = true;\n     pageForm.addEventListener('htmx:afterRequest', function(event) {\n      handleTaskCreationAfterRequest(pageRoot, event);\n     });\n    }\n    if (!window.openVibelyNewTaskTitleDraftLifecycleInstalled) {\n     window.openVibelyNewTaskTitleDraftLifecycleInstalled = true;\n     document.body.addEventListener('input', function(event) {\n      var input = event.target;\n      if (!input || !input.matches || !input.matches('input[name=\"title\"][form=\"task-thread-form\"], #task-message-input')) return;\n      var pageRoot = titleDraftRoot(input);\n      if (!pageRoot) return;\n      pageRoot.__openVibelyTaskTitleSavedForCleanup = false;\n      saveTitleDraft(pageRoot);\n      saveComposerDraft(pageRoot);\n     });\n     document.body.addEventListener('task-model-settings-changed', function(event) {\n      var pageRoot = titleDraftRoot(event.target);\n      if (!pageRoot) return;\n      pageRoot.__openVibelyTaskTitleSavedForCleanup = false;\n      if (event.detail.kind === 'model') pageRoot._explicitModel = true;\n      else {\n       var picker = event.target;\n       var id = window.ovModelPicker.modelKey(picker, picker.dataset.currentValue);\n       var overrides = pageRoot._modelOverrides ||= {};\n       var settings = overrides[id] ||= {};\n       if (event.detail.kind === 'tier') settings.tier = picker.form.elements.service_tier.value;\n       if (event.detail.kind === 'effort') settings.effort = picker.form.elements.reasoning_effort.value;\n      }\n      saveComposerDraft(pageRoot);\n     });\n     document.body.addEventListener('htmx:beforeHistorySave', function() {\n      resetCreationDraft(titleDraftRoot(document.getElementById('task-detail-content')), true);\n     });\n     document.body.addEventListener('htmx:beforeCleanupElement', function(event) {\n      var pageRoot = document.getElementById('task-detail-content');\n      if (pageRoot && event.detail && event.detail.elt === pageRoot) resetCreationDraft(titleDraftRoot(pageRoot), false);\n     });\n     document.body.addEventListener('htmx:historyRestore', function() {\n      var restoredRoot = titleDraftRoot(document.getElementById('task-detail-content'));\n      if (restoredRoot) {\n       hydrateTitleDraft(restoredRoot);\n       hydrateComposerDraft(restoredRoot);\n       bindTaskCreationAfterRequest(restoredRoot);\n      }\n     });\n    }\n    root.addEventListener('chat-select-change', function(event) {\n     // Clear the saved choice before the server picker's handler starts a new lookup.\n     if (event.target.matches('[data-composer-server], .chat-model-select')) {\n      delete root._pendingDraftModel;\n      delete root._pendingDraftSettings;\n     }\n     var form = root.querySelector('#task-thread-form');\n     if (event.target.matches('.chat-model-select')) root._explicitModel = true;\n     if (event.target.matches('.chat-model-select') && form.dataset.destinationModelChoiceRequired === 'true') {\n      delete form.dataset.destinationModelChoiceRequired;\n      form.dataset.destinationModelsPending = 'false';\n      var send = form.querySelector('[id$=\"-primary-action\"] button[type=\"submit\"]');\n      if (send) send.disabled = form.dataset.modelCatalogPending === 'true' || form.dataset.destinationAttachmentsPending === 'true' || form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationOffline === 'true';\n     }\n    }, true);\n    bindTaskCreationAfterRequest(titleDraftRoot(root));\n    hydrateTitleDraft(titleDraftRoot(root));\n    hydrateComposerDraft(titleDraftRoot(root));\n    // Keep creation fields out of HTMX history; the app-level lifecycle handler\n    // saves the title, message and model before resetting and restores cached views.\n   })();\n  </script></div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -289,171 +297,171 @@ func NewTaskOptions(agents []models.LLMConfig, agentDefs []persistence.AgentTask
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 18, "<div class=\"form-control mb-3\"><label class=\"label\"><span class=\"label-text\">Goal (optional)</span></label> <textarea name=\"goal\" class=\"textarea textarea-bordered h-20\" placeholder=\"Completion condition for automatic continuation\"></textarea></div><div class=\"form-control mb-3\"><label class=\"label\"><span class=\"label-text\">Model</span></label> <select name=\"agent_id\" class=\"select select-bordered\"><option value=\"\">Use Default Model</option> ")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 19, "<div class=\"form-control mb-3\"><label class=\"label\"><span class=\"label-text\">Goal (optional)</span></label> <textarea name=\"goal\" class=\"textarea textarea-bordered h-20\" placeholder=\"Completion condition for automatic continuation\"></textarea></div><div class=\"form-control mb-3\"><label class=\"label\"><span class=\"label-text\">Model</span></label> <select name=\"agent_id\" class=\"select select-bordered\"><option value=\"\">Use Default Model</option> ")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		for _, agent := range agents {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 19, "<option value=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 20, "<option value=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var10 string
 			templ_7745c5c3_Var10, templ_7745c5c3_Err = templruntime.NewAttributeExpression(agent.ID).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 515, Col: 33}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 594, Col: 33}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var10)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 20, "\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 21, "\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var11 string
 			templ_7745c5c3_Var11, templ_7745c5c3_Err = templ.JoinStringErrs(agent.Name)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 516, Col: 22}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 595, Col: 22}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var11))
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 21, " ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 22, " ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if agent.IsDefault {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 22, "(Default)")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 23, "(Default)")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 23, "</option>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 24, "</option>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 24, "</select></div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 25, "</select></div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		if len(agentDefs) > 0 {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 25, "<div class=\"form-control mb-3\"><label class=\"label\"><span class=\"label-text\">Agent</span></label> <select name=\"agent_definition_id\" class=\"select select-bordered\" id=\"task-agent-def-select\"><option value=\"\">No Agent</option> ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 26, "<div class=\"form-control mb-3\"><label class=\"label\"><span class=\"label-text\">Agent</span></label> <select name=\"agent_definition_id\" class=\"select select-bordered\" id=\"task-agent-def-select\"><option value=\"\">No Agent</option> ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			for _, ad := range agentDefs {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 26, "<option value=\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 27, "<option value=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var12 string
 				templ_7745c5c3_Var12, templ_7745c5c3_Err = templruntime.NewAttributeExpression(ad.ID).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 530, Col: 31}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 609, Col: 31}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var12)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 27, "\" data-agent-model=\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 28, "\" data-agent-model=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var13 string
 				templ_7745c5c3_Var13, templ_7745c5c3_Err = templruntime.NewAttributeExpression(ad.Model).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 530, Col: 61}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 609, Col: 61}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var13)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 28, "\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 29, "\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var14 string
 				templ_7745c5c3_Var14, templ_7745c5c3_Err = templ.JoinStringErrs(ad.Name)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 531, Col: 20}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 610, Col: 20}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var14))
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 29, " ")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 30, " ")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				if ad.Model != "inherit" {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 30, "(")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 31, "(")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 					var templ_7745c5c3_Var15 string
 					templ_7745c5c3_Var15, templ_7745c5c3_Err = templ.JoinStringErrs(ad.Model)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 533, Col: 23}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 612, Col: 23}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var15))
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 31, ")")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 32, ")")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 32, "</option>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 33, "</option>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 33, "</select></div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 34, "</select></div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 34, "<div class=\"grid grid-cols-1 gap-3 sm:grid-cols-2\"><div class=\"form-control\"><label class=\"label\"><span class=\"label-text\">Category</span></label> <select name=\"category\" class=\"select select-bordered\" id=\"task-category-select\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 35, "<div class=\"grid grid-cols-1 gap-3 sm:grid-cols-2\"><div class=\"form-control\"><label class=\"label\"><span class=\"label-text\">Category</span></label> <select name=\"category\" class=\"select select-bordered\" id=\"task-category-select\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		for _, cat := range models.SelectableCategories {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 35, "<option value=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 36, "<option value=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var16 string
 			templ_7745c5c3_Var16, templ_7745c5c3_Err = templruntime.NewAttributeExpression(string(cat)).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 544, Col: 37}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 623, Col: 37}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var16)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 36, "\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 37, "\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var17 string
 			templ_7745c5c3_Var17, templ_7745c5c3_Err = templ.JoinStringErrs(string(cat))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 545, Col: 24}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 624, Col: 24}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var17))
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 37, "</option>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 38, "</option>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 38, "</select></div><div class=\"form-control\"><label class=\"label\"><span class=\"label-text\">Priority</span></label> <select name=\"priority\" class=\"select select-bordered\"><option value=\"1\">Low</option> <option value=\"2\" selected>Normal</option> <option value=\"3\">High</option> <option value=\"4\">Urgent</option></select></div></div><div class=\"form-control mt-3\"><label class=\"label\"><span class=\"label-text\">Tag</span></label>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 39, "</select></div><div class=\"form-control\"><label class=\"label\"><span class=\"label-text\">Priority</span></label> <select name=\"priority\" class=\"select select-bordered\"><option value=\"1\">Low</option> <option value=\"2\" selected>Normal</option> <option value=\"3\">High</option> <option value=\"4\">Urgent</option></select></div></div><div class=\"form-control mt-3\"><label class=\"label\"><span class=\"label-text\">Tag</span></label>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -461,7 +469,7 @@ func NewTaskOptions(agents []models.LLMConfig, agentDefs []persistence.AgentTask
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 39, "</div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 40, "</div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -469,7 +477,7 @@ func NewTaskOptions(agents []models.LLMConfig, agentDefs []persistence.AgentTask
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = TaskAutoMergeSwitches(&models.Task{}).Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = TaskGitForm(&models.Task{}).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -495,7 +503,7 @@ func NewTaskOptionsRow() templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 40, "<div class=\"ov-task-options\" data-new-task-options aria-label=\"Task options\"><div class=\"ov-task-options-group\"><button type=\"button\" class=\"ov-task-option\" data-picker-align=\"auto\" data-detail-property=\"category\" data-value=\"active\" aria-haspopup=\"dialog\" aria-label=\"Category\"><svg width=\"13\" height=\"13\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"9\"></circle><polygon points=\"10 8 16 12 10 16 10 8\"></polygon></svg> <span data-property-label class=\"capitalize\">active</span></button> <button type=\"button\" class=\"ov-task-option\" data-picker-align=\"auto\" data-detail-property=\"agent_definition_id\" data-value=\"\" aria-haspopup=\"dialog\" aria-label=\"Agent\"><svg width=\"13\" height=\"13\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"8\" r=\"4\"></circle><path d=\"M4 20a8 8 0 0 1 16 0\"></path></svg> <span data-property-label>No agent</span></button> <button type=\"button\" class=\"ov-task-option\" data-picker-align=\"auto\" data-detail-property=\"tag\" data-quick-tag data-value=\"\" aria-haspopup=\"dialog\" aria-label=\"Tag\"><svg width=\"13\" height=\"13\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z\"></path><line x1=\"7\" y1=\"7\" x2=\"7.01\" y2=\"7\"></line></svg> <span data-quick-label>No tag</span></button></div><div class=\"ov-task-options-group\"><button type=\"button\" class=\"ov-task-option\" data-quick-auto-merge aria-pressed=\"false\"><span class=\"ov-task-option-dot\" aria-hidden=\"true\"></span><span>Auto-merge</span></button></div><style>\n   #main-content #tab-chat:has([data-new-task-options]) .chat-input-shadow-gutter { padding-bottom:0; }\n   .ov-task-options { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:4px 4px 0; }\n   html[data-thread-width=\"focused\"] .ov-task-options { max-width:820px; width:100%; margin:0 auto; }\n   .ov-task-options-group { display:flex; align-items:center; gap:2px; flex-wrap:wrap; min-width:0; }\n   .ov-task-option { display:inline-flex; align-items:center; gap:5px; height:28px; padding:0 9px; border:0; border-radius:8px; background:transparent; color:oklch(var(--bc)/.52); font-size:12px; line-height:1; white-space:nowrap; cursor:pointer; transition:background .14s ease, color .14s ease; }\n   .ov-task-option:hover, .ov-task-option[data-picker-return-focus] { background:oklch(var(--bc)/.06); color:oklch(var(--bc)/.9); }\n   .ov-task-option:disabled { opacity:.5; cursor:default; }\n   .ov-task-option[data-on=\"true\"] { color:oklch(var(--bc)/.9); }\n   .ov-task-option svg { opacity:.78; flex-shrink:0; }\n   .ov-task-option-dot { width:6px; height:6px; border-radius:50%; background:oklch(var(--bc)/.32); transition:background .15s ease; }\n   .ov-task-option[data-on=\"true\"] .ov-task-option-dot { background:oklch(var(--su)); }\n   #tab-chat:has([data-thread-empty-stage][hidden]) [data-new-task-options] { display:none; }\n  </style><script>\n   (function() {\n    var root = document.getElementById('task-detail-content');\n    var row = root.querySelector('[data-new-task-options]');\n    var details = root.querySelector('#tab-details');\n    // Keep the quick buttons and Details rows showing the same value.\n    function mirror(from) {\n     var name = from.dataset.detailProperty, source = from.querySelector('[data-property-label]');\n     root.querySelectorAll('[data-detail-property=\"' + name + '\"]').forEach(function(to) {\n      var label = to.querySelector('[data-property-label]');\n      if (to === from || !label || !source || (to.dataset.value === from.dataset.value && label.textContent === source.textContent)) return;\n      to.dataset.value = from.dataset.value;\n      label.textContent = source.textContent;\n     });\n    }\n    var tagRow = details.querySelector('[data-detail-property=\"tag\"]');\n    var quickTag = row.querySelector('[data-quick-tag]');\n    var agentRow = details.querySelector('[data-detail-property=\"agent_definition_id\"]');\n    var quickAgent = row.querySelector('[data-detail-property=\"agent_definition_id\"]');\n    var quickCategory = row.querySelector('[data-detail-property=\"category\"]');\n    function syncState() {\n     quickTag.dataset.value = tagRow.dataset.value;\n     quickTag.querySelector('[data-quick-label]').textContent = tagRow.querySelector('[data-property-label]').textContent;\n     quickTag.dataset.on = String(!!tagRow.dataset.value);\n     if (quickAgent.disabled !== agentRow.disabled) quickAgent.disabled = agentRow.disabled;\n     quickAgent.dataset.on = String(!!quickAgent.dataset.value);\n     quickCategory.dataset.on = String(quickCategory.dataset.value === 'active');\n    }\n    var observer = new MutationObserver(function(records) {\n     if (!root.isConnected) { observer.disconnect(); return; }\n     records.forEach(function(record) {\n      var node = record.target.nodeType === 1 ? record.target : record.target.parentElement;\n      var target = node && node.closest('[data-detail-property]');\n      if (target && target.dataset.detailProperty !== 'tag') mirror(target);\n     });\n     syncState();\n    });\n    root.querySelectorAll('[data-detail-property=\"category\"], [data-detail-property=\"agent_definition_id\"]').forEach(function(el) {\n     observer.observe(el, {attributes:true, attributeFilter:['data-value', 'disabled'], childList:true, subtree:true, characterData:true});\n    });\n    observer.observe(tagRow, {attributes:true, attributeFilter:['data-value'], childList:true, subtree:true, characterData:true});\n    syncState();\n    var merge = row.querySelector('[data-quick-auto-merge]');\n    function autoMerge() { return details.querySelector('#task-auto-merge-panel [name=\"auto_merge\"]'); }\n    function syncMerge() { var on = !!autoMerge()?.checked; merge.dataset.on = String(on); merge.setAttribute('aria-pressed', String(on)); }\n    merge.addEventListener('click', function() { var input = autoMerge(); if (!input) return; input.checked = !input.checked; input.dispatchEvent(new Event('change', {bubbles:true})); });\n    details.addEventListener('change', function(event) { if (event.target.name === 'auto_merge') syncMerge(); });\n    syncMerge();\n   })();\n  </script></div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 41, "<div class=\"ov-task-options\" data-new-task-options aria-label=\"Task options\"><div class=\"ov-task-options-group\"><button type=\"button\" class=\"ov-task-option\" data-picker-align=\"auto\" data-detail-property=\"category\" data-value=\"active\" aria-haspopup=\"dialog\" aria-label=\"Category\"><svg width=\"13\" height=\"13\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"9\"></circle><polygon points=\"10 8 16 12 10 16 10 8\"></polygon></svg> <span data-property-label class=\"capitalize\">active</span></button> <button type=\"button\" class=\"ov-task-option\" data-picker-align=\"auto\" data-detail-property=\"agent_definition_id\" data-value=\"\" aria-haspopup=\"dialog\" aria-label=\"Agent\"><svg width=\"13\" height=\"13\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"8\" r=\"4\"></circle><path d=\"M4 20a8 8 0 0 1 16 0\"></path></svg> <span data-property-label>No agent</span></button> <button type=\"button\" class=\"ov-task-option\" data-picker-align=\"auto\" data-detail-property=\"tag\" data-quick-tag data-value=\"\" aria-haspopup=\"dialog\" aria-label=\"Tag\"><svg width=\"13\" height=\"13\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z\"></path><line x1=\"7\" y1=\"7\" x2=\"7.01\" y2=\"7\"></line></svg> <span data-quick-label>No tag</span></button></div><div class=\"ov-task-options-group\"><button type=\"button\" class=\"ov-task-option\" data-quick-git=\"merge\" aria-pressed=\"false\"><span class=\"ov-task-option-dot\" aria-hidden=\"true\"></span><span>Auto-merge</span></button> <button type=\"button\" class=\"ov-task-option\" data-quick-git=\"create_pr\" aria-pressed=\"false\"><span class=\"ov-task-option-dot\" aria-hidden=\"true\"></span><span>Auto-PR</span></button></div><style>\n   #main-content :is(#tab-chat,[id^=tab-chat--]):has([data-thread-empty-stage]:not([hidden])) .chat-input-shadow-gutter { padding-bottom:0; }\n   .ov-task-options { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:4px 4px 0; }\n   html[data-thread-width=\"focused\"] .ov-task-options { max-width:820px; width:100%; margin:0 auto; }\n   .ov-task-options-group { display:flex; align-items:center; gap:2px; flex-wrap:wrap; min-width:0; }\n   .ov-task-option { display:inline-flex; align-items:center; gap:5px; height:28px; padding:0 9px; border:0; border-radius:8px; background:transparent; color:oklch(var(--bc)/.52); font-size:12px; line-height:1; white-space:nowrap; cursor:pointer; transition:background .14s ease, color .14s ease; }\n   .ov-task-option:hover, .ov-task-option[data-picker-return-focus] { background:oklch(var(--bc)/.06); color:oklch(var(--bc)/.9); }\n   [data-detail-property=\"git_auto_action\"]:disabled, .ov-task-option:disabled { opacity:.5; cursor:default; }\n   .ov-task-option[data-on=\"true\"] { color:oklch(var(--bc)/.9); }\n   .ov-task-option svg { opacity:.78; flex-shrink:0; }\n   .ov-task-option-dot { width:6px; height:6px; border-radius:50%; background:oklch(var(--bc)/.32); transition:background .15s ease; }\n   .ov-task-option[data-on=\"true\"] .ov-task-option-dot { background:oklch(var(--su)); }\n   :is(#tab-chat,[id^=tab-chat--]):has([data-thread-empty-stage][hidden]) [data-new-task-options] { display:none; }\n  </style><script>\n   (function() {\n    var root = document.getElementById('task-detail-content');\n    var row = root.querySelector('[data-new-task-options]');\n    var details = root.querySelector(':is(#tab-details,[id^=tab-details--])');\n    // Keep the quick buttons and Details rows showing the same value.\n    function mirror(from) {\n     var name = from.dataset.detailProperty, source = from.querySelector('[data-property-label]');\n     root.querySelectorAll('[data-detail-property=\"' + name + '\"]').forEach(function(to) {\n      var label = to.querySelector('[data-property-label]');\n      if (to === from || !label || !source || (to.dataset.value === from.dataset.value && label.textContent === source.textContent)) return;\n      to.dataset.value = from.dataset.value;\n      label.textContent = source.textContent;\n     });\n    }\n    var tagRow = details.querySelector('[data-detail-property=\"tag\"]');\n    var quickTag = row.querySelector('[data-quick-tag]');\n    var agentRow = details.querySelector('[data-detail-property=\"agent_definition_id\"]');\n    var quickAgent = row.querySelector('[data-detail-property=\"agent_definition_id\"]');\n    var quickCategory = row.querySelector('[data-detail-property=\"category\"]');\n    function syncState() {\n     quickTag.dataset.value = tagRow.dataset.value;\n     quickTag.querySelector('[data-quick-label]').textContent = tagRow.querySelector('[data-property-label]').textContent;\n     quickTag.dataset.on = String(!!tagRow.dataset.value);\n     if (quickAgent.disabled !== agentRow.disabled) quickAgent.disabled = agentRow.disabled;\n     quickAgent.dataset.on = String(!!quickAgent.dataset.value);\n     quickCategory.dataset.on = String(quickCategory.dataset.value === 'active');\n    }\n    var observer = new MutationObserver(function(records) {\n     if (!root.isConnected) { observer.disconnect(); return; }\n     records.forEach(function(record) {\n      var node = record.target.nodeType === 1 ? record.target : record.target.parentElement;\n      var target = node && node.closest('[data-detail-property]');\n      if (target && target.dataset.detailProperty !== 'tag') mirror(target);\n     });\n     syncState();\n    });\n    root.querySelectorAll('[data-detail-property=\"category\"], [data-detail-property=\"agent_definition_id\"]').forEach(function(el) {\n     observer.observe(el, {attributes:true, attributeFilter:['data-value', 'disabled'], childList:true, subtree:true, characterData:true});\n    });\n    observer.observe(tagRow, {attributes:true, attributeFilter:['data-value'], childList:true, subtree:true, characterData:true});\n    syncState();\n   })();\n  </script></div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -520,7 +528,20 @@ func NewTaskAdvancedOptions() templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 41, "<div class=\"mt-3\"><div class=\"space-y-3\"><label class=\"label cursor-pointer justify-start gap-2 p-0\"><input type=\"checkbox\" name=\"swarm_mode\" id=\"create-task-swarm-mode-toggle\" onchange=\"document.getElementById('create-task-swarm-options').classList.toggle('hidden', !this.checked)\" class=\"toggle toggle-sm toggle-primary\"> <span class=\"label-text font-medium\">Swarm mode</span></label><div id=\"create-task-swarm-options\" class=\"hidden space-y-3\"><p class=\"text-xs opacity-70\">Swarm planning starts when the parent task becomes Active. Choose Backlog to defer the planner until you run the task or move it to Active.</p><div class=\"grid grid-cols-1 gap-3 sm:grid-cols-2\"><div class=\"form-control\"><label class=\"label\"><span class=\"label-text\">Max workers</span></label> <input type=\"number\" name=\"swarm_max_workers\" class=\"input input-bordered\" min=\"1\" max=\"8\" value=\"3\"></div><div class=\"form-control\"><label class=\"label\"><span class=\"label-text\">Worker isolation</span></label> <select name=\"swarm_worker_isolation\" class=\"select select-bordered\"><option value=\"worktree\" selected>Worktree</option> <option value=\"read_only\">Read only</option> <option value=\"shared\">Shared</option></select></div></div><div class=\"flex flex-wrap gap-4\"><input type=\"hidden\" name=\"swarm_reviewer_enabled\" value=\"false\"> <label class=\"label cursor-pointer justify-start gap-2 p-0\"><input type=\"checkbox\" name=\"swarm_reviewer_enabled\" value=\"true\" class=\"checkbox checkbox-sm\" checked> <span class=\"label-text\">Reviewer enabled</span></label> <input type=\"hidden\" name=\"swarm_merger_enabled\" value=\"false\"> <label class=\"label cursor-pointer justify-start gap-2 p-0\"><input type=\"checkbox\" name=\"swarm_merger_enabled\" value=\"true\" class=\"checkbox checkbox-sm\" checked> <span class=\"label-text\">Merger enabled</span></label></div></div></div></div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 42, "<div class=\"mt-3\"><div class=\"space-y-3\"><label class=\"label cursor-pointer justify-start gap-2 p-0\"><input type=\"checkbox\" name=\"swarm_mode\" id=\"create-task-swarm-mode-toggle\" data-merger-required=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var20 string
+		templ_7745c5c3_Var20, templ_7745c5c3_Err = templruntime.NewAttributeExpression(models.ErrGitRequiresMerger.Error()).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 737, Col: 145}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var20)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 43, "\" onchange=\"document.getElementById('create-task-swarm-options').classList.toggle('hidden', !this.checked)\" class=\"toggle toggle-sm toggle-primary\"> <span class=\"label-text font-medium\">Swarm mode</span></label><div id=\"create-task-swarm-options\" class=\"hidden space-y-3\"><p class=\"text-xs opacity-70\">Swarm planning starts when the parent task becomes Active. Choose Backlog to defer the planner until you run the task or move it to Active.</p><div class=\"grid grid-cols-1 gap-3 sm:grid-cols-2\"><div class=\"form-control\"><label class=\"label\"><span class=\"label-text\">Max workers</span></label> <input type=\"number\" name=\"swarm_max_workers\" class=\"input input-bordered\" min=\"1\" max=\"8\" value=\"3\"></div><div class=\"form-control\"><label class=\"label\"><span class=\"label-text\">Worker isolation</span></label> <select name=\"swarm_worker_isolation\" class=\"select select-bordered\"><option value=\"worktree\" selected>Worktree</option> <option value=\"read_only\">Read only</option></select></div></div><div class=\"flex flex-wrap gap-4\"><input type=\"hidden\" name=\"swarm_reviewer_enabled\" value=\"false\"> <label class=\"label cursor-pointer justify-start gap-2 p-0\"><input type=\"checkbox\" name=\"swarm_reviewer_enabled\" value=\"true\" class=\"checkbox checkbox-sm\" checked> <span class=\"label-text\">Reviewer enabled</span></label> <input type=\"hidden\" name=\"swarm_merger_enabled\" value=\"false\"> <label class=\"label cursor-pointer justify-start gap-2 p-0\"><input type=\"checkbox\" name=\"swarm_merger_enabled\" value=\"true\" class=\"checkbox checkbox-sm\" checked> <span class=\"label-text\">Merger enabled</span></label></div></div></div></div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -545,68 +566,64 @@ func NewTaskDetails(agents []models.LLMConfig, agentDefs []persistence.AgentTask
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 42, "<div class=\"min-w-0\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 44, "<div class=\"min-w-0\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = TaskDetailMetrics(&models.Task{Category: models.CategoryActive, Priority: 2, AgentID: newTaskDefaultModel()}, models.TaskExecutionMetrics{}, agents, "", projectRows...).Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = TaskDetailMetrics(&models.Task{Category: models.CategoryActive, Priority: 2, AgentID: new("default")}, models.TaskExecutionMetrics{}, agents, "", projectRows...).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		for _, field := range []struct{ Name, Value string }{{"agent_definition_id", ""}, {"category", "active"}, {"priority", "2"}, {"tag", ""}, {"goal", ""}} {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 43, "<input type=\"hidden\" name=\"")
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			var templ_7745c5c3_Var21 string
-			templ_7745c5c3_Var21, templ_7745c5c3_Err = templruntime.NewAttributeExpression(field.Name).Resolve(ctx)
-			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 703, Col: 41}
-			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var21)
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 44, "\" value=\"")
+		for _, field := range []struct{ Name, Value string }{{"agent_definition_id", ""}, {"category", "active"}, {"priority", "2"}, {"tag", ""}, {"goal", ""}, {"git_auto_action", "off"}, {"git_auto_trigger", "completion"}, {"merge_target_branch", ""}} {
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 45, "<input type=\"hidden\" name=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var22 string
-			templ_7745c5c3_Var22, templ_7745c5c3_Err = templruntime.NewAttributeExpression(field.Value).Resolve(ctx)
+			templ_7745c5c3_Var22, templ_7745c5c3_Err = templruntime.NewAttributeExpression(field.Name).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 703, Col: 63}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 778, Col: 41}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var22)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 45, "\" data-draft-property=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 46, "\" value=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var23 string
-			templ_7745c5c3_Var23, templ_7745c5c3_Err = templruntime.NewAttributeExpression(field.Name).Resolve(ctx)
+			templ_7745c5c3_Var23, templ_7745c5c3_Err = templruntime.NewAttributeExpression(field.Value).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 703, Col: 98}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 778, Col: 63}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var23)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 46, "\" form=\"task-thread-form\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 47, "\" data-draft-property=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-		}
-		templ_7745c5c3_Err = TaskGoalPanel("", nil).Render(ctx, templ_7745c5c3_Buffer)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
+			var templ_7745c5c3_Var24 string
+			templ_7745c5c3_Var24, templ_7745c5c3_Err = templruntime.NewAttributeExpression(field.Name).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 778, Col: 98}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var24)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 48, "\" form=\"task-thread-form\">")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
 		}
 		templ_7745c5c3_Err = TaskAutoMergePanel(&models.Task{}).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 47, "<p class=\"text-xs opacity-60 mb-4\">Settings apply when you send your first message. Active tasks start immediately; Backlog tasks are saved without running.</p><details><summary class=\"text-sm cursor-pointer\">Advanced options</summary>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 49, "<p class=\"text-xs opacity-60 mt-4 mb-4\">Settings apply when you send your first message. Active tasks start immediately; Backlog tasks are saved without running.</p><details><summary class=\"text-sm cursor-pointer\">Advanced options</summary>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -614,15 +631,13 @@ func NewTaskDetails(agents []models.LLMConfig, agentDefs []persistence.AgentTask
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 48, "</details></div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 50, "</details></div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		return nil
 	})
 }
-
-func newTaskDefaultModel() *string { value := "default"; return &value }
 
 func projectDefaultAgentID(project *models.Project) string {
 	if project == nil || project.DefaultAgentConfigID == nil {
@@ -649,43 +664,43 @@ func NewTaskProjectRow(project *models.Project, projects []models.Project) templ
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 49, "<button")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 51, "<button")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		if !models.IsAggregateProject(layout.WorkspaceProjectID(ctx, project.ID)) {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 50, " hidden")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 52, " hidden")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 51, " type=\"button\" class=\"task-property-row inspector-property-row\" data-detail-property=\"destination_project\" data-value=\"")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		var templ_7745c5c3_Var25 string
-		templ_7745c5c3_Var25, templ_7745c5c3_Err = templruntime.NewAttributeExpression(newTaskDestinationValue(project)).Resolve(ctx)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 723, Col: 244}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var25)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 52, "\" aria-haspopup=\"dialog\" data-placeholder=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 53, " type=\"button\" class=\"task-property-row inspector-property-row\" data-detail-property=\"destination_project\" data-value=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var26 string
-		templ_7745c5c3_Var26, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.ComposerDestinationPrompt(models.IsSharedProjectID(layout.WorkspaceProjectID(ctx, project.ID)))).Resolve(ctx)
+		templ_7745c5c3_Var26, templ_7745c5c3_Err = templruntime.NewAttributeExpression(newTaskDestinationValue(project)).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 723, Col: 395}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 796, Col: 244}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var26)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 53, "\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 54, "\" aria-haspopup=\"dialog\" data-placeholder=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var27 string
+		templ_7745c5c3_Var27, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.ComposerDestinationPrompt(models.IsSharedProjectID(layout.WorkspaceProjectID(ctx, project.ID)))).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 796, Col: 395}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var27)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 55, "\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -693,20 +708,20 @@ func NewTaskProjectRow(project *models.Project, projects []models.Project) templ
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 54, "<input type=\"hidden\" id=\"new-task-project\" name=\"destination_project\" form=\"task-thread-form\" data-draft-property=\"destination_project\" value=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 56, "<input type=\"hidden\" id=\"new-task-project\" name=\"destination_project\" form=\"task-thread-form\" data-draft-property=\"destination_project\" value=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		var templ_7745c5c3_Var27 string
-		templ_7745c5c3_Var27, templ_7745c5c3_Err = templruntime.NewAttributeExpression(newTaskDestinationValue(project)).Resolve(ctx)
+		var templ_7745c5c3_Var28 string
+		templ_7745c5c3_Var28, templ_7745c5c3_Err = templruntime.NewAttributeExpression(newTaskDestinationValue(project)).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 725, Col: 179}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 798, Col: 179}
 		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var27)
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var28)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 55, "\"></button>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 57, "\"></button>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

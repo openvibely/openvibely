@@ -16,13 +16,22 @@ type TaskMoveExecution struct {
 	Replay    []ExecutionReplayMessage `json:"replay,omitempty"`
 }
 
+type TaskMoveMode string
+
+const (
+	TaskMoveCheckout     TaskMoveMode = "checkout"
+	TaskMoveConversation TaskMoveMode = "conversation"
+)
+
 // TaskMoveSnapshot contains portable conversation data, never provider sessions,
 // credentials or source-machine model IDs. Attachment paths are assigned locally.
 type TaskMoveSnapshot struct {
+	Mode        TaskMoveMode        `json:"mode,omitempty"`
 	TransferID  string              `json:"transfer_id"`
 	Lineage     []string            `json:"lineage,omitempty"`
 	Task        Task                `json:"task"`
 	Executions  []TaskMoveExecution `json:"executions"`
+	Checklist   *TaskChecklist      `json:"checklist,omitempty"`
 	Attachments []Attachment        `json:"attachments,omitempty"`
 	PullRequest *TaskPullRequest    `json:"pull_request,omitempty"`
 	Head        string              `json:"head"`

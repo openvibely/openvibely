@@ -280,6 +280,9 @@ func (s *ProjectService) Delete(ctx context.Context, id string) error {
 		defer cleanupCancel()
 		var cleanupErrors []error
 		if s.taskSvc != nil {
+			if err := s.taskSvc.cleanupChecklistFiles(manifest.TaskIDs); err != nil {
+				cleanupErrors = append(cleanupErrors, err)
+			}
 			if runtimeErr := s.taskSvc.cleanupDeletedProjectRuntime(cleanupCtx, manifest.TaskIDs); runtimeErr != nil {
 				cleanupErrors = append(cleanupErrors, runtimeErr)
 			}

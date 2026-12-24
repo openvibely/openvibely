@@ -46,22 +46,8 @@ func TaskWorktreeMergeTarget(task *models.Task) string {
 	return "main"
 }
 
-func taskWorktreeMergeActionValues(action TaskWorktreeMergeActionDescriptor, mergeSource string) string {
-	if mergeSource == "" {
-		return fmt.Sprintf(`{"merge_type": "%s"}`, action.MergeType)
-	}
-	return fmt.Sprintf(`{"merge_type": "%s", "merge_source": "%s"}`, action.MergeType, mergeSource)
-}
-
-func taskWorktreeMergeIndicatorID(action TaskWorktreeMergeActionDescriptor, surface string) string {
-	prefix := "merge"
-	if action.IncludeTarget {
-		prefix = "rebase"
-	}
-	if surface == "changes" {
-		prefix += "-changes"
-	}
-	return prefix + "-indicator" + action.IndicatorSuffix
+func taskWorktreeMergeIndicatorID(action TaskWorktreeMergeActionDescriptor) string {
+	return action.Endpoint + "-changes-indicator" + action.IndicatorSuffix
 }
 
 // TaskCardWorktreeMergeAction renders one direct card action from the shared
@@ -88,31 +74,23 @@ templ TaskCardWorktreeMergeAction(task *models.Task, projectID string, targetBra
 	</li>
 }
 
-// TaskWorktreeMergeActionItem renders one local HTMX action for the Worktree
-// panel or Changes view. The caller supplies only surface-specific request
-// context such as target, swap, and merge source.
-templ TaskWorktreeMergeActionItem(task *models.Task, action TaskWorktreeMergeActionDescriptor, surface string, hxTarget string, hxSwap string, hxDisabledElt string, mergeSource string) {
+// TaskWorktreeMergeActionItem renders the Changes view's local Git action.
+templ TaskWorktreeMergeActionItem(task *models.Task, action TaskWorktreeMergeActionDescriptor) {
 	<li>
 		<button
 			type="button"
-			if surface == "worktree" {
-				class="text-xs"
-			}
-			data-task-worktree-merge-action
 			data-merge-type={ action.MergeType }
 			data-merge-label={ action.Label }
 			data-merge-endpoint={ action.Endpoint }
 			hx-post={ fmt.Sprintf("/tasks/%s/worktree/%s", task.ID, action.Endpoint) }
-			hx-target={ hxTarget }
-			hx-swap={ hxSwap }
-			if hxDisabledElt != "" {
-				hx-disabled-elt={ hxDisabledElt }
-			}
+			hx-target={ "#" + TaskPaneDOMID(ctx, task.ID, "changes-content") }
+			hx-swap="innerHTML"
+			hx-disabled-elt="[data-changes-split] button"
 			if action.IncludeMergeType {
-				hx-vals={ taskWorktreeMergeActionValues(action, mergeSource) }
+				hx-vals={ fmt.Sprintf(`{"merge_type": "%s", "merge_source": "changes_tab"}`, action.MergeType) }
 			}
 		>
-			<span class="htmx-indicator" id={ taskWorktreeMergeIndicatorID(action, surface) }>
+			<span class="htmx-indicator" id={ TaskPaneDOMID(ctx, task.ID, taskWorktreeMergeIndicatorID(action)) }>
 				<span class="loading loading-spinner loading-xs"></span>
 			</span>
 			{ action.DisplayLabel(TaskWorktreeMergeTarget(task)) }

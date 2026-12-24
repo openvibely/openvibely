@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/models"
@@ -62,7 +63,8 @@ func (h *Handler) readPromptNavigation(ctx context.Context, cmd liveCommand) (an
 		if projectID != task.ProjectID {
 			return nil, authz.ErrDenied
 		}
-		if h.projectAccessSvc != nil {
+		// Remote task reads already enforce workspace visibility on the owner.
+		if server == "" && h.projectAccessSvc != nil {
 			if err := h.projectAccessSvc.ChatResourceAllowed(ctx, "task", taskID); err != nil {
 				return nil, err
 			}
@@ -148,3 +150,16 @@ func (h *Handler) readPromptNavigation(ctx context.Context, cmd liveCommand) (an
 }
 
 var promptPrivateBlocks = regexp.MustCompile(`(?s)\[Thinking\].*?(?:\[/Thinking\]|$)|\[Tool\s[^\]]*\].*?(?:\[/Tool\]|$)`)
+
+// Attach only the index entry. A missing or slow read leaves the usual
+// authenticated navigation request available to the interested viewer.
+func (h *Handler) livePromptReference(ctx context.Context, projectID, taskID, execID string) *models.PromptReference {
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	data, err := h.readPromptNavigation(ctx, liveCommand{ProjectID: projectID, TaskID: taskID, Mode: "reference", Anchor: execID})
+	page, ok := data.(models.PromptNavigationPage)
+	if err != nil || !ok || len(page.Items) != 1 || page.Items[0].ID != execID {
+		return nil
+	}
+	return &page.Items[0]
+}

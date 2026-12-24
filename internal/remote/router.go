@@ -86,9 +86,6 @@ func (r *Router) Remote(ctx context.Context, store, method string, args []any, l
 			return false
 		}
 		servers := r.Hub.Servers(callerUserID(ctx))
-		if _, cached := ctx.Value(projectionContextKey{}).(*ProjectionStatus); cached && cacheableProjection(Read{Store: store, Method: method}) {
-			servers = r.Hub.AllServers(callerUserID(ctx))
-		}
 		var scopes map[string][]string
 		if models.IsSharedProjectID(aggregate) {
 			servers, scopes = sharedScopes(ctx, servers)
@@ -128,7 +125,12 @@ func (r *Router) Remote(ctx context.Context, store, method string, args []any, l
 		*errPtr = ErrUnsupported
 		return true
 	}
-	*errPtr = r.call(ctx, server, store, method, args, nil, results)
+	var scope []string
+	if models.IsSharedProjectID(aggregateArg(ids)) {
+		_, scopes := sharedScopes(ctx, nil)
+		scope = scopes[server]
+	}
+	*errPtr = r.call(ctx, server, store, method, args, scope, results)
 	return true
 }
 
@@ -173,8 +175,8 @@ func (r *Router) call(ctx context.Context, server, store, method string, args []
 		read.Page = s.ForSource(server)
 	}
 	var res Result
-	if status, ok := ctx.Value(projectionContextKey{}).(*ProjectionStatus); ok && cacheableProjection(read) {
-		res, err = conn.cachedProjection(ctx, read, status)
+	if ctx.Value(projectionContextKey{}) == true && cacheableProjection(read) {
+		res, err = conn.cachedProjection(read)
 	} else {
 		res, err = conn.Call(ctx, read)
 	}

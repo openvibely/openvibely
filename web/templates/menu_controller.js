@@ -40,6 +40,10 @@
         }
       },
       dismiss(event) { config.dismiss?.(event); handle.close(false); },
+      beforeSwap() {
+        // Kanban captures the open menu and focus before cleanup calls detach.
+        if (!config.detach) handle.close(false);
+      },
       toggle(event) { if (handle.isOpen()) handle.close(true); else handle.open(event); },
       escape(event) {
         if (config.escape && config.escape(event) === false) return;
@@ -87,6 +91,13 @@
     if (!menu) return;
     event.preventDefault(); menu.close(true);
   }, true);
+  document.addEventListener('htmx:beforeSwap', event => {
+    const target = event.detail?.target;
+    if (!target || event.detail.shouldSwap === false) return;
+    for (const menu of Array.from(active)) {
+      if (target.contains(menu.trigger()) || menu.panels().some(panel => target.contains(panel))) menu.beforeSwap();
+    }
+  }, true);
   document.addEventListener('htmx:beforeCleanupElement', event => {
     const node = event.detail?.elt || event.target;
     for (const menu of Array.from(active)) {
@@ -102,5 +113,21 @@
       else if (!menu.isOpen()) active.delete(menu);
     }
   }).observe(document.documentElement, {childList: true, subtree: true});
-  window.ovMenuController = {create};
+  function searchPattern(text, exact) {
+    const literal = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(exact ? '^' + literal + '$' : literal, 'iu');
+  }
+  // Only opted-in groups participate, so actions like “Add tag” cannot win.
+  function exactOption(items, query) {
+    if (!query) return null;
+    const equals = searchPattern(query, true);
+    for (const item of items) {
+      const mode = item.parentElement.dataset.preferExactValue;
+      if (mode === undefined || item.disabled || item.hidden) continue;
+      const value = item.dataset.value ?? item.value;
+      if (mode === 'case-sensitive' ? value === query : equals.test(value)) return item;
+    }
+    return null;
+  }
+  window.ovMenuController = {create, searchPattern, exactOption};
 })();

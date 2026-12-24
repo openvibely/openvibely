@@ -138,6 +138,11 @@ func TestBundledCatalogMatchesCapturedResponses(t *testing.T) {
 			if cfg.Provider == models.ProviderOpenAI {
 				count++
 			}
+			// The captured Anthropic response predates Opus 5.6.
+			if cfg.Provider == models.ProviderAnthropic {
+				catalogModel(t, bundled, "claude-opus-5-6")
+				count++
+			}
 			for _, want := range live {
 				if !want.Visible {
 					continue

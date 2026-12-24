@@ -37,6 +37,13 @@ func TestDesktopAuthenticationInNativeWebView(t *testing.T) {
 
 // AppKit must run on the process's main goroutine, not a test goroutine.
 func TestMain(m *testing.M) {
+	if os.Getenv("OPENVIBELY_ZOOM_NATIVE_HELPER") == "1" {
+		if err := runDesktopZoomNativeHelper(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if backend := os.Getenv("OPENVIBELY_AUTH_NATIVE_HELPER"); backend != "" {
 		if err := runDesktopAuthNativeHelper(backend); err != nil {
 			fmt.Fprintln(os.Stderr, err)

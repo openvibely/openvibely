@@ -120,33 +120,37 @@ func (c Config) VerifyToken(token string, now time.Time) (*User, error) {
 		return nil, ErrInvalidToken
 	}
 
-	payloadParts := strings.Split(payload, ":")
-	var expired bool
-	switch len(payloadParts) {
-	case 2:
-		// Tokens issued before the precision update use Unix seconds.
-		expUnix, err := strconv.ParseInt(payloadParts[1], 10, 64)
-		if err != nil {
-			return nil, ErrInvalidToken
-		}
-		expired = now.Unix() >= expUnix
-	case 3:
-		if payloadParts[1] != localTokenPrecisionVersion {
-			return nil, ErrInvalidToken
-		}
-		expUnixNano, err := strconv.ParseInt(payloadParts[2], 10, 64)
-		if err != nil {
-			return nil, ErrInvalidToken
-		}
-		expired = now.UnixNano() >= expUnixNano
-	default:
+	// Parse from the right: the username may itself contain colons, so only
+	// the trailing expiration (and optional version marker) are unambiguous.
+	sep := strings.LastIndex(payload, ":")
+	if sep < 0 {
 		return nil, ErrInvalidToken
+	}
+	head, expField := payload[:sep], payload[sep+1:]
+
+	var username string
+	var expired bool
+	if prefix, ok := strings.CutSuffix(head, ":"+localTokenPrecisionVersion); ok {
+		expUnixNano, err := strconv.ParseInt(expField, 10, 64)
+		if err != nil {
+			return nil, ErrInvalidToken
+		}
+		username = prefix
+		expired = now.UnixNano() >= expUnixNano
+	} else {
+		// Tokens issued before the precision update use Unix seconds.
+		expUnix, err := strconv.ParseInt(expField, 10, 64)
+		if err != nil {
+			return nil, ErrInvalidToken
+		}
+		username = head
+		expired = now.Unix() >= expUnix
 	}
 	if expired {
 		return nil, ErrExpiredToken
 	}
 
-	username := strings.TrimSpace(payloadParts[0])
+	username = strings.TrimSpace(username)
 	if username == "" {
 		return nil, ErrInvalidToken
 	}

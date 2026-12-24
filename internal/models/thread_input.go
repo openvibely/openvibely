@@ -25,6 +25,9 @@ const (
 )
 
 type ThreadInput struct {
+	// BindActiveTurn is an insert-only option for new messages. Explicitly
+	// guarded inputs (such as steering retries) retain their original turn.
+	BindActiveTurn         bool              `json:"bind_active_turn,omitempty"`
 	GoalID                 string            `json:"goal_id,omitempty"`
 	AuthorUserID           string            `json:"author_user_id,omitempty"`
 	AuthorName             string            `json:"author_name,omitempty"`

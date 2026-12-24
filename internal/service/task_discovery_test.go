@@ -23,6 +23,53 @@ func decodeListTasksResult(t *testing.T, raw string) taskDiscoveryResult {
 	return result
 }
 
+type failingDiscoveryStore struct {
+	persistence.TaskStore
+	failedProject string
+}
+
+func (s failingDiscoveryStore) ListTasksForDiscovery(ctx context.Context, project string, filter persistence.TaskDiscoveryFilter) ([]models.Task, int, error) {
+	if project == s.failedProject {
+		return nil, 0, fmt.Errorf("private connection details")
+	}
+	return s.TaskStore.ListTasksForDiscovery(ctx, project, filter)
+}
+
+func TestListTasksAcrossCopiesPartialResults(t *testing.T) {
+	env := teststores.New(t)
+	ctx := t.Context()
+	laptop := &models.Project{Name: "Laptop copy"}
+	require.NoError(t, env.Projects.Create(ctx, laptop))
+	for _, id := range []string{"default", laptop.ID} {
+		require.NoError(t, env.Tasks.Create(ctx, &models.Task{ProjectID: id, Title: "Matching task", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "test"}))
+	}
+	peers := []TaskDiscoveryPeer{{ProjectID: "offline", Machine: "Oldmac"}, {ProjectID: laptop.ID, Machine: "Laptop"}}
+	store := failingDiscoveryStore{env.Tasks, "offline"}
+	list := func(input string) taskDiscoveryResult {
+		t.Helper()
+		out, err := ListTasksAcrossCopies(ctx, store, "default", peers, json.RawMessage(input))
+		require.NoError(t, err)
+		require.NotContains(t, out, "private connection details")
+		result := decodeListTasksResult(t, out)
+		require.Equal(t, []string{"Oldmac"}, result.UnavailableServers)
+		require.Contains(t, result.Note, "Partial results")
+		return result
+	}
+	first := list(`{"limit":1}`)
+	require.Equal(t, 2, first.Total)
+	require.True(t, first.HasMore)
+	require.Len(t, first.Tasks, 1)
+	require.Equal(t, "default", first.Tasks[0].ProjectID)
+	second := list(`{"limit":1,"offset":1}`)
+	require.Equal(t, 2, second.Total)
+	require.False(t, second.HasMore)
+	require.Len(t, second.Tasks, 1)
+	require.Equal(t, laptop.ID, second.Tasks[0].ProjectID)
+	require.Zero(t, list(`{"query":"missing"}`).Total)
+	_, err := ListTasksAcrossCopies(ctx, store, "offline", peers, json.RawMessage(`{}`))
+	require.Error(t, err)
+}
+
 func TestExecuteListTasksTool(t *testing.T) {
 	env := teststores.New(t)
 	taskRepo := env.Tasks

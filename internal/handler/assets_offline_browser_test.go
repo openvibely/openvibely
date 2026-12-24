@@ -35,6 +35,9 @@ func TestAppAndLoginPagesLoadWithoutExternalNetworkInChrome(t *testing.T) {
 	    try { await window.ensureConversationRenderer(); }
 	    catch (err) { problems.push(String(err)); }
 	    if (!window.marked) problems.push('marked missing');
+	    if (window.hljs) problems.push('highlight.js loaded for prose');
+	    try { await window.ensureFileHighlighting(); }
+	    catch (err) { problems.push(String(err)); }
 	    if (!window.hljs) problems.push('highlight.js missing');
 	    try {
 	      var rendered = document.createElement('div');

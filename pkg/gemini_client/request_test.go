@@ -1,7 +1,12 @@
 package geminiclient
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"image"
+	"image/png"
 	"reflect"
 	"strings"
 	"testing"
@@ -159,5 +164,53 @@ func TestContentProjectionMatchesProtocolEncoding(t *testing.T) {
 	size, err := requestjson.Size(contentValue(content))
 	if err != nil || size != len(want) {
 		t.Fatalf("size mismatch %d != %d: %v", size, len(want), err)
+	}
+}
+
+// paddedHistoryPNG keeps the dimensions and readable PNG header identical while
+// varying the encoded payload length. DecodeConfig does not need the padding.
+func paddedHistoryPNG(tb testing.TB, size int) string {
+	tb.Helper()
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewGray(image.Rect(0, 0, 1920, 1080))); err != nil {
+		tb.Fatal(err)
+	}
+	data := base64.StdEncoding.EncodeToString(buf.Bytes())
+	if len(data) > size {
+		tb.Fatalf("PNG header exceeds payload size %d", size)
+	}
+	return data + strings.Repeat("A", size-len(data))
+}
+
+func BenchmarkGeminiHistoryBudgetInlineImages(b *testing.B) {
+	for _, size := range []int{128 * 1024, 2 * 1024 * 1024} {
+		for _, count := range []int{1, 8} {
+			b.Run(fmt.Sprintf("%dKiB/%dImages", size/1024, count), func(b *testing.B) {
+				data := paddedHistoryPNG(b, size)
+				parts := make([]Part, count)
+				for i := range parts {
+					parts[i] = Part{InlineData: &InlineData{MimeType: "image/png", Data: data}}
+				}
+				history := []Content{{Role: "user", Parts: parts}}
+				b.ReportAllocs()
+				b.ResetTimer()
+				for i := 0; i < b.N; i++ {
+					if _, err := EstimateContentsTokens(history); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+		}
+	}
+}
+
+func BenchmarkGeminiHistoryBudgetTextOnly(b *testing.B) {
+	history := []Content{TextContent("user", strings.Repeat("Explain <this> & \"that\".\n", 64)), TextContent("model", "An answer.")}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := EstimateContentsTokens(history); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

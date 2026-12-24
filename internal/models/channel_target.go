@@ -1,6 +1,8 @@
 package models
 
 import (
+	"errors"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -17,6 +19,62 @@ func DefaultChannelTargetKind(platform string) string {
 	default:
 		return "channel"
 	}
+}
+
+// ValidateChannelThreadID rejects threads the selected delivery method cannot address.
+func ValidateChannelThreadID(platform, kind, threadID string) error {
+	if threadID == "" {
+		return nil
+	}
+	switch platform {
+	case "telegram":
+		_, err := ParseTelegramThreadID(threadID)
+		return err
+	case "slack", "discord":
+		if kind == "user" {
+			return errors.New(platform + " direct messages do not support thread IDs")
+		}
+	case "email":
+		return errors.New("email outbound targets do not support thread IDs")
+	case "x":
+		return errors.New("X outbound targets do not support thread IDs")
+	}
+	return nil
+}
+
+// ValidateAddress checks saved destinations, including those created before validation.
+func (t ChannelTarget) ValidateAddress() error {
+	if t.Platform == "telegram" {
+		if _, err := ParseTelegramChatID(t.TargetID); err != nil {
+			return err
+		}
+	}
+	return ValidateChannelThreadID(t.Platform, t.TargetKind, t.ThreadID)
+}
+
+// ParseTelegramChatID accepts signed IDs because groups can have negative IDs.
+func ParseTelegramChatID(value string) (int64, error) {
+	id, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || id == 0 {
+		return 0, errors.New("telegram chat id must be a nonzero integer")
+	}
+	return id, nil
+}
+
+// ParseTelegramThreadID reserves zero for an omitted topic. An explicit
+// zero would silently turn a topic message into a chat-wide send.
+func ParseTelegramThreadID(threadID string) (int, error) {
+	if threadID == "" {
+		return 0, nil
+	}
+	id, err := strconv.Atoi(threadID)
+	if err != nil {
+		return 0, errors.New("telegram thread id must be an integer")
+	}
+	if id <= 0 {
+		return 0, errors.New("telegram thread id must be positive")
+	}
+	return id, nil
 }
 
 // ChannelTarget is a saved outbound destination an agent may use with send_message.

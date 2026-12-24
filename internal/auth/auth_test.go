@@ -88,6 +88,24 @@ func TestSignVerifyToken(t *testing.T) {
 	}
 }
 
+func TestSignVerifyTokenPreservesUsernameWithColons(t *testing.T) {
+	cfg := testConfig()
+	cfg.Username = "ops:prod"
+	now := time.Unix(1_700_000_000, 0)
+	token, err := cfg.SignToken(now)
+	if err != nil {
+		t.Fatalf("SignToken error: %v", err)
+	}
+
+	user, err := cfg.VerifyToken(token, now.Add(30*time.Minute))
+	if err != nil {
+		t.Fatalf("VerifyToken error for colon-containing username: %v", err)
+	}
+	if user.Username != "ops:prod" {
+		t.Fatalf("expected username %q, got %q", "ops:prod", user.Username)
+	}
+}
+
 func TestVerifyTokenExpiresAtExactBoundary(t *testing.T) {
 	cfg := testConfig()
 	signTime := time.Unix(1_700_000_000, 123_456_789)

@@ -15,7 +15,15 @@ type UserSettings struct {
 	Organizations OrganizationStore
 }
 
-func preferenceUser(ctx context.Context) string {
+// Git choices use separate keys in the same store so the task and creator's
+// default can be saved atomically, including on the owning remote server.
+func TaskGitActionKey(taskID string) string { return "task:" + taskID + ":changes_action" }
+func RememberedGitActionKey(ctx context.Context, projectID string) string {
+	return "git_action:" + projectID + ":" + PreferenceUser(ctx)
+}
+
+// PreferenceUser identifies the owner of UI settings, including local sessions.
+func PreferenceUser(ctx context.Context) string {
 	if p, ok := models.PrincipalFromContext(ctx); ok && p.UserID != "" {
 		return p.UserID
 	}
@@ -25,7 +33,7 @@ func (s *UserSettings) Get(ctx context.Context, key string) (string, error) {
 	if !strings.HasPrefix(key, "ui.") {
 		return s.SettingsStore.Get(ctx, key)
 	}
-	v, err := s.Organizations.Preferences(ctx, preferenceUser(ctx), []string{key})
+	v, err := s.Organizations.Preferences(ctx, PreferenceUser(ctx), []string{key})
 	return v[key], err
 }
 func (s *UserSettings) GetMany(ctx context.Context, keys []string) (map[string]string, error) {
@@ -44,7 +52,7 @@ func (s *UserSettings) GetMany(ctx context.Context, keys []string) (map[string]s
 	if out == nil {
 		out = map[string]string{}
 	}
-	prefs, err := s.Organizations.Preferences(ctx, preferenceUser(ctx), personal)
+	prefs, err := s.Organizations.Preferences(ctx, PreferenceUser(ctx), personal)
 	if err != nil {
 		return nil, err
 	}
@@ -57,7 +65,7 @@ func (s *UserSettings) Set(ctx context.Context, key, value string) error {
 	if !strings.HasPrefix(key, "ui.") {
 		return s.SettingsStore.Set(ctx, key, value)
 	}
-	return s.Organizations.SetPreferences(ctx, preferenceUser(ctx), map[string]string{key: value})
+	return s.Organizations.SetPreferences(ctx, PreferenceUser(ctx), map[string]string{key: value})
 }
 func (s *UserSettings) SetMany(ctx context.Context, values map[string]string) error {
 	if personal, shared := settingsScope(values); personal && shared {
@@ -75,7 +83,7 @@ func (s *UserSettings) SetMany(ctx context.Context, values map[string]string) er
 		return err
 	}
 	if len(personal) > 0 {
-		return s.Organizations.SetPreferences(ctx, preferenceUser(ctx), personal)
+		return s.Organizations.SetPreferences(ctx, PreferenceUser(ctx), personal)
 	}
 	return nil
 }
@@ -103,7 +111,7 @@ func (s *UserSettings) CompareAndSetMany(ctx context.Context, expected, values, 
 		return false, errors.New("cannot atomically mix personal and shared settings")
 	}
 	if personal {
-		return s.Organizations.ComparePreferences(ctx, preferenceUser(ctx), expected, values, guards)
+		return s.Organizations.ComparePreferences(ctx, PreferenceUser(ctx), expected, values, guards)
 	}
 	return s.SettingsStore.CompareAndSetMany(ctx, expected, values, guards)
 }

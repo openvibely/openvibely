@@ -258,33 +258,52 @@ func (h *Handler) AuthLoginPage(c echo.Context) error {
 	return h.renderLoginPage(c, http.StatusOK, "", c.QueryParam("next"), "")
 }
 
-func (h *Handler) loginThemeMode(ctx context.Context) string {
+func (h *Handler) loginTheme(ctx context.Context) themes.Theme {
 	id := strings.TrimSpace(h.uiPreferences(ctx).Theme)
-	if id == "light" {
-		return "light"
+	switch id {
+	case "light":
+		id = themes.OpenVibelyLightThemeID
+	case "dark", "openvibely-layered":
+		id = themes.OpenVibelyDarkThemeID
 	}
+	var fallback themes.Theme
 	for _, theme := range themes.Catalog() {
 		if theme.ID == id {
-			if theme.Mode == "light" {
-				return "light"
-			}
-			return "dark"
+			return theme
+		}
+		if theme.ID == themes.DefaultDarkThemeID {
+			fallback = theme
 		}
 	}
-	return "dark"
+	return fallback
+}
+
+func loginThemeStyle(theme themes.Theme) string {
+	var style strings.Builder
+	for _, key := range []string{"--ov-text", "--ov-input-bg", "--ov-input-border", "--ov-focus", "--ov-button-bg", "--ov-button-fg", "--ov-button-hover-bg", "--ov-button-hover-fg", "--ov-error", "--ov-subtle-border"} {
+		style.WriteString(key + ":" + theme.CSS[key] + ";")
+	}
+	for _, role := range []string{"page", "card"} {
+		style.WriteString("--login-" + role + ":" + theme.SurfaceCSS["--ov-surface-default-"+role] + ";")
+	}
+	return style.String()
 }
 
 func (h *Handler) renderLoginPage(c echo.Context, status int, username, nextValue, message string) error {
 	c.Response().Header().Set("Cache-Control", "no-store")
 	next := template.HTMLEscapeString(nextValue)
 	username = template.HTMLEscapeString(username)
-	themeMode := h.loginThemeMode(c.Request().Context())
+	theme := h.loginTheme(c.Request().Context())
+	themeLayer := "custom"
+	if theme.ID == themes.OpenVibelyDarkThemeID || theme.ID == themes.OpenVibelyLightThemeID {
+		themeLayer = "native"
+	}
 	errorHTML := ""
 	if message != "" {
 		errorHTML = `<p id="login-error" role="alert" class="text-sm text-error">` + template.HTMLEscapeString(message) + `</p>`
 	}
 	body := `<!DOCTYPE html>
-<html lang="en" data-theme="` + themeMode + `">
+<html lang="en" data-theme="` + theme.Mode + `" data-color-theme="` + theme.ID + `" data-ov-theme-layer="` + themeLayer + `" style="` + template.HTMLEscapeString(loginThemeStyle(theme)) + `">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -292,11 +311,18 @@ func (h *Handler) renderLoginPage(c echo.Context, status int, username, nextValu
   <link href="` + static.URL("app.css") + `" rel="stylesheet" type="text/css" />
   <link href="` + static.URL("app-utilities.css") + `" rel="stylesheet" type="text/css" />
   <style>
+    [data-ov-theme-layer="custom"] body { background:var(--login-page); color:var(--ov-text); }
+    [data-ov-theme-layer="custom"] .card { background:var(--login-card); border-color:var(--ov-subtle-border); }
+    [data-ov-theme-layer="custom"] .input { background:var(--ov-input-bg); color:var(--ov-text); border-color:var(--ov-input-border); }
+    [data-ov-theme-layer="custom"] .label-text { color:var(--ov-text); }
+    [data-ov-theme-layer="custom"] .btn-primary { background:var(--ov-button-bg); color:var(--ov-button-fg); border-color:var(--ov-button-bg); }
+    [data-ov-theme-layer="custom"] .btn-primary:hover:not(:disabled) { background:var(--ov-button-hover-bg); color:var(--ov-button-hover-fg); border-color:var(--ov-button-hover-bg); }
+    [data-ov-theme-layer="custom"] .text-error { color:var(--ov-error); }
     /* A rounded focus ring also works in older WebViews without modern color syntax. */
     form[action="/login"] .input:focus {
       outline: none;
-      border-color: #7480ff;
-      box-shadow: 0 0 0 1px #7480ff;
+      border-color: var(--ov-focus);
+      box-shadow: 0 0 0 1px var(--ov-focus);
     }
   </style>
 </head>

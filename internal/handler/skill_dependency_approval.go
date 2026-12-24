@@ -171,6 +171,7 @@ func (h *Handler) answerSkillInstallationLocal(ctx context.Context, record *pers
 	if err != nil {
 		return err
 	}
+	h.executionInputsChanged(record.ExecutionID)
 	req, err = chatInputRequestFromRecord(*record)
 	if err != nil {
 		return err

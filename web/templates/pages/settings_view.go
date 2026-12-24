@@ -2,7 +2,7 @@ package pages
 
 import (
 	"github.com/openvibely/openvibely/internal/models"
-	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service"
 )
 
@@ -22,8 +22,10 @@ type ChannelsSettingsView struct {
 	XPollIntervalSeconds   string
 	XSendResponses         bool
 	CurrentProjectID       string
-	// WebhookBaseURL is the owning server's URL for remote projects; empty means this origin.
+	CurrentProjectName     string
+	// WebhookBaseURL overrides the browser origin for remote projects and native windows.
 	WebhookBaseURL               string
+	WebhookServerURLs            map[string]string
 	SendResponses                bool
 	RichMessagesV2               bool
 	GitHubStatus                 service.GitHubConnectionStatus
@@ -74,8 +76,19 @@ type ChannelsSettingsView struct {
 	WebhookEnabledFilter         string
 	Sort                         string
 	WebhooksHasMore              bool
-	AgentPickerOptions           []persistence.AgentPickerOption
-	WebhookAgents                map[string][]models.WebhookEndpointAgent
 	ChannelTargets               []models.ChannelTarget
 	SendMessageExplicitTargets   bool
+}
+
+func (v ChannelsSettingsView) webhookProjectBase(projectID string) string {
+	if projectID == v.CurrentProjectID {
+		return v.WebhookBaseURL
+	}
+	server, _ := remoteid.ServerOf(projectID)
+	return v.WebhookServerURLs[server]
+}
+
+func (v ChannelsSettingsView) webhookURLUnavailable(projectID string) bool {
+	_, remote := remoteid.ServerOf(projectID)
+	return remote && v.webhookProjectBase(projectID) == ""
 }

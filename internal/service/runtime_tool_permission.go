@@ -68,12 +68,14 @@ func requireRuntimeToolRole(ctx context.Context, access persistence.ProjectAcces
 		return nil
 	}
 	var merge struct {
+		GitAutoAction           string  `json:"git_auto_action,omitempty"`
+		GitAutoTrigger          string  `json:"git_auto_trigger,omitempty"`
 		AutoMerge               *bool   `json:"auto_merge"`
 		AutoMergeOnGoalAchieved *bool   `json:"auto_merge_on_goal_achieved"`
 		MergeTargetBranch       *string `json:"merge_target_branch"`
 	}
 	_ = json.Unmarshal(input, &merge)
-	if name == "merge_task" || merge.AutoMerge != nil || merge.AutoMergeOnGoalAchieved != nil || merge.MergeTargetBranch != nil {
+	if name == "merge_task" || merge.GitAutoAction != "" || merge.GitAutoTrigger != "" || merge.AutoMerge != nil || merge.AutoMergeOnGoalAchieved != nil || merge.MergeTargetBranch != nil {
 		permission = authz.Manage
 	}
 	if def := chatcontrol.Get(name); def != nil {

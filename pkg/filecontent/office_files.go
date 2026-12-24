@@ -65,9 +65,10 @@ type DocumentRun struct {
 }
 
 type docxListLevel struct {
-	Format string
-	Start  int
-	Text   string
+	NeverRestart bool
+	Format       string
+	Start        int
+	Text         string
 }
 
 type docxNumberingValue struct {
@@ -75,10 +76,11 @@ type docxNumberingValue struct {
 }
 
 type docxNumberingLevelXML struct {
-	ILvl    string             `xml:"ilvl,attr"`
-	Start   docxNumberingValue `xml:"start"`
-	NumFmt  docxNumberingValue `xml:"numFmt"`
-	LvlText docxNumberingValue `xml:"lvlText"`
+	LvlRestart docxNumberingValue `xml:"lvlRestart"`
+	ILvl       string             `xml:"ilvl,attr"`
+	Start      docxNumberingValue `xml:"start"`
+	NumFmt     docxNumberingValue `xml:"numFmt"`
+	LvlText    docxNumberingValue `xml:"lvlText"`
 }
 
 type docxAbstractNumberingXML struct {
@@ -294,6 +296,13 @@ func docxEmbeddedImagesWithTargets(z *zip.Reader, initialTargets map[string]stri
 		rc.Close()
 	}
 	images := make(map[string]docxImageAsset, len(targets))
+	// Cache immutable payloads only for this preview. Byte limits still charge
+	// every relationship, including aliases and unsupported media.
+	type preparedImage struct {
+		asset docxImageAsset
+		size  uint64
+	}
+	prepared := make(map[*zip.File]preparedImage)
 	var total uint64
 	for id, target := range targets {
 		part, exists := entriesByName[target]
@@ -305,6 +314,13 @@ func docxEmbeddedImagesWithTargets(z *zip.Reader, initialTargets map[string]stri
 		}
 		if part.UncompressedSize64 > 4<<20 || total+part.UncompressedSize64 > 8<<20 {
 			return nil, invalid("Office images exceed preview limit")
+		}
+		if cached, ok := prepared[part]; ok {
+			total += cached.size
+			if cached.asset.DataURI != "" {
+				images[id] = cached.asset
+			}
+			continue
 		}
 		rc, err := part.Open()
 		if err != nil {
@@ -320,10 +336,12 @@ func docxEmbeddedImagesWithTargets(z *zip.Reader, initialTargets map[string]stri
 		}
 		total += uint64(len(data))
 		mediaType := docxImageMediaType(target, data)
-		if mediaType == "" {
-			continue
+		cached := preparedImage{size: uint64(len(data))}
+		if mediaType != "" {
+			cached.asset = docxImageAsset{DataURI: "data:" + mediaType + ";base64," + base64.StdEncoding.EncodeToString(data)}
+			images[id] = cached.asset
 		}
-		images[id] = docxImageAsset{DataURI: "data:" + mediaType + ";base64," + base64.StdEncoding.EncodeToString(data)}
+		prepared[part] = cached
 	}
 	return images, nil
 }
@@ -373,7 +391,11 @@ func docxNumberingDefinitions(z *zip.Reader) (map[string]map[int]docxListLevel, 
 			if len(text) > 128 {
 				text = ""
 			}
-			levels[ilvl] = docxListLevel{Format: format, Start: start, Text: text}
+			restart, restartErr := strconv.Atoi(level.LvlRestart.Val)
+			levels[ilvl] = docxListLevel{
+				Format: format, Start: start, Text: text,
+				NeverRestart: restartErr == nil && restart == 0,
+			}
 		}
 		abstracts[item.ID] = levels
 	}
@@ -451,7 +473,17 @@ func docxListNumber(format string, number int) string {
 	}
 }
 
-func docxListMarker(level docxListLevel, number, ilvl int) (string, bool) {
+// docxListCounters holds the current value of every level of one list. seen
+// records which levels have produced an item, so a value of 0 is a real number.
+type docxListCounters struct {
+	values [9]int
+	seen   [9]bool
+}
+
+// docxListMarker renders lvlText for the item at ilvl. counters holds the current
+// value of every level of the list, and levels provides each level's format and
+// start so that every %N placeholder is substituted.
+func docxListMarker(level docxListLevel, levels map[int]docxListLevel, counters docxListCounters, ilvl int) (string, bool) {
 	format := strings.ToLower(level.Format)
 	if format == "bullet" || format == "none" {
 		if level.Text != "" {
@@ -459,18 +491,29 @@ func docxListMarker(level docxListLevel, number, ilvl int) (string, bool) {
 		}
 		return "•", false
 	}
-	value := docxListNumber(format, number)
 	marker := level.Text
 	if marker == "" {
 		marker = "%" + strconv.Itoa(ilvl+1) + "."
 	}
-	placeholder := "%" + strconv.Itoa(ilvl+1)
-	if strings.Contains(marker, placeholder) {
-		marker = strings.ReplaceAll(marker, placeholder, value)
-	} else {
-		for i := 1; i <= 9; i++ {
-			marker = strings.ReplaceAll(marker, "%"+strconv.Itoa(i), value)
+	for i := 1; i <= 9; i++ {
+		placeholder := "%" + strconv.Itoa(i)
+		if !strings.Contains(marker, placeholder) {
+			continue
 		}
+		ref, found := levels[i-1]
+		refFormat := "decimal"
+		value := counters.values[i-1]
+		if !counters.seen[i-1] {
+			// An ancestor that has not produced an item yet starts at its Start value.
+			value = 1
+			if found {
+				value = ref.Start
+			}
+		}
+		if found {
+			refFormat = strings.ToLower(ref.Format)
+		}
+		marker = strings.ReplaceAll(marker, placeholder, docxListNumber(refFormat, value))
 	}
 	return marker, true
 }
@@ -618,13 +661,31 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 	var imageAlt string
 	var inText bool
 	var depth, runDepth int
+	// txbxContent (text box) holds its own paragraphs; save the enclosing paragraph,
+	// run and list state so nested paragraphs cannot flush or clear it.
+	type textBoxState struct {
+		block                         *DocumentBlock
+		inText                        bool
+		style                         DocumentRun
+		namedStrong                   bool
+		hyperlink, imageRel, imageAlt string
+		listID, runNamespace          string
+		listLevel, runDepth           int
+		lastList                      bool
+		lastListID                    string
+		listCounters                  map[string]*docxListCounters
+	}
+	var textBoxStack []textBoxState
+	var alternatives []bool // Whether a branch has been selected in each AlternateContent.
+	var namespaces []docxNamespace
+	var skipDepth int
 	var runNamespace string
 	var text strings.Builder
 	textBytes := 0
 	tableCells := 0
 	listID := ""
 	listLevel := 0
-	listCounters := map[string]int{}
+	listCounters := map[string]*docxListCounters{}
 	lastListID := ""
 	lastList := false
 	appendBlock := func() error {
@@ -640,17 +701,29 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 			if !found {
 				definition = docxListLevel{Format: "bullet", Start: 1, Text: "•"}
 			}
-			key := listID + ":" + strconv.Itoa(listLevel)
-			current, exists := listCounters[key]
 			if !lastList || listID != lastListID {
-				current = definition.Start
-			} else if !exists {
-				current = definition.Start
-			} else {
-				current++
+				delete(listCounters, listID)
 			}
-			listCounters[key] = current
-			block.ListMarker, block.ListOrdered = docxListMarker(definition, current, listLevel)
+			counters := listCounters[listID]
+			if counters == nil {
+				counters = &docxListCounters{}
+				listCounters[listID] = counters
+			}
+			if !counters.seen[listLevel] {
+				counters.seen[listLevel] = true
+				counters.values[listLevel] = definition.Start
+			} else {
+				counters.values[listLevel]++
+			}
+			// Deeper levels restart by default unless lvlRestart is explicitly zero.
+			for deeper := listLevel + 1; deeper < len(counters.values); deeper++ {
+				if numbering[listID][deeper].NeverRestart {
+					continue
+				}
+				counters.values[deeper] = 0
+				counters.seen[deeper] = false
+			}
+			block.ListMarker, block.ListOrdered = docxListMarker(definition, numbering[listID], *counters, listLevel)
 			lastListID, lastList = listID, true
 		} else {
 			lastList = false
@@ -714,6 +787,33 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 			return DocumentPreview{}, true, invalid("Could not read Office document XML")
 		case xml.StartElement:
 			depth++
+			if skipDepth != 0 {
+				continue
+			}
+			for _, attr := range token.Attr {
+				if attr.Name.Space == "xmlns" {
+					namespaces = append(namespaces, docxNamespace{attr.Name.Local, attr.Value, depth})
+				}
+			}
+			if token.Name.Space == docxCompatibilityNS || token.Name.Space == "mc" {
+				switch token.Name.Local {
+				case "AlternateContent":
+					alternatives = append(alternatives, false)
+				case "Choice", "Fallback":
+					if n := len(alternatives); n > 0 {
+						if alternatives[n-1] || (token.Name.Local == "Choice" && !docxSupportsChoice(token.Attr, namespaces)) {
+							skipDepth = depth
+						} else {
+							alternatives[n-1] = true
+						}
+					}
+				}
+			}
+			if token.Name.Local == "rPrChange" {
+				// The nested rPr in a formatting revision is the formatting before the change; skip it.
+				skipDepth = depth
+				continue
+			}
 			switch token.Name.Local {
 			case "tbl":
 				if err := appendBlock(); err != nil {
@@ -764,6 +864,15 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 						cell.merge = "continue"
 					}
 				}
+			case "txbxContent":
+				textBoxStack = append(textBoxStack, textBoxState{
+					block: block, inText: inText, style: style, namedStrong: namedStrong, hyperlink: hyperlink,
+					imageRel: imageRel, imageAlt: imageAlt, runNamespace: runNamespace, runDepth: runDepth,
+					listID: listID, listLevel: listLevel, lastList: lastList, lastListID: lastListID, listCounters: listCounters,
+				})
+				lastList, lastListID, listCounters = false, "", map[string]*docxListCounters{}
+				block, inText = nil, false
+				imageRel, imageAlt, listID, listLevel = "", "", "", 0
 			case "p":
 				if err := appendBlock(); err != nil {
 					return DocumentPreview{}, true, err
@@ -911,7 +1020,7 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 				}
 			}
 		case xml.CharData:
-			if inText {
+			if inText && skipDepth == 0 {
 				textBytes += len(token)
 				if textBytes > 1<<20 {
 					return DocumentPreview{}, true, invalid("Office text exceeds preview limit")
@@ -920,6 +1029,18 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 			}
 		case xml.EndElement:
 			depth--
+			for len(namespaces) > 0 && namespaces[len(namespaces)-1].depth > depth {
+				namespaces = namespaces[:len(namespaces)-1]
+			}
+			if skipDepth != 0 {
+				if depth < skipDepth {
+					skipDepth = 0
+				}
+				continue
+			}
+			if token.Name.Local == "AlternateContent" && (token.Name.Space == docxCompatibilityNS || token.Name.Space == "mc") {
+				alternatives = alternatives[:len(alternatives)-1]
+			}
 			switch token.Name.Local {
 			case "r":
 				runDepth = 0
@@ -932,6 +1053,19 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 					block.Runs = append(block.Runs, run)
 				}
 				inText = false
+			case "txbxContent":
+				if err := appendBlock(); err != nil {
+					return DocumentPreview{}, true, err
+				}
+				if n := len(textBoxStack); n > 0 {
+					saved := textBoxStack[n-1]
+					textBoxStack = textBoxStack[:n-1]
+					block, inText, style, hyperlink = saved.block, saved.inText, saved.style, saved.hyperlink
+					namedStrong = saved.namedStrong
+					imageRel, imageAlt, listID, listLevel = saved.imageRel, saved.imageAlt, saved.listID, saved.listLevel
+					runNamespace, runDepth = saved.runNamespace, saved.runDepth
+					lastList, lastListID, listCounters = saved.lastList, saved.lastListID, saved.listCounters
+				}
 			case "p":
 				if err := appendBlock(); err != nil {
 					return DocumentPreview{}, true, err
@@ -977,6 +1111,37 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 		return DocumentPreview{}, true, err
 	}
 	return preview, true, nil
+}
+
+const docxCompatibilityNS = "http://schemas.openxmlformats.org/markup-compatibility/2006"
+
+type docxNamespace struct {
+	prefix, uri string
+	depth       int
+}
+
+func docxSupportsChoice(attrs []xml.Attr, namespaces []docxNamespace) bool {
+	// Requires lists prefixes, all of which must be understood by the preview.
+	required := strings.Fields(docxAttribute(attrs, "Requires"))
+	for _, prefix := range required {
+		uri := prefix
+		for i := len(namespaces) - 1; i >= 0; i-- {
+			if namespaces[i].prefix == prefix {
+				uri = namespaces[i].uri
+				break
+			}
+		}
+		switch uri {
+		case "w", "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+			"http://purl.oclc.org/ooxml/wordprocessingml/main",
+			"wpg", "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup",
+			"wps", "http://schemas.microsoft.com/office/word/2010/wordprocessingShape":
+			continue
+		default:
+			return false
+		}
+	}
+	return len(required) > 0
 }
 
 func docxAttribute(attrs []xml.Attr, name string) string {

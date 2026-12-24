@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -285,6 +286,41 @@ func TestChannelMessageRouter_SendDirectTargetDoesNotRequireSavedOrExplicitPolic
 	}
 	require.True(t, sawEmail)
 	require.True(t, sawDiscord)
+}
+
+func TestChannelMessageRouter_RejectsZeroTelegramChatIDs(t *testing.T) {
+	ctx, env, _, _, _, _, _, project, router, _, telegram, _, _ := setupChannelMessageRouterTest(t)
+	dest := models.ChannelTarget{ID: "legacy", ProjectID: project.ID, Platform: "telegram", Name: "old", Home: true}
+	for _, id := range []string{"0", "-0", "+0", "000"} {
+		dest.TargetID = id
+		_, err := NormalizeOutboundChannelTarget(dest)
+		require.Error(t, err, id)
+	}
+	dest.TargetID = "0"
+	require.NoError(t, env.Fixtures.SeedChannelTarget(ctx, dest))
+	for _, ref := range []string{"telegram", "telegram:#old", "telegram:0"} {
+		result := router.Send(ctx, project.ID, SendMessageRequest{Target: ref, Message: "test"})
+		require.False(t, result.OK, ref)
+	}
+	require.Empty(t, telegram.text)
+}
+
+func TestChannelMessageRouter_RejectsNonpositiveTelegramTopics(t *testing.T) {
+	for _, topic := range []string{"0", "-1", "00"} {
+		t.Run(topic, func(t *testing.T) {
+			ctx, env, _, _, _, _, _, project, router, _, telegram, _, _ := setupChannelMessageRouterTest(t)
+			dest := models.ChannelTarget{ID: "legacy", ProjectID: project.ID, Platform: "telegram", TargetID: "-100123", Name: "topic", ThreadID: topic, Home: true}
+			_, err := NormalizeOutboundChannelTarget(dest)
+			require.ErrorContains(t, err, "must be positive")
+			require.NoError(t, env.Fixtures.SeedChannelTarget(ctx, dest))
+			for _, target := range []string{"telegram", "telegram:#topic", "telegram:-100123:" + topic} {
+				result := router.Send(ctx, project.ID, SendMessageRequest{Target: target, Message: "test"})
+				require.False(t, result.OK)
+				require.Contains(t, result.Error, "must be positive")
+			}
+			require.Zero(t, telegram.chatID)
+		})
+	}
 }
 
 func TestNormalizeOutboundChannelTargetDefaultsAndSharedValidation(t *testing.T) {
@@ -728,4 +764,86 @@ func TestChannelMessageRouterXUsesSavedAccountTargetAndAudit(t *testing.T) {
 	require.Equal(t, "account", sends[0].TargetKind)
 	bad := router.Send(ctx, project.ID, SendMessageRequest{Target: "x:not-me", Message: "blocked"})
 	require.False(t, bad.OK)
+}
+
+func TestOutboundRetrySafety(t *testing.T) {
+	ctx := context.Background()
+	discord, _, _, _, _, _, _ := newDiscordServiceForTest(t)
+	require.True(t, discord.SendOutboundMessage(ctx, "channel", "", "text").SafeToRetry)
+	require.True(t, discord.SendOutboundDirectMessage(ctx, "user", "text").SafeToRetry)
+	discord.sendMessageFunc = func(string, string, string) (string, error) {
+		return "", fmt.Errorf("discord bot token is not configured")
+	}
+	require.False(t, discord.SendOutboundMessage(ctx, "channel", "", "text").SafeToRetry)
+	discord.sendMessageFunc = func(string, string, string) (string, error) { return "", context.DeadlineExceeded }
+	require.False(t, discord.SendOutboundMessage(ctx, "channel", "", "text").SafeToRetry)
+	require.True(t, new(TelegramService).SendOutboundMessage(ctx, 0, 0, "text").SafeToRetry)
+	require.True(t, new(TelegramService).SendOutboundMessage(ctx, 123, 0, "text").SafeToRetry)
+	require.True(t, new(XService).SendOutboundMessage(ctx, "me", "", strings.Repeat("a", 281)).SafeToRetry)
+}
+
+func TestChannelMessageRouterRejectsUnsupportedThreads(t *testing.T) {
+	for _, tc := range []struct{ platform, kind, id string }{
+		{"slack", "user", "U12345"}, {"discord", "user", "123456789123456780"}, {"email", "email", "team@example.org"},
+	} {
+		t.Run(tc.platform, func(t *testing.T) {
+			ctx, env, _, _, _, _, _, project, router, slack, _, email, discord := setupChannelMessageRouterTest(t)
+			dest := models.ChannelTarget{ID: "legacy", ProjectID: project.ID, Platform: tc.platform, TargetKind: tc.kind, TargetID: tc.id, Name: "old", ThreadID: "123", Home: true}
+			_, err := NormalizeOutboundChannelTarget(dest)
+			require.ErrorContains(t, err, "do not support thread IDs")
+			require.NoError(t, env.Fixtures.SeedChannelTarget(ctx, dest))
+			for _, ref := range []string{tc.platform, tc.platform + ":#old"} {
+				result := router.Send(ctx, project.ID, SendMessageRequest{Target: ref, Message: "test"})
+				require.False(t, result.OK)
+				require.Contains(t, result.Error, "do not support thread IDs")
+			}
+			direct := ChannelTarget{Platform: tc.platform, TargetKind: tc.kind, TargetID: tc.id, ThreadID: "123"}
+			result := router.SendDirectTarget(ctx, project.ID, direct, SendMessageRequest{Message: "test"})
+			require.Contains(t, result.Error, "do not support thread IDs")
+			require.Empty(t, slack.userID)
+			require.Empty(t, discord.userID)
+			require.Empty(t, email.to)
+			direct.ThreadID = ""
+			result = router.SendDirectTarget(ctx, project.ID, direct, SendMessageRequest{Message: "test"})
+			require.True(t, result.OK, result.Error)
+		})
+	}
+}
+
+func TestChannelMessageRouter_DirectMessageRetryBoundary(t *testing.T) {
+	for platform, user := range map[string]string{"slack": "U0AQYLJR14Y", "discord": "1518288288572641398"} {
+		t.Run(platform, func(t *testing.T) {
+			router := NewChannelMessageRouter(nil, nil)
+			target := ChannelTarget{ProjectID: "project", Platform: platform, TargetKind: "user", TargetID: user, Name: "recipient"}
+			opens, posts := 0, 0
+			open := func(id string) (string, error) {
+				require.Equal(t, user, id)
+				opens++
+				if opens == 1 {
+					return "", context.DeadlineExceeded
+				}
+				return "dm", nil
+			}
+			post := func(channel, thread, text string) (string, error) {
+				require.Equal(t, "dm", channel)
+				posts++
+				return "", context.DeadlineExceeded
+			}
+			router.SetSlackService(&SlackService{openConversationFn: open, postMessageFn: post})
+			router.SetDiscordService(&DiscordService{createDMChannelFunc: open, sendMessageFunc: post})
+			send := func() SendMessageResult {
+				return router.SendDirectTarget(t.Context(), target.ProjectID, target, SendMessageRequest{Message: "Reviewed reply"})
+			}
+			first := send()
+			require.False(t, first.OK)
+			require.Equal(t, 1, opens)
+			require.Zero(t, posts)
+			require.True(t, first.SafeToRetry)
+			retry := send()
+			require.False(t, retry.OK)
+			require.Equal(t, 2, opens)
+			require.Equal(t, 1, posts)
+			require.False(t, retry.SafeToRetry)
+		})
+	}
 }

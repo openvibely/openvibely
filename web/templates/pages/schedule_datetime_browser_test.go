@@ -36,6 +36,17 @@ func TestBrowserFunctional_ScheduleDateTimePicker(t *testing.T) {
 		b.waitFor("leap day selected", `document.querySelector('[data-date="2036-02-29"]').getAttribute('aria-pressed')`, "true")
 		b.waitFor("existing time restored", `document.querySelector('[data-time-column="hour"] [aria-selected="true"]').textContent + ':' + document.querySelector('[data-time-column="minute"] [aria-selected="true"]').textContent + document.querySelector('[data-time-column="period"] [aria-selected="true"]').textContent`, "01:44PM")
 		b.waitFor("selected values at top on opening", `String(Array.from(document.querySelectorAll('[data-time-column]')).every(column=>Math.abs(column.querySelector('[aria-selected="true"]').getBoundingClientRect().top-column.getBoundingClientRect().top)<1))`, "true")
+		for _, kind := range []string{"hour", "minute"} {
+			b.waitFor(kind+" column scrolls with the wheel without changing the time", fmt.Sprintf(`(function(){
+				const column=document.querySelector('[data-time-column="%s"]'),before=column.scrollTop,value=document.querySelector('[name="run_at"]').value;
+				const wheel=(deltaY,extra)=>{const event=new WheelEvent('wheel',{deltaY,bubbles:true,cancelable:true,...extra});column.children[0].dispatchEvent(event);return event.defaultPrevented;};
+				const down=wheel(60)&&column.scrollTop===before+60;
+				const up=wheel(-60)&&column.scrollTop===before;
+				const lines=wheel(1,{deltaMode:1})&&column.scrollTop===before+30&&wheel(-1,{deltaMode:1});
+				const ignored=!wheel(60,{ctrlKey:true})&&!wheel(5,{deltaX:60})&&column.scrollTop===before;
+				return String(down&&up&&lines&&ignored&&document.querySelector('[name="run_at"]').value===value);
+			})()`, kind), "true")
+		}
 		b.waitFor("PM first on PM opening", `document.querySelector('[data-time-column="period"]').firstElementChild.textContent`, "PM")
 
 		b.waitFor("no internal dividers", `String(getComputedStyle(document.querySelector('.schedule-datetime-time')).borderLeftWidth==='0px' && !document.querySelector('[data-done]'))`, "true")

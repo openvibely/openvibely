@@ -210,7 +210,7 @@ func TestShutdownClosesEverySocket(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	hub.Shutdown()
-	if len(hub.AllServers("u")) != 0 {
+	if hub.Get("u", "a") != nil || hub.Get("u", "b") != nil {
 		t.Fatal("sockets still listed after shutdown")
 	}
 	for open.Load() != 0 {
@@ -337,5 +337,36 @@ func testHeartbeatTraffic(t *testing.T, answerPings bool) {
 	}
 	if answerPings && pings.Load() < 3 {
 		t.Fatal("desktop did not keep sending heartbeats")
+	}
+}
+
+func TestReconcileWakesOnlyAffectedLocalTaskReaders(t *testing.T) {
+	hub := &Hub{}
+	peer := &Conn{hub: hub, userID: "alice", serverID: "oldmac"}
+	watch := func(user, server string) chan struct{} {
+		ch := make(chan struct{}, 1)
+		t.Cleanup(hub.WatchReconcile(user, server, ch))
+		return ch
+	}
+	project := watch("alice", "oldmac")
+	secondWindow := watch("alice", "oldmac")
+	aggregate := watch("alice", "")
+	unrelated := watch("alice", "another")
+	otherUser := watch("bob", "")
+	closed := make(chan struct{}, 1)
+	stop := hub.WatchReconcile("alice", "oldmac", closed)
+	stop()
+	for range 2 {
+		peer.dispatch(Frame{Event: "reconcile"})
+	}
+	for _, ch := range []chan struct{}{project, secondWindow, aggregate} {
+		if len(ch) != 1 {
+			t.Fatal("missing coalesced invalidation")
+		}
+	}
+	for _, ch := range []chan struct{}{unrelated, otherUser, closed} {
+		if len(ch) != 0 {
+			t.Fatal("unexpected invalidation for unrelated or closed view")
+		}
 	}
 }
