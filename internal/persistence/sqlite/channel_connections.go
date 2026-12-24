@@ -297,7 +297,7 @@ func (s *ChannelStore) Accept(ctx context.Context, e channel.Event, work func(pe
 			return err
 		}
 		if o.Provider == "x" && e.Kind == "mention" {
-			if err := channelChange(q.ExecContext(ctx, xAdvanceCheckpoint, e.Checkpoint, o.ConnectionID, e.Lease, o.Revision)); err != nil {
+			if err := channelChange(q.ExecContext(ctx, xAdvanceCheckpoint, e.Checkpoint, o.ConnectionID, e.Lease, o.Revision, e.Pagination)); err != nil {
 				return err
 			}
 		} else if err := channelChange(q.ExecContext(ctx, `UPDATE channel_runtime SET checkpoint=?,pagination=? WHERE connection_id=? AND lease=? AND expires>unixepoch()`, e.Checkpoint, e.Pagination, o.ConnectionID, e.Lease)); err != nil {
