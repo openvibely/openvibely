@@ -296,6 +296,7 @@ type Fixtures interface {
 	LinkModelOAuthConnection(context.Context, string, string) error
 	SkillEvents(context.Context, SkillEventFilter) ([]models.SkillAnalyticsEvent, error)
 	ProducedCommitStats(context.Context, string, time.Time) ([]models.TaskCommitStat, error)
+	SeedMigratedDiscordConnection(context.Context, string) error
 	SeedChannelTarget(context.Context, models.ChannelTarget) error
 	ChannelMessageSends(context.Context, string) ([]models.ChannelMessageSend, error)
 

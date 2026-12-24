@@ -1023,7 +1023,7 @@ func (h *Handler) configureSlackOnOwner(ctx context.Context, form url.Values) er
 		return echo.NewHTTPError(http.StatusBadRequest, "Slack bot token is required when manual override mode is selected")
 	}
 	if appToken != snapshot[service.SlackSettingAppToken] {
-		if err := h.verifyChannelToken(ctx, slackAppProbe, appToken); err != nil {
+		if _, err := h.verifyChannelToken(ctx, slackAppProbe, appToken); err != nil {
 			return err
 		}
 	}
@@ -1034,7 +1034,7 @@ func (h *Handler) configureSlackOnOwner(ctx context.Context, form url.Values) er
 	}
 	modeChanged := (mode == service.SlackBotTokenSourceManual) != (snapshot[service.SlackSettingBotTokenSource] == service.SlackBotTokenSourceManual)
 	if botToken != "" && (modeChanged || mode == service.SlackBotTokenSourceManual && token != snapshot[service.SlackSettingBotTokenOverride]) {
-		if err := h.verifyChannelToken(ctx, slackBotProbe, botToken); err != nil {
+		if _, err := h.verifyChannelToken(ctx, slackBotProbe, botToken); err != nil {
 			return err
 		}
 	}
@@ -1163,7 +1163,7 @@ func (h *Handler) configureDiscordOnOwner(ctx context.Context, form url.Values) 
 	if h.settingsRepo == nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "settings repository not configured")
 	}
-	snapshot, err := h.settingsRepo.GetMany(ctx, []string{service.DiscordSettingBotToken, service.DiscordSettingSendResponses})
+	snapshot, err := h.settingsRepo.GetMany(ctx, []string{service.DiscordSettingBotToken, service.DiscordSettingBotUserID, service.DiscordSettingSendResponses})
 	if err != nil {
 		return echo.NewHTTPError(500, "failed to read Discord settings").SetInternal(err)
 	}
@@ -1175,18 +1175,24 @@ func (h *Handler) configureDiscordOnOwner(ctx context.Context, form url.Values) 
 	if botToken == "" {
 		return echo.NewHTTPError(http.StatusBadRequest, "Discord bot token is required")
 	}
+	values := map[string]string{service.DiscordSettingBotToken: botToken}
 	if botToken != snapshot[service.DiscordSettingBotToken] {
-		if err := h.verifyChannelToken(ctx, discordBotProbe, botToken); err != nil {
+		botID, err := h.verifyChannelToken(ctx, discordBotProbe, botToken)
+		if err != nil {
 			return err
 		}
+		values[service.DiscordSettingBotUserID] = botID
 	}
-	values := map[string]string{service.DiscordSettingBotToken: botToken}
 	if sendResponses == "true" || sendResponses == "false" {
 		values[service.DiscordSettingSendResponses] = sendResponses
 	} else if strings.TrimSpace(snapshot[service.DiscordSettingSendResponses]) == "" {
 		values[service.DiscordSettingSendResponses] = "true"
 	}
-	expected := map[string]string{service.DiscordSettingBotToken: snapshot[service.DiscordSettingBotToken], service.DiscordSettingSendResponses: snapshot[service.DiscordSettingSendResponses]}
+	expected := map[string]string{
+		service.DiscordSettingBotToken:      snapshot[service.DiscordSettingBotToken],
+		service.DiscordSettingBotUserID:     snapshot[service.DiscordSettingBotUserID],
+		service.DiscordSettingSendResponses: snapshot[service.DiscordSettingSendResponses],
+	}
 	updated, err := h.settingsRepo.CompareAndSetMany(ctx, expected, values, nil)
 	if errors.Is(err, persistence.ErrOrgDenied) {
 		return echo.NewHTTPError(403, "organization access required")
