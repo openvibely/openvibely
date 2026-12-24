@@ -82,6 +82,9 @@ var actAlertMutation = defineAction("alert.mutate", func(h *Handler, ctx context
 			h.broadcaster.Publish(events.TaskEvent{Type: events.AlertCreated, ProjectID: alert.ProjectID, AlertID: alert.ID})
 		}
 	case "decision":
+		if handled, reviewErr := h.channelMessageRouter.ReviewChannelAction(h.projectRuntimePrincipalContext(ctx), a.ProjectID, a.AlertID, string(a.State)); handled || reviewErr != nil {
+			return struct{}{}, reviewErr
+		}
 		err = h.alertSvc.SetDecision(ctx, a.ProjectID, a.AlertID, a.State)
 	case "read":
 		err = h.alertSvc.MarkRead(ctx, a.ProjectID, a.AlertID)

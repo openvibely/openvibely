@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -8,10 +9,44 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/auth"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/stretchr/testify/require"
 )
+
+type webhookOrgAccess struct{ persistence.ProjectAccessStore }
+
+func (webhookOrgAccess) Get(_ context.Context, project string) (*models.ProjectAccess, error) {
+	if project != "default" {
+		return nil, nil
+	}
+	return &models.ProjectAccess{ProjectID: project, OrgID: "second"}, nil
+}
+
+func (webhookOrgAccess) Role(ctx context.Context, user, project string) (string, error) {
+	actor, _ := models.PrincipalFromContext(ctx)
+	if project == "default" && user == models.BootstrapUserID && actor == (models.Principal{UserID: user, OrgID: "second"}) {
+		return "maintainer", nil
+	}
+	return "", nil
+}
+
+func TestWebhookRunAsUsesProjectOrganization(t *testing.T) {
+	tc := newWebhookTestContext(t)
+	h := tc.handler
+	h.SetProjectAccessService(service.NewProjectAccessService(webhookOrgAccess{}))
+	h.SetAuthMode(auth.AuthModeLocal)
+	endpoint := &models.WebhookEndpoint{ProjectID: "default", Name: "Org hook", Enabled: true, RunAsUserID: models.BootstrapUserID}
+	task, err := h.createWebhookTaskFromEndpoint(t.Context(), endpoint, "test", "signed", "{}")
+	require.NoError(t, err)
+	require.NotNil(t, task)
+	endpoint.RunAsUserID = "revoked"
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "first", Role: "owner"})
+	task, err = h.createWebhookTaskFromEndpoint(ctx, endpoint, "test", "revoked", "{}")
+	require.ErrorIs(t, err, authz.ErrDenied)
+	require.Nil(t, task)
+}
 
 func TestWebhookSavedIdentityAndRevocation(t *testing.T) {
 	tc := newWebhookTestContext(t)
