@@ -51,7 +51,21 @@ func (s Schedule) Location() *time.Location {
 	return loc
 }
 
+func (rt RepeatType) IsCalendarRepeat() bool {
+	return rt == RepeatDaily || rt == RepeatWeekly || rt == RepeatMonthly
+}
+
+// ScheduleLocalTime stores an override only if the first execution was shifted
+// out of a DST gap. Otherwise RunAt already contains the requested clock time.
+func ScheduleLocalTime(rt RepeatType, requested string, first time.Time) string {
+	if rt.IsCalendarRepeat() && requested != first.Format("15:04") {
+		return requested
+	}
+	return ""
+}
+
 type Schedule struct {
+	LocalTime string `json:"local_time,omitempty"`
 	// OccurrenceMoves maps original UTC Unix seconds to their replacement instants.
 	OccurrenceMoves     map[int64]int64 `json:"occurrence_moves,omitempty"`
 	Timezone            string          `json:"timezone,omitempty"`
@@ -197,48 +211,23 @@ func (s *Schedule) nextRegularRun(from time.Time) *time.Time {
 		}
 		return &next
 
-	case RepeatDaily:
-		// Resolve each occurrence from the original local anchor so a DST-gap
-		// adjustment does not shift later occurrences.
-		anchor := s.RunAt.In(s.Location())
-		fromLocal := from.In(anchor.Location())
-		days := 0
-		next := anchor
-		for !next.After(fromLocal) {
-			days += s.RepeatInterval
-			next = localCalendarOccurrence(anchor, days)
-		}
-		nextUTC := next.UTC()
-		return &nextUTC
-
-	case RepeatWeekly:
-		// Resolve each occurrence from the original local anchor so a DST-gap
-		// adjustment does not shift later occurrences.
-		anchor := s.RunAt.In(s.Location())
-		fromLocal := from.In(anchor.Location())
-		days := 0
-		next := anchor
-		for !next.After(fromLocal) {
-			days += 7 * s.RepeatInterval
-			next = localCalendarOccurrence(anchor, days)
-		}
-		nextUTC := next.UTC()
-		return &nextUTC
-
-	case RepeatMonthly:
-		// Convert to local time to preserve time-of-day across DST transitions.
-		// Advance one interval at a time from the original anchor day, clamping to
-		// the last day of any target month that does not contain the anchor day.
-		// This emits exactly one occurrence per interval without skipping short
-		// months (e.g. Jan 31 -> Feb 28 -> Mar 31) and recovers the anchor day in
-		// months that contain it.
-		anchor := s.RunAt.In(s.Location())
-		fromLocal := from.In(anchor.Location())
-		months := 0
-		next := anchor
-		for !next.After(fromLocal) {
-			months += s.RepeatInterval
-			next = AddMonthsClamped(anchor, months)
+	case RepeatDaily, RepeatWeekly, RepeatMonthly:
+		loc := s.Location()
+		// Compute dates on a neutral clock. Resolve each one independently so
+		// a skipped hour only shifts that day's execution, even on the first day.
+		anchor := s.WallAnchor()
+		next := s.RunAt
+		for n := s.RepeatInterval; !next.After(from); n += s.RepeatInterval {
+			var wall time.Time
+			switch s.RepeatType {
+			case RepeatDaily:
+				wall = anchor.AddDate(0, 0, n)
+			case RepeatWeekly:
+				wall = anchor.AddDate(0, 0, 7*n)
+			case RepeatMonthly:
+				wall = AddMonthsClamped(anchor, n)
+			}
+			next = ResolveScheduleWallTime(wall, loc)
 		}
 		nextUTC := next.UTC()
 		return &nextUTC
@@ -248,13 +237,17 @@ func (s *Schedule) nextRegularRun(from time.Time) *time.Time {
 	}
 }
 
-// localCalendarOccurrence returns the anchor's local wall-clock time on the
-// calendar date offset by days. If that wall time is skipped by a forward
-// timezone transition, it shifts the occurrence forward by the transition gap.
-func localCalendarOccurrence(anchor time.Time, days int) time.Time {
-	date := time.Date(anchor.Year(), anchor.Month(), anchor.Day()+days, 12, 0, 0, 0, time.UTC)
-	year, month, day := date.Date()
-	return localWallTimeOnDate(anchor, year, month, day)
+// WallAnchor returns the requested local calendar fields in a neutral UTC
+// container. It is a recurrence rule, not an execution instant.
+func (s Schedule) WallAnchor() time.Time {
+	at := s.RunAt.In(s.Location())
+	hour, minute := at.Hour(), at.Minute()
+	if s.LocalTime != "" && s.RepeatType.IsCalendarRepeat() {
+		if clock, err := time.Parse("15:04", s.LocalTime); err == nil {
+			hour, minute = clock.Hour(), clock.Minute()
+		}
+	}
+	return time.Date(at.Year(), at.Month(), at.Day(), hour, minute, at.Second(), at.Nanosecond(), time.UTC)
 }
 
 func localWallTimeOnDate(anchor time.Time, year int, month time.Month, day int) time.Time {
