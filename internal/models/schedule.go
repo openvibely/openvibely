@@ -111,7 +111,8 @@ func (s Schedule) WithRecurringTimezone(zone string, now time.Time) Schedule {
 		if actual > now.Unix() {
 			actual = ResolveScheduleWallTime(time.Unix(actual, 0).In(oldLoc), loc).Unix()
 		}
-		if slot != actual {
+		// A pending run before the new start still needs an explicit entry.
+		if slot != actual || slot < s.RunAt.Unix() {
 			s.OccurrenceMoves[slot] = actual
 		}
 	}
@@ -265,7 +266,9 @@ func (s *Schedule) MoveOccurrences(sources []int64, move func(time.Time) time.Ti
 		targets[dest] = false
 		delete(originals, source)
 		for _, original := range slots {
-			if dest == original {
+			// A timezone change can advance RunAt beyond a pending moved slot.
+			// Only remove the exception if the series can supply the run.
+			if dest == original && dest >= s.RunAt.Unix() {
 				delete(moves, original)
 				targets[dest] = true
 			} else {

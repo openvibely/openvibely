@@ -146,3 +146,28 @@ func TestScheduleCalendarDragOverlappingRuns(t *testing.T) {
 		}
 	}
 }
+
+func TestScheduleCalendarRestoreIntervalAfterTimezoneChange(t *testing.T) {
+	nine := time.Date(2040, 1, 2, 14, 0, 0, 0, time.UTC) // 9 AM New York
+	eleven := nine.Add(2 * time.Hour)
+	s := models.Schedule{Timezone: "America/New_York", RunAt: nine, NextRun: &nine, RepeatType: models.RepeatHours, RepeatInterval: 6}
+	require.NoError(t, s.MoveOccurrences([]int64{nine.Unix()}, func(time.Time) time.Time { return eleven }, nine.Add(-time.Hour)))
+	// At 10 AM in New York the original slot has passed, but the moved run is pending.
+	now := nine.Add(time.Hour)
+	s = s.WithRecurringTimezone("America/Los_Angeles", now)
+	restored := time.Date(2040, 1, 2, 9, 0, 0, 0, s.Location()).UTC()
+	require.Equal(t, restored.Add(2*time.Hour), *s.NextRun)
+	require.NoError(t, s.MoveOccurrences([]int64{s.NextRun.Unix()}, func(time.Time) time.Time { return restored }, now))
+	require.Equal(t, restored, *s.NextRun)
+	require.Equal(t, restored.Add(6*time.Hour), *s.ComputeNextRun(restored))
+	cards := buildTaskOccurrenceMap([]persistence.TaskWithSchedule{{Schedule: &s}}, time.Date(2040, 1, 1, 0, 0, 0, 0, s.Location()))
+	require.Len(t, cards["2040-01-02-09"], 1)
+	require.Empty(t, cards["2040-01-02-11"])
+	require.Len(t, cards["2040-01-02-15"], 1)
+
+	// The restored run must also survive a second timezone change.
+	s = s.WithRecurringTimezone("America/Denver", now)
+	nineDenver := time.Date(2040, 1, 2, 9, 0, 0, 0, s.Location()).UTC()
+	require.Equal(t, nineDenver, *s.NextRun)
+	require.Equal(t, nineDenver.Add(6*time.Hour), *s.ComputeNextRun(nineDenver))
+}
