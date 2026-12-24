@@ -9447,6 +9447,22 @@ func TestSwarmFollowupRechecksAfterCapacityWait(t *testing.T) {
 			run, err := h.execRepo.GetByID(ctx, delayed.ExecID)
 			require.NoError(t, err)
 			require.Equal(t, models.ExecQueued, run.Status)
+
+			// A waiting follow-up cannot make progress after its dependency fails.
+			require.NoError(t, h.taskRepo.UpdateStatus(ctx, dependency.ID, models.StatusFailed))
+			require.NoError(t, h.swarmSvc.OnChildCompleted(ctx, dependency.ID))
+			current, err := h.taskRepo.GetByID(ctx, parent.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.StatusFailed, current.Status)
+			if role == models.SwarmRoleMerger {
+				_, err = h.swarmSvc.RerunRole(ctx, parent.ID, models.SwarmRoleReviewer)
+				require.NoError(t, err)
+			} else {
+				require.NoError(t, h.swarmSvc.HandleChildFollowup(ctx, worker.ID, "repair"))
+			}
+			current, err = h.taskRepo.GetByID(ctx, parent.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.StatusRunning, current.Status)
 			finish(dependency)
 			h.workerSvc.ReleaseWorkerSlots(parent.ProjectID, agent.ID)
 			select {
