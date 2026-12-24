@@ -395,14 +395,17 @@ func (m *Manager) prepareDelivery(ctx context.Context, a Action, authorize Polic
 		return fail
 	}
 	// Verify before final authorization so a slow lookup cannot outlive a grant.
-	// In replies and acknowledgements Thread is the original message reference.
-	if o.Provider == "discord" && a.Operation == "send" && a.Thread != "" {
+	if a.discordThreadReply() || (o.Provider == "discord" && a.Operation == "send" && a.Thread != "") {
+		thread, expectedParent := a.Thread, a.Target
+		if a.discordThreadReply() {
+			thread, expectedParent = a.Target, o.AdmissionTarget
+		}
 		resolver, ok := r.(DiscordThreadResolver)
-		if !ok || a.Kind != "channel" || a.Target == "" {
+		if !ok || a.Kind != "channel" || thread == "" || expectedParent == "" {
 			return Result{Blocked: true}
 		}
-		parent, err := resolver.DiscordThreadParent(ctx, a.Thread)
-		if err != nil || parent != a.Target {
+		parent, err := resolver.DiscordThreadParent(ctx, thread)
+		if err != nil || parent != expectedParent {
 			return Result{Blocked: true}
 		}
 	} else if o.Provider == "discord" && a.Kind == "channel" {
