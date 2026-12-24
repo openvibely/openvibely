@@ -37,7 +37,7 @@ func dialLive(t testing.TB, serverURL string) *liveTestClient {
 	t.Cleanup(cancel)
 	conn, _, err := websocket.Dial(ctx, strings.Replace(serverURL, "http", "ws", 1)+"/events/ws", &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {serverURL}}})
 	require.NoError(t, err)
-	conn.SetReadLimit(64 * 1024)
+	conn.SetReadLimit(8 << 20) // Task snapshots include full panel HTML.
 	t.Cleanup(func() { conn.CloseNow() })
 	client := &liveTestClient{conn: conn, ctx: ctx, frames: make(chan liveFrame, 1024)}
 	go func() {
