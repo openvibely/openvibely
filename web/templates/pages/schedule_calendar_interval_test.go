@@ -56,3 +56,32 @@ func TestScheduleHourIntervalDST(t *testing.T) {
 		})
 	}
 }
+
+func TestScheduleCardRunCount(t *testing.T) {
+	zone, err := time.LoadLocation("America/New_York")
+	require.NoError(t, err)
+	first := time.Date(2026, 11, 1, 5, 0, 0, 0, time.UTC).In(zone)
+	start := first.AddDate(0, 0, -1)
+	s := &models.Schedule{RunAt: start, RepeatType: models.RepeatMinutes, RepeatInterval: 5}
+	count := func(at time.Time) int64 {
+		card := TaskOccurrence{Task: persistence.TaskWithSchedule{Schedule: s}, OccurrenceTime: at}
+		return scheduleCardRunCount(card, scheduleCardInterval(card))
+	}
+	require.EqualValues(t, 12, count(start))
+	require.EqualValues(t, 24, count(first))
+	s.RunAt = start.Add(55 * time.Minute)
+	require.EqualValues(t, 1, count(s.RunAt))
+	s.RepeatType = models.RepeatHours
+	s.RepeatInterval = 1
+	require.EqualValues(t, 2, count(first))
+	require.EqualValues(t, 1, count(first.Add(2*time.Hour)))
+	s.OccurrenceMoves = map[int64]int64{first.Add(55 * time.Minute).Unix(): first.Add(130 * time.Minute).Unix()}
+	require.EqualValues(t, 1, count(first))
+	require.EqualValues(t, 2, count(first.Add(130*time.Minute)))
+	s.OccurrenceMoves = nil
+	s.RepeatInterval = 6
+	require.EqualValues(t, 1, count(s.RunAt))
+	s.RepeatType = models.RepeatSeconds
+	s.RepeatInterval = 1
+	require.EqualValues(t, 3600, count(start.Add(time.Hour)))
+}
