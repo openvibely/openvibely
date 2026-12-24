@@ -155,8 +155,17 @@ func TestPageSideChatTaskMentions(t *testing.T) {
 }
 
 func TestTaskMentionPromptEdits(t *testing.T) {
-	h, e, _ := setupTestHandler(t)
+	h, e, _, stores := setupTestHandlerWithStores(t)
 	project := createProject(t, h, "Prompt edits")
+	org := service.NewOrganizationService(stores.Organizations, "secret")
+	h.SetOrganizationService(org)
+	e.Pre(h.AuthMiddleware())
+	token, err := org.Invite(t.Context(), models.BootstrapUserID, "member")
+	require.NoError(t, err)
+	member, err := org.Accept(t.Context(), token, "alice", "long-password-value", "")
+	require.NoError(t, err)
+	alice := models.WithPrincipal(t.Context(), models.Principal{UserID: member.UserID, Username: "alice"})
+	person := "[alice](ov://user/" + member.UserID + ")"
 	target := createTask(t, h, project.ID, "Tab expansion")
 	foreign := createTask(t, h, createProject(t, h, "Other").ID, "Private task")
 	for _, mode := range []string{"form", "property"} {
@@ -184,6 +193,22 @@ func TestTaskMentionPromptEdits(t *testing.T) {
 			}
 			require.Equal(t, http.StatusOK, edit("Review "+taskmention.Link("stale", target.ID)))
 			require.Equal(t, "Review "+taskmention.Link(target.Title, target.ID), stored())
+			require.NoError(t, stores.ProjectAccess.SetMember(t.Context(), models.BootstrapUserID, project.ID, member.UserID, "viewer"))
+			require.Equal(t, http.StatusOK, edit(person+" review "+person))
+			require.Equal(t, person+" review "+person, stored())
+			require.Equal(t, http.StatusOK, edit("Updated "+person))
+			alerts, err := stores.Alerts.ListByProject(alice, project.ID, 50)
+			require.NoError(t, err)
+			var mentions int
+			for _, alert := range alerts {
+				if alert.TaskID != nil && *alert.TaskID == task.ID && alert.Source == "task_mention" {
+					mentions++
+				}
+			}
+			require.Equal(t, 1, mentions)
+			require.NoError(t, stores.ProjectAccess.SetMember(t.Context(), models.BootstrapUserID, project.ID, member.UserID, ""))
+			require.Equal(t, http.StatusBadRequest, edit("Rejected "+person))
+			require.Equal(t, "Updated "+person, stored())
 		})
 	}
 }
