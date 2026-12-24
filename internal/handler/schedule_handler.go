@@ -364,6 +364,7 @@ func (h *Handler) UpdateSchedule(c echo.Context) error {
 
 	result, err := actModifySchedule(h, c.Request().Context(), service.ModifyAbsoluteScheduleRequest{
 		CadenceOnly:            cadenceOnly,
+		TimezoneOnly:           formValues.timezone != schedule.Timezone && submitted == original && formValues.repeatType == schedule.RepeatType && formValues.repeatInterval == schedule.RepeatInterval,
 		ProjectID:              h.mutationProjectID(c),
 		ScheduleID:             schedule.ID,
 		Timezone:               formValues.timezone,
