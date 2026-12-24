@@ -17,7 +17,7 @@ func TestSwarmModelResolutionQueriesExcludeCredentials(t *testing.T) {
 	model := models.LLMConfig{Name: "Swarm projection", Provider: models.ProviderTest, Model: "test", IsDefault: true}
 	require.NoError(t, stores.LLMConfigs.Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), &model))
 	project := models.Project{Name: "Swarm projection", DefaultAgentConfigID: &model.ID}
-	require.NoError(t, stores.Projects.Create(ctx, &project))
+	require.NoError(t, stores.Projects.Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), &project))
 	counter.Reset()
 	counter.SetEnabled(true)
 	id, err := stores.Projects.GetDefaultAgentConfigID(ctx, project.ID)

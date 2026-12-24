@@ -111,7 +111,7 @@ func TestIOCounterMeasuresBackendRequestsWithinStoreCalls(t *testing.T) {
 
 func TestSkillEventFixturePreservesIdentityAndFilters(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	project := models.Project{Name: "Other skill event project"}
 	if err := env.Projects.Create(ctx, &project); err != nil {
 		t.Fatal(err)
@@ -223,7 +223,7 @@ func TestRecoveryFixturesShareBackendAndRestoreIntegrity(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			env := teststores.New(t, options...)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			project := models.Project{Name: "Legacy model reference"}
 			require.NoError(t, env.Projects.Create(ctx, &project))
 			require.NoError(t, env.Fixtures.SetStaleProjectDefaultModel(ctx, project.ID, "missing-model"))
@@ -335,7 +335,7 @@ func TestProjectDeletionFaultRollsBackAndCanBeRemoved(t *testing.T) {
 				options = append(options, teststores.WithProductionTopology())
 			}
 			env := teststores.New(t, options...)
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			project := &models.Project{Name: "Deletion rollback"}
 			require.NoError(t, env.Projects.Create(ctx, project))
 			task := &models.Task{ProjectID: project.ID, Title: "Retained task", Category: models.CategoryBacklog, Status: models.StatusPending}
@@ -572,7 +572,7 @@ func TestUnreadableProjectDetailsPreserveSelectorIdentity(t *testing.T) {
 				opts = append(opts, teststores.WithProductionTopology())
 			}
 			env := teststores.New(t, opts...)
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			project := models.Project{Name: "Selector survives damaged details"}
 			require.NoError(t, env.Projects.Create(ctx, &project))
 			before, err := env.Projects.ListSelectorOptions(ctx)
@@ -760,7 +760,7 @@ func TestProjectAutomationStateIncludesUnpublishedAndChatResources(t *testing.T)
 				opts = append(opts, teststores.WithProductionTopology())
 			}
 			env := teststores.New(t, opts...)
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			project := models.Project{Name: "state scope"}
 			require.NoError(t, env.Projects.Create(ctx, &project))
 			empty, err := env.Fixtures.ProjectAutomationState(ctx, project.ID)
@@ -797,7 +797,7 @@ func TestAutomationFixtureOriginAndLifecycleScopes(t *testing.T) {
 				opts = append(opts, teststores.WithProductionTopology())
 			}
 			env := teststores.New(t, opts...)
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			project := models.Project{Name: "Other scope"}
 			require.NoError(t, env.Projects.Create(ctx, &project))
 			for _, pid := range []string{"default", project.ID} {
@@ -840,7 +840,7 @@ func TestTaskDiscoveryWorkloadPreservesPayloadAndOrdering(t *testing.T) {
 				opts = append(opts, teststores.WithProductionTopology())
 			}
 			env := teststores.New(t, opts...)
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			other := models.Project{Name: "Other discovery project"}
 			require.NoError(t, env.Projects.Create(ctx, &other))
 			for _, projectID := range []string{"default", other.ID} {

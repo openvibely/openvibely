@@ -45,7 +45,7 @@ func newAutomationConstraintFixture(t *testing.T, adapterKey string) automationC
 func automationConstraintProject(t *testing.T, repo persistence.ProjectStore, name string) models.Project {
 	t.Helper()
 	p := models.Project{Name: name}
-	require.NoError(t, repo.Create(t.Context(), &p))
+	require.NoError(t, repo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), &p))
 	return p
 }
 func automationConstraintTaskAndSchedule(t *testing.T, tasks persistence.TaskStore, schedules persistence.ScheduleStore, projectID, title string) (models.Task, models.Schedule) {

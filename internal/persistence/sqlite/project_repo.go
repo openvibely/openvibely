@@ -259,6 +259,9 @@ func (r *ProjectRepo) GetDefaultAgentConfigID(ctx context.Context, id string) (*
 }
 
 func (r *ProjectRepo) Create(ctx context.Context, p *models.Project) error {
+	if !hasOrganizationScope(ctx) {
+		return persistence.ErrOrgDenied
+	}
 	if p.SkillMemoryPermissions == nil {
 		permissions := models.NewProjectPermissions()
 		p.SkillMemoryPermissions = &permissions
@@ -270,7 +273,19 @@ func (r *ProjectRepo) Create(ctx context.Context, p *models.Project) error {
 		if err := requireOwnedModel(ctx, tx, p.DefaultAgentConfigID); err != nil {
 			return err
 		}
-		if principal, ok := models.PrincipalFromContext(ctx); ok && p.MaxWorkers != nil {
+		principal, identified := models.PrincipalFromContext(ctx)
+		orgID, ownerID := activeOrg(ctx), principal.UserID
+		if !identified {
+			// Maintenance has no individual creator. Choose a stable, active organization owner.
+			err := tx.QueryRowContext(ctx, `SELECT m.user_id FROM org_memberships m JOIN users u ON u.id=m.user_id
+ WHERE m.org_id=? AND m.role='owner' AND u.disabled=0 ORDER BY m.user_id LIMIT 1`, orgID).Scan(&ownerID)
+			if err == sql.ErrNoRows {
+				return persistence.ErrOrgDenied
+			}
+			if err != nil {
+				return err
+			}
+		} else if p.MaxWorkers != nil {
 			if err := requireProjectWorkerAdmin(ctx, tx, principal.UserID); err != nil {
 				return err
 			}
@@ -284,18 +299,16 @@ func (r *ProjectRepo) Create(ctx context.Context, p *models.Project) error {
 		if err != nil {
 			return err
 		}
-		if principal, ok := models.PrincipalFromContext(ctx); ok {
-			result, err := tx.ExecContext(ctx, `UPDATE project_organizations SET owner_user_id=?,org_id=? WHERE project_id=? AND EXISTS (SELECT 1 FROM org_memberships m JOIN users u ON u.id=m.user_id WHERE m.user_id=? AND m.org_id=? AND u.disabled=0)`, principal.UserID, principal.OrgID, p.ID, principal.UserID, principal.OrgID)
-			if err != nil {
-				return err
-			}
-			count, err := result.RowsAffected()
-			if err != nil {
-				return err
-			}
-			if count != 1 {
-				return persistence.ErrOrgDenied
-			}
+		result, err := tx.ExecContext(ctx, `UPDATE project_organizations SET owner_user_id=?,org_id=? WHERE project_id=? AND EXISTS (SELECT 1 FROM org_memberships m JOIN users u ON u.id=m.user_id WHERE m.user_id=? AND m.org_id=? AND u.disabled=0)`, ownerID, orgID, p.ID, ownerID, orgID)
+		if err != nil {
+			return err
+		}
+		count, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if count != 1 {
+			return persistence.ErrOrgDenied
 		}
 		return nil
 	})

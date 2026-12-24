@@ -554,7 +554,7 @@ func TestSuccessfulAutomationOperationsRestoreBusyTimeoutBeforePoolRelease(t *te
 			t.Fatal(err)
 		}
 		project := &models.Project{Name: "Bounded returning write"}
-		if err := NewProjectRepo(db).Create(ctx, project); err != nil {
+		if err := NewProjectRepo(db).Create(defaultProjectFixtureContext(ctx), project); err != nil {
 			t.Fatal(err)
 		}
 		assertEveryPooledConnectionBusyTimeout(t, db, 5000)

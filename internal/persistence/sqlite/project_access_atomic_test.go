@@ -14,7 +14,7 @@ func TestProjectAccessAuditFailureRollsBackPolicyAndMembership(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	ctx := persistence.WithServerMaintenance(context.Background())
 	project := &models.Project{Name: "Audit rollback"}
-	require.NoError(t, NewProjectRepo(db).Create(ctx, project))
+	require.NoError(t, NewProjectRepo(db).Create(defaultProjectFixtureContext(ctx), project))
 	repo := NewProjectAccessRepo(db)
 	before, err := repo.Get(ctx, project.ID)
 	require.NoError(t, err)

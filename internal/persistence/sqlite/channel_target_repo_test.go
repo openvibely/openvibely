@@ -21,7 +21,7 @@ func TestChannelTargetRepo_ReplaceProjectTargetsDeletesRemovedRowsBeforeInsert(t
 	ctx := persistence.WithServerMaintenance(context.Background())
 	projectRepo := NewProjectRepo(db)
 	project := &models.Project{Name: "Replace Targets Project"}
-	require.NoError(t, projectRepo.Create(ctx, project))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), project))
 	repo := NewChannelTargetRepo(db)
 
 	first := models.ChannelTarget{ID: "target-keep", ProjectID: project.ID, Platform: "email", Name: "keep", TargetID: "keep@example.com"}
@@ -46,7 +46,7 @@ func TestChannelTargetRepo_UpsertAndReplaceShareNormalizationAndHomeClearing(t *
 	ctx := persistence.WithServerMaintenance(context.Background())
 	projectRepo := NewProjectRepo(db)
 	project := &models.Project{Name: "Shared Persistence Project"}
-	require.NoError(t, projectRepo.Create(ctx, project))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), project))
 	repo := NewChannelTargetRepo(db)
 
 	require.NoError(t, repo.Upsert(ctx, models.ChannelTarget{ID: "upsert-home", ProjectID: project.ID, Platform: " Email ", Name: " Team ", TargetID: "Team@Example.com", Home: true, DefaultSubject: " Subject "}))
@@ -99,7 +99,7 @@ func TestChannelTargetRepo_CRUDAndAudit(t *testing.T) {
 	ctx := persistence.WithServerMaintenance(context.Background())
 	projectRepo := NewProjectRepo(db)
 	project := &models.Project{Name: "Targets Project"}
-	require.NoError(t, projectRepo.Create(ctx, project))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), project))
 	repo := NewChannelTargetRepo(db)
 
 	require.NoError(t, repo.Upsert(ctx, models.ChannelTarget{ID: "target-1", ProjectID: project.ID, Platform: "Slack", Name: "Ops", TargetID: "C123", ThreadID: "169.1", Home: true}))
@@ -132,8 +132,8 @@ func TestChannelTargetRepo_SummarizeByProjectMatchesMaterializedSummary(t *testi
 	projectRepo := NewProjectRepo(db)
 	project := &models.Project{Name: "Summary Targets Project"}
 	otherProject := &models.Project{Name: "Other Summary Targets Project"}
-	require.NoError(t, projectRepo.Create(ctx, project))
-	require.NoError(t, projectRepo.Create(ctx, otherProject))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), project))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), otherProject))
 	repo := NewChannelTargetRepo(db)
 
 	fixtures := []models.ChannelTarget{
@@ -203,7 +203,7 @@ func TestChannelTargetRepoLookupQueriesUseDedicatedIndexes(t *testing.T) {
 	ctx := persistence.WithServerMaintenance(context.Background())
 	projectRepo := NewProjectRepo(db)
 	project := &models.Project{Name: "Target Lookup Index Project"}
-	require.NoError(t, projectRepo.Create(ctx, project))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), project))
 	repo := NewChannelTargetRepo(db)
 
 	seedChannelTargetLookupFixture(t, db, project.ID)
@@ -262,7 +262,7 @@ func TestChannelTargetRepo_ListByProjectPageOrderingAndPlan(t *testing.T) {
 	ctx := persistence.WithServerMaintenance(context.Background())
 	projectRepo := NewProjectRepo(db)
 	project := &models.Project{Name: "Target List Page Project"}
-	require.NoError(t, projectRepo.Create(ctx, project))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), project))
 	repo := NewChannelTargetRepo(db)
 
 	fixtures := []models.ChannelTarget{
@@ -556,8 +556,8 @@ func TestChannelTargetRepo_DeleteForProjectAndDeleteProjectExcept(t *testing.T) 
 	projectRepo := NewProjectRepo(db)
 	projectA := &models.Project{Name: "Channel Delete Project A"}
 	projectB := &models.Project{Name: "Channel Delete Project B"}
-	require.NoError(t, projectRepo.Create(ctx, projectA))
-	require.NoError(t, projectRepo.Create(ctx, projectB))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), projectA))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), projectB))
 	repo := NewChannelTargetRepo(db)
 	targets := []models.ChannelTarget{
 		{ID: "delete-a", ProjectID: projectA.ID, Platform: "email", TargetID: "delete@example.com"},

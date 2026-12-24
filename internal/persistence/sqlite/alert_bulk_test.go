@@ -24,7 +24,7 @@ func TestAlertRepo_BulkSelection(t *testing.T) {
 				reader := models.WithPrincipal(ctx, models.Principal{UserID: "reader"})
 				createProject := func(name, role string) string {
 					p := &models.Project{Name: name}
-					require.NoError(t, projects.Create(ctx, p))
+					require.NoError(t, projects.Create(defaultProjectFixtureContext(ctx), p))
 					policy, err := access.Get(ctx, p.ID)
 					require.NoError(t, err)
 					policy.Visibility = "private"

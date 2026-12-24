@@ -783,7 +783,7 @@ func TestProjectCreate_WithDefaultSettings(t *testing.T) {
 	t.Setenv("OPENVIBELY_ENABLE_LOCAL_REPO_PATH", "true")
 
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 
 	projectRepo := env.Projects
 	llmConfigRepo := env.LLMConfigs
@@ -824,7 +824,7 @@ func TestProjectCreate_WithDefaultSettings(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/projects", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(req.WithContext(ctx), rec)
 
 		if err := h.CreateProject(c); err != nil {
 			t.Fatalf("CreateProject failed: %v", err)
@@ -869,7 +869,7 @@ func TestProjectCreate_WithDefaultSettings(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/projects", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(req.WithContext(ctx), rec)
 
 		if err := h.CreateProject(c); err != nil {
 			t.Fatalf("CreateProject failed: %v", err)
@@ -909,7 +909,7 @@ func TestProjectCreate_WithDefaultSettings(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/projects", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(req.WithContext(ctx), rec)
 
 		if err := h.CreateProject(c); err != nil {
 			t.Fatalf("CreateProject failed: %v", err)
@@ -957,7 +957,7 @@ func TestProjectCreate_WithDefaultSettings(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPut, "/projects/"+projectToUpdate.ID, strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(req.WithContext(ctx), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(projectToUpdate.ID)
 
@@ -987,7 +987,7 @@ func TestProjectCreate_WithDefaultSettings(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/projects", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(req.WithContext(ctx), rec)
 
 		if err := h.CreateProject(c); err != nil {
 			t.Fatalf("CreateProject failed: %v", err)
@@ -1023,7 +1023,8 @@ func TestProjectCreate_WithSettings(t *testing.T) {
 	t.Setenv("OPENVIBELY_ENABLE_LOCAL_REPO_PATH", "true")
 
 	env := teststores.New(t)
-	ctx := context.Background()
+	require.NoError(t, env.Organizations.InitializeServerAdmin(t.Context(), true))
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, IsServerAdmin: true})
 
 	projectRepo := env.Projects
 	llmConfigRepo := env.LLMConfigs
@@ -1075,7 +1076,7 @@ func TestProjectCreate_WithSettings(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/projects", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(req.WithContext(ctx), rec)
 
 	if err := h.CreateProject(c); err != nil {
 		t.Fatalf("CreateProject failed: %v", err)

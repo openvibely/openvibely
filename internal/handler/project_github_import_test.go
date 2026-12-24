@@ -44,7 +44,7 @@ func TestCreateProject_GitHubImportSuccess(t *testing.T) {
 		t.Fatalf("expected status 303, got %d (%s)", rec.Code, rec.Body.String())
 	}
 
-	projects, err := h.projectSvc.List(context.Background())
+	projects, err := h.projectSvc.List(targetOwnerContext(t))
 	if err != nil {
 		t.Fatalf("listing projects: %v", err)
 	}
@@ -300,7 +300,7 @@ func TestCreateProject_GitHubImportCloneFailureHTMXShowsToast(t *testing.T) {
 		t.Fatalf("expected PAT setup link text %q in HX-Trigger, got %q", githubPATSetupLinkText, hxTrigger)
 	}
 
-	projects, err := h.projectSvc.List(context.Background())
+	projects, err := h.projectSvc.List(targetOwnerContext(t))
 	if err != nil {
 		t.Fatalf("listing projects: %v", err)
 	}

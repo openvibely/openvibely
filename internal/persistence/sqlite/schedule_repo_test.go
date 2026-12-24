@@ -710,7 +710,7 @@ func TestScheduleRepo_ListSchedulesForDiscovery(t *testing.T) {
 	ctx := persistence.WithServerMaintenance(context.Background())
 
 	project2 := &models.Project{Name: "Schedule Discovery Project 2"}
-	if err := projectRepo.Create(ctx, project2); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(ctx), project2); err != nil {
 		t.Fatalf("Create project2: %v", err)
 	}
 

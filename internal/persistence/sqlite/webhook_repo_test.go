@@ -14,7 +14,7 @@ import (
 func createWebhookTestProject(t *testing.T, projectRepo *ProjectRepo) *models.Project {
 	t.Helper()
 	p := &models.Project{Name: "webhook-test-project"}
-	if err := projectRepo.Create(context.Background(), p); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(context.Background()), p); err != nil {
 		t.Fatalf("creating test project: %v", err)
 	}
 	return p

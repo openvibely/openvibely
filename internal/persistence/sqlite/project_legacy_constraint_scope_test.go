@@ -16,7 +16,7 @@ func TestProjectDeletionRollsBackWithBrokenLegacyForeignKey(t *testing.T) {
 	projects := sqlite.NewProjectRepo(db)
 	tasks := sqlite.NewTaskRepo(db, nil)
 	project := &models.Project{Name: "Legacy FK"}
-	if err := projects.Create(ctx, project); err != nil {
+	if err := projects.Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), project); err != nil {
 		t.Fatal(err)
 	}
 	task := &models.Task{ProjectID: project.ID, Title: "Retained", Category: models.CategoryBacklog, Status: models.StatusPending}

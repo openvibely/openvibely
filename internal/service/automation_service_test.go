@@ -114,7 +114,7 @@ func TestResolveAutomationProjectGitHubRepository_AppliesGlobalEndpoint(t *testi
 func automationTestProject(t *testing.T, repo persistence.ProjectStore, name string) models.Project {
 	t.Helper()
 	project := models.Project{Name: name}
-	require.NoError(t, repo.Create(context.Background(), &project))
+	require.NoError(t, repo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), &project))
 	return project
 }
 

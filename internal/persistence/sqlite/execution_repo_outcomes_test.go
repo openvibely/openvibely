@@ -319,7 +319,7 @@ func TestExecutionRepo_SkillOutcomeEvidencePreservesAggregateEligibilityForRetri
 	db := testutil.NewTestDB(t)
 	ctx := persistence.WithServerMaintenance(context.Background())
 	project := &models.Project{Name: "Skill evidence fidelity", RepoPath: "/skill-evidence-fidelity"}
-	if err := NewProjectRepo(db).Create(ctx, project); err != nil {
+	if err := NewProjectRepo(db).Create(defaultProjectFixtureContext(ctx), project); err != nil {
 		t.Fatal(err)
 	}
 	task := &models.Task{ProjectID: project.ID, Title: "Completed then failed", Category: models.CategoryCompleted, Status: models.StatusCompleted, Prompt: "work"}
@@ -826,7 +826,7 @@ func TestExecutionRepo_GetAnalyticsDashboardAllTimeOmitsComparison(t *testing.T)
 	db := testutil.NewTestDB(t)
 	repo := NewExecutionRepo(db)
 	project := &models.Project{Name: "All time", RepoPath: "/all-time"}
-	if err := NewProjectRepo(db).Create(context.Background(), project); err != nil {
+	if err := NewProjectRepo(db).Create(defaultProjectFixtureContext(context.Background()), project); err != nil {
 		t.Fatal(err)
 	}
 	dashboard, err := repo.GetAnalyticsDashboard(context.Background(), persistence.AnalyticsDashboardFilter{ProjectID: project.ID, Compare: true})

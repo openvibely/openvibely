@@ -24,7 +24,7 @@ func BenchmarkListRecentExecutions(b *testing.B) {
 	execRepo := NewExecutionRepo(db)
 
 	project := &models.Project{Name: "bench-project", RepoPath: "/tmp/bench"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(context.Background()), project); err != nil {
 		b.Fatalf("creating project: %v", err)
 	}
 	agent := &models.LLMConfig{Name: "BenchAgent", Provider: models.ProviderAnthropic, Model: "claude-sonnet-4-20250514"}

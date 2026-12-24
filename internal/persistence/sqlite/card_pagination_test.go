@@ -469,8 +469,8 @@ func seedLargeAgentCatalogForPagination(t testing.TB, db *sql.DB, total int) str
 	projectRepo := NewProjectRepo(db)
 	currentProject := &models.Project{Name: "Agent pagination current"}
 	otherProject := &models.Project{Name: "Agent pagination other"}
-	require.NoError(t, projectRepo.Create(ctx, currentProject))
-	require.NoError(t, projectRepo.Create(ctx, otherProject))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), currentProject))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), otherProject))
 
 	tx, err := db.BeginTx(ctx, nil)
 	require.NoError(t, err)

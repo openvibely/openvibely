@@ -20,8 +20,8 @@ func TestXChannelRepositoriesProjectIsolationAndReceiptLease(t *testing.T) {
 	projects := NewProjectRepo(db)
 	p1 := &models.Project{Name: "X One"}
 	p2 := &models.Project{Name: "X Two"}
-	require.NoError(t, projects.Create(ctx, p1))
-	require.NoError(t, projects.Create(ctx, p2))
+	require.NoError(t, projects.Create(defaultProjectFixtureContext(ctx), p1))
+	require.NoError(t, projects.Create(defaultProjectFixtureContext(ctx), p2))
 	auth := NewXAuthRepo(db)
 	u := &models.XAuthorizedUser{ProjectID: p1.ID, XUserID: "123", Username: "alice"}
 	require.NoError(t, auth.Create(ctx, u))
@@ -67,7 +67,7 @@ func TestXReceiptCompleteWithHandoffRollsBackWorkAndKeepsLeaseRetryable(t *testi
 	db := testutil.NewTestDB(t)
 	ctx := context.Background()
 	project := &models.Project{Name: "X Atomic Handoff"}
-	require.NoError(t, NewProjectRepo(db).Create(ctx, project))
+	require.NoError(t, NewProjectRepo(db).Create(defaultProjectFixtureContext(ctx), project))
 	receipts := NewXInboundReceiptRepo(db)
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	claim, err := receipts.Claim(ctx, "tweet-atomic", project.ID, now, time.Minute)
@@ -97,7 +97,7 @@ func TestThreadInputRepoPreservesXReplyMetadataAndPromotesContextAtomically(t *t
 	ctx := persistence.WithServerMaintenance(context.Background())
 	projects := NewProjectRepo(db)
 	p := &models.Project{Name: "X Project"}
-	require.NoError(t, projects.Create(ctx, p))
+	require.NoError(t, projects.Create(defaultProjectFixtureContext(ctx), p))
 	inputs := NewThreadInputRepo(db)
 	input := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: p.ID, InputMode: models.ThreadInputModeQueued, InputStatus: models.ThreadInputPending, Content: "hello", Source: models.TaskOriginX, XAccountID: "bot-account", XConversationID: "conv", XReplyToTweetID: "tweet", XUserID: "123", XUsername: "alice"}
 	require.NoError(t, inputs.CreateQueued(ctx, input))
@@ -126,7 +126,7 @@ func TestXAuthRepoFirstAuthorizedProjectUsesUserKeyedIndexAndOrdering(t *testing
 	nameOrderedProject := &models.Project{Name: "Alpha"}
 	otherProject := &models.Project{Name: "Bravo"}
 	for _, project := range []*models.Project{defaultProject, nameOrderedProject, otherProject} {
-		require.NoError(t, projects.Create(ctx, project))
+		require.NoError(t, projects.Create(defaultProjectFixtureContext(ctx), project))
 	}
 	_, err := db.ExecContext(ctx, `UPDATE projects SET is_default = 1 WHERE id = ?`, defaultProject.ID)
 	require.NoError(t, err)

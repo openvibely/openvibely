@@ -2250,7 +2250,7 @@ func TestTaskRepo_MoveCompletedActiveToCompleted(t *testing.T) {
 	ctx := persistence.WithServerMaintenance(context.Background())
 
 	projectB := &models.Project{Name: "Move completed repo project B"}
-	if err := NewProjectRepo(db).Create(ctx, projectB); err != nil {
+	if err := NewProjectRepo(db).Create(defaultProjectFixtureContext(ctx), projectB); err != nil {
 		t.Fatalf("Create project B: %v", err)
 	}
 
@@ -2475,10 +2475,10 @@ func TestTaskRepo_DeleteAllCompleted(t *testing.T) {
 	// Create test projects
 	project1 := &models.Project{Name: "Test Project 1"}
 	project2 := &models.Project{Name: "Test Project 2"}
-	if err := projectRepo.Create(ctx, project1); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(ctx), project1); err != nil {
 		t.Fatalf("failed to create project1: %v", err)
 	}
-	if err := projectRepo.Create(ctx, project2); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(ctx), project2); err != nil {
 		t.Fatalf("failed to create project2: %v", err)
 	}
 
@@ -2563,10 +2563,10 @@ func TestTaskRepo_DeleteAllBacklog(t *testing.T) {
 	// Create test projects
 	project1 := &models.Project{Name: "Test Project 1"}
 	project2 := &models.Project{Name: "Test Project 2"}
-	if err := projectRepo.Create(ctx, project1); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(ctx), project1); err != nil {
 		t.Fatalf("failed to create project1: %v", err)
 	}
-	if err := projectRepo.Create(ctx, project2); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(ctx), project2); err != nil {
 		t.Fatalf("failed to create project2: %v", err)
 	}
 
@@ -2676,10 +2676,10 @@ func TestTaskRepo_ActivateAllBacklog(t *testing.T) {
 	// Create test projects
 	project1 := &models.Project{Name: "Test Project 1"}
 	project2 := &models.Project{Name: "Test Project 2"}
-	if err := projectRepo.Create(ctx, project1); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(ctx), project1); err != nil {
 		t.Fatalf("failed to create project1: %v", err)
 	}
-	if err := projectRepo.Create(ctx, project2); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(ctx), project2); err != nil {
 		t.Fatalf("failed to create project2: %v", err)
 	}
 
@@ -4423,7 +4423,7 @@ func TestTaskRepo_ListTaskReferencesHandlesMalformedChainConfigAndRunnableSwarmC
 	ctx := persistence.WithServerMaintenance(context.Background())
 
 	foreignProject := &models.Project{Name: "Foreign task reference project", RepoPath: t.TempDir()}
-	if err := projectRepo.Create(ctx, foreignProject); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(ctx), foreignProject); err != nil {
 		t.Fatalf("create foreign project: %v", err)
 	}
 

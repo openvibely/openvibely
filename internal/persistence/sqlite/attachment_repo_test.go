@@ -498,7 +498,7 @@ func TestAttachmentRepo_CleanupOrphanedFiles_RelativeRootSkipsChatAndPreservesTr
 	ctx := persistence.WithServerMaintenance(context.Background())
 
 	project := &models.Project{Name: "Cleanup Project"}
-	if err := projectRepo.Create(ctx, project); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(ctx), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 

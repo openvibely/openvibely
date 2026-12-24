@@ -11,6 +11,10 @@ import (
 	"github.com/openvibely/openvibely/internal/testutil"
 )
 
+func defaultProjectFixtureContext(ctx context.Context) context.Context {
+	return persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID)
+}
+
 func TestProjectRepo_DeleteWithCleanupManifestRollsBackBeforeDeleteFailure(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
@@ -70,7 +74,7 @@ func TestProjectRepo_ListRepoRootsUsesCompactUnorderedProjection(t *testing.T) {
 		RepoPath:    "/repos/compact",
 		RepoURL:     "https://example.test/" + strings.Repeat("u", 2<<10),
 	}
-	if err := repo.Create(ctx, project); err != nil {
+	if err := repo.Create(defaultProjectFixtureContext(ctx), project); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 
@@ -151,7 +155,7 @@ func TestProjectRepo_ListRepoValidationProjectsUsesCompactUnorderedProjection(t 
 		RepoPath:    "/repos/validation",
 		RepoURL:     "https://example.test/" + strings.Repeat("url/", 256),
 	}
-	if err := repo.Create(ctx, project); err != nil {
+	if err := repo.Create(defaultProjectFixtureContext(ctx), project); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 
@@ -233,7 +237,7 @@ func TestProjectRepo_GetIdentityByIDUsesCompactPrimaryKeyProjection(t *testing.T
 		RepoPath:    strings.Repeat("p", 2<<10),
 		RepoURL:     strings.Repeat("u", 2<<10),
 	}
-	if err := repo.Create(ctx, project); err != nil {
+	if err := repo.Create(defaultProjectFixtureContext(ctx), project); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 
@@ -313,7 +317,7 @@ func TestProjectRepo_CreateAndGetByID(t *testing.T) {
 		RepoURL:     "https://github.example.com/acme/widgets",
 	}
 
-	if err := repo.Create(ctx, p); err != nil {
+	if err := repo.Create(defaultProjectFixtureContext(ctx), p); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 	if p.ID == "" {
@@ -501,7 +505,7 @@ func TestProjectRepo_CreatePreservesRepoPath(t *testing.T) {
 		RepoPath:    specifiedPath,
 	}
 
-	if err := repo.Create(ctx, p); err != nil {
+	if err := repo.Create(defaultProjectFixtureContext(ctx), p); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 	if p.ID == "" {
@@ -531,7 +535,7 @@ func TestProjectRepo_MaxWorkers(t *testing.T) {
 	p := &models.Project{
 		Name: "No Limit Project",
 	}
-	if err := repo.Create(ctx, p); err != nil {
+	if err := repo.Create(defaultProjectFixtureContext(ctx), p); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 
@@ -549,7 +553,7 @@ func TestProjectRepo_MaxWorkers(t *testing.T) {
 		Name:       "Limited Project",
 		MaxWorkers: &maxW,
 	}
-	if err := repo.Create(ctx, p2); err != nil {
+	if err := repo.Create(defaultProjectFixtureContext(ctx), p2); err != nil {
 		t.Fatalf("Create limited: %v", err)
 	}
 
@@ -601,8 +605,8 @@ func TestProjectRepo_List_IncludesMaxWorkers(t *testing.T) {
 	p2 := &models.Project{
 		Name: "Unlimited",
 	}
-	repo.Create(ctx, p1)
-	repo.Create(ctx, p2)
+	repo.Create(defaultProjectFixtureContext(ctx), p1)
+	repo.Create(defaultProjectFixtureContext(ctx), p2)
 
 	projects, err := repo.List(ctx)
 	if err != nil {
@@ -641,7 +645,7 @@ func TestProjectRepo_MaxWorkersAllowsHighValuesAndRejectsNegative(t *testing.T) 
 
 	high := 100
 	project := &models.Project{Name: "High Limit", MaxWorkers: &high}
-	if err := repo.Create(ctx, project); err != nil {
+	if err := repo.Create(defaultProjectFixtureContext(ctx), project); err != nil {
 		t.Fatalf("Create high-limit project: %v", err)
 	}
 	got, err := repo.GetByID(ctx, project.ID)
@@ -703,7 +707,7 @@ func TestProjectManagedPermissionsProjection(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewProjectRepo(db)
 	p := &models.Project{Name: "permissions projection", Description: strings.Repeat("unused", 10000)}
-	if err := repo.Create(ctx, p); err != nil {
+	if err := repo.Create(defaultProjectFixtureContext(ctx), p); err != nil {
 		t.Fatal(err)
 	}
 	for _, grants := range []models.SkillMemoryPermissions{models.NewProjectPermissions(), {}, {ReadSkills: true, AllowGlobalSkillWrites: true}} {

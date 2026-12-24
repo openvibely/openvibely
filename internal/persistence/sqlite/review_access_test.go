@@ -12,7 +12,7 @@ func TestReviewScopedMutationAuditRollbackAndRevocation(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	ctx := persistence.WithServerMaintenance(t.Context())
 	project := &models.Project{Name: "Review audit"}
-	require.NoError(t, NewProjectRepo(db).Create(ctx, project))
+	require.NoError(t, NewProjectRepo(db).Create(defaultProjectFixtureContext(ctx), project))
 	task := &models.Task{ProjectID: project.ID, Title: "Review", Prompt: "test", Category: models.CategoryBacklog, Status: models.StatusPending}
 	require.NoError(t, NewTaskRepo(db, nil).Create(ctx, task))
 	repo := NewReviewCommentRepo(db)

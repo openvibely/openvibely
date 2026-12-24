@@ -120,10 +120,10 @@ func TestAutomationRepoExistsUsesProjectScopedIdentityLookup(t *testing.T) {
 	projectRepo := NewProjectRepo(db)
 	project := models.Project{Name: "Automation existence project"}
 	otherProject := models.Project{Name: "Other existence project"}
-	if err := projectRepo.Create(ctx, &project); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(ctx), &project); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
-	if err := projectRepo.Create(ctx, &otherProject); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(ctx), &otherProject); err != nil {
 		t.Fatalf("create other project: %v", err)
 	}
 	automationID := persistence.NewID()

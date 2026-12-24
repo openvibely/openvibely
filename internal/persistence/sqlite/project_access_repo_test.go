@@ -94,7 +94,7 @@ func TestProjectAccessDisabledOwnerAndDeletedProject(t *testing.T) {
 	ctx := context.Background()
 	repo := NewProjectAccessRepo(db)
 	project := &models.Project{Name: "Disabled owner"}
-	require.NoError(t, NewProjectRepo(db).Create(ctx, project))
+	require.NoError(t, NewProjectRepo(db).Create(defaultProjectFixtureContext(ctx), project))
 	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
 	a := &authz.Authorizer{Store: repo}
 	require.NoError(t, a.Require(owner, project.ID, authz.Own))

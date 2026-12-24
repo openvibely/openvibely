@@ -17,7 +17,7 @@ import (
 func createTestProject(t *testing.T, projectRepo *ProjectRepo) models.Project {
 	t.Helper()
 	p := &models.Project{Name: "Test Project"}
-	if err := projectRepo.Create(context.Background(), p); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(context.Background()), p); err != nil {
 		t.Fatalf("creating test project: %v", err)
 	}
 	return *p
@@ -177,7 +177,7 @@ func TestAlertRepo_ProjectIsolationAndActionableLifecycle(t *testing.T) {
 	projectRepo := NewProjectRepo(db)
 	project1 := createTestProject(t, projectRepo)
 	project2 := &models.Project{Name: "Other Project"}
-	if err := projectRepo.Create(persistence.WithServerMaintenance(context.Background()), project2); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(persistence.WithServerMaintenance(context.Background())), project2); err != nil {
 		t.Fatal(err)
 	}
 
@@ -635,7 +635,7 @@ func TestAlertRepo_DeleteAll(t *testing.T) {
 
 	project1 := createTestProject(t, projectRepo)
 	project2 := &models.Project{Name: "Project 2"}
-	if err := projectRepo.Create(persistence.WithServerMaintenance(context.Background()), project2); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(persistence.WithServerMaintenance(context.Background())), project2); err != nil {
 		t.Fatalf("creating project2: %v", err)
 	}
 
@@ -1159,7 +1159,7 @@ func TestAlertRepo_GetByIdempotencyKeyScopesToProject(t *testing.T) {
 	alertRepo := NewAlertRepo(db)
 	projectA := createTestProject(t, projectRepo)
 	projectB := &models.Project{Name: "Other Alert Project"}
-	if err := projectRepo.Create(ctx, projectB); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(ctx), projectB); err != nil {
 		t.Fatal(err)
 	}
 	alert := &models.Alert{ProjectID: projectA.ID, Type: "task_needs_followup", Severity: "warning", Title: "Needs followup", Message: "message", IdempotencyKey: "dedupe-key"}

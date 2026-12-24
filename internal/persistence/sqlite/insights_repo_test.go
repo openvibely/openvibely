@@ -20,7 +20,7 @@ func TestInsightsRepo_CreateAndGet(t *testing.T) {
 	repo := NewInsightsRepo(db)
 
 	project := &models.Project{Name: "Test Insights"}
-	if err := projectRepo.Create(ctx, project); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(ctx), project); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
 
@@ -70,7 +70,7 @@ func TestInsightsRepo_ListByType(t *testing.T) {
 	repo := NewInsightsRepo(db)
 
 	project := &models.Project{Name: "Test List"}
-	if err := projectRepo.Create(ctx, project); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(ctx), project); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
 
@@ -118,7 +118,7 @@ func TestInsightsRepo_UpdateStatusAndDelete(t *testing.T) {
 	repo := NewInsightsRepo(db)
 
 	project := &models.Project{Name: "Test Status"}
-	if err := projectRepo.Create(ctx, project); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(ctx), project); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
 
@@ -165,10 +165,10 @@ func TestInsightsRepo_ProjectScopedMutations(t *testing.T) {
 	repo := NewInsightsRepo(db)
 	projectA := &models.Project{Name: "Project A"}
 	projectB := &models.Project{Name: "Project B"}
-	if err := projectRepo.Create(ctx, projectA); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(ctx), projectA); err != nil {
 		t.Fatalf("create project A: %v", err)
 	}
-	if err := projectRepo.Create(ctx, projectB); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(ctx), projectB); err != nil {
 		t.Fatalf("create project B: %v", err)
 	}
 
@@ -239,7 +239,7 @@ func TestInsightsRepo_ExistingInsight(t *testing.T) {
 	repo := NewInsightsRepo(db)
 
 	project := &models.Project{Name: "Test Dedup"}
-	if err := projectRepo.Create(ctx, project); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(ctx), project); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
 
@@ -281,7 +281,7 @@ func TestInsightsRepo_Reports(t *testing.T) {
 	repo := NewInsightsRepo(db)
 
 	project := &models.Project{Name: "Test Reports"}
-	if err := projectRepo.Create(ctx, project); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(ctx), project); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
 

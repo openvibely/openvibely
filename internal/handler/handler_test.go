@@ -45,7 +45,7 @@ func createProject(t *testing.T, h *Handler, name string) *models.Project {
 func createProjectTB(t testing.TB, h *Handler, name string) *models.Project {
 	t.Helper()
 	p := &models.Project{Name: name}
-	if err := h.projectSvc.Create(context.Background(), p); err != nil {
+	if err := h.projectSvc.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), p); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
 	return p

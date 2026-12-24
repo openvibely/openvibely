@@ -20,7 +20,7 @@ func TestTaskReorderRespectsCurrentProjectAccess(t *testing.T) {
 	tasks := NewTaskRepo(db, nil)
 	create := func(name, visibility, role string) *models.Project {
 		p := &models.Project{Name: name}
-		require.NoError(t, projects.Create(ctx, p))
+		require.NoError(t, projects.Create(defaultProjectFixtureContext(ctx), p))
 		policy, err := access.Get(ctx, p.ID)
 		require.NoError(t, err)
 		policy.Visibility = visibility

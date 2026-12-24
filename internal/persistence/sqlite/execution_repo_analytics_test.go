@@ -662,7 +662,7 @@ func TestExecutionRepo_AnalyticsEmptyResults(t *testing.T) {
 
 	// Create a project with no executions
 	project := &models.Project{Name: "Empty Project", RepoPath: "/empty"}
-	if err := projectRepo.Create(ctx, project); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(ctx), project); err != nil {
 		t.Fatal(err)
 	}
 

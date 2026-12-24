@@ -1985,7 +1985,7 @@ func createThreadInputProject(t *testing.T, ctx context.Context, db *sql.DB) *mo
 	t.Helper()
 	repo := NewProjectRepo(db)
 	project := &models.Project{Name: "Thread Input Project", RepoPath: t.TempDir()}
-	if err := repo.Create(ctx, project); err != nil {
+	if err := repo.Create(defaultProjectFixtureContext(ctx), project); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
 	return project

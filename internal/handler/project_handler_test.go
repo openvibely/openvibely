@@ -169,7 +169,7 @@ func TestCreateProject_LocalPathDisabled(t *testing.T) {
 func TestCreateProject_WhitespaceOnlyName_Rejected(t *testing.T) {
 	tc := NewStoreTestContext(t)
 
-	before, err := tc.handler.projectSvc.List(context.Background())
+	before, err := tc.handler.projectSvc.List(targetOwnerContext(t))
 	if err != nil {
 		t.Fatalf("listing projects failed: %v", err)
 	}
@@ -183,7 +183,7 @@ func TestCreateProject_WhitespaceOnlyName_Rejected(t *testing.T) {
 		t.Fatalf("expected 400 for whitespace-only name, got %d body=%s", rec.Code, rec.Body.String())
 	}
 
-	after, err := tc.handler.projectSvc.List(context.Background())
+	after, err := tc.handler.projectSvc.List(targetOwnerContext(t))
 	if err != nil {
 		t.Fatalf("listing projects failed: %v", err)
 	}
@@ -204,7 +204,7 @@ func TestCreateProject_TrimsSurroundingWhitespaceInName(t *testing.T) {
 		t.Fatalf("expected 303, got %d body=%s", rec.Code, rec.Body.String())
 	}
 
-	projects, err := tc.handler.projectSvc.List(context.Background())
+	projects, err := tc.handler.projectSvc.List(targetOwnerContext(t))
 	if err != nil {
 		t.Fatalf("listing projects failed: %v", err)
 	}
@@ -339,7 +339,7 @@ func TestUpdateProject_InvalidMaxWorkersRejectedWithoutMutation(t *testing.T) {
 
 func TestCreateProject_InvalidMaxWorkersRejectedWithoutCreate(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	before, err := tc.handler.projectSvc.List(context.Background())
+	before, err := tc.handler.projectSvc.List(targetOwnerContext(t))
 	if err != nil {
 		t.Fatalf("listing projects before create failed: %v", err)
 	}
@@ -357,7 +357,7 @@ func TestCreateProject_InvalidMaxWorkersRejectedWithoutCreate(t *testing.T) {
 		t.Fatalf("expected max-workers validation error, got body=%s", rec.Body.String())
 	}
 
-	after, err := tc.handler.projectSvc.List(context.Background())
+	after, err := tc.handler.projectSvc.List(targetOwnerContext(t))
 	if err != nil {
 		t.Fatalf("listing projects after create failed: %v", err)
 	}

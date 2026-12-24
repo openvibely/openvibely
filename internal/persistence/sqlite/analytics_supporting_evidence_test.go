@@ -95,10 +95,10 @@ func TestUsageEvidenceFiltersExactSupportingRecords(t *testing.T) {
 	ctx := persistence.WithServerMaintenance(context.Background())
 	project := &models.Project{Name: "Usage evidence", RepoPath: "/usage-evidence"}
 	otherProject := &models.Project{Name: "Other usage evidence", RepoPath: "/other-usage-evidence"}
-	if err := NewProjectRepo(db).Create(ctx, project); err != nil {
+	if err := NewProjectRepo(db).Create(defaultProjectFixtureContext(ctx), project); err != nil {
 		t.Fatal(err)
 	}
-	if err := NewProjectRepo(db).Create(ctx, otherProject); err != nil {
+	if err := NewProjectRepo(db).Create(defaultProjectFixtureContext(ctx), otherProject); err != nil {
 		t.Fatal(err)
 	}
 	occurred := time.Date(2026, 1, 10, 15, 0, 0, 0, time.UTC)

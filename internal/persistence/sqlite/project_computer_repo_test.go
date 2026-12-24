@@ -14,7 +14,7 @@ func TestComputerReservationSurvivesServiceRestartAndExpires(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	projects := NewProjectRepo(db)
 	p := &models.Project{Name: "Desktop"}
-	if err := projects.Create(t.Context(), p); err != nil {
+	if err := projects.Create(defaultProjectFixtureContext(t.Context()), p); err != nil {
 		t.Fatal(err)
 	}
 	repo := projects.Computers()
@@ -56,7 +56,7 @@ func TestTaskComputerSessionPersistsLoginAndCascades(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	projects := NewProjectRepo(db)
 	project := &models.Project{Name: "Task sessions"}
-	if err := projects.Create(t.Context(), project); err != nil {
+	if err := projects.Create(defaultProjectFixtureContext(t.Context()), project); err != nil {
 		t.Fatal(err)
 	}
 	if err := projects.Computers().Configure(t.Context(), project.ID, "local"); err != nil {

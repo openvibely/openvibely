@@ -166,7 +166,7 @@ func (b *ProjectBuilder) Build() *models.Project {
 	if b.project.Name == "" {
 		b.project.Name = "Test Project"
 	}
-	if err := b.tc.handler.projectSvc.Create(context.Background(), b.project); err != nil {
+	if err := b.tc.handler.projectSvc.Create(persistence.WithMaintenanceOrg(b.tc.t.Context(), models.DefaultOrgID), b.project); err != nil {
 		b.tc.t.Fatalf("create project: %v", err)
 	}
 	return b.project

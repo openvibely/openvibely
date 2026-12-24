@@ -514,6 +514,41 @@ func TestTaskWriteScope(t *testing.T) {
 	require.NoError(t, repo.Delete(org, chat.ID))
 }
 
+func TestProjectCreationScope(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	_, err := db.Exec(`INSERT INTO organizations VALUES('second','Second');
+ INSERT INTO users(id,username) VALUES('owner','owner');
+ INSERT INTO org_memberships VALUES('second','owner','owner'),('second','local-owner','member')`)
+	require.NoError(t, err)
+	repo := NewProjectRepo(db)
+	org := persistence.WithMaintenanceOrg(t.Context(), "second")
+	actor := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "second"})
+	for _, tc := range []struct {
+		ctx   context.Context
+		owner string
+	}{{org, "owner"}, {actor, models.BootstrapUserID}} {
+		project := &models.Project{Name: tc.owner}
+		require.NoError(t, repo.Create(tc.ctx, project))
+		var orgID, owner string
+		require.NoError(t, db.QueryRow(`SELECT org_id,owner_user_id FROM project_organizations WHERE project_id=?`, project.ID).Scan(&orgID, &owner))
+		require.Equal(t, "second", orgID)
+		require.Equal(t, tc.owner, owner)
+	}
+	_, err = db.Exec(`UPDATE users SET disabled=1 WHERE id='owner'; DELETE FROM org_memberships WHERE org_id='second' AND user_id='local-owner'`)
+	require.NoError(t, err)
+	for name, ctx := range map[string]context.Context{
+		"missing": t.Context(), "server": persistence.WithServerMaintenance(t.Context()), "empty": persistence.WithMaintenanceOrg(t.Context(), ""),
+		"no active owner": org, "revoked": actor, "disabled": models.WithPrincipal(t.Context(), models.Principal{UserID: "owner", OrgID: "second"}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.ErrorIs(t, repo.Create(ctx, &models.Project{Name: "denied"}), persistence.ErrOrgDenied)
+		})
+	}
+	var count int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM projects WHERE name='denied'`).Scan(&count))
+	require.Zero(t, count)
+}
+
 func TestProjectMutationScope(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	_, err := db.Exec(`INSERT INTO organizations VALUES('second','Second');

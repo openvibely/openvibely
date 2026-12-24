@@ -117,7 +117,7 @@ func BenchmarkWebhookSettingsListCards200(b *testing.B) {
 	repo := NewWebhookRepo(db)
 	projectRepo := NewProjectRepo(db)
 	project := &models.Project{Name: "webhook-card-bench"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(context.Background()), project); err != nil {
 		b.Fatalf("creating test project: %v", err)
 	}
 	seedWebhookCardFixture(b, db, project.ID, 200)

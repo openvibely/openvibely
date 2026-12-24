@@ -268,7 +268,7 @@ func automationGraphResourceID(t *testing.T, definition *models.AutomationDefini
 func automationGraphTestProject(t *testing.T, db *sql.DB, name string) models.Project {
 	t.Helper()
 	project := models.Project{Name: name}
-	require.NoError(t, NewProjectRepo(db).Create(context.Background(), &project))
+	require.NoError(t, NewProjectRepo(db).Create(defaultProjectFixtureContext(context.Background()), &project))
 	return project
 }
 
