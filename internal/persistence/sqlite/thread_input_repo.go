@@ -177,6 +177,26 @@ func (r *ThreadInputRepo) CreateQueuedInTx(ctx context.Context, tx persistence.T
 }
 
 func (r *ThreadInputRepo) createQueuedWithExecutor(ctx context.Context, exec sqlExecutor, input *models.ThreadInput) error {
+	if input.ApprovedAlertID != "" {
+		// Approving one finding starts another execution. The other findings
+		// still belong to the source task and can queue behind that execution.
+		result, err := exec.ExecContext(ctx, `UPDATE alerts
+			SET decision_state='approved', decided_at=CURRENT_TIMESTAMP, processing_state='completed', updated_at=CURRENT_TIMESTAMP
+			WHERE id=? AND project_id=? AND source_task_id=? AND (? || body)=? AND idempotency_key LIKE 'task-followup:%'
+			AND decision_state='pending' AND publication_json IS NULL AND processing_state='unclaimed'
+			AND `+alertAudience(ctx)+` AND EXISTS (
+				SELECT 1 FROM tasks t JOIN executions e ON e.task_id=t.id
+				WHERE t.id=alerts.source_task_id AND t.project_id=alerts.project_id AND e.id=alerts.execution_id
+				AND t.category NOT IN ('chat','scheduled') AND t.status IN ('queued','running','completed','failed')
+				AND COALESCE(t.merge_status,'') <> 'merged'
+			)`, input.ApprovedAlertID, input.ProjectID, input.TaskID, models.FollowupVerification, input.Content)
+		if err != nil {
+			return err
+		}
+		if n, err := result.RowsAffected(); err != nil || n != 1 {
+			return errors.New("follow-up unavailable or already queued")
+		}
+	}
 	if input.InputMode == "" {
 		input.InputMode = models.ThreadInputModeQueued
 	}

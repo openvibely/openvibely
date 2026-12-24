@@ -374,6 +374,7 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 									<div id="lifecycle_hooks_protected_banner" class="hidden alert alert-warning text-sm">
 										You can turn lifecycle hooks on or off. Other hook settings are managed by the system.
 									</div>
+									<p class="text-sm opacity-70">Task worktree requires Read repository files and a model that supports runtime tools. Grant Read, Glob, Grep, or worktree_diff under Allowed Tools for the access you need.</p>
 									<div id="lifecycle_hooks_list" class="space-y-2"></div>
 									<button type="button" class="btn btn-outline btn-sm" id="lifecycle_hooks_add_btn" onclick="addLifecycleHookRow()">+ Add Hook</button>
 									<p id="lifecycle_hooks_status" class="hidden text-xs mt-2"></p>
@@ -1810,6 +1811,7 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 					const wrap = document.createElement('div');
 				wrap.className = 'border border-base-300 rounded-lg p-3 bg-base-200/30';
 				wrap.dataset.hookIdx = String(idx);
+				const policy = JSON.parse(hook.run_policy_json || '{}') || {};
 				const disabled = lifecycleProtectedAgent ? 'disabled' : '';
 				wrap.innerHTML =
 					'<div class="grid grid-cols-1 md:grid-cols-2 gap-2">' +
@@ -1817,6 +1819,12 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 								'<select class="select select-bordered select-sm" data-hook-field="when" ' + disabled + '>' +
 									lifecycleWhenOptions(hook.when || '') +
 								'</select></label>' +
+						'<label class="form-control"><span class="label-text text-xs">Working directory</span>' +
+							'<select class="select select-bordered select-sm" data-hook-field="working_directory" ' + disabled + '>' +
+							'<option value="project">Project repository</option><option value="worktree">Task worktree (read-only)</option></select></label>' +
+						'<label class="form-control" data-hook-condition><span class="label-text text-xs">Run condition</span>' +
+							'<select class="select select-bordered select-sm" data-hook-field="condition" ' + disabled + '>' +
+							'<option value="always">Always</option><option value="success">Successful execution</option><option value="failure">Failed execution</option><option value="changed">Successful execution with changes</option></select></label>' +
 						'<label class="form-control"><span class="label-text text-xs">Skill key</span>' +
 							'<input type="text" class="input input-bordered input-sm" data-hook-field="skill_key" value="' + escapeHtml(hook.skill_key || '') + '" placeholder="load_project_context" ' + disabled + '/></label>' +
 						'<label class="form-control"><span class="label-text text-xs">Output contract</span>' +
@@ -1831,6 +1839,12 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 					'</div>' +
 					'<label class="form-control mt-2"><span class="label-text text-xs">Prompt override (optional)</span>' +
 						'<textarea class="textarea textarea-bordered textarea-xs" data-hook-field="prompt_override" rows="2" placeholder="" ' + disabled + '>' + escapeHtml(hook.prompt_override || '') + '</textarea></label>';
+				const field = name => wrap.querySelector('[data-hook-field="' + name + '"]');
+				field('working_directory').value = policy.working_directory || 'project';
+				field('condition').value = policy.condition || 'always';
+				const syncCondition = () => wrap.querySelector('[data-hook-condition]').hidden = field('when').value !== 'after_complete';
+				field('when').addEventListener('change', syncCondition);
+				syncCondition();
 				return wrap;
 			}
 
@@ -2002,7 +2016,12 @@ window.renderSkillDependencyDetails?.(document.getElementById('agent_skill_depen
 					const hook = lifecycleHooksState[i] || {};
 					const when = get('when');
 					if (when === 'task_mode') return;
+					const policy = JSON.parse(hook.run_policy_json || '{}') || {};
+					policy.working_directory = get('working_directory');
+					policy.condition = when === 'after_complete' ? get('condition') : 'always';
 					out.push({
+							run_policy_json: lifecycleProtectedAgent ? hook.run_policy_json : JSON.stringify(policy),
+							schedule_json: hook.schedule_json,
 							id: hook.id || '',
 							when: when,
 							skill_key: get('skill_key'),
@@ -2016,12 +2035,14 @@ window.renderSkillDependencyDetails?.(document.getElementById('agent_skill_depen
 
 			function addLifecycleHookRow() {
 				if (lifecycleProtectedAgent) return;
+				lifecycleHooksState = collectLifecycleHooksFromDOM();
 				lifecycleHooksState.push({ when: 'before_run', skill_key: '', blocking: true, enabled: true, output_contract: '' });
 				renderLifecycleHooks();
 			}
 
 			function removeLifecycleHookRow(idx) {
 				if (lifecycleProtectedAgent) return;
+				lifecycleHooksState = collectLifecycleHooksFromDOM();
 				lifecycleHooksState.splice(idx, 1);
 				renderLifecycleHooks();
 			}

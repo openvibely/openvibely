@@ -555,7 +555,8 @@ func alertMetadataJSON(alert models.Alert) string {
 }
 
 func alertSummaryInspectLabel(alert models.AlertSummary) string {
-	if alert.IsPublication {return "publication"}
+	if alert.IsFollowup() {return "follow-up instructions"}
+ if alert.IsPublication {return "publication"}
  if alert.DecisionState == models.AlertDecisionNotRequired {
 		return "alert"
 	}
@@ -580,6 +581,20 @@ templ AlertDetailWithState(alert models.Alert,state CardListState, options model
  }
 	if alert.Publication != nil {
  @publicationReview(alert, *alert.Publication,state, options)
+ } else if alert.IsFollowup() {
+    <div class="space-y-3 text-sm [overflow-wrap:anywhere]" data-alert-detail-loaded>
+        if alert.SourceTaskID != nil {
+            <button type="button" class="btn btn-sm btn-link px-0" data-task-id={ *alert.SourceTaskID } onclick="openAlertTaskDialog(this.dataset.taskId)">View source task</button>
+        }
+        <p class="font-semibold">Follow-up instructions</p>
+        <pre class="whitespace-pre-wrap break-words font-sans" dir="auto">{ alert.FollowupInstructions() }</pre>
+        if alert.DecisionState == models.AlertDecisionPending && alert.SourceTaskID != nil && alert.ExecutionID != nil {
+            <form hx-post={ CardListActionURL("alerts",fmt.Sprintf("/alerts/%s/approve",alert.ID),state) } hx-target="#alerts-content" hx-select="#alerts-content" hx-swap="outerHTML show:none">
+                <input type="hidden" name="followup_revision" value={ alert.IdempotencyKey }/>
+                <button type="submit" class="btn btn-success btn-sm">Approve and queue follow-up</button>
+            </form>
+        }
+    </div>
  } else if alert.ManualResponse() {
     <div class="space-y-3 text-sm [overflow-wrap:anywhere]" data-alert-detail-loaded>
         <p>No exact saved reply destination. Respond manually if appropriate.</p>
@@ -733,6 +748,15 @@ templ alertRow(alert models.AlertSummary, currentProjectID string, state CardLis
 					}
 					if alert.IsPublication {
  <p class="mt-2 text-sm font-medium">Publish to Channel · Inspect publication for review and delivery details</p>
+ } else if alert.IsFollowup() {
+    if alert.DecisionState == models.AlertDecisionPending {
+        <div class="mt-3 flex gap-2 items-center" onclick="event.stopPropagation()">
+        <p class="text-sm">Inspect to approve a follow-up on the source task.</p>
+        <button class="btn btn-error btn-outline btn-sm" hx-post={ CardListActionURL("alerts",fmt.Sprintf("/alerts/%s/reject",alert.ID),state) } hx-target="#alerts-content" hx-select="#alerts-content" hx-swap="outerHTML show:none">Reject</button>
+        </div>
+    } else if alert.DecisionState == models.AlertDecisionApproved {
+        <p class="text-sm">Follow-up queued</p>
+    }
  } else if alert.Source == "project_computer" && alert.DecisionState == models.AlertDecisionPending && alert.TaskID != nil {
  <button class="btn btn-primary btn-sm" data-task-id={ *alert.TaskID } onclick="event.stopPropagation(); openAlertTaskDialog(this.dataset.taskId)">Review computer request</button>
  } else if alert.DecisionState == models.AlertDecisionPending {
