@@ -416,18 +416,9 @@ func (r *ThreadInputRepo) notifySteeringWakeups(activeExecutionID string) {
 }
 
 func (r *ThreadInputRepo) createWithExecutor(ctx context.Context, exec sqlExecutor, input *models.ThreadInput) error {
-	if input.RetrySourceExecutionID != "" {
-		var id, project string
-		err := exec.QueryRowContext(ctx, `SELECT connection_id,project_id FROM channel_origins WHERE kind='execution' AND resource_id=?`, input.RetrySourceExecutionID).Scan(&id, &project)
-		if err != nil && err != sql.ErrNoRows {
-			return err
-		}
-		if err == nil {
-			if project != input.ProjectID || input.ConnectionID != "" && input.ConnectionID != id {
-				return persistence.ErrProjectDenied
-			}
-			input.ConnectionID = id
-		}
+	origin, err := followupChannelOrigin(ctx, exec, input, input.ProjectID, input.TaskID)
+	if err != nil {
+		return err
 	}
 	if input.ProjectID == models.AllProjectsID && input.RunExecutionID != "" {
 		var allowed bool
@@ -503,8 +494,8 @@ func (r *ThreadInputRepo) createWithExecutor(ctx context.Context, exec sqlExecut
 	if err := saveInputAuthor(ctx, exec, input); err != nil {
 		return err
 	}
-	if input.RetrySourceExecutionID != "" {
-		if err := copyChannelOrigin(ctx, exec, "execution", input.RetrySourceExecutionID, "input", input.ID); err != nil {
+	if origin.ConnectionID != "" {
+		if err := rememberChannel(ctx, exec, "input", input.ID, origin); err != nil {
 			return err
 		}
 	}

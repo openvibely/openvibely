@@ -47,6 +47,22 @@ func (r *ChannelMessageRouter) workOrigin(ctx context.Context) (channel.Origin, 
 	}
 	return channel.Origin{}, nil
 }
+
+// FollowupContext pins the caller's verified conversation before switching tasks.
+func (r *ChannelMessageRouter) FollowupContext(ctx context.Context, reply ChannelReplyContext) (context.Context, error) {
+	if reply.ConnectionID == "" || strings.HasPrefix(reply.ConnectionID, "legacy:") {
+		return ctx, nil
+	}
+	if r == nil {
+		return ctx, channel.ErrUnavailable
+	}
+	o, err := r.workOrigin(ctx)
+	if err != nil || o.ConnectionID != reply.ConnectionID || reply.Source != "" && o.Provider != reply.Source || o.Conversation == "" {
+		return ctx, channel.ErrUnavailable
+	}
+	return persistence.WithFollowupOrigin(ctx, o), nil
+}
+
 func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, req SendMessageRequest, t resolvedMessageTarget) (res SendMessageResult) {
 	id := t.ConnectionID
 	if req.ConnectionID != "" {
