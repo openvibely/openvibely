@@ -52,7 +52,7 @@ var actInputMutation = defineAction("thread.input.mutate", func(h *Handler, ctx 
 		if a.Content == "" {
 			return inputMutationResult{}, statusErr(http.StatusBadRequest, "Message cannot be empty")
 		}
-		if strings.Contains(a.Content, "](ov://task/") {
+		if strings.Contains(a.Content, "](ov://") {
 			projectID, _, err := inputOwner(h, ctx, a.InputID)
 			if err != nil {
 				return inputMutationResult{}, err
