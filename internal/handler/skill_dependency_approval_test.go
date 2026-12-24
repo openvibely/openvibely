@@ -10,9 +10,11 @@ import (
 	contracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/skilldeps"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/openvibely/openvibely/internal/update"
+	"github.com/stretchr/testify/require"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -80,8 +82,11 @@ func TestInstallationLateAnswerContinuesWithoutFollowupQueue(t *testing.T) {
 	for _, tc := range scenarios {
 		category := tc.category
 		t.Run(fmt.Sprintf("%s/cancelled=%t/%s", category, tc.cancelled, tc.label), func(t *testing.T) {
-			h, e, configs, _ := setupTestHandlerWithStores(t)
-			ctx := context.Background()
+			h, e, configs, stores := setupTestHandlerWithStores(t)
+			h.SetProjectAccessService(service.NewProjectAccessService(stores.ProjectAccess))
+			h.SetOrganizationService(service.NewOrganizationService(stores.Organizations, "test"))
+			h.SetRunIdentityStore(stores.RunIdentities)
+			ctx := targetOwnerContext(t)
 			model := createAgent(t, configs)
 			project := createProject(t, h, "install followup")
 			task := createTask(t, h, project.ID, "install", func(task *models.Task) {
@@ -89,7 +94,8 @@ func TestInstallationLateAnswerContinuesWithoutFollowupQueue(t *testing.T) {
 				task.Status = models.StatusFailed
 				task.AgentID = &model.ID
 			})
-			execution := createExec(t, h, task.ID, model.ID, func(execution *models.Execution) { execution.Status = models.ExecRunning })
+			execution := &models.Execution{TaskID: task.ID, AgentConfigID: model.ID, Status: models.ExecRunning}
+			require.NoError(t, h.execRepo.Create(ctx, execution))
 			manifest := skilldeps.InstallationRequest{Identity: skilldeps.SkillIdentity{ProjectID: project.ID, Source: "project", Skill: "fixture"}}
 			waitCtx, cancel := context.WithCancel(skilldeps.WithSkillViewArguments(ctx, json.RawMessage(`{"handle":"fixture","file_path":"scripts/help.md"}`)))
 			defer cancel()
@@ -188,7 +194,7 @@ func TestInstallationLateAnswerContinuesWithoutFollowupQueue(t *testing.T) {
 			h.startStreamingResponseOverride = func(params streamingResponseParams) error { h.processStreamingResponse(params); return nil }
 
 			h.SetAuthConfig(auth.Config{Enabled: true, Username: "admin", Password: "secret", SessionSecret: "install-test", SessionTTL: time.Hour})
-			token, err := h.authCfg.SignToken(time.Now())
+			token, err := h.organizationSvc.NewSession(ctx, models.BootstrapUserID, time.Hour)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -199,7 +205,7 @@ func TestInstallationLateAnswerContinuesWithoutFollowupQueue(t *testing.T) {
 				request.Header.Set("X-OpenVibely-UI", "chat-input-answer")
 				request.AddCookie(&http.Cookie{Name: h.authCfg.CookieName, Value: token})
 				response := httptest.NewRecorder()
-				c := e.NewContext(request, response)
+				c := e.NewContext(request.WithContext(ctx), response)
 				c.SetParamNames("id")
 				c.SetParamValues(question.ID)
 				if err = h.ChatInputRequestAnswer(c); err != nil {
@@ -587,7 +593,7 @@ func TestInstallationOldInterruptedQuestionDoesNotFailNewTaskOnRestart(t *testin
 	for _, status := range []models.TaskStatus{models.StatusQueued, models.StatusRunning} {
 		t.Run(string(status), func(t *testing.T) {
 			h, _, configs, _ := setupTestHandlerWithStores(t)
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			model := createAgent(t, configs)
 			project := createProject(t, h, "normal recovery")
 			task := createTask(t, h, project.ID, "new run", func(task *models.Task) { task.Status = status; task.AgentID = &model.ID })
@@ -633,7 +639,7 @@ func TestInstallationOldInterruptedQuestionDoesNotFailNewTaskOnRestart(t *testin
 
 func TestInstallationExpiredQuestionDoesNotRecoverLiveChat(t *testing.T) {
 	h, e, configs, _ := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	model := createAgent(t, configs)
 	project := createProject(t, h, "live chat")
 	task := createTask(t, h, project.ID, "live", func(task *models.Task) {
@@ -662,7 +668,7 @@ func TestInstallationExpiredQuestionDoesNotRecoverLiveChat(t *testing.T) {
 	req.Header.Set("Origin", "http://example.com")
 	req.Header.Set("X-OpenVibely-UI", "chat-input-answer")
 	req.AddCookie(&http.Cookie{Name: h.authCfg.CookieName, Value: token})
-	c := e.NewContext(req, httptest.NewRecorder())
+	c := e.NewContext(req.WithContext(ctx), httptest.NewRecorder())
 	c.SetParamNames("id")
 	c.SetParamValues(question.ID)
 	if err = h.ChatInputRequestAnswer(c); err != nil {
@@ -707,7 +713,8 @@ func TestInstallationCommittedAnswerRecoveredWithoutHTTPDelivery(t *testing.T) {
 	for _, category := range []models.TaskCategory{models.CategoryChat, models.CategoryActive, models.CategoryScheduled} {
 		for _, label := range []string{"Install dependencies", "Not now"} {
 			t.Run(string(category)+"/"+label, func(t *testing.T) {
-				h, _, configs, _ := setupTestHandlerWithStores(t)
+				h, configs, owner := setupQueueRecoveryHandler(t)
+				h.SetAuthMode(auth.AuthModeLocal)
 				ctx := context.Background()
 				model := createAgent(t, configs)
 				project := createProject(t, h, "answer crash")
@@ -716,7 +723,8 @@ func TestInstallationCommittedAnswerRecoveredWithoutHTTPDelivery(t *testing.T) {
 					task.Status = models.StatusRunning
 					task.AgentID = &model.ID
 				})
-				execution := createExec(t, h, task.ID, model.ID, func(ex *models.Execution) { ex.Status = models.ExecRunning })
+				execution := &models.Execution{TaskID: task.ID, AgentConfigID: model.ID, Status: models.ExecRunning}
+				require.NoError(t, h.execRepo.Create(owner, execution))
 				question, err := h.chatInputRequests.create(project.ID, execution.ID, []chatInputRequestQuestion{{ID: "install", Question: "Install?", Options: []chatInputRequestOption{{Label: "Install dependencies"}, {Label: "Not now"}}}}, &persistence.ChatInstallationRequest{Manifest: json.RawMessage(`{"identity":{"skill":"fixture"}}`), ToolArguments: json.RawMessage(`{"handle":"fixture"}`)})
 				if err != nil {
 					t.Fatal(err)
@@ -744,6 +752,10 @@ func TestInstallationCommittedAnswerRecoveredWithoutHTTPDelivery(t *testing.T) {
 				mock := testutil.NewMockLLMCaller()
 				mock.OnCall = func(_ context.Context, call testutil.MockLLMCall) {
 					calls++
+					user, found, err := h.runIdentities.ExecutionUser(ctx, call.ExecID)
+					require.NoError(t, err)
+					require.True(t, found)
+					require.Equal(t, models.BootstrapUserID, user)
 					if call.ExecID == execution.ID {
 						t.Error("restarted old execution")
 					}
@@ -913,7 +925,7 @@ func TestInstallationClaimedContinuationFailsNormallyOnRestart(t *testing.T) {
 		for _, state := range []string{"claimed", "running", "cancelled"} {
 			t.Run(fmt.Sprintf("%s/%s", category, state), func(t *testing.T) {
 				h, _, configs, _ := setupTestHandlerWithStores(t)
-				ctx := context.Background()
+				ctx := targetOwnerContext(t)
 				model := createAgent(t, configs)
 				project := createProject(t, h, "interrupted continuation")
 				task := createTask(t, h, project.ID, "interrupted", func(task *models.Task) {
@@ -1036,7 +1048,7 @@ func TestInstallationRestartRequeuesUndeliveredSteering(t *testing.T) {
 	for _, category := range []models.TaskCategory{models.CategoryChat, models.CategoryActive, models.CategoryScheduled} {
 		t.Run(string(category), func(t *testing.T) {
 			h, _, configs, _ := setupTestHandlerWithStores(t)
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			model := createAgent(t, configs)
 			project := createProject(t, h, "steering recovery")
 			task := createTask(t, h, project.ID, "interrupted continuation", func(task *models.Task) {
@@ -1300,4 +1312,56 @@ func TestSkillInstallationWaitYieldsForUpdate(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestInstallationRecoveryUsesSavedExecutionActor(t *testing.T) {
+	h, _, configs, stores := setupTestHandlerWithStores(t)
+	org := service.NewOrganizationService(stores.Organizations, "install-test")
+	h.SetOrganizationService(org)
+	h.SetProjectAccessService(service.NewProjectAccessService(stores.ProjectAccess))
+	h.SetRunIdentityStore(stores.RunIdentities)
+	h.SetAuthMode(auth.AuthModeLocal)
+	ctx := t.Context()
+	owner := targetOwnerContext(t)
+	invitation, err := org.Invite(owner, models.BootstrapUserID, "member")
+	require.NoError(t, err)
+	member, err := org.Accept(ctx, invitation, "installer", "test-password-long", "")
+	require.NoError(t, err)
+	project := createProject(t, h, "First")
+	model := createAgent(t, configs)
+	task := createTask(t, h, project.ID, "Original")
+	require.NoError(t, h.projectAccessSvc.SetMember(owner, project.ID, member.UserID, "editor"))
+	execution := &models.Execution{TaskID: task.ID, AgentConfigID: model.ID, Status: models.ExecRunning}
+	require.NoError(t, h.execRepo.Create(models.WithPrincipal(ctx, member.Principal), execution))
+	restored, err := h.installationRecoveryContext(ctx, project.ID, execution.ID)
+	require.NoError(t, err)
+	actor, ok := models.PrincipalFromContext(restored)
+	require.True(t, ok)
+	require.Equal(t, member.UserID, actor.UserID)
+	require.NoError(t, h.projectAccessSvc.SetMember(owner, project.ID, member.UserID, "viewer"))
+	for _, caller := range []context.Context{ctx, owner} {
+		_, err = h.installationRecoveryContext(caller, project.ID, execution.ID)
+		require.Error(t, err)
+	}
+	// A missing execution identity must not borrow the caller's session.
+	legacy := createExec(t, h, task.ID, model.ID)
+	_, err = h.installationRecoveryContext(owner, project.ID, legacy.ID)
+	require.Error(t, err)
+	require.NoError(t, stores.Fixtures.SeedOrganizationOwner(ctx, "second", member.UserID))
+	second := models.WithPrincipal(ctx, models.Principal{UserID: member.UserID, OrgID: "second"})
+	other := &models.Project{Name: "Second"}
+	require.NoError(t, stores.Projects.Create(second, other))
+	otherTask := &models.Task{Title: "Other", ProjectID: other.ID, Category: models.CategoryChat, Status: models.StatusRunning}
+	require.NoError(t, stores.Tasks.Create(second, otherTask))
+	otherExec := &models.Execution{TaskID: otherTask.ID, Status: models.ExecRunning}
+	require.NoError(t, stores.Executions.Create(second, otherExec))
+	restored, err = h.installationRecoveryContext(ctx, other.ID, otherExec.ID)
+	require.NoError(t, err)
+	actor, ok = models.PrincipalFromContext(restored)
+	require.True(t, ok)
+	require.Equal(t, "second", actor.OrgID)
+	_, err = h.installationRecoveryContext(owner, other.ID, otherExec.ID)
+	require.Error(t, err)
+	_, err = h.installationRecoveryContext(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), other.ID, otherExec.ID)
+	require.Error(t, err)
 }

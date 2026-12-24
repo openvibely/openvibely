@@ -223,7 +223,7 @@ func (r *ChatInputRequestRepo) claimInstallationAnswer(ctx context.Context, tx s
 		if category == "chat" || category == "page_chat" {
 			execution.Status = models.ExecRunning
 		}
-		if e = createExecutionWithExecutor(ctx, tx, execution); e != nil {
+		if e = createIdentifiedExecution(ctx, tx, execution); e != nil {
 			return e
 		}
 		// Reactivate inactive tasks without invoking task-start or replaying the

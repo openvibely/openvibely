@@ -28,7 +28,7 @@ func setupPageAccess(t *testing.T) (*pluginTestEnv, models.Principal) {
 	env := setupPluginPages(t)
 	// Seed a transcript before installing the authenticated request harness.
 	sendPageTest(t, env, env.inA, "existing conversation")
-	require.NoError(t, env.h.execRepo.Complete(t.Context(), env.starts[0].ExecID, models.ExecCompleted, "answer", "", 0, 0))
+	require.NoError(t, env.h.execRepo.Complete(targetOwnerContext(t), env.starts[0].ExecID, models.ExecCompleted, "answer", "", 0, 0))
 	require.NoError(t, env.h.taskRepo.UpdateStatus(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), env.starts[0].TaskID, models.StatusCompleted))
 	org := service.NewOrganizationService(env.stores.Organizations, "page-access-secret")
 	token, err := org.Invite(t.Context(), models.BootstrapUserID, "member")
@@ -227,7 +227,8 @@ func TestPageViewerReadDoesNotWriteState(t *testing.T) {
 
 func TestPageInstallationRecoveryRechecksProjectAccess(t *testing.T) {
 	env, p := setupPageAccess(t)
-	owner := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID})
+	env.h.SetRunIdentityStore(env.stores.RunIdentities)
+	owner := targetOwnerContext(t)
 	require.NoError(t, env.h.projectAccessSvc.SetMember(owner, env.projA.ID, p.UserID, "editor"))
 	response := pageAccessRequest(t, env, p, "POST", pluginAPI(env.inA.ID, env.projA.ID, "/chat"), "message=install", "application/x-www-form-urlencoded")
 	require.Equal(t, 200, response.Code, response.Body.String())

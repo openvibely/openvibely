@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/openvibely/openvibely/internal/auth"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/pageintegration"
 	"github.com/openvibely/openvibely/internal/pageplugins"
@@ -91,6 +92,10 @@ func TestPageInstallationContinuationRetainsPageAcrossRestart(t *testing.T) {
 	record, err := env.h.chatInputRequestRepo.Resolve(t.Context(), question.ID, env.projA.ID, `[{"question_id":"install","label":"Not now"}]`)
 	require.NoError(t, err)
 	restartPageTest(t, env)
+	env.h.SetProjectAccessService(service.NewProjectAccessService(env.stores.ProjectAccess))
+	env.h.SetOrganizationService(service.NewOrganizationService(env.stores.Organizations, "test"))
+	env.h.SetRunIdentityStore(env.stores.RunIdentities)
+	env.h.SetAuthMode(auth.AuthModeDisabled)
 	require.NoError(t, env.h.startInstallationContinuation(t.Context(), *record))
 	require.Len(t, env.starts, 2)
 	next := env.starts[1]
@@ -106,7 +111,7 @@ func TestPageInstallationContinuationRetainsPageAcrossRestart(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, handled)
 	require.False(t, isError)
-	task, err := env.h.taskRepo.GetByID(t.Context(), next.TaskID)
+	task, err := env.h.taskRepo.GetByID(targetOwnerContext(t), next.TaskID)
 	require.NoError(t, err)
 	require.Equal(t, models.CategoryPageChat, task.Category)
 	require.Equal(t, models.StatusRunning, task.Status)
@@ -116,10 +121,10 @@ func TestPageInstallationContinuationRetainsPageAcrossRestart(t *testing.T) {
 	// A second restart interrupts the claimed installation continuation. Its
 	// hidden conversation must never become an ordinary Backlog task.
 	restartPageTest(t, env)
-	task, err = env.h.taskRepo.GetByID(t.Context(), next.TaskID)
+	task, err = env.h.taskRepo.GetByID(targetOwnerContext(t), next.TaskID)
 	require.NoError(t, err)
 	require.Equal(t, models.CategoryPageChat, task.Category)
-	execution, err := env.h.execRepo.GetByID(t.Context(), next.ExecID)
+	execution, err := env.h.execRepo.GetByID(targetOwnerContext(t), next.ExecID)
 	require.NoError(t, err)
 	require.Equal(t, models.ExecFailed, execution.Status)
 }
