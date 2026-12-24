@@ -83,6 +83,26 @@ func CheckEdits(t *testing.T, open Editor) {
 		})
 	}
 
+	t.Run("early move keeps intervening runs", func(t *testing.T) {
+		ctx := t.Context()
+		repo, project, id, save := open(t, models.Schedule{Timezone: "UTC", RunAt: nine, RepeatType: models.RepeatHours, RepeatInterval: 6, Enabled: true})
+		eight, three := nine.Add(-time.Hour), nine.Add(6*time.Hour)
+		require.NoError(t, repo.UpdateBatchForProject(ctx, project, []string{id}, func(s *models.Schedule) error {
+			return s.MoveOccurrences([]int64{three.Unix()}, func(time.Time) time.Time { return eight }, eight.Add(-time.Hour))
+		}))
+		save("", "UTC", models.RepeatHours, 3)
+		saved, err := repo.GetByID(ctx, id)
+		require.NoError(t, err)
+		require.Equal(t, &eight, saved.NextRun)
+		// The 3 PM run has already been brought forward to 8 AM.
+		for _, want := range []time.Time{nine, nine.Add(3 * time.Hour), nine.Add(9 * time.Hour), nine.Add(12 * time.Hour)} {
+			next, err := repo.AdvanceRecurringIfCurrent(ctx, *saved, *saved.NextRun)
+			require.NoError(t, err)
+			require.Equal(t, &want, next)
+			saved.NextRun = next
+		}
+	})
+
 	t.Run("early execution stays complete", func(t *testing.T) {
 		ctx := t.Context()
 		repo, project, id, save := open(t, models.Schedule{Timezone: "UTC", RunAt: nine, RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true})
