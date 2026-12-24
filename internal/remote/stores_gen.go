@@ -78,6 +78,7 @@ var paramNames = map[string]map[string][]string{
 		"BindHostedOwner":    {"subject", "email"},
 		"Bootstrap":          {"username", "hash"},
 		"ChangeMember":       {"actorID", "userID", "role", "remove"},
+		"ChangePassword":     {"userID", "oldHash", "newHash", "sessionHash"},
 		"ComparePreferences": {"userID", "expected", "values", "guards"},
 		"CreateInvitation":   {"actorID", "id", "tokenHash", "role", "expiresAt"},
 		"CreateSession":      {"tokenHash", "userID", "expiresAt"},
@@ -91,6 +92,7 @@ var paramNames = map[string]map[string][]string{
 		"RevokeSession":      {"hash"},
 		"SessionUser":        {"tokenHash", "now"},
 		"SetPreferences":     {"userID", "values"},
+		"UpdateProfile":      {"userID", "displayName", "photo"},
 		"UserByID":           {"id"},
 		"UserByUsername":     {"name"},
 	},
@@ -977,6 +979,13 @@ func (s *OrganizationStore) ChangeMember(ctx context.Context, a1 string, a2 stri
 	return s.local.ChangeMember(ctx, a1, a2, a3, a4)
 }
 
+func (s *OrganizationStore) ChangePassword(ctx context.Context, a1 string, a2 string, a3 string, a4 string) (r0 error) {
+	if s.r.Remote(ctx, "Organizations", "ChangePassword", []any{a1, a2, a3, a4}, func() []any { r0 = s.local.ChangePassword(ctx, a1, a2, a3, a4); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.ChangePassword(ctx, a1, a2, a3, a4)
+}
+
 func (s *OrganizationStore) ComparePreferences(ctx context.Context, a1 string, a2 map[string]string, a3 map[string]string, a4 map[string]string) (r0 bool, r1 error) {
 	if s.r.Remote(ctx, "Organizations", "ComparePreferences", []any{a1, a2, a3, a4}, func() []any { r0, r1 = s.local.ComparePreferences(ctx, a1, a2, a3, a4); return []any{r0, r1} }, &r0, &r1) {
 		return
@@ -1066,6 +1075,13 @@ func (s *OrganizationStore) SetPreferences(ctx context.Context, a1 string, a2 ma
 		return
 	}
 	return s.local.SetPreferences(ctx, a1, a2)
+}
+
+func (s *OrganizationStore) UpdateProfile(ctx context.Context, a1 string, a2 string, a3 *string) (r0 error) {
+	if s.r.Remote(ctx, "Organizations", "UpdateProfile", []any{a1, a2, a3}, func() []any { r0 = s.local.UpdateProfile(ctx, a1, a2, a3); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.UpdateProfile(ctx, a1, a2, a3)
 }
 
 func (s *OrganizationStore) UserByID(ctx context.Context, a1 string) (r0 *models.OrgUser, r1 error) {

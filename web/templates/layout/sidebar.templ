@@ -3,6 +3,7 @@ package layout
 import (
 	"context"
 	"fmt"
+	"net/url"
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/templates/taskstate"
@@ -1044,7 +1045,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 							var currentPath = new URL(window.openVibelyDisplayedURL ? window.openVibelyDisplayedURL() : location.href).pathname;
 							document.querySelectorAll('[data-nav-base], [data-sidebar-path]').forEach(function(link) {
 								var base = link.getAttribute('data-nav-base') || link.getAttribute('data-sidebar-path');
-                                var active = base === currentPath || (base === '/workers' && currentPath === '/settings/workers') || (link.hasAttribute('data-settings-entry') && /^\/(themes|servers|shortcuts|models|providers|agents|skills|channels|organization|workers|settings\/workers|settings\/computer|settings\/updates|settings\/plugin-pages)(\/|$)/.test(currentPath));
+                                var active = base === currentPath || (base === '/workers' && currentPath === '/settings/workers') || (link.hasAttribute('data-settings-entry') && /^\/(themes|servers|shortcuts|models|providers|agents|skills|channels|organization|settings\/account|workers|settings\/workers|settings\/computer|settings\/updates|settings\/plugin-pages)(\/|$)/.test(currentPath));
 								if (active) link.setAttribute('aria-current', 'page');
 								else link.removeAttribute('aria-current');
 							});
@@ -1390,7 +1391,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 
 			<!-- Footer: user info + settings pinned to bottom of sidebar -->
 		<div class="sidebar-footer border-t border-base-300 p-3 flex items-center justify-between gap-2">
-			<div id="sidebar-auth-user" class="hidden min-w-0 flex-1 flex items-center self-center sidebar-hide-collapsed mr-auto">
+			<div id="sidebar-auth-user" class="hidden min-w-0 flex-1 flex items-center self-center mr-auto">
 				<div class="dropdown dropdown-top w-full">
 					<button
 						id="sidebar-user-menu-trigger"
@@ -1399,15 +1400,22 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 						aria-haspopup="menu"
 						aria-label="Open user menu"
 					>
-						<div class="avatar placeholder">
-							<div class="bg-base-300 text-base-content rounded-full w-6 flex items-center justify-center">
+						<div class="avatar placeholder relative">
+							<div class="account-avatar">
 								<span id="sidebar-auth-avatar" class="text-xs font-semibold leading-none">U</span>
-							</div>
-						</div>
-						<div id="sidebar-auth-name" class="min-w-0 text-xs font-medium truncate leading-none">User</div>
+                            </div>
+                            <span id="sidebar-org-badge" hidden></span>
+                        </div>
+                        <div id="sidebar-auth-name" class="min-w-0 text-xs font-medium truncate leading-none">User</div>
 					</button>
-					<ul id="sidebar-user-menu" tabindex="0" class="ov-menu ov-menu-actions ov-menu-scroll dropdown-content menu w-44 z-[120]" role="menu" aria-label="User menu">
-						<li role="none">
+					<ul id="sidebar-user-menu" popover="manual" tabindex="0" class="ov-menu ov-menu-actions ov-menu-scroll dropdown-content z-[120]" role="menu" aria-label="User menu">
+						<li role="none" class="px-3 py-2 border-b border-base-300">
+                            <div id="account-menu-name" class="font-medium truncate"></div>
+                            <div id="account-menu-organization" class="text-xs opacity-60 break-words"></div>
+                        </li>
+                        <li role="none"><a role="menuitem" href={ templ.SafeURL("/settings/account?project_id="+url.QueryEscape(currentProjectID)) } hx-get={ "/settings/account?project_id="+url.QueryEscape(currentProjectID) } hx-target="#main-content" hx-push-url="true">Personal account</a></li>
+                        <li role="none"><a role="menuitem" href={ templ.SafeURL("/organization?project_id="+url.QueryEscape(currentProjectID)) } hx-get={ "/organization?project_id="+url.QueryEscape(currentProjectID) } hx-target="#main-content" hx-push-url="true">Organization settings</a></li>
+                        <li role="none">
 							<form method="POST" action="/logout" class="w-full" role="none">
 									<button id="sidebar-logout-label" type="submit" class="ov-menu-option w-full" role="menuitem">Logout</button>
 							</form>
@@ -1470,7 +1478,18 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 				min-height: 3.25rem;
 				align-items: center;
 			}
-			.sidebar-user-trigger {
+			#sidebar-user-menu { margin:0;position:fixed;inset:auto auto 56px 8px;width:min(248px,calc(100vw - 24px)); max-height:calc(100dvh - 64px); }
+            #sidebar-logout-label[hidden] {display:none!important}
+            .account-avatar { display:grid;place-items:center;overflow:hidden;border-radius:50%;width:28px;height:28px;background:#d4c4fb;color:#31294a;font-weight:600; }
+            #sidebar-auth-avatar:has(img) {width:100%;height:100%}
+            .account-avatar img { width:100%;height:100%;object-fit:cover; }
+            #sidebar-org-badge { position:absolute;right:-5px;bottom:-3px;min-width:16px;padding:0 2px;line-height:16px;border-radius:5px;font-size:8px;font-weight:700;background:oklch(var(--p));color:oklch(var(--pc));box-shadow:0 0 0 2px var(--shell-chrome,oklch(var(--b1))); }
+            .sidebar-collapsed .sidebar-footer { flex-direction:column-reverse;gap:8px; }
+            .sidebar-collapsed #sidebar-auth-user { flex:none;width:36px;margin:0; }
+            .sidebar-collapsed #sidebar-auth-name {display:none}
+            .sidebar-collapsed #sidebar-user-menu-trigger { justify-content:center;padding:0!important;min-height:36px!important; }
+            .sidebar-collapsed #sidebar-user-menu {position:fixed;left:var(--rail-width,56px);bottom:12px;top:auto;text-align:left;}
+            .sidebar-user-trigger {
 				height: 24px !important;
 				min-height: 24px !important;
 				max-height: 24px !important;
@@ -1500,13 +1519,21 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 
 			<script>
 				(function() {
-					fetch('/auth/me', { credentials: 'same-origin' })						.then(function(resp) {
+					let revision = 0;
+                    window.refreshAccount = function() {
+                        const request = ++revision;
+                        return fetch('/auth/me', { credentials: 'same-origin' })
+                        .then(function(resp) {
 							if (!resp.ok) return null;
 							return resp.json();
 						})
 						.then(function(data) {
-							if (!data || !data.authenticated || !data.username) return;
-							var user = document.getElementById('sidebar-auth-user');
+							if (request !== revision || !data || !data.username || (!data.authenticated && !data.org_name)) return;
+                            const id = document.documentElement.dataset.preferenceUserId;
+                            if (id && data.user_id && data.user_id !== id) return;
+							window.currentAccount = data;
+                            document.dispatchEvent(new Event('accountReady'));
+                            var user = document.getElementById('sidebar-auth-user');
 							var userCollapsed = document.getElementById('sidebar-auth-user-collapsed');
 							var name = document.getElementById('sidebar-auth-name');
 							var avatar = document.getElementById('sidebar-auth-avatar');
@@ -1515,12 +1542,43 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 							if (user) user.classList.remove('hidden');
 							if (userCollapsed) userCollapsed.classList.remove('hidden');
 							if (name) name.textContent = data.display || data.username;
-							var initial = ((data.display || data.username || 'U').trim().charAt(0) || 'U').toUpperCase();
+							var initial = window.accountInitials(data.display || data.username, data.username);
 							if (avatar) avatar.textContent = initial;
 							if (avatarCollapsed) avatarCollapsed.textContent = initial;
-							if (logoutLabel && data.auth_source === 'hosted_sso') logoutLabel.textContent = 'Log out of this workspace';
+							if (logoutLabel) logoutLabel.hidden = !data.authenticated;
+                            const badge = document.getElementById('sidebar-org-badge');
+                            if (badge) {
+                                const display = data.display || data.username;
+                                const label = display === data.username ? display : display + ' (' + data.username + ')';
+                                const org = [data.org_name, data.role].filter(Boolean).join(' · ');
+                                badge.hidden = !data.org_name;
+                                badge.textContent = window.accountInitials(data.org_name || '');
+                                document.getElementById('account-menu-name').textContent = label;
+                                document.getElementById('account-menu-organization').textContent = org;
+                                const button = document.getElementById('sidebar-user-menu-trigger');
+                                button.title = [label,org].filter(Boolean).join(' · ');
+                                button.setAttribute('aria-label','Open user menu, ' + button.title);
+                                window.paintAccountAvatar(avatar,display,data.photo,data.username);
+                            }
+                            if (logoutLabel && data.auth_source === 'hosted_sso') logoutLabel.textContent = 'Log out of this workspace';
 						})
-						.catch(function() {});
+						 .catch(function() {});
+                    };
+                    window.accountInitials = function(value, username) {
+                        if (value === username) return (Array.from(value.trim())[0] || 'U').toUpperCase();
+                        const parts = value.trim().split(/\s+/);
+                        return ((Array.from(parts[0])[0] || 'U') + (parts.length > 1 ? Array.from(parts[parts.length-1])[0] : '')).toUpperCase();
+                    };
+                    window.paintAccountAvatar = function(el,display,photo,username) {
+                        el.textContent = window.accountInitials(display, username);
+                        if (!photo) return;
+                        const image = new Image();
+                        image.alt = '';
+                        image.src = 'data:image/jpeg;base64,' + photo;
+                        el.replaceChildren(image);
+                    };
+                    document.addEventListener('accountChanged',window.refreshAccount);
+                    window.refreshAccount();
 				})();
 
 				(function() {
