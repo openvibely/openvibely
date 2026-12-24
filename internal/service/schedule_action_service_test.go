@@ -941,3 +941,48 @@ func TestScheduleActionFirstRun(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "2027-03-14 03:30", got.In(loc).Format("2006-01-02 15:04"))
 }
+
+func TestScheduleActionModifySpringForward(t *testing.T) {
+	env := teststores.New(t)
+	ctx := context.Background()
+	project := &models.Project{Name: "Spring forward"}
+	require.NoError(t, env.Projects.Create(ctx, project))
+	task := &models.Task{ProjectID: project.ID, Title: "Target", Prompt: "prompt", Category: models.CategoryScheduled, Status: models.StatusPending, Priority: 2}
+	require.NoError(t, env.Tasks.Create(ctx, task))
+	svc := NewScheduleActionService(env.Tasks, env.Schedules)
+	const zone = "America/New_York"
+	loc, err := time.LoadLocation(zone)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, originalZone, newTime, newZone string
+		hour                                 int
+	}{
+		{"time", zone, "02:30", "", 1},
+		{"timezone", "UTC", "", zone, 2},
+		{"both", "UTC", "02:30", zone, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			schedule := &models.Schedule{TaskID: task.ID, Timezone: tc.originalZone, RepeatType: models.RepeatOnce, RepeatInterval: 1, Enabled: true}
+			schedule.RunAt = time.Date(2036, 3, 9, tc.hour, 30, 0, 0, schedule.Location()).UTC()
+			require.NoError(t, env.Schedules.Create(ctx, schedule))
+			_, err := svc.Modify(ctx, project.ID, ModifyScheduleRequest{ScheduleID: schedule.ID, Time: tc.newTime, Timezone: tc.newZone})
+			require.NoError(t, err)
+			stored, err := env.Schedules.GetByID(ctx, schedule.ID)
+			require.NoError(t, err)
+			want := time.Date(2036, 3, 9, 3, 30, 0, 0, loc).UTC()
+			require.Equal(t, want, stored.RunAt)
+			require.NotNil(t, stored.NextRun)
+			require.Equal(t, want, *stored.NextRun)
+		})
+	}
+}
+
+func TestNextScheduleActionWeekdaySpringForward(t *testing.T) {
+	loc, err := time.LoadLocation("America/New_York")
+	require.NoError(t, err)
+	sunday := time.Date(2036, 3, 9, 3, 0, 0, 0, loc)
+	for _, now := range []time.Time{sunday.AddDate(0, 0, -1), sunday} {
+		require.Equal(t, sunday.Add(30*time.Minute), nextScheduleActionWeekday(now, time.Sunday, 2, 30))
+	}
+	require.Equal(t, time.Date(2036, 3, 16, 2, 30, 0, 0, loc), nextScheduleActionWeekday(sunday.Add(time.Hour), time.Sunday, 2, 30))
+}
