@@ -403,13 +403,19 @@ func moveScheduleSkips(ctx context.Context, exec sqlExecutor, project string, be
 		moves[before.NextRun.Unix()] = after.NextRun.Unix()
 	}
 
-	// Remove all source skips before inserting destinations, since a group
-	// can move into a selected neighbour's slot. Blackouts stay in place.
-	var pending []models.ScheduleSkip
+	// Clear both ends before transferring skips. An active run entering a
+	// skipped card's hour must not inherit that card's skip. A grouped drag
+	// can also use the same slot as both a source and a destination.
+	slots := make(map[int64]struct{}, 2*len(moves))
 	for source, dest := range moves {
+		slots[source] = struct{}{}
+		slots[dest] = struct{}{}
+	}
+	var pending []models.ScheduleSkip
+	for slot := range slots {
 		rows, err := exec.QueryContext(ctx, `DELETE FROM schedule_skips
             WHERE project_id=? AND schedule_id=? AND restored=0 AND start_at<=? AND end_at>?
-            RETURNING start_at,end_at`, project, before.ID, source, source)
+            RETURNING start_at,end_at`, project, before.ID, slot, slot)
 		if err != nil {
 			return err
 		}
@@ -424,8 +430,8 @@ func moveScheduleSkips(ctx context.Context, exec sqlExecutor, project string, be
 		// that window skipped, but only suppress the moved run at its target.
 		for _, window := range windows {
 			for _, part := range []models.ScheduleSkip{
-				{ScheduleID: before.ID, StartAt: window.StartAt, EndAt: source},
-				{ScheduleID: before.ID, StartAt: source + 1, EndAt: window.EndAt},
+				{ScheduleID: before.ID, StartAt: window.StartAt, EndAt: slot},
+				{ScheduleID: before.ID, StartAt: slot + 1, EndAt: window.EndAt},
 			} {
 				if part.StartAt >= part.EndAt {
 					continue
@@ -438,7 +444,9 @@ func moveScheduleSkips(ctx context.Context, exec sqlExecutor, project string, be
 				}
 			}
 		}
-		pending = append(pending, models.ScheduleSkip{ScheduleID: before.ID, StartAt: dest, EndAt: dest + 1})
+		if dest, moved := moves[slot]; moved {
+			pending = append(pending, models.ScheduleSkip{ScheduleID: before.ID, StartAt: dest, EndAt: dest + 1})
+		}
 	}
 	for _, skip := range pending {
 		if _, err := changeScheduleSkip(ctx, exec, project, skip, true); err != nil {

@@ -829,3 +829,44 @@ func TestScheduleGroupDragMovesOnlyIndividualSkip(t *testing.T) {
 		{StartAt: second.Unix(), EndAt: second.Unix() + 3600},
 	}, state.Skips)
 }
+
+func TestScheduleDragIntoSkippedHourAndUndo(t *testing.T) {
+	for _, minutes := range []int{90, 20} {
+		interval := time.Duration(minutes) * time.Minute
+		t.Run(interval.String(), func(t *testing.T) {
+			ctx := context.Background()
+			db := testutil.NewTestDB(t)
+			repo := NewScheduleRepo(db)
+			task := createTestTask(t, NewTaskRepo(db, nil))
+			nine := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)
+			now := nine.Add(-time.Hour)
+			end := nine.Add(time.Hour)
+			from := nine.Add(90 * time.Minute)
+			if minutes == 20 {
+				from = end
+			}
+			to := nine.Add(30 * time.Minute)
+			s := models.Schedule{TaskID: task.ID, Timezone: "UTC", RunAt: nine, NextRun: &nine, RepeatType: models.RepeatMinutes, RepeatInterval: minutes, Enabled: true}
+			require.NoError(t, repo.Create(ctx, &s))
+			skip := models.ScheduleSkip{ScheduleID: s.ID, StartAt: nine.Unix(), EndAt: end.Unix()}
+			_, err := repo.ApplyCalendarAction(ctx, task.ProjectID, models.ScheduleCalendarAction{Action: "skip", Skips: []models.ScheduleSkip{skip}}, now)
+			require.NoError(t, err)
+			drag := func(source, target time.Time) {
+				t.Helper()
+				require.NoError(t, repo.UpdateBatchForProject(ctx, task.ProjectID, []string{s.ID}, func(row *models.Schedule) error {
+					return row.MoveOccurrences([]int64{source.Unix()}, func(time.Time) time.Time { return target }, now)
+				}))
+				skipped, _, err := repo.SuppressedOccurrence(ctx, s.ID, target)
+				require.NoError(t, err)
+				require.False(t, skipped, target.String())
+				for at := nine; at.Before(end); at = at.Add(interval) {
+					skipped, _, err = repo.SuppressedOccurrence(ctx, s.ID, at)
+					require.NoError(t, err)
+					require.True(t, skipped, at.String())
+				}
+			}
+			drag(from, to)
+			drag(to, from)
+		})
+	}
+}
