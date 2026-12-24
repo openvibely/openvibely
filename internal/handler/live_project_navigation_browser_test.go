@@ -567,8 +567,16 @@ func liveChatWithPendingEdits(t *testing.T) (string, *TestContext, *models.Execu
 }
 
 func TestLiveWebSocketBrowserChatMessageAuthor(t *testing.T) {
-	for _, enabled := range []bool{true, false} {
-		t.Run(fmt.Sprintf("auth=%t", enabled), func(t *testing.T) {
+	for _, test := range []struct {
+		enabled        bool
+		source, author string
+	}{
+		{true, "web", "alice"},
+		{false, "web", "alice"},
+		{true, "slack", "alice · Slack (Alice S)"},
+	} {
+		enabled := test.enabled
+		t.Run(fmt.Sprintf("%s/auth=%t", test.source, enabled), func(t *testing.T) {
 			chrome, tc, first, _, _ := liveChatWithPendingEdits(t)
 			if enabled {
 				cfg := auth.Config{Enabled: true, Username: "viewer", Password: "password", SessionSecret: "chat-author-test"}.Normalized()
@@ -588,11 +596,11 @@ func TestLiveWebSocketBrowserChatMessageAuthor(t *testing.T) {
 				if err := tc.taskRepo.Create(ctx, task); err != nil {
 					return err
 				}
-				x := &models.Execution{TaskID: task.ID, AgentConfigID: first.AgentConfigID, Status: models.ExecRunning, PromptSent: task.Prompt, AuthorUserID: models.BootstrapUserID, AuthorName: "alice"}
+				x := &models.Execution{TaskID: task.ID, AgentConfigID: first.AgentConfigID, Status: models.ExecRunning, PromptSent: task.Prompt, AuthorUserID: models.BootstrapUserID, AuthorName: test.author}
 				if err := tc.execRepo.Create(ctx, x); err != nil {
 					return err
 				}
-				tc.handler.publishChatEvent(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: task.ProjectID, TaskID: task.ID, ExecID: x.ID, Source: "web", Message: x.PromptSent, AuthorName: x.AuthorName})
+				tc.handler.publishChatEvent(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: task.ProjectID, TaskID: task.ID, ExecID: x.ID, Source: test.source, Message: x.PromptSent, AuthorName: x.AuthorName})
 				return c.NoContent(http.StatusNoContent)
 			})
 			runner := fmt.Sprintf(`<script>window.addEventListener('load',async()=>{
@@ -612,11 +620,11 @@ func TestLiveWebSocketBrowserChatMessageAuthor(t *testing.T) {
   if(bubble?.querySelector('.chat-bubble-inner')?.textContent!=='Teammate message') throw Error('missing live message');
   const label=bubble.querySelector('.chat-message-author');
   if(%t){
-   if(label?.textContent!=='alice' || !label.offsetHeight || getComputedStyle(label).opacity!=='0.75') throw Error('incorrect author or styling: '+bubble.outerHTML);
+   if(label?.textContent!==%q || !label.offsetHeight || getComputedStyle(label).opacity!=='0.75') throw Error('incorrect author or styling: '+bubble.outerHTML);
   }else if(label || bubble.textContent!=='Teammate message') throw Error('unexpected user label: '+bubble.outerHTML);
  }catch(e){result=String(e)}
  await fetch('/browser-result',{method:'POST',body:result});
- });</script>`, enabled)
+ });</script>`, enabled, test.author)
 			runLiveProjectBrowser(t, chrome, tc.echo, "/chat", "default", runner)
 		})
 	}

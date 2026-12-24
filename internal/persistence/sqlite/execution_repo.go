@@ -283,6 +283,8 @@ func createIdentifiedExecution(ctx context.Context, exec sqlExecutor, e *models.
 		}
 		return createExecutionWithExecutor(ctx, exec, e)
 	}
+	// Restored channel permissions belong to the task, not the new message.
+	authorCtx := ctx
 	if _, captured := models.SlackIngressIdentityFromContext(ctx); !captured {
 		saved, _, err := slackTaskContext(ctx, exec, e.TaskID, actor.UserID)
 		if err != nil {
@@ -299,7 +301,7 @@ func createIdentifiedExecution(ctx context.Context, exec sqlExecutor, e *models.
 	if err != nil {
 		return err
 	}
-	if err := createExecutionWithExecutor(ctx, exec, e); err != nil {
+	if err := createExecutionWithExecutor(authorCtx, exec, e); err != nil {
 		return err
 	}
 	if _, err := exec.ExecContext(ctx, `INSERT INTO execution_run_identities(execution_id,user_id) VALUES(?,?)`, e.ID, actor.UserID); err != nil {

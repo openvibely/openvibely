@@ -735,6 +735,7 @@ func (s *TelegramService) handleChatMessageWithDurableHandoff(parentCtx context.
 	start := time.Now()
 	var telegramImageAttachments []models.Attachment
 	durablyHandedOff := false
+	ctx = models.WithChannelSenderName(ctx, models.TaskOriginTelegram, message.From.UserName)
 	runChannelChatIngress(ctx, channelChatIngressOptions{
 		PromoteQueued:   s.queuedTurnPromoter,
 		Platform:        "telegram",

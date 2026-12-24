@@ -329,6 +329,7 @@ var actQueuedTaskSteer = defineAction("thread.input.steer", ownQueuedSteer, func
 		h.broadcaster.Publish(events.TaskEvent{
 			Type:           events.TaskThreadInputSteered,
 			ProjectID:      steering.ProjectID,
+			AuthorName:     h.taskInputAuthor(steering.AuthorName),
 			TaskID:         steering.TaskID,
 			ExecID:         steering.RunExecutionID,
 			Message:        steering.Content,
