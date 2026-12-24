@@ -3588,6 +3588,9 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 				if errors.Is(err, persistence.ErrSwarmMergerRunning) {
 					return threadSendResult{}, echo.NewHTTPError(http.StatusConflict, reviewerMessageConflict)
 				}
+				if errors.Is(err, persistence.ErrSwarmNotReady) {
+					return threadSendResult{}, echo.NewHTTPError(http.StatusConflict, swarmNotReadyMessage(task.SwarmRole))
+				}
 				if admissionErr.Op == taskFollowupAdmissionOpQueueCreate {
 					return threadSendResult{}, echo.NewHTTPError(http.StatusInternalServerError, "failed to queue follow-up")
 				}

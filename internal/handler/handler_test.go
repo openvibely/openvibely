@@ -8876,6 +8876,20 @@ func TestHandler_RerunSwarmRoleConflicts(t *testing.T) {
 		ReviewerPrompt: "Review the worker",
 		MergerPrompt:   "Integrate the worker",
 	}))
+	checkMessageBlocked := func(t *testing.T, role models.SwarmRole, message string) {
+		t.Helper()
+		child, err := h.taskRepo.FindSwarmChildByRole(ctx, parent.ID, role)
+		require.NoError(t, err)
+		form := url.Values{"message": {"check again"}, "agent_id": {agent.ID}}
+		for _, path := range []string{"/api/tasks/" + child.ID + "/swarm/followup", "/tasks/" + child.ID + "/thread"} {
+			response := htmxPost(e, path, form)
+			require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
+			require.Contains(t, response.Body.String(), message)
+		}
+		updated, err := h.taskRepo.FindSwarmChildByRole(ctx, parent.ID, role)
+		require.NoError(t, err)
+		require.Equal(t, child, updated)
+	}
 	for _, tc := range []struct{ role, message string }{
 		{"reviewer", "Cannot start reviewer. Workers still have unfinished or queued work."},
 		{"merger", "Cannot start merger. Workers or the reviewer still have unfinished or queued work."},
@@ -8886,6 +8900,7 @@ func TestHandler_RerunSwarmRoleConflicts(t *testing.T) {
 			e.ServeHTTP(rec, req)
 			require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
 			require.Contains(t, rec.Body.String(), tc.message)
+			checkMessageBlocked(t, models.SwarmRole(tc.role), tc.message)
 		})
 	}
 
@@ -8900,6 +8915,7 @@ func TestHandler_RerunSwarmRoleConflicts(t *testing.T) {
 	exec := &models.Execution{TaskID: reviewer.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: "active reviewer run"}
 	require.NoError(t, h.execRepo.Create(ctx, exec))
 
+	checkMessageBlocked(t, models.SwarmRoleMerger, "Cannot start merger")
 	req := httptest.NewRequest(http.MethodPost, "/api/tasks/"+parent.ID+"/swarm/rerun-reviewer", nil)
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
@@ -8925,12 +8941,7 @@ func TestHandler_RerunSwarmRoleConflicts(t *testing.T) {
 	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
 	require.Contains(t, rec.Body.String(), "Wait for the merger to finish before rerunning the reviewer.")
 
-	form := url.Values{"message": {"review this again"}, "agent_id": {agent.ID}}
-	for _, path := range []string{"/api/tasks/" + reviewer.ID + "/swarm/followup", "/tasks/" + reviewer.ID + "/thread"} {
-		response := htmxPost(e, path, form)
-		require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
-		require.Contains(t, response.Body.String(), "Wait for the merger to finish")
-	}
+	checkMessageBlocked(t, models.SwarmRoleReviewer, "Wait for the merger to finish")
 	err = h.threadInputRepo.CreateQueued(ctx, &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: project.ID, TaskID: reviewer.ID, AgentConfigID: agent.ID, Content: "queued review"})
 	require.ErrorIs(t, err, persistence.ErrSwarmMergerRunning)
 	pending, err := h.threadInputRepo.ListPendingForTask(ctx, reviewer.ID)
