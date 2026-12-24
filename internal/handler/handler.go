@@ -983,6 +983,7 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.PATCH("/tasks/batch-category", h.BatchUpdateTaskCategory)
 
 	// Tasks (task-specific, no project in URL)
+	e.POST("/tasks/:taskId/subscription", h.SetTaskSubscription)
 	e.GET("/tasks/:taskId/executions", h.GetTaskExecutions)
 	e.GET("/tasks/:taskId/detail-status", h.GetTaskDetailStatus)
 	e.GET("/tasks/:taskId/detail-actions", h.GetTaskDetailActions)

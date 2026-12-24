@@ -99,7 +99,7 @@ func (h *Handler) requestSkillInstallation(ctx context.Context, req contracts.Ag
 		h.broadcaster.Publish(events.TaskEvent{Type: events.SkillDependencyApproval, ProjectID: task.ProjectID, TaskID: task.ID, ExecID: req.ExecID, PendingInputID: pending.ID, Status: "pending", Message: "Install missing skill dependencies?"})
 	}
 	if h.alertSvc != nil {
-		_ = h.alertSvc.Create(ctx, &models.Alert{ProjectID: task.ProjectID, TaskID: &task.ID, ExecutionID: &req.ExecID, Title: "Skill needs dependency installation", Message: "Answer the question in the requesting thread.", Type: models.AlertCustom, Source: "skill_dependency_approval", IdempotencyKey: "skill-dependency:" + pending.ID, DecisionState: models.AlertDecisionNotRequired})
+		_ = h.alertSvc.Create(ctx, &models.Alert{ProjectID: task.ProjectID, TaskID: &task.ID, ExecutionID: &req.ExecID, Title: "Skill needs dependency installation", Message: "Answer the question in the requesting thread.", Type: models.AlertCustom, Source: "skill_dependency_approval", IdempotencyKey: "task-question:" + pending.ID, DecisionState: models.AlertDecisionNotRequired})
 	}
 	var draining <-chan struct{}
 	if h.drainManager != nil {

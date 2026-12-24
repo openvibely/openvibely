@@ -172,9 +172,10 @@ func beginImmediateConn(ctx context.Context, db *sql.DB) (*sql.Conn, func(), err
 }
 
 type manualTx struct {
-	conn *sql.Conn
-	ctx  context.Context
-	done bool
+	afterCommit []func()
+	conn        *sql.Conn
+	ctx         context.Context
+	done        bool
 }
 
 func (t *manualTx) ExecContext(ctx context.Context, query string, args ...interface{}) (sql.Result, error) {
@@ -196,6 +197,9 @@ func (t *manualTx) Commit() error {
 	_, err := t.conn.ExecContext(t.ctx, `COMMIT`)
 	if err == nil {
 		t.done = true
+		for _, publish := range t.afterCommit {
+			publish()
+		}
 	}
 	return err
 }

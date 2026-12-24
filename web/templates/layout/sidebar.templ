@@ -776,8 +776,8 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 								}
 
 									// Show toast notifications for task completion events (current project only).
-									// Skip chat tasks — chat responses appear inline in the chat UI.
-									if (eventType === 'task_status_changed' && projectSelector && data.category !== 'chat') {
+									// Project Chat responds inline. Page chats have no follow toggle and always show status toasts.
+									if (eventType === 'task_status_changed' && projectSelector && data.category !== 'chat' && (data.category === 'page_chat' || data.show_task_toast)) {
 										const currentProjectID = projectSelector.value;
 										if (window.openVibelyProjectInScope(data.project_id, currentProjectID)) {
 											const terminalStatuses = ['completed', 'failed', 'cancelled'];
@@ -847,6 +847,13 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                                     if (window.htmx) htmx.trigger('body', 'alertUpdate');
 								},
 								listeners: {
+                                    'mention_toast': function(event) {
+                                        const mention = JSON.parse(event.data);
+                                        window.showToast?.(mention.alert_title, 'Mention', '', {
+                                            toastKey: 'mention:' + mention.alert_id,
+                                            clickURL: '/tasks/' + encodeURIComponent(mention.task_id) + '?project_id=' + encodeURIComponent(mention.project_id)
+                                        });
+                                    },
                                     'alert_count': function(event) { renderAlertBadge(Number(event.data)); },
                                     'agents_changed': function() { window.refreshLiveAgents?.(); },
                                     'plugin_pages_changed': handleLiveEvent,
