@@ -1137,3 +1137,48 @@ func TestScheduleActionServiceSettingsSavePreservesConcurrentDrag(t *testing.T) 
 		})
 	}
 }
+
+func TestScheduleActionModifyRecurringToOnceWithTimezone(t *testing.T) {
+	ctx := context.Background()
+	env := teststores.New(t)
+	project := &models.Project{Name: "Chat conversion"}
+	require.NoError(t, env.Projects.Create(ctx, project))
+	svc := NewScheduleActionService(env.Tasks, env.Schedules)
+	ny, err := time.LoadLocation("America/New_York")
+	require.NoError(t, err)
+	nine := time.Date(2040, 1, 2, 9, 0, 0, 0, ny).UTC()
+	for _, tc := range []struct {
+		name, from, to, clock string
+		next, want            time.Time
+	}{
+		{"preserve local hour", ny.String(), "America/Los_Angeles", "", nine, nine.Add(3 * time.Hour)},
+		{"explicit time on upcoming date", ny.String(), "America/Los_Angeles", "13:15", nine, nine.Add(7*time.Hour + 15*time.Minute)},
+		{"date across midnight", "UTC", "Asia/Tokyo", "", nine.Add(9 * time.Hour), nine},
+		{"past in destination", "UTC", "Asia/Tokyo", "", time.Now().UTC().Truncate(time.Minute).Add(time.Hour), time.Time{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			task := &models.Task{ProjectID: project.ID, Title: tc.name, Prompt: "Review", Category: models.CategoryScheduled, Status: models.StatusPending, Priority: 2}
+			require.NoError(t, env.Tasks.Create(ctx, task))
+			anchor := tc.next.AddDate(0, 0, -7)
+			s := &models.Schedule{TaskID: task.ID, Timezone: tc.from, RunAt: anchor, NextRun: &tc.next, RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true}
+			require.NoError(t, env.Schedules.Create(ctx, s))
+			_, editErr := svc.Modify(ctx, project.ID, ModifyScheduleRequest{ScheduleID: s.ID, Repeat: "once", Timezone: tc.to, Time: tc.clock})
+			saved, err := env.Schedules.GetByID(ctx, s.ID)
+			require.NoError(t, err)
+			require.NotNil(t, saved.NextRun)
+			if tc.want.IsZero() {
+				require.ErrorContains(t, editErr, "Run at must be in the future")
+				require.Equal(t, models.RepeatDaily, saved.RepeatType)
+				require.Equal(t, tc.from, saved.Timezone)
+				require.Equal(t, anchor, saved.RunAt)
+				require.Equal(t, tc.next, *saved.NextRun)
+				return
+			}
+			require.NoError(t, editErr)
+			require.Equal(t, models.RepeatOnce, saved.RepeatType)
+			require.Equal(t, tc.to, saved.Timezone)
+			require.Equal(t, tc.want, saved.RunAt)
+			require.Equal(t, tc.want, *saved.NextRun)
+		})
+	}
+}

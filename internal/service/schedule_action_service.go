@@ -416,9 +416,21 @@ func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, re
 	}
 
 	timezoneChanged := req.Timezone != "" && req.Timezone != schedule.Timezone
+	convertingToOnce := repeatType == models.RepeatOnce && original.RepeatType != models.RepeatOnce
+	if convertingToOnce && req.Time == "" {
+		if original.NextRun == nil {
+			return result, actionError(ScheduleActionTimeError, "", fmt.Errorf("recurring schedule has no upcoming run; supply a time when converting to once"))
+		}
+		schedule.RunAt = *original.NextRun
+	}
 	startChanged := req.Time != "" || timezoneChanged || weekdayChanged
 	if startChanged {
 		oldLocal := schedule.WallAnchor()
+		// Convert the upcoming occurrence in its original zone. The series
+		// anchor can be historical, and the new zone may be on another date.
+		if convertingToOnce && original.NextRun != nil {
+			oldLocal = original.NextRun.In(original.Location())
+		}
 		if timezoneChanged {
 			if _, err := models.ScheduleLocation(req.Timezone); err != nil {
 				return result, actionError(ScheduleActionTimeError, req.Timezone, err)
@@ -435,6 +447,8 @@ func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, re
 			target, _ := scheduleActionWeekday(req.Days[0]) // validated above
 			schedule.RunAt = nextScheduleActionWeekday(time.Now().In(loc), target, hour, minute).UTC()
 			changes = append(changes, "days→"+req.Days[0])
+		} else if convertingToOnce && req.Time == "" {
+			schedule.RunAt = models.ResolveScheduleWallTime(oldLocal, loc).UTC()
 		} else {
 			wall := time.Date(oldLocal.Year(), oldLocal.Month(), oldLocal.Day(), hour, minute, 0, 0, time.UTC)
 			schedule.RunAt = models.ResolveScheduleWallTime(wall, loc).UTC()
@@ -446,16 +460,7 @@ func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, re
 		timeChanged = true
 	}
 	if req.Repeat != "" {
-		previousRepeatType := schedule.RepeatType
 		schedule.RepeatType = repeatType
-		if repeatType == models.RepeatOnce && previousRepeatType != models.RepeatOnce && req.Time == "" {
-			if schedule.NextRun == nil {
-				return result, actionError(ScheduleActionTimeError, "", fmt.Errorf("recurring schedule has no upcoming run; supply a time when converting to once"))
-			}
-			// The recurrence anchor may be historical. A conversion without an
-			// explicit time uses the already-persisted upcoming occurrence.
-			schedule.RunAt = *schedule.NextRun
-		}
 		changes = append(changes, fmt.Sprintf("repeat→%s", req.Repeat))
 		timeChanged = true
 	}
