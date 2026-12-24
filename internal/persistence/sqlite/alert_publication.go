@@ -276,7 +276,7 @@ func (r *AlertRepo) publicationMutation(ctx context.Context, project, id string,
 }
 
 // ReviewPublication is called only by the human Alerts action, never by decide_alert.
-func (r *AlertRepo) ReviewPublication(ctx context.Context, project, id, revision, op, body, subject string, reservation *persistence.ActiveLaneTaskAdmission) error {
+func (r *AlertRepo) ReviewPublication(ctx context.Context, project, id, revision, op, body, subject, recipient string, reservation *persistence.ActiveLaneTaskAdmission) error {
 	actor, ok := models.PrincipalFromContext(ctx)
 	if !ok || actor.UserID == "" {
 		return persistence.ErrProjectDenied
@@ -306,6 +306,9 @@ func (r *AlertRepo) ReviewPublication(ctx context.Context, project, id, revision
 			a.Claimant = ""
 			a.ClaimedAt = nil
 			if op == "retry" {
+				if recipient != p.DiscordRecipient {
+					return errReviewChanged
+				}
 				renewPublicationApproval(a, actor.UserID, now)
 				return audit()
 			}
@@ -318,6 +321,7 @@ func (r *AlertRepo) ReviewPublication(ctx context.Context, project, id, revision
 			a.DecisionState = models.AlertDecisionPending
 			a.DecidedAt = nil
 			p.ApprovedBy = ""
+			p.DiscordRecipient = ""
 		}
 		if a.ProcessingState != models.AlertProcessingUnclaimed || a.DecisionState != models.AlertDecisionPending {
 			return errReviewChanged
@@ -342,6 +346,7 @@ func (r *AlertRepo) ReviewPublication(ctx context.Context, project, id, revision
 			}
 			a.DecisionState = models.AlertDecisionApproved
 			p.ApprovedBy = actor.UserID
+			p.DiscordRecipient = recipient
 		case "regenerate":
 			if err := regeneratePublication(ctx, c, a, reservation); err != nil {
 				return err

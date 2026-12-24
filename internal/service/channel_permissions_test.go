@@ -226,13 +226,32 @@ func TestChannelPermissionDispatch(t *testing.T) {
 	require.Empty(t, writes)
 }
 
+type discordPublicationProvider struct {
+	*deliveryProvider
+	recipient string
+}
+
+func (p *discordPublicationProvider) DiscordDMRecipient(_ context.Context, id string) (string, error) {
+	if id != "111" || p.recipient == "" {
+		return "", channel.ErrUnavailable
+	}
+	return p.recipient, nil
+}
+
 func TestChannelPermissionPublication(t *testing.T) {
+	t.Run("email", func(t *testing.T) { testManagedPublication(t, false) })
+	t.Run("discord", func(t *testing.T) { testManagedPublication(t, true) })
+}
+func testManagedPublication(t *testing.T, discord bool) {
 	h := newAutomationSaveStoreHarness(t, "Managed publication")
 	project := h.project.ID
 	ctx := context.Background()
 	human := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
 	s := h.stores.ChannelConnections
 	c := channel.Connection{ID: "mail", Provider: "email", Scope: "fixture", Account: "sender@example.org", OwnerKind: "organization", OwnerID: "default", CredentialRef: "fixture", Enabled: true}
+	if discord {
+		c.Provider, c.ID, c.Account = "discord", "bot", "42"
+	}
 	require.NoError(t, s.Save(human, c, 0))
 	require.NoError(t, s.Assign(human, project, c.ID, true, false, 0))
 	change := channel.Changes{Provider: c.Provider}
@@ -242,14 +261,22 @@ func TestChannelPermissionPublication(t *testing.T) {
 	origin, err := s.Resolve(human, project, c.Provider, c.ID)
 	require.NoError(t, err)
 	recipient := channel.Member{ID: "team@example.org"}
-	require.NoError(t, s.RecordMember(human, origin, "outbound.email", recipient, false))
+	if !discord {
+		require.NoError(t, s.RecordMember(human, origin, "outbound.email", recipient, false))
+	}
 	change.Edits = []channel.Edit{
 		{IDs: []string{""}, Field: "actions.send", Op: "mode", Mode: "ask"},
 		{IDs: []string{""}, Field: "outbound.email", Op: "add", Members: []channel.Member{recipient}},
 	}
+	if discord {
+		change.Edits = append(change.Edits[:1], channel.Edit{IDs: []string{""}, Field: "actions.dm", Op: "mode", Mode: "ask"}, channel.Edit{IDs: []string{""}, Field: "outbound.user", Op: "mode", Mode: "all"})
+	}
 	snap, err = s.Permissions(human, project, []channel.Changes{change}, true)
 	require.NoError(t, err)
 	target := models.ChannelTarget{ID: "news", ConnectionID: c.ID, ProjectID: project, Name: "news", Platform: "email", TargetKind: "email", TargetID: recipient.ID}
+	if discord {
+		target.Platform, target.TargetKind, target.TargetID = "discord", "channel", "111"
+	}
 	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target}))
 	h.drafts.SetPublicationTargets(h.stores.ChannelTargets)
 	candidate := automationfixture.Publication()
@@ -272,12 +299,17 @@ func TestChannelPermissionPublication(t *testing.T) {
 	writes := make(chan channel.Action, 3)
 	started := make(chan channel.Generation, 1)
 	provider := &deliveryProvider{}
-	m.Register("email", func(_ context.Context, c channel.Connection) (channel.Runtime, error) {
+	dm := &discordPublicationProvider{provider, "222"}
+	m.Register(c.Provider, func(_ context.Context, c channel.Connection) (channel.Runtime, error) {
 		provider.channelFixture = channelFixture{c, started, writes}
+		if discord {
+			return dm, nil
+		}
 		return provider, nil
 	})
 	r := NewChannelMessageRouter(h.stores.ChannelTargets, h.stores.Settings)
 	r.ConfigureConnections(s, m, s.Authorize)
+	svc.SetChannelMessageRouter(r)
 	require.NoError(t, r.ReloadConnections(ctx))
 	select {
 	case <-started:
@@ -292,6 +324,31 @@ func TestChannelPermissionPublication(t *testing.T) {
 		return a
 	}
 	first := approve("first")
+	if discord {
+		stored, err := svc.GetByID(human, project, first.ID)
+		require.NoError(t, err)
+		require.Equal(t, "111", stored.Publication.Target.TargetID)
+		require.Equal(t, "222", stored.Publication.DiscordRecipient)
+		dm.recipient = "333"
+		require.NoError(t, svc.deliverPublications(human, r, project, binding("inbox")))
+		require.Empty(t, writes)
+		retry := func() error {
+			return svc.ReviewPublication(human, project, first.ID, first.Publication.Revision, "retry", "", "")
+		}
+		require.Error(t, retry())
+		dm.recipient = ""
+		require.Error(t, retry())
+		dm.recipient = "222"
+		require.NoError(t, retry())
+		require.Empty(t, writes)
+		require.NoError(t, svc.deliverPublications(human, r, project, binding("inbox")))
+		require.Len(t, writes, 1)
+		got := <-writes
+		require.Equal(t, "user", got.Kind)
+		require.Equal(t, "222", got.Target)
+		require.Equal(t, "111", got.DiscordConversation)
+		return
+	}
 	require.NoError(t, s.RecordMember(human, origin, "outbound.email", recipient, true))
 	require.NoError(t, svc.deliverPublications(human, r, project, binding("inbox")))
 	require.Empty(t, writes)

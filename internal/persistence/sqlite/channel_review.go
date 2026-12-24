@@ -55,8 +55,12 @@ func currentPublication(ctx context.Context, q sqlExecutor, a channel.Action, cl
 	if err != nil || !active || !canChannelAct(ctx, q, saved.ProjectID, p.ApprovedBy, false) || publicationApprovalExpired(saved, time.Now()) {
 		return false
 	}
-	return a.Operation == "send" && a.Origin.ConnectionID == t.ConnectionID &&
-		a.Kind == t.TargetKind && a.Target == t.TargetID && a.Thread == t.ThreadID &&
+	matches := a.Kind == t.TargetKind && a.Target == t.TargetID && a.DiscordConversation == ""
+	if p.DiscordRecipient != "" {
+		matches = t.Platform == "discord" && t.TargetKind == "channel" && t.ThreadID == "" &&
+			a.DiscordConversation == t.TargetID && a.Kind == "user" && a.Target == p.DiscordRecipient
+	}
+	return matches && a.Operation == "send" && a.Origin.ConnectionID == t.ConnectionID && a.Thread == t.ThreadID &&
 		a.Subject == p.Subject && a.Body == saved.Body && len(a.Media) == 0
 }
 

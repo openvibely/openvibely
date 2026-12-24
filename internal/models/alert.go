@@ -141,18 +141,19 @@ type AlertImplementationTaskInput struct {
 
 // AlertPublication is server-owned. No tool-supplied metadata selects an action or destination.
 type AlertPublication struct {
-	ScheduledSource bool                 `json:"scheduled_source,omitempty"`
-	AutomationID    string               `json:"automation_id"`
-	AutomationName  string               `json:"automation_name"`
-	VersionID       string               `json:"version_id"`
-	InboxID         string               `json:"inbox_id"`
-	NodeID          string               `json:"node_id"`
-	Target          ChannelTarget        `json:"target"`
-	Account         string               `json:"account"`
-	Subject         string               `json:"subject"`
-	Revision        string               `json:"revision"`
-	ApprovedBy      string               `json:"approved_by,omitempty"`
-	Attempts        []PublicationAttempt `json:"attempts,omitempty"`
+	DiscordRecipient string               `json:"discord_recipient,omitempty"`
+	ScheduledSource  bool                 `json:"scheduled_source,omitempty"`
+	AutomationID     string               `json:"automation_id"`
+	AutomationName   string               `json:"automation_name"`
+	VersionID        string               `json:"version_id"`
+	InboxID          string               `json:"inbox_id"`
+	NodeID           string               `json:"node_id"`
+	Target           ChannelTarget        `json:"target"`
+	Account          string               `json:"account"`
+	Subject          string               `json:"subject"`
+	Revision         string               `json:"revision"`
+	ApprovedBy       string               `json:"approved_by,omitempty"`
+	Attempts         []PublicationAttempt `json:"attempts,omitempty"`
 }
 
 type PublicationAttempt struct {

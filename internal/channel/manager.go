@@ -335,7 +335,25 @@ func (m *Manager) attempt(s *slot, f Factory) error {
 	s.inflight.Wait()
 	return err
 }
+
+// DiscordDMRecipient uses the same account and lookup as dispatch, without a write.
+func (m *Manager) DiscordDMRecipient(ctx context.Context, o Origin, conversation string) (string, error) {
+	if o.Provider != "discord" || conversation == "" {
+		return "", ErrUnavailable
+	}
+	var recipient string
+	a := Action{Origin: o, Operation: "send", Kind: "channel", Target: conversation}
+	if !m.prepareDelivery(ctx, a, nil, &recipient).OK {
+		return "", ErrUnavailable
+	}
+	return recipient, nil
+}
+
 func (m *Manager) Send(ctx context.Context, a Action, authorize Policy) Result {
+	return m.prepareDelivery(ctx, a, authorize, nil)
+}
+
+func (m *Manager) prepareDelivery(ctx context.Context, a Action, authorize Policy, lookupOnly *string) Result {
 	fail := Result{SafeToRetry: true}
 	o := a.Origin
 	m.mu.Lock()
@@ -401,8 +419,15 @@ func (m *Manager) Send(ctx context.Context, a Action, authorize Policy) Result {
 			if a.Operation != "send" {
 				return Result{Blocked: true}
 			}
+			a.DiscordConversation = a.Target
 			a.Kind, a.Target = "user", recipient
 		}
+	}
+	if lookupOnly != nil {
+		if a.Kind == "user" {
+			*lookupOnly = a.Target
+		}
+		return Result{OK: ctx.Err() == nil && attempt.Err() == nil}
 	}
 	if authorize == nil || authorize(ctx, a) != nil {
 		return Result{}
