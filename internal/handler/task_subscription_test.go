@@ -38,7 +38,13 @@ func TestTaskSubscriptionViewerAccess(t *testing.T) {
 		app.ServeHTTP(rec, req)
 		return rec
 	}
-	rec := request("POST", "/tasks/"+task.ID+"/subscription", "subscribed=true")
+	selector := "/breadcrumb-selectors/tasks?project_id=" + p.ID + "&mention_project=" + p.ID + "&people=1"
+	rec := request("GET", selector, "")
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), `data-mention-username=`)
+	require.NotContains(t, rec.Body.String(), `data-mention-username="subscriber"`)
+	require.Contains(t, rec.Body.String(), `data-searchable-selector-id="`+task.ID+`"`)
+	rec = request("POST", "/tasks/"+task.ID+"/subscription", "subscribed=true")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Contains(t, rec.Body.String(), `aria-checked="true"`)
 	enabled, err := stores.Alerts.TaskSubscribed(ctx, task.ID)
@@ -59,6 +65,8 @@ func TestTaskSubscriptionViewerAccess(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, got.IsRead)
 	require.NoError(t, stores.ProjectAccess.SetMember(t.Context(), models.BootstrapUserID, p.ID, member.UserID, ""))
+	rec = request("GET", selector, "")
+	require.NotContains(t, rec.Body.String(), `data-mention-username=`)
 	rec = request("POST", "/tasks/"+task.ID+"/subscription", "subscribed=false")
 	require.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
 }

@@ -42,6 +42,27 @@ func Parse(s string) (parts []Part, malformed bool) {
 	return parts, malformed
 }
 
+// UserSpan indexes the original text including the leading @.
+type UserSpan struct{ Start, End int }
+
+// Skip code and task links before matching usernames. Some hosted accounts
+// use an email as their username, so never resolve just its local part.
+var userTokens = regexp.MustCompile("(?s)```.*?```|`[^`\\n]*`|" + tokens.String() + `|(?:^|[\s(\[{,:;!?])@([\pL\pN_.+-]+(?:@[\pL\pN_.-]+)?)`)
+
+func UserSpans(text string) []UserSpan {
+	if !strings.Contains(text, "@") {
+		return nil
+	}
+	var spans []UserSpan
+	for _, match := range userTokens.FindAllStringSubmatchIndex(text, -1) {
+		start, end := match[len(match)-2], match[len(match)-1]
+		if start >= 0 {
+			spans = append(spans, UserSpan{start - 1, end})
+		}
+	}
+	return spans
+}
+
 func Label(title string) string {
 	title = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || strings.ContainsRune("[]\\\u2028\u2029", r) {

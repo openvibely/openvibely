@@ -41,6 +41,17 @@ window.SpeechRecognition = class {
  const check=(value,msg)=>{if(!value)throw Error(msg)};
  async function wait(fn){for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,15))}throw Error('timeout '+fn)}
  try {
+ set(thread,'Review');thread.form.querySelector('[data-mention-trigger]').click();
+ await wait(()=>dialog.open && dialog.querySelector('[data-mention-username]'));
+ check([...dialog.querySelectorAll('[data-breadcrumb-selector-section]')].map(n=>n.textContent.trim()).join(',')==='People,Tasks','section headings');
+ const personSearch=$('#task-mention-search');
+ set(personSearch,'alice');key(personSearch,'Enter');await wait(()=>!dialog.open);
+ check(thread.querySelector('[data-user-mention]')?.textContent==='@alice' && thread.value==='Review @alice ','person chip '+thread.value);
+ check(new FormData(thread.form).get('message')===thread.value,'plain username submission');
+ document.execCommand('insertText',false,'@');await wait(()=>dialog.open && dialog.querySelector('[data-mention-username]'));
+ dialog.querySelector('[data-searchable-selector-id="same"]').click();await wait(()=>!dialog.open);
+ check(thread.value==='Review @alice [alice](ov://task/same) ' && thread.querySelector('[data-user-mention]') && thread.querySelector('[data-task-mention]'),'mixed chips '+thread.value);
+ set(thread,'');
  set(input,'a@');check(!dialog.open,'email opened picker');
  for(let i=0;i<2;i++) {
    set(input,'@');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
@@ -310,6 +321,10 @@ window.SpeechRecognition = class {
 				_ = BreadcrumbSelectorResults("Task", "", items, false, true, r.FormValue("project_id")).Render(ctx, w)
 				return
 			}
+			if r.FormValue("people") == "1" && (r.FormValue("search") == "alice" || r.FormValue("search") == "") && r.FormValue("project_id") == "p" {
+				_ = MentionResults([]models.MentionPerson{{Username: "alice", DisplayName: "Alice Chen"}}, []models.BreadcrumbSelectorItem{{ID: "same", Name: "alice", ProjectID: "p"}, {ID: "t1", Name: "One", ProjectID: "p"}}, false, "p").Render(ctx, w)
+				return
+			}
 			if r.FormValue("project_id") != "p" {
 				http.Error(w, "missing scope", 400)
 				return
@@ -344,4 +359,12 @@ func TestTaskMentionProjectComposer(t *testing.T) {
 	config := ChatInputFormConfig{FormID: "example-form", InputID: "example-input", ProjectID: "p"}
 	require.NoError(t, ChatInputForm(config).Render(t.Context(), &html))
 	require.Contains(t, html.String(), `data-mention-project="p"`)
+}
+
+func TestTaskMentionTranscript(t *testing.T) {
+	var buf bytes.Buffer
+	require.NoError(t, taskMentionText("Ask @alice about [@bob](ov://task/t1) and `@code`").Render(t.Context(), &buf))
+	require.Contains(t, buf.String(), `Ask <span data-user-mention>@alice</span> about `)
+	require.Contains(t, buf.String(), `data-task-mention="t1">@bob</button>`)
+	require.Equal(t, 1, bytes.Count(buf.Bytes(), []byte("data-user-mention")))
 }
