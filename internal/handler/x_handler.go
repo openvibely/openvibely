@@ -118,8 +118,12 @@ func (h *Handler) configureXOnOwner(ctx context.Context, form ownerFormValues) e
 	if actor, ok := models.PrincipalFromContext(ctx); ok {
 		values[service.XSettingRunAsUserID] = actor.UserID
 	}
-	if err := h.settingsRepo.SetMany(ctx, values); err != nil {
+	updated, err := h.settingsRepo.CompareAndSetMany(ctx, existing, values, nil)
+	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "Failed to save X settings")
+	}
+	if !updated {
+		return echo.NewHTTPError(http.StatusConflict, "X configuration changed; refresh before saving")
 	}
 	svc.SetConfigurationID(configurationID)
 	// Install the verified candidate before its poll goroutine can perform any
