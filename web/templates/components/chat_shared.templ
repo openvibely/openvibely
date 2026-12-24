@@ -506,8 +506,8 @@ templ ChatBubbleStreaming(role, execID, messagesContainerID, pausePollingTargetI
 							stopThreadPolling();
 							var form = streamElement('task-thread-form');
 							if (form) {
-								var textarea = streamElement('task-message-input');
-								if (textarea && window.refreshChatComposerShortcutHint) window.refreshChatComposerShortcutHint(textarea);
+								var composerEditor = streamElement('task-message-input');
+								if (composerEditor && window.refreshChatComposerShortcutHint) window.refreshChatComposerShortcutHint(composerEditor);
 								refreshThreadComposerAction();
 							}
 							var messages = streamElement(messagesId);
@@ -1033,8 +1033,8 @@ templ ChatStreamingResumeInitScript() {
 							stopThreadPolling();
 							var form = streamElement('task-thread-form');
 							if (form) {
-								var textarea = streamElement('task-message-input');
-								if (textarea && window.refreshChatComposerShortcutHint) window.refreshChatComposerShortcutHint(textarea);
+								var composerEditor = streamElement('task-message-input');
+								if (composerEditor && window.refreshChatComposerShortcutHint) window.refreshChatComposerShortcutHint(composerEditor);
 								refreshThreadComposerAction();
 							}
 							var messages = streamElement(messagesId);
