@@ -453,6 +453,7 @@ func (s *DiscordService) processIncomingMessage(msg discordIncomingMessage) {
 	discordAckID := ""
 	ctx = models.WithChannelSenderName(ctx, models.TaskOriginDiscord, msg.Username)
 	runChannelChatIngress(ctx, channelChatIngressOptions{
+		Router:          s.channelMessageRouter,
 		PromoteQueued:   s.queuedTurnPromoter,
 		Platform:        "discord",
 		ProjectID:       projectID,

@@ -1,0 +1,272 @@
+package service
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/service/authz"
+)
+
+// ConfigureConnections runs before handing out router copies. Converted
+// providers require an explicit policy. Existing providers retain their gates.
+func (r *ChannelMessageRouter) ConfigureConnections(store persistence.ChannelStore, m *channel.Manager, policy channel.Policy) {
+	r.connections, r.manager, r.policy = store, m, policy
+}
+func (r *ChannelMessageRouter) ForWork(task string, execution ...string) *ChannelMessageRouter {
+	if r == nil {
+		return nil
+	}
+	out := *r
+	out.task = task
+	if len(execution) > 0 {
+		out.execution = execution[0]
+	}
+	return &out
+}
+func (r *ChannelMessageRouter) withXAccount(account string) *ChannelMessageRouter {
+	if r != nil {
+		r.xAccount = account
+	}
+	return r
+}
+func (r *ChannelMessageRouter) workOrigin(ctx context.Context) (channel.Origin, error) {
+	if r.connections != nil {
+		for _, key := range [][2]string{{"execution", r.execution}, {"task", r.task}} {
+			if key[1] == "" {
+				continue
+			}
+			o, err := r.connections.Origin(ctx, key[0], key[1])
+			if err != nil || o.ConnectionID != "" {
+				return o, err
+			}
+		}
+	}
+	return channel.Origin{}, nil
+}
+func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, req SendMessageRequest, t resolvedMessageTarget) (res SendMessageResult) {
+	id := t.ConnectionID
+	if req.ConnectionID != "" {
+		if id != "" && id != req.ConnectionID {
+			return beforeSendError("target connection mismatch")
+		}
+		id = req.ConnectionID
+	}
+	defer func() { res.ConnectionID = id }()
+	fail := beforeSendError(channel.ErrUnavailable.Error())
+	o := channel.Origin{Project: project, Provider: t.Platform}
+	if r.connections != nil {
+		work, err := r.workOrigin(ctx)
+		if err != nil || work.ConnectionID != "" && work.Project != project {
+			return fail
+		}
+		if work.Provider == t.Platform {
+			if id != "" && id != work.ConnectionID {
+				return fail
+			}
+			id = work.ConnectionID
+		}
+		o, err = r.connections.Resolve(ctx, project, t.Platform, id)
+		if err != nil {
+			return fail
+		}
+		id = o.ConnectionID
+		if work.Provider == t.Platform {
+			if !work.Matches(o) {
+				return fail
+			}
+			o = work
+		}
+	} else if id != "" {
+		return fail
+	}
+	p, _ := models.PrincipalFromContext(ctx)
+	o.Principal = p.UserID
+	if o.Principal == "" && r.authOff {
+		o.Principal = models.BootstrapUserID
+	}
+	a := channel.Action{Origin: o, Operation: "send", Kind: t.TargetKind, Target: t.TargetID, Thread: t.ThreadID, Body: req.Message, Subject: strings.TrimSpace(req.Subject)}
+	if a.Subject == "" {
+		a.Subject = t.DefaultSubject
+	}
+	if o.Assignment != 0 {
+		if t.Platform == "x" && r.xAccount != "" {
+			return fail
+		}
+		// An unbound directory entry must never become a grant on a newly added account.
+		if t.Saved && t.ConnectionID == "" {
+			return fail
+		}
+		if err := models.ValidateChannelThreadID(t.Platform, t.TargetKind, t.ThreadID); err != nil {
+			return fail
+		}
+		if problem := outboundContentError(t.Platform, req.Message); problem != "" {
+			return beforeSendError(problem)
+		}
+		result := r.sendBound(ctx, a)
+		if !result.OK {
+			return SendMessageResult{SafeToRetry: result.SafeToRetry, MessageID: result.MessageID, Error: "channel delivery blocked or unconfirmed"}
+		}
+		return SendMessageResult{OK: true, MessageID: result.MessageID}
+	}
+	if r.policy != nil && r.policy(ctx, a) != nil {
+		return fail
+	}
+	if id != "" {
+		current, err := r.connections.Resolve(ctx, project, t.Platform, id)
+		if err != nil || !current.Matches(o) {
+			return fail
+		}
+	}
+	req.expectedAccount = o.Account
+	if t.Platform == "x" && r.xAccount != "" {
+		if o.Account != "" && o.Account != r.xAccount {
+			return fail
+		}
+		req.expectedAccount = r.xAccount
+	}
+	return r.dispatch(ctx, req, t)
+}
+func (r *ChannelMessageRouter) sendBound(ctx context.Context, a channel.Action) channel.Result {
+	o := a.Origin
+	if r.manager == nil || r.connections == nil || r.policy == nil || o.Assignment == 0 || o.Principal == "" || o.ConnectionID == "" || a.Target == "" {
+		return channel.Result{}
+	}
+	ctx = models.WithPrincipal(ctx, models.Principal{UserID: o.Principal})
+	return r.manager.Send(ctx, a, r.authorizeDelivery)
+}
+
+// Called after rate-limit waits and lease renewal, immediately before the write.
+func (r *ChannelMessageRouter) authorizeDelivery(ctx context.Context, a channel.Action) error {
+	o := a.Origin
+	if r.requireProject(ctx, o.Project, authz.Edit) != nil || r.policy(ctx, a) != nil {
+		return authz.ErrDenied
+	}
+	live, err := r.connections.Resolve(ctx, o.Project, o.Provider, o.ConnectionID)
+	if err != nil || !live.Matches(o) {
+		return channel.ErrUnavailable
+	}
+	return nil
+}
+
+// ReloadConnections reconciles a complete revision snapshot after startup,
+// credential rotation, revocation or local services resume.
+func (r *ChannelMessageRouter) ReloadConnections(ctx context.Context) error {
+	if r.manager == nil || r.connections == nil {
+		return channel.ErrUnavailable
+	}
+	all, err := r.connections.Desired(ctx)
+	if err != nil {
+		return err
+	}
+	return r.manager.Reload(all)
+}
+
+// Receive is called after adapter authenticity checks. Verify must apply the
+// existing installation, verified sender and Run as checks for this project.
+func (r *ChannelMessageRouter) Receive(ctx context.Context, e channel.Event, verify func(context.Context, channel.Origin) (models.Principal, error), work func(context.Context, persistence.Tx, channel.Origin) (string, error)) (bool, error) {
+	if r.connections == nil || r.manager == nil || verify == nil || r.policy == nil || work == nil {
+		return false, authz.ErrDenied
+	}
+	o, err := r.connections.Inbound(ctx, e.Origin.ConnectionID, e.Origin.Conversation, e.Route)
+	if err != nil || o.Account != e.Origin.Account || o.Scope != e.Origin.Scope || o.Provider != e.Origin.Provider || e.Origin.Sender == "" || !channel.Supports(o.Provider, "ingest", e.TargetKind) {
+		return false, authz.ErrDenied
+	}
+	o.Sender, o.Parent, o.TargetKind = e.Origin.Sender, e.Origin.Parent, e.TargetKind
+	principal, err := verify(ctx, o)
+	if err != nil || principal.UserID == "" {
+		return false, authz.ErrDenied
+	}
+	o.Principal = principal.UserID
+	ctx = models.WithPrincipal(ctx, principal)
+	if r.requireProject(ctx, o.Project, authz.Edit) != nil || r.policy(ctx, channel.Action{Origin: o, Operation: "ingest", Kind: e.TargetKind, Target: e.Route}) != nil {
+		return false, authz.ErrDenied
+	}
+	e.Origin = o
+	return r.connections.Accept(ctx, e, func(tx persistence.Tx) (string, error) { return work(ctx, tx, o) })
+}
+
+// DeliverJob claims exactly once. A crash after claim leaves an unknown outcome.
+func (r *ChannelMessageRouter) DeliverJob(ctx context.Context, id string) error {
+	if r.connections == nil || r.manager == nil || r.policy == nil {
+		return channel.ErrUnavailable
+	}
+	a, claim, err := r.connections.Claim(ctx, id)
+	if err != nil {
+		return err
+	}
+	result := r.sendBound(ctx, a)
+	due := time.Time{}
+	if result.SafeToRetry {
+		due = time.Now().Add(time.Minute)
+	}
+	return r.connections.Finish(ctx, id, claim, result, due)
+}
+
+// HandleReply returns true even on a blocked managed reply: the singleton must
+// never be tried as a fallback. Preserve legacy formatting and response switches.
+func (r *ChannelMessageRouter) HandleReply(ctx context.Context, task *models.Task, reply ChannelReplyContext, body, problem string) bool {
+	if r == nil || r.connections == nil {
+		return reply.ConnectionID != ""
+	}
+	o, err := r.workOrigin(ctx)
+	if err != nil {
+		return true
+	}
+	provider := reply.Source
+	if provider == "" {
+		provider = task.CreatedVia
+	}
+	if o.ConnectionID != "" {
+		if o.Project != task.ProjectID || reply.ConnectionID != "" && reply.ConnectionID != o.ConnectionID || reply.Source != "" && reply.Source != o.Provider {
+			return true
+		}
+		if problem != "" {
+			body = problem
+		}
+		a := channel.Action{Origin: o, Operation: "reply", Kind: o.TargetKind, Target: o.Conversation, Thread: o.Parent, Body: body}
+		if r.execution != "" {
+			id := "reply:" + r.execution
+			if r.connections.Queue(ctx, id, a, time.Now()) == nil {
+				_ = r.DeliverJob(ctx, id)
+			}
+		}
+		return true
+	}
+	if reply.ConnectionID != "" && !strings.HasPrefix(reply.ConnectionID, "legacy:") {
+		return true
+	}
+	if len(channel.Capabilities(provider)) == 0 {
+		return false
+	}
+	live, err := r.connections.Resolve(ctx, task.ProjectID, provider, reply.ConnectionID)
+	if err != nil || live.Assignment != 0 || live.Provider == "x" && live.Account != "" && live.Account != reply.XAccountID {
+		return true
+	}
+	return r.policy != nil && r.policy(ctx, channel.Action{Origin: live, Operation: "reply", Body: body}) != nil
+}
+
+// RunDeliveryPass processes a bounded page of due jobs. Claims are exclusive
+// across processes. Do not start this worker until native policy is installed.
+func (r *ChannelMessageRouter) RunDeliveryPass(ctx context.Context) error {
+	if r.connections == nil || r.policy == nil || r.manager == nil {
+		return channel.ErrUnavailable
+	}
+	ids, err := r.connections.Due(ctx)
+	if err != nil {
+		return err
+	}
+	var first error
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err := r.DeliverJob(ctx, id); err != nil && err != channel.ErrUnavailable && first == nil {
+			first = err
+		}
+	}
+	return first
+}

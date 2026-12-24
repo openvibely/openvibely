@@ -153,6 +153,7 @@ type channelChatIngressDownloadResult struct {
 }
 
 type channelChatIngressOptions struct {
+	Router         *ChannelMessageRouter
 	PromoteQueued  func(projectID string)
 	Platform       string
 	ProjectID      string
@@ -448,6 +449,9 @@ func runChannelTaskThreadSend(ctx context.Context, task *models.Task, opts chann
 				queued.Source = opts.Source
 			}
 		}
+		if opts.ReplyContext.ConnectionID != "" {
+			queued.ConnectionID = opts.ReplyContext.ConnectionID
+		}
 		queued.BindActiveTurn = true
 		if err := opts.ThreadInputRepo.CreateQueued(ctx, queued); err != nil {
 			if opts.QueueErrorResult != nil {
@@ -500,6 +504,9 @@ func runChannelTaskThreadSend(ctx context.Context, task *models.Task, opts chann
 			queued.Content = opts.Message
 			queued.Source = opts.Source
 		}
+	}
+	if opts.ReplyContext.ConnectionID != "" {
+		queued.ConnectionID = opts.ReplyContext.ConnectionID
 	}
 	started, err := opts.ExecRepo.CreateDirectTaskFollowupOrQueue(ctx, exec, queued)
 	if err != nil {
@@ -630,6 +637,14 @@ func runChannelChatIngress(ctx context.Context, opts channelChatIngressOptions) 
 	platform := strings.TrimSpace(opts.Platform)
 	if platform == "" {
 		platform = "channel"
+	}
+	// Singleton adapters stop admitting work for a converted project. An
+	// unavailable managed sender or a revoked assignment is never a fallback.
+	if opts.Router != nil && opts.Router.connections != nil {
+		o, err := opts.Router.connections.Resolve(ctx, opts.ProjectID, platform, "")
+		if err != nil || o.Assignment != 0 {
+			return false
+		}
 	}
 	var activeChatExec *models.Execution
 	if opts.FindActiveExecution != nil {

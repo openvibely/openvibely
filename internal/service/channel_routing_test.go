@@ -1,0 +1,178 @@
+package service
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/service/authz"
+	"github.com/stretchr/testify/require"
+)
+
+type channelFixture struct {
+	channel.Connection
+	started chan channel.Generation
+	writes  chan channel.Action
+}
+
+func (f *channelFixture) Identity() (string, string) { return f.Scope, f.Account }
+func (f *channelFixture) Run(ctx context.Context, g channel.Generation) error {
+	f.started <- g
+	<-ctx.Done()
+	return ctx.Err()
+}
+func (f *channelFixture) Close() {}
+func (f *channelFixture) Send(_ context.Context, a channel.Action) channel.Result {
+	f.writes <- a
+	return channel.Result{OK: true, MessageID: f.ID}
+}
+func TestChannelManagedIsolationAndReplay(t *testing.T) {
+	ctx, env, _, _, _, _, _, first, r, _, _, _, _ := setupChannelMessageRouterTest(t)
+	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, Role: "owner"})
+	second := &models.Project{Name: "Second"}
+	require.NoError(t, env.Projects.Create(context.Background(), second))
+	s := env.ChannelConnections
+	m := channel.NewManager(2, s)
+	defer m.Shutdown(ctx)
+	writes := make(chan channel.Action, 20)
+	started := map[string]chan channel.Generation{"a": make(chan channel.Generation, 1), "b": make(chan channel.Generation, 1)}
+	m.Register("x", func(ctx context.Context, c channel.Connection) (channel.Runtime, error) {
+		return &channelFixture{c, started[c.ID], writes}, nil
+	})
+	r.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
+	r.ConfigureConnections(s, m, func(ctx context.Context, a channel.Action) error {
+		if a.Origin.Principal != models.BootstrapUserID || a.Body == "deny" {
+			return authz.ErrDenied
+		}
+		return nil
+	})
+	for id, p := range map[string]string{"a": first.ID, "b": second.ID} {
+		c := channel.Connection{ID: id, Account: "account" + id, Provider: "x", Scope: "fixture", OwnerKind: "organization", OwnerID: "default", CredentialRef: "ref-" + id, Enabled: true}
+		require.ErrorIs(t, s.Save(context.Background(), c, 0), persistence.ErrProjectDenied)
+		require.NoError(t, s.Save(ctx, c, 0))
+		require.NoError(t, s.Assign(ctx, p, id, true, false, 0))
+		require.NoError(t, env.ChannelTargets.ReplaceProjectTargets(ctx, p, []models.ChannelTarget{{ID: "target" + id, ConnectionID: id, Platform: "x", TargetKind: "account", TargetID: "me", Name: "announcements", Home: true}}))
+	}
+	all, err := s.Desired(ctx)
+	require.NoError(t, err)
+	require.NoError(t, m.Reload(all))
+	verify := func(ctx context.Context, o channel.Origin) (models.Principal, error) {
+		if o.Sender != "allowed" {
+			return models.Principal{}, authz.ErrDenied
+		}
+		return models.Principal{UserID: models.BootstrapUserID, Role: "owner"}, nil
+	}
+	for id, p := range map[string]string{"a": first.ID, "b": second.ID} {
+		var g channel.Generation
+		select {
+		case g = <-started[id]:
+		case <-time.After(5 * time.Second):
+			t.Fatal("start")
+		}
+		e := channel.Event{Origin: channel.Origin{Provider: "x", ConnectionID: id, Scope: "fixture", Account: "account" + id, Sender: "denied", Conversation: "conversation", Parent: "post"}, Lease: g.Lease, Kind: "mention", ID: "same", TargetKind: "account", Checkpoint: "cursor" + id, WorkKind: "task"}
+		task := &models.Task{ProjectID: p, Title: "fixture", Category: models.CategoryBacklog, Status: models.StatusPending, CreatedVia: "x"}
+		calls := 0
+		work := func(ctx context.Context, tx persistence.Tx, o channel.Origin) (string, error) {
+			calls++
+			if err := env.Tasks.CreateInTx(ctx, tx, task); err != nil {
+				return "", err
+			}
+			return task.ID, nil
+		}
+		_, err = r.Receive(ctx, e, verify, work)
+		require.ErrorIs(t, err, authz.ErrDenied)
+		e.Origin.Sender = "allowed"
+		accepted, err := r.Receive(ctx, e, verify, work)
+		require.NoError(t, err)
+		require.True(t, accepted)
+		accepted, err = r.Receive(ctx, e, verify, work)
+		require.NoError(t, err)
+		require.False(t, accepted)
+		require.Equal(t, 1, calls)
+		cursor, _, err := s.Checkpoint(ctx, id)
+		require.NoError(t, err)
+		require.Equal(t, "cursor"+id, cursor)
+		require.True(t, r.ForWork(task.ID, "execution"+id).HandleReply(ctx, task, ChannelReplyContext{}, "answer", ""))
+		reply := <-writes
+		require.Equal(t, id, reply.Origin.ConnectionID)
+		require.Equal(t, "post", reply.Thread)
+		require.Equal(t, p, reply.Origin.Project)
+		require.True(t, r.ForWork(task.ID, "execution"+id).HandleReply(ctx, task, ChannelReplyContext{}, "again", ""))
+		require.Empty(t, writes)
+		for _, ref := range []string{"x", "x:#announcements", "x:me"} {
+			result := r.Send(ctx, p, SendMessageRequest{Target: ref, Message: "post"})
+			require.True(t, result.OK, result.Error)
+			require.Equal(t, id, result.MessageID)
+			require.Equal(t, id, (<-writes).Origin.ConnectionID)
+		}
+		require.False(t, r.Send(ctx, p, SendMessageRequest{Target: "x:me", Message: "deny"}).OK)
+		require.Empty(t, writes)
+	}
+	require.False(t, r.Send(ctx, second.ID, SendMessageRequest{Target: "x:#announcements", ConnectionID: "a", Message: "wrong"}).OK)
+	require.NoError(t, s.Assign(ctx, first.ID, "b", true, false, 0))
+	_, err = s.Inbound(ctx, "b", "unbound", "")
+	require.ErrorIs(t, err, channel.ErrUnavailable)
+	require.Error(t, s.Bind(ctx, first.ID, "b", "conversation", "conversation"))
+	require.NoError(t, s.Bind(ctx, first.ID, "b", "route", "room"))
+	o, err := s.Inbound(ctx, "b", "conversation", "room")
+	require.NoError(t, err)
+	require.Equal(t, second.ID, o.Project)
+	_, err = s.Resolve(ctx, first.ID, "x", "")
+	require.ErrorIs(t, err, channel.ErrUnavailable)
+	require.NoError(t, s.Assign(ctx, first.ID, "b", true, true, 1))
+	o, err = s.Resolve(ctx, first.ID, "x", "")
+	require.NoError(t, err)
+	require.Equal(t, "b", o.ConnectionID)
+	require.NoError(t, env.ChannelTargets.ReplaceProjectTargets(ctx, first.ID, []models.ChannelTarget{{ID: "targeta", ConnectionID: "a", Platform: "x", TargetID: "me", Name: "announcements"}, {ID: "targetb2", ConnectionID: "b", Platform: "x", TargetID: "me", Name: "second"}}))
+	req := SendMessageRequest{Target: "x:me", Message: "send"}
+	require.True(t, r.Send(ctx, first.ID, req).OK)
+	require.Equal(t, "b", (<-writes).Origin.ConnectionID)
+	req.ConnectionID = "a"
+	require.True(t, r.Send(ctx, first.ID, req).OK)
+	require.Equal(t, "a", (<-writes).Origin.ConnectionID)
+	o, err = s.Resolve(ctx, first.ID, "x", "a")
+	require.NoError(t, err)
+	o.Principal = models.BootstrapUserID
+	a := channel.Action{Origin: o, Operation: "send", Kind: "account", Target: "me", Body: "job"}
+	require.NoError(t, s.Queue(ctx, "job", a, time.Now()))
+	_, claim, err := s.Claim(ctx, "job")
+	require.NoError(t, err)
+	require.NoError(t, s.Finish(ctx, "job", claim, channel.Result{SafeToRetry: true}, time.Now()))
+	require.NoError(t, s.Assign(ctx, first.ID, "a", false, false, 1))
+	require.NoError(t, r.DeliverJob(ctx, "job"))
+	require.Error(t, r.DeliverJob(ctx, "job"))
+	require.Empty(t, writes)
+	require.False(t, r.Send(ctx, first.ID, req).OK)
+	require.NoError(t, s.Assign(ctx, first.ID, "a", true, false, 2))
+	m.Stop("a")
+	require.False(t, r.Send(ctx, first.ID, req).OK)
+	require.Empty(t, writes)
+	req.ConnectionID = "b"
+	require.True(t, r.Send(ctx, first.ID, req).OK)
+	require.Equal(t, "b", (<-writes).Origin.ConnectionID)
+}
+
+func TestChannelLegacyAuthorizationCompatibility(t *testing.T) {
+	ctx, env, _, _, _, auth, _, p, r, _, _, email, _ := setupChannelMessageRouterTest(t)
+	require.NoError(t, auth.Create(ctx, &models.EmailAuthorizedSender{ProjectID: p.ID, EmailAddress: "inbox@example.org", AddedBy: "fixture"}))
+	r.ConfigureConnections(env.ChannelConnections, channel.NewManager(2, env.ChannelConnections), nil)
+	access := NewProjectAccessService(env.ProjectAccess)
+	r.SetProjectAuthorization(access, false)
+	req := SendMessageRequest{Target: "email:inbox@example.org", Message: "fixture"}
+	require.False(t, r.Send(ctx, p.ID, req).OK)
+	require.Empty(t, email.to)
+	actor := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	require.True(t, r.Send(actor, p.ID, req).OK)
+	require.Equal(t, "inbox@example.org", email.to)
+	req.ConnectionID = "removed"
+	require.False(t, r.Send(actor, p.ID, req).OK)
+	r.SetProjectAuthorization(access, true)
+	req.ConnectionID = ""
+	require.True(t, r.Send(ctx, p.ID, req).OK)
+	req.Target = "email:other@example.org"
+	require.False(t, r.Send(ctx, p.ID, req).OK)
+	require.Equal(t, "inbox@example.org", email.to)
+}
