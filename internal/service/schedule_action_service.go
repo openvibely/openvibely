@@ -403,7 +403,8 @@ func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, re
 	}
 
 	timezoneChanged := req.Timezone != "" && req.Timezone != schedule.Timezone
-	if req.Time != "" || timezoneChanged || weekdayChanged {
+	startChanged := req.Time != "" || timezoneChanged || weekdayChanged
+	if startChanged {
 		oldLocal := schedule.WallAnchor()
 		if timezoneChanged {
 			if _, err := models.ScheduleLocation(req.Timezone); err != nil {
@@ -450,6 +451,11 @@ func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, re
 		changes = append(changes, fmt.Sprintf("interval→%d", *req.Interval))
 		timeChanged = true
 	}
+	cadenceChanged := original.RepeatType != repeatType || original.RepeatInterval != schedule.RepeatInterval
+	cadenceOnly := cadenceChanged && !startChanged && original.NextRun != nil && repeatType != models.RepeatOnce
+	if cadenceOnly {
+		*schedule = original.WithCadence(repeatType, schedule.RepeatInterval, time.Now())
+	}
 	if req.Enabled != nil {
 		schedule.Enabled = *req.Enabled
 		changes = append(changes, fmt.Sprintf("enabled→%t", *req.Enabled))
@@ -489,11 +495,11 @@ func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, re
 		}
 		return nil
 	}
-	if timeChanged {
+	if timeChanged && !cadenceOnly {
 		if !schedule.RepeatType.IsCalendarRepeat() {
 			schedule.LocalTime = ""
 		}
-		if original.LocalTime != schedule.LocalTime || !original.RunAt.Equal(schedule.RunAt) || original.Timezone != schedule.Timezone || original.RepeatType != schedule.RepeatType || original.RepeatInterval != schedule.RepeatInterval {
+		if original.LocalTime != schedule.LocalTime || !original.RunAt.Equal(schedule.RunAt) || original.Timezone != schedule.Timezone || cadenceChanged {
 			schedule.OccurrenceMoves = nil
 		}
 		if schedule.RepeatType == models.RepeatOnce {
@@ -505,6 +511,8 @@ func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, re
 		} else {
 			schedule.NextRun = schedule.ComputeNextRun(time.Now())
 		}
+	}
+	if timeChanged {
 		if err := s.scheduleRepo.UpdateForTask(ctx, schedule, task.ID); err != nil {
 			return result, actionError(ScheduleActionPersistError, "", err)
 		}
