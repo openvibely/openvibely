@@ -1146,11 +1146,37 @@ func (r *TaskRepo) UpdateDetailProperty(ctx context.Context, id, field, value st
 	default:
 		return fmt.Errorf("unsupported task property %q", field)
 	}
-	_, err := execBoundSQLite(ctx, r.db, query, value, id)
+	var err error
+	if field == "prompt" && strings.Contains(value, "](ov://user/") {
+		err = r.writeMentionedPrompt(ctx, id, value, func(tx sqlExecutor) error {
+			_, err := tx.ExecContext(ctx, query, value, id)
+			return err
+		})
+	} else {
+		_, err = execBoundSQLite(ctx, r.db, query, value, id)
+	}
 	if err == nil {
 		r.invalidateBoard(ctx, id)
 	}
 	return err
+}
+
+// Compare against the committed prompt under the same write lock as the edit.
+// Reuse the original prompt's delivery key so retries cannot repeat a mention.
+func (r *TaskRepo) writeMentionedPrompt(ctx context.Context, id, prompt string, write func(sqlExecutor) error) error {
+	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		var previous string
+		if err := tx.QueryRowContext(ctx, "SELECT prompt FROM tasks WHERE id = ?", id).Scan(&previous); err != nil {
+			return err
+		}
+		if err := write(tx); err != nil {
+			return err
+		}
+		if previous == prompt {
+			return nil
+		}
+		return notifyTaskMentions(ctx, r.broadcaster, tx, id, "task:"+id, prompt, previous)
+	})
 }
 
 func (r *TaskRepo) Update(ctx context.Context, t *models.Task) error {
@@ -1217,6 +1243,9 @@ func (r *TaskRepo) updateTask(ctx context.Context, t *models.Task, updateTitle b
 	}
 	identity, slack := models.SlackIngressIdentityFromContext(ctx)
 	if !slack {
+		if strings.Contains(t.Prompt, "](ov://user/") {
+			return r.writeMentionedPrompt(ctx, t.ID, t.Prompt, func(tx sqlExecutor) error { return apply(tx.ExecContext) })
+		}
 		return apply(func(ctx context.Context, query string, args ...interface{}) (sql.Result, error) {
 			return execBoundSQLite(ctx, r.db, query, args...)
 		})
