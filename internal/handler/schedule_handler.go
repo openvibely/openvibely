@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -793,9 +794,22 @@ func (h *Handler) RescheduleTask(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	var occurrences map[string][]int64
+	if raw := c.FormValue("occurrences"); raw != "" {
+		if json.Unmarshal([]byte(raw), &occurrences) != nil || len(occurrences) != len(ids) {
+			return echo.NewHTTPError(http.StatusBadRequest, "invalid occurrences")
+		}
+		total := 0
+		for _, id := range ids {
+			total += len(occurrences[id])
+			if len(occurrences[id]) == 0 || total > 100 {
+				return echo.NewHTTPError(http.StatusBadRequest, "select between 1 and 100 occurrences")
+			}
+		}
+	}
 	projectID := h.mutationProjectID(c)
 
-	if _, err := actReschedule(h, c.Request().Context(), rescheduleArgs{Timezone: c.FormValue("calendar_timezone"), ScheduleID: scheduleID, ProjectID: projectID, ScheduleIDs: ids, Date: newDate, Hour: hour, SourceDate: c.FormValue("source_date"), SourceHour: c.FormValue("source_hour")}); err != nil {
+	if _, err := actReschedule(h, c.Request().Context(), rescheduleArgs{Occurrences: occurrences, Timezone: c.FormValue("calendar_timezone"), ScheduleID: scheduleID, ProjectID: projectID, ScheduleIDs: ids, Date: newDate, Hour: hour, SourceDate: c.FormValue("source_date"), SourceHour: c.FormValue("source_hour")}); err != nil {
 		return err
 	}
 
