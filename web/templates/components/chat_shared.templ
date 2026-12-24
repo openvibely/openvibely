@@ -1919,6 +1919,9 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					}
 				</div>
 				<div id={ config.FormID + "-action-cluster" } class="flex items-center gap-2 flex-shrink-0">
+                    if threadProjectID(ctx) == "" && (config.TaskID != "" || config.ProjectInputID == "new-task-project") {
+                        <button type="button" data-mention-trigger class="btn btn-ghost btn-sm rounded-full min-h-0 h-8 w-8 p-0 text-lg opacity-75 hover:opacity-100" aria-label="Mention a person or link a task" title="Mention a person or link a task">{ "@" }</button>
+                    }
 					<!-- Attachment button -->
 					<label for={ chatFileInputID(config.FormID) } class="btn btn-ghost btn-sm rounded-full min-h-0 h-8 w-8 p-0 flex-shrink-0 opacity-50 hover:opacity-100 hover:bg-base-300" data-tooltip-disabled aria-label="Attach files">
 						<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -2317,7 +2320,11 @@ templ taskMentionText(text string) {
     {{ parts, _ := taskmention.Parse(text) }}
     for _, part := range parts {
         if part.ID == "" {
-            { part.Text }
+            {{ start := 0 }}
+            for _, span := range taskmention.UserSpans(part.Text) {
+                { part.Text[start:span.Start] }<span data-user-mention>{ part.Text[span.Start:span.End] }</span>
+                {{ start = span.End }}
+            }{ part.Text[start:] }
         } else {
             <button type="button" data-task-mention={ part.ID } if part.Project != "" { data-origin-project={ part.Project } }>{ part.Text }</button>
         }

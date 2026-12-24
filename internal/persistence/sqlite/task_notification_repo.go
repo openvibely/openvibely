@@ -5,12 +5,12 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/taskmention"
 )
 
 func notificationUser(ctx context.Context) string {
@@ -41,6 +41,35 @@ func personalAlertQuery(ctx context.Context, query string) string {
 		return strings.TrimSpace(cte) + ", " + strings.TrimPrefix(query, "WITH ")
 	}
 	return cte + query
+}
+
+// Search the same audience as task_notification_access, including before a new task exists.
+func (r *AlertRepo) ListMentionPeople(ctx context.Context, projectID, search string) ([]models.MentionPerson, error) {
+	actor, ok := models.PrincipalFromContext(ctx)
+	if !ok || actor.UserID == "" {
+		return nil, persistence.ErrProjectDenied
+	}
+	rows, err := r.db.QueryContext(ctx, `SELECT u.username, COALESCE(NULLIF(u.display_name,''),u.username)
+ FROM project_organizations po JOIN org_memberships om ON om.org_id=po.org_id
+ JOIN users u ON u.id=om.user_id AND u.disabled=0
+ LEFT JOIN project_members pm ON pm.project_id=po.project_id AND pm.user_id=u.id
+ WHERE po.project_id=?1 AND u.id<>?2 AND `+accessibleProjectPredicate(ctx, "po.project_id", false)+`
+ AND (om.role IN ('owner','admin') OR po.owner_user_id=u.id OR pm.role IN ('viewer','editor','maintainer'))
+ AND (instr(lower(u.username),lower(?3)) OR instr(lower(u.display_name),lower(?3)))
+ ORDER BY u.username=?3 DESC, u.username LIMIT 10`, projectID, actor.UserID, strings.TrimPrefix(search, "@"))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var people []models.MentionPerson
+	for rows.Next() {
+		var person models.MentionPerson
+		if err := rows.Scan(&person.Username, &person.DisplayName); err != nil {
+			return nil, err
+		}
+		people = append(people, person)
+	}
+	return people, rows.Err()
 }
 
 func (r *AlertRepo) TaskSubscribed(ctx context.Context, taskID string) (bool, error) {
@@ -110,11 +139,10 @@ func (r *AlertRepo) markPersonalAlertsRead(ctx context.Context, projectID string
 // Mentions are accepted usernames, not substring matches inside email addresses.
 // Code spans and fenced examples are ignored.
 func taskMentionNames(text string) []string {
-	text = mentionCode.ReplaceAllString(text, " ")
 	seen := map[string]bool{}
 	var names []string
-	for _, m := range mentionUsername.FindAllStringSubmatch(text, -1) {
-		name := strings.ToLower(m[1])
+	for _, span := range taskmention.UserSpans(text) {
+		name := strings.ToLower(text[span.Start+1 : span.End])
 		if !seen[name] {
 			seen[name] = true
 			names = append(names, name)
@@ -122,9 +150,6 @@ func taskMentionNames(text string) []string {
 	}
 	return names
 }
-
-var mentionCode = regexp.MustCompile("(?s)```.*?```|`[^`\\n]*`")
-var mentionUsername = regexp.MustCompile(`(?:^|[\s(\[{,:;!?])@([\pL\pN_.-]+)`)
 
 func notifyTaskMentions(ctx context.Context, b *events.Broadcaster, db sqlExecutor, taskID, key, text string) error {
 	if taskID == "" {
