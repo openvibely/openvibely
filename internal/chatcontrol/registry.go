@@ -402,7 +402,7 @@ var createProjectParams = &toolschema.Schema{
 		"max_workers": {
 			Type:        "integer",
 			Minimum:     toolschema.Number("1"),
-			Description: "Optional positive per-project worker limit. It must not exceed the configured finite global worker limit.",
+			Description: "Optional positive per-project worker limit for server admins only. It must not exceed the configured finite global worker limit.",
 		},
 		"switch_after_create": {
 			Type:        "boolean",
@@ -446,11 +446,11 @@ var updateProjectSettingsParams = &toolschema.Schema{
 		"max_workers": {
 			Type:        "integer",
 			Minimum:     toolschema.Number("0"),
-			Description: "Optional project worker limit. Use 0 to clear the project-specific limit; a finite value must not exceed the configured finite global worker limit.",
+			Description: "Server admins can set a project worker limit up to the global limit or use 0 to clear it.",
 		},
 		"clear_max_workers": {
 			Type:        "boolean",
-			Description: "Clear the project-specific worker limit, equivalent to max_workers=0.",
+			Description: "Server admins can clear the project-specific worker limit, equivalent to max_workers=0.",
 		},
 	},
 	AdditionalProperties: toolschema.Pointer(false),

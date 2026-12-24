@@ -60,8 +60,10 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 			content = AccountSettingsContent(models.Principal{Username: "alice"}, true)
 		case "/providers", "/agents", "/skills", "/channels", "/organization":
 			content = templ.Raw(`<div id="` + r.URL.Path[1:] + `-container">Configuration</div>`)
+		case "/settings/server":
+			content = ServerAdministrationContent("project", []models.ServerAccount{{UserID: "first", Username: "alice", IsServerAdmin: true, Usable: true}}, "first", true)
 		case "/settings/updates":
-			content = UpdateSettingsContent("project", update.CoordinatorSnapshot{AutomaticUpdates: true, AutomaticUpdatesSupported: true}, true, false, "")
+			content = UpdateSettingsContent("project", update.CoordinatorSnapshot{AutomaticUpdates: true, AutomaticUpdatesSupported: true}, false, "")
 		case "/settings/computer":
 			content = ComputerSettingsContent([]models.Project{{ID: "project", Name: "Project"}}, "project", models.ComputerSettings{Resources: models.DefaultComputerResources(), TimeZone: "UTC", IdleMinutes: 30}, true, false, "")
 		case "/workers/stats/projects":
@@ -94,7 +96,7 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		if projectID == "" {
 			projectID = "first"
 		}
-		if err := layout.Base("Settings", projects, projectID).Render(templ.WithChildren(r.Context(), content), w); err != nil {
+		if err := layout.Base("Settings", projects, projectID).Render(templ.WithChildren(models.WithPrincipal(r.Context(), models.Principal{UserID: models.BootstrapUserID, IsServerAdmin: true}), content), w); err != nil {
 			t.Error(err)
 		}
 	}))
@@ -313,6 +315,8 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 			}
 
 		}
+		b.evaluate(`document.querySelector('#appearance-settings-nav [data-nav-base="/settings/server"]').click();'server administration'`)
+		waitFor("admin stays in settings", `String(!!document.getElementById('server-admin-content') && document.documentElement.classList.contains('appearance-settings') && document.querySelector('#server-admin-content button').disabled)`, "true")
 		b.evaluate(`document.querySelector('#appearance-settings-nav [data-nav-base="/settings/updates"]').click();'app updates'`)
 		waitFor("updates keep settings tree and default enabled", `String(!!document.getElementById('update-settings-content') && document.documentElement.classList.contains('appearance-settings') && document.querySelector('[name="automatic_updates"]').checked)`, "true")
 		b.evaluate(`document.querySelector('#appearance-settings-nav [data-nav-base="/settings/computer"]').click();'computer settings'`)

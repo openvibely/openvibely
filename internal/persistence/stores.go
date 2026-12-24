@@ -512,6 +512,8 @@ type ProjectStore interface {
 	ListSelectorOptions(ctx context.Context) ([]models.Project, error)
 	ListWorkerCapacityProjects(ctx context.Context) ([]models.ProjectWorkerCapacity, error)
 	Update(ctx context.Context, p *models.Project) error
+	UpdateSettings(ctx context.Context, p *models.Project) error // Leaves the worker limit untouched.
+	UpdateWorkerLimit(ctx context.Context, id string, limit *int) error
 }
 
 // ReviewCommentStore persists task review comments.

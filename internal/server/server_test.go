@@ -533,6 +533,12 @@ func TestStart_HostedSSOWiringRedirectsDirectNavigation(t *testing.T) {
 	}
 	defer instance.Shutdown()
 	assertBuiltinNonGuestProvider(t, cfg.DatabasePath)
+	backend := teststores.OpenBackend(t, cfg.DatabasePath, nil)
+	owner, err := backend.Stores().Organizations.UserByID(ctx, models.BootstrapUserID)
+	backend.Close()
+	if err != nil || owner == nil || owner.Role != "owner" || owner.IsServerAdmin {
+		t.Fatalf("unexpected hosted owner or server grant, lookup error %v", err)
+	}
 	client := &http.Client{
 		Timeout:       5 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

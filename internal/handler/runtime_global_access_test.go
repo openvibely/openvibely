@@ -19,6 +19,7 @@ func TestGlobalRuntimeToolsRequireCurrentOrgAdmin(t *testing.T) {
 	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
 	org := service.NewOrganizationService(tc.stores.Organizations, "secret")
 	h.SetOrganizationService(org)
+	require.NoError(t, org.Bootstrap(ctx, "alice", "alice-password-long", true))
 	token, err := org.Invite(ctx, models.BootstrapUserID, "member")
 	require.NoError(t, err)
 	user, err := org.Accept(ctx, token, "global-tools-user", "long-password-value", "")
@@ -41,12 +42,16 @@ func TestGlobalRuntimeToolsRequireCurrentOrgAdmin(t *testing.T) {
 	}
 	require.Zero(t, calls)
 	require.NoError(t, tc.stores.Organizations.ChangeMember(ctx, models.BootstrapUserID, user.UserID, "admin", false))
+	_, err = handlers["view_system_update"](userCtx, json.RawMessage(`{}`))
+	require.ErrorIs(t, err, authz.ErrDenied)
+	require.NoError(t, org.Store.SetServerAdmin(ctx, models.BootstrapUserID, user.UserID, true))
 	for _, name := range names {
 		_, err := handlers[name](userCtx, json.RawMessage(`{}`))
 		require.NoError(t, err, name)
 	}
 	require.Equal(t, len(names), calls)
 	require.NoError(t, tc.stores.Organizations.ChangeMember(ctx, models.BootstrapUserID, user.UserID, "member", false))
+	require.NoError(t, org.Store.SetServerAdmin(ctx, models.BootstrapUserID, user.UserID, false))
 	for _, name := range names {
 		_, err := handlers[name](userCtx, json.RawMessage(`{}`))
 		require.ErrorIs(t, err, authz.ErrDenied, name)
@@ -58,4 +63,54 @@ func TestGlobalRuntimeToolsRequireCurrentOrgAdmin(t *testing.T) {
 	h.authMode = auth.AuthModeDisabled
 	_, err = handlers["view_settings"](ctx, json.RawMessage(`{}`))
 	require.NoError(t, err)
+}
+
+func TestViewSettingsGlobalWorkerLimitRequiresCurrentServerAdmin(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	h, ctx := tc.handler, t.Context()
+	org := service.NewOrganizationService(tc.stores.Organizations, "secret")
+	h.SetOrganizationService(org)
+	h.authMode = auth.AuthModeLocal
+	require.NoError(t, org.Bootstrap(ctx, "alice", "alice-password-long", true))
+	token, err := org.Invite(ctx, models.BootstrapUserID, "admin")
+	require.NoError(t, err)
+	user, err := org.Accept(ctx, token, "bob", "bob-password-long", "")
+	require.NoError(t, err)
+	require.NoError(t, h.workerRepo.SetMaxWorkers(ctx, 7))
+	require.NoError(t, org.Store.SetServerAdmin(ctx, models.BootstrapUserID, user.UserID, true))
+	user, err = org.Store.UserByID(ctx, user.UserID)
+	require.NoError(t, err)
+	userCtx := models.WithPrincipal(ctx, user.Principal)
+	require.Contains(t, h.executeViewSettings(userCtx), "Global max workers:** 7")
+	require.NoError(t, org.Store.SetServerAdmin(ctx, models.BootstrapUserID, user.UserID, false))
+	settings := h.executeViewSettings(userCtx)
+	require.NotContains(t, settings, "Global max workers")
+	require.Contains(t, settings, "Configured models")
+	require.Contains(t, settings, "Per-project worker limits")
+}
+
+func TestWebChatCreateProjectWorkerLimitAuthModes(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	h, ctx := tc.handler, t.Context()
+	org := service.NewOrganizationService(tc.stores.Organizations, "secret")
+	require.NoError(t, org.Bootstrap(ctx, "", "", false))
+	h.SetOrganizationService(org)
+	clones := 0
+	h.SetGitHubService(&fakeGitHubService{cloneFn: func(ctx context.Context, id, url string) (string, string, error) {
+		clones++
+		return "/repos/" + id, url, nil
+	}})
+	run := h.chatActionExecutor(streamingResponseParams{ProjectID: "default"}, nil, models.ChatModeOrchestrate, chatcontrol.SurfaceWeb)
+	input := json.RawMessage(`{"name":"Limited","repo_url":"https://github.com/acme/widgets","max_workers":1}`)
+	h.SetAuthMode(auth.AuthModeHostedSSO)
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, IsServerAdmin: true})
+	out, _, _, err := run(owner, "create_project", input)
+	require.NoError(t, err)
+	require.Contains(t, out, "Server admin")
+	require.Zero(t, clones)
+	h.SetAuthMode(auth.AuthModeDisabled)
+	out, _, _, err = run(ctx, "create_project", input)
+	require.NoError(t, err)
+	require.Contains(t, out, `"ok":true`)
+	require.Equal(t, 1, clones)
 }

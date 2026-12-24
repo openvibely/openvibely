@@ -56,18 +56,23 @@ func TestProjectComputerSharingPermissions(t *testing.T) {
 			}
 			save := orgRequest(e, http.MethodPost, "/projects/"+project.ID+"/computer/time-zone", url.Values{"time_zone": {"UTC"}}, cookie)
 			expected = http.StatusForbidden
-			if role == "" {
+			if role == "" || role == "maintainer" {
 				expected = http.StatusNotFound
-			} else if role == "maintainer" {
-				expected = http.StatusOK
 			}
 			require.Equal(t, expected, save.Code, save.Body.String())
 			idle := orgRequest(e, http.MethodPost, "/projects/"+project.ID+"/computer/idle-timeout", url.Values{"idle_minutes": {"30"}}, cookie)
 			require.Equal(t, expected, idle.Code, idle.Body.String())
 			settings := orgRequest(e, http.MethodGet, "/settings/computer?project_id="+project.ID, nil, cookie)
-			require.Equal(t, expected, settings.Code, settings.Body.String())
+			require.Equal(t, http.StatusNotFound, settings.Code, settings.Body.String())
 			settings = orgRequest(e, http.MethodPost, "/settings/computer?project_id="+project.ID, url.Values{"cpus": {"2"}, "memory_gib": {"4"}, "pids_limit": {"8192"}}, cookie)
-			require.Equal(t, expected, settings.Code, settings.Body.String())
+			require.Equal(t, http.StatusNotFound, settings.Code, settings.Body.String())
+			_, res = runAction[struct{}](t, tc.handler, memberContext, "computer.lifecycle", computerLifecycleArgs{ComputerArgs: ComputerArgs{ProjectID: project.ID}, Action: "enable"})
+			require.Equal(t, "denied", res.Code)
 		})
 	}
+	require.NoError(t, tc.stores.Organizations.SetServerAdmin(ctx, models.BootstrapUserID, user.UserID, true))
+	require.Equal(t, 200, orgRequest(e, http.MethodGet, "/settings/computer?project_id="+project.ID, nil, cookie).Code)
+	require.Equal(t, 200, orgRequest(e, http.MethodPost, "/projects/"+project.ID+"/computer/time-zone", url.Values{"time_zone": {"UTC"}}, cookie).Code)
+	require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project.ID, user.UserID, ""))
+	require.Equal(t, 404, orgRequest(e, http.MethodGet, "/settings/computer?project_id="+project.ID, nil, cookie).Code)
 }
