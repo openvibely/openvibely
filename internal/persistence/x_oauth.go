@@ -1,0 +1,33 @@
+package persistence
+
+import (
+	"context"
+
+	"github.com/openvibely/openvibely/internal/channel"
+)
+
+// Only ciphertext crosses the storage boundary. Amounts are micro-USD.
+type XGrant struct {
+	C                                                              channel.Connection
+	App, Token                                                     []byte `json:"-"`
+	Version, AppCap, Cap, Estimate, Used, AppUsed, LastGap, Paused int64
+	Problem, Subscription                                          string
+}
+type XStore interface {
+	ChannelStore
+	XAdmin(context.Context, string, string) (string, error)
+	XApp(context.Context, string, string) ([]byte, int64, error)
+	XLoad(context.Context, string) (XGrant, error)
+	XCommit(context.Context, string, XGrant, bool, bool) error
+	XSwitch(context.Context, string, string, int64, string) error
+	XRotate(context.Context, XGrant, []byte) error
+	XReserve(context.Context, XGrant, int64) error
+	XResumeAt(context.Context, XGrant) (int64, error)
+	XSubscription(context.Context, channel.Connection, string) error
+	XGap(context.Context, channel.Connection) error
+	XPause(context.Context, string, int64) error
+	XProblem(context.Context, XGrant, string) error
+	XEffect(context.Context, string, string, string) error
+	XCheck(context.Context, channel.Action) error
+	XListening(context.Context, string) (bool, error)
+}

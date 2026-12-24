@@ -2029,6 +2029,11 @@ func (h *Handler) xRuntimeToolsForThreadInput(taskID string, input models.Thread
 	if input.Source != models.TaskOriginX {
 		return nil
 	}
+	if h.xAccounts != nil {
+		if tools, managed := h.xAccounts.InputTools(context.Background(), taskID, input); managed {
+			return tools
+		}
+	}
 	svc := h.getXService()
 	if svc == nil {
 		// Queued rows outlive channel connection state. Reconstruct only the

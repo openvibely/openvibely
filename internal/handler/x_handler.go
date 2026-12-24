@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/models"
@@ -80,10 +79,6 @@ func (h *Handler) configureXOnOwner(ctx context.Context, form ownerFormValues) e
 	if !creds.Ready() {
 		return echo.NewHTTPError(http.StatusBadRequest, "All four X OAuth 1.0a credentials are required")
 	}
-	pollSeconds, err := strconv.Atoi(strings.TrimSpace(form.FormValue("x_poll_interval_seconds")))
-	if err != nil || pollSeconds < 15 || pollSeconds > 300 {
-		return echo.NewHTTPError(http.StatusBadRequest, "X poll interval must be between 15 and 300 seconds")
-	}
 	api := newXAPIClientForSettings(creds)
 	svc := service.NewXService(creds, h.settingsRepo, h.projectRepo, h.llmConfigRepo, h.taskRepo, h.execRepo, h.scheduleRepo, h.taskSvc)
 	svc.SetStartGate(h.localServicesAllowed)
@@ -91,7 +86,6 @@ func (h *Handler) configureXOnOwner(ctx context.Context, form ownerFormValues) e
 	svc.SetAPI(api)
 	svc.SetRepositories(h.xAuthRepo, h.xUserProjectRepo, h.xTaskContextRepo, h.xInboundReceiptRepo, h.threadInputRepo)
 	svc.SetRuntime(h.agentRepo, h.chatBroadcaster, h.executionStreamHub, h.StartChannelChatRun, h.StartChannelTaskRun, h.PromoteQueuedChatInput, h.PromoteQueuedTaskThreadInput, h.channelMessageRouter)
-	svc.SetPollInterval(time.Duration(pollSeconds) * time.Second)
 	me, baselineCursor, err := svc.PrepareConnection(ctx)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "X connection failed: "+err.Error())
@@ -108,12 +102,11 @@ func (h *Handler) configureXOnOwner(ctx context.Context, form ownerFormValues) e
 	values := map[string]string{
 		service.XSettingConsumerKey: creds.ConsumerKey, service.XSettingConsumerSecret: creds.ConsumerSecret,
 		service.XSettingAccessToken: creds.AccessToken, service.XSettingAccessTokenSecret: creds.AccessTokenSecret,
-		service.XSettingPollIntervalSeconds: strconv.Itoa(pollSeconds),
-		service.XSettingSendResponses:       strconv.FormatBool(form.FormValue("x_send_responses") == "true"),
-		service.XSettingSinceID:             cursor,
-		service.XSettingPaginationState:     "",
-		service.XSettingAccountID:           me.ID,
-		service.XSettingConfigurationID:     configurationID,
+		service.XSettingSendResponses:   strconv.FormatBool(form.FormValue("x_send_responses") == "true"),
+		service.XSettingSinceID:         cursor,
+		service.XSettingPaginationState: "",
+		service.XSettingAccountID:       me.ID,
+		service.XSettingConfigurationID: configurationID,
 	}
 	if actor, ok := models.PrincipalFromContext(ctx); ok {
 		values[service.XSettingRunAsUserID] = actor.UserID
@@ -126,7 +119,7 @@ func (h *Handler) configureXOnOwner(ctx context.Context, form ownerFormValues) e
 		return echo.NewHTTPError(http.StatusConflict, "X configuration changed; refresh before saving")
 	}
 	svc.SetConfigurationID(configurationID)
-	// Install the verified candidate before its poll goroutine can perform any
+	// Install the verified candidate before it can perform any
 	// provider work. The committed generation fences the old service immediately.
 	old := h.swapXService(svc)
 	if h.channelMessageRouter != nil {

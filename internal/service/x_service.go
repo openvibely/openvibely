@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/openvibely/openvibely/internal/applog"
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/events"
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
@@ -38,12 +39,12 @@ const (
 	XSettingConfigurationID     = "x_configuration_id"
 	xProcessTimeout             = 5 * time.Minute
 	xReceiptLease               = 10 * time.Minute
-	xMaxMentionPages            = 10
-	xMaxWeightedPostLength      = 280
-	xTransformedURLLength       = 23
-	xMaxURLLength               = 4096
-	xMaxTCOURLSlugLength        = 40
-	xDefaultCharacterWeight     = 2
+
+	xMaxWeightedPostLength  = 280
+	xTransformedURLLength   = 23
+	xMaxURLLength           = 4096
+	xMaxTCOURLSlugLength    = 40
+	xDefaultCharacterWeight = 2
 )
 
 var errXReceiptActive = errors.New("X mention receipt is actively leased")
@@ -57,13 +58,14 @@ type XConnectionStatus struct {
 }
 type XAPI interface {
 	Me(context.Context) (XUser, error)
-	Mentions(context.Context, string, string, string) (XMentionsResponse, error)
+
 	Post(context.Context, string, string) (string, error)
 }
 
 const XSettingRunAsUserID = "x_run_as_user_id"
 
 type XService struct {
+	managed *channel.Event
 	localServiceGate
 	workerSvc                *WorkerService
 	mu                       sync.RWMutex
@@ -91,19 +93,19 @@ type XService struct {
 	channelMessageRouter     *ChannelMessageRouter
 	ctx                      context.Context
 	cancel                   context.CancelFunc
-	runDone                  chan struct{}
-	running                  bool
-	me                       XUser
-	configurationID          string
-	connected                bool
-	lastError                string
-	pollInterval             time.Duration
-	now                      func() time.Time
+
+	running         bool
+	me              XUser
+	configurationID string
+	connected       bool
+	lastError       string
+
+	now func() time.Time
 }
 
 func NewXService(credentials XCredentials, settings persistence.SettingsStore, projects persistence.ProjectStore, configs persistence.LLMConfigStore, tasks persistence.TaskStore, execs persistence.ExecutionStore, schedules persistence.ScheduleStore, taskSvc *TaskService) *XService {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &XService{api: NewXAPIClient(credentials), credentials: credentials, settingsRepo: settings, projectRepo: projects, llmConfigRepo: configs, taskRepo: tasks, execRepo: execs, scheduleRepo: schedules, taskSvc: taskSvc, ctx: ctx, cancel: cancel, pollInterval: 30 * time.Second, now: time.Now}
+	return &XService{api: NewXAPIClient(credentials), credentials: credentials, settingsRepo: settings, projectRepo: projects, llmConfigRepo: configs, taskRepo: tasks, execRepo: execs, scheduleRepo: schedules, taskSvc: taskSvc, ctx: ctx, cancel: cancel, now: time.Now}
 }
 func (s *XService) SetCredentialAuthorization(worker *WorkerService) { s.workerSvc = worker }
 
@@ -149,11 +151,10 @@ func (s *XService) SetRuntime(agent persistence.AgentStore, broadcaster *events.
 func (s *XService) SetAPI(api XAPI) { s.api = api }
 
 // SetConfigurationID binds this service instance to one persisted configuration
-// generation before it is made authoritative and starts polling.
+// generation before it is made authoritative for outbound delivery.
 func (s *XService) SetConfigurationID(id string) { s.configurationID = strings.TrimSpace(id) }
 
-// PrepareConnection verifies both authenticated identity and mention-read
-// capability, returning the newest current mention as the safe initial cursor.
+// PrepareConnection tests the legacy outbound identity only.
 func (s *XService) PrepareConnection(ctx context.Context) (XUser, string, error) {
 	ctx, err := channelCredentialPrincipalContext(ctx, s.workerSvc)
 	if err != nil {
@@ -170,14 +171,19 @@ func (s *XService) prepareConnection(ctx context.Context) (XUser, string, error)
 	if err != nil {
 		return XUser{}, "", err
 	}
-	page, err := s.api.Mentions(ctx, me.ID, "", "")
-	if err != nil {
-		return XUser{}, "", fmt.Errorf("verify X mention access: %w", err)
-	}
-	return me, page.Meta.NewestID, nil
+	return me, "", nil
 }
 
 func (s *XService) Start() error {
+	if s.settingsRepo != nil {
+		generation, err := s.settingsRepo.Get(context.Background(), XSettingConfigurationID)
+		if err != nil {
+			return err
+		}
+		if strings.HasPrefix(generation, "managed:") {
+			return nil
+		}
+	}
 	if !s.startAllowed() {
 		return nil
 	}
@@ -222,9 +228,7 @@ func (s *XService) Start() error {
 	return s.StartVerified(me)
 }
 
-// StartVerified starts polling after PrepareConnection has succeeded. It makes
-// no provider call, so a settings transaction can commit before activation
-// without a second verification race.
+// StartVerified enables the legacy sender. Only managed grants can stream.
 func (s *XService) StartVerified(me XUser) error {
 	if !s.startAllowed() {
 		return nil
@@ -250,8 +254,6 @@ func (s *XService) StartVerified(me XUser) error {
 	s.connected = true
 	s.lastError = ""
 	s.running = true
-	s.runDone = make(chan struct{})
-	go s.poll(s.ctx, s.runDone)
 	return nil
 }
 func (s *XService) Stop() {
@@ -261,13 +263,9 @@ func (s *XService) Stop() {
 		return
 	}
 	s.cancel()
-	done := s.runDone
 	s.running = false
 	s.connected = false
 	s.mu.Unlock()
-	if done != nil {
-		<-done
-	}
 }
 func (s *XService) Status() XConnectionStatus {
 	s.mu.RLock()
@@ -278,67 +276,11 @@ func (s *XService) TestConnection(ctx context.Context) (XUser, error) {
 	me, _, err := s.PrepareConnection(ctx)
 	return me, err
 }
-func (s *XService) SetPollInterval(d time.Duration) {
-	if d >= 15*time.Second {
-		s.pollInterval = d
-	}
-}
-
-func (s *XService) recordPollResult(err error) {
-	if errors.Is(err, errXReceiptActive) {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err != nil {
-		s.connected = false
-		s.lastError = err.Error()
-		return
-	}
-	s.connected = true
-	s.lastError = ""
-}
-
-func (s *XService) poll(ctx context.Context, done chan struct{}) {
-	defer close(done)
-	for {
-		err := s.pollOnce(ctx)
-		if ctx.Err() == nil {
-			s.recordPollResult(err)
-			if err != nil {
-				applog.Infof("[x] mention polling failed: %v", err)
-			}
-		}
-		timer := time.NewTimer(s.pollInterval)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-timer.C:
-		}
-	}
-}
 func (s *XService) configurationGuards() map[string]string {
 	return map[string]string{
 		XSettingAccountID:       s.me.ID,
 		XSettingConfigurationID: s.configurationID,
 	}
-}
-
-func (s *XService) pollingSettings(ctx context.Context) (map[string]string, error) {
-	if s.settingsRepo == nil {
-		return nil, fmt.Errorf("X settings repository is not configured")
-	}
-	values, err := s.settingsRepo.GetMany(ctx, []string{XSettingSinceID, XSettingAccountID, XSettingConfigurationID, XSettingPaginationState})
-	if err != nil {
-		return nil, fmt.Errorf("load X polling settings: %w", err)
-	}
-	for key, expected := range s.configurationGuards() {
-		if values[key] != expected {
-			return nil, fmt.Errorf("X configuration changed during polling")
-		}
-	}
-	return values, nil
 }
 
 func (s *XService) requireConfigurationInTx(ctx context.Context, tx persistence.Tx) error {
@@ -352,167 +294,6 @@ func (s *XService) requireConfigurationInTx(ctx context.Context, tx persistence.
 	return nil
 }
 
-type xMentionPaginationState struct {
-	AccountID       string `json:"account_id"`
-	ConfigurationID string `json:"configuration_id"`
-	SinceID         string `json:"since_id"`
-	TargetID        string `json:"target_id"`
-	NextToken       string `json:"next_token"`
-}
-
-// Keep the identity captured at poll admission; never adopt a later installer.
-func (s *XService) checkPollIdentity(ctx context.Context) error {
-	_, err := channelCredentialPrincipalContext(ctx, s.workerSvc)
-	return err
-}
-
-func (s *XService) watchPollIdentity(ctx context.Context, cancel context.CancelFunc) {
-	if s.workerSvc == nil || s.workerSvc.runOrganizations == nil {
-		return
-	}
-	go func() {
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				if s.checkPollIdentity(ctx) != nil {
-					cancel()
-					return
-				}
-			}
-		}
-	}()
-}
-
-func (s *XService) pollOnce(ctx context.Context) error {
-	ctx, accessErr := s.startupPrincipal(ctx)
-	if accessErr != nil {
-		return accessErr
-	}
-	if s.workerSvc != nil && s.workerSvc.runOrganizations != nil {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithCancel(ctx)
-		defer cancel()
-		s.watchPollIdentity(ctx, cancel)
-	}
-	if s.receiptRepo == nil || s.authRepo == nil || s.projectRepo == nil {
-		return fmt.Errorf("X channel persistence is not configured")
-	}
-	pollingSettings, err := s.pollingSettings(ctx)
-	if err != nil {
-		return err
-	}
-	// Keep one coherent settings snapshot for the provider batch. Durable handoffs
-	// and pagination/cursor compare-and-sets revalidate configuration in transactions.
-	sinceID := pollingSettings[XSettingSinceID]
-	paginationStateRaw := pollingSettings[XSettingPaginationState]
-	pagination := ""
-	newest := ""
-	targetKnown := false
-	if paginationStateRaw != "" {
-		var saved xMentionPaginationState
-		if err := json.Unmarshal([]byte(paginationStateRaw), &saved); err == nil &&
-			saved.AccountID == s.me.ID && saved.ConfigurationID == s.configurationID &&
-			saved.SinceID == sinceID && saved.NextToken != "" {
-			pagination = saved.NextToken
-			newest = saved.TargetID
-			targetKnown = true
-		}
-	}
-
-	var mentions []XTweet
-	users := map[string]XUser{}
-	for pageNumber := 0; pageNumber < xMaxMentionPages; pageNumber++ {
-		if err := s.checkPollIdentity(ctx); err != nil {
-			return err
-		}
-		page, err := s.api.Mentions(ctx, s.me.ID, sinceID, pagination)
-		if err != nil {
-			return err
-		}
-		if err := s.checkPollIdentity(ctx); err != nil {
-			return err
-		}
-		if !targetKnown {
-			newest = page.Meta.NewestID
-			targetKnown = true
-		}
-		mentions = append(mentions, page.Data...)
-		for _, u := range page.Includes.Users {
-			users[u.ID] = u
-		}
-		pagination = page.Meta.NextToken
-		if pagination == "" {
-			break
-		}
-	}
-
-	sort.SliceStable(mentions, func(i, j int) bool { return xTweetIDLess(mentions[i].ID, mentions[j].ID) })
-	for _, tweet := range mentions {
-		if err := s.checkPollIdentity(ctx); err != nil {
-			return err
-		}
-		if strings.TrimSpace(tweet.AuthorID) == "" {
-			return fmt.Errorf("X mention %s is missing immutable author_id", tweet.ID)
-		}
-		if tweet.AuthorID == s.me.ID {
-			continue
-		}
-		user := users[tweet.AuthorID]
-		// The immutable tweet author_id is the authorization identity. Expanded
-		// profile metadata is optional and must never erase that identity.
-		user.ID = tweet.AuthorID
-		if ok, err := s.processMention(ctx, tweet, user); err != nil {
-			return err
-		} else if !ok {
-			return fmt.Errorf("X mention %s was not durably handed off", tweet.ID)
-		}
-	}
-
-	values := map[string]string{XSettingPaginationState: ""}
-	if pagination != "" {
-		state, err := json.Marshal(xMentionPaginationState{
-			AccountID:       s.me.ID,
-			ConfigurationID: s.configurationID,
-			SinceID:         sinceID,
-			TargetID:        newest,
-			NextToken:       pagination,
-		})
-		if err != nil {
-			return fmt.Errorf("encode X mention pagination state: %w", err)
-		}
-		values[XSettingPaginationState] = string(state)
-	} else if newest != "" {
-		values[XSettingSinceID] = newest
-	}
-	expected := map[string]string{
-		XSettingSinceID:         sinceID,
-		XSettingPaginationState: paginationStateRaw,
-	}
-	if err := s.checkPollIdentity(ctx); err != nil {
-		return err
-	}
-	updated, err := s.settingsRepo.CompareAndSetMany(ctx, expected, values, s.configurationGuards())
-	if err != nil {
-		return fmt.Errorf("save X mention polling position: %w", err)
-	}
-	if updated {
-		return nil
-	}
-	current, err := s.pollingSettings(ctx)
-	if err != nil {
-		return err
-	}
-	if current[XSettingSinceID] != sinceID || current[XSettingPaginationState] != paginationStateRaw {
-		// Another poller for this configuration durably handed off this page range
-		// and advanced the saved position first. Receipt deduplication makes it safe.
-		return nil
-	}
-	return fmt.Errorf("X mention polling position changed during polling")
-}
 func xTweetIDLess(a, b string) bool {
 	a = strings.TrimLeft(a, "0")
 	b = strings.TrimLeft(b, "0")
@@ -626,13 +407,6 @@ func (s *XService) processMention(ctx context.Context, tweet XTweet, user XUser)
 	case persistence.XReceiptCompleted:
 		return true, nil
 	case persistence.XReceiptActive:
-		// Another poller for this exact configuration may still be between
-		// receipt claim and durable ingress. Keep the cursor retryable without
-		// degrading provider readiness, but never grant this treatment to a
-		// replaced generation.
-		if _, err := s.pollingSettings(ctx); err != nil {
-			return false, err
-		}
 		return false, errXReceiptActive
 	case persistence.XReceiptClaimed:
 	default:
@@ -685,7 +459,24 @@ func (s *XService) ingestMention(ctx context.Context, projectID string, tweet XT
 	if conversationID == "" {
 		conversationID = tweet.ID
 	}
-	completeWithHandoff := func(ctx context.Context, taskID *string, persist func(persistence.Tx) error) (bool, error) {
+	var connection string
+	if s.managed != nil {
+		connection = s.managed.Origin.ConnectionID
+	}
+	completeWithHandoff := func(ctx context.Context, taskID *string, resource *string, persist func(persistence.Tx) error) (bool, error) {
+		if s.managed != nil {
+			e := *s.managed
+			e.WorkKind = "task"
+			if taskID == nil {
+				e.WorkKind = "input"
+			}
+			accepted, err := s.channelMessageRouter.connections.Accept(ctx, e, func(tx persistence.Tx) (string, error) { err := persist(tx); return *resource, err })
+			handoffErr = err
+			if !accepted && err == nil {
+				handed = true
+			}
+			return !accepted && err == nil, err
+		}
 		alreadyHandedOff, err := s.receiptRepo.CompleteWithHandoff(ctx, tweet.ID, receiptToken, taskID, func(tx persistence.Tx) error {
 			if err := s.requireConfigurationInTx(ctx, tx); err != nil {
 				return err
@@ -709,13 +500,13 @@ func (s *XService) ingestMention(ctx context.Context, projectID string, tweet XT
 		ProjectRepo: s.projectRepo, TaskSvc: s.taskSvc, ChatBroadcaster: s.chatBroadcaster,
 		FindActiveExecution: s.execRepo.FindLatestActiveChatExecution,
 		NewQueuedInput: func() *models.ThreadInput {
-			return &models.ThreadInput{XAccountID: s.me.ID, XConversationID: conversationID, XReplyToTweetID: tweet.ID, XUserID: user.ID, XUsername: user.Username}
+			return &models.ThreadInput{ConnectionID: connection, XAccountID: s.me.ID, XConversationID: conversationID, XReplyToTweetID: tweet.ID, XUserID: user.ID, XUsername: user.Username}
 		}, CreateQueuedInput: func(ctx context.Context, input *models.ThreadInput) (bool, error) {
 			if s.threadInputRepo == nil {
 				return false, fmt.Errorf("thread input repository is not configured")
 			}
 			taskID = ""
-			return completeWithHandoff(ctx, nil, func(tx persistence.Tx) error {
+			return completeWithHandoff(ctx, nil, &input.ID, func(tx persistence.Tx) error {
 				return s.threadInputRepo.CreateQueuedInTx(ctx, tx, input)
 			})
 		},
@@ -725,22 +516,28 @@ func (s *XService) ingestMention(ctx context.Context, projectID string, tweet XT
 			RuntimeToolsForTask: func(string) *llmcontracts.RuntimeTools {
 				return s.runtimeTools(taskID, projectID, s.me.ID, user.ID, conversationID, tweet.ID, user.Username)
 			},
-			ReplyContext: ChannelReplyContext{Source: models.TaskOriginX, XAccountID: s.me.ID, XConversationID: conversationID, XReplyToTweetID: tweet.ID, XUserID: user.ID, XUsername: user.Username}, ChannelChatRunner: s.channelChatRunner,
+			ReplyContext: ChannelReplyContext{ConnectionID: connection, Source: models.TaskOriginX, XAccountID: s.me.ID, XConversationID: conversationID, XReplyToTweetID: tweet.ID, XUserID: user.ID, XUsername: user.Username}, ChannelChatRunner: s.channelChatRunner,
 			CompleteExecution: channelCompletionFunc("x", s.execRepo, s.taskRepo, s.executionStreamHub, s.queuedTurnPromoter),
 			CreateDurableFirstTurn: func(ctx context.Context, task *models.Task, execution *models.Execution, _ []models.ChatAttachment) (bool, error) {
 				if s.taskContextRepo == nil {
 					return false, fmt.Errorf("X task context repository is not configured")
 				}
-				return completeWithHandoff(ctx, &task.ID, func(tx persistence.Tx) error {
+				return completeWithHandoff(ctx, &task.ID, &task.ID, func(tx persistence.Tx) error {
 					if err := s.taskRepo.CreateInTx(ctx, tx, task); err != nil {
 						return err
 					}
 					taskID = task.ID
-					if err := s.taskContextRepo.UpsertInTx(ctx, tx, &models.XTaskContext{TaskID: task.ID, ProjectID: projectID, AccountID: s.me.ID, ConversationID: conversationID, ReplyToTweetID: tweet.ID, XUserID: user.ID, Username: user.Username}); err != nil {
+					if err := s.taskContextRepo.UpsertInTx(ctx, tx, &models.XTaskContext{ConnectionID: connection, TaskID: task.ID, ProjectID: projectID, AccountID: s.me.ID, ConversationID: conversationID, ReplyToTweetID: tweet.ID, XUserID: user.ID, Username: user.Username}); err != nil {
 						return err
 					}
 					execution.TaskID = task.ID
-					return s.execRepo.CreateInTx(ctx, tx, execution)
+					if err := s.execRepo.CreateInTx(ctx, tx, execution); err != nil {
+						return err
+					}
+					if s.managed != nil {
+						return s.channelMessageRouter.connections.Remember(ctx, tx, "execution", execution.ID, s.managed.Origin)
+					}
+					return nil
 				})
 			},
 			ListChatHistory: func(ctx context.Context, pid string) ([]models.Execution, error) {
@@ -814,6 +611,10 @@ func (s *XService) RuntimeTools(callerTaskID, projectID, accountID, userID, conv
 }
 
 func (s *XService) runtimeTools(callerTaskID, projectID, accountID, userID, conversationID, replyToTweetID, username string) *llmcontracts.RuntimeTools {
+	var connection string
+	if s.managed != nil {
+		connection = s.managed.Origin.ConnectionID
+	}
 	handlers := map[string]chatcontrol.RuntimeActionHandler{}
 	taskHandlers := buildChannelTaskActionHandlers(channelTaskActionHandlerOptions{
 		ProjectID: projectID,
@@ -830,10 +631,15 @@ func (s *XService) runtimeTools(callerTaskID, projectID, accountID, userID, conv
 			if err := s.validateRuntimeTaskContext(projectID, accountID, userID, conversationID, replyToTweetID); err != nil {
 				return err
 			}
+			if s.managed != nil {
+				if err := s.channelMessageRouter.connections.Remember(ctx, tx, "task", task.ID, s.managed.Origin); err != nil {
+					return err
+				}
+			}
 			if err := s.taskRepo.UpdateXOriginInTx(ctx, tx, task.ID); err != nil {
 				return err
 			}
-			if err := s.taskContextRepo.UpsertInTx(ctx, tx, &models.XTaskContext{TaskID: task.ID, ProjectID: projectID, AccountID: accountID, ConversationID: conversationID, ReplyToTweetID: replyToTweetID, XUserID: userID, Username: username}); err != nil {
+			if err := s.taskContextRepo.UpsertInTx(ctx, tx, &models.XTaskContext{ConnectionID: connection, TaskID: task.ID, ProjectID: projectID, AccountID: accountID, ConversationID: conversationID, ReplyToTweetID: replyToTweetID, XUserID: userID, Username: username}); err != nil {
 				return err
 			}
 			task.CreatedVia = models.TaskOriginX
@@ -849,7 +655,7 @@ func (s *XService) runtimeTools(callerTaskID, projectID, accountID, userID, conv
 			if err := s.taskRepo.UpdateXOrigin(ctx, task.ID); err != nil {
 				return err
 			}
-			return s.taskContextRepo.Upsert(ctx, &models.XTaskContext{TaskID: task.ID, ProjectID: projectID, AccountID: accountID, ConversationID: conversationID, ReplyToTweetID: replyToTweetID, XUserID: userID, Username: username})
+			return s.taskContextRepo.Upsert(ctx, &models.XTaskContext{ConnectionID: connection, TaskID: task.ID, ProjectID: projectID, AccountID: accountID, ConversationID: conversationID, ReplyToTweetID: replyToTweetID, XUserID: userID, Username: username})
 		},
 	})
 	mergeSelectedChannelRuntimeActionHandlers(handlers, taskHandlers, "create_task", "create_swarm_task")
@@ -864,9 +670,9 @@ func (s *XService) runtimeTools(callerTaskID, projectID, accountID, userID, conv
 		OnTaskInputQueued:        s.taskSvc.notifyTaskInputQueued,
 		CompleteExecution:        channelCompletionFunc("x", s.execRepo, s.taskRepo, s.executionStreamHub, s.queuedTurnPromoter),
 		ChannelMessageRouter:     s.channelMessageRouter.ForWork(callerTaskID).withXAccount(accountID),
-		ReplyContext:             ChannelReplyContext{Source: models.TaskOriginX, XAccountID: accountID, XConversationID: conversationID, XReplyToTweetID: replyToTweetID, XUserID: userID, XUsername: username},
+		ReplyContext:             ChannelReplyContext{ConnectionID: connection, Source: models.TaskOriginX, XAccountID: accountID, XConversationID: conversationID, XReplyToTweetID: replyToTweetID, XUserID: userID, XUsername: username},
 		NewQueuedInput: func(_ *models.Task, _, _ string) *models.ThreadInput {
-			return &models.ThreadInput{XAccountID: accountID, XConversationID: conversationID, XReplyToTweetID: replyToTweetID, XUserID: userID, XUsername: username}
+			return &models.ThreadInput{ConnectionID: connection, XAccountID: accountID, XConversationID: conversationID, XReplyToTweetID: replyToTweetID, XUserID: userID, XUsername: username}
 		},
 		FilterHistory: filterXChatHistory,
 	})
@@ -887,7 +693,11 @@ func (s *XService) runtimeTools(callerTaskID, projectID, accountID, userID, conv
 			return s.userProjectRepo.SetUserProject(ctx, userID, project.ID)
 		},
 	})
-	mergeSelectedChannelRuntimeActionHandlers(handlers, projectHandlers, "switch_project")
+	if s.managed == nil {
+		mergeSelectedChannelRuntimeActionHandlers(handlers, projectHandlers, "switch_project")
+	} else {
+		delete(handlers, "create_swarm_task")
+	}
 	mergeChannelRuntimeActionHandlers(handlers, buildChannelContextModeActionHandlers(channelContextModeActionHandlerOptions{ChannelDisplayName: "X", ProjectID: projectID, ProjectRepo: s.projectRepo}))
 
 	defs := make([]llmcontracts.RuntimeToolDefinition, 0, len(handlers))
@@ -912,6 +722,15 @@ func (s *XService) runtimeTools(callerTaskID, projectID, accountID, userID, conv
 }
 
 func (s *XService) SendOutboundMessage(ctx context.Context, targetID, threadID, text string) SendMessageResult {
+	if s.channelMessageRouter != nil && s.channelMessageRouter.connections != nil {
+		if !s.channelMessageRouter.permitsSingletonSend(ctx, "x") || !xValidPost(text) || s.settingsRepo == nil {
+			return beforeSendError("X legacy post blocked")
+		}
+		generation, err := s.settingsRepo.Get(ctx, XSettingConfigurationID)
+		if err != nil || strings.HasPrefix(generation, "managed:") {
+			return beforeSendError("X legacy sender retired")
+		}
+	}
 	if !s.messageRouter().permitsSingletonSend(ctx, "x") {
 		return beforeSendError("channel authorization required")
 	}
@@ -942,6 +761,10 @@ func (s *XService) SendReplyForAccount(ctx context.Context, accountID, replyTo, 
 }
 
 func (s *XService) SendReply(ctx context.Context, replyTo, output, errMsg string) {
+	// The singleton has no verified parent, opt-in or review authority.
+	if s.channelMessageRouter != nil && s.channelMessageRouter.connections != nil {
+		return
+	}
 	if s.settingsRepo == nil {
 		return
 	}

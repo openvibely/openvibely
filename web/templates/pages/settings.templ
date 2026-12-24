@@ -352,7 +352,7 @@ templ settingsContent(view ChannelsSettingsView) {
  if view.XStatus.Connected {
 									<span class="badge badge-success">Connected</span>
 							} else if view.XStatus.Configured {
-								<span class="badge badge-warning">Configured, polling offline</span>
+								<span class="badge badge-warning">Configured, offline</span>
 							} else {
 								<span class="badge badge-ghost">Not configured</span>
 							}
@@ -799,7 +799,7 @@ templ settingsContent(view ChannelsSettingsView) {
 				<div class="modal-box max-w-2xl">
 					<button data-tooltip-disabled type="button" class="btn btn-circle btn-ghost btn-xs ov-modal-close" onclick="closeXConfigModal()" aria-label="Close X configuration"><svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg></button>
 					<h3 class="font-bold text-lg mb-2">Configure X (formerly Twitter)</h3>
-					<div class="alert alert-info text-sm mb-4"><span>Requires an X developer app with OAuth 1.0a user authentication and read/write permissions. Mention polling and posting remain subject to your X API access tier. OpenVibely cannot create or upgrade provider credentials.</span></div>
+					<div class="alert alert-info text-sm mb-4"><span>Requires an X developer app with OAuth 1.0a user authentication and read/write permissions. Legacy credentials support outbound delivery. Inbound mentions require OAuth 2.0 and X Activity HTTP streaming. OpenVibely cannot create or upgrade provider credentials.</span></div>
 					<form method="post" action={ "/channels/x/configure?project_id=" + view.CurrentProjectID } hx-post={ "/channels/x/configure?project_id=" + view.CurrentProjectID } hx-swap="none" class="space-y-3">
 						<input type="hidden" name="project_id" value={ view.CurrentProjectID }/>
 						<div class="grid md:grid-cols-2 gap-3">
@@ -808,17 +808,7 @@ templ settingsContent(view ChannelsSettingsView) {
 							<label class="form-control"><span class="label-text">Access token</span><input class="input input-bordered" type="password" name="x_access_token" autocomplete="off" placeholder="Leave blank to preserve existing"/></label>
 							<label class="form-control"><span class="label-text">Access token secret</span><input class="input input-bordered" type="password" name="x_access_token_secret" autocomplete="off" placeholder="Leave blank to preserve existing"/></label>
 						</div>
-						<label class="form-control"><span class="label-text">Poll interval (seconds)</span><input class="input input-bordered" type="number" min="15" max="300" name="x_poll_interval_seconds" value={ view.XPollIntervalSeconds } required/></label>
-					<label class="label cursor-pointer justify-start gap-3"><input
-	type="checkbox"
-	class="checkbox checkbox-primary"
-	name="x_send_responses"
-	value="true"
-	if view.XSendResponses {
-		checked
-	}
-/><span>Post assistant responses as replies</span></label>
-						<div class="flex items-center justify-between"><div><button type="button" class="btn btn-outline btn-sm" hx-post="/channels/x/test" hx-target="#x-test-feedback" hx-swap="innerHTML">Test connection</button><span id="x-test-feedback" class="ml-2"></span></div><div class="flex gap-2"><button type="button" class="btn btn-ghost" onclick="closeXConfigModal()">Cancel</button><button type="submit" class="btn btn-primary">Save X</button></div></div>
+					<div class="flex items-center justify-between"><div><button type="button" class="btn btn-outline btn-sm" hx-post="/channels/x/test" hx-target="#x-test-feedback" hx-swap="innerHTML">Test connection</button><span id="x-test-feedback" class="ml-2"></span></div><div class="flex gap-2"><button type="button" class="btn btn-ghost" onclick="closeXConfigModal()">Cancel</button><button type="submit" class="btn btn-primary">Save X</button></div></div>
 					</form>
 					<div class="divider">Authorized mention authors for this project</div>
 <p class="text-sm opacity-70">An administrator must verify the numeric X account ID before binding it to an application user. Authenticated runs use that user’s project permissions. Existing unbound entries must be replaced.</p>

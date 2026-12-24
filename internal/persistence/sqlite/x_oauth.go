@@ -1,0 +1,217 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+
+	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/persistence"
+)
+
+func xAdmin(ctx context.Context, q sqlExecutor, project, id string) (string, error) {
+	org := activeOrg(ctx)
+	if project == "" || authorizeChannelOwner(ctx, q, "organization", org, project) != nil {
+		return "", persistence.ErrProjectDenied
+	}
+	if id != "" {
+		var valid bool
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id WHERE a.project_id=? AND a.active AND c.id=? AND c.provider='x' AND c.owner_kind='organization' AND c.owner_id=? AND NOT c.legacy)`, project, id, org).Scan(&valid); err != nil || !valid {
+			return "", channel.ErrUnavailable
+		}
+	}
+	return org, nil
+}
+func (s *ChannelStore) XAdmin(ctx context.Context, project, id string) (string, error) {
+	return xAdmin(ctx, s.db, project, id)
+}
+func (s *ChannelStore) XApp(ctx context.Context, org, id string) ([]byte, int64, error) {
+	var b []byte
+	var cap int64
+	err := s.db.QueryRowContext(ctx, `SELECT sealed,cap FROM x_apps WHERE owner=? AND client=?`, org, id).Scan(&b, &cap)
+	if err == sql.ErrNoRows {
+		return nil, 0, nil
+	}
+	return b, cap, err
+}
+func (s *ChannelStore) XLoad(ctx context.Context, id string) (g persistence.XGrant, err error) {
+	c := &g.C
+	c.ID = id
+	c.Provider = "x"
+	c.OwnerKind = "organization"
+	err = s.db.QueryRowContext(ctx, `SELECT c.owner_id,c.scope,c.account,c.display_name,c.config,c.enabled,c.revision,a.sealed,g.sealed,g.version,a.cap,g.cap,g.estimate,g.problem,g.subscription,g.last_gap,a.paused,
+ coalesce((SELECT sum(amount) FROM x_cost WHERE connection=c.id AND at>unixepoch()-86400),0) AS account_usage,coalesce((SELECT sum(amount) FROM x_cost WHERE client=a.client AND at>unixepoch()-86400),0) AS app_usage
+ FROM channel_connections c JOIN x_grants g ON g.connection=c.id JOIN x_apps a ON a.client=g.client AND a.owner=c.owner_id WHERE c.id=? AND c.provider='x' AND a.client=c.scope`, id).Scan(&c.OwnerID, &c.Scope, &c.Account, &c.DisplayName, &c.Config, &c.Enabled, &c.Revision, &g.App, &g.Token, &g.Version, &g.AppCap, &g.Cap, &g.Estimate, &g.Problem, &g.Subscription, &g.LastGap, &g.Paused, &g.Used, &g.AppUsed)
+	return
+}
+func (s *ChannelStore) XCommit(ctx context.Context, project string, g persistence.XGrant, def, migrate bool) error {
+	return withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
+		c := g.C
+		id := ""
+		if c.Revision != 0 {
+			id = c.ID
+		}
+		org, err := xAdmin(ctx, q, project, id)
+		if err != nil || org != c.OwnerID {
+			return channel.ErrUnavailable
+		}
+		if _, err = q.ExecContext(ctx, `INSERT INTO x_apps(client,owner,sealed,cap) VALUES(?,?,?,?) ON CONFLICT DO NOTHING`, c.Scope, org, g.App, g.AppCap); err != nil {
+			return err
+		}
+		var valid bool
+		if err = q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM x_apps WHERE client=? AND owner=? AND sealed=? AND cap=?)`, c.Scope, org, g.App, g.AppCap).Scan(&valid); err != nil || !valid {
+			return channel.ErrConflict
+		}
+		if id == "" {
+			if err = channelChange(q.ExecContext(ctx, `INSERT INTO channel_connections(id,provider,scope,account,owner_kind,owner_id,credential_ref,config,display_name,enabled) VALUES(?,'x',?,?,'organization',?,'x_grants',?,?,1)`, c.ID, c.Scope, c.Account, org, c.Config, c.DisplayName)); err != nil {
+				return err
+			}
+			if _, err = q.ExecContext(ctx, `INSERT INTO channel_assignments(project_id,connection_id,provider,is_default) VALUES(?,?,'x',?)`, project, c.ID, def); err != nil {
+				return err
+			}
+			if migrate {
+				// Never retire a shared legacy listener from one project.
+				var shared bool
+				if err = q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM x_authorized_users WHERE project_id<>?1 UNION ALL SELECT 1 FROM channel_targets WHERE project_id<>?1 AND platform='x' AND connection_id IN ('','legacy:x'))`, project).Scan(&shared); err != nil || shared {
+					return channel.ErrConflict
+				}
+				if org != "default" {
+					return channel.ErrUnavailable
+				}
+				if err = channelChange(q.ExecContext(ctx, `INSERT INTO channel_runtime(connection_id,checkpoint) SELECT ?,coalesce((SELECT value FROM app_settings WHERE key='x_mentions_since_id'),'') FROM app_settings WHERE key='x_account_id' AND value=?`, c.ID, c.Account)); err != nil {
+					return err
+				}
+				if _, err = q.ExecContext(ctx, `INSERT INTO app_settings(key,value) VALUES('x_configuration_id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, "managed:"+c.ID); err != nil {
+					return err
+				}
+				if _, err = q.ExecContext(ctx, `UPDATE channel_targets SET connection_id=? WHERE platform='x' AND project_id=? AND connection_id IN ('','legacy:x') AND target_id='me' AND NOT EXISTS(SELECT 1 FROM channel_connections WHERE id='legacy:x' AND account<>?)`, c.ID, project, c.Account); err != nil {
+					return err
+				}
+				if _, err = q.ExecContext(ctx, `INSERT OR IGNORE INTO channel_receipts SELECT ?1,'mention',r.tweet_id,r.project_id,r.task_id FROM x_inbound_receipts r JOIN x_task_context t ON t.task_id=r.task_id WHERE t.account_id=?2 AND r.project_id=?3 AND r.status='completed' AND r.tweet_id=t.reply_to_tweet_id`, c.ID, c.Account, project); err != nil {
+					return err
+				}
+			}
+		} else {
+			if err = channelChange(q.ExecContext(ctx, `UPDATE channel_connections SET revision=revision+1,enabled=1,display_name=?,config=? WHERE id=? AND revision=? AND scope=? AND account=?`, c.DisplayName, c.Config, id, c.Revision, c.Scope, c.Account)); err != nil {
+				return err
+			}
+			if _, err = q.ExecContext(ctx, `UPDATE channel_runtime SET lease='',expires=0 WHERE connection_id=?`, id); err != nil {
+				return err
+			}
+		}
+		return channelChange(q.ExecContext(ctx, `INSERT INTO x_grants(connection,client,sealed,cap,estimate) VALUES(?,?,?,?,?) ON CONFLICT(connection) DO UPDATE SET sealed=excluded.sealed,version=version+1,cap=excluded.cap,estimate=excluded.estimate,problem=''`, c.ID, c.Scope, g.Token, g.Cap, g.Estimate))
+	})
+}
+func (s *ChannelStore) XSwitch(ctx context.Context, project, id string, rev int64, op string) error {
+	return withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
+		if _, err := xAdmin(ctx, q, project, id); err != nil {
+			return err
+		}
+		if err := channelChange(q.ExecContext(ctx, `UPDATE channel_connections SET enabled=?,revision=revision+1 WHERE id=? AND revision=? AND EXISTS(SELECT 1 FROM x_grants WHERE connection=? AND length(sealed)>0)`, op == "enable", id, rev, id)); err != nil {
+			return err
+		}
+		if _, err := q.ExecContext(ctx, `UPDATE channel_runtime SET lease='',expires=0 WHERE connection_id=?`, id); err != nil {
+			return err
+		}
+		if op == "disconnect" {
+			if _, err := q.ExecContext(ctx, `UPDATE channel_assignments SET grant_revision=revision+1,revision=revision+1 WHERE connection_id=?`, id); err != nil {
+				return err
+			}
+			return channelChange(q.ExecContext(ctx, `UPDATE x_grants SET sealed=x'',version=version+1,problem='disconnected' WHERE connection=?`, id))
+		}
+		return nil
+	})
+}
+func (s *ChannelStore) XRotate(ctx context.Context, g persistence.XGrant, b []byte) error {
+	return channelChange(execBoundSQLite(ctx, s.db, `UPDATE x_grants SET sealed=?,version=version+1 WHERE connection=? AND version=? AND EXISTS(SELECT 1 FROM channel_connections WHERE id=? AND enabled AND revision=?)`, b, g.C.ID, g.Version, g.C.ID, g.C.Revision))
+}
+func (s *ChannelStore) XReserve(ctx context.Context, g persistence.XGrant, cost int64) error {
+	if cost <= 0 || cost > g.Cap || cost > g.AppCap {
+		return channel.ErrUnavailable
+	}
+	return withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
+		if _, err := q.ExecContext(ctx, `DELETE FROM x_cost WHERE at<=unixepoch()-86400`); err != nil {
+			return err
+		}
+		return channelChange(q.ExecContext(ctx, `INSERT INTO x_cost(client,connection,amount) SELECT ?1,?2,?3 WHERE
+ coalesce((SELECT sum(amount) FROM x_cost WHERE client=?1),0)<=?4-?3 AND coalesce((SELECT sum(amount) FROM x_cost WHERE connection=?2),0)<=?5-?3 AND NOT EXISTS(SELECT 1 FROM x_apps WHERE client=?1 AND (paused>unixepoch() OR owner<>?6 OR cap<>?4)) AND (?7=0 OR EXISTS(SELECT 1 FROM channel_connections WHERE id=?2 AND enabled AND revision=?7))`, g.C.Scope, g.C.ID, cost, g.AppCap, g.Cap, g.C.OwnerID, g.C.Revision))
+	})
+}
+func (s *ChannelStore) XPause(ctx context.Context, client string, until int64) error {
+	return channelChange(execBoundSQLite(ctx, s.db, `UPDATE x_apps SET paused=max(paused,?) WHERE client=?`, until, client))
+}
+func (s *ChannelStore) XProblem(ctx context.Context, g persistence.XGrant, msg string) error {
+	return channelChange(execBoundSQLite(ctx, s.db, `UPDATE x_grants SET problem=? WHERE connection=? AND version=?`, msg, g.C.ID, g.Version))
+}
+func (s *ChannelStore) XEffect(ctx context.Context, id, key, outcome string) error {
+	if outcome == "" {
+		return channelChange(execBoundSQLite(ctx, s.db, `INSERT INTO x_effects(key,connection) VALUES(?,?) ON CONFLICT DO NOTHING`, key, id))
+	}
+	return channelChange(execBoundSQLite(ctx, s.db, `UPDATE x_effects SET outcome=? WHERE key=? AND connection=? AND outcome='unknown'`, outcome, key, id))
+}
+func (s *ChannelStore) XCheck(ctx context.Context, a channel.Action) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	rev, err := checkChannelAction(ctx, tx, a)
+	if claim := persistence.ChannelPublication(ctx); claim != nil {
+		if (err == nil || err == channel.ErrReview) && currentPublication(ctx, tx, a, claim) {
+			return nil
+		}
+		return channel.ErrUnavailable
+	}
+	if id := persistence.ChannelReview(ctx); id != "" {
+		raw, _ := json.Marshal(persistence.ReviewedAction{Action: a})
+		var reviewer string
+		if err != channel.ErrReview || tx.QueryRowContext(ctx, `SELECT reviewer FROM channel_reviews r JOIN alerts a ON a.id=r.alert_id WHERE alert_id=? AND project_id=? AND outcome='unknown' AND decision_state='approved' AND expires>unixepoch() AND payload=? AND revision=? AND body=?`, id, a.Origin.Project, string(raw), rev, reviewBody(a)).Scan(&reviewer) != nil || !canChannelAct(ctx, tx, a.Origin.Project, reviewer, true) {
+			return channel.ErrUnavailable
+		}
+		return nil
+	}
+	return err
+}
+func (s *ChannelStore) XListening(ctx context.Context, id string) (bool, error) {
+	var project string
+	err := s.db.QueryRowContext(ctx, `SELECT min(project_id) FROM channel_assignments WHERE connection_id=? AND active HAVING count(*)=1`, id).Scan(&project)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	d, _, err := readRules(ctx, s.db, project, "x")
+	if err != nil {
+		return false, err
+	}
+	for _, k := range []string{"inbound.account", "inbound.sender"} {
+		v := d.Resolve(id, k, channel.Fields("x")[k])
+		if v.Mode == "off" || v.Mode == "list" && v.Count == 0 {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func (s *ChannelStore) XGap(ctx context.Context, c channel.Connection) error {
+	return channelChange(execBoundSQLite(ctx, s.db, `UPDATE x_grants SET last_gap=unixepoch() WHERE connection=? AND EXISTS(SELECT 1 FROM channel_connections WHERE id=? AND revision=?)`, c.ID, c.ID, c.Revision))
+}
+
+// Earliest window change that might free room for another reservation.
+func (s *ChannelStore) XResumeAt(ctx context.Context, g persistence.XGrant) (int64, error) {
+	var at int64
+	err := s.db.QueryRowContext(ctx, `WITH usage AS (
+ SELECT sum(amount) AS app_used, min(at) AS app_first,
+        sum(amount) FILTER (WHERE connection=?2) AS used,
+        min(at) FILTER (WHERE connection=?2) AS first
+ FROM x_cost WHERE client=?1 AND at>unixepoch()-86400
+ ) SELECT max(paused,CASE WHEN app_used>?3-?4 THEN app_first+86400 ELSE 0 END,
+ CASE WHEN used>?5-?4 THEN first+86400 ELSE 0 END)
+ FROM x_apps,usage WHERE client=?1`, g.C.Scope, g.C.ID, g.AppCap, g.Estimate, g.Cap).Scan(&at)
+	return at, err
+}
+
+func (s *ChannelStore) XSubscription(ctx context.Context, c channel.Connection, id string) error {
+	return channelChange(execBoundSQLite(ctx, s.db, `UPDATE x_grants SET subscription=? WHERE connection=? AND EXISTS(SELECT 1 FROM channel_connections WHERE id=? AND revision=?)`, id, c.ID, c.ID, c.Revision))
+}

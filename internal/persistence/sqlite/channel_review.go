@@ -25,8 +25,15 @@ func checkChannelAction(ctx context.Context, q sqlExecutor, a channel.Action) (i
 		return 0, channel.ErrUnavailable
 	}
 	var eligible bool
-	if err := q.QueryRowContext(ctx, `SELECT owner_kind!='user' OR owner_id=? FROM channel_connections WHERE id=?`, o.Principal, o.ConnectionID).Scan(&eligible); err != nil || !eligible {
+	var ref, config string
+	if err := q.QueryRowContext(ctx, `SELECT owner_kind!='user' OR owner_id=?,credential_ref,config FROM channel_connections WHERE id=?`, o.Principal, o.ConnectionID).Scan(&eligible, &ref, &config); err != nil || !eligible {
 		return 0, channel.ErrUnavailable
+	}
+	if o.Provider == "x" && ref == "x_grants" {
+		var opts channel.XOptions
+		if json.Unmarshal([]byte(config), &opts) != nil || !opts.Allows(a) {
+			return 0, channel.ErrUnavailable
+		}
 	}
 	verify := func(key string, m channel.Member) bool {
 		live, err := verifiedMember(ctx, q, o.Project, o.ConnectionID, key, m)
@@ -34,6 +41,12 @@ func checkChannelAction(ctx context.Context, q sqlExecutor, a channel.Action) (i
 	}
 	if o.Sender != "" && o.Provider != "webhook" && !verify("inbound.sender", channel.Member{ID: o.Sender, RunAs: o.Principal}) {
 		return 0, channel.ErrUnavailable
+	}
+	if o.Provider == "x" && o.Sender != "" {
+		var valid bool
+		if err := q.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM x_grants WHERE connection=?) OR EXISTS(SELECT 1 FROM x_authorized_users WHERE project_id=? AND x_user_id=? AND verified_by<>'' AND application_user_id=?)`, o.ConnectionID, o.Project, o.Sender, o.Principal).Scan(&valid); err != nil || !valid {
+			return 0, channel.ErrUnavailable
+		}
 	}
 	d, rev, err := readRules(ctx, q, o.Project, o.Provider)
 	if err != nil {

@@ -1,0 +1,206 @@
+package service
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"time"
+
+	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/persistence"
+)
+
+type xStream struct {
+	connected bool
+	members   map[string]*xRuntime
+	cancel    context.CancelFunc
+}
+type xActivity struct {
+	Created time.Time `json:"created_at"`
+	Event   string    `json:"event_type"`
+	Filter  struct {
+		User string `json:"user_id"`
+	} `json:"filter"`
+	Tag     string `json:"tag"`
+	Payload XTweet `json:"payload"`
+	ID      string `json:"subscription_id"`
+	Webhook string `json:"webhook_id"`
+}
+
+func (r *xRuntime) leaveStream() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s := r.streams[r.c.Scope]
+	if s == nil || s.members[r.c.Account] != r {
+		return
+	}
+	delete(s.members, r.c.Account)
+	if len(s.members) == 0 {
+		s.cancel()
+		delete(r.streams, r.c.Scope)
+	}
+}
+func (r *xRuntime) joinStream(ctx context.Context, g persistence.XGrant, t xToken) error {
+	r.mu.Lock()
+	s := r.streams[r.c.Scope]
+	active := s != nil && s.members[r.c.Account] == r
+	r.mu.Unlock()
+	if active {
+		return nil
+	}
+	var app xApp
+	if r.unseal(appLabel(r.c), g.App, &app) != nil || app.Bearer == "" {
+		return channel.ErrTerminal
+	}
+	// Only subscribe when the user-context listing confirms no existing match.
+	var list struct {
+		Data []xActivity
+		Meta struct {
+			Next string `json:"next_token"`
+		}
+	}
+	err := r.request(ctx, g, t, "GET", "/activity/subscriptions?user_id="+r.c.Account, nil, &list, nil)
+
+	if err != nil {
+		return err
+	}
+	tag := "ov-" + r.c.ID
+	matches := func(a xActivity) bool {
+		return a.Event == "post.mention.create" && a.Filter.User == r.c.Account && a.Tag == tag && xNumeric.MatchString(a.ID) && a.Webhook == ""
+	}
+	found := false
+	for _, a := range list.Data {
+		if matches(a) {
+			found = true
+			r.subscription = a.ID
+		}
+	}
+	if !found {
+		if list.Meta.Next != "" {
+			return channel.ErrTerminal
+		}
+		body := map[string]any{"event_type": "post.mention.create", "filter": map[string]string{"user_id": r.c.Account}, "tag": tag}
+		var created struct {
+			Data struct{ Subscription xActivity }
+		}
+		err = r.request(ctx, g, t, "POST", "/activity/subscriptions", body, &created, nil)
+		if err != nil {
+			return err
+		}
+		if !matches(created.Data.Subscription) {
+			return channel.ErrTerminal
+		}
+		r.subscription = created.Data.Subscription.ID
+	}
+	if err := r.db.XSubscription(ctx, r.c, r.subscription); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s = r.streams[r.c.Scope]
+	if s == nil {
+		streamCtx, cancel := context.WithCancel(context.Background())
+		s = &xStream{members: map[string]*xRuntime{}, cancel: cancel}
+		r.streams[r.c.Scope] = s
+		go r.XAccounts.listen(streamCtx, s, g, app.Bearer)
+	}
+	s.members[r.c.Account] = r
+	return nil
+}
+func (x *XAccounts) listen(ctx context.Context, s *xStream, g persistence.XGrant, bearer string) {
+	failure := errXTransport
+	defer func() {
+		x.mu.Lock()
+		for _, r := range s.members {
+			select {
+			case r.ended <- failure:
+			default:
+			}
+		}
+		defer x.mu.Unlock()
+		if x.streams[g.C.Scope] == s {
+			delete(x.streams, g.C.Scope)
+		}
+		s.cancel()
+	}()
+	if err := x.reserve(ctx, g); err != nil {
+		failure = err
+		return
+	}
+	req, _ := http.NewRequestWithContext(ctx, "GET", xAPIBaseURL+"/2/activity/stream", nil)
+	req.Header.Set("Authorization", "Bearer "+bearer)
+	client := *x.client
+	client.Timeout = 0
+	watch := time.AfterFunc(90*time.Second, s.cancel)
+	defer watch.Stop()
+	res, err := client.Do(req)
+	if err != nil {
+		return
+	}
+	defer res.Body.Close()
+	if res.StatusCode == 429 {
+		until := xRetryTime(res)
+		_ = x.db.XPause(ctx, g.C.Scope, until)
+		failure = channel.RetryAfter{Delay: time.Until(time.Unix(until, 0))}
+	}
+	if res.StatusCode >= 400 && res.StatusCode < 500 && res.StatusCode != 429 && res.StatusCode != 408 {
+		failure = channel.ErrTerminal
+	}
+	if res.StatusCode != 200 {
+		return
+	}
+	x.mu.Lock()
+	s.connected = true
+	x.mu.Unlock()
+	scan := bufio.NewScanner(res.Body)
+	scan.Buffer(nil, 1<<20)
+	for scan.Scan() {
+		watch.Reset(90 * time.Second)
+		var line struct{ Data xActivity }
+		if len(bytes.TrimSpace(scan.Bytes())) == 0 {
+			continue
+		}
+		if json.Unmarshal(scan.Bytes(), &line) != nil || line.Data.Event == "" {
+			return
+		}
+		a := line.Data
+		x.mu.Lock()
+		r := s.members[a.Filter.User]
+		if r != nil && !a.Created.Before(time.Now().Add(-5*time.Minute)) && !a.Created.After(time.Now().Add(time.Minute)) && a.Tag == "ov-"+r.c.ID && a.Event == "post.mention.create" && xNumeric.MatchString(a.Payload.ID) {
+			select {
+			case r.incoming <- a.Payload:
+			default:
+				select {
+				case r.ended <- errXTransport:
+				default:
+				}
+			}
+		}
+		x.mu.Unlock()
+	}
+}
+
+// Called only on explicit retirement or a transition out of listening mode.
+// Never delete another consumer's subscriptions or retry a failed cleanup loop.
+func (x *XAccounts) unsubscribe(ctx context.Context, g persistence.XGrant, t xToken, revision int64) bool {
+	if g.Subscription == "" {
+		return true
+	}
+	if !xNumeric.MatchString(g.Subscription) {
+		return false
+	}
+	c := g.C
+	c.Revision = revision
+	// Local dispatch is fenced before remote teardown. Retain the account and
+	// app budget checks even when the grant is no longer available locally.
+	if revision != g.C.Revision {
+		g.C.Revision = 0
+	}
+	var result struct{ Data struct{ Deleted bool } }
+	if x.request(ctx, g, t, "DELETE", "/activity/subscriptions/"+g.Subscription, nil, &result, nil) != nil || !result.Data.Deleted {
+		return false
+	}
+	return x.db.XSubscription(ctx, c, "") == nil
+}

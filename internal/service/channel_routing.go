@@ -111,7 +111,7 @@ func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, re
 		a.Subject = t.DefaultSubject
 	}
 	if o.Assignment != 0 {
-		if t.Platform == "x" && r.xAccount != "" {
+		if t.Platform == "x" && r.xAccount != "" && (o.Account != r.xAccount || o.Sender == "") {
 			return fail
 		}
 		// An unbound directory entry must never become a grant on a newly added account.
@@ -380,6 +380,12 @@ func (r *ChannelMessageRouter) HandleReply(ctx context.Context, task *models.Tas
 		}
 		if problem != "" {
 			body = problem
+		}
+		if o.Provider == "x" {
+			if problem != "" {
+				return true
+			}
+			body = truncateXPost(body)
 		}
 		a := channel.Action{Origin: o, Operation: "reply", Kind: o.TargetKind, Target: o.Conversation, Thread: o.Parent, Body: body}
 		if r.execution != "" {

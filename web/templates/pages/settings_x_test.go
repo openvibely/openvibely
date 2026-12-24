@@ -10,7 +10,7 @@ import (
 	"github.com/openvibely/openvibely/internal/service"
 )
 
-func TestSettingsContentRendersXPollingFailureAsOffline(t *testing.T) {
+func TestSettingsContentRendersXConnectionFailureAsOffline(t *testing.T) {
 	var buf bytes.Buffer
 	view := defaultChannelsSettingsView("project-1")
 	view.HasXChannel = true
@@ -19,11 +19,11 @@ func TestSettingsContentRendersXPollingFailureAsOffline(t *testing.T) {
 		t.Fatalf("render failed: %v", err)
 	}
 	output := buf.String()
-	if !strings.Contains(output, "Configured, polling offline") || !strings.Contains(output, "mention access revoked") {
+	if !strings.Contains(output, "Configured, offline") || !strings.Contains(output, "mention access revoked") {
 		t.Fatalf("expected degraded X readiness, got %s", output)
 	}
 	if strings.Contains(output, `badge badge-success">Connected`) {
-		t.Fatal("polling failure must not render a connected badge")
+		t.Fatal("connection failure must not render a connected badge")
 	}
 }
 
@@ -36,7 +36,6 @@ func TestSettingsContentRendersXConfigurationWithoutSecrets(t *testing.T) {
 	view.XHasConsumerSecret = true
 	view.XHasAccessToken = true
 	view.XHasAccessTokenSecret = true
-	view.XPollIntervalSeconds = "30"
 	view.XSendResponses = true
 	view.XAuthorizedUsers = []models.XAuthorizedUser{{ID: "authorization-1", ProjectID: "project-1", XUserID: "12345", Username: "alice"}}
 

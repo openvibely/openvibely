@@ -3,12 +3,13 @@ package handler
 import (
 	"context"
 	"errors"
-	"github.com/openvibely/openvibely/internal/remoteid"
 	"net/http"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/openvibely/openvibely/internal/remoteid"
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/applog"
@@ -97,7 +98,7 @@ func channelBulkProviderResets(provider string) (map[string]string, bool) {
 	case "x":
 		for _, key := range []string{
 			service.XSettingConsumerKey, service.XSettingConsumerSecret, service.XSettingAccessToken,
-			service.XSettingAccessTokenSecret, service.XSettingPollIntervalSeconds, service.XSettingSendResponses,
+			service.XSettingAccessTokenSecret, service.XSettingSendResponses,
 			service.XSettingSinceID, service.XSettingAccountID, service.XSettingConfigurationID, service.XSettingRunAsUserID,
 		} {
 			add(key, "")
@@ -287,7 +288,7 @@ func (h *Handler) handleChannels(c echo.Context) error {
 			service.XSettingConsumerSecret,
 			service.XSettingAccessToken,
 			service.XSettingAccessTokenSecret,
-			service.XSettingPollIntervalSeconds,
+
 			service.XSettingSendResponses,
 			service.EmailSettingProvider, service.EmailSettingAddress,
 			service.EmailSettingPassword,
@@ -376,10 +377,7 @@ func (h *Handler) handleChannels(c echo.Context) error {
 	discordBotToken := ""
 	discordSendResponses := true
 	xStatus := service.XConnectionStatus{}
-	xPollIntervalSeconds := strings.TrimSpace(setting(service.XSettingPollIntervalSeconds))
-	if xPollIntervalSeconds == "" {
-		xPollIntervalSeconds = "30"
-	}
+
 	xSendResponses := !strings.EqualFold(strings.TrimSpace(setting(service.XSettingSendResponses)), "false")
 	xHasConsumerKey := strings.TrimSpace(setting(service.XSettingConsumerKey)) != ""
 	xHasConsumerSecret := strings.TrimSpace(setting(service.XSettingConsumerSecret)) != ""
@@ -390,6 +388,7 @@ func (h *Handler) handleChannels(c echo.Context) error {
 	} else {
 		xStatus.Configured = xHasConsumerKey && xHasConsumerSecret && xHasAccessToken && xHasAccessTokenSecret
 	}
+	xStatus, _ = h.xProjectStatus(ctx, resolvedProjectID, xStatus)
 	emailStatus := service.EmailConnectionStatus{Provider: service.EmailProviderCustom, IMAPPort: 993, SMTPPort: 587}
 	emailPasswordValue := ""
 	emailHasPassword := false
@@ -544,18 +543,18 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		webhookBase = h.remoteServerURL(ctx, resolvedProjectID)
 	}
 	channelView := pages.ChannelsSettingsView{
-		TelegramToken:                token,
-		IsBotRunning:                 isBotRunning,
-		AuthorizedUsers:              authorizedUsers,
-		SlackAuthorizedUsers:         slackAuthorizedUsers,
-		DiscordAuthorizedUsers:       discordAuthorizedUsers,
-		XAuthorizedUsers:             xAuthorizedUsers,
-		XStatus:                      xStatus,
-		XHasConsumerKey:              xHasConsumerKey,
-		XHasConsumerSecret:           xHasConsumerSecret,
-		XHasAccessToken:              xHasAccessToken,
-		XHasAccessTokenSecret:        xHasAccessTokenSecret,
-		XPollIntervalSeconds:         xPollIntervalSeconds,
+		TelegramToken:          token,
+		IsBotRunning:           isBotRunning,
+		AuthorizedUsers:        authorizedUsers,
+		SlackAuthorizedUsers:   slackAuthorizedUsers,
+		DiscordAuthorizedUsers: discordAuthorizedUsers,
+		XAuthorizedUsers:       xAuthorizedUsers,
+		XStatus:                xStatus,
+		XHasConsumerKey:        xHasConsumerKey,
+		XHasConsumerSecret:     xHasConsumerSecret,
+		XHasAccessToken:        xHasAccessToken,
+		XHasAccessTokenSecret:  xHasAccessTokenSecret,
+
 		XSendResponses:               xSendResponses,
 		CurrentProjectID:             resolvedProjectID,
 		WebhookBaseURL:               webhookBase,

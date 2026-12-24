@@ -628,6 +628,12 @@ var editTaskParams = &toolschema.Schema{
 	AdditionalProperties: toolschema.Pointer(false),
 }
 
+func xActionParams(ops ...any) *toolschema.Schema {
+	return &toolschema.Schema{Type: "object", Required: []string{"operation"}, Properties: map[string]*toolschema.Schema{
+		"operation": {Type: "string", Enum: ops}, "connection_id": {Type: "string", Description: "Assigned X connection"}, "user_id": {Type: "string", Description: "Numeric recipient or actual post author"}, "post_id": {Type: "string"}, "text": {Type: "string", Description: "Search query or quote text"}, "parts": {Type: "array", Items: &toolschema.Schema{Type: "string"}},
+	}}
+}
+
 var sendMessageParams = &toolschema.Schema{
 	Type: "object",
 	Properties: map[string]*toolschema.Schema{
@@ -639,7 +645,7 @@ var sendMessageParams = &toolschema.Schema{
 		"connection_id": {Type: "string", Description: "Exact assigned sending account from action=list. A saved target must match. Supported destinations: " + channel.SendDestinations()},
 		"target": {
 			Type:        "string",
-			Description: "Delivery target. Format: platform, platform:#target-name, platform:target_id, or platform:target_id:thread_id. Saved outbound targets and home targets are preferred first. Authorized channel users/senders can be used as direct recipients, including email:person@example.com for an authorized Email sender, telegram:123456789 for an authorized Telegram numeric user ID, and slack:user:U123... or discord:user:1518288288572641398 for direct messages. Arbitrary unsaved explicit targets require the project policy. For Discord channel sends use discord:channel:<channel_id> or discord:channel:<channel_id>:<thread_id>. Prefer saved/named targets; call action=list to see configured targets.",
+			Description: "Delivery target. Format: platform, platform:#target-name, platform:target_id, or platform:target_id:thread_id. Saved outbound targets and home targets are preferred first. Authorized channel users/senders can be used as direct recipients, including email:person@example.com for an authorized Email sender, telegram:123456789 for an authorized Telegram numeric user ID, and slack:user:U123... or discord:user:1518288288572641398 for direct messages. Arbitrary unsaved explicit targets require the project policy. For X use x:me, x:user:<numeric_id> or x:reply:<origin_post_id>. For Discord channel sends use discord:channel:<channel_id> or discord:channel:<channel_id>:<thread_id>. Prefer saved/named targets; call action=list to see configured targets.",
 		},
 		"message": {
 			Type:        "string",
@@ -1418,6 +1424,10 @@ var registry = []ActionDef{
 		Surfaces:     allSurfaces(),
 		Schema:       sendMessageParams,
 	},
+	{Name: "x_read", Description: "Read the connected X timeline or private bookmarks.", Domain: DomainMessaging, Access: AccessRead, Sensitivity: SensitivityNormal, AllowedModes: []models.ChatMode{models.ChatModeOrchestrate}, Surfaces: webAPISurfaces(), Schema: xActionParams("timeline", "bookmarks")},
+	{Name: "x_search", Description: "Search recent X posts using text.", Domain: DomainMessaging, Access: AccessRead, Sensitivity: SensitivityNormal, AllowedModes: []models.ChatMode{models.ChatModeOrchestrate}, Surfaces: webAPISurfaces(), Schema: xActionParams("search")},
+	{Name: "x_relationship", Description: "Review a single X relationship change by numeric user_id.", Domain: DomainMessaging, Access: AccessWrite, Sensitivity: SensitivityNormal, AllowedModes: []models.ChatMode{models.ChatModeOrchestrate}, Surfaces: webAPISurfaces(), Schema: xActionParams("follow", "unfollow")},
+	{Name: "x_post_action", Description: "Publish a thread using parts, or interact with a post using post_id and verified author user_id.", Domain: DomainMessaging, Access: AccessWrite, Sensitivity: SensitivityNormal, AllowedModes: []models.ChatMode{models.ChatModeOrchestrate}, Surfaces: webAPISurfaces(), Schema: xActionParams("thread", "bookmark", "unbookmark", "quote", "repost")},
 	// --- GitHub domain ---
 	{
 		Name:         "github_create_issue",

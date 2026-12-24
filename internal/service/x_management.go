@@ -1,0 +1,167 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"time"
+
+	"github.com/openvibely/openvibely/internal/channel"
+)
+
+type XStatus struct {
+	Connection                                            channel.Connection
+	Assignment                                            channel.Assignment
+	Health                                                channel.Health
+	Options                                               XOptions
+	AppCap, Cap, Estimate, AppUsed, Used, LastGap, Paused int64
+	Problem                                               string
+	Streaming                                             bool
+}
+
+func (x *XAccounts) List(ctx context.Context, project string) ([]XStatus, error) {
+	org, err := x.db.XAdmin(ctx, project, "")
+	if err != nil {
+		return nil, err
+	}
+	all, err := x.db.Desired(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []XStatus{}
+	for _, c := range all {
+		if c.Provider != "x" || c.Legacy || c.OwnerID != org || c.CredentialRef != "x_grants" {
+			continue
+		}
+		a, err := x.db.Assignment(ctx, project, c.ID)
+		if err != nil || !a.Active {
+			continue
+		}
+		g, err := x.db.XLoad(ctx, c.ID)
+		if err != nil {
+			return nil, err
+		}
+		v := XStatus{Connection: g.C, Assignment: a, Health: x.router.manager.Status(c.ID, 2*time.Hour), AppCap: g.AppCap, Cap: g.Cap, Estimate: g.Estimate, AppUsed: g.AppUsed, Used: g.Used, LastGap: g.LastGap, Paused: g.Paused, Problem: g.Problem}
+		if json.Unmarshal([]byte(g.C.Config), &v.Options) != nil {
+			return nil, channel.ErrUnavailable
+		}
+		x.mu.Lock()
+		if s := x.streams[c.Scope]; s != nil && s.connected && s.members[c.Account] != nil && s.members[c.Account].c.ID == c.ID && s.members[c.Account].c.Revision == g.C.Revision && g.C.Enabled {
+			v.Streaming = true
+		}
+		x.mu.Unlock()
+		if v.Problem == "" || v.Problem == errXBudget.Error() {
+			v.Problem = ""
+			if g.Paused > time.Now().Unix() || g.AppUsed > g.AppCap-g.Estimate || g.Used > g.Cap-g.Estimate {
+				v.Problem = errXBudget.Error()
+				v.Paused, _ = x.db.XResumeAt(ctx, g)
+			}
+		}
+		if v.Options.Intake && v.Connection.Enabled && !v.Streaming && v.Problem == "" {
+			v.Problem = "X Activity HTTP stream unavailable"
+			if on, e := x.db.XListening(ctx, c.ID); e == nil && !on {
+				v.Problem = "Mention intake disabled by policy"
+			}
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+type XManage struct {
+	Connection, Operation, Handle, Field string
+	Revision                             int64
+	Default                              bool
+}
+
+func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any, error) {
+	id := in.Connection
+	if id == "" {
+		return nil, channel.ErrUnavailable
+	}
+	if _, err := x.db.XAdmin(ctx, project, id); err != nil {
+		return nil, err
+	}
+	g, err := x.db.XLoad(ctx, id)
+	if err != nil || g.C.Revision != in.Revision {
+		return nil, channel.ErrConflict
+	}
+	switch in.Operation {
+	case "default":
+		a, err := x.db.Assignment(ctx, project, id)
+		if err != nil || !a.Active {
+			return nil, channel.ErrUnavailable
+		}
+		return nil, x.db.Assign(ctx, project, id, true, in.Default, a.Revision)
+	case "reconnect":
+		return nil, x.router.manager.Reconnect(id)
+	case "enable", "disable", "disconnect":
+		defer x.lock(id)()
+		g, err = x.db.XLoad(ctx, id)
+		if err != nil || g.C.Revision != in.Revision {
+			return nil, channel.ErrConflict
+		}
+		if err = x.db.XSwitch(ctx, project, id, in.Revision, in.Operation); err != nil {
+			return nil, err
+		}
+		x.router.manager.Stop(id)
+		err = x.router.ReloadConnections(ctx)
+		if in.Operation != "enable" {
+			var t xToken
+			if x.unseal(grantLabel(g.C), g.Token, &t) != nil {
+				return nil, channel.ErrTerminal
+			}
+			cleaned := x.unsubscribe(ctx, g, t, g.C.Revision+1)
+			if in.Operation == "disable" {
+				return map[string]bool{"disabled": true, "unsubscribed": cleaned}, err
+			}
+			revoked := x.oauth(ctx, g, "revoke", map[string][]string{"token": {t.Refresh}, "token_type_hint": {"refresh_token"}}, nil) == nil
+			return map[string]bool{"disconnected": true, "revoked": revoked, "unsubscribed": cleaned}, err
+		}
+		return nil, err
+	case "test", "verify":
+		g, t, err := x.token(ctx, g.C)
+		if err != nil {
+			return nil, err
+		}
+		if in.Operation == "test" {
+			me, err := x.me(ctx, g, t)
+			if err != nil || me.ID != g.C.Account {
+				return nil, channel.ErrTerminal
+			}
+			return me, nil
+		}
+		o, err := x.db.Resolve(ctx, project, "x", id)
+		if err != nil || o.Revision != in.Revision {
+			return nil, channel.ErrConflict
+		}
+		var found struct{ Data XUser }
+		var m channel.Member
+		switch in.Field {
+		case "inbound.account", "outbound.account":
+			m.ID = o.Account
+			if in.Field == "outbound.account" {
+				m.ID = "me"
+			}
+		case "inbound.sender", "outbound.user", "outbound.public":
+			handle := strings.TrimPrefix(in.Handle, "@")
+			if !xHandle.MatchString(handle) {
+				return nil, channel.ErrInvalidPolicy
+			}
+			if err = x.request(ctx, g, t, "GET", "/users/by/username/"+handle, nil, &found, nil); err != nil || !strings.EqualFold(found.Data.Username, handle) || !xNumeric.MatchString(found.Data.ID) {
+				return nil, channel.ErrUnavailable
+			}
+			m.ID = found.Data.ID
+			if in.Field == "inbound.sender" {
+				m.RunAs, err = x.base.authRepo.ResolveApplicationUser(ctx, project, m.ID)
+				if err != nil {
+					return found.Data, nil
+				}
+			}
+		default:
+			return nil, channel.ErrInvalidPolicy
+		}
+		return m, x.db.RecordMember(ctx, o, in.Field, m, false)
+	}
+	return nil, channel.ErrUnavailable
+}

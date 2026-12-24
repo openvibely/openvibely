@@ -76,7 +76,14 @@ func Capabilities(provider string) []Capability {
 	case "email":
 		kinds = []string{"email"}
 	case "x":
-		kinds = []string{"account"}
+		out := []Capability{{"ingest", "inbound", []string{"account"}}, {"send", "outbound", []string{"account", "user"}}, {"reply", "responses", []string{"account"}}, {"ack", "system", []string{"account"}}}
+		for _, op := range []string{"timeline", "search", "bookmarks", "thread", "media"} {
+			out = append(out, Capability{op, op, []string{"account"}})
+		}
+		for _, op := range []string{"bookmark", "unbookmark", "repost", "quote", "follow", "unfollow"} {
+			out = append(out, Capability{op, op, []string{"public"}})
+		}
+		return out
 	case "webhook":
 		return []Capability{{"ingest", "endpoint", []string{"endpoint"}}}
 	case "github":
