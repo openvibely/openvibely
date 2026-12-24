@@ -157,7 +157,7 @@ func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, re
 	}
 	return r.dispatch(ctx, req, t)
 }
-func (r *ChannelMessageRouter) sendBound(ctx context.Context, a channel.Action, renew func(context.Context) error) channel.Result {
+func (r *ChannelMessageRouter) sendBound(ctx context.Context, a channel.Action, renew func(context.Context, channel.Origin) error) channel.Result {
 	o := a.Origin
 	if r.manager == nil || r.connections == nil || r.policy == nil || o.Assignment == 0 || o.Principal == "" || o.ConnectionID == "" || a.Target == "" {
 		return channel.Result{Blocked: true}
@@ -171,7 +171,8 @@ func (r *ChannelMessageRouter) sendBound(ctx context.Context, a channel.Action, 
 		if checkErr != nil || renew == nil {
 			return checkErr
 		}
-		return renew(ctx)
+		checkErr = renew(ctx, a.Origin)
+		return checkErr
 	})
 	if checkErr != nil {
 		return preSendFailure(checkErr)
@@ -251,13 +252,6 @@ func (r *ChannelMessageRouter) deliverJob(ctx context.Context, id string, ticks 
 		return err
 	}
 	work, cancel := context.WithCancelCause(ctx)
-	renew := func(ctx context.Context) error {
-		err := r.connections.RenewDelivery(ctx, id, claim)
-		if err != nil {
-			cancel(err)
-		}
-		return err
-	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -266,7 +260,8 @@ func (r *ChannelMessageRouter) deliverJob(ctx context.Context, id string, ticks 
 			case <-work.Done():
 				return
 			case <-ticks:
-				if renew(work) != nil {
+				if err := r.connections.RenewDelivery(work, id, claim); err != nil {
+					cancel(err)
 					return
 				}
 			}
@@ -277,7 +272,14 @@ func (r *ChannelMessageRouter) deliverJob(ctx context.Context, id string, ticks 
 		<-done
 	}()
 
-	result := r.dispatchDelivery(work, a, renew)
+	result := r.dispatchDelivery(work, a, func(ctx context.Context, o channel.Origin) error {
+		err := r.connections.RenewDeliveryForDispatch(ctx, id, claim, o)
+		// A confirmed denial still needs to be recorded by the live claimant.
+		if err != nil && !errors.Is(err, authz.ErrDenied) {
+			cancel(err)
+		}
+		return err
+	})
 	if err := context.Cause(work); err != nil {
 		// Do not commit after ownership loss. Recovery quarantines abandoned sends.
 		return err
@@ -293,7 +295,7 @@ func preSendFailure(err error) channel.Result {
 	return channel.Result{SafeToRetry: true}
 }
 
-func (r *ChannelMessageRouter) dispatchDelivery(ctx context.Context, a channel.Action, renew func(context.Context) error) channel.Result {
+func (r *ChannelMessageRouter) dispatchDelivery(ctx context.Context, a channel.Action, renew func(context.Context, channel.Origin) error) channel.Result {
 	o := a.Origin
 	live, err := r.connections.Resolve(ctx, o.Project, o.Provider, o.ConnectionID)
 	if err != nil {
