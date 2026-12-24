@@ -122,7 +122,7 @@ window.addEventListener('DOMContentLoaded',function(){
    const chatRoot=document.getElementById('chat-page-root');
    const livePair=chatRoot.querySelector('[data-execution-pair]');
    assert(livePair,'cached Chat is missing its execution');
-   const draft=chatRoot.querySelector('#chat-form textarea');
+   const draft=chatRoot.querySelector('#chat-form ov-editor');
    draft.value='Keep this draft during question resolution';
    const revision=window._chatInputRevision;
    window.dispatchEvent(new CustomEvent('sse-chat-live-event',{detail:{

@@ -183,7 +183,7 @@ func ServeAsset(w http.ResponseWriter, r *http.Request) bool {
 // Use the same embedded bytes as the versioned document scripts.
 var chatScripts = sync.OnceValue(func() map[string]string {
 	scripts := make(map[string]string)
-	for _, name := range []string{"chat-composer.js", "chat-rendering.js", "chat-model-picker.js"} {
+	for _, name := range []string{"task-mentions.js", "chat-composer.js", "chat-rendering.js", "chat-model-picker.js"} {
 		body, err := fs.ReadFile(dist, name)
 		if err != nil {
 			panic(err)

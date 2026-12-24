@@ -344,7 +344,6 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 							clearTimeout(window._chatDraftSaveTimers[key]);
 							delete window._chatDraftSaveTimers[key];
 						}
-						input.defaultValue = input.value;
 						if (input.value.trim() !== '') localStorage.setItem(key, input.value);
 						else localStorage.removeItem(key);
 						return true;
@@ -357,7 +356,6 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						var saved = localStorage.getItem(key) || '';
 						if (saved.trim() !== '') {
 							input.value = saved;
-							input.defaultValue = saved;
 							if (window.syncChatComposerHeight) window.syncChatComposerHeight(input);
 						}
 						return true;
@@ -374,7 +372,6 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						localStorage.removeItem(key);
 						if (input) {
 							input.value = '';
-							input.defaultValue = '';
 							if (window.syncChatComposerHeight) window.syncChatComposerHeight(input);
 						}
 						return true;
@@ -415,7 +412,11 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						if (!event.detail.successful) return;
 						var xhr = event.detail.xhr;
 						var responseText = xhr ? (xhr.responseText || '') : '';
-						if (responseText.trim() !== '') window.clearChatDraftState(chatRoot);
+						if (responseText.trim() !== '') {
+                            // The shared composer has cleared only the accepted snapshot.
+                            if (messageInput.value) window.saveChatDraftState(chatRoot);
+                            else window.clearChatDraftState(chatRoot);
+                        }
 					});			})();
 			// Detect <proposed_plan> marker in raw assistant content.
 			// Checks raw XML tags only; does not match HTML-escaped variants
@@ -711,8 +712,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 					}
 					if (messageInput) {
 						messageInput.focus();
-						messageInput.selectionStart = messageInput.value.length;
-						messageInput.selectionEnd = messageInput.value.length;
+						messageInput.setSelectionRange(messageInput.value.length, messageInput.value.length);
 					}
 				});
 			}
@@ -1093,13 +1093,13 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						var pendingContainer = document.getElementById('pending-thread-inputs');
 						if (pendingContainer) return pendingContainer;
 						var form = document.getElementById('chat-form');
-						var textarea = document.getElementById('message-input');
-						if (!form || !textarea) return null;
+						var composerEditor = document.getElementById('message-input');
+						if (!form || !composerEditor) return null;
 						pendingContainer = document.createElement('div');
 						pendingContainer.id = 'pending-thread-inputs';
 						pendingContainer.className = 'space-y-1.5';
-						var textareaWrap = textarea.parentElement;
-						form.insertBefore(pendingContainer, textareaWrap || textarea);
+						var composerEditorWrap = composerEditor.parentElement;
+						form.insertBefore(pendingContainer, composerEditorWrap || composerEditor);
 						return pendingContainer;
 					};
 
@@ -1849,7 +1849,7 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                 var generation = 0;
                 var checked = '';
                 function hasDraft() {
-                    return !!form.querySelector('textarea')?.value.trim() ||
+                    return !!form.querySelector('ov-editor')?.value.trim() ||
                         !!form.querySelector('[data-pending-attachment]') ||
                         !!form.querySelector('[data-pasted-text-cards]')?.children.length ||
                         form.dataset.destinationAttachmentsPending === 'true';

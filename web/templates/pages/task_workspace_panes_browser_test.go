@@ -192,16 +192,16 @@ window.fetch=async (url,opts)=>{
  // Finish the real download before the automatic retry aborts its request.
  const html=await result.text();
  if(id==='right' && requests[id]===1) return new Response('');
- const cut=id==='left'?html.indexOf('</textarea>',html.indexOf('name="message"'))+11:html.indexOf('data-task-thread-view');
+ const cut=id==='left'?html.indexOf('</ov-editor>',html.indexOf('name="message"'))+'</ov-editor>'.length:html.indexOf('data-task-thread-view');
  return new Response(html.slice(0,cut));
 };showPane('left');'started'`)
-			b.waitFor("automatic recovery", `String(requests.left===2 && !!document.querySelector('[data-task-pane-slot=left] form:has(textarea[name=message]) button[type=submit]'))`, "true")
+			b.waitFor("automatic recovery", `String(requests.left===2 && !!document.querySelector('[data-task-pane-slot=left] form:has([name=message]) button[type=submit]'))`, "true")
 			b.evaluate(`showPane('right');'started'`)
 			b.waitFor("bounded retry", `String(requests.right===2 && !!document.querySelector('[data-task-pane-slot=right] [role=alert]'))`, "true")
 			b.click(`[data-task-pane-slot=right] button`)
-			b.waitFor("manual retry", `String(requests.right===3 && !!document.querySelector('[data-task-pane-slot=right] textarea[name=message]'))`, "true")
-			b.evaluate(`document.querySelector('[data-task-pane-slot=left] textarea[name=message]').remove();showPane('left');'return'`)
-			b.waitFor("restored editor after background refresh", `String(!!document.querySelector('[data-task-pane-slot=left]:not([aria-busy]) textarea[name=message]')?.offsetWidth)`, "true")
+			b.waitFor("manual retry", `String(requests.right===3 && !!document.querySelector('[data-task-pane-slot=right] [name=message]'))`, "true")
+			b.evaluate(`document.querySelector('[data-task-pane-slot=left] [name=message]').remove();showPane('left');'return'`)
+			b.waitFor("restored editor after background refresh", `String(!!document.querySelector('[data-task-pane-slot=left]:not([aria-busy]) [name=message]')?.offsetWidth)`, "true")
 		})
 	})
 	t.Run("late thread snapshot while workspace parked", func(t *testing.T) {
@@ -212,7 +212,7 @@ window.host=openVibelyTaskPaneHost.create(document.getElementById('pane-host'));
 window.pair={tasks:[{task_id:'left',project_id:'project-left'},{task_id:'right',project_id:'project-right'}]};host.show(pair);'mount'`)
 			b.waitFor("both panes", `String(!!connections.left && !!connections.right)`, "true")
 			b.evaluate(`window.rightView=()=>document.querySelector('[data-task-pane-slot=right] [data-task-thread-view]');
-window.editor=rightView().querySelector('textarea[name=message]');editor.value='keep my draft';
+window.editor=rightView().querySelector('[name=message]');editor.value='keep my draft';
 window.replies=[];openVibelyLive.taskSnapshot=(view,mode)=>mode==='thread'?new Promise(resolve=>replies.push(resolve)):new Promise(()=>{});
 connections.right.onopen();'start'`)
 			b.waitFor("pending snapshot", `String(replies.length)`, "1")
