@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
@@ -20,8 +21,14 @@ func (h *Handler) projectAccessBoundary(next echo.HandlerFunc) echo.HandlerFunc 
 			c.SetRequest(c.Request().WithContext(h.personalGitHub.GitContext(c.Request().Context())))
 		}
 		switch c.Path() {
+		case "/workers/projects/:projectId/limit":
+			// The owning server checks remote grants in actProjectWorkerLimit.
+			if _, remote := remoteid.ServerOf(c.Param("projectId")); remote {
+				break
+			}
+			fallthrough
 		case "/settings/server", "/settings/updates", "/settings/computer", "/api/system/update/apply", "/api/system/update/cancel",
-			"/workers", "/settings/workers", "/workers/stats/global", "/workers/stats/projects", "/workers/stats/models", "/workers/projects/:projectId/limit",
+			"/workers", "/settings/workers", "/workers/stats/global", "/workers/stats/projects", "/workers/stats/models",
 			"/api/capacity/global", "/api/capacity/models", "/api/capacity/models/:modelId":
 			if err := h.requireServerAdmin(c.Request().Context()); err != nil {
 				if errors.Is(err, authz.ErrDenied) && c.Request().Method == http.MethodGet && (c.Path() == "/workers" || c.Path() == "/settings/workers") {
