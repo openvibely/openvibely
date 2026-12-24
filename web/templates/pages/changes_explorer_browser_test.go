@@ -180,6 +180,17 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 			b.click(`#changes-explorer-host .explorer-back`)
 			b.waitFor("return to project board", `String(location.pathname==='/tasks' && new URLSearchParams(location.search).get('project_id')==='explorer-project' && !!document.querySelector('#open-explorer-task'))`, "true")
 		})
+		runComposerFocusCDP(t, chrome, server.URL+"/tasks/explorer-task?tab=changes&from=swarm-diff&project_id="+project.ID, "swarm-diff-reload", func(b *composerFocusCDP) {
+			b.waitFor("swarm diff loaded", `String(!!document.querySelector('#changes-explorer-host [data-explorer-path]'))`, "true")
+			b.click(`#task-breadcrumb-title`)
+			b.waitFor("worker thread", `new URLSearchParams(location.search).get('tab')`, "chat")
+			b.evaluate(`window.taskWorkspace.openChanges();'reopen'`)
+			b.waitFor("thread diff URL", `String(new URLSearchParams(location.search).get('tab')==='changes' && !new URLSearchParams(location.search).has('from'))`, "true")
+			b.reload()
+			b.waitFor("reloaded diff", `String(!!document.querySelector('#changes-explorer-host [data-explorer-path]'))`, "true")
+			b.click(`#changes-explorer-host .explorer-back`)
+			b.waitFor("return to worker thread", `String(location.pathname==='/tasks/explorer-task' && document.getElementById('task-message-input')?.checkVisibility())`, "true")
+		})
 	}
 	runComposerFocusCDP(t, chrome, server.URL+"/tasks?project_id="+project.ID, "changes-explorer", func(b *composerFocusCDP) {
 		b.waitFor("board ready", `String(document.readyState==='complete' && !!window.htmx)`, "true")
