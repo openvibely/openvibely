@@ -120,7 +120,7 @@ func TestChannelReviewRevocationAndReplay(t *testing.T) {
 	snap, err := s.Permissions(ctx, project, []channel.Changes{change}, false)
 	require.NoError(t, err)
 	change.Version = snap[0].Version
-	for k, v := range map[string]string{"inbound.channel": "all", "inbound.sender": "all", "actions.send": "allow", "actions.dm": "ask", "actions.reply": "allow", "outbound.user": "all", "outbound.channel": "all"} {
+	for k, v := range map[string]string{"inbound.channel": "all", "inbound.user": "all", "inbound.sender": "all", "actions.ack": "allow", "actions.send": "allow", "actions.dm": "ask", "actions.reply": "allow", "outbound.user": "all", "outbound.channel": "all"} {
 		change.Edits = append(change.Edits, channel.Edit{IDs: []string{""}, Field: k, Op: "mode", Mode: v})
 	}
 	_, err = s.Permissions(ctx, project, []channel.Changes{change}, true)
@@ -188,6 +188,11 @@ func TestChannelReviewRevocationAndReplay(t *testing.T) {
 	require.Error(t, s.Authorize(ctx, reply))
 	require.NoError(t, s.RecordMember(ctx, o, "inbound.sender", member, false))
 	require.NoError(t, s.Authorize(ctx, reply))
+	dm := reply
+	dm.Origin.Conversation, dm.Target = "D1", "D1"
+	require.ErrorIs(t, s.Authorize(ctx, dm), channel.ErrReview)
+	dm.Operation = "ack"
+	require.ErrorIs(t, s.Authorize(ctx, dm), channel.ErrReview)
 	require.NoError(t, s.RecordMember(ctx, o, "inbound.sender", member, true))
 	require.Error(t, s.Authorize(ctx, reply))
 }
