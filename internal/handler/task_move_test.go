@@ -267,6 +267,12 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	failClone = false
 	other := createTask(t, h, project.ID, "Stays here")
 	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/tasks/"+task.ID+"/thread", url.Values{"message": {"Review [alice](ov://user/missing)"}, "server_id": {sid}}))
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "@alice is no longer available")
+	require.Equal(t, "none", rec.Header().Get("HX-Reswap"))
+	require.Equal(t, 1, cloneCalls, "invalid user must not start a clone")
+	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/tasks/"+task.ID+"/thread", url.Values{"message": {"Compare [Stays here](ov://task/" + other.ID + ")"}, "server_id": {sid}}))
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 	require.Contains(t, rec.Header().Get("HX-Trigger"), "task mentions")
