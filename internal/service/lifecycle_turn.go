@@ -70,7 +70,6 @@ func (w *WorkerService) PrepareLifecycleTurn(ctx context.Context, task models.Ta
 		return LifecycleTurn{Ctx: ctx, Task: task, AfterComplete: func(error, llmcontracts.ChatContext) {}}
 	}
 
-	ctx = w.prepareHookBaseline(ctx, task.ProjectID)
 	runID := newLifecycleTaskRunID(task.ID)
 	incomingTurn := lifecycleTurnFromContext(ctx)
 	projectRoot := projectSkillRoot(ctx, w.projectRepo, task.ProjectID)
@@ -80,6 +79,7 @@ func (w *WorkerService) PrepareLifecycleTurn(ctx context.Context, task models.Ta
 			applog.Infof("[lifecycle-turn] sync agent root declarations failed task=%s: %v", task.ID, err)
 		}
 	}
+	ctx = w.prepareHookBaseline(ctx, task.ProjectID)
 	catalog := w.buildSkillCatalog(ctx, task)
 	w.currentCatalog.Store(catalog)
 	fullSkillIndex := w.renderAvailableSkillsForTask(ctx, task, projectRoot)

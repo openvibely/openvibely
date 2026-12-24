@@ -95,3 +95,50 @@ func TestHookWorktreePermissions(t *testing.T) {
 	hook.PermissionsJSON = `{"read_repository_files":false}`
 	require.True(t, run().Skip)
 }
+
+func TestPrepareLifecycleTurnTracksChangesOnFirstProjectHookSync(t *testing.T) {
+	ctx := t.Context()
+	env := teststores.New(t)
+	repo := createTestGitRepo(t)
+	project := &models.Project{Name: "First sync", RepoPath: repo}
+	require.NoError(t, env.Projects.Create(ctx, project))
+	task := models.Task{ProjectID: project.ID, Title: "Edit", Category: models.CategoryActive, Status: models.StatusRunning, Priority: 2}
+	require.NoError(t, env.Tasks.Create(ctx, &task))
+
+	dir := filepath.Join(repo, ".openvibely", "agents", "validator")
+	require.NoError(t, os.MkdirAll(dir, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILLS.md"), []byte(`---
+kind: openvibely.agent_skill
+version: 1
+agent:
+  key: validator
+  name: Validator
+  enabled: true
+  scope: project
+  project_id: `+project.ID+`
+lifecycle_hooks:
+  after_complete:
+    enabled: true
+    skill: validate_change
+    output_contract: activity_summary
+    condition: changed
+---
+# Validate changes
+`), 0644))
+	syncer := NewAgentLibraryMaintenanceService(env.Tasks, nil, env.Agents)
+	syncer.SetLifecycleRepo(env.Lifecycle)
+	syncer.SetAgentsRootPath(t.TempDir())
+	worker := NewWorkerService(nil, 0, env.Projects)
+	worker.SetTaskRepo(env.Tasks)
+	worker.SetAgentRootSyncService(syncer)
+	worker.SetLifecycleAgentRepo(env.Agents)
+	worker.SetLifecycleRepo(env.Lifecycle)
+	worker.SetLifecycleRunner(lifecycle.NewRunner(env.Lifecycle, nil, nil))
+
+	turn := worker.PrepareLifecycleTurn(ctx, task)
+	CaptureHookBaseline(turn.Ctx, repo, "first")
+	baseline := turn.Ctx.Value(hookBaselineKey{}).(*hookBaseline)
+	require.False(t, baseline.changed(ctx))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "README.md"), []byte("first edit\n"), 0644))
+	require.True(t, baseline.changed(ctx))
+}
