@@ -63,6 +63,23 @@ window.SpeechRecognition = class {
    document.execCommand('insertText',false,'!');
    check(input.value===line+(tail===' '?' !':'!'+tail),'click after badge '+JSON.stringify(input.value));
  }
+ const lines='[One](ov://task/t1)\n[Tab expansion](ov://task/t2) ';
+ for(const mode of ['text','boundary','wrong line','unsupported']) {
+   set(input,lines);window.ovTaskMentions.focus(input,0);
+   const editor=input.mentionEditor,[one,two]=editor.querySelectorAll('[data-task-mention]');
+   const rect=two.getBoundingClientRect();
+   let measuredFirst=false;
+   one.getBoundingClientRect=()=>{measuredFirst=true;return Element.prototype.getBoundingClientRect.call(one)};
+   document.caretPositionFromPoint=mode==='unsupported'?undefined:()=>mode==='boundary'
+     ? {offsetNode:editor,offset:Array.from(editor.childNodes).indexOf(two)+1}
+     : {offsetNode:(mode==='text'?two:one).nextSibling,offset:0};
+   try {
+     editor.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1,clientX:rect.right+20,clientY:rect.top+rect.height/2}));
+   } finally { delete document.caretPositionFromPoint; }
+   if(mode==='text'||mode==='boundary')check(!measuredFirst,'scanned unrelated tag '+mode);
+   document.execCommand('insertText',false,'!');
+   check(input.value===lines+'!','multiple tags '+mode+' '+JSON.stringify(input.value));
+ }
  set(input,'@');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
  pastedTitle.value='Duplicate';
  pastedTitle.dispatchEvent(new InputEvent('input',{inputType:'insertFromPaste',bubbles:true}));

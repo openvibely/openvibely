@@ -194,15 +194,24 @@
         // preceding line in WebKit. Keep native selection for drags and modifiers.
         editor.addEventListener('click', event => {
             if (event.target !== editor || event.detail !== 1 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey || !getSelection().isCollapsed) return;
-            for (const button of editor.querySelectorAll(badge)) {
-                const rect = button.getBoundingClientRect();
-                if (event.clientX < rect.right || event.clientY < rect.top || event.clientY >= rect.bottom) continue;
+            const {clientX: x, clientY: y} = event;
+            function placeAfter(button) {
                 const tail = button.nextSibling;
-                if (tail?.nodeType !== Node.TEXT_NODE) continue;
+                if (tail?.nodeType !== Node.TEXT_NODE) return false;
                 const spaces = tail.data.match(/^ *(?=\n|$)/)?.[0];
-                if (spaces === undefined || (spaces === tail.data && tail.nextSibling?.matches(badge))) continue;
+                if (spaces === undefined || (spaces === tail.data && tail.nextSibling?.matches?.(badge))) return false;
+                const rect = button.getBoundingClientRect();
+                if (x < rect.right || y < rect.top || y >= rect.bottom) return false;
                 getSelection().collapse(tail, spaces.length);
-                break;
+                return true;
+            }
+            // Engines can report either a text offset or a boundary between children.
+            const caret = document.caretPositionFromPoint?.(x, y);
+            const node = caret?.offsetNode;
+            const candidate = node === editor ? editor.childNodes[caret.offset - 1] : node?.previousSibling;
+            if (candidate?.parentNode === editor && candidate.matches?.(badge) && placeAfter(candidate)) return;
+            for (const button of editor.querySelectorAll(badge)) {
+                if (button !== candidate && placeAfter(button)) break;
             }
         });
         editor.addEventListener('beforeinput', event => {
