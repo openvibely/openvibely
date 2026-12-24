@@ -166,6 +166,11 @@ func (r *AlertRepo) CreateIdempotent(ctx context.Context, a *models.Alert) (*mod
 			created, err = scanAlert(conn.QueryRowContext(ctx, `SELECT `+alertSelectColumns+` FROM alerts
 				WHERE project_id = ? AND idempotency_key = ?`, a.ProjectID, strings.TrimSpace(a.IdempotencyKey)))
 		}
+		// An ignored follower alert has neither an inserted row nor a prior delivery.
+		if errors.Is(err, sql.ErrNoRows) && a.TaskID != nil && (a.Source == "task_execution" || a.Source == "skill_dependency_approval" || a.Source == "task_subscription") {
+			created = a
+			return nil
+		}
 		if err != nil {
 			return fmt.Errorf("creating alert: %w", err)
 		}

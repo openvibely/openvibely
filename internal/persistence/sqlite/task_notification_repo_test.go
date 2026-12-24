@@ -75,12 +75,12 @@ func TestTaskNotificationsRecipientsAndReadState(t *testing.T) {
 	_, err = repo.GetByIDForProject(alice, p.ID, a[0].ID)
 	require.ErrorIs(t, err, persistence.ErrAlertNotFound)
 	require.ErrorIs(t, repo.MarkRead(alice, p.ID, a[0].ID), persistence.ErrAlertNotFound)
-	// No receipt is delivered to a revoked subscriber.
+	// No alert is stored when the only remaining subscriber lost access.
 	_, err = db.Exec(`INSERT INTO chat_input_requests(id,project_id,execution_id,questions_json,expires_at) VALUES('q2',?,?,'[]',datetime('now','+1 hour'))`, p.ID, exec.ID)
 	require.NoError(t, err)
-	var receipts int
-	require.NoError(t, db.QueryRow(`SELECT count(*) FROM alert_recipients r JOIN alerts a ON a.id=r.alert_id WHERE a.idempotency_key='task-question:q2'`).Scan(&receipts))
-	require.Zero(t, receipts)
+	var alertsCreated int
+	require.NoError(t, db.QueryRow(`SELECT count(*) FROM alerts WHERE idempotency_key='task-question:q2'`).Scan(&alertsCreated))
+	require.Zero(t, alertsCreated)
 }
 
 func TestTaskMentionNames(t *testing.T) {
@@ -302,4 +302,26 @@ func TestTaskMentionUsernamePunctuation(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, inputs.CreateQueued(owner, &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, Content: "@john. please review"}))
 	check("john", 1)
+}
+
+func TestTaskNotificationsSkipEmptyAudience(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID})
+	task := createThreadInputTask(t, ctx, db, "default")
+	alerts := NewAlertRepo(db)
+	require.NoError(t, alerts.SetTaskSubscribed(ctx, task.ID, false))
+	execs := NewExecutionRepo(db)
+	for _, status := range []models.ExecutionStatus{models.ExecCompleted, models.ExecFailed} {
+		e := &models.Execution{TaskID: task.ID, Status: models.ExecRunning}
+		require.NoError(t, execs.Create(ctx, e))
+		require.NoError(t, execs.Complete(ctx, e.ID, status, "", "", 0, 0))
+	}
+	for _, source := range []string{"task_execution", "skill_dependency_approval"} {
+		a := &models.Alert{ProjectID: "default", TaskID: &task.ID, Title: "Skipped", Source: source, IdempotencyKey: source}
+		require.NoError(t, alerts.Create(ctx, a))
+		require.Empty(t, a.ID)
+	}
+	var count int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM alerts WHERE task_id=?`, task.ID).Scan(&count))
+	require.Zero(t, count)
 }
