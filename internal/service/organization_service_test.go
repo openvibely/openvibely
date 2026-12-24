@@ -29,7 +29,7 @@ func TestOrganizationPasswordChangeRejectsInFlightLogin(t *testing.T) {
 	require.Empty(t, token)
 	invite, err := s.Invite(ctx, verified.UserID, "member")
 	require.NoError(t, err)
-	_, err = s.Store.AcceptInvitation(ctx, s.tokenHash(invite), time.Now().Unix(), *verified, verified.UserID)
+	_, err = s.Store.AcceptInvitation(ctx, s.tokenHash(invite), time.Now().Unix(), *verified, verified.UserID, "")
 	require.ErrorIs(t, err, persistence.ErrOrgDenied)
 	_, err = s.Accept(ctx, invite, "alice", "updated-password", "")
 	require.NoError(t, err)
