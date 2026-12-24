@@ -29,7 +29,7 @@ type OrganizationStore interface {
 	Invitations(context.Context) ([]models.OrgInvitation, error)
 	RevokeInvitation(ctx context.Context, actorID, id string) error
 	AcceptInvitation(ctx context.Context, tokenHash string, now int64, newUser models.OrgUser, existingUserID string) (*models.OrgUser, error)
-	CreateSession(ctx context.Context, tokenHash, userID string, expiresAt int64) error
+	CreateSession(ctx context.Context, tokenHash, userID string, expiresAt int64, verifiedHash *string) error
 	SessionUser(ctx context.Context, tokenHash string, now int64) (*models.OrgUser, error)
 	RevokeSession(context.Context, string) error
 	// ExtendSession moves a live session's expiry later; it never shortens one.

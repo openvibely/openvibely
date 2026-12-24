@@ -226,7 +226,7 @@ func (r *OrganizationRepo) AcceptInvitation(ctx context.Context, hash string, no
 			}
 		} else {
 			var enabled int
-			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE id=? AND disabled=0`, id).Scan(&enabled); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE id=? AND disabled=0 AND (?='' OR password_hash=?)`, id, newUser.PasswordHash, newUser.PasswordHash).Scan(&enabled); err != nil {
 				return err
 			}
 			if enabled != 1 {
@@ -245,9 +245,9 @@ func (r *OrganizationRepo) AcceptInvitation(ctx context.Context, hash string, no
 	}
 	return r.UserByID(ctx, id)
 }
-func (r *OrganizationRepo) CreateSession(ctx context.Context, hash, id string, expires int64) error {
+func (r *OrganizationRepo) CreateSession(ctx context.Context, hash, id string, expires int64, verifiedHash *string) error {
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
-		result, err := tx.ExecContext(ctx, `INSERT INTO user_sessions(token_hash,user_id,expires_at) SELECT ?,u.id,? FROM users u JOIN org_memberships m ON m.user_id=u.id WHERE u.id=? AND u.disabled=0 AND m.org_id='default'`, hash, expires, id)
+		result, err := tx.ExecContext(ctx, `INSERT INTO user_sessions(token_hash,user_id,expires_at) SELECT ?,u.id,? FROM users u JOIN org_memberships m ON m.user_id=u.id WHERE u.id=? AND u.disabled=0 AND m.org_id='default' AND (? IS NULL OR u.password_hash=?)`, hash, expires, id, verifiedHash, verifiedHash)
 		if err != nil {
 			return err
 		}
