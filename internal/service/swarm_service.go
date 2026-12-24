@@ -75,18 +75,23 @@ type PlannerWorker struct {
 var ErrSwarmRoleActive = errors.New("swarm role already has an active execution")
 
 type SwarmService struct {
-	gitService    *WorktreeService
-	taskSvc       *TaskService
-	taskRepo      persistence.TaskStore
-	execRepo      persistence.ExecutionStore
-	workerSvc     *WorkerService
-	llmConfigRepo persistence.LLMConfigStore
-	projectRepo   persistence.ProjectStore
-	orchestration sync.Mutex
+	gitService         *WorktreeService
+	taskSvc            *TaskService
+	taskRepo           persistence.TaskStore
+	execRepo           persistence.ExecutionStore
+	workerSvc          *WorkerService
+	llmConfigRepo      persistence.LLMConfigStore
+	projectRepo        persistence.ProjectStore
+	orchestration      sync.Mutex
+	promoteQueuedInput func(string)
 }
 
 func NewSwarmService(taskSvc *TaskService, taskRepo persistence.TaskStore, execRepo persistence.ExecutionStore, workerSvc *WorkerService) *SwarmService {
 	return &SwarmService{taskSvc: taskSvc, taskRepo: taskRepo, execRepo: execRepo, workerSvc: workerSvc}
+}
+
+func (s *SwarmService) SetQueuedTaskThreadPromoter(promote func(string)) {
+	s.promoteQueuedInput = promote
 }
 
 func (s *SwarmService) SetModelSelectionRepos(llmConfigRepo persistence.LLMConfigStore, projectRepo persistence.ProjectStore) {
@@ -788,6 +793,9 @@ func (s *SwarmService) onChildCompletedLocked(ctx context.Context, childTaskID s
 	}
 	workersReady := persistence.SwarmWorkersReady(children, parentCfg.Generation)
 	if child.Status == models.StatusCompleted && parentCfg.ReviewerEnabled && workersReady {
+		if child.SwarmRole == models.SwarmRoleWorker && s.retryQueuedFollowup(findChild(children, models.SwarmRoleReviewer)) {
+			return s.recomputeParentStatusLocked(ctx, parent.ID)
+		}
 		if reviewer := nextSwarmReview(children, parentCfg.Generation); reviewer != nil {
 			if source := reviewSource(child, children, parentCfg.Generation); source != nil {
 				if err := s.dispatchCompletedChildSuccessor(ctx, parent, source, reviewer); err != nil {
@@ -821,6 +829,9 @@ func (s *SwarmService) onChildCompletedLocked(ctx context.Context, childTaskID s
 	}
 	readyToMerge := persistence.SwarmWorkersReady(children, parentCfg.Generation) && persistence.SwarmReviewReady(children, parentCfg)
 	if parentCfg.MergerEnabled && parentCfg.Generation > parentCfg.MergedGeneration && child.Status == models.StatusCompleted && readyToMerge {
+		if !isMergerRole(child.SwarmRole) && s.retryQueuedFollowup(findMergerChild(children)) {
+			return s.recomputeParentStatusLocked(ctx, parent.ID)
+		}
 		if merger := nextSwarmMerger(children, parentCfg.Generation, isMergerRole(child.SwarmRole)); merger != nil {
 			source := child
 			if isMergerRole(child.SwarmRole) {
@@ -883,6 +894,19 @@ func (s *SwarmService) onChildCompletedLocked(ctx context.Context, childTaskID s
 		}
 	}
 	return s.recomputeParentStatusLocked(ctx, parent.ID)
+}
+
+// A message deferred after a previous run owns the next turn. First-run
+// messages still wait for normal dispatch. Promotion can reenter orchestration.
+func (s *SwarmService) retryQueuedFollowup(task *models.Task) bool {
+	if s.promoteQueuedInput == nil || task == nil || !task.SwarmInputPending || task.SwarmExecutionActive {
+		return false
+	}
+	if task.Status != models.StatusCompleted && task.Status != models.StatusFailed {
+		return false
+	}
+	go s.promoteQueuedInput(task.ID)
+	return true
 }
 
 func nextSwarmReview(children []models.Task, generation int) *models.Task {
