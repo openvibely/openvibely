@@ -1306,7 +1306,12 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 					z-index: 1001 !important;
 					overflow-y: auto;
 				}
-				[data-submenu-covered], #kanban-board [data-kanban-menu-open] > [data-kanban-menu-content][data-submenu-covered] { visibility: hidden !important; pointer-events: none !important; }
+				[data-submenu-covered],
+				#kanban-board [data-kanban-menu-open] > [data-kanban-menu-content][data-submenu-covered],
+				[data-task-list-context-menu][data-kanban-menu-open] > [data-kanban-menu-content][data-submenu-covered] {
+					visibility: hidden !important;
+					pointer-events: none !important;
+				}
                 /* Chat actions are explicitly state-driven so focus alone never opens the destructive menu. */
 				#chat-page-root [data-chat-actions-dropdown]:not([data-chat-actions-open="true"]) > .dropdown-content {
 						visibility: hidden !important;
