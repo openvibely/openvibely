@@ -13,6 +13,7 @@ import (
 	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/events"
+	"github.com/openvibely/openvibely/internal/lifecycle"
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	llmmixture "github.com/openvibely/openvibely/internal/llm/mixture"
 	"github.com/openvibely/openvibely/internal/models"
@@ -2937,7 +2938,14 @@ func BuildAlertRuntimeActionHandlers(opts AlertRuntimeOptions) map[string]chatco
 				if a.Body == "" {
 					return "", errors.New("follow_up requires instructions in body")
 				}
-				if execID := llmcontracts.ArtifactExecutionIDFromContext(ctx); execID != "" {
+				execID := llmcontracts.ArtifactExecutionIDFromContext(ctx)
+				if lifecycle.IsInsideHook(ctx) {
+					execID = lifecycleTurnFromContext(ctx).TaskExecutionID
+					if execID == "" {
+						return "", errors.New("follow_up requires a source task execution")
+					}
+				}
+				if execID != "" {
 					a.ExecutionID = &execID
 				}
 				a.IdempotencyKey = models.AlertFollowupPrefix

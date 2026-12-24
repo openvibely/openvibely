@@ -259,8 +259,8 @@ func (w *WorkerService) PrepareLifecycleTurn(ctx context.Context, task models.Ta
 			if principal, ok := models.PrincipalFromContext(ctx); ok {
 				bgCtx = models.WithPrincipal(bgCtx, principal)
 			}
-			if baseline != nil && baseline.executionID != "" {
-				bgCtx = llmcontracts.WithArtifactExecutionID(bgCtx, baseline.executionID)
+			if baseline != nil {
+				turn.TaskExecutionID = baseline.executionID
 			}
 			bgCtx = agenttools.WithProcessLifetime(bgCtx)
 			bgCtx = withLifecycleTurnContext(bgCtx, turn)
