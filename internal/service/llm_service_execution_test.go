@@ -1366,7 +1366,7 @@ func TestLLMService_ExecuteTaskWithAgent_ClaimsToolBoundarySteering(t *testing.T
 	execRepo := env.Executions
 	taskRepo := env.Tasks
 	threadInputRepo := env.ThreadInputs
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, env.Projects, env.Schedules, env.Attachments)
 	svc.SetThreadInputRepo(threadInputRepo)
@@ -1586,7 +1586,7 @@ func TestLLMService_ExecuteTaskWithAgent_RequeuesToolBoundarySteeringOnFailure(t
 	execRepo := env.Executions
 	taskRepo := env.Tasks
 	threadInputRepo := env.ThreadInputs
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, env.Projects, env.Schedules, env.Attachments)
 	svc.SetThreadInputRepo(threadInputRepo)
@@ -1651,7 +1651,7 @@ func TestLLMService_ExecuteTaskWithAgent_ExposesSteeringWakeup(t *testing.T) {
 	execRepo := env.Executions
 	taskRepo := env.Tasks
 	threadInputRepo := env.ThreadInputs
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, env.Projects, env.Schedules, env.Attachments)
 	svc.SetThreadInputRepo(threadInputRepo)
@@ -1711,7 +1711,7 @@ func TestLLMService_ExecuteTaskWithAgent_DrainsLocalSteering(t *testing.T) {
 	execRepo := env.Executions
 	taskRepo := env.Tasks
 	threadInputRepo := env.ThreadInputs
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, env.Projects, env.Schedules, env.Attachments)
 	svc.SetThreadInputRepo(threadInputRepo)
@@ -1762,7 +1762,7 @@ func TestLLMService_ExecuteTaskWithAgent_SteeringFilesArePublishedOnlyOnDelivery
 	execRepo := env.Executions
 	taskRepo := env.Tasks
 	threadInputRepo := env.ThreadInputs
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 
 	store := &failingAttachmentListStore{AttachmentStore: env.Attachments}
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, env.Projects, env.Schedules, store)
@@ -1859,7 +1859,7 @@ func TestLLMService_ExecuteTaskWithAgent_QueuesSteeringAtTerminalBoundary(t *tes
 	execRepo := env.Executions
 	taskRepo := env.Tasks
 	threadInputRepo := env.ThreadInputs
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, env.Projects, env.Schedules, env.Attachments)
 	svc.SetThreadInputRepo(threadInputRepo)
@@ -1986,7 +1986,7 @@ func TestLLMService_ExecuteTaskWithAgent_RequeuesRestoredSteeringOnCancellation(
 	execRepo := env.Executions
 	taskRepo := env.Tasks
 	threadInputRepo := env.ThreadInputs
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID))
 	defer cancel()
 
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, env.Projects, env.Schedules, env.Attachments)
@@ -2008,10 +2008,10 @@ func TestLLMService_ExecuteTaskWithAgent_RequeuesRestoredSteeringOnCancellation(
 				Content:        "retry then cancel",
 				RunExecutionID: req.ExecID,
 			}
-			if err := threadInputRepo.CreateQueued(context.Background(), input); err != nil {
+			if err := threadInputRepo.CreateQueued(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), input); err != nil {
 				return llmcontracts.AgentResult{}, err
 			}
-			converted, err := threadInputRepo.ConvertQueuedToSteering(context.Background(), input.ID, req.ExecID, req.ExecID)
+			converted, err := threadInputRepo.ConvertQueuedToSteering(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), input.ID, req.ExecID, req.ExecID)
 			if err != nil {
 				return llmcontracts.AgentResult{}, err
 			}
@@ -2029,7 +2029,7 @@ func TestLLMService_ExecuteTaskWithAgent_RequeuesRestoredSteeringOnCancellation(
 			if reset == nil {
 				return llmcontracts.AgentResult{}, fmt.Errorf("missing steering retry reset callback")
 			}
-			if err := reset(context.Background()); err != nil {
+			if err := reset(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)); err != nil {
 				return llmcontracts.AgentResult{}, err
 			}
 			cancel()
@@ -2045,7 +2045,7 @@ func TestLLMService_ExecuteTaskWithAgent_RequeuesRestoredSteeringOnCancellation(
 	if err == nil {
 		t.Fatal("expected cancellation")
 	}
-	updated, err := threadInputRepo.GetByID(context.Background(), inputID)
+	updated, err := threadInputRepo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), inputID)
 	if err != nil {
 		t.Fatalf("get input: %v", err)
 	}

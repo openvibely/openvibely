@@ -29,7 +29,7 @@ func TestSlackSteeringRechecksSavedBinding(t *testing.T) {
 			input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, AgentConfigID: agent.ID, ExpectedTurnID: execution.ID, Content: "Instruction"}
 			require.NoError(t, inputs.CreateSteeringForActiveExecution(admitted, input, execution.ID))
 			if boundary == "commit" {
-				prepared, err := inputs.PreparePendingSteering(ctx, execution.ID, execution.ID)
+				prepared, err := inputs.PreparePendingSteering(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), execution.ID, execution.ID)
 				require.NoError(t, err)
 				require.Len(t, prepared, 1)
 			}
@@ -43,7 +43,7 @@ func TestSlackSteeringRechecksSavedBinding(t *testing.T) {
 			require.Equal(t, models.ThreadInputModeQueued, savedQueue.InputMode)
 
 			if boundary == "prepare" {
-				prepared, err := inputs.PreparePendingSteering(ctx, execution.ID, execution.ID)
+				prepared, err := inputs.PreparePendingSteering(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), execution.ID, execution.ID)
 				require.NoError(t, err)
 				require.Empty(t, prepared)
 				stored, err := inputs.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), input.ID)

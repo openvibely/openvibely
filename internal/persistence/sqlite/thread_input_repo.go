@@ -616,7 +616,7 @@ func (r *ThreadInputRepo) ListPendingForTask(ctx context.Context, taskID string)
 func (r *ThreadInputRepo) ListPendingForChat(ctx context.Context, projectID string) ([]models.ThreadInput, error) {
 	// Exclude prepared/in-flight steering rows for the same reason as ListPendingForTask, while
 	// surfacing ambiguous deliveries after their execution stops.
-	inputs, err := r.list(ctx, `WHERE `+workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id")+` AND scope = 'chat' AND project_id = ? AND input_status = 'pending' AND NOT (
+	inputs, err := r.list(ctx, `WHERE scope = 'chat' AND project_id = ? AND input_status = 'pending' AND NOT (
 		input_mode = 'steering' AND COALESCE(expected_turn_id, '') = ''
 		AND NOT (
 			EXISTS (SELECT 1 FROM thread_input_provider_steering ps WHERE ps.thread_input_id = thread_inputs.id AND ps.delivery_state = 'accepted_ambiguous')
@@ -673,7 +673,7 @@ func (r *ThreadInputRepo) preparePendingSteering(ctx context.Context, runExecuti
 		pendingWhere += ` AND COALESCE(attachment_session_id, '') = ''`
 	}
 	var exists int
-	if err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM thread_inputs WHERE `+pendingWhere+`)`, runExecutionID, turnID).Scan(&exists); err != nil {
+	if err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM thread_inputs WHERE `+workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id")+` AND `+pendingWhere+`)`, runExecutionID, turnID).Scan(&exists); err != nil {
 		return nil, fmt.Errorf("checking pending steering input: %w", err)
 	}
 	if exists == 0 {
@@ -738,11 +738,12 @@ func (r *ThreadInputRepo) FindOldestQueuedForChat(ctx context.Context, projectID
 	return r.findOldestQueued(ctx, models.ThreadInputScopeChat, projectID, "")
 }
 
-const listRecoverableQueuedChatProjectIDsAfterSQL = `
+func listRecoverableQueuedChatProjectIDsAfterSQL(ctx context.Context) string {
+	return `
 	SELECT ti.project_id
 	FROM thread_inputs ti
 	LEFT JOIN executions guarded ON guarded.id = ti.run_execution_id
-	WHERE ti.scope = 'chat'
+	WHERE ti.scope = 'chat' AND ` + workspaceChatPredicate(ctx, "ti.project_id", "ti.chat_owner_user_id") + `
 	  AND ti.input_mode = 'queued'
 	  AND ti.input_status = 'pending'
 	  AND COALESCE(ti.project_id, '') != ''
@@ -760,12 +761,13 @@ const listRecoverableQueuedChatProjectIDsAfterSQL = `
 	GROUP BY ti.project_id
 	ORDER BY ti.project_id
 	LIMIT ?`
+}
 
 func (r *ThreadInputRepo) ListRecoverableQueuedChatProjectIDsAfter(ctx context.Context, afterProjectID string, limit int) ([]string, error) {
 	if limit <= 0 {
 		limit = 100
 	}
-	rows, err := r.db.QueryContext(ctx, listRecoverableQueuedChatProjectIDsAfterSQL, afterProjectID, limit)
+	rows, err := r.db.QueryContext(ctx, listRecoverableQueuedChatProjectIDsAfterSQL(ctx), afterProjectID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("listing recoverable queued chat project ids: %w", err)
 	}
@@ -800,7 +802,7 @@ func (r *ThreadInputRepo) ListRecoverableQueuedTaskIDsAfter(ctx context.Context,
 		FROM thread_inputs ti
 		LEFT JOIN executions guarded ON guarded.id = ti.run_execution_id
 		JOIN tasks t ON t.id = ti.task_id
-		WHERE ti.scope = 'task_thread'
+		WHERE ti.scope = 'task_thread' AND `+workspaceChatPredicate(ctx, "ti.project_id", "ti.chat_owner_user_id")+`
 		  AND ti.input_mode = 'queued'
 		  AND ti.input_status = 'pending'
 		  AND COALESCE(ti.task_id, '') != ''
@@ -898,10 +900,8 @@ func (r *ThreadInputRepo) listWithExecutor(ctx context.Context, exec queryExecut
 }
 
 func listThreadInputs(ctx context.Context, exec queryExecutor, columns, where string, args ...interface{}) ([]models.ThreadInput, error) {
-	if _, ok := models.PrincipalFromContext(ctx); ok {
-		where = strings.Replace(where, "WHERE ", "WHERE "+workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id")+" AND ", 1)
-	}
-	rows, err := exec.QueryContext(ctx, `SELECT `+columns+` FROM thread_inputs `+where, args...)
+	predicate := workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id")
+	rows, err := exec.QueryContext(ctx, `SELECT `+columns+` FROM thread_inputs WHERE `+predicate+` AND `+strings.TrimPrefix(where, "WHERE "), args...)
 	if err != nil {
 		return nil, fmt.Errorf("listing thread inputs: %w", err)
 	}
@@ -926,9 +926,9 @@ func (r *ThreadInputRepo) ConvertQueuedToSteering(ctx context.Context, id, runEx
 	}
 	var converted *models.ThreadInput
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
-		queued, err := scanThreadInput(tx.QueryRowContext(ctx, `SELECT `+threadInputSelectColumns+` FROM thread_inputs WHERE id = ?`, id))
+		queued, err := scanThreadInput(tx.QueryRowContext(ctx, `SELECT `+threadInputSelectColumns+` FROM thread_inputs WHERE id = ? AND `+inputWritePredicate(ctx), id))
 		if err == sql.ErrNoRows {
-			return persistence.ErrInputNotPending
+			return persistence.ErrProjectDenied
 		}
 		if err != nil {
 			return fmt.Errorf("loading queued input guard: %w", err)
@@ -1189,6 +1189,9 @@ func (r *ThreadInputRepo) RequeuePendingSteering(ctx context.Context, ids []stri
 	}
 	var requeued []models.ThreadInput
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireExecutionEdit(ctx, tx, runExecutionID); err != nil {
+			return err
+		}
 		for _, id := range ids {
 			if _, err := tx.ExecContext(ctx, `
 					UPDATE thread_inputs
@@ -1200,7 +1203,7 @@ func (r *ThreadInputRepo) RequeuePendingSteering(ctx context.Context, ids []stri
 					  )`, id, runExecutionID); err != nil {
 				return fmt.Errorf("requeueing steering input: %w", err)
 			}
-			input, err := scanThreadInput(tx.QueryRowContext(ctx, `SELECT `+threadInputSelectColumns+` FROM thread_inputs WHERE id = ? AND input_mode = 'queued' AND input_status = 'pending' AND run_execution_id = ?`, id, runExecutionID))
+			input, err := scanThreadInput(tx.QueryRowContext(ctx, `SELECT `+threadInputSelectColumns+` FROM thread_inputs WHERE `+workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id")+` AND id = ? AND input_mode = 'queued' AND input_status = 'pending' AND run_execution_id = ?`, id, runExecutionID))
 			if err == sql.ErrNoRows {
 				continue
 			}
@@ -1225,6 +1228,9 @@ func (r *ThreadInputRepo) CloseWorkerSteering(ctx context.Context, runExecutionI
 	}
 	var requeued []models.ThreadInput
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireExecutionEdit(ctx, tx, runExecutionID); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE executions SET steering_closed=1 WHERE id=? AND status='running'`, runExecutionID); err != nil {
 			return err
 		}
@@ -1649,7 +1655,7 @@ func (r *ThreadInputRepo) EditPending(ctx context.Context, id, content string, t
 	var updated models.ThreadInput
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
 		var previous string
-		if err := tx.QueryRowContext(ctx, `SELECT content FROM thread_inputs WHERE id=?`, id).Scan(&previous); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT content FROM thread_inputs WHERE id=? AND `+inputWritePredicate(ctx), id).Scan(&previous); err != nil {
 			return err
 		}
 		var err error
@@ -1834,7 +1840,7 @@ func (r *ThreadInputRepo) SetEditHold(ctx context.Context, id string, hold bool,
 	updated, err := scanThreadInput(queryRowBoundSQLite(ctx, r.db, `
 		UPDATE thread_inputs
 		SET edit_hold = ?, edit_hold_until = CASE WHEN ? THEN datetime('now', '+120 seconds') ELSE NULL END, edit_hold_token = CASE WHEN ? THEN ? ELSE '' END, updated_at = datetime('now')
-		WHERE id = ? AND input_status = 'pending' AND ((? AND (edit_hold = 0 OR edit_hold_until <= datetime('now') OR edit_hold_until IS NULL)) OR (NOT ? AND edit_hold = 1 AND edit_hold_token = ?))
+		WHERE `+inputWritePredicate(ctx)+` AND id = ? AND input_status = 'pending' AND ((? AND (edit_hold = 0 OR edit_hold_until <= datetime('now') OR edit_hold_until IS NULL)) OR (NOT ? AND edit_hold = 1 AND edit_hold_token = ?))
 			  AND COALESCE(expected_turn_id, '') != id
  AND NOT EXISTS (SELECT 1 FROM thread_input_provider_steering ps WHERE ps.thread_input_id = thread_inputs.id)
  AND NOT (
@@ -1862,7 +1868,7 @@ func (r *ThreadInputRepo) RenewEditHold(ctx context.Context, id string, tokens .
 	if len(tokens) > 0 {
 		token = tokens[0]
 	}
-	res, err := execBoundSQLite(ctx, r.db, `UPDATE thread_inputs SET edit_hold_until = datetime('now', '+120 seconds') WHERE id = ? AND input_status = 'pending' AND edit_hold = 1 AND edit_hold_until > datetime('now') AND edit_hold_token = ?`, id, token)
+	res, err := execBoundSQLite(ctx, r.db, `UPDATE thread_inputs SET edit_hold_until = datetime('now', '+120 seconds') WHERE `+inputWritePredicate(ctx)+` AND id = ? AND input_status = 'pending' AND edit_hold = 1 AND edit_hold_until > datetime('now') AND edit_hold_token = ?`, id, token)
 	if err != nil {
 		return err
 	}
@@ -1885,7 +1891,7 @@ func (r *ThreadInputRepo) ReleaseExpiredEditHolds(ctx context.Context) ([]models
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE thread_inputs SET edit_hold = 0, edit_hold_until = NULL, edit_hold_token = '' WHERE edit_hold = 1 AND (edit_hold_until IS NULL OR edit_hold_until <= datetime('now'))`)
+		_, err = tx.ExecContext(ctx, `UPDATE thread_inputs SET edit_hold = 0, edit_hold_until = NULL, edit_hold_token = '' WHERE `+workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id")+` AND edit_hold = 1 AND (edit_hold_until IS NULL OR edit_hold_until <= datetime('now'))`)
 		return err
 	})
 	if err != nil {

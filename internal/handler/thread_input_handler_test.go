@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/require"
 
 	"github.com/openvibely/openvibely/internal/events"
@@ -236,7 +237,7 @@ func TestEditThreadInput(t *testing.T) {
 	for _, scope := range []models.ThreadInputScope{models.ThreadInputScopeTask, models.ThreadInputScopeChat} {
 		t.Run(string(scope), func(t *testing.T) {
 			tc := NewStoreTestContext(t)
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			p := tc.CreateProject().Build()
 			task := tc.CreateTask(p.ID).Build()
 			input := &models.ThreadInput{Scope: scope, ProjectID: p.ID, TaskID: task.ID, Content: "original"}
@@ -277,7 +278,7 @@ func TestEditThreadInput(t *testing.T) {
 
 func TestEditThreadInputSteeringConsumptionGuard(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	p := tc.CreateProject().Build()
 	task := tc.CreateTask(p.ID).Build()
 	agent, err := tc.llmConfigRepo.GetDefault(ctx)
@@ -381,7 +382,16 @@ func TestFinishingQueuedEditResumesAfterCompletedTurn(t *testing.T) {
 
 func TestExpiredEditorResumesQueuedMessage(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	tc.handler.SetRunIdentityStore(tc.stores.RunIdentities)
+	tc.handler.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
+	tc.handler.SetOrganizationService(service.NewOrganizationService(tc.stores.Organizations, "queue-test"))
+	ctx := targetOwnerContext(t)
+	tc.echo.Pre(func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			c.SetRequest(c.Request().WithContext(ctx))
+			return next(c)
+		}
+	})
 	p := tc.CreateProject().Build()
 	task := tc.CreateTask(p.ID).Build()
 	agent, err := tc.llmConfigRepo.GetDefault(ctx)
@@ -391,7 +401,7 @@ func TestExpiredEditorResumesQueuedMessage(t *testing.T) {
 	endpoint := "/thread-inputs/" + input.ID + "/edit-hold"
 	tc.Assert(tc.HTTP().Post(endpoint).Execute()).StatusCode(http.StatusOK)
 	tc.Assert(tc.HTTP().Post(endpoint).WithForm(url.Values{"renew": {"true"}}).Execute()).StatusCode(http.StatusNoContent)
-	tc.handler.RecoverExpiredInputEdits(ctx)
+	tc.handler.RecoverExpiredInputEdits(t.Context())
 	next, err := tc.handler.threadInputRepo.FindOldestQueuedForChat(ctx, p.ID)
 	require.NoError(t, err)
 	require.Nil(t, next)
@@ -399,7 +409,7 @@ func TestExpiredEditorResumesQueuedMessage(t *testing.T) {
 	err = tc.stores.Fixtures.SetInputEditHoldUntil(ctx, input.ID, time.Now().UTC().Add(-time.Second))
 	require.NoError(t, err)
 	tc.Assert(tc.HTTP().Post(endpoint).WithForm(url.Values{"renew": {"true"}}).Execute()).StatusCode(http.StatusConflict)
-	tc.handler.RecoverExpiredInputEdits(ctx)
+	tc.handler.RecoverExpiredInputEdits(t.Context())
 	require.Eventually(t, func() bool {
 		stored, err := tc.handler.threadInputRepo.GetByID(ctx, input.ID)
 		if err != nil || stored.InputStatus != models.ThreadInputApplied {
@@ -412,7 +422,7 @@ func TestExpiredEditorResumesQueuedMessage(t *testing.T) {
 
 func TestEditHoldOwnerRoutes(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().Build()
 	input := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: project.ID, Content: "original"}
 	require.NoError(t, tc.handler.threadInputRepo.CreateQueued(ctx, input))

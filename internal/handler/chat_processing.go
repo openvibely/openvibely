@@ -1548,8 +1548,11 @@ func (h *Handler) requeuePendingSteeringForExecution(ctx context.Context, execID
 }
 
 func steeringCleanupContext(ctx context.Context) context.Context {
-	if ctx == nil || ctx.Err() != nil {
+	if ctx == nil {
 		return context.Background()
+	}
+	if ctx.Err() != nil {
+		return context.WithoutCancel(ctx)
 	}
 	return ctx
 }

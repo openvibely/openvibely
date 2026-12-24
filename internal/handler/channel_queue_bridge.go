@@ -120,7 +120,7 @@ func (h *Handler) RecoverQueuedInputs(ctx context.Context) {
 		return
 	}
 	if err := recoverQueuedInputIDs(
-		ctx,
+		persistence.WithServerMaintenance(ctx),
 		h.threadInputRepo.ListRecoverableQueuedChatProjectIDsAfter,
 		func(projectID string) {
 			applog.Infof("[handler] RecoverQueuedInputs promoting stranded queued Chat input project=%s", projectID)
@@ -137,7 +137,7 @@ func (h *Handler) RecoverQueuedTaskThreadInputs(ctx context.Context) {
 		return
 	}
 	if err := recoverQueuedInputIDs(
-		ctx,
+		persistence.WithServerMaintenance(ctx),
 		h.threadInputRepo.ListRecoverableQueuedTaskIDsAfter,
 		func(taskID string) {
 			applog.Infof("[handler] RecoverQueuedTaskThreadInputs promoting stranded queued input task=%s", taskID)

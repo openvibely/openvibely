@@ -33,7 +33,7 @@ func TestProviderSteeringPreservesRevokedReviewerEvidence(t *testing.T) {
 			inputs := NewThreadInputRepo(db)
 			_, err = inputs.ConvertQueuedToSteering(owner, input.ID, execution.ID, execution.ID)
 			require.NoError(t, err)
-			prepared, err := inputs.PreparePendingTextSteering(ctx, execution.ID, execution.ID)
+			prepared, err := inputs.PreparePendingTextSteering(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), execution.ID, execution.ID)
 			require.NoError(t, err)
 			require.Len(t, prepared, 1)
 			// Revocation after the provider call must not prevent recording its outcome.

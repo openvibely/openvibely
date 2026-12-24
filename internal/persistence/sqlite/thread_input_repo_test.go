@@ -247,7 +247,7 @@ func TestThreadInputRepo_ListRecoverableQueuedChatProjectIDs_KeysetPagesAndGuard
 
 func TestThreadInputRepo_ListRecoverableQueuedChatProjectIDsAfterQueryPlan(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	plan := explainThreadInputQueryPlan(t, db, listRecoverableQueuedChatProjectIDsAfterSQL, "", 100)
+	plan := explainThreadInputQueryPlan(t, db, listRecoverableQueuedChatProjectIDsAfterSQL(persistence.WithServerMaintenance(t.Context())), "", 100)
 	if !strings.Contains(plan, "SEARCH ti USING COVERING INDEX idx_thread_inputs_recover_chat_project") {
 		t.Fatalf("recoverable chat project plan = %q, want recovery covering index", plan)
 	}
@@ -2086,7 +2086,7 @@ func TestEditHoldRenewalAndExpiry(t *testing.T) {
 }
 
 func TestEditHoldOwnership(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	db := testutil.NewTestDB(t)
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
@@ -2533,4 +2533,86 @@ func TestThreadInputRepo_FollowupApproval(t *testing.T) {
 	require.Error(t, queue(merged.ID, merged.Body))
 	require.NoError(t, NewTaskRepo(db, nil).Delete(ctx, task.ID))
 	require.Error(t, queue(merged.ID, merged.Body))
+}
+
+func TestThreadInputReadScope(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	_, err := db.Exec(`INSERT INTO organizations VALUES('second','Second'); INSERT INTO org_memberships VALUES('second','local-owner','owner')`)
+	require.NoError(t, err)
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	repo := NewThreadInputRepo(db)
+	project := createThreadInputProject(t, ctx, db)
+	task := createThreadInputTask(t, ctx, db, project.ID)
+	agent := createThreadInputLLMConfig(t, ctx, db)
+	queued := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: project.ID, TaskID: task.ID, AgentConfigID: agent.ID, Content: "queued"}
+	require.NoError(t, repo.CreateQueued(ctx, queued))
+	chat := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: project.ID, AgentConfigID: agent.ID, Content: "chat"}
+	require.NoError(t, repo.CreateQueued(ctx, chat))
+	running := &models.Task{ProjectID: project.ID, Title: "Steering", Category: models.CategoryActive, Status: models.StatusRunning}
+	require.NoError(t, NewTaskRepo(db, nil).Create(ctx, running))
+	run := &models.Execution{TaskID: running.ID, AgentConfigID: agent.ID, Status: models.ExecRunning}
+	require.NoError(t, NewExecutionRepo(db).Create(ctx, run))
+	for _, msg := range []string{"applied", "pending"} {
+		input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: project.ID, TaskID: running.ID, AgentConfigID: agent.ID, ExpectedTurnID: run.ID, Content: msg}
+		require.NoError(t, repo.CreateSteeringForActiveExecution(ctx, input, run.ID))
+		if msg == "applied" {
+			require.NoError(t, repo.MarkApplied(ctx, input.ID, run.ID, run.ID))
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		want int
+	}{
+		{"missing", t.Context(), 0}, {"foreign", persistence.WithMaintenanceOrg(t.Context(), "second"), 0},
+		{"other membership", models.WithPrincipal(t.Context(), models.Principal{OrgID: "second", UserID: models.BootstrapUserID}), 0},
+		{"owner", models.WithPrincipal(t.Context(), models.Principal{OrgID: models.DefaultOrgID, UserID: models.BootstrapUserID}), 1},
+		{"maintenance", ctx, 1}, {"recovery", persistence.WithServerMaintenance(t.Context()), 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inputs, err := repo.ListPendingForTask(tc.ctx, task.ID)
+			require.NoError(t, err)
+			require.Len(t, inputs, tc.want)
+			inputs, err = repo.ListPendingForChat(tc.ctx, project.ID)
+			require.NoError(t, err)
+			require.Len(t, inputs, tc.want)
+			pending, err := repo.HasPendingSteering(tc.ctx, run.ID)
+			require.NoError(t, err)
+			require.Equal(t, tc.want > 0, pending)
+			inputs, err = repo.ListPendingSteering(tc.ctx, run.ID, run.ID)
+			require.NoError(t, err)
+			require.Len(t, inputs, tc.want)
+			inputs, err = repo.ListAppliedSteeringByExecution(tc.ctx, run.ID)
+			require.NoError(t, err)
+			require.Len(t, inputs, tc.want)
+			ids, err := repo.ListRecoverableQueuedTaskIDs(tc.ctx, 10)
+			require.NoError(t, err)
+			require.Len(t, ids, tc.want)
+			ids, err = repo.ListRecoverableQueuedChatProjectIDsAfter(tc.ctx, "", 10)
+			require.NoError(t, err)
+			require.Len(t, ids, tc.want)
+		})
+	}
+	foreign := persistence.WithMaintenanceOrg(t.Context(), "second")
+	_, err = repo.EditPending(foreign, queued.ID, "overwritten")
+	require.ErrorIs(t, err, persistence.ErrInputNotPending)
+	_, err = repo.SetEditHold(foreign, queued.ID, true)
+	require.ErrorIs(t, err, persistence.ErrInputNotPending)
+	_, err = repo.ConvertQueuedToSteering(foreign, queued.ID, run.ID, run.ID)
+	require.ErrorIs(t, err, persistence.ErrProjectDenied)
+	_, err = db.Exec(`UPDATE thread_inputs SET edit_hold=1,edit_hold_until=NULL WHERE id=?`, queued.ID)
+	require.NoError(t, err)
+
+	released, err := repo.ReleaseExpiredEditHolds(foreign)
+	require.NoError(t, err)
+	require.Empty(t, released)
+	released, err = repo.ReleaseExpiredEditHolds(ctx)
+	require.NoError(t, err)
+	require.Len(t, released, 1)
+	require.Equal(t, queued.ID, released[0].ID)
+	_, err = repo.CloseWorkerSteering(foreign, run.ID)
+	require.ErrorIs(t, err, persistence.ErrProjectDenied)
+	requeued, err := repo.CloseWorkerSteering(ctx, run.ID)
+	require.NoError(t, err)
+	require.Len(t, requeued, 1)
 }

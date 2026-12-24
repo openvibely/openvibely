@@ -92,9 +92,8 @@ func TestHandler_TaskThreadSteerRejectsMismatchedExpectedTurn(t *testing.T) {
 }
 
 func TestProcessStreamingResponse_ScheduledTaskConsumesPendingSteering(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
+	h, llmConfigRepo, ctx := setupQueueRecoveryHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Scheduled Steering Consumption Project")
 	task := createTask(t, h, project.ID, "Scheduled Steering Consumption Task", func(task *models.Task) {
@@ -102,11 +101,8 @@ func TestProcessStreamingResponse_ScheduledTaskConsumesPendingSteering(t *testin
 		task.Category = models.CategoryScheduled
 		task.AgentID = &agent.ID
 	})
-	active := createExec(t, h, task.ID, agent.ID, func(exec *models.Execution) {
-		exec.Status = models.ExecRunning
-		exec.PromptSent = "scheduled provider turn"
-		exec.IsFollowup = true
-	})
+	active := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: "scheduled provider turn", IsFollowup: true}
+	require.NoError(t, h.execRepo.Create(ctx, active))
 	steering := &models.ThreadInput{
 		Scope:          models.ThreadInputScopeTask,
 		ProjectID:      project.ID,
@@ -126,6 +122,7 @@ func TestProcessStreamingResponse_ScheduledTaskConsumesPendingSteering(t *testin
 	h.llmSvc.SetLLMCaller(mock)
 
 	h.processStreamingResponse(streamingResponseParams{
+		PrincipalID:    "user:" + models.BootstrapUserID,
 		ExecID:         active.ID,
 		TaskID:         task.ID,
 		Message:        active.PromptSent,
