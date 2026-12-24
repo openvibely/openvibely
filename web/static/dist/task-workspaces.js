@@ -132,6 +132,11 @@
             }
             root.addEventListener('pointerdown', focus, {signal: events.signal});
             root.addEventListener('focusin', focus, {signal: events.signal});
+            // Wheel and trackpad scrolling can enter a diff without a click.
+            // Ignore scroll restoration and leave keyboard focus in place.
+            controller.changesView?.addEventListener('wheel', event => {
+                if (focused !== root && !event.ctrlKey && (event.deltaY || event.deltaX)) activate(root);
+            }, {capture: true, passive: true, signal: events.signal});
             return function unregister() {
                 events.abort();
                 if (views.get(root) !== controller) return;
