@@ -85,9 +85,9 @@ type Schedule struct {
 // WithCadence starts a new repeat rule at the original slot of the upcoming
 // run. A calendar move changes the execution instant, not the rule's clock.
 // Callers must supply a schedule with a pending run.
-func (s Schedule) WithCadence(repeat RepeatType, interval int) Schedule {
+func (s Schedule) WithCadence(repeat RepeatType, interval int, now time.Time) Schedule {
 	next := *s.NextRun
-	anchor := next
+	anchor := next.UTC()
 	moves := s.OccurrenceMoves
 	if repeat != RepeatOnce {
 		for original, actual := range moves {
@@ -115,6 +115,10 @@ func (s Schedule) WithCadence(repeat RepeatType, interval int) Schedule {
 			}
 			s.OccurrenceMoves[original] = actual
 		}
+	}
+	// A shorter interval can introduce a run before the moved occurrence.
+	if repeat != RepeatOnce {
+		s.NextRun = s.ComputeNextRun(now)
 	}
 	return s
 }
