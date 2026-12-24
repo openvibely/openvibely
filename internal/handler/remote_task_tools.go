@@ -148,6 +148,8 @@ func (h *Handler) installPeerTaskTools(params streamingResponseParams, collector
 			if err != nil {
 				return "", err
 			}
+			wireName := name
+			var send service.SendToTaskRequest
 			switch name {
 			case "view_task_thread":
 				var req service.ViewThreadRequest
@@ -164,6 +166,14 @@ func (h *Handler) installPeerTaskTools(params streamingResponseParams, collector
 				scoped.ProjectID = task.ProjectID
 				return h.executeViewSwarmTool(ctx, scoped, input)
 			case "send_to_task":
+				if err := chatcontrol.DecodeRuntimeToolInput(input, &send); err != nil {
+					return "", err
+				}
+				// Older peers ignore unknown JSON fields. Use a distinct operation they
+				// will reject instead of letting them enqueue a steering request.
+				if send.Mode == service.DeliverySteer {
+					wireName = peerSteerTask
+				}
 				if err := h.rejectStaleLifecycleSendToTask(ctx); err != nil {
 					return "", err
 				}
@@ -203,13 +213,15 @@ func (h *Handler) installPeerTaskTools(params streamingResponseParams, collector
 				return "", err
 			}
 			var result peerTaskResult
-			_, err = h.remoteAct(ctx, id, "task.tool_write", peerTaskWrite{TaskRef: TaskRef{ProjectID: task.ProjectID, TaskID: id}, Name: name, Input: forwarded}, &result)
+			_, err = h.remoteAct(ctx, id, "task.tool_write", peerTaskWrite{TaskRef: TaskRef{ProjectID: task.ProjectID, TaskID: id}, Name: wireName, Input: forwarded}, &result)
 			if err != nil {
 				return "", err
 			}
 			if name == "send_to_task" {
-				data, err := json.Marshal(map[string]any{"ok": true, "task_id": id, "queued_message_id": result.QueuedID})
-				return string(data), err
+				if send.Mode == service.DeliverySteer {
+					return taskDeliveryResult(id, send.Mode, result.SteeringID)
+				}
+				return taskDeliveryResult(id, send.Mode, result.QueuedID)
 			}
 			summary := strings.ReplaceAll(result.Summary, "[TASK_EDITED:"+raw+"]", "[TASK_EDITED:"+id+"]")
 			summary = strings.ReplaceAll(summary, "[TASK_ID:"+raw+"]", "[TASK_ID:"+id+"]")
@@ -224,19 +236,22 @@ func (h *Handler) installPeerTaskTools(params streamingResponseParams, collector
 	}
 }
 
+const peerSteerTask = "send_to_task.steer"
+
 type peerTaskWrite struct {
 	TaskRef
 	Name  string
 	Input json.RawMessage `remote:"raw"`
 }
 type peerTaskResult struct {
-	Summary  string `remote:"raw"`
-	QueuedID string
+	Summary    string `remote:"raw"`
+	QueuedID   string
+	SteeringID string
 }
 
 func init() {
 	registerAction("task.tool_write", func(h *Handler, ctx context.Context, a peerTaskWrite) (string, authz.Permission, error) {
-		if a.Name != "edit_task" && a.Name != "execute_tasks" && a.Name != "send_to_task" {
+		if a.Name != "edit_task" && a.Name != "execute_tasks" && a.Name != "send_to_task" && a.Name != peerSteerTask {
 			return "", "", authz.ErrDenied
 		}
 		if _, remote := remoteid.ServerOf(a.ProjectID); remote || !remoteid.IsEntityID(a.TaskID) || a.ProjectID == "" || models.IsAggregateProject(a.ProjectID) {
@@ -247,6 +262,10 @@ func init() {
 }
 func runPeerTaskWrite(h *Handler, ctx context.Context, a peerTaskWrite) (peerTaskResult, error) {
 	var result peerTaskResult
+	steer := a.Name == peerSteerTask
+	if steer {
+		a.Name = "send_to_task"
+	}
 	if h.localServicesAllowed != nil && !h.localServicesAllowed() {
 		return result, fmt.Errorf("local services disabled on destination")
 	}
@@ -289,11 +308,11 @@ func runPeerTaskWrite(h *Handler, ctx context.Context, a peerTaskWrite) (peerTas
 		}
 		result.Summary = strings.TrimSpace(h.executeChatTaskExecutionRequests(ctx, "", a.ProjectID, []service.TaskExecutionRequest{req}))
 	case "send_to_task":
-		var req sendToTaskToolInput
+		var req service.SendToTaskRequest
 		if err := chatcontrol.DecodeRuntimeToolInput(a.Input, &req); err != nil {
 			return result, err
 		}
-		if req.TaskID != a.TaskID {
+		if req.TaskID != a.TaskID || steer != (req.Mode == service.DeliverySteer) {
 			return result, authz.ErrDenied
 		}
 		message, err := h.canonicalTaskMentions(ctx, a.ProjectID, req.Message)
@@ -301,11 +320,16 @@ func runPeerTaskWrite(h *Handler, ctx context.Context, a peerTaskWrite) (peerTas
 			return result, err
 		}
 		origin, agent := sanitizeSendToTaskLineage(ctx, req.Origin, req.OriginAgent, streamingResponseParams{ProjectID: a.ProjectID})
-		queued, err := h.enqueueTaskThreadInput(ctx, a.TaskID, message, origin, agent)
+		req.Message = message
+		sent, err := h.deliverTaskMessage(ctx, a.TaskID, req, origin, agent, service.ChannelReplyContext{})
 		if err != nil {
 			return result, err
 		}
-		result.QueuedID = queued.ID
+		if steer {
+			result.SteeringID = sent.ID
+		} else {
+			result.QueuedID = sent.ID
+		}
 	default:
 		return result, authz.ErrDenied
 	}

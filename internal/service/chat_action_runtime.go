@@ -663,7 +663,10 @@ func buildChannelThreadActionHandlers(opts channelThreadActionHandlerOptions) ma
 			if err := chatcontrol.DecodeRuntimeToolInput(input, &req); err != nil {
 				return "", err
 			}
-			result := runChannelSendToTaskAction(ctx, opts, req)
+			result, err := runChannelSendToTaskAction(ctx, opts, req)
+			if err != nil {
+				return "", err
+			}
 			if opts.ResultAdapter != nil {
 				return opts.ResultAdapter(result)
 			}
@@ -717,13 +720,30 @@ func runChannelViewTaskThread(ctx context.Context, taskRepo persistence.TaskStor
 	return strings.TrimSpace(formatThreadTranscriptWithTotal(task, executions, total, offset)), nil
 }
 
-func runChannelSendToTaskAction(ctx context.Context, opts channelThreadActionHandlerOptions, req SendToTaskRequest) string {
-	if strings.TrimSpace(req.TaskID) == "" && strings.TrimSpace(req.Title) == "" {
-		return "send_to_task requires task_id or title."
+func runChannelSendToTaskAction(ctx context.Context, opts channelThreadActionHandlerOptions, req SendToTaskRequest) (string, error) {
+	if req.Mode != DeliverySteer && strings.TrimSpace(req.TaskID) == "" && strings.TrimSpace(req.Title) == "" {
+		return "send_to_task requires task_id or title.", nil
 	}
 	task, err := resolveChannelTaskReference(ctx, opts.TaskRepo, opts.ProjectID, req.TaskID, req.Title)
 	if err != nil {
-		return fmt.Sprintf("Error resolving task: %v", err)
+		if req.Mode == DeliverySteer {
+			return "", err
+		}
+		return fmt.Sprintf("Error resolving task: %v", err), nil
+	}
+	if req.Mode == DeliverySteer {
+		admission, err := opts.ChannelMessageRouter.FollowupContext(ctx, opts.ReplyContext)
+		if err != nil {
+			return "", err
+		}
+		input, err := SteerTaskInput(admission, opts.ExecRepo, opts.ThreadInputRepo, task, req.Message, opts.Source, opts.NewQueuedInput)
+		if err != nil {
+			return "", err
+		}
+		if opts.OnTaskInputQueued != nil {
+			opts.OnTaskInputQueued(*input)
+		}
+		return fmt.Sprintf("Steering accepted [TASK_ID:%s] mode=steer message_id=%s", task.ID, input.ID), nil
 	}
 	sendOpts := channelTaskThreadSendOptions{
 		Router:                   opts.ChannelMessageRouter,
@@ -748,7 +768,7 @@ func runChannelSendToTaskAction(ctx context.Context, opts channelThreadActionHan
 	if opts.ConfigureSendOptions != nil {
 		opts.ConfigureSendOptions(&sendOpts)
 	}
-	return runChannelTaskThreadSend(ctx, task, sendOpts)
+	return runChannelTaskThreadSend(ctx, task, sendOpts), nil
 }
 
 func buildChannelContextModeActionHandlers(opts channelContextModeActionHandlerOptions) map[string]chatcontrol.RuntimeActionHandler {

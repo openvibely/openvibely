@@ -1018,14 +1018,6 @@ func (h *Handler) buildLifecycleChatActionToolRuntimeFromDefs(params streamingRe
 	}
 }
 
-type sendToTaskToolInput struct {
-	TaskID      string `json:"task_id"`
-	Title       string `json:"title"`
-	Message     string `json:"message"`
-	Origin      string `json:"origin"`
-	OriginAgent string `json:"origin_agent"`
-}
-
 type cancelTaskToolInput struct {
 	TaskID string `json:"task_id"`
 	Title  string `json:"title"`
@@ -1167,7 +1159,7 @@ func requireGoalStatusToolGrant(ctx context.Context, params streamingResponsePar
 }
 
 func (h *Handler) executeSendToTaskTool(ctx context.Context, params streamingResponseParams, input json.RawMessage) (string, error) {
-	var req sendToTaskToolInput
+	var req service.SendToTaskRequest
 	if err := chatcontrol.DecodeRuntimeToolInput(input, &req); err != nil {
 		return "", err
 	}
@@ -1199,12 +1191,47 @@ func (h *Handler) executeSendToTaskTool(ctx context.Context, params streamingRes
 	if err != nil {
 		return "", err
 	}
-	queued, err := h.enqueueTaskThreadInput(ctx, taskID, req.Message, origin, originAgent, params.ChannelReply)
+	sent, err := h.deliverTaskMessage(ctx, taskID, req, origin, originAgent, params.ChannelReply)
 	if err != nil {
 		return "", err
 	}
-	b, err := json.Marshal(map[string]any{"ok": true, "task_id": taskID, "queued_message_id": queued.ID})
+	return taskDeliveryResult(taskID, req.Mode, sent.ID)
+}
+
+func taskDeliveryResult(taskID string, mode service.TaskDeliveryMode, id string) (string, error) {
+	result := map[string]any{"ok": true, "task_id": taskID, "message_id": id}
+	if mode == service.DeliverySteer {
+		result["mode"] = mode
+		result["status"] = "accepted"
+	} else {
+		result["mode"] = service.DeliveryQueue
+		result["queued_message_id"] = id
+	}
+	b, err := json.Marshal(result)
 	return string(b), err
+}
+
+func (h *Handler) deliverTaskMessage(ctx context.Context, taskID string, req service.SendToTaskRequest, origin, agent string, reply service.ChannelReplyContext) (*models.ThreadInput, error) {
+	if req.Mode != service.DeliverySteer {
+		return h.enqueueTaskThreadInput(ctx, taskID, req.Message, origin, agent, reply)
+	}
+	if isGoalContinuation(origin, agent) {
+		return nil, fmt.Errorf("goal continuations require queue mode")
+	}
+	task, err := h.taskRepo.GetByID(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	input, err := service.SteerTaskInput(ctx, h.execRepo, h.threadInputRepo, task, req.Message, origin, func(*models.Task, string, string) *models.ThreadInput {
+		in := &models.ThreadInput{OriginAgent: agent, ConnectionID: reply.ConnectionID}
+		setTaskInputEmailContext(in, origin, reply)
+		return in
+	})
+	if err != nil {
+		return nil, err
+	}
+	h.publishTaskInputQueued(*input)
+	return input, nil
 }
 
 func isGoalLifecycleHookAgent(ctx context.Context) bool {

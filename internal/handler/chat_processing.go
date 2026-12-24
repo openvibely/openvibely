@@ -1451,8 +1451,12 @@ func (h *Handler) taskInputAuthor(name string) string {
 
 func (h *Handler) publishTaskInputQueued(input models.ThreadInput) {
 	if h.broadcaster != nil && input.TaskID != "" {
+		kind := events.TaskThreadInputQueued
+		if input.InputMode == models.ThreadInputModeSteering {
+			kind = events.TaskThreadInputSteered
+		}
 		h.broadcaster.Publish(events.TaskEvent{
-			Type:           events.TaskThreadInputQueued,
+			Type:           kind,
 			AuthorName:     h.taskInputAuthor(input.AuthorName),
 			ProjectID:      input.ProjectID,
 			TaskID:         input.TaskID,
@@ -4389,6 +4393,16 @@ func (h *Handler) buildTaskFollowupQueuedInput(task *models.Task, agentID, messa
 	}
 }
 
+func setTaskInputEmailContext(input *models.ThreadInput, origin string, reply service.ChannelReplyContext) {
+	if origin == models.TaskOriginEmail && strings.TrimSpace(reply.EmailFrom) != "" {
+		input.EmailFrom = reply.EmailFrom
+		input.EmailMessageID = reply.EmailMessageID
+		input.EmailReferences = reply.EmailReferences
+		input.EmailSubject = reply.EmailSubject
+		input.EmailSessionKey = reply.EmailSessionKey
+	}
+}
+
 func (h *Handler) enqueueTaskThreadInput(ctx context.Context, taskID, message, origin, originAgent string, channelReply ...service.ChannelReplyContext) (*models.ThreadInput, error) {
 	return h.enqueueTaskThreadInputConfigured(ctx, taskID, message, origin, originAgent, nil, channelReply...)
 }
@@ -4458,13 +4472,7 @@ func (h *Handler) enqueueTaskThreadInputConfigured(ctx context.Context, taskID, 
 	if configure != nil {
 		configure(queued)
 	}
-	if origin == models.TaskOriginEmail && strings.TrimSpace(reply.EmailFrom) != "" {
-		queued.EmailFrom = reply.EmailFrom
-		queued.EmailMessageID = reply.EmailMessageID
-		queued.EmailReferences = reply.EmailReferences
-		queued.EmailSubject = reply.EmailSubject
-		queued.EmailSessionKey = reply.EmailSessionKey
-	}
+	setTaskInputEmailContext(queued, origin, reply)
 	automationContext, hasAutomationContext := service.AutomationContextFromContext(ctx)
 	if !hasAutomationContext && origin == models.TaskOriginSystemAgent && originAgent == models.AgentSystemKindGoal && h.automationGraphSvc != nil {
 		derivedContext, contextErr := h.automationGraphSvc.ContextForTask(ctx, task.ProjectID, task.ID)

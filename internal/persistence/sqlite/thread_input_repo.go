@@ -49,7 +49,7 @@ func defaultThreadTaskJSON(raw string) string {
 
 const threadInputSelectColumns = threadInputIdentityColumns + `COALESCE(run_execution_id, '')` + threadInputDetailColumns
 const threadInputIdentityColumns = `id, scope, project_id, COALESCE(task_id, ''), `
-const threadInputDetailColumns = `, COALESCE(agent_config_id, ''), input_mode, input_status, COALESCE(turn_id, ''), COALESCE(expected_turn_id, ''), content, COALESCE(attachment_session_id, ''), queue_position, COALESCE(chat_mode, ''), reasoning_effort, service_tier, COALESCE(source, ''), COALESCE(origin_agent, ''), COALESCE(retry_source_execution_id, ''), COALESCE(telegram_chat_id, 0), COALESCE(slack_team_id, ''), COALESCE(slack_channel_id, ''), COALESCE(slack_thread_ts, ''), COALESCE(slack_user_id, ''), COALESCE(email_from, ''), COALESCE(email_message_id, ''), COALESCE(email_references, ''), COALESCE(email_subject, ''), COALESCE(email_session_key, ''), COALESCE(discord_channel_id, ''), COALESCE(discord_thread_id, ''), COALESCE(discord_message_id, ''), COALESCE(discord_user_id, ''), channel_connection_id, COALESCE(x_account_id, ''), COALESCE(x_conversation_id, ''), COALESCE(x_reply_to_tweet_id, ''), COALESCE(x_user_id, ''), COALESCE(x_username, ''), created_at, updated_at, applied_at, author_user_id, author_name, goal_id, telegram_user_id`
+const threadInputDetailColumns = `, COALESCE(agent_config_id, ''), input_mode, input_status, COALESCE(turn_id, ''), COALESCE(expected_turn_id, ''), content, COALESCE(attachment_session_id, ''), queue_position, COALESCE(chat_mode, ''), reasoning_effort, service_tier, COALESCE(source, ''), COALESCE(origin_agent, ''), COALESCE(retry_source_execution_id, ''), COALESCE(telegram_chat_id, 0), COALESCE(slack_team_id, ''), COALESCE(slack_channel_id, ''), COALESCE(slack_thread_ts, ''), COALESCE(slack_user_id, ''), COALESCE(email_from, ''), COALESCE(email_message_id, ''), COALESCE(email_references, ''), COALESCE(email_subject, ''), COALESCE(email_session_key, ''), COALESCE(discord_channel_id, ''), COALESCE(discord_thread_id, ''), COALESCE(discord_message_id, ''), COALESCE(discord_user_id, ''), channel_connection_id, COALESCE(x_account_id, ''), COALESCE(x_conversation_id, ''), COALESCE(x_reply_to_tweet_id, ''), COALESCE(x_user_id, ''), COALESCE(x_username, ''), created_at, updated_at, applied_at, author_user_id, author_name, goal_id, telegram_user_id, steering_only`
 
 func scanThreadInput(scanner interface {
 	Scan(dest ...interface{}) error
@@ -96,7 +96,7 @@ func scanThreadInput(scanner interface {
 		&input.CreatedAt,
 		&input.UpdatedAt,
 		&input.AppliedAt,
-		&input.AuthorUserID, &input.AuthorName, &input.GoalID, &input.TelegramUserID,
+		&input.AuthorUserID, &input.AuthorName, &input.GoalID, &input.TelegramUserID, &input.SteeringOnly,
 	)
 	return input, err
 }
@@ -262,10 +262,17 @@ func (r *ThreadInputRepo) CreateSteeringForActiveExecution(ctx context.Context, 
 				return err
 			}
 			if closed {
+				if input.SteeringOnly {
+					return persistence.ErrNoActiveTurn
+				}
 				input.InputMode, input.InputStatus = models.ThreadInputModeQueued, models.ThreadInputPending
 				input.TurnID, input.ExpectedTurnID = "", ""
 				return r.createQueuedWithExecutor(ctx, tx, input)
 			}
+		}
+		origin, err := followupChannelOrigin(ctx, tx, input, input.ProjectID, input.TaskID)
+		if err != nil {
+			return err
 		}
 		input.TurnID = activeExecutionID
 		input.InputMode = models.ThreadInputModeSteering
@@ -286,11 +293,12 @@ func (r *ThreadInputRepo) CreateSteeringForActiveExecution(ctx context.Context, 
 					source, origin_agent, retry_source_execution_id, telegram_chat_id, slack_team_id, slack_channel_id, slack_thread_ts, slack_user_id,
 					email_from, email_message_id, email_references, email_subject, email_session_key,
 					discord_channel_id, discord_thread_id, discord_message_id, discord_user_id,
-					channel_connection_id, x_account_id, x_conversation_id, x_reply_to_tweet_id, x_user_id, x_username, goal_id
+					channel_connection_id, x_account_id, x_conversation_id, x_reply_to_tweet_id, x_user_id, x_username, goal_id, steering_only
 				)
-				SELECT lower(hex(randomblob(16))), ?, ?, NULLIF(?, ''), ?, NULLIF(?, ''), ?, ?, ?, ?, ?, NULLIF(?, ''), ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+				SELECT lower(hex(randomblob(16))), ?, ?, NULLIF(?, ''), ?, NULLIF(?, ''), ?, ?, ?, ?, ?, NULLIF(?, ''), ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 				WHERE EXISTS (					SELECT 1 FROM executions e JOIN tasks t ON t.id = e.task_id
 					WHERE e.id = ? AND e.status = 'running'
+					  AND (NOT ? OR (t.status IN ('queued','running') AND t.category IN ('active','scheduled') AND t.project_id = ?))
 					  AND (
 					    (? = ? AND e.task_id = ?)
 					    OR (? = ? AND t.project_id = ? AND t.category = 'chat')
@@ -333,8 +341,8 @@ func (r *ThreadInputRepo) CreateSteeringForActiveExecution(ctx context.Context, 
 			input.XReplyToTweetID,
 			input.XUserID,
 			input.XUsername,
-			input.GoalID,
-			activeExecutionID, input.Scope,
+			input.GoalID, input.SteeringOnly,
+			activeExecutionID, input.SteeringOnly, input.ProjectID, input.Scope,
 			models.ThreadInputScopeTask,
 			input.TaskID,
 			input.Scope,
@@ -351,6 +359,11 @@ func (r *ThreadInputRepo) CreateSteeringForActiveExecution(ctx context.Context, 
 		*input = created
 		if err := r.saveInputAuthor(ctx, tx, input); err != nil {
 			return err
+		}
+		if origin.ConnectionID != "" {
+			if err := rememberChannel(ctx, tx, "input", input.ID, origin); err != nil {
+				return err
+			}
 		}
 		if err := snapshotTelegramInput(ctx, tx, input); err != nil {
 			return err
@@ -1151,6 +1164,13 @@ func (r *ThreadInputRepo) RestorePreparedSteering(ctx context.Context, ids []str
 	})
 }
 
+// Shared by normal turn cleanup and crash recovery. An explicit steer can
+// only be consumed by the original turn. Preserve its binding for inspection.
+const recoverSteeringFields = `input_mode = CASE WHEN steering_only THEN 'steering' ELSE 'queued' END,
+ input_status = CASE WHEN steering_only THEN 'cancelled' ELSE 'pending' END,
+ turn_id = CASE WHEN steering_only THEN turn_id END,
+ expected_turn_id = CASE WHEN steering_only THEN expected_turn_id END, updated_at = datetime('now')`
+
 func (r *ThreadInputRepo) RequeuePendingSteering(ctx context.Context, ids []string, runExecutionID string) ([]models.ThreadInput, error) {
 	if len(ids) == 0 {
 		return nil, nil
@@ -1160,7 +1180,7 @@ func (r *ThreadInputRepo) RequeuePendingSteering(ctx context.Context, ids []stri
 		for _, id := range ids {
 			if _, err := tx.ExecContext(ctx, `
 					UPDATE thread_inputs
-					SET input_mode = 'queued', turn_id = NULL, expected_turn_id = NULL, updated_at = datetime('now')
+					SET `+recoverSteeringFields+`
 					WHERE id = ? AND input_mode = 'steering' AND input_status = 'pending' AND run_execution_id = ?
 					  AND NOT EXISTS (
 						SELECT 1 FROM thread_input_provider_steering provider_steering
@@ -1218,13 +1238,13 @@ func (r *ThreadInputRepo) requeueExecutionSteering(ctx context.Context, runExecu
 		for _, input := range inputs {
 			res, err := tx.ExecContext(ctx, `
 				UPDATE thread_inputs
-				SET input_mode = 'queued', turn_id = NULL, expected_turn_id = NULL, updated_at = datetime('now')
+				SET `+recoverSteeringFields+`
 				WHERE id = ? AND input_mode = 'steering' AND input_status = 'pending' AND run_execution_id = ?`, input.ID, runExecutionID)
 			if err != nil {
 				return fmt.Errorf("requeueing steering input for execution: %w", err)
 			}
 			changed, _ := res.RowsAffected()
-			if changed > 0 {
+			if changed > 0 && !input.SteeringOnly {
 				input.InputMode = models.ThreadInputModeQueued
 				input.TurnID = ""
 				input.ExpectedTurnID = ""
