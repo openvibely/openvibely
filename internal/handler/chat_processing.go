@@ -3887,19 +3887,20 @@ func (h *Handler) executeViewSettings(ctx context.Context) string {
 		}
 	}
 
-	// Global worker settings (from worker_settings table)
-	if h.workerRepo != nil {
-		globalMax, err := h.workerRepo.GetMaxWorkers(ctx)
-		if err != nil {
-			applog.Infof("[handler] executeViewSettings error reading global workers: %v", err)
-			sb.WriteString("- **Global max workers:** error reading\n")
-		} else if globalMax == 0 {
-			sb.WriteString("- **Global max workers:** unlimited\n")
+	if h.requireServerAdmin(ctx) == nil {
+		if h.workerRepo != nil {
+			globalMax, err := h.workerRepo.GetMaxWorkers(ctx)
+			if err != nil {
+				applog.Infof("[handler] executeViewSettings error reading global workers: %v", err)
+				sb.WriteString("- **Global max workers:** error reading\n")
+			} else if globalMax == 0 {
+				sb.WriteString("- **Global max workers:** unlimited\n")
+			} else {
+				sb.WriteString(fmt.Sprintf("- **Global max workers:** %d\n", globalMax))
+			}
 		} else {
-			sb.WriteString(fmt.Sprintf("- **Global max workers:** %d\n", globalMax))
+			sb.WriteString("- **Global max workers:** not configured\n")
 		}
-	} else {
-		sb.WriteString("- **Global max workers:** not configured\n")
 	}
 
 	// Per-project worker limits

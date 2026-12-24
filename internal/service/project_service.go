@@ -149,6 +149,24 @@ func (s *ProjectService) Update(ctx context.Context, p *models.Project) error {
 	return s.repo.Update(ctx, p)
 }
 
+// UpdateSettings saves ordinary edits without writing a previously read worker limit.
+func (s *ProjectService) UpdateSettings(ctx context.Context, p *models.Project) error {
+	if p.ID == models.AllProjectsID {
+		return fmt.Errorf("All projects is a chat workspace, not an editable project")
+	}
+	return s.repo.UpdateSettings(ctx, p)
+}
+
+func (s *ProjectService) UpdateWorkerLimit(ctx context.Context, p *models.Project) error {
+	if p.ID == models.AllProjectsID {
+		return fmt.Errorf("All projects is a chat workspace, not an editable project")
+	}
+	if err := s.validateProjectWorkerLimit(ctx, p, true); err != nil {
+		return err
+	}
+	return s.repo.UpdateWorkerLimit(ctx, p.ID, p.MaxWorkers)
+}
+
 func (s *ProjectService) validateProjectWorkerLimit(ctx context.Context, p *models.Project, allowUnchanged bool) error {
 	if p.MaxWorkers != nil && *p.MaxWorkers == 0 {
 		p.MaxWorkers = nil

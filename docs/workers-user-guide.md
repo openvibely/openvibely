@@ -1,6 +1,6 @@
 # Workers User Guide
 
-Open **Settings → Workers** (`/workers`) to control execution concurrency and monitor queue pressure.
+Server admins can open **Settings → Workers** (`/workers`) to control execution concurrency and monitor queue pressure.
 
 ## What This Page Is For
 
@@ -21,7 +21,7 @@ When you open Workers you see three things:
 - **Tasks Running** — how many slots are active right now, shown as `running / pool size`
 - **Queue** — how many tasks are waiting for a free slot
 
-**Worker Capacity & Utilization table** — Global and every project in one view. The table auto-refreshes every 3 seconds. Columns:
+**Worker Capacity & Utilization table** — Global totals and projects you can access. Changing a project limit also requires project management access. The table auto-refreshes every 3 seconds. Columns:
 
 - `Scope`: whether the row is `Global` (all projects) or a single project.
 - `Name`: the project name (or `All Projects` for global).
@@ -69,7 +69,7 @@ Why use per-model pools:
 - Prevent expensive/slower models from consuming all worker slots.
 - Give critical models predictable throughput.
 
-Model pool limits are configured from `/models`.
+In **Settings → Providers**, set **Max workers** to `0` to inherit the global limit. If the global limit is positive, saving a higher model limit shows an error and leaves your changes unsaved.
 
 ## Reading Status Quickly
 
