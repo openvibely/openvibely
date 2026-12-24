@@ -216,8 +216,8 @@ func (s Schedule) WithCalendarTimezone(zone string, now time.Time) Schedule {
 	return s
 }
 
-// WithCadence starts a new repeat rule at the original slot of the upcoming
-// run. A calendar move changes the execution instant, not the rule's clock.
+// WithCadence anchors the new rule at the earlier of the next regular slot
+// and the original slot of the pending run.
 // Callers must supply a schedule with a pending run.
 func (s Schedule) WithCadence(repeat RepeatType, interval int, now time.Time) Schedule {
 	next := *s.NextRun
@@ -231,6 +231,13 @@ func (s Schedule) WithCadence(repeat RepeatType, interval int, now time.Time) Sc
 			if actual == next.Unix() && (!found || original < anchor.Unix()) {
 				anchor = time.Unix(original, 0).UTC()
 				found = true
+			}
+		}
+		// A later run dragged ahead of the next regular slot must not
+		// push the start past that slot. Keep the drag as an exception.
+		if found {
+			if regular := s.nextRegularRun(now); regular != nil && regular.Before(anchor) {
+				anchor = regular.UTC()
 			}
 		}
 	}
