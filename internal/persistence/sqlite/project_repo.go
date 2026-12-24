@@ -356,7 +356,8 @@ func writeProjectWorkerLimit(ctx context.Context, tx sqlExecutor, id string, lim
 	if err := tx.QueryRowContext(ctx, `SELECT max_workers FROM projects WHERE id = ?`, id).Scan(&previous); err != nil {
 		return err
 	}
-	if models.ProjectWorkerLimitsEqual(previous, limit) {
+	// Capacity JSON distinguishes an explicit zero from NULL even though both inherit.
+	if previous == nil && limit == nil || previous != nil && limit != nil && *previous == *limit {
 		return nil
 	}
 	principal, identified := models.PrincipalFromContext(ctx)
