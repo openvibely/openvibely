@@ -57,18 +57,25 @@ window.SpeechRecognition = class {
  check([...dialog.querySelectorAll('[data-breadcrumb-selector-section]')].map(n=>n.textContent.trim()).join(',')==='People,Tasks','section headings');
  const personSearch=$('#task-mention-search');
  set(personSearch,'alice');key(personSearch,'Enter');await wait(()=>!dialog.open);
- check(thread.querySelector('[data-user-mention]')?.textContent==='@alice' && thread.value==='Review @alice ','person chip '+thread.value);
+ check(thread.querySelector('[data-user-mention]')?.textContent==='alice' && thread.value==='Review @alice ','person chip '+thread.value);
  check(new FormData(thread.form).get('message')===thread.value,'plain username submission');
  document.execCommand('insertText',false,'@');await wait(()=>dialog.open && dialog.querySelector('[data-mention-username]'));
  dialog.querySelector('[data-searchable-selector-id="same"]').click();await wait(()=>!dialog.open);
  check(thread.value==='Review @alice [alice](ov://task/same) ' && thread.querySelector('[data-user-mention]') && thread.querySelector('[data-task-mention]'),'mixed chips '+thread.value);
  for(const container of [thread,$('#sent-mentions')]){
    const user=container.querySelector('[data-user-mention]'), task=container.querySelector('[data-task-mention]');
+   check(user.textContent==='alice','unexpected badge label '+user.textContent);
    const u=getComputedStyle(user), t=getComputedStyle(task);
    check(u.backgroundColor!=='rgba(0, 0, 0, 0)' && u.borderRadius!=='0px','missing badge styling '+container.id);
    for(const prop of ['backgroundColor','color','borderRadius','padding','fontWeight','lineHeight']) check(u[prop]===t[prop],'different '+prop+' in '+container.id);
    check(user.matches('span') && u.cursor!=='pointer' && task.matches('button') && t.cursor==='pointer','mention interactions '+container.id);
  }
+ thread.setSelectionRange(7,13);
+ const personClip=new DataTransfer();
+ thread.dispatchEvent(new ClipboardEvent('cut',{bubbles:true,cancelable:true,clipboardData:personClip}));
+ check(personClip.getData('text/plain')==='@alice' && thread.value==='Review  [alice](ov://task/same) ','cut lost username or adjacent task '+thread.value);
+ thread.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:personClip}));
+ check(thread.value==='Review @alice [alice](ov://task/same) ' && thread.querySelector('[data-user-mention]')?.textContent==='alice','person paste '+thread.value);
  set(thread,'');
  set(input,'a@');check(!dialog.open,'email opened picker');
  for(let i=0;i<2;i++) {
@@ -382,7 +389,7 @@ func TestTaskMentionProjectComposer(t *testing.T) {
 func TestTaskMentionTranscript(t *testing.T) {
 	var buf bytes.Buffer
 	require.NoError(t, taskMentionText("Ask @alice about [@bob](ov://task/t1) and `@code`").Render(t.Context(), &buf))
-	require.Contains(t, buf.String(), `Ask <span data-user-mention>@alice</span> about `)
+	require.Contains(t, buf.String(), `Ask <span data-user-mention>alice</span> about `)
 	require.Contains(t, buf.String(), `data-task-mention="t1">@bob</button>`)
 	require.Equal(t, 1, bytes.Count(buf.Bytes(), []byte("data-user-mention")))
 }
