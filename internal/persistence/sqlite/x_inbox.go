@@ -10,13 +10,16 @@ import (
 
 // Stream handoffs and completed polls share a high-water mark. Compare decimal
 // IDs by length then lexically so unsigned IDs need no SQLite integer cast.
-const xAdvanceCheckpoint = `UPDATE channel_runtime SET checkpoint=CASE
- WHEN (length(?1),?1) > (length(checkpoint),checkpoint) THEN ?1 ELSE checkpoint END
+// A page can change without advancing the ID. Older events keep both values intact.
+const xCheckpointCurrent = `(length(?1),?1) >= (length(checkpoint),checkpoint)`
+const xAdvanceCheckpoint = `UPDATE channel_runtime SET
+ checkpoint=CASE WHEN ` + xCheckpointCurrent + ` THEN ?1 ELSE checkpoint END,
+ pagination=CASE WHEN ` + xCheckpointCurrent + ` THEN ?5 ELSE pagination END
  WHERE connection_id=?2 AND lease=?3 AND lease<>'' AND expires>unixepoch()
  AND EXISTS(SELECT 1 FROM channel_connections WHERE id=?2 AND provider='x' AND enabled AND revision=?4)`
 
 func (s *ChannelStore) XAdvanceCheckpoint(ctx context.Context, c channel.Connection, lease, id string) error {
-	return channelChange(execBoundSQLite(ctx, s.db, xAdvanceCheckpoint, id, c.ID, lease, c.Revision))
+	return channelChange(execBoundSQLite(ctx, s.db, xAdvanceCheckpoint, id, c.ID, lease, c.Revision, ""))
 }
 
 // Bind the event to the current sole receiving project and live listener.

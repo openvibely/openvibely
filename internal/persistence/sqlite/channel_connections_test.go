@@ -52,9 +52,10 @@ func TestChannelLeaseAndQueuedOrigin(t *testing.T) {
 	accepted, err := s.Accept(ctx, e, func(tx persistence.Tx) (string, error) { return "", failed })
 	require.ErrorIs(t, err, failed)
 	require.False(t, accepted)
-	cursor, _, err := s.Checkpoint(ctx, c.ID)
+	cursor, page, err := s.Checkpoint(ctx, c.ID)
 	require.NoError(t, err)
 	require.Empty(t, cursor)
+	require.Empty(t, page)
 	input := makeInput()
 	accepted, err = s.Accept(ctx, e, func(tx persistence.Tx) (string, error) {
 		if err := inputs.CreateQueuedInTx(ctx, tx, input); err != nil {
@@ -101,10 +102,16 @@ func TestChannelLeaseAndQueuedOrigin(t *testing.T) {
 	e.Lease = "first"
 	_, err = s.Accept(ctx, e, unexpected)
 	require.ErrorIs(t, err, channel.ErrConflict)
-	cursor, page, err := s.Checkpoint(ctx, c.ID)
+	require.NoError(t, s.XAdvanceCheckpoint(ctx, c, "second", "99"))
+	cursor, page, err = s.Checkpoint(ctx, c.ID)
 	require.NoError(t, err)
 	require.Equal(t, "123", cursor)
 	require.Equal(t, "page2", page)
+	require.NoError(t, s.XAdvanceCheckpoint(ctx, c, "second", "124"))
+	cursor, page, err = s.Checkpoint(ctx, c.ID)
+	require.NoError(t, err)
+	require.Equal(t, "124", cursor)
+	require.Empty(t, page)
 	a := channel.Action{Origin: e.Origin, Operation: "reply", Kind: "account", Target: "thread"}
 	require.NoError(t, s.Queue(ctx, "uncertain", a, time.Now()))
 	_, claim, err := s.Claim(ctx, "uncertain")
