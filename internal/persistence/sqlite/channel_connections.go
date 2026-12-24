@@ -112,7 +112,13 @@ func resolveChannel(ctx context.Context, q sqlExecutor, project, provider, id st
 	o := channel.Origin{Project: project, Provider: provider}
 	var enabled, active, def bool
 	var count int
-	err := q.QueryRowContext(ctx, `SELECT c.id,c.account,c.scope,c.revision,a.revision,c.enabled,a.active,a.is_default,sum(a.active) OVER() FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id WHERE a.project_id=? AND a.provider=? AND c.legacy=0 AND (?='' OR c.id=?) ORDER BY a.active DESC,a.is_default DESC LIMIT 1`, project, provider, id, id).Scan(&o.ConnectionID, &o.Account, &o.Scope, &o.Revision, &o.Assignment, &enabled, &active, &def, &count)
+	// Keep disabled and revoked rows in the result so an empty eligible set
+	// cannot fall through to the legacy sender.
+	err := q.QueryRowContext(ctx, `SELECT c.id,c.account,c.scope,c.revision,a.revision,c.enabled,a.active,a.is_default,
+		count(*) FILTER (WHERE a.active=1 AND c.enabled=1) OVER ()
+		FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
+		WHERE a.project_id=? AND a.provider=? AND c.legacy=0 AND (?='' OR c.id=?)
+		ORDER BY a.active DESC, c.enabled DESC, a.is_default DESC LIMIT 1`, project, provider, id, id).Scan(&o.ConnectionID, &o.Account, &o.Scope, &o.Revision, &o.Assignment, &enabled, &active, &def, &count)
 	if err == nil {
 		if !enabled || !active || count > 1 && !def {
 			return channel.Origin{}, channel.ErrUnavailable
