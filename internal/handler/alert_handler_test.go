@@ -8,8 +8,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/lifecycle"
+	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/stretchr/testify/require"
@@ -867,6 +870,24 @@ func TestCustomHookRuntimeGrants(t *testing.T) {
 	}
 }
 
+type notificationHookInvoker struct {
+	artifactID string
+	output     string
+}
+
+func (i *notificationHookInvoker) Invoke(ctx context.Context, _ models.AgentLifecycleHook, in lifecycle.HookInput) (json.RawMessage, error) {
+	i.artifactID = llmcontracts.ArtifactExecutionIDFromContext(ctx)
+	out, handled, bad, err := in.Tools.Executor(ctx, "create_notification", []byte(`{"action":"follow_up","title":"Check","type":"suggestion","body":"Verify the proposed fix"}`))
+	if err != nil {
+		return nil, err
+	}
+	if !handled || bad {
+		return nil, fmt.Errorf("notification tool failed: %s", out)
+	}
+	i.output = out
+	return json.RawMessage(`{"summary":"Sent notification","changed_paths":[]}`), nil
+}
+
 func TestCustomHookFollowupNotificationDetail(t *testing.T) {
 	h, e, configs, db := setupTestHandlerWithStores(t)
 	project := createProject(t, h, "Hook alert")
@@ -876,11 +897,40 @@ func TestCustomHookFollowupNotificationDetail(t *testing.T) {
 	config := createAgent(t, configs)
 	exec := &models.Execution{TaskID: task.ID, AgentConfigID: config.ID, Status: models.ExecCompleted, PromptSent: "implement"}
 	require.NoError(t, db.Executions.Create(ctx, exec))
-	rt := h.CustomHookRuntimeTools(ctx, task, &models.Agent{Tools: []string{"create_notification"}}, models.LifecycleAfterComplete)
-	out, handled, bad, err := rt.Executor(ctx, "create_notification", []byte(`{"action":"follow_up","title":"Check","type":"suggestion","body":"Verify the proposed fix"}`))
-	require.NoError(t, err)
-	require.True(t, handled)
-	require.False(t, bad, out)
+	agent := &models.Agent{Name: "Check", Enabled: true, Tools: []string{"create_notification"}}
+	require.NoError(t, db.Agents.Create(ctx, agent))
+	require.NoError(t, db.Lifecycle.CreateHook(ctx, &models.AgentLifecycleHook{AgentID: agent.ID, When: models.LifecycleAfterComplete, Enabled: true, SkillKey: "check", OutputContract: models.OutputContractActivitySummary}))
+	invoker := &notificationHookInvoker{}
+	runner := lifecycle.NewRunner(db.Lifecycle, invoker, nil)
+	done := make(chan models.LifecycleExecution, 1)
+	runner.SetExecutionChangedObserver(func(_ context.Context, _ string, row models.LifecycleExecution) {
+		if row.CompletedAt != nil {
+			done <- row
+		}
+	})
+	worker := service.NewWorkerService(nil, 0, db.Projects)
+	worker.SetTaskRepo(db.Tasks)
+	worker.SetLifecycleAgentRepo(db.Agents)
+	worker.SetLifecycleRepo(db.Lifecycle)
+	worker.SetLifecycleRunner(runner)
+	worker.SetHookToolProvider(h.CustomHookRuntimeTools)
+	run := func() models.LifecycleExecution {
+		turn := worker.PrepareLifecycleTurn(ctx, task)
+		service.CaptureHookBaseline(turn.Ctx, "", exec.ID)
+		turn.AfterComplete(nil, llmcontracts.ChatContext{})
+		select {
+		case row := <-done:
+			return row
+		case <-time.After(5 * time.Second):
+			t.Fatal("hook did not finish")
+			return models.LifecycleExecution{}
+		}
+	}
+	row := run()
+	require.Equal(t, models.LifecycleExecCompleted, row.Status, row.Error)
+	require.Equal(t, row.ID, invoker.artifactID)
+	require.NotEqual(t, exec.ID, row.ID)
+	out := invoker.output
 	var response struct {
 		Notification models.Alert `json:"notification"`
 	}
@@ -896,4 +946,10 @@ func TestCustomHookFollowupNotificationDetail(t *testing.T) {
 	require.NoError(t, h.GetAlertDetail(c))
 	require.Contains(t, rec.Body.String(), "Verify the proposed fix")
 	require.Contains(t, rec.Body.String(), "Approve and queue follow-up")
+
+	// A delayed hook must never attach its instructions to a newer execution.
+	require.NoError(t, db.Executions.Create(ctx, &models.Execution{TaskID: task.ID, AgentConfigID: config.ID, Status: models.ExecCompleted, PromptSent: "another turn"}))
+	stale := run()
+	require.Equal(t, models.LifecycleExecFailed, stale.Status)
+	require.Contains(t, stale.Error, "follow-up requires a current task execution")
 }
