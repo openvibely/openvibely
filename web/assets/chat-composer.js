@@ -1,15 +1,15 @@
 			// Shared, swap-safe composer focus lifecycle for Chat and task Threads.
 			if (!window._openVibelyComposerFocusReady) {
 				window._openVibelyComposerFocusReady = true;
-				window._openVibelyComposerFocusState = { token: 0, timer: 0, historyTimer: 0, interaction: 0, navigationTrigger: null, pendingTextarea: null };
+				window._openVibelyComposerFocusState = { token: 0, timer: 0, historyTimer: 0, interaction: 0, navigationTrigger: null, pendingEditor: null };
 				var _composerFocusState = window._openVibelyComposerFocusState;
 
 				function _cancelComposerFocus(consume) {
 					// Retain a live pending composer across swap cancellation so an
 					// intervening user action can consume the attempt before settling.
-					var pending = _composerFocusState.pendingTextarea;
+					var pending = _composerFocusState.pendingEditor;
 					if (consume === true && pending) pending.dataset.composerFocusInitialized = 'true';
-					if (consume === true || (pending && !pending.isConnected)) _composerFocusState.pendingTextarea = null;
+					if (consume === true || (pending && !pending.isConnected)) _composerFocusState.pendingEditor = null;
 					_composerFocusState.token++;
 					if (_composerFocusState.timer) window.clearTimeout(_composerFocusState.timer);
 					if (_composerFocusState.historyTimer) window.clearTimeout(_composerFocusState.historyTimer);
@@ -48,12 +48,12 @@
 				function _cancelComposerFocusForSwap(event) {
 					var target = event.detail && (event.detail.target || event.detail.elt);
 					var composer = target && target.closest && target.closest('form[data-composer-auto-focus="true"]');
-					var textarea = composer && composer.querySelector('[name="message"]');
-					var replacesTextarea = textarea && target.contains(textarea);
+					var editor = composer && composer.querySelector('[name="message"]');
+					var replacesEditor = editor && target.contains(editor);
 					var containsComposer = target && target.querySelector && target.querySelector('form[data-composer-auto-focus="true"]');
-					// Control-only refreshes leave the pending textarea intact, and
+					// Control-only refreshes leave the pending editor intact, and
 					// their settle target cannot restart the form's focus request.
-					if (!target || target.id === 'main-content' || replacesTextarea || containsComposer) {
+					if (!target || target.id === 'main-content' || replacesEditor || containsComposer) {
 						_cancelComposerFocus();
 					}
 				}
@@ -94,12 +94,12 @@
 						? root
 						: root.querySelector && root.querySelector('form[data-composer-auto-focus="true"]');
 					if (!form || !_composerFocusVisible(form) || !_composerOwnsSelection(form)) return false;
-					var textarea = form.querySelector('[name="message"]');
-					if (!textarea || !_composerFocusVisible(textarea)) return false;
-					if (!options.force && textarea.dataset.composerFocusInitialized === 'true') return false;
+					var editor = form.querySelector('[name="message"]');
+					if (!editor || !_composerFocusVisible(editor)) return false;
+					if (!options.force && editor.dataset.composerFocusInitialized === 'true') return false;
 
 					_cancelComposerFocus();
-					_composerFocusState.pendingTextarea = textarea;
+					_composerFocusState.pendingEditor = editor;
 					var token = _composerFocusState.token;
 					var interaction = _composerFocusState.interaction;
 					var trigger = options.trigger || null;
@@ -108,16 +108,16 @@
 							_composerFocusState.timer = 0;
 							if (token !== _composerFocusState.token || interaction !== _composerFocusState.interaction) return;
 							var liveForm = document.getElementById(form.id);
-							var liveTextarea = liveForm && liveForm.querySelector('[name="message"]');
-							if (liveForm !== form || liveTextarea !== textarea || !_composerFocusVisible(liveTextarea)) return;
-							_composerFocusState.pendingTextarea = null;
-							textarea.dataset.composerFocusInitialized = 'true';
+							var liveEditor = liveForm && liveForm.querySelector('[name="message"]');
+							if (liveForm !== form || liveEditor !== editor || !_composerFocusVisible(liveEditor)) return;
+							_composerFocusState.pendingEditor = null;
+							editor.dataset.composerFocusInitialized = 'true';
 							if (!_composerOwnsSelection(liveForm) || _composerFocusOverlayActive()) return;
 							var active = document.activeElement;
 							var allowedTrigger = trigger || _composerFocusState.navigationTrigger;
 							_composerFocusState.navigationTrigger = null;
-							if (_composerFocusMeaningful(active) && active !== liveTextarea && active !== allowedTrigger) return;
-							liveTextarea.focus({ preventScroll: true });
+							if (_composerFocusMeaningful(active) && active !== liveEditor && active !== allowedTrigger) return;
+							liveEditor.focus({ preventScroll: true });
 						}, 0);
 					}, 0);
 					return true;
@@ -131,7 +131,7 @@
 					// script runs. This is part of the swap, not user interaction.
 					var restoredBreadcrumb = event.target && event.target.closest && event.target.closest(':is(#task-detail-content,[id^=task-detail-content--]) [data-breadcrumb-selector-button]');
 					var swappingPage = restoredBreadcrumb && restoredBreadcrumb.closest('#main-content.htmx-swapping, #main-content.htmx-settling');
-					if (swappingPage && _composerFocusState.pendingTextarea) {
+					if (swappingPage && _composerFocusState.pendingEditor) {
 						_composerFocusState.navigationTrigger = restoredBreadcrumb;
 						return;
 					}
@@ -590,7 +590,7 @@
 				return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-' + hex.slice(12, 16) + '-' + hex.slice(16, 20) + '-' + hex.slice(20);
 			}
 			messageInput.addEventListener('paste', function(event) {
-				if (!event.clipboardData || messageInput.disabled || messageInput.readOnly) return;
+				if (!event.clipboardData || messageInput.disabled) return;
 				if (event.clipboardData.files.length) return;
 				var text = event.clipboardData.getData('text/plain');
 				if (text.length < 5000) return;
@@ -604,7 +604,7 @@
 					return;
 				}
 				event.preventDefault();
-				messageInput.setRangeText('', messageInput.selectionStart, messageInput.selectionEnd, 'end');
+				messageInput.setRangeText('', messageInput.selectionStart, messageInput.selectionEnd);
 				pastedTexts = nextPastes;
 				pastesChanged();
 			});
@@ -664,9 +664,9 @@
 								? '⏎ sends or queues, ⌘+⏎ steers'
 								: 'Enter sends or queues, Ctrl+Enter steers';
 						}
-						window.refreshChatComposerShortcutHint = function(textarea) {
-							if (!textarea) return;
-							textarea.setAttribute('placeholder', shortcutHint());
+						window.refreshChatComposerShortcutHint = function(editor) {
+							if (!editor) return;
+							editor.setAttribute('placeholder', shortcutHint());
 						};
 						window.refreshChatComposerShortcutHint(messageInput);
 								function currentSubmitButton() {
@@ -1004,7 +1004,7 @@
 										var changeActivity = form.querySelector('#task-change-activity, [data-task-change-activity]');
 										if (changeActivity) {
 											var changeActivityObserver = new MutationObserver(function() {
-												if (messageInput && (messageInput.value || messageInput.style.height) && window.syncChatComposerHeight) window.syncChatComposerHeight(messageInput);
+												if (messageInput && messageInput.value && window.syncChatComposerHeight) window.syncChatComposerHeight(messageInput);
 											});
 											changeActivityObserver.observe(changeActivity, { attributes: true, attributeFilter: ['hidden'] });
 											modifierAbort.signal.addEventListener('abort', function() { changeActivityObserver.disconnect(); }, { once: true });
@@ -1152,12 +1152,12 @@
 					}
 				}
 
-				function isAtMessageHistoryBoundary(textarea, key) {
-					if (!textarea) return false;
-					var start = typeof textarea.selectionStart === 'number' ? textarea.selectionStart : 0;
-					var end = typeof textarea.selectionEnd === 'number' ? textarea.selectionEnd : start;
+				function isAtMessageHistoryBoundary(editor, key) {
+					if (!editor) return false;
+					var start = typeof editor.selectionStart === 'number' ? editor.selectionStart : 0;
+					var end = typeof editor.selectionEnd === 'number' ? editor.selectionEnd : start;
 					if (start !== end) return false;
-					return key === 'ArrowUp' ? textarea.value.slice(0, start).indexOf('\n') === -1 : textarea.value.slice(end).indexOf('\n') === -1;
+					return key === 'ArrowUp' ? editor.value.slice(0, start).indexOf('\n') === -1 : editor.value.slice(end).indexOf('\n') === -1;
 				}
 
 				function handleMessageHistoryKeydown(e) {
@@ -2430,7 +2430,7 @@
 								interimTranscript += transcript;
 							}
 						}
-						// Show interim + final results in the textarea
+						// Show interim + final results in the editor
 						messageInput.value = prefix + finalTranscript + interimTranscript + suffix;
 						// Trigger input event for draft persistence
 						messageInput.dispatchEvent(new Event('input', { bubbles: true }));

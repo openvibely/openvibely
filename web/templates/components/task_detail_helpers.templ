@@ -422,15 +422,15 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							var pendingContainer = currentPendingContainer();
 							if (pendingContainer) return pendingContainer;
 							var form = threadElement('task-thread-form');
-							var textarea = threadElement('task-message-input');
-							if (!form || !textarea) return null;
+							var composerEditor = threadElement('task-message-input');
+							if (!form || !composerEditor) return null;
 							pendingContainer = document.createElement('div');
 							pendingContainer.id = 'pending-thread-inputs' + (currentTaskThreadView().dataset.threadIdSuffix || '');
                             pendingContainer.setAttribute('data-pending-thread-inputs', '');
 							pendingContainer.className = 'space-y-1.5';
 							pendingContainer.setAttribute('data-task-id', taskId);
-								var textareaWrap = textarea.parentElement;
-								form.insertBefore(pendingContainer, textareaWrap || textarea);
+								var composerEditorWrap = composerEditor.parentElement;
+								form.insertBefore(pendingContainer, composerEditorWrap || composerEditor);
 								return pendingContainer;
 							}
 							function createPendingAttachmentBadge(label, title) {
@@ -546,8 +546,8 @@ templ TaskThreadLiveEventsScript(taskID string) {
 						function showCompletedThreadTerminalStatus(status) {
 							var form = threadElement('task-thread-form');
 							if (form) {
-								var textarea = threadElement('task-message-input');
-								if (textarea && window.refreshChatComposerShortcutHint) window.refreshChatComposerShortcutHint(textarea);
+								var composerEditor = threadElement('task-message-input');
+								if (composerEditor && window.refreshChatComposerShortcutHint) window.refreshChatComposerShortcutHint(composerEditor);
 								refreshThreadComposerAction();
 							}
 							var messages = threadElement('task-thread-messages');
@@ -1143,57 +1143,57 @@ func firstString(values []string) string {
 }
 
 // TaskThreadDraftScript keeps drafts keyed by task ownership rather than the
-// currently selected project or the first textarea in the document.
+// currently selected project or the first editor in the document.
 templ TaskThreadDraftScript() {
  <script>
- function _syncTaskThreadDraftFromTextarea(event) {
+ function _syncTaskThreadDraftFromEditor(event) {
   if (!event) {
    document.querySelectorAll(':is(#task-thread-view,[data-task-thread-view]) :is(#task-message-input,[id^="task-message-input--"])').forEach(function(input) {
-    _syncTaskThreadDraftFromTextarea({target: input});
+    _syncTaskThreadDraftFromEditor({target: input});
    });
    return;
   }
-  var textarea = event.target;
-  var view = textarea && textarea.closest(':is(#task-thread-view,[data-task-thread-view])');
+  var composerEditor = event.target;
+  var view = composerEditor && composerEditor.closest(':is(#task-thread-view,[data-task-thread-view])');
   var taskID = view && view.getAttribute('data-task-id');
   if (!taskID) return;
   var drafts = window._taskThreadDrafts = window._taskThreadDrafts || {};
   var key = 'task-thread-draft-' + taskID;
   // A detached send may clear its accepted draft, but never newer edits.
-  if (!textarea.isConnected && drafts[key] !== textarea._taskDraftValue) return;
-  var previous = textarea._taskDraftValue;
-  drafts[key] = textarea.value;
-  textarea._taskDraftValue = textarea.value;
-  if (!textarea.isConnected) {
+  if (!composerEditor.isConnected && drafts[key] !== composerEditor._taskDraftValue) return;
+  var previous = composerEditor._taskDraftValue;
+  drafts[key] = composerEditor.value;
+  composerEditor._taskDraftValue = composerEditor.value;
+  if (!composerEditor.isConnected) {
    document.querySelectorAll(':is(#task-thread-view,[data-task-thread-view]) :is(#task-message-input,[id^="task-message-input--"])').forEach(function(current) {
     if (current.closest(':is(#task-thread-view,[data-task-thread-view])').dataset.taskId !== taskID || current.value !== previous) return;
-    current.value = textarea.value;
+    current.value = composerEditor.value;
     current.dispatchEvent(new Event('input', {bubbles: true}));
    });
   }
  }
- function _restoreTaskThreadDraftToTextarea(swapTarget) {
+ function _restoreTaskThreadDraftToEditor(swapTarget) {
   var drafts = window._taskThreadDrafts = window._taskThreadDrafts || {};
-  document.querySelectorAll(':is(#task-thread-view,[data-task-thread-view]) :is(#task-message-input,[id^="task-message-input--"])').forEach(function(textarea) {
-   var view = textarea.closest(':is(#task-thread-view,[data-task-thread-view])');
+  document.querySelectorAll(':is(#task-thread-view,[data-task-thread-view]) :is(#task-message-input,[id^="task-message-input--"])').forEach(function(composerEditor) {
+   var view = composerEditor.closest(':is(#task-thread-view,[data-task-thread-view])');
    var taskID = view.dataset.taskId;
    if (!taskID) return;
    var key = 'task-thread-draft-' + taskID;
    // Already bound composers own their current value. Mounting or refreshing
    // another pane must not reset their in-progress edits.
-   if (textarea._taskDraftSyncBound) {
-    // A thread morph can clear the value while retaining the bound textarea.
-    if (swapTarget === view && !textarea.value && textarea._taskDraftValue) {
-     textarea.value = textarea._taskDraftValue;
-     if (window.syncChatComposerHeight) window.syncChatComposerHeight(textarea);
+   if (composerEditor._taskDraftSyncBound) {
+    // A thread morph can clear the value while retaining the bound editor.
+    if (swapTarget === view && !composerEditor.value && composerEditor._taskDraftValue) {
+     composerEditor.value = composerEditor._taskDraftValue;
+     if (window.syncChatComposerHeight) window.syncChatComposerHeight(composerEditor);
     }
     return;
    }
-   if (Object.prototype.hasOwnProperty.call(drafts, key)) { textarea.value = drafts[key]; if (window.syncChatComposerHeight) window.syncChatComposerHeight(textarea); }
-   textarea._taskDraftValue = textarea.value;
-   textarea._taskDraftSyncBound = true;
-   textarea.addEventListener('input', _syncTaskThreadDraftFromTextarea);
-   textarea.addEventListener('change', _syncTaskThreadDraftFromTextarea);
+   if (Object.prototype.hasOwnProperty.call(drafts, key)) { composerEditor.value = drafts[key]; if (window.syncChatComposerHeight) window.syncChatComposerHeight(composerEditor); }
+   composerEditor._taskDraftValue = composerEditor.value;
+   composerEditor._taskDraftSyncBound = true;
+   composerEditor.addEventListener('input', _syncTaskThreadDraftFromEditor);
+   composerEditor.addEventListener('change', _syncTaskThreadDraftFromEditor);
   });
  }
  </script>
@@ -1581,7 +1581,7 @@ templ TaskThreadTranscriptScript() {
 					initialRenderPromises = initialRenderPromises.concat(resumeRenderPromises);
 					if (chatMessages) _finishTaskThreadRenderScroll(chatMessages, Promise.all(initialRenderPromises));
 					if (window._initThreadStreaming) window._initThreadStreaming();
-					_restoreTaskThreadDraftToTextarea();
+					_restoreTaskThreadDraftToEditor();
 				})();
 					function _initializeFreshTaskThreadOpen() {
 						var chatMessages = threadElement('task-thread-messages');
@@ -1672,7 +1672,7 @@ templ TaskThreadTranscriptScript() {
 						if (target && (target.matches(':is(#task-thread-messages,[data-thread-role="task-thread-messages"])') || target.matches(':is(#task-detail-content,[id^=task-detail-content--])') || target.matches(':is(#task-thread-view,[data-task-thread-view])') || target.matches(':is(#thread-content,[id^=thread-content--])') || target.id === 'main-content')) {
 						// Capture the current draft before replacement. The shared composer clears
 						// only the accepted message, through its scoped input listener.
-						_syncTaskThreadDraftFromTextarea();
+						_syncTaskThreadDraftFromEditor();
 						_saveTaskThreadScrollState();
 					}
 						// Clean up thread EventSource connections before replacing active thread DOM.
@@ -1768,13 +1768,13 @@ templ TaskThreadTranscriptScript() {
 							else if (target && target.id === 'main-content' && !event.detail._ovThreadRefresh) {
 								_initializeFreshTaskThreadOpen();
 							}
-							// Restore textarea value after morph polling or full page refresh
-							_restoreTaskThreadDraftToTextarea(target);
+							// Restore editor value after morph polling or full page refresh
+							_restoreTaskThreadDraftToEditor(target);
 						});
 
 						listen('htmx:historyRestore', function() {
 							_initializeFreshTaskThreadOpen();
-							_restoreTaskThreadDraftToTextarea();
+							_restoreTaskThreadDraftToEditor();
 						});
 			}
 			})();
