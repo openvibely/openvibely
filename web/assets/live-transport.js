@@ -256,10 +256,11 @@
         if (t.category === 'scheduled') {
             if (row) return t.capacity || t.worker_queued || ['running','queued'].includes(t.status) ? 'active' : 'scheduled';
             if (t.status !== 'running' && !(t.capacity && ['queued','pending'].includes(t.status))) return '';
-        } else if (row || t.category !== 'active') return t.category;
-        if (!['running','pending','queued','blocked'].includes(t.status)) return '';
+        } else if (t.category !== 'active') return t.category;
         const busy = children.some(([,child]) => ['running','pending','queued'].includes(child.status));
         if (t.swarm === 'swarm_parent' && t.status === 'blocked' && !busy) return 'backlog';
+        if (row) return t.category;
+        if (!['running','pending','queued','blocked'].includes(t.status)) return '';
         return !t.worker_queued && (busy || t.status === 'running') ? 'running' : 'pending';
     }
     function compareTasks(sort, a, b) {
@@ -303,7 +304,7 @@
         const slots = old?.slots || new Map();
         const lanes = new Map((row ? ['active','completed','backlog','scheduled'] : ['running','pending','backlog','completed']).map(key=>[key,[]]));
         const children = new Map();
-        if (!row) for (const [id,t] of state.tasks) {
+        for (const [id,t] of state.tasks) {
             if (!t.parent || !t.swarm) continue;
             if (!children.has(t.parent)) children.set(t.parent,[]);
             children.get(t.parent).push([id,t]);
@@ -314,7 +315,8 @@
             const lane = laneOf(t,row,kids);
             if (!lanes.has(lane)) continue;
             visible.add(id);
-            lanes.get(lane).push([id,t,kids]);
+            // Rows use child state only for grouping. Only cards render children.
+            lanes.get(lane).push([id,t,row ? [] : kids]);
         }
         // A snapshot or live update can replace the focused title or swarm control.
         const focused = document.activeElement;
