@@ -190,3 +190,40 @@ func TestChannelReviewRevocationAndReplay(t *testing.T) {
 	require.NoError(t, s.RecordMember(ctx, o, "inbound.sender", member, true))
 	require.Error(t, s.Authorize(ctx, reply))
 }
+
+func TestChannelPermissionRunAsChangedAfterPreview(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID})
+	project := createThreadInputProject(t, context.Background(), db).ID
+	_, err := db.Exec(`INSERT INTO users(id,username) VALUES('alice','alice'),('bob','bob'); INSERT INTO org_memberships VALUES('default','alice','admin'),('default','bob','admin')`)
+	require.NoError(t, err)
+	s := NewChannelStore(db)
+	c := channel.Connection{ID: "one", Provider: "x", Account: "42", Scope: "app", OwnerKind: "organization", OwnerID: "default", Enabled: true, CredentialRef: "fixture"}
+	require.NoError(t, s.Save(ctx, c, 0))
+	require.NoError(t, s.Assign(ctx, project, c.ID, true, false, 0))
+	o, err := s.Resolve(ctx, project, c.Provider, c.ID)
+	require.NoError(t, err)
+	const key = "inbound.sender"
+	alice := channel.Member{ID: "123", RunAs: "alice"}
+	require.NoError(t, s.RecordMember(ctx, o, key, alice, false))
+	read := []channel.Changes{{Provider: c.Provider}}
+	base, err := s.Permissions(ctx, project, read, false)
+	require.NoError(t, err)
+	draft := []channel.Changes{{Provider: c.Provider, Version: base[0].Version, Edits: []channel.Edit{{IDs: []string{c.ID}, Field: key, Op: "add", Members: []channel.Member{{ID: alice.ID}}}}}}
+	preview, err := s.Permissions(ctx, project, draft, false)
+	require.NoError(t, err)
+	require.Equal(t, alice, preview[0].Accounts[0].Values[key].Members[0])
+	require.NoError(t, s.RecordMember(ctx, o, key, alice, true))
+	bob := channel.Member{ID: alice.ID, RunAs: "bob"}
+	require.NoError(t, s.RecordMember(ctx, o, key, bob, false))
+	_, err = s.Permissions(ctx, project, draft, true)
+	require.ErrorIs(t, err, channel.ErrConflict)
+	fresh, err := s.Permissions(ctx, project, read, false)
+	require.NoError(t, err)
+	require.Zero(t, fresh[0].Revision)
+	draft[0].Version = fresh[0].Version
+	require.NoError(t, s.RecordMember(ctx, o, key, bob, false)) // Unchanged verification keeps the draft valid.
+	saved, err := s.Permissions(ctx, project, draft, true)
+	require.NoError(t, err)
+	require.Equal(t, bob, saved[0].Accounts[0].Values[key].Members[0])
+}
