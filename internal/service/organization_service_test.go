@@ -387,3 +387,45 @@ func TestOrganizationLoginConcurrentAttempts(t *testing.T) {
 	require.True(t, ok)
 	finish(false)
 }
+
+func TestConcurrentServerAdminDemotion(t *testing.T) {
+	ctx := t.Context()
+	s := NewOrganizationService(teststores.New(t, teststores.WithProductionTopology()).Organizations, "secret")
+	require.NoError(t, s.Bootstrap(ctx, "alice", "alice-password-long", true))
+	const owner = models.BootstrapUserID
+	token, err := s.Invite(ctx, owner, "member")
+	require.NoError(t, err)
+	bob, err := s.Accept(ctx, token, "bob", "long-password-value", "")
+	require.NoError(t, err)
+	for _, remove := range []bool{false, true} {
+		require.NoError(t, s.Store.SetServerAdmin(ctx, owner, bob.UserID, true))
+		start := make(chan struct{})
+		results := make(chan error, 2)
+		go func() { <-start; results <- s.Store.SetServerAdmin(ctx, owner, owner, false) }()
+		go func() {
+			<-start
+			if remove {
+				results <- s.Store.ChangeMember(ctx, owner, bob.UserID, "", true)
+			} else {
+				results <- s.Store.SetServerAdmin(ctx, bob.UserID, bob.UserID, false)
+			}
+		}()
+		close(start)
+		a, b := <-results, <-results
+		if a != nil {
+			a, b = b, a
+		}
+		require.NoError(t, a)
+		require.ErrorIs(t, b, persistence.ErrLastServerAdmin)
+		members, err := s.Store.Members(ctx)
+		require.NoError(t, err)
+		var admins []string
+		for _, u := range members {
+			if u.IsServerAdmin {
+				admins = append(admins, u.UserID)
+			}
+		}
+		require.Len(t, admins, 1)
+		require.NoError(t, s.Store.SetServerAdmin(ctx, admins[0], owner, true))
+	}
+}

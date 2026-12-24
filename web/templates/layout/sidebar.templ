@@ -365,8 +365,8 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 							newUrl = '/analytics?' + nextAnalyticsParams.toString();
 						} else if (currentPath.includes('/alerts')) {
 							newUrl = '/alerts?project_id=' + encodeURIComponent(newProjectId);
-						} else if (currentPath === '/settings/computer') {
- newUrl = '/settings/computer?project_id=' + encodeURIComponent(newProjectId);
+						} else if (['/settings/computer','/settings/updates','/settings/server'].includes(currentPath)) {
+ newUrl = currentPath + '?project_id=' + encodeURIComponent(newProjectId);
  } else if (currentPath.includes('/workers')) {
 							newUrl = (currentPath === '/settings/workers' ? '/settings/workers' : '/workers') + '?project_id=' + encodeURIComponent(newProjectId);
 						} else if (currentPath.includes('/channels')) {
@@ -1045,7 +1045,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 							var currentPath = new URL(window.openVibelyDisplayedURL ? window.openVibelyDisplayedURL() : location.href).pathname;
 							document.querySelectorAll('[data-nav-base], [data-sidebar-path]').forEach(function(link) {
 								var base = link.getAttribute('data-nav-base') || link.getAttribute('data-sidebar-path');
-                                var active = base === currentPath || (base === '/workers' && currentPath === '/settings/workers') || (link.hasAttribute('data-settings-entry') && /^\/(themes|servers|shortcuts|models|providers|agents|skills|channels|organization|settings\/account|workers|settings\/workers|settings\/computer|settings\/updates|settings\/plugin-pages)(\/|$)/.test(currentPath));
+                                var active = base === currentPath || (base === '/workers' && currentPath === '/settings/workers') || (link.hasAttribute('data-settings-entry') && /^\/(themes|servers|shortcuts|models|providers|agents|skills|channels|organization|settings\/account|workers|settings\/workers|settings\/computer|settings\/updates|settings\/server|settings\/plugin-pages)(\/|$)/.test(currentPath));
 								if (active) link.setAttribute('aria-current', 'page');
 								else link.removeAttribute('aria-current');
 							});

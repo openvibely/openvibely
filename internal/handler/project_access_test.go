@@ -56,7 +56,15 @@ func TestProjectManagementHTTPPermissions(t *testing.T) {
 		require.Equal(t, recoveryExpected, recovery.Code, recovery.Body.String())
 		deletion := orgRequest(e, http.MethodDelete, "/projects/"+project.ID, nil, cookie)
 		require.Equal(t, http.StatusForbidden, deletion.Code, deletion.Body.String())
-		if role != "maintainer" {
+		if role == "maintainer" {
+			require.NotContains(t, edit.Body.String(), `<input type="number" name="max_workers"`)
+			require.NotContains(t, edit.Body.String(), `name="computer_enabled"`)
+			for _, form := range []url.Values{{"max_workers": {"1"}}, {"max_workers": {""}}, {"computer_setting_present": {"1"}, "computer_enabled": {"on"}}} {
+				form.Set("name", "unauthorized change")
+				update := orgRequest(e, http.MethodPut, "/projects/"+project.ID, form, cookie)
+				require.Equal(t, http.StatusNotFound, update.Code, update.Body.String())
+			}
+		} else {
 			update := orgRequest(e, http.MethodPut, "/projects/"+project.ID, url.Values{"name": {"unauthorized change"}}, cookie)
 			require.Equal(t, http.StatusForbidden, update.Code, update.Body.String())
 		}
