@@ -2319,12 +2319,10 @@ func composerProjectChoiceLabel(ctx context.Context, config ChatInputFormConfig,
 templ taskMentionText(text string) {
     {{ parts, _ := taskmention.Parse(text) }}
     for _, part := range parts {
-        if part.ID == "" {
-            {{ start := 0 }}
-            for _, span := range taskmention.UserSpans(part.Text) {
-                { part.Text[start:span.Start] }<span data-user-mention>{ part.Text[span.Start+1:span.End] }</span>
-                {{ start = span.End }}
-            }{ part.Text[start:] }
+        if part.UserID != "" {
+            <span data-user-mention={ part.UserID }>{ part.Text }</span>
+        } else if part.ID == "" {
+            { part.Text }
         } else {
             <button type="button" data-task-mention={ part.ID } if part.Project != "" { data-origin-project={ part.Project } }>{ part.Text }</button>
         }

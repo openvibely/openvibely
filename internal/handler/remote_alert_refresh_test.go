@@ -106,7 +106,7 @@ func TestRemoteMentionPeople(t *testing.T) {
 	projectID := remoteid.ID(savedServerID(t, h), project.ID)
 	require.Eventually(t, func() bool {
 		people, err := h.alertSvc.ListMentionPeople(ctx, projectID, "bob")
-		return err == nil && len(people) == 1 && people[0].Username == "remote-bob"
+		return err == nil && len(people) == 1 && people[0].Username == "remote-bob" && people[0].UserID == member.UserID
 	}, 5*time.Second, 20*time.Millisecond)
 	require.NoError(t, stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project.ID, member.UserID, ""))
 	people, err := h.alertSvc.ListMentionPeople(ctx, projectID, "bob")
