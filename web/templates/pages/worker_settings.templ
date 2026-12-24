@@ -35,30 +35,32 @@ func projectWorkerLimitExceedsGlobal(globalMaxWorkers int, projectMaxWorkers *in
 
 templ WorkerSettings(projects []models.Project, currentProjectID string, maxWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, modelStats []ModelWorkerStats) {
 	@layout.Base("Workers", projects, currentProjectID) {
-		@workerSettingsContent(maxWorkers, totalRunning, queueSize, projectStats, modelStats, true, true)
+		@workerSettingsContent(maxWorkers, totalRunning, queueSize, projectStats, modelStats, true, true, 4)
 	}
 }
 
-templ WorkerSettingsWithAvailability(projects []models.Project, currentProjectID string, maxWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, modelStats []ModelWorkerStats, projectStatsAvailable bool, modelStatsAvailable bool) {
+templ WorkerSettingsWithAvailability(projects []models.Project, currentProjectID string, maxWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, modelStats []ModelWorkerStats, projectStatsAvailable bool, modelStatsAvailable bool, swarmLimit int) {
 	@layout.Base("Workers", projects, currentProjectID) {
-		@workerSettingsContent(maxWorkers, totalRunning, queueSize, projectStats, modelStats, projectStatsAvailable, modelStatsAvailable)
+		@workerSettingsContent(maxWorkers, totalRunning, queueSize, projectStats, modelStats, projectStatsAvailable, modelStatsAvailable, swarmLimit)
 	}
 }
 
 // WorkerSettingsContent renders just the worker settings content for HTMX requests
 templ WorkerSettingsContent(maxWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, modelStats []ModelWorkerStats) {
-	@workerSettingsContent(maxWorkers, totalRunning, queueSize, projectStats, modelStats, true, true)
+	@workerSettingsContent(maxWorkers, totalRunning, queueSize, projectStats, modelStats, true, true, 4)
 }
 
-templ WorkerSettingsContentWithAvailability(maxWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, modelStats []ModelWorkerStats, projectStatsAvailable bool, modelStatsAvailable bool) {
-	@workerSettingsContent(maxWorkers, totalRunning, queueSize, projectStats, modelStats, projectStatsAvailable, modelStatsAvailable)
+templ WorkerSettingsContentWithAvailability(maxWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, modelStats []ModelWorkerStats, projectStatsAvailable bool, modelStatsAvailable bool, swarmLimit int) {
+	@workerSettingsContent(maxWorkers, totalRunning, queueSize, projectStats, modelStats, projectStatsAvailable, modelStatsAvailable, swarmLimit)
 }
 
-templ workerSettingsContent(maxWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, modelStats []ModelWorkerStats, projectStatsAvailable bool, modelStatsAvailable bool) {
+templ workerSettingsContent(maxWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, modelStats []ModelWorkerStats, projectStatsAvailable bool, modelStatsAvailable bool, swarmLimit int) {
 	<form id="worker-settings-content" class="focused-settings flex-none min-w-0">
 		@layout.PageTitle("Workers")
 		<h1 data-page-header>Workers</h1>
 		@projectStatsTableBody(maxWorkers, totalRunning, queueSize, projectStats, projectStatsAvailable)
+		<h2><label for="swarm-worker-limit">Maximum concurrent workers per swarm</label></h2>
+		<input id="swarm-worker-limit" name="swarm_max_workers" type="number" min="1" max="8" required value={ fmt.Sprint(swarmLimit) } class="input input-bordered input-sm worker-limit-input"/>
 		@modelStatsTableBody(modelStats, modelStatsAvailable)
 		<div class="settings-footer">
 			<span class="muted" role="status"></span>
@@ -112,7 +114,8 @@ templ workerSettingsContent(maxWorkers int, totalRunning int, queueSize int, pro
 			const form = document.getElementById('worker-settings-content');
 			const save = form.querySelector('button[type=submit]');
 			const feedback = form.querySelector('.settings-footer [role=status]');
-			const inputs = () => [...form.querySelectorAll('.worker-limit-input')];
+			const swarm = form.querySelector('#swarm-worker-limit');
+			const inputs = () => [...form.querySelectorAll('.worker-limit-input[data-project-id]')];
 			const value = f => f.value === '' && !f.validity.badInput ? 0 : f.valueAsNumber;
 			const changed = f => value(f) !== Number(f.defaultValue);
 			let saving = false, message = '';
@@ -129,11 +132,12 @@ templ workerSettingsContent(maxWorkers int, totalRunning int, queueSize int, pro
 					if (ceiling > 0 && (changed(field) || value(field) <= ceiling)) field.max = ceiling;
 					else field.removeAttribute('max');
 				}
-				const dirty = fields.some(changed);
+				swarm.disabled = saving;
+				const dirty = changed(swarm) || fields.some(changed);
 				const capped = ceiling > 0 && fields.some(f => f !== global && value(f) > ceiling);
-				const invalid = fields.some(f => !f.validity.valid);
+				const invalid = !swarm.validity.valid || fields.some(f => !f.validity.valid);
 				save.disabled = saving || !dirty || invalid;
-				feedback.textContent = saving ? 'Saving…' : fields.some(f => f.validity.rangeOverflow) ? 'Edited project limits cannot exceed the global limit.' :
+				feedback.textContent = saving ? 'Saving…' : !swarm.validity.valid ? 'Workers per swarm must be between 1 and 8.' : fields.some(f => f.validity.rangeOverflow) ? 'Edited project limits cannot exceed the global limit.' :
 					invalid ? 'Enter whole numbers of 0 or more.' : message || (dirty && capped ?
 						'Some project limits exceed the global limit. The global limit takes precedence.' : dirty ? 'Unsaved changes' : '');
 			}
@@ -200,13 +204,14 @@ templ workerSettingsContent(maxWorkers int, totalRunning int, queueSize int, pro
 					if (!value(global) || (Number(global.defaultValue) > 0 && value(global) > Number(global.defaultValue))) pending.unshift(global);
 					else pending.push(global);
 				}
+				if (changed(swarm)) pending.push(swarm);
 				saving = true;
 				update();
 				try {
 					for (const field of pending) {
-						const url = field === global ? '/workers' : '/workers/projects/' + encodeURIComponent(field.dataset.projectId) + '/limit';
+						const url = field === global || field === swarm ? '/workers' : '/workers/projects/' + encodeURIComponent(field.dataset.projectId) + '/limit';
 						const response = await fetch(url, {method:'POST', headers:{Accept:'application/json'},
-							body:new URLSearchParams({max_workers:String(value(field))})});
+							body:new URLSearchParams({[field === swarm ? 'swarm_max_workers' : 'max_workers']:String(value(field))})});
 						if (!response.ok || !(await response.json()).saved) throw new Error();
 						field.defaultValue = field.value = String(value(field));
 					}

@@ -1,0 +1,183 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
+	"github.com/stretchr/testify/require"
+)
+
+func TestDynamicSwarmRuntime(t *testing.T) {
+	ctx := t.Context()
+	env := teststores.New(t)
+	repo := env.Tasks
+	model := &models.LLMConfig{Name: "shared", Provider: models.ProviderOpenAI, Model: "gpt-5.5", APIKey: "test"}
+	require.NoError(t, env.LLMConfigs.Create(ctx, model))
+	lead := models.Task{ProjectID: "default", Title: "Lead", Prompt: "private lead history", Status: models.StatusRunning, Category: models.CategoryActive, Priority: 2}
+	require.NoError(t, repo.Create(ctx, &lead))
+	require.NoError(t, repo.SetModelEffort(ctx, lead.ID, *model, "high"))
+	exec := models.Execution{TaskID: lead.ID, Status: models.ExecRunning, AgentConfigID: model.ID}
+	require.NoError(t, env.Executions.Create(ctx, &exec))
+	pool := newTestWorkerService(t)
+	tasks := NewTaskService(repo, nil, pool)
+	s := &LLMService{taskSvc: tasks, taskRepo: repo, execRepo: env.Executions, threadInputRepo: env.ThreadInputs, llmConfigRepo: env.LLMConfigs}
+	rt := s.TaskActionRuntimeTools(ctx, lead, exec.ID)
+	require.True(t, rt.HasDefinition("create_task"))
+	require.True(t, rt.HasDefinition("wait_for_task"))
+	require.False(t, rt.HasDefinition("create_swarm_task"))
+	out, handled, bad, err := rt.Executor(ctx, "create_task", json.RawMessage(`{"title":"First","prompt":"assignment","swarm":true}`))
+	require.NoError(t, err)
+	require.True(t, handled)
+	require.False(t, bad, out)
+	children, err := repo.ListSwarmChildren(ctx, lead.ID)
+	require.NoError(t, err)
+	require.Len(t, children, 1)
+	w, err := repo.GetByID(ctx, children[0].ID)
+	require.NoError(t, err)
+	require.True(t, w.SharedWorker())
+	require.Empty(t, w.WorktreePath)
+	require.Equal(t, "assignment", w.Prompt)
+	require.Equal(t, model.ID, *w.AgentID)
+	effort, err := repo.ModelEffort(ctx, w.ID, *model)
+	require.NoError(t, err)
+	require.Equal(t, "high", effort)
+	out, _, _, err = rt.Executor(ctx, "view_swarm", json.RawMessage(`{"task_id":"current"}`))
+	require.NoError(t, err)
+	require.Contains(t, out, `"available_slots":3`)
+	require.Contains(t, out, `"assignment":"assignment"`)
+	require.NotContains(t, out, "private lead history")
+	out, _, _, err = rt.Executor(ctx, "create_task", json.RawMessage(`{"title":"Independent","prompt":"separate","category":"backlog"}`))
+	require.NoError(t, err)
+	require.Contains(t, out, "Independent")
+	ind, err := repo.GetTaskForSwarmInspection(ctx, lead.ProjectID, "", "Independent")
+	require.NoError(t, err)
+	require.NotNil(t, ind)
+	require.Nil(t, ind.ParentTaskID)
+	out, err = WaitForProjectTask(ctx, repo, lead.ProjectID, json.RawMessage(fmt.Sprintf(`{"task_id":%q,"timeout_ms":10}`, ind.ID)))
+	require.NoError(t, err)
+	require.JSONEq(t, `{"event":"timeout"}`, out)
+	workerRT := s.TaskActionRuntimeTools(ctx, *w)
+	for _, name := range []string{"create_task", "edit_task", "cancel_task", "list_tasks", "execute_tasks"} {
+		require.False(t, workerRT.HasDefinition(name), name)
+	}
+	for _, name := range []string{"wait_for_task"} {
+		require.True(t, workerRT.HasDefinition(name), name)
+		_, _, bad, err = workerRT.Executor(ctx, name, json.RawMessage(fmt.Sprintf(`{"task_id":%q}`, ind.ID)))
+		require.Error(t, err)
+		require.True(t, bad)
+	}
+	_, _, _, err = rt.Executor(ctx, "cancel_task", json.RawMessage(fmt.Sprintf(`{"task_id":%q}`, ind.ID)))
+	require.Error(t, err)
+	_, _, _, err = rt.Executor(ctx, "cancel_task", json.RawMessage(fmt.Sprintf(`{"task_id":%q}`, w.ID)))
+	require.NoError(t, err)
+	out, _, _, err = rt.Executor(ctx, "wait_for_task", json.RawMessage(fmt.Sprintf(`{"task_ids":[%q]}`, w.ID)))
+	require.NoError(t, err)
+	require.Contains(t, out, "cancelled")
+	parent, err := repo.GetByID(ctx, lead.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.StatusRunning, parent.Status)
+	require.False(t, parent.LegacySwarmParent())
+	dir := createTestGitRepo(t)
+	require.NoError(t, repo.UpdateWorktreeInfo(ctx, lead.ID, dir, "lead"))
+	ws := &WorktreeService{taskRepo: repo}
+	out, _, _, err = rt.Executor(ctx, "create_task", json.RawMessage(`{"title":"Second","prompt":"worker two","swarm":true,"effort":"low"}`))
+	require.NoError(t, err, out)
+	second, err := repo.GetTaskForSwarmInspection(ctx, lead.ProjectID, "", "Second")
+	require.NoError(t, err)
+	require.NotNil(t, second)
+	effort, err = repo.ModelEffort(ctx, second.ID, *model)
+	require.NoError(t, err)
+	require.Equal(t, "low", effort)
+	path, branch, err := ws.SetupWorktree(ctx, second, dir)
+	require.NoError(t, err)
+	require.Empty(t, branch)
+	require.Equal(t, dir, path)
+	require.ErrorContains(t, ws.checkSharedWriters(ctx, parent), "still active")
+	swarm := NewSwarmService(tasks, repo, env.Executions, pool)
+	require.NoError(t, swarm.CancelSwarm(ctx, parent.ID))
+	stopped, err := repo.GetByID(ctx, second.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.StatusCancelled, stopped.Status)
+	require.Error(t, repo.UpdateStatus(ctx, second.ID, models.StatusRunning))
+	require.NoError(t, ws.checkSharedWriters(ctx, parent))
+}
+
+func TestDynamicSwarmConcurrentLimit(t *testing.T) {
+	env := teststores.New(t)
+	ctx := t.Context()
+	require.NoError(t, env.Settings.Set(ctx, "swarm_max_workers", "2"))
+	lead := models.Task{ProjectID: "default", Title: "lead", Prompt: "lead", Status: models.StatusRunning, Category: models.CategoryActive, Priority: 2}
+	require.NoError(t, env.Tasks.Create(ctx, &lead))
+	var wg sync.WaitGroup
+	errs := make(chan error, 6)
+	for i := range 6 {
+		wg.Go(func() {
+			errs <- env.Tasks.Create(ctx, &models.Task{ProjectID: lead.ProjectID, Title: fmt.Sprint(i), Prompt: "work", Priority: 2, Category: models.CategoryActive, Status: models.StatusPending, ParentTaskID: &lead.ID, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm})
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for e := range errs {
+		if e != nil {
+			require.ErrorContains(t, e, "limit reached")
+		}
+	}
+	children, err := env.Tasks.ListSwarmChildren(ctx, lead.ID)
+	require.NoError(t, err)
+	require.Len(t, children, 2)
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, children[0].ID, models.StatusCompleted))
+	child := children[0]
+	child.Title = "again"
+	child.Status = models.StatusPending
+	require.NoError(t, env.Tasks.Create(ctx, &child))
+}
+
+func TestDynamicSwarmRestart(t *testing.T) {
+	env := teststores.New(t)
+	ctx := t.Context()
+	lead := models.Task{ProjectID: "default", Title: "Lead", Prompt: "Lead", Status: models.StatusRunning, Category: models.CategoryActive, Priority: 2}
+	require.NoError(t, env.Tasks.Create(ctx, &lead))
+	child := models.Task{ProjectID: lead.ProjectID, Title: "Build", Prompt: "Build", Status: models.StatusRunning, Category: models.CategoryActive, Priority: 2, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm, ParentTaskID: &lead.ID}
+	require.NoError(t, env.Tasks.Create(ctx, &child))
+	count, err := env.Tasks.ResetOrphanedRunning(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 2, count)
+	parent, err := env.Tasks.GetByID(ctx, lead.ID)
+	require.NoError(t, err)
+	require.False(t, parent.LegacySwarmParent())
+	require.Equal(t, models.StatusPending, parent.Status)
+	children, err := env.Tasks.ListSwarmChildrenForInspection(ctx, lead.ProjectID, lead.ID)
+	require.NoError(t, err)
+	require.Len(t, children, 1)
+	require.True(t, children[0].SharedWorker())
+	require.True(t, children[0].ReservesWorkerSlot())
+}
+
+func TestDynamicSwarmWaitCapacity(t *testing.T) {
+	pool := newTestWorkerService(t)
+	pool.numWorkers = 1
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	require.NoError(t, pool.AcquireWorkerSlots(ctx, "default", ""))
+	owned := true
+	ctx = pool.WithWaitCapacity(ctx, "default", "", &owned)
+	n := 0
+	require.NoError(t, whileWaiting(ctx, time.Time{}, func() (bool, error) {
+		n++
+		if n == 1 {
+			return false, nil
+		}
+		require.Zero(t, pool.TotalRunning())
+		return true, nil
+	}))
+	require.True(t, owned)
+	require.Equal(t, 1, pool.TotalRunning())
+	cancel()
+	require.ErrorIs(t, whileWaiting(ctx, time.Time{}, func() (bool, error) { return false, nil }), context.Canceled)
+}

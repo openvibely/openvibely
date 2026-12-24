@@ -35,7 +35,7 @@ const taskSelectColumns = `id, project_id, title, category, priority, status, pr
 // activeTaskAdmissionSelectColumns contains only the task fields needed by the
 // scheduler to order, log, route, and enqueue active pending work. Full task
 // payloads remain on the authoritative worker claim/detail path.
-const activeTaskAdmissionSelectColumns = `id, project_id, title, category, priority, status, agent_id, agent_definition_id, parent_task_id, swarm_role`
+const activeTaskAdmissionSelectColumns = `id, project_id, title, category, priority, status, agent_id, agent_definition_id, parent_task_id, swarm_role, swarm_status`
 
 const activeTaskAdmissionQuery = `SELECT ` + activeTaskAdmissionSelectColumns + `
 		 FROM tasks WHERE category = 'active' AND status = 'pending'
@@ -858,6 +858,9 @@ func (r *TaskRepo) Create(ctx context.Context, t *models.Task) error {
 	})
 	if err == nil {
 		r.publishFirstPlannerParent(ctx)
+		if t.SharedWorker() {
+			r.invalidateBoard(ctx, *t.ParentTaskID)
+		}
 		r.invalidateBoard(ctx, t.ID)
 	}
 	return err
@@ -901,6 +904,9 @@ func (r *TaskRepo) CreateWithGoalAndCallback(ctx context.Context, t *models.Task
 	})
 	if err == nil {
 		r.publishFirstPlannerParent(ctx)
+		if t.SharedWorker() {
+			r.invalidateBoard(ctx, *t.ParentTaskID)
+		}
 		r.invalidateBoard(ctx, t.ID)
 	}
 	return err
@@ -988,6 +994,11 @@ func (r *TaskRepo) createWithID(ctx context.Context, exec sqlExecutor, t *models
 	guard, guardArgs := taskAgentGuard(ctx, t.AgentDefinitionID, t.ProjectID)
 	if err := prepareFirstPlannerParent(ctx, exec, *t); err != nil {
 		return err
+	}
+	if t.SharedWorker() {
+		if err := promoteLead(ctx, exec, t); err != nil {
+			return err
+		}
 	}
 	var inheritedErr error
 	ctx, inheritedErr = discordSwarmChildContext(ctx, exec, *t)
@@ -1080,8 +1091,15 @@ func (r *TaskRepo) createWithID(ctx context.Context, exec sqlExecutor, t *models
 			return err
 		}
 	}
-	// Snapshot the creator's choice in the same transaction as the task.
-	if err := inheritGitAction(ctx, exec, t); err != nil {
+	if t.SharedWorker() && t.WorkerEffort != "" {
+		if _, err := exec.ExecContext(ctx, `INSERT INTO task_model_overrides(task_id,agent_config_id,model,effort) SELECT ?,id,model,? FROM agent_configs WHERE id=?`, t.ID, t.WorkerEffort, t.AgentID); err != nil {
+			return err
+		}
+	} else if t.SharedWorker() {
+		if _, err := exec.ExecContext(ctx, `INSERT INTO task_model_overrides(task_id,agent_config_id,model,effort) SELECT ?,agent_config_id,model,effort FROM task_model_overrides WHERE task_id=? AND agent_config_id=? AND effort IS NOT NULL`, t.ID, *t.ParentTaskID, t.AgentID); err != nil {
+			return err
+		}
+	} else if err := inheritGitAction(ctx, exec, t); err != nil {
 		return fmt.Errorf("inheriting Git action: %w", err)
 	}
 	t.DisplayOrder = displayOrder
@@ -1463,7 +1481,7 @@ func moveTasksToActiveLaneTx(ctx context.Context, exec sqlExecutor, projectID st
 			)`, task.ID, task.ID, task.ID, task.ID).Scan(&lifecycleOwned); err != nil {
 			return nil, fmt.Errorf("checking active lane lifecycle ownership for %s: %w", task.ID, err)
 		}
-		if task.SwarmRole == models.SwarmRoleParent || lifecycleOwned != 0 || task.Status == models.StatusQueued || task.Status == models.StatusRunning {
+		if task.LegacySwarmParent() || lifecycleOwned != 0 || task.Status == models.StatusQueued || task.Status == models.StatusRunning {
 			return nil, fmt.Errorf("%w: %s", persistence.ErrActiveLaneLifecycleOwned, task.ID)
 		}
 		candidates = append(candidates, *task)
@@ -1476,6 +1494,11 @@ func moveTasksToActiveLaneTx(ctx context.Context, exec sqlExecutor, projectID st
 		return nil, fmt.Errorf("getting active tail order: %w", err)
 	}
 	for i := range candidates {
+		if candidates[i].SharedWorker() {
+			if err := checkSharedWorker(ctx, exec, candidates[i].ID, false); err != nil {
+				return nil, err
+			}
+		}
 		if models.IsAggregateProject(projectID) {
 			if err := exec.QueryRowContext(ctx, activeBoardTailOrderQuery, candidates[i].ProjectID).Scan(&nextOrder); err != nil {
 				return nil, err
@@ -1523,6 +1546,11 @@ func (r *TaskRepo) UpdateCategory(ctx context.Context, id string, category model
 		}
 		if task == nil {
 			return fmt.Errorf("task not found: %s", id)
+		}
+		if task.SharedWorker() && category == models.CategoryActive && task.Category != category && task.Status == models.StatusPending {
+			if err := checkSharedWorker(ctx, exec, id, false); err != nil {
+				return err
+			}
 		}
 		if task.Category == category {
 			return nil
@@ -1750,6 +1778,11 @@ func (r *TaskRepo) updateStatus(ctx context.Context, id string, status models.Ta
 		}
 		if task == nil {
 			return fmt.Errorf("task not found: %s", id)
+		}
+		if task.SharedWorker() && !task.ReservesWorkerSlot() && (status == models.StatusRunning || status == models.StatusQueued || status == models.StatusPending) {
+			if err := checkSharedWorker(ctx, exec, id, false); err != nil {
+				return err
+			}
 		}
 		if task.Status == status {
 			return nil
@@ -2504,7 +2537,7 @@ const taskDiscoverySelectColumns = `id, title, category, status, priority, updat
 // swarmInspectionSelectColumns is the compact projection used by Workflow and
 // read-only swarm inspection. It intentionally omits prompt, execution output, chain_config,
 // swarm_config, and local worktree paths.
-const swarmInspectionSelectColumns = `id, project_id, title, category, priority, status, updated_at, parent_task_id, swarm_role, swarm_status, swarm_sequence, worktree_branch, merge_status, ` + workerCapacityQueuedColumn
+const swarmInspectionSelectColumns = `id, project_id, title, category, priority, status, updated_at, parent_task_id, swarm_role, swarm_status, swarm_sequence, worktree_branch, merge_status, CASE WHEN swarm_status='dynamic' AND swarm_role='worker' THEN substr(prompt,1,512) ELSE '' END, ` + swarmLimitSQL + `, ` + workerCapacityQueuedColumn
 
 func escapeSQLLikePatternLiteral(value string) string {
 	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(value)
@@ -2632,7 +2665,7 @@ func (r *TaskRepo) GetTaskForSwarmInspection(ctx context.Context, projectID, tas
 }
 
 // ListSwarmChildrenForInspection returns compact, ordered child summaries for a
-// swarm parent without selecting prompt, execution output, or config payloads.
+// swarm parent with bounded dynamic assignments and no execution or config payloads.
 func (r *TaskRepo) ListSwarmChildrenForInspection(ctx context.Context, projectID, parentTaskID string) ([]models.Task, error) {
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT `+swarmInspectionSelectColumns+`
@@ -2673,7 +2706,7 @@ func (r *TaskRepo) getOneSwarmInspectionTask(ctx context.Context, query string, 
 func scanSwarmInspectionTask(scan func(dest ...any) error) (models.Task, error) {
 	var t models.Task
 	var parentTaskID sql.NullString
-	err := scan(&t.ID, &t.ProjectID, &t.Title, &t.Category, &t.Priority, &t.Status, &t.UpdatedAt, &parentTaskID, &t.SwarmRole, &t.SwarmStatus, &t.SwarmSequence, &t.WorktreeBranch, &t.MergeStatus, &t.WorkerCapacityQueued)
+	err := scan(&t.ID, &t.ProjectID, &t.Title, &t.Category, &t.Priority, &t.Status, &t.UpdatedAt, &parentTaskID, &t.SwarmRole, &t.SwarmStatus, &t.SwarmSequence, &t.WorktreeBranch, &t.MergeStatus, &t.Prompt, &t.SwarmLimit, &t.WorkerCapacityQueued)
 	if parentTaskID.Valid {
 		value := parentTaskID.String
 		t.ParentTaskID = &value
@@ -2758,6 +2791,13 @@ func (r *TaskRepo) deleteWithCleanupManifest(ctx context.Context, id, projectID,
 		return manifest, false, err
 	}
 
+	var sharedBusy bool
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks WHERE parent_task_id=? AND swarm_status='dynamic' AND swarm_role='worker' AND (status IN ('running','queued') OR (status='pending' AND category='active')))`, id).Scan(&sharedBusy); err != nil {
+		return manifest, false, err
+	}
+	if sharedBusy {
+		return manifest, false, fmt.Errorf("stop active workers before deleting their shared worktree")
+	}
 	var deletedProjectID, deletedTitle string
 	if err = tx.QueryRowContext(ctx, `SELECT project_id, title FROM tasks WHERE id = ?`, id).Scan(&deletedProjectID, &deletedTitle); err != nil {
 		return manifest, false, fmt.Errorf("reading deleted task event metadata: %w", err)
@@ -3224,7 +3264,7 @@ func (r *TaskRepo) ListActivePendingAdmissions(ctx context.Context) ([]persisten
 		var admission persistence.ActiveTaskAdmission
 		if err := rows.Scan(&admission.ID, &admission.ProjectID, &admission.Title,
 			&admission.Category, &admission.Priority, &admission.Status, &admission.AgentID,
-			&admission.AgentDefinitionID, &admission.ParentTaskID, &admission.SwarmRole); err != nil {
+			&admission.AgentDefinitionID, &admission.ParentTaskID, &admission.SwarmRole, &admission.SwarmStatus); err != nil {
 			return nil, fmt.Errorf("scanning active pending task admission: %w", err)
 		}
 		admissions = append(admissions, admission)

@@ -162,12 +162,20 @@
         }
         refreshMachineBadges();
     });
+    function swarmProgress(children) {
+        const count = status => children.filter(([,t]) => t.icon === status).length;
+        const workers = children.filter(([,t]) => t.swarm === 'worker').length;
+        const done = children.filter(([,t]) => t.status === 'completed').length;
+        const failed = children.filter(([,t]) => t.status === 'failed').length;
+        const waiting = count('blocked') + count('queued') + count('pending');
+        return `${workers} worker${workers === 1 ? '' : 's'} · ${done}/${children.length} done · ${count('running')} running · ${waiting} waiting` + (failed ? ` · ${failed} failed` : '');
+    }
     function swarmDetails(card, children) {
         if (!children.length) return;
         const details = document.getElementById('live-swarm').content.firstElementChild.cloneNode(true);
         const count = status => children.filter(([,t]) => t.status === status).length;
         const workers = children.filter(([,t]) => t.swarm === 'worker').length;
-        details.querySelector('summary span').textContent = `${workers} workers · ${count('completed')}/${children.length} done · ${count('running')} running · ${count('blocked')+count('failed')} blocked`;
+        details.querySelector('summary span').textContent = children.some(([, t]) => t.shared_worker) ? swarmProgress(children) : `${workers} workers · ${count('completed')}/${children.length} done · ${count('running')} running · ${count('blocked')+count('failed')} blocked`;
         const list = details.lastElementChild;
         const [done, pending] = list.children;
         list.replaceChildren();
@@ -185,15 +193,17 @@
             }
             const role = t.swarm === 'integrator' ? 'merger' : t.swarm;
             item.querySelector('a').textContent = role === 'worker' ? t.title : role[0].toUpperCase()+role.slice(1);
-            if (t.worktree_branch && ['running','completed','failed','blocked'].includes(t.status)) {
+            if ((t.shared_worker && ['running','completed','failed','cancelled'].includes(t.status)) || (t.worktree_branch && ['running','completed','failed','blocked'].includes(t.status))) {
                 item.lastElementChild.replaceWith(done.lastElementChild.cloneNode(true));
+                if (t.shared_worker) item.lastElementChild.querySelector('a').textContent = 'Shared diff';
             } else {
                 const status = pending.lastElementChild.cloneNode(true);
                 status.firstElementChild.textContent = t.status_label.toLowerCase();
                 item.lastElementChild.replaceWith(status);
             }
             for (const link of item.querySelectorAll('a')) {
-                const path = link.getAttribute('href').replace('__task__', encodeURIComponent(id));
+                const target = t.shared_worker && link.closest('div') === item.lastElementChild ? t.parent : id;
+                const path = link.getAttribute('href').replace('__task__', encodeURIComponent(target));
                 link.setAttribute('href',path);
                 link.setAttribute('hx-get',path);
             }
@@ -204,7 +214,7 @@
     // Live patches can change a child without resending the parent. Match
     // taskstate.swarmIconStatus using the current children in this snapshot.
     function taskIcon(task, children) {
-        if (task.swarm !== 'swarm_parent' || !children.length ||
+        if (task.swarm !== 'swarm_parent' || !children.length || (task.status === 'running' && !task.worker_queued && children.some(([,child]) => child.shared_worker)) ||
             ['completed','cancelled','failed'].includes(task.status)) return task.icon;
         if (children.some(([,child]) => child.icon === 'running')) return 'running';
         if (children.some(([,child]) => ['running','pending','queued'].includes(child.status))) return 'queued';
@@ -229,12 +239,7 @@
         }
         if (progress) {
             children.sort(swarmOrder);
-            const count = status => children.filter(([,t]) => t.icon === status).length;
-            const workers = children.filter(([,t]) => t.swarm === 'worker').length;
-            const done = children.filter(([,t]) => t.status === 'completed').length;
-            const failed = children.filter(([,t]) => t.status === 'failed').length;
-            const waiting = count('blocked') + count('queued') + count('pending');
-            progress.textContent = `${workers} worker${workers === 1 ? '' : 's'} · ${done}/${children.length} done · ${count('running')} running · ${waiting} waiting` + (failed ? ` · ${failed} failed` : '');
+            progress.textContent = swarmProgress(children);
         }
         const links = Array.from(section.querySelectorAll('a.inspector-summary'));
         const targets = progress ? children : [[parentID, parent]];

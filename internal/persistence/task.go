@@ -69,6 +69,7 @@ type ActiveTaskAdmission struct {
 	AgentID           *string
 	AgentDefinitionID *string
 	ParentTaskID      *string
+	SwarmStatus       string
 	SwarmRole         models.SwarmRole
 }
 

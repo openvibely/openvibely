@@ -471,7 +471,7 @@ func TestViewSwarmRegisteredReadOnlyAllSurfacesBothModes(t *testing.T) {
 	if def.Domain != DomainTasks {
 		t.Fatalf("expected view_swarm in tasks domain, got %q", def.Domain)
 	}
-	if !strings.Contains(def.Description, "without prompts, execution outputs, diff hunks, or config blobs") {
+	if !strings.Contains(def.Description, "without execution outputs, diff hunks, or config blobs") {
 		t.Fatalf("view_swarm description should state compact response boundary, got %q", def.Description)
 	}
 }
@@ -1127,44 +1127,9 @@ func TestRegistry_CreateTaskSchemaDistinguishesAgentDefinitionFromModelConfig(t 
 	}
 }
 
-func TestRegistry_CreateSwarmTaskSchemaIncludesMetadataOptions(t *testing.T) {
-	def := Get("create_swarm_task")
-	if def == nil {
-		t.Fatal("missing create_swarm_task")
-	}
-
-	var schema map[string]any
-	if err := json.Unmarshal(def.ParameterSchema(), &schema); err != nil {
-		t.Fatalf("invalid Parameters JSON: %v", err)
-	}
-	props, ok := schema["properties"].(map[string]any)
-	if !ok {
-		t.Fatal("missing properties in create_swarm_task schema")
-	}
-	for _, name := range []string{"goal", "priority", "agent_id", "agent_definition_id", "agent", "tag", "reviewer_enabled", "merger_enabled", "merge_target_branch"} {
-		if _, exists := props[name]; !exists {
-			t.Fatalf("create_swarm_task schema missing %q", name)
-		}
-	}
-	priority, ok := props["priority"].(map[string]any)
-	if !ok || priority["minimum"] != float64(1) || priority["maximum"] != float64(4) {
-		t.Fatalf("priority schema should be bounded 1..4, got %#v", props["priority"])
-	}
-	tag, ok := props["tag"].(map[string]any)
-	if !ok {
-		t.Fatal("missing tag schema")
-	}
-	if _, fixed := tag["enum"]; fixed || tag["type"] != "string" {
-		t.Fatalf("tag must accept custom strings: %#v", tag)
-	}
-
-	agentID, ok := props["agent_id"].(map[string]any)
-	if !ok {
-		t.Fatal("missing agent_id property")
-	}
-	agentIDDesc, _ := agentID["description"].(string)
-	if !strings.Contains(agentIDDesc, "Internal model config ID") || !strings.Contains(agentIDDesc, "Do not use for Agent definitions") {
-		t.Fatalf("agent_id description should explain model config separation, got %q", agentIDDesc)
+func TestRegistryDynamicWorkers(t *testing.T) {
+	if Get("create_swarm_task") != nil || Get("create_task").Schema.Properties["swarm"].Type != "boolean" || Get("wait_for_task").Schema.Properties["task_ids"] == nil {
+		t.Fatal("unexpected delegation tools")
 	}
 }
 

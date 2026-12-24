@@ -1114,7 +1114,7 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			if task.SwarmRole == "" {
+			if task.UsesStandardTaskModel() {
 				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 93, "<option value=\"auto\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
@@ -2645,7 +2645,7 @@ func goalStatusLabel(goal *models.TaskGoal) string {
 }
 
 func taskDetailModelValue(task *models.Task) string {
-	if task.AgentID == nil && task.ModelSelection == models.TaskModelDefault && task.SwarmRole == "" {
+	if task.AgentID == nil && task.ModelSelection == models.TaskModelDefault && task.UsesStandardTaskModel() {
 		return models.TaskModelDefault
 	}
 	return detailPointerValue(task.AgentID)

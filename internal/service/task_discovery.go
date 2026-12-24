@@ -106,6 +106,7 @@ type taskDiscoveryResult struct {
 }
 
 type swarmTaskSummary struct {
+	Assignment     string `json:"assignment,omitempty"`
 	TaskID         string `json:"task_id"`
 	Title          string `json:"title"`
 	Category       string `json:"category"`
@@ -122,6 +123,8 @@ type swarmTaskSummary struct {
 }
 
 type viewSwarmResult struct {
+	MaxWorkers      int                `json:"max_workers,omitempty"`
+	AvailableSlots  *int               `json:"available_slots,omitempty"`
 	OK              bool               `json:"ok"`
 	IsSwarm         bool               `json:"is_swarm"`
 	Message         string             `json:"message,omitempty"`
@@ -301,6 +304,8 @@ func ExecuteViewSwarmTool(ctx context.Context, taskRepo persistence.TaskStore, p
 			Message:         fmt.Sprintf("Task %s is not a swarm parent or child.", task.ID),
 			RequestedTaskID: requestedTaskID,
 			ResolvedFrom:    "non_swarm",
+			MaxWorkers:      task.SwarmLimit,
+			AvailableSlots:  &task.SwarmLimit,
 			Children:        []swarmTaskSummary{},
 		})
 	}
@@ -313,6 +318,18 @@ func ExecuteViewSwarmTool(ctx context.Context, taskRepo persistence.TaskStore, p
 	for i := range children {
 		childSummaries = append(childSummaries, buildSwarmTaskSummary(children[i]))
 	}
+	var available *int
+	if task.SwarmStatus == models.DynamicSwarm {
+		n := task.SwarmLimit
+		for _, child := range children {
+			if child.ReservesWorkerSlot() {
+				n--
+			}
+		}
+		available = new(max(0, n))
+	} else {
+		task.SwarmLimit = 0
+	}
 	parentSummary := buildSwarmTaskSummary(*task)
 	return marshalViewSwarmResult(viewSwarmResult{
 		OK:              true,
@@ -321,6 +338,8 @@ func ExecuteViewSwarmTool(ctx context.Context, taskRepo persistence.TaskStore, p
 		ResolvedFrom:    resolvedFrom,
 		ParentTaskID:    task.ID,
 		Parent:          &parentSummary,
+		MaxWorkers:      task.SwarmLimit,
+		AvailableSlots:  available,
 		Children:        childSummaries,
 		ChildCount:      len(childSummaries),
 	})
@@ -372,6 +391,12 @@ func buildSwarmTaskSummary(t models.Task) swarmTaskSummary {
 	}
 	if t.ParentTaskID != nil && strings.TrimSpace(*t.ParentTaskID) != "" {
 		summary.ParentTaskID = strings.TrimSpace(*t.ParentTaskID)
+	}
+	if t.SharedWorker() {
+		summary.Assignment = t.Prompt
+		if t.WorkerCapacityQueued {
+			summary.Status = "queued"
+		}
 	}
 	if branch := strings.TrimSpace(t.WorktreeBranch); branch != "" {
 		summary.WorktreeBranch = branch

@@ -883,11 +883,11 @@ func TestTelegramService_RuntimeCreateTaskTool_SetsTelegramOrigin(t *testing.T) 
 	require.Equal(t, models.TaskOriginTelegram, created.CreatedVia)
 	require.Equal(t, int64(12345), created.TelegramChatID)
 
-	swarmOutput, handled, isErr, err := rt.Executor(ctx, "create_swarm_task", json.RawMessage(`{"title":"Telegram Swarm Created","prompt":"Split this work","category":"backlog"}`))
+	swarmOutput, handled, isErr, err := rt.Executor(ctx, "create_task", json.RawMessage(`{"title":"Telegram Swarm Created","prompt":"Split this work","category":"backlog"}`))
 	require.True(t, handled)
 	require.False(t, isErr)
 	require.NoError(t, err)
-	require.Contains(t, swarmOutput, "Created swarm task: Telegram Swarm Created")
+	require.Contains(t, swarmOutput, "Telegram Swarm Created")
 
 	tasks, err = taskRepo.ListByProject(ctx, project.ID, "")
 	require.NoError(t, err)
@@ -899,7 +899,7 @@ func TestTelegramService_RuntimeCreateTaskTool_SetsTelegramOrigin(t *testing.T) 
 		}
 	}
 	require.NotNil(t, swarmParent)
-	require.Equal(t, models.SwarmRoleParent, swarmParent.SwarmRole)
+	require.Equal(t, models.SwarmRoleNone, swarmParent.SwarmRole)
 	require.Equal(t, models.TaskOriginTelegram, swarmParent.CreatedVia)
 	require.Equal(t, int64(12345), swarmParent.TelegramChatID)
 

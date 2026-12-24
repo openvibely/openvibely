@@ -9220,7 +9220,9 @@ func TestProcessStreamingResponse_TaskFollowupEditTask(t *testing.T) {
 	require.Contains(t, results[1], "Edited 1 task(s)")
 	// Project isolation rejects the foreign ID before the edit tool runs.
 	require.Equal(t, "project not found", results[2])
-	for _, name := range []string{"cancel_task", "merge_task", "mark_task_goal_achieved", "report_task_goal_blocked", "request_user_input"} {
+	require.Contains(t, names, "cancel_task")
+	require.Contains(t, names, "wait_for_task")
+	for _, name := range []string{"create_swarm_task", "merge_task", "mark_task_goal_achieved", "report_task_goal_blocked", "request_user_input"} {
 		require.NotContains(t, names, name)
 		require.NotContains(t, results[0], name)
 	}

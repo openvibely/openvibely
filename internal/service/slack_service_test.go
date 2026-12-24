@@ -1602,11 +1602,11 @@ func TestSlackService_RuntimeCreateTaskTool_CreatedTasksGetSlackOriginAndContext
 	require.Equal(t, "C1", stc.SlackChannelID)
 	require.Equal(t, "1710000000.100000", stc.SlackThreadTS)
 
-	swarmOutput, handled, isErr, err := rt.Executor(ctx, "create_swarm_task", json.RawMessage(`{"title":"Slack Swarm Created","prompt":"Split this work","category":"backlog"}`))
+	swarmOutput, handled, isErr, err := rt.Executor(ctx, "create_task", json.RawMessage(`{"title":"Slack Swarm Created","prompt":"Split this work","category":"backlog"}`))
 	require.True(t, handled)
 	require.False(t, isErr)
 	require.NoError(t, err)
-	require.Contains(t, swarmOutput, "Created swarm task: Slack Swarm Created")
+	require.Contains(t, swarmOutput, "Slack Swarm Created")
 
 	tasks, err = taskRepo.ListByProject(ctx, project.ID, "")
 	require.NoError(t, err)
@@ -1618,7 +1618,7 @@ func TestSlackService_RuntimeCreateTaskTool_CreatedTasksGetSlackOriginAndContext
 		}
 	}
 	require.NotNil(t, swarmParent)
-	require.Equal(t, models.SwarmRoleParent, swarmParent.SwarmRole)
+	require.Equal(t, models.SwarmRoleNone, swarmParent.SwarmRole)
 	require.Equal(t, models.TaskOriginSlack, swarmParent.CreatedVia)
 	stc, err = slackTaskContextRepo.GetByTaskID(ctx, swarmParent.ID)
 	require.NoError(t, err)

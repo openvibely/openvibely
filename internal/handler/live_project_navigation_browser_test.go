@@ -320,6 +320,39 @@ func TestLiveWebSocketBrowserTaskNavigationKeepsProjectStream(t *testing.T) {
 	require.Zero(t, reads.lists.Load(), "navigation reloaded the board")
 }
 
+func TestLiveWebSocketBrowserDynamicSwarmPromotion(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser regression")
+	}
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" {
+		t.Skip("Chrome not installed")
+	}
+	b := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: b})
+	h, app := env.Handler, env.Echo
+	parent := createTask(t, h, "default", "Release", func(task *models.Task) {
+		task.Status = models.StatusRunning
+	})
+	app.POST("/test/spawn", func(c echo.Context) error {
+		return h.taskRepo.Create(c.Request().Context(), &models.Task{ProjectID: parent.ProjectID, Title: "First worker", Prompt: "implement", Priority: 2, Category: models.CategoryActive, Status: models.StatusRunning, ParentTaskID: &parent.ID, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm})
+	})
+	runner := `<script>window.addEventListener('load',async()=>{
+ const root=()=>document.querySelector('#main-content [data-swarm-workflow]');
+ const wait=async fn=>{for(let i=0;i<240;i++){if(fn())return;await new Promise(r=>setTimeout(r,25))}throw Error('timeout '+fn+' '+root()?.innerText)};
+ try {
+ await wait(()=>window.openVibelyTasks?.sequence && document.querySelector('[data-worker-placeholder]'));
+ if(document.querySelector('#task-details-panel').hidden)document.querySelector('#task-details-opener').click();
+ document.querySelector('#inspector-tab-chaining').click();
+ if(!(await fetch('/test/spawn',{method:'POST'})).ok)throw Error('creating worker');
+ await wait(()=>root()?.innerText.includes('First worker') && root().innerText.includes('Worker · In progress'));
+ await fetch('/browser-result',{method:'POST',body:'pass'});
+ }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)})}
+});</script>`
+	runLiveProjectBrowser(t, chrome, app, "/tasks/"+parent.ID, parent.ProjectID, runner)
+}
+
 func TestLiveWebSocketBrowserSwarmWorkflow(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
@@ -376,6 +409,47 @@ func TestLiveWebSocketBrowserSwarmWorkflow(t *testing.T) {
  }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)})}
 });</script>`
 	runLiveProjectBrowser(t, chrome, app, "/tasks/"+parent.ID, parent.ProjectID, runner)
+}
+
+func TestLiveWebSocketBrowserDynamicSwarmBoard(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser regression")
+	}
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" {
+		t.Skip("Chrome not installed")
+	}
+	b := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: b})
+	h, app := env.Handler, env.Echo
+	h.SetDesktopMode(true)
+	project := createProject(t, h, "Swarm")
+	parent := createTask(t, h, project.ID, "Lead", func(task *models.Task) { task.Status = models.StatusRunning })
+	child := createTask(t, h, project.ID, "Worker", func(task *models.Task) {
+		task.Status = models.StatusRunning
+		task.ParentTaskID = &parent.ID
+		task.SwarmRole = models.SwarmRoleWorker
+		task.SwarmStatus = models.DynamicSwarm
+	})
+	app.POST("/test/done", func(c echo.Context) error {
+		return h.taskRepo.UpdateStatus(c.Request().Context(), child.ID, models.StatusCompleted)
+	})
+	runner := `<script>(async()=>{
+ const details=()=>document.querySelector('#kanban-board .card details');
+ const wait=async text=>{for(let i=0;i<240;i++){if(window.openVibelyTasks?.sequence && details()?.textContent.includes(text))return;await new Promise(r=>setTimeout(r,25))}throw Error('missing '+text+' '+details()?.textContent)};
+ try {
+ await wait('1 running');
+ details().querySelector('summary').click();
+ await fetch('/test/done',{method:'POST'});
+ await wait('1/1 done');
+ if(!details().open || document.querySelectorAll('#kanban-board .card').length!==1)throw Error('lost grouping');
+ const links=details().querySelectorAll('a');
+ if(!links[0].href.includes('/tasks/` + child.ID + `?') || !links[1].href.includes('/tasks/` + parent.ID + `?tab=changes') || links[1].textContent!=='Shared diff')throw Error('incorrect shared diff or conversation link');
+ await fetch('/browser-result',{method:'POST',body:'pass'});
+ }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)})}
+})();</script>`
+	runLiveBoardBrowser(t, chrome, app, project.ID, runner)
 }
 
 func TestLiveWebSocketBrowserSwarmExpansion(t *testing.T) {

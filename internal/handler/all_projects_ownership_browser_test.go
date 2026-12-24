@@ -145,7 +145,7 @@ func TestAllProjectsOwnershipInChrome(t *testing.T) {
  webhook.querySelector('details').open=true;
  const mode=webhook.elements.swarm_mode;
  if(!mode.checked)mode.click();
- webhook.elements.swarm_max_workers.value=4;
+
  tab('git');pick('git_auto_action','create_pr');pick('git_auto_trigger','goal_achieved');
  const target=webhook.querySelector('[data-detail-property=merge_target_branch]');
  const branchPicker=document.getElementById('webhook-picker');
@@ -186,7 +186,7 @@ func TestAllProjectsOwnershipInChrome(t *testing.T) {
  const saved=(await editWebhook()).elements;
  assert(saved.agent_definition_id.value===selectedAgent,'lost webhook agent');
  assert(saved.prompt_template.value==='Preserve this instruction','lost or duplicated webhook instructions');
- assert(saved.category.value==='backlog'&&saved.tag.value==='Incident'&&saved.goal.value==='Verify incident'&&saved.swarm_mode.checked&&saved.swarm_max_workers.value==='4','lost webhook task settings');
+ assert(saved.category.value==='backlog'&&saved.tag.value==='Incident'&&saved.goal.value==='Verify incident'&&saved.swarm_mode.checked,'lost webhook task settings');
  assert(saved.merge_target_branch.value==='develop'&&saved.git_auto_action.value==='create_pr'&&saved.git_auto_trigger.value==='goal_achieved','lost Git settings');
  assert(saved.agent_id.value===selectedModel,'lost webhook model');
  closeWebhookModal();

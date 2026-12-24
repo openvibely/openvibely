@@ -137,7 +137,7 @@ func (s *TaskService) submitActivatedTask(ctx context.Context, task models.Task,
 		s.workerSvc.ClearCancellationRequested(task.ID)
 	}
 	s.resumeGoalStoppedByUser(ctx, task.ID, actor)
-	if task.SwarmRole == models.SwarmRoleParent {
+	if task.LegacySwarmParent() {
 		if s.swarmSvc == nil {
 			return errors.New("swarm service unavailable")
 		}
@@ -506,7 +506,7 @@ func (s *TaskService) failWebhookStartup(ctx context.Context, task *models.Task,
 		applog.Infof("[webhook] could not record startup failure for %s: %v", task.ID, err)
 	} else if changed {
 		task.Status = models.StatusFailed
-		if task.SwarmRole == models.SwarmRoleParent {
+		if task.LegacySwarmParent() {
 			task.SwarmStatus = "failed"
 		}
 	}
@@ -710,7 +710,7 @@ func (s *TaskService) UpdateCategory(ctx context.Context, id string, category mo
 				return nil
 			}
 		}
-		if previousTask.SwarmRole == models.SwarmRoleParent && s.swarmSvc != nil {
+		if previousTask.LegacySwarmParent() && s.swarmSvc != nil {
 			if startErr := s.swarmSvc.StartPlanner(ctx, id); startErr != nil {
 				return startErr
 			}
@@ -1099,7 +1099,7 @@ func (s *TaskService) RunTask(ctx context.Context, id string) error {
 				return nil
 			}
 		}
-		if task.SwarmRole == models.SwarmRoleParent && s.swarmSvc != nil {
+		if task.LegacySwarmParent() && s.swarmSvc != nil {
 			if startErr := s.swarmSvc.StartPlanner(ctx, id); startErr != nil {
 				return startErr
 			}
@@ -1518,7 +1518,7 @@ func (s *TaskService) ExecuteTasksByTags(ctx context.Context, tags []models.Task
 		// A completed swarm needs a new generation before any activation writes.
 		// Starting its existing planner would retain the applied-plan marker and
 		// allow completed children from the previous run to finish the parent.
-		if task.SwarmRole == models.SwarmRoleParent && task.Status == models.StatusCompleted {
+		if task.LegacySwarmParent() && task.Status == models.StatusCompleted {
 			if s.swarmSvc == nil {
 				applog.Infof("[task-svc] ExecuteTasksByTags cannot rerun swarm %s: swarm service unavailable", task.ID)
 				continue

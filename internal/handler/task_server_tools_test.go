@@ -68,7 +68,7 @@ func TestTaskToolsCreateOnSelectedServer(t *testing.T) {
 	_, err = handlers["create_task"](ctx, input)
 	require.ErrorContains(t, err, "unavailable")
 	input, _ = json.Marshal(map[string]any{"server_id": sid, "title": "Remote swarm", "prompt": "parallel work", "category": "backlog", "agent_id": remoteid.ID(sid, remoteModel.ID)})
-	result, err = handlers["create_swarm_task"](ctx, input)
+	result, err = handlers["create_task"](ctx, input)
 	require.NoError(t, err, result)
 	ids = extractTaskIDsFromOutput(result)
 	require.NotEmpty(t, ids)

@@ -2283,7 +2283,7 @@ func TestHandler_HomeRedirectsToNewTask(t *testing.T) {
 	}
 }
 
-func TestHandler_NewTaskPage_RendersCategoryDrivenSwarmPlannerCopy(t *testing.T) {
+func TestHandler_NewTaskPage_DynamicSwarmOption(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	project := createProject(t, h, "Tasks Swarm UI Project")
 
@@ -2293,8 +2293,8 @@ func TestHandler_NewTaskPage_RendersCategoryDrivenSwarmPlannerCopy(t *testing.T)
 	assertCode(t, rec, http.StatusOK)
 	body := rec.Body.String()
 
-	assert.Contains(t, body, "Swarm planning starts when the parent task becomes Active")
-	assert.Contains(t, body, "Choose Backlog to defer the planner")
+	assert.Contains(t, body, `name="swarm_mode" value="dynamic"`)
+	assert.NotContains(t, body, `name="swarm_worker_isolation"`)
 	assert.NotContains(t, body, "Autonomous planner")
 	assert.NotContains(t, body, `name="swarm_autonomous_planner"`)
 }
@@ -2399,6 +2399,21 @@ func TestHandler_WorkerLimitJSONSave(t *testing.T) {
 }
 
 func TestHandler_UpdateWorkerSettings(t *testing.T) {
+	t.Run("swarm limit is independent of system capacity", func(t *testing.T) {
+		h, e, _ := setupTestHandler(t)
+		before := h.workerSvc.NumWorkers()
+		rec := htmxPost(e, "/workers", url.Values{"swarm_max_workers": {"6"}})
+		assertCode(t, rec, http.StatusOK)
+		assertContains(t, rec, `value="6"`)
+		for _, v := range []string{"0", "9", "bad"} {
+			rec = htmxPost(e, "/workers", url.Values{"swarm_max_workers": {v}})
+			assertCode(t, rec, http.StatusNoContent)
+		}
+		saved, err := h.settingsRepo.Get(t.Context(), "swarm_max_workers")
+		require.NoError(t, err)
+		require.Equal(t, "6", saved)
+		require.Equal(t, before, h.workerSvc.NumWorkers())
+	})
 	t.Run("accepts global worker limits above ten", func(t *testing.T) {
 		h, e, _, adminStores := setupTestHandlerWithStores(t)
 		initializeTestServerAdmin(t, adminStores)

@@ -190,6 +190,9 @@ func (h *Handler) createWebhookTaskFromEndpoint(ctx context.Context, endpoint *m
 		}
 		return h.webhookRepo.SetTaskAgentAssignmentsInTx(ctx, tx, task.ID, []string{*task.AgentDefinitionID})
 	}
+	if defaults.DelegateWorkers {
+		task.Prompt += delegationRequest
+	}
 	err = createWebhookTaskWithUniqueTitle(task, func() error {
 		if defaults.Swarm != nil {
 			_, err := h.swarmSvc.CreateSwarmParent(ctx, task, goal, *defaults.Swarm, callback)
@@ -627,12 +630,13 @@ func parseWebhookEndpointForm(c echo.Context) webhookEndpointForm {
 	return webhookEndpointForm{
 		PreserveInstructions: !post.Has("system_instructions"),
 		TaskDefaults: models.WebhookTaskDefaults{
-			Goal:           strings.TrimSpace(c.FormValue("goal")),
-			Category:       models.TaskCategory(c.FormValue("category")),
-			Tag:            models.TaskTag(c.FormValue("tag")),
-			AgentID:        strings.TrimSpace(c.FormValue("agent_id")),
-			GitAutoTrigger: c.FormValue("git_auto_trigger"),
-			Swarm:          parseSwarmOptions(c),
+			Goal:            strings.TrimSpace(c.FormValue("goal")),
+			Category:        models.TaskCategory(c.FormValue("category")),
+			Tag:             models.TaskTag(c.FormValue("tag")),
+			AgentID:         strings.TrimSpace(c.FormValue("agent_id")),
+			GitAutoTrigger:  c.FormValue("git_auto_trigger"),
+			Swarm:           parseSwarmOptions(c),
+			DelegateWorkers: c.FormValue("swarm_mode") == models.DynamicSwarm,
 		},
 		Name:               strings.TrimSpace(c.FormValue("name")),
 		Enabled:            c.FormValue("enabled") == "true" || c.FormValue("enabled") == "1" || c.FormValue("enabled") == "on",

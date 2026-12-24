@@ -140,7 +140,7 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    }
    @taskGitOptions()
    <div data-options="agent_id">
-    if task.SwarmRole != "" {
+    if !task.UsesStandardTaskModel() {
      <button type="button" data-value="default" class="ov-menu-option w-full">Default</button>
     }
     <button type="button" data-value="" class="ov-menu-option w-full">Auto</button>
@@ -359,24 +359,6 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
     button.dataset.on=String(button.dataset.quickGit===value);
     button.setAttribute('aria-pressed',button.dataset.on);
    });
-  }
-  if (!taskID) {
-   var swarm = root.querySelector('#create-task-swarm-mode-toggle');
-   var merger = root.querySelector('input[type=checkbox][name=swarm_merger_enabled]');
-   function syncMerger() {
-    var disabled = swarm.checked && !merger.checked;
-    if (disabled) gitAction('off');
-    root.querySelectorAll('[data-quick-git], [data-detail-property="git_auto_action"]').forEach(function(button) {
-     button.disabled = disabled;
-     if (disabled) button.dataset.ovTooltip = swarm.dataset.mergerRequired;
-     else delete button.dataset.ovTooltip;
-    });
-   }
-   if (swarm && merger) {
-    on(swarm, 'change', syncMerger);
-    on(merger, 'change', syncMerger);
-    syncMerger();
-   }
   }
   function gitAction(value) { setGit('git_auto_action',value,{off:'Off',merge:'Auto-merge',create_pr:'Create PR'}[value]); }
   on(root,'click',async function(event){

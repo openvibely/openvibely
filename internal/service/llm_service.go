@@ -376,7 +376,7 @@ func (s *LLMService) TaskActionRuntimeTools(ctx context.Context, task models.Tas
 			return baseExecutor(ctx, name, input)
 		}
 	}
-	return runtime
+	return s.WithSwarmTools(runtime, task, executionIDs...)
 }
 
 func (s *LLMService) AutomationGitHubRuntimeTools(ctx context.Context, task models.Task, defs []llmcontracts.RuntimeToolDefinition) *llmcontracts.RuntimeTools {
@@ -1095,7 +1095,7 @@ func (s *LLMService) executeTaskWithChatContext(ctx context.Context, task models
 	var err error
 
 	// Resolve Auto for this execution only. A later run can choose another model.
-	if task.AgentID == nil && task.ModelSelection == models.TaskModelAuto && task.SwarmRole == "" {
+	if task.AgentID == nil && task.ModelSelection == models.TaskModelAuto && task.UsesStandardTaskModel() {
 		id, err := AutoModelID(ctx, s.llmConfigRepo, task.Prompt, false)
 		if err != nil {
 			return nil, llmcontracts.ChatContext{}, err
@@ -1474,6 +1474,8 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 			exec.ErrorMessage = errMsg
 			s.promoteQueuedTaskThreadAfterCompletion(task.ID)
 			return exec, llmcontracts.ChatContext{}, fmt.Errorf("worktree setup failed: %w", wtErr)
+		} else if task.SharedWorker() {
+			workDir = wtPath
 		} else if wtPath != "" {
 			workDir = wtPath
 			managedWorktree = true
@@ -1681,6 +1683,9 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 	}
 	start := time.Now()
 	render := s.taskMentionRenderer(callCtx, task.ProjectID)
+	if taskActionTools != nil && (task.SharedWorker() || taskActionTools.HasDefinition("create_task")) {
+		projectInstructions += SwarmInstructions(task)
+	}
 	result, err := s.callLLMDetailed(callCtx, render(task.Prompt), attachments, agent, exec.ID, workDir, projectInstructions, agentDef)
 	if unsubscribeSteeringWakeup != nil {
 		unsubscribeSteeringWakeup()
@@ -1888,6 +1893,17 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		statusCheckOutput = output
 	}
 	reason, failed := llmoutput.ExtractMarker(statusCheckOutput, "[STATUS: FAILED |")
+	if !failed && !task.SharedWorker() && s.taskRepo != nil {
+		current, e := s.taskRepo.GetByID(finalizeCtx, task.ID)
+		if e == nil && current != nil && current.SwarmStatus == models.DynamicSwarm {
+			task.SwarmRole, task.SwarmStatus = current.SwarmRole, current.SwarmStatus
+			e = s.AwaitSharedWorkers(ctx, *current)
+		}
+		if e != nil {
+			failed = true
+			reason = e.Error()
+		}
+	}
 	var finalizedTaskOutput WorktreeTaskOutputFinalizationResult
 	if !failed {
 		// Capture git diff of changes made during execution. Only a worktree

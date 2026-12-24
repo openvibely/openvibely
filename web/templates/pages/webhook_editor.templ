@@ -315,16 +315,11 @@ templ webhookEditorScript() {
    const save=form.querySelector('#webhook_submit_button');
    save.disabled=!enabled; save.textContent=label;
   }
-  field('swarm_mode').addEventListener('change',()=>{field('swarm_max_workers').disabled=!field('swarm_mode').checked});
   function validate() {
    if(form.dataset.webhookDetailReady!=='true') return false;
    if(field('git_auto_action').value==='off') return true;
    if(field('git_auto_trigger').value==='goal_achieved' && !field('goal').value.trim()) {
     section('task'); field('goal').focus(); error('Set a task goal for the Goal achieved trigger.'); return false;
-   }
-   if(field('swarm_mode').checked && !checkbox('swarm_merger_enabled').checked) {
-    section('task'); form.querySelector('details').open=true; checkbox('swarm_merger_enabled').focus();
-    error(field('swarm_mode').dataset.mergerRequired); return false;
    }
    return true;
   }
@@ -405,13 +400,9 @@ templ webhookEditorScript() {
    set('merge_target_branch',detail.merge_target_branch||'');
    set('git_auto_action',detail.git_auto_action||'off');
    set('git_auto_trigger',defaults.git_auto_trigger||'completion');
-   const swarm=defaults.swarm;
+   const swarm=defaults.delegate_workers || defaults.swarm;
    field('swarm_mode').checked=!!swarm;
    field('swarm_mode').dispatchEvent(new Event('change'));
-   field('swarm_max_workers').value=swarm?.MaxWorkers||3;
-   field('swarm_worker_isolation').value=swarm?.WorkerIsolation||'worktree';
-   checkbox('swarm_reviewer_enabled').checked=swarm?.ReviewerEnabled!==false;
-   checkbox('swarm_merger_enabled').checked=swarm?.MergerEnabled!==false;
    showURL(detail.path_token);
    form.querySelector('#webhook_secret_display').value=detail.secret||'';
    form.querySelector('#webhook_url_row').hidden=!detail.path_token;

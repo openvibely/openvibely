@@ -392,7 +392,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 											selected
 										}
 									>Use Default Model</option>
-         if task.SwarmRole == "" {
+         if task.UsesStandardTaskModel() {
           <option value="auto" selected?={ task.ModelSelection == models.TaskModelAuto }>Auto</option>
          }
 									for _, agent := range agents {
@@ -2267,7 +2267,7 @@ func goalStatusLabel(goal *models.TaskGoal) string {
 }
 
 func taskDetailModelValue(task *models.Task) string {
- if task.AgentID == nil && task.ModelSelection == models.TaskModelDefault && task.SwarmRole == "" {return models.TaskModelDefault}
+ if task.AgentID == nil && task.ModelSelection == models.TaskModelDefault && task.UsesStandardTaskModel() {return models.TaskModelDefault}
  return detailPointerValue(task.AgentID)
 }
 

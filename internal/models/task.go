@@ -240,8 +240,10 @@ type Task struct {
 	SwarmRole                SwarmRole    `json:"swarm_role"`
 	SwarmExecutionActive     bool         `json:"swarm_execution_active,omitempty"`
 	SwarmInputPending        bool         `json:"swarm_input_pending,omitempty"`
+	WorkerEffort             string       `json:"-"` // Applied during worker creation only.
 	SwarmStatus              string       `json:"swarm_status"`
 	SwarmConfig              string       `json:"swarm_config"`
+	SwarmLimit               int          `json:"-"`
 	SwarmSequence            int          `json:"swarm_sequence"`
 	SwarmChildren            []Task       `json:"swarm_children,omitempty"`
 	SwarmParent              *Task        `json:"swarm_parent,omitempty"` // Read-only parent summary for child detail pages
@@ -332,4 +334,22 @@ func (t *Task) SetChainConfig(config *ChainConfiguration) error {
 	}
 	t.ChainConfig = string(data)
 	return nil
+}
+
+// DynamicSwarm distinguishes lead-directed work from persisted planner stages.
+const DynamicSwarm = "dynamic"
+
+// Dynamic leads and workers select models like ordinary conversations.
+func (t Task) UsesStandardTaskModel() bool {
+	return t.SwarmRole == SwarmRoleNone || t.SwarmStatus == DynamicSwarm
+}
+
+func (t Task) SharedWorker() bool {
+	return t.SwarmRole == SwarmRoleWorker && t.SwarmStatus == DynamicSwarm && t.ParentTaskID != nil
+}
+func (t Task) LegacySwarmParent() bool {
+	return t.SwarmRole == SwarmRoleParent && t.SwarmStatus != DynamicSwarm
+}
+func (t Task) ReservesWorkerSlot() bool {
+	return t.Status == StatusRunning || t.Status == StatusQueued || (t.Status == StatusPending && t.Category == CategoryActive)
 }

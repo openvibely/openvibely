@@ -295,12 +295,12 @@ func TestDiscordActionHandlersCoverAdvertisedRuntimeTools(t *testing.T) {
 
 	actionCtx := discordActionContext{ChannelID: "chan-1", ThreadID: "thread-1", MessageID: "msg-1", UserID: "user-1"}
 	handlers := svc.discordActionHandlers(project.ID, actionCtx, nil)
-	out, err := handlers["create_swarm_task"](ctx, json.RawMessage(`{"title":"Discord Swarm Created","prompt":"Split this work","category":"backlog"}`))
+	out, err := handlers["create_task"](ctx, json.RawMessage(`{"title":"Discord Swarm Created","prompt":"Split this work","category":"backlog"}`))
 	if err != nil {
-		t.Fatalf("create_swarm_task handler failed: %v", err)
+		t.Fatalf("create_task handler failed: %v", err)
 	}
-	if !strings.Contains(out, "Created swarm task: Discord Swarm Created") {
-		t.Fatalf("unexpected create_swarm_task output: %s", out)
+	if !strings.Contains(out, "Discord Swarm Created") {
+		t.Fatalf("unexpected create_task output: %s", out)
 	}
 	tasks, err := taskRepo.ListByProject(ctx, project.ID, "")
 	if err != nil {
@@ -316,7 +316,7 @@ func TestDiscordActionHandlersCoverAdvertisedRuntimeTools(t *testing.T) {
 	if swarmParent == nil {
 		t.Fatalf("expected Discord swarm parent to be created")
 	}
-	if swarmParent.SwarmRole != models.SwarmRoleParent || swarmParent.CreatedVia != models.TaskOriginDiscord {
+	if swarmParent.SwarmRole != models.SwarmRoleNone || swarmParent.CreatedVia != models.TaskOriginDiscord {
 		t.Fatalf("expected Discord swarm parent with origin, got role=%q origin=%q", swarmParent.SwarmRole, swarmParent.CreatedVia)
 	}
 	dtc, err := svc.discordTaskContextRepo.GetByTaskID(ctx, swarmParent.ID)

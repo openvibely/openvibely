@@ -79,7 +79,12 @@ templ TaskWorkspaceScript() {
 		}
 		function syncSwarmWorkflow() {
 			if (selected !== 'chaining' || panel.hidden || paneHidden()) return;
-			const section = panel.querySelector('[data-swarm-workflow]');
+			const section = panel.querySelector('[data-swarm-workflow],[data-worker-placeholder]');
+			if (section?.hasAttribute('data-worker-placeholder') && window.openVibelyTasks?.tasks?.get(taskID)?.swarm === 'swarm_parent') {
+				section.dataset.swarmWorkflow = section.dataset.workerPlaceholder;
+				section.removeAttribute('data-worker-placeholder');
+				section.hidden = false;
+			}
 			if (section) window.openVibelyTasks?.renderSwarmWorkflow(section, taskID);
 		}
 		function selectTab(name, push) {

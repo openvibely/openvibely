@@ -795,7 +795,7 @@ func (r *ScheduleRepo) ClaimCalendarOccurrence(ctx context.Context, schedule mod
 			return err
 		}
 		var executionID *string
-		if task.SwarmRole != models.SwarmRoleParent {
+		if !task.LegacySwarmParent() {
 			agent := ""
 			if task.AgentID != nil {
 				agent = *task.AgentID

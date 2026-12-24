@@ -18,7 +18,8 @@ func TaskToolNames(createdVia string) map[string]bool {
 		"create_task":                            true,
 		"edit_task":                              true,
 		"execute_tasks":                          true,
-		"create_swarm_task":                      true,
+		"cancel_task":                            true,
+		"wait_for_task":                          true,
 		"list_schedules":                         true,
 		"view_usage_analytics":                   true,
 		"view_pulse":                             true,
@@ -59,7 +60,7 @@ func TaskToolNames(createdVia string) map[string]bool {
 		"list_capabilities":                   true,
 	}
 	if strings.HasPrefix(createdVia, "automation:") && strings.HasSuffix(createdVia, ":auditor") {
-		for _, name := range []string{"publish_custom_page", "create_task", "edit_task", "create_swarm_task", "execute_tasks", "send_to_task", "create_alert_implementation_task", "link_alert_implementation_task"} {
+		for _, name := range []string{"publish_custom_page", "create_task", "edit_task", "cancel_task", "execute_tasks", "send_to_task", "create_alert_implementation_task", "link_alert_implementation_task"} {
 			delete(allowed, name)
 		}
 	}

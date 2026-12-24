@@ -199,7 +199,42 @@ func swarmStatusIndicatorClass(status models.TaskStatus) string {
 	}
 }
 
+func SwarmProgress(children []models.Task) string {
+	workers, done, running, waiting, failed := 0, 0, 0, 0, 0
+	for _, child := range children {
+		if child.SwarmRole == models.SwarmRoleWorker {
+			workers++
+		}
+		switch child.Status {
+		case models.StatusCompleted:
+			done++
+		case models.StatusRunning:
+			if child.WorkerCapacityQueued {
+				waiting++
+			} else {
+				running++
+			}
+		case models.StatusBlocked, models.StatusQueued, models.StatusPending:
+			waiting++
+		case models.StatusFailed:
+			failed++
+		}
+	}
+	unit := "workers"
+	if workers == 1 {
+		unit = "worker"
+	}
+	text := fmt.Sprintf("%d %s · %d/%d done · %d running · %d waiting", workers, unit, done, len(children), running, waiting)
+	if failed > 0 {
+		text += fmt.Sprintf(" · %d failed", failed)
+	}
+	return text
+}
+
 func swarmSummary(task models.Task) string {
+	if task.SwarmStatus == models.DynamicSwarm {
+		return SwarmProgress(task.SwarmChildren)
+	}
 	workers, done, running, blocked := 0, 0, 0, 0
 	for _, child := range task.SwarmChildren {
 		if child.SwarmRole == models.SwarmRoleWorker {
@@ -470,7 +505,9 @@ templ SwarmDetails(task models.Task) {
 					</div>
 					<a href={ templ.SafeURL(fmt.Sprintf("/tasks/%s?from=tasks", child.ID)) } hx-get={ fmt.Sprintf("/tasks/%s?from=tasks", child.ID) } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true" class="min-w-0 truncate text-sm font-semibold text-base-content/85 hover:text-primary hover:underline" >{ swarmChildDisplayTitle(child) }</a>
 					<div class="flex items-center gap-3 text-right text-sm font-medium shrink-0">
-						if child.WorktreeBranch != "" && (child.Status == models.StatusRunning || child.Status == models.StatusCompleted || child.Status == models.StatusFailed || child.Status == models.StatusBlocked) {
+						if child.SharedWorker() && (child.Status == models.StatusRunning || child.Status == models.StatusCompleted || child.Status == models.StatusCancelled || child.Status == models.StatusFailed) {
+							<a href={ templ.SafeURL(fmt.Sprintf("/tasks/%s?tab=changes&from=swarm-diff", *child.ParentTaskID)) } hx-get={ fmt.Sprintf("/tasks/%s?tab=changes&from=swarm-diff", *child.ParentTaskID) } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true" class="link link-primary no-underline hover:underline">Shared diff</a>
+						} else if child.WorktreeBranch != "" && (child.Status == models.StatusRunning || child.Status == models.StatusCompleted || child.Status == models.StatusFailed || child.Status == models.StatusBlocked) {
 							<a href={ templ.SafeURL(fmt.Sprintf("/tasks/%s?tab=changes&from=swarm-diff", child.ID)) } hx-get={ fmt.Sprintf("/tasks/%s?tab=changes&from=swarm-diff", child.ID) } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true" class="link link-primary no-underline hover:underline">Diff</a>
 						} else {
 							<span class="text-base-content/55">{ swarmStatusText(child.Status, child.Category) }</span>

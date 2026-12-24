@@ -670,15 +670,37 @@ func (h *Handler) WorkerSettings(c echo.Context) error {
 
 	// For HTMX requests, return just the worker settings content
 	if isHTMX {
-		return render(c, http.StatusOK, pages.WorkerSettingsContentWithAvailability(maxWorkers, totalRunning, queueSize, projectStats, modelStats, projectStatsAvailable, modelStatsAvailable))
+		return render(c, http.StatusOK, pages.WorkerSettingsContentWithAvailability(maxWorkers, totalRunning, queueSize, projectStats, modelStats, projectStatsAvailable, modelStatsAvailable, h.swarmWorkerLimit(c)))
 	}
 
 	currentProjectID, _ := h.getCurrentProjectID(c)
 
-	return render(c, http.StatusOK, pages.WorkerSettingsWithAvailability(projects, currentProjectID, maxWorkers, totalRunning, queueSize, projectStats, modelStats, projectStatsAvailable, modelStatsAvailable))
+	return render(c, http.StatusOK, pages.WorkerSettingsWithAvailability(projects, currentProjectID, maxWorkers, totalRunning, queueSize, projectStats, modelStats, projectStatsAvailable, modelStatsAvailable, h.swarmWorkerLimit(c)))
 }
 
+func (h *Handler) swarmWorkerLimit(c echo.Context) int {
+	if h.settingsRepo != nil {
+		raw, _ := h.settingsRepo.Get(c.Request().Context(), "swarm_max_workers")
+		if n, err := strconv.Atoi(raw); err == nil && n >= 1 && n <= 8 {
+			return n
+		}
+	}
+	return 4
+}
 func (h *Handler) UpdateWorkerSettings(c echo.Context) error {
+	if raw := c.FormValue("swarm_max_workers"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 8 {
+			return h.workerLimitErrorResponse(c, "Workers per swarm must be between 1 and 8.")
+		}
+		if err = h.settingsRepo.Set(c.Request().Context(), "swarm_max_workers", strconv.Itoa(n)); err != nil {
+			return err
+		}
+		if c.Request().Header.Get(echo.HeaderAccept) == echo.MIMEApplicationJSON {
+			return c.JSON(http.StatusOK, map[string]bool{"saved": true})
+		}
+		return h.WorkerSettings(c)
+	}
 	maxWorkers, err := parseNonNegativeWorkerLimit(c.FormValue("max_workers"))
 	if err != nil {
 		return h.workerLimitErrorResponse(c, err.Error())
@@ -707,7 +729,7 @@ func (h *Handler) UpdateWorkerSettings(c echo.Context) error {
 		queueSize := h.workerSvc.QueueSize()
 		projectStats, projectStatsAvailable := h.buildProjectWorkerStats(c.Request().Context())
 		modelStats, modelStatsAvailable := h.buildModelWorkerStatsList(c.Request().Context())
-		return render(c, http.StatusOK, pages.WorkerSettingsContentWithAvailability(maxWorkers, totalRunning, queueSize, projectStats, modelStats, projectStatsAvailable, modelStatsAvailable))
+		return render(c, http.StatusOK, pages.WorkerSettingsContentWithAvailability(maxWorkers, totalRunning, queueSize, projectStats, modelStats, projectStatsAvailable, modelStatsAvailable, h.swarmWorkerLimit(c)))
 	}
 
 	return c.Redirect(http.StatusSeeOther, "/workers")
@@ -871,7 +893,7 @@ func (h *Handler) UpdateProjectWorkerLimit(c echo.Context) error {
 	if c.Request().Header.Get(echo.HeaderAccept) == echo.MIMEApplicationJSON {
 		return c.JSON(http.StatusOK, map[string]bool{"saved": true})
 	}
-	return render(c, http.StatusOK, pages.WorkerSettingsContentWithAvailability(out.Max, out.Total, out.Queue, out.Projects, out.Models, out.ProjectsAvailable, out.ModelsAvailable))
+	return render(c, http.StatusOK, pages.WorkerSettingsContentWithAvailability(out.Max, out.Total, out.Queue, out.Projects, out.Models, out.ProjectsAvailable, out.ModelsAvailable, h.swarmWorkerLimit(c)))
 }
 
 // API endpoints for capacity information

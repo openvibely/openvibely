@@ -36,10 +36,11 @@ type TaskAgentAssignment struct {
 
 // WebhookTaskDefaults are supplied by the endpoint owner, never the sender.
 type WebhookTaskDefaults struct {
-	Category       TaskCategory        `json:"category,omitempty"`
-	Goal           string              `json:"goal,omitempty"`
-	Tag            TaskTag             `json:"tag,omitempty"`
-	AgentID        string              `json:"agent_id,omitempty"`
-	GitAutoTrigger string              `json:"git_auto_trigger,omitempty"`
-	Swarm          *SwarmCreateOptions `json:"swarm,omitempty"`
+	DelegateWorkers bool                `json:"delegate_workers,omitempty"`
+	Category        TaskCategory        `json:"category,omitempty"`
+	Goal            string              `json:"goal,omitempty"`
+	Tag             TaskTag             `json:"tag,omitempty"`
+	AgentID         string              `json:"agent_id,omitempty"`
+	GitAutoTrigger  string              `json:"git_auto_trigger,omitempty"`
+	Swarm           *SwarmCreateOptions `json:"swarm,omitempty"`
 }

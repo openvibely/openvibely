@@ -228,7 +228,7 @@ func (w *WorkerService) ReconcilePendingTasks(ctx context.Context) {
 		return
 	}
 	for _, admission := range admissions {
-		if admission.SwarmRole == models.SwarmRoleParent {
+		if admission.SwarmRole == models.SwarmRoleParent && admission.SwarmStatus != models.DynamicSwarm {
 			continue
 		}
 		w.Submit(models.Task{
@@ -242,6 +242,7 @@ func (w *WorkerService) ReconcilePendingTasks(ctx context.Context) {
 			AgentDefinitionID: admission.AgentDefinitionID,
 			ParentTaskID:      admission.ParentTaskID,
 			SwarmRole:         admission.SwarmRole,
+			SwarmStatus:       admission.SwarmStatus,
 		})
 	}
 }
@@ -918,7 +919,7 @@ func (w *WorkerService) executeTask(task models.Task, agentConfigID string, prep
 		}
 	}
 	turn := w.PrepareLifecycleTurn(taskCtx, task)
-	taskCtx = turn.Ctx
+	taskCtx = w.WithWaitCapacity(turn.Ctx, task.ProjectID, agentConfigID, &capacityAcquired)
 
 	var chatContext llmcontracts.ChatContext
 	_, chatContext, executionErr = w.llmSvc.executeTaskWithChatContext(taskCtx, task)
@@ -1483,7 +1484,7 @@ func (w *WorkerService) resolveAgentConfigID(ctx context.Context, task models.Ta
 			ctx = persistence.WithMaintenanceOrg(ctx, org)
 		}
 	}
-	if task.AgentID == nil && task.ModelSelection == models.TaskModelAuto && task.SwarmRole == "" && w.llmConfigRepo != nil {
+	if task.AgentID == nil && task.ModelSelection == models.TaskModelAuto && task.UsesStandardTaskModel() && w.llmConfigRepo != nil {
 		id, _ := AutoModelID(ctx, w.llmConfigRepo, task.Prompt, false)
 		return id
 	}

@@ -305,6 +305,9 @@ func (s *SwarmService) startPlannerWithFollowup(ctx context.Context, parentTaskI
 	if err != nil || parent == nil {
 		return fmt.Errorf("loading swarm parent: %w", err)
 	}
+	if parent != nil && parent.SwarmStatus == models.DynamicSwarm {
+		return fmt.Errorf("dynamic swarms use ordinary task execution")
+	}
 	if s.workerSvc != nil {
 		ctx, err = s.workerSvc.runPrincipalContext(ctx, *parent)
 		if err != nil {
@@ -701,6 +704,9 @@ func (s *SwarmService) StartReadyWorkers(ctx context.Context, parentTaskID strin
 	if err != nil {
 		return err
 	}
+	if parent != nil && parent.SwarmStatus == models.DynamicSwarm {
+		return fmt.Errorf("dynamic swarms use ordinary task execution")
+	}
 	children, err := s.taskRepo.ListSwarmChildren(ctx, parentTaskID)
 	if err != nil {
 		return err
@@ -752,6 +758,9 @@ func (s *SwarmService) onChildCompletedLocked(ctx context.Context, childTaskID s
 	child, err := s.taskRepo.GetByID(ctx, childTaskID)
 	if err != nil || child == nil || child.ParentTaskID == nil {
 		return err
+	}
+	if child.SharedWorker() {
+		return nil
 	}
 	parent, err := s.taskRepo.GetByID(ctx, *child.ParentTaskID)
 	if err != nil || parent == nil {
@@ -1095,6 +1104,9 @@ func (s *SwarmService) HandleParentFollowup(ctx context.Context, parentTaskID st
 	if err != nil || parent == nil {
 		return err
 	}
+	if parent != nil && parent.SwarmStatus == models.DynamicSwarm {
+		return fmt.Errorf("dynamic swarms use ordinary task execution")
+	}
 	if s.workerSvc != nil {
 		ctx, err = s.workerSvc.runPrincipalContext(ctx, *parent)
 		if err != nil {
@@ -1158,7 +1170,7 @@ func (s *SwarmService) HandleParentFollowup(ctx context.Context, parentTaskID st
 
 func (s *SwarmService) HandleChildFollowup(ctx context.Context, childTaskID string, message string) error {
 	initialChild, err := s.taskRepo.GetByID(ctx, childTaskID)
-	if err != nil || initialChild == nil || initialChild.ParentTaskID == nil {
+	if err != nil || initialChild == nil || initialChild.SharedWorker() || initialChild.ParentTaskID == nil {
 		return err
 	}
 	unlock := persistence.LockTaskLifecycle(*initialChild.ParentTaskID)
@@ -1168,6 +1180,9 @@ func (s *SwarmService) HandleChildFollowup(ctx context.Context, childTaskID stri
 	child, err := s.taskRepo.GetByID(ctx, childTaskID)
 	if err != nil || child == nil || child.ParentTaskID == nil || !models.IsSwarmChildRole(child.SwarmRole) {
 		return err
+	}
+	if child.SharedWorker() {
+		return nil
 	}
 	parent, err := s.taskRepo.GetByID(ctx, *child.ParentTaskID)
 	if err != nil || parent == nil {
@@ -1251,7 +1266,7 @@ func (s *SwarmService) HandleChildFollowup(ctx context.Context, childTaskID stri
 
 func (s *SwarmService) ReactivateParentForChildFollowupRetry(ctx context.Context, childTaskID string) error {
 	initialChild, err := s.taskRepo.GetByID(ctx, childTaskID)
-	if err != nil || initialChild == nil || initialChild.ParentTaskID == nil {
+	if err != nil || initialChild == nil || initialChild.SharedWorker() || initialChild.ParentTaskID == nil {
 		return err
 	}
 	unlock := persistence.LockTaskLifecycle(*initialChild.ParentTaskID)
@@ -1261,6 +1276,9 @@ func (s *SwarmService) ReactivateParentForChildFollowupRetry(ctx context.Context
 	child, err := s.taskRepo.GetByID(ctx, childTaskID)
 	if err != nil || child == nil || child.ParentTaskID == nil || !models.IsSwarmChildRole(child.SwarmRole) || (child.SwarmStatus != "followup_pending" && child.SwarmStatus != "followup_failed") {
 		return err
+	}
+	if child.SharedWorker() {
+		return nil
 	}
 	parent, err := s.taskRepo.GetByID(ctx, *child.ParentTaskID)
 	if err != nil || parent == nil {
@@ -1408,7 +1426,7 @@ func (s *SwarmService) RecomputeParentStatus(ctx context.Context, parentTaskID s
 
 func (s *SwarmService) recomputeParentStatusLocked(ctx context.Context, parentTaskID string) error {
 	parent, err := s.taskRepo.GetByID(ctx, parentTaskID)
-	if err != nil || parent == nil || parent.SwarmRole != models.SwarmRoleParent {
+	if err != nil || parent == nil || !parent.LegacySwarmParent() {
 		return err
 	}
 	if parent.Status == models.StatusCancelled {
@@ -1556,17 +1574,30 @@ func (s *SwarmService) cancelSwarmLocked(ctx context.Context, parentTaskID strin
 // the orchestration lock. Category moves hold both across the board write.
 func (s *SwarmService) cancelSwarmUnderOrchestrationLock(ctx context.Context, parentTaskID string) error {
 	ctx = context.WithoutCancel(ctx)
-	children, err := s.taskRepo.ListSwarmChildren(ctx, parentTaskID)
-	if err != nil {
-		return err
-	}
 	if s.workerSvc != nil {
 		s.workerSvc.MarkCancellationRequested(parentTaskID)
 	}
 	if err := s.taskRepo.UpdateStatus(ctx, parentTaskID, models.StatusCancelled); err != nil {
 		return err
 	}
+	if s.workerSvc != nil {
+		s.workerSvc.CancelRunningTask(parentTaskID)
+	}
+	// Promotion requires a running lead. Read the final membership after closing admission.
+	children, err := s.taskRepo.ListSwarmChildren(ctx, parentTaskID)
+	if err != nil {
+		return err
+	}
 	var stopErrors []error
+	if s.workerSvc != nil && s.workerSvc.llmSvc != nil && s.workerSvc.llmSvc.threadInputRepo != nil {
+		for _, child := range children {
+			if child.SharedWorker() {
+				if err := s.workerSvc.llmSvc.threadInputRepo.CancelPendingForTask(ctx, child.ID); err != nil {
+					stopErrors = append(stopErrors, err)
+				}
+			}
+		}
+	}
 	// Mark every child before purging queues: a purge can dispatch other work.
 	for _, child := range children {
 		if child.Status != models.StatusPending && child.Status != models.StatusQueued && child.Status != models.StatusRunning && child.Status != models.StatusBlocked {

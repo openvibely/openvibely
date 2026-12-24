@@ -113,7 +113,6 @@ type channelTaskActionHandlerOptions struct {
 	CreatePreparedTask  func(context.Context, TaskCreationRequest, []models.LLMConfig) ([]models.Task, string, bool, error)
 	PersistTaskCreation TaskCreationPersistence
 	OnTasksCreated      func(context.Context, []TaskCreationRequest, []models.Task) error
-	OnSwarmCreated      func(context.Context, *models.Task) error
 }
 
 type channelGoalActionHandlerOptions struct {
@@ -570,29 +569,6 @@ func buildChannelTaskActionHandlers(opts channelTaskActionHandlerOptions) map[st
 			return out, err
 
 		},
-		"create_swarm_task": func(ctx context.Context, input json.RawMessage) (string, error) {
-			var req SwarmTaskRuntimeInput
-			if err := chatcontrol.DecodeRuntimeToolInput(input, &req); err != nil {
-				return "", err
-			}
-			parent, summary, err := ExecuteCreateSwarmTaskRuntime(ctx, CreateSwarmTaskRuntimeOptions{ProjectID: opts.ProjectID, Input: req, SwarmSvc: opts.SwarmSvc, TaskSvc: opts.TaskSvc})
-			if err != nil {
-				return "", err
-			}
-			if opts.OnSwarmCreated != nil {
-				if err := opts.OnSwarmCreated(ctx, parent); err != nil {
-					return "", err
-				}
-			} else if opts.OnTasksCreated != nil {
-				if err := opts.OnTasksCreated(ctx, nil, []models.Task{*parent}); err != nil {
-					return "", err
-				}
-			}
-			if opts.Collector != nil {
-				opts.Collector.addCreated(summary)
-			}
-			return summary, nil
-		},
 		"edit_task": func(ctx context.Context, input json.RawMessage) (string, error) {
 			var req TaskEditRequest
 			if err := chatcontrol.DecodeRuntimeToolInput(input, &req); err != nil {
@@ -838,6 +814,9 @@ func buildChannelUtilityActionHandlers(opts channelUtilityActionHandlerOptions) 
 	handlers := map[string]chatcontrol.RuntimeActionHandler{
 		"list_tasks": func(ctx context.Context, input json.RawMessage) (string, error) {
 			return ExecuteListTasksTool(ctx, opts.TaskRepo, opts.ProjectID, input)
+		},
+		"wait_for_task": func(ctx context.Context, input json.RawMessage) (string, error) {
+			return WaitForProjectTask(ctx, opts.TaskRepo, opts.ProjectID, input)
 		},
 		"view_swarm": func(ctx context.Context, input json.RawMessage) (string, error) {
 			if opts.CallerTaskID != "" {

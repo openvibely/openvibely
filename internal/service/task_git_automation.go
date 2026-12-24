@@ -23,7 +23,10 @@ func (ws *WorktreeService) standaloneGit(ctx context.Context, t *models.Task) (b
 	if persistence.IsAutomationTaskCreatedVia(t.CreatedVia) || models.IsSwarmChildRole(t.SwarmRole) {
 		return false, nil
 	}
-	if t.SwarmRole == models.SwarmRoleParent {
+	if err := ws.checkSharedWriters(ctx, t); err != nil {
+		return false, err
+	}
+	if t.LegacySwarmParent() {
 		cfg, err := models.ParseSwarmConfig(t.SwarmConfig)
 		if err != nil || !cfg.MergerEnabled || cfg.Generation <= 0 || cfg.MergedGeneration != cfg.Generation {
 			return false, err

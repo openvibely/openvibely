@@ -91,7 +91,7 @@ var actSwarmFollowup = defineAction("swarm.followup", ownTaskRef[swarmFollowupAr
 	if a.Message == "" {
 		return nil, statusErr(http.StatusBadRequest, "message is required")
 	}
-	if task.SwarmRole == models.SwarmRoleParent {
+	if task.LegacySwarmParent() {
 		if err := h.swarmSvc.HandleParentFollowup(ctx, a.TaskID, a.Message); err != nil {
 			return nil, err
 		}

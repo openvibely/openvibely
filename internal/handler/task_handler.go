@@ -574,7 +574,7 @@ func (h *Handler) applyTaskModel(ctx context.Context, task *models.Task, model s
 	switch model {
 	case "", models.TaskModelDefault:
 		task.AgentID, task.ModelSelection = nil, models.TaskModelDefault
-		if task.SwarmRole == "" && h.llmConfigRepo != nil {
+		if task.UsesStandardTaskModel() && h.llmConfigRepo != nil {
 			if agent, err := h.selectTaskAgent(ctx, task.ProjectID, models.TaskModelDefault, "", false); err == nil && agent != nil {
 				task.AgentID, task.ModelSelection = &agent.ID, models.TaskModelExplicit
 			}
@@ -598,6 +598,8 @@ func parseSwarmOptions(c echo.Context) *models.SwarmCreateOptions {
 	}
 	return nil
 }
+
+const delegationRequest = "\n\nUse parallel swarm workers for this task. Coordinate their assignments and verify the combined result."
 
 func isSwarmTaskForm(c echo.Context) bool {
 	v := c.FormValue("swarm_mode")
@@ -694,6 +696,16 @@ func (h *Handler) CreateTask(c echo.Context) error {
 			return err
 		}
 		args.Chain = &form
+	}
+	if c.FormValue("swarm_mode") == models.DynamicSwarm && args.Prompt != "" {
+		args.Prompt += delegationRequest
+		if threadDraft {
+			c.Request().Form.Set("message", args.Prompt)
+			c.Request().PostForm.Set("message", args.Prompt)
+			if form := c.Request().MultipartForm; form != nil {
+				form.Value["message"] = []string{args.Prompt}
+			}
+		}
 	}
 	args.Swarm = parseSwarmOptions(c)
 	if category == models.CategoryScheduled || scheduledDraft {
@@ -3254,7 +3266,7 @@ var actThreadModel = defineAction("thread.model", ownTaskRef[threadModelArgs], f
 // Persist the parent selection for future swarm children as well as ordinary runs.
 func (h *Handler) persistThreadModel(ctx context.Context, task *models.Task, agentID string, effort effortForm) error {
 
-	if h.taskRepo != nil && ((agentID == "auto" && task.SwarmRole == models.SwarmRoleNone) ||
+	if h.taskRepo != nil && ((agentID == "auto" && task.UsesStandardTaskModel()) ||
 		((agentID == "auto" || agentID == "") && task.SwarmRole == models.SwarmRoleParent)) {
 		return h.taskRepo.UpdateAgentID(ctx, task.ID, "")
 	}
@@ -3489,7 +3501,7 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 		}
 		defer func() { h.finishChecklistSession(ctx, sessionID, draft, sendErr == nil) }()
 	}
-	if h.swarmSvc != nil && task.SwarmRole == models.SwarmRoleParent {
+	if h.swarmSvc != nil && task.LegacySwarmParent() {
 		var modelSelection []service.SwarmFollowupModelSelection
 		if agentID == "auto" || agentID == "" {
 			model, err := h.selectTaskAgent(ctx, task.ProjectID, agentID, message, hasPendingImages(sessionID))
@@ -3562,7 +3574,7 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 	// A failed picker save can travel with Send. Only repair the task, never
 	// replay a personal preference or turn an automatic choice into a fixed one.
 	modelSaveFailed := false
-	if managedModelSelection && a.Previous != nil && task.SwarmRole == "" &&
+	if managedModelSelection && a.Previous != nil && task.UsesStandardTaskModel() &&
 		agentID != "" && a.Effort.Effort != nil && a.Effort.Tier != nil {
 		if store, ok := h.taskRepo.(persistence.TaskModelSaver); ok {
 			selection := agent
@@ -3886,7 +3898,7 @@ func (h *Handler) getTaskThread(c echo.Context, detail *taskDetailContentData, s
 	if beforeExecID != "" || isPoll {
 		return render(c, http.StatusOK, thread)
 	}
-	if task.SwarmRole == "" {
+	if task.UsesStandardTaskModel() {
 		c.Response().Header().Set("Cache-Control", "no-store")
 		choice := task.ModelChoice()
 		selection := components.TaskModelPreference{AgentID: choice}

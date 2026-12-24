@@ -85,7 +85,7 @@ func TestChatProjectSelectionCannotEscapePersistedScope(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			h := &Handler{}
 			handlers := h.projectSelectedChatHandlers(test.params, nil, models.ChatModeOrchestrate, test.surface)
-			for _, name := range []string{"create_task", "create_swarm_task", "list_tasks", "execute_tasks", "send_message"} {
+			for _, name := range []string{"create_task", "list_tasks", "execute_tasks", "send_message"} {
 				_, err := handlers[name](context.Background(), json.RawMessage(`{"project_id":"other"}`))
 				require.ErrorContains(t, err, "restricted to its current project", name)
 			}
@@ -102,10 +102,10 @@ func TestDecodeChatProjectSelection(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "p", id)
 	require.JSONEq(t, `{"query":"a","unexpected":true}`, string(payload), "unknown fields must survive for the handler's strict validation")
-	id, payload, err = decodeChatProjectSelection("create_swarm_task", json.RawMessage(`{"project_id":" p ","title":"a"}`))
+	id, payload, err = decodeChatProjectSelection("create_task", json.RawMessage(`{"project_id":" p ","title":"a"}`))
 	require.NoError(t, err)
 	require.Equal(t, "p", id)
-	require.JSONEq(t, `{"project_id":"p","title":"a"}`, string(payload))
+	require.JSONEq(t, `{"title":"a"}`, string(payload))
 }
 
 func TestChatProjectToolDefinitions(t *testing.T) {

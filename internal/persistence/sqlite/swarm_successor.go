@@ -107,6 +107,9 @@ func checkSwarmDependencies(ctx context.Context, tx sqlExecutor, parentID string
 // Direct and promoted messages bypass pool dispatch. Check dependencies at
 // admission and again when a queued execution gets capacity.
 func checkSwarmFollowup(ctx context.Context, tx sqlExecutor, taskID string, starting bool) error {
+	if err := checkSharedWorker(ctx, tx, taskID, starting); err != nil {
+		return err
+	}
 	var parentID, raw, childRaw string
 	var status models.TaskStatus
 	var role models.SwarmRole
@@ -151,6 +154,9 @@ func checkSwarmFollowup(ctx context.Context, tx sqlExecutor, taskID string, star
 func recheckSwarmDispatch(ctx context.Context, tx sqlExecutor, task *models.Task) error {
 	if task.Status != models.StatusPending || task.ParentTaskID == nil {
 		return nil
+	}
+	if task.SharedWorker() {
+		return checkSharedWorker(ctx, tx, task.ID, true)
 	}
 	switch task.SwarmRole {
 	case models.SwarmRoleReviewer, models.SwarmRoleMerger, models.SwarmRoleLegacyIntegrator:

@@ -19,6 +19,8 @@ import (
 
 // TaskCreationRequest represents a typed task creation action request.
 type TaskCreationRequest struct {
+	Effort                  string                     `json:"effort,omitempty"`
+	Swarm                   bool                       `json:"swarm,omitempty"`
 	Tag                     string                     `json:"tag,omitempty"`
 	Title                   string                     `json:"title"`
 	Prompt                  string                     `json:"prompt"`

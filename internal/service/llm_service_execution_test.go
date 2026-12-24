@@ -5239,7 +5239,7 @@ func TestLLMServiceExecuteTaskWithAgentExposesBootstrapToolsToInitialRuns(t *tes
 	if !strings.Contains(out, "schedule_task") || !strings.Contains(out, "github_get_project_inbox") || !strings.Contains(out, "edit_task") {
 		t.Fatalf("expected capabilities to include bootstrap tools, got %s", out)
 	}
-	for _, name := range []string{"cancel_task", "merge_task", "mark_task_goal_achieved", "report_task_goal_blocked", "request_user_input"} {
+	for _, name := range []string{"create_swarm_task", "merge_task", "mark_task_goal_achieved", "report_task_goal_blocked", "request_user_input"} {
 		require.False(t, rt.HasDefinition(name), name)
 		require.NotContains(t, out, name)
 		_, handled, _, _ := rt.Executor(ctx, name, json.RawMessage(`{}`))
@@ -5393,7 +5393,7 @@ func TestTaskRuntimeApplicationProviderCannotBypassPolicy(t *testing.T) {
 		require.True(t, missing["view_task_thread"])
 		require.False(t, missing["edit_task"])
 		return &llmcontracts.RuntimeTools{
-			Definitions: []llmcontracts.RuntimeToolDefinition{{Name: "cancel_task"}},
+			Definitions: []llmcontracts.RuntimeToolDefinition{{Name: "merge_task"}},
 			Executor: func(context.Context, string, json.RawMessage) (string, bool, bool, error) {
 				t.Fatal("forbidden executor invoked")
 				return "", true, false, nil
@@ -5402,8 +5402,8 @@ func TestTaskRuntimeApplicationProviderCannotBypassPolicy(t *testing.T) {
 	})
 	rt := svc.TaskActionRuntimeTools(context.Background(), models.Task{ID: "task", ProjectID: "project"}, "execution")
 	require.True(t, called)
-	require.False(t, rt.HasDefinition("cancel_task"))
-	_, handled, _, err := rt.Executor(context.Background(), "cancel_task", json.RawMessage(`{}`))
+	require.False(t, rt.HasDefinition("merge_task"))
+	_, handled, _, err := rt.Executor(context.Background(), "merge_task", json.RawMessage(`{}`))
 	require.NoError(t, err)
 	require.False(t, handled)
 }

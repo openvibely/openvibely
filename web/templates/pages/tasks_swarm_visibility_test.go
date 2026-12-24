@@ -3,7 +3,7 @@ package pages
 import (
 	"bytes"
 	"context"
-	"regexp"
+
 	"strings"
 	"testing"
 
@@ -20,30 +20,14 @@ func renderNewTaskOptionsForSwarmTest(t *testing.T) string {
 	return buf.String()
 }
 
-func TestNewTaskOptions_SwarmOptionsHiddenByDefault(t *testing.T) {
+func TestNewTaskOptions_DynamicDelegation(t *testing.T) {
 	body := renderNewTaskOptionsForSwarmTest(t)
-
-	if !strings.Contains(body, `name="swarm_mode" id="create-task-swarm-mode-toggle"`) {
-		t.Fatal("expected swarm mode toggle to expose the create-task visibility binding id")
+	if !strings.Contains(body, `name="swarm_mode" value="dynamic"`) {
+		t.Fatal("missing delegation toggle")
 	}
-	if !strings.Contains(body, `id="create-task-swarm-options" class="hidden space-y-3"`) {
-		t.Fatal("expected swarm sub-options container to be hidden by default")
-	}
-
-	optionsStart := strings.Index(body, `id="create-task-swarm-options"`)
-	for _, field := range []string{
-		"Swarm planning starts when the parent task becomes Active",
-		"Max workers",
-		"Worker isolation",
-		"Reviewer enabled",
-		"Merger enabled",
-	} {
-		fieldIndex := strings.Index(body, field)
-		if fieldIndex == -1 {
-			t.Fatalf("expected %q to remain rendered inside the hidden swarm options section", field)
-		}
-		if fieldIndex < optionsStart {
-			t.Fatalf("expected %q to render inside create-task-swarm-options", field)
+	for _, name := range []string{"swarm_max_workers", "swarm_worker_isolation", "swarm_reviewer_enabled", "swarm_merger_enabled"} {
+		if strings.Contains(body, name) {
+			t.Fatalf("unexpected planner field %s", name)
 		}
 	}
 }
@@ -55,38 +39,6 @@ func TestTasksContentLinksToDedicatedCreationPage(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "/tasks/new?project_id=project-1") {
 		t.Fatal("missing dedicated task creation link")
-	}
-}
-
-func TestNewTaskOptions_HiddenSwarmOptionsPreserveSubmittedFieldValues(t *testing.T) {
-	body := renderNewTaskOptionsForSwarmTest(t)
-
-	if !strings.Contains(body, "Swarm planning starts when the parent task becomes Active") || !strings.Contains(body, "Choose Backlog to defer the planner") {
-		t.Fatal("expected swarm options to explain category-driven planner start semantics")
-	}
-
-	swarmOptionControls := []string{
-		`name="swarm_max_workers" class="input input-bordered" min="1" max="8" value="3"`,
-		`name="swarm_worker_isolation" class="select select-bordered"`,
-		`name="swarm_reviewer_enabled" value="true" class="checkbox checkbox-sm" checked`,
-		`name="swarm_merger_enabled" value="true" class="checkbox checkbox-sm" checked`,
-	}
-	for _, control := range swarmOptionControls {
-		if !strings.Contains(body, control) {
-			t.Fatalf("expected preserved swarm option control %q", control)
-		}
-	}
-
-	for _, name := range []string{
-		"swarm_max_workers",
-		"swarm_worker_isolation",
-		"swarm_reviewer_enabled",
-		"swarm_merger_enabled",
-	} {
-		disabledPattern := regexp.MustCompile(`name="` + regexp.QuoteMeta(name) + `"[^>]*\sdisabled(?:[\s=>]|$)`)
-		if disabledPattern.MatchString(body) {
-			t.Fatalf("expected hidden swarm option %s to stay enabled so its value is preserved while hidden", name)
-		}
 	}
 }
 

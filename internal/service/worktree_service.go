@@ -192,6 +192,10 @@ func GitStatusPorcelain(ctx context.Context, repoDir string) (string, error) {
 // is created from the parent's commit SHA so child tasks inherit parent code changes.
 // Returns the worktree path and branch name, or error.
 func (ws *WorktreeService) SetupWorktree(ctx context.Context, task *models.Task, repoDir string) (worktreePath string, branchName string, err error) {
+	if task.SharedWorker() {
+		dir, err := ws.SharedDirectory(ctx, task)
+		return dir, "", err
+	}
 	return ws.setupWorktree(ctx, task, repoDir, false)
 }
 
@@ -201,6 +205,10 @@ func (ws *WorktreeService) SetupWorktree(ctx context.Context, task *models.Task,
 // The returned skipStartupSync flag is true when the new branch was just created
 // from the current target and therefore does not need startup auto-sync.
 func (ws *WorktreeService) SetupFollowupWorktree(ctx context.Context, task *models.Task, repoDir string) (worktreePath string, branchName string, skipStartupSync bool, err error) {
+	if task.SharedWorker() {
+		dir, err := ws.SharedDirectory(ctx, task)
+		return dir, "", true, err
+	}
 	if repoDir == "" || !IsGitRepo(repoDir) {
 		return "", "", false, fmt.Errorf("not a git repository: %s", repoDir)
 	}
@@ -604,6 +612,9 @@ func StartupSyncConflictContext(conflict *StartupSyncConflictError) string {
 // merge target/default branch before task execution begins. It only runs when
 // the worktree is clean and does not implicitly fetch or merge remote branches.
 func (ws *WorktreeService) SyncWorktreeFromMainAtStart(ctx context.Context, task *models.Task, repoDir string) error {
+	if task != nil && task.SwarmStatus == models.DynamicSwarm {
+		return nil
+	}
 	return ws.WithRepositoryMutation(repoDir, func() error {
 		return ws.syncWorktreeFromMainAtStartUnlocked(ctx, task, repoDir)
 	})
@@ -2365,6 +2376,9 @@ func (ws *WorktreeService) resolveConflictsWithAILocked(ctx context.Context, tas
 
 // CleanupWorktree removes the worktree and optionally deletes the branch.
 func (ws *WorktreeService) CleanupWorktree(ctx context.Context, task *models.Task, repoDir string, deleteBranch bool) error {
+	if err := ws.checkSharedWriters(ctx, task); err != nil {
+		return err
+	}
 	return ws.WithRepositoryMutation(repoDir, func() error {
 		return ws.cleanupWorktreeUnlocked(ctx, task, repoDir, deleteBranch)
 	})
@@ -3902,4 +3916,34 @@ func gitOutputContext(ctx context.Context, dir string, args ...string) ([]byte, 
 	cmd := gitidentity.Command(ctx, args...)
 	cmd.Dir = dir
 	return cmd.CombinedOutput()
+}
+
+// Workers never own a worktree record. Resolve the lead again on each turn.
+func (ws *WorktreeService) SharedDirectory(ctx context.Context, worker *models.Task) (string, error) {
+	lead, err := ws.taskRepo.GetByID(ctx, *worker.ParentTaskID)
+	if err != nil {
+		return "", err
+	}
+	if lead == nil || lead.ProjectID != worker.ProjectID || lead.SwarmStatus != models.DynamicSwarm || lead.SwarmRole != models.SwarmRoleParent || lead.Status == models.StatusCancelled || lead.WorktreePath == "" || !IsGitRepo(lead.WorktreePath) {
+		return "", fmt.Errorf("shared lead worktree unavailable")
+	}
+	return lead.WorktreePath, nil
+}
+func (ws *WorktreeService) checkSharedWriters(ctx context.Context, t *models.Task) error {
+	if t == nil || t.SwarmStatus != models.DynamicSwarm {
+		return nil
+	}
+	if t.SharedWorker() {
+		return fmt.Errorf("only the lead can manage the shared worktree")
+	}
+	children, err := ws.taskRepo.ListSwarmChildrenForInspection(ctx, t.ProjectID, t.ID)
+	if err != nil {
+		return err
+	}
+	for _, child := range children {
+		if child.ReservesWorkerSlot() {
+			return fmt.Errorf("swarm workers still active")
+		}
+	}
+	return nil
 }

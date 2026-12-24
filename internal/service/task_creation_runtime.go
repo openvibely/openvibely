@@ -41,6 +41,12 @@ func ExecuteCreateTaskRuntimeAction(ctx context.Context, input json.RawMessage, 
 	if err := chatcontrol.DecodeRuntimeToolInput(input, &req); err != nil {
 		return "", nil, err
 	}
+	if req.Effort != "" {
+		return "", nil, fmt.Errorf("effort is only available for swarm workers")
+	}
+	if req.Swarm {
+		return "", nil, fmt.Errorf("swarm workers require a running coding task. Create a standalone lead with delegation instructions first")
+	}
 	if opts.PrepareTaskCreation != nil {
 		if err := opts.PrepareTaskCreation(ctx, &req); err != nil {
 			return "", nil, err

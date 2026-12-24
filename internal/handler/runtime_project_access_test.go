@@ -55,7 +55,7 @@ func TestProjectRuntimePermissionMatrix(t *testing.T) {
 		{"merge_task", `{}`, authz.Manage},
 		{"create_task", `{"auto_merge":true}`, authz.Manage},
 		{"edit_task", `{"auto_merge":false}`, authz.Manage},
-		{"create_swarm_task", `{"auto_merge_on_goal_achieved":true}`, authz.Manage},
+		{"create_task", `{"auto_merge_on_goal_achieved":true}`, authz.Manage},
 	}
 	for _, role := range []string{"", "viewer", "editor", "maintainer", "owner"} {
 		principal := bob.Principal

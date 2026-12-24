@@ -7,7 +7,7 @@
 // # API-domain mapping policy
 //
 // Chat RW (orchestrate mode):
-//   - tasks: create_task, create_swarm_task, edit_task, execute_tasks, cancel_task, send_to_task
+//   - tasks: create_task, wait_for_task, edit_task, execute_tasks, cancel_task, send_to_task
 //   - schedules: schedule_task, delete_schedule, modify_schedule
 //   - alerts: create_alert, create_notification, decide_alert, delete_alert, toggle_alert
 //   - projects: create_project, update_project_settings, switch_project
@@ -177,6 +177,8 @@ var chainSchemaProperties = &toolschema.Schema{
 var createTaskParams = &toolschema.Schema{
 	Type: "object",
 	Properties: map[string]*toolschema.Schema{
+		"effort":    {Type: "string", Description: "Optional reasoning effort override for swarm workers only. Otherwise inherit the lead effort."},
+		"swarm":     {Type: "boolean", Description: "Only in a running coding task, create a worker sharing your worktree. Default false creates a standalone task. Delegate only on explicit user request or project authorization. Assign distinct files, coordinate through view_swarm and send_to_task, wait_for_task and verify before finishing. Honor requested review."},
 		"server_id": {Type: "string", Description: "Optional destination server ID from list_task_servers (local for this server). Omission uses the conversation owner. Select only a server with a copy of this project; model and Agent IDs must belong to that destination. Interactive web/API only."},
 		"tag":       {Type: "string", Description: "One tag, trimmed with custom capitalization preserved, at most 64 Unicode characters without control or formatting characters. Empty clears the tag; feature and bug are defaults."},
 		"title": {
@@ -455,83 +457,17 @@ var updateProjectSettingsParams = &toolschema.Schema{
 	},
 	AdditionalProperties: toolschema.Pointer(false),
 }
-var createSwarmTaskParams = &toolschema.Schema{
+
+var waitForTaskParams = &toolschema.Schema{
 	Type: "object",
 	Properties: map[string]*toolschema.Schema{
-		"server_id": {Type: "string", Description: "Optional destination server ID from list_task_servers (local for this server). Omission uses the conversation owner. Select only a server with a copy of this project; model and Agent IDs must belong to that destination. Interactive web/API only."},
-		"title": {
-			Type: "string"},
-		"prompt": {
-			Type: "string"},
-		"goal": {
-			Type:        "string",
-			Description: "Optional completion condition for the swarm parent. If set, the Goal Agent may continue the parent task until this condition is satisfied.",
-		},
-		"project_id": {
-			Type:        "string",
-			Description: "Optional project id; defaults to current project.",
-		},
-		"category": {
-			Type:        "string",
-			Enum:        []any{"active", "backlog"},
-			Description: "Active starts the planner now; backlog defers planning until the swarm parent is run or moved to Active.",
-		},
-		"priority": {
-			Type:    "integer",
-			Minimum: toolschema.Number("1"),
-			Maximum: toolschema.Number("4"),
-		},
-		"agent_id": {
-			Type:        "string",
-			Description: "Internal model config ID for the swarm parent/children. Do not use for Agent definitions from the Agents page.",
-		},
-		"agent_definition_id": {
-			Type:        "string",
-			Description: "Agent definition ID when already known.",
-		},
-		"agent": {
-			Type:        "string",
-			Description: "Exact name of an enabled selectable Agent definition from the Agents page, e.g. natural requests like 'Have <agent name>...' use agent: '<agent name>'.",
-		},
-		"tag": {
-			Type:        "string",
-			Description: "One tag, trimmed with custom capitalization preserved, at most 64 Unicode characters without control or formatting characters. Empty clears the tag; feature and bug are defaults.",
-		},
-		"max_workers": {
-			Type:    "integer",
-			Minimum: toolschema.Number("1"),
-			Maximum: toolschema.Number("8"),
-		},
-		"worker_isolation": {
-			Type: "string",
-			Enum: []any{"worktree", "read_only"},
-		},
-		"reviewer_enabled": {
-			Type:        "boolean",
-			Description: "Whether the swarm should create and run a reviewer stage. Defaults to true.",
-		},
-		"merger_enabled": {
-			Type:        "boolean",
-			Description: "Whether the swarm should create and run a merger stage. Defaults to true.",
-		},
-		"git_auto_action":  {Type: "string", Enum: []any{"off", "merge", "create_pr"}, Description: "Automatic Git action. Defaults to off. Use instead of legacy auto_merge flags."},
-		"git_auto_trigger": {Type: "string", Enum: []any{"completion", "goal_achieved"}, Description: "Run the Git action on successful completion (default) or goal achievement."},
-		"auto_merge": {
-			Type:        "boolean",
-			Description: "Auto-merge the swarm task branch on successful completion.",
-		},
-		"auto_merge_on_goal_achieved": {
-			Type:        "boolean",
-			Description: "Auto-merge the swarm task branch when its stored goal is achieved.",
-		},
-		"merge_target_branch": {
-			Type:        "string",
-			Description: "Optional merge target branch for swarm output.",
-		},
+		"task_id":    {Type: "string"},
+		"task_ids":   {Type: "array", Items: &toolschema.Schema{Type: "string"}},
+		"timeout_ms": {Type: "integer", Minimum: toolschema.Number("1"), Maximum: toolschema.Number("300000")},
 	},
-	Required:             []string{"title", "prompt"},
 	AdditionalProperties: toolschema.Pointer(false),
 }
+
 var viewSwarmParams = &toolschema.Schema{
 	Type: "object",
 	Properties: map[string]*toolschema.Schema{
@@ -1006,7 +942,7 @@ var registry = []ActionDef{
 	},
 	{
 		Name:        "list_task_servers",
-		Description: "List available task-creation servers for the current project. Returns server_id, destination project_id, and available model and Agent IDs; use server_id with create_task or create_swarm_task. Does not change the conversation owner.",
+		Description: "List available task-creation servers for the current project. Returns server_id, destination project_id, and available model and Agent IDs; use server_id with create_task. Does not change the conversation owner.",
 		Domain:      DomainTasks, Access: AccessRead, Sensitivity: SensitivityNormal,
 		AllowedModes: bothModes(), Surfaces: []Surface{SurfaceWeb, SurfaceAPI},
 		Schema: &toolschema.Schema{Type: "object", Properties: map[string]*toolschema.Schema{}},
@@ -1015,7 +951,7 @@ var registry = []ActionDef{
 	// --- Tasks domain (RW in orchestrate) ---
 	{
 		Name:               "create_task",
-		Description:        "Create one task in the current project. For sequential workflows ('do X then Y'), create the first task with chain config to automatically trigger the follow-up on completion.",
+		Description:        "Create one task in the current project. From project chat, put any delegation request in the standalone lead prompt. For sequential workflows ('do X then Y'), create the first task with chain config to automatically trigger the follow-up on completion.",
 		Domain:             DomainTasks,
 		Access:             AccessWrite,
 		Sensitivity:        SensitivityNormal,
@@ -1025,15 +961,15 @@ var registry = []ActionDef{
 		Schema:             createTaskParams,
 	},
 	{
-		Name:               "create_swarm_task",
-		Description:        "Create an autonomous swarm parent task when the user explicitly asks for swarm, subagents, parallel workers, multiple agents, or splitting work across workers. The planner child creates worker/reviewer/merger tasks.",
+		Name:               "wait_for_task",
+		Description:        "Wait for any listed task to finish, fail or stop, or for a watched task message or user steering in a task thread. Specify task_id or task_ids. Default timeout 60000 ms.",
 		Domain:             DomainTasks,
-		Access:             AccessWrite,
+		Access:             AccessRead,
 		Sensitivity:        SensitivityNormal,
 		AllowedModes:       []models.ChatMode{models.ChatModeOrchestrate},
 		Surfaces:           allSurfaces(),
-		IncludeThreadTools: false,
-		Schema:             createSwarmTaskParams,
+		IncludeThreadTools: true,
+		Schema:             waitForTaskParams,
 	},
 	{
 		Name:               "edit_task",
@@ -1139,7 +1075,7 @@ var registry = []ActionDef{
 	},
 	{
 		Name:               "view_swarm",
-		Description:        "Inspect one current-project swarm as a compact parent/child hierarchy. Accepts a swarm parent ID, exact parent title, child ID/title (resolved to its parent), or task_id='current' in a persisted task-thread follow-up. Returns ordered planner, worker, reviewer, and merger/integrator child summaries without prompts, execution outputs, diff hunks, or config blobs. Non-swarm tasks return a controlled not-a-swarm response.",
+		Description:        "Inspect one current-project swarm as a compact parent/child hierarchy. Accepts a swarm parent ID, exact parent title, child ID/title (resolved to its parent), or task_id='current' in a persisted task-thread follow-up. Returns ordered planner, worker, reviewer, and merger/integrator child summaries with dynamic worker assignments and available capacity, without execution outputs, diff hunks, or config blobs. Non-swarm tasks return a controlled not-a-swarm response.",
 		Domain:             DomainTasks,
 		Access:             AccessRead,
 		Sensitivity:        SensitivityNormal,
@@ -2692,7 +2628,7 @@ func toolDefsForContext(mode models.ChatMode, surface Surface, includeThreadTool
 			schema := a.Schema
 			var omit string
 			switch {
-			case (a.Name == "create_task" || a.Name == "create_swarm_task") && surface != SurfaceWeb && surface != SurfaceAPI:
+			case a.Name == "create_task" && surface != SurfaceWeb && surface != SurfaceAPI:
 				// Channel and automation runtimes only create on their owning server.
 				omit = "server_id"
 			case a.Name == "create_project" && surface == SurfaceEmail:

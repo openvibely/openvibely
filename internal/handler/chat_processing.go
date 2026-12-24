@@ -256,6 +256,10 @@ func (h *Handler) buildStreamingResponseActionRuntime(ctx context.Context, param
 			createdVia = params.Task.CreatedVia
 		}
 		policy := chatcontrol.TaskToolNames(createdVia)
+		// Only the scoped task runtime can authorize a lead to cancel a worker.
+		if params.Task == nil || params.Task.ID == "" || h.llmSvc == nil || params.Task.Category == models.CategoryChat {
+			delete(policy, "cancel_task")
+		}
 		// Channel-only tools and lifecycle grants retain their existing authorization.
 		defaults := chatcontrol.TaskToolNames("")
 		if automationBound {
@@ -295,6 +299,9 @@ func (h *Handler) buildStreamingResponseActionRuntime(ctx context.Context, param
 			}
 			return baseExecutor(toolCtx, name, input)
 		}
+	}
+	if params.IsTaskFollowup && params.Task != nil && h.llmSvc != nil {
+		runtime = h.llmSvc.WithSwarmTools(runtime, *params.Task, params.ExecID)
 	}
 	return runtime
 }
@@ -592,7 +599,13 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 			err := h.execRepo.MarkRunning(preRuntimeCtx(), params.ExecID)
 			if err == nil {
 				if h.workerSvc != nil {
-					defer h.workerSvc.ReleaseWorkerSlots(params.ProjectID, params.Agent.ID)
+					owned := true
+					waitCtx = h.workerSvc.WithWaitCapacity(waitCtx, params.ProjectID, params.Agent.ID, &owned)
+					defer func() {
+						if owned {
+							h.workerSvc.ReleaseWorkerSlots(params.ProjectID, params.Agent.ID)
+						}
+					}()
 				}
 				break
 			}
@@ -1001,9 +1014,13 @@ modelLoop:
 		// Steering is owned by the active agentic turn. Active model
 		// sampling and its completed tools finish before pending input is drained.
 		render := h.mentionRenderer(requestCtx, params.ProjectID)
+		systemContext := params.SystemContext
+		if params.IsTaskFollowup && params.Task != nil {
+			systemContext += service.SwarmInstructions(*params.Task)
+		}
 		result, err = h.llmSvc.CallAgentDirectStreamingDetailed(
 			requestCtx, render(params.Message), requestImageAttachments, params.Agent,
-			params.ExecID, historyForModel(params.ChatHistory, render), params.SystemContext,
+			params.ExecID, historyForModel(params.ChatHistory, render), systemContext,
 			params.WorkDir, agentDef, params.IsTaskFollowup,
 		)
 		firstModelCall = false
@@ -2717,6 +2734,11 @@ func (h *Handler) completeTaskSuccess(ctx context.Context, execID, taskID, outpu
 	if err != nil {
 		return readiness, err
 	}
+	if task != nil && h.llmSvc != nil {
+		if err := h.llmSvc.AwaitSharedWorkers(ctx, *task); err != nil {
+			return readiness, err
+		}
+	}
 	// Capture changes and clear stale merge state before completion becomes visible.
 	var commitErr error
 	if workDir != "" {
@@ -3146,6 +3168,9 @@ func (h *Handler) captureTaskDiffOutput(ctx context.Context, task *models.Task, 
 		return "", nil
 	}
 
+	if task != nil && task.SharedWorker() {
+		return h.llmSvc.CaptureGitDiff(workDir), nil
+	}
 	if task != nil {
 		project, _ := h.projectRepo.GetByID(ctx, task.ProjectID)
 		repoDir, worktreeBranch, targetBranch, worktreeDiff := resolveTaskChangesWorktreeRefs(task, project, workDir)
@@ -3449,6 +3474,9 @@ func (h *Handler) resolveWorktreeWorkDir(ctx context.Context, task *models.Task)
 	if wtErr != nil {
 		applog.Infof("[handler] resolveWorktreeWorkDir worktree setup failed for task %s; refusing to use main repo: %v", task.ID, wtErr)
 		return "", "", fmt.Errorf("setting up isolated task worktree: %w", wtErr)
+	}
+	if task.SharedWorker() {
+		return wtPath, "", nil
 	}
 	task.WorktreePath = wtPath
 	task.WorktreeBranch = wtBranch

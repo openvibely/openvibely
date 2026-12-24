@@ -17,7 +17,7 @@ const (
 var ErrGitRequiresMerger = errors.New("Git automation requires the swarm Merger to be enabled.")
 
 func (t *Task) SwarmWithoutMerger() bool {
-	if t.SwarmRole != SwarmRoleParent {
+	if !t.LegacySwarmParent() {
 		return false
 	}
 	cfg, err := ParseSwarmConfig(t.SwarmConfig)

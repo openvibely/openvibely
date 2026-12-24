@@ -58,7 +58,7 @@ var actRunTask = defineAction("task.run", ownTaskRef[TaskRef], func(h *Handler, 
 	if err != nil {
 		return struct{}{}, err
 	}
-	if task.SwarmRole == models.SwarmRoleParent {
+	if task.LegacySwarmParent() {
 		if h.swarmSvc == nil {
 			return struct{}{}, statusErr(http.StatusInternalServerError, "swarm service unavailable")
 		}

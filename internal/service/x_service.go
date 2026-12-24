@@ -317,20 +317,8 @@ func (s *XService) runtimeTools(callerTaskID, projectID, accountID, userID, conv
 			task.CreatedVia = models.TaskOriginX
 			return nil
 		},
-		OnSwarmCreated: func(ctx context.Context, task *models.Task) error {
-			if s.taskRepo == nil {
-				return fmt.Errorf("X task repository is not configured")
-			}
-			if s.taskContextRepo == nil {
-				return fmt.Errorf("X task context repository is not configured")
-			}
-			if err := s.taskRepo.UpdateXOrigin(ctx, task.ID); err != nil {
-				return err
-			}
-			return s.taskContextRepo.Upsert(ctx, &models.XTaskContext{ConnectionID: connection, TaskID: task.ID, ProjectID: projectID, AccountID: accountID, ConversationID: conversationID, ReplyToTweetID: replyToTweetID, XUserID: userID, Username: username})
-		},
 	})
-	mergeSelectedChannelRuntimeActionHandlers(handlers, taskHandlers, "create_task", "create_swarm_task")
+	mergeSelectedChannelRuntimeActionHandlers(handlers, taskHandlers, "create_task")
 	threadHandlers := buildChannelThreadActionHandlers(channelThreadActionHandlerOptions{
 		Platform: "x", ProjectID: projectID, Surface: chatcontrol.SurfaceX, Source: models.TaskOriginX, ActorID: userID,
 		TaskRepo: s.taskRepo, ExecRepo: s.execRepo, ThreadInputRepo: s.threadInputRepo, LLMConfigRepo: s.llmConfigRepo,

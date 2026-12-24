@@ -256,7 +256,7 @@ func (s *SchedulerService) dispatchCalendarAdmissions(ctx context.Context) {
 	for _, admission := range admissions {
 		ctx := ctx
 		task := admission.Task
-		if task.SwarmRole == models.SwarmRoleParent && s.swarmStarter != nil {
+		if task.LegacySwarmParent() && s.swarmStarter != nil {
 			if s.workerSvc != nil {
 				authorizedCtx, authErr := s.workerSvc.userRunPrincipalContext(ctx, task, admission.RunAsUserID)
 				if authErr != nil {
@@ -290,7 +290,7 @@ func (s *SchedulerService) checkActiveTasks(ctx context.Context) {
 	}
 
 	for _, admission := range admissions {
-		if admission.SwarmRole == models.SwarmRoleParent && s.swarmStarter != nil {
+		if admission.SwarmRole == models.SwarmRoleParent && admission.SwarmStatus != models.DynamicSwarm && s.swarmStarter != nil {
 			applog.Infof("[scheduler] checkActiveTasks starting swarm planner task id=%s title=%q project=%s",
 				admission.ID, admission.Title, admission.ProjectID)
 			if err := s.swarmStarter.StartPlanner(persistence.WithServerMaintenance(ctx), admission.ID); err != nil {
@@ -311,6 +311,7 @@ func (s *SchedulerService) checkActiveTasks(ctx context.Context) {
 			AgentDefinitionID: admission.AgentDefinitionID,
 			ParentTaskID:      admission.ParentTaskID,
 			SwarmRole:         admission.SwarmRole,
+			SwarmStatus:       admission.SwarmStatus,
 		})
 	}
 
@@ -335,7 +336,7 @@ func (s *SchedulerService) checkActiveTasks(ctx context.Context) {
 		applog.Infof("[scheduler] checkActiveTasks recovering stale queued task id=%s title=%q (queued for >%s)",
 			task.ID, task.Title, staleQueuedTaskTimeout)
 		task.Status = models.StatusPending
-		if task.SwarmRole == models.SwarmRoleParent && s.swarmStarter != nil {
+		if task.LegacySwarmParent() && s.swarmStarter != nil {
 			applog.Infof("[scheduler] checkActiveTasks starting swarm planner for recovered stale queued task id=%s title=%q project=%s",
 				task.ID, task.Title, task.ProjectID)
 			if err := s.swarmStarter.StartPlanner(persistence.WithServerMaintenance(ctx), task.ID); err != nil {

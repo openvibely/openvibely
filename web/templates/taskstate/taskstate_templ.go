@@ -62,7 +62,7 @@ func canShowMergeProblem(task models.Task) bool {
 // Swarm parents can stay blocked while their children execute. Only change
 // the displayed state, keeping the stored status for actions and scheduling.
 func swarmIconStatus(task models.Task) models.TaskStatus {
-	if task.SwarmRole != models.SwarmRoleParent || models.IsTerminalStatus(task.Status) {
+	if task.SwarmRole != models.SwarmRoleParent || models.IsTerminalStatus(task.Status) || (task.SwarmStatus == models.DynamicSwarm && task.Status == models.StatusRunning && !task.WorkerCapacityQueued) {
 		return task.Status
 	}
 	status := task.Status

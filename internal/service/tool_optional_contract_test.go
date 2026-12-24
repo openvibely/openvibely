@@ -24,7 +24,7 @@ import (
 // Listing every tool explicitly makes new tools require a contract review.
 func TestEveryToolOptionalArgumentContract(t *testing.T) {
 	required := map[string]string{
-		"request_user_input": "questions", "create_task": "title prompt", "create_swarm_task": "title prompt", "edit_task": "id",
+		"request_user_input": "questions", "create_task": "title prompt", "wait_for_task": "", "edit_task": "id",
 		"list_task_servers": "", "execute_tasks": "", "cancel_task": "", "list_tasks": "", "view_swarm": "", "view_task_thread": "", "send_to_task": "message", "merge_task": "",
 		"set_task_goal": "goal", "clear_task_goal": "", "get_task_goal": "", "pause_task_goal": "", "resume_task_goal": "",
 		"mark_task_goal_achieved": "goal_id reason", "report_task_goal_blocked": "goal_id blocker_key reason",
@@ -241,7 +241,7 @@ func TestToolOptionalArgumentsPreserveHandlerPresence(t *testing.T) {
 		{"create_agent", `{"name":"agent","system_prompt":"prompt","enabled":null,"selectable_as_primary":null}`, &CreateAgentRuntimeInput{}},
 		{"update_agent", `{"agent_id":"agent","tools":null,"scoped_files":null,"enabled":null,"description":null}`, &UpdateAgentRuntimeInput{}},
 		{"update_project_settings", `{"max_workers":null,"description":null,"new_name":null}`, &UpdateProjectSettingsRuntimeInput{}},
-		{"create_swarm_task", `{"title":"swarm","prompt":"prompt","reviewer_enabled":null,"merger_enabled":null}`, &SwarmTaskRuntimeInput{}},
+
 		{"list_schedules", `{"enabled":null}`, &ListSchedulesRequest{}},
 		{"view_usage_analytics", `{"top_limit":null,"recent_bucket_limit":null}`, &usageAnalyticsActionInput{}},
 	} {
@@ -281,7 +281,7 @@ func TestToolOptionalArgumentsPreserveHandlerPresence(t *testing.T) {
 
 func TestToolSchemasMatchDecodedRequestFields(t *testing.T) {
 	inputs := map[string]any{
-		"create_task": TaskCreationRequest{}, "create_swarm_task": SwarmTaskRuntimeInput{}, "edit_task": TaskEditRequest{}, "execute_tasks": TaskExecutionRequest{},
+		"create_task": TaskCreationRequest{}, "edit_task": TaskEditRequest{}, "execute_tasks": TaskExecutionRequest{},
 		"cancel_task": cancelTaskRuntimeInput{}, "list_tasks": ListTasksRequest{}, "view_swarm": ViewSwarmRequest{}, "view_task_thread": ViewThreadRequest{},
 		"x_read": XAction{}, "x_search": XAction{}, "x_relationship": XAction{}, "x_post_action": XAction{}, "send_message": SendMessageRequest{}, "github_create_issue": githubCreateIssueRuntimeInput{},
 		"schedule_task": ScheduleTaskRequest{}, "modify_schedule": ModifyScheduleRequest{}, "delete_schedule": DeleteScheduleRequest{}, "list_schedules": ListSchedulesRequest{},
@@ -300,10 +300,10 @@ func TestToolSchemasMatchDecodedRequestFields(t *testing.T) {
 	for name, input := range inputs {
 		t.Run(name, func(t *testing.T) {
 			schema := chatcontrol.Get(name).Schema
-			if name == "create_task" || name == "create_swarm_task" {
+			if name == "create_task" {
 				// installTaskServerTools consumes server_id before forwarding to
 				// these service request types. TestTaskToolsCreateOnSelectedServer
-				// covers that routing layer for both task and swarm creation.
+				// covers that routing layer for standalone creation.
 				server, ok := schema.Properties["server_id"]
 				if !ok || server.Type != "string" || slices.Contains(schema.Required, "server_id") {
 					t.Fatal("routing handler requires an optional string server_id")

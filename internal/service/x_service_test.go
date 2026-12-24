@@ -415,7 +415,7 @@ func TestXRuntimeCreateSwarmTaskPreservesReplyContext(t *testing.T) {
 	svc.taskSvc = taskSvc
 
 	runtime := svc.RuntimeTools("parent-task", project.ID, "bot", "author", "conversation", "source-tweet", "alice")
-	output, handled, isError, err := runtime.Executor(ctx, "create_swarm_task", json.RawMessage(`{"title":"X swarm","prompt":"preserve the destination","category":"backlog"}`))
+	output, handled, isError, err := runtime.Executor(ctx, "create_task", json.RawMessage(`{"title":"X swarm","prompt":"preserve the destination","category":"backlog"}`))
 	require.True(t, handled)
 	require.False(t, isError)
 	require.NoError(t, err)

@@ -65,6 +65,7 @@ type liveTask struct {
 	Capacity       bool                `json:"capacity,omitempty"`
 	WorkerQueued   bool                `json:"worker_queued,omitempty"`
 	Swarm          string              `json:"swarm,omitempty"`
+	SharedWorker   bool                `json:"shared_worker,omitempty"`
 	SwarmIndex     int                 `json:"swarm_index,omitempty"`
 	Machine        string              `json:"machine,omitempty"`
 	ProjectName    string              `json:"project_name,omitempty"`
@@ -220,6 +221,7 @@ func (h *Handler) readTaskChanges(ctx context.Context, scope string, sorts taskS
 			WorkerQueued:   t.WorkerCapacityQueued,
 			Swarm:          string(t.SwarmRole),
 			SwarmIndex:     t.SwarmSequence,
+			SharedWorker:   t.SharedWorker(),
 			ProjectName:    names[t.ProjectID],
 		}
 		if t.CompletedAt != nil {
@@ -238,7 +240,7 @@ func (h *Handler) readTaskChanges(ctx context.Context, scope string, sorts taskS
 		// Equal display names can still represent different inspector selections.
 		if t.AgentID != nil {
 			v.ModelID = *t.AgentID
-		} else if t.ModelSelection == models.TaskModelDefault && t.SwarmRole == "" {
+		} else if t.ModelSelection == models.TaskModelDefault && t.UsesStandardTaskModel() {
 			v.ModelID = models.TaskModelDefault
 		}
 		if v.ModelID != "" {
