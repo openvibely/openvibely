@@ -2892,6 +2892,17 @@ func TestSwarmServiceFailedWorkerFollowupRepairStartsReviewerOnce(t *testing.T) 
 	f.assertNoSubmission()
 }
 
+func TestSwarmFailedWorkerWithQueuedReviewWaitsForRunningSibling(t *testing.T) {
+	f := newFailedChildRepairFixture(t, 2, true, true)
+	f.enqueue(f.reviewer)
+	require.NoError(t, f.repo.UpdateStatus(f.ctx, f.workers[1].ID, models.StatusRunning))
+	f.terminal(f.workers[0], models.StatusFailed)
+	require.Equal(t, models.StatusRunning, requireFullSwarmTestTask(t, f.repo, f.parent.ID).Status)
+	f.terminal(f.workers[1], models.StatusCompleted)
+	require.Equal(t, models.StatusFailed, requireFullSwarmTestTask(t, f.repo, f.parent.ID).Status)
+	f.assertNoSubmission()
+}
+
 func TestSwarmServiceFailedWorkerRepairWaitsForRunningSibling(t *testing.T) {
 	f := newFailedChildRepairFixture(t, 2, true, true)
 	f.terminal(f.workers[0], models.StatusFailed)
