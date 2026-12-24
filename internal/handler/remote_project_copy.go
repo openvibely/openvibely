@@ -214,7 +214,7 @@ func (h *Handler) prepareNewTaskDestination(next echo.HandlerFunc) echo.HandlerF
 		if err := h.remoteHub().Act(ctx, server, action, source, &result); err != nil {
 			return actionHTTPError(err)
 		}
-		if hasMentions {
+		if hasMentions || strings.Contains(prompt, "](ov://user/") {
 			if _, err := h.canonicalTaskMentions(ctx, result.ProjectID, prompt); err != nil {
 				return actionHTTPError(err)
 			}
