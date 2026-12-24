@@ -3919,11 +3919,12 @@ func (r *TaskRepo) ClearWorktreeInfo(ctx context.Context, id string) error {
 	return nil
 }
 
-// ListWithWorktrees returns all tasks that have active worktrees with only
+// ListWithWorktrees returns accessible tasks that have active worktrees with only
 // the columns needed by periodic cleanup decisions.
 func (r *TaskRepo) ListWithWorktrees(ctx context.Context) ([]models.Task, error) {
 	query := `SELECT ` + worktreeCleanupTaskSelectColumns + `
 		 FROM tasks WHERE id NOT IN (SELECT task_id FROM task_moves) AND id NOT IN (SELECT task_id FROM task_move_imports WHERE ready=0) AND worktree_path != '' AND worktree_branch != ''
+		 AND ` + accessibleProjectPredicate(ctx, "tasks.project_id", false) + `
 		 ORDER BY created_at ASC`
 
 	rows, err := r.db.QueryContext(ctx, query)

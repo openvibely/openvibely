@@ -356,7 +356,7 @@ func (s *SchedulerService) checkWorktreeCleanup(ctx context.Context) {
 	}
 
 	s.lastCleanupAt = time.Now()
-	if err := s.worktreeSvc.CleanupMergedWorktrees(ctx); err != nil {
+	if err := s.worktreeSvc.CleanupMergedWorktrees(persistence.WithServerMaintenance(ctx)); err != nil {
 		applog.Infof("[scheduler] checkWorktreeCleanup error: %v", err)
 	}
 }

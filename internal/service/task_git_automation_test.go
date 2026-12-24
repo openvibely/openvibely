@@ -11,6 +11,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/httpretry"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
@@ -63,7 +64,7 @@ func TestAutomaticGitPublication(t *testing.T) {
 				check(db.Tasks.UpdateStatus(ctx, task.ID, models.StatusRunning))
 				e := &models.Execution{TaskID: task.ID, Status: models.ExecRunning, PromptSent: "test"}
 				check(db.Executions.Create(ctx, e))
-				if err := ws.FinalizeGit(ctx, task.ID, e, nil); err != nil {
+				if err := ws.FinalizeGit(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), task.ID, e, nil); err != nil {
 					check(db.Executions.Complete(ctx, e.ID, models.ExecFailed, "", err.Error(), 0, 1))
 					check(db.Tasks.UpdateStatus(ctx, task.ID, models.StatusFailed))
 					return err
@@ -100,20 +101,20 @@ func TestAutomaticGitPublication(t *testing.T) {
 				require.Zero(t, calls)
 				_, err = goals.MarkAchieved(ctx, task.ID, goal.GoalID, "verified")
 				check(err)
-				check(ws.ReconcileGoalAutoMerges(ctx))
+				check(ws.ReconcileGoalAutoMerges(persistence.WithServerMaintenance(ctx)))
 			} else {
 				require.Error(t, run())
 			}
 			require.Equal(t, models.StatusFailed, read().Status)
 			require.NotEmpty(t, read().GitAutoError)
-			check(ws.ReconcileGoalAutoMerges(ctx))
+			check(ws.ReconcileGoalAutoMerges(persistence.WithServerMaintenance(ctx)))
 			require.Equal(t, 1, calls)
 			check(db.Tasks.UpdateStatus(ctx, task.ID, models.StatusRunning))
 			e := &models.Execution{TaskID: task.ID, Status: models.ExecRunning, PromptSent: "test"}
 			check(db.Executions.Create(ctx, e))
 			check(db.Tasks.BeginGitAction(ctx, task.ID, e.ID, "checkpoint", 1, 20, false))
-			check(ws.RecoverGitActions(ctx))
-			check(ws.RecoverGitActions(ctx))
+			check(ws.RecoverGitActions(persistence.WithServerMaintenance(ctx)))
+			check(ws.RecoverGitActions(persistence.WithServerMaintenance(ctx)))
 			require.Equal(t, models.StatusCompleted, read().Status)
 			require.Equal(t, 2, calls)
 			require.Equal(t, 1, created)
@@ -380,7 +381,7 @@ func TestAutoMergeRestartBeforeTaskCompletion(t *testing.T) {
 	writeAndCommitTestFile(t, dir, "change.txt", "content", "change")
 	e := &models.Execution{TaskID: task.ID, Status: models.ExecRunning, PromptSent: "update"}
 	require.NoError(t, db.Executions.Create(ctx, e))
-	require.NoError(t, ws.FinalizeGit(ctx, task.ID, e, nil))
+	require.NoError(t, ws.FinalizeGit(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), task.ID, e, nil))
 	current, err := db.Tasks.GetByID(ctx, task.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.StatusRunning, current.Status)
@@ -392,7 +393,7 @@ func TestAutoMergeRestartBeforeTaskCompletion(t *testing.T) {
 	// Simulate restart before the worker saves either completion record.
 	ws = NewWorktreeService(db.Tasks, db.Projects, db.Settings)
 	ws.SetLLMService(&LLMService{execRepo: db.Executions})
-	require.NoError(t, ws.RecoverGitActions(ctx))
+	require.NoError(t, ws.RecoverGitActions(persistence.WithServerMaintenance(ctx)))
 	current, err = db.Tasks.GetByID(ctx, task.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.StatusCompleted, current.Status, current.GitAutoError)
@@ -424,7 +425,7 @@ func TestAutoPRRestartAfterExecutionFailure(t *testing.T) {
 
 	// Restart after the execution failed but before the task status was saved.
 	ws.SetLLMService(&LLMService{execRepo: db.Executions})
-	require.NoError(t, ws.RecoverGitActions(ctx))
+	require.NoError(t, ws.RecoverGitActions(persistence.WithServerMaintenance(ctx)))
 	_, err = db.Tasks.ResetOrphanedRunning(ctx)
 	require.NoError(t, err)
 	current, err := db.Tasks.GetByID(ctx, task.ID)
@@ -472,7 +473,7 @@ func TestDeferredGitReportsRevokedManagePermission(t *testing.T) {
 			require.NoError(t, db.Executions.Create(caller, e))
 			require.NoError(t, db.Tasks.CompleteManagedGitRun(caller, task.ID, e.ID))
 			require.NoError(t, db.ProjectAccess.SetMember(ctx, models.BootstrapUserID, p.ID, user.UserID, "editor"))
-			require.NoError(t, ws.ReconcileGoalAutoMerges(ctx))
+			require.NoError(t, ws.ReconcileGoalAutoMerges(persistence.WithServerMaintenance(ctx)))
 			pending, err := db.Tasks.GetByID(ctx, task.ID)
 			require.NoError(t, err)
 			require.Equal(t, models.StatusCompleted, pending.Status)

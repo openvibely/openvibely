@@ -5074,7 +5074,7 @@ func TestGoalAchievedAutoMergeReconcilesAfterBusyPreCompletionEvent(t *testing.T
 		t.Fatal(err)
 	}
 
-	if err := ws.ReconcileGoalAutoMerges(ctx); err != nil {
+	if err := ws.ReconcileGoalAutoMerges(persistence.WithServerMaintenance(ctx)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -5152,7 +5152,7 @@ func TestAutoMergeNoOpPreservesStatus(t *testing.T) {
 				if persisted.MergeStatus != wantStatus {
 					t.Fatalf("no-op status = %q, want %q", persisted.MergeStatus, wantStatus)
 				}
-				if err := ws.CleanupMergedWorktrees(ctx); err != nil {
+				if err := ws.CleanupMergedWorktrees(persistence.WithServerMaintenance(ctx)); err != nil {
 					t.Fatal(err)
 				}
 				persisted, err = taskRepo.GetByID(ctx, task.ID)
@@ -5309,7 +5309,7 @@ func TestCleanupMergedWorktrees(t *testing.T) {
 	}
 
 	// Run the cleanup scan
-	if err := ws.CleanupMergedWorktrees(ctx); err != nil {
+	if err := ws.CleanupMergedWorktrees(persistence.WithServerMaintenance(ctx)); err != nil {
 		t.Errorf("CleanupMergedWorktrees failed: %v", err)
 	}
 
@@ -5413,7 +5413,7 @@ func TestCleanupMergedWorktrees_EmptyMergeTargetSkipsBranchDeletionWithNonTermin
 		t.Fatal(err)
 	}
 
-	if err := ws.CleanupMergedWorktrees(ctx); err != nil {
+	if err := ws.CleanupMergedWorktrees(persistence.WithServerMaintenance(ctx)); err != nil {
 		t.Fatalf("CleanupMergedWorktrees failed: %v", err)
 	}
 
@@ -5455,7 +5455,7 @@ func TestCleanupMergedWorktrees_KeepPolicy(t *testing.T) {
 	ws := NewWorktreeService(taskRepo, projectRepo, settingsRepo)
 
 	// Should return immediately with "keep" policy
-	if err := ws.CleanupMergedWorktrees(ctx); err != nil {
+	if err := ws.CleanupMergedWorktrees(persistence.WithServerMaintenance(ctx)); err != nil {
 		t.Errorf("CleanupMergedWorktrees should not error with keep policy: %v", err)
 	}
 }
@@ -5833,8 +5833,8 @@ func TestCleanupMissingTaskWorktree(t *testing.T) {
 				}
 			}
 			if scenario == "after merge" {
-				ws.reconcileVerifiedMergedTask(ctx, task.ID, project.ID, repo)
-			} else if err := ws.CleanupMergedWorktrees(ctx); err != nil {
+				ws.reconcileVerifiedMergedTask(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), task.ID, project.ID, repo)
+			} else if err := ws.CleanupMergedWorktrees(persistence.WithServerMaintenance(ctx)); err != nil {
 				t.Fatal(err)
 			}
 			stored, err := env.Tasks.GetByID(ctx, task.ID)
@@ -5872,7 +5872,7 @@ func TestCleanupMergedWorktreesSkipsExternalTaskPath(t *testing.T) {
 	if err := env.Tasks.UpdateWorktreeInfo(ctx, task.ID, path, "external"); err != nil {
 		t.Fatal(err)
 	}
-	if err := ws.CleanupMergedWorktrees(ctx); err != nil {
+	if err := ws.CleanupMergedWorktrees(persistence.WithServerMaintenance(ctx)); err != nil {
 		t.Fatal(err)
 	}
 	ws.reconcileVerifiedMergedTask(ctx, task.ID, project.ID, repo)
@@ -6607,7 +6607,7 @@ func TestCleanupMergedWorktreesDoesNotInventMerge(t *testing.T) {
 			if scenario == "missing history" {
 				git("reflog", "expire", "--expire=now", "refs/heads/"+branch)
 			}
-			if err := ws.CleanupMergedWorktrees(ctx); err != nil {
+			if err := ws.CleanupMergedWorktrees(persistence.WithServerMaintenance(ctx)); err != nil {
 				t.Fatal(err)
 			}
 			stored, err := tasks.GetByID(ctx, task.ID)
