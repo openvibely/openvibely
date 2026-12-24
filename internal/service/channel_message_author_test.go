@@ -20,7 +20,6 @@ func TestChannelMessageAuthor(t *testing.T) {
 		{"discord", "Discord (Sam D)"},
 		{"telegram", "Telegram (@sam)"},
 		{"x", "X (@sam)"},
-		{"email", "Email (sam@example.org)"},
 	} {
 		t.Run(tc.source, func(t *testing.T) {
 			env := teststores.New(t)
@@ -47,9 +46,6 @@ func TestChannelMessageAuthor(t *testing.T) {
 				require.NoError(t, env.XAuth.Create(owner, &models.XAuthorizedUser{ApplicationUserID: uid, ProjectID: "default", XUserID: "123", Username: "older"}))
 				ctx = models.WithXIngressIdentity(owner, models.XIngressIdentity{UserID: uid, InstallerUserID: uid, ExternalUserID: "123", ProjectID: "default"})
 				ctx = models.WithChannelSenderName(ctx, tc.source, "@sam")
-			case "email":
-				// Exercise display metadata only. Email ingress still requires its own authorization.
-				ctx = models.WithChannelSenderName(owner, tc.source, "sam@example.org")
 			}
 			agent := &models.LLMConfig{Name: "Author test", Provider: models.ProviderTest, Model: "test"}
 			require.NoError(t, env.LLMConfigs.Create(owner, agent))

@@ -44,13 +44,13 @@ func messageAuthorName(ctx context.Context, db sqlExecutor, p models.Principal) 
 		_ = db.QueryRowContext(ctx, `SELECT a.display_name FROM slack_authorized_users a JOIN slack_sender_identities s ON s.allowlist_id=a.id WHERE a.slack_user_id=? AND s.team_id=? AND s.application_user_id=? AND s.verified_by<>''`, id.ExternalUserID, id.TeamID, p.UserID).Scan(&sender)
 	} else if id, ok := models.DiscordIngressIdentityFromContext(ctx); ok && id.UserID == p.UserID {
 		channel = "Discord"
-		sender, _ = models.ChannelSenderName(ctx, models.TaskOriginDiscord, p.UserID)
+		sender = models.ChannelSenderName(ctx, models.TaskOriginDiscord, p.UserID)
 		if strings.TrimSpace(sender) == "" {
 			_ = db.QueryRowContext(ctx, `SELECT a.display_name FROM discord_authorized_users a JOIN discord_sender_identities s ON s.allowlist_id=a.id WHERE a.discord_user_id=? AND s.application_user_id=? AND s.verified_by<>''`, id.ExternalUserID, p.UserID).Scan(&sender)
 		}
 	} else if id, ok := models.TelegramIngressIdentityFromContext(ctx); ok && id.UserID == p.UserID {
 		channel = "Telegram"
-		sender, _ = models.ChannelSenderName(ctx, models.TaskOriginTelegram, p.UserID)
+		sender = models.ChannelSenderName(ctx, models.TaskOriginTelegram, p.UserID)
 		var display string
 		if strings.TrimSpace(sender) == "" {
 			_ = db.QueryRowContext(ctx, `SELECT telegram_username, display_name FROM telegram_authorized_users WHERE telegram_user_id=? AND application_user_id=? AND mapping_review=0`, id.ExternalUserID, p.UserID).Scan(&sender, &display)
@@ -60,13 +60,11 @@ func messageAuthorName(ctx context.Context, db sqlExecutor, p models.Principal) 
 		}
 	} else if id, ok := models.XIngressIdentityFromContext(ctx); ok && id.UserID == p.UserID {
 		channel = "X"
-		sender, _ = models.ChannelSenderName(ctx, models.TaskOriginX, p.UserID)
+		sender = models.ChannelSenderName(ctx, models.TaskOriginX, p.UserID)
 		if strings.TrimSpace(sender) == "" {
 			_ = db.QueryRowContext(ctx, `SELECT username FROM x_authorized_users WHERE project_id=? AND x_user_id=? AND application_user_id=? AND verified_by<>''`, id.ProjectID, id.ExternalUserID, p.UserID).Scan(&sender)
 		}
 		sender = channelHandle(sender)
-	} else if address, ok := models.ChannelSenderName(ctx, models.TaskOriginEmail, p.UserID); ok {
-		channel, sender = "Email", address
 	} else {
 		return p.Username
 	}

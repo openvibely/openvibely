@@ -13,7 +13,7 @@ func WithChannelSenderName(ctx context.Context, source, name string) context.Con
 	return context.WithValue(ctx, channelAuthorKey{source, p.UserID}, name)
 }
 
-func ChannelSenderName(ctx context.Context, source, userID string) (string, bool) {
-	name, ok := ctx.Value(channelAuthorKey{source, userID}).(string)
-	return name, ok
+func ChannelSenderName(ctx context.Context, source, userID string) string {
+	name, _ := ctx.Value(channelAuthorKey{source, userID}).(string)
+	return name
 }
