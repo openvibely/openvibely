@@ -2231,3 +2231,65 @@ func TestRescheduleTask_SpringForwardGap(t *testing.T) {
 		})
 	}
 }
+
+func TestRescheduleSelectedOccurrences(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	ctx := context.Background()
+	project := tc.CreateProject().Build()
+	task := tc.CreateTask(project.ID).Build()
+	start := time.Date(2036, 1, 7, 12, 15, 0, 0, time.UTC)
+	schedule := tc.CreateSchedule(task.ID).WithRunAt(start).WithRepeatType(models.RepeatHours).WithRepeatInterval(6).Build()
+	at := func(hour int) time.Time { return start.Add(time.Duration(hour) * time.Hour) }
+	drop := func(hours []int, offset int) *httptest.ResponseRecorder {
+		t.Helper()
+		var stamps []int64
+		for _, hour := range hours {
+			stamps = append(stamps, at(hour).Unix())
+		}
+		selection, err := json.Marshal(map[string][]int64{schedule.ID: stamps})
+		require.NoError(t, err)
+		from, to := at(hours[0]), at(hours[0]+offset)
+		rec := tc.HTMX().Patch("/schedules/" + schedule.ID + "/reschedule?project_id=" + project.ID).WithForm(url.Values{
+			"calendar_timezone": {"UTC"}, "source_date": {from.Format(time.DateOnly)}, "source_hour": {from.Format("15")}, "new_date": {to.Format(time.DateOnly)}, "hour": {to.Format("15")}, "occurrences": {string(selection)},
+		}).Execute()
+		return rec
+	}
+	drag := func(hours []int, offset int) *models.Schedule {
+		t.Helper()
+		rec := drop(hours, offset)
+		require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+		saved, err := tc.scheduleRepo.GetByID(ctx, schedule.ID)
+		require.NoError(t, err)
+		require.Equal(t, start, saved.RunAt)
+		return saved
+	}
+	// An occupied destination rejects the whole selection, even if the first move is valid.
+	saved := drag([]int{24, 30}, 2)
+	conflict := drop([]int{32, 6}, 6)
+	require.Equal(t, http.StatusBadRequest, conflict.Code, conflict.Body.String())
+	unchanged, err := tc.scheduleRepo.GetByID(ctx, schedule.ID)
+	require.NoError(t, err)
+	require.Equal(t, saved.OccurrenceMoves, unchanged.OccurrenceMoves)
+	require.Equal(t, start, *saved.NextRun)
+	saved = drag([]int{26}, 1)
+	require.Len(t, saved.OccurrenceMoves, 2)
+	saved = drag([]int{0}, 2)
+	require.Equal(t, at(2), *saved.NextRun)
+	cards, err := tc.taskRepo.ListWithSchedulesByProject(ctx, project.ID)
+	require.NoError(t, err)
+	require.Len(t, cards, 1)
+	require.Equal(t, saved.OccurrenceMoves, cards[0].Schedule.OccurrenceMoves)
+	due, err := tc.scheduleRepo.ListDue(ctx, at(2))
+	require.NoError(t, err)
+	require.Len(t, due, 1)
+	cursor := at(2)
+	for _, hour := range []int{6, 12, 18, 27, 32, 36} {
+		next := due[0].ComputeNextRun(cursor)
+		require.NotNil(t, next)
+		require.Equal(t, at(hour), *next)
+		cursor = *next
+	}
+	saved = drag([]int{2}, -2)
+	require.Equal(t, start, *saved.NextRun)
+	require.Len(t, saved.OccurrenceMoves, 2)
+}

@@ -1754,3 +1754,30 @@ func TestScheduleViewerTimezoneAcrossWeekBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestCalendarDisplaysOnlyReplacementOccurrences(t *testing.T) {
+	start := time.Date(2036, 1, 6, 0, 0, 0, 0, time.UTC)
+	at := func(hour int) time.Time { return start.Add(time.Duration(hour) * time.Hour) }
+	for _, repeat := range []models.RepeatType{models.RepeatHours, models.RepeatDaily} {
+		schedule := &models.Schedule{RunAt: at(12), Timezone: "UTC", RepeatType: repeat, RepeatInterval: 1, OccurrenceMoves: map[int64]int64{at(12).Unix(): at(14).Unix(), at(36).Unix(): at(170).Unix()}}
+		if repeat == models.RepeatHours {
+			schedule.RepeatInterval = 6
+		}
+		tasks := []persistence.TaskWithSchedule{{Schedule: schedule}}
+		week := buildTaskOccurrenceMap(tasks, start)
+		for _, hour := range []int{12, 36} {
+			if len(week[at(hour).Format("2006-01-02-15")]) != 0 {
+				t.Fatalf("%s still shows original %v", repeat, at(hour))
+			}
+		}
+		for _, hour := range []int{14, 60, 170} {
+			if hour >= 168 {
+				week = buildTaskOccurrenceMap(tasks, at(168))
+			}
+			cards := week[at(hour).Format("2006-01-02-15")]
+			if len(cards) != 1 || !cards[0].OccurrenceTime.Equal(at(hour)) {
+				t.Fatalf("%s missing run at %v", repeat, at(hour))
+			}
+		}
+	}
+}
