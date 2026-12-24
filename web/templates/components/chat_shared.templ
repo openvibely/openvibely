@@ -2322,7 +2322,7 @@ templ taskMentionText(text string) {
         if part.ID == "" {
             {{ start := 0 }}
             for _, span := range taskmention.UserSpans(part.Text) {
-                { part.Text[start:span.Start] }<span data-user-mention>{ part.Text[span.Start:span.End] }</span>
+                { part.Text[start:span.Start] }<span data-user-mention>{ part.Text[span.Start+1:span.End] }</span>
                 {{ start = span.End }}
             }{ part.Text[start:] }
         } else {
