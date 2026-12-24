@@ -34,6 +34,7 @@ type channelChatAttachmentLinkOptions struct {
 }
 
 type channelChatIngressQueueOptions struct {
+	TaskSvc                 *TaskService
 	Platform                string
 	ProjectID               string
 	ActiveExecID            string
@@ -720,6 +721,7 @@ func runChannelChatIngress(ctx context.Context, opts channelChatIngressOptions) 
 			}
 		}
 		return runChannelChatQueuedInput(ctx, channelChatIngressQueueOptions{
+			TaskSvc:                 opts.TaskSvc,
 			Platform:                platform,
 			ProjectID:               opts.ProjectID,
 			ActiveExecID:            activeID,
@@ -879,7 +881,7 @@ func runChannelChatQueuedInput(ctx context.Context, opts channelChatIngressQueue
 		return true
 	}
 	if opts.ChatBroadcaster != nil {
-		opts.ChatBroadcaster.Publish(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: opts.ProjectID, ExecID: queued.ID, Message: opts.Message, Source: opts.Source, Queued: true, HasAttachments: opts.BroadcastHasAttachments || opts.AttachmentSessionID != ""})
+		opts.ChatBroadcaster.Publish(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: opts.ProjectID, ExecID: queued.ID, AuthorName: channelEventAuthor(opts.TaskSvc, queued.AuthorName), Message: opts.Message, Source: opts.Source, Queued: true, HasAttachments: opts.BroadcastHasAttachments || opts.AttachmentSessionID != ""})
 	}
 	if opts.OnQueued != nil {
 		opts.OnQueued(ctx)
@@ -922,6 +924,15 @@ func cleanupChannelChatProvisionalTask(ctx context.Context, platform string, tas
 	if err := taskRepo.Delete(cleanupCtx, taskID); err != nil {
 		applog.Infof("[%s] cleanup %s task failed task=%s: %v", platform, reason, taskID, err)
 	}
+}
+
+// Service publishers bypass the HTTP handler's auth-off filter.
+func channelEventAuthor(tasks *TaskService, name string) string {
+	worker := workerFromTaskService(tasks)
+	if worker == nil || worker.runOrganizations == nil || worker.runAuthOff {
+		return ""
+	}
+	return name
 }
 
 func runChannelChatFirstTurn(ctx context.Context, opts channelChatIngressFirstTurnOptions) (bool, []models.ChatAttachment) {
@@ -1058,7 +1069,7 @@ func runChannelChatFirstTurn(ctx context.Context, opts channelChatIngressFirstTu
 				opts.CompleteExecution(ctx, exec.ID, opts.Task.ID, "", msgText, 0, time.Since(opts.Start).Milliseconds())
 			}
 			if opts.ChatBroadcaster != nil {
-				opts.ChatBroadcaster.Publish(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: opts.ProjectID, ExecID: exec.ID, TaskID: opts.Task.ID, Message: opts.Message, Source: opts.Source, AgentName: opts.Agent.Name, HasAttachments: opts.HasAttachments || len(opts.Attachments) > 0})
+				opts.ChatBroadcaster.Publish(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: opts.ProjectID, ExecID: exec.ID, AuthorName: channelEventAuthor(opts.TaskSvc, exec.AuthorName), TaskID: opts.Task.ID, Message: opts.Message, Source: opts.Source, AgentName: opts.Agent.Name, HasAttachments: opts.HasAttachments || len(opts.Attachments) > 0})
 			}
 			if opts.OnAttachmentLinkFailure != nil {
 				opts.OnAttachmentLinkFailure(ctx, msgText)
@@ -1072,7 +1083,7 @@ func runChannelChatFirstTurn(ctx context.Context, opts channelChatIngressFirstTu
 	}
 
 	if opts.ChatBroadcaster != nil {
-		opts.ChatBroadcaster.Publish(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: opts.ProjectID, ExecID: exec.ID, TaskID: opts.Task.ID, Message: opts.Message, Source: opts.Source, AgentName: opts.Agent.Name, HasAttachments: hasLinkedAttachments})
+		opts.ChatBroadcaster.Publish(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: opts.ProjectID, ExecID: exec.ID, AuthorName: channelEventAuthor(opts.TaskSvc, exec.AuthorName), TaskID: opts.Task.ID, Message: opts.Message, Source: opts.Source, AgentName: opts.Agent.Name, HasAttachments: hasLinkedAttachments})
 	}
 
 	history := []models.Execution{}
