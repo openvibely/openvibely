@@ -1,6 +1,7 @@
 package channel
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -277,6 +278,13 @@ func (d Document) Evaluate(a Action, verify func(string, Member) bool) error {
 		destination := a.Target
 		if o.Provider == "telegram" && a.Thread != "" && a.Operation == "send" {
 			destination += ":" + a.Thread
+		}
+		// Check the same immutable issue payload on initial dispatch and approval.
+		if o.Provider == "github" && a.Operation == "create_issue" {
+			var issue struct{ Labels []string }
+			if json.Unmarshal([]byte(a.Body), &issue) != nil || len(issue.Labels) > 0 && !gate("actions.labels", "") {
+				return ErrUnavailable
+			}
 		}
 		if a.Operation == "forward_feedback" && !gate("actions.read", "") {
 			return ErrUnavailable

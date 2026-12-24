@@ -15,6 +15,9 @@ type githubOptionsFixture struct{ *channelFixture }
 
 func (f githubOptionsFixture) Send(ctx context.Context, a channel.Action) channel.Result {
 	result := f.channelFixture.Send(ctx, a)
+	if a.Subject == "CreateIssue" {
+		result.Data = []byte(`{"Number":42}`)
+	}
 	if a.Subject == "RepositoryOptions" {
 		result.Data = []byte(`{"default_branch":"main"}`)
 		if a.Target == "github.com/acme/example" {
@@ -149,6 +152,38 @@ func TestChannelPermissionDispatch(t *testing.T) {
 	require.Equal(t, "close", (<-writes).Operation)
 	require.Error(t, gh.CommentOnIssue(ctx, repo, 3, "comment"))
 	require.Empty(t, writes)
+
+	set("github", map[string]string{"actions.create_issue": "allow", "actions.labels": "off"})
+	labeled := GitHubCreateIssueRequest{Title: "Example", Labels: []string{"bug"}}
+	_, err = gh.CreateIssue(ctx, repo, labeled)
+	require.Empty(t, writes)
+	require.ErrorIs(t, err, channel.ErrUnavailable)
+	_, err = gh.CreateIssue(ctx, repo, GitHubCreateIssueRequest{Title: "No labels"})
+	require.NoError(t, err)
+	require.Len(t, writes, 1)
+	require.Equal(t, "create_issue", (<-writes).Operation)
+
+	set("github", map[string]string{"actions.labels": "ask"})
+	_, err = gh.CreateIssue(ctx, repo, labeled)
+	require.ErrorIs(t, err, channel.ErrReview)
+	require.Empty(t, writes)
+	alerts, err = env.Alerts.ListByProject(ctx, p.ID, 30)
+	require.NoError(t, err)
+	for _, a := range alerts {
+		if a.Title == "Review github create_issue" {
+			_, err = r.ReviewChannelAction(ctx, p.ID, a.ID, "approved")
+			require.NoError(t, err)
+		}
+	}
+	require.Len(t, writes, 1)
+	approved := <-writes
+	require.Equal(t, "create_issue", approved.Operation)
+	require.Contains(t, approved.Body, `"Labels":["bug"]`)
+	set("github", map[string]string{"actions.labels": "allow"})
+	_, err = gh.CreateIssue(ctx, repo, labeled)
+	require.NoError(t, err)
+	require.Len(t, writes, 1)
+	require.Equal(t, approved.Body, (<-writes).Body)
 
 	set("github", map[string]string{"actions.read": "allow"})
 	fork, err := gh.RepositoryOptions(ctx, repo)
