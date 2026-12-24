@@ -145,6 +145,12 @@ func TestScheduleCalendarDragOverlappingRuns(t *testing.T) {
 			require.Zero(t, scheduleCardRunCount(card, scheduleCardInterval(card)))
 		}
 	}
+
+	// Both 9 and 11 now point to noon. The weekly rule uses the earlier slot.
+	weekly := s.WithCadence(models.RepeatWeekly, 1, now)
+	require.Equal(t, nine, weekly.RunAt)
+	require.Equal(t, &noon, weekly.NextRun)
+	require.Equal(t, nine.AddDate(0, 0, 7), *weekly.ComputeNextRun(noon))
 }
 
 func TestScheduleCalendarRestoreIntervalAfterTimezoneChange(t *testing.T) {
