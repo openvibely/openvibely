@@ -615,6 +615,9 @@ func (s *XService) processMention(ctx context.Context, tweet XTweet, user XUser)
 			ctx = models.WithXIngressIdentity(ctx, models.XIngressIdentity{InstallerUserID: installer.UserID, ExternalUserID: tweet.AuthorID, ProjectID: projectID, UserID: mappedID})
 		}
 	}
+	if !s.messageRouter().LegacyAllowed(ctx, projectID, "x") {
+		return false, persistence.ErrProjectDenied
+	}
 	claim, err := s.receiptRepo.Claim(ctx, tweet.ID, projectID, s.now(), xReceiptLease)
 	if err != nil {
 		return false, err
@@ -909,6 +912,9 @@ func (s *XService) runtimeTools(callerTaskID, projectID, accountID, userID, conv
 }
 
 func (s *XService) SendOutboundMessage(ctx context.Context, targetID, threadID, text string) SendMessageResult {
+	if !s.messageRouter().permitsSingletonSend(ctx, "x") {
+		return beforeSendError("channel authorization required")
+	}
 	if threadID != "" {
 		return beforeSendError("X outbound targets do not support thread IDs")
 	}
@@ -956,6 +962,9 @@ func (s *XService) SendReply(ctx context.Context, replyTo, output, errMsg string
 	}
 }
 func (s *XService) SendChatResponse(ctx context.Context, task models.Task, output, errMsg string) {
+	if !s.messageRouter().LegacyAllowed(ctx, task.ProjectID, "x") {
+		return
+	}
 	if s.taskContextRepo == nil {
 		return
 	}
@@ -1453,6 +1462,9 @@ func xTextEntityRanges(text string) []xTextRange {
 // X conversation that created it. Chat tasks use SendChatResponse through the
 // interactive streaming path and must not be notified a second time here.
 func (s *XService) SendTaskCompletionNotification(ctx context.Context, task models.Task, output, errMsg string) {
+	if !s.messageRouter().LegacyAllowed(ctx, task.ProjectID, "x") {
+		return
+	}
 	if task.CreatedVia != models.TaskOriginX && task.ID != "" && s.taskRepo != nil {
 		loaded, err := s.taskRepo.GetByID(ctx, task.ID)
 		if err == nil && loaded != nil {
@@ -1540,4 +1552,11 @@ func truncateXPost(v string) string {
 		}
 	}
 	return text[:originalEnd] + "…"
+}
+
+func (s *XService) messageRouter() *ChannelMessageRouter {
+	if s.workerSvc == nil || s.workerSvc.llmSvc == nil {
+		return nil
+	}
+	return s.workerSvc.llmSvc.channelMessageRouter
 }

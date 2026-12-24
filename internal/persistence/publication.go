@@ -10,7 +10,7 @@ import (
 // PublicationStore extends AlertStore for local publication review and delivery. These operations
 // intentionally aren't exposed as general-purpose remote store RPCs or tools.
 type PublicationStore interface {
-	ReviewPublication(context.Context, string, string, string, string, string, string, *ActiveLaneTaskAdmission) error
+	ReviewPublication(context.Context, string, string, string, string, string, string, string, *ActiveLaneTaskAdmission) error
 	ReconcileExpiredPublications(context.Context, time.Time) ([]*models.Alert, error)
 	ReadyPublications(context.Context, string, models.AutomationBinding) ([]string, error)
 	BeginPublication(context.Context, string, string, models.AutomationBinding) (*models.Alert, error)

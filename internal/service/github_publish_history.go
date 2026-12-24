@@ -30,6 +30,10 @@ func (s *GitHubService) publishTaskHistory(ctx context.Context, repo *GitHubRepo
 	if strings.TrimSpace(repo.HTMLURL) == "" {
 		return nil, fmt.Errorf("source repository URL is required")
 	}
+	var response *GitHubPublishBranchResult
+	if managed, err := s.managedOperation(ctx, repo, "publish_pr", "PublishBranch", req, &response); managed {
+		return response, err
+	}
 	token, err := s.createOperationAccessToken(ctx, githubAPIBaseURLForRepo(repo, s.apiBaseURL))
 	if err != nil {
 		return nil, publishStepError("authenticate with GitHub to publish branch", branch, err)

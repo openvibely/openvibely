@@ -38,7 +38,9 @@ func ResolveGitHubToolRepository(ctx context.Context, provider GitHubToolReposit
 		if err := ConfigureGitHubRepoEndpointForProject(repo, repoURL, project.RepoURL, provider.GlobalAPIEndpoint(ctx)); err != nil {
 			return nil, err
 		}
-		return repo, nil
+		bound := *repo
+		bound.ProjectID = projectID
+		return &bound, nil
 	}
 	repoPath := strings.TrimSpace(project.RepoPath)
 	if automationBound && automationContext.ProjectID == projectID && strings.TrimSpace(project.RepoURL) != "" {
@@ -51,7 +53,9 @@ func ResolveGitHubToolRepository(ctx context.Context, provider GitHubToolReposit
 	if err := ConfigureGitHubRepoEndpoint(repo, provider.GlobalAPIEndpoint(ctx)); err != nil {
 		return nil, err
 	}
-	return repo, nil
+	bound := *repo
+	bound.ProjectID = projectID
+	return &bound, nil
 }
 
 func resolveAutomationProjectGitHubRepository(ctx context.Context, provider any, project *models.Project) (*GitHubRepoRef, error) {
