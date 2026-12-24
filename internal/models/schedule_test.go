@@ -466,3 +466,15 @@ func TestScheduleWithCadenceSkipsOnlyMovedOrElapsedRuns(t *testing.T) {
 		}
 	}
 }
+
+func TestScheduleTimezoneMoveDoesNotReplayCompletedRun(t *testing.T) {
+	// Today's 9 AM already ran in New York, but it's only 7 AM in LA.
+	today := time.Date(2040, 1, 2, 14, 0, 0, 0, time.UTC)
+	tomorrow := today.AddDate(0, 0, 1)
+	moved := tomorrow.Add(2 * time.Hour)
+	s := Schedule{Timezone: "America/New_York", RepeatType: RepeatDaily, RepeatInterval: 1, RunAt: today, NextRun: &moved, OccurrenceMoves: map[int64]int64{tomorrow.Unix(): moved.Unix()}}
+	updated := s.WithCalendarTimezone("America/Los_Angeles", today.Add(time.Hour))
+	if updated.NextRun == nil || !updated.NextRun.Equal(moved.Add(3*time.Hour)) {
+		t.Fatalf("expected tomorrow at 11 AM Pacific, got %v", updated.NextRun)
+	}
+}

@@ -82,6 +82,43 @@ type Schedule struct {
 	UpdatedAt           time.Time       `json:"updated_at"`
 }
 
+// WithCalendarTimezone keeps the rule and each individual move at their
+// respective local clock times. Resolve each date separately across DST.
+func (s Schedule) WithCalendarTimezone(zone string, now time.Time) Schedule {
+	oldLoc, anchor, moves := s.Location(), s.WallAnchor(), s.OccurrenceMoves
+	s.Timezone = zone
+	loc := s.Location()
+	s.RunAt = ResolveScheduleWallTime(anchor, loc).UTC()
+	s.LocalTime = ScheduleLocalTime(s.RepeatType, anchor.Format("15:04"), s.RunAt.In(loc))
+	s.OccurrenceMoves = make(map[int64]int64, len(moves))
+	// Recover the rule's clock even for slots shifted out of a DST gap.
+	regularSlot := func(at time.Time) time.Time {
+		day := at.In(oldLoc)
+		wall := time.Date(day.Year(), day.Month(), day.Day(), anchor.Hour(), anchor.Minute(), anchor.Second(), 0, time.UTC)
+		return ResolveScheduleWallTime(wall, loc)
+	}
+	var pending time.Time
+	if s.NextRun != nil {
+		pending = regularSlot(*s.NextRun)
+	}
+	for original, actual := range moves {
+		slot := regularSlot(time.Unix(original, 0))
+		moved := ResolveScheduleWallTime(time.Unix(actual, 0).In(oldLoc), loc)
+		if s.NextRun != nil && actual == s.NextRun.Unix() {
+			pending = moved
+		}
+		if slot.Unix() != moved.Unix() {
+			s.OccurrenceMoves[slot.Unix()] = moved.Unix()
+		}
+	}
+	// Moving west must not replay a run already completed in the old zone.
+	if pending.After(now) {
+		now = pending.Add(-time.Nanosecond)
+	}
+	s.NextRun = s.ComputeNextRun(now)
+	return s
+}
+
 // WithCadence starts a new repeat rule at the original slot of the upcoming
 // run. A calendar move changes the execution instant, not the rule's clock.
 // Callers must supply a schedule with a pending run.
