@@ -439,6 +439,9 @@ func (h *Handler) UpdateProject(c echo.Context) error {
 		return err
 	}
 	if result.Code != 0 {
+		if result.ComputerUpdateFailed {
+			c.Response().Header().Set("X-Project-Settings-Saved", "true")
+		}
 		if result.CloneError {
 			return h.projectGitHubCloneErrorResponse(c, result.Code, errors.New(result.Message))
 		}
