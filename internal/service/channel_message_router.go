@@ -202,7 +202,7 @@ func (r *ChannelMessageRouter) requireProject(ctx context.Context, projectID str
 		if !r.authOff {
 			return authz.ErrDenied
 		}
-		ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+		ctx = withChannelActor(ctx, models.BootstrapUserID)
 	}
 	return r.access.Require(ctx, projectID, permission)
 }

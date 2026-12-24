@@ -63,6 +63,20 @@ func (p *deliveryProvider) Send(ctx context.Context, a channel.Action) channel.R
 	return result
 }
 
+type channelOrgAccess struct{ persistence.ProjectAccessStore }
+
+func (channelOrgAccess) Get(_ context.Context, project string) (*models.ProjectAccess, error) {
+	return &models.ProjectAccess{ProjectID: project, OrgID: "second"}, nil
+}
+
+func (channelOrgAccess) Role(ctx context.Context, user, project string) (string, error) {
+	p, _ := models.PrincipalFromContext(ctx)
+	if p.OrgID != "second" || user != models.BootstrapUserID || p.Role != "" || p.IsServerAdmin {
+		return "", authz.ErrDenied
+	}
+	return "editor", nil
+}
+
 func TestChannelDeliveryLease(t *testing.T) {
 	ctx, env, _, _, _, _, _, project, router, _, _, _, _ := setupChannelMessageRouterTest(t)
 	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
@@ -91,6 +105,20 @@ func TestChannelDeliveryLease(t *testing.T) {
 	require.NoError(t, err)
 	o.Principal = models.BootstrapUserID
 	job := channel.Action{Origin: o, Operation: "send", Kind: "account", Target: "me"}
+	t.Run("organization follows the sender without reviewer privileges", func(t *testing.T) {
+		r := *router
+		r.SetProjectAuthorization(NewProjectAccessService(channelOrgAccess{}), false)
+		for _, user := range []string{o.Principal, "reviewer"} {
+			scoped := models.WithPrincipal(ctx, models.Principal{UserID: user, OrgID: "second", Role: "owner", IsServerAdmin: true})
+			require.True(t, r.sendBound(scoped, job, nil).OK)
+			<-writes
+		}
+		require.True(t, r.dispatchDelivery(context.Background(), job, nil).OK)
+		<-writes
+		wrong := models.WithPrincipal(ctx, models.Principal{UserID: o.Principal, OrgID: "first"})
+		require.True(t, r.sendBound(wrong, job, nil).Blocked)
+		require.Empty(t, writes)
+	})
 	checkState := func(t *testing.T, id, want string) {
 		t.Helper()
 		state, err := env.Fixtures.ChannelDeliveryState(ctx, id)
