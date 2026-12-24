@@ -69,7 +69,7 @@ func TestInsightsMutationsRecheckAccessAndRollbackAuditFailure(t *testing.T) {
 		t.Run(operation, func(t *testing.T) {
 			db := testutil.NewTestDB(t)
 			repo := NewInsightsRepo(db)
-			ctx := t.Context()
+			ctx := persistence.WithServerMaintenance(t.Context())
 			insight := &models.Insight{ProjectID: "default", Type: models.InsightBugPattern, Severity: models.InsightSeverityHigh, Status: models.InsightStatusNew, Title: "original"}
 			require.NoError(t, repo.CreateInsight(ctx, insight))
 			_, err := db.Exec(`INSERT INTO users(id,username) VALUES('editor','editor'); INSERT INTO org_memberships VALUES('default','editor','member'); INSERT INTO project_members VALUES('default','editor','editor')`)

@@ -1,12 +1,14 @@
 package handler
 
 import (
+	"net/http"
 	"testing"
 	"time"
 
 	"github.com/labstack/echo/v4"
 
 	"github.com/openvibely/openvibely/internal/events"
+	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/testutil"
@@ -68,6 +70,9 @@ func setupTestHandlerWithStores(t testing.TB, options ...teststores.Option) (*Ha
 	return env.Handler, env.Echo, env.LLMConfigRepo, stores
 }
 
+func bootstrapRequest(req *http.Request) *http.Request {
+	return req.WithContext(models.WithPrincipal(req.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}))
+}
 func wireTestHandler(t testing.TB, stores persistence.Stores, o testHandlerOptions) *testHandlerEnv {
 	t.Helper()
 	oldUploadsDir := uploadsDir
@@ -133,6 +138,16 @@ func wireTestHandler(t testing.TB, stores persistence.Stores, o testHandlerOptio
 
 	env.Handler = h
 	env.Echo = echo.New()
+	// Direct HTTP fixtures bypass the production auth-off middleware.
+	env.Echo.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			req := c.Request()
+			if _, ok := models.PrincipalFromContext(req.Context()); !ok && h.projectAccessSvc == nil {
+				c.SetRequest(req.WithContext(persistence.WithMaintenanceOrg(req.Context(), models.DefaultOrgID)))
+			}
+			return next(c)
+		}
+	})
 	h.RegisterRoutes(env.Echo)
 	return env
 }

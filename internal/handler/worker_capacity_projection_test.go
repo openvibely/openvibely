@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/storefixture"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/openvibely/openvibely/web/templates/pages"
@@ -26,7 +27,7 @@ const workerCapacityPollSQLStatementCount = 3
 func TestHandlerWorkerCapacityRowsUseCompactProjectProjection(t *testing.T) {
 	h, e, _, stores := setupTestHandlerWithStores(t, teststores.WithIOCounting())
 	counter := stores.IO
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	limit := 3
 	project := &models.Project{

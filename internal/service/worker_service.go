@@ -1374,14 +1374,15 @@ func (w *WorkerService) getProjectMaxWorkers(projectID string) int {
 	if w.projectRepo == nil {
 		return 0
 	}
-	project, err := w.projectRepo.GetByID(context.Background(), projectID)
-	if err != nil || project == nil {
+	reader, ok := w.projectRepo.(persistence.ProjectWorkerLimitReader)
+	if !ok {
 		return 0
 	}
-	if project.MaxWorkers == nil {
+	limit, err := reader.ProjectWorkerLimit(persistence.WithServerMaintenance(context.Background()), projectID)
+	if err != nil {
 		return 0
 	}
-	return *project.MaxWorkers
+	return limit
 }
 
 // resolveAgentConfigID determines which agent config ID will be used for a task.
@@ -1403,24 +1404,24 @@ func (w *WorkerService) resolveAgentConfigID(ctx context.Context, task models.Ta
 	// Priority 1: Task's assigned agent
 	if task.AgentID != nil && *task.AgentID != "" {
 		if w.llmConfigRepo != nil {
-			agent, err := w.llmConfigRepo.GetByID(ctx, *task.AgentID)
-			if err == nil && agent != nil {
-				return agent.ID
+			exists, err := w.llmConfigRepo.ExistsByID(ctx, *task.AgentID)
+			if err == nil && exists {
+				return *task.AgentID
 			}
 		}
 	}
 	// Priority 2: Project default agent
 	if task.ProjectID != "" && w.projectRepo != nil {
-		project, err := w.projectRepo.GetByID(ctx, task.ProjectID)
-		if err == nil && project != nil && project.DefaultAgentConfigID != nil && *project.DefaultAgentConfigID != "" {
-			return *project.DefaultAgentConfigID
+		id, err := w.projectRepo.GetDefaultAgentConfigID(ctx, task.ProjectID)
+		if err == nil && id != nil && *id != "" {
+			return *id
 		}
 	}
 	// Priority 3: Global default agent
 	if w.llmConfigRepo != nil {
-		agent, err := w.llmConfigRepo.GetDefault(ctx)
-		if err == nil && agent != nil {
-			return agent.ID
+		id, err := w.llmConfigRepo.GetDefaultID(ctx)
+		if err == nil && id != nil {
+			return *id
 		}
 	}
 	return ""
@@ -1469,14 +1470,19 @@ func (w *WorkerService) releaseModelSlot(agentConfigID string) {
 // getModelMaxWorkers returns the max_workers setting for a model config.
 // Returns 0 if no limit is set.
 func (w *WorkerService) getModelMaxWorkers(agentConfigID string) int {
-	if w.llmConfigRepo == nil || agentConfigID == "" {
-		return 0
+	limit, _ := w.modelWorkerLimits(agentConfigID)
+	return limit
+}
+func (w *WorkerService) modelWorkerLimits(id string) (int, int) {
+	reader, ok := w.llmConfigRepo.(persistence.ModelWorkerLimitsReader)
+	if !ok || id == "" {
+		return 0, 0
 	}
-	agent, err := w.llmConfigRepo.GetByID(context.Background(), agentConfigID)
-	if err != nil || agent == nil {
-		return 0
+	limit, timeout, err := reader.ModelWorkerLimits(persistence.WithServerMaintenance(context.Background()), id)
+	if err != nil {
+		return 0, 0
 	}
-	return agent.MaxWorkers
+	return limit, timeout
 }
 
 // AcquireModelSlot blocks until a per-model concurrency slot is available or
@@ -1640,17 +1646,11 @@ func (w *WorkerService) HasModelCapacity(agentConfigID string) bool {
 // GetModelWorkerTimeout returns the worker_timeout setting for a model config.
 // Returns 0 if no timeout is configured or the config can't be found.
 func (w *WorkerService) GetModelWorkerTimeout(agentConfigID string) time.Duration {
-	if w.llmConfigRepo == nil || agentConfigID == "" {
+	_, timeout := w.modelWorkerLimits(agentConfigID)
+	if timeout <= 0 {
 		return 0
 	}
-	agent, err := w.llmConfigRepo.GetByID(context.Background(), agentConfigID)
-	if err != nil || agent == nil {
-		return 0
-	}
-	if agent.WorkerTimeout <= 0 {
-		return 0
-	}
-	return time.Duration(agent.WorkerTimeout) * time.Second
+	return time.Duration(timeout) * time.Second
 }
 
 // Submitted returns a channel that receives tasks as they are submitted.

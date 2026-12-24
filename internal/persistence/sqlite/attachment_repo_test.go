@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/persistence/sqlite/database"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/openvibely/openvibely/pkg/filecontent"
@@ -494,7 +495,7 @@ func TestAttachmentRepo_CleanupOrphanedFiles_RelativeRootSkipsChatAndPreservesTr
 	projectRepo := NewProjectRepo(db)
 	execRepo := NewExecutionRepo(db)
 	agentRepo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	project := &models.Project{Name: "Cleanup Project"}
 	if err := projectRepo.Create(ctx, project); err != nil {

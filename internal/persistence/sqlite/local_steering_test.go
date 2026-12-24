@@ -12,7 +12,7 @@ import (
 
 func TestCommitLocalSteeringIsAtomicAndSurvivesRequeue(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
 	agent := createThreadInputLLMConfig(t, ctx, db)

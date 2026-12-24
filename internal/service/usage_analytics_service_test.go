@@ -771,7 +771,7 @@ func TestUsageAnalyticsService_FetchesLiveOAuthAccountUsage(t *testing.T) {
 	env := teststores.New(t)
 	usageRepo := env.Usage
 	configRepo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	openai := &models.LLMConfig{Name: "OpenAI OAuth", Provider: models.ProviderOpenAI, Model: "gpt-5.3-codex", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "token", OAuthAccountID: "acct-openai"}
 	if err := configRepo.Create(ctx, openai); err != nil {
@@ -1618,7 +1618,7 @@ func TestUsageAnalyticsService_AccountUsageRefreshesExpiredOpenAIOAuthBeforeRequ
 	env := teststores.New(t)
 	usageRepo := env.Usage
 	configRepo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	jwtWithAccountID := "header.eyJodHRwczovL2FwaS5vcGVuYWkuY29tL2F1dGgiOnsiY2hhdGdwdF9hY2NvdW50X2lkIjoiYWNjdC1mcm9tLWp3dCJ9fQ.sig"
 	config := &models.LLMConfig{Name: "OpenAI OAuth", Provider: models.ProviderOpenAI, Model: "gpt-5.3-codex", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: jwtWithAccountID, OAuthRefreshToken: "refresh-token", OAuthExpiresAt: time.Now().Add(-time.Hour).UnixMilli()}
@@ -1682,7 +1682,7 @@ func TestUsageAnalyticsService_AccountUsageRecoversUnauthorizedAnthropicWithFres
 	env := teststores.New(t)
 	usageRepo := env.Usage
 	configRepo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	config := &models.LLMConfig{Name: "Anthropic OAuth", Provider: models.ProviderAnthropic, Model: "claude-sonnet", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "stale-token", OAuthRefreshToken: "refresh-token", OAuthExpiresAt: time.Now().Add(2 * time.Hour).UnixMilli(), OAuthAccountID: "acct-anthropic"}
 	if err := configRepo.Create(ctx, config); err != nil {

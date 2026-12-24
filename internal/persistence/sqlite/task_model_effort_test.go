@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/persistence/sqlite/database"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
@@ -58,7 +59,7 @@ func TestQueuedTaskClaimUsesEffortCurrentAtClaim(t *testing.T) {
 
 func TestTaskModelEffort_IsolatedAndModelBound(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewTaskRepo(db, nil)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -89,7 +90,7 @@ func TestTaskModelEffort_IsolatedAndModelBound(t *testing.T) {
 
 func TestTaskModelEffort_SwarmPlannerUsesParentConversation(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewTaskRepo(db, nil)
 	project := createThreadInputProject(t, ctx, db)
 	parent := &models.Task{ProjectID: project.ID, Title: "Swarm", Category: models.CategoryActive, Status: models.StatusBlocked, SwarmRole: models.SwarmRoleParent}

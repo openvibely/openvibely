@@ -452,7 +452,7 @@ func TestStartRefreshesExpiringOAuthConfigsInBackground(t *testing.T) {
 	readRepo := readDB.Stores().LLMConfigs
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		loaded, loadErr := readRepo.GetByID(context.Background(), cfg.ID)
+		loaded, loadErr := readRepo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), cfg.ID)
 		if loadErr != nil {
 			t.Fatalf("load refreshed config: %v", loadErr)
 		}
@@ -808,7 +808,7 @@ func assertFreshSystemSeedState(t *testing.T, dbPath string) {
 
 func assertSingleProtectedSystemAgent(t *testing.T, stores persistence.Stores, systemKind string) {
 	t.Helper()
-	agents, err := stores.Agents.ListIncludingArchived(t.Context())
+	agents, err := stores.Agents.ListIncludingArchived(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -833,7 +833,7 @@ func assertSingleScheduledSystemTask(t *testing.T, stores persistence.Stores, ti
 		if task.Title != title || task.AgentDefinitionID == nil {
 			continue
 		}
-		agent, err := stores.Agents.GetByID(t.Context(), *task.AgentDefinitionID)
+		agent, err := stores.Agents.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), *task.AgentDefinitionID)
 		if err != nil {
 			t.Fatal(err)
 		}

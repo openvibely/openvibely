@@ -5,13 +5,14 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
 
 func TestModelServiceTierPersistenceAndIsolation(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	configs := NewLLMConfigRepo(db)
 	agent := &models.LLMConfig{Name: "Fast model", Provider: models.ProviderOpenAI, Model: "gpt-6.1-sol", APIKey: "fixture", ServiceTier: "priority"}
 	require.NoError(t, configs.Create(ctx, agent))

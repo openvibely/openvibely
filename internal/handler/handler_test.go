@@ -2667,7 +2667,7 @@ func TestHandler_ProjectWorkerStats(t *testing.T) {
 
 func TestHandler_UpdateProjectWorkerLimit(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := createProject(t, h, "Test Project")
 	if project.MaxWorkers != nil {
 		t.Errorf("expected new project to have no max_workers limit, got %d", *project.MaxWorkers)

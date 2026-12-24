@@ -8,6 +8,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/auth"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/stretchr/testify/require"
@@ -16,7 +17,7 @@ import (
 func TestWebhookSavedIdentityAndRevocation(t *testing.T) {
 	tc := newWebhookTestContext(t)
 	h := tc.handler
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
 	h.SetAuthMode(auth.AuthModeLocal)
 	org := service.NewOrganizationService(tc.stores.Organizations, "secret")
@@ -70,7 +71,7 @@ func TestWebhookSavedIdentityAndRevocation(t *testing.T) {
 
 func TestWebhookManagementBoundary(t *testing.T) {
 	tc := newWebhookTestContext(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	h := tc.handler
 	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
 	org := service.NewOrganizationService(tc.stores.Organizations, "secret")

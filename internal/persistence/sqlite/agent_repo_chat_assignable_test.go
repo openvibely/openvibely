@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/persistence/sqlite"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/testutil"
@@ -16,7 +17,7 @@ import (
 func TestAgentRepoListChatAssignableDefinitionsUsesCompactProjectionAndPreservesContext(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
 	repo := sqlite.NewAgentRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	clearAgentsForChatAssignableTest(t, db)
 
 	alpha := chatAssignableTestAgent("Alpha Agent", "alpha", strings.Repeat("Alpha description. ", 20))

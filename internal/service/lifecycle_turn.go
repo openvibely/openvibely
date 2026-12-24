@@ -88,11 +88,11 @@ func (w *WorkerService) PrepareLifecycleTurn(ctx context.Context, task models.Ta
 		afterCompleteRuntimeTools = llmcontracts.CompositeRuntimeTools(afterCompleteRuntimeTools, w.afterCompleteRuntimeToolProvider(ctx, task))
 	}
 	ctx = withLifecycleTurnContext(ctx, lifecycleTurnContext{Catalog: catalog, SkillIndex: fullSkillIndex, AssignedAgent: assignedAgent, AfterCompleteRuntimeTools: afterCompleteRuntimeTools, TaskThreadTurn: incomingTurn.TaskThreadTurn, TurnPrompt: incomingTurn.TurnPrompt, TaskRunID: runID})
-	hookReadTools := w.buildLifecycleReadRuntimeTools(task, catalog)
+	hookReadTools := w.buildLifecycleReadRuntimeTools(ctx, task, catalog)
 	if hookReadTools != nil {
 		ctx = llmcontracts.WithRuntimeTools(ctx, hookReadTools)
 	}
-	hookMutationTools := w.buildLifecycleRuntimeTools(task, catalog)
+	hookMutationTools := w.buildLifecycleRuntimeTools(ctx, task, catalog)
 	applog.Debugf("[lifecycle-turn] prepared task=%s catalog_skills=%d runtime_tools=%t", task.ID, len(catalog.Entries()), hookReadTools != nil)
 	effectiveTask := task
 	if incomingTurn.TaskThreadTurn && incomingTurn.TurnPrompt != "" {

@@ -90,7 +90,7 @@ func TestAllProjectsExcludesDeniedTasks(t *testing.T) {
 	user, err := org.Accept(ctx, token, "audit-reader", "long-password-value", "")
 	require.NoError(t, err)
 	project := createProject(t, h, "Restricted audit project")
-	policy, err := stores.ProjectAccess.Get(ctx, project.ID)
+	policy, err := stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), project.ID)
 	require.NoError(t, err)
 	policy.Visibility = "private"
 	require.NoError(t, stores.ProjectAccess.Update(ctx, models.BootstrapUserID, *policy))
@@ -168,7 +168,7 @@ func TestRevocationDuringSubscriptionAdmissionBlocksOutput(t *testing.T) {
 	require.NoError(t, err)
 	project := &models.Project{Name: "Race fixture"}
 	require.NoError(t, tc.stores.Projects.Create(ctx, project))
-	policy, err := tc.stores.ProjectAccess.Get(ctx, project.ID)
+	policy, err := tc.stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), project.ID)
 	require.NoError(t, err)
 	policy.Visibility = "private"
 	require.NoError(t, tc.stores.ProjectAccess.Update(ctx, models.BootstrapUserID, *policy))

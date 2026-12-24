@@ -82,7 +82,7 @@ func (f automationRuntimeFixture) workItemStatus(t *testing.T, workItemID string
 
 func (f automationRuntimeFixture) automation(t *testing.T) models.Automation {
 	t.Helper()
-	definition, err := f.repo.GetDefinition(context.Background(), f.project.ID, f.definition.Automation.ID)
+	definition, err := f.repo.GetDefinition(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), f.project.ID, f.definition.Automation.ID)
 	require.NoError(t, err)
 	require.NotNil(t, definition)
 	return definition.Automation
@@ -106,7 +106,7 @@ func automationNodeByKey(t *testing.T, definition *models.AutomationDefinition, 
 }
 
 func TestGitHubIssueRuntimeAssignedIssuePaginationPresenceAware(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	project := models.Project{Name: "GitHub pagination runtime", RepoURL: "https://github.com/openvibely/openvibely"}
@@ -229,7 +229,7 @@ func TestGitHubIssueRuntimeMyAssignedIssuesValidatesPaginationBeforeRepoResoluti
 
 func TestAutomationManualRunUsesExistingDispatchWithoutChangingSchedule(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	triggerNode := automationNodeByKey(t, fixture.definition, "vision_suggestions")
 	now := time.Now().UTC()
 	require.NoError(t, fixture.stores.Fixtures.SeedAutomationInvocation(ctx, models.AutomationInvocation{
@@ -607,7 +607,7 @@ func TestAutomationDeleteRejectsOrdinaryRunningExecution(t *testing.T) {
 				opts = append(opts, teststores.WithProductionTopology())
 			}
 			fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC, opts...)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			producer := automationNodeByKey(t, fixture.definition, "vision_suggestions")
 			binding := models.AutomationBinding{
 				AutomationID: fixture.definition.Automation.ID,
@@ -673,7 +673,7 @@ func TestAutomationDeleteAllowsOrphanedRunningInvocationAfterTaskDeletion(t *tes
 				opts = append(opts, teststores.WithProductionTopology())
 			}
 			fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC, opts...)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			now := time.Now().UTC()
 			invocation, dispatch, err := fixture.repo.ClaimScheduledOccurrence(ctx, fixture.schedule, now, fixture.schedule.ComputeNextRun(now))
 			require.NoError(t, err)
@@ -707,7 +707,7 @@ func TestAutomationDeleteAllowsOrphanedRunningInvocationAfterTaskDeletion(t *tes
 
 func TestAutomationDeleteRejectsInFlightDispatchAndPreservesRestartRecovery(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	now := time.Now().UTC()
 	_, dispatch, err := fixture.repo.ClaimScheduledOccurrence(ctx, fixture.schedule, now, fixture.schedule.ComputeNextRun(now))
 	require.NoError(t, err)
@@ -898,7 +898,7 @@ func TestAutomationRuntimeExpectedDueCASLeavesNoOrphanInvocation(t *testing.T) {
 
 func TestAutomationRuntimeOverlappingInvocationsProjectConcurrently(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	firstTask, firstSchedule := automationTestTaskAndSchedule(t, fixture.taskRepo, fixture.schedRepo, fixture.project.ID, "First runtime loop")
 	inboxTask, inboxSchedule := automationTestTaskAndSchedule(t, fixture.taskRepo, fixture.schedRepo, fixture.project.ID, "Runtime inbox")
 	due := time.Now().UTC().Add(-time.Minute)
@@ -933,7 +933,7 @@ func TestAutomationRuntimeOverlappingInvocationsProjectConcurrently(t *testing.T
 
 func TestAutomationRuntimeMultipleCapacityQueuedDispatchesDrainFIFOWithoutDuplicates(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	defer cancel()
 
 	secondTask, secondSchedule := automationTestTaskAndSchedule(t, fixture.taskRepo, fixture.schedRepo, fixture.project.ID, "Second capacity-queued Automation task")
@@ -1081,7 +1081,7 @@ func TestAutomationRuntimeCapacityQueueRespectsProjectAndModelLimits(t *testing.
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 			defer cancel()
 
 			llmConfigRepo := fixture.stores.LLMConfigs
@@ -1171,7 +1171,7 @@ func TestAutomationRuntimeCapacityQueueRespectsProjectAndModelLimits(t *testing.
 
 func TestAutomationRuntimeModelTransferDoesNotHoldGlobalCapacity(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	defer cancel()
 
 	llmConfigRepo := fixture.stores.LLMConfigs
@@ -1292,7 +1292,7 @@ func TestAutomationRuntimeModelTransferDoesNotHoldGlobalCapacity(t *testing.T) {
 
 func TestAutomationRuntimeCancelCapacityQueuedDispatchCleansQueueAndReservation(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	defer cancel()
 
 	llmConfigRepo := fixture.stores.LLMConfigs
@@ -1350,7 +1350,7 @@ func TestAutomationRuntimeCancelCapacityQueuedDispatchCleansQueueAndReservation(
 
 func TestAutomationRuntimePreparedDispatchWaitsPendingForGlobalCapacity(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	defer cancel()
 
 	llmConfigRepo := fixture.stores.LLMConfigs
@@ -1412,7 +1412,7 @@ func TestAutomationRuntimePreparedDispatchWaitsPendingForGlobalCapacity(t *testi
 
 func TestAutomationRuntimeCapacityQueuedDispatchUsesEditedTaskAndModelCapacity(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	defer cancel()
 
 	llmConfigRepo := fixture.stores.LLMConfigs
@@ -1519,7 +1519,7 @@ func TestAutomationRuntimeCapacityQueuedDispatchUsesEditedTaskAndModelCapacity(t
 
 func TestAutomationRuntimeCancellationDuringAdmittedModelTransferTerminalizesDispatch(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	defer cancel()
 
 	llmConfigRepo := fixture.stores.LLMConfigs
@@ -1612,7 +1612,7 @@ func TestAutomationRuntimeCancellationDuringAdmittedModelTransferTerminalizesDis
 
 func TestAutomationRuntimeSetupFailureAfterClaimTerminalizesDispatch(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	defer cancel()
 
 	llmConfigRepo := fixture.stores.LLMConfigs
@@ -1634,10 +1634,10 @@ func TestAutomationRuntimeSetupFailureAfterClaimTerminalizesDispatch(t *testing.
 	worker.SetAutomationRepo(fixture.repo)
 	modelRemoved := make(chan error, 1)
 	worker.beforeQueuedAutomationTaskClaim = func(models.Task) {
-		configs, err := llmConfigRepo.List(context.Background())
+		configs, err := llmConfigRepo.List(ctx)
 		if err == nil {
 			for _, config := range configs {
-				if err = llmConfigRepo.Delete(context.Background(), config.ID); err != nil {
+				if err = llmConfigRepo.Delete(ctx, config.ID); err != nil {
 					break
 				}
 			}
@@ -1686,7 +1686,7 @@ func TestAutomationRuntimeSetupFailureAfterClaimTerminalizesDispatch(t *testing.
 
 func TestAutomationRuntimePreparedDispatchUsesExistingWorkerPipeline(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	defer cancel()
 	llmConfigRepo := fixture.stores.LLMConfigs
 	agent := models.LLMConfig{Name: "Automation worker", Provider: models.ProviderTest, Model: "test", IsDefault: true}
@@ -2052,7 +2052,7 @@ func TestAutomationRuntimeDoesNotRepairCompletedReviewExecutionPosition(t *testi
 
 func TestAutomationRuntimeSkippedOccurrenceAndProjectionIdempotency(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	require.NoError(t, fixture.taskRepo.UpdateStatus(ctx, fixture.task.ID, models.StatusRunning))
 	now := time.Now().UTC()
 	invocation, dispatch, err := fixture.repo.ClaimScheduledOccurrence(ctx, fixture.schedule, now, fixture.schedule.ComputeNextRun(now))
@@ -2459,7 +2459,7 @@ func TestAutomationRuntimeGitHubIssueTaskCreationAllowsLaterInboxInvocation(t *t
 			}
 
 			fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterGitHubSDLC, storeOptions...)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			projectRepo := fixture.stores.Projects
 			fixture.project.RepoURL = "https://github.com/example/runtime.git"
 			require.NoError(t, projectRepo.Update(ctx, &fixture.project))
@@ -2567,7 +2567,7 @@ func TestAutomationRuntimeGitHubIssueTaskCreationAllowsLaterInboxInvocation(t *t
 
 func TestAutomationRuntimeGitHubIssueInboxAndPRProvenance(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterGitHubSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	projectRepo := fixture.stores.Projects
 	fixture.project.RepoURL = "https://github.example.com/example/runtime.git"
 	fixture.project.RepoPath = t.TempDir()
@@ -2673,7 +2673,7 @@ func TestAutomationRuntimeGitHubIssueInboxAndPRProvenance(t *testing.T) {
 	require.Contains(t, assignedOutput, `"number":45`)
 	var issueItems int
 	{
-		value, err := fixture.stores.Fixtures.CountMatchingWorkItems(context.Background(), storefixture.WorkItemMatch{AutomationID: fixture.definition.Automation.ID, Kind: "github_issue"})
+		value, err := fixture.stores.Fixtures.CountMatchingWorkItems(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), storefixture.WorkItemMatch{AutomationID: fixture.definition.Automation.ID, Kind: "github_issue"})
 		require.NoError(t, err)
 		issueItems = value
 	}
@@ -2880,7 +2880,7 @@ func TestAutomationRuntimeGitHubIssueInboxAndPRProvenance(t *testing.T) {
 	require.NoError(t, fixture.taskRepo.UpdateWorktreeInfo(ctx, implementationTask.ID, implementationWorktree, "task/issue-42"))
 	implementationTask.WorktreePath = implementationWorktree
 	implementationTask.WorktreeBranch = "task/issue-42"
-	implementationCtx := WithAutomationContext(context.Background(), implementationContext)
+	implementationCtx := WithAutomationContext(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), implementationContext)
 	implementationCtx = withAutomationExecution(implementationCtx, implementationTask.ID, execution.ID)
 	missingBodyOutput, err := handlers["github_open_pull_request"](implementationCtx, json.RawMessage(`{"task_id":"current","issue_number":42,"pr_title":"PR"}`))
 	require.Empty(t, missingBodyOutput)
@@ -2925,7 +2925,7 @@ func TestAutomationRuntimeGitHubIssueInboxAndPRProvenance(t *testing.T) {
 	for edgeKey, expected := range edgeExpectations {
 		var edgeTransitions int
 		{
-			value, err := fixture.stores.Fixtures.CountMatchingTransitions(context.Background(), storefixture.TransitionMatch{AutomationID: fixture.definition.Automation.ID, EdgeKey: edgeKey})
+			value, err := fixture.stores.Fixtures.CountMatchingTransitions(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), storefixture.TransitionMatch{AutomationID: fixture.definition.Automation.ID, EdgeKey: edgeKey})
 			require.NoError(t, err)
 			edgeTransitions = value
 		}
@@ -2933,7 +2933,7 @@ func TestAutomationRuntimeGitHubIssueInboxAndPRProvenance(t *testing.T) {
 	}
 	var waitingReview int
 	{
-		value, err := fixture.stores.Fixtures.CountMatchingPositions(context.Background(), storefixture.PositionMatch{AutomationID: fixture.definition.Automation.ID, NodeKey: "review", State: "waiting"})
+		value, err := fixture.stores.Fixtures.CountMatchingPositions(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), storefixture.PositionMatch{AutomationID: fixture.definition.Automation.ID, NodeKey: "review", State: "waiting"})
 		require.NoError(t, err)
 		waitingReview = value
 	}
@@ -2942,7 +2942,7 @@ func TestAutomationRuntimeGitHubIssueInboxAndPRProvenance(t *testing.T) {
 
 func newAutomationGitHubIssueCausalContext(t *testing.T, fixture automationRuntimeFixture, definition *models.AutomationDefinition, task models.Task, nodeKey, occurrence string) context.Context {
 	t.Helper()
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	sourceNode := automationNodeByKey(t, definition, nodeKey)
 	invocationID := persistence.NewID()
 	require.NoError(t, fixture.stores.Fixtures.SeedAutomationInvocation(ctx, models.AutomationInvocation{
@@ -2960,7 +2960,7 @@ func newAutomationGitHubIssueCausalContext(t *testing.T, fixture automationRunti
 
 func TestAutomaticGitPublicationForGitHubSDLC(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterGitHubSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	projectRepo := fixture.stores.Projects
 	fixture.project.RepoURL = "https://github.com/example/runtime.git"
 	fixture.project.RepoPath = createTestGitRepo(t)
@@ -3061,7 +3061,7 @@ func TestAutomaticGitPublicationForGitHubSDLC(t *testing.T) {
 
 func TestAutomationGitHubPRPublicationUsesDurableTaskProvenanceAfterGraphReplacement(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterGitHubSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	projectRepo := fixture.stores.Projects
 	fixture.project.RepoURL = "https://github.com/example/runtime.git"
 	fixture.project.RepoPath = t.TempDir()
@@ -3199,7 +3199,7 @@ func TestAutomationGitHubPRPublicationUsesDurableTaskProvenanceAfterGraphReplace
 func newAutomationGitHubIssueDedupHarness(t *testing.T, provider GitHubIssueRuntimeProvider, opts ...teststores.Option) (automationRuntimeFixture, func(string) context.Context, func(context.Context, json.RawMessage) (string, error)) {
 	t.Helper()
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterGitHubSDLC, opts...)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	projectRepo := fixture.stores.Projects
 	fixture.project.RepoURL = "https://github.com/example/runtime.git"
 	fixture.project.RepoPath = t.TempDir()
@@ -3300,7 +3300,7 @@ func replaceAutomationGitHubIssueGraphWithoutNode(t *testing.T, fixture automati
 
 func replaceAutomationGitHubIssueGraphWithCandidate(t *testing.T, fixture automationRuntimeFixture, mutate func(*models.AutomationDraftCandidate)) *models.AutomationDefinition {
 	t.Helper()
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	projectRepo := fixture.stores.Projects
 	settingsRepo := fixture.stores.Settings
 	require.NoError(t, settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT))
@@ -3338,7 +3338,7 @@ func TestAutomationGitHubIssueRuntimeListsExistingAutomationIssues(t *testing.T)
 		},
 	}
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterGitHubSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	projectRepo := fixture.stores.Projects
 	fixture.project.RepoURL = "https://github.com/example/runtime.git"
 	require.NoError(t, projectRepo.Update(ctx, &fixture.project))
@@ -3377,7 +3377,7 @@ func TestAutomationGitHubIssueRuntimeAssignedIssuesWithPRsPaginates(t *testing.T
 		},
 	}
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterGitHubSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	projectRepo := fixture.stores.Projects
 	fixture.project.RepoURL = "https://github.com/example/runtime.git"
 	require.NoError(t, projectRepo.Update(ctx, &fixture.project))
@@ -3428,7 +3428,7 @@ func TestAutomationGitHubIssueRuntimeAssignedIssuesWithPRsPaginates(t *testing.T
 
 func TestAutomationGitHubIssueRuntimeAssignedIssuesWithPRsRecordsTaskCreationProvenance(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterGitHubSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	projectRepo := fixture.stores.Projects
 	fixture.project.RepoURL = "https://github.com/example/runtime.git"
 	require.NoError(t, projectRepo.Update(ctx, &fixture.project))
@@ -3849,7 +3849,7 @@ func TestAutomationGitHubIssueCreationRepairsPartialMultiBindingProjection(t *te
 				},
 			}
 			fixture, _, createIssue := newAutomationGitHubIssueDedupHarness(t, provider, opts...)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			secondSchedule := models.Schedule{TaskID: fixture.task.ID, RunAt: time.Now().UTC().Add(time.Hour), RepeatType: models.RepeatHours, RepeatInterval: 1, Enabled: true}
 			require.NoError(t, fixture.schedRepo.Create(ctx, &secondSchedule))
 			secondDefinition, _, err := NewAutomationRegistrationService(fixture.repo, NewAutomationAdapterRegistry()).Register(ctx, AutomationRegistrationRequest{
@@ -3884,13 +3884,13 @@ func TestAutomationGitHubIssueCreationRepairsPartialMultiBindingProjection(t *te
 			require.ErrorContains(t, firstErr, "injected second binding projection failure")
 			var firstProjectedItems, secondProjectedItems int
 			{
-				value, err := fixture.stores.Fixtures.CountMatchingWorkItems(context.Background(), storefixture.WorkItemMatch{AutomationID: fixture.definition.Automation.ID})
+				value, err := fixture.stores.Fixtures.CountMatchingWorkItems(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), storefixture.WorkItemMatch{AutomationID: fixture.definition.Automation.ID})
 				require.NoError(t, err)
 				firstProjectedItems = value
 			}
 			require.Equal(t, 1, firstProjectedItems, "the injected failure must happen after the first binding projects")
 			{
-				value, err := fixture.stores.Fixtures.CountMatchingWorkItems(context.Background(), storefixture.WorkItemMatch{AutomationID: secondDefinition.Automation.ID})
+				value, err := fixture.stores.Fixtures.CountMatchingWorkItems(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), storefixture.WorkItemMatch{AutomationID: secondDefinition.Automation.ID})
 				require.NoError(t, err)
 				secondProjectedItems = value
 			}
@@ -4039,7 +4039,7 @@ func TestMaintainedGitHubSDLCCategoryLabelsAreProvisionedAndVerified(t *testing.
 
 func TestAutomationGitHubIssueCreationDoesNotReadExistingIssuesForDeduplication(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterGitHubSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	projectRepo := fixture.stores.Projects
 	fixture.project.RepoURL = "https://github.com/example/runtime.git"
 	require.NoError(t, projectRepo.Update(ctx, &fixture.project))
@@ -4088,7 +4088,7 @@ func TestAutomationGitHubIssueCreationDoesNotReadExistingIssuesForDeduplication(
 
 func TestAutomationGitHubIssueCreationSerializesLocalDedupAcrossExecutions(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterGitHubSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	projectRepo := fixture.stores.Projects
 	fixture.project.RepoURL = "https://github.com/example/runtime.git"
 	fixture.project.RepoPath = t.TempDir()
@@ -4207,7 +4207,7 @@ func TestAutomationGitHubIssueCreationSerializesLocalDedupAcrossExecutions(t *te
 func TestAutomationObservabilityRecordsSafeLifecycleAndGraphMetrics(t *testing.T) {
 	automationobs.ResetForTest()
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	registration := NewAutomationRegistrationService(fixture.repo, NewAutomationAdapterRegistry())
 	_, _, err := registration.Register(ctx, AutomationRegistrationRequest{ProjectID: fixture.project.ID, AdapterKey: "unsupported", StableKey: "invalid", Resources: []models.AutomationResourceBinding{{}}})
 	require.Error(t, err)
@@ -4257,7 +4257,7 @@ func TestAutomationObservabilityRecordsSafeLifecycleAndGraphMetrics(t *testing.T
 
 func TestAutomationLiveTaskRetryReplacesEarlierFailedDispatchState(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	producer := automationNodeByKey(t, fixture.definition, "vision_suggestions")
 	newInvocationBinding := func(occurrence string) models.AutomationBinding {
 		t.Helper()
@@ -4296,7 +4296,7 @@ func TestAutomationLiveTaskRetryReplacesEarlierFailedDispatchState(t *testing.T)
 
 func TestAutomationLiveWorkItemSuccessReplacesEarlierFailedActivityState(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterGitHubSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	implementation := automationNodeByKey(t, fixture.definition, "implementation")
 	workItemID := "feedfacefeedfacefeedfacefeedface"
 	failedActivityID := "feedfacefeedfacefeedfacefeedfac1"
@@ -4325,7 +4325,7 @@ func TestAutomationLiveWorkItemSuccessReplacesEarlierFailedActivityState(t *test
 
 func TestAutomationLiveDisplayStatePrecedencePreservesMixedCounters(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	approval := automationNodeByKey(t, fixture.definition, "approval")
 	binding := models.AutomationBinding{AutomationID: fixture.definition.Automation.ID, VersionID: fixture.definition.Version.ID, NodeID: approval.ID}
 	cases := []struct {
@@ -4378,7 +4378,7 @@ func TestAutomationLiveDisplayStatePrecedencePreservesMixedCounters(t *testing.T
 
 func TestAutomationLiveDisplayStateShowsRunningWhenMixedWithWaiting(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	approval := automationNodeByKey(t, fixture.definition, "approval")
 	binding := models.AutomationBinding{AutomationID: fixture.definition.Automation.ID, VersionID: fixture.definition.Version.ID, NodeID: approval.ID}
 	_, _, err := fixture.repo.RecordProjectionEvent(ctx, persistence.AutomationProjectionEvent{
@@ -4410,7 +4410,7 @@ func TestAutomationLiveDisplayStateShowsRunningWhenMixedWithWaiting(t *testing.T
 
 func TestAutomationExternalRefreshValidatesIdentityWithoutLoadingDefinition(t *testing.T) {
 	fixture, counter := newCountingAutomationRuntimeFixture(t, AutomationAdapterGitHubSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	pullRequests := fixture.stores.TaskPullRequests
 	projectRepo := fixture.stores.Projects
 	provider := &fakeAutomationPullRequestProvider{}
@@ -4429,7 +4429,7 @@ func TestAutomationExternalRefreshValidatesIdentityWithoutLoadingDefinition(t *t
 
 func TestAutomationExternalRefreshValidationPreservesMissingProjectAndDraftBehavior(t *testing.T) {
 	fixture, counter := newCountingAutomationRuntimeFixture(t, AutomationAdapterGitHubSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	projectRepo := fixture.stores.Projects
 	otherProject := models.Project{Name: "External refresh foreign project"}
 	require.NoError(t, projectRepo.Create(ctx, &otherProject))
@@ -4463,7 +4463,7 @@ func TestAutomationExternalRefreshValidationPreservesMissingProjectAndDraftBehav
 
 func TestAutomationExternalRefreshClosedPullRequestWithoutMergeReconcilesFailure(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterGitHubSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	projectRepo := fixture.stores.Projects
 	fixture.project.RepoURL = "https://github.com/example/runtime"
 	require.NoError(t, projectRepo.Update(ctx, &fixture.project))
@@ -4501,7 +4501,7 @@ func TestAutomationExternalRefreshClosedPullRequestWithoutMergeReconcilesFailure
 
 func TestAutomationExternalRefreshAndLiveLoadDefinitionOnce(t *testing.T) {
 	fixture, counter := newCountingAutomationRuntimeFixture(t, AutomationAdapterGitHubSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	pullRequests := fixture.stores.TaskPullRequests
 	projectRepo := fixture.stores.Projects
 	external := NewAutomationExternalStateService(fixture.repo, pullRequests, projectRepo, &fakeAutomationPullRequestProvider{})
@@ -4621,7 +4621,7 @@ type automationExternalRefreshBenchmarkFixture struct {
 
 func seedAutomationExternalRefreshEndToEndFixture(tb testing.TB, db *teststores.Env, nodeCount int) automationExternalRefreshBenchmarkFixture {
 	tb.Helper()
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectID, automationID := seedAutomationExternalRefreshBenchmark(tb, db, nodeCount)
 	project, err := db.Projects.GetByID(ctx, projectID)
 	require.NoError(tb, err)
@@ -4719,7 +4719,7 @@ func BenchmarkOptimizationAutomationExternalRefreshEndToEnd(b *testing.B) {
 
 func TestAutomationExternalPullRequestRefreshIsExplicitCachedAndReconcilesProjection(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterGitHubSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	projectRepo := fixture.stores.Projects
 	fixture.project.RepoURL = "https://github.com/example/runtime"
 	require.NoError(t, projectRepo.Update(ctx, &fixture.project))
@@ -4772,7 +4772,7 @@ func TestAutomationExternalPullRequestRefreshIsExplicitCachedAndReconcilesProjec
 	require.Equal(t, models.AutomationActive, storedAutomation.LifecycleState, "external health evaluation must never change lifecycle")
 	var completed int
 	{
-		value, err := fixture.stores.Fixtures.CountMatchingWorkItems(context.Background(), storefixture.WorkItemMatch{AutomationID: fixture.definition.Automation.ID, Status: "completed"})
+		value, err := fixture.stores.Fixtures.CountMatchingWorkItems(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), storefixture.WorkItemMatch{AutomationID: fixture.definition.Automation.ID, Status: "completed"})
 		require.NoError(t, err)
 		completed = value
 	}
@@ -4805,7 +4805,7 @@ func TestAutomationExternalPullRequestRefreshIsExplicitCachedAndReconcilesProjec
 
 func TestAutomationReconcilerRefreshesStaleExternalPullRequestStateInBackground(t *testing.T) {
 	fixture, counter := newCountingAutomationRuntimeFixture(t, AutomationAdapterGitHubSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	projectRepo := fixture.stores.Projects
 	fixture.project.RepoURL = "https://github.com/example/runtime"
 	require.NoError(t, projectRepo.Update(ctx, &fixture.project))
@@ -4859,7 +4859,7 @@ func TestAutomationReconcilerRefreshesStaleExternalPullRequestStateInBackground(
 
 func TestAutomationReconcilerSkipsExternalStateRefreshWhenLiveViewNotRecentlyOpen(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterGitHubSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	projectRepo := fixture.stores.Projects
 	fixture.project.RepoURL = "https://github.com/example/runtime"
 	require.NoError(t, projectRepo.Update(ctx, &fixture.project))
@@ -4910,7 +4910,7 @@ func TestAutomationRuntimeNativeNotificationRequiresProducerActionEdge(t *testin
 				opts = append(opts, teststores.WithProductionTopology())
 			}
 			h := newAutomationSaveStoreHarnessWithOptions(t, opts, "Native notification producer authorization")
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			candidate, err := h.drafts.TemplateCandidate(AutomationAdapterNativeSDLC)
 			require.NoError(t, err)
 			candidate = automationCandidateWithoutEdge(candidate, "vision_to_notification")
@@ -5051,7 +5051,7 @@ func nativeAlertCount(t *testing.T, e *teststores.Env, p, k string) int {
 }
 func nativeAlertExists(t *testing.T, e *teststores.Env, p, id string) int {
 	t.Helper()
-	a, err := e.Alerts.GetByIDForProject(t.Context(), p, id)
+	a, err := e.Alerts.GetByIDForProject(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), p, id)
 	require.NoError(t, err)
 	if a == nil {
 		return 0
@@ -5067,7 +5067,7 @@ func nativeEventCount(t *testing.T, e *teststores.Env, p, a string, keys []strin
 
 func TestAutomationRuntimeNativeInboxUsesConfiguredImplementationGoal(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Native implementation goal")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	candidate := customNativeMailboxCandidate("Native implementation goal")
 	const configuredGoal = "Complete the approved change with focused regression coverage."
 	candidate.Nodes[4].Config["goal"] = configuredGoal
@@ -5119,7 +5119,7 @@ func TestAutomationRuntimeNativeInboxUsesConfiguredImplementationGoal(t *testing
 
 func TestAutomationRuntimeNativeNotificationCreationRepairsStaleProducerBindingAfterTemplateUpdate(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Native stale producer notification")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	candidate, err := h.drafts.TemplateCandidate(AutomationAdapterNativeSDLC)
 	require.NoError(t, err)
 	first, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: h.project.ID, Source: "template", CreatedVia: "web", Candidate: candidate})
@@ -5161,7 +5161,7 @@ func TestAutomationRuntimeNativeNotificationCreationReusesIdempotencyKeyAfterGra
 				opts = append(opts, teststores.WithProductionTopology())
 			}
 			h := newAutomationSaveStoreHarnessWithOptions(t, opts, "Native producer idempotency replacement")
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			candidate := customNativeMailboxCandidate("Native producer idempotency replacement")
 			first, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate})
 			require.NoError(t, err)
@@ -5197,7 +5197,7 @@ func TestAutomationRuntimeNativeNotificationCreationReusesIdempotencyKeyAfterGra
 
 func TestAutomationRuntimeNativeNotificationCreationAllowsDistinctIdempotencyKeys(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Native producer distinct idempotency keys")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	candidate := customNativeMailboxCandidate("Native producer distinct idempotency keys")
 	definition, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate})
 	require.NoError(t, err)
@@ -5219,7 +5219,7 @@ func TestAutomationRuntimeNativeNotificationCreationAllowsDistinctIdempotencyKey
 
 func TestAutomationRuntimeNativeExistingNotificationListScopesToAutomationOwnership(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Native existing notification list")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	candidate := customNativeMailboxCandidate("Native existing notification list")
 	definition, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate})
 	require.NoError(t, err)
@@ -5268,7 +5268,7 @@ func TestAutomationRuntimeNativeExistingNotificationListScopesToAutomationOwners
 
 func TestAutomationRuntimeNativeInboxOwnershipSurvivesCompatibleAutomationUpdate(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Native ownership replacement")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	candidate := customNativeMailboxCandidate("Native ownership replacement")
 	first, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate})
 	require.NoError(t, err)
@@ -5348,7 +5348,7 @@ func customGitHubMailboxCandidate(name string) models.AutomationDraftCandidate {
 
 func TestAutomationRuntimeGitHubInboxOwnershipSurvivesCompatibleAutomationUpdate(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "GitHub ownership replacement")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo := h.stores.Projects
 	h.project.RepoURL = "https://github.com/example/runtime.git"
 	require.NoError(t, projectRepo.Update(ctx, &h.project))
@@ -5398,7 +5398,7 @@ func TestAutomationRuntimeGitHubInboxOwnershipSurvivesCompatibleAutomationUpdate
 
 func TestAutomationRuntimeNativeInboxOwnershipMovesToCurrentRenamedMailbox(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Renamed Native mailbox")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	candidate := customNativeMailboxCandidate("Renamed Native mailbox")
 	first, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate})
 	require.NoError(t, err)
@@ -5448,7 +5448,7 @@ func TestAutomationRuntimeNativeInboxOwnershipMovesToCurrentRenamedMailbox(t *te
 
 func TestAutomationRuntimeCustomNativeInboxRequiresSameAutomationOwnership(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Scoped Native runtime")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	first, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: customNativeMailboxCandidate("First Native mailbox")})
 	require.NoError(t, err)
 	second, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: customNativeMailboxCandidate("Second Native mailbox")})
@@ -5531,7 +5531,7 @@ func TestAutomationRuntimeCustomNativeInboxRequiresSameAutomationOwnership(t *te
 
 func TestAutomationRuntimeCustomNativeMailboxUsesRoleTopologyInsteadOfMaintainedNodeKeys(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Custom Native runtime")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	saved, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: customNativeMailboxCandidate("Custom Native runtime")})
 	require.NoError(t, err)
 	producer := automationNodeByKey(t, saved.Definition, "custom_producer")
@@ -5568,7 +5568,7 @@ func TestAutomationRuntimeReducedNativeApprovalBranchesEndAtGate(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			h := newAutomationSaveStoreHarness(t, "Reduced Native decision")
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			candidate, err := h.drafts.TemplateCandidate(AutomationAdapterNativeSDLC)
 			require.NoError(t, err)
 			for _, key := range test.removeKeys {
@@ -5598,7 +5598,7 @@ func TestAutomationRuntimeReducedNativeApprovalBranchesEndAtGate(t *testing.T) {
 func TestAutomationRuntimeNativeAlertLifecycleAndLiveProjection(t *testing.T) {
 	broadcaster := events.NewBroadcaster()
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC, teststores.WithBroadcaster(broadcaster))
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	alertRepo := fixture.stores.Alerts
 
 	sub, err := broadcaster.Subscribe()
@@ -5872,7 +5872,7 @@ func TestAutomationResourceFixtureScopesAndRetainedOwnership(t *testing.T) {
 				opts = append(opts, teststores.WithProductionTopology())
 			}
 			f := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC, opts...)
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			match := storefixture.AutomationResourceMatch{ProjectID: f.project.ID, AutomationID: f.definition.Automation.ID, VersionID: f.definition.Version.ID, NodeKey: "vision_suggestions", ResourceType: "task"}
 			resources, err := f.stores.Fixtures.AutomationDefinitionResources(ctx, match)
 			require.NoError(t, err)

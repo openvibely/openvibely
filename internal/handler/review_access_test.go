@@ -7,6 +7,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/stretchr/testify/require"
 )
@@ -22,7 +23,7 @@ func TestReviewIDPermissionsAndProjectScope(t *testing.T) {
 	require.NoError(t, tc.stores.Tasks.Create(ctx, task))
 	comment := &models.ReviewComment{TaskID: task.ID, FilePath: "file.go", LineNumber: 1, LineType: "new", CommentText: "original", ReviewedBy: "user"}
 	require.NoError(t, tc.stores.ReviewComments.Create(ctx, comment))
-	policy, err := tc.stores.ProjectAccess.Get(ctx, project.ID)
+	policy, err := tc.stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), project.ID)
 	require.NoError(t, err)
 	policy.Visibility = "private"
 	require.NoError(t, tc.stores.ProjectAccess.Update(ctx, models.BootstrapUserID, *policy))

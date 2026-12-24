@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/persistence/sqlite/database"
 	"github.com/stretchr/testify/require"
 )
@@ -53,7 +54,7 @@ func TestPublicationRestartWithExpiredAttempt(t *testing.T) {
 }
 
 func testPublicationRestart(t *testing.T, maintenance bool) {
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	path := filepath.Join(t.TempDir(), "restart.sqlite")
 	db, err := database.New(path)
 	require.NoError(t, err)

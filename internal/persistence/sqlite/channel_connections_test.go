@@ -16,7 +16,7 @@ import (
 
 func TestChannelLeaseAndQueuedOrigin(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	p := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, p.ID)
 	require.NoError(t, NewTaskRepo(db, nil).UpdateStatus(ctx, task.ID, models.StatusCompleted))
@@ -155,7 +155,7 @@ func TestChannelSenderSelectionIgnoresDisabledAccounts(t *testing.T) {
 
 func TestChannelQueuedChatPreservesTaskOrigin(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	project := createThreadInputProject(t, ctx, db)
 	agent := createThreadInputLLMConfig(t, ctx, db)
 	store := NewChannelStore(db)

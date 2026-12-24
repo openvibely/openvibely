@@ -3,6 +3,7 @@ package sqlite_test
 import (
 	"context"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/persistence/sqlite"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"strings"
@@ -11,7 +12,7 @@ import (
 
 func TestProjectDeletionRollsBackWithBrokenLegacyForeignKey(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	projects := sqlite.NewProjectRepo(db)
 	tasks := sqlite.NewTaskRepo(db, nil)
 	project := &models.Project{Name: "Legacy FK"}

@@ -14,7 +14,7 @@ import (
 
 func TestProjectAccessRolesRevocationAndAudit(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	_, err := db.Exec(`INSERT INTO users(id,username) VALUES('alice','alice'),('bob','bob'),('outsider','outsider'); INSERT INTO org_memberships VALUES('default','alice','member'),('default','bob','member')`)
 	require.NoError(t, err)
 	alice := models.WithPrincipal(ctx, models.Principal{UserID: "alice", OrgID: models.DefaultOrgID, Role: "member"})
@@ -120,7 +120,7 @@ func TestProjectCreateRejectsRemovedPrincipalAtomically(t *testing.T) {
 
 func TestOrgAdminProjectOverrideIsAudited(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	_, err := db.Exec(`INSERT INTO users(id,username) VALUES('alice','alice'),('admin','admin'); INSERT INTO org_memberships VALUES('default','alice','member'),('default','admin','admin')`)
 	require.NoError(t, err)
 	alice := models.WithPrincipal(ctx, models.Principal{UserID: "alice", OrgID: models.DefaultOrgID})
@@ -168,7 +168,7 @@ func TestOrgAdminProjectOverrideIsAudited(t *testing.T) {
 
 func TestProjectMembershipAuditBeforeAndAfter(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	_, err := db.Exec(`INSERT INTO users(id,username) VALUES('audit-member','audit-member'); INSERT INTO org_memberships VALUES('default','audit-member','member')`)
 	require.NoError(t, err)
 	repo := NewProjectAccessRepo(db)

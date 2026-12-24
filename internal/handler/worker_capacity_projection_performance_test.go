@@ -45,7 +45,7 @@ func TestHandlerProjectWorkerCapacityUsesCompactProductionProjection(t *testing.
 			if err != nil {
 				t.Fatal(err)
 			}
-			projects, err := fixture.projectRepo.ListWorkerCapacityProjects(context.Background())
+			projects, err := fixture.projectRepo.ListWorkerCapacityProjects(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 			if err != nil {
 				t.Fatal(err)
 			}

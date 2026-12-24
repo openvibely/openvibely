@@ -395,7 +395,7 @@ func TestSlackInboundReceiptHandoffIsAtomicAndIdempotent(t *testing.T) {
 
 func TestSlackService_SocketEventAuthorizationFailureRedelivery(t *testing.T) {
 	svc, db, taskRepo, _, _, _, projectID := newSlackSocketIngressTestService(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	svc.slackAuthRepo = db.SlackAuth
 	require.NoError(t, svc.slackAuthRepo.Create(ctx, &models.SlackAuthorizedUser{
 		ProjectID: projectID, SlackUserID: "U1", DisplayName: "Authorized user", AddedBy: "test",

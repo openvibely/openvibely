@@ -55,7 +55,7 @@ func setupXServiceTest(t testing.TB) (context.Context, *XService, persistence.Se
 }
 
 func setupXServiceTestWithStores(t testing.TB, db *teststores.Env) (context.Context, *XService, persistence.SettingsStore, persistence.XAuthStore, persistence.XUserProjectStore, *models.Project, *models.Project) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	projects := db.Projects
 	p1 := &models.Project{Name: "One"}
 	p2 := &models.Project{Name: "Two"}
@@ -280,7 +280,7 @@ func TestXProjectForUserUsesBoundedUserKeyedAuthorizationLookup(t *testing.T) {
 
 func TestXProjectForUserPreservesExplicitSelectionAndOrderedFallback(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	projects := db.Projects
 	defaultProject := &models.Project{Name: "Zulu"}
 	nameOrderedProject := &models.Project{Name: "Alpha"}

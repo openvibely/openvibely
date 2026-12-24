@@ -5,6 +5,7 @@ import (
 	"github.com/labstack/echo/v4"
 	llmcustomauth "github.com/openvibely/openvibely/internal/llm/customauth"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/stretchr/testify/require"
 	"net/http/httptest"
 	"net/url"
@@ -214,7 +215,7 @@ func TestManagedSharedOAuthDraftSaveAndReuse(t *testing.T) {
 	var saved map[string]string
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &saved))
 	require.NotEmpty(t, saved["oauth_connection_id"])
-	first, err := repo.GetByID(t.Context(), saved["id"])
+	first, err := repo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), saved["id"])
 	require.NoError(t, err)
 	require.Equal(t, "access", first.OAuthAccessToken)
 	require.Equal(t, "ov@example.com", first.OAuthProviderDisplayName)
@@ -224,7 +225,7 @@ func TestManagedSharedOAuthDraftSaveAndReuse(t *testing.T) {
 	rec = post("/models", form)
 	require.Equal(t, 200, rec.Code, rec.Body.String())
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &saved))
-	second, err := repo.GetByID(t.Context(), saved["id"])
+	second, err := repo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), saved["id"])
 	require.NoError(t, err)
 	require.Equal(t, first.OAuthConnectionID, second.OAuthConnectionID)
 	require.Equal(t, "access", second.OAuthAccessToken)

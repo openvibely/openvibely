@@ -3919,7 +3919,7 @@ func TestWorkerService_SubmitReservedUpgradesExistingQueuedTask(t *testing.T) {
 }
 
 func TestWorkerService_StartReconcilesDurableActiveLaneReservationWhileCapacityFull(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	defer cancel()
 	env := teststores.New(t)
 	taskRepo := env.Tasks
@@ -3947,7 +3947,7 @@ func TestWorkerService_StartReconcilesDurableActiveLaneReservationWhileCapacityF
 }
 
 func TestWorkerService_ReservedDispatchRefreshesMetadataAfterCapacityWait(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	defer cancel()
 	env := teststores.New(t)
 	taskRepo := env.Tasks
@@ -4006,7 +4006,7 @@ func TestWorkerService_ReservedDispatchRefreshesMetadataAfterCapacityWait(t *tes
 }
 
 func TestWorkerService_RetriesTransientReservedClaimFailureWithSameExecution(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	defer cancel()
 	env := teststores.New(t)
 	taskRepo := env.Tasks
@@ -4039,7 +4039,7 @@ func TestWorkerService_RetriesTransientReservedClaimFailureWithSameExecution(t *
 }
 
 func TestWorkerService_PrunesAndCancelsStaleDurableReservation(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	execRepo := env.Executions

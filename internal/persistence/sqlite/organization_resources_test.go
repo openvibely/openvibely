@@ -68,6 +68,58 @@ func TestOrganizationResourceIsolation(t *testing.T) {
 	task := &models.Task{ProjectID: "p2", Category: models.CategoryActive, Status: models.StatusPending, Title: "other", Priority: 2}
 	require.NoError(t, tasks.Create(shared, task))
 	require.Equal(t, &second.ID, task.AgentID)
+	server := persistence.WithServerMaintenance(t.Context())
+	for _, ctx := range []context.Context{t.Context(), persistence.WithMaintenanceOrg(t.Context(), "")} {
+		configs, err := catalog.List(ctx)
+		require.NoError(t, err)
+		require.Empty(t, configs)
+		defs, err := agents.List(ctx)
+		require.NoError(t, err)
+		require.Empty(t, defs)
+		rows, err := projects.List(ctx)
+		require.NoError(t, err)
+		require.Empty(t, rows)
+		for _, id := range []string{"default", "p2", models.AllProjectsID} {
+			row, err := projects.GetByID(ctx, id)
+			require.NoError(t, err)
+			require.Nil(t, row)
+			waiting, err := NewUpcomingRepo(db).ListWaitingActiveTasks(ctx, id)
+			require.NoError(t, err)
+			require.Empty(t, waiting)
+		}
+		_, _, err = catalog.ModelWorkerLimits(ctx, second.ID)
+		require.Error(t, err)
+	}
+	for _, ctx := range []context.Context{t.Context(), monitor, persistence.WithServerMaintenance(monitor), persistence.WithMaintenanceOrg(server, "default"), persistence.WithServerMaintenance(a), models.WithPrincipal(server, models.Principal{UserID: "local-owner", OrgID: "default"})} {
+		m, err := catalog.GetByID(ctx, second.ID)
+		require.NoError(t, err)
+		require.Nil(t, m)
+		def, err := agents.GetByID(ctx, agent.ID)
+		require.NoError(t, err)
+		require.Nil(t, def)
+		row, err := projects.GetByID(ctx, "p2")
+		require.NoError(t, err)
+		require.Nil(t, row)
+	}
+	for _, ctx := range []context.Context{server, persistence.WithMaintenanceOrg(t.Context(), "second")} {
+		m, err := catalog.GetByID(ctx, second.ID)
+		require.NoError(t, err)
+		require.NotNil(t, m)
+		def, err := agents.GetByID(ctx, agent.ID)
+		require.NoError(t, err)
+		require.NotNil(t, def)
+		row, err := projects.GetByID(ctx, "p2")
+		require.NoError(t, err)
+		require.NotNil(t, row)
+	}
+	configs, err := catalog.List(server)
+	require.NoError(t, err)
+	var visible []string
+	for _, config := range configs {
+		visible = append(visible, config.ID)
+	}
+	require.Contains(t, visible, first.ID)
+	require.Contains(t, visible, second.ID)
 	executions := NewExecutionRepo(db)
 	run := &models.Execution{TaskID: task.ID, AgentConfigID: second.ID, Status: models.ExecCompleted, PromptSent: "private"}
 	require.NoError(t, executions.Create(shared, run))
@@ -98,7 +150,7 @@ func TestOrganizationResourceIsolation(t *testing.T) {
 	hook := &models.WebhookEndpoint{ProjectID: "p2", Name: "hook", Enabled: true, DefaultPriority: 2}
 	hooks := NewWebhookRepo(db)
 	require.NoError(t, hooks.Create(b, hook))
-	resolved, err := hooks.GetByPathToken(t.Context(), hook.PathToken)
+	resolved, err := hooks.GetByPathToken(server, hook.PathToken)
 	require.NoError(t, err)
 	require.Equal(t, hook.ID, resolved.ID)
 	for _, untrusted := range []context.Context{a, admin, shared} {
@@ -227,4 +279,22 @@ func TestRejectReservationOnlyClosesAffectedRun(t *testing.T) {
 	require.NoError(t, err)
 	cancel("reserved", "current", models.ExecRunning, true)
 	check("running", "cancelled")
+}
+
+func TestWorkerLimitsReadOnlyCapacityFields(t *testing.T) {
+	db, counter := testutil.NewStatementCountingTestDB(t)
+	ctx := persistence.WithServerMaintenance(t.Context())
+	catalog := NewLLMConfigRepo(db)
+	config := &models.LLMConfig{Name: "worker", Provider: models.ProviderOpenAI, Model: "test", AuthMethod: models.AuthMethodAPIKey, APIKey: "private", MaxWorkers: 3, WorkerTimeout: 17}
+	require.NoError(t, catalog.Create(ctx, config))
+	counter.Reset()
+	counter.SetEnabled(true)
+	limit, timeout, err := catalog.ModelWorkerLimits(ctx, config.ID)
+	require.NoError(t, err)
+	require.Equal(t, 3, limit)
+	require.Equal(t, 17, timeout)
+	_, err = NewProjectRepo(db).ProjectWorkerLimit(ctx, "default")
+	require.NoError(t, err)
+	counter.SetEnabled(false)
+	require.Equal(t, []string{"SELECT max_workers, worker_timeout FROM agent_configs WHERE id=?", "SELECT COALESCE(max_workers,0) FROM projects WHERE id=?"}, counter.Statements())
 }

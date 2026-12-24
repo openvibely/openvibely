@@ -262,7 +262,7 @@ func channelRuntimeGenericFallbackTool(name string) bool {
 
 func TestAutomationNotificationCreationAllowsMissingIdempotencyKey(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := &models.Project{Name: "Native existing-work dedupe"}
 	require.NoError(t, env.Projects.Create(ctx, project))
 	alertSvc := NewAlertService(env.Alerts, nil)
@@ -953,7 +953,7 @@ func TestAlertRuntimeCreateAlertPreservesOperationalContract(t *testing.T) {
 
 func TestAlertRuntimeFiltersPaginationAuthorizationAndRecovery(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	project := &models.Project{Name: "Runtime Project"}

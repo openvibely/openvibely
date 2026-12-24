@@ -11,7 +11,7 @@ import (
 
 func TestAggregateAccessMatchesProjectRoles(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	_, err := db.Exec(`INSERT INTO users(id,username) VALUES('reader','reader'); INSERT INTO org_memberships VALUES('default','reader','member')`)
 	require.NoError(t, err)
 	projects := NewProjectRepo(db)
@@ -53,7 +53,7 @@ func TestAggregateAccessMatchesProjectRoles(t *testing.T) {
 
 func TestAggregateAlertsFilterBeforePaginationAndProtectBulkWrites(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	_, err := db.Exec(`INSERT INTO users(id,username) VALUES('reader','reader'); INSERT INTO org_memberships VALUES('default','reader','member')`)
 	require.NoError(t, err)
 	reader := models.WithPrincipal(ctx, models.Principal{UserID: "reader"})

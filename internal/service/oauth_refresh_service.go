@@ -122,7 +122,7 @@ func (s *OAuthRefreshService) RunOnce(ctx context.Context) error {
 		OAuthOrganizations(context.Context) ([]string, error)
 	}); ok {
 		if _, identified := models.PrincipalFromContext(ctx); !identified {
-			ids, err := inventory.OAuthOrganizations(ctx)
+			ids, err := inventory.OAuthOrganizations(persistence.WithServerMaintenance(ctx))
 			if err != nil {
 				return err
 			}

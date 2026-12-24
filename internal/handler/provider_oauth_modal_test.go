@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	geminiclient "github.com/openvibely/openvibely/pkg/gemini_client"
 	"github.com/stretchr/testify/require"
@@ -39,7 +40,7 @@ func TestProviderOAuthConnectBeforeSaveAndReconnect(t *testing.T) {
 			h.oauthIdentityResolver = func(context.Context, string) (service.AnthropicOAuthIdentity, error) {
 				return service.AnthropicOAuthIdentity{AccountID: "account", DisplayName: "Account", PrincipalHash: "principal"}, nil
 			}
-			before, err := repo.ListProviderConnections(t.Context())
+			before, err := repo.ListProviderConnections(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID))
 			require.NoError(t, err)
 			form := url.Values{"name": {"Work"}, "provider": {provider}, "auth_method": {"oauth"}, provider + "_auth_type": {"oauth"}, "oauth_connection_id": {"new"}}
 			rec := postForm(e, "/providers", form)
@@ -62,14 +63,14 @@ func TestProviderOAuthConnectBeforeSaveAndReconnect(t *testing.T) {
 				return flow.Session, flow.Connection
 			}
 			session, connection := start(form)
-			after, err := repo.ListProviderConnections(t.Context())
+			after, err := repo.ListProviderConnections(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID))
 			require.NoError(t, err)
 			require.Len(t, after, len(before), "sign-in must not create a provider card")
 			form.Set("oauth_setup_session", session)
 			form.Set("oauth_connection_id", connection)
 			rec = postForm(e, "/providers", form)
 			require.Equal(t, 303, rec.Code, rec.Body.String())
-			after, err = repo.ListProviderConnections(t.Context())
+			after, err = repo.ListProviderConnections(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID))
 			require.NoError(t, err)
 			require.Len(t, after, len(before)+1)
 			var p models.ProviderConnection
@@ -79,13 +80,13 @@ func TestProviderOAuthConnectBeforeSaveAndReconnect(t *testing.T) {
 				}
 			}
 			require.NotEmpty(t, p.ID)
-			saved, err := repo.GetByID(t.Context(), p.ConfigID)
+			saved, err := repo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), p.ConfigID)
 			require.NoError(t, err)
 			require.Equal(t, "first-token", saved.OAuthAccessToken)
 			token = "reconnected-token"
 			reconnect := url.Values{"provider_connection_id": {p.ID}}
 			session, connection = start(reconnect)
-			unchanged, err := repo.GetByID(t.Context(), p.ConfigID)
+			unchanged, err := repo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), p.ConfigID)
 			require.NoError(t, err)
 			require.Equal(t, "first-token", unchanged.OAuthAccessToken, "reconnect waits for Save")
 			reconnect.Set("oauth_setup_session", session)
@@ -93,7 +94,7 @@ func TestProviderOAuthConnectBeforeSaveAndReconnect(t *testing.T) {
 			reconnect.Set("name", "Work reconnected")
 			rec = postForm(e, "/providers/"+p.ID+"/settings", reconnect)
 			require.Equal(t, 303, rec.Code, rec.Body.String())
-			savedAfter, err := repo.GetByID(t.Context(), p.ConfigID)
+			savedAfter, err := repo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), p.ConfigID)
 			require.NoError(t, err)
 			require.Equal(t, saved.ID, savedAfter.ID)
 			require.Equal(t, saved.OAuthConnectionID, savedAfter.OAuthConnectionID)
@@ -110,12 +111,12 @@ func TestProviderOAuthConnectBeforeSaveAndReconnect(t *testing.T) {
 			e.ServeHTTP(directResult, req)
 			require.Equal(t, http.StatusOK, directResult.Code, directResult.Body.String())
 			require.JSONEq(t, `{"saved":true}`, directResult.Body.String())
-			directSaved, err := repo.GetByID(t.Context(), p.ConfigID)
+			directSaved, err := repo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), p.ConfigID)
 			require.NoError(t, err)
 			require.Equal(t, savedAfter.Name, directSaved.Name)
 			require.Equal(t, savedAfter.OAuthConnectionID, directSaved.OAuthConnectionID)
 			// Authentication switches keep every model ID but change the shared auth route.
-			all, err := repo.List(t.Context())
+			all, err := repo.List(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID))
 			require.NoError(t, err)
 			var ids []string
 			for _, model := range all {
@@ -127,7 +128,7 @@ func TestProviderOAuthConnectBeforeSaveAndReconnect(t *testing.T) {
 			rec = postForm(e, "/providers/"+p.ID+"/settings", keyForm)
 			require.Equal(t, 303, rec.Code, rec.Body.String())
 			for _, id := range ids {
-				model, err := repo.GetByID(t.Context(), id)
+				model, err := repo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), id)
 				require.NoError(t, err)
 				require.Equal(t, models.AuthMethodAPIKey, model.AuthMethod)
 				require.Equal(t, "new-api-key", model.APIKey)
@@ -142,7 +143,7 @@ func TestProviderOAuthConnectBeforeSaveAndReconnect(t *testing.T) {
 			rec = postForm(e, "/providers/"+p.ID+"/settings", reconnect)
 			require.Equal(t, 303, rec.Code, rec.Body.String())
 			for _, id := range ids {
-				model, err := repo.GetByID(t.Context(), id)
+				model, err := repo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), id)
 				require.NoError(t, err)
 				require.Equal(t, models.AuthMethodOAuth, model.AuthMethod)
 				require.Equal(t, "reconnected-token", model.OAuthAccessToken)

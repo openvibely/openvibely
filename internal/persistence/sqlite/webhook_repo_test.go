@@ -41,7 +41,7 @@ func TestWebhookRepo_CreateAndGet(t *testing.T) {
 		Enabled:         true,
 		DefaultPriority: 1,
 	}
-	err := repo.Create(context.Background(), w)
+	err := repo.Create(persistence.WithServerMaintenance(context.Background()), w)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -56,7 +56,7 @@ func TestWebhookRepo_CreateAndGet(t *testing.T) {
 	}
 
 	// Get by ID
-	got, err := repo.GetByID(context.Background(), w.ID)
+	got, err := repo.GetByID(persistence.WithServerMaintenance(context.Background()), w.ID)
 	if err != nil {
 		t.Fatalf("GetByID: %v", err)
 	}
@@ -74,7 +74,7 @@ func TestWebhookRepo_CreateAndGet(t *testing.T) {
 	}
 
 	// Get by path token
-	byToken, err := repo.GetByPathToken(context.Background(), w.PathToken)
+	byToken, err := repo.GetByPathToken(persistence.WithServerMaintenance(context.Background()), w.PathToken)
 	if err != nil {
 		t.Fatalf("GetByPathToken: %v", err)
 	}
@@ -96,12 +96,12 @@ func TestWebhookRepo_ListByProject(t *testing.T) {
 			Name:      name,
 			Enabled:   true,
 		}
-		if err := repo.Create(context.Background(), w); err != nil {
+		if err := repo.Create(persistence.WithServerMaintenance(context.Background()), w); err != nil {
 			t.Fatalf("Create %s: %v", name, err)
 		}
 	}
 
-	list, err := repo.ListByProject(context.Background(), project.ID)
+	list, err := repo.ListByProject(persistence.WithServerMaintenance(context.Background()), project.ID)
 	if err != nil {
 		t.Fatalf("ListByProject: %v", err)
 	}
@@ -128,18 +128,18 @@ func TestWebhookRepo_Update(t *testing.T) {
 		Name:      "Original",
 		Enabled:   true,
 	}
-	if err := repo.Create(context.Background(), w); err != nil {
+	if err := repo.Create(persistence.WithServerMaintenance(context.Background()), w); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 
 	w.Name = "Updated"
 	w.Enabled = false
 	w.DefaultPriority = 3
-	if err := repo.Update(context.Background(), w); err != nil {
+	if err := repo.Update(persistence.WithServerMaintenance(context.Background()), w); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
 
-	got, _ := repo.GetByID(context.Background(), w.ID)
+	got, _ := repo.GetByID(persistence.WithServerMaintenance(context.Background()), w.ID)
 	if got.Name != "Updated" {
 		t.Errorf("Name = %q, want Updated", got.Name)
 	}
@@ -162,15 +162,15 @@ func TestWebhookRepo_Delete(t *testing.T) {
 		Name:      "ToDelete",
 		Enabled:   true,
 	}
-	if err := repo.Create(context.Background(), w); err != nil {
+	if err := repo.Create(persistence.WithServerMaintenance(context.Background()), w); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 
-	if err := repo.Delete(context.Background(), w.ID); err != nil {
+	if err := repo.Delete(persistence.WithServerMaintenance(context.Background()), w.ID); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 
-	got, _ := repo.GetByID(context.Background(), w.ID)
+	got, _ := repo.GetByID(persistence.WithServerMaintenance(context.Background()), w.ID)
 	if got != nil {
 		t.Error("expected nil after delete")
 	}
@@ -196,13 +196,13 @@ func TestWebhookRepo_RotateSecret(t *testing.T) {
 		Name:      "SecretTest",
 		Enabled:   true,
 	}
-	if err := repo.Create(context.Background(), w); err != nil {
+	if err := repo.Create(persistence.WithServerMaintenance(context.Background()), w); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 
 	originalSecret := w.Secret
 
-	newSecret, err := repo.RotateSecret(context.Background(), w.ID)
+	newSecret, err := repo.RotateSecret(persistence.WithServerMaintenance(context.Background()), w.ID)
 	if err != nil {
 		t.Fatalf("RotateSecret: %v", err)
 	}
@@ -213,7 +213,7 @@ func TestWebhookRepo_RotateSecret(t *testing.T) {
 		t.Error("expected different secret after rotation")
 	}
 
-	got, _ := repo.GetByID(context.Background(), w.ID)
+	got, _ := repo.GetByID(persistence.WithServerMaintenance(context.Background()), w.ID)
 	if got.Secret != newSecret {
 		t.Errorf("stored secret = %q, want %q", got.Secret, newSecret)
 	}
@@ -265,7 +265,7 @@ func TestWebhookRepo_PrimaryAgent(t *testing.T) {
 	agents := NewAgentRepo(db)
 	project := createWebhookTestProject(t, NewProjectRepo(db))
 	agent := createWebhookTestAgent(t, agents, "Agent")
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	w := &models.WebhookEndpoint{ProjectID: project.ID, Name: "Original", Enabled: true, AgentDefinitionID: &agent.ID}
 	if err := repo.Create(ctx, w); err != nil {
 		t.Fatal(err)
@@ -321,20 +321,20 @@ func TestWebhookRepo_TaskAgentAssignments(t *testing.T) {
 		Status:    models.StatusPending,
 		Prompt:    "test",
 	}
-	if err := taskRepo.Create(context.Background(), task); err != nil {
+	if err := taskRepo.Create(persistence.WithServerMaintenance(context.Background()), task); err != nil {
 		t.Fatalf("Create task: %v", err)
 	}
 
 	setAssignments := func(ids []string) error {
-		return withImmediateTx(t.Context(), db, func(exec sqlExecutor) error {
-			return repo.SetTaskAgentAssignmentsInTx(t.Context(), storeTx(exec), task.ID, ids)
+		return withImmediateTx(persistence.WithServerMaintenance(t.Context()), db, func(exec sqlExecutor) error {
+			return repo.SetTaskAgentAssignmentsInTx(persistence.WithServerMaintenance(t.Context()), storeTx(exec), task.ID, ids)
 		})
 	}
 	if err := setAssignments([]string{agent1.ID, agent2.ID}); err != nil {
 		t.Fatalf("SetTaskAgentAssignmentsInTx: %v", err)
 	}
 
-	assignments, err := repo.GetTaskAgentAssignments(context.Background(), task.ID)
+	assignments, err := repo.GetTaskAgentAssignments(persistence.WithServerMaintenance(context.Background()), task.ID)
 	if err != nil {
 		t.Fatalf("GetTaskAgentAssignments: %v", err)
 	}
@@ -349,7 +349,7 @@ func TestWebhookRepo_TaskAgentAssignments(t *testing.T) {
 	}
 	assertAssignments := func(t *testing.T, wantIDs ...string) {
 		t.Helper()
-		got, err := repo.GetTaskAgentAssignments(context.Background(), task.ID)
+		got, err := repo.GetTaskAgentAssignments(persistence.WithServerMaintenance(context.Background()), task.ID)
 		if err != nil {
 			t.Fatalf("GetTaskAgentAssignments: %v", err)
 		}

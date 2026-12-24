@@ -38,7 +38,7 @@ func TestAlertRepo_Create(t *testing.T) {
 		Message:   "Something went wrong",
 	}
 
-	err := alertRepo.Create(context.Background(), a)
+	err := alertRepo.Create(persistence.WithServerMaintenance(context.Background()), a)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -65,12 +65,12 @@ func TestAlertRepo_CountUnread(t *testing.T) {
 			Severity:  models.SeverityError,
 			Title:     "Task failed",
 		}
-		if err := alertRepo.Create(context.Background(), a); err != nil {
+		if err := alertRepo.Create(persistence.WithServerMaintenance(context.Background()), a); err != nil {
 			t.Fatalf("creating alert: %v", err)
 		}
 	}
 
-	count, err := alertRepo.CountUnread(context.Background(), project.ID)
+	count, err := alertRepo.CountUnread(persistence.WithServerMaintenance(context.Background()), project.ID)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -92,15 +92,15 @@ func TestAlertRepo_MarkRead(t *testing.T) {
 		Severity:  models.SeverityError,
 		Title:     "Task failed",
 	}
-	if err := alertRepo.Create(context.Background(), a); err != nil {
+	if err := alertRepo.Create(persistence.WithServerMaintenance(context.Background()), a); err != nil {
 		t.Fatalf("creating alert: %v", err)
 	}
 
-	if err := alertRepo.MarkRead(context.Background(), project.ID, a.ID); err != nil {
+	if err := alertRepo.MarkRead(persistence.WithServerMaintenance(context.Background()), project.ID, a.ID); err != nil {
 		t.Fatalf("marking read: %v", err)
 	}
 
-	count, err := alertRepo.CountUnread(context.Background(), project.ID)
+	count, err := alertRepo.CountUnread(persistence.WithServerMaintenance(context.Background()), project.ID)
 	if err != nil {
 		t.Fatalf("counting unread: %v", err)
 	}
@@ -123,16 +123,16 @@ func TestAlertRepo_MarkAllRead(t *testing.T) {
 			Severity:  models.SeverityError,
 			Title:     "Task failed",
 		}
-		if err := alertRepo.Create(context.Background(), a); err != nil {
+		if err := alertRepo.Create(persistence.WithServerMaintenance(context.Background()), a); err != nil {
 			t.Fatalf("creating alert: %v", err)
 		}
 	}
 
-	if err := alertRepo.MarkAllRead(context.Background(), project.ID); err != nil {
+	if err := alertRepo.MarkAllRead(persistence.WithServerMaintenance(context.Background()), project.ID); err != nil {
 		t.Fatalf("marking all read: %v", err)
 	}
 
-	count, err := alertRepo.CountUnread(context.Background(), project.ID)
+	count, err := alertRepo.CountUnread(persistence.WithServerMaintenance(context.Background()), project.ID)
 	if err != nil {
 		t.Fatalf("counting unread: %v", err)
 	}
@@ -154,15 +154,15 @@ func TestAlertRepo_Delete(t *testing.T) {
 		Severity:  models.SeverityError,
 		Title:     "Task failed",
 	}
-	if err := alertRepo.Create(context.Background(), a); err != nil {
+	if err := alertRepo.Create(persistence.WithServerMaintenance(context.Background()), a); err != nil {
 		t.Fatalf("creating alert: %v", err)
 	}
 
-	if err := alertRepo.Delete(context.Background(), project.ID, a.ID); err != nil {
+	if err := alertRepo.Delete(persistence.WithServerMaintenance(context.Background()), project.ID, a.ID); err != nil {
 		t.Fatalf("deleting alert: %v", err)
 	}
 
-	alerts, err := alertRepo.ListByProject(context.Background(), project.ID, 50)
+	alerts, err := alertRepo.ListByProject(persistence.WithServerMaintenance(context.Background()), project.ID, 50)
 	if err != nil {
 		t.Fatalf("listing alerts: %v", err)
 	}
@@ -177,11 +177,11 @@ func TestAlertRepo_ProjectIsolationAndActionableLifecycle(t *testing.T) {
 	projectRepo := NewProjectRepo(db)
 	project1 := createTestProject(t, projectRepo)
 	project2 := &models.Project{Name: "Other Project"}
-	if err := projectRepo.Create(context.Background(), project2); err != nil {
+	if err := projectRepo.Create(persistence.WithServerMaintenance(context.Background()), project2); err != nil {
 		t.Fatal(err)
 	}
 
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	a := &models.Alert{
 		ProjectID:       project1.ID,
 		Scope:           models.AlertScopeProject,
@@ -279,7 +279,7 @@ func TestAlertRepo_ProjectIsolationAndActionableLifecycle(t *testing.T) {
 
 func createApprovedClaimedAlertForTest(t *testing.T, repo *AlertRepo, projectID, claimant, title string) *models.Alert {
 	t.Helper()
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	alert := &models.Alert{
 		ProjectID:       projectID,
 		Title:           title,
@@ -311,7 +311,7 @@ func TestAlertRepo_ExpiredClaimCannotMutateUnlinkedAlert(t *testing.T) {
 			db := testutil.NewTestDB(t)
 			repo := NewAlertRepo(db)
 			project := createTestProject(t, NewProjectRepo(db))
-			ctx := context.Background()
+			ctx := persistence.WithServerMaintenance(context.Background())
 			const claimant = "stale-worker"
 			alert := createApprovedClaimedAlertForTest(t, repo, project.ID, claimant, "Expired claim "+action)
 			staleTask := &models.Task{
@@ -362,7 +362,7 @@ func TestAlertRepo_ReclaimedAlertRejectsFormerClaimant(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewAlertRepo(db)
 	project := createTestProject(t, NewProjectRepo(db))
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	alert := createApprovedClaimedAlertForTest(t, repo, project.ID, "worker-a", "Reclaimed alert")
 	staleTask := &models.Task{
 		ProjectID: project.ID, Title: "Task for new claimant", Category: models.CategoryBacklog,
@@ -410,7 +410,7 @@ func TestAlertRepo_CompletedProcessingRequiresImplementationTaskHistory(t *testi
 	db := testutil.NewTestDB(t)
 	repo := NewAlertRepo(db)
 	project := createTestProject(t, NewProjectRepo(db))
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	alert := &models.Alert{
 		ProjectID:       project.ID,
 		Title:           "Completion requires implementation",
@@ -449,7 +449,7 @@ func TestAlertRepo_ImplementationTaskLinkedFilterSurvivesTaskDeletion(t *testing
 	db := testutil.NewTestDB(t)
 	repo := NewAlertRepo(db)
 	project := createTestProject(t, NewProjectRepo(db))
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	alert := &models.Alert{
 		ProjectID:       project.ID,
@@ -513,7 +513,7 @@ func TestAlertRepo_ClaimCreatesImplementationTaskIdempotently(t *testing.T) {
 	repo := NewAlertRepo(db)
 	projectRepo := NewProjectRepo(db)
 	project := createTestProject(t, projectRepo)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	a := &models.Alert{
 		ProjectID:       project.ID,
@@ -570,7 +570,7 @@ func TestAlertRepo_CompetingImplementationTaskCreationCreatesAtMostOneTask(t *te
 	repo := NewAlertRepo(db)
 	projectRepo := NewProjectRepo(db)
 	project := createTestProject(t, projectRepo)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	alert := &models.Alert{ProjectID: project.ID, Scope: models.AlertScopeProject, Type: "suggestion", Severity: models.SeverityInfo,
 		Title: "Concurrent implementation", DecisionState: models.AlertDecisionPending, ProcessingState: models.AlertProcessingUnclaimed}
 	if _, err := repo.CreateIdempotent(ctx, alert); err != nil {
@@ -635,7 +635,7 @@ func TestAlertRepo_DeleteAll(t *testing.T) {
 
 	project1 := createTestProject(t, projectRepo)
 	project2 := &models.Project{Name: "Project 2"}
-	if err := projectRepo.Create(context.Background(), project2); err != nil {
+	if err := projectRepo.Create(persistence.WithServerMaintenance(context.Background()), project2); err != nil {
 		t.Fatalf("creating project2: %v", err)
 	}
 
@@ -647,7 +647,7 @@ func TestAlertRepo_DeleteAll(t *testing.T) {
 			Severity:  models.SeverityError,
 			Title:     "Task failed",
 		}
-		if err := alertRepo.Create(context.Background(), a); err != nil {
+		if err := alertRepo.Create(persistence.WithServerMaintenance(context.Background()), a); err != nil {
 			t.Fatalf("creating alert for project1: %v", err)
 		}
 	}
@@ -660,18 +660,18 @@ func TestAlertRepo_DeleteAll(t *testing.T) {
 			Severity:  models.SeverityError,
 			Title:     "Task failed",
 		}
-		if err := alertRepo.Create(context.Background(), a); err != nil {
+		if err := alertRepo.Create(persistence.WithServerMaintenance(context.Background()), a); err != nil {
 			t.Fatalf("creating alert for project2: %v", err)
 		}
 	}
 
 	// Delete all alerts for project1
-	if err := alertRepo.DeleteAll(context.Background(), project1.ID); err != nil {
+	if err := alertRepo.DeleteAll(persistence.WithServerMaintenance(context.Background()), project1.ID); err != nil {
 		t.Fatalf("deleting all alerts: %v", err)
 	}
 
 	// Verify project1 has no alerts
-	alerts1, err := alertRepo.ListByProject(context.Background(), project1.ID, 50)
+	alerts1, err := alertRepo.ListByProject(persistence.WithServerMaintenance(context.Background()), project1.ID, 50)
 	if err != nil {
 		t.Fatalf("listing project1 alerts: %v", err)
 	}
@@ -680,7 +680,7 @@ func TestAlertRepo_DeleteAll(t *testing.T) {
 	}
 
 	// Verify project2 still has its alerts
-	alerts2, err := alertRepo.ListByProject(context.Background(), project2.ID, 50)
+	alerts2, err := alertRepo.ListByProject(persistence.WithServerMaintenance(context.Background()), project2.ID, 50)
 	if err != nil {
 		t.Fatalf("listing project2 alerts: %v", err)
 	}
@@ -781,7 +781,7 @@ func createAutomationBackedActionableAlert(t *testing.T, repo *AlertRepo, fixtur
 			NodeID:       fixture.producerNodeID,
 		}}},
 	}
-	created, err := repo.CreateIdempotent(context.Background(), a)
+	created, err := repo.CreateIdempotent(persistence.WithServerMaintenance(context.Background()), a)
 	if err != nil {
 		t.Fatalf("creating automation-backed alert: %v", err)
 	}
@@ -828,7 +828,7 @@ func TestAlertRepo_AutomationInvalidationsAfterCommittedLifecycleMutations(t *te
 		t.Fatalf("subscribing to automation events: %v", err)
 	}
 	defer fixture.broadcaster.Unsubscribe(sub)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	alert := createAutomationBackedActionableAlert(t, repo, fixture, project.ID, "lifecycle-invalidation")
 	expectAutomationInvalidation(t, sub, events.AutomationWorkItemUpdated, fixture, project.ID)
@@ -878,7 +878,7 @@ func TestAlertRepo_CreateImplementationTaskPublishesResourceLinkedForNewAndExist
 		t.Fatalf("subscribing to automation events: %v", err)
 	}
 	defer fixture.broadcaster.Unsubscribe(sub)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	alert := createAutomationBackedActionableAlert(t, repo, fixture, project.ID, "create-implementation-invalidation")
 	expectAutomationInvalidation(t, sub, events.AutomationWorkItemUpdated, fixture, project.ID)
@@ -927,7 +927,7 @@ func TestAlertRepoListFilteredSummariesOmitFullDetailColumnsAndGetHydrates(t *te
 	db := testutil.NewTestDB(t)
 	repo := NewAlertRepo(db)
 	project := createTestProject(t, NewProjectRepo(db))
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	task := &models.Task{ProjectID: project.ID, Title: "Summary source task", Prompt: "run", Category: models.CategoryBacklog, Status: models.StatusPending, Priority: 2}
 	if err := NewTaskRepo(db, nil).Create(ctx, task); err != nil {
 		t.Fatalf("creating source task: %v", err)
@@ -1038,7 +1038,7 @@ func TestAlertRepo_ListFilteredSummariesAutomationOwnedPathPreservesFiltersAndPa
 		Limit:                    2,
 	}
 	repo := NewAlertRepo(db)
-	firstPage, err := repo.ListFilteredSummaries(context.Background(), project.ID, filter)
+	firstPage, err := repo.ListFilteredSummaries(persistence.WithServerMaintenance(context.Background()), project.ID, filter)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1046,7 +1046,7 @@ func TestAlertRepo_ListFilteredSummariesAutomationOwnedPathPreservesFiltersAndPa
 		t.Fatalf("first page IDs = %v, want target-new,target-mid", got)
 	}
 	filter.Offset = 2
-	secondPage, err := repo.ListFilteredSummaries(context.Background(), project.ID, filter)
+	secondPage, err := repo.ListFilteredSummaries(persistence.WithServerMaintenance(context.Background()), project.ID, filter)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1076,7 +1076,7 @@ func TestAlertRepo_ListFilteredSummariesAutomationOwnedPathDeduplicatesBindingsA
 	}
 
 	repo := NewAlertRepo(db)
-	results, err := repo.ListFilteredSummaries(context.Background(), project.ID, models.AlertListFilter{
+	results, err := repo.ListFilteredSummaries(persistence.WithServerMaintenance(context.Background()), project.ID, models.AlertListFilter{
 		DecisionState:           models.AlertDecisionApproved,
 		ProcessingState:         models.AlertProcessingUnclaimed,
 		AutomationInboxBindings: []models.AutomationBinding{{AutomationID: automationID}, {AutomationID: automationID}, {AutomationID: secondAutomationID}},
@@ -1154,7 +1154,7 @@ func alertSummaryIDs(alerts []models.AlertSummary) []string {
 
 func TestAlertRepo_GetByIdempotencyKeyScopesToProject(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	projectRepo := NewProjectRepo(db)
 	alertRepo := NewAlertRepo(db)
 	projectA := createTestProject(t, projectRepo)

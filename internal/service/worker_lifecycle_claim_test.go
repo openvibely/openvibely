@@ -33,7 +33,7 @@ import (
 //     published before the lifecycle hook fired.
 func TestWorkerService_TaskAdmissionQueuesFollowupAfterPersistedClaim(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	llmConfigRepo := env.LLMConfigs
@@ -135,7 +135,7 @@ func TestWorkerService_TaskAdmissionQueuesFollowupAfterPersistedClaim(t *testing
 
 func TestWorkerService_TaskAdmissionRunsFirstTurnWhenFollowupArrivesBeforeClaim(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	llmConfigRepo := env.LLMConfigs

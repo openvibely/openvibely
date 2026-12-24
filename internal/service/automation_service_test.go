@@ -34,7 +34,7 @@ func (r automationEnterpriseRepoResolver) GlobalAPIEndpoint(context.Context) str
 
 func TestAutomationGraphServiceResolveAutomationCardPreservesChatTargetContract(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo := env.Projects
 	project := automationTestProject(t, projectRepo, "Automation card resolution")
 	foreign := automationTestProject(t, projectRepo, "Foreign Automation card resolution")
@@ -170,7 +170,7 @@ func TestAutomationRegistrationExplicitIdentityAndIsolation(t *testing.T) {
 	automationRepo := env.Automations
 	service := NewAutomationRegistrationService(automationRepo, NewAutomationAdapterRegistry())
 	graph := NewAutomationGraphService(automationRepo)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	project := automationTestProject(t, projectRepo, "Automations")
 	other := automationTestProject(t, projectRepo, "Other")
@@ -425,7 +425,7 @@ func TestAutomationPortfolioListUsesCompactPublishedCardProjection(t *testing.T)
 func testAutomationPortfolioProjection(t *testing.T, opts ...teststores.Option) {
 	db := teststores.New(t, opts...)
 	counter := db.IO
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := automationTestProject(t, db.Projects, "Compact Automation portfolio")
 	other := automationTestProject(t, db.Projects, "Other Compact Automation portfolio")
 	taskRepo := db.Tasks
@@ -511,7 +511,7 @@ func testAutomationPortfolioProjection(t *testing.T, opts ...teststores.Option) 
 
 func TestAutomationPortfolioListsEverySavedAutomationBeyondOneHundred(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := automationTestProject(t, env.Projects, "Large Automation portfolio")
 	other := automationTestProject(t, env.Projects, "Other Automation portfolio")
 
@@ -981,7 +981,7 @@ func TestAutomationBootstrapRuntimeToolIsSelectedSkillScoped(t *testing.T) {
 
 func TestAutomationGraphServiceHistoryAndResourceWrappers(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := automationTestProject(t, env.Projects, "Automation graph wrappers")
 	task, schedule := automationTestTaskAndSchedule(t, env.Tasks, env.Schedules, project.ID, "Automation wrapper task")
 	automationRepo := env.Automations
@@ -1042,7 +1042,7 @@ func TestAutomationGraphServiceHistoryAndResourceWrappers(t *testing.T) {
 
 func TestAutomationAgentReferenceValidationMatchesCapabilityAndFallback(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo := env.Projects
 	project := automationTestProject(t, projectRepo, "Agent validation parity")
 	agentRepo := env.Agents
@@ -1079,7 +1079,7 @@ func TestAutomationAgentReferenceValidationMatchesCapabilityAndFallback(t *testi
 func TestAutomationSaveValidatorAgentIssuesBatchesSelectableAgentReferences(t *testing.T) {
 	db := teststores.New(t, teststores.WithIOCounting())
 	counter := db.IO
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := automationTestProject(t, db.Projects, "Batched Agent Validation")
 	agentRepo := db.Agents
 	teststores.ClearAgents(t, db.Agents)
@@ -1163,7 +1163,7 @@ func TestAutomationSaveValidatorAgentIssuesBatchesSelectableAgentReferences(t *t
 func TestAutomationSaveValidatorAgentIssuesPreservesReferenceAvailabilitySemantics(t *testing.T) {
 	db := teststores.New(t, teststores.WithIOCounting())
 	counter := db.IO
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo := db.Projects
 	project := automationTestProject(t, projectRepo, "Agent Validation Project")
 	otherProject := automationTestProject(t, projectRepo, "Other Agent Validation Project")
@@ -1278,7 +1278,7 @@ func TestAutomationSaveValidatorAgentIssuesPreservesReferenceAvailabilitySemanti
 func TestAutomationCompilerPreviewAndSaveUseBatchedAgentValidation(t *testing.T) {
 	db := teststores.New(t, teststores.WithIOCounting())
 	counter := db.IO
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo := db.Projects
 	project := automationTestProject(t, projectRepo, "Compiler Agent Validation")
 	agentRepo := db.Agents
@@ -1351,7 +1351,7 @@ func TestAutomationCompilerPreviewAndSaveUseBatchedAgentValidation(t *testing.T)
 func TestAutomationCompilerSaveBatchesAgentResolution(t *testing.T) {
 	db := teststores.New(t, teststores.WithIOCounting())
 	counter := db.IO
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := automationTestProject(t, db.Projects, "Compiler Agent Save")
 	agentRepo := db.Agents
 	teststores.ClearAgents(t, db.Agents)
@@ -1438,7 +1438,7 @@ func TestAutomationCompilerSaveBatchesAgentResolution(t *testing.T) {
 func TestAutomationCompilerSavePreservesAgentReferenceSemanticsAndRollback(t *testing.T) {
 	db := teststores.New(t, teststores.WithIOCounting())
 	counter := db.IO
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo := db.Projects
 	project := automationTestProject(t, projectRepo, "Compiler Agent Semantics")
 	otherProject := automationTestProject(t, projectRepo, "Compiler Agent Foreign Project")
@@ -1584,7 +1584,7 @@ func newAutomationSavePerformanceFixture(tb testing.TB) *automationSavePerforman
 	tb.Helper()
 	db := teststores.New(tb, teststores.WithIOCounting())
 	counter := db.IO
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo := db.Projects
 	project := models.Project{Name: "Automation Agent Save performance"}
 	if err := projectRepo.Create(ctx, &project); err != nil {
@@ -1879,7 +1879,7 @@ func newAutomationLiveYAMLBenchmarkFixture(tb testing.TB, nodeCounts []int) *aut
 	tb.Helper()
 	db := teststores.New(tb, teststores.WithIOCounting())
 	counter := db.IO
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo := db.Projects
 	project := models.Project{Name: "Automation Live YAML benchmark"}
 	if err := projectRepo.Create(ctx, &project); err != nil {

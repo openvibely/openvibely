@@ -120,7 +120,7 @@ func TestConditionalAndBulkCredentialsCannotBypassAuthorization(t *testing.T) {
 
 func TestBulkChannelRemovalRechecksWebhookMaintainer(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	settings := NewSettingsRepo(db)
 	webhooks := NewWebhookRepo(db)
 	endpoint := &models.WebhookEndpoint{ProjectID: "default", Name: "preserved", Enabled: true}

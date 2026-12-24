@@ -81,7 +81,7 @@ func TestTelegramMappedSenderUsesCurrentProjectPermissions(t *testing.T) {
 	handlers := s.telegramActionHandlers("default", 123, 123, nil)
 	_, err = handlers["update_project_settings"](sender, json.RawMessage(`{}`))
 	require.Error(t, err, "editor cannot perform maintainer actions")
-	policy, err := env.ProjectAccess.Get(ctx, "default")
+	policy, err := env.ProjectAccess.Get(owner, "default")
 	require.NoError(t, err)
 	require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, policy.ProjectID, member, "viewer"))
 	_, err = s.senderProjectContext(sender, 123, "default", authz.Edit)

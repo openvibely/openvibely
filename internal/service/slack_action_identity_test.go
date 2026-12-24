@@ -41,7 +41,7 @@ func TestSlackRuntimeRechecksSenderBinding(t *testing.T) {
 	}
 	_, err = handlers["get_current_project"](caller, nil)
 	require.NoError(t, err)
-	policy, err := env.ProjectAccess.Get(ctx, "default")
+	policy, err := env.ProjectAccess.Get(owner, "default")
 	require.NoError(t, err)
 	require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, policy.ProjectID, user.UserID, "viewer"))
 	_, err = handlers["get_current_project"](caller, nil)

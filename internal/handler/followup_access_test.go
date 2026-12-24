@@ -14,6 +14,7 @@ import (
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/pageintegration"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/internal/testutil"
@@ -44,7 +45,7 @@ func TestFollowupRevocationDeniesNextStartOnly(t *testing.T) {
 	defer waitCancel()
 	running, runCancel := context.WithCancel(parent)
 	defer runCancel()
-	policy, err := tc.stores.ProjectAccess.Get(ctx, "default")
+	policy, err := tc.stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), "default")
 	require.NoError(t, err)
 	require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, policy.ProjectID, user.UserID, "viewer"))
 	for _, child := range []context.Context{waiting, running} {

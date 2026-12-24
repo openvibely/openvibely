@@ -37,7 +37,7 @@ func TestProjectAccessWebSocketRevokesOnlyDeniedSubscription(t *testing.T) {
 	require.NoError(t, err)
 	project := &models.Project{Name: "Restricted live fixture"}
 	require.NoError(t, tc.stores.Projects.Create(ctx, project))
-	policy, err := tc.stores.ProjectAccess.Get(ctx, project.ID)
+	policy, err := tc.stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), project.ID)
 	require.NoError(t, err)
 	policy.Visibility = "private"
 	require.NoError(t, tc.stores.ProjectAccess.Update(ctx, models.BootstrapUserID, *policy))
@@ -107,7 +107,7 @@ func TestProjectAccessChangeEndsOnlyThatUsersSubscriptions(t *testing.T) {
 	ownerCtx := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
 	project := &models.Project{Name: "Shared live fixture"}
 	require.NoError(t, tc.stores.Projects.Create(ctx, project))
-	policy, err := tc.stores.ProjectAccess.Get(ctx, project.ID)
+	policy, err := tc.stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), project.ID)
 	require.NoError(t, err)
 	policy.Visibility = "private"
 	require.NoError(t, tc.stores.ProjectAccess.Update(ctx, models.BootstrapUserID, *policy))
@@ -276,7 +276,7 @@ func TestPromptRequestCannotExpandLiveVisibility(t *testing.T) {
 	defer cancel()
 	project := &models.Project{Name: "Private prompt scope"}
 	require.NoError(t, tc.stores.Projects.Create(ctx, project))
-	policy, err := tc.stores.ProjectAccess.Get(ctx, project.ID)
+	policy, err := tc.stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), project.ID)
 	require.NoError(t, err)
 	policy.Visibility = "private"
 	require.NoError(t, tc.stores.ProjectAccess.Update(ctx, models.BootstrapUserID, *policy))

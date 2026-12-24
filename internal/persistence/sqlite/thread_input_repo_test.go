@@ -18,7 +18,7 @@ import (
 
 func TestThreadInputRepo_QueuedFIFOAndApply(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -62,7 +62,7 @@ func TestThreadInputRepo_QueuedFIFOAndApply(t *testing.T) {
 
 func TestThreadInputRepo_BindPreExecutionQueuedTaskInputsOnlyBindsUnguardedPendingRows(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -107,7 +107,7 @@ func TestThreadInputRepo_BindPreExecutionQueuedTaskInputsOnlyBindsUnguardedPendi
 
 func TestThreadInputRepo_ClaimQueuedValidatesPendingSurface(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -145,7 +145,7 @@ func TestThreadInputRepo_ClaimQueuedValidatesPendingSurface(t *testing.T) {
 
 func TestThreadInputRepo_ListRecoverableQueuedTaskIDsFindsPendingInputsBehindTerminalExecutions(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -183,7 +183,7 @@ func TestThreadInputRepo_ListRecoverableQueuedTaskIDsFindsPendingInputsBehindTer
 
 func TestThreadInputRepo_ListRecoverableQueuedChatProjectIDs_KeysetPagesAndGuards(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	agent := createThreadInputLLMConfig(t, ctx, db)
 
@@ -261,7 +261,7 @@ func TestThreadInputRepo_ListRecoverableQueuedChatProjectIDsAfterQueryPlan(t *te
 
 func TestThreadInputRepo_ClaimQueuedForTaskExecutionRequiresNoActiveExecution(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -294,7 +294,7 @@ func TestThreadInputRepo_ClaimQueuedForTaskExecutionRequiresNoActiveExecution(t 
 
 func TestThreadInputRepo_ClaimQueuedForTaskExecutionRejectsStaleModel(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -325,7 +325,7 @@ func TestThreadInputRepo_ClaimQueuedForTaskExecutionRejectsStaleModel(t *testing
 
 func TestThreadInputRepo_ClaimQueuedForTaskExecutionRetargetsRemainingQueuedGuards(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -382,7 +382,7 @@ func TestThreadInputRepo_ClaimQueuedForTaskExecutionRetargetsRemainingQueuedGuar
 
 func TestThreadInputRepo_ClaimQueuedForChatExecutionRetargetsRemainingQueuedGuards(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	agent := createThreadInputLLMConfig(t, ctx, db)
@@ -424,7 +424,7 @@ func TestThreadInputRepo_ClaimQueuedForChatExecutionRetargetsRemainingQueuedGuar
 
 func TestThreadInputRepo_ClaimQueuedChatPersistsSlackContextWithClaim(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	agent := createThreadInputLLMConfig(t, ctx, db)
@@ -475,7 +475,7 @@ func TestThreadInputRepo_ClaimQueuedChatPersistsSlackContextWithClaim(t *testing
 
 func TestThreadInputRepo_ClaimQueuedChatPersistsEmailContextWithClaim(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	agent := createThreadInputLLMConfig(t, ctx, db)
@@ -528,7 +528,7 @@ func TestThreadInputRepo_ClaimQueuedChatPersistsEmailContextWithClaim(t *testing
 
 func TestThreadInputRepo_ClaimQueuedChatPersistsDiscordContextWithClaim(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	agent := createThreadInputLLMConfig(t, ctx, db)
@@ -579,7 +579,7 @@ func TestThreadInputRepo_ClaimQueuedChatPersistsDiscordContextWithClaim(t *testi
 
 func TestThreadInputRepo_CancelPendingReportsStaleInputs(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -606,7 +606,7 @@ func TestThreadInputRepo_CancelPendingReportsStaleInputs(t *testing.T) {
 
 func TestThreadInputRepo_CancelPendingAllowsUnpreparedSteeringAndPreservesPreparedSteering(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -705,7 +705,7 @@ func TestThreadInputRepo_CancelPendingAllowsUnpreparedSteeringAndPreservesPrepar
 
 func TestThreadInputRepo_CreateSteeringNotifiesActiveExecutionSubscriber(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -740,7 +740,7 @@ func TestThreadInputRepo_CreateSteeringNotifiesActiveExecutionSubscriber(t *test
 
 func TestThreadInputRepo_SubscribeSteeringWakeupsSeedsExistingPendingInput(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -765,7 +765,7 @@ func TestThreadInputRepo_SubscribeSteeringWakeupsSeedsExistingPendingInput(t *te
 
 func TestThreadInputRepo_ProviderOwnedSteeringIsNeverLocallyClaimed(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -798,7 +798,7 @@ func TestThreadInputRepo_ProviderOwnedSteeringIsNeverLocallyClaimed(t *testing.T
 
 func TestThreadInputRepo_ConvertQueuedToSteeringRequiresActiveExecution(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -877,7 +877,7 @@ func TestThreadInputRepo_ConvertQueuedToSteeringRequiresActiveExecution(t *testi
 
 func TestThreadInputRepo_ConvertQueuedToSteeringRejectsExecutionThatIsNoLongerActive(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -911,7 +911,7 @@ func TestThreadInputRepo_ConvertQueuedToSteeringRejectsExecutionThatIsNoLongerAc
 
 func TestThreadInputRepo_RequeuePendingSteeringSkipsAlreadyAppliedRows(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -957,7 +957,7 @@ func TestThreadInputRepo_RequeuePendingSteeringSkipsAlreadyAppliedRows(t *testin
 
 func TestThreadInputRepo_RestorePreparedSteeringMakesInputClaimableAgain(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -999,7 +999,7 @@ func TestThreadInputRepo_RestorePreparedSteeringMakesInputClaimableAgain(t *test
 
 func TestThreadInputRepo_RequeuePendingSteeringForExecutionRecoversUnpreparedRows(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -1031,7 +1031,7 @@ func TestThreadInputRepo_RequeuePendingSteeringForExecutionRecoversUnpreparedRow
 
 func TestThreadInputRepo_ProviderOwnedSteeringIsNotAutomaticallyRequeued(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -1078,7 +1078,7 @@ func TestThreadInputRepo_ProviderOwnedSteeringIsNotAutomaticallyRequeued(t *test
 
 func TestThreadInputRepo_ConfirmedProviderSteeringIsAppliedAtomically(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -1107,7 +1107,7 @@ func TestThreadInputRepo_ConfirmedProviderSteeringIsAppliedAtomically(t *testing
 
 func TestThreadInputRepo_ConvertQueuedToSteeringFailsAfterTurnCompletes(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -1138,7 +1138,7 @@ func TestThreadInputRepo_ConvertQueuedToSteeringFailsAfterTurnCompletes(t *testi
 
 func TestThreadInputRepo_CreateSteeringForActiveExecutionFailsAfterTurnCompletes(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -1167,7 +1167,7 @@ func TestThreadInputRepo_CreateSteeringForActiveExecutionFailsAfterTurnCompletes
 
 func TestExecutionRepo_FindActiveTaskExecutionTreatsQueuedTaskAsActive(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
 	taskRepo := NewTaskRepo(db, nil)
@@ -1199,7 +1199,7 @@ func TestExecutionRepo_FindActiveTaskExecutionTreatsQueuedTaskAsActive(t *testin
 
 func TestExecutionRepo_FindActiveTaskThreadExecutionIncludesScheduledTask(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := createThreadInputProject(t, ctx, db)
 	taskRepo := NewTaskRepo(db, nil)
 	agent := createThreadInputLLMConfig(t, ctx, db)
@@ -1241,7 +1241,7 @@ func TestExecutionRepo_FindActiveTaskThreadExecutionIncludesScheduledTask(t *tes
 
 func TestExecutionRepo_RecoverPreRestartRunningTaskExecutionsTerminalizesDirectFollowupWithoutSuccessor(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
 	agent := createThreadInputLLMConfig(t, ctx, db)
@@ -1279,7 +1279,7 @@ func TestExecutionRepo_RecoverPreRestartRunningTaskExecutionsTerminalizesDirectF
 
 func TestExecutionRepo_RecoverPreRestartRunningTaskExecutionsTerminalizesQueuedFollowupAndPreservesFIFO(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
 	agent := createThreadInputLLMConfig(t, ctx, db)
@@ -1314,7 +1314,7 @@ func TestExecutionRepo_RecoverPreRestartRunningTaskExecutionsTerminalizesQueuedF
 
 func TestExecutionRepo_RecoverStaleRunningTaskExecutionsRepairsPendingTaskCrashLeftover(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
 	taskRepo := NewTaskRepo(db, nil)
@@ -1385,7 +1385,7 @@ func TestExecutionRepo_RecoverStaleRunningTaskExecutionsRepairsPendingTaskCrashL
 // an inconsistent "failed execution but task still running" state.
 func TestExecutionRepo_RecoverStaleRunningTaskExecutionsPreservesRunningScheduledTask(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := createThreadInputProject(t, ctx, db)
 	taskRepo := NewTaskRepo(db, nil)
 	task := &models.Task{ProjectID: project.ID, Title: "System: Memory Consolidation", Category: models.CategoryScheduled, Status: models.StatusRunning, Prompt: "test"}
@@ -1417,7 +1417,7 @@ func TestExecutionRepo_RecoverStaleRunningTaskExecutionsPreservesRunningSchedule
 
 func TestExecutionRepo_CreateDirectTaskFollowupReactivatesSwarmChildBeforeRecovery(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := createThreadInputProject(t, ctx, db)
 	taskRepo := NewTaskRepo(db, nil)
 	parent := &models.Task{ProjectID: project.ID, Title: "Swarm parent", Category: models.CategoryCompleted, Status: models.StatusCompleted, Prompt: "parent", SwarmRole: models.SwarmRoleParent, SwarmStatus: "current"}
@@ -1464,7 +1464,7 @@ func TestExecutionRepo_CreateDirectTaskFollowupReactivatesSwarmChildBeforeRecove
 
 func TestExecutionRepo_RecoverStaleRunningTaskExecutionsReproducesDirectFollowupRace(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := createThreadInputProject(t, ctx, db)
 	taskRepo := NewTaskRepo(db, nil)
 	parent := &models.Task{ProjectID: project.ID, Title: "Swarm parent", Category: models.CategoryCompleted, Status: models.StatusCompleted, Prompt: "parent", SwarmRole: models.SwarmRoleParent, SwarmStatus: "current"}
@@ -1500,7 +1500,7 @@ func TestExecutionRepo_RecoverStaleRunningTaskExecutionsReproducesDirectFollowup
 
 func TestExecutionRepo_RecoverStaleRunningTaskExecutionsStillRecoversInactiveSwarmChild(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := createThreadInputProject(t, ctx, db)
 	taskRepo := NewTaskRepo(db, nil)
 	parent := &models.Task{ProjectID: project.ID, Title: "Swarm parent", Category: models.CategoryActive, Status: models.StatusRunning, Prompt: "parent", SwarmRole: models.SwarmRoleParent, SwarmStatus: "running"}
@@ -1536,7 +1536,7 @@ func TestExecutionRepo_RecoverStaleRunningTaskExecutionsStillRecoversInactiveSwa
 
 func TestThreadInputRepo_ListPendingForTask_ExcludesPreparedSteering(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -1609,7 +1609,7 @@ func TestThreadInputRepo_ListPendingForTask_ExcludesPreparedSteering(t *testing.
 // equivalent of the task test above.
 func TestThreadInputRepo_ListPendingForChat_ExcludesPreparedSteering(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	agent := createThreadInputLLMConfig(t, ctx, db)
@@ -1683,7 +1683,7 @@ func TestThreadInputRepo_ListPendingForChat_ExcludesPreparedSteering(t *testing.
 // that a requeued (recovered) steering row is visible again after provider failure.
 func TestThreadInputRepo_ListPendingForTask_PreparedSteeringReappearsAfterRequeue(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
@@ -1745,7 +1745,7 @@ func TestThreadInputRepo_ListPendingForTask_PreparedSteeringReappearsAfterRequeu
 
 func TestExecutionRepo_TaskFollowupAdmissionConcurrentDirectStartsExactlyOnce(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
 	if err := NewTaskRepo(db, nil).UpdateStatus(ctx, task.ID, models.StatusPending); err != nil {
@@ -1817,7 +1817,7 @@ func TestExecutionRepo_TaskFollowupAdmissionConcurrentDirectStartsExactlyOnce(t 
 
 func TestExecutionRepo_TaskFollowupAdmissionConcurrentSubmissionsAreDurable(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
 	agent := createThreadInputLLMConfig(t, ctx, db)
@@ -1871,7 +1871,7 @@ func TestExecutionRepo_TaskFollowupAdmissionConcurrentSubmissionsAreDurable(t *t
 
 func TestExecutionRepo_TaskFollowupAdmissionSerializesClaimAndFIFORecovery(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
 	agent := createThreadInputLLMConfig(t, ctx, db)
@@ -1920,7 +1920,7 @@ func TestExecutionRepo_TaskFollowupAdmissionSerializesClaimAndFIFORecovery(t *te
 
 func TestExecutionRepo_TaskFollowupAdmissionWinsBeforeSchedulerClaim(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
 	taskRepo := NewTaskRepo(db, nil)
@@ -1941,7 +1941,7 @@ func TestExecutionRepo_TaskFollowupAdmissionWinsBeforeSchedulerClaim(t *testing.
 
 func TestThreadInputRepo_QueuedPromotionBlockedByOrdinaryTaskClaim(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
 	agent := createThreadInputLLMConfig(t, ctx, db)
@@ -2018,7 +2018,7 @@ func TestThreadInputEditHoldGuardsAtomicClaims(t *testing.T) {
 	for _, scope := range []models.ThreadInputScope{models.ThreadInputScopeTask, models.ThreadInputScopeChat} {
 		t.Run(string(scope), func(t *testing.T) {
 			db := testutil.NewTestDB(t)
-			ctx := context.Background()
+			ctx := persistence.WithServerMaintenance(context.Background())
 			repo := NewThreadInputRepo(db)
 			project := createThreadInputProject(t, ctx, db)
 			task := createThreadInputTask(t, ctx, db, project.ID)
@@ -2119,7 +2119,7 @@ func TestInstallationAnswerAtomicDelivery(t *testing.T) {
 	for _, label := range []string{"Install dependencies", "Not now"} {
 		t.Run(label, func(t *testing.T) {
 			db := testutil.NewTestDB(t)
-			ctx := context.Background()
+			ctx := persistence.WithServerMaintenance(context.Background())
 			project := createThreadInputProject(t, ctx, db)
 			task := createThreadInputTask(t, ctx, db, project.ID)
 			model := createThreadInputLLMConfig(t, ctx, db)
@@ -2157,7 +2157,7 @@ func TestInstallationAnswerAtomicDelivery(t *testing.T) {
 
 func TestInstallationDirectExecutionClaimIsAtomic(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := createThreadInputProject(t, ctx, db)
 	task := createThreadInputTask(t, ctx, db, project.ID)
 	model := createThreadInputLLMConfig(t, ctx, db)
@@ -2199,7 +2199,7 @@ func TestInstallationDirectExecutionClaimIsAtomic(t *testing.T) {
 func TestInstallationResultSavedAtomicallyWithCompletion(t *testing.T) {
 	for _, label := range []string{"Install dependencies", "Not now"} {
 		t.Run(label, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := persistence.WithServerMaintenance(context.Background())
 			db := testutil.NewTestDB(t)
 			project := createThreadInputProject(t, ctx, db)
 			task := createThreadInputTask(t, ctx, db, project.ID)
@@ -2276,7 +2276,7 @@ func TestInstallationResultSavedAtomicallyWithCompletion(t *testing.T) {
 }
 
 func TestInstallationActiveQuestionsExcludeAnsweredHistory(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	db := testutil.NewTestDB(t)
 	project := createThreadInputProject(t, ctx, db)
 	other := createThreadInputProject(t, ctx, db)
@@ -2329,7 +2329,7 @@ func TestQueuedSteerFallbackClaim(t *testing.T) {
 	for _, newer := range []bool{false, true} {
 		t.Run(fmt.Sprintf("newer=%t", newer), func(t *testing.T) {
 			db := testutil.NewTestDB(t)
-			ctx := t.Context()
+			ctx := persistence.WithServerMaintenance(t.Context())
 			repo := NewThreadInputRepo(db)
 			project := createThreadInputProject(t, ctx, db)
 			task := createThreadInputTask(t, ctx, db, project.ID)
@@ -2368,7 +2368,7 @@ func TestQueuedSteerFallbackClaim(t *testing.T) {
 
 func TestQueuedSteerChatFallbackBlocksConcurrentAutomaticPromotion(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	repo := NewThreadInputRepo(db)
 	project := createThreadInputProject(t, ctx, db)
 	agent := createThreadInputLLMConfig(t, ctx, db)
@@ -2398,7 +2398,7 @@ func TestThreadInputRepo_ChatPromotionPreservesEmailSessions(t *testing.T) {
 	const session = "email:alice@example.com:<first@example.com>"
 	for _, promotedSession := range []string{"", session} {
 		t.Run(fmt.Sprintf("email=%t", promotedSession != ""), func(t *testing.T) {
-			ctx := t.Context()
+			ctx := persistence.WithServerMaintenance(t.Context())
 			db := testutil.NewTestDB(t)
 			repo := NewThreadInputRepo(db)
 			project := createThreadInputProject(t, ctx, db)

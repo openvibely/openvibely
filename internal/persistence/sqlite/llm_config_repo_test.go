@@ -51,7 +51,7 @@ func seedLargeCustomProviderModelConfigs(tb testing.TB, ctx context.Context, rep
 func TestLLMConfigRepoRejectsBlankRunnableModelSlug(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	tests := []struct {
 		name     string
 		provider models.LLMProvider
@@ -102,7 +102,7 @@ func TestLLMConfigRepoRejectsBlankRunnableModelSlug(t *testing.T) {
 func TestLLMConfigRepo_OAuthProviderPresenceUsesCompactAggregate(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	if _, err := db.ExecContext(ctx, `DELETE FROM agent_configs`); err != nil {
 		t.Fatalf("clear model configs: %v", err)
 	}
@@ -305,7 +305,7 @@ func startupOAuthFixtureModel(provider models.LLMProvider) string {
 func TestLLMConfigRepo_HasAny(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	if _, err := db.Exec(`DELETE FROM agent_configs`); err != nil {
 		t.Fatalf("clear model configs: %v", err)
@@ -402,7 +402,7 @@ func TestLLMConfigRepo_RuntimeSummariesWorkOnLargeFixture(t *testing.T) {
 	}
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	if _, err := db.Exec(`DELETE FROM agent_configs`); err != nil {
 		t.Fatalf("clear model configs: %v", err)
 	}
@@ -492,7 +492,7 @@ func BenchmarkLLMConfigRepoRuntimeSummariesLargeCustomProviders(b *testing.B) {
 func TestLLMConfigRepo_ListWorkerCapacitiesUsesBoundedProjection(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	if _, err := db.ExecContext(ctx, `DELETE FROM agent_configs`); err != nil {
 		t.Fatalf("clear model configs: %v", err)
 	}
@@ -815,7 +815,7 @@ func BenchmarkTaskBoardRefreshModelProjection(b *testing.B) {
 func TestLLMConfigRepo_ListBadgeOptionsUsesBoundedProjection(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	largeBody := strings.Repeat("x", 1024*1024)
 	alpha := &models.LLMConfig{
@@ -988,7 +988,7 @@ func TestLLMConfigRepo_ListRuntimeSummariesUsesBoundedProjection(t *testing.T) {
 func TestLLMConfigRepo_GetRuntimeSummaryUsesTargetedBoundedLookup(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	if _, err := db.Exec(`DELETE FROM agent_configs`); err != nil {
 		t.Fatalf("clear model configs: %v", err)
 	}
@@ -1067,7 +1067,7 @@ func assertRuntimeSummaryLookupStatement(t *testing.T, statements []string, requ
 func TestLLMConfigRepo_ListPickerOptionsUsesBoundedProjection(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	largeBody := strings.Repeat("x", 1024*1024)
 	alpha := &models.LLMConfig{
@@ -1161,7 +1161,7 @@ func TestLLMConfigRepo_ListPickerOptionsUsesBoundedProjection(t *testing.T) {
 func TestLLMConfigRepo_ListChatSelectionOptionsUsesBoundedProjection(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	largeBody := strings.Repeat("x", 1024*1024)
 	alpha := &models.LLMConfig{
@@ -1254,7 +1254,7 @@ func TestLLMConfigRepo_ListChatSelectionOptionsUsesBoundedProjection(t *testing.
 func TestLLMConfigRepo_ListVisionSelectionOptionsUsesBoundedProjection(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	if _, err := db.Exec(`DELETE FROM agent_configs`); err != nil {
 		t.Fatalf("clear model configs: %v", err)
 	}
@@ -1378,7 +1378,7 @@ func TestLLMConfigRepo_ListVisionSelectionOptionsUsesBoundedProjection(t *testin
 func TestLLMConfigRepo_ListTaskCreationSelectionOptionsUsesBoundedProjection(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	if _, err := db.Exec(`DELETE FROM agent_configs`); err != nil {
 		t.Fatalf("clear model configs: %v", err)
 	}
@@ -1454,7 +1454,7 @@ func TestLLMConfigRepo_TaskCreationSelectionProjectionOnLargeFixture(t *testing.
 	}
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	if _, err := db.Exec(`DELETE FROM agent_configs`); err != nil {
 		t.Fatalf("clear model configs: %v", err)
 	}
@@ -1521,7 +1521,7 @@ func TestLLMConfigRepo_APIChatSelectionProjectionOnLargeFixture(t *testing.T) {
 	}
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	if _, err := db.Exec(`DELETE FROM agent_configs`); err != nil {
 		t.Fatalf("clear model configs: %v", err)
 	}
@@ -1594,7 +1594,7 @@ func TestLLMConfigRepo_VisionSelectionProjectionOnLargeFixture(t *testing.T) {
 	}
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	selectedID := prepareLargeVisionSelectionFixture(t, db, repo, ctx)
 
 	options, err := repo.ListVisionSelectionOptions(ctx)
@@ -1839,7 +1839,7 @@ func BenchmarkProjectDialogModelProjection(b *testing.B) {
 func TestLLMConfigRepo_ListCardsUsesBoundedProjection(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	largeBody := strings.Repeat("x", 1024*1024)
 	aggregator := &models.LLMConfig{Name: "Aggregator", Provider: models.ProviderTest, Model: "agg"}
@@ -1895,7 +1895,7 @@ func TestLLMConfigRepo_ListCardsUsesBoundedProjection(t *testing.T) {
 func TestLLMConfigRepo_ListMixtureDefinitionsUsesBoundedProjection(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	largeBody := strings.Repeat("x", 1024*1024)
 	custom := &models.LLMConfig{
 		Name: "Large Custom", Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodOAuth,
@@ -1931,7 +1931,7 @@ func TestLLMConfigRepo_ListMixtureDefinitionsUsesBoundedProjection(t *testing.T)
 func TestLLMConfigRepoCustomOAuthConnectionAndRefreshLease(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	cfg := &models.LLMConfig{
 		Name: "Custom OAuth", Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodOAuth, Model: "model",
 	}
@@ -1999,7 +1999,7 @@ func TestLLMConfigRepoCustomOAuthConnectionAndRefreshLease(t *testing.T) {
 func TestLLMConfigRepo_MixtureConfigJSONPersists(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	mixtureJSON := `{"enabled":true,"reference_models":[{"agent_config_id":"ref"}],"aggregator":{"agent_config_id":"agg"}}`
 	cfg := &models.LLMConfig{
@@ -2034,7 +2034,7 @@ func TestLLMConfigRepo_MixtureConfigJSONPersists(t *testing.T) {
 func TestLLMConfigRepo_OpenAICompatibleFieldsDoNotBleedAcrossRows(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	openRouter := &models.LLMConfig{
 		Name:                  "OpenRouter",
@@ -2091,7 +2091,7 @@ func TestLLMConfigRepo_OpenAICompatibleFieldsDoNotBleedAcrossRows(t *testing.T) 
 func TestLLMConfigRepo_CreateAndGetByID(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	a := &models.LLMConfig{
 		Name:        "Test Model",
@@ -2130,7 +2130,7 @@ func TestLLMConfigRepo_CreateAndGetByID(t *testing.T) {
 func TestLLMConfigRepo_Create_FirstModelAutoDefault(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	if _, err := db.Exec(`DELETE FROM agent_configs`); err != nil {
 		t.Fatalf("clear model configs: %v", err)
@@ -2170,7 +2170,7 @@ func TestLLMConfigRepo_Create_FirstModelAutoDefault(t *testing.T) {
 func TestLLMConfigRepo_GetDefault(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	// Test fixtures seed a hermetic default model config.
 	def, err := repo.GetDefault(ctx)
@@ -2191,7 +2191,7 @@ func TestLLMConfigRepo_GetDefault(t *testing.T) {
 func TestLLMConfigRepo_CreateDefault_UnsetsOthers(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	// Seeded default exists from migration 003
 	original, _ := repo.GetDefault(ctx)
@@ -2228,7 +2228,7 @@ func TestLLMConfigRepo_CreateDefault_UnsetsOthers(t *testing.T) {
 func TestLLMConfigRepo_List(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	// Should have seeded default
 	configs, err := repo.List(ctx)
@@ -2256,7 +2256,7 @@ func TestLLMConfigRepo_List(t *testing.T) {
 func TestLLMConfigRepo_Update(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	a := &models.LLMConfig{
 		Name:      "Original",
@@ -2323,7 +2323,7 @@ func TestLLMConfigRepo_Delete_OnlyModelAllowed(t *testing.T) {
 func TestLLMConfigRepo_UpdateDefault_UnsetsOthers(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	// Seeded default exists from migration 003
 	original, _ := repo.GetDefault(ctx)
@@ -2365,7 +2365,7 @@ func TestLLMConfigRepo_UpdateDefault_UnsetsOthers(t *testing.T) {
 func TestLLMConfigRepo_CreateNonDefault_PreservesExisting(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	// Seeded default exists from migration 003
 	original, _ := repo.GetDefault(ctx)
@@ -2412,7 +2412,7 @@ func TestLLMConfigRepo_Delete_WithTaskReferences(t *testing.T) {
 	llmRepo := NewLLMConfigRepo(db)
 	projectRepo := NewProjectRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	// Create a non-default model config to delete
 	config := &models.LLMConfig{
@@ -2547,19 +2547,19 @@ func TestLLMConfigRepo_DeleteResetsProtectedAgentOverridesAcrossPaths(t *testing
 		{
 			name: "single",
 			delete: func(t *testing.T, repo *LLMConfigRepo, target, _ *models.LLMConfig) error {
-				return repo.Delete(context.Background(), target.ID)
+				return repo.Delete(persistence.WithServerMaintenance(context.Background()), target.ID)
 			},
 		},
 		{
 			name: "bulk",
 			delete: func(t *testing.T, repo *LLMConfigRepo, target, _ *models.LLMConfig) error {
-				return repo.DeleteBulk(context.Background(), []string{target.ID})
+				return repo.DeleteBulk(persistence.WithServerMaintenance(context.Background()), []string{target.ID})
 			},
 		},
 		{
 			name: "default transfer",
 			delete: func(t *testing.T, repo *LLMConfigRepo, target, replacement *models.LLMConfig) error {
-				return repo.TransferDefaultAndDelete(context.Background(), target.ID, replacement.ID)
+				return repo.TransferDefaultAndDelete(persistence.WithServerMaintenance(context.Background()), target.ID, replacement.ID)
 			},
 		},
 	} {
@@ -2567,7 +2567,7 @@ func TestLLMConfigRepo_DeleteResetsProtectedAgentOverridesAcrossPaths(t *testing
 			db := testutil.NewTestDB(t)
 			repo := NewLLMConfigRepo(db)
 			agentRepo := NewAgentRepo(db)
-			ctx := context.Background()
+			ctx := persistence.WithServerMaintenance(context.Background())
 
 			target, err := repo.GetDefault(ctx)
 			if err != nil || target == nil {
@@ -2617,7 +2617,7 @@ func TestLLMConfigRepo_DeleteResetsProtectedAgentOverridesAcrossPaths(t *testing
 func TestLLMConfigRepo_Count(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	// Should have at least the seeded default
 	count, err := repo.Count(ctx)
@@ -2647,7 +2647,7 @@ func TestLLMConfigRepo_Count(t *testing.T) {
 func TestLLMConfigRepo_TransferDefaultAndDelete(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	// Get the seeded default
 	original, err := repo.GetDefault(ctx)
@@ -2696,7 +2696,7 @@ func TestLLMConfigRepo_TransferDefaultAndDelete(t *testing.T) {
 
 func TestLLMConfigRepo_OAuthRetiredDefaultReplacement(t *testing.T) {
 	repo := NewLLMConfigRepo(testutil.NewTestDB(t))
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	original, err := repo.GetDefault(ctx)
 	if err != nil || original == nil {
 		t.Fatalf("default: %v", err)
@@ -2728,7 +2728,7 @@ func TestLLMConfigRepo_RetiredDefaultReplacement(t *testing.T) {
 	for _, hasSupported := range []bool{false, true} {
 		t.Run(fmt.Sprintf("supported=%v", hasSupported), func(t *testing.T) {
 			repo := NewLLMConfigRepo(testutil.NewTestDB(t))
-			ctx := context.Background()
+			ctx := persistence.WithServerMaintenance(context.Background())
 			original, err := repo.GetDefault(ctx)
 			if err != nil || original == nil {
 				t.Fatalf("default: %v", err)
@@ -2776,7 +2776,7 @@ func TestLLMConfigRepo_RetiredDefaultReplacement(t *testing.T) {
 func TestLLMConfigRepo_Delete_DefaultAutoReassigns(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	originalDefault, err := repo.GetDefault(ctx)
 	if err != nil {
@@ -2816,7 +2816,7 @@ func TestLLMConfigRepo_Delete_DefaultAutoReassigns(t *testing.T) {
 func TestLLMConfigRepo_GetByIDs(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	// Create two configs
 	a := &models.LLMConfig{Name: "Alpha", Provider: models.ProviderAnthropic, Model: "claude-sonnet-4-5-20250929"}
@@ -2861,7 +2861,7 @@ func TestLLMConfigRepo_GetByIDs(t *testing.T) {
 func TestLLMConfigRepo_TransferDefaultAndDelete_PreservesOtherModels(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	// Get the seeded default
 	original, _ := repo.GetDefault(ctx)
@@ -2908,7 +2908,7 @@ func TestLLMConfigRepo_TransferDefaultAndDelete_PreservesOtherModels(t *testing.
 func TestOpenVibelySharedOAuthLifecycle(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	a := models.LLMConfig{Name: "Managed one", Model: "test", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", BaseURL: "https://openvibely.ai/inference/v1", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "access", OAuthRefreshToken: "refresh", OAuthAccountID: "account"}
 	if err := repo.Create(ctx, &a); err != nil {
 		t.Fatal(err)

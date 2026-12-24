@@ -11,7 +11,7 @@ import (
 )
 
 func TestProviderCustomOAuthUsesOneCredentialOwner(t *testing.T) {
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
 	create := func(name string) (*models.LLMConfig, *models.ProviderConnection, []models.LLMConfig) {
@@ -94,7 +94,7 @@ func TestProviderCustomOAuthUsesOneCredentialOwner(t *testing.T) {
 }
 
 func TestCustomOAuthDefaultAndGenericSaveDoNotCopyCredentials(t *testing.T) {
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
 	owner := &models.LLMConfig{Name: "Custom owner", Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodOAuth, Model: "original", BaseURL: "https://example.com/v1", OAuthAccessToken: "access", OAuthRefreshToken: "refresh", OAuthClientSecret: "secret", CustomAuthStateJSON: `{"team":"one"}`}

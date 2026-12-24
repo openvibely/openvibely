@@ -7,6 +7,7 @@ import (
 	"github.com/openvibely/openvibely/internal/auth"
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/stretchr/testify/require"
 )
@@ -50,7 +51,7 @@ func TestSlackRunBindingRevocation(t *testing.T) {
 			case "rebind":
 				require.NoError(t, tc.stores.SlackAuth.BindApplicationUser(owner, "default", entry.ID, "T123", models.BootstrapUserID))
 			case "downgrade":
-				policy, err := tc.stores.ProjectAccess.Get(ctx, "default")
+				policy, err := tc.stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), "default")
 				require.NoError(t, err)
 				require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, policy.ProjectID, user.UserID, "viewer"))
 			}

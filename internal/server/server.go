@@ -594,7 +594,8 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	taskRepo := stores.Tasks
 	taskGoalRepo := stores.TaskGoals
 	llmConfigRepo := stores.LLMConfigs
-	if presence, listErr := llmConfigRepo.OAuthProviderPresence(context.Background()); listErr != nil {
+	maintenanceCtx := persistence.WithServerMaintenance(context.Background())
+	if presence, listErr := llmConfigRepo.OAuthProviderPresence(maintenanceCtx); listErr != nil {
 		applog.Infof("warning: unable to check OAuth model configuration for APP_BASE_URL validation: %v", listErr)
 	} else {
 		logStartupOAuthWarnings(cfg.AppBaseURL, presence, os.Getenv)
@@ -995,22 +996,22 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 		memoryStore := memory.NewFileStore(memoryResolver)
 		memorySvc = service.NewMemoryService(taskRepo, scheduleRepo, agentRepo, projectRepo, memoryStore, memoryResolver)
 		memorySvc.SetLifecycleRepo(lifecycleRepo)
-		if err := memorySvc.EnsureGlobalAgents(context.Background()); err != nil {
+		if err := memorySvc.EnsureGlobalAgents(maintenanceCtx); err != nil {
 			applog.Infof("[memory] ensure global system agents: %v", err)
 		}
 		// Seed per-project memory state for any existing projects. The visible
 		// scheduled task is reconciled even for the default project before it has a
 		// local repo_path; repo-local memory files remain strict and are prepared only
 		// when a project has a configured local repository.
-		if existing, lerr := projectRepo.List(context.Background()); lerr == nil {
+		if existing, lerr := projectRepo.List(maintenanceCtx); lerr == nil {
 			for _, p := range existing {
-				if err := memorySvc.EnsureProjectSchedules(context.Background(), p.ID); err != nil {
+				if err := memorySvc.EnsureProjectSchedules(maintenanceCtx, p.ID); err != nil {
 					applog.Infof("[memory] ensure project schedule %s: %v", p.ID, err)
 				}
 				if strings.TrimSpace(p.RepoPath) == "" {
 					continue
 				}
-				if err := memorySvc.EnsureProject(context.Background(), p.ID); err != nil {
+				if err := memorySvc.EnsureProject(maintenanceCtx, p.ID); err != nil {
 					applog.Infof("[memory] ensure project %s: %v", p.ID, err)
 				}
 			}
@@ -1068,15 +1069,15 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	slackSvc.SetProjectCreationServices(projectSvc, githubSvc, memorySvc, agentLibraryMaintenanceSvc)
 	emailSvc.SetProjectCreationServices(projectSvc, githubSvc, memorySvc, agentLibraryMaintenanceSvc)
 	discordSvc.SetProjectCreationServices(projectSvc, githubSvc, memorySvc, agentLibraryMaintenanceSvc)
-	if err := agentLibraryMaintenanceSvc.EnsureGlobalAgents(context.Background()); err != nil {
+	if err := agentLibraryMaintenanceSvc.EnsureGlobalAgents(maintenanceCtx); err != nil {
 		applog.Infof("[agent-library] ensure global system agents: %v", err)
 	}
-	if err := agentLibraryMaintenanceSvc.SyncRootDeclarations(context.Background(), ""); err != nil {
+	if err := agentLibraryMaintenanceSvc.SyncRootDeclarations(maintenanceCtx, ""); err != nil {
 		applog.Infof("[agent-library] sync root declarations: %v", err)
 	}
-	if existing, lerr := projectRepo.List(context.Background()); lerr == nil {
+	if existing, lerr := projectRepo.List(maintenanceCtx); lerr == nil {
 		for _, p := range existing {
-			if err := agentLibraryMaintenanceSvc.EnsureProject(context.Background(), p.ID); err != nil {
+			if err := agentLibraryMaintenanceSvc.EnsureProject(maintenanceCtx, p.ID); err != nil {
 				applog.Infof("[agent-library] ensure project %s: %v", p.ID, err)
 			}
 		}
@@ -1126,11 +1127,11 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	}
 
 	// Validate project repo paths exist on disk (catches ephemeral path loss after container restart)
-	if missing := projectSvc.ValidateRepoPaths(context.Background()); len(missing) > 0 {
+	if missing := projectSvc.ValidateRepoPaths(maintenanceCtx); len(missing) > 0 {
 		applog.Infof("WARNING: %d project(s) have missing repo paths — tasks using these projects will fail until repos are restored. Ensure PROJECT_REPO_ROOT is on a persistent volume (e.g. /data/repos).", len(missing))
 	}
 
-	if err := worktreeSvc.RecoverGitActions(context.Background()); err != nil {
+	if err := worktreeSvc.RecoverGitActions(maintenanceCtx); err != nil {
 		applog.Infof("recover Git actions: %v", err)
 	}
 	// Reset any tasks orphaned in 'running' state from a previous crash, then
@@ -1201,7 +1202,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	if bootstrap, ok := localStores.LLMConfigs.(interface {
 		BootstrapManagedProvider(context.Context, bool) error
 	}); ok {
-		if err := bootstrap.BootstrapManagedProvider(srvCtx, allowGuest); err != nil {
+		if err := bootstrap.BootstrapManagedProvider(persistence.WithMaintenanceOrg(srvCtx, models.DefaultOrgID), allowGuest); err != nil {
 			applog.Infof("OpenVibely provider setup: %v", err)
 		} else {
 			guestBootstrap = allowGuest
@@ -1217,7 +1218,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 		hostedPendingStore = auth.NewPendingStore(srvCtx, time.Now)
 	}
 
-	llmSvc.ProjectComputerService().StartIdleMaintenance(srvCtx)
+	llmSvc.ProjectComputerService().StartIdleMaintenance(persistence.WithServerMaintenance(srvCtx))
 	backend.StartMaintenance(srvCtx)
 	updateDrain.StartExpirySupervisor(srvCtx)
 	workerSvc.Start(srvCtx)
@@ -1273,7 +1274,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	h.SetUsageAnalyticsService(usageAnalyticsSvc)
 	var guestFirstAttempt <-chan struct{}
 	if guestBootstrap {
-		guestFirstAttempt = service.StartManagedGuest(srvCtx, localStores.LLMConfigs, guestClient, func() {
+		guestFirstAttempt = service.StartManagedGuest(persistence.WithMaintenanceOrg(srvCtx, models.DefaultOrgID), localStores.LLMConfigs, guestClient, func() {
 			usageAnalyticsSvc.SyncSharedAccountUsage()
 			broadcaster.Publish(events.TaskEvent{Type: events.AccountUsageUpdated})
 		})

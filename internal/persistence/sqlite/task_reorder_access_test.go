@@ -11,7 +11,7 @@ import (
 
 func TestTaskReorderRespectsCurrentProjectAccess(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	_, err := db.Exec(`INSERT INTO users(id,username) VALUES('reorder-user','reorder-user'); INSERT INTO org_memberships VALUES('default','reorder-user','member')`)
 	require.NoError(t, err)
 	user := models.WithPrincipal(ctx, models.Principal{UserID: "reorder-user", Role: "owner"})

@@ -60,3 +60,26 @@ func MaintenanceOrg(ctx context.Context) (string, bool) {
 	org, ok := ctx.Value(maintenanceOrgKey{}).(string)
 	return org, ok
 }
+
+type serverMaintenance struct{}
+
+// WithServerMaintenance permits installation-wide inventory reads. A user or
+// organization scope always takes precedence, regardless of nesting order.
+func WithServerMaintenance(ctx context.Context) context.Context {
+	if _, ok := models.PrincipalFromContext(ctx); ok || ctx.Value(maintenanceOrgKey{}) != nil {
+		return ctx
+	}
+	return context.WithValue(ctx, maintenanceOrgKey{}, serverMaintenance{})
+}
+func ServerMaintenance(ctx context.Context) bool {
+	_, identified := models.PrincipalFromContext(ctx)
+	_, server := ctx.Value(maintenanceOrgKey{}).(serverMaintenance)
+	return server && !identified
+}
+
+type ModelWorkerLimitsReader interface {
+	ModelWorkerLimits(context.Context, string) (maxWorkers, timeoutSeconds int, err error)
+}
+type ProjectWorkerLimitReader interface {
+	ProjectWorkerLimit(context.Context, string) (int, error)
+}

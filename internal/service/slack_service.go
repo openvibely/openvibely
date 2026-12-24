@@ -1688,7 +1688,7 @@ func (s *SlackService) getActiveProject(ctx context.Context, teamID, userID stri
 		if s.projectRepo == nil {
 			return "", nil
 		}
-		projects, err := s.projectRepo.List(ctx)
+		projects, err := s.projectRepo.ListSelectorOptions(ctx)
 		if err != nil {
 			return "", fmt.Errorf("list Slack projects: %w", err)
 		}
@@ -2589,7 +2589,8 @@ func (s *SlackService) senderPrincipalContext(ctx context.Context, msg slackInco
 	if s.slackAuthRepo == nil || strings.TrimSpace(msg.TeamID) == "" || strings.TrimSpace(msg.UserID) == "" {
 		return ctx, authz.ErrDenied
 	}
-	projectID, err := s.getActiveProject(ctx, msg.TeamID, msg.UserID)
+	// Resolve only the project ID needed to verify the sender binding.
+	projectID, err := s.getActiveProject(persistence.WithServerMaintenance(ctx), msg.TeamID, msg.UserID)
 	if err != nil {
 		return ctx, err
 	}

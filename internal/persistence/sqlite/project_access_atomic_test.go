@@ -5,13 +5,14 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
 
 func TestProjectAccessAuditFailureRollsBackPolicyAndMembership(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := &models.Project{Name: "Audit rollback"}
 	require.NoError(t, NewProjectRepo(db).Create(ctx, project))
 	repo := NewProjectAccessRepo(db)

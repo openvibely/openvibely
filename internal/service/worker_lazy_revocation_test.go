@@ -70,7 +70,7 @@ func TestWorkerAlreadyRunningFinishesAfterRevocationWithoutPolling(t *testing.T)
 	case <-time.After(5 * time.Second):
 		t.Fatal("worker did not start")
 	}
-	policy, err := env.ProjectAccess.Get(ctx, "default")
+	policy, err := env.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), "default")
 	require.NoError(t, err)
 	require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, policy.ProjectID, user.UserID, "viewer"))
 	before := counter.calls.Load()

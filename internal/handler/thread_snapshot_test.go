@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/stretchr/testify/require"
 )
@@ -44,7 +45,7 @@ func TestRunningExecutionsHidesInaccessibleProjects(t *testing.T) {
 	open := createProject(t, h, "Open")
 	private := createProject(t, h, "Private")
 	ctx := t.Context()
-	policy, err := stores.ProjectAccess.Get(ctx, private.ID)
+	policy, err := stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), private.ID)
 	require.NoError(t, err)
 	policy.Visibility = "private"
 	require.NoError(t, stores.ProjectAccess.Update(ctx, models.BootstrapUserID, *policy))

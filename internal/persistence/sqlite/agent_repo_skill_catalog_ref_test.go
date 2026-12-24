@@ -15,7 +15,7 @@ import (
 func TestAgentRepoListSkillCatalogRefsUsesCompactProjection(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
 	repo := NewAgentRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	clearAgentsForRuntimeSummaryTest(t, db)
 	alphaProjectID := createSkillCatalogRefProject(t, db, "Project Alpha")
 
@@ -87,7 +87,7 @@ func TestAgentRepoListSkillCatalogRefsProductionShape(t *testing.T) {
 
 	db := testutil.NewTestDB(t)
 	repo := NewAgentRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	clearAgentsForRuntimeSummaryTest(t, db)
 	alphaProjectID := createSkillCatalogRefProject(t, db, "Project Alpha")
 

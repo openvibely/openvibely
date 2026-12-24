@@ -11,7 +11,7 @@ import (
 
 func TestCredentialWritesRecheckActorInTransaction(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	repo := NewLLMConfigRepo(db)
 	_, err := db.Exec(`INSERT INTO users(id,username) VALUES('credential-admin','credential-admin'); INSERT INTO org_memberships VALUES('default','credential-admin','admin')`)
 	require.NoError(t, err)
@@ -54,7 +54,7 @@ func TestCredentialWritesRecheckActorInTransaction(t *testing.T) {
 
 func TestModelCreationAndUpdateRecheckActor(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	repo := NewLLMConfigRepo(db)
 	_, err := db.Exec(`INSERT INTO users(id,username) VALUES('model-admin','model-admin'); INSERT INTO org_memberships VALUES('default','model-admin','admin')`)
 	require.NoError(t, err)

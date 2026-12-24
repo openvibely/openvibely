@@ -17,7 +17,7 @@ import (
 
 func TestAutomationRepoPublishRegisteredAndQuerySurfaces(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	projectID := "automation-repo-project"
 	if _, err := db.ExecContext(ctx, `INSERT INTO projects (id, name, description, repo_path) VALUES (?, 'Automation repo', '', '')`, projectID); err != nil {
 		t.Fatalf("insert project: %v", err)
@@ -116,7 +116,7 @@ func TestAutomationRepoPublishRegisteredAndQuerySurfaces(t *testing.T) {
 
 func TestAutomationRepoExistsUsesProjectScopedIdentityLookup(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	projectRepo := NewProjectRepo(db)
 	project := models.Project{Name: "Automation existence project"}
 	otherProject := models.Project{Name: "Other existence project"}
@@ -201,7 +201,7 @@ func TestAutomationRepoPublishRegisteredValidationErrors(t *testing.T) {
 
 func TestAutomationRepoLifecyclePauseResumeArchiveAndDelete(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	projectID := "automation-repo-lifecycle"
 	if _, err := db.ExecContext(ctx, `INSERT INTO projects (id, name, description, repo_path) VALUES (?, 'Automation lifecycle', '', '')`, projectID); err != nil {
 		t.Fatalf("insert project: %v", err)
@@ -312,7 +312,7 @@ func TestAutomationRepoLifecyclePauseResumeArchiveAndDelete(t *testing.T) {
 
 func TestAutomationRepoDeleteGitHubSDLCTriggerOwnershipBoundaries(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	projectID := "automation-delete-github-sdlc"
 	if _, err := db.ExecContext(ctx, `INSERT INTO projects (id, name, description, repo_path) VALUES (?, 'GitHub SDLC delete', '', '')`, projectID); err != nil {
 		t.Fatal(err)
@@ -418,7 +418,7 @@ func TestAutomationRepoDeleteGitHubSDLCTriggerOwnershipBoundaries(t *testing.T) 
 
 func TestAutomationRepoDeleteBulkMatchesSingleAndRollsBackFailures(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	projectID := "automation-delete-bulk"
 	foreignProjectID := "automation-delete-bulk-foreign"
 	for _, id := range []string{projectID, foreignProjectID} {

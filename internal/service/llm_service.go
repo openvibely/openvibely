@@ -2508,7 +2508,7 @@ func (s *LLMService) callAgentDirectWithDefinitionMode(ctx context.Context, mess
 	}
 	projectID := directUsageProjectFromContext(ctx)
 	if projectID == "" {
-		projectID = s.projectIDForWorkDir(context.Background(), workDir)
+		projectID = s.projectIDForWorkDir(ctx, workDir)
 	}
 	RecordUsageFromResult(context.Background(), s.usageRepo, UsageCapture{ProjectID: projectID, Operation: string(llmcontracts.OperationDirect), Status: status, ErrorMessage: errMsg, LatencyMs: durationMs, OccurredAt: time.Now().UTC()}, agent, res)
 	if err != nil {

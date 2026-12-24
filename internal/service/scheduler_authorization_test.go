@@ -38,7 +38,7 @@ func TestScheduleRunIdentityAdmissionRecoveryAndRevocation(t *testing.T) {
 	worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, false)
 	scheduler := NewSchedulerService(env.Schedules, env.Tasks, worker)
 	scheduler.now = func() time.Time { return now }
-	policy, err := env.ProjectAccess.Get(ctx, "default")
+	policy, err := env.ProjectAccess.Get(owner, "default")
 	require.NoError(t, err)
 	require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, policy.ProjectID, bob.UserID, "viewer"))
 	scheduler.checkDueTasks(ctx)

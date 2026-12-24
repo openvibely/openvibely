@@ -57,7 +57,7 @@ func (s *LLMService) agentDeclaredSkillRuntimeTools(ctx context.Context, task mo
 	readers := refreshingSkillReaders(buildReaders(ctx), buildReaders)
 	var writers []*llmcontracts.RuntimeTools
 	if agentExplicitlyAllowsTool(agent, "skill_manage") || agentExplicitlyAllowsTool(agent, "skill_import") || agentExplicitlyAllowsTool(agent, "agent_skill_manage") {
-		importer := s.agentSkillImporter(task)
+		importer := s.agentSkillImporter(ctx, task)
 		var recorder agentlibrary.MutationRecorder
 		if s.mutationRecorder != nil {
 			recorder = s.mutationRecorder(task)
@@ -117,13 +117,13 @@ func mergeSkillCatalogs(turnID string, catalogs ...*agentskills.Catalog) *agents
 	return agentskills.NewCatalog(turnID, entries)
 }
 
-func (s *LLMService) agentSkillImporter(task models.Task) *agentlibrary.Importer {
+func (s *LLMService) agentSkillImporter(ctx context.Context, task models.Task) *agentlibrary.Importer {
 	if s == nil || s.agentRepo == nil || s.lifecycleRepo == nil {
 		return nil
 	}
 	projectRoot := ""
 	if s.projectRepo != nil && task.ProjectID != "" {
-		projectRoot = projectSkillRoot(context.Background(), s.projectRepo, task.ProjectID)
+		projectRoot = projectSkillRoot(ctx, s.projectRepo, task.ProjectID)
 	}
 	roots := agentlibrary.SkillRoots{Global: s.globalSkillRoot, Project: projectRoot}
 	return agentlibrary.NewImporter(roots, agentlibrary.NewRepoApplier(s.agentRepo, s.lifecycleRepo))

@@ -10,6 +10,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/stretchr/testify/require"
@@ -26,7 +27,7 @@ func TestTaskResourcePermissionMatrix(t *testing.T) {
 	bob, err := org.Accept(ctx, invite, "bob", "bob-password-long", "")
 	require.NoError(t, err)
 	project := createProject(t, h, "Permission fixture")
-	policy, err := tc.stores.ProjectAccess.Get(ctx, project.ID)
+	policy, err := tc.stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), project.ID)
 	require.NoError(t, err)
 	policy.Visibility = "private"
 	require.NoError(t, tc.stores.ProjectAccess.Update(ctx, models.BootstrapUserID, *policy))
@@ -103,7 +104,7 @@ func TestTaskHTTPViewerCannotDeleteOrEnableAutoMerge(t *testing.T) {
 	require.NoError(t, err)
 	bob, err := org.Accept(ctx, invite, "bob", "bob-password-long", "")
 	require.NoError(t, err)
-	policy, err := tc.stores.ProjectAccess.Get(ctx, "default")
+	policy, err := tc.stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), "default")
 	require.NoError(t, err)
 	require.Equal(t, "editor", policy.OrgRole, "legacy baseline must not override the explicit viewer grant")
 	require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", bob.UserID, "viewer"))

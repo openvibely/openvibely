@@ -353,3 +353,19 @@ func (s *LLMConfigStore) OAuthOrganizations(ctx context.Context) ([]string, erro
 	}
 	return inventory.OAuthOrganizations(ctx)
 }
+
+func (s *LLMConfigStore) ModelWorkerLimits(ctx context.Context, id string) (int, int, error) {
+	reader, ok := s.local.(persistence.ModelWorkerLimitsReader)
+	if _, remote := remoteid.ServerOf(id); !ok || remote {
+		return 0, 0, persistence.ErrProjectDenied
+	}
+	return reader.ModelWorkerLimits(ctx, id)
+}
+
+func (s *ProjectStore) ProjectWorkerLimit(ctx context.Context, id string) (int, error) {
+	reader, ok := s.local.(persistence.ProjectWorkerLimitReader)
+	if _, remote := remoteid.ServerOf(id); !ok || remote {
+		return 0, persistence.ErrProjectDenied
+	}
+	return reader.ProjectWorkerLimit(ctx, id)
+}

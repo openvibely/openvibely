@@ -14,6 +14,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	openaiclient "github.com/openvibely/openvibely/pkg/openai_client"
 )
@@ -42,7 +43,7 @@ func TestModelOAuthSetupSignsInAndDiscoversBeforeCreate(t *testing.T) {
 	}))
 	defer provider.Close()
 	h, e, repo := setupTestHandler(t)
-	before, _ := repo.List(context.Background())
+	before, _ := repo.List(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	form := url.Values{"name": {"Custom OAuth model"}, "provider": {"openai_compatible_custom"}, "preset_slug": {"custom"}, "custom_auth_method": {"oauth"}, "base_url": {provider.URL}, "models_url": {provider.URL + "/models"}, "oauth_authorize_url": {provider.URL + "/authorize"}, "oauth_token_url": {provider.URL + "/token"}, "oauth_client_id": {"test-client"}, "custom_allow_private_endpoints": {"on"}, "custom_standard_token_fields": {"on"}, "custom_oauth_pkce": {"on"}}
 	send := func(method, path string, values url.Values, session string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -67,7 +68,7 @@ func TestModelOAuthSetupSignsInAndDiscoversBeforeCreate(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { removeModelOAuthSetup(setup.SessionID) })
-	after, _ := repo.List(context.Background())
+	after, _ := repo.List(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	if len(after) != len(before) {
 		t.Fatal("sign-in created a model")
 	}
@@ -82,7 +83,7 @@ func TestModelOAuthSetupSignsInAndDiscoversBeforeCreate(t *testing.T) {
 	if result.Outcome != oauthCompletionSucceeded {
 		t.Fatalf("callback: %v", result.Err)
 	}
-	after, _ = repo.List(context.Background())
+	after, _ = repo.List(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	if len(after) != len(before) {
 		t.Fatal("callback created a model")
 	}
@@ -120,7 +121,7 @@ func TestModelOAuthSetupSignsInAndDiscoversBeforeCreate(t *testing.T) {
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
 	}
-	after, _ = repo.List(context.Background())
+	after, _ = repo.List(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	if len(after) != len(before)+1 {
 		t.Fatal("expected exactly one completed model")
 	}
@@ -139,7 +140,7 @@ func TestModelOAuthSetupSignsInAndDiscoversBeforeCreate(t *testing.T) {
 	// Editing signs in against the new endpoint without changing the saved model.
 	saved.OAuthAccessToken = "old-access"
 	saved.OAuthClientSecret = "saved-secret"
-	if err := repo.Update(context.Background(), saved); err != nil {
+	if err := repo.Update(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), saved); err != nil {
 		t.Fatal(err)
 	}
 	form.Del("oauth_setup_session")
@@ -163,7 +164,7 @@ func TestModelOAuthSetupSignsInAndDiscoversBeforeCreate(t *testing.T) {
 	if result.Outcome != oauthCompletionSucceeded {
 		t.Fatalf("edit callback: %v", result.Err)
 	}
-	unchanged, _ := repo.GetByID(context.Background(), saved.ID)
+	unchanged, _ := repo.GetByID(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), saved.ID)
 	if unchanged.BaseURL != provider.URL || unchanged.OAuthAccessToken != "old-access" {
 		t.Fatal("sign-in changed saved configuration before Save")
 	}
@@ -188,14 +189,14 @@ func TestModelOAuthSetupSignsInAndDiscoversBeforeCreate(t *testing.T) {
 	if rec.Code != 303 {
 		t.Fatalf("save edit: %d %s", rec.Code, rec.Body.String())
 	}
-	updated, _ := repo.GetByID(context.Background(), saved.ID)
+	updated, _ := repo.GetByID(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), saved.ID)
 	if updated.BaseURL != provider.URL+"/new" || updated.OAuthAccessToken != "setup-access" || updated.OAuthClientSecret != "saved-secret" {
 		t.Fatal("edited settings and new credentials not saved together")
 	}
 	if _, err := h.modelOAuthSetupConfig(setup.SessionID, true); err == nil {
 		t.Fatal("edit session not consumed")
 	}
-	after, _ = repo.List(context.Background())
+	after, _ = repo.List(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	if len(after) != len(before)+1 {
 		t.Fatal("editing created another model")
 	}
@@ -272,14 +273,14 @@ func TestBuiltInModelOAuthConnectBeforeSave(t *testing.T) {
 				e.ServeHTTP(rec, req)
 				return rec
 			}
-			before, _ := repo.List(context.Background())
+			before, _ := repo.List(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 			var siblingID, connectionID string
 			for attempt := 0; attempt < 8; attempt++ {
 				if attempt == 2 || (attempt >= 4 && attempt != 7) {
 					form.Set("oauth_connection_id", "new")
 				}
 				if attempt == 7 {
-					current, _ := repo.GetByID(context.Background(), form.Get("model_config_id"))
+					current, _ := repo.GetByID(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), form.Get("model_config_id"))
 					form.Set("oauth_connection_id", current.OAuthConnectionID)
 				}
 				rec := send("/models/oauth/setup")
@@ -299,7 +300,7 @@ func TestBuiltInModelOAuthConnectBeforeSave(t *testing.T) {
 				if result.Outcome != oauthCompletionSucceeded {
 					t.Fatal(result.Err)
 				}
-				after, _ := repo.List(context.Background())
+				after, _ := repo.List(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 				expectedModels := len(before)
 				if attempt > 0 {
 					expectedModels += 2
@@ -311,7 +312,7 @@ func TestBuiltInModelOAuthConnectBeforeSave(t *testing.T) {
 					t.Fatal("sign-in persisted a model")
 				}
 				if attempt > 0 {
-					old, _ := repo.GetByID(context.Background(), form.Get("model_config_id"))
+					old, _ := repo.GetByID(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), form.Get("model_config_id"))
 					if old.Name != "Connected model" {
 						t.Fatal("sign-in saved draft edits")
 					}
@@ -324,28 +325,28 @@ func TestBuiltInModelOAuthConnectBeforeSave(t *testing.T) {
 				}
 				form.Set("model", model)
 				if attempt >= 3 {
-					current, _ := repo.GetByID(context.Background(), form.Get("model_config_id"))
+					current, _ := repo.GetByID(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), form.Get("model_config_id"))
 					if attempt == 5 {
 						// Another modal creates a matching account after this draft
 						// completed, so its ID was absent from the snapshot.
 						newer := &models.LLMConfig{Name: "Newer account", Provider: current.Provider, Model: current.Model, AuthMethod: models.AuthMethodOAuth}
-						if err := repo.Create(context.Background(), newer); err != nil {
+						if err := repo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), newer); err != nil {
 							t.Fatal(err)
 						}
 						current = newer
 					}
 					if attempt >= 6 {
 						// Refresh writes deliberately retain the authorization revision.
-						ok, err := repo.UpdateLinkedOAuthConnectionTokensIfRevision(context.Background(), current.ID, current.OAuthConnectionID, current.OAuthConfigRevision, current.Provider, fmt.Sprintf("refreshed-access-%d", attempt), "refreshed-refresh", time.Now().Add(2*time.Hour).UnixMilli())
+						ok, err := repo.UpdateLinkedOAuthConnectionTokensIfRevision(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), current.ID, current.OAuthConnectionID, current.OAuthConfigRevision, current.Provider, fmt.Sprintf("refreshed-access-%d", attempt), "refreshed-refresh", time.Now().Add(2*time.Hour).UnixMilli())
 						if err != nil || !ok {
 							t.Fatal("refresh failed", err)
 						}
-						refreshed, err := repo.GetByID(context.Background(), current.ID)
+						refreshed, err := repo.GetByID(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), current.ID)
 						if err != nil || refreshed.OAuthConfigRevision != current.OAuthConfigRevision {
 							t.Fatal("refresh must retain the authorization revision", err)
 						}
 					} else {
-						if ok, err := repo.ReplaceLinkedOAuthConnectionWithProfileIfRevision(context.Background(), current.ID, current.OAuthConnectionID, current.OAuthConfigRevision, current.Provider, "concurrent-access", "concurrent-refresh", time.Now().Add(time.Hour).UnixMilli(), "account", "Verified user", "principal"); err != nil || !ok {
+						if ok, err := repo.ReplaceLinkedOAuthConnectionWithProfileIfRevision(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), current.ID, current.OAuthConnectionID, current.OAuthConfigRevision, current.Provider, "concurrent-access", "concurrent-refresh", time.Now().Add(time.Hour).UnixMilli(), "account", "Verified user", "principal"); err != nil || !ok {
 							t.Fatal(err)
 						}
 					}
@@ -358,15 +359,15 @@ func TestBuiltInModelOAuthConnectBeforeSave(t *testing.T) {
 					if attempt >= 6 {
 						expectedAccess = fmt.Sprintf("refreshed-access-%d", attempt)
 					}
-					unchanged, _ := repo.GetByID(context.Background(), form.Get("model_config_id"))
+					unchanged, _ := repo.GetByID(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), form.Get("model_config_id"))
 					if unchanged.Name != "Connected model" || unchanged.OAuthAccessToken != expectedAccess {
 						t.Fatal("stale save was not atomic")
 					}
-					sibling, err := repo.GetByID(context.Background(), siblingID)
+					sibling, err := repo.GetByID(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), siblingID)
 					if err != nil || sibling.OAuthConnectionID != unchanged.OAuthConnectionID || sibling.OAuthAccessToken != expectedAccess {
 						t.Fatal("stale draft replaced shared credentials", err)
 					}
-					connections, err := repo.ListOAuthConnections(context.Background(), current.Provider)
+					connections, err := repo.ListOAuthConnections(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), current.Provider)
 					if err != nil || len(connections) != 1 {
 						t.Fatal("stale save left an account behind", err)
 					}
@@ -380,31 +381,31 @@ func TestBuiltInModelOAuthConnectBeforeSave(t *testing.T) {
 				}
 				var saved map[string]string
 				json.Unmarshal(rec.Body.Bytes(), &saved)
-				cfg, err := repo.GetByID(context.Background(), saved["id"])
+				cfg, err := repo.GetByID(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), saved["id"])
 				if err != nil || cfg.OAuthAccessToken != token {
 					t.Fatal("save lost authorization", err)
 				}
-				connection, err := repo.GetOAuthConnectionByID(context.Background(), cfg.OAuthConnectionID)
+				connection, err := repo.GetOAuthConnectionByID(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), cfg.OAuthConnectionID)
 				if err != nil || connection.ProviderDisplayName != "Verified user" || connection.PrincipalHash != "principal" || !connection.PrincipalVerified {
 					t.Fatal("verified identity lost", err)
 				}
 				if attempt == 0 {
 					connectionID = cfg.OAuthConnectionID
 					sibling := &models.LLMConfig{Name: "Shared sibling", Provider: cfg.Provider, Model: cfg.Model, AuthMethod: models.AuthMethodOAuth, OAuthConnectionID: connectionID}
-					if err := repo.Create(context.Background(), sibling); err != nil {
+					if err := repo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), sibling); err != nil {
 						t.Fatal(err)
 					}
 					siblingID = sibling.ID
 					token = "reconnected-access"
 				} else {
 					if attempt == 2 {
-						old, err := repo.GetOAuthConnectionByID(context.Background(), connectionID)
+						old, err := repo.GetOAuthConnectionByID(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), connectionID)
 						if err != nil || old != nil {
 							t.Fatal("verified duplicate was not consolidated", err)
 						}
 						connectionID = cfg.OAuthConnectionID
 					}
-					sibling, _ := repo.GetByID(context.Background(), siblingID)
+					sibling, _ := repo.GetByID(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), siblingID)
 					if cfg.OAuthConnectionID != connectionID || sibling.OAuthConnectionID != connectionID || sibling.OAuthAccessToken != token {
 						t.Fatal("reconnect detached shared account")
 					}
@@ -436,6 +437,10 @@ func TestOAuthModelLifecycleTriggersSharedAccountUsageSync(t *testing.T) {
 	}))
 	defer tokenServer.Close()
 
+	// Refresh uses the client endpoint independently of the initial exchange.
+	oldRefreshURL := openaiclient.OpenAIOAuthTokenURL
+	openaiclient.OpenAIOAuthTokenURL = tokenServer.URL + "/oauth/token"
+	t.Cleanup(func() { openaiclient.OpenAIOAuthTokenURL = oldRefreshURL })
 	oldCodexBase := openaiclient.OpenAIChatGPTAPIBaseURL
 	openaiclient.OpenAIChatGPTAPIBaseURL = tokenServer.URL + "/backend-api/codex/"
 	t.Cleanup(func() { openaiclient.OpenAIChatGPTAPIBaseURL = oldCodexBase })
@@ -461,7 +466,8 @@ func TestOAuthModelLifecycleTriggersSharedAccountUsageSync(t *testing.T) {
 			PrimaryUsedPercent: &pct,
 		}, nil
 	})
-	shared := usageSvc.EnableSharedAccountUsage(context.Background(), func() {
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
+	shared := usageSvc.EnableSharedAccountUsage(ctx, func() {
 		h.broadcaster.Publish(events.TaskEvent{Type: events.AccountUsageUpdated})
 	}, nil)
 	defer shared.Stop()
@@ -565,16 +571,16 @@ func TestOAuthModelLifecycleTriggersSharedAccountUsageSync(t *testing.T) {
 		t.Fatalf("expected 1 usage fetch after CreateModel, got %d", fetchCalls.Load())
 	}
 
-	accounts, err := usageSvc.ListUsageAccounts(context.Background())
+	accounts, err := usageSvc.ListUsageAccounts(ctx)
 	if err != nil || len(accounts) != 1 {
 		t.Fatalf("expected 1 usage account, got %+v err=%v", accounts, err)
 	}
-	snapshots, err := usageSvc.SharedAccountUsage(context.Background(), "", false)
+	snapshots, err := usageSvc.SharedAccountUsage(ctx, "", false)
 	if err != nil || len(snapshots[accounts[0].Key].AccountLimits) != 1 {
 		t.Fatalf("expected cached usage snapshot after CreateModel, got %+v err=%v", snapshots, err)
 	}
 
-	configs, err := repo.List(context.Background())
+	configs, err := repo.List(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -598,11 +604,11 @@ func TestOAuthModelLifecycleTriggersSharedAccountUsageSync(t *testing.T) {
 		t.Fatalf("disconnect oauth: %d %s", disconnectRec.Code, disconnectRec.Body.String())
 	}
 	waitUsageUpdated("DisconnectModelOAuthConnection")
-	accounts, err = usageSvc.ListUsageAccounts(context.Background())
+	accounts, err = usageSvc.ListUsageAccounts(ctx)
 	if err != nil || len(accounts) != 1 {
 		t.Fatalf("expected signed-out account to remain available, got %+v err=%v", accounts, err)
 	}
-	snapshots, err = usageSvc.SharedAccountUsage(context.Background(), "", false)
+	snapshots, err = usageSvc.SharedAccountUsage(ctx, "", false)
 	if err != nil || len(snapshots) != 1 {
 		t.Fatalf("expected one reconnect snapshot after disconnect, got %+v err=%v", snapshots, err)
 	}
@@ -617,7 +623,7 @@ func TestOAuthModelLifecycleTriggersSharedAccountUsageSync(t *testing.T) {
 	// 3. Reconnect via existing-model OAuth flow fetches usage and broadcasts immediately.
 	initReq := httptest.NewRequest(http.MethodGet, "/models/"+created.ID+"/oauth/initiate", nil)
 	initRec := httptest.NewRecorder()
-	e.ServeHTTP(initRec, initReq)
+	e.ServeHTTP(initRec, bootstrapRequest(initReq))
 	if initRec.Code != http.StatusTemporaryRedirect {
 		t.Fatalf("initiate oauth: %d %s", initRec.Code, initRec.Body.String())
 	}
@@ -643,7 +649,7 @@ func TestOAuthModelLifecycleTriggersSharedAccountUsageSync(t *testing.T) {
 		Model:      "gpt-6.1-sol",
 		AuthMethod: models.AuthMethodOAuth,
 	}
-	if err := repo.Create(context.Background(), second); err != nil {
+	if err := repo.Create(ctx, second); err != nil {
 		t.Fatalf("create second model: %v", err)
 	}
 	drainUsageUpdated()
@@ -694,7 +700,7 @@ func TestOAuthModelLifecycleTriggersSharedAccountUsageSync(t *testing.T) {
 		t.Fatalf("bulk delete models: %d %s", bulkRec.Code, bulkRec.Body.String())
 	}
 	waitUsageUpdated("DeleteModelsBulk")
-	snapshots, err = usageSvc.SharedAccountUsage(context.Background(), "", false)
+	snapshots, err = usageSvc.SharedAccountUsage(ctx, "", false)
 	if err != nil || len(snapshots) != 0 {
 		t.Fatalf("expected empty snapshots after bulk delete, got %+v err=%v", snapshots, err)
 	}
@@ -712,11 +718,13 @@ func TestOAuthModelLifecycleTriggersSharedAccountUsageSync(t *testing.T) {
 		Model:      "gemini-2.5-pro",
 		AuthMethod: models.AuthMethodOAuth,
 	}
-	if err := repo.Create(context.Background(), geminiModel); err != nil {
+	if err := repo.Create(ctx, geminiModel); err != nil {
 		t.Fatalf("create gemini model: %v", err)
 	}
 	drainUsageUpdated()
-	if _, err := h.exchangeGeminiOAuthCodeAndSaveTokens(context.Background(), &oauthPendingFlow{
+	if _, err := h.exchangeGeminiOAuthCodeAndSaveTokens(ctx, &oauthPendingFlow{
+		ActorUserID:    models.BootstrapUserID,
+		ActorOrgID:     models.DefaultOrgID,
 		ConfigID:       geminiModel.ID,
 		ConnectionID:   geminiModel.OAuthConnectionID,
 		ConfigRevision: geminiModel.OAuthConfigRevision,
@@ -726,7 +734,7 @@ func TestOAuthModelLifecycleTriggersSharedAccountUsageSync(t *testing.T) {
 	}
 	waitUsageUpdated("finishGeminiOAuth")
 	waitFetchCount("finishGeminiOAuth", 5)
-	geminiAccounts, err := usageSvc.ListUsageAccounts(context.Background())
+	geminiAccounts, err := usageSvc.ListUsageAccounts(ctx)
 	if err != nil || len(geminiAccounts) != 1 || geminiAccounts[0].Provider != "gemini" {
 		t.Fatalf("expected 1 gemini usage account, got %+v err=%v", geminiAccounts, err)
 	}
@@ -740,7 +748,7 @@ func TestOAuthModelLifecycleTriggersSharedAccountUsageSync(t *testing.T) {
 		t.Fatalf("delete model: %d %s", deleteRec.Code, deleteRec.Body.String())
 	}
 	waitUsageUpdated("DeleteModel")
-	snapshots, err = usageSvc.SharedAccountUsage(context.Background(), "", false)
+	snapshots, err = usageSvc.SharedAccountUsage(ctx, "", false)
 	if err != nil || len(snapshots) != 0 {
 		t.Fatalf("expected empty snapshots after delete, got %+v err=%v", snapshots, err)
 	}

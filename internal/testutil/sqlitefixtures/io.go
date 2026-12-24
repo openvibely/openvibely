@@ -48,6 +48,12 @@ func (c *ioCounter) Snapshot() storefixture.IOStats {
 	stats := storefixture.IOStats{Requests: len(statements), ReadTextBytes: c.counter.SelectedTextBytes(), ReturnedRows: c.counter.ReturnedRows()}
 	for _, statement := range statements {
 		q := strings.ToLower(strings.Join(strings.Fields(statement), " "))
+		// Inspect the outer projection after the optional access predicate.
+		if strings.HasPrefix(q, "with projects as (") || strings.HasPrefix(q, "with agents as (") {
+			if _, query, ok := strings.Cut(q, ") select "); ok {
+				q = "select " + query
+			}
+		}
 		q = strings.ReplaceAll(q, ", provider_connection_id, coalesce((select name from provider_connections pc where pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json,1,16384)", "")
 		if strings.Contains(q, "from agent_configs as configs where 1=1 order by name collate nocase asc, name asc, id asc") {
 			stats.ModelCardReads++
@@ -90,7 +96,8 @@ func (c *ioCounter) Snapshot() storefixture.IOStats {
 				stats.TaskActionReads++
 			}
 		}
-		if q == "select exists(select 1 from automations where project_id = ? and id = ?)" {
+		if q == "select exists(select 1 from automations where project_id = ? and id = ?)" ||
+			(strings.HasPrefix(q, "select exists(select 1 from automations where (project_id = ? and ") && strings.HasSuffix(q, ") and id = ?)")) {
 			stats.AutomationIdentityReads++
 		}
 		if strings.Contains(q, "automation_versions") || strings.Contains(q, "automation_nodes") || strings.Contains(q, "automation_edges") || strings.Contains(q, "automation_definition_resources") {

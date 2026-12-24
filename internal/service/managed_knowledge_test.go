@@ -529,7 +529,7 @@ func TestManagedKnowledgeInstructionsFollowIndividualAgentGrants(t *testing.T) {
 }
 
 func TestManagedKnowledgeRevocationAndRestorationPreservesResults(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	stores := teststores.New(t).Stores
 	project := createChatMemoryProject(t, ctx, stores.Projects)
 	worker := NewWorkerService(nil, 0, stores.Projects)
@@ -577,7 +577,7 @@ func (r *permissionReadCounter) GetManagedPermissions(ctx context.Context, id st
 }
 
 func TestManagedToolGuardSkipsIrrelevantReadsButKeepsLiveRevocation(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	stores := teststores.New(t).Stores
 	project := createChatMemoryProject(t, ctx, stores.Projects)
 	repo := &permissionReadCounter{ProjectStore: stores.Projects}

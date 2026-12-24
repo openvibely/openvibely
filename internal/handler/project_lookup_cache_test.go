@@ -145,7 +145,7 @@ func TestRepositoryIdentityPushFiltersPrivateProjects(t *testing.T) {
 	token, err := h.organizationSvc.NewSession(ctx, user.UserID, time.Hour)
 	require.NoError(t, err)
 	project := createProject(t, h, "Project 1")
-	policy, err := tc.stores.ProjectAccess.Get(ctx, project.ID)
+	policy, err := tc.stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), project.ID)
 	require.NoError(t, err)
 	policy.Visibility = "private"
 	require.NoError(t, tc.stores.ProjectAccess.Update(ctx, models.BootstrapUserID, *policy))

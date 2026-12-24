@@ -8,6 +8,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/stretchr/testify/require"
@@ -22,9 +23,9 @@ func TestAlertHTTPPermissionsAndRevocation(t *testing.T) {
 	foreign := createProject(t, h, "Foreign alerts")
 	alert := models.Alert{ProjectID: project.ID, Title: "Keep", Type: "custom", Severity: "info"}
 	other := models.Alert{ProjectID: foreign.ID, Title: "Other", Type: "custom", Severity: "info"}
-	require.NoError(t, h.alertSvc.Create(ctx, &alert))
-	require.NoError(t, h.alertSvc.Create(ctx, &other))
-	policy, err := tc.stores.ProjectAccess.Get(ctx, project.ID)
+	require.NoError(t, h.alertSvc.Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), &alert))
+	require.NoError(t, h.alertSvc.Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), &other))
+	policy, err := tc.stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), project.ID)
 	require.NoError(t, err)
 	policy.Visibility = "private"
 	require.NoError(t, tc.stores.ProjectAccess.Update(ctx, models.BootstrapUserID, *policy))
@@ -84,7 +85,7 @@ func TestAlertHTTPPermissionsAndRevocation(t *testing.T) {
 	require.Equal(t, 403, request("DELETE", "/alerts/bulk?project_id="+project.ID, user.Principal, `{"ids":["`+alert.ID+`"]}`))
 	require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project.ID, user.UserID, "editor"))
 	require.Equal(t, http.StatusBadRequest, request("DELETE", "/alerts/bulk?project_id="+project.ID, user.Principal, `{"ids":["`+alert.ID+`","`+other.ID+`"]}`))
-	retained, err := h.alertSvc.GetByID(ctx, project.ID, alert.ID)
+	retained, err := h.alertSvc.GetByID(models.WithPrincipal(ctx, owner), project.ID, alert.ID)
 	require.NoError(t, err)
 	require.NotNil(t, retained)
 	require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project.ID, user.UserID, ""))

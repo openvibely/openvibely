@@ -15,7 +15,7 @@ import (
 func TestAgentRepoListRuntimeSummariesUsesCompactProjection(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
 	repo := NewAgentRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	clearAgentsForRuntimeSummaryTest(t, db)
 
 	alpha := runtimeSummaryAgent("Alpha Agent", "alpha work", "inherit", 2, 1)

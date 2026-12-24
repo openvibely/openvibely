@@ -92,7 +92,7 @@ func TestSkillAnalyticsEvidenceFiltersExactSupportingRecords(t *testing.T) {
 func TestUsageEvidenceFiltersExactSupportingRecords(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewUsageRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := &models.Project{Name: "Usage evidence", RepoPath: "/usage-evidence"}
 	otherProject := &models.Project{Name: "Other usage evidence", RepoPath: "/other-usage-evidence"}
 	if err := NewProjectRepo(db).Create(ctx, project); err != nil {

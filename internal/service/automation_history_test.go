@@ -368,7 +368,7 @@ func testAutomationHistoryWorkItemPaginationIsStableAndFilterBound(t *testing.T,
 
 func TestAutomationHistoryHealthReconciliationCoversEverySavedAutomationBeyondOneBatch(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	ids := []string{fixture.definition.Automation.ID}
 	now := time.Date(2026, time.July, 27, 12, 0, 0, 0, time.UTC)
 	for i := 0; i < 101; i++ {
@@ -397,7 +397,7 @@ func TestAutomationHistoryHealthReconciliationCoversEverySavedAutomationBeyondOn
 
 func TestAutomationHistoryHealthIgnoresStaleFailureAfterRecentSuccesses(t *testing.T) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	now := time.Date(2026, time.July, 18, 12, 0, 0, 0, time.UTC)
 
 	health, err := fixture.repo.RecomputeAutomationHealth(ctx, fixture.project.ID, fixture.definition.Automation.ID, now)
@@ -423,7 +423,7 @@ func TestAutomationHistoryHealthStableNoChangeSkipsAutomationUpdatesAndReducesSQ
 			db := teststores.New(t, teststores.WithIOCounting())
 			counter := db.IO
 			repo := db.Automations
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			now := time.Date(2026, time.August, 1, 12, 0, 0, 0, time.UTC)
 			fixture := seedAutomationHealthReconciliationFixture(t, db, count, now)
 
@@ -447,7 +447,7 @@ func TestAutomationHistoryHealthStableNoChangeSkipsAutomationUpdatesAndReducesSQ
 func TestAutomationHistoryHealthChangedInputsPersistAffectedRecords(t *testing.T) {
 	t.Run("blocked position", func(t *testing.T) {
 		fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-		ctx := context.Background()
+		ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 		now := time.Date(2026, time.August, 2, 12, 0, 0, 0, time.UTC)
 		completed := createHistoryInvocation(t, fixture, "blocked-baseline", "completed")
 		require.NoError(t, fixture.stores.Fixtures.SetAutomationInvocationCompletionTime(ctx, completed.ID, now))
@@ -477,7 +477,7 @@ func TestAutomationHistoryHealthChangedInputsPersistAffectedRecords(t *testing.T
 
 	t.Run("recent failure", func(t *testing.T) {
 		fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-		ctx := context.Background()
+		ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 		now := time.Date(2026, time.August, 2, 13, 0, 0, 0, time.UTC)
 		completed := createHistoryInvocation(t, fixture, "failure-baseline", "completed")
 		require.NoError(t, fixture.stores.Fixtures.SetAutomationInvocationCompletionTime(ctx, completed.ID, now))
@@ -492,7 +492,7 @@ func TestAutomationHistoryHealthChangedInputsPersistAffectedRecords(t *testing.T
 
 	t.Run("stale external state", func(t *testing.T) {
 		fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
-		ctx := context.Background()
+		ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 		now := time.Date(2026, time.August, 2, 14, 0, 0, 0, time.UTC)
 		completed := createHistoryInvocation(t, fixture, "external-baseline", "completed")
 		require.NoError(t, fixture.stores.Fixtures.SetAutomationInvocationCompletionTime(ctx, completed.ID, now))
@@ -512,7 +512,7 @@ func TestAutomationHistoryHealthChangedInputsPersistAffectedRecords(t *testing.T
 	t.Run("publication", func(t *testing.T) {
 		db := teststores.New(t)
 		repo := db.Automations
-		ctx := context.Background()
+		ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 		project := automationTestProject(t, db.Projects, "Health publication")
 		automationID, versionID := "health-publication-automation", "health-publication-version"
 		require.NoError(t, db.Fixtures.SeedAutomation(ctx, models.Automation{ID: automationID, ProjectID: project.ID, StableKey: automationID, Name: automationID, AutomationType: "custom", LifecycleState: "active", CreatedVia: "web"}))
@@ -660,7 +660,7 @@ func legacyAutomationHealthStatementCount(automationCount int) int {
 
 func requireAutomationHealthEvaluatedCount(t *testing.T, db *teststores.Env, projectID string, expected int) {
 	t.Helper()
-	cards, err := db.Automations.ListPortfolioCards(t.Context(), projectID)
+	cards, err := db.Automations.ListPortfolioCards(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), projectID)
 	require.NoError(t, err)
 	evaluated := 0
 	for _, card := range cards {
@@ -673,7 +673,7 @@ func requireAutomationHealthEvaluatedCount(t *testing.T, db *teststores.Env, pro
 
 func storedAutomation(t *testing.T, repo persistence.AutomationStore, projectID, automationID string) models.Automation {
 	t.Helper()
-	definition, err := repo.GetDefinition(context.Background(), projectID, automationID)
+	definition, err := repo.GetDefinition(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), projectID, automationID)
 	require.NoError(t, err)
 	require.NotNil(t, definition)
 	return definition.Automation

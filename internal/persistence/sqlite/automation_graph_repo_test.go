@@ -69,7 +69,7 @@ func TestSaveCurrentGraphReconcilesDeletedOwnedResourcesAndRejectsForeignReferen
 	repo := NewAutomationRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
 	scheduleRepo := NewScheduleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	automationID := persistence.NewID()
 	candidate := models.AutomationDraftCandidate{
 		SchemaVersion: 1, Name: "Deleted resource recovery", Description: "recover one retained trigger", AutomationType: "custom", AdapterKey: "custom",
@@ -140,7 +140,7 @@ func TestSaveCurrentGraphRejectsOwnedScheduleRetargeting(t *testing.T) {
 	project := automationGraphTestProject(t, db, "Owned schedule retargeting")
 	repo := NewAutomationRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	automationID := persistence.NewID()
 	candidate := models.AutomationDraftCandidate{
 		SchemaVersion: 1, Name: "Owned schedule retargeting", Description: "reject a repointed schedule", AutomationType: "custom", AdapterKey: "custom",

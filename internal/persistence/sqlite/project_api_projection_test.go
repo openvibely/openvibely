@@ -5,13 +5,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 )
 
 func TestProjectRepo_ListAPIProjectsUsesCompactProjection(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
 	repo := NewProjectRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	description := strings.Repeat("description-", 4096)
 	repoPath := "/workspace/" + strings.Repeat("repository/", 64)
@@ -66,7 +67,7 @@ func TestProjectRepo_ListAPIProjectsUsesCompactProjection(t *testing.T) {
 func TestProjectRepo_ListAPIProjectsOrderingMatchesFullList(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewProjectRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	if _, err := db.ExecContext(ctx, `UPDATE projects SET is_default = 0`); err != nil {
 		t.Fatalf("clear default project flag: %v", err)
 	}

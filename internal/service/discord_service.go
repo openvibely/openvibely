@@ -713,7 +713,7 @@ func (s *DiscordService) getActiveProject(ctx context.Context, userID string) st
 		if s.projectRepo == nil {
 			return ""
 		}
-		projects, err := s.projectRepo.List(ctx)
+		projects, err := s.projectRepo.ListSelectorOptions(ctx)
 		if err != nil || len(projects) == 0 {
 			return ""
 		}
@@ -1515,7 +1515,8 @@ func (s *DiscordService) senderPrincipalContext(ctx context.Context, externalID 
 	if s.discordAuthRepo == nil || strings.TrimSpace(externalID) == "" {
 		return ctx, authz.ErrDenied
 	}
-	projectID := s.getActiveProject(ctx, externalID)
+	// Resolve the project binding before the sender has an application principal.
+	projectID := s.getActiveProject(persistence.WithServerMaintenance(ctx), externalID)
 	if projectID == "" {
 		return ctx, authz.ErrDenied
 	}

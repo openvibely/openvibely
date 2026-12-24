@@ -15,7 +15,7 @@ func TestAlertRepo_BulkSelection(t *testing.T) {
 		for _, selection := range []string{"valid", "empty", "missing", "foreign", "duplicate", "view_only", "all_projects_valid"} {
 			t.Run(operation+"/"+selection, func(t *testing.T) {
 				db := testutil.NewTestDB(t)
-				ctx := t.Context()
+				ctx := persistence.WithServerMaintenance(t.Context())
 				repo := NewAlertRepo(db)
 				projects := NewProjectRepo(db)
 				access := NewProjectAccessRepo(db)

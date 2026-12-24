@@ -12,6 +12,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service"
@@ -229,7 +230,7 @@ func TestRemoteProjectEditUsesOwningServerPermissions(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, org.Store.SetServerAdmin(ctx, alice, bob.UserID, true))
 	project := createProject(t, owner, "Original")
-	policy, err := stores.ProjectAccess.Get(ctx, project.ID)
+	policy, err := stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), project.ID)
 	require.NoError(t, err)
 	policy.OwnerUserID = bob.UserID
 	require.NoError(t, stores.ProjectAccess.Update(ctx, alice, *policy))

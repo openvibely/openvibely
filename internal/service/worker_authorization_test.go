@@ -34,7 +34,7 @@ func TestWorkerDurableRunIdentityAndRevocation(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, bob.UserID, p.UserID)
 	// Project role is checked against persistence, never the saved role claim.
-	policy, err := env.ProjectAccess.Get(ctx, "default")
+	policy, err := env.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), "default")
 	require.NoError(t, err)
 	require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, policy.ProjectID, bob.UserID, "viewer"))
 	_, err = worker.runPrincipalContext(ctx, task)

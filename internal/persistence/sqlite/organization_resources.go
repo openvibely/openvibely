@@ -26,24 +26,29 @@ func memberOrgSQL(ctx context.Context) string {
 	return `(SELECT m.org_id FROM org_memberships m JOIN users u ON u.id=m.user_id AND u.disabled=0 WHERE m.org_id=` + org + ` AND m.user_id=` + textLiteral(p.UserID) + `)`
 }
 
-func catalogScope(ctx context.Context) string {
+func readOrgSQL(ctx context.Context) string {
 	if _, ok := models.PrincipalFromContext(ctx); !ok {
-		if _, scoped := persistence.MaintenanceOrg(ctx); !scoped {
-			return ""
+		if org, scoped := persistence.MaintenanceOrg(ctx); !scoped || org == "" {
+			return "NULL"
 		}
 	}
-	org := memberOrgSQL(ctx)
+	return memberOrgSQL(ctx)
+}
+
+func catalogScope(ctx context.Context) string {
+	if persistence.ServerMaintenance(ctx) {
+		return ""
+	}
+	org := readOrgSQL(ctx)
 	return `WITH agent_configs AS (SELECT * FROM main.agent_configs WHERE org_id=` + org + `),
  oauth_connections AS (SELECT * FROM main.oauth_connections WHERE org_id=` + org + `),
  provider_connections AS (SELECT * FROM main.provider_connections WHERE org_id=` + org + ` AND config_id IN (SELECT id FROM agent_configs)) `
 }
 func agentScope(ctx context.Context) string {
-	if _, ok := models.PrincipalFromContext(ctx); !ok {
-		if _, scoped := persistence.MaintenanceOrg(ctx); !scoped {
-			return ""
-		}
+	if persistence.ServerMaintenance(ctx) {
+		return ""
 	}
-	return `WITH agents AS (SELECT * FROM main.agents WHERE org_id=` + memberOrgSQL(ctx) + ` AND (project_id IS NULL OR project_id='' OR (` + accessibleProjectPredicate(ctx, "project_id", false) + `))) `
+	return `WITH agents AS (SELECT * FROM main.agents WHERE org_id=` + readOrgSQL(ctx) + ` AND (project_id IS NULL OR project_id='' OR (` + accessibleProjectPredicate(ctx, "project_id", false) + `))) `
 }
 func requireOwnedModel(ctx context.Context, tx sqlExecutor, id *string) error {
 	if id == nil || *id == "" {
@@ -127,16 +132,14 @@ func authorizeTaskWrite(ctx context.Context, db sqlExecutor, t *models.Task, exi
 }
 
 func projectReadScope(ctx context.Context) string {
-	if _, ok := models.PrincipalFromContext(ctx); !ok {
-		if _, scoped := persistence.MaintenanceOrg(ctx); !scoped {
-			return ""
-		}
+	if persistence.ServerMaintenance(ctx) {
+		return ""
 	}
 	return `WITH projects AS (SELECT * FROM main.projects WHERE ` + accessibleProjectPredicate(ctx, "id", false) + `) `
 }
 
 func (r *LLMConfigRepo) OAuthOrganizations(ctx context.Context) ([]string, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT DISTINCT c.org_id FROM agent_configs c JOIN organizations o ON o.id=c.org_id WHERE c.auth_method='oauth' ORDER BY c.org_id`)
+	rows, err := r.db.QueryContext(ctx, catalogScope(ctx)+`SELECT DISTINCT c.org_id FROM agent_configs c JOIN organizations o ON o.id=c.org_id WHERE c.auth_method='oauth' ORDER BY c.org_id`)
 	if err != nil {
 		return nil, err
 	}

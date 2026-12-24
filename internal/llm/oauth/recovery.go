@@ -228,7 +228,8 @@ func (m *Manager) refreshSelectedLocked(ctx context.Context, cfg models.LLMConfi
 			}
 		}
 		defer func() {
-			releaseCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			// Retain the lease owner’s scope even if the refresh was cancelled.
+			releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
 			_ = m.repo.ReleaseOAuthRefreshLease(releaseCtx, leaseID, owner)
 		}()

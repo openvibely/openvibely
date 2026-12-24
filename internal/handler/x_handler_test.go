@@ -115,7 +115,7 @@ func (f *blockingXSettingsAPI) Mentions(context.Context, string, string, string)
 func (f *blockingXSettingsAPI) Post(context.Context, string, string) (string, error) { return "", nil }
 
 func xFormContext(e *echo.Echo, method, path string, values url.Values) echo.Context {
-	req := httptest.NewRequest(method, path, strings.NewReader(values.Encode()))
+	req := bootstrapRequest(httptest.NewRequest(method, path, strings.NewReader(values.Encode())))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationForm)
 	return e.NewContext(req, httptest.NewRecorder())
 }

@@ -19,7 +19,7 @@ import (
 func TestAgentRepoListPickerOptionsUsesCompactProjection(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
 	repo := NewAgentRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	clearAgentsForRuntimeSummaryTest(t, db)
 
 	zulu := createPickerAgent(t, repo, "Zulu Agent")
@@ -84,7 +84,7 @@ func TestAgentRepoListPickerOptionsForProjectExcludesForeignProjectAgents(t *tes
 	db, counter := testutil.NewStatementCountingTestDB(t)
 	repo := NewAgentRepo(db)
 	projectRepo := NewProjectRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	clearAgentsForRuntimeSummaryTest(t, db)
 
 	projectA := &models.Project{Name: "Picker Project A"}
@@ -147,7 +147,7 @@ func TestAgentRepoListPickerOptionsForProjectExcludesForeignProjectAgents(t *tes
 func TestAgentRepoListScheduleOptionsUsesCompactProjectionAndAvailability(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
 	repo := NewAgentRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	clearAgentsForRuntimeSummaryTest(t, db)
 	projectRepo := NewProjectRepo(db)
 	project := &models.Project{Name: "Schedule Projection Project"}
@@ -240,7 +240,7 @@ func TestAgentRepoListScheduleOptionsUsesCompactProjectionAndAvailability(t *tes
 func TestAgentRepoListTaskUIOptionsUsesCompactProjection(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
 	repo := NewAgentRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	clearAgentsForRuntimeSummaryTest(t, db)
 
 	projectRepo := NewProjectRepo(db)
@@ -326,7 +326,7 @@ func containsString(values []string, want string) bool {
 func TestAgentRepoGetTaskDetailAgentLabelUsesCompactProjection(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
 	repo := NewAgentRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	clearAgentsForRuntimeSummaryTest(t, db)
 
 	global := createPickerAgent(t, repo, "Global Status Agent")
@@ -442,7 +442,7 @@ func TestAgentRepoListTaskUIOptionsProductionShape(t *testing.T) {
 
 	db := testutil.NewTestDB(t)
 	repo := NewAgentRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	clearAgentsForRuntimeSummaryTest(t, db)
 	for i := 0; i < 1000; i++ {
 		agent := createPickerAgent(t, repo, fmt.Sprintf("Agent %04d", i))
@@ -661,7 +661,7 @@ func TestAgentRepoListPickerOptionsProductionShape(t *testing.T) {
 
 	db := testutil.NewTestDB(t)
 	repo := NewAgentRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	clearAgentsForRuntimeSummaryTest(t, db)
 
 	for i := 0; i < 1000; i++ {

@@ -15,6 +15,7 @@ import (
 
 	llmcustomauth "github.com/openvibely/openvibely/internal/llm/customauth"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
@@ -29,7 +30,7 @@ func assertOAuthCredentialStateCleared(t *testing.T, cfg *models.LLMConfig) {
 
 func TestDisconnectModelOAuthConnectionAffectsAllLinkedModels(t *testing.T) {
 	_, e, repo, env := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	first := &models.LLMConfig{Name: "Shared OpenAI one", Provider: models.ProviderOpenAI, Model: "gpt-one", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "secret-access", OAuthRefreshToken: "secret-refresh", OAuthExpiresAt: time.Now().Add(time.Hour).UnixMilli()}
 	second := &models.LLMConfig{Name: "Shared OpenAI two", Provider: models.ProviderOpenAI, Model: "gpt-two", AuthMethod: models.AuthMethodOAuth}
 	for _, cfg := range []*models.LLMConfig{first, second} {
@@ -60,7 +61,7 @@ func TestDisconnectModelOAuthConnectionAffectsAllLinkedModels(t *testing.T) {
 
 func TestOAuthConnectionManagementRoutesRenameMoveAndDelete(t *testing.T) {
 	_, e, repo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	target := &models.LLMConfig{Name: "Managed OpenAI target", Provider: models.ProviderOpenAI, Model: "gpt-target", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "target-access", OAuthRefreshToken: "target-refresh"}
 	moved := &models.LLMConfig{Name: "Managed OpenAI moved", Provider: models.ProviderOpenAI, Model: "gpt-moved", AuthMethod: models.AuthMethodOAuth}
 	for _, cfg := range []*models.LLMConfig{target, moved} {
@@ -116,7 +117,7 @@ func TestOAuthConnectionManagementRoutesRenameMoveAndDelete(t *testing.T) {
 
 func TestModelsPageKeepsOAuthAccountActionsInEditorNotModelCards(t *testing.T) {
 	_, e, repo, env := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	cfg := &models.LLMConfig{Name: "Shared Anthropic model", Provider: models.ProviderAnthropic, Model: "claude-sonnet", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "secret-access", OAuthRefreshToken: "secret-refresh", OAuthExpiresAt: time.Now().Add(time.Hour).UnixMilli()}
 	if err := repo.Create(ctx, cfg); err != nil {
 		t.Fatalf("create OAuth model: %v", err)
@@ -537,12 +538,12 @@ func TestCustomOAuthModelDiscoveryUsesSharedExtraHeaders(t *testing.T) {
 			AllowPrivateEndpoints: true,
 		}),
 	}
-	if err := repo.Create(context.Background(), agent); err != nil {
+	if err := repo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), agent); err != nil {
 		t.Fatal(err)
 	}
 
 	found, err := h.fetchCustomOpenAICompatibleModels(
-		context.Background(),
+		persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID),
 		llmcustomauth.NewHTTPClient(time.Second, true),
 		agent.ModelsURL,
 		*agent,
@@ -611,21 +612,21 @@ func TestCustomOAuthModelDiscoveryRejectsStaleConfigurationBeforeRequest(t *test
 		OAuthAccessToken:     "access-token",
 		CustomAuthConfigJSON: llmcustomauth.MarshalConfig(cfg),
 	}
-	if err := repo.Create(context.Background(), agent); err != nil {
+	if err := repo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), agent); err != nil {
 		t.Fatal(err)
 	}
 	snapshot := *agent
-	current, err := repo.GetByID(context.Background(), agent.ID)
+	current, err := repo.GetByID(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), agent.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	current.Name = "Edited while discovery was queued"
-	if err := repo.Update(context.Background(), current); err != nil {
+	if err := repo.Update(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), current); err != nil {
 		t.Fatal(err)
 	}
 
 	_, err = h.fetchCustomOpenAICompatibleModels(
-		context.Background(),
+		persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID),
 		llmcustomauth.NewHTTPClient(time.Second, true),
 		snapshot.ModelsURL,
 		snapshot,
@@ -858,7 +859,7 @@ func containsModelDiscoveryPath(values []string, want string) bool {
 
 func TestCreateModel_Mixture(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	agg := &models.LLMConfig{Name: "Aggregator", Provider: models.ProviderTest, Model: "agg"}
 	ref := &models.LLMConfig{Name: "Reference", Provider: models.ProviderTest, Model: "ref"}
 	if err := llmConfigRepo.Create(ctx, agg); err != nil {
@@ -977,7 +978,7 @@ func TestCreateModel_NonMixturePreservesTemperature(t *testing.T) {
 
 func TestCreateModel_RejectsBlankNameWithoutInsert(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	before, err := llmConfigRepo.List(ctx)
 	if err != nil {
 		t.Fatalf("list before create: %v", err)
@@ -1000,7 +1001,7 @@ func TestCreateModel_RejectsBlankNameWithoutInsert(t *testing.T) {
 
 func TestCreateModel_RejectsBlankRunnableModelSlugWithoutInsert(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	tests := []struct {
 		name       string
 		provider   string
@@ -1186,7 +1187,7 @@ func TestCreateModel_Haiku55PersistsOAuthSelection(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected Haiku 5.5 OAuth selection to save, got %d: %s", rec.Code, rec.Body.String())
 	}
-	configs, err := repo.List(context.Background())
+	configs, err := repo.List(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	if err != nil {
 		t.Fatalf("list configs: %v", err)
 	}
@@ -1203,7 +1204,7 @@ func TestCreateModel_Haiku55PersistsOAuthSelection(t *testing.T) {
 
 func TestCreateModel_HTMXRejectsDuplicateNormalizedNameWithoutInsert(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	existing := &models.LLMConfig{Name: "Production", Provider: models.ProviderAnthropic, AuthMethod: models.AuthMethodAPIKey, Model: "claude-sonnet-4-5-20250929"}
 	if err := llmConfigRepo.Create(ctx, existing); err != nil {
 		t.Fatalf("create existing model: %v", err)
@@ -1230,7 +1231,7 @@ func TestCreateModel_HTMXRejectsDuplicateNormalizedNameWithoutInsert(t *testing.
 
 func TestUpdateModel_PostRejectsBlankNameWithoutMutation(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	agent, err := llmConfigRepo.GetDefault(ctx)
 	if err != nil || agent == nil {
 		t.Fatalf("expected seeded default model, got %v", err)
@@ -1270,7 +1271,7 @@ func TestCreateModelRejectsRetiredAnthropicSonnet45(t *testing.T) {
 
 func TestUpdateModelRetiredDoesNotSilentlySwitch(t *testing.T) {
 	_, e, repo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	agent := &models.LLMConfig{Name: "Retired configuration", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, Model: "gpt-5.2-codex"}
 	if err := repo.Create(ctx, agent); err != nil {
 		t.Fatal(err)
@@ -1294,7 +1295,7 @@ func TestUpdateModelRetiredDoesNotSilentlySwitch(t *testing.T) {
 
 func TestUpdateModel_RejectsBlankRunnableModelSlugWithoutMutation(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	tests := []struct {
 		name      string
 		agent     *models.LLMConfig
@@ -1337,7 +1338,7 @@ func TestUpdateModel_RejectsBlankRunnableModelSlugWithoutMutation(t *testing.T) 
 
 func TestUpdateModel_HTMXRejectsDuplicateNormalizedNameWithoutMutation(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	alpha := &models.LLMConfig{Name: "Alpha", Provider: models.ProviderAnthropic, AuthMethod: models.AuthMethodAPIKey, Model: "claude-sonnet-4-5-20250929"}
 	beta := &models.LLMConfig{Name: "Beta", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, Model: "gpt-5.5"}
 	for _, cfg := range []*models.LLMConfig{alpha, beta} {
@@ -1367,7 +1368,7 @@ func TestUpdateModel_HTMXRejectsDuplicateNormalizedNameWithoutMutation(t *testin
 
 func TestUpdateModel_AllowsOwnNormalizedNameAndPersistsTrimmedName(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	agent := &models.LLMConfig{Name: "Stable Name", Provider: models.ProviderAnthropic, AuthMethod: models.AuthMethodAPIKey, Model: "claude-sonnet-4-6"}
 	if err := llmConfigRepo.Create(ctx, agent); err != nil {
 		t.Fatalf("create model: %v", err)
@@ -1410,7 +1411,7 @@ func ptrString(value string) *string {
 
 func TestCreateModel_MixtureDefaultsBlankModel(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	agg := &models.LLMConfig{Name: "Aggregator", Provider: models.ProviderTest, Model: "agg"}
 	ref := &models.LLMConfig{Name: "Reference", Provider: models.ProviderTest, Model: "ref"}
 	for _, cfg := range []*models.LLMConfig{agg, ref} {
@@ -1452,7 +1453,7 @@ func TestCreateModel_MixtureDefaultsBlankModel(t *testing.T) {
 
 func TestCreateModel_MixtureAllowsAggregatorAsReference(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	agg := &models.LLMConfig{Name: "Aggregator", Provider: models.ProviderTest, Model: "agg"}
 	if err := llmConfigRepo.Create(ctx, agg); err != nil {
 		t.Fatalf("create aggregator: %v", err)
@@ -1503,7 +1504,7 @@ func TestCreateModel_MixtureAllowsAggregatorAsReference(t *testing.T) {
 
 func TestCreateModel_MixtureCommaSeparatedReferenceOrder(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	agg := &models.LLMConfig{Name: "Aggregator", Provider: models.ProviderTest, Model: "agg"}
 	refA := &models.LLMConfig{Name: "Reference A", Provider: models.ProviderTest, Model: "ref-a"}
 	refB := &models.LLMConfig{Name: "Reference B", Provider: models.ProviderTest, Model: "ref-b"}
@@ -1558,7 +1559,7 @@ func TestCreateModel_MixtureCommaSeparatedReferenceOrder(t *testing.T) {
 
 func TestUpdateModel_Mixture(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	agg := &models.LLMConfig{Name: "Aggregator", Provider: models.ProviderTest, Model: "agg"}
 	ref := &models.LLMConfig{Name: "Reference", Provider: models.ProviderTest, Model: "ref"}
 	mixture := &models.LLMConfig{Name: "Old Mixture", Provider: models.ProviderMixture, Model: "default", Temperature: 0.8, MixtureConfigJSON: `{"enabled":false,"aggregator":{"agent_config_id":"placeholder"}}`}
@@ -1811,7 +1812,7 @@ func TestCreateModel_CustomOpenAICompatibleOAuthPersistsAdvancedAuthentication(t
 		t.Fatalf("expected 303, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	configs, err := llmConfigRepo.List(context.Background())
+	configs, err := llmConfigRepo.List(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2006,7 +2007,7 @@ func TestApplyOpenAICompatibleFormPreservesAndClearsRequestExtras(t *testing.T) 
 
 func TestUpdateCustomOAuthSecurityEndpointInvalidatesStoredCredentials(t *testing.T) {
 	_, e, repo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	cfg := llmcustomauth.Config{
 		Enabled:              true,
 		RefreshURL:           "https://api.example.test/auth/refresh",
@@ -2301,7 +2302,7 @@ func TestCreateModel_OpenAICompatibleRejectsLocalURLWithoutServerPolicy(t *testi
 func TestModelMutations_HTMXReturnRefreshedList(t *testing.T) {
 	_, e, llmConfigRepo, env := setupTestHandlerWithStores(t, teststores.WithIOCounting())
 	statementCounter := env.IO
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	largePayload := strings.Repeat("large-edit-only-json", 4096)
 	largeCustom := &models.LLMConfig{
 		Name: "Large Custom Provider", Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodAPIKey,
@@ -2524,7 +2525,7 @@ func TestCreateModel_SubscriptionUnsupportedAuthNormalizesOAuth(t *testing.T) {
 		t.Fatalf("expected 303, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	configs, err := llmConfigRepo.List(context.Background())
+	configs, err := llmConfigRepo.List(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	if err != nil {
 		t.Fatalf("list error: %v", err)
 	}
@@ -2555,7 +2556,7 @@ func TestCreateModel_SelectsExistingSharedOAuthAccount(t *testing.T) {
 				model = "gpt-6-astra"
 			}
 			_, e, repo := setupTestHandler(t)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			existing := &models.LLMConfig{
 				Name:              string(provider) + " existing account",
 				Provider:          provider,
@@ -2618,7 +2619,7 @@ func TestUpdateModel_SelectsExistingSharedOAuthAccount(t *testing.T) {
 				model = "gpt-6-astra"
 			}
 			_, e, repo := setupTestHandler(t)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			healthy := &models.LLMConfig{
 				Name:              string(provider) + " healthy account",
 				Provider:          provider,
@@ -2702,7 +2703,7 @@ func TestCreateModel_SubscriptionOAuth(t *testing.T) {
 		t.Fatalf("expected 303, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	configs, err := llmConfigRepo.List(context.Background())
+	configs, err := llmConfigRepo.List(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	if err != nil {
 		t.Fatalf("list error: %v", err)
 	}
@@ -2853,7 +2854,7 @@ func TestCreateModel_OllamaWithCustomModel(t *testing.T) {
 
 func TestCreateModel_WithExistingModelConfigIDUpdatesAnthropicOAuthInPlace(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	agent := &models.LLMConfig{
 		Name:              "Claude Opus 4.8",
@@ -2925,7 +2926,7 @@ func TestCreateModel_WithExistingModelConfigIDUpdatesAnthropicOAuthInPlace(t *te
 
 func TestUpdateModel_SwitchAnthropicOAuthToOpenAIOAuthClearsStaleOAuthState(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	agent := &models.LLMConfig{
 		Name:              "Claude OAuth",
@@ -2991,7 +2992,7 @@ func TestUpdateModel_SwitchAnthropicOAuthToOpenAIOAuthClearsStaleOAuthState(t *t
 
 func TestUpdateModel_SwitchOpenAIOAuthToAnthropicOAuthClearsStaleOAuthState(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	agent := &models.LLMConfig{
 		Name:              "OpenAI OAuth",
@@ -3058,7 +3059,7 @@ func TestUpdateModel_SwitchOpenAIOAuthToAnthropicOAuthClearsStaleOAuthState(t *t
 func TestUpdateModel_SwitchToOpenAICompatibleBlankAPIKeyClearsStaleCredential(t *testing.T) {
 	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	agent := &models.LLMConfig{
 		Name:       "OpenAI API Key",
@@ -3107,7 +3108,7 @@ func TestUpdateModel_SwitchToOpenAICompatibleBlankAPIKeyClearsStaleCredential(t 
 
 func TestUpdateModel_SwitchCustomOAuthToAPIKeyClearsOAuthSecrets(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	cfg := llmcustomauth.Config{
 		Enabled:           true,
 		SigningSecret:     "signing-secret",
@@ -3184,7 +3185,7 @@ func TestUpdateModel_SwitchCustomOAuthToAPIKeyClearsOAuthSecrets(t *testing.T) {
 
 func TestUpdateModel_CustomOAuthEmptyDisplayedValuesClearSavedSecrets(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	cfg := llmcustomauth.Config{
 		Enabled:           true,
 		SigningSecret:     "signing-secret",
@@ -3260,7 +3261,7 @@ func TestUpdateModel_CustomOAuthEmptyDisplayedValuesClearSavedSecrets(t *testing
 func TestUpdateModel_SwitchProviderWithoutAPIKeyFieldClearsStaleCredential(t *testing.T) {
 	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	agent := &models.LLMConfig{
 		Name:       "OpenAI API Key",
@@ -3302,7 +3303,7 @@ func TestUpdateModel_SwitchProviderWithoutAPIKeyFieldClearsStaleCredential(t *te
 
 func TestUpdateModel_SwitchAwayFromOpenAICompatibleClearsEndpointFields(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	agent := &models.LLMConfig{
 		Name:       "Compatible",
@@ -3350,7 +3351,7 @@ func TestUpdateModel_SwitchAwayFromOpenAICompatibleClearsEndpointFields(t *testi
 
 func TestUpdateModel_OllamaBaseURL(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	agent := &models.LLMConfig{
 		Name:          "Update Ollama Test",
@@ -3396,7 +3397,7 @@ func TestUpdateModel_OllamaBaseURL(t *testing.T) {
 
 func TestUpdateModel_SwitchFromAPIKeyToSubscription(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create an Anthropic API key model
 	agent := &models.LLMConfig{
@@ -3446,7 +3447,7 @@ func TestUpdateModel_SwitchFromAPIKeyToSubscription(t *testing.T) {
 
 func TestUpdateModel_ChangeAuthMethod_OAuthUnsupportedAuthFormNormalizesOAuth(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a Claude Max model with OAuth auth method
 	agent := &models.LLMConfig{
@@ -3495,7 +3496,7 @@ func TestUpdateModel_ChangeAuthMethod_OAuthUnsupportedAuthFormNormalizesOAuth(t 
 
 func TestUpdateModel_OpenAIOAuthPreservesStoredConfigWhenFormOmitsFields(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	agent := &models.LLMConfig{
 		Name:              "OpenAI OAuth Preserve",
@@ -3571,7 +3572,7 @@ func TestUpdateModel_OpenAIOAuthPreservesStoredConfigWhenFormOmitsFields(t *test
 // absent or unrecognized for OAuth auth types, providing an additional safety net.
 func TestUpdateModel_DuplicateAuthMethodFormFields(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	agent := &models.LLMConfig{
 		Name:       "Dup Auth Test",
@@ -3716,7 +3717,7 @@ func TestCreateModel_OAuthUnsupportedAuthNormalizesOAuth(t *testing.T) {
 		t.Fatalf("expected 303, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	configs, err := llmConfigRepo.List(context.Background())
+	configs, err := llmConfigRepo.List(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	if err != nil {
 		t.Fatalf("list error: %v", err)
 	}
@@ -3760,7 +3761,7 @@ func TestCreateModel_OAuthAPI(t *testing.T) {
 		t.Fatalf("expected 303, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	configs, err := llmConfigRepo.List(context.Background())
+	configs, err := llmConfigRepo.List(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	if err != nil {
 		t.Fatalf("list error: %v", err)
 	}
@@ -3807,7 +3808,7 @@ func TestCreateModel_AnthropicOAuthEmptyAuthMethod(t *testing.T) {
 		t.Fatalf("expected 303, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	configs, err := llmConfigRepo.List(context.Background())
+	configs, err := llmConfigRepo.List(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	if err != nil {
 		t.Fatalf("list error: %v", err)
 	}
@@ -3850,7 +3851,7 @@ func TestCreateModel_OpenAIOAuthEmptyAuthMethod(t *testing.T) {
 		t.Fatalf("expected 303, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	configs, err := llmConfigRepo.List(context.Background())
+	configs, err := llmConfigRepo.List(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	if err != nil {
 		t.Fatalf("list error: %v", err)
 	}
@@ -3890,7 +3891,7 @@ func TestCreateModel_OpenAIOAuthAPI(t *testing.T) {
 		t.Fatalf("expected 303, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	configs, err := llmConfigRepo.List(context.Background())
+	configs, err := llmConfigRepo.List(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	if err != nil {
 		t.Fatalf("list error: %v", err)
 	}
@@ -3934,7 +3935,7 @@ func TestCreateModel_OpenAIOAuthUnsupportedAuthNormalizesOAuth(t *testing.T) {
 		t.Fatalf("expected 303, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	configs, err := llmConfigRepo.List(context.Background())
+	configs, err := llmConfigRepo.List(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	if err != nil {
 		t.Fatalf("list error: %v", err)
 	}
@@ -3959,7 +3960,7 @@ func TestCreateModel_OpenAIOAuthUnsupportedAuthNormalizesOAuth(t *testing.T) {
 
 func TestUpdateModel_OpenAI_ChangeModelToGPT54(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create an OpenAI model with gpt-5.3-codex
 	agent := &models.LLMConfig{
@@ -4278,7 +4279,7 @@ func TestCreateModel_IgnoresSubmittedMaxTokens(t *testing.T) {
 
 func TestUpdateModel_IgnoresSubmittedMaxTokens(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	agent := &models.LLMConfig{
 		Name:       "Old Token Config",
@@ -4316,7 +4317,7 @@ func TestUpdateModel_IgnoresSubmittedMaxTokens(t *testing.T) {
 
 func TestUpdateModel_SwitchFromSubscriptionToAPIKey(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a subscription model using OAuth.
 	agent := &models.LLMConfig{
@@ -4470,7 +4471,7 @@ func TestUpdateModel_PreservesProjectIDInRedirect(t *testing.T) {
 
 func TestDeleteModel_RedirectToPlainModels(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	createAgent(t, llmConfigRepo, func(a *models.LLMConfig) { a.IsDefault = true })
 	deleteCandidate := createAgent(t, llmConfigRepo, func(a *models.LLMConfig) {
@@ -4581,7 +4582,7 @@ func TestUpdateModelStep5RequestBodyPersistence(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, e, repo := setupTestHandler(t)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			agent := &models.LLMConfig{Name: "Saved Step 5", Provider: models.ProviderOpenAICompatible,
 				AuthMethod: models.AuthMethodAPIKey, APIKey: "test-key", Model: "step-5", PresetSlug: "stepfun",
 				BaseURL: "https://api.stepfun.ai/v1/", Transport: "chat_completions", ExtraBodyJSON: savedBody}
@@ -4631,7 +4632,7 @@ func TestDisconnectModelOAuthConnectionJSON(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.JSONEq(t, `{"saved":true}`, rec.Body.String())
 	require.Empty(t, rec.Header().Get("Location"))
-	loaded, err := repo.GetByID(t.Context(), cfg.ID)
+	loaded, err := repo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), cfg.ID)
 	require.NoError(t, err)
 	require.True(t, loaded.OAuthNeedsReauth)
 	require.Equal(t, cfg.OAuthConnectionID, loaded.OAuthConnectionID)

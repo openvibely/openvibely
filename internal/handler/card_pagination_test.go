@@ -933,7 +933,7 @@ func TestCardPaginationSkillsHandlerBoundsFilesystemCards(t *testing.T) {
 
 func TestCardPaginationAlertsAndWebhooksStayProjectScoped(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo := db.Projects
 	project := &models.Project{Name: "Paged handler project"}
 	other := &models.Project{Name: "Other paged handler project"}

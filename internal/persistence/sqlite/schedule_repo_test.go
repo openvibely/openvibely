@@ -707,7 +707,7 @@ func TestScheduleRepo_ListSchedulesForDiscovery(t *testing.T) {
 	taskRepo := NewTaskRepo(db, nil)
 	projectRepo := NewProjectRepo(db)
 	repo := NewScheduleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	project2 := &models.Project{Name: "Schedule Discovery Project 2"}
 	if err := projectRepo.Create(ctx, project2); err != nil {
@@ -853,7 +853,7 @@ func TestScheduleRepo_ListSchedulesForDiscoveryFirstPageUsesOrderedIndex(t *test
 	db := testutil.NewTestDB(t)
 	seedScheduleDiscoveryFixture(t, db, 4, 30)
 	repo := NewScheduleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	query := scheduleDiscoverySelectSQL(`t.project_id = ?`, true)
 	plan := explainScheduleDiscoveryQueryPlan(t, db, query, scheduleDiscoveryTargetProjectID, 50)
@@ -883,7 +883,7 @@ func TestScheduleRepo_ListSchedulesForDiscoveryFilteredAndOffsetPathsRemainCorre
 	db := testutil.NewTestDB(t)
 	seedScheduleDiscoveryFixture(t, db, 3, 12)
 	repo := NewScheduleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	// Filtered and nonzero-offset paths intentionally retain the project/task-indexed
 	// join plus temp-sort strategy instead of forcing the global order index; selective
@@ -1090,7 +1090,7 @@ func TestScheduleRepo_UpdateBatchForProjectUsesCurrentRowsWithoutOverwritingConc
 	db := testutil.NewTestDB(t)
 	taskRepo := NewTaskRepo(db, nil)
 	repo := NewScheduleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	firstTask := createTestTask(t, taskRepo)
 	secondTask := &models.Task{ProjectID: "default", Title: "Concurrent second schedule", Category: models.CategoryScheduled, Status: models.StatusPending, Prompt: "test prompt"}
@@ -1158,7 +1158,7 @@ func TestScheduleRepo_UpdateBatchForProjectMovesDisabledScheduleWithoutEnabling(
 	db := testutil.NewTestDB(t)
 	taskRepo := NewTaskRepo(db, nil)
 	repo := NewScheduleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	task := createTestTask(t, taskRepo)
 	runAt := time.Date(2031, 2, 3, 9, 30, 0, 0, time.UTC)
 	schedule := &models.Schedule{TaskID: task.ID, RunAt: runAt, RepeatType: models.RepeatOnce, RepeatInterval: 1, Enabled: false}
@@ -1266,7 +1266,7 @@ func TestScheduleRepo_FieldParityAcrossDecoders(t *testing.T) {
 	for _, populated := range []bool{false, true} {
 		t.Run(fmt.Sprintf("populated_times_%t", populated), func(t *testing.T) {
 			db := testutil.NewTestDB(t)
-			ctx := context.Background()
+			ctx := persistence.WithServerMaintenance(context.Background())
 			repo := NewScheduleRepo(db)
 			task := createTestTask(t, NewTaskRepo(db, nil))
 			at := time.Date(2025, 3, 8, 14, 23, 45, 123456789, time.FixedZone("IST", 19800))

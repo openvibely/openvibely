@@ -10,6 +10,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/lifecycle"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 )
@@ -400,7 +401,7 @@ func TestWorkerService_ResolveAgentConfigID(t *testing.T) {
 	env := teststores.New(t)
 	llmConfigRepo := env.LLMConfigs
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a default agent
 	defaultAgent := &models.LLMConfig{
@@ -770,7 +771,7 @@ func TestWorkerService_GetModelWorkerTimeout(t *testing.T) {
 func TestLLMConfigRepo_MaxWorkers(t *testing.T) {
 	env := teststores.New(t)
 	repo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 
 	// Create a model with max_workers and worker_timeout
 	config := &models.LLMConfig{
@@ -821,7 +822,7 @@ func TestLLMConfigRepo_MaxWorkers(t *testing.T) {
 func TestLLMConfigRepo_MaxWorkersDefaultZero(t *testing.T) {
 	env := teststores.New(t)
 	repo := env.LLMConfigs
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 
 	// Create a model without setting max_workers — should default to 0
 	config := &models.LLMConfig{
@@ -849,7 +850,7 @@ func TestLLMConfigRepo_MaxWorkersDefaultZero(t *testing.T) {
 
 func TestWorkerService_CancelledInitialRunSkipsAfterCompleteHooks(t *testing.T) {
 	env := teststores.New(t)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	defer cancel()
 
 	projectRepo := env.Projects
@@ -893,7 +894,7 @@ func TestWorkerService_CancelledInitialRunSkipsAfterCompleteHooks(t *testing.T) 
 	mock.TextOnly = "partial output"
 	taskSvc := NewTaskService(taskRepo, nil, worker)
 	mock.OnCall = func(context.Context, testutil.MockLLMCall) {
-		if err := taskSvc.CancelTask(context.Background(), task.ID); err != nil {
+		if err := taskSvc.CancelTask(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), task.ID); err != nil {
 			t.Errorf("CancelTask: %v", err)
 		}
 	}
@@ -905,7 +906,7 @@ func TestWorkerService_CancelledInitialRunSkipsAfterCompleteHooks(t *testing.T) 
 
 	deadline := time.After(2 * time.Second)
 	for {
-		updated, err := taskRepo.GetByID(context.Background(), task.ID)
+		updated, err := taskRepo.GetByID(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), task.ID)
 		if err == nil && updated != nil && updated.Status == models.StatusCancelled {
 			break
 		}
@@ -924,7 +925,7 @@ func TestWorkerService_CancelledInitialRunSkipsAfterCompleteHooks(t *testing.T) 
 	if mock.CallCount() != 1 {
 		t.Fatalf("provider call count = %d, want 1", mock.CallCount())
 	}
-	execs, err := execRepo.ListByTask(context.Background(), task.ID)
+	execs, err := execRepo.ListByTask(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), task.ID)
 	if err != nil {
 		t.Fatalf("ListByTask: %v", err)
 	}
@@ -2005,7 +2006,7 @@ func TestWorkerService_ProjectLimitIncreaseFIFOOrder(t *testing.T) {
 
 func TestWorkerService_ReleasesSlotsAfterTaskFailure(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -2069,7 +2070,7 @@ func TestWorkerService_ReleasesSlotsAfterTaskFailure(t *testing.T) {
 
 func TestWorkerService_ReleasesSlotsAfterTaskPanic(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	projectRepo := env.Projects
 	taskRepo := env.Tasks

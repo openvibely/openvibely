@@ -11,7 +11,7 @@ import (
 
 // accessibleProjectPredicate scopes aggregate queries to the caller's real
 // projects before pagination or aggregation. column is an internal SQL identifier.
-// No-principal server jobs retain their existing system-wide behavior.
+// Only explicit installation maintenance can read across organizations.
 func accessibleProjectPredicate(ctx context.Context, column string, edit bool) string {
 	memberRole := "am.role IN ('viewer','editor','maintainer')"
 	if edit {
@@ -31,7 +31,10 @@ func projectRolePredicate(ctx context.Context, column, memberRole string) string
 		if org, scoped := persistence.MaintenanceOrg(ctx); scoped {
 			return column + ` IN (SELECT project_id FROM project_organizations WHERE org_id=` + textLiteral(org) + `) AND ` + scope
 		}
-		return scope
+		if persistence.ServerMaintenance(ctx) {
+			return scope
+		}
+		return "0=1"
 	}
 	// A hex SQL literal preserves the existing query's placeholder layout without
 	// interpolating unescaped identity text. The subquery is evaluated by SQLite,

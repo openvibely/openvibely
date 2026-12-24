@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 )
@@ -470,7 +471,7 @@ func TestExecuteTaskWithAgent_FailsOnMissingRepoPath(t *testing.T) {
 
 func TestProjectService_ValidatesProjectWorkerLimitAgainstGlobal(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo := env.Projects
 	workerRepo := env.Workers
 	svc := NewProjectService(projectRepo)

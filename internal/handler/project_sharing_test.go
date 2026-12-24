@@ -3,7 +3,6 @@ package handler
 import (
 	"context"
 	"errors"
-	"github.com/openvibely/openvibely/internal/persistence"
 	"net/http/httptest"
 	"net/url"
 	"strings"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/stretchr/testify/require"
 )
@@ -47,7 +47,7 @@ func TestProjectSharingControlsAndOwnership(t *testing.T) {
 	require.NotContains(t, rec.Body.String(), `value="private"`)
 	rec = request("POST", owner, url.Values{"action": {"policy"}, "org_role": {"viewer"}, "visibility": {"private"}})
 	require.Equal(t, 200, rec.Code)
-	policy, err := tc.stores.ProjectAccess.Get(ctx, project.ID)
+	policy, err := tc.stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, "org", policy.Visibility)
 	require.Equal(t, "editor", policy.OrgRole)
@@ -61,12 +61,12 @@ func TestProjectSharingControlsAndOwnership(t *testing.T) {
 	require.NotContains(t, rec.Body.String(), "Transfer ownership")
 	rec = request("POST", user.Principal, url.Values{"action": {"transfer"}, "user_id": {user.UserID}})
 	require.Equal(t, 403, rec.Code)
-	policy, err = tc.stores.ProjectAccess.Get(ctx, project.ID)
+	policy, err = tc.stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.BootstrapUserID, policy.OwnerUserID)
 	rec = request("POST", owner, url.Values{"action": {"transfer"}, "user_id": {user.UserID}})
 	require.Equal(t, 200, rec.Code)
-	policy, err = tc.stores.ProjectAccess.Get(ctx, project.ID)
+	policy, err = tc.stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, user.UserID, policy.OwnerUserID)
 	events, err := tc.stores.ProjectAccess.Audit(ctx, project.ID)
@@ -79,7 +79,7 @@ func TestProjectSharingControlsAndOwnership(t *testing.T) {
 	denied := httptest.NewRecorder()
 	e.ServeHTTP(denied, req)
 	require.Equal(t, 403, denied.Code)
-	policy, err = tc.stores.ProjectAccess.Get(ctx, project.ID)
+	policy, err = tc.stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, "editor", policy.OrgRole)
 }

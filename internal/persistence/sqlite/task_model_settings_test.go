@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
 	"testing"
@@ -10,7 +11,7 @@ import (
 
 func TestTaskModelSettingsJoinedSelectionAndInheritance(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewTaskRepo(db, nil)
 	project := createThreadInputProject(t, ctx, db)
 	agent := &models.LLMConfig{Name: "First", IsDefault: true, Provider: models.ProviderOpenAI, Model: "gpt-6.1-sol", ReasoningEffort: "low", ServiceTier: "priority", APIKey: "secret"}

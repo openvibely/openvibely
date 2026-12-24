@@ -23,7 +23,7 @@ func TestProjectStoreFiltersEveryProjectionAndGuardsMutations(t *testing.T) {
 	ownerCtx := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	project := &models.Project{Name: "Private fixture", RepoPath: "/private-repository"}
 	require.NoError(t, env.Projects.Create(ownerCtx, project))
-	policy, err := env.ProjectAccess.Get(ctx, project.ID)
+	policy, err := env.ProjectAccess.Get(ownerCtx, project.ID)
 	require.NoError(t, err)
 	policy.Visibility = "private"
 	require.NoError(t, env.ProjectAccess.Update(ctx, models.BootstrapUserID, *policy))

@@ -1609,3 +1609,9 @@ func (r *LLMConfigRepo) oauthConnectionID(ctx context.Context, id string) (strin
 	err := r.db.QueryRowContext(ctx, catalogScope(ctx)+`SELECT COALESCE(oauth_connection_id, '') FROM agent_configs WHERE id = ?`, id).Scan(&connectionID)
 	return connectionID, err
 }
+
+func (r *LLMConfigRepo) ModelWorkerLimits(ctx context.Context, id string) (int, int, error) {
+	var limit, timeout int
+	err := r.db.QueryRowContext(ctx, catalogScope(ctx)+`SELECT max_workers, worker_timeout FROM agent_configs WHERE id=?`, id).Scan(&limit, &timeout)
+	return limit, timeout, err
+}

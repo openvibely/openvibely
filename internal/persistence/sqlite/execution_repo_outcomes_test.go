@@ -14,7 +14,7 @@ import (
 
 func TestExecutionRepo_GetAnalyticsDashboardUsesTaskOutcomesAndProjectPeriod(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	projects := NewProjectRepo(db)
 	tasks := NewTaskRepo(db, nil)
 	executions := NewExecutionRepo(db)
@@ -317,7 +317,7 @@ func TestExecutionRepo_GetAnalyticsDashboardUsesTaskOutcomesAndProjectPeriod(t *
 
 func TestExecutionRepo_SkillOutcomeEvidencePreservesAggregateEligibilityForRetriesAndGoals(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := &models.Project{Name: "Skill evidence fidelity", RepoPath: "/skill-evidence-fidelity"}
 	if err := NewProjectRepo(db).Create(ctx, project); err != nil {
 		t.Fatal(err)
@@ -392,7 +392,7 @@ func TestExecutionRepo_SkillOutcomeEvidencePreservesAggregateEligibilityForRetri
 
 func TestSkillOutcomeSummaryCountsDistinctTasksBeyondChartLimit(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	_, err := db.Exec(`INSERT INTO projects(id,name) VALUES ('summary','Summary');
 	INSERT INTO tasks(id,project_id,title,status) VALUES ('a','summary','A','completed'),('b','summary','B','completed');
 	INSERT INTO executions(id,task_id,status,started_at,completed_at) VALUES ('ea','a','completed','2026-09-01 10:00:00','2026-09-01 11:00:00'),('eb','b','completed','2026-09-01 10:00:00','2026-09-01 11:00:00');
@@ -503,7 +503,7 @@ func TestAnalyticsDashboardSectionsForView(t *testing.T) {
 
 func TestAnalyticsDashboardModelsCompareConfiguredModelOutcomesAndUsage(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	if _, err := db.ExecContext(ctx, `
 		INSERT INTO projects(id,name) VALUES ('model-project','Model project');
 		INSERT INTO agent_configs(id,name,provider,model,auth_method,reasoning_effort) VALUES
@@ -557,7 +557,7 @@ func TestAnalyticsDashboardModelsCompareConfiguredModelOutcomesAndUsage(t *testi
 
 func TestAnalyticsDashboardModelsPeriodActivity(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	_, err := db.ExecContext(ctx, `
 		INSERT INTO projects(id,name) VALUES ('p','Project');
 		INSERT INTO agent_configs(id,name,provider,model,auth_method) VALUES ('m','Model','openai','model','oauth');
@@ -667,7 +667,7 @@ func TestAnalyticsDashboardModelsPeriodActivity(t *testing.T) {
 
 func TestAnalyticsAgentsUseTaskActivityAndActiveRunTime(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	_, err := db.Exec(`INSERT INTO projects(id,name) VALUES ('agent-metrics','Agents');
 	INSERT INTO agents(id,name,model) VALUES ('worker','Worker','inherit');
 	INSERT INTO tasks(id,project_id,title,category,status,agent_definition_id,merge_status) VALUES
@@ -718,7 +718,7 @@ func TestAnalyticsAgentsUseTaskActivityAndActiveRunTime(t *testing.T) {
 
 func TestAnalyticsTaskSummaryCountsTasksOnceAndFiltersAgents(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	_, err := db.Exec(`INSERT INTO projects(id,name) VALUES ('kpi','KPI');
 	INSERT INTO agents(id,name,model) VALUES ('agent','Agent','inherit');
 	INSERT INTO tasks(id,project_id,title,status,agent_definition_id,merge_status) VALUES ('a','kpi','A','completed','agent','merged'),('b','kpi','B','completed',NULL,'');
@@ -745,7 +745,7 @@ func TestAnalyticsTaskSummaryCountsTasksOnceAndFiltersAgents(t *testing.T) {
 
 func TestAnalyticsDashboardModelsIncludeAllWorkTypes(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	if _, err := db.ExecContext(ctx, `
 		INSERT INTO projects(id,name) VALUES ('work-type-project','Work type project');
 		INSERT INTO agent_configs(id,name,provider,model,auth_method) VALUES ('work-type-model','Model','openai','gpt-model','oauth');
@@ -784,7 +784,7 @@ func TestAnalyticsDashboardModelsIncludeAllWorkTypes(t *testing.T) {
 
 func TestAnalyticsDashboardOverviewOmitsHiddenEvidenceCountAndFollowUpDistribution(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	if _, err := db.ExecContext(ctx, `
 		INSERT INTO projects(id,name) VALUES ('overview-project','Overview project');
 		INSERT INTO tasks(id,project_id,title,category,status,created_at)

@@ -8,6 +8,7 @@ import (
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
 
@@ -153,7 +154,7 @@ func (h *Handler) rejectUnauthorizedQueuedFollowup(ctx context.Context, input mo
 	}
 	// Database outages remain retryable. Only an explicit authorization denial
 	// cancels the row; CancelPending cannot alter an already-applied input.
-	if _, err := h.threadInputRepo.CancelPending(context.WithoutCancel(ctx), input.ID); err != nil {
+	if _, err := h.threadInputRepo.CancelPending(persistence.WithServerMaintenance(context.WithoutCancel(ctx)), input.ID); err != nil {
 		return cause
 	}
 	if h.broadcaster != nil {

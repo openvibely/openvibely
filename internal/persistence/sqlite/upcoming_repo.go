@@ -141,9 +141,7 @@ func (r *UpcomingRepo) ListUpcomingScheduledTasks(ctx context.Context, projectID
 }
 
 func (r *UpcomingRepo) listUpcomingTasks(ctx context.Context, query string, args ...any) ([]models.UpcomingTask, error) {
-	if aggregate := stringArg(args, 1); models.IsAggregateProject(aggregate) || notificationUser(ctx) != "" {
-		query = strings.ReplaceAll(query, "t.project_id = ?", analyticsProjectPredicate(ctx, "t.project_id", aggregate))
-	}
+	query = strings.ReplaceAll(query, "t.project_id = ?", analyticsProjectPredicate(ctx, "t.project_id", stringArg(args, 1)))
 	rows, err := r.db.QueryContext(ctx, catalogScope(ctx)+query, args...)
 	if err != nil {
 		return nil, err

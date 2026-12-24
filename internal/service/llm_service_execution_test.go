@@ -4757,7 +4757,7 @@ func TestGitHubRuntimeExplicitRepositoryUsesProjectEndpointByParsedHost(t *testi
 }
 
 func TestAutomationGitHubRuntimeToolsAlwaysResolveCurrentProjectRepository(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Automation repository boundary", RepoPath: t.TempDir(), RepoURL: "https://github.com/openvibely/project.git"}
@@ -4808,7 +4808,7 @@ func TestAutomationGitHubRuntimeToolsDoNotExposeStatusCommenting(t *testing.T) {
 }
 
 func TestGitHubIssueRuntimeToolsExposeDefaultTaskToolsAndPreserveSafetyRules(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -5080,7 +5080,7 @@ func TestGitHubIssueRuntimeToolsExposeDefaultTaskToolsAndPreserveSafetyRules(t *
 }
 
 func TestGitHubIssueRuntimeForwardPRFeedbackPromotesLinkedTasks(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks

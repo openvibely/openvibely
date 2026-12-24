@@ -17,7 +17,7 @@ import (
 
 func TestChannelTargetRepo_ReplaceProjectTargetsDeletesRemovedRowsBeforeInsert(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	projectRepo := NewProjectRepo(db)
 	project := &models.Project{Name: "Replace Targets Project"}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -42,7 +42,7 @@ func TestChannelTargetRepo_ReplaceProjectTargetsDeletesRemovedRowsBeforeInsert(t
 
 func TestChannelTargetRepo_UpsertAndReplaceShareNormalizationAndHomeClearing(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	projectRepo := NewProjectRepo(db)
 	project := &models.Project{Name: "Shared Persistence Project"}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -95,7 +95,7 @@ func TestChannelTargetRepo_UpsertAndReplaceShareNormalizationAndHomeClearing(t *
 
 func TestChannelTargetRepo_CRUDAndAudit(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	projectRepo := NewProjectRepo(db)
 	project := &models.Project{Name: "Targets Project"}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -127,7 +127,7 @@ func TestChannelTargetRepo_CRUDAndAudit(t *testing.T) {
 
 func TestChannelTargetRepo_SummarizeByProjectMatchesMaterializedSummary(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	projectRepo := NewProjectRepo(db)
 	project := &models.Project{Name: "Summary Targets Project"}
 	otherProject := &models.Project{Name: "Other Summary Targets Project"}
@@ -199,7 +199,7 @@ func channelTargetMaterializedSummary(targets []models.ChannelTarget) persistenc
 
 func TestChannelTargetRepoLookupQueriesUseDedicatedIndexes(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	projectRepo := NewProjectRepo(db)
 	project := &models.Project{Name: "Target Lookup Index Project"}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -258,7 +258,7 @@ func TestChannelTargetRepoLookupQueriesUseDedicatedIndexes(t *testing.T) {
 
 func TestChannelTargetRepo_ListByProjectPageOrderingAndPlan(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	projectRepo := NewProjectRepo(db)
 	project := &models.Project{Name: "Target List Page Project"}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -551,7 +551,7 @@ func channelTargetExplainQueryPlan(tb testing.TB, db *sql.DB, query string, args
 
 func TestChannelTargetRepo_DeleteForProjectAndDeleteProjectExcept(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	projectRepo := NewProjectRepo(db)
 	projectA := &models.Project{Name: "Channel Delete Project A"}
 	projectB := &models.Project{Name: "Channel Delete Project B"}

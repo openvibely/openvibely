@@ -1309,6 +1309,10 @@ func (s *EmailService) processIncomingMessageWithNormalizedSelfAddress(ctx conte
 	}
 	ctx, cancel := context.WithTimeout(ctx, emailProcessTimeout)
 	defer cancel()
+	ctx, err := channelCredentialPrincipalContext(ctx, s.workerSvc)
+	if err != nil {
+		return emailIncomingProcessResult{}
+	}
 	projectID, authorized, err := s.resolveAuthorizedProjectForInbound(ctx, msg.FromAddress)
 	if err != nil {
 		applog.Infof("[email] project authorization lookup failed for sender=%s: %v", redactEmail(msg.FromAddress), err)

@@ -12,7 +12,7 @@ import (
 
 func TestAllProjectsFullAnalytics(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	projects, tasks, executions := NewProjectRepo(db), NewTaskRepo(db, nil), NewExecutionRepo(db)
 	usage, skills := NewUsageRepo(db), NewSkillAnalyticsRepo(db)
 	config := &models.LLMConfig{Name: "Analytics model", Provider: models.ProviderTest, Model: "test"}

@@ -2,6 +2,7 @@ package sqlite_test
 
 import (
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/persistence/sqlite"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
@@ -12,7 +13,7 @@ import (
 func TestSwarmModelResolutionQueriesExcludeCredentials(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
 	stores := sqlite.NewStores(db, nil)
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	model := models.LLMConfig{Name: "Swarm projection", Provider: models.ProviderTest, Model: "test", IsDefault: true}
 	require.NoError(t, stores.LLMConfigs.Create(ctx, &model))
 	project := models.Project{Name: "Swarm projection", DefaultAgentConfigID: &model.ID}

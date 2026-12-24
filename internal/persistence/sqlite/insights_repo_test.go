@@ -14,7 +14,7 @@ import (
 
 func TestInsightsRepo_CreateAndGet(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	projectRepo := NewProjectRepo(db)
 	repo := NewInsightsRepo(db)
@@ -64,7 +64,7 @@ func TestInsightsRepo_CreateAndGet(t *testing.T) {
 
 func TestInsightsRepo_ListByType(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	projectRepo := NewProjectRepo(db)
 	repo := NewInsightsRepo(db)
@@ -112,7 +112,7 @@ func TestInsightsRepo_ListByType(t *testing.T) {
 
 func TestInsightsRepo_UpdateStatusAndDelete(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	projectRepo := NewProjectRepo(db)
 	repo := NewInsightsRepo(db)
@@ -159,7 +159,7 @@ func TestInsightsRepo_UpdateStatusAndDelete(t *testing.T) {
 
 func TestInsightsRepo_ProjectScopedMutations(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	projectRepo := NewProjectRepo(db)
 	repo := NewInsightsRepo(db)
@@ -429,7 +429,7 @@ func TestInsightsRepo_GetFailedTaskPatterns(t *testing.T) {
 
 func TestInsightsRepo_GetSlowExecutions(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	projectRepo := NewProjectRepo(db)
 	repo := NewInsightsRepo(db)
@@ -539,7 +539,7 @@ func TestInsightsRepo_GetSlowExecutions(t *testing.T) {
 
 func TestInsightsRepo_GetSlowExecutions_WholeSecondBoundary(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	projectRepo := NewProjectRepo(db)
 	repo := NewInsightsRepo(db)
@@ -606,7 +606,7 @@ func TestInsightsRepo_GetSlowExecutions_WholeSecondBoundary(t *testing.T) {
 
 func TestInsightsRepo_GetSlowExecutions_ThresholdControlsAndOrder(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	projectRepo := NewProjectRepo(db)
 	repo := NewInsightsRepo(db)

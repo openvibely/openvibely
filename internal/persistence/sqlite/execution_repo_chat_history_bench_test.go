@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 )
 
@@ -64,7 +65,7 @@ func TestExecutionRepo_ChatHistoryBeforeUsesHistoryOrderTieBreaker(t *testing.T)
 	taskRepo := NewTaskRepo(db, nil)
 	agentRepo := NewLLMConfigRepo(db)
 	execRepo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	agent, _ := agentRepo.GetDefault(ctx)
 
 	created := make([]models.Execution, 0, 5)
@@ -104,7 +105,7 @@ func TestExecutionRepo_ChatHistoryMetadataTracksTaskCategoryUpdates(t *testing.T
 	taskRepo := NewTaskRepo(db, nil)
 	agentRepo := NewLLMConfigRepo(db)
 	execRepo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	agent, _ := agentRepo.GetDefault(ctx)
 
 	task := &models.Task{ProjectID: "default", Title: "mutable chat", Category: models.CategoryChat, Status: models.StatusPending, Prompt: "p"}

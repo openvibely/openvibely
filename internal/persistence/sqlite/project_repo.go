@@ -209,7 +209,7 @@ func (r *ProjectRepo) GetByID(ctx context.Context, id string) (*models.Project, 
 	// supply another organization's repository, model or permissions.
 	if id == models.AllProjectsID && scope != "" {
 		var allowed bool
-		if err := r.db.QueryRowContext(ctx, `SELECT `+memberOrgSQL(ctx)+` IS NOT NULL`).Scan(&allowed); err != nil || !allowed {
+		if err := r.db.QueryRowContext(ctx, `SELECT `+readOrgSQL(ctx)+` IS NOT NULL`).Scan(&allowed); err != nil || !allowed {
 			return nil, err
 		}
 		return &models.Project{ID: id, Name: "All projects"}, nil
@@ -608,4 +608,10 @@ func projectPermissionJSON(p *models.Project) any {
 // SubscribeRepositoryChanges reports changes without exposing any project data.
 func (r *ProjectRepo) SubscribeRepositoryChanges() (<-chan struct{}, func()) {
 	return r.identities.Subscribe()
+}
+
+func (r *ProjectRepo) ProjectWorkerLimit(ctx context.Context, id string) (int, error) {
+	var limit int
+	err := r.db.QueryRowContext(ctx, projectReadScope(ctx)+`SELECT COALESCE(max_workers,0) FROM projects WHERE id=?`, id).Scan(&limit)
+	return limit, err
 }

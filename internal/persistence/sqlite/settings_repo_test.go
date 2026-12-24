@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
@@ -49,7 +50,7 @@ func TestSettingsRepoSetManyRollsBackWholeSnapshot(t *testing.T) {
 
 func TestSettingsRepoRemoveChannelsBulkRollsBackWebhookAndSettings(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	settingsRepo := NewSettingsRepo(db)
 	webhookRepo := NewWebhookRepo(db)
 	webhook := &models.WebhookEndpoint{ProjectID: "default", Name: "Rollback webhook", Enabled: true}

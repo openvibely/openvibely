@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 )
 
@@ -103,7 +104,7 @@ func TestUpcomingRepo_ListRunningTasks(t *testing.T) {
 		Status:    models.StatusRunning,
 		Prompt:    "Do something",
 	}
-	if err := taskRepo.Create(context.Background(), task); err != nil {
+	if err := taskRepo.Create(persistence.WithServerMaintenance(context.Background()), task); err != nil {
 		t.Fatalf("creating task: %v", err)
 	}
 
@@ -115,11 +116,11 @@ func TestUpcomingRepo_ListRunningTasks(t *testing.T) {
 		Status:    models.StatusPending,
 		Prompt:    "Do something else",
 	}
-	if err := taskRepo.Create(context.Background(), pending); err != nil {
+	if err := taskRepo.Create(persistence.WithServerMaintenance(context.Background()), pending); err != nil {
 		t.Fatalf("creating pending task: %v", err)
 	}
 
-	results, err := upcomingRepo.ListRunningTasks(context.Background(), project.ID)
+	results, err := upcomingRepo.ListRunningTasks(persistence.WithServerMaintenance(context.Background()), project.ID)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -151,7 +152,7 @@ func TestUpcomingRepo_ListPendingActiveTasks(t *testing.T) {
 		AgentID:   &agent.ID,
 		Priority:  5,
 	}
-	if err := taskRepo.Create(context.Background(), task); err != nil {
+	if err := taskRepo.Create(persistence.WithServerMaintenance(context.Background()), task); err != nil {
 		t.Fatalf("creating task: %v", err)
 	}
 
@@ -163,11 +164,11 @@ func TestUpcomingRepo_ListPendingActiveTasks(t *testing.T) {
 		Status:    models.StatusPending,
 		Prompt:    "Later",
 	}
-	if err := taskRepo.Create(context.Background(), backlog); err != nil {
+	if err := taskRepo.Create(persistence.WithServerMaintenance(context.Background()), backlog); err != nil {
 		t.Fatalf("creating backlog task: %v", err)
 	}
 
-	results, err := upcomingRepo.ListWaitingActiveTasks(context.Background(), project.ID)
+	results, err := upcomingRepo.ListWaitingActiveTasks(persistence.WithServerMaintenance(context.Background()), project.ID)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -187,7 +188,7 @@ func TestUpcomingRepo_ListWaitingActiveTasksIncludesPendingAndQueuedOnly(t *test
 	upcomingRepo := NewUpcomingRepo(db)
 	projectRepo := NewProjectRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	project := createTestProject(t, projectRepo)
 	foreignProject := createTestProject(t, projectRepo)
@@ -237,7 +238,7 @@ func TestUpcomingRepo_ListBlockedTasksIsProjectScopedAndDeterministic(t *testing
 	upcomingRepo := NewUpcomingRepo(db)
 	projectRepo := NewProjectRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	project := createTestProject(t, projectRepo)
 	foreignProject := createTestProject(t, projectRepo)
@@ -286,7 +287,7 @@ func TestUpcomingRepo_ListBlockedTasksIsBounded(t *testing.T) {
 	upcomingRepo := NewUpcomingRepo(db)
 	projectRepo := NewProjectRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	project := createTestProject(t, projectRepo)
 	urgent := &models.Task{
@@ -344,7 +345,7 @@ func TestUpcomingRepo_ListRunningTasks_PromptPreviewBounded(t *testing.T) {
 		Status:    models.StatusRunning,
 		Prompt:    shortPrompt,
 	}
-	if err := taskRepo.Create(context.Background(), shortTask); err != nil {
+	if err := taskRepo.Create(persistence.WithServerMaintenance(context.Background()), shortTask); err != nil {
 		t.Fatalf("creating short prompt task: %v", err)
 	}
 
@@ -355,7 +356,7 @@ func TestUpcomingRepo_ListRunningTasks_PromptPreviewBounded(t *testing.T) {
 		Status:    models.StatusRunning,
 		Prompt:    longPrompt,
 	}
-	if err := taskRepo.Create(context.Background(), longTask); err != nil {
+	if err := taskRepo.Create(persistence.WithServerMaintenance(context.Background()), longTask); err != nil {
 		t.Fatalf("creating long prompt task: %v", err)
 	}
 
@@ -366,11 +367,11 @@ func TestUpcomingRepo_ListRunningTasks_PromptPreviewBounded(t *testing.T) {
 		Status:    models.StatusRunning,
 		Prompt:    "",
 	}
-	if err := taskRepo.Create(context.Background(), emptyTask); err != nil {
+	if err := taskRepo.Create(persistence.WithServerMaintenance(context.Background()), emptyTask); err != nil {
 		t.Fatalf("creating empty prompt task: %v", err)
 	}
 
-	results, err := upcomingRepo.ListRunningTasks(context.Background(), project.ID)
+	results, err := upcomingRepo.ListRunningTasks(persistence.WithServerMaintenance(context.Background()), project.ID)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -418,11 +419,11 @@ func TestUpcomingRepo_ListPendingActiveTasks_PromptPreviewBounded(t *testing.T) 
 		Status:    models.StatusPending,
 		Prompt:    longPrompt,
 	}
-	if err := taskRepo.Create(context.Background(), task); err != nil {
+	if err := taskRepo.Create(persistence.WithServerMaintenance(context.Background()), task); err != nil {
 		t.Fatalf("creating task: %v", err)
 	}
 
-	results, err := upcomingRepo.ListWaitingActiveTasks(context.Background(), project.ID)
+	results, err := upcomingRepo.ListWaitingActiveTasks(persistence.WithServerMaintenance(context.Background()), project.ID)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -442,7 +443,7 @@ func TestUpcomingRepo_ListUpcomingScheduledTasks_PromptPreviewAndScheduleFields(
 	scheduleRepo := NewScheduleRepo(db)
 
 	project := createTestProject(t, projectRepo)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	now := time.Now().UTC()
 	longPrompt := strings.Repeat("z", 400)
 
@@ -519,7 +520,7 @@ func TestUpcomingRepo_ListRecentExecutions(t *testing.T) {
 		Status:    models.StatusCompleted,
 		Prompt:    "Do it",
 	}
-	if err := taskRepo.Create(context.Background(), task); err != nil {
+	if err := taskRepo.Create(persistence.WithServerMaintenance(context.Background()), task); err != nil {
 		t.Fatalf("creating task: %v", err)
 	}
 
@@ -530,15 +531,15 @@ func TestUpcomingRepo_ListRecentExecutions(t *testing.T) {
 		Status:        models.ExecRunning,
 		PromptSent:    "Do it",
 	}
-	if err := execRepo.Create(context.Background(), exec); err != nil {
+	if err := execRepo.Create(persistence.WithServerMaintenance(context.Background()), exec); err != nil {
 		t.Fatalf("creating execution: %v", err)
 	}
-	if err := execRepo.Complete(context.Background(), exec.ID, models.ExecCompleted, "Done!", "", 100, 5000); err != nil {
+	if err := execRepo.Complete(persistence.WithServerMaintenance(context.Background()), exec.ID, models.ExecCompleted, "Done!", "", 100, 5000); err != nil {
 		t.Fatalf("completing execution: %v", err)
 	}
 
 	since := time.Now().UTC().Add(-1 * time.Hour)
-	results, err := upcomingRepo.ListRecentExecutions(context.Background(), project.ID, since)
+	results, err := upcomingRepo.ListRecentExecutions(persistence.WithServerMaintenance(context.Background()), project.ID, since)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -571,7 +572,7 @@ func TestUpcomingRepo_ListRecentExecutions_NullAgentConfigID(t *testing.T) {
 		Status:    models.StatusCompleted,
 		Prompt:    "Reflect on this",
 	}
-	if err := taskRepo.Create(context.Background(), task); err != nil {
+	if err := taskRepo.Create(persistence.WithServerMaintenance(context.Background()), task); err != nil {
 		t.Fatalf("creating task: %v", err)
 	}
 
@@ -581,17 +582,17 @@ func TestUpcomingRepo_ListRecentExecutions_NullAgentConfigID(t *testing.T) {
 		Status:        models.ExecRunning,
 		PromptSent:    "Reflect on this",
 	}
-	if err := execRepo.Create(context.Background(), exec); err != nil {
+	if err := execRepo.Create(persistence.WithServerMaintenance(context.Background()), exec); err != nil {
 		t.Fatalf("creating execution: %v", err)
 	}
-	if err := execRepo.Complete(context.Background(), exec.ID, models.ExecCompleted, "Done", "", 0, 1000); err != nil {
+	if err := execRepo.Complete(persistence.WithServerMaintenance(context.Background()), exec.ID, models.ExecCompleted, "Done", "", 0, 1000); err != nil {
 		t.Fatalf("completing execution: %v", err)
 	}
-	if err := agentRepo.Delete(context.Background(), agent.ID); err != nil {
+	if err := agentRepo.Delete(persistence.WithServerMaintenance(context.Background()), agent.ID); err != nil {
 		t.Fatalf("deleting agent config: %v", err)
 	}
 
-	results, err := upcomingRepo.ListRecentExecutions(context.Background(), project.ID, time.Now().UTC().Add(-1*time.Hour))
+	results, err := upcomingRepo.ListRecentExecutions(persistence.WithServerMaintenance(context.Background()), project.ID, time.Now().UTC().Add(-1*time.Hour))
 	if err != nil {
 		t.Fatalf("expected NULL agent_config_id to scan without error, got %v", err)
 	}
@@ -624,7 +625,7 @@ func TestUpcomingRepo_GetHistorySummary(t *testing.T) {
 		Status:    models.StatusPending,
 		Prompt:    "Do it",
 	}
-	if err := taskRepo.Create(context.Background(), task); err != nil {
+	if err := taskRepo.Create(persistence.WithServerMaintenance(context.Background()), task); err != nil {
 		t.Fatalf("creating task: %v", err)
 	}
 
@@ -636,10 +637,10 @@ func TestUpcomingRepo_GetHistorySummary(t *testing.T) {
 			Status:        models.ExecRunning,
 			PromptSent:    "Do it",
 		}
-		if err := execRepo.Create(context.Background(), exec); err != nil {
+		if err := execRepo.Create(persistence.WithServerMaintenance(context.Background()), exec); err != nil {
 			t.Fatalf("creating execution: %v", err)
 		}
-		if err := execRepo.Complete(context.Background(), exec.ID, models.ExecCompleted, "Done", "", 100, 3000); err != nil {
+		if err := execRepo.Complete(persistence.WithServerMaintenance(context.Background()), exec.ID, models.ExecCompleted, "Done", "", 100, 3000); err != nil {
 			t.Fatalf("completing execution: %v", err)
 		}
 	}
@@ -650,15 +651,15 @@ func TestUpcomingRepo_GetHistorySummary(t *testing.T) {
 		Status:        models.ExecRunning,
 		PromptSent:    "Do it",
 	}
-	if err := execRepo.Create(context.Background(), failedExec); err != nil {
+	if err := execRepo.Create(persistence.WithServerMaintenance(context.Background()), failedExec); err != nil {
 		t.Fatalf("creating execution: %v", err)
 	}
-	if err := execRepo.Complete(context.Background(), failedExec.ID, models.ExecFailed, "", "error occurred", 50, 1000); err != nil {
+	if err := execRepo.Complete(persistence.WithServerMaintenance(context.Background()), failedExec.ID, models.ExecFailed, "", "error occurred", 50, 1000); err != nil {
 		t.Fatalf("completing execution: %v", err)
 	}
 
 	since := time.Now().UTC().Add(-1 * time.Hour)
-	summary, err := upcomingRepo.GetHistorySummary(context.Background(), project.ID, since)
+	summary, err := upcomingRepo.GetHistorySummary(persistence.WithServerMaintenance(context.Background()), project.ID, since)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -681,7 +682,7 @@ func TestUpcomingRepo_GetTaskSummary(t *testing.T) {
 	scheduleRepo := NewScheduleRepo(db)
 
 	project := createTestProject(t, projectRepo)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	now := time.Now().UTC()
 
 	// Create tasks with different categories, statuses, and priorities

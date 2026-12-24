@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/stretchr/testify/require"
 )
 
@@ -90,7 +91,7 @@ func TestWebhookMutationsRejectForeignProject(t *testing.T) {
 	tc := newWebhookTestContext(t)
 	project := tc.CreateProject().WithName("Webhook owner").Build()
 	endpoint := &models.WebhookEndpoint{ProjectID: project.ID, Name: "original", Enabled: true}
-	require.NoError(t, tc.webhookRepo.Create(t.Context(), endpoint))
+	require.NoError(t, tc.webhookRepo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), endpoint))
 	for _, route := range []struct{ method, suffix string }{
 		{http.MethodPut, ""}, {http.MethodPost, "/rotate-secret"}, {http.MethodPost, "/test"},
 	} {
@@ -102,11 +103,11 @@ func TestWebhookMutationsRejectForeignProject(t *testing.T) {
 			require.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
 		}
 	}
-	stored, err := tc.webhookRepo.GetByID(t.Context(), endpoint.ID)
+	stored, err := tc.webhookRepo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), endpoint.ID)
 	require.NoError(t, err)
 	require.Equal(t, endpoint.Name, stored.Name)
 	require.Equal(t, endpoint.Secret, stored.Secret)
-	tasks, err := tc.taskRepo.ListByProject(t.Context(), project.ID, "")
+	tasks, err := tc.taskRepo.ListByProject(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), project.ID, "")
 	require.NoError(t, err)
 	require.Empty(t, tasks)
 }

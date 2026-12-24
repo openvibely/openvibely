@@ -94,7 +94,7 @@ func TestTaskNotificationsRecipientsAndReadState(t *testing.T) {
 
 func TestTaskMentionsAcceptedWritesAndRollback(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	_, err := db.Exec(`INSERT INTO users(id,username) VALUES('recipient','recipient'); INSERT INTO org_memberships VALUES('default','recipient','member'); INSERT INTO project_members VALUES('default','recipient','editor')`)
 	require.NoError(t, err)
 	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, Username: "admin"})
@@ -172,7 +172,7 @@ func TestTaskMentionsAcceptedWritesAndRollback(t *testing.T) {
 
 func TestTaskNotificationsFailureDedupAndPersonalDelete(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	_, err := db.Exec(`INSERT INTO users(id,username) VALUES('subscriber','subscriber'); INSERT INTO org_memberships VALUES('default','subscriber','member'); INSERT INTO project_members VALUES('default','subscriber','editor')`)
 	require.NoError(t, err)
 	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})

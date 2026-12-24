@@ -1872,7 +1872,7 @@ func (h *Handler) startQueuedChatInput(ctx context.Context, input models.ThreadI
 		}
 		if err != nil {
 			if deniedRun(err) {
-				h.cancelUnstartableQueuedInput(ctx, input)
+				h.cancelUnstartableQueuedInput(persistence.WithServerMaintenance(ctx), input)
 			}
 			return err
 		}

@@ -94,7 +94,7 @@ func TestXReceiptCompleteWithHandoffRollsBackWorkAndKeepsLeaseRetryable(t *testi
 
 func TestThreadInputRepoPreservesXReplyMetadataAndPromotesContextAtomically(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	projects := NewProjectRepo(db)
 	p := &models.Project{Name: "X Project"}
 	require.NoError(t, projects.Create(ctx, p))
@@ -250,7 +250,7 @@ func TestXVerifiedSenderBindingAndHandoff(t *testing.T) {
 
 func TestXSenderManagementRechecksAndRollsBack(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	repo := NewXAuthRepo(db)
 	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
 	_, err := db.Exec(`INSERT INTO users(id,username) VALUES('manager','manager'); INSERT INTO org_memberships VALUES('default','manager','admin')`)

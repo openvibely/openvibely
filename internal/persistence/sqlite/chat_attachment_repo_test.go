@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 )
 
@@ -15,7 +16,7 @@ func TestChatAttachmentRepo_ListByExecutionIDs(t *testing.T) {
 	taskRepo := NewTaskRepo(db, nil)
 	execRepo := NewExecutionRepo(db)
 	attachRepo := NewChatAttachmentRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	// Create a task and two executions
 	task := &models.Task{ProjectID: "default", Title: "Attach Test", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "test"}
@@ -108,7 +109,7 @@ func TestChatAttachmentRepo_CleanupOrphanedFiles_RelativeRootPreservesTrackedFil
 	taskRepo := NewTaskRepo(db, nil)
 	execRepo := NewExecutionRepo(db)
 	agentRepo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	task := &models.Task{
 		ProjectID: "default",

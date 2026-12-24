@@ -1790,7 +1790,7 @@ func TestEmailService_IgnoresUnauthorizedAutomatedAndSelfSentMessages(t *testing
 
 func TestEmailService_AuthorizationRequiresConfiguredSender(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	settingsRepo := env.Settings
 	projectRepo := env.Projects
 	emailAuthRepo := env.EmailAuth

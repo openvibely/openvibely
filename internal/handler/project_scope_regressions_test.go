@@ -7,6 +7,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/auth"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/stretchr/testify/require"
@@ -25,7 +26,7 @@ func TestAllProjectsReorderPreservesViewerProject(t *testing.T) {
 	require.NoError(t, err)
 	own := createProject(t, h, "Editable")
 	other := createProject(t, h, "Viewer only")
-	policy, err := stores.ProjectAccess.Get(ctx, other.ID)
+	policy, err := stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), other.ID)
 	require.NoError(t, err)
 	require.NoError(t, stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, policy.ProjectID, user.UserID, "viewer"))
 	require.NoError(t, stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, own.ID, user.UserID, "editor"))
@@ -64,7 +65,7 @@ func TestChannelsRejectsDeniedProjectMetadata(t *testing.T) {
 	require.NoError(t, err)
 	project := &models.Project{Name: "Private"}
 	require.NoError(t, tc.stores.Projects.Create(ctx, project))
-	policy, err := tc.stores.ProjectAccess.Get(ctx, project.ID)
+	policy, err := tc.stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), project.ID)
 	require.NoError(t, err)
 	policy.Visibility = "private"
 	require.NoError(t, tc.stores.ProjectAccess.Update(ctx, models.BootstrapUserID, *policy))

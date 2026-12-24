@@ -41,7 +41,7 @@ func (h *Handler) HandleWebhookInbound(c echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "internal error"})
 	}
 
-	endpoint, err := h.webhookRepo.GetByPathToken(c.Request().Context(), pathToken)
+	endpoint, err := h.webhookRepo.GetByPathToken(persistence.WithServerMaintenance(c.Request().Context()), pathToken)
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "internal error"})
 	}

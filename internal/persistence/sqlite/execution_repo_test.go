@@ -182,7 +182,7 @@ func TestExecutionRepo_CreateAndComplete(t *testing.T) {
 	taskRepo := NewTaskRepo(db, nil)
 	agentRepo := NewLLMConfigRepo(db)
 	execRepo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	// Create a task
 	task := &models.Task{ProjectID: "default", Title: "Exec Test", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "test"}
@@ -240,7 +240,7 @@ func TestExecutionRepo_ReplaceReasoningReplay(t *testing.T) {
 	taskRepo := NewTaskRepo(db, nil)
 	agentRepo := NewLLMConfigRepo(db)
 	execRepo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	task := &models.Task{ProjectID: "default", Title: "Replay Test", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "test"}
 	if err := taskRepo.Create(ctx, task); err != nil {
@@ -298,7 +298,7 @@ func TestExecutionRepo_CompleteFailed(t *testing.T) {
 	taskRepo := NewTaskRepo(db, nil)
 	agentRepo := NewLLMConfigRepo(db)
 	execRepo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	task := &models.Task{ProjectID: "default", Title: "Fail Test", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "test"}
 	taskRepo.Create(ctx, task)
@@ -328,7 +328,7 @@ func TestExecutionRepo_CompleteFailedPreservesStreamedOutput(t *testing.T) {
 	taskRepo := NewTaskRepo(db, nil)
 	agentRepo := NewLLMConfigRepo(db)
 	execRepo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	task := &models.Task{ProjectID: "default", Title: "Fail Preserve Test", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "test prompt"}
 	taskRepo.Create(ctx, task)
@@ -375,7 +375,7 @@ func TestExecutionRepo_CompleteNonFailedPreservesOutput(t *testing.T) {
 	taskRepo := NewTaskRepo(db, nil)
 	agentRepo := NewLLMConfigRepo(db)
 	execRepo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	task := &models.Task{ProjectID: "default", Title: "Preserve Test", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "test"}
 	taskRepo.Create(ctx, task)
@@ -409,7 +409,7 @@ func TestExecutionRepo_ListByTask(t *testing.T) {
 	taskRepo := NewTaskRepo(db, nil)
 	agentRepo := NewLLMConfigRepo(db)
 	execRepo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	task := &models.Task{ProjectID: "default", Title: "List Test", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "test"}
 	taskRepo.Create(ctx, task)
@@ -453,7 +453,7 @@ func TestExecutionRepo_ListChatHistory(t *testing.T) {
 	taskRepo := NewTaskRepo(db, nil)
 	agentRepo := NewLLMConfigRepo(db)
 	execRepo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	agent, _ := agentRepo.GetDefault(ctx)
 
@@ -546,7 +546,7 @@ func TestExecutionRepo_IsFollowup(t *testing.T) {
 	taskRepo := NewTaskRepo(db, nil)
 	agentRepo := NewLLMConfigRepo(db)
 	execRepo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	task := &models.Task{ProjectID: "default", Title: "Followup Test", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "original prompt"}
 	taskRepo.Create(ctx, task)
@@ -619,7 +619,7 @@ func TestExecutionRepo_ListByTaskChronological(t *testing.T) {
 	taskRepo := NewTaskRepo(db, nil)
 	agentRepo := NewLLMConfigRepo(db)
 	execRepo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	task := &models.Task{ProjectID: "default", Title: "Chrono Test", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "test"}
 	taskRepo.Create(ctx, task)
@@ -667,7 +667,7 @@ func TestExecutionRepo_ListByTaskChronological_FollowupOrder(t *testing.T) {
 	taskRepo := NewTaskRepo(db, nil)
 	agentRepo := NewLLMConfigRepo(db)
 	execRepo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	task := &models.Task{ProjectID: "default", Title: "Followup Order Test", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "original prompt"}
 	taskRepo.Create(ctx, task)
@@ -743,7 +743,7 @@ func TestExecutionRepo_DiffOutput(t *testing.T) {
 	taskRepo := NewTaskRepo(db, nil)
 	agentRepo := NewLLMConfigRepo(db)
 	execRepo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	task := &models.Task{ProjectID: "default", Title: "Diff Test", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "test"}
 	taskRepo.Create(ctx, task)
@@ -829,7 +829,7 @@ func TestExecutionRepo_ListByTaskIDs(t *testing.T) {
 	taskRepo := NewTaskRepo(db, nil)
 	agentRepo := NewLLMConfigRepo(db)
 	execRepo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	agent, _ := agentRepo.GetDefault(ctx)
 
@@ -884,7 +884,7 @@ func TestExecutionRepo_MultiTurnOrderingWithReRuns(t *testing.T) {
 	taskRepo := NewTaskRepo(db, nil)
 	agentRepo := NewLLMConfigRepo(db)
 	execRepo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	task := &models.Task{ProjectID: "default", Title: "Multi-turn Test", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "original task prompt"}
 	taskRepo.Create(ctx, task)
@@ -956,7 +956,7 @@ func TestExecutionRepo_MultiTurnOrderingWithReRuns(t *testing.T) {
 func TestExecutionRepo_CompleteSuccessIfNoPendingSteeringReportsTerminalState(t *testing.T) {
 	db, writer, _ := testutil.NewFileBackedSplitStatementCountingTestDB(t)
 	t.Cleanup(RegisterDedicatedWriter(db, writer))
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	taskRepo := NewTaskRepo(db, nil)
 	agentRepo := NewLLMConfigRepo(db)
 	execRepo := NewExecutionRepo(db)
@@ -1124,7 +1124,7 @@ func TestExecutionRepo_ChatHistoryWindowReturnsLatestChronologicalAndBeforeCurso
 	taskRepo := NewTaskRepo(db, nil)
 	agentRepo := NewLLMConfigRepo(db)
 	execRepo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	agent, _ := agentRepo.GetDefault(ctx)
 
 	created := make([]models.Execution, 0, 5)
@@ -1162,7 +1162,7 @@ func TestExecutionRepo_TaskExecutionWindowReturnsLatestChronologicalAndBeforeCur
 	taskRepo := NewTaskRepo(db, nil)
 	agentRepo := NewLLMConfigRepo(db)
 	execRepo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	agent, _ := agentRepo.GetDefault(ctx)
 
 	task := &models.Task{ProjectID: "default", Title: "Thread Task", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "prompt"}

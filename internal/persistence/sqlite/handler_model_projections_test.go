@@ -2,6 +2,7 @@ package sqlite_test
 
 import (
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/persistence/sqlite"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
@@ -12,7 +13,7 @@ import (
 func TestHandlerModelExactProjections(t *testing.T) {
 	db, c := testutil.NewStatementCountingTestDB(t)
 	r := sqlite.NewLLMConfigRepo(db)
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	for _, tc := range []struct {
 		name  string
 		read  func() error

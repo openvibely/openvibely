@@ -46,11 +46,11 @@ func TestComputerGrantPagesAndRevocation(t *testing.T) {
 	base := "/projects/" + project.ID + "/computer/chrome-grants?task_id=" + task.ID
 	for _, offset := range []string{"-1", "oops", "99999999999999999999999"} {
 		rec := httptest.NewRecorder()
-		e.ServeHTTP(rec, httptest.NewRequest("GET", base+"&offset="+offset, nil))
+		e.ServeHTTP(rec, bootstrapRequest(httptest.NewRequest("GET", base+"&offset="+offset, nil)))
 		require.Equal(t, 400, rec.Code)
 	}
 	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, httptest.NewRequest("GET", base+"&offset=200", nil))
+	e.ServeHTTP(rec, bootstrapRequest(httptest.NewRequest("GET", base+"&offset=200", nil)))
 	require.Equal(t, 200, rec.Code, rec.Body.String())
 	var page struct {
 		Grants []models.ComputerChromeGrant `json:"grants"`
@@ -65,7 +65,7 @@ func TestComputerGrantPagesAndRevocation(t *testing.T) {
 	req := httptest.NewRequest("POST", base+"&offset=200", strings.NewReader(`{"grant_id":"`+old.ID+`"}`))
 	req.Header.Set("Content-Type", "application/json")
 	rec = httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
+	e.ServeHTTP(rec, bootstrapRequest(req))
 	require.Equal(t, 200, rec.Code, rec.Body.String())
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &page))
 	require.Empty(t, page.Grants, "fully revoked permissions should disappear after cleanup")

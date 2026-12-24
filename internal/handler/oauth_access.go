@@ -2,8 +2,8 @@ package handler
 
 import (
 	"context"
-	"github.com/openvibely/openvibely/internal/models"
 
+	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
 
@@ -33,4 +33,8 @@ func oauthActorContext(ctx context.Context, userID string) context.Context {
 		return ctx
 	}
 	return models.WithPrincipal(ctx, models.Principal{UserID: userID})
+}
+
+func (flow *oauthPendingFlow) actorContext(ctx context.Context) context.Context {
+	return models.WithPrincipal(ctx, models.Principal{UserID: flow.ActorUserID, OrgID: flow.ActorOrgID})
 }

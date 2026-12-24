@@ -1328,7 +1328,7 @@ func TestTaskDiscoveryOrderIndexWriterCoverage(t *testing.T) {
 		path := path
 		t.Run(path.name, func(t *testing.T) {
 			run := path.setup(t, db, taskRepo)
-			if err := run.write(context.Background(), 0); err != nil {
+			if err := run.write(persistence.WithServerMaintenance(context.Background()), 0); err != nil {
 				t.Fatalf("%s write: %v", path.name, err)
 			}
 			if run.cleanup != nil {
