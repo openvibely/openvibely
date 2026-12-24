@@ -3989,3 +3989,27 @@ func selectableTestAgentsByName(ctx context.Context, repo persistence.AgentStore
 	}
 	return selected, nil
 }
+
+func TestHandler_HookPolicySurvivesAgentLibrarySync(t *testing.T) {
+	ctx := t.Context()
+	h, _, _, db := setupTestHandlerWithStores(t)
+	project := createProject(t, h, "Hook policy")
+	root := t.TempDir()
+	h.SetAgentSkillRoot(t.TempDir())
+	h.SetAgentRepo(db.Agents)
+	h.SetLifecycleRepo(db.Lifecycle)
+	agent := &models.Agent{Key: "tester", Name: "Tester", Scope: models.AgentScopeProject, ProjectID: project.ID, Enabled: true, SystemPrompt: "Check changes"}
+	require.NoError(t, db.Agents.Create(ctx, agent))
+	const policy = `{"working_directory":"worktree","condition":"changed"}`
+	require.NoError(t, h.reconcileAgentLifecycleHooks(ctx, agent.ID, []hookSavePayload{{When: "after_complete", SkillKey: "check_changes", OutputContract: "activity_summary", Enabled: true, RunPolicyJSON: policy}}))
+	require.NoError(t, h.materializeAgentOnOwner(ctx, agent, root, map[string]bool{}, true))
+	syncer := service.NewAgentLibraryMaintenanceService(db.Tasks, nil, db.Agents)
+	syncer.SetLifecycleRepo(db.Lifecycle)
+	require.NoError(t, syncer.SyncRootDeclarationsForProject(ctx, root, project.ID))
+	hooks, err := db.Lifecycle.HooksByAgent(ctx, agent.ID)
+	require.NoError(t, err)
+	require.Len(t, hooks, 1)
+	got, err := models.ParseHookPolicy(hooks[0].RunPolicyJSON, hooks[0].When)
+	require.NoError(t, err)
+	require.Equal(t, models.HookPolicy{WorkingDirectory: "worktree", Condition: "changed"}, got)
+}
