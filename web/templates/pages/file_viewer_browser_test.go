@@ -433,6 +433,11 @@ for(const format of ['xlsx','xls','xlsb','ods','csv','tsv']) {
  const bytes=format==='tsv'?Buffer.from('Alice\t42\nBob\t55'):XLSX.write(book,{type:'buffer',bookType:format});
  fixtures[format]=Buffer.from(bytes).toString('base64');
 }
+const errors=XLSX.utils.book_new();
+XLSX.utils.book_append_sheet(errors,{
+ '!ref':'A1:B3', A1:{t:'s',v:'Ratio'}, A2:{t:'e',v:7,f:'1/0'}, A3:{t:'e',v:42}, B3:{t:'n',v:5}
+},'Errors');
+fixtures['errors.xlsx']=XLSX.write(errors,{type:'base64',bookType:'xlsx'});
 console.log(JSON.stringify(fixtures));`).Output()
 	if err != nil {
 		t.Fatalf("create workbook fixtures: %v", err)
@@ -496,6 +501,24 @@ console.log(JSON.stringify(fixtures));`).Output()
 			b.waitFor(format+" copy all includes first row", `window.__copiedText`, "Alice\t42\nBob\t55")
 			b.click("[data-file-close]")
 		}
+		b.evaluate(`window.OVFileViewer.open('/fixture/data.errors.xlsx'); 'ok'`)
+		b.waitFor("formula error", `document.querySelector('[data-sheet-grid] [aria-label=A2]')?.textContent || ""`, "#DIV/0!")
+		b.waitFor("standalone error", `document.querySelector('[data-sheet-grid] [aria-label=A3]').textContent`, "#N/A")
+		b.click("[data-sheet-grid] [aria-label=B2]")
+		b.waitFor("blank value", `document.querySelector('[data-sheet-value]').textContent`, "Empty cell")
+		b.click("[data-sheet-value-expand]")
+		for _, cell := range []struct{ address, label string }{{"A3", "#N/A"}, {"A2", "#DIV/0!"}} {
+			b.click("[data-sheet-grid] [aria-label=" + cell.address + "]")
+			b.waitFor("selected "+cell.address, `document.querySelector('[data-sheet-value]').textContent`, cell.label)
+			b.waitFor("expanded "+cell.address, `document.querySelector('[data-sheet-value-expanded]:not([hidden])')?.textContent || ""`, cell.label)
+			b.click("[data-sheet-copy]")
+			b.waitFor("copy "+cell.address, `window.__copiedText`, cell.label)
+		}
+		b.evaluate(`for (const key of ['ArrowDown','ArrowRight']) document.querySelector('[data-sheet-grid]').dispatchEvent(new KeyboardEvent('keydown',{key,shiftKey:true,bubbles:true})); 'ok'`)
+		b.click("[data-sheet-copy]")
+		b.waitFor("copy A2:B3", `window.__copiedText`, "#DIV/0!\t\n#N/A\t5")
+		b.click("[data-file-close]")
+
 		b.evaluate(`window.OVFileViewer.open('/fixture/tags.csv'); 'ok'`)
 		b.waitFor("csv A1", `document.querySelector('[data-sheet-grid] [aria-label=A1]')?.textContent || ""`, "Name")
 		b.waitFor("csv B3", `document.querySelector('[data-sheet-grid] [aria-label=B3]')?.textContent || ""`, "orange")
