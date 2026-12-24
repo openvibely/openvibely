@@ -3438,3 +3438,44 @@ func TestSwarmReviewerWaitsForRunningFollowupAtClaim(t *testing.T) {
 		})
 	}
 }
+
+func TestSwarmFirstReviewResumesBeforeItsQueuedFollowup(t *testing.T) {
+	f := newFailedChildRepairFixture(t, 1, true, true)
+	w, r := f.workers[0], f.reviewer
+	model := models.LLMConfig{Name: "Reviewer", Provider: "test", Model: "test"}
+	require.NoError(t, f.configs.Create(f.ctx, &model))
+	f.terminal(w, models.StatusCompleted)
+	f.submittedRole(models.SwarmRoleReviewer)
+	input := f.enqueue(r)
+
+	// A worker revision blocks the reviewer before its first execution.
+	require.NoError(t, f.svc.HandleChildFollowup(f.ctx, w.ID, "revision"))
+	require.NoError(t, f.repo.UpdateStatus(f.ctx, w.ID, models.StatusRunning))
+	claim, claimed, err := f.repo.ClaimTaskForDispatch(f.ctx, r.ID)
+	require.NoError(t, err)
+	require.False(t, claimed)
+	require.Equal(t, models.StatusBlocked, claim.Task.Status)
+	require.NoError(t, f.workerSvc.CancelQueuedTask(f.ctx, r.ID, ""))
+	f.terminal(w, models.StatusCompleted)
+	f.submittedRole(models.SwarmRoleReviewer)
+	_, claimed, err = f.repo.ClaimTaskForDispatch(f.ctx, r.ID)
+	require.NoError(t, err)
+	require.True(t, claimed)
+
+	first := models.Execution{TaskID: r.ID, AgentConfigID: model.ID, Status: models.ExecRunning, PromptSent: "review"}
+	require.NoError(t, f.execRepo.Create(f.ctx, &first))
+	require.NoError(t, f.inputs.BindPreExecutionQueuedTaskInputs(f.ctx, r.ID, first.ID))
+	require.NoError(t, f.execRepo.Complete(f.ctx, first.ID, models.ExecCompleted, "reviewed", "", 0, 0))
+	f.terminal(r, models.StatusCompleted)
+	f.assertNoSubmission()
+
+	followup := models.Execution{TaskID: r.ID, AgentConfigID: model.ID, Status: models.ExecQueued, IsFollowup: true}
+	require.NoError(t, f.inputs.ClaimQueuedForTaskExecutionWithModel(f.ctx, input.ID, &followup, r.AgentID, &model))
+	require.NoError(t, f.svc.HandleChildFollowup(f.ctx, r.ID, input.Content))
+	require.NoError(t, f.execRepo.MarkRunning(f.ctx, followup.ID))
+	f.assertNoSubmission()
+	require.NoError(t, f.execRepo.Complete(f.ctx, followup.ID, models.ExecCompleted, "done", "", 0, 0))
+	f.terminal(r, models.StatusCompleted)
+	f.submittedRole(models.SwarmRoleMerger)
+	f.assertNoSubmission()
+}

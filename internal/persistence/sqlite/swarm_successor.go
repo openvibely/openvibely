@@ -40,12 +40,19 @@ func (r *TaskRepo) PrepareSwarmSuccessor(ctx context.Context, parentID, sourceID
 			before.Status == models.StatusRunning || before.Status == models.StatusPending || before.Status == models.StatusQueued {
 			return persistence.ErrProjectDenied
 		}
-		var active int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM executions WHERE task_id=? AND status IN ('queued','running')`, target.ID).Scan(&active); err != nil {
+		// Match dispatch ordering. A message queued before the first run waits
+		// for that run. Once execution history exists, the message goes first.
+		var active, inputFirst bool
+		if err := tx.QueryRowContext(ctx, `SELECT
+			EXISTS(SELECT 1 FROM executions WHERE task_id=tasks.id AND status IN ('queued','running')),
+			`+taskThreadInputOwnsAdmissionPredicate+` FROM tasks WHERE id=?`, target.ID).Scan(&active, &inputFirst); err != nil {
 			return err
 		}
-		if active != 0 {
+		if active {
 			return persistence.ErrProjectDenied
+		}
+		if inputFirst {
+			return persistence.ErrSwarmNotReady
 		}
 		if err := checkSwarmReadiness(ctx, tx, parent, target.SwarmRole, target.SwarmConfig); err != nil {
 			return err
