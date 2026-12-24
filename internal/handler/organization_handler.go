@@ -510,7 +510,14 @@ func (h *Handler) AcceptOrgInvitation(c echo.Context) error {
 		}
 		return err
 	}
-	token, err := h.organizationSvc.NewSession(c.Request().Context(), user.UserID, h.authCfg.SessionTTL)
+	if existing != "" {
+		// A signed-in member already has a session. Do not replace a revoked one.
+		return c.Redirect(http.StatusSeeOther, "/organization")
+	}
+	token, err := h.organizationSvc.NewPasswordSession(c.Request().Context(), user, h.authCfg.SessionTTL)
+	if errors.Is(err, service.ErrOrgLogin) {
+		return c.Redirect(http.StatusSeeOther, "/login")
+	}
 	if err != nil {
 		return err
 	}

@@ -81,7 +81,7 @@ var paramNames = map[string]map[string][]string{
 		"ChangePassword":     {"userID", "oldHash", "newHash", "sessionHash"},
 		"ComparePreferences": {"userID", "expected", "values", "guards"},
 		"CreateInvitation":   {"actorID", "id", "tokenHash", "role", "expiresAt"},
-		"CreateSession":      {"tokenHash", "userID", "expiresAt"},
+		"CreateSession":      {"tokenHash", "userID", "expiresAt", "verifiedHash"},
 		"ExtendSession":      {"tokenHash", "now", "expiresAt"},
 		"Invitations":        {},
 		"Members":            {},
@@ -1000,11 +1000,11 @@ func (s *OrganizationStore) CreateInvitation(ctx context.Context, a1 string, a2 
 	return s.local.CreateInvitation(ctx, a1, a2, a3, a4, a5)
 }
 
-func (s *OrganizationStore) CreateSession(ctx context.Context, a1 string, a2 string, a3 int64) (r0 error) {
-	if s.r.Remote(ctx, "Organizations", "CreateSession", []any{a1, a2, a3}, func() []any { r0 = s.local.CreateSession(ctx, a1, a2, a3); return []any{r0} }, &r0) {
+func (s *OrganizationStore) CreateSession(ctx context.Context, a1 string, a2 string, a3 int64, a4 *string) (r0 error) {
+	if s.r.Remote(ctx, "Organizations", "CreateSession", []any{a1, a2, a3, a4}, func() []any { r0 = s.local.CreateSession(ctx, a1, a2, a3, a4); return []any{r0} }, &r0) {
 		return
 	}
-	return s.local.CreateSession(ctx, a1, a2, a3)
+	return s.local.CreateSession(ctx, a1, a2, a3, a4)
 }
 
 func (s *OrganizationStore) ExtendSession(ctx context.Context, a1 string, a2 int64, a3 int64) (r0 error) {
