@@ -405,19 +405,27 @@ templ EditProjectDialog(project *models.Project, agents []models.LLMConfig, loca
 				updateRepoSourceFields();
 			}
             // Both visible Save buttons submit the entire dialog, not just their tab.
-            var savedSettings = new URLSearchParams(new FormData(editForm)).toString();
+            // Project settings can commit even when the computer toggle fails.
+            function projectSnapshot(fields) {
+                var project = new URLSearchParams(fields);
+                project.delete('computer_enabled');
+                return project.toString();
+            }
+            var savedSettings = projectSnapshot(new FormData(editForm));
+            var savedComputer = !!editForm.elements.computer_enabled?.checked;
             var modalSaving = false;
             var settingsNeedRefresh = false;
             m.saveProjectSettings = async function() {
                 if (modalSaving) return;
                 var settings = new URLSearchParams(new FormData(editForm));
-                var currentSettings = settings.toString();
-                var settingsChanged = currentSettings !== savedSettings;
+                var currentSettings = projectSnapshot(settings);
+                var currentComputer = settings.has('computer_enabled');
+                var settingsChanged = currentSettings !== savedSettings || currentComputer !== savedComputer;
                 var previous = new URLSearchParams(savedSettings);
                 if (settings.get('max_workers') === previous.get('max_workers')) {
                     settings.delete('max_workers');
                 }
-                if (settings.has('computer_enabled') === previous.has('computer_enabled')) {
+                if (currentComputer === savedComputer) {
                     settings.delete('computer_setting_present');
                     settings.delete('computer_enabled');
                 }
@@ -449,10 +457,14 @@ templ EditProjectDialog(project *models.Project, agents []models.LLMConfig, loca
                 try {
                     if (settingsChanged) {
                         var response = await fetch(editForm.getAttribute('hx-put'), {method:'PUT',headers:{'HX-Request':'true'},body:settings});
-                        if (!await accepted(response, true)) return;
-                        savedSettings = currentSettings;
+                        var success = await accepted(response, true);
+                        if (success || response.headers.get('X-Project-Settings-Saved') === 'true') {
+                            savedSettings = currentSettings;
+                            settingsNeedRefresh = true;
+                        }
+                        if (!success) return;
+                        savedComputer = currentComputer;
                         savedGeneralThisTime = true;
-                        settingsNeedRefresh = true;
                     }
                     if (sharingChanged) {
                         var response = await fetch(sharing.getAttribute('hx-post'), {method:'POST',headers:{'HX-Request':'true'},body:sharingBody});

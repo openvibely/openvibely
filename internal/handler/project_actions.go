@@ -92,9 +92,10 @@ func (a projectEditArgs) value(key string) string {
 }
 
 type projectUpdateResult struct {
-	Code       int
-	Message    string
-	CloneError bool
+	Code                 int
+	Message              string
+	CloneError           bool
+	ComputerUpdateFailed bool
 }
 
 var actUpdateProject = defineAction("project.update", func(h *Handler, ctx context.Context, a projectEditArgs) (string, authz.Permission, error) {
@@ -190,9 +191,9 @@ var actUpdateProject = defineAction("project.update", func(h *Handler, ctx conte
 	if a.Computer != nil {
 		const partialSave = "Project settings saved, but Project Computer could not be updated."
 		if h.computerSvc == nil {
-			result = projectUpdateResult{Code: http.StatusServiceUnavailable, Message: partialSave + " The service is unavailable."}
+			result = projectUpdateResult{Code: http.StatusServiceUnavailable, ComputerUpdateFailed: true, Message: partialSave + " The service is unavailable."}
 		} else if err := h.computerSvc.SetEnabled(ctx, p.ID, *a.Computer); err != nil {
-			result = projectUpdateResult{Code: http.StatusBadRequest, Message: partialSave + " " + err.Error()}
+			result = projectUpdateResult{Code: http.StatusBadRequest, ComputerUpdateFailed: true, Message: partialSave + " " + err.Error()}
 		}
 	}
 	if defaultChanged {

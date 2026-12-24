@@ -48,6 +48,7 @@ func TestProjectModalComputerSaveOrder(t *testing.T) {
 	// A model removed while the dialog was open makes the project write fail.
 	form := url.Values{"name": {"Renamed"}, "repo_source": {"local"}, "computer_setting_present": {"1"}, "default_agent_config_id": {"missing-model"}}
 	rec := tc.HTMX().Put(path).WithForm(form).Execute()
+	require.Empty(t, rec.Header().Get("X-Project-Settings-Saved"))
 	require.NotEmpty(t, rec.Header().Get("HX-Trigger"))
 	require.Empty(t, rec.Header().Get("HX-Refresh"))
 	state, err := h.computerSvc.Get(ctx, project.ID)
@@ -63,6 +64,7 @@ func TestProjectModalComputerSaveOrder(t *testing.T) {
 	require.NoError(t, repo.Reserve(ctx, project.ID, "viewer"))
 	rec = tc.HTMX().Put(path).WithForm(form).Execute()
 	require.Empty(t, rec.Header().Get("HX-Refresh"))
+	require.Equal(t, "true", rec.Header().Get("X-Project-Settings-Saved"))
 	require.Contains(t, rec.Header().Get("HX-Trigger"), "Project settings saved, but Project Computer could not be updated.")
 	saved, err = h.projectRepo.GetByID(ctx, project.ID)
 	require.NoError(t, err)
