@@ -374,14 +374,14 @@ func (c *AutomationCompiler) Save(ctx context.Context, request AutomationSaveReq
 				layout := automationRunAtLayout(runAtText)
 				scheduleWrite.PreserveTiming = schedule.Timezone == stored.Timezone && stored.WallAnchor().Format(layout) == schedule.WallAnchor().Format(layout) &&
 					stored.RepeatType == scheduleWrite.RepeatType && stored.RepeatInterval == scheduleWrite.RepeatInterval
-				zoneOnly := frequencyUnchanged && schedule.Timezone != stored.Timezone && stored.RepeatType != models.RepeatOnce
-				if opened && (schedule.Timezone == stored.Timezone || zoneOnly) && !scheduleWrite.PreserveTiming && stored.NextRun != nil {
+				zoneEdit := schedule.Timezone != stored.Timezone && stored.RepeatType != models.RepeatOnce && scheduleWrite.RepeatType != models.RepeatOnce
+				if opened && (schedule.Timezone == stored.Timezone || zoneEdit) && !scheduleWrite.PreserveTiming && stored.NextRun != nil {
 					// Recover the exact occurrence for an unchanged start or next minute.
 					nextMinute := stored.NextRun.In(stored.Location()).Format("2006-01-02T15:04")
 					if runAtText == base.RunAt || (runAtText == base.NextRun && runAtText == nextMinute) {
 						var updated models.Schedule
-						if zoneOnly {
-							updated = stored.WithRecurringTimezone(schedule.Timezone, c.now())
+						if zoneEdit {
+							updated = stored.WithTimezoneAndCadence(schedule.Timezone, scheduleWrite.RepeatType, scheduleWrite.RepeatInterval, c.now())
 						} else {
 							updated = stored.WithCadence(scheduleWrite.RepeatType, scheduleWrite.RepeatInterval, c.now())
 						}

@@ -363,18 +363,18 @@ func (h *Handler) UpdateSchedule(c echo.Context) error {
 	}
 
 	result, err := actModifySchedule(h, c.Request().Context(), service.ModifyAbsoluteScheduleRequest{
-		CadenceOnly:            cadenceOnly,
-		TimezoneOnly:           formValues.timezone != schedule.Timezone && submitted == original && formValues.repeatType == schedule.RepeatType && formValues.repeatInterval == schedule.RepeatInterval,
-		ProjectID:              h.mutationProjectID(c),
-		ScheduleID:             schedule.ID,
-		Timezone:               formValues.timezone,
-		LocalTime:              formValues.localTime,
-		RunAt:                  formValues.runAt,
-		RepeatType:             formValues.repeatType,
-		RepeatInterval:         formValues.repeatInterval,
-		ClearContextOnStart:    clearContextOnStart,
-		AgentDefinitionPresent: agentAssignmentPresent,
-		AgentDefinitionID:      agentDefinitionID,
+		CadenceOnly:                cadenceOnly,
+		TimezoneWithUnchangedStart: formValues.timezone != schedule.Timezone && submitted == original && formValues.repeatType != models.RepeatOnce,
+		ProjectID:                  h.mutationProjectID(c),
+		ScheduleID:                 schedule.ID,
+		Timezone:                   formValues.timezone,
+		LocalTime:                  formValues.localTime,
+		RunAt:                      formValues.runAt,
+		RepeatType:                 formValues.repeatType,
+		RepeatInterval:             formValues.repeatInterval,
+		ClearContextOnStart:        clearContextOnStart,
+		AgentDefinitionPresent:     agentAssignmentPresent,
+		AgentDefinitionID:          agentDefinitionID,
 	})
 	if err != nil {
 		applog.Infof("[handler] UpdateSchedule error: %v", err)
