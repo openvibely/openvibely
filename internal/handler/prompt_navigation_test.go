@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/auth"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/remoteid"
@@ -29,7 +30,7 @@ func TestPromptNavigationReader(t *testing.T) {
 			require.NoError(t, h.taskRepo.Create(ctx, task))
 			ids := []string{}
 			for i := 0; i < 12; i++ {
-				ex := &models.Execution{TaskID: task.ID, PromptSent: fmt.Sprintf("Prompt %d", i), IsFollowup: i > 0, Status: models.ExecCompleted}
+				ex := &models.Execution{TaskID: task.ID, AuthorUserID: models.BootstrapUserID, AuthorName: "stored@example.com", PromptSent: fmt.Sprintf("Prompt %d", i), IsFollowup: i > 0, Status: models.ExecCompleted}
 				require.NoError(t, h.execRepo.Create(ctx, ex))
 				ids = append(ids, ex.ID)
 			}
@@ -69,6 +70,13 @@ func TestPromptNavigationReader(t *testing.T) {
 			}
 			require.NoError(t, json.Unmarshal(window.Body.Bytes(), &body))
 			require.Len(t, body.Items, 9)
+			require.NotContains(t, body.HTML, "stored@example.com")
+			require.NotContains(t, body.HTML, ">User</div>")
+			mode := h.authMode
+			h.authMode = auth.AuthModeLocal
+			signedIn := get("mode=window&anchor=" + ids[4])
+			h.authMode = mode
+			require.Contains(t, signedIn.Body.String(), "stored@example.com")
 			require.Contains(t, body.HTML, "data-exec-id=\""+ids[4]+"\"")
 			for _, mode := range []string{"older", "newer"} {
 				adjacent := get("mode=" + mode + "&anchor=" + ids[5])
