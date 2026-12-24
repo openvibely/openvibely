@@ -736,9 +736,8 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 					var bubble = document.createElement('div');
 					bubble.className = 'chat-bubble-user-msg rounded-xl p-4';
 					var roleDiv = document.createElement('div');
-					roleDiv.className = 'text-xs font-semibold opacity-50 mb-2';
+					roleDiv.className = 'text-xs font-semibold mb-2 ' + (author ? 'chat-message-author' : 'opacity-50');
 					roleDiv.textContent = author || 'User';
-					if (author) roleDiv.classList.add('chat-message-author');
 					if (source && source !== 'web') {
 						var badge = document.createElement('span');
 						badge.className = 'badge badge-xs badge-ghost ml-2';
