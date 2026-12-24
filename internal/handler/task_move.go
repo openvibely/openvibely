@@ -769,7 +769,7 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 	return result, h.taskRepo.FinishTaskMoveImport(ctx, imported.TaskID, a.TransferID, worktree, branch)
 }
 
-var errMoveMentions = errors.New("Check task mentions before switching computers. Remove any task unavailable on the destination. Your draft is unchanged.")
+var errMoveMentions = errors.New("Check task mentions and people before switching computers. Remove any unavailable references on the destination. Your draft is unchanged.")
 
 // Only MessageSession is submitted. UnsentSession belongs to a separate composer draft.
 type moveDraft struct{ MessageSession, UnsentSession, Text string }
