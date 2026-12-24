@@ -298,6 +298,7 @@ type localRunStore interface {
 	RunScope(context.Context, string, string) (string, string, error)
 	RequireGitTask(context.Context, string, string) error
 	RejectReservation(context.Context, string, string) error
+	RejectClaimedReservation(context.Context, string, string) error
 	FinishRevoked(context.Context, string, string, bool) error
 }
 
@@ -333,6 +334,13 @@ func (s *RunIdentityStore) RejectReservation(ctx context.Context, task, executio
 		return err
 	}
 	return store.RejectReservation(ctx, task, execution)
+}
+func (s *RunIdentityStore) RejectClaimedReservation(ctx context.Context, task, execution string) error {
+	store, err := s.recovery(task, execution)
+	if err != nil {
+		return err
+	}
+	return store.RejectClaimedReservation(ctx, task, execution)
 }
 func (s *RunIdentityStore) FinishRevoked(ctx context.Context, task, execution string, success bool) error {
 	store, err := s.recovery(task, execution)

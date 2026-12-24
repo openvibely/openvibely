@@ -864,10 +864,10 @@ func (w *WorkerService) executeTask(task models.Task, agentConfigID string, prep
 			completionAttempted = false
 			if ordinaryReserved {
 				if closer, ok := w.runIdentities.(interface {
-					RejectReservation(context.Context, string, string) error
+					RejectClaimedReservation(context.Context, string, string) error
 				}); ok {
-					if err := closer.RejectReservation(context.Background(), task.ID, reservedExecutionID); err != nil {
-						retryReserved = true
+					if err := closer.RejectClaimedReservation(context.Background(), task.ID, reservedExecutionID); err != nil {
+						applog.Infof("[worker] closing denied claim %s: %v", reservedExecutionID, err)
 					}
 				}
 			} else if !isPrepared && w.taskRepo != nil {

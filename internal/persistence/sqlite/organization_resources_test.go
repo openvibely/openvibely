@@ -206,5 +206,12 @@ func TestRejectReservationOnlyClosesAffectedRun(t *testing.T) {
 	_, err = db.Exec(`UPDATE tasks SET status='running' WHERE id='reserved'; INSERT INTO executions(id,task_id,status) VALUES('next','reserved','running')`)
 	require.NoError(t, err)
 	require.NoError(t, repo.RejectReservation(t.Context(), "reserved", "current"))
+	require.NoError(t, repo.RejectReservation(t.Context(), "reserved", "next"))
+	_, err = db.Exec(`UPDATE executions SET status='running' WHERE id='current'`)
+	require.NoError(t, err)
+	require.NoError(t, repo.RejectClaimedReservation(t.Context(), "reserved", "current"))
+	var next string
+	require.NoError(t, db.QueryRow(`SELECT status FROM executions WHERE id='next'`).Scan(&next))
+	require.Equal(t, "running", next)
 	check("running", "cancelled")
 }
