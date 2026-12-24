@@ -32,6 +32,10 @@ func (a Alert) ManualResponse() bool {
 // notification metadata can turn a task-creation approval into a follow-up.
 const AlertFollowupPrefix = "task-followup:"
 
+const FollowupVerification = "Check whether this request still applies to the current task before making changes. If it is already addressed or no longer relevant, explain why and skip it.\n\n"
+
+func (a Alert) FollowupInstructions() string { return FollowupVerification + a.Body }
+
 func (a Alert) IsFollowup() bool { return strings.HasPrefix(a.IdempotencyKey, AlertFollowupPrefix) }
 func (a AlertSummary) IsFollowup() bool {
 	return strings.HasPrefix(a.IdempotencyKey, AlertFollowupPrefix)
