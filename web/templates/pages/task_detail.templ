@@ -347,6 +347,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 								<ov-editor
 									name="prompt"
 									data-mention-project={ task.ProjectID }
+									data-mention-people="true"
 									class="textarea textarea-bordered font-mono"
 									aria-label="Prompt"
 								>{ task.Prompt }</ov-editor>

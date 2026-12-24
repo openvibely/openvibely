@@ -414,6 +414,10 @@ func (s *AlertService) alertChangeOwners(ctx context.Context, projectID string, 
 	return s.alertRepo.ListOwnerProjectIDs(ctx, projectID, ids)
 }
 
+func (s *AlertService) FirstUnavailableMention(ctx context.Context, projectID string, people []models.MentionPerson) (string, error) {
+	return s.alertRepo.FirstUnavailableMention(ctx, projectID, people)
+}
+
 func (s *AlertService) ListMentionPeople(ctx context.Context, projectID, search string) ([]models.MentionPerson, error) {
 	return s.alertRepo.ListMentionPeople(ctx, projectID, search)
 }
