@@ -59,6 +59,30 @@ for (const engine of [chromium, webkit]) {
 }
 
 for (const engine of [chromium, webkit]) {
+    test(`${engine.name()} restores the caret and selection after tabbing away`, async t => {
+        const browser = await engine.launch();
+        t.after(() => browser.close());
+        const page = await browser.newPage();
+        await page.setContent(`<style>${styles}</style><ov-editor></ov-editor><input>`);
+        await page.addScriptTag({path: join(__dirname, '../assets/task-mentions.js')});
+        const editor = page.locator('ov-editor');
+        const roundTrip = async () => {
+            await page.keyboard.press('Tab');
+            assert.equal(await page.evaluate(() => document.activeElement.tagName), 'INPUT');
+            await page.keyboard.press('Shift+Tab');
+            assert.ok(await editor.evaluate(el => document.activeElement === el));
+        };
+        await editor.focus();
+        await page.keyboard.type('Hello');
+        await roundTrip();
+        await page.keyboard.type('!');
+        assert.equal(await editor.evaluate(el => el.value), 'Hello!');
+        await page.keyboard.press('ArrowLeft');
+        await page.keyboard.press('Shift+ArrowLeft');
+        await roundTrip();
+        assert.deepEqual(await editor.evaluate(el => el.getSelection()), [4, 5]);
+    });
+
     test(`${engine.name()} uses one editor for plain text, mentions and submission`, async t => {
         const browser = await engine.launch();
         t.after(() => browser.close());

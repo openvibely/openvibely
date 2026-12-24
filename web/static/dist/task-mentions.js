@@ -168,10 +168,20 @@
         static formAssociated = true;
         #internals = this.attachInternals();
         #cursor = [0, 0];
+        static {
+            // WebKit can clear the selection before blur reaches the editor.
+            document.addEventListener('selectionchange', () => {
+                const editor = document.activeElement;
+                if (editor instanceof ComposerEditor) editor.#saveSelection();
+            });
+        }
+        #saveSelection() {
+            this.#cursor = selection(this) || this.#cursor;
+        }
         constructor() {
             super();
             bindEditor(this);
-            this.addEventListener('blur', () => { this.#cursor = selection(this) || this.#cursor; });
+            this.addEventListener('blur', this.#saveSelection);
             this.addEventListener('focus', () => this.setSelectionRange(...this.#cursor));
         }
         connectedCallback() {
