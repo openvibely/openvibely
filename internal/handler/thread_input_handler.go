@@ -76,6 +76,16 @@ func (h *Handler) publishThreadInputCancelledEvent(input *models.ThreadInput) {
 	}
 }
 
+func queuedSwarmConflict(role models.SwarmRole, err error) error {
+	if errors.Is(err, persistence.ErrSwarmMergerRunning) {
+		return echo.NewHTTPError(http.StatusConflict, "Message remains queued until the merger finishes.")
+	}
+	if role == models.SwarmRoleReviewer {
+		return echo.NewHTTPError(http.StatusConflict, "Message remains queued until workers finish.")
+	}
+	return echo.NewHTTPError(http.StatusConflict, "Message remains queued until workers and the reviewer finish.")
+}
+
 // A click may race automatic promotion. Only the durable queue claim may
 // create a normal send. Never submit a copy of the queued message.
 func (h *Handler) sendIdleQueuedInput(ctx context.Context, input *models.ThreadInput, binding *pageintegration.Conversation) error {
