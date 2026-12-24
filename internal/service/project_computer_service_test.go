@@ -192,7 +192,7 @@ func TestProjectComputerCancellationStopsOnlyItsAgentAction(t *testing.T) {
 	enableComputerTaskForTest(t, svc, project.ID, other.ID)
 	otherDesktop = ComputerDesktopID(other.ID)
 	runner := &LLMService{computerSvc: svc}
-	tools := runner.taskActionRuntimeTools(t.Context(), *task)
+	tools := runner.TaskActionRuntimeTools(t.Context(), *task)
 	if tools == nil || !tools.HasDefinition("computer") {
 		t.Fatal("task runner did not expose the configured computer")
 	}

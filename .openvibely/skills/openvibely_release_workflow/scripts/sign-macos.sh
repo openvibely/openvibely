@@ -16,8 +16,9 @@ if [[ ! -e "$target" ]]; then
 fi
 
 args=(--force --options runtime --timestamp --sign "$OPENVIBELY_MACOS_SIGN_IDENTITY")
-if [[ -d "$target" ]]; then
-    args=(--force --deep --options runtime --timestamp --sign "$OPENVIBELY_MACOS_SIGN_IDENTITY")
+if [[ -d "$target" && "$target" == *.app ]]; then
+    repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
+    args+=(--entitlements "$repo_root/assets/desktop/macos.entitlements")
 fi
 
 codesign "${args[@]}" "$target"

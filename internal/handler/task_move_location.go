@@ -26,7 +26,7 @@ func (h *Handler) taskMoveLocation(next echo.HandlerFunc) echo.HandlerFunc {
 				ctx, cancel := context.WithTimeout(c.Request().Context(), 3*time.Second)
 				target := h.findMovedTask(ctx, c.Param("taskId"))
 				cancel()
-				if target != "" {
+				if target.TaskID != "" {
 					return taskMoveLocationResponse(c, target)
 				}
 			}
@@ -51,18 +51,18 @@ func (h *Handler) taskMoveLocation(next echo.HandlerFunc) echo.HandlerFunc {
 		ctx, cancel := context.WithTimeout(c.Request().Context(), 3*time.Second)
 		defer cancel()
 		target := h.findMovedTask(ctx, oldID)
-		if target == "" {
+		if target.TaskID == "" {
 			return echo.NewHTTPError(http.StatusNotFound, "Task is no longer available on this server")
 		}
 		return taskMoveLocationResponse(c, target)
 	}
 }
 
-func taskMoveLocationResponse(c echo.Context, target string) error {
-	location := "/tasks/" + url.PathEscape(target) + "?tab=chat"
+func taskMoveLocationResponse(c echo.Context, target TaskRef) error {
+	location := "/tasks/" + url.PathEscape(target.TaskID) + "?tab=chat"
 	if isHTMX(c) {
 		c.Response().Header().Set("HX-Reswap", "none")
-		if c.Path() == "/tasks/:taskId" {
+		if c.Path() == "/tasks/:taskId" && c.Request().Header.Get("X-Task-Pane") != "1" && c.QueryParam("task_pane") != "1" {
 			// User navigation must work from the board or another conversation,
 			// including pages that have never mounted a task composer.
 			value, _ := json.Marshal(map[string]string{"path": location, "target": "#main-content", "swap": "innerHTML"})
@@ -70,48 +70,75 @@ func taskMoveLocationResponse(c echo.Context, target string) error {
 		} else {
 			// Background reads only move the page if it still shows this task.
 			c.Response().Header().Set("X-Task-Location", location)
+			c.Response().Header().Set("X-Task-Location-Source", c.Param("taskId"))
+			c.Response().Header().Set("X-Task-Handoff-Project", target.ProjectID)
 		}
 		return c.NoContent(http.StatusOK)
 	}
 	return c.Redirect(http.StatusFound, location)
 }
 
-func (h *Handler) findMovedTask(ctx context.Context, oldID string) string {
+func (h *Handler) findMovedTask(ctx context.Context, oldID string) TaskRef {
 	oldServer, id, _ := remoteid.Split(oldID)
 	if !remoteid.IsEntityID(id) || h.taskRepo == nil || h.projectAccessSvc == nil {
-		return ""
+		return TaskRef{}
 	}
 	ctx = remote.WithServer(ctx, "")
-	allowed := func(candidate string) bool {
-		task, err := h.taskRepo.GetThreadRenderMetadata(ctx, candidate)
-		return err == nil && task != nil && h.projectAccessSvc.Require(ctx, task.ProjectID, authz.View) == nil
-	}
 	// A missing resource must not turn into a redirect away from an existing,
 	// inaccessible task (or hide an unrelated error from one of its subresources).
 	if oldServer == "" || (h.remoteSignedIn(ctx, oldServer) && !h.remoteDown(ctx, oldServer)) {
 		task, err := h.taskRepo.GetThreadRenderMetadata(ctx, oldID)
 		if err == nil && task != nil {
-			return ""
+			return TaskRef{}
 		}
 	}
-	if oldServer != "" && allowed(id) {
-		return id
+	ref, _ := h.taskMoveDestination(ctx, oldServer, id)
+	return ref
+}
+
+// taskMoveDestination searches after the source has been checked. An empty
+// result is conclusive only if all potential destinations could be checked.
+func (h *Handler) taskMoveDestination(ctx context.Context, oldServer, id string) (TaskRef, bool) {
+	complete := true
+	allowed := func(candidate string) TaskRef {
+		task, err := h.taskRepo.GetThreadRenderMetadata(ctx, candidate)
+		if err != nil {
+			complete = false
+			return TaskRef{}
+		}
+		if task == nil {
+			return TaskRef{}
+		}
+		if h.projectAccessSvc == nil || h.projectAccessSvc.Require(ctx, task.ProjectID, authz.View) != nil {
+			complete = false
+			return TaskRef{}
+		}
+		return TaskRef{TaskID: candidate, ProjectID: task.ProjectID}
+	}
+	if oldServer != "" {
+		if ref := allowed(id); ref.TaskID != "" {
+			return ref, true
+		}
 	}
 	servers, err := h.loadSavedServers(ctx)
 	if err != nil {
-		return ""
+		return TaskRef{}, false
 	}
 	for _, server := range servers {
 		if ctx.Err() != nil {
 			break
 		}
-		if !server.Enabled || server.ID == oldServer || !h.remoteSignedIn(ctx, server.ID) || h.remoteDown(ctx, server.ID) {
+		if server.ID == oldServer {
+			continue
+		}
+		if !server.Enabled || !h.remoteSignedIn(ctx, server.ID) || h.remoteDown(ctx, server.ID) {
+			complete = false
 			continue
 		}
 		candidate := remoteid.ID(server.ID, id)
-		if allowed(candidate) {
-			return candidate
+		if ref := allowed(candidate); ref.TaskID != "" {
+			return ref, true
 		}
 	}
-	return ""
+	return TaskRef{}, complete && ctx.Err() == nil
 }

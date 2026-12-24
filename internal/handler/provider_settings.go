@@ -263,6 +263,7 @@ func (h *Handler) SaveProviderSettings(c echo.Context) error {
 	if err = h.llmConfigRepo.SaveProviderSettings(ctx, p.ID, c.FormValue("name"), changed, edits, c.FormValue("default_id"), fingerprint); err != nil {
 		return providerAccountSaveError(err, http.StatusBadRequest)
 	}
+	h.broadcastProviderCatalog()
 	if setupKey != "" {
 		removeModelOAuthSetup(setupKey)
 	}

@@ -193,8 +193,8 @@ func TestProjectComputerDeletionCleansBeforeCommit(t *testing.T) {
 	}
 	taskSvc := NewTaskService(tasks, nil, nil)
 	taskSvc.SetProjectComputerService(svc)
-	if err := taskSvc.Delete(t.Context(), task.ID); err != nil {
-		t.Fatal(err)
+	if deleted, err := taskSvc.DeleteWithResult(t.Context(), task.ID); err != nil || !deleted {
+		t.Fatalf("Delete task: deleted=%v err=%v", deleted, err)
 	}
 	if !closed {
 		t.Fatal("task desktop not closed")

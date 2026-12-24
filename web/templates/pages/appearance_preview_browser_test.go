@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -177,7 +178,8 @@ func TestBrowserFunctional_AppearanceSurfaceTreatment(t *testing.T) {
 	}))
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL, "appearance-surfaces", func(b *composerFocusCDP) {
-		b.waitFor("appearance ready", `String(!!window.selectOpenVibelyDisplay)`, "true")
+		// Project tabs initialize on DOMContentLoaded, after the theme API exists.
+		b.waitFor("appearance ready", `String(document.readyState==='complete' && !!window.selectOpenVibelyDisplay)`, "true")
 		b.evaluate(`var surfaceSample=document.createElement('div');surfaceSample.innerHTML='<div class="card bg-base-100 border border-base-300">Card</div><button class="btn btn-primary">Run</button><span class="text-success">Success</span><span class="text-error">Error</span><span class="text-warning">Warning</span><span class="text-info">Info</span><code class="hljs"><span class="hljs-keyword">const</span></code>';document.getElementById('main-content').appendChild(surfaceSample); 'ready'`)
 		b.evaluate(`openVibelyThemes.apply('openvibely-dark');selectOpenVibelyDisplay('surfaces','default');var codeProbe=document.createElement('div');codeProbe.className='chat-bubble-assistant-msg';codeProbe.innerHTML='<pre>Code</pre>';document.getElementById('main-content').appendChild(codeProbe); 'ready'`)
 		b.waitFor("Dark default keeps page, frame and code contrast", `(()=>{const color=e=>getComputedStyle(e).backgroundColor;return JSON.stringify([color(document.getElementById('desktop-project-titlebar')),color(document.getElementById('main-content')),color(document.getElementById('task-list-panel')),color(codeProbe.firstElementChild)]);})()`, `["rgb(25, 30, 36)","rgb(21, 25, 30)","rgb(21, 25, 30)","rgb(17, 20, 24)"]`)
@@ -253,6 +255,10 @@ func TestBrowserFunctional_AppearanceSurfaceTreatment(t *testing.T) {
 		b.call("Page.navigate", map[string]any{"url": server.URL + "/?migration=2"}, nil)
 		// Ending the test mid-response makes the handler's write fail with a broken pipe.
 		b.waitFor("surface preference persists", `String(new URLSearchParams(location.search).get('migration')==='2' && document.readyState==='complete' && !!window.openVibelyDisplay && openVibelyDisplay.get('surfaces')==='default')`, "true")
+		// This page loaded at phone width. Widening it must start observing the shell and its tabs.
+		b.waitFor("narrow page skips shell clips", `String(!document.getElementById('main-content').style.getPropertyValue('--superellipse-clip'))`, "true")
+		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil)
+		b.waitFor("wide shell and tab clips", `String(getComputedStyle(document.getElementById('main-content')).clipPath.startsWith('polygon(') && document.querySelector('.desktop-project-tab[data-selected="true"]')?.style.getPropertyValue('--attached-tab-hover-clip').startsWith('polygon('))`, "true")
 	})
 }
 
@@ -444,5 +450,123 @@ func TestBrowserFunctional_ConversationHeaderFade(t *testing.T) {
 
 		b.evaluate(`document.getElementById('tab-chat').classList.add('hidden'); 'switch to changes'`)
 		b.waitFor("hiding thread tab removes scrim", `getComputedStyle(document.getElementById('task-thread-messages').parentElement, '::after').content`, "none")
+	})
+}
+
+func TestBrowserFunctional_AppearanceChromeStyleOption(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	projects := []models.Project{
+		{ID: "project-a", Name: "Alpha"},
+		{ID: "project-b", Name: "Beta"},
+		{ID: "project-c", Name: "Gamma"},
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path != "/" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if err := Themes(projects, "project-a", nil).Render(r.Context(), w); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL, "appearance-chrome-style", func(b *composerFocusCDP) {
+		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil)
+		b.waitFor("appearance ready", `String(!!window.selectOpenVibelyDisplay && document.documentElement.hasAttribute('data-shell-frame') && !!document.querySelector('.desktop-project-tab[data-selected="true"]') && !!document.querySelector('.desktop-project-tab[data-selected="false"]'))`, "true")
+		b.waitFor("New frame selected by default", `String(openVibelyDisplay.get('chrome')==='new' && document.querySelector('[data-display-pref="chrome"][data-display-option="new"]').getAttribute('aria-pressed')==='true')`, "true")
+		b.waitFor("Classic label", `document.querySelector('[data-display-pref="chrome"][data-display-option="current"] span span').textContent`, "Classic")
+		b.evaluate(`selectOpenVibelyDisplay('chrome','current'); 'selected'`)
+		b.waitFor("Classic frame metrics", `(()=>{
+			const bar = document.getElementById('desktop-project-titlebar');
+			const rail = document.getElementById('sidebar');
+			const inactiveTab = document.querySelector('.desktop-project-tab[data-selected="false"]');
+			const sep = getComputedStyle(inactiveTab, '::after');
+			return JSON.stringify({
+				pref: openVibelyDisplay.get('chrome'),
+				barH: Math.round(bar.getBoundingClientRect().height),
+				railW: Math.round(rail.getBoundingClientRect().width),
+				gap: getComputedStyle(document.documentElement).getPropertyValue('--shell-gap').trim(),
+				sepW: sep.width,
+			});
+		})()`, `{"pref":"current","barH":54,"railW":54,"gap":"10px","sepW":"2px"}`)
+
+		b.evaluate(`selectOpenVibelyDisplay('chrome','new'); 'selected'`)
+		b.waitFor("new frame applies 48px bar, 52px rail, 7px gap, 1px faded tab divider", `(()=>{
+			const bar = document.getElementById('desktop-project-titlebar');
+			const rail = document.getElementById('sidebar');
+			const activeTab = document.querySelector('.desktop-project-tab[data-selected="true"]');
+			const inactiveTab = document.querySelector('.desktop-project-tab[data-selected="false"]');
+			const sep = getComputedStyle(inactiveTab, '::after');
+			const mask = sep.maskImage && sep.maskImage !== 'none' ? sep.maskImage : sep.webkitMaskImage;
+			return JSON.stringify({
+				pref: openVibelyDisplay.get('chrome'),
+				stored: localStorage.getItem('openvibely.chromeStyle'),
+				barH: Math.round(bar.getBoundingClientRect().height),
+				railW: Math.round(rail.getBoundingClientRect().width),
+				tabH: Math.round(activeTab.getBoundingClientRect().height),
+				gap: getComputedStyle(document.documentElement).getPropertyValue('--shell-gap').trim(),
+				sepW: sep.width,
+				hasFade: mask.includes('linear-gradient'),
+				pressed: document.querySelector('[data-display-pref="chrome"][data-display-option="new"]').getAttribute('aria-pressed'),
+			});
+		})()`, `{"pref":"new","stored":"new","barH":48,"railW":52,"tabH":32,"gap":"7px","sepW":"1px","hasFade":true,"pressed":"true"}`)
+
+		b.evaluate(`selectOpenVibelyDisplay('tabs','attached'); 'attached'`)
+		b.waitFor("new frame applies cleanly with attached tabs", `(()=>{
+			const bar = document.getElementById('desktop-project-titlebar');
+			const tabs = document.getElementById('desktop-project-tabs');
+			const activeTab = document.querySelector('.desktop-project-tab[data-selected="true"]');
+			const inactiveTab = document.querySelector('.desktop-project-tab[data-selected="false"]');
+			const sep = getComputedStyle(inactiveTab, '::after');
+			const mask = sep.maskImage && sep.maskImage !== 'none' ? sep.maskImage : sep.webkitMaskImage;
+			return JSON.stringify({
+				barH: Math.round(bar.getBoundingClientRect().height),
+				padTop: getComputedStyle(tabs).paddingTop,
+				tabH: Math.round(activeTab.getBoundingClientRect().height),
+				sepW: sep.width,
+				hasFade: mask.includes('linear-gradient'),
+				hoverClipH: /32\.00px/.test(inactiveTab.style.getPropertyValue('--attached-tab-hover-clip')),
+			});
+		})()`, `{"barH":48,"padTop":"8px","tabH":40,"sepW":"1px","hasFade":true,"hoverClipH":true}`)
+		b.evaluate(`(()=>{
+			const bar = document.getElementById('desktop-project-titlebar');
+			window._origBarPlatform = bar.getAttribute('data-platform');
+			bar.setAttribute('data-platform', 'darwin');
+			return 'darwin';
+		})()`)
+		hoverCoords := b.evaluate(`(()=>{
+			const r = document.querySelector('.desktop-project-tab[data-selected="false"]').getBoundingClientRect();
+			return JSON.stringify({x: r.left + r.width / 2, y: r.top + r.height / 2});
+		})()`)
+		var pt struct{ X, Y float64 }
+		if err := json.Unmarshal([]byte(hoverCoords), &pt); err != nil {
+			t.Fatalf("parse hover coords %q: %v", hoverCoords, err)
+		}
+		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": pt.X, "y": pt.Y}, nil)
+		b.waitFor("hovered inactive attached tab keeps centered text with zero jump on macOS", `(()=>{
+			const btn = document.querySelector('.desktop-project-tab[data-selected="false"] [role="tab"]');
+			const s = getComputedStyle(btn);
+			return JSON.stringify({h: s.height, mt: s.marginTop, pb: s.paddingBottom});
+		})()`, `{"h":"32px","mt":"0px","pb":"0px"}`)
+		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 10, "y": 400}, nil)
+		b.evaluate(`(()=>{
+			const bar = document.getElementById('desktop-project-titlebar');
+			if (window._origBarPlatform === null) bar.removeAttribute('data-platform');
+			else bar.setAttribute('data-platform', window._origBarPlatform);
+			delete window._origBarPlatform;
+			return 'restored';
+		})()`)
+		b.evaluate(`selectOpenVibelyDisplay('tabs','detached'); 'detached'`)
+
+		b.evaluate(`window.chromeReloadMarker=true; 'before reload'`)
+		b.reload()
+		b.waitFor("new frame survives reload", `String(!window.chromeReloadMarker && window.openVibelyDisplay?.get('chrome')==='new' && Math.round(document.getElementById('desktop-project-titlebar').getBoundingClientRect().height)===48 && Math.round(document.getElementById('sidebar').getBoundingClientRect().width)===52)`, "true")
+
+		b.evaluate(`selectOpenVibelyDisplay('chrome','current'); 'reset'`)
+		b.reload()
+		b.waitFor("Classic frame survives reload", `String(window.openVibelyDisplay?.get('chrome')==='current' && Math.round(document.getElementById('desktop-project-titlebar').getBoundingClientRect().height)===54 && Math.round(document.getElementById('sidebar').getBoundingClientRect().width)===54)`, "true")
 	})
 }

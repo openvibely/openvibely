@@ -31,6 +31,8 @@ func TestTaskCardActionDropdownKeepsKanbanAttributesAndActions(t *testing.T) {
 		`Run`,
 		`Edit`,
 		`/tasks/task-1?tab=details&amp;from=tasks`,
+		`hx-delete="/tasks/task-1" hx-target="#kanban-board" hx-swap="outerHTML">Delete</button>`,
+		`aria-label="Delete task"`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("expected task card menu to contain %q", want)

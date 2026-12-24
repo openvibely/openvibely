@@ -816,7 +816,7 @@ func (h *Handler) remoteProjects(ctx context.Context, userID string, server page
 	if ok && time.Since(cached.at) < 30*time.Second {
 		return remoteProjectNames(cached.projects, server.Name)
 	}
-	ctx, _ = remote.WithCachedProjections(ctx)
+	ctx = remote.WithCachedProjections(ctx)
 	var items []models.ProjectAPIItem
 	if err := h.remoteHub().Read(ctx, server.ID, "Projects", "ListAPIProjects", nil, &items, new(error)); err != nil {
 		return remoteProjectNames(cached.projects, server.Name)
@@ -889,24 +889,6 @@ func (h *Handler) remoteHub() *remote.Hub {
 	h.remoteSessions.Lock()
 	defer h.remoteSessions.Unlock()
 	return h.remoteSessions.hub
-}
-
-// remoteLiveExecutions lists running executions on every connected server.
-func (h *Handler) remoteLiveExecutions(ctx context.Context) []models.LiveExecution {
-	var out []models.LiveExecution
-	for _, server := range h.remoteHub().AllServers(principalUserID(ctx)) {
-		session := h.remoteSessions.get(principalUserID(ctx), server)
-		if session == nil || session.expired {
-			continue
-		}
-		callCtx, status := remote.WithCachedProjections(remote.WithServer(ctx, server))
-		items, _ := h.execRepo.ListLiveExecutions(callCtx)
-		for i := range items {
-			items[i].Stale = status.Stale()
-		}
-		out = append(out, items...)
-	}
-	return out
 }
 
 // projectsChanged receives an authorized full project projection from its owner.

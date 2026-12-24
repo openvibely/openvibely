@@ -755,6 +755,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	automationReconciler := service.NewAutomationReconciler(automationRepo, execRepo, workerSvc)
 	automationReconciler.SetUpdateWorkTracker(updateTracker)
 	alertSvc := service.NewAlertService(alertRepo, broadcaster)
+	automationReconciler.SetAlertService(alertSvc)
 	automationRegistry := service.NewAutomationAdapterRegistry()
 	automationRegistrationSvc := service.NewAutomationRegistrationService(automationRepo, automationRegistry)
 	automationGraphSvc := service.NewAutomationGraphService(automationRepo)
@@ -905,6 +906,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	slackSvc.SetSlackInboundReceiptRepo(stores.SlackInboundReceipts)
 	slackSvc.SetAgentRepo(agentRepo)
 	emailSvc := service.NewEmailService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc, llmSvc, workerSvc, emailAuthRepo, emailTaskContextRepo)
+	automationDraftSvc.SetPublicationTargets(channelTargetRepo)
 	channelMessageRouter := service.NewChannelMessageRouter(channelTargetRepo, settingsRepo)
 	channelMessageRouter.SetProjectAuthorization(projectAccessSvc, cfg.AuthMode == auth.AuthModeDisabled)
 	xSettingValues, _ := settingsRepo.GetMany(context.Background(), []string{service.XSettingConsumerKey, service.XSettingConsumerSecret, service.XSettingAccessToken, service.XSettingAccessTokenSecret, service.XSettingPollIntervalSeconds})
@@ -962,6 +964,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	worktreeSvc := service.NewWorktreeService(taskRepo, projectRepo, settingsRepo)
 	llmSvc.SetWorktreeService(worktreeSvc)
 	worktreeSvc.SetLLMService(llmSvc)
+	worktreeSvc.SetGitWorker(workerSvc)
 	worktreeSvc.SetTaskGoalService(taskGoalSvc)
 	taskGoalSvc.SetGoalAchievedHandler(worktreeSvc.AutoMergeOnGoalAchieved)
 	schedulerSvc.SetWorktreeService(worktreeSvc)
@@ -1119,6 +1122,9 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 		applog.Infof("WARNING: %d project(s) have missing repo paths — tasks using these projects will fail until repos are restored. Ensure PROJECT_REPO_ROOT is on a persistent volume (e.g. /data/repos).", len(missing))
 	}
 
+	if err := worktreeSvc.RecoverGitActions(context.Background()); err != nil {
+		applog.Infof("recover Git actions: %v", err)
+	}
 	// Reset any tasks orphaned in 'running' state from a previous crash, then
 	// terminalize their pre-restart running executions. No task workers survive a
 	// process restart, so any non-chat execution still marked running is stale.

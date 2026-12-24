@@ -232,7 +232,17 @@ func appendConversationChangesEncoded(ctx context.Context, tx sqlExecutor, owner
 			}
 		}
 		if first != nil {
+			// Discard prefix hashes from the first possibly changed group onward.
+			if _, err := tx.ExecContext(ctx, `DELETE FROM execution_display_checkpoints WHERE execution_id=?1
+ AND byte_offset>COALESCE((SELECT end_bytes-byte_count FROM execution_display_groups
+ WHERE execution_id=?1 AND (first_position,first_item)<=(?2,?3)
+ ORDER BY first_position DESC,first_item DESC LIMIT 1),0)`, owner.ExecutionID, first.Position, first.ItemID); err != nil {
+				return nil, err
+			}
 			if err := displayindex.Refresh(ctx, tx, owner.ExecutionID, first.Position, first.ItemID, changes); err != nil {
+				return nil, err
+			}
+			if err := refreshRunningIndex(ctx, tx, owner.ExecutionID, nil); err != nil {
 				return nil, err
 			}
 		}

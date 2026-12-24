@@ -3,7 +3,6 @@ package pages
 import (
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -19,7 +18,7 @@ func TestBrowserFunctional_NewTaskDestinationSendCancellation(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			projects := []models.Project{{ID: remoteid.ID("0123456789abcdef", "one"), Name: "One"}, {ID: remoteid.ID("fedcba9876543210", "two"), Name: "Two"}}
 			agents := []models.LLMConfig{{ID: "model", Name: "Model", Model: "test", Provider: models.ProviderTest}}
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if static.ServeAsset(w, r) {
 					return
 				}

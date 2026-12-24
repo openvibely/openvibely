@@ -13,7 +13,7 @@ import (
 
 // Pending files remain at their source until Send has successfully prepared its
 // destination. Only sessions owned by an accessible project may be enumerated.
-var actPendingManifest = defineAction("chat.pending_manifest", func(h *Handler, ctx context.Context, sessionID string) (string, authz.Permission, error) {
+func pendingSessionOwner(h *Handler, ctx context.Context, sessionID string) (string, authz.Permission, error) {
 	if !isValidPendingAttachmentSessionID(sessionID) {
 		return "", "", statusErr(400, "Invalid attachment session")
 	}
@@ -25,7 +25,13 @@ var actPendingManifest = defineAction("chat.pending_manifest", func(h *Handler, 
 		return "", "", err
 	}
 	return string(owner), authz.Edit, nil
-}, func(h *Handler, ctx context.Context, sessionID string) ([]uploadFile, error) {
+}
+
+var actDiscardMoveDraft = defineAction("task.move.discard_draft", pendingSessionOwner, func(h *Handler, ctx context.Context, sessionID string) (struct{}, error) {
+	return struct{}{}, h.cleanupUnpublishedPendingAttachmentSession(ctx, sessionID)
+})
+
+var actPendingManifest = defineAction("chat.pending_manifest", pendingSessionOwner, func(h *Handler, ctx context.Context, sessionID string) ([]uploadFile, error) {
 	unlock := attachmentsession.Lock(sessionID)
 	defer unlock()
 	entries, err := os.ReadDir(filepath.Join(uploadsDir, "chat", "pending", sessionID))
@@ -52,7 +58,19 @@ var actPendingManifest = defineAction("chat.pending_manifest", func(h *Handler, 
 	return files, nil
 })
 
-func (h *Handler) transferPendingAttachments(ctx context.Context, sessionID, projectID string) (string, error) {
+// The first handoff and later ordinary retries use different request paths.
+// Keep the marker with the pending session so it expires with the draft.
+const moveDraftReceipt = "task-move"
+
+func isMoveDraft(session string) bool {
+	if !isValidPendingAttachmentSessionID(session) {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(uploadsDir, "chat", "pending", session, uploadReceiptDir, moveDraftReceipt))
+	return err == nil
+}
+
+func (h *Handler) transferPendingAttachments(ctx context.Context, sessionID, projectID string, taskMove bool) (string, error) {
 	files, err := actPendingManifest(h, ctx, sessionID)
 	if err != nil {
 		return "", err
@@ -92,6 +110,6 @@ func (h *Handler) transferPendingAttachments(ctx context.Context, sessionID, pro
 		}
 		files[i].Token = token
 	}
-	out, err := actPendingUpload(h, ctx, pendingUploadArgs{ProjectID: projectID, SessionID: generateSessionID(), Files: files})
+	out, err := actPendingUpload(h, ctx, pendingUploadArgs{ProjectID: projectID, SessionID: generateSessionID(), Files: files, TaskMove: taskMove})
 	return out.SessionID, err
 }

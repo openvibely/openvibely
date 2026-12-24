@@ -125,7 +125,8 @@ window.addEventListener('DOMContentLoaded', function() {
     setSearch('slow');
     await waitCount('taskSlow', 1, 'slow search request');
     setSearch('two');
-    await waitFor(function(){ return options().some(function(option){return option.textContent.indexOf('Task Two')>=0;}); }, 'fresh Task search response');
+    // The unfiltered results also contain Task Two; wait for the filtered response.
+    await waitFor(function(){ return options().length===1 && options()[0].textContent.indexOf('Task Two')>=0; }, 'fresh Task search response');
     await new Promise(function(resolve){ setTimeout(resolve, 450); });
     if (options().some(function(option){return option.textContent.indexOf('Stale Task')>=0;})) fail('stale Task response replaced newer results');
     input().focus();
@@ -165,7 +166,8 @@ window.addEventListener('DOMContentLoaded', function() {
     button().click();
     await waitFor(function(){ return dialog().open && options().length>0; }, 'Chat-origin Task selector');
     setSearch('two');
-    await waitFor(function(){ return options().some(function(option){return option.textContent.indexOf('Task Two')>=0;}); }, 'Chat-origin Task search');
+    // The unfiltered results also contain Task Two; wait for the filtered response.
+    await waitFor(function(){ return options().length===1 && options()[0].textContent.indexOf('Task Two')>=0; }, 'Chat-origin Task search');
     // A refresh arriving between pointer press and release must not remove the
     // option under the pointer and swallow the eventual click.
     var pressedOption=options().filter(function(option){ return option.textContent.indexOf('Task Two')>=0; })[0];

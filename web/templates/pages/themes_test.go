@@ -35,7 +35,7 @@ func TestThemesContentRendersCatalogCardsAndSearchMetadata(t *testing.T) {
 	for _, fragment := range []string{
 		`data-theme-id="` + themes.OpenVibelyDarkThemeID + `"`,
 		`data-theme-id="` + themes.OpenVibelyLightThemeID + `"`,
-		`OpenVibely Dark`,
+		`OpenVibely Carbon`,
 		`OpenVibely Light`,
 		`OpenVibely built-in`,
 	} {
@@ -68,24 +68,28 @@ func TestThemesContentRendersCatalogCardsAndSearchMetadata(t *testing.T) {
 }
 
 func TestThemeCardPreviewUsesOwnPaletteNotRootVariables(t *testing.T) {
-	catalog := themes.Catalog()
-	if len(catalog) < 2 {
-		t.Fatal("theme catalog too small")
-	}
-	var buf bytes.Buffer
-	if err := ThemesContent(catalog[:2]).Render(context.Background(), &buf); err != nil {
-		t.Fatalf("render ThemesContent: %v", err)
-	}
-	html := buf.String()
-	first := catalog[0]
-	second := catalog[1]
-	for _, color := range []string{first.Semantic["bg"], first.Semantic["sidebarBg"], first.Semantic["primary"], first.Syntax["keyword"], second.Semantic["bg"], second.Syntax["string"]} {
-		if color == "" || !strings.Contains(html, color) {
-			t.Fatalf("preview did not contain generated palette color %q", color)
-		}
-	}
-	if strings.Contains(html, `style="background:var(--ov-`) || strings.Contains(html, `style="color:var(--ov-syntax`) {
-		t.Fatal("theme previews must not use current root CSS variables")
+	for _, theme := range themes.Catalog() {
+		t.Run(theme.ID, func(t *testing.T) {
+			var buf bytes.Buffer
+			if err := themeCard(theme).Render(context.Background(), &buf); err != nil {
+				t.Fatalf("render themeCard: %v", err)
+			}
+			html := buf.String()
+			for _, role := range []string{"default-frame", "default-page", "default-rail", "default-card", "layered-frame", "layered-page", "layered-card"} {
+				color := theme.SurfaceCSS["--ov-surface-"+role]
+				if color == "" || !strings.Contains(html, "--tp-"+role+":"+color) {
+					t.Errorf("preview missing effective %s color %q", role, color)
+				}
+			}
+			for _, color := range []string{theme.Semantic["primary"], theme.Syntax["keyword"], theme.Syntax["string"]} {
+				if color == "" || !strings.Contains(html, color) {
+					t.Errorf("preview missing palette color %q", color)
+				}
+			}
+			if strings.Contains(html, `style="background:var(--ov-`) || strings.Contains(html, `style="color:var(--ov-syntax`) {
+				t.Fatal("theme previews must not use current root CSS variables")
+			}
+		})
 	}
 }
 

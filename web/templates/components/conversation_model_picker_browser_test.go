@@ -397,7 +397,10 @@ func TestBrowserFunctional_TaskModelPickerPersistence(t *testing.T) {
  trigger.style.transform='scale(0.95)';trigger.click();
  const openedLeft=panel.getBoundingClientRect().left;
  trigger.style.transform='';
- choose('b');await trigger._ovModelState.ready;assert(effort.value==='low'&&stored.b==='low','restore other model effort');
+ choose('b');
+ window.ovModelPicker.applyTaskModel(trigger, 'a', 'First');
+ assert(trigger.dataset.currentValue==='b' && document.querySelector('[name=agent_id]').value==='b','remote update preserves pending local model selection');
+ await trigger._ovModelState.ready;assert(effort.value==='low'&&stored.b==='low','restore other model effort');
  assert(Math.abs(panel.getBoundingClientRect().left-openedLeft)<0.5,'model selection keeps menu horizontally anchored after button press');
  choose('a');choose('b');await trigger._ovModelState.ready;await wait(100);
  assert(trigger.dataset.currentValue==='b'&&effort.value==='low'&&posts.at(-1)==='b','ignore stale model lookup');
@@ -420,9 +423,8 @@ func TestBrowserFunctional_TaskModelPickerPersistence(t *testing.T) {
  failNextWrite=true;choose('b');await trigger._ovModelState.ready;
  assert(!!trigger._ovModelState.error,'failed save reported');
  window.ovModelPicker.close(false);trigger.click();await trigger._ovModelState.ready;
- assert(!trigger._ovModelState.error,'reopen recovers after failed save');
- assert(posts.at(-1)==='b','reopen retries the failed model selection');
- assert(!panel.querySelector('input[type=range]').disabled,'effort controls recover after retry');
+ assert(trigger._ovModelState.failedSave && trigger._ovModelState.error,'reopen preserves the failed save');
+ assert(!panel.querySelector('input[type=range]').disabled,'user can still change effort after a failed save');
  choose('a');await trigger._ovModelState.ready;assert(posts.at(-1)==='a','can save after failure');
  const writesBeforeDenial=posts.length;
  denyNextWrite=true;choose('b');await trigger._ovModelState.ready;
@@ -508,6 +510,18 @@ func TestBrowserFunctional_TaskModelPickerPersistence(t *testing.T) {
  releaseSettings();await wait(40);
  assert(replacedButtonSend?.get('message')==='follow-up after button replacement','send survives composer button replacement');
  assert(panel.hidden,'button replacement must not open the models menu');
+
+ // A main composer upload starts while a mini send waits for preferences.
+ const onFailed=form._chatSubmissionFailed;
+ let interrupted;
+ form._chatSubmissionFailed=payload=>{interrupted=payload;};
+ trigger._ovModelState.pending=new Promise(resolve=>{releaseSettings=resolve;});
+ form._submitQuotedMessage({mini:'popup',message:'explain',attachmentSessionID:''});
+ form.dataset.destinationAttachmentsPending='true';
+ releaseSettings();await wait(40);
+ delete form.dataset.destinationAttachmentsPending;
+ form._chatSubmissionFailed=onFailed;
+ assert(interrupted?.mini==='popup'&&!form._chatNextSubmissionPayload,'interrupted mini send releases its controls');
 
  // A failed handoff must not replay its message or attachments on the next Send.
  form._chatNextSubmissionPayload=null;

@@ -37,12 +37,13 @@ func TestBrowserFunctional_PermissionErrorsPreserveForms(t *testing.T) {
  return permissionToasts.length===1&&permissionToasts[0].message==='Maintainer access required'&&!modal.open?'ok':'webhook UI changed';})()`},
 		{"reviews", components.DiffViewer("diff --git a/file.go b/file.go\n--- a/file.go\n+++ b/file.go\n@@ -1 +1 @@\n-old\n+new\n", "task", nil, "inline"), `(async()=>{
  window.fetch=async()=>new Response(JSON.stringify({message:'Editor access required'}),{status:403,headers:{'X-OpenVibely-Permission-Denied':'true'}});
- const row=document.createElement('tr');row.className='review-comment-form';row.dataset.commentId='comment';row.innerHTML='<td><textarea>Keep draft</textarea></td>';document.body.append(row);const before=row.outerHTML;
+ const row=buildReviewFormRow({commentId:'comment',initialText:'Keep draft'});
+ const table=document.createElement('table');document.querySelector('[data-diff-viewer]').append(table);table.createTBody().append(row);const before=row.outerHTML;
  updateReviewComment(row);for(let i=0;i<100&&permissionToasts.length<1;i++)await new Promise(r=>setTimeout(r,10));
  deleteReviewComment({stopPropagation(){},target:row});for(let i=0;i<100&&permissionToasts.length<2;i++)await new Promise(r=>setTimeout(r,10));
  submitReviewComment('task','file.go','1','new','Keep draft',row);for(let i=0;i<100&&permissionToasts.length<3;i++)await new Promise(r=>setTimeout(r,10));
  await new Promise(r=>setTimeout(r,20));
- return permissionToasts.length===3&&permissionToasts.every(t=>t.message==='Editor access required')&&row.isConnected&&row.outerHTML===before?'ok':'review changed';})()`},
+ return permissionToasts.length===3&&permissionToasts.every(t=>t.message==='Editor access required')&&row.isConnected&&row.querySelector('textarea').value==='Keep draft'&&row.outerHTML===before?'ok':'review changed';})()`},
 		{"yaml", AutomationBuilderContent(models.AutomationBuilderPage{Source: "blank", YAML: "name: Keep draft", Result: models.AutomationDraftResult{Candidate: models.AutomationDraftCandidate{SchemaVersion: 1, Name: "Test", AutomationType: "custom", AdapterKey: "custom"}}}, "project"), `(async()=>{
  window.fetch=async()=>new Response(JSON.stringify({message:'Editor access required'}),{status:403,headers:{'X-OpenVibely-Permission-Denied':'true'}});
  const editor=document.querySelector('[data-automation-yaml-editor]'),diagnostic=document.querySelector('[data-automation-yaml-diagnostic]');
@@ -62,7 +63,7 @@ func TestBrowserFunctional_PermissionErrorsPreserveForms(t *testing.T) {
 				if static.ServeAsset(w, r) {
 					return
 				}
-				fmt.Fprintf(w, `<!doctype html><html><body><script>window.permissionToasts=[];window.showToast=(message,status)=>permissionToasts.push({message,status});window.htmx={process(){}};</script><script src="%s"></script>%s</body></html>`, static.URL("permission-errors.js"), page.String())
+				fmt.Fprintf(w, `<!doctype html><html><body><script>window.permissionToasts=[];window.showToast=(message,status)=>permissionToasts.push({message,status});window.htmx={process(){}};</script><script src="%s"></script><script src="%s"></script><main id="main-content">%s</main></body></html>`, static.URL("permission-errors.js"), static.URL("code-copy.js"), page.String())
 			}))
 			defer server.Close()
 			runComposerFocusCDP(t, chrome, server.URL, "permission-"+tc.name, func(browser *composerFocusCDP) {

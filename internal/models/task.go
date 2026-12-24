@@ -195,7 +195,35 @@ const (
 	TaskOriginSystemAgent = "system_agent"
 )
 
+const (
+	TaskModelDefault  = "default"
+	TaskModelAuto     = "auto"
+	TaskModelExplicit = "explicit"
+)
+
+// ModelChoice returns the picker value, retaining the distinction between
+// automatic routing and following the project/provider default.
+func (t Task) ModelChoice() string {
+	if t.AgentID != nil && *t.AgentID != "" {
+		return *t.AgentID
+	}
+	if t.ModelSelection == TaskModelAuto {
+		return TaskModelAuto
+	}
+	return TaskModelDefault
+}
+
+// BoardPromptPreviewCodePoints bounds prompts sent to board subscribers.
+const BoardPromptPreviewCodePoints = 300
+
 type Task struct {
+	ModelSelection string `json:"model_selection,omitempty"`
+	// BoardRevision orders board reads at the owning server. Carried by remote store RPC only.
+	BoardPromptFormatted     bool         `json:"-"`
+	BoardExecutionID         string       `json:"-"`
+	BoardRevision            uint64       `json:"-"`
+	BoardModelEffort         string       `json:"-"`
+	BoardModelTier           string       `json:"-"`
 	ID                       string       `json:"id"`
 	ProjectID                string       `json:"project_id"`
 	Title                    string       `json:"title"`
@@ -217,6 +245,10 @@ type Task struct {
 	SwarmParent              *Task        `json:"swarm_parent,omitempty"` // Read-only parent summary for child detail pages
 	WorktreePath             string       `json:"worktree_path"`
 	WorktreeBranch           string       `json:"worktree_branch"`
+	GitAutoAction            string       `json:"git_auto_action,omitempty" enums:"off,merge,create_pr"`
+	GitAutoTrigger           string       `json:"git_auto_trigger,omitempty" enums:"completion,goal_achieved"`
+	GitAutoRun               string       `json:"git_auto_run,omitempty" swaggerignore:"true"`
+	GitAutoError             string       `json:"git_auto_error,omitempty"`
 	AutoMerge                bool         `json:"auto_merge"`
 	AutoMergeOnGoalAchieved  bool         `json:"auto_merge_on_goal_achieved"`
 	MergeTargetBranch        string       `json:"merge_target_branch"`

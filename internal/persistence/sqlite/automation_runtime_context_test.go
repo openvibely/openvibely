@@ -1183,7 +1183,7 @@ func TestAutomationRepoLifecyclePauseCancelsScheduledCapacityQueue(t *testing.T)
 		t.Fatalf("load lifecycle reservation count: %v", err)
 	}
 	if dispatchStatus != "failed" || invocationStatus != string(models.AutomationInvocationCancelled) ||
-		taskStatus != string(models.StatusPending) || taskCategory != string(models.CategoryBacklog) || reservations != 0 {
+		taskStatus != string(models.StatusPending) || taskCategory != string(models.CategoryScheduled) || reservations != 0 {
 		t.Fatalf("lifecycle pause state dispatch=%q invocation=%q task=%q/%q reservations=%d",
 			dispatchStatus, invocationStatus, taskStatus, taskCategory, reservations)
 	}

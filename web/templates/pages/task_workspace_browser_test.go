@@ -3,7 +3,9 @@ package pages
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,18 +17,25 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/openvibely/openvibely/web/templates/components"
+	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
 func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	project := models.Project{ID: "details-project", Name: "Details"}
-	agents := []models.LLMConfig{{ID: "model-1", Name: "Example model"}}
+	agents := []models.LLMConfig{{ID: "model-1", Name: "Example model"}, {ID: "model-2", Name: "Initial model", IsDefault: true}}
 	var tag atomic.Value
 	tag.Store("")
 	var autoMerge atomic.Bool
 	var priority atomic.Int32
 	priority.Store(2)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	events := make(chan string, 8)
+	var sequence atomic.Int32
+	publishInspector := func(priority int, tag models.TaskTag) {
+		events <- fmt.Sprintf(`{"type":"task_state","scope":"details-project","sequence":%d,"snapshot":true,"tasks":{"details-task":{"project_id":"details-project","priority":%d,"tag":%q,"tag_value":%q,"tag_class":%q,"title":"Task","category":"completed","status":"completed","status_label":"Completed"}}}`, sequence.Add(1), priority, components.TagLabel(tag), tag, components.TagBadgeClass(tag))
+	}
+	var liveSavedTask atomic.Bool
+	server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/tasks/sidebar" {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -35,9 +44,16 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		task := &models.Task{ID: "details-task", ProjectID: project.ID, Title: "Task", Prompt: "Original prompt", Status: models.StatusCompleted, Category: models.CategoryCompleted, Tag: models.TaskTag(tag.Load().(string)), Priority: int(priority.Load()), AutoMerge: autoMerge.Load()}
+		task := &models.Task{ID: "details-task", ProjectID: project.ID, Title: "Task", Prompt: "Original prompt", Status: models.StatusCompleted, Category: models.CategoryCompleted, Tag: models.TaskTag(tag.Load().(string)), Priority: int(priority.Load()), AutoMerge: autoMerge.Load(), MergeTargetBranch: "release", WorktreeBranch: "task/example"}
 		var component templ.Component
 		switch r.URL.Path {
+		case "/events/ws":
+			if !liveSavedTask.Load() {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			serveBrowserLiveSnapshots(w, r, events, false, true, nil)
+			return
 		case "/api/tasks/tags":
 			fmt.Fprint(w, `["From Another Task", "feat", "ΟΣ"]`)
 			return
@@ -58,6 +74,22 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 			} else {
 				component = TaskDetailPage([]models.Project{project}, task, nil, nil, nil, agents, nil, nil, "details", nil)
 			}
+		case "/breadcrumb-selectors/tasks":
+			if r.FormValue("project_id") == "__repo_1234567890abcdef" {
+				items := []models.BreadcrumbSelectorItem{{ID: "r-1234567890abcdef-t2", Name: "Remote task", ProjectID: "r-1234567890abcdef-peer"}}
+				component = components.BreadcrumbSelectorResults("Task", "", items, false, true, r.FormValue("project_id"))
+				break
+			}
+			if r.FormValue("project_id") != project.ID {
+				http.Error(w, "missing project", http.StatusBadRequest)
+				return
+			}
+			component = components.BreadcrumbSelectorResults("Task", "", []models.BreadcrumbSelectorItem{{ID: "t1", Name: "Tab expansion"}}, false, false, project.ID)
+		case "/api/tasks/git-branches":
+			fmt.Fprint(w, `["task/example","release"]`)
+			return
+		case "/tasks/details-task/worktree":
+			component = WorktreeInfoPanel(task)
 		case "/tasks/details-task/detail-status":
 			component = TaskDetailMetrics(task, models.TaskExecutionMetrics{}, agents, "")
 		case "/tasks/details-task/details/property":
@@ -69,20 +101,26 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 				}
 				tag.Store(string(normalized))
 				task.Tag = normalized
-				component = TaskDetailMetrics(task, models.TaskExecutionMetrics{}, agents, "")
 			} else if r.FormValue("field") == "priority" {
 				priority.Store(4)
 				task.Priority = 4
-				component = TaskDetailMetrics(task, models.TaskExecutionMetrics{}, agents, "")
-			} else if r.FormValue("field") == "auto_merge" {
-				autoMerge.Store(r.FormValue("value") == "true")
+			} else if r.FormValue("field") == "git_auto_action" {
+				autoMerge.Store(r.FormValue("value") == "merge")
 				task.AutoMerge = autoMerge.Load()
 				component = TaskAutoMergePanel(task)
+			} else if r.FormValue("field") == "merge_target_branch" {
+				task.MergeTargetBranch = r.FormValue("value")
+				component = TaskAutoMergePanel(task)
 			} else if r.FormValue("field") == "prompt" {
-				task.Prompt = r.FormValue("value")
+				task.Prompt = strings.TrimSpace(r.FormValue("value"))
 				component = TaskPromptPanel(task)
 			} else {
 				http.Error(w, "invalid field", 400)
+				return
+			}
+			if component == nil {
+				publishInspector(task.Priority, task.Tag)
+				w.WriteHeader(http.StatusOK)
 				return
 			}
 		case "/tasks/details-task/goal/pause":
@@ -106,7 +144,7 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		if err := component.Render(r.Context(), w); err != nil {
 			t.Error(err)
 		}
-	}))
+	}), liveSavedTask.Load)
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL+"/tasks/new?tab=details", "detail-properties", func(b *composerFocusCDP) {
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1500, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil)
@@ -204,34 +242,37 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		b.clickMenuBackdrop(`[data-detail-property="tag"]`)
 		b.click(`[data-remove-tag]`)
 		b.waitFor("draft tag cleared", `document.querySelector('[data-draft-property="tag"]').value`, "")
-		b.waitFor("default model label matches composer", `String(document.querySelector('[data-detail-property="agent_id"] [data-property-label]').textContent.trim()==='Default' && document.getElementById('task-thread-form-agent-select').textContent.includes('Default') && document.getElementById('task-thread-form-agent-id').value==='default')`, "true")
+		b.waitFor("default model label matches composer", `String(document.querySelector('[data-detail-property="agent_id"] [data-property-label]').textContent.trim()==='Initial model' && document.getElementById('task-thread-form-agent-select').textContent.includes('Initial model') && document.getElementById('task-thread-form-agent-id').value==='model-2')`, "true")
 		b.waitFor("property highlight clears panel edges", `(function(){var row=document.querySelector('[data-detail-property="priority"]').getBoundingClientRect(),panel=document.getElementById('task-details-panel').getBoundingClientRect();return String(row.left-panel.left>=12 && panel.right-row.right>=12)})()`, "true")
 		b.waitFor("property highlight inset", `(function(){var row=document.querySelector('[data-detail-property="priority"]'),text=row.firstElementChild;return String(Math.abs(text.getBoundingClientRect().left-row.getBoundingClientRect().left-12)<1 && getComputedStyle(row).paddingRight==='12px')})()`, "true")
 		b.click(`[data-detail-property="priority"]`)
 		assertMenuConsumesOutsideClick(b, `!document.getElementById('task-property-picker').matches(':popover-open')`)
 		b.click(`[data-detail-property="priority"]`)
+		setSearch("urg")
+		b.waitFor("priority search filters only priority options", `String(document.querySelector('[data-options="priority"] [data-value="2"]').hidden && !document.querySelector('[data-options="agent_id"] [data-value="model-1"]').hidden && document.querySelector('[data-custom-tag]').dataset.value !== 'urg')`, "true")
+		setSearch("")
 		b.click(`[data-options="priority"] [data-value="4"]`)
 		b.waitFor("draft priority", `document.querySelector('[data-draft-property="priority"]').value`, "4")
 		b.click(`[data-detail-property="agent_id"]`)
 		b.waitFor("model picker open", `String(document.getElementById('task-property-picker').matches(':popover-open'))`, "true")
-		b.waitFor("default selected in picker", `document.querySelector('#task-property-picker [data-active]').dataset.value`, "default")
+		b.waitFor("default selected in picker", `document.querySelector('#task-property-picker [data-active]').dataset.value`, "model-2")
 		b.evaluate(`window.modelIdleBackground=getComputedStyle(document.querySelector('#task-property-picker [data-value="model-1"]')).backgroundColor;'saved'`)
 		b.wheel(`#task-property-picker [data-options="agent_id"] [data-value="model-1"]`, 0)
-		b.waitFor("CSS hover highlights option without changing keyboard choice", `String(getComputedStyle(document.querySelector('#task-property-picker [data-value="model-1"]')).backgroundColor!==window.modelIdleBackground && document.querySelector('#task-property-picker [data-active]').dataset.value==='default')`, "true")
+		b.waitFor("CSS hover highlights option without changing keyboard choice", `String(getComputedStyle(document.querySelector('#task-property-picker [data-value="model-1"]')).backgroundColor!==window.modelIdleBackground && document.querySelector('#task-property-picker [data-active]').dataset.value==='model-2')`, "true")
 		b.wheel(`#task-property-picker input[type="search"]`, 0)
 		b.waitFor("moving to search clears hover", `String(getComputedStyle(document.querySelector('#task-property-picker [data-value="model-1"]')).backgroundColor===window.modelIdleBackground)`, "true")
 		b.wheel(`#task-property-picker [data-options="agent_id"] [data-value="model-1"]`, 0)
 		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 1, "y": 1}, nil)
-		b.waitFor("leaving picker clears hover but keeps selection", `String(getComputedStyle(document.querySelector('#task-property-picker [data-value="model-1"]')).backgroundColor===window.modelIdleBackground && document.querySelector('#task-property-picker [data-value="default"]').getAttribute('aria-pressed')==='true')`, "true")
-		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "ArrowDown"}, nil)
+		b.waitFor("leaving picker clears hover but keeps selection", `String(getComputedStyle(document.querySelector('#task-property-picker [data-value="model-1"]')).backgroundColor===window.modelIdleBackground && document.querySelector('#task-property-picker [data-value="model-2"]').getAttribute('aria-pressed')==='true')`, "true")
+		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "ArrowUp"}, nil)
 		b.waitFor("keyboard focuses model", `document.activeElement.dataset.value`, "model-1")
-		b.wheel(`#task-property-picker [data-options="agent_id"] [data-value="default"]`, 0)
+		b.wheel(`#task-property-picker [data-options="agent_id"] [data-value="model-2"]`, 0)
 		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 1, "y": 1}, nil)
 		b.waitFor("pointer preserves keyboard choice", `document.querySelector('#task-property-picker [data-active]').dataset.value`, "model-1")
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter"}, nil)
 		b.waitFor("Enter selects focused model after pointer leaves", `document.getElementById('task-thread-form-agent-id').value`, "model-1")
 		b.click(`[data-detail-property="agent_id"]`)
-		b.click(`#task-property-picker [data-options="agent_id"] [data-value="default"]`)
+		b.click(`#task-property-picker [data-options="agent_id"] [data-value="model-2"]`)
 		b.click(`[data-detail-property="agent_id"]`)
 
 		b.evaluate(`(()=>{const group=document.querySelector('#task-property-picker [data-options="agent_id"]');for(let i=0;i<30;i++){const option=document.createElement('button');option.className='ov-menu-option w-full';option.dataset.value='scroll-test-'+i;option.dataset.scrollTest='';option.textContent='Extra model '+i;group.appendChild(option);}return 'ready';})()`)
@@ -271,11 +312,11 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		b.waitFor("details keyboard navigation retained", `document.activeElement.id`, "inspector-tab-details")
 		b.click("#task-panel-divider")
 		b.waitFor("thin tab baseline and stronger selected underline", `(function(){var row=document.querySelector('#task-details-panel [role="tablist"]'),active=getComputedStyle(row.querySelector('[aria-selected="true"]')),inactive=getComputedStyle(row.querySelector('[aria-selected="false"]'));return String(getComputedStyle(row).boxShadow.includes('0px -1px') && active.borderBottomWidth==='2px' && active.borderBottomColor===active.color && inactive.borderBottomColor==='rgba(0, 0, 0, 0)')})()`, "true")
-		b.waitFor("muted resize hover line", `getComputedStyle(document.getElementById('task-panel-divider'),'::after').opacity`, "0.45")
+		b.waitFor("muted resize hover line", `getComputedStyle(document.getElementById('task-panel-divider'),'::after').opacity`, "0.18")
 		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 10, "y": 10}, nil)
 		b.waitFor("resize line fades after leaving", `getComputedStyle(document.getElementById('task-panel-divider'),'::after').opacity`, "0")
 		b.evaluate(`document.getElementById('task-panel-divider').dispatchEvent(new PointerEvent('pointerdown',{button:0,pointerId:1})); 'drag'`)
-		b.waitFor("resize line persists during drag", `getComputedStyle(document.getElementById('task-panel-divider'),'::after').opacity`, "0.45")
+		b.waitFor("resize line persists during drag", `getComputedStyle(document.getElementById('task-panel-divider'),'::after').opacity`, "0.18")
 		b.evaluate(`document.getElementById('task-panel-divider').dispatchEvent(new PointerEvent('pointercancel')); 'cancel'`)
 		b.waitFor("resize line clears on cancel", `getComputedStyle(document.getElementById('task-panel-divider'),'::after').opacity`, "0")
 
@@ -286,44 +327,116 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		b.evaluate(`window.gutterNavigationSettled=false; window.openVibelyNavigate('/tasks/details-task?tab=details').then(function(){window.gutterNavigationSettled=true}); 'started'`)
 		b.waitFor("in-app task navigation settled", `String(window.gutterNavigationSettled)`, "true")
 		b.waitFor("saved details ready", `String(Boolean(document.querySelector('#task-detail-content[data-task-id="details-task"]') && document.querySelector('#task-thread-form textarea')))`, "true")
-		assertFooter := func() {
-			b.waitFor("actions inset from panel bottom and left", `(function(){var panel=document.getElementById('task-details-panel').getBoundingClientRect(),actions=document.getElementById('task-detail-actions'),first=actions.firstElementChild.getBoundingClientRect();return String(Math.abs(panel.bottom-first.bottom-12)<1 && Math.abs(first.left-panel.left-25)<1 && !document.getElementById('task-detail-view').contains(actions))})()`, "true")
+		assertHeaderActions := func() {
+			b.waitFor("inline header actions present and aligned", `(function(){var view=document.getElementById('task-detail-view'),run=document.querySelector('#task-detail-actions [data-run-url]'),del=view.querySelector('[aria-label="Delete task"]');return String(Boolean(run && del && view.contains(run) && view.contains(del) && Math.abs(run.getBoundingClientRect().right-del.getBoundingClientRect().right)<1))})()`, "true")
 		}
 		assertTabGutters()
+		liveSavedTask.Store(true)
 		b.evaluate(`window.beforeGutterReload=true; 'marked'`)
 		b.reload()
 		b.waitFor("saved details after reload", `String(!window.beforeGutterReload && Boolean(document.querySelector('#task-detail-content[data-task-id="details-task"]') && document.querySelector('#task-thread-form textarea')))`, "true")
 		assertTabGutters()
-		assertFooter()
+		assertHeaderActions()
 		result := b.evaluateAwait(`(async()=>{
  const originalFetch=window.fetch,originalToast=window.showToast;const toasts=[];
  window.fetch=async()=>new Response(JSON.stringify({message:'Editor access required'}),{status:403,headers:{'X-OpenVibely-Permission-Denied':'true'}});window.showToast=m=>toasts.push(m);
- const toggle=document.querySelector('#task-auto-merge-panel input[name="auto_merge"]'),checked=toggle.checked;toggle.click();
- for(let i=0;i<100&&toggle.disabled;i++)await new Promise(r=>setTimeout(r,10));
- if(toggle.checked!==checked||document.querySelector('[data-auto-merge-error]').textContent)return 'toggle changed';
+ const row=document.querySelector('[data-detail-property="git_auto_action"]'),value=row.dataset.value;row.click();
+ const option=document.querySelector('[data-options="git_auto_action"] [data-value="merge"]');option.click();
+ if(row.dataset.value!=='merge'||option.disabled||document.querySelector('#task-property-picker').matches(':popover-open'))return 'selection was not immediate';
+ for(let i=0;i<150&&row.dataset.value!==value;i++)await new Promise(r=>setTimeout(r,10));
+ if(row.dataset.value!==value)return 'action changed';
+ document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
  document.querySelector('[data-detail-editor="prompt"]').click();const dialog=document.getElementById('task-detail-text-editor');dialog.querySelector('textarea').value='Keep draft';dialog.querySelector('[type="submit"]').click();
  for(let i=0;i<100&&dialog.querySelector('[type="submit"]').disabled;i++)await new Promise(r=>setTimeout(r,10));
  const ok=toasts.length===2&&toasts.every(m=>m==='Editor access required')&&dialog.open&&dialog.querySelector('textarea').value==='Keep draft'&&!dialog.querySelector('[data-editor-error]').textContent;
- dialog.close();window.fetch=originalFetch;window.showToast=originalToast;return ok?'ok':'editor changed';})()`)
+ dialog.close();window.fetch=originalFetch;window.showToast=originalToast;return ok?'ok':JSON.stringify({toasts,open:dialog.open,draft:dialog.querySelector('textarea').value});})()`)
 		if result != "ok" {
 			t.Fatal(result)
 		}
-		b.click(`#task-auto-merge-panel input[name="auto_merge"]`)
-		b.waitFor("auto merge saved and directly visible", `String(document.querySelector('#task-auto-merge-panel').tagName === 'SECTION' && document.querySelector('#task-auto-merge-panel input[name="auto_merge"]').hasAttribute("checked") && !document.querySelector('#task-auto-merge-panel input').disabled)`, "true")
-		if !autoMerge.Load() {
-			t.Fatal("auto merge switch was not saved")
+		for _, action := range []string{"merge", "off"} {
+			b.evaluate(`document.querySelector('[data-detail-property="git_auto_action"]').click();document.querySelector('[data-options="git_auto_action"] [data-value="` + action + `"]').click();'select'`)
+			b.waitFor("git action saved", `document.querySelector('[data-detail-property="git_auto_action"]').dataset.value`, action)
+			if action == "off" {
+				b.waitFor("target request held", `typeof window.releaseTarget`, "function")
+				b.evaluate(`for(const edit of window.ovTaskPropertyEdits.values())edit.flush?.();'flush'`)
+				if got := b.evaluate(`window.gitWrites.join(',')`); got != "merge_target_branch" {
+					t.Fatalf("Auto saved before Target completed: %s", got)
+				}
+				b.evaluate(`window.releaseTarget();'released'`)
+			}
+			for deadline := time.Now().Add(3 * time.Second); autoMerge.Load() != (action == "merge") && time.Now().Before(deadline); {
+				time.Sleep(10 * time.Millisecond)
+			}
+			if autoMerge.Load() != (action == "merge") {
+				t.Fatal("Git action was not saved")
+			}
+			if action == "merge" {
+				b.evaluate(`window.originalBranchFetch=window.fetch; window.branchSaves=0;
+window.fetch=(url,...args)=>{
+ if(String(url).includes('/api/tasks/git-branches?')) return new Promise(resolve=>window.loadBranches=()=>resolve(window.originalBranchFetch(url,...args)));
+ if(String(url).includes('/details/property')) window.branchSaves++;
+ return window.originalBranchFetch(url,...args);
+};
+document.querySelector('[data-detail-property="merge_target_branch"]').click();'open'`)
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter"}, nil)
+				if saves := b.evaluate(`String(window.branchSaves)`); saves != "0" {
+					t.Fatalf("Enter submitted %s updates before branches loaded", saves)
+				}
+				b.evaluate(`window.fetch=window.originalBranchFetch; window.loadBranches(); 'loaded'`)
+				b.waitFor("exclude task branch", `Array.from(document.querySelectorAll('[data-options="merge_target_branch"] button'), item=>item.dataset.value).join(',')`, ",release")
+				b.waitFor("saved branch highlighted with search focused", `document.activeElement.tagName + ':' + Array.from(document.querySelectorAll('[data-options="merge_target_branch"] button[data-active]'), item=>item.dataset.value).join(',')`, "INPUT:release")
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter"}, nil)
+				b.waitFor("Enter preserves saved branch", `document.activeElement.dataset.detailProperty + ':' + document.activeElement.dataset.value`, "merge_target_branch:release")
+				b.evaluate(`document.activeElement.click(); document.activeElement.value='default'; document.activeElement.dispatchEvent(new Event('input')); 'search'`)
+				b.waitFor("branch load preserves search and filters saved branch", `document.activeElement.value + ':' + document.querySelector('[data-options="merge_target_branch"] [data-value="release"]')?.hidden`, "default:true")
+				b.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));'close'`)
+				b.evaluate(`window.fetch=(url,...args)=>{
+ if(String(url).includes('/api/tasks/git-branches?')) return Promise.resolve(new Response(null,{status:503}));
+ if(String(url).includes('/details/property')) window.branchSaves++;
+ return window.originalBranchFetch(url,...args);
+};
+document.querySelector('[data-detail-property="merge_target_branch"]').click();'open'`)
+				b.waitFor("branch load failure shown", `document.querySelector('#task-property-picker [data-property-error]').textContent`, "Could not load local branches.")
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter"}, nil)
+				if saves := b.evaluate(`String(window.branchSaves)`); saves != "0" {
+					t.Fatalf("Enter submitted %s updates after branch loading failed", saves)
+				}
+				b.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+window.fetch=async()=>new Response(JSON.stringify(['main']));
+document.querySelector('[data-detail-property="merge_target_branch"]').click();'open'`)
+				b.waitFor("missing branch error toast", `String(Array.from(document.querySelectorAll('#toast-container .alert-error')).some(el=>el.textContent.includes('Saved branch “release” no longer exists.')))`, "true")
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter"}, nil)
+				b.waitFor("missing branch stays unselected", `String(!document.querySelector('#task-property-picker [data-active]') && document.querySelector('[data-detail-property="merge_target_branch"]').dataset.value==='release' && document.activeElement.matches('#task-property-picker input'))`, "true")
+				b.evaluate(`window.fetch=window.originalBranchFetch;'restored'`)
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "ArrowDown"}, nil)
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter"}, nil)
+				b.waitFor("explicit Default branch selection still works", `document.activeElement.dataset.detailProperty + ':' + document.activeElement.dataset.value`, "merge_target_branch:")
+				b.click(`[data-detail-property="merge_target_branch"]`)
+				b.waitFor("release available", `String(!!document.querySelector('[data-options="merge_target_branch"] [data-value="release"]'))`, "true")
+				b.evaluate(`window.gitWrites=[];
+window.fetch=async(url,options)=>{
+ if(String(url).includes('/details/property')){
+  const field=options.body.get('field');window.gitWrites.push(field);
+  if(field==='merge_target_branch')await new Promise(resolve=>window.releaseTarget=resolve);
+ }
+ return window.originalBranchFetch(url,options);
+};'hold target'`)
+				b.click(`[data-options="merge_target_branch"] [data-value="release"]`)
+			} else {
+				b.waitFor("Auto saved after Target", `window.gitWrites.join(',')`, "merge_target_branch,git_auto_action")
+				b.evaluate(`window.fetch=window.originalBranchFetch;'restored'`)
+				b.waitFor("Auto Off retains worktree target", `String(!window.ovTaskPropertyEdits.size && document.querySelector('[data-detail-property="merge_target_branch"]').dataset.value==='release')`, "true")
+			}
 		}
-		b.click(`#task-auto-merge-panel input[name="auto_merge"]`)
-		b.waitFor("auto merge disabled", `String(!document.querySelector('#task-auto-merge-panel input[name="auto_merge"]').hasAttribute("checked") && !document.querySelector('#task-auto-merge-panel input').disabled)`, "true")
 
 		for _, width := range []int{340, 420, 720} {
 			b.evaluate(fmt.Sprintf(`document.getElementById('task-detail-content').style.setProperty('--side-panel-width','%dpx'); document.querySelector('#task-detail-view [data-property-label]').textContent='long-model-name-'.repeat(30); 'sized'`, width))
 
-			b.waitFor("Details fits horizontally", `(function(){return String(['task-details-panel','task-inspector-body','tab-details','task-detail-view'].every(function(id){var el=document.getElementById(id);return el.scrollWidth<=el.clientWidth}) && Array.from(document.querySelectorAll('#task-detail-view .task-property-row')).every(function(row){var r=row.getBoundingClientRect(),v=document.getElementById('task-detail-view').getBoundingClientRect();return r.left>=v.left && r.right<=v.right}))})()`, "true")
+			b.waitFor("Details fits horizontally", `(function(){return String(['task-details-panel','task-inspector-body','tab-details','task-detail-view'].every(function(id){var el=document.getElementById(id);return el.scrollWidth<=el.clientWidth}) && Array.from(document.querySelectorAll('#task-detail-view .task-property-row')).every(function(row){if(row.closest('[hidden]'))return true;var r=row.getBoundingClientRect(),v=document.getElementById('task-detail-view').getBoundingClientRect();return r.left>=v.left && r.right<=v.right}))})()`, "true")
 		}
 		b.evaluate(`var content=document.getElementById('task-detail-view'),filler=document.createElement('div'); filler.style.height='2000px'; content.appendChild(filler); content.scrollTop=content.scrollHeight; 'scrolled'`)
-		assertFooter()
 		b.evaluate(`var content=document.getElementById('task-detail-view'); content.lastElementChild.remove(); content.scrollTop=0; 'restored'`)
+		assertHeaderActions()
 		b.waitFor("legacy Edit removed", `String(!document.querySelector('[data-task-detail-edit]'))`, "true")
 		b.evaluate(`window.retainedThread=document.getElementById('task-thread-form'); 'saved'`)
 		b.click(`[data-detail-property="priority"]`)
@@ -337,15 +450,17 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		b.click(`[data-custom-tag]`)
 		b.waitFor("saved custom tag", `document.querySelector('[data-detail-property="tag"]').dataset.value`, "Docs/Security")
 		b.waitFor("custom tag uses primary badge", `document.querySelector('[data-tag-badge].badge-primary [data-property-label]').textContent`, "Docs/Security")
+		b.waitFor("first tag persisted", `String(window.ovTaskPropertyEdits.size===0)`, "true")
+		b.evaluate(`window.tagError='';window.savedToast=window.showToast;window.showToast=m=>window.tagError=m;'ready'`)
 		b.click(tagArrow)
 		setSearch(strings.Repeat("x", 65))
 		b.waitFor("new tag can be added after refresh", addVisible, "true")
 		b.waitFor("no divider below lone Add action", `getComputedStyle(document.querySelector('#task-property-picker .ov-menu-create-row')).borderBottomWidth`, "0px")
 
 		b.click(`[data-custom-tag]`)
-		b.waitFor("tag validation visible", `String(document.querySelector('#task-property-picker [data-property-error]').textContent.includes('64 characters'))`, "true")
-		setSearch("")
-		b.clickMenuBackdrop(`[data-detail-property="tag"]`)
+		b.waitFor("tag validation visible", `String(window.tagError.includes('64 characters'))`, "true")
+		b.waitFor("rejected tag restored", `document.querySelector('[data-detail-property="tag"]').dataset.value`, "Docs/Security")
+		b.evaluate(`window.showToast=window.savedToast;'ok'`)
 		b.evaluate(`const originalRemoveFetch = window.fetch;
 window.fetch = (url, ...args) => {
  if (!String(url).includes('/details/property')) return originalRemoveFetch(url, ...args);
@@ -354,6 +469,14 @@ window.fetch = (url, ...args) => {
 }; 'ready'`)
 		b.click(`[data-remove-tag]`)
 		b.waitFor("failed removal shows error", `document.querySelector('[data-tag-remove-error]').textContent`, "Could not remove tag")
+		publishInspector(3, "Docs/Security")
+		b.waitFor("unrelated priority update", `document.querySelector('[data-detail-property="priority"]').dataset.value`, "3")
+		b.waitFor("unchanged tag retains removal error", `document.querySelector('[data-tag-remove-error]').textContent`, "Could not remove tag")
+		publishInspector(3, models.TagFeature)
+		b.waitFor("replacement tag received", `document.querySelector('[data-detail-property="tag"]').dataset.value`, "feature")
+		if message := b.evaluate(`document.querySelector('[data-tag-remove-error]').textContent`); message != "" {
+			t.Fatalf("replacement tag retained previous removal error: %q", message)
+		}
 		b.waitFor("remove button ready for keyboard retry", `String(document.activeElement.matches('[data-remove-tag]:enabled'))`, "true")
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter", "code": "Enter", "text": "\r", "windowsVirtualKeyCode": 13}, nil)
 		b.waitFor("saved tag cleared", `document.querySelector('[data-detail-property="tag"]').dataset.value`, "")
@@ -367,6 +490,37 @@ window.fetch = (url, ...args) => {
 		b.evaluate(`document.querySelector('#task-detail-text-editor textarea').value='Updated prompt'; 'edited'`)
 		b.click(`#task-detail-text-editor [type="submit"]`)
 		b.waitFor("prompt saved", `document.querySelector('[data-detail-editor="prompt"]').dataset.value`, "Updated prompt")
+		b.click(`[data-detail-editor="prompt"]`)
+		b.typeText(" @")
+		b.waitFor("prompt task search", `String(!!document.querySelector('#task-mention-dialog[open] [data-searchable-selector-id="t1"]'))`, "true")
+		b.click(`#task-mention-dialog [data-searchable-selector-id="t1"]`)
+		b.typeText("today")
+		b.click(`#task-detail-text-editor [type="submit"]`)
+		const savedPrompt = "Updated prompt [Tab expansion](ov://task/t1) today"
+		b.waitFor("prompt keeps task ID", `document.querySelector('[data-detail-editor="prompt"]').dataset.value`, savedPrompt)
+		b.click(`[data-detail-editor="prompt"]`)
+		b.waitFor("reopened prompt badge", `document.querySelector('#task-detail-text-editor .ov-mention-editor [data-task-mention="t1"]')?.textContent || ''`, "Tab expansion")
+		b.evaluate(`window.openVibelySharedProjects.__repo_1234567890abcdef=['details-project','r-1234567890abcdef-peer'];'connected'`)
+		b.typeText(" @")
+		b.waitFor("remote prompt search", `String(!!document.querySelector('#task-mention-dialog[open] [data-searchable-selector-id="r-1234567890abcdef-t2"]'))`, "true")
+		b.click(`#task-mention-dialog [data-searchable-selector-id="r-1234567890abcdef-t2"]`)
+		b.evaluate(`window.openVibelySharedProjects.__repo_1234567890abcdef.pop();'disconnected'`)
+		b.click(`#task-detail-text-editor [type="submit"]`)
+		b.waitFor("unavailable mention keeps prompt open", `String(!!document.querySelector('#task-detail-text-editor[open] [data-task-mention="t2"]'))`, "true")
+		b.evaluate(`window.openVibelySharedProjects.__repo_1234567890abcdef.push('r-1234567890abcdef-peer');'reconnected'`)
+		b.click(`#task-detail-text-editor [type="submit"]`)
+		const remotePrompt = savedPrompt + " [Remote task](ov://task/peer/r-1234567890abcdef-t2)"
+		b.waitFor("prompt save qualifies only the remote task", `document.querySelector('[data-detail-editor="prompt"]').dataset.value`, remotePrompt)
+		b.waitFor("full edit form uses the same remote ID", `(() => {
+ const input=document.querySelector('#task-detail-edit textarea[name="prompt"]');
+ const detail={elt:input.form,parameters:{prompt:input.value},verb:'put'};
+ const valid=input.form.dispatchEvent(new CustomEvent('htmx:configRequest',{bubbles:true,cancelable:true,detail}));
+ return valid ? detail.parameters.prompt.trim() : 'blocked';
+})()`, remotePrompt)
+		b.click(`[data-detail-editor="prompt"]`)
+		b.waitFor("reopened remote badge", `document.querySelector('#task-detail-text-editor [data-task-mention="r-1234567890abcdef-t2"]')?.dataset.originProject || ''`, "peer")
+		b.evaluate(`delete window.openVibelySharedProjects.__repo_1234567890abcdef;'restored'`)
+		b.click(`#task-detail-text-editor [data-editor-cancel]`)
 		b.waitFor("no prompt expander", `String(!document.querySelector('#task-prompt-panel details'))`, "true")
 		b.click(`[data-detail-editor="goal"]`)
 		b.typeText("Saved goal")
@@ -396,7 +550,7 @@ window.fetch = (url, ...args) => {
 			b.click(`[data-detail-editor="` + field + `"]`)
 			want := "Saved goal"
 			if field == "prompt" {
-				want = "Updated prompt"
+				want = remotePrompt
 			}
 			b.waitFor("dismiss discarded "+field, `document.querySelector('#task-detail-text-editor textarea').value`, want)
 			b.click(`#task-detail-text-editor [data-editor-cancel]`)
@@ -454,7 +608,12 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 	project := models.Project{ID: "draft-project", Name: "Draft"}
 	var unexpected atomic.Int32
 	var sends atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/tasks/git-branches" {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `["main","release"]`)
+			return
+		}
 		if r.URL.Path == "/tasks/sidebar" {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -471,10 +630,20 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 		case "/ui/preferences":
 			w.WriteHeader(http.StatusNoContent)
 			return
+		case "/test/running-thread":
+			task := &models.Task{ID: "created-2", ProjectID: project.ID, Title: "Created task", Status: models.StatusRunning}
+			runs := []models.Execution{{ID: "running", TaskID: task.ID, Status: models.ExecRunning}}
+			view = components.TaskThreadSocketView(task, runs, nil, nil, nil, false, 30, map[string]bool{})
 		case "/tasks":
 			if r.Method == http.MethodPost {
 				if err := r.ParseForm(); err != nil {
 					t.Error(err)
+				}
+				if r.FormValue("message") == "[Gone](ov://task/missing)" {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusBadRequest)
+					fmt.Fprint(w, `{"message":"Task unavailable in this project"}`)
+					return
 				}
 				if r.FormValue("message") != "Implement this feature" || r.FormValue("title") != "" {
 					t.Errorf("unexpected first message: %v", r.Form)
@@ -544,10 +713,41 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 		// The new-task link is parsed before the sidebar and before htmx initializes.
 		b.waitFor("board ready", `String(document.readyState==='complete' && Boolean(document.querySelector('a[hx-get^="/tasks/new"]')))`, "true")
 		b.evaluate(`window.originalSidebar=document.getElementById('sidebar'); 'saved'`)
+		b.evaluate(`sessionStorage.setItem('openvibely.new-task-composer.draft-project', JSON.stringify({message:'Review [One](ov://task/t1)'})); 'saved'`)
 		b.click(`a[hx-get^="/tasks/new"]`)
 		b.waitFor("new workspace navigation", `location.pathname+':'+String(Boolean(document.querySelector('#task-detail-content textarea[name="message"]')))`, "/tasks/new:true")
 		b.waitFor("no creation dialog", `String(document.querySelector('dialog[open]')===null)`, "true")
 		b.waitFor("initial composer settled", `String(!document.querySelector('.htmx-settling, .htmx-swapping, .htmx-request'))`, "true")
+		for _, choice := range []string{"merge", "create_pr", "off"} {
+			button := choice
+			if choice == "off" {
+				button = "create_pr"
+			}
+			b.click(`[data-quick-git="` + button + `"]`)
+			b.waitFor("composer and Git settings agree", `String(new FormData(document.querySelector('#task-thread-form')).get('git_auto_action')==='`+choice+`' && document.querySelector('[data-detail-property="git_auto_action"]').dataset.value==='`+choice+`' && [...document.querySelectorAll('[data-quick-git]')].every(el=>el.getAttribute('aria-pressed')===String(el.dataset.quickGit==='`+choice+`')))`, "true")
+		}
+		b.click(`[data-quick-git="create_pr"]`)
+		b.evaluate(`document.querySelector('[name="swarm_mode"]').click();document.querySelector('input[type=checkbox][name="swarm_merger_enabled"]').click();'unchecked'`)
+		b.waitFor("swarm without merger clears and disables automation", `String(new FormData(document.querySelector('#task-thread-form')).get('git_auto_action')==='off' && document.querySelector('[data-git-settings]').hidden && [...document.querySelectorAll('[data-quick-git],[data-detail-property="git_auto_action"]')].every(el=>el.disabled && el.dataset.ovTooltip==='Git automation requires the swarm Merger to be enabled.'))`, "true")
+		b.evaluate(`document.querySelector('input[type=checkbox][name="swarm_merger_enabled"]').click();'checked'`)
+		b.waitFor("restoring merger leaves automation off", `String([...document.querySelectorAll('[data-quick-git],[data-detail-property="git_auto_action"]')].every(el=>!el.disabled && !el.dataset.ovTooltip && el.getAttribute('aria-pressed')!=='true') && document.querySelector('[data-detail-property="git_auto_action"]').dataset.value==='off')`, "true")
+		b.evaluate(`document.querySelector('[name="swarm_mode"]').click();'regular'`)
+		b.click(`[data-quick-git="create_pr"]`)
+		for _, field := range []struct{ name, value string }{{"git_auto_trigger", "goal_achieved"}, {"merge_target_branch", "release"}} {
+			b.evaluate(`document.querySelector('[data-detail-property="` + field.name + `"]').click();'open'`)
+			option := `[data-options="` + field.name + `"] [data-value="` + field.value + `"]`
+			b.waitFor("Git option available", `String(!!document.querySelector('`+option+`')?.getClientRects().length)`, "true")
+			if field.name == "merge_target_branch" {
+				b.waitFor("only Default branch is highlighted", `Array.from(document.querySelectorAll('[data-options="merge_target_branch"] button[data-active]'), item => item.textContent).join(',')`, "Default branch")
+			}
+			b.evaluate(`document.querySelector('` + option + `').click();'choose'`)
+			b.waitFor("Git selection submitted", `new FormData(document.querySelector('#task-thread-form')).get('`+field.name+`')`, field.value)
+		}
+		b.click(`[data-quick-git="create_pr"]`)
+		b.waitFor("Auto Off clears draft target", `new FormData(document.querySelector('#task-thread-form')).get('merge_target_branch')`, "")
+		b.waitFor("restored draft shows the task badge", `document.querySelector('#task-thread-form .ov-mention-editor [data-task-mention="t1"]')?.textContent || ''`, "One")
+		b.waitFor("restored draft keeps the task reference", `document.getElementById('task-message-input').value`, "Review [One](ov://task/t1)")
+		b.evaluate(`var draftInput=document.getElementById('task-message-input'); draftInput.value=''; draftInput.dispatchEvent(new Event('input',{bubbles:true})); 'reset'`)
 		b.waitFor("new task keeps plain and command arrows available for editing", `String((function(){var input=document.getElementById('task-message-input'),mac=/Mac|iPhone|iPad/.test(navigator.platform);return [false,true].every(function(command){return ['ArrowLeft','ArrowRight'].every(function(code){var event=new KeyboardEvent('keydown',{key:code,code:code,metaKey:command&&mac,ctrlKey:command&&!mac,bubbles:true,cancelable:true});input.dispatchEvent(event);return !event.defaultPrevented})})})())`, "true")
 		b.waitFor("creation targets full workspace", `document.getElementById('task-thread-form').getAttribute('hx-target')`, "#main-content")
 		b.evaluate(`window.creationErrors=[];window.originalCreationToast=window.showToast;window.showToast=function(message,...args){window.creationErrors.push(message);window.originalCreationToast(message,...args)};'ready'`)
@@ -590,12 +790,30 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 		b.click("#task-message-input")
 		// Catalog and model fetches settle independently of the HTMX page swap.
 		b.waitFor("composer destination ready", `(function(){var data=document.getElementById('task-thread-form').dataset;return String(data.destinationCatalogPending==='false' && data.destinationModelsPending==='false');})()`, "true")
+		b.evaluate(`window.creationErrors=[];var m=document.getElementById('task-message-input');m.value='[Gone](ov://task/missing)';m.dispatchEvent(new Event('input',{bubbles:true}));window.ovTaskMentions.focus(m,m.value.length);'ready'`)
+		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}, nil)
+		b.waitFor("one mention warning", `window.creationErrors.join('|')`, "A mentioned task is unavailable in this project. Remove it or select another task.")
+		b.waitFor("rejected draft retained", `document.getElementById('task-message-input').value`, "[Gone](ov://task/missing)")
+		b.evaluate(`m.value='Implement this feature';m.dispatchEvent(new Event('input',{bubbles:true}));m.focus();'ready'`)
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}, nil)
 		b.waitFor("first message navigation", `location.pathname`, "/tasks/created-1")
 		b.waitFor("app shell retained after first send", `String(Boolean(window.originalSidebar && window.originalSidebar.isConnected && document.getElementById('sidebar')===window.originalSidebar && window.originalSidebar.getClientRects().length && document.querySelector('#main-content #created-thread')))`, "true")
 		for attempt := 1; attempt <= 3; attempt++ {
 			b.waitFor("accepted composer cleared", `document.getElementById('task-message-input').value`, "")
-			b.click("#task-message-input")
+			b.waitFor("follow-up composer focused", `document.activeElement.id`, "task-message-input")
+			if attempt == 2 {
+				// Exercise HTMX's detach/reinsert fallback on engines without moveBefore.
+				b.evaluateAwait(`fetch('/test/running-thread').then(r=>r.text()).then(html=>{
+					const move = Element.prototype.moveBefore;
+					try {
+						delete Element.prototype.moveBefore;
+						window.applyTaskThreadSnapshot(document.getElementById('task-thread-view'),html,'morph:outerHTML');
+					} finally { if (move) Element.prototype.moveBefore = move; }
+					return 'updated';
+				})`)
+				b.waitFor("task started", `document.getElementById('task-thread-view').dataset.taskStatus`, string(models.StatusRunning))
+				b.waitFor("running snapshot retains composer focus", `document.activeElement.id`, "task-message-input")
+			}
 			b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "ArrowUp", "code": "ArrowUp", "windowsVirtualKeyCode": 38}, nil)
 			b.waitFor("initial message recalled", `document.getElementById('task-message-input').value`, "Implement this feature")
 			if attempt == 3 {
@@ -612,7 +830,11 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 			b.typeText("Implement this feature")
 			// Catalog and model fetches settle independently of the HTMX page swap.
 			b.waitFor("composer destination ready", `(function(){var data=document.getElementById('task-thread-form').dataset;return String(data.destinationCatalogPending==='false' && data.destinationModelsPending==='false');})()`, "true")
-			b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}, nil)
+			if attempt == 1 {
+				b.click(`#task-thread-form .chat-send-button`)
+			} else {
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}, nil)
+			}
 			b.waitFor("next message navigation", `location.pathname`, fmt.Sprintf("/tasks/created-%d", attempt+1))
 		}
 	})
@@ -622,6 +844,20 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 	if unexpected.Load() != 0 {
 		t.Fatalf("unsaved task made %d persisted-task requests", unexpected.Load())
 	}
+}
+
+func workspacePanelSnapshot(mode any, task *models.Task) templ.Component {
+	switch mode {
+	case "goal":
+		return TaskGoalPanel(task.ID, nil)
+	case "schedule":
+		return TaskSchedulePanel(task, nil)
+	case "chain":
+		return TaskChainPanel(task, nil)
+	case "reviews":
+		return components.ReviewCommentList(nil, task.ID, task.ProjectID)
+	}
+	return nil
 }
 
 func TestBrowserFunctional_TaskWorkspacePanelAndDiff(t *testing.T) {
@@ -666,7 +902,18 @@ func TestBrowserFunctional_TaskWorkspacePanelAndDiff(t *testing.T) {
 		case "/ui/preferences":
 			w.WriteHeader(http.StatusNoContent)
 		case "/events/ws":
-			serveBrowserLiveFixtureWithComputer(w, r, fileEvents, true)
+			serveBrowserLiveSnapshots(w, r, fileEvents, true, false, func(cmd map[string]any) any {
+				if cmd["mode"] == "questions" {
+					return map[string]any{"html": ""}
+				}
+				if panel := workspacePanelSnapshot(cmd["mode"], task); panel != nil {
+					return map[string]any{"html": render(panel)}
+				}
+				if cmd["mode"] == "queue" {
+					return map[string]any{"html": render(components.ChatComposerQueuedInputRowsForTask(nil, components.TaskQueuedSteerEndpoint, task.ID))}
+				}
+				return map[string]any{"html": render(components.TaskThreadSocketView(task, executions, nil, nil, nil, false, 30, map[string]bool{}))}
+			})
 
 		case "/tasks/workspace-task":
 			tab := r.URL.Query().Get("tab")
@@ -747,7 +994,18 @@ func TestBrowserFunctional_TaskWorkspacePanelAndDiff(t *testing.T) {
 		b.click("#task-details-opener")
 		b.waitFor("panel opened", `document.getElementById('task-details-opener').getAttribute('aria-expanded')`, "true")
 		b.waitFor("shared tab to heading spacing", `String(Math.round(document.querySelector('#task-detail-metrics h3').getBoundingClientRect().top-document.querySelector('#task-details-panel [role="tablist"]').getBoundingClientRect().bottom))`, "28")
+		b.evaluate(`window.openVibelyDisplay.set('chrome','current'); 'ready'`)
 		b.waitFor("inspector below project titlebar with shell inset", `(function(){var r=document.getElementById('task-details-panel').getBoundingClientRect();return [Math.round(r.top-document.getElementById('desktop-project-titlebar').getBoundingClientRect().bottom),Math.round(innerWidth-r.right),Math.round(innerHeight-r.bottom)].join(':')})()`, "0:10:10")
+		b.waitFor("task divider fades span the panel below the project tabs", `(function(){
+			const panel = document.getElementById('task-details-panel');
+			const handle = document.getElementById('task-panel-divider');
+			const line = getComputedStyle(handle, '::after');
+			const halo = getComputedStyle(handle, '::before');
+			const border = getComputedStyle(panel, '::before');
+			return String(handle.getBoundingClientRect().top === document.getElementById('desktop-project-titlebar').getBoundingClientRect().bottom &&
+				handle.offsetHeight === panel.offsetHeight && line.width === '1px' && halo.width === '6px' && border.borderLeftWidth === '1px' &&
+				line.maskImage === border.maskImage && halo.maskImage === border.maskImage && line.maskImage.includes('18%') && line.maskImage.includes('82%'));
+		})()`, "true")
 		b.waitFor("task outer shell cannot rubber-band away from fixed inspector", `(function(){return String([document.documentElement,document.body,document.getElementById('main-content')].every(function(el){return getComputedStyle(el).overscrollBehaviorY==='none'}))})()`, "true")
 		b.waitFor("single toggle and no panel heading", `String(document.querySelector('#task-details-panel h2')===null && document.querySelector('#task-details-panel [aria-label="Collapse details panel"]')===null && document.querySelector('#task-details-opener line').getAttribute('x1')==='15')`, "true")
 		b.waitFor("symmetric thread gutters", `(function(){var chat=document.getElementById('tab-chat').getBoundingClientRect(),main=document.getElementById('main-content').getBoundingClientRect(),panel=document.getElementById('task-details-panel').getBoundingClientRect();return String(Math.abs((panel.left-chat.right)-(chat.left-main.left))<1)})()`, "true")
@@ -842,7 +1100,7 @@ func TestBrowserFunctional_TaskWorkspacePanelAndDiff(t *testing.T) {
 		b.waitFor("breadcrumb returns to thread without opening menu", `String(document.getElementById('task-breadcrumb-changes').hidden && document.getElementById('task-breadcrumb-title').disabled && !document.querySelector('#task-resource-selector-dialog').open && !document.getElementById('tab-chat').classList.contains('hidden'))`, "true")
 		// A pinned thread must follow content received while Changes was visible.
 		for _, returnControl := range []string{"#task-workspace-back", "#task-breadcrumb-title", "history"} {
-			b.evaluate(`window._taskThreadPageTracker.returnToLatest(false); 'pinned'`)
+			b.evaluate(`window.resolveScrollTracker('scrollTracker_task-thread-messages', document.getElementById('task-thread-messages')).returnToLatest(false); 'pinned'`)
 			b.click(".task-change-summary")
 			b.evaluate(`var added=document.createElement('div');added.style.height='400px';added.textContent='Incoming message';document.getElementById('task-thread-messages').appendChild(added); 'appended'`)
 			if returnControl == "history" {
@@ -850,7 +1108,7 @@ func TestBrowserFunctional_TaskWorkspacePanelAndDiff(t *testing.T) {
 			} else {
 				b.click(returnControl)
 			}
-			b.waitFor("return follows latest via "+returnControl, `(function(){var m=document.getElementById('task-thread-messages');return String(!document.getElementById('tab-chat').classList.contains('hidden') && Math.abs(m.scrollHeight-m.clientHeight-m.scrollTop)<=2 && !window._taskThreadPageTracker.userScrolledUp)})()`, "true")
+			b.waitFor("return follows latest via "+returnControl, `(function(){var m=document.getElementById('task-thread-messages');return String(!document.getElementById('tab-chat').classList.contains('hidden') && Math.abs(m.scrollHeight-m.clientHeight-m.scrollTop)<=2 && !window.resolveScrollTracker('scrollTracker_task-thread-messages', document.getElementById('task-thread-messages')).userScrolledUp)})()`, "true")
 		}
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": true}, nil)
 		b.waitFor("mobile changes controls contained in composer", `(function(){var form=document.getElementById('task-thread-form').getBoundingClientRect();return String(Array.from(document.querySelectorAll('#task-change-activity button, #task-thread-form-primary-action button')).every(function(el){var r=el.getBoundingClientRect();return r.width>0 && r.left>=form.left && r.right<=form.right && r.bottom<=form.bottom}))})()`, "true")
@@ -862,8 +1120,8 @@ func TestBrowserFunctional_TaskWorkspacePanelAndDiff(t *testing.T) {
 		key("Escape")
 		b.waitFor("Escape restores opener focus", `document.getElementById('task-details-panel').hidden+':'+document.activeElement.id`, "true:task-details-opener")
 	})
-	// Initial load plus the explicit missed-event reconciliation above.
-	if threadRequests.Load() != 2 {
+	// Only the initial lazy load uses HTTP. Reconnect uses the socket.
+	if threadRequests.Load() != 1 {
 		t.Errorf("unexpected thread refreshes: %d requests", threadRequests.Load())
 	}
 	// The burst may cause one refresh plus one coalesced follow-up if events
@@ -1098,6 +1356,9 @@ func TestBrowserFunctional_TaskScheduleModal(t *testing.T) {
 			return
 		}
 		if r.Method == http.MethodPut {
+			if r.FormValue("original_repeat_type") != "minutes" || r.FormValue("original_repeat_interval") != "30" || r.FormValue("original_clear_context_on_start") != "true" {
+				t.Error("schedule update lost the original picker values")
+			}
 			interval.Store(45)
 			clear.Store(false)
 			if r.FormValue("repeat_interval") != "45" || r.FormValue("schedule_agent_definition_present") != "" {
@@ -1296,17 +1557,15 @@ func TestBrowserFunctional_BreadcrumbOpensBeforeHTMXInitialization(t *testing.T)
 	})
 }
 
-func TestBrowserFunctional_ComposerActionTaskNavigation(t *testing.T) {
-	chrome := chatNavigationChromePath(t)
+func composerNavigationServer(t *testing.T, merged, failAction *atomic.Bool) *httptest.Server {
 	project := models.Project{ID: "action-project", Name: "Actions"}
-	var merged atomic.Bool
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
-		if len(parts) < 2 || parts[0] != "tasks" || (parts[1] != "ready" && parts[1] != "merged") {
+		if len(parts) < 2 || parts[0] != "tasks" || (parts[1] != "ready" && parts[1] != "merged" && parts[1] != "other") {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
@@ -1316,14 +1575,21 @@ func TestBrowserFunctional_ComposerActionTaskNavigation(t *testing.T) {
 		}
 		var component templ.Component
 		switch {
+		case strings.HasSuffix(r.URL.Path, "/worktree/action-settings"):
+			fmt.Fprint(w, `{"preferences":{"mode":"pr","repository":"repo","branch":"main"},"repositories":[{"url":"repo","name":"Repo"}],"local_branches":[]}`)
+			return
 		case strings.HasSuffix(r.URL.Path, "/activity"):
 			component = components.TaskChangeActivity(task.ID)
 		case strings.HasSuffix(r.URL.Path, "/workspace-controller"):
 			component = TaskWorkspaceScript()
 		case strings.HasSuffix(r.URL.Path, "/changes/summary"):
-			fmt.Fprint(w, `{"files":1,"insertions":1,"deletions":0,"status":"completed"}`)
+			fmt.Fprint(w, `{"files":2,"insertions":7,"deletions":3,"review_comments":1,"status":"completed"}`)
 			return
 		case strings.HasSuffix(r.URL.Path, "/changes"):
+			if failAction.Load() {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
 			component = ComposerChangesAction(task, nil, true, false)
 		case strings.HasSuffix(r.URL.Path, "/thread"):
 			component = components.TaskThreadView(task, nil, nil, nil, nil, nil, false, 30)
@@ -1341,9 +1607,50 @@ func TestBrowserFunctional_ComposerActionTaskNavigation(t *testing.T) {
 			t.Error(err)
 		}
 	}))
+}
+
+func TestBrowserFunctional_ComposerActionDropdowns(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	var merged, failAction atomic.Bool
+	server := composerNavigationServer(t, &merged, &failAction)
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/tasks/ready", "composer-action-dropdowns", func(b *composerFocusCDP) {
+		const toggle = "#composer-changes-action [data-changes-settings-toggle]"
+		b.waitFor("settings ready", `String(!!document.querySelector('`+toggle+`:enabled'))`, "true")
+		b.click(toggle)
+		const openMenus = `JSON.stringify(Array.from(document.querySelectorAll('#composer-changes-split-settings:popover-open, #composer-changes-split-settings [data-changes-picker][aria-expanded="true"]'), el=>el.id))`
+		b.click("#composer-changes-target-branch")
+		// A background response with no content leaves the composer in place.
+		b.evaluateAwait(`htmx.ajax('GET','/tasks/ready/no-content',{target:'#thread-content'}).then(()=>'done')`)
+		b.waitFor("branch picker stays open", openMenus, `["composer-changes-split-settings","composer-changes-target-branch"]`)
+		b.click("#composer-changes-target-repo")
+		b.waitFor("switching fields keeps settings open", openMenus, `["composer-changes-split-settings","composer-changes-target-repo"]`)
+		b.click("#composer-changes-target-repo")
+		b.waitFor("only repository picker closes", openMenus, `["composer-changes-split-settings"]`)
+	})
+}
+
+func TestBrowserFunctional_ComposerActionTaskNavigation(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	var merged, failAction atomic.Bool
+	server := composerNavigationServer(t, &merged, &failAction)
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL+"/tasks/merged", "composer-action-navigation", func(b *composerFocusCDP) {
 		b.waitFor("merged composer loaded", `String(!!document.getElementById('composer-changes-action') && document.getElementById('composer-changes-action')?.textContent.trim()==='')`, "true")
+		b.evaluate(`(()=>{
+			const original=window.fetch;
+			window.holdSettings=()=>{window.gate=new Promise(resolve=>window.releaseSettings=resolve);};
+			window.fetch=async (url,opts)=>{
+				if(new URL(url,location.href).pathname.endsWith('/action-settings'))await window.gate;
+				return original(url,opts);
+			};
+			window.action=()=>document.querySelector('#composer-changes-action [data-changes-primary]');
+			holdSettings();return 'ok';
+		})()`)
+		failAction.Store(true)
+		b.evaluate(`htmx.ajax('GET','/tasks/other/activity',{target:'#thread-content',swap:'innerHTML'}); 'swapped'`)
+		b.waitFor("fragment failure stops shimmer", `String(document.querySelector('#composer-changes-action > button:disabled[aria-busy="false"]')?.textContent==='Action unavailable')`, "true")
+		failAction.Store(false)
 		// Fragment swaps must not preserve the previous task's activity just
 		// because the inner control IDs match.
 		b.evaluate(`htmx.ajax('GET','/tasks/ready/activity',{target:'#thread-content',swap:'innerHTML'}); 'swapped'`)
@@ -1354,10 +1661,45 @@ func TestBrowserFunctional_ComposerActionTaskNavigation(t *testing.T) {
 		// authoritative response replaces #main-content and any injected fixture.
 		b.evaluateAwait(`window.openVibelyNavigate('/tasks/ready').then(() => 'navigated')`)
 		b.waitFor("unmerged action belongs to destination", `String(document.querySelector('#composer-changes-action [data-changes-split]')?.dataset.taskId==='ready')`, "true")
+		b.waitFor("unknown action uses model shimmer", `String(action()?.disabled && action().textContent.trim()==='' && getComputedStyle(action().querySelector('.composer-action-skeleton')).backgroundImage.includes('gradient'))`, "true")
+		const chevronVisibility = `(()=>{
+			const icon=document.querySelector('#composer-changes-action button:not([hidden]) + button svg');
+			return icon?.getBoundingClientRect().width ? getComputedStyle(icon).visibility : 'missing';
+		})()`
+		b.waitFor("shimmer reserves space for hidden chevron", chevronVisibility, "hidden")
+		b.evaluate(`releaseSettings();'ok'`)
+		b.waitFor("first label ready", `String(action()?.textContent==='Create PR'&&!action().disabled)`, "true")
+		b.waitFor("loaded label shows chevron", chevronVisibility, "visible")
+		b.evaluate(`holdSettings();window.previousAction=action();htmx.trigger(document.querySelector('#composer-changes-action'),'composer-actions-refresh');'ok'`)
+		b.waitFor("same task keeps disabled label while refreshing", `String(action()!==previousAction && action()?.disabled && action().textContent==='Create PR' && action().getAttribute('aria-busy')==='true')`, "true")
+		b.evaluate(`releaseSettings();'ok'`)
+		b.waitFor("refreshed label enabled", `String(action()?.disabled===false)`, "true")
+		b.evaluate(`holdSettings();'ok'`)
+		b.evaluateAwait(`window.openVibelyNavigate('/tasks/other').then(() => 'navigated')`)
+		b.waitFor("other task has no cached action", `String(!!document.querySelector('[data-task-id="other"] [data-changes-primary]:disabled .composer-action-skeleton'))`, "true")
 		b.evaluateAwait(`window.openVibelyNavigate('/tasks/merged').then(() => 'navigated')`)
 		b.waitFor("merged action stays absent on navigation", `String(document.querySelector('#task-change-activity')?.dataset.taskId==='merged' && document.getElementById('composer-changes-action')?.textContent.trim()==='')`, "true")
+		// Hold the fragment so the cached placeholder can be measured before replacement.
+		b.evaluate(`window.holdAction=e=>{if(e.target.matches('[data-composer-changes-action]'))e.preventDefault()};document.addEventListener('htmx:beforeRequest',holdAction);'ok'`)
 		b.evaluateAwait(`window.openVibelyNavigate('/tasks/ready').then(() => 'navigated')`)
+		b.waitFor("cached label and disabled chevron before fragment", `String(document.querySelector('#composer-changes-action > button:disabled')?.textContent==='Create PR' && !!document.querySelector('#composer-changes-action > button:disabled svg'))`, "true")
+		b.waitFor("cached label shows chevron immediately", chevronVisibility, "visible")
+		b.evaluate(`(()=>{
+			window.actionPositions=()=>{
+				const host=document.querySelector('#composer-changes-action');
+				const label=host.querySelector('button:not([hidden])');
+				const range=document.createRange();range.selectNodeContents(label);
+				return [range.getBoundingClientRect().left,label.nextElementSibling.querySelector('svg').getBoundingClientRect().left];
+			};
+			window.cachedPositions=actionPositions();
+			document.removeEventListener('htmx:beforeRequest',holdAction);
+			htmx.trigger(document.querySelector('#composer-changes-action'),'composer-actions-refresh');return 'ok';
+		})()`)
 		b.waitFor("ready again", `String(document.querySelector('#composer-changes-action [data-changes-split]')?.dataset.taskId==='ready')`, "true")
+		b.waitFor("reopened task shows cached label", `String(action()?.disabled && action().textContent==='Create PR')`, "true")
+		b.evaluate(`releaseSettings();'ok'`)
+		b.waitFor("reopened task revalidated", `String(action()?.disabled===false)`, "true")
+		b.waitFor("label and chevron stay aligned", `JSON.stringify(actionPositions())`, b.evaluate(`JSON.stringify(cachedPositions)`))
 		merged.Store(true)
 		// Restart the workspace controller around a retained composer, as on a
 		// cached view visit. No HTMX load event is fired for the retained host.
@@ -1366,5 +1708,517 @@ func TestBrowserFunctional_ComposerActionTaskNavigation(t *testing.T) {
 		merged.Store(false)
 		b.evaluate(`htmx.ajax('GET','/tasks/ready/workspace-controller',{target:'#controller-fixture',swap:'innerHTML'}); 'revisited'`)
 		b.waitFor("retained empty action appears when task is ready", `String(document.querySelector('#composer-changes-action [data-changes-split]')?.dataset.taskId==='ready')`, "true")
+	})
+}
+
+func TestBrowserFunctional_ComposerEmptyActionNavigation(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	var merged, failAction atomic.Bool
+	merged.Store(true)
+	server := composerNavigationServer(t, &merged, &failAction)
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/tasks/ready", "composer-empty-action", func(b *composerFocusCDP) {
+		const empty = `String(document.querySelector('#composer-changes-action')?.childElementCount===0)`
+		b.waitFor("no action returned", empty, "true")
+		b.evaluateAwait(`window.openVibelyNavigate('/tasks/other').then(()=>'ready')`)
+		b.waitFor("other task also has no action", empty, "true")
+		b.evaluate(`window.holdAction=e=>{if(e.target.matches('[data-composer-changes-action]'))e.preventDefault()};document.addEventListener('htmx:beforeRequest',holdAction);'ok'`)
+		b.evaluateAwait(`window.openVibelyNavigate('/tasks/ready').then(()=>'ready')`)
+		b.waitFor("cached diff visible", `String(document.querySelector('[data-task-change-activity][data-task-id="ready"]')?.hidden===false)`, "true")
+		b.waitFor("no shimmer or chevron before refresh", `String(!Array.from(document.querySelectorAll('#composer-changes-action button')).some(b=>b.getClientRects().length))`, "true")
+		failAction.Store(true)
+		b.evaluate(`document.removeEventListener('htmx:beforeRequest',holdAction);htmx.trigger(document.querySelector('#composer-changes-action'),'composer-actions-refresh');'ok'`)
+		b.waitFor("refresh failure remains visible", `String(!!document.querySelector('#composer-changes-action > button[aria-busy="false"]')?.getClientRects().length)`, "true")
+		failAction.Store(false)
+		merged.Store(false)
+		b.evaluate(`htmx.trigger(document.querySelector('#composer-changes-action'),'composer-actions-refresh');'ok'`)
+		b.waitFor("newly available action appears", `String(!!document.querySelector('#composer-changes-action [data-changes-primary]:enabled')?.getClientRects().length)`, "true")
+	})
+}
+
+func TestBrowserFunctional_ComposerDiffSummaryNavigation(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := composerNavigationServer(t, new(atomic.Bool), new(atomic.Bool))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/tasks/ready", "composer-summary-navigation", func(b *composerFocusCDP) {
+		b.evaluate(`(()=>{
+			window.counts=()=>{
+				const bar=document.querySelector('[data-task-change-activity]');
+				if(!bar)return 'missing';
+				if(bar.hidden)return 'hidden';
+				return ['files','additions','deletions','comments'].map(key=>bar.querySelector('[data-change-'+key+']').textContent).join(' ');
+			};
+			const original=window.fetch;
+			window.fetch=async (url,opts)=>{
+				if(!window.summaryGate||!String(url).includes('/changes/summary'))return original(url,opts);
+				const value=await window.summaryGate;
+				return Response.json({...value,status:'completed'});
+			};return 'ok';
+		})()`)
+		const saved = "2 files +7 −3 1 comment"
+		b.waitFor("initial counts", `counts()`, saved)
+		visit := func(id, expected string) {
+			t.Helper()
+			b.evaluate(`window.summaryGate=new Promise(resolve=>window.finishSummary=resolve);'ok'`)
+			b.evaluateAwait(`window.openVibelyNavigate('/tasks/` + id + `').then(()=>'ready')`)
+			b.waitFor("destination composer", `String(document.querySelector('[data-task-change-activity]')?.dataset.taskId)`, id)
+			b.waitFor("counts before response", `counts()`, expected)
+		}
+		visit("other", "hidden")
+		visit("ready", saved)
+		b.evaluate(`finishSummary({files:3,insertions:10,deletions:2,review_comments:2});'ok'`)
+		b.waitFor("updated counts", `counts()`, "3 files +10 −2 2 comments")
+		visit("other", "hidden")
+		visit("ready", "3 files +10 −2 2 comments")
+		b.evaluate(`finishSummary({files:0,insertions:0,deletions:0,review_comments:0});'ok'`)
+		b.waitFor("cleared counts", `counts()`, "hidden")
+		visit("other", "hidden")
+		visit("ready", "hidden")
+	})
+}
+
+func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	project := models.Project{ID: "live-project", Name: "Live"}
+	started := time.Now().Add(2 * time.Minute) // Simulate a remote owner with a faster clock.
+	var finished, followup, failNext, modelChanged atomic.Bool
+	choices := []models.LLMConfig{{ID: "model-a", Name: "Model A"}, {ID: "model-b", Name: "Model B"}}
+	var snapshots, connections, priority, startRequests atomic.Int32
+	priority.Store(2)
+	events := make(chan string, 10)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		task := &models.Task{ID: "live-task", ProjectID: project.ID, Title: "Live task", Status: models.StatusRunning, Category: models.CategoryActive, Priority: int(priority.Load())}
+		task.AgentID = &choices[0].ID
+		metrics := models.TaskExecutionMetrics{LatestStartedAt: &started, MeasuredAt: started.Add(10 * time.Second)}
+		if finished.Load() {
+			task.Status = models.StatusCompleted
+			metrics.LatestDurationMs = 42000
+		}
+		var c templ.Component
+		switch r.URL.Path {
+		case "/events/ws":
+			connections.Add(1)
+			serveBrowserLiveSnapshots(w, r, events, false, true, func(cmd map[string]any) any {
+				if cmd["mode"] == "questions" {
+					return map[string]any{"html": ""}
+				}
+				if cmd["task_id"] != task.ID || cmd["project_id"] != project.ID {
+					t.Errorf("invalid scope %v", cmd)
+				}
+				var body bytes.Buffer
+				current := *task
+				if modelChanged.Load() {
+					current.AgentID = &choices[1].ID
+				}
+				if finished.Load() {
+					current.Status = models.StatusCompleted
+				}
+				if panel := workspacePanelSnapshot(cmd["mode"], &current); panel != nil {
+					if err := panel.Render(r.Context(), &body); err != nil {
+						t.Error(err)
+					}
+					return map[string]any{"html": body.String()}
+				}
+				var fragment templ.Component
+				var runs []models.Execution
+				if followup.Load() {
+					startRequests.Add(1)
+					current.Status = models.StatusRunning
+					runs = []models.Execution{{ID: "followup", TaskID: task.ID, Status: models.ExecRunning, PromptSent: "follow up", IsFollowup: true, StartedAt: started}}
+				}
+				switch cmd["mode"] {
+				case "thread":
+					snapshots.Add(1)
+					if failNext.Swap(false) {
+						return nil
+					}
+					fragment = components.TaskThreadSocketView(&current, runs, nil, nil, nil, false, 30, map[string]bool{})
+				case "execution", "revision":
+					if cmd["exec_id"] != "followup" || len(runs) == 0 {
+						t.Errorf("unexpected execution %v", cmd)
+						return nil
+					}
+					state := map[string]any{
+						"status": current.Status, "category": current.Category, "model": current.AgentID,
+						"revision":       components.TaskThreadRevision(&current, runs),
+						"pairs":          []string{components.ChatExecutionRevision(runs[0])},
+						"expectedStatus": runs[0].Status, "outputHash": "cbf29ce484222325", // FNV-1a of empty output
+					}
+					if cmd["mode"] == "revision" {
+						return map[string]any{"state": state}
+					}
+					// Keep the start in flight longer than the status-change debounce.
+					time.Sleep(150 * time.Millisecond)
+					if err := components.TaskExecutionStart(&current, runs, 0, false, nil).Render(r.Context(), &body); err != nil {
+						t.Error(err)
+					}
+					return map[string]any{"html": body.String(), "state": state}
+				case "composer":
+					fragment = components.ChatComposerActionButtonOOB("task-thread-form-primary-action", "/tasks/live-task/cancel", true, "followup")
+				case "queue":
+					fragment = components.ChatComposerQueuedInputRowsForTask(nil, components.TaskQueuedSteerEndpoint, task.ID)
+				default:
+					t.Errorf("unexpected snapshot %v", cmd)
+					return nil
+				}
+				if err := fragment.Render(r.Context(), &body); err != nil {
+					t.Error(err)
+				}
+				return map[string]any{"html": body.String()}
+			}, func(text string) bool { return text == "disconnect" })
+			return
+		case "/tasks/live-task":
+			thread := components.TaskThreadView(task, nil, choices, nil, nil, nil, false, 30)
+			c = TaskDetailPage([]models.Project{project}, task, nil, &metrics, nil, choices, nil, nil, "details", nil, thread)
+		case "/tasks/live-task/changes/summary":
+			fmt.Fprintf(w, `{"status":%q}`, task.Status)
+			return
+		default:
+			if strings.HasPrefix(r.URL.Path, "/tasks/live-task/thread") || strings.HasPrefix(r.URL.Path, "/tasks/live-task/detail-") {
+				t.Errorf("unexpected HTTP request %s", r.URL)
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if err := c.Render(r.Context(), w); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/tasks/live-task?tab=details&project_id=live-project", "live-refresh", func(b *composerFocusCDP) {
+		b.waitFor("mounted task", `String(!!document.querySelector('[data-execution-elapsed-ms]') && !!window.reconcileTaskThreadState)`, "true")
+		b.evaluate(`window.realNow=Date.now; Date.now=()=>window.realNow()-120000; window.initialTime=document.querySelector('[data-execution-elapsed-ms]').textContent; var draft=window.savedDraft=document.querySelector('#task-message-input');draft.value='retain me';draft.dispatchEvent(new Event('input',{bubbles:true}));'ready'`)
+		assertQuiet := func() {
+			q := snapshots.Load()
+			time.Sleep(3400 * time.Millisecond)
+			if snapshots.Load() != q {
+				t.Fatalf("unexpected timer snapshots: %d -> %d", q, snapshots.Load())
+			}
+		}
+		assertQuiet()
+		b.waitFor("owner elapsed time advances despite browser clock skew", `String(parseInt(window.initialTime)>=10 && parseInt(document.querySelector('[data-execution-elapsed-ms]').textContent)>parseInt(window.initialTime))`, "true")
+		b.evaluate(`document.querySelector('[data-detail-property="priority"]').click();'open'`)
+		b.waitFor("property picker", `String(document.querySelector('#task-property-picker').matches(':popover-open'))`, "true")
+		priority.Store(4)
+		events <- `{"type":"task_state","scope":"live-project","sequence":1,"snapshot":true,"tasks":{"live-task":{"project_id":"live-project","priority":4,"model_id":"model-a","model":"Model A","title":"Live task","category":"active","status":"running","status_label":"Running"}}}`
+		b.waitFor("received remote priority", `String(window.openVibelyTasks.tasks.get('live-task')?.priority)`, "4")
+		time.Sleep(150 * time.Millisecond)
+		if got := b.evaluate(`document.querySelector('[data-detail-property="priority"]').dataset.value`); got != "2" {
+			t.Fatalf("picker was replaced during edit: %s", got)
+		}
+		b.evaluate(`document.querySelector('#task-property-picker').hidePopover();'close'`)
+		b.waitFor("live priority", `document.querySelector('[data-detail-property="priority"]').dataset.value`, "4")
+		// The preserved composer must submit the incoming model without replaying a local picker save.
+		const submittedModel = `new FormData(document.querySelector('#task-thread-form')).get('agent_id')`
+		b.waitFor("original model", submittedModel, "model-a")
+		b.evaluate(`window.modelRequests=performance.getEntriesByType('resource').filter(r=>r.name.includes('/conversation/model-settings')).length; 'ready'`)
+		modelChanged.Store(true)
+		events <- `{"type":"task_state","scope":"live-project","sequence":2,"tasks":{"live-task":{"project_id":"live-project","priority":4,"model_id":"model-b","model":"Model B","title":"Live task","category":"active","status":"running","status_label":"Running"}}}`
+		b.waitFor("model in conversation", `document.querySelector('#task-thread-view').dataset.taskAgent`, "model-b")
+		b.waitFor("model in inspector", `document.querySelector('[data-detail-property="agent_id"]').dataset.value`, "model-b")
+		b.waitFor("visible model", `document.querySelector('#task-thread-form-agent-select .chat-custom-select-label').textContent.trim()`, "Model B")
+		b.waitFor("model submitted with draft", submittedModel, "model-b")
+		b.waitFor("draft preserved on model change", `String(document.querySelector('#task-message-input')===window.savedDraft && window.savedDraft.value==='retain me')`, "true")
+		if got := b.evaluate(`String(performance.getEntriesByType('resource').filter(r=>r.name.includes('/conversation/model-settings')).length-window.modelRequests)`); got != "0" {
+			t.Fatalf("remote model change triggered %s settings requests", got)
+		}
+		events <- `{"type":"task_thread_input_queued","task_id":"live-task","project_id":"live-project","pending_input_id":"edited","message":"Original queue"}`
+		b.waitFor("initial pending input", `String(document.querySelector('#pending-thread-inputs')?.textContent.includes('Original queue'))`, "true")
+		events <- `{"type":"task_thread_input_edited","message":"Updated queue","task_id":"live-task","project_id":"live-project","pending_input_id":"edited"}`
+		b.waitFor("edited pending input", `String(document.querySelector('#pending-thread-inputs')?.textContent.includes('Updated queue'))`, "true")
+		// Hold the running button response until a newer thread snapshot renders Send.
+		b.evaluate(`(() => {
+            const live = window.openVibelyLive, request = live.taskSnapshot;
+            live.taskSnapshot = async (...args) => {
+                const result = await request(...args);
+                if (args[1] === 'composer') {
+                    live.taskSnapshot = request;
+                    await new Promise(resolve => window.releaseStop = resolve);
+                }
+                return result;
+            };
+            window.refreshTaskComposerAction('live-task').then(() => window.stopHandled = true);
+            return 'requested';
+        })()`)
+		b.waitFor("held Stop response", `typeof window.releaseStop`, "function")
+		b.evaluate(`document.getElementById('task-thread-form-session-id').value='pending-upload';'attached'`)
+		before := snapshots.Load()
+		finished.Store(true)
+		events <- `{"type":"task_status_changed","task_id":"live-task","project_id":"live-project","status":"completed"}`
+		events <- `{"type":"task_timing","task_id":"live-task","status":"completed","duration":42000,"duration_label":"42s","status_label":"Completed"}`
+		b.waitFor("run enabled", `String(!!document.querySelector('#task-detail-actions [hx-post]') && !document.querySelector('#task-detail-actions [hx-post]').disabled)`, "true")
+		b.waitFor("final duration", `String(document.querySelector('#task-detail-metrics').textContent.includes('42s'))`, "true")
+		if snapshots.Load() != before {
+			t.Error("thread refreshed during attachment upload")
+		}
+		failNext.Store(true)
+		b.evaluate(`document.getElementById('task-thread-form-session-id').value='';'removed'`)
+		b.waitFor("completed thread", `document.querySelector('#task-thread-view').dataset.taskStatus`, "completed")
+		if snapshots.Load() != before+2 || connections.Load() != 1 {
+			t.Fatal("expected one failed snapshot and one retry on the same socket")
+		}
+		const composerRunning = `document.querySelector('#task-thread-form-primary-action')?.dataset.composerRunning`
+		b.waitFor("completion restores Send", composerRunning, "false")
+		b.evaluate(`window.releaseStop(); 'released'`)
+		b.waitFor("delayed response handled", `String(window.stopHandled)`, "true")
+		if got := b.evaluate(composerRunning); got != "false" {
+			t.Fatalf("stale Stop response replaced Send after completion: running=%s", got)
+		}
+		before = snapshots.Load()
+		events <- "disconnect"
+		deadline := time.Now().Add(8 * time.Second)
+		for time.Now().Before(deadline) && (connections.Load() < 2 || snapshots.Load() <= before) {
+			time.Sleep(50 * time.Millisecond)
+		}
+		if connections.Load() < 2 || snapshots.Load() <= before {
+			t.Fatal("no thread snapshot on socket reconnect")
+		}
+		b.waitFor("unsent draft", `String(document.querySelector('#task-message-input')===window.savedDraft && window.savedDraft.value==='retain me')`, "true")
+		b.waitFor("composer stopped", `document.querySelector('#task-thread-form-primary-action')?.dataset.composerRunning`, "false")
+		assertQuiet()
+		// A reopened failure comes from the server, while a live failure uses an ID.
+		var failure bytes.Buffer
+		if err := components.TaskThreadStatusIndicator(&models.Task{Status: models.StatusFailed}, nil).Render(context.Background(), &failure); err != nil {
+			t.Fatal(err)
+		}
+		const terminalCount = `String(document.querySelectorAll('#task-thread-messages [data-task-terminal-status], #task-thread-messages #task-thread-terminal-status').length)`
+		b.evaluate(fmt.Sprintf(`document.querySelector('#task-thread-messages').insertAdjacentHTML('beforeend', %q); 'ready'`, failure.String()+`<div id="task-thread-terminal-status">Task failed</div>`))
+		b.waitFor("both failure indicators mounted", terminalCount, "2")
+		followup.Store(true)
+		events <- `{"type":"task_status_changed","task_id":"live-task","project_id":"live-project","status":"running"}`
+		events <- `{"type":"task_thread_execution_started","task_id":"live-task","project_id":"live-project","exec_id":"followup"}`
+		events <- fmt.Sprintf(`{"type":"task_timing","task_id":"live-task","status":"running","status_label":"Running","started":%d,"elapsed_ms":26000}`, started.UnixMilli())
+		b.waitFor("follow-up appears once", `String(document.querySelectorAll('#chat-execution-followup').length)`, "1")
+		b.waitFor("composer started", `document.querySelector('#task-thread-form-primary-action')?.dataset.activeTurnId`, "followup")
+		b.waitFor("new run and local clock", `String(document.querySelector('#task-detail-actions button').disabled && !!document.querySelector('[data-execution-elapsed-ms]'))`, "true")
+		b.waitFor("socket elapsed ignores browser clock skew", `String(document.querySelector('[data-execution-elapsed-ms]').textContent.startsWith('26s'))`, "true")
+		b.evaluate(`Date.now=window.realNow; 'restored'`)
+		b.waitFor("clock correction does not jump elapsed time", `String(document.querySelector('[data-execution-elapsed-ms]').textContent==='27s')`, "true")
+		if count := b.evaluate(terminalCount); count != "0" {
+			t.Fatalf("follow-up left %s stale failure indicators", count)
+		}
+		b.waitFor("follow-up keeps draft", `document.querySelector('#task-message-input').value`, "retain me")
+		b.waitFor("start updates conversation revision", `document.querySelector('#task-thread-view').dataset.taskStatus`, "running")
+		events <- `{"type":"task_thread_input_applied","task_id":"live-task","project_id":"live-project","exec_id":"followup"}`
+		time.Sleep(250 * time.Millisecond)
+		if count := startRequests.Load(); count != 1 {
+			t.Fatalf("expected one combined execution start request, got %d", count)
+		}
+		before = snapshots.Load()
+		b.evaluate(`window.startRevision=document.querySelector('#task-thread-view').dataset.threadRevision;
+            document.querySelector('#chat-execution-followup').removeAttribute('data-execution-revision');
+            window.syncTaskThreadTranscriptRevision('followup').then(ok => window.checkedRevision=ok); 'checking'`)
+		b.waitFor("compact check validates streamed output", `String(window.checkedRevision)`, "true")
+		b.waitFor("start supplied correct revision", `String(window.startRevision === document.querySelector('#task-thread-view').dataset.threadRevision)`, "true")
+		if snapshots.Load() != before {
+			t.Fatal("revision check downloaded the conversation")
+		}
+
+	})
+}
+
+func TestBrowserFunctional_TaskThreadRepairsIncompleteOutput(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	project := models.Project{ID: "repair-project", Name: "Repair"}
+	task := models.Task{ID: "repair-task", ProjectID: project.ID, Title: "Repair", Status: models.StatusCompleted, Category: models.CategoryActive}
+	runs := []models.Execution{
+		{ID: "previous", TaskID: task.ID, PromptSent: "previous", Status: models.ExecCompleted, Output: "unchanged"},
+		{ID: "latest", TaskID: task.ID, IsFollowup: true, PromptSent: "follow up", Status: models.ExecCompleted, Output: "partial and final output"},
+	}
+	hash := fnv.New64a()
+	hash.Write([]byte(runs[1].Output))
+	state := map[string]any{"status": task.Status, "category": task.Category, "revision": components.TaskThreadRevision(&task, runs), "pairs": []string{components.ChatExecutionRevision(runs[0]), components.ChatExecutionRevision(runs[1])}, "expectedStatus": runs[1].Status, "outputHash": fmt.Sprintf("%x", hash.Sum64())}
+	var repairs atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		switch r.URL.Path {
+		case "/events/ws":
+			serveBrowserLiveSnapshots(w, r, nil, false, true, func(cmd map[string]any) any {
+				if cmd["mode"] == "questions" {
+					return map[string]any{"html": ""}
+				}
+				if cmd["mode"] == "revision" {
+					return map[string]any{"state": state}
+				}
+				if cmd["mode"] != "thread" {
+					t.Errorf("unexpected request %v", cmd)
+					return nil
+				}
+				repairs.Add(1)
+				ids, _ := cmd["preserved"].(string)
+				if ids != "previous" {
+					t.Errorf("expected only previous to be preserved, got %q", ids)
+				}
+				preserved := map[string]bool{}
+				for _, id := range strings.Split(ids, ",") {
+					preserved[id] = true
+				}
+				var body bytes.Buffer
+				if err := components.TaskThreadSocketView(&task, runs, nil, nil, nil, false, 30, preserved).Render(r.Context(), &body); err != nil {
+					t.Error(err)
+				}
+				return map[string]any{"html": body.String()}
+			})
+		case "/tasks/repair-task":
+			initial := task
+			initial.Status = models.StatusRunning
+			visible := append([]models.Execution(nil), runs...)
+			visible[1].Status = models.ExecRunning
+			visible[1].Output = "partial"
+			thread := components.TaskThreadView(&initial, visible, nil, nil, nil, nil, false, 30)
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			if err := TaskDetailPage([]models.Project{project}, &initial, nil, nil, nil, nil, nil, nil, "details", nil, thread).Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/tasks/repair-task?project_id=repair-project", "repair-output", func(b *composerFocusCDP) {
+		b.waitFor("active stream", `String(document.readyState==='complete' && openVibelyThreadController.hasStreams(document.getElementById('chat-execution-latest')))`, "true")
+		b.waitFor("partial stream", `String(document.querySelector('#chat-execution-latest [data-raw-content]')?.dataset.rawContent)`, "partial")
+		b.evaluate(`window.previousPair=document.getElementById('chat-execution-previous');
+ document.getElementById('task-thread-form-session-id').value='pending-upload';
+ window.draft=document.getElementById('task-message-input');draft.value='unsent';draft.dispatchEvent(new Event('input',{bubbles:true}));
+ window.applyChatExecutionTerminalStatus(document.getElementById('chat-execution-latest'),'completed');
+ window.syncTaskThreadTranscriptRevision('latest').then(ok=>window.matched=ok); 'checking'`)
+		b.waitFor("detected incomplete output", `String(window.matched)`, "false")
+		b.waitFor("only intact output can be preserved", `window.taskThreadPreservedExecutionIDs()`, "previous")
+		b.waitFor("partial output remains while deferred", `String(document.querySelector('#chat-execution-latest [data-raw-content]')?.dataset.rawContent)`, "partial")
+		b.evaluate(`document.getElementById('task-thread-form-session-id').value='';openVibelyThreadController.detachWithin(document.getElementById('chat-execution-latest'));'removed'`)
+		b.waitFor("completed thread", `document.getElementById('task-thread-view').dataset.taskStatus`, "completed")
+		b.waitFor("repaired visible output", `String(document.querySelector('#chat-execution-latest').textContent.includes('partial and final output'))`, "true")
+		b.waitFor("unchanged message and draft", `String(previousPair===document.getElementById('chat-execution-previous') && draft===document.getElementById('task-message-input') && draft.value==='unsent')`, "true")
+		b.waitFor("repaired row can be preserved again", `window.taskThreadPreservedExecutionIDs()`, "previous,latest")
+		if repairs.Load() != 1 {
+			t.Errorf("got %d recovery snapshots", repairs.Load())
+		}
+	})
+}
+
+func TestBrowserFunctional_TaskInspectorDeferredTagDuringPrioritySave(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	project := models.Project{ID: "details-project", Name: "Details"}
+	task := models.Task{ID: "details-task", ProjectID: project.ID, Title: "Task", Priority: 2, Status: models.StatusRunning, Category: models.CategoryActive}
+	started := time.Now().Add(-10 * time.Second)
+	events := make(chan string, 3)
+	var saves atomic.Int32
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		var c templ.Component
+		switch r.URL.Path {
+		case "/events/ws":
+			serveBrowserLiveSnapshots(w, r, events, false, true, nil)
+			return
+		case "/tasks/details-task":
+			thread := components.TaskThreadView(&task, nil, nil, nil, nil, nil, false, 5)
+			c = TaskDetailPage([]models.Project{project}, &task, nil, &models.TaskExecutionMetrics{LatestStartedAt: &started}, nil, nil, nil, nil, "details", nil, thread)
+		case "/tasks/details-task/details/property":
+			if saves.Add(1) == 1 {
+				http.Error(w, "save failed", http.StatusInternalServerError)
+				return
+			}
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			return
+		default:
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if err := c.Render(r.Context(), w); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/tasks/details-task?project_id=details-project", "inspector-deferred", func(b *composerFocusCDP) {
+		b.waitFor("mounted task", `String(!!window.taskWorkspace && !!document.querySelector('[data-detail-property="priority"]'))`, "true")
+		open := func() {
+			b.evaluate(`document.querySelector('[data-detail-property="priority"]').click();'open'`)
+			b.waitFor("priority picker", `String(document.querySelector('#task-property-picker').matches(':popover-open'))`, "true")
+		}
+		const save = `document.querySelector('[data-options="priority"] [data-value="3"]').click();'sent'`
+		const tag = `document.querySelector('[data-detail-property="tag"]').dataset.value`
+		open()
+		events <- `{"type":"task_state","scope":"details-project","sequence":1,"snapshot":true,"tasks":{"details-task":{"project_id":"details-project","priority":2,"tag":"Bug","tag_value":"bug","title":"Task","category":"active","status":"running","status_label":"In Progress"}}}`
+		b.waitFor("remote tag received", `String(window.openVibelyTasks.tasks.get('details-task')?.tag)`, "Bug")
+		b.evaluate(`window.saveErrors=[];window.showToast=message=>saveErrors.push(message);` + save)
+		b.waitFor("save failed", `String(saveErrors.some(message=>message.includes('save failed')))`, "true")
+		b.waitFor("rejected priority restored", `document.querySelector('[data-detail-property="priority"]').dataset.value`, "2")
+		b.waitFor("deferred tag after failure", tag, "bug")
+		// The execution can finish before the priority acknowledgment arrives.
+		open()
+		b.evaluate(save)
+		deadline := time.Now().Add(3 * time.Second)
+		for saves.Load() < 2 && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if saves.Load() != 2 {
+			t.Fatal("second save did not start")
+		}
+		events <- `{"type":"task_state","scope":"details-project","sequence":2,"tasks":{"details-task":{"project_id":"details-project","priority":3,"tag":"Feature","tag_value":"feature","title":"Task","category":"completed","status":"completed","status_label":"Completed"}}}`
+		b.waitFor("newer tag received", `String(window.openVibelyTasks.tasks.get('details-task')?.tag)`, "Feature")
+		events <- `{"type":"task_timing","task_id":"details-task","status":"completed","duration":42000,"duration_label":"42s","status_label":"Completed"}`
+		b.waitFor("completed before save returns", `document.querySelector('[data-time-value]').textContent`, "42s")
+		b.evaluate(`window.savedInspector=document.querySelector('#task-detail-metrics'); 'ready'`)
+		close(release)
+		b.waitFor("newer tag after success", tag, "feature")
+		b.waitFor("saved priority", `document.querySelector('[data-detail-property="priority"]').dataset.value`, "3")
+		b.waitFor("completion survives acknowledgment", `String(window.savedInspector===document.querySelector('#task-detail-metrics') && window.savedInspector.dataset.taskStatus==='completed' && window.savedInspector.querySelector('[data-time-value]').textContent==='42s' && !document.querySelector('#task-property-picker').matches(':popover-open'))`, "true")
+	})
+}
+
+func TestBrowserFunctional_TaskPanelHoverDivider(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	project := models.Project{ID: "divider-project", Name: "Divider"}
+	server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path != "/tasks/new" || r.URL.Query().Has("agent_options") {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		ctx := layout.WithDesktopMode(r.Context(), true)
+		if err := NewTask([]models.Project{project}, &project, nil, nil).Render(ctx, w); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/tasks/new?tab=details", "task-panel-divider", func(b *composerFocusCDP) {
+		b.waitFor("task panel ready", `String(document.readyState === 'complete' && document.getElementById('task-details-panel')?.offsetWidth > 0)`, "true")
+		for _, theme := range []string{"dark", "light"} {
+			b.evaluate(fmt.Sprintf(`window.applyOpenVibelyTheme(%q, false); 'ok'`, "openvibely-"+theme))
+			b.waitFor("theme applied", `document.documentElement.dataset.theme`, theme)
+			// Hover inside the panel, away from the resize handle.
+			var point struct{ X, Y float64 }
+			if err := json.Unmarshal([]byte(b.evaluate(`JSON.stringify((() => {
+				const r = document.getElementById('task-details-panel').getBoundingClientRect();
+				return {X:r.left+r.width/2, Y:r.top+r.height/2};
+			})())`)), &point); err != nil {
+				t.Fatal(err)
+			}
+			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": point.X, "y": point.Y}, nil)
+			b.waitFor("task panel hover reveals divider "+theme, `(() => {
+				const panel = document.getElementById('task-details-panel');
+				const line = getComputedStyle(panel, '::before');
+				return String(panel.matches(':hover') && line.borderLeftWidth === '1px' && line.borderLeftColor !== getComputedStyle(panel).backgroundColor);
+			})()`, "true")
+		}
 	})
 }

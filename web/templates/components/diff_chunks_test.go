@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/openvibely/openvibely/internal/llm/gitdiff"
 	"reflect"
 	"strings"
 	"testing"
@@ -226,7 +227,7 @@ func TestDiffCodeRevisionExcludesReviewAnnotations(t *testing.T) {
 			t.Fatal("review no longer invalidates displayed card")
 		}
 		var output bytes.Buffer
-		if err := diffViewerWithReviewContent([]DiffFileRenderMeta{after}, "task", nil, "inline", "viewer-revision").Render(context.Background(), &output); err != nil {
+		if err := diffViewerWithReviewContent([]DiffFileRenderMeta{after}, 0, "task", nil, "inline", "viewer-revision").Render(context.Background(), &output); err != nil {
 			t.Fatal(err)
 		}
 		if !strings.Contains(output.String(), `data-code-revision="`+before.CodeRevision+`"`) {
@@ -247,16 +248,16 @@ func TestDiffFileTooLarge(t *testing.T) {
 		}
 		return DiffFile{Path: "f", Hunks: []DiffHunk{hunk}}
 	}
-	if DiffFileTooLarge(file(maxDiffFileLines, "x")) {
+	if DiffFileTooLarge(file(gitdiff.MaxFileLines, "x")) {
 		t.Fatal("line limit should be inclusive")
 	}
-	if !DiffFileTooLarge(file(maxDiffFileLines+1, "x")) {
+	if !DiffFileTooLarge(file(gitdiff.MaxFileLines+1, "x")) {
 		t.Fatal("over line limit not detected")
 	}
-	if DiffFileTooLarge(file(1, strings.Repeat("x", maxDiffFileBytes))) {
+	if DiffFileTooLarge(file(1, strings.Repeat("x", gitdiff.MaxFileBytes))) {
 		t.Fatal("byte limit should be inclusive")
 	}
-	if !DiffFileTooLarge(file(1, strings.Repeat("x", maxDiffFileBytes+1))) {
+	if !DiffFileTooLarge(file(1, strings.Repeat("x", gitdiff.MaxFileBytes+1))) {
 		t.Fatal("over byte limit not detected")
 	}
 }
@@ -284,13 +285,13 @@ func TestProgressiveDiffMetasOrderByPathAndKeepSourceIndex(t *testing.T) {
 
 func TestDiffViewerMarksOversizedFiles(t *testing.T) {
 	diff := "diff --git a/small.txt b/small.txt\n--- a/small.txt\n+++ b/small.txt\n@@ -0,0 +1 @@\n+ok\n" +
-		"diff --git a/huge.txt b/huge.txt\n--- a/huge.txt\n+++ b/huge.txt\n@@ -0,0 +1,50001 @@\n" + strings.Repeat("+x\n", maxDiffFileLines+1)
+		"diff --git a/huge.txt b/huge.txt\n--- a/huge.txt\n+++ b/huge.txt\n@@ -0,0 +1,50001 @@\n" + strings.Repeat("+x\n", gitdiff.MaxFileLines+1)
 	metas := progressiveDiffMetas(ParseDiffOutput(diff), nil)
 	if !metas[0].TooLarge || metas[1].TooLarge {
 		t.Fatal("wrong too-large flags")
 	}
 	var output strings.Builder
-	if err := diffViewerWithReviewContent(metas, "task", nil, "inline", "rev").Render(context.Background(), &output); err != nil {
+	if err := diffViewerWithReviewContent(metas, 0, "task", nil, "inline", "rev").Render(context.Background(), &output); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Count(output.String(), `data-diff-too-large="true"`) != 1 {
@@ -299,7 +300,7 @@ func TestDiffViewerMarksOversizedFiles(t *testing.T) {
 }
 
 func TestOversizedDiffFileRevisionTracksContent(t *testing.T) {
-	file := DiffFile{Path: "huge.txt", Hunks: []DiffHunk{{Header: "@@", Lines: make([]DiffLine, maxDiffFileLines+1)}}}
+	file := DiffFile{Path: "huge.txt", Hunks: []DiffHunk{{Header: "@@", Lines: make([]DiffLine, gitdiff.MaxFileLines+1)}}}
 	for i := range file.Hunks[0].Lines {
 		file.Hunks[0].Lines[i] = DiffLine{Type: "add", Content: "x", NewNum: i + 1}
 	}
@@ -342,6 +343,18 @@ func TestDiffChunkRowCountsMatchRenderedRows(t *testing.T) {
 			if fmt.Sprint(rows) != counts[index] {
 				t.Fatalf("%s chunk %d: rendered %d rows, reported %s", view, index, rows, counts[index])
 			}
+		}
+	}
+}
+
+func TestParseDiffOutputMarksLimitedFilesTooLarge(t *testing.T) {
+	tracked := "diff --git a/huge.txt b/huge.txt\n--- a/huge.txt\n+++ b/huge.txt\n@@ -0,0 +1,20001 @@\n" + strings.Repeat("+x\n", gitdiff.MaxFileLines+1)
+	for _, file := range ParseDiffOutput(gitdiff.Limit(tracked + "diff --git a/b.go b/b.go\nnew file mode 100644\n" + gitdiff.TooLargeMarker + "\n")) {
+		if !DiffFileTooLarge(file) {
+			t.Fatalf("%s not marked too large", file.Path)
+		}
+		if file.Path == "huge.txt" && diffStatCounts(file).Adds != gitdiff.MaxFileLines+1 {
+			t.Fatalf("huge.txt adds = %d, want %d", diffStatCounts(file).Adds, gitdiff.MaxFileLines+1)
 		}
 	}
 }

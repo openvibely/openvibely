@@ -56,6 +56,10 @@ func TestBrowserFunctional_TaskNavigationFailure(t *testing.T) {
 			fmt.Fprint(w, `<div id="analytics">Analytics</div>`)
 		case "/disconnect":
 			recovered.Store(false)
+		case "/slow-script.js":
+			// Let sidebar timers run while the parser is still blocking DOMContentLoaded.
+			w.Header().Set("Content-Type", "application/javascript")
+			time.Sleep(150 * time.Millisecond)
 		case "/tasks/sidebar":
 			w.Write(rows.Bytes())
 		case "/tasks/" + local:
@@ -107,7 +111,7 @@ func TestBrowserFunctional_TaskNavigationFailure(t *testing.T) {
 			}
 			fmt.Fprint(w, `<div id="connected">Connected</div>`)
 		case "/tasks/a":
-			fmt.Fprintf(w, `<!doctype html><body data-test-result="pending"><script src="/static/vendor/htmx.min.js"></script><script src="/static/page-navigation.js"></script><script src="/static/thread-navigation.js"></script>%s<a data-nav-base="/analytics" href="/analytics?project_id=project" hx-get="/analytics?project_id=project" hx-target="#main-content" hx-push-url="true"><span class="sidebar-text">Analytics</span></a><main id="main-content" hx-history-elt><div id="old" data-task-server-switch>Task A</div></main><script>
+			fmt.Fprintf(w, `<!doctype html><body data-test-result="pending"><script src="/static/vendor/htmx.min.js"></script><script src="/static/page-navigation.js"></script><script src="/static/thread-navigation.js"></script>%s<script src="/slow-script.js"></script><a data-nav-base="/analytics" href="/analytics?project_id=project" hx-get="/analytics?project_id=project" hx-target="#main-content" hx-push-url="true"><span class="sidebar-text">Analytics</span></a><main id="main-content" hx-history-elt><div id="old" data-task-server-switch>Task A</div></main><script>
 window.addEventListener('load',async()=>{try{
  const wait=async(fn,label)=>{for(let i=0;i<150;i++){if(fn())return;await new Promise(r=>setTimeout(r,20))}throw Error(label)};
  const q=s=>document.querySelector(s),row=i=>document.querySelectorAll('[data-task-list-row]')[i],selected=i=>row(i).matches('[aria-current=page]');

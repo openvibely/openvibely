@@ -114,6 +114,10 @@ func (h *Handler) startPageChatTurnOnOwner(requestCtx context.Context, binding p
 		return nil, nil, echo.NewHTTPError(http.StatusBadRequest, "configure a model before chatting")
 	}
 	projectID := binding.Page.ProjectID
+	message, err = h.canonicalTaskMentions(ctx, projectID, message)
+	if err != nil {
+		return nil, nil, actionHTTPError(err)
+	}
 	agent, err := h.selectTaskAgent(ctx, projectID, input.AgentID, message, hasPendingImages(input.AttachmentSessionID))
 	if err != nil {
 		return nil, nil, echo.NewHTTPError(http.StatusBadRequest, err.Error())
@@ -146,7 +150,7 @@ func (h *Handler) startPageChatTurnOnOwner(requestCtx context.Context, binding p
 		if !input.AllowQueue || h.threadInputRepo == nil {
 			return nil, nil, errPageChatBusy
 		}
-		queued := models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: ref.ProjectID, TaskID: task.ID, AgentConfigID: agent.ID, ReasoningEffort: agent.ReasoningEffort, ServiceTier: agent.EffectiveServiceTier(), InputMode: models.ThreadInputModeQueued, InputStatus: models.ThreadInputPending, Content: message, AttachmentSessionID: input.AttachmentSessionID, Source: models.TaskOriginWeb}
+		queued := models.ThreadInput{BindActiveTurn: true, Scope: models.ThreadInputScopeTask, ProjectID: ref.ProjectID, TaskID: task.ID, AgentConfigID: agent.ID, ReasoningEffort: agent.ReasoningEffort, ServiceTier: agent.EffectiveServiceTier(), InputMode: models.ThreadInputModeQueued, InputStatus: models.ThreadInputPending, Content: message, AttachmentSessionID: input.AttachmentSessionID, Source: models.TaskOriginWeb}
 		if active != nil {
 			queued.RunExecutionID = active.ID
 		}
@@ -158,6 +162,7 @@ func (h *Handler) startPageChatTurnOnOwner(requestCtx context.Context, binding p
 			_, _ = h.threadInputRepo.CancelPending(ctx, queued.ID)
 			return nil, nil, err
 		}
+		h.publishTaskInputQueued(queued)
 		if active == nil {
 			h.goStartNextQueuedTurnAfter(streamingResponseParams{ProjectID: binding.Page.ProjectID, TaskID: task.ID, PageConversation: &binding}, "")
 		}
@@ -395,37 +400,50 @@ func (h *Handler) startNextQueuedPageTurn(ctx context.Context, binding pageinteg
 	if err != nil || queued == nil {
 		return
 	}
+	_ = h.launchQueuedPageInput(ctx, binding, queued)
+}
+
+// The caller holds the page lifetime and lifecycle lock for the selected input.
+func (h *Handler) launchQueuedPageInput(ctx context.Context, binding pageintegration.Conversation, queued *models.ThreadInput) error {
+	taskID := queued.TaskID
 	raw, err := binding.Store.QueuedContext(ctx, queued.ID)
 	if err != nil {
-		return
+		return err
 	}
 	var turn pageQueuedContext
 	if json.Unmarshal([]byte(raw), &turn) != nil || turn.Principal == "" {
-		return
+		return errors.New("invalid queued page context")
 	}
 	if err = h.authorizePageTurn(ctx, turn.Principal, binding.Page.ProjectID); err != nil {
 		if errors.Is(err, errPageTurnUnauthorized) {
-			if _, err = h.threadInputRepo.CancelPending(ctx, queued.ID); err == nil {
+			if cancelled, cancelErr := h.threadInputRepo.CancelPending(ctx, queued.ID); cancelErr == nil {
+				h.publishThreadInputCancelledEvent(cancelled)
 				h.goStartNextQueuedTurnAfter(streamingResponseParams{ProjectID: binding.Page.ProjectID, TaskID: taskID, PageConversation: &binding}, "")
 			}
 		}
-		return
+		return err
 	}
 	ctx, err = h.pagePrincipalContext(ctx, turn.Principal, binding.Page.ProjectID, authz.Edit)
 	if err != nil {
-		return
+		return err
 	}
 	agent, _, err := h.resolveQueuedInputAgent(ctx, *queued)
-	if err != nil || agent == nil {
-		return
+	if err != nil {
+		return err
+	}
+	if agent == nil {
+		return errors.New("no usable model for queued page input")
 	}
 	task, err := h.taskRepo.GetByID(ctx, taskID)
-	if err != nil || task == nil || task.Category != models.CategoryPageChat {
-		return
+	if err != nil {
+		return err
+	}
+	if task == nil || task.Category != models.CategoryPageChat {
+		return persistence.ErrInputNotPending
 	}
 	exec := &models.Execution{TaskID: taskID, AgentConfigID: agent.ID, PromptSent: queued.Content, IsFollowup: true}
 	if err = h.threadInputRepo.ClaimQueuedForPageExecution(ctx, queued.ID, exec); err != nil {
-		return
+		return err
 	}
 	if h.broadcaster != nil {
 		h.broadcaster.Publish(events.TaskEvent{Type: events.TaskThreadInputApplied, ProjectID: task.ProjectID, TaskID: task.ID, ExecID: exec.ID, PendingInputID: queued.ID, Message: exec.PromptSent})
@@ -433,4 +451,5 @@ func (h *Handler) startNextQueuedPageTurn(ctx context.Context, binding pageinteg
 	if _, err = h.launchPageChat(ctx, binding, task, exec, agent, exec.PromptSent, queued.AttachmentSessionID, turn); err != nil {
 		applog.Infof("[page-chat] queued turn: %v", err)
 	}
+	return err
 }

@@ -14,7 +14,7 @@ func authorizeSlackTaskMutation(ctx context.Context, tx sqlExecutor, taskID stri
 	}
 	var projectID, origin string
 	var merge, mergeGoal bool
-	if err := tx.QueryRowContext(ctx, `SELECT project_id,created_via,auto_merge,auto_merge_on_goal_achieved FROM tasks WHERE id=?`, taskID).Scan(&projectID, &origin, &merge, &mergeGoal); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT project_id,created_via,(auto_merge OR git_auto_action='create_pr'),auto_merge_on_goal_achieved FROM tasks WHERE id=?`, taskID).Scan(&projectID, &origin, &merge, &mergeGoal); err != nil {
 		return err
 	}
 	if projectID != identity.ProjectID {

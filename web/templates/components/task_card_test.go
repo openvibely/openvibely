@@ -362,7 +362,8 @@ func TestTaskCardDefersMergeSubmenusUntilMenuOpen(t *testing.T) {
 		`data-task-card-merge-options-url="/tasks/merge-card-task/card/merge-options?project_id=project-1"`,
 		`role="status"`,
 		`w-52`,
-		`Merge options`,
+		`>Local merge</span>`,
+		`>GitHub</span>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("expected lazy task card menu contract %q, body=%s", want, body)
@@ -658,7 +659,7 @@ func TestRunningTaskCancelControlRendersForTaskCardAndExecutionHistory(t *testin
 		`hx-target="#kanban-board"`,
 		`hx-swap="outerHTML"`,
 		`hx-confirm="Cancel this running task?"`,
-		">Cancel</button></li>",
+		`>Cancel</button></li><li><button type="button" class="text-error" hx-delete="/tasks/running-cancel-task"`,
 	} {
 		if !strings.Contains(card.String(), want) {
 			t.Errorf("running task card cancel control missing %q; body=%s", want, card.String())

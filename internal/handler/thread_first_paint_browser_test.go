@@ -86,10 +86,10 @@ window.addEventListener('DOMContentLoaded',()=>{(async()=>{
  await until(()=>document.querySelector('#task-thread-messages .chat-markdown')&&document.getElementById('task-thread-messages').dataset.transcriptHydrating!=='true','cold render');
  await wait(150);
  for(let round=0;round<3;round++){
-  await openVibelyNavigate(otherURL);await wait(80);
+  await openVibelyNavigateProject(otherURL);await wait(80);
   frames=[];record=true;
   let responseDone=false;
-  const navigation=openVibelyNavigate(taskURL).then(()=>{responseDone=true});
+  const navigation=openVibelyNavigateProject(taskURL).then(()=>{responseDone=true});
   await until(()=>frames.length>0,'cached first paint');
   assert(!responseDone,'cached first paint waited for the server');
   await navigation;await wait(180);record=false;

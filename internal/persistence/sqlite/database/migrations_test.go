@@ -14,7 +14,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const latestMigrationVersion = 248
+const latestMigrationVersion = 262
 
 func openMigrationTestDB(tb testing.TB, dbPath string) *sql.DB {
 	tb.Helper()
@@ -4451,5 +4451,37 @@ func TestMigration244PreservesManagedOAuth(t *testing.T) {
 		if err := db.QueryRow(`SELECT oauth_access_token FROM agent_configs WHERE id='managed'`).Scan(&access); err != nil || access != "access" {
 			t.Fatalf("rollback: %q %v", access, err)
 		}
+	}
+}
+
+func TestMigration261WebhookPrimaryAgent(t *testing.T) {
+	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "webhook.db"))
+	goose.SetBaseFS(migrations.FS)
+	if err := goose.SetDialect("sqlite3"); err != nil {
+		t.Fatal(err)
+	}
+	if err := goose.UpTo(db, ".", 260); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`
+ INSERT INTO projects(id, name) VALUES ('wh-project','Webhook project');
+ INSERT INTO agents(id,name,key,enabled) VALUES ('a','Secondary','secondary',1),('b','Primary','primary',1);
+ INSERT INTO webhook_endpoints(id,project_id,name,path_token) VALUES ('one','wh-project','Assigned','token-one'),('two','wh-project','Empty','token-two');
+ INSERT INTO webhook_endpoint_agents(webhook_endpoint_id,agent_definition_id,position) VALUES ('one','a',4),('one','b',2);
+ `); err != nil {
+		t.Fatal(err)
+	}
+	if err := goose.UpTo(db, ".", 261); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := db.QueryRow(`SELECT count(*) FROM webhook_endpoints WHERE (id='one' AND agent_definition_id='b') OR (id='two' AND agent_definition_id IS NULL)`).Scan(&count); err != nil || count != 2 {
+		t.Fatalf("migrated %d matching endpoints: %v", count, err)
+	}
+	if err := goose.DownTo(db, ".", 260); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT count(*) FROM webhook_endpoint_agents WHERE webhook_endpoint_id='one' AND agent_definition_id='b' AND position=0`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("restored %d primary assignments: %v", count, err)
 	}
 }

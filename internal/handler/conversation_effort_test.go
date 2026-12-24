@@ -8,7 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/stretchr/testify/require"
 )
 
@@ -92,6 +94,31 @@ func TestConversationEffort_ChatSendQueuesSnapshot(t *testing.T) {
 	require.Equal(t, "high", got.ReasoningEffort)
 }
 
+// New Task renders the destination first and loads its model options over the live socket.
+func newTaskCatalogHTML(t *testing.T, h *Handler, e *echo.Echo, page, projectID string) string {
+	t.Helper()
+	require.Contains(t, page, `data-project-id="`+projectID+`"`)
+	e.GET("/events/ws", h.LiveWebSocket)
+	snapshot := taskCatalogSnapshot(t, e, projectID, "")
+	html, ok := snapshot["html"].(string)
+	require.True(t, ok, "missing model catalog for %s", projectID)
+	return html
+}
+
+func taskCatalogSnapshot(t *testing.T, e *echo.Echo, projectID, currentID string) map[string]any {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		e.ServeHTTP(w, signedIn(r))
+	}))
+	t.Cleanup(srv.Close)
+	client := dialLive(t, srv.URL)
+	serverID, _ := remoteid.ServerOf(projectID)
+	client.send(t, liveCommand{Op: "task_catalog", ID: "catalog", ServerID: serverID, ProjectID: projectID, CurrentID: currentID})
+	snapshot := client.next(t, "catalog", "task_catalog").Data.(map[string]any)
+	require.Equal(t, serverID, snapshot["server"])
+	return snapshot
+}
+
 func TestConversationPicker_RealPagesIncludeProviderAndEffortMetadata(t *testing.T) {
 	h, e, repo := setupTestHandler(t)
 	agent := createAgent(t, repo, func(a *models.LLMConfig) {
@@ -111,10 +138,14 @@ func TestConversationPicker_RealPagesIncludeProviderAndEffortMetadata(t *testing
 		t.Run(path, func(t *testing.T) {
 			response := htmxGet(e, path)
 			require.Equal(t, http.StatusOK, response.Code)
-			require.Contains(t, response.Body.String(), `data-picker-provider="OpenAI"`)
-			require.Contains(t, response.Body.String(), `data-picker-provider="Local vLLM"`)
-			require.Contains(t, response.Body.String(), `data-picker-default="high"`)
-			require.Contains(t, response.Body.String(), `data-picker-efforts="low,medium,high,xhigh"`)
+			options := response.Body.String()
+			if strings.HasPrefix(path, "/tasks/new?") {
+				options = newTaskCatalogHTML(t, h, e, options, project.ID)
+			}
+			require.Contains(t, options, `data-picker-provider="OpenAI"`)
+			require.Contains(t, options, `data-picker-provider="Local vLLM"`)
+			require.Contains(t, options, `data-picker-default="high"`)
+			require.Contains(t, options, `data-picker-efforts="low,medium,high,xhigh"`)
 		})
 	}
 	data, err := h.loadTaskDetailContentData(context.Background(), task.ID)
@@ -156,8 +187,12 @@ func TestConversationPicker_DefaultShowsResolvedModelAndAcceptsTaskEffort(t *tes
 		t.Run(tc.path, func(t *testing.T) {
 			response := htmxGet(e, tc.path)
 			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-			require.Contains(t, response.Body.String(), `data-picker-detail="gpt-5.5 · OpenAI">Default</li>`)
-			require.Contains(t, response.Body.String(), `data-picker-effective-id="`+tc.id+`"`)
+			options := response.Body.String()
+			if strings.HasPrefix(tc.path, "/tasks/new?") {
+				options = newTaskCatalogHTML(t, h, e, options, project.ID)
+			}
+			require.Contains(t, options, `data-picker-detail="gpt-5.5 · OpenAI">Default</li>`)
+			require.Contains(t, options, `data-picker-effective-id="`+tc.id+`"`)
 		})
 	}
 	fallbackProject := createProject(t, h, "Picker global fallback")
@@ -259,7 +294,11 @@ func TestManagedConversationPickerAndOverrides(t *testing.T) {
 	for _, path := range []string{"/chat?project_id=" + project.ID, "/tasks/" + task.ID + "/thread", "/tasks/new?project_id=" + project.ID} {
 		response := htmxGet(e, path)
 		require.Equal(t, http.StatusOK, response.Code)
-		require.Contains(t, response.Body.String(), `data-picker-efforts="high,max"`)
+		options := response.Body.String()
+		if strings.HasPrefix(path, "/tasks/new?") {
+			options = newTaskCatalogHTML(t, h, e, options, project.ID)
+		}
+		require.Contains(t, options, `data-picker-efforts="high,max"`)
 	}
 	endpoint := "/tasks/" + task.ID + "/thread/model"
 	// Use the same route as the existing composer tests.

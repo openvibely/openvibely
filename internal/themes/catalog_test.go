@@ -13,8 +13,8 @@ func TestCatalogContainsOpenVibelyDefaultsAndPinnedVSCodeThemes(t *testing.T) {
 	if want := ExpectedThemeCount + len(OpenVibelyThemes()) + len(PaletteThemes()); len(catalog) != want {
 		t.Fatalf("catalog has %d themes, want %d", len(catalog), want)
 	}
-	if catalog[0].ID != OpenVibelyDarkThemeID || catalog[1].ID != OpenVibelyLightThemeID {
-		t.Fatalf("OpenVibely defaults should be first in catalog, got %q then %q", catalog[0].ID, catalog[1].ID)
+	if catalog[0].ID != DefaultDarkThemeID || catalog[1].ID != OpenVibelyLightThemeID || catalog[2].ID != OpenVibelyDarkThemeID {
+		t.Fatalf("expected Indigo, Light, Carbon first, got %q, %q, %q", catalog[0].ID, catalog[1].ID, catalog[2].ID)
 	}
 	if len(VSCodeCatalog()) != ExpectedThemeCount {
 		t.Fatalf("VS Code catalog has %d themes, want %d", len(VSCodeCatalog()), ExpectedThemeCount)
@@ -23,7 +23,7 @@ func TestCatalogContainsOpenVibelyDefaultsAndPinnedVSCodeThemes(t *testing.T) {
 	for _, theme := range catalog {
 		seenNames[theme.Name] = true
 	}
-	for _, name := range []string{"OpenVibely Dark", "OpenVibely Light"} {
+	for _, name := range []string{"OpenVibely Carbon", "OpenVibely Light", "OpenVibely Indigo"} {
 		if !seenNames[name] {
 			t.Fatalf("catalog missing OpenVibely default theme %q", name)
 		}
@@ -79,7 +79,7 @@ func TestCatalogThemeIDsKindsAndRequiredColors(t *testing.T) {
 	if _, ok := seen[DefaultDarkThemeID]; !ok {
 		t.Fatalf("missing default dark theme %s", DefaultDarkThemeID)
 	}
-	if DefaultLightThemeID != OpenVibelyLightThemeID || DefaultDarkThemeID != OpenVibelyDarkThemeID {
+	if DefaultLightThemeID != OpenVibelyLightThemeID || DefaultDarkThemeID != "openvibely-indigo" {
 		t.Fatalf("default fallback IDs must point at OpenVibely themes, got %s/%s", DefaultLightThemeID, DefaultDarkThemeID)
 	}
 }

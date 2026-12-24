@@ -47,7 +47,8 @@ func replaceDisplayOutput(ctx context.Context, tx sqlExecutor, id, output string
 	if same {
 		return nil
 	}
-	records, err := transcript.DisplayRecords(transcript.ParseDisplay(output))
+	items := transcript.ParseDisplay(output)
+	records, err := transcript.DisplayRecords(items)
 	if err != nil {
 		return err
 	}
@@ -60,6 +61,14 @@ func replaceDisplayOutput(ctx context.Context, tx sqlExecutor, id, output string
 	if _, err := tx.ExecContext(ctx, `DELETE FROM execution_stream_page_state WHERE execution_id=?`, id); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM execution_display_checkpoints WHERE execution_id=?`, id); err != nil {
+		return err
+	}
+	if len(output) >= checkpointBatch && utf8.ValidString(output) {
+		if err := sealRunningIndex(ctx, tx, id, 0, sha256.New(), output, items); err != nil {
+			return err
+		}
+	}
 	if err := replaceFinalizedDisplay(ctx, tx, id, records); err != nil {
 		return err
 	}
@@ -67,7 +76,7 @@ func replaceDisplayOutput(ctx context.Context, tx sqlExecutor, id, output string
 	return err
 }
 
-// AppendOutput persists a coalesced raw text suffix with one guarded statement.
+// AppendOutput persists a coalesced raw text suffix in bounded UTF-8 chunks.
 // It does not encode JSON, create revisions, or reconstruct earlier output.
 func (r *ExecutionRepo) AppendOutput(ctx context.Context, id, output string) error {
 	if !utf8.ValidString(output) {
@@ -77,20 +86,37 @@ func (r *ExecutionRepo) AppendOutput(ctx context.Context, id, output string) err
 		return nil
 	}
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
-		inserted, err := tx.ExecContext(ctx, `INSERT INTO execution_stream_text(execution_id,end_offset,text)
+		for rest := output; len(rest) > 0; {
+			n := min(32<<10, len(rest))
+			for n < len(rest) && !utf8.RuneStart(rest[n]) {
+				n--
+			}
+			inserted, err := tx.ExecContext(ctx, `INSERT INTO execution_stream_text(execution_id,end_offset,text)
  SELECT id,COALESCE((SELECT end_offset FROM execution_stream_text WHERE execution_id=executions.id ORDER BY end_offset DESC LIMIT 1),0)+?,?
- FROM executions WHERE id=? AND status='running'`, len(output), output, id)
-		if err != nil {
-			return err
-		}
-		count, err := inserted.RowsAffected()
-		if err != nil || count == 0 {
-			return err
+ FROM executions WHERE id=? AND status='running'`, n, rest[:n], id)
+			if err != nil {
+				return err
+			}
+			count, err := inserted.RowsAffected()
+			if err != nil || count == 0 {
+				return err
+			}
+			rest = rest[n:]
 		}
 		if err := displayindex.RefreshStreamPlan(ctx, tx, id, output); err != nil {
 			return err
 		}
-		return displayindex.IndexStream(ctx, tx, id, strings.Contains(output, "[/Tool]") || strings.Contains(output, "[/Thinking]"))
+		var batch displayindex.StreamBatch
+		force := strings.Contains(output, "[/Tool]") || strings.Contains(output, "[/Thinking]")
+		if err := displayindex.IndexStreamBatch(ctx, tx, id, force, &batch); err != nil {
+			return err
+		}
+		// Avoid extra SQL on ordinary small token flushes. The raw stream
+		// indexer has already looked up the new absolute raw byte length.
+		if batch.End/checkpointBatch == (batch.End-int64(len(output)))/checkpointBatch {
+			return nil
+		}
+		return refreshRunningIndex(ctx, tx, id, &batch)
 	})
 }
 

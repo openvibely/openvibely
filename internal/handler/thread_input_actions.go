@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service/authz"
@@ -20,8 +21,9 @@ type inputMutationArgs struct {
 	Hold      bool
 }
 type inputMutationResult struct {
-	Content string `remote:"raw"`
-	Status  string
+	Content           string `remote:"raw"`
+	Status            string
+	ChatEditPublished bool
 }
 
 func inputOwner(h *Handler, ctx context.Context, id string) (string, authz.Permission, error) {
@@ -50,6 +52,16 @@ var actInputMutation = defineAction("thread.input.mutate", func(h *Handler, ctx 
 		if a.Content == "" {
 			return inputMutationResult{}, statusErr(http.StatusBadRequest, "Message cannot be empty")
 		}
+		if strings.Contains(a.Content, "](ov://task/") {
+			projectID, _, err := inputOwner(h, ctx, a.InputID)
+			if err != nil {
+				return inputMutationResult{}, err
+			}
+			a.Content, err = h.canonicalTaskMentions(ctx, projectID, a.Content)
+			if err != nil {
+				return inputMutationResult{}, err
+			}
+		}
 		input, err = h.threadInputRepo.EditPending(ctx, a.InputID, a.Content, a.EditToken)
 		conflict, failure = "This message is no longer pending and cannot be edited", "Failed to edit message"
 	case "cancel":
@@ -61,6 +73,8 @@ var actInputMutation = defineAction("thread.input.mutate", func(h *Handler, ctx 
 			return inputMutationResult{}, statusErr(http.StatusInternalServerError, "failed to cancel queued input")
 		}
 		h.publishThreadInputCancelledEvent(input)
+		// Cancelling the head can unblock messages waiting behind an open editor.
+		h.resumeInputQueue(ctx, input)
 		return inputMutationResult{Status: "cancelled"}, nil
 	case "renew":
 		err = h.threadInputRepo.RenewEditHold(ctx, a.InputID, a.EditToken)
@@ -80,8 +94,18 @@ var actInputMutation = defineAction("thread.input.mutate", func(h *Handler, ctx 
 	if input == nil {
 		return inputMutationResult{}, nil
 	}
-	if a.Op == "edit" && a.Resume || a.Op == "hold" && !a.Hold {
-		h.resumeEditedInput(input)
+	if a.Op == "edit" && input.Scope == models.ThreadInputScopeTask && h.broadcaster != nil {
+		h.broadcaster.Publish(events.TaskEvent{Type: events.TaskThreadInputEdited, Message: input.Content, ProjectID: input.ProjectID, TaskID: input.TaskID, PendingInputID: input.ID})
 	}
-	return inputMutationResult{Content: input.Content}, nil
+	result := inputMutationResult{Content: input.Content}
+	if a.Op == "edit" && input.Scope == models.ThreadInputScopeChat {
+		result.ChatEditPublished = h.publishChatEvent(events.ChatEvent{
+			Type: events.ChatThreadInputEdited, ProjectID: input.ProjectID,
+			PendingInputID: input.ID, Message: input.Content,
+		})
+	}
+	if a.Op == "edit" && a.Resume || a.Op == "hold" && !a.Hold {
+		h.resumeInputQueue(ctx, input)
+	}
+	return result, nil
 })

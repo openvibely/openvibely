@@ -1118,6 +1118,111 @@ func TestBrowserFunctional_AnalyticsContent_ImmediateNavigationAwayAbortsWorkInC
 	runReconnectChromeFixture(t, fixture)
 }
 
+func TestBrowserFunctional_AnalyticsUsageGroupingClearsIncompatiblePeriod(t *testing.T) {
+	var rendered bytes.Buffer
+	if err := AnalyticsContent(&models.Project{ID: "p", Name: "Project"}).Render(context.Background(), &rendered); err != nil {
+		t.Fatal(err)
+	}
+	fixture := `<main id="reconnect-result"></main><script>
+const initial='?project_id=p&view=usage&range=all&group_by=day&usage_period=2025-04-09&usage_model=combined';
+history.replaceState({},'',location.pathname+initial);
+window.Chart=function(){this.destroy=function(){};};
+const usageRequests=[];
+window.fetch=async function(url){
+  const request=new URL(url,location.href);
+  const params=request.searchParams;
+  if(request.pathname==='/api/analytics/usage'&&params.get('projection')==='local')usageRequests.push(params);
+  return {ok:true,json:async()=>({totals:{total_tokens:100},accounts:[],account_limits:[],configuration_breakdown:[],model_breakdown:[],usage_rate:[],usage_rate_by_model:[],evidence:[],models:[]})};
+};
+const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function waitFor(check,message){
+  for(let i=0;i<100;i++){if(check())return;await wait(20);}
+  throw new Error(message);
+}
+window.addEventListener('load',async function(){
+  const result=document.getElementById('reconnect-result');
+  const group=document.getElementById('groupBy');
+  const label=document.getElementById('usageEvidenceSelection');
+  const card=document.getElementById('usageEventEvidenceCard');
+  const last=()=>usageRequests.at(-1);
+  const change=async function(next){
+    const before=usageRequests.length;
+    group.value=next;
+    group.dispatchEvent(new Event('change'));
+    await waitFor(()=>usageRequests.length>before&&last().get('group_by')===next,'missing '+next+' request');
+  };
+  try{
+    await waitFor(()=>last()?.get('usage_period')==='2025-04-09'&&!card.classList.contains('hidden'),'valid day period was not restored');
+    await change('day');
+    if(last().get('usage_period')!=='2025-04-09')throw new Error('same grouping dropped a valid period');
+
+    await change('month');
+    const monthly=new URLSearchParams(location.search);
+    if(monthly.has('usage_period')||monthly.has('usage_model')||last().has('usage_period'))throw new Error('day period survived the month change');
+    if(monthly.get('project_id')!=='p'||monthly.get('range')!=='all')throw new Error('grouping changed project or range');
+    if(!label.classList.contains('hidden')||!card.classList.contains('hidden'))throw new Error('old period evidence stayed visible');
+
+    history.pushState({},'',location.pathname+initial+'&usage_provider=openai&usage_model_name=fixture');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    await waitFor(()=>group.value==='day'&&last()?.get('usage_period')==='2025-04-09','history did not restore valid day period');
+    await change('week');
+    if(last().has('usage_period')||last().get('usage_provider')!=='openai'||last().get('usage_model_name')!=='fixture')throw new Error('group change lost model evidence or retained day period');
+    if(label.classList.contains('hidden')||!label.textContent.includes('openai/fixture'))throw new Error('model-only selection label not refreshed');
+    result.dataset.testResult='pass';
+  }catch(e){result.dataset.testResult='fail';result.dataset.testError=e.message;}
+});
+</script>` + rendered.String()
+	runReconnectChromeFixture(t, fixture)
+}
+
+func TestBrowserFunctional_AnalyticsOutcomesGroupingKeepsFailedStatusEvidenceInChrome(t *testing.T) {
+	project := &models.Project{ID: "p", Name: "Project"}
+	var rendered bytes.Buffer
+	if err := AnalyticsContent(project).Render(context.Background(), &rendered); err != nil {
+		t.Fatalf("render analytics content: %v", err)
+	}
+	fixture := `<main id="reconnect-result"></main><script>
+history.replaceState({},'',location.pathname+'?project_id=p&view=outcomes&range=all&group_by=day&evidence=technical_status&technical_status=failed&period=2026-05-12');
+window.Chart=function(){this.destroy=function(){};};
+const dashboardRequests=[];
+window.fetch=async function(url){
+  const request=new URL(url,location.href);
+  const params=request.searchParams;
+  if(request.pathname==='/api/analytics/dashboard'){
+    dashboardRequests.push(params);
+    const key=params.get('group_by')==='month'?'2026-05':'2026-05-12';
+    const row=(title,failed)=>({task_id:title,task_title:title,agent_name:'Agent',model:'model',model_config_ids:[],category:'',execution_count:1,follow_up_count:0,period_failed_count:failed,period_completed_count:failed?0:1,period_cancelled_count:0,terminal_period_statuses:[key+(failed?'|failed':'|completed')],created_in_period:true,started_in_period:true,funnel_technical_completed:!failed,cycle_eligible:false,known_cost_eligible:false});
+    return {ok:true,json:async()=>({definitions:[],current:{technical_completion:{},goal_achievement:{},first_pass:{},follow_up:{}},previous:{},agents:[],workflows:[],funnel:[],outcome_trend:[],insights:[],recent_outcomes:[row('failed task',1),row('completed task',0)]})};
+  }
+  return {ok:true,json:async()=>([])};
+};
+const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function waitFor(check,message){
+  for(let i=0;i<100;i++){if(check())return;await wait(20);}
+  throw new Error(message);
+}
+window.addEventListener('load',async function(){
+  const result=document.getElementById('reconnect-result');
+  const group=document.getElementById('groupBy');
+  const label=document.getElementById('outcomeEvidenceFilter');
+  try{
+    await waitFor(()=>label.textContent.includes('matching loaded rows n=1'),'daily failed evidence not shown: '+label.textContent);
+    group.value='month';
+    group.dispatchEvent(new Event('change'));
+    await waitFor(()=>dashboardRequests.some(p=>p.get('group_by')==='month'),'missing monthly dashboard request');
+    await waitFor(()=>label.textContent.includes('matching loaded rows n='),'monthly evidence label missing');
+    await wait(100);
+    const url=new URLSearchParams(location.search);
+    if(url.has('period')||url.get('evidence')!=='technical_status'||url.get('technical_status')!=='failed')throw new Error('monthly change did not clear period while keeping failed status: '+location.search);
+    if(url.get('group_by')!=='month'||url.get('project_id')!=='p'||url.get('range')!=='all')throw new Error('grouping changed project or range');
+    if(!label.textContent.includes('matching loaded rows n=1'))throw new Error('failed task hidden after month change: '+label.textContent);
+    result.dataset.testResult='pass';
+  }catch(e){result.dataset.testResult='fail';result.dataset.testError=e.message;}
+});
+</script>` + rendered.String()
+	runReconnectChromeFixture(t, fixture)
+}
+
 func TestBrowserFunctional_AnalyticsContent_DirectFilteredURLAppliesFirstRequestsInChrome(t *testing.T) {
 	project := &models.Project{ID: "project-1", Name: "Project One"}
 	var rendered bytes.Buffer
@@ -2021,4 +2126,25 @@ func TestBrowserFunctional_AnalyticsUsageRecoveryClearsError(t *testing.T) {
  }catch(e){result.dataset.testResult='fail';result.dataset.testError=e.message;}
  });</script>` + rendered.String()
 	runReconnectChromeFixture(t, fixture)
+}
+
+func TestAnalyticsContent_BeginDataGenerationClearsLatestUsageAnalytics(t *testing.T) {
+	project := &models.Project{ID: "project-1", Name: "Project One"}
+	var buf bytes.Buffer
+	if err := AnalyticsContent(project).Render(context.Background(), &buf); err != nil {
+		t.Fatalf("render analytics content: %v", err)
+	}
+	content := buf.String()
+	start := strings.Index(content, "function beginDataGeneration()")
+	if start == -1 {
+		t.Fatal("missing beginDataGeneration() in rendered analytics script")
+	}
+	end := strings.Index(content[start:], "async function fetchJSON")
+	if end == -1 {
+		t.Fatal("missing fetchJSON() after beginDataGeneration()")
+	}
+	body := content[start : start+end]
+	if !strings.Contains(body, "latestUsageAnalytics = null;") {
+		t.Fatal("beginDataGeneration() must clear latestUsageAnalytics so changing #usageRateModelSelect cannot restore stale data after a reload or failure")
+	}
 }

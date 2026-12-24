@@ -38,7 +38,7 @@ const entry=value=>JSON.stringify({version:'v1',value});
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function open(user,response={ok:true,status:204}) {
  const calls=[],events={};let timers=0;
- const context={window:{addEventListener(name,fn){events[name]=fn}},document:{documentElement:{getAttribute(){return user}},getElementById(){return {}}},localStorage:{getItem(k){return storage.get(k)||null},setItem(k,v){storage.set(k,v)},removeItem(k){storage.delete(k)}},setTimeout(){timers++;return timers},clearTimeout(){},AbortController,fetch:async(url,options)=>{calls.push({url,options});return response}};
+ const context={window:{addEventListener(name,fn){events[name]=fn}},document:{documentElement:{getAttribute(){return user}},getElementById(){return {}}},localStorage:{getItem(k){return storage.get(k)||null},setItem(k,v){storage.set(k,v)},removeItem(k){storage.delete(k)}},setTimeout(){timers++;return timers},clearTimeout(){},AbortController,TextEncoder,fetch:async(url,options)=>{calls.push({url,options});return response}};
  vm.runInNewContext(SCRIPT,context);
  return {context,calls,events,timers:()=>timers};
 }

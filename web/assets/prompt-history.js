@@ -22,12 +22,13 @@
         const abort = () => controller.abort();
         record.controller.signal.addEventListener('abort', abort, {once: true});
         record.loading = (async () => {
-            let anchor = '', items = [];
+            let anchor = '';
+            const pages = [];
             try {
                 do {
                     const page = await request(record.scope, 'index', anchor, controller.signal);
                     if (controller.signal.aborted) return;
-                    items = [...page.items, ...items];
+                    pages.push(page.items);
                     const next = page.items[0]?.id;
                     if (page.has_earlier && (!next || next === anchor)) throw Error('Prompt index stopped advancing');
                     anchor = page.has_earlier ? next : '';
@@ -35,7 +36,12 @@
                 if (record.controller.signal.aborted) return;
                 if (record.revision !== revision) { record.dirty = true; return; }
                 const old = new Map(record.items.map(item => [item.id, item]));
-                record.items = items.map(item => Object.assign(old.get(item.id) || {}, item));
+                // Older pages arrive last, but each page is already chronological.
+                const items = [];
+                for (let i = pages.length - 1; i >= 0; i--) {
+                    for (const item of pages[i]) items.push(Object.assign(old.get(item.id) || {}, item));
+                }
+                record.items = items;
                 record.ready = true;
                 record.dirty = record.revision !== revision;
             } catch { if (!controller.signal.aborted) record.dirty = true; }
@@ -58,18 +64,22 @@
         if (!record.listeners.size || record.timer) return;
         record.timer = setTimeout(() => { record.timer = null; loadIndex(record); }, 0);
     }
+    function promptTaskIDs(watcher) {
+        // Page conversations require their instance-specific authorization.
+        return Array.from(watcher.records).filter(r => !r.scope.instance_id).map(r => r.scope.task_id);
+    }
     function watch(record) {
         if (!window.openVibelyLive.live) return;
         const project = record.projectID;
         let watcher = watches.get(project);
         if (!watcher) {
-            watcher = {records: new Set(), opened: false};
+            watcher = {records: new Set([record]), opened: false};
             watches.set(project, watcher);
             const listeners = Object.fromEntries([...promptEvents].map(type => [type, event => {
                 try { refreshFromEvent({detail: JSON.parse(event.data)}); } catch { /* Invalid frames are ignored. */ }
             }]));
             watcher.stream = window.openVibelyLive.live(project, '', {
-                listeners,
+                listeners, promptTaskIDs: promptTaskIDs(watcher),
                 onopen() {
                     // On first admission, fetch only after subscription is ready.
                     // Subsequent opens imply a gap in the event stream.
@@ -80,11 +90,14 @@
                     watcher.opened = true;
                 }
             });
+        } else {
+            watcher.records.add(record);
+            if (!record.scope.instance_id) watcher.stream.setPromptTasks(promptTaskIDs(watcher));
         }
-        watcher.records.add(record);
         record.controller.signal.addEventListener('abort', () => {
             watcher.records.delete(record);
             if (!watcher.records.size) { watcher.stream.close(); watches.delete(project); }
+            else if (!record.scope.instance_id) watcher.stream.setPromptTasks(promptTaskIDs(watcher));
         }, {once:true});
         record.watcher = watcher;
     }
@@ -104,7 +117,7 @@
     window.createPromptHistory = function (messages, changed) {
         const projectID = messages.dataset.promptProjectId;
         if (!projectID) return null;
-        const taskID = messages.closest('#task-thread-view')?.dataset.taskId || null;
+        const taskID = messages.closest(':is(#task-thread-view,[data-task-thread-view])')?.dataset.taskId || null;
         const scope = {project_id: projectID, task_id: taskID || '', instance_id: messages.dataset.promptInstanceId || ''};
         const record = recordFor(scope, taskID);
         const state = {
@@ -155,7 +168,7 @@
         function releaseRows() {
             window.finishChatEarlierRequest?.(messages);
             window.openVibelyThreadController?.releaseTranscript(messages);
-            if (messages.id === 'task-thread-messages') window._taskThreadStreamingActive = false;
+            if (messages.matches(':is(#task-thread-messages,[data-task-thread-messages])')) window._taskThreadStreamingActive = false;
             window.resetChatVirtualTranscript?.(messages);
             messages.replaceChildren();
         }
@@ -282,6 +295,11 @@
                 await window.openVibelyThreadController?.prepareTranscript(viewport);
                 await window.renderVisibleChatRows?.(viewport);
                 if (state.controller.signal.aborted || !viewport.isConnected || state.renderedWindow !== renderedWindow) return;
+                // This window now owns visibility as well as scroll position;
+                // the released transcript's hydration must not reveal it later.
+                viewport.style.visibility = '';
+                viewport.removeAttribute('data-transcript-hydrating');
+                window.releaseInitialTranscriptRender?.(viewport);
                 // Paging belongs to the displayed window, even if a nearby marker
                 // cancelled the original jump while its rows were rendering.
                 bindPaging(viewport, page);
@@ -337,7 +355,7 @@
     // The shared live connection already forwards local and remote conversation events.
     const promptEvents = new Set([
         'task_thread_execution_started', 'task_thread_input_applied', 'task_thread_input_steered',
-        'chat_new_message', 'chat_thread_input_applied', 'chat_turn_steered', 'chat_response_done',
+        'chat_history_cleared', 'chat_new_message', 'chat_thread_input_applied', 'chat_turn_steered', 'chat_response_done',
         'task_status_changed', 'task_deleted'
     ]);
     function eachRecord(fn) {
@@ -348,6 +366,7 @@
     function refreshFromEvent(event) {
         const data = event.detail || {};
         if (!promptEvents.has(data.type)) return;
+        if (data.type === 'chat_history_cleared') window.openVibelyThreadCache?.clearChat?.(data.project_id);
         eachRecord(record => {
             const matches = record.taskID !== null
                 ? data.task_id === record.taskID
@@ -355,6 +374,18 @@
                     (data.type === 'task_deleted' && (record.loading || record.items.some(item => item.task_id === data.task_id) ||
                         [...(record.updates?.values() || [])].some(update => update.taskID === data.task_id))));
             if (!matches) return;
+            if (data.type === 'chat_history_cleared') {
+                clearTimeout(record.timer);
+                record.timer = null;
+                record.indexController?.abort();
+                record.indexController = record.loading = null;
+                record.updates?.forEach(update => { update.cancelled = true; });
+                record.revision++;
+                record.items = [];
+                record.ready = true;
+                record.dirty = false;
+                notify(record); return;
+            }
             if (data.type === 'task_deleted' && record.taskID === null) {
                 record.items = record.items.filter(item => item.task_id !== data.task_id);
                 record.updates?.forEach(update => { if (update.taskID === data.task_id) update.cancelled = true; });
@@ -398,7 +429,9 @@
                 if (record.loading) await record.loading;
                 try {
                     const revision = record.updateRevision || 0;
-                    const page = await request(record.scope, 'reference', data.exec_id, record.controller.signal);
+                    const ref = data.prompt_reference;
+                    const page = ref && ref.id === data.exec_id && ref.task_id === data.task_id
+                        ? {items: [ref]} : await request(record.scope, 'reference', data.exec_id, record.controller.signal);
                     if (record.controller.signal.aborted || update.cancelled || (record.updateRevision || 0) !== revision) return;
                     (page.items || []).forEach(item => {
                         if (!record.items.some(old => old.id === item.id)) record.items.push(item);
@@ -428,7 +461,7 @@
         active.forEach(state => {
             if (!state.messages.hasAttribute('data-prompt-history') || state.resuming) return;
             const target = event.detail?.target;
-            if (target === state.messages || (['task-thread-view', 'chat-page-root'].includes(target?.id) && target.contains(state.messages))) {
+            if (target === state.messages || (target?.matches(':is(#task-thread-view,[data-task-thread-view],#chat-page-root)') && target.contains(state.messages))) {
                 event.detail.shouldSwap = false; event.preventDefault();
             }
         });
@@ -437,7 +470,7 @@
         const form = event.detail?.elt?.closest('form');
         if (!form) return;
         active.forEach(state => {
-            const surface = form.closest('#task-thread-view, #chat-page-root');
+            const surface = form.closest(':is(#task-thread-view,[data-task-thread-view]), #chat-page-root');
             if (!state.window || !surface?.contains(state.messages)) return;
             event.preventDefault();
             if (pendingForms.has(form)) return;

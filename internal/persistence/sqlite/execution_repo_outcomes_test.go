@@ -576,7 +576,7 @@ func TestAnalyticsDashboardModelsPeriodActivity(t *testing.T) {
 			('u1','openai','p','delivered','d1','m','model',1000,1,'2026-08-31 23:10:00'),
 			('u2','openai','p','delivered','d2','m','model',2000,2,'2026-09-01 07:30:00'),
 			('u3','openai','p','failed','f','m','model',500,0.5,'2026-09-01 10:30:00'),
-			('upper-bound','openai','p','delivered',NULL,'m','model',999,9,'2026-09-02 00:00:00');
+			('upper-bound','openai','p','failed',NULL,'m','model',999,9,'2026-09-02 00:00:00');
 		UPDATE llm_usage_events SET operation='task' WHERE id='upper-bound';
 	`)
 	if err != nil {

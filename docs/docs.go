@@ -1775,6 +1775,37 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/tasks/git-branches": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "tasks"
+                ],
+                "summary": "List local task target branches",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Project ID",
+                        "name": "project_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Local branches",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/tasks/reference-catalog": {
             "get": {
                 "description": "Returns the complete compact task projection used to resolve terminal task references. Chat, non-visible scheduled, and nested swarm-child tasks are omitted because they are not top-level Kanban cards.",
@@ -4112,6 +4143,24 @@ const docTemplate = `{
                 "display_order": {
                     "type": "integer"
                 },
+                "git_auto_action": {
+                    "type": "string",
+                    "enum": [
+                        "off",
+                        "merge",
+                        "create_pr"
+                    ]
+                },
+                "git_auto_error": {
+                    "type": "string"
+                },
+                "git_auto_trigger": {
+                    "type": "string",
+                    "enum": [
+                        "completion",
+                        "goal_achieved"
+                    ]
+                },
                 "goal_met": {
                     "description": "Derived: task's persisted goal is achieved",
                     "type": "boolean"
@@ -4135,6 +4184,9 @@ const docTemplate = `{
                     "$ref": "#/definitions/models.MergeStatus"
                 },
                 "merge_target_branch": {
+                    "type": "string"
+                },
+                "model_selection": {
                     "type": "string"
                 },
                 "parent_task_id": {

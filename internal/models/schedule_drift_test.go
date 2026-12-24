@@ -74,6 +74,85 @@ func TestSchedule_ComputeNextRun_DSTGapDailyAndWeekly(t *testing.T) {
 	}
 }
 
+// TestSchedule_ComputeNextRun_DSTGapMonthly verifies that a monthly occurrence
+// whose wall-clock time falls in a spring-forward gap moves forward by the gap
+// rather than being normalized backward, and that later months return to the
+// configured wall-clock time.
+func TestSchedule_ComputeNextRun_DSTGapMonthly(t *testing.T) {
+	location, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatalf("load timezone: %v", err)
+	}
+	originalLocal := time.Local
+	time.Local = location
+	t.Cleanup(func() { time.Local = originalLocal })
+
+	s := &Schedule{
+		RunAt:          time.Date(2024, time.January, 10, 7, 30, 0, 0, time.UTC), // 02:30 EST
+		RepeatType:     RepeatMonthly,
+		RepeatInterval: 1,
+	}
+
+	marchFrom := time.Date(2024, time.February, 10, 2, 30, 0, 0, location)
+	marchWant := time.Date(2024, time.March, 10, 3, 30, 0, 0, location) // 03:30 EDT
+	march := s.ComputeNextRun(marchFrom)
+	if march == nil {
+		t.Fatal("expected March occurrence, got nil")
+	}
+	if !march.Equal(marchWant) {
+		t.Errorf("monthly spring-forward occurrence = %v, want %v", march.In(location), marchWant)
+	}
+
+	aprilFrom := time.Date(2024, time.March, 10, 3, 30, 0, 0, location)
+	aprilWant := time.Date(2024, time.April, 10, 2, 30, 0, 0, location)
+	april := s.ComputeNextRun(aprilFrom)
+	if april == nil {
+		t.Fatal("expected April occurrence, got nil")
+	}
+	if !april.Equal(aprilWant) {
+		t.Errorf("next monthly occurrence after gap = %v, want %v", april.In(location), aprilWant)
+	}
+}
+
+// TestSchedule_ComputeNextRun_DSTGapMonthlyMonthEnd verifies that month-end
+// clamping still applies in a DST zone: January 31 clamps to February 29 in a
+// leap year and recovers to March 31 at the configured wall-clock time.
+func TestSchedule_ComputeNextRun_DSTGapMonthlyMonthEnd(t *testing.T) {
+	location, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatalf("load timezone: %v", err)
+	}
+	originalLocal := time.Local
+	time.Local = location
+	t.Cleanup(func() { time.Local = originalLocal })
+
+	s := &Schedule{
+		RunAt:          time.Date(2024, time.January, 31, 7, 30, 0, 0, time.UTC), // 02:30 EST
+		RepeatType:     RepeatMonthly,
+		RepeatInterval: 1,
+	}
+
+	febFrom := time.Date(2024, time.January, 31, 2, 30, 0, 0, location)
+	febWant := time.Date(2024, time.February, 29, 2, 30, 0, 0, location)
+	feb := s.ComputeNextRun(febFrom)
+	if feb == nil {
+		t.Fatal("expected February occurrence, got nil")
+	}
+	if !feb.Equal(febWant) {
+		t.Errorf("February clamped occurrence = %v, want %v", feb.In(location), febWant)
+	}
+
+	marFrom := time.Date(2024, time.February, 29, 2, 30, 0, 0, location)
+	marWant := time.Date(2024, time.March, 31, 2, 30, 0, 0, location)
+	mar := s.ComputeNextRun(marFrom)
+	if mar == nil {
+		t.Fatal("expected March occurrence, got nil")
+	}
+	if !mar.Equal(marWant) {
+		t.Errorf("March recovered occurrence = %v, want %v", mar.In(location), marWant)
+	}
+}
+
 // TestSchedule_ComputeNextRun_TimeDrift verifies that recurring schedules
 // preserve the time-of-day from RunAt rather than drifting based on execution time
 func TestSchedule_ComputeNextRun_TimeDrift(t *testing.T) {

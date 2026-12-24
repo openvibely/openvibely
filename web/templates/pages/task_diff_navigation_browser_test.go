@@ -59,11 +59,11 @@ func TestBrowserFunctional_TaskDiffControlSurvivesNavigation(t *testing.T) {
 		if path == id {
 			revision.Add(1)
 		}
+		inputs := []models.ThreadInput{
+			{ID: "queued-" + id, TaskID: id, InputMode: models.ThreadInputModeQueued, Content: fmt.Sprintf("Queued revision %d", revision.Load())},
+			{ID: "steered-" + id, TaskID: id, InputMode: models.ThreadInputModeSteering, Content: fmt.Sprintf("Steered revision %d", revision.Load())},
+		}
 		thread := func() templ.Component {
-			inputs := []models.ThreadInput{
-				{ID: "queued-" + id, TaskID: id, InputMode: models.ThreadInputModeQueued, Content: fmt.Sprintf("Queued revision %d", revision.Load())},
-				{ID: "steered-" + id, TaskID: id, InputMode: models.ThreadInputModeSteering, Content: fmt.Sprintf("Steered revision %d", revision.Load())},
-			}
 			return components.TaskThreadView(task, nil, nil, nil, nil, inputs, false, 30)
 		}
 		switch {
@@ -73,6 +73,8 @@ func TestBrowserFunctional_TaskDiffControlSurvivesNavigation(t *testing.T) {
 			time.Sleep(time.Duration(summaryDelay.Load()) * time.Millisecond)
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprint(w, `{"files":3,"insertions":7,"deletions":2,"review_comments":0}`)
+		case strings.HasSuffix(path, "/pending-inputs"):
+			fmt.Fprint(w, render(components.ChatComposerQueuedInputRowsForTask(inputs, components.TaskQueuedSteerEndpoint, id)))
 		case strings.HasSuffix(path, "/thread"):
 			time.Sleep(time.Duration(threadDelay.Load()) * time.Millisecond)
 			fmt.Fprint(w, render(thread()))
@@ -123,7 +125,11 @@ func TestBrowserFunctional_TaskDiffControlSurvivesNavigation(t *testing.T) {
 				}
 				b.waitForTimeout(timing.name+" "+dest, visible, "true", 3*time.Second)
 				b.waitFor("one diff control inside composer", `String(document.querySelectorAll('#task-change-activity').length === 1 && !!document.querySelector('#task-thread-form > .contents > #task-change-activity'))`, "true")
-				b.waitFor("fresh queued and steered rows", fmt.Sprintf(`String(document.querySelector('#pending-thread-inputs [data-thread-input-id="queued-' + document.getElementById('task-detail-content').dataset.taskId + '"]').textContent.includes('Queued revision %d') && document.querySelector('#pending-thread-inputs [data-thread-input-id="steered-' + document.getElementById('task-detail-content').dataset.taskId + '"]').textContent.includes('Steered revision %d'))`, revision.Load(), revision.Load()), "true")
+				taskID := strings.TrimSuffix(strings.TrimPrefix(dest, "/tasks/"), "?tab=chat")
+				b.waitFor("fresh queued and steered rows", fmt.Sprintf(`String(
+					document.querySelector('#pending-thread-inputs [data-thread-input-id="queued-%[1]s"]')?.textContent.includes('Queued revision %[2]d') &&
+					document.querySelector('#pending-thread-inputs [data-thread-input-id="steered-%[1]s"]')?.textContent.includes('Steered revision %[2]d')
+				)`, taskID, revision.Load()), "true")
 				if strings.Contains(dest, "diff-nav-b") {
 					b.waitFor("merged task has no composer action", `String(document.getElementById('composer-changes-action')?.textContent.trim()==='')`, "true")
 				} else {

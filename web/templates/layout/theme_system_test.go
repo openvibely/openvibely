@@ -92,7 +92,7 @@ func TestBaseIncludesBuiltInThemeSystem(t *testing.T) {
 		"[data-ov-theme-layer=\"custom\"] .card.task-selected {\noutline: none;\nbackground: transparent !important;\nbox-shadow: none;\nborder-color: var(--ov-text) !important;\n}",
 		`[data-ov-theme-layer="custom"] .category-drop-zone,`,
 		`[data-ov-theme-layer="custom"] .category-drop-zone.drag-over,`,
-		`[data-ov-theme-layer="custom"] .task-drop-zone.drag-over { border-color: var(--ov-focus) !important; background-color: var(--ov-selection-bg) !important; }`,
+		`[data-ov-theme-layer="custom"] .task-drop-zone.drag-over { border-color: var(--ov-focus) !important; background-color: transparent !important; }`,
 		`[data-ov-theme-layer="custom"] #schedule-timeline-container { background-color: var(--ov-surface) !important; border-color: var(--ov-border) !important; }`, `[data-ov-theme-layer="custom"] #schedule-content .bg-indigo-600 { background-color: var(--ov-schedule-task-bg) !important; }`,
 		`[data-ov-theme-layer="custom"] #schedule-content .border-indigo-500 { border-color: var(--ov-schedule-task-border) !important; }`,
 		`[data-ov-theme-layer="custom"] .chat-bubble-user-msg,`,
@@ -123,7 +123,9 @@ func TestBaseIncludesBuiltInThemeSystem(t *testing.T) {
 		`[data-ov-theme-layer="custom"] .btn-error{--ov-btn-bg:var(--ov-error);--ov-btn-fg:var(--ov-error-foreground);`,
 		`[data-ov-theme-layer="custom"] .btn:not(.btn-link):not(.btn-ghost):not(.btn-outline),`,
 		`background:var(--ov-btn-bg,var(--ov-surface-raised))!important;`,
-		`background:var(--ov-btn-hover-bg,var(--ov-hover-bg))!important;`,
+		`--ov-filled-hover-bg:color-mix(in srgb,var(--ov-btn-hover-bg,var(--ov-hover-bg)) 90%,black);`,
+		`background:var(--ov-filled-hover-bg)!important;`,
+		`border-color:var(--ov-btn-hover-border,var(--ov-filled-hover-bg))!important;`,
 		`[data-ov-theme-layer="custom"] .btn-outline:hover:not(:disabled):not(.btn-disabled){background:var(--ov-btn-hover-bg,var(--ov-button-hover-bg))!important;`,
 	} {
 		if !strings.Contains(html, fragment) {
@@ -173,7 +175,7 @@ func TestBaseIncludesBuiltInThemeSystem(t *testing.T) {
 		t.Fatal("imported-theme chat input should use the same subtle border as chat bubbles")
 	}
 	dropzoneBaseline := strings.Index(html, `[data-ov-theme-layer="custom"] .task-drop-zone { border-color: transparent !important; }`)
-	dropzoneDragOver := strings.Index(html, `[data-ov-theme-layer="custom"] .task-drop-zone.drag-over { border-color: var(--ov-focus) !important; background-color: var(--ov-selection-bg) !important; }`)
+	dropzoneDragOver := strings.Index(html, `[data-ov-theme-layer="custom"] .task-drop-zone.drag-over { border-color: var(--ov-focus) !important; background-color: transparent !important; }`)
 	if dropzoneBaseline < 0 || dropzoneDragOver < 0 || dropzoneDragOver < dropzoneBaseline {
 		t.Fatal("imported-theme task dropzone drag-over border must override the transparent baseline while preserving dashed geometry")
 	}
@@ -300,8 +302,20 @@ legacy.api.apply('openvibely-light');
 if (legacy.styleVars['--ov-surface-default-page'] !== '#FFFFFF' || legacy.styleVars['--ov-surface-layered-frame'] !== '#F0F0F0') throw new Error('Light did not replace Dark surface colors');
 let invalid = run({ 'openvibely.colorTheme': 'missing-theme-id' }, false);
 if (Object.prototype.hasOwnProperty.call(invalid.store, 'openvibely.colorTheme')) throw new Error('invalid exact theme id was not removed');
-if (invalid.attrs['data-color-theme'] !== 'openvibely-dark') throw new Error('invalid exact theme did not fall back to OpenVibely dark');
+if (invalid.attrs['data-color-theme'] !== 'openvibely-indigo') throw new Error('invalid exact theme did not fall back to Indigo');
+for (const systemLight of [false, true]) {
+  const fresh = run({}, systemLight);
+  if (fresh.attrs['data-color-theme'] !== 'openvibely-indigo' || fresh.attrs['data-ov-theme-layer'] !== 'custom' || !fresh.styleVars['--ov-bg']) throw new Error('fresh install must apply the Indigo palette');
+}
+for (const saved of [{theme:'dark'}, {'openvibely.colorTheme':'openvibely-dark'}]) {
+  const existing = run(saved, false);
+  if (existing.attrs['data-color-theme'] !== 'openvibely-dark' || existing.attrs['data-ov-theme-layer'] !== 'native') throw new Error('saved Classic theme changed');
+}
 let selected = run({}, false);
+selected.api.applySystemMode('dark');
+if (selected.attrs['data-color-theme'] !== 'openvibely-indigo') throw new Error('system dark must use Indigo');
+selected.api.applySystemMode('light');
+if (selected.attrs['data-color-theme'] !== 'openvibely-light') throw new Error('system light changed');
 selected.api.apply('vscode-default-high-contrast');
 if (selected.attrs['data-theme'] !== 'dark') throw new Error('high-contrast dark did not retain dark mode');
 if (selected.attrs['data-color-theme-kind'] !== 'high-contrast-dark') throw new Error('high-contrast dark kind was lost');

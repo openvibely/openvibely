@@ -761,15 +761,21 @@ func (h *Handler) PluginChatSend(c echo.Context) error {
 		var queued *pageChatQueued
 		if errors.As(err, &queued) {
 			q := queued.Input
-			return render(c, http.StatusOK, components.ChatQueuedInputRowOOBForTask(q.ID, q.Content, pluginQueuedSteerURL(r.Instance.ID, r.Instance.ProjectID, q), q.AttachmentSessionID != "", q.TaskID, q.AuthorName))
+			if acknowledgeLiveQueue(c, q.TaskID, h.broadcaster != nil) {
+				return c.NoContent(http.StatusNoContent)
+			}
+			return render(c, http.StatusOK, components.ChatQueuedInputRowOOBForTask(q.ID, q.Content, pluginQueuedSteerURL(r.Instance.ID, r.Instance.ProjectID, q), q.AttachmentSessionID != "", q.TaskID, q.RunExecutionID, q.AuthorName))
 		}
 		if pluginChatStatus(err) == http.StatusConflict {
 			return echo.NewHTTPError(http.StatusConflict, err.Error())
 		}
 		return err
 	}
+	if c.Get("liveUI") == true {
+		return acknowledgeStartedMessage(c)
+	}
 	return render(c, http.StatusOK, templ.Join(
-		components.TaskThreadFollowupResponse(message, exec.ID, attachments, r.Instance.ProjectID, *exec),
+		components.TaskThreadFollowupResponse(exec.PromptSent, exec.ID, attachments, r.Instance.ProjectID, *exec),
 		components.ChatComposerActionButtonOOB(components.PageChatFormID+"-primary-action", pluginAPI(r.Instance.ID, r.Instance.ProjectID, "/chat/stop"), true, exec.ID),
 	))
 }

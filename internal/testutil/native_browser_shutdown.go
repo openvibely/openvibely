@@ -70,7 +70,7 @@ func stopNativeBrowser(cmd *exec.Cmd, done <-chan error, timeout time.Duration) 
 // remain alive. Preserve the exit error, but clean up its owned group first.
 func nativeBrowserExitResult(cmd *exec.Cmd, err error) error {
 	if err == nil {
-		return nil
+		return waitForNativeBrowserChildren(cmd)
 	}
 	return errors.Join(err, cleanupNativeBrowserAfterExit(cmd))
 }

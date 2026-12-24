@@ -31,6 +31,7 @@ type AutomationSaveTask struct {
 	Title             string
 	Prompt            string
 	Goal              string
+	ClearGoalMatch    string
 	Category          models.TaskCategory
 	Priority          int
 	AgentID           *string
@@ -53,4 +54,5 @@ type AutomationSaveSchedule struct {
 	Enabled             bool
 	ClearContextOnStart bool
 	PreserveTiming      bool
+	PreserveContext     bool
 }

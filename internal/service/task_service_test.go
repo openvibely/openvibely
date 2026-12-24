@@ -1542,7 +1542,9 @@ func TestTaskService_Delete_TerminalizesRetainedSwarmChildren(t *testing.T) {
 		workerSvc.cancelMu.Unlock()
 	}
 
-	require.NoError(t, svc.Delete(ctx, parent.ID))
+	deleted, deleteErr := svc.DeleteWithResult(ctx, parent.ID)
+	require.NoError(t, deleteErr)
+	require.True(t, deleted)
 
 	deletedParent, err := taskRepo.GetByID(ctx, parent.ID)
 	require.NoError(t, err)
@@ -1573,8 +1575,9 @@ func TestTaskService_Delete_PreservesAttachmentsWhenDurableDeleteFails(t *testin
 	err := env.Fixtures.FailTaskDeletion(ctx, task.ID, "injected delete failure")
 	require.NoError(t, err)
 
-	err = svc.Delete(ctx, task.ID)
+	deleted, err := svc.DeleteWithResult(ctx, task.ID)
 	require.ErrorContains(t, err, "injected delete failure")
+	require.False(t, deleted)
 	require.FileExists(t, path)
 	stored, err := taskRepo.GetByID(ctx, task.ID)
 	require.NoError(t, err)
@@ -1606,8 +1609,9 @@ func TestTaskService_Delete_RollsBackPendingSessionRetirementWhenDeleteFails(t *
 	err := env.Fixtures.FailTaskDeletion(ctx, task.ID, "injected pending delete failure")
 	require.NoError(t, err)
 
-	err = svc.Delete(ctx, task.ID)
+	deleted, err := svc.DeleteWithResult(ctx, task.ID)
 	require.ErrorContains(t, err, "injected pending delete failure")
+	require.False(t, deleted)
 	require.DirExists(t, sessionDir)
 	retired, err := threadInputRepo.IsAttachmentSessionRetired(ctx, sessionID)
 	require.NoError(t, err)
@@ -1648,7 +1652,9 @@ func TestTaskService_Delete_PreventsUploadMetadataRaceFromLeakingFile(t *testing
 		time.Sleep(25 * time.Millisecond)
 	})
 
-	require.NoError(t, svc.Delete(ctx, task.ID))
+	deleted, deleteErr := svc.DeleteWithResult(ctx, task.ID)
+	require.NoError(t, deleteErr)
+	require.True(t, deleted)
 	require.Error(t, <-insertResult, "metadata publication after deletion starts must fail")
 	require.NoFileExists(t, latePath)
 }
@@ -1682,7 +1688,9 @@ func TestTaskService_Delete_SerializesPendingPublicationAfterRetirement(t *testi
 	}
 	deleteResult := make(chan error, 1)
 	go func() {
-		deleteResult <- svc.Delete(ctx, task.ID)
+		deleted, err := svc.DeleteWithResult(ctx, task.ID)
+		assert.True(t, deleted)
+		deleteResult <- err
 	}()
 	<-cleanupPaused
 
@@ -1749,7 +1757,9 @@ func TestTaskService_Delete_RejectsPendingSessionOwnerAcquiredAfterCommitBeforeR
 		})
 	}
 
-	require.NoError(t, svc.Delete(ctx, deletedTask.ID))
+	deleted, deleteErr := svc.DeleteWithResult(ctx, deletedTask.ID)
+	require.NoError(t, deleteErr)
+	require.True(t, deleted)
 	require.ErrorContains(t, ownershipErr, "attachment session retired")
 	require.NoDirExists(t, sessionDir)
 	stored, err := taskRepo.GetByID(ctx, lateTask.ID)
@@ -1773,8 +1783,9 @@ func TestTaskService_Delete_RejectsUnsafePendingUploadSessionBeforeCancellation(
 	cancelled := false
 	workerSvc.RegisterCancel(task.ID, func() { cancelled = true })
 
-	err := svc.Delete(ctx, task.ID)
+	deleted, err := svc.DeleteWithResult(ctx, task.ID)
 	require.ErrorContains(t, err, "invalid pending attachment session")
+	require.False(t, deleted)
 	require.False(t, cancelled)
 	stored, getErr := taskRepo.GetByID(ctx, task.ID)
 	require.NoError(t, getErr)
@@ -1795,8 +1806,9 @@ func TestTaskService_Delete_RejectsPendingUploadsWithoutConfiguredRoot(t *testin
 	cancelled := false
 	workerSvc.RegisterCancel(task.ID, func() { cancelled = true })
 
-	err := svc.Delete(ctx, task.ID)
+	deleted, err := svc.DeleteWithResult(ctx, task.ID)
 	require.ErrorContains(t, err, "uploads directory is not configured")
+	require.False(t, deleted)
 	require.False(t, cancelled)
 	stored, getErr := taskRepo.GetByID(ctx, task.ID)
 	require.NoError(t, getErr)
@@ -1830,7 +1842,9 @@ func TestTaskService_Delete_PreservesFilesStillReferencedByAnotherTask(t *testin
 		}))
 	}
 
-	require.NoError(t, svc.Delete(ctx, first.ID))
+	deleted, deleteErr := svc.DeleteWithResult(ctx, first.ID)
+	require.NoError(t, deleteErr)
+	require.True(t, deleted)
 	require.FileExists(t, sharedPath)
 	require.DirExists(t, sharedDir)
 	stored, err := taskRepo.GetByID(ctx, second.ID)
@@ -1869,7 +1883,9 @@ func TestTaskService_Delete_PreservesExecutionLinkedSessionOwnedByAnotherProject
 		Content: "second", AttachmentSessionID: sharedSession,
 	}))
 
-	require.NoError(t, svc.Delete(ctx, first.ID))
+	deleted, deleteErr := svc.DeleteWithResult(ctx, first.ID)
+	require.NoError(t, deleteErr)
+	require.True(t, deleted)
 	require.DirExists(t, sharedDir)
 	stored, err := taskRepo.GetByID(ctx, second.ID)
 	require.NoError(t, err)
@@ -1889,8 +1905,9 @@ func TestTaskService_Delete_SurfacesPostDeleteAttachmentCleanupFailure(t *testin
 	require.NoError(t, os.WriteFile(filepath.Join(nonEmptyDirectory, "child"), []byte("content"), 0o600))
 	require.NoError(t, attachmentRepo.Create(ctx, &models.Attachment{TaskID: task.ID, FileName: "attachment.txt", FilePath: nonEmptyDirectory, MediaType: "text/plain", FileSize: 7}))
 
-	err := svc.Delete(ctx, task.ID)
+	deleted, err := svc.DeleteWithResult(ctx, task.ID)
 	require.ErrorContains(t, err, "task deleted but removing attachment")
+	require.True(t, deleted)
 	stored, getErr := taskRepo.GetByID(ctx, task.ID)
 	require.NoError(t, getErr)
 	require.Nil(t, stored)
@@ -1983,9 +2000,9 @@ func TestTaskService_Delete_DeletesAttachments(t *testing.T) {
 	}
 
 	// Delete the task
-	if err := svc.Delete(ctx, task.ID); err != nil {
-		t.Fatalf("Delete task: %v", err)
-	}
+	deleted, deleteErr := svc.DeleteWithResult(ctx, task.ID)
+	require.NoError(t, deleteErr)
+	require.True(t, deleted)
 	select {
 	case <-cancelled:
 	default:
@@ -4256,6 +4273,147 @@ func TestTaskService_ExecuteTasksByTagsStartsSwarmPlanner(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, submitted)
 	assertPlannerSubmittedForParent(t, taskRepo, workerSvc, parent.ID)
+}
+
+// Regression for #1935: a bulk rerun must not complete on the prior generation.
+func TestTaskService_ExecuteTasksByTagsRerunsCompletedSwarm(t *testing.T) {
+	for _, stages := range []bool{false, true} {
+		t.Run(fmt.Sprintf("review_and_merge=%v", stages), func(t *testing.T) {
+			env := teststores.New(t)
+			ctx := context.Background()
+			ws := newTestWorkerService(t)
+			taskSvc := NewTaskService(env.Tasks, nil, ws)
+			swarm := NewSwarmService(taskSvc, env.Tasks, env.Executions, ws)
+			taskSvc.SetSwarmService(swarm)
+			start := false
+			parent, err := swarm.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Release checks", Prompt: "Check current inputs", Category: models.CategoryBacklog, Tag: "release", MaxWorkers: 1, ReviewerEnabled: stages, MergerEnabled: stages, StartImmediately: &start})
+			require.NoError(t, err)
+			load := func(id string) *models.Task {
+				task, err := env.Tasks.GetByID(ctx, id)
+				require.NoError(t, err)
+				require.NotNil(t, task)
+				return task
+			}
+			child := func(role models.SwarmRole) *models.Task {
+				task, err := env.Tasks.FindSwarmChildByRole(ctx, parent.ID, role)
+				require.NoError(t, err)
+				require.NotNil(t, task)
+				return task
+			}
+			// Consume the fake worker queue as executions are driven explicitly below.
+			take := func(id string) {
+				select {
+				case task := <-ws.Submitted():
+					require.Equal(t, id, task.ID)
+				case <-time.After(time.Second):
+					t.Fatal("expected fresh submission")
+				}
+				ws.mu.Lock()
+				delete(ws.pending, id)
+				for i, task := range ws.queue {
+					if task.ID == id {
+						ws.queue = append(ws.queue[:i], ws.queue[i+1:]...)
+						break
+					}
+				}
+				ws.mu.Unlock()
+			}
+			noSubmission := func() {
+				select {
+				case task := <-ws.Submitted():
+					t.Fatalf("unexpected submission: %s", task.ID)
+				default:
+				}
+			}
+			completedAt := time.Now().Add(-time.Hour)
+			finish := func(id, output string) {
+				task := load(id)
+				execution := &models.Execution{TaskID: id, Status: models.ExecRunning, PromptSent: task.Prompt}
+				require.NoError(t, env.Executions.Create(ctx, execution))
+				require.NoError(t, env.Executions.Complete(ctx, execution.ID, models.ExecCompleted, output, "", 0, 1))
+				// Keep simulated runs ordered even with second-resolution timestamps.
+				completedAt = completedAt.Add(time.Second)
+				require.NoError(t, env.Fixtures.SetExecutionCompletedAt(ctx, execution.ID, completedAt))
+				require.NoError(t, env.Tasks.UpdateStatus(ctx, id, models.StatusCompleted))
+				require.NoError(t, swarm.OnChildCompleted(ctx, id))
+			}
+			plan := func(id string) string {
+				return fmt.Sprintf(`{"workers":[{"task_id":%q,"title":"Release worker","prompt":"Check current inputs","worker_kind":"backend","ownership":["internal/service"],"isolation":"worktree","required":true}],"reviewer_prompt":"Review fresh checks","merger_prompt":"Integrate fresh checks"}`, id)
+			}
+			_, submitted, err := taskSvc.ExecuteTasksByTags(ctx, []models.TaskTag{"release"}, "default", 1, false)
+			require.NoError(t, err)
+			require.Equal(t, 1, submitted)
+			planner := child(models.SwarmRolePlanner)
+			take(planner.ID)
+			noSubmission()
+			finish(planner.ID, plan(""))
+			worker := child(models.SwarmRoleWorker)
+			require.Empty(t, worker.Tag)
+			take(worker.ID)
+			finish(worker.ID, "original checks")
+			if stages {
+				reviewer := child(models.SwarmRoleReviewer)
+				take(reviewer.ID)
+				finish(reviewer.ID, "original review")
+				merger := child(models.SwarmRoleMerger)
+				take(merger.ID)
+				finish(merger.ID, "original integration")
+			}
+			require.Equal(t, models.StatusCompleted, load(parent.ID).Status)
+			oldConfig, err := models.ParseSwarmConfig(load(parent.ID).SwarmConfig)
+			require.NoError(t, err)
+			before := load(parent.ID)
+			tasks, submitted, err := taskSvc.ExecuteTasksByTags(ctx, []models.TaskTag{"release"}, "default", 1, false)
+			require.NoError(t, err)
+			require.Empty(t, tasks)
+			require.Zero(t, submitted)
+			require.Equal(t, before, load(parent.ID))
+			noSubmission()
+
+			_, submitted, err = taskSvc.ExecuteTasksByTags(ctx, []models.TaskTag{"release"}, "default", 1, true)
+			require.NoError(t, err)
+			require.Equal(t, 1, submitted)
+			take(planner.ID)
+			cfg, err := models.ParseSwarmConfig(load(parent.ID).SwarmConfig)
+			require.NoError(t, err)
+			require.Equal(t, oldConfig.Generation+1, cfg.Generation)
+			require.Less(t, cfg.ReviewedGeneration, cfg.Generation)
+			require.Less(t, cfg.MergedGeneration, cfg.Generation)
+			require.NotEqual(t, models.StatusCompleted, load(parent.ID).Status)
+			finish(planner.ID, plan(worker.ID))
+			take(worker.ID)
+			workerCfg, err := models.ParseSwarmConfig(load(worker.ID).SwarmConfig)
+			require.NoError(t, err)
+			require.Equal(t, cfg.Generation, workerCfg.RerunGeneration)
+			require.Less(t, workerCfg.CompletedGeneration, cfg.Generation)
+			require.Equal(t, models.StatusPending, load(worker.ID).Status)
+			require.NotEqual(t, models.StatusCompleted, load(parent.ID).Status)
+			// The same applied plan callback must never enqueue the worker again.
+			require.NoError(t, swarm.OnChildCompleted(ctx, planner.ID))
+			noSubmission()
+			finish(worker.ID, "fresh checks")
+			if stages {
+				require.NotEqual(t, models.StatusCompleted, load(parent.ID).Status)
+				reviewer := child(models.SwarmRoleReviewer)
+				take(reviewer.ID)
+				noSubmission() // The previous review must not start the merger.
+				finish(reviewer.ID, "fresh review")
+				require.NotEqual(t, models.StatusCompleted, load(parent.ID).Status)
+				merger := child(models.SwarmRoleMerger)
+				take(merger.ID)
+				finish(merger.ID, "fresh integration")
+			}
+			require.Equal(t, models.StatusCompleted, load(parent.ID).Status)
+			workerExecutions, err := env.Executions.ListByTask(ctx, worker.ID)
+			require.NoError(t, err)
+			require.Len(t, workerExecutions, 2, "rerun must execute the existing worker again")
+			workerCfg, err = models.ParseSwarmConfig(load(worker.ID).SwarmConfig)
+			require.NoError(t, err)
+			require.Equal(t, cfg.Generation, workerCfg.CompletedGeneration)
+			require.NoError(t, swarm.OnChildCompleted(ctx, planner.ID))
+			noSubmission()
+		})
+	}
 }
 
 func TestTaskService_UpdateStatusPendingStartsSwarmPlanner(t *testing.T) {

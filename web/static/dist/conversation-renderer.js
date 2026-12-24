@@ -77,22 +77,15 @@
 				// Split source text without normalizing LF, CRLF, or bare CR endings.
 				window.markdownLineRanges = function(text) {
 					var lines = [];
-					for (var start = 0; start <= text.length;) {
-						var lfEnd = text.indexOf('\n', start);
-						var crEnd = text.indexOf('\r', start);
-						var end;
-						if (lfEnd === -1) end = crEnd === -1 ? text.length : crEnd;
-						else if (crEnd === -1) end = lfEnd;
-						else end = Math.min(lfEnd, crEnd);
-						var next = end;
-						if (end < text.length) {
-							next = end + 1;
-							if (text.charAt(end) === '\r' && text.charAt(next) === '\n') next++;
-						}
-						lines.push({ start: start, end: end, next: next });
-						if (end === text.length) break;
-						start = next;
+					// Search both endings together so a missing CR or LF never rescans the suffix.
+					var breaks = /\r\n|[\r\n]/g;
+					var start = 0, match;
+					while ((match = breaks.exec(text)) !== null) {
+						lines.push({ start: start, end: match.index, next: breaks.lastIndex });
+						start = breaks.lastIndex;
 					}
+					// A final empty line is significant, including for empty input.
+					lines.push({ start: start, end: text.length, next: text.length });
 					return lines;
 				};
 				// Shared Markdown code-range parser used by transcript processing and
@@ -247,6 +240,31 @@
 					}
 					return ranges;
 				};
+				// Keep one idle worker per parser between streaming updates. Busy workers
+				// stay exclusive to their render so cancellation cannot affect another pane.
+				function rendererWorkerSlot() {
+					var idle = null, timer;
+					return {
+						take: function(url) {
+							if (!idle) return new Worker(url);
+							clearTimeout(timer);
+							var worker = idle;
+							idle = null;
+							return worker;
+						},
+						release: function(worker) {
+							worker.onmessage = worker.onerror = null;
+							if (idle) { worker.terminate(); return; }
+							idle = worker;
+							timer = setTimeout(function() {
+								idle.terminate();
+								idle = null;
+							}, 2000);
+						}
+					};
+				}
+				var codeRangeWorkers = rendererWorkerSlot();
+				var markdownWorkers = rendererWorkerSlot();
 				window.codeRangesAsync = function(text, owner, transcript) {
 					if (!text || text.length < 64 * 1024) {
 						return Promise.resolve(window.codeRanges(text || '', transcript));
@@ -265,12 +283,13 @@
 							window._codeRangeWorkerURL = window.URL.createObjectURL(new Blob([workerSource], { type: 'text/javascript' }));
 						}
 						return new Promise(function(resolve) {
-							var worker = new Worker(window._codeRangeWorkerURL);
+							var worker = codeRangeWorkers.take(window._codeRangeWorkerURL);
 							var state = { worker: worker, resolve: resolve, finished: false, finish: null };
 							function finish(ranges) {
 								if (state.finished) return;
 								state.finished = true;
-								worker.terminate();
+								if (ranges) codeRangeWorkers.release(worker);
+								else worker.terminate();
 								if (owner && owner._codeRangeWorkerState === state) owner._codeRangeWorkerState = null;
 								resolve(ranges);
 							}
@@ -298,9 +317,6 @@
 						else return true;
 					}
 					return false;
-				};
-				window.isInsideCode = function(text, start, end) {
-					return window.isInsideCodeRanges(window.codeRanges(text), start, end);
 				};
 				// Compatibility path for parsers without renderer extensions. Code ranges
 				// remain byte-for-byte intact; the shipped Marked uses HTML token escaping.
@@ -412,10 +428,38 @@
 					if (!html || typeof document === 'undefined' || !document.createElement) return Promise.resolve(null);
 					var template = document.createElement('template');
 					if (!template.content || !document.createTreeWalker) return Promise.resolve(window.sanitizeChatHTMLFragment(html));
-					// Split Marked's top-level blocks before parsing. If one block is itself
-					// enormous, return null so the caller can use the safe text fallback.
+					// Parse bounded chunks in inert templates. Oversized blocks fall back to
+					// text unless we can split them at complete list item boundaries.
 					var chunks = [];
-					var chunkStart = 0;
+					var chunkStart = 0, blockStart = 0;
+					var target = 32 * 1024;
+					function addChunk(start, end, parent) {
+						if (end - start > 128 * 1024) return false;
+						if (end > start) chunks.push({html: html.slice(start, end), parent: parent});
+						return true;
+					}
+					function splitList(start, end) {
+						// Only accept Marked's flat text lists. Nested markup, malformed
+						// boundaries and individual oversized items keep the safe fallback.
+						var opening = /^<(ul|ol)(?: start="(\d+)")?>\n/.exec(html.slice(start, end));
+						if (!opening) return false;
+						var closing = '</' + opening[1] + '>';
+						if (!html.endsWith(closing, end)) return false;
+						end -= closing.length;
+						var list = template.content.ownerDocument.createElement(opening[1]);
+						if (opening[2]) list.setAttribute('start', opening[2]);
+						start += opening[0].length - 1; // Keep the leading newline inside the list.
+						var item = /<li>[^<]*<\/li>\n/y;
+						item.lastIndex = start + 1;
+						while (item.lastIndex < end) {
+							if (!item.test(html)) return false;
+							if (item.lastIndex - start >= target) {
+								if (!addChunk(start, item.lastIndex, list)) return false;
+								start = item.lastIndex;
+							}
+						}
+						return item.lastIndex === end && addChunk(start, end, list);
+					}
 					var tagPattern = /<\/?([a-zA-Z][\w:-]*)(?:\s[^<>]*?)?\s*\/?>/g;
 					var voidTags = { AREA:1, BASE:1, BR:1, COL:1, EMBED:1, HR:1, IMG:1, INPUT:1, LINK:1, META:1, PARAM:1, SOURCE:1, TRACK:1, WBR:1 };
 					var depth = 0;
@@ -423,19 +467,28 @@
 					while ((tagMatch = tagPattern.exec(html)) !== null) {
 						var wholeTag = tagMatch[0];
 						var tagName = tagMatch[1].toUpperCase();
+						if (!depth) blockStart = tagMatch.index;
 						if (wholeTag.charAt(1) === '/') depth = Math.max(0, depth - 1);
 						else if (!voidTags[tagName] && wholeTag.substring(wholeTag.length - 2) !== '/>') depth++;
-						if (depth === 0 && tagPattern.lastIndex - chunkStart >= 32 * 1024) {
-							if (tagPattern.lastIndex - chunkStart > 128 * 1024) return Promise.resolve(null);
-							chunks.push(html.substring(chunkStart, tagPattern.lastIndex));
-							chunkStart = tagPattern.lastIndex;
+						if (depth === 0 && tagPattern.lastIndex - chunkStart >= target) {
+							var end = tagPattern.lastIndex;
+							if (!addChunk(chunkStart, end)) {
+								if (!addChunk(chunkStart, blockStart) || !splitList(blockStart, end)) return Promise.resolve(null);
+							}
+							chunkStart = end;
 						}
 					}
-					if (html.length - chunkStart > 128 * 1024) return Promise.resolve(null);
-					if (chunkStart < html.length) chunks.push(html.substring(chunkStart));
-					if (chunks.length === 0) chunks.push(html);
+					if (!addChunk(chunkStart, html.length)) return Promise.resolve(null);
 					var walker = null;
-					return new Promise(function(resolve) {
+					return new Promise(function(resolve, reject) {
+						// Yield between batches without the minimum delay for nested timers.
+						function schedule(batch) {
+							if (window.scheduler && typeof window.scheduler.postTask === 'function') {
+								window.scheduler.postTask(batch).catch(reject);
+							} else {
+								setTimeout(batch, 0);
+							}
+						}
 						var elements = [];
 						function collectBatch() {
 							if (cancelled && cancelled()) { resolve(null); return; }
@@ -446,11 +499,11 @@
 								elements.push(element);
 								processed++;
 								if (processed >= 256 || ((window.performance && performance.now ? performance.now() : Date.now()) - startedAt) >= 8) {
-									setTimeout(collectBatch, 0);
+									schedule(collectBatch);
 									return;
 								}
 							}
-							setTimeout(sanitizeBatch, 0);
+							schedule(sanitizeBatch);
 						}
 						var elementIndex = 0;
 						function sanitizeBatch() {
@@ -460,13 +513,13 @@
 							while (elementIndex < elements.length) {
 								var element = elements[elementIndex++];
 								processed++;
-								if (/^(?:SCRIPT|STYLE|IFRAME|OBJECT|EMBED|LINK|META|BASE|FORM|SVG|MATH)$/.test(element.tagName || '')) {
+								if (/^(?:SCRIPT|STYLE|IFRAME|OBJECT|EMBED|LINK|META|BASE|FORM|SVG|MATH)$/i.test(element.tagName || '')) {
 									element.remove();
 								} else {
 									window.sanitizeChatHTMLElement(element);
 								}
 								if (processed >= 256 || ((window.performance && performance.now ? performance.now() : Date.now()) - startedAt) >= 8) {
-									setTimeout(sanitizeBatch, 0);
+									schedule(sanitizeBatch);
 									return;
 								}
 							}
@@ -476,13 +529,15 @@
 						function parseBatch() {
 							if (cancelled && cancelled()) { resolve(null); return; }
 							var chunkTemplate = document.createElement('template');
-							chunkTemplate.innerHTML = chunks[parseIndex++];
-							template.content.appendChild(chunkTemplate.content);
-							if (parseIndex < chunks.length) { setTimeout(parseBatch, 0); return; }
+							var chunk = chunks[parseIndex++];
+							chunkTemplate.innerHTML = chunk.html;
+							if (chunk.parent && !chunk.parent.parentNode) template.content.appendChild(chunk.parent);
+							(chunk.parent || template.content).appendChild(chunkTemplate.content);
+							if (parseIndex < chunks.length) { schedule(parseBatch); return; }
 							walker = document.createTreeWalker(template.content, NodeFilter.SHOW_ELEMENT, null);
-							setTimeout(collectBatch, 0);
+							schedule(collectBatch);
 						}
-						setTimeout(parseBatch, 0);
+						schedule(parseBatch);
 					});
 				};
 				window.renderChatMarkdownLargeFallback = function(text) {
@@ -546,23 +601,24 @@
 							window._markdownWorkerURL = window.URL.createObjectURL(new Blob([workerSource], { type: 'text/javascript' }));
 						}
 						return new Promise(function(resolve) {
-							var worker = new Worker(window._markdownWorkerURL);
+							var worker = markdownWorkers.take(window._markdownWorkerURL);
 							var state = { worker: worker, resolve: resolve, cancelled: false, fallbackTimer: null, finished: false };
 							if (owner) owner._markdownWorkerState = state;
-							function finish(html) {
-								if (state.finished) return;
+							function finish(html, reusable) {
+								if (state.finished || state.cancelled) return;
 								state.finished = true;
 								if (state.fallbackTimer) clearTimeout(state.fallbackTimer);
-								worker.terminate();
+								if (reusable) markdownWorkers.release(worker);
+								else worker.terminate();
 								if (owner && owner._markdownWorkerState === state) owner._markdownWorkerState = null;
 								resolve(html);
 							}
 							worker.onmessage = function(event) {
-								worker.terminate();
+								if (state.finished || state.cancelled) return;
 								if (state.fallbackTimer) { clearTimeout(state.fallbackTimer); state.fallbackTimer = null; }
 								if (!event.data || event.data.error) { finish(window.renderChatMarkdownLargeFallback(text)); return; }
 								window.sanitizeChatHTMLFragmentAsync(event.data.html, function() { return state.cancelled; }).then(function(fragment) {
-									finish(fragment === null ? (state.cancelled ? null : window.renderChatMarkdownLargeFallback(text)) : fragment);
+									finish(fragment === null ? (state.cancelled ? null : window.renderChatMarkdownLargeFallback(text)) : fragment, fragment !== null);
 								}, function() { finish(window.renderChatMarkdownLargeFallback(text)); });
 							};
 							worker.onerror = function() { finish(window.renderChatMarkdownLargeFallback(text)); };

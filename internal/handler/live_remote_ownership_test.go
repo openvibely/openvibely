@@ -44,6 +44,10 @@ func TestLiveHubExportsOnlyOwnedEventsWhileBrowserReceivesRemoteEvents(t *testin
 	tc.handler.broadcaster.Publish(events.TaskEvent{Type: events.TaskStatusChanged, ProjectID: importedProject, TaskID: "imported", RemoteUserID: "owner", Status: "completed"})
 	tc.handler.broadcaster.Publish(events.TaskEvent{Type: events.TaskStatusChanged, ProjectID: "default", TaskID: "local", Status: "completed"})
 	tc.handler.chatBroadcaster.Publish(events.ChatEvent{Type: events.ChatResponseDone, ProjectID: models.AllProjectsID, ExecID: "imported", RemoteUserID: "owner"})
+	// The hub imports project questions, but ordinary project chat and questions
+	// already imported from another server must not be forwarded.
+	tc.handler.chatBroadcaster.Publish(events.ChatEvent{Type: events.ChatResponseDone, ProjectID: "default", ExecID: "project-chat"})
+	tc.handler.chatBroadcaster.Publish(events.ChatEvent{Type: events.ChatUserInputRequested, ProjectID: importedProject, ExecID: "imported-question", RemoteUserID: "owner"})
 	tc.handler.chatBroadcaster.Publish(events.ChatEvent{Type: events.ChatResponseDone, ProjectID: models.AllProjectsID, ExecID: "local"})
 
 	seen := map[string]int{}
