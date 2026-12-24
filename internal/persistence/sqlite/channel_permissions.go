@@ -64,40 +64,47 @@ func canChannelAct(ctx context.Context, q sqlExecutor, project, user string, man
 	return err == nil && (role == "owner" || role == "maintainer" || !manage && role == "editor")
 }
 
-func policyAccounts(ctx context.Context, q sqlExecutor, project, provider string) ([]channel.AccountPolicy, error) {
+func policyAccounts(ctx context.Context, q sqlExecutor, project, provider string) ([]channel.AccountPolicy, map[string]bool, error) {
 	rows, err := q.QueryContext(ctx, `SELECT c.id,c.display_name,c.enabled,c.revision,a.revision,c.owner_kind,c.owner_id FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id WHERE a.project_id=? AND a.provider=? AND a.active=1 AND c.legacy=0 ORDER BY c.id`, project, provider)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 	var accounts []channel.AccountPolicy
-	owners := map[[2]string]bool{}
+	owners := map[[2]string][]string{}
 	for rows.Next() {
 		var a channel.AccountPolicy
 		var owner [2]string
 		if err := rows.Scan(&a.ID, &a.Name, &a.Enabled, &a.Revision, &a.Assignment, &owner[0], &owner[1]); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		accounts = append(accounts, a)
-		owners[owner] = true
+		owners[owner] = append(owners[owner], a.ID)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	// A default can affect every installation. Never silently omit one.
-	for owner := range owners {
-		if err := authorizeChannelOwner(ctx, q, owner[0], owner[1], project); err != nil {
-			return nil, err
+	denied := map[string]bool{}
+	for owner, ids := range owners {
+		if err := authorizeChannelOwner(ctx, q, owner[0], owner[1], project); err == persistence.ErrProjectDenied {
+			for _, id := range ids {
+				denied[id] = true
+			}
+		} else if err != nil {
+			return nil, nil, err
 		}
 	}
 	if len(accounts) == 0 {
-		return nil, channel.ErrUnavailable
+		return nil, nil, channel.ErrUnavailable
 	}
-	return accounts, nil
+	if len(denied) == len(accounts) {
+		return nil, nil, persistence.ErrProjectDenied
+	}
+	return accounts, denied, nil
 }
-func policyVersion(project string, s channel.Snapshot, bindings string) string {
+func policyVersion(project string, s channel.Snapshot, all []channel.AccountPolicy, bindings string) string {
 	dependencies := []any{project, s.Provider, s.Revision, bindings}
-	for _, a := range s.Accounts {
+	for _, a := range all {
 		dependencies = append(dependencies, a.ID, a.Revision, a.Assignment)
 	}
 	b, _ := json.Marshal(dependencies)
@@ -164,7 +171,7 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 				return channel.ErrInvalidPolicy
 			}
 			seen[provider] = true
-			accounts, err := policyAccounts(ctx, q, project, provider)
+			all, denied, err := policyAccounts(ctx, q, project, provider)
 			if err != nil {
 				return err
 			}
@@ -172,7 +179,14 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 			if err != nil {
 				return err
 			}
-			snap := channel.Snapshot{Provider: provider, Accounts: accounts, Revision: rev, Fields: channel.Fields(provider), Changed: []string{}}
+			// Keep every assignment in the version, but expose only editable rows.
+			var accounts []channel.AccountPolicy
+			for _, a := range all {
+				if !denied[a.ID] {
+					accounts = append(accounts, a)
+				}
+			}
+			snap := channel.Snapshot{Provider: provider, CanEditDefaults: len(denied) == 0, Accounts: accounts, Revision: rev, Fields: channel.Fields(provider), Changed: []string{}}
 			// ID-only edits resolve Run as at save time. Fence changes to the
 			// verified mappings even when the connection revision is unchanged.
 			var bindings string
@@ -184,7 +198,7 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 			if err != nil {
 				return err
 			}
-			snap.Version = policyVersion(project, snap, bindings)
+			snap.Version = policyVersion(project, snap, all, bindings)
 			if (save || len(change.Edits) > 0) && change.Version != snap.Version {
 				return fmt.Errorf("%w: %s", channel.ErrConflict, provider)
 			}
@@ -193,6 +207,11 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 				before[id] = maps.Clone(rules)
 			}
 			for _, e := range change.Edits {
+				for _, id := range e.IDs {
+					if denied[id] || (id == "" && !snap.CanEditDefaults) {
+						return persistence.ErrProjectDenied
+					}
+				}
 				if err := applyEdit(ctx, q, project, snap, d, e); err != nil {
 					return err
 				}
@@ -223,7 +242,7 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 			snap.Index()
 			if save && len(audit) > 0 {
 				snap.Revision++
-				snap.Version = policyVersion(project, snap, bindings)
+				snap.Version = policyVersion(project, snap, all, bindings)
 				raw, _ := json.Marshal(d)
 				delta, _ := json.Marshal(audit)
 				if _, err := q.ExecContext(ctx, `INSERT INTO channel_permissions VALUES(?,?,?,?) ON CONFLICT(project_id,provider) DO UPDATE SET revision=excluded.revision,rules=excluded.rules`, project, provider, rev+1, string(raw)); err != nil {
