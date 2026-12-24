@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 
 	"github.com/openvibely/openvibely/internal/events"
@@ -107,6 +108,32 @@ func checkSwarmDependencies(ctx context.Context, tx sqlExecutor, parentID string
 		return persistence.ErrSwarmNotReady
 	}
 	return nil
+}
+
+// Direct messages bypass pool dispatch. Check dependencies before admitting
+// the execution, using the generation HandleChildFollowup will assign.
+func checkDirectSwarmFollowup(ctx context.Context, tx sqlExecutor, taskID string) error {
+	var parentID, raw string
+	var role models.SwarmRole
+	err := tx.QueryRowContext(ctx, `SELECT p.id, p.swarm_config, c.swarm_role
+		FROM tasks c JOIN tasks p ON p.id = c.parent_task_id
+		WHERE c.id = ? AND c.swarm_role IN ('reviewer','merger','integrator')`, taskID).Scan(&parentID, &raw, &role)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if role == models.SwarmRoleReviewer {
+		if err := checkReviewerMerger(ctx, tx, taskID); err != nil {
+			return err
+		}
+	}
+	cfg, err := models.ParseSwarmConfig(raw)
+	if err != nil || cfg.Generation == 0 {
+		return err
+	}
+	return checkSwarmDependencies(ctx, tx, parentID, cfg, role)
 }
 
 // The pool may wait for capacity after scheduling. Recheck in the transaction

@@ -541,7 +541,7 @@ func (r *ExecutionRepo) CreateDirectTaskFollowupOrQueue(ctx context.Context, e *
 			input.InputStatus = models.ThreadInputPending
 			return threadRepo.createQueuedWithExecutor(ctx, dbexec, input)
 		}
-		if err := checkReviewerMerger(ctx, dbexec, e.TaskID); err != nil {
+		if err := checkDirectSwarmFollowup(ctx, dbexec, e.TaskID); err != nil {
 			return err
 		}
 		if _, err := dbexec.ExecContext(ctx, `UPDATE tasks
