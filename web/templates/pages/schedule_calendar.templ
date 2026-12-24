@@ -59,6 +59,34 @@ func scheduleCardRunCount(occurrence TaskOccurrence, window models.ScheduleSkip)
  return count
 }
 
+// Skip coverage can only change at a skip boundary. Check the first actual
+// run after each change, including moved runs that fall between regular slots.
+func scheduleCardSkipStatus(occurrence TaskOccurrence, window models.ScheduleSkip, states []models.ScheduleCalendarState) string {
+ if len(states) == 0 { return "none" }
+ var active, skipped bool
+ for at := occurrence.OccurrenceTime.Unix(); at < window.EndAt; {
+  boundary := window.EndAt
+  var excluded, restored bool
+  for _, skip := range states[0].Skips {
+   if skip.ScheduleID != "" && skip.ScheduleID != window.ScheduleID { continue }
+   if skip.StartAt > at {
+    if skip.StartAt < boundary { boundary = skip.StartAt }
+   } else if skip.EndAt > at {
+    if skip.EndAt < boundary { boundary = skip.EndAt }
+    if !skip.Restored { excluded = true } else if skip.ScheduleID == window.ScheduleID { restored = true }
+   }
+  }
+  if excluded && !restored { skipped = true } else { active = true }
+  if active && skipped { return "partial" }
+  if boundary == window.EndAt { break }
+  next := occurrence.Task.Schedule.ComputeNextRun(time.Unix(boundary, -1))
+  if next == nil { break }
+  at = next.Unix()
+ }
+ if skipped { return "full" }
+ return "none"
+}
+
 func scheduleOccurrenceStep(occurrence TaskOccurrence) int64 {
  if occurrence.Task.Schedule == nil { return 0 }
  s := occurrence.Task.Schedule
@@ -152,20 +180,6 @@ templ ScheduleCalendarScript() {
    return selectedCards().map(interval);
   }
   function intersects(a, b) { return a.start_at < b.end_at && b.start_at < a.end_at; }
-  function skipStatus(card) {
-   var run = interval(card);
-   var relevant = skips.filter(function(skip) { return (!skip.schedule_id || skip.schedule_id === run.schedule_id) && intersects(skip, run); });
-   if (!relevant.length) return 'none';
-   var first = Number(card.dataset.occurrenceFirst), step = Number(card.dataset.occurrenceStep);
-   var excluded = 0, total = 0;
-   for (var at = first; at < run.end_at; at += step) {
-    total++;
-    var restored = relevant.some(function(skip) { return skip.restored && skip.schedule_id === run.schedule_id && skip.start_at <= at && skip.end_at > at; });
-    if (!restored && relevant.some(function(skip) { return !skip.restored && skip.start_at <= at && skip.end_at > at; })) excluded++;
-    if (!(step > 0)) break;
-   }
-   return excluded === 0 ? 'none' : excluded === total ? 'full' : 'partial';
-  }
   function projectPaused(card) {
    var started = (state.project_pauses || {})[card.dataset.scheduleId];
    return state.paused || (started !== undefined && Number(card.dataset.occurrenceEnd) > started);
@@ -173,11 +187,10 @@ templ ScheduleCalendarScript() {
   var selectionModifier = /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? 'Command' : 'Ctrl';
   cards().forEach(function(card) {
    var paused = projectPaused(card) || card.dataset.scheduleEnabled === 'false';
-   var status = skipStatus(card);
+   var status = card.dataset.skipStatus;
    var excluded = status === 'full';
    card.dataset.calendarMuted = String(paused || excluded);
    card.dataset.skipped = String(excluded);
-   card.dataset.skipStatus = status;
    if (paused || status !== 'none') {
     var label = paused ? 'Paused' : excluded ? 'Skipped' : 'Partially skipped';
     card.lastElementChild.textContent = label + (card.dataset.runCount ? ' · ' + card.dataset.runCount + ' runs' : '');
