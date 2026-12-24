@@ -95,8 +95,8 @@ func policyAccounts(ctx context.Context, q sqlExecutor, project, provider string
 	}
 	return accounts, nil
 }
-func policyVersion(project string, s channel.Snapshot) string {
-	dependencies := []any{project, s.Provider, s.Revision}
+func policyVersion(project string, s channel.Snapshot, bindings string) string {
+	dependencies := []any{project, s.Provider, s.Revision, bindings}
 	for _, a := range s.Accounts {
 		dependencies = append(dependencies, a.ID, a.Revision, a.Assignment)
 	}
@@ -173,7 +173,18 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 				return err
 			}
 			snap := channel.Snapshot{Provider: provider, Accounts: accounts, Revision: rev, Fields: channel.Fields(provider), Changed: []string{}}
-			snap.Version = policyVersion(project, snap)
+			// ID-only edits resolve Run as at save time. Fence changes to the
+			// verified mappings even when the connection revision is unchanged.
+			var bindings string
+			err = q.QueryRowContext(ctx, `SELECT json_group_array(json_array(v.connection_id,v.native_id,v.run_as) ORDER BY v.connection_id,v.native_id)
+                FROM channel_verified_members v
+                JOIN channel_connections c ON c.id=v.connection_id AND c.revision=v.revision
+                JOIN channel_assignments a USING(project_id,connection_id,grant_revision)
+                WHERE v.project_id=? AND a.provider=? AND a.active=1 AND c.legacy=0 AND v.field='inbound.sender'`, project, provider).Scan(&bindings)
+			if err != nil {
+				return err
+			}
+			snap.Version = policyVersion(project, snap, bindings)
 			if (save || len(change.Edits) > 0) && change.Version != snap.Version {
 				return fmt.Errorf("%w: %s", channel.ErrConflict, provider)
 			}
@@ -212,7 +223,7 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 			snap.Index()
 			if save && len(audit) > 0 {
 				snap.Revision++
-				snap.Version = policyVersion(project, snap)
+				snap.Version = policyVersion(project, snap, bindings)
 				raw, _ := json.Marshal(d)
 				delta, _ := json.Marshal(audit)
 				if _, err := q.ExecContext(ctx, `INSERT INTO channel_permissions VALUES(?,?,?,?) ON CONFLICT(project_id,provider) DO UPDATE SET revision=excluded.revision,rules=excluded.rules`, project, provider, rev+1, string(raw)); err != nil {
