@@ -8,8 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/openvibely/openvibely/internal/machinetype"
-	"github.com/openvibely/openvibely/pkg/knowledgecache"
 	"io"
 	"net"
 	"net/http"
@@ -18,6 +16,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/machinetype"
+	"github.com/openvibely/openvibely/pkg/knowledgecache"
 
 	"github.com/labstack/echo/v4"
 	"github.com/labstack/echo/v4/middleware"
@@ -912,6 +914,8 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	emailSvc := service.NewEmailService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc, llmSvc, workerSvc, emailAuthRepo, emailTaskContextRepo)
 	automationDraftSvc.SetPublicationTargets(channelTargetRepo)
 	channelMessageRouter := service.NewChannelMessageRouter(channelTargetRepo, settingsRepo)
+	channelManager := channel.NewManager(8, stores.ChannelConnections)
+	channelMessageRouter.ConfigureConnections(stores.ChannelConnections, channelManager, nil)
 	channelMessageRouter.SetProjectAuthorization(projectAccessSvc, cfg.AuthMode == auth.AuthModeDisabled)
 	xSettingValues, _ := settingsRepo.GetMany(context.Background(), []string{service.XSettingConsumerKey, service.XSettingConsumerSecret, service.XSettingAccessToken, service.XSettingAccessTokenSecret, service.XSettingPollIntervalSeconds})
 	xCredentials := service.XCredentials{ConsumerKey: xSettingValues[service.XSettingConsumerKey], ConsumerSecret: xSettingValues[service.XSettingConsumerSecret], AccessToken: xSettingValues[service.XSettingAccessToken], AccessTokenSecret: xSettingValues[service.XSettingAccessTokenSecret]}
@@ -1344,6 +1348,10 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 		telegramSvc.SetStartGate(local.Enabled)
 	}
 	local.resumeServices = func() {
+		if err := channelMessageRouter.ReloadConnections(srvCtx); err != nil {
+			applog.Infof("warning: channel runtime reload failed")
+		}
+
 		if err := slackSvc.Start(); err != nil {
 			applog.Infof("warning: failed to start Slack: %v", err)
 		}
@@ -1361,6 +1369,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 		local.resumeServices()
 	}
 	local.stopServices = func() {
+		_ = channelManager.Reload(nil)
 		automationDispatcher.Stop()
 		automationReconciler.Stop()
 		slackSvc.Stop()
@@ -1497,6 +1506,9 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 		if hostedPendingStore != nil {
 			hostedPendingStore.Close()
 		}
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = channelManager.Shutdown(shutdownCtx)
+		shutdownCancel()
 		local.shutdown()
 		workerSvc.Stop()
 		pagePluginMgr.StopAll()

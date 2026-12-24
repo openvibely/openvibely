@@ -38,6 +38,7 @@ type Stores struct {
 	Attachments          AttachmentStore
 	Automations          AutomationStore
 	ChannelTargets       ChannelTargetStore
+	ChannelConnections   ChannelStore
 	ChatAttachments      ChatAttachmentStore
 	ChatInputRequests    ChatInputRequestStore
 	DiscordAuth          DiscordAuthStore

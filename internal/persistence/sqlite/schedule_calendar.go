@@ -488,6 +488,9 @@ func (r *ScheduleRepo) ClaimCalendarOccurrence(ctx context.Context, schedule mod
 			if err := createExecutionWithExecutor(ctx, exec, &execution); err != nil {
 				return err
 			}
+			if err := copyChannelOrigin(ctx, exec, "schedule", schedule.ID, "execution", execution.ID); err != nil {
+				return err
+			}
 			if err := snapshotSlackExecution(ctx, exec, execution.ID); err != nil {
 				return err
 			}
