@@ -911,3 +911,54 @@ func TestScheduleAllProjectsDragKeepsSkipsInOwningProjects(t *testing.T) {
 		drag(selected, eleven, nine)
 	}
 }
+
+func TestScheduleSkippedDragIntoRestoredHour(t *testing.T) {
+	for _, minutes := range []int{90, 20} {
+		interval := time.Duration(minutes) * time.Minute
+		t.Run(interval.String(), func(t *testing.T) {
+			ctx := t.Context()
+			db := testutil.NewTestDB(t)
+			repo := NewScheduleRepo(db)
+			task := createTestTask(t, NewTaskRepo(db, nil))
+			nine := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)
+			now := nine.Add(-time.Hour)
+			s := models.Schedule{TaskID: task.ID, Timezone: "UTC", RunAt: nine, RepeatType: models.RepeatMinutes, RepeatInterval: minutes, Enabled: true}
+			require.NoError(t, repo.Create(ctx, &s))
+			action := func(name, id string, at time.Time) {
+				t.Helper()
+				skip := models.ScheduleSkip{ScheduleID: id, StartAt: at.Unix(), EndAt: at.Add(time.Hour).Unix()}
+				_, err := repo.ApplyCalendarAction(ctx, task.ProjectID, models.ScheduleCalendarAction{Action: name, Skips: []models.ScheduleSkip{skip}}, now)
+				require.NoError(t, err)
+			}
+			action("skip", "", nine)
+			action("restore", s.ID, nine)
+			action("skip", s.ID, nine.Add(time.Hour))
+			if minutes == 90 {
+				skipped, _, err := repo.SuppressedOccurrence(ctx, s.ID, nine.Add(30*time.Minute))
+				require.NoError(t, err)
+				require.True(t, skipped, "only the selected run should be restored")
+			}
+			drag := func(from, to time.Time) {
+				t.Helper()
+				require.NoError(t, repo.UpdateBatchForProject(ctx, task.ProjectID, []string{s.ID}, func(row *models.Schedule) error {
+					return row.MoveOccurrences([]int64{from.Unix()}, func(time.Time) time.Time { return to }, now)
+				}))
+				for at := nine; at.Before(nine.Add(time.Hour)); at = at.Add(interval) {
+					skipped, _, err := repo.SuppressedOccurrence(ctx, s.ID, at)
+					require.NoError(t, err)
+					require.False(t, skipped, "the restored run must stay active")
+				}
+				skipped, _, err := repo.SuppressedOccurrence(ctx, s.ID, to)
+				require.NoError(t, err)
+				require.True(t, skipped, "the moved run must stay skipped")
+			}
+			source := nine.Add(90 * time.Minute)
+			if minutes == 20 {
+				source = nine.Add(time.Hour)
+			}
+			nineThirty := nine.Add(30 * time.Minute)
+			drag(source, nineThirty)
+			drag(nineThirty, source)
+		})
+	}
+}
