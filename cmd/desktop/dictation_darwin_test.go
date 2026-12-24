@@ -9,7 +9,14 @@ import (
 	"time"
 )
 
-// The unbundled harness exercises the real WKWebView round trip without
+// Like ./bin/openvibely-desktop, the Go test executable runs outside an app bundle.
+func TestStandaloneDictationPrivacyDescriptions(t *testing.T) {
+	if !hasDictationUsageDescriptions() {
+		t.Fatal("macOS cannot find microphone and speech recognition usage descriptions in the standalone executable")
+	}
+}
+
+// The deliberately metadata-free harness exercises the real WKWebView round trip without
 // requesting microphone access or changing the user's privacy settings.
 func TestNativeDictationBridge(t *testing.T) {
 	const harness = `
