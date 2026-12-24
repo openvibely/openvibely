@@ -902,7 +902,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				}()
 			}
 			var snapshot any
-			if h.updateCoordinator != nil && h.updateCoordinator.Visible() {
+			if h.updateCoordinator != nil && h.updateCoordinator.Visible() && h.requireServerAdmin(ctx) == nil {
 				snapshot = h.updateCoordinator.Snapshot()
 			}
 			encoded, _ := json.Marshal(snapshot)

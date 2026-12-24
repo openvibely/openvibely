@@ -108,7 +108,7 @@ func TestProjectSettings_EndToEnd(t *testing.T) {
 
 	// Test 1: Get the edit dialog
 	t.Run("GetEditDialog", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/projects/"+project.ID+"/edit", nil)
+		req := httptest.NewRequest(http.MethodGet, "/projects/"+project.ID+"/edit", nil).WithContext(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, IsServerAdmin: true}))
 		rec := httptest.NewRecorder()
 		c := e.NewContext(req, rec)
 		c.SetParamNames("id")
@@ -232,7 +232,7 @@ func TestProjectSettings_EndToEnd(t *testing.T) {
 		form.Set("name", "Updated Project")
 		form.Set("description", "Updated description")
 		form.Set("repo_path", "/tmp/updated")
-		// Don't set default_agent_config_id or max_workers - should clear them
+		form.Set("max_workers", "") // Explicitly clear the worker limit.
 
 		req := httptest.NewRequest(http.MethodPut, "/projects/"+project.ID, strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -444,7 +444,7 @@ func TestNewProjectDialog(t *testing.T) {
 		t.Fatalf("failed to create config2: %v", err)
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/projects/new", nil)
+	req := httptest.NewRequest(http.MethodGet, "/projects/new", nil).WithContext(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, IsServerAdmin: true}))
 	rec := httptest.NewRecorder()
 	c := e.NewContext(req, rec)
 

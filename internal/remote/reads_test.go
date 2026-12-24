@@ -75,7 +75,7 @@ var writeMethods = map[string][]string{
 		"Update",
 	},
 	"Projects": {
-		"Computers", "Create", "DeleteWithCleanupManifest", "ForEachRepoRoot", "Update",
+		"Computers", "Create", "DeleteWithCleanupManifest", "ForEachRepoRoot", "Update", "UpdateSettings", "UpdateWorkerLimit",
 	},
 	"ReviewComments": {
 		"DeleteSubmitted",
