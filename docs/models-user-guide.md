@@ -73,7 +73,8 @@ Anthropic retired Sonnet 4.5 on November 30, 2026. If you have a saved direct An
 
 | Model | Reasoning Efforts | Notes |
 |---|---|---|
-| gpt-6-astra | low / medium / high / xhigh / max | OpenAI's most capable model for complex coding, computer use, and research. 1.05M context, 128k max output. Temperature is unsupported. Availability depends on OpenAI account rollout. |
+| gpt-6.3-astra | low / medium (default) / high / xhigh / max | 272k working context. Supports web search and native compaction. |
+| gpt-6-astra | low / medium / high / xhigh / max | 1.05M context, 128k max output. Temperature is unsupported. Availability depends on OpenAI account rollout. |
 | gpt-6.1-sol | low / medium / high / xhigh / max | Near-Astra performance for complex coding and agentic work at lower cost. OpenVibely uses the standard 272k effective context budget. Temperature is unsupported. Use Responses for tool calling; Chat Completions supports text generation without tools. Availability depends on OpenAI account and client rollout. |
 | gpt-6-sol | none / low / medium / high / xhigh / max | Strong reasoning for coding and agentic workflows. 1.05M context, 128k max output. |
 | gpt-6-luna | none / low / medium / high / xhigh / max | Efficient tier for focused, high-volume work. 1.05M context, 128k max output. |

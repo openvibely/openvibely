@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	templateui "github.com/openvibely/openvibely/web/templates"
 )
 
 func TestBrowserFunctional_ComposerDictationErrors(t *testing.T) {
@@ -15,19 +17,25 @@ func TestBrowserFunctional_ComposerDictationErrors(t *testing.T) {
 	if err := ChatInputForm(ChatInputFormConfig{FormID: "chat-form", InputID: "message-input", PostEndpoint: "/chat/send", TargetID: "chat-messages"}).Render(context.Background(), &form); err != nil {
 		t.Fatal(err)
 	}
-	fixture := `<!doctype html><body data-test-result="pending"><div id="browser-result"></div><div id="chat-messages"></div>
+	var tooltips bytes.Buffer
+	if err := templateui.Tooltips().Render(context.Background(), &tooltips); err != nil {
+		t.Fatal(err)
+	}
+	fixture := `<!doctype html><style>.hidden {display:none}</style><body data-test-result="pending"><div id="browser-result"></div><div id="chat-messages"></div>
 <script>
 let current, failStart = false, errors = [];
 window.alert = () => errors.push('unexpected alert');
 window.showToast = (text, status) => errors.push(status + ': ' + text);
 window.webkitSpeechRecognition = undefined;
+const calls = [];
+if (location.search === '?mac') window.webkit = {messageHandlers: {ovDictation: {postMessage: data => calls.push(data)}}};
 window.SpeechRecognition = location.search ? undefined : class {
  constructor() { current = this; }
  start() { if (failStart) throw new Error('failed'); }
  stop() {}
 };
-</script>` + form.String() + `<script>
-window.addEventListener('load', () => {
+</script><div data-task-pane-slot>` + form.String() + `</div>` + tooltips.String() + `<script>
+window.addEventListener('load', async () => {
  try {
   const mic = document.querySelector('.stt-btn');
   function check(expected) {
@@ -37,7 +45,89 @@ window.addEventListener('load', () => {
    }
    errors = [];
   }
-  if (location.search) {
+  if (location.search === '?mac') {
+   const input = document.querySelector('#message-input');
+   let submits = 0;
+   input.form.requestSubmit = () => submits++;
+   input.value = 'before after';
+   input.setSelectionRange(6, 6);
+   const emit = (id, kind, value) => window.dispatchEvent(new CustomEvent('ov-dictation', {detail:{id,kind,value}}));
+   mic.click();
+   const start = calls[0];
+   if (start.action !== 'start' || !start.language) throw Error('native start missing');
+   emit(start.id, 'partial', 'some');
+   emit(start.id, 'partial', 'some words');
+   if (input.value !== 'before some words after') throw Error(input.value);
+   mic.click();
+   if (calls[1].action !== 'finish' || calls[1].id !== start.id) throw Error('native finish missing');
+   check('');
+   emit(start.id, 'final', 'some more words');
+   await new Promise(resolve => setTimeout(resolve, 600));
+   if (submits) throw Error('manual stop sent the message');
+   if (input.value !== 'before some more words after' || calls.at(-1).action !== 'stop') throw Error('lost final words');
+   mic.click();
+   const editing = calls.at(-1).id;
+   mic.click();
+   input.value = 'edited';
+   emit(editing, 'final', 'late words');
+   if (input.value !== 'edited') throw Error('overwrote edits');
+   check('');
+   for (const [code, permission] of [['speech-denied','Speech Recognition'],['microphone-denied','Microphone']]) {
+    mic.click();
+    emit(start.id, 'final', 'stale');
+    if (input.value !== 'edited') throw Error('late result');
+    emit(calls.at(-1).id, 'error', code);
+    check('Allow OpenVibely in System Settings → Privacy & Security → ' + permission);
+   }
+   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+   input.value = '';
+   mic.click();
+   const early = calls.at(-1).id;
+   emit(early, 'partial', 'hello');
+   const tip = document.getElementById('ov-shared-tooltip');
+   function checkCountdown(seconds) {
+    if (tip.hidden || !tip.getClientRects().length || tip.textContent !== 'Auto-send in ' + seconds + 's...') {
+     throw Error('expected visible countdown ' + seconds + ', got ' + tip.textContent);
+    }
+   }
+   mic.dispatchEvent(new PointerEvent('pointerover', {bubbles:true}));
+   await wait(600);
+   checkCountdown(2);
+   await wait(400);
+   emit(early, 'final', 'hello world');
+   await wait(700);
+   checkCountdown(1);
+   if (submits) throw Error('sent before silence deadline');
+   await wait(500);
+   if (submits !== 1 || input.value !== 'hello world') throw Error('missed original deadline');
+   check('');
+   mic.click();
+   emit(calls.at(-1).id, 'final', 'cancel');
+   mic.click();
+   check('');
+   mic.click();
+   emit(calls.at(-1).id, 'final', 'revise');
+   input.value = 'my edit';
+   input.dispatchEvent(new Event('input', {bubbles:true}));
+   check('');
+   if (input.value !== 'my edit') throw Error('lost edit');
+   const pane = mic.closest('[data-task-pane-slot]');
+   for (const [kind, attr] of [['partial','hidden'], ['final','hidden'], ['partial','inert']]) {
+    input.value = '';
+    mic.click();
+    const session = calls.at(-1).id;
+    emit(session, kind, 'keep draft');
+    pane.setAttribute(attr, '');
+    await wait(0);
+    if (calls.at(-1).action !== 'stop' || calls.at(-1).id !== session) throw Error('hidden pane still listening');
+    check('');
+    pane.removeAttribute(attr);
+    emit(session, 'final', 'late result');
+    if (input.value !== 'keep draft') throw Error('lost hidden draft');
+   }
+   await wait(2200);
+   if (submits !== 1) throw Error('sent after cancellation');
+  } else if (location.search) {
    mic.click();
    check('Dictation is unavailable');
   } else {
@@ -64,7 +154,7 @@ window.addEventListener('load', () => {
 		_, _ = w.Write([]byte(fixture))
 	}))
 	defer server.Close()
-	for _, query := range []string{"", "?unsupported"} {
-		runHeadlessChromeFixture(t, chrome, server.URL+"/"+query, "dictation errors"+query, 5000, 20*time.Second)
+	for _, query := range []string{"", "?unsupported", "?mac"} {
+		runHeadlessChromeFixture(t, chrome, server.URL+"/"+query, "dictation errors"+query, 8000, 20*time.Second)
 	}
 }

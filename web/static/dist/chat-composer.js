@@ -2283,7 +2283,7 @@
 				if (files.length > 0) handleFiles(files);
 			});
 
-			// Speech-to-text via Web Speech API with audio level detection
+			// Speech-to-text via macOS Speech or the Web Speech API
 			(function() {
 				var micBtn = form.querySelector('.stt-btn');
 				if (!micBtn || !messageInput) return;
@@ -2314,7 +2314,8 @@
 
 				// Check browser support
 				var SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-				if (!SpeechRecognition) {
+				function nativeDictation() { return window.webkit?.messageHandlers?.ovDictation; }
+				if (!SpeechRecognition && !nativeDictation() && location.protocol !== 'wails:') {
 					micBtn.title = 'Speech-to-text not supported in this browser';
 					micBtn.classList.add('opacity-20', 'cursor-not-allowed');
 					micBtn.classList.remove('hover:opacity-100', 'hover:bg-base-300');
@@ -2327,7 +2328,14 @@
 
 				function reportSpeechError(code) {
 					var message = 'Dictation failed. Please try again.';
-					if (code === 'not-allowed' || code === 'NotAllowedError' || code === 'service-not-allowed') {
+					if (code === 'microphone-denied' || code === 'speech-denied') {
+						var permission = code === 'microphone-denied' ? 'Microphone' : 'Speech Recognition';
+						message = 'Allow OpenVibely in System Settings → Privacy & Security → ' + permission + '.';
+					} else if (code === 'missing-bundle') {
+						message = 'Launch OpenVibely.app to use dictation on macOS.';
+					} else if (code === 'speech-unavailable') {
+						message = 'macOS speech recognition is unavailable. Check your dictation language and connection.';
+					} else if (code === 'not-allowed' || code === 'NotAllowedError' || code === 'service-not-allowed') {
 						message = 'Dictation was denied. Check microphone and speech recognition permissions in your system or browser settings.';
 					} else if (code === 'audio-capture') {
 						message = 'Cannot access the microphone. Check your audio input device and permissions.';
@@ -2337,8 +2345,79 @@
 					window.showToast(message, 'error');
 				}
 
+				function macRecognition(bridge) {
+					var id = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+					// Inactive workspace tabs keep their composers mounted.
+					function activeComposer() {
+						return form.isConnected && micBtn.isConnected && !micBtn.closest('[hidden], [inert]');
+					}
+					var observer = new MutationObserver(function() {
+						if (!activeComposer()) stopListening();
+					});
+					var hasText = false;
+					var finishing = null;
+					var pendingDraft = messageInput.value;
+					var finalReady = false;
+					function complete() {
+						var send = !manualStop && messageInput.value === pendingDraft && activeComposer();
+						stopListening();
+						if (send) safeSubmit();
+					}
+					function receive(event) {
+						var detail = event.detail;
+						if (detail?.id !== id || recognition !== adapter || finalReady) return;
+						if (!activeComposer() || messageInput.value !== pendingDraft) return stopListening();
+						if (detail.kind === 'error') return adapter.onerror({error: detail.value});
+						if (detail.kind === 'partial' || detail.kind === 'final') {
+							// Apple revises the entire utterance on each update.
+							if (detail.kind === 'final' && !detail.value.trim()) return stopListening();
+							hasText = !!detail.value.trim();
+							adapter.onresult({resultIndex: 0, results: [[{transcript: detail.value}]]});
+							pendingDraft = messageInput.value;
+						}
+						if (detail.kind === 'final') {
+							finalReady = true;
+							if (finishing) return complete();
+							// Speech ended early. Keep the existing silence deadline, or
+							// start one if macOS delivered no partial results.
+							messageInput.addEventListener('input', stopListening);
+							startSilenceTimer();
+							return;
+						}
+						clearSilenceTimer();
+						clearCountdown();
+						if (hasText && !finishing) startSilenceTimer();
+					}
+					var adapter = {
+						start: function() {
+							window.addEventListener('ov-dictation', receive);
+							window.addEventListener('pagehide', stopListening);
+							observer.observe(document.body, {childList: true, subtree: true, attributeFilter: ['hidden', 'inert']});
+							bridge.postMessage({action: 'start', id: id, language: adapter.lang});
+						},
+						finish: function() {
+							if (finalReady) return complete();
+							if (!activeComposer() || messageInput.value !== pendingDraft) return stopListening();
+							// Stop capture once, even if Stop is clicked during silence finalization.
+							if (finishing) return;
+							finishing = setTimeout(stopListening, 5000);
+							bridge.postMessage({action: 'finish', id: id});
+						},
+						stop: function() {
+							clearTimeout(finishing);
+							messageInput.removeEventListener('input', stopListening);
+							observer.disconnect();
+							window.removeEventListener('ov-dictation', receive);
+							window.removeEventListener('pagehide', stopListening);
+							bridge.postMessage({action: 'stop', id: id});
+						}
+					};
+					return adapter;
+				}
+
 				function startRecording() {
-					recognition = new SpeechRecognition();
+					var bridge = nativeDictation();
+					recognition = bridge ? macRecognition(bridge) : new SpeechRecognition();
 					recognition.continuous = true;
 					recognition.interimResults = true;
 					recognition.lang = navigator.language || 'en-US';
@@ -2474,12 +2553,11 @@
 					console.log('[STT] Silence detected, starting timer...');
 
 					// Start countdown visual feedback
-					countdownSeconds = Math.ceil(silenceThreshold / 1000);
 					startCountdown();
 
 					silenceTimer = setTimeout(function() {
-						console.log('[STT] Silence threshold reached, auto-submitting...');
-						autoSubmitVoiceFeedback();
+						if (recognition?.finish) recognition.finish();
+						else autoSubmitVoiceFeedback();
 					}, silenceThreshold);
 				}
 
@@ -2492,7 +2570,7 @@
 
 				function startCountdown() {
 					clearCountdown();
-
+					countdownSeconds = Math.ceil(silenceThreshold / 1000);
 					updateCountdownDisplay();
 
 					countdownInterval = setInterval(function() {
@@ -2549,16 +2627,11 @@
 							}					}, 500);
 				}
 
-				function stopListening() {
+				function resetRecordingUI() {
 					isRecording = false;
 					clearSilenceTimer();
 					clearCountdown();
 					stopAudioAnalysis();
-
-					if (recognition) {
-						try { recognition.stop(); } catch (e) { /* ignore */ }
-						recognition = null;
-					}
 
 					micBtn.classList.remove('stt-recording');
 					micBtn.classList.add('opacity-50');
@@ -2568,12 +2641,24 @@
 					if (stopIcon) stopIcon.classList.add('hidden');
 				}
 
+				function stopListening() {
+					resetRecordingUI();
+					if (recognition) {
+						try { recognition.stop(); } catch (e) { /* ignore */ }
+						recognition = null;
+					}
+				}
+
 				micBtn.addEventListener('click', function(e) {
 					e.preventDefault();
 					if (isRecording) {
 						manualStop = true;
-						stopListening();
+						if (recognition?.finish) {
+							resetRecordingUI();
+							recognition.finish();
+						} else stopListening();
 					} else {
+						if (recognition) stopListening();
 						try {
 							startRecording();
 						} catch (err) {
@@ -2584,9 +2669,9 @@
 					}
 				});
 
-				// Stop recording on form submit
+				// Discard pending results when the draft is submitted.
 				form.addEventListener('submit', function() {
-					if (isRecording) {
+					if (recognition) {
 						manualStop = true;
 						stopListening();
 					}
