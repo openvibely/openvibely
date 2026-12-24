@@ -1964,11 +1964,17 @@ func TestDiscordSettingsHelpersRoundTrip(t *testing.T) {
 	if got := (&DiscordService{}).getSetting(ctx, DiscordSettingBotUserID); got != "" {
 		t.Fatalf("nil repo getSetting = %q", got)
 	}
-	if err := (&DiscordService{}).setSetting(ctx, DiscordSettingBotUserID, "ignored"); err != nil {
-		t.Fatalf("nil repo setSetting: %v", err)
+	if err := (&DiscordService{}).saveBotIdentity(ctx, "token", "ignored"); err != nil {
+		t.Fatalf("nil repo saveBotIdentity: %v", err)
 	}
-	if err := svc.setSetting(ctx, DiscordSettingBotUserID, "bot-1"); err != nil {
-		t.Fatalf("setSetting: %v", err)
+	if err := settingsRepo.Set(ctx, DiscordSettingBotToken, "current"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.saveBotIdentity(ctx, "current", "bot-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.saveBotIdentity(ctx, "stale", "bot-2"); err == nil {
+		t.Fatal("accepted identity from a stale token")
 	}
 	if got := svc.getSetting(ctx, DiscordSettingBotUserID); got != "bot-1" {
 		t.Fatalf("getSetting = %q", got)

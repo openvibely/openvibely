@@ -237,6 +237,15 @@ func (r *SettingsRepo) CompareAndSetMany(ctx context.Context, expected, values, 
 				return err
 			}
 		}
+		// An in-place Discord token edit keeps migrated targets on the same connection.
+		// A fresh setup after removal must not inherit the previous bot's destinations.
+		if botID := values["discord_bot_user_id"]; botID != "" && values["discord_bot_token"] != "" && expected["discord_bot_token"] != "" {
+			if _, err := tx.ExecContext(ctx, `UPDATE channel_connections SET account=?, revision=revision+1
+				WHERE id='legacy:discord' AND legacy=1 AND provider='discord' AND account<>'' AND account=? AND account<>?`,
+				botID, expected["discord_bot_user_id"], botID); err != nil {
+				return err
+			}
+		}
 		updated = true
 		return nil
 	})
