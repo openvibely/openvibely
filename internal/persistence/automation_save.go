@@ -45,6 +45,8 @@ type AutomationSaveTask struct {
 }
 
 type AutomationSaveSchedule struct {
+	NextRun             *time.Time
+	OccurrenceMoves     map[int64]int64
 	LocalTime           string
 	Timezone            string
 	NodeKey             string

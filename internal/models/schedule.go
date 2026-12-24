@@ -82,6 +82,43 @@ type Schedule struct {
 	UpdatedAt           time.Time       `json:"updated_at"`
 }
 
+// WithCadence starts a new repeat rule at the original slot of the upcoming
+// run. A calendar move changes the execution instant, not the rule's clock.
+// Callers must supply a schedule with a pending run.
+func (s Schedule) WithCadence(repeat RepeatType, interval int) Schedule {
+	next := *s.NextRun
+	anchor := next
+	moves := s.OccurrenceMoves
+	if repeat != RepeatOnce {
+		for original, actual := range moves {
+			if actual == next.Unix() {
+				anchor = time.Unix(original, 0).UTC()
+				break
+			}
+		}
+	}
+	s.LocalTime = ScheduleLocalTime(repeat, s.WallAnchor().Format("15:04"), anchor.In(s.Location()))
+	if !s.RepeatType.IsCalendarRepeat() {
+		s.LocalTime = ""
+	}
+	s.RunAt, s.RepeatType, s.RepeatInterval = anchor, repeat, interval
+	s.OccurrenceMoves = nil
+	// Keep only moves whose original slot still exists in the new series.
+	for original, actual := range moves {
+		if actual < next.Unix() || original < anchor.Unix() {
+			continue
+		}
+		slot := s.nextRegularRun(time.Unix(original, -1))
+		if slot != nil && slot.Unix() == original {
+			if s.OccurrenceMoves == nil {
+				s.OccurrenceMoves = make(map[int64]int64)
+			}
+			s.OccurrenceMoves[original] = actual
+		}
+	}
+	return s
+}
+
 // ComputeNextRun merges moved occurrences with the unchanged recurrence.
 func (s *Schedule) ComputeNextRun(from time.Time) *time.Time {
 	next := s.nextRegularRun(from)

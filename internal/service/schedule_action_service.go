@@ -87,6 +87,7 @@ type CreateAbsoluteScheduleForTaskRequest struct {
 // replaces the schedule timing with an absolute RunAt value rather than the
 // runtime-tool HH:MM grammar.
 type ModifyAbsoluteScheduleRequest struct {
+	CadenceOnly            bool
 	LocalTime              string
 	Timezone               string
 	ProjectID              string
@@ -200,20 +201,27 @@ func (s *ScheduleActionService) ModifyAbsolute(ctx context.Context, req ModifyAb
 			return result, err
 		}
 	}
-	schedule.Timezone = req.Timezone
-	schedule.LocalTime = req.LocalTime
-	schedule.RunAt = req.RunAt
-	schedule.RepeatType = req.RepeatType
-	schedule.RepeatInterval = req.RepeatInterval
-	if req.ClearContextOnStart != nil {
-		schedule.ClearContextOnStart = *req.ClearContextOnStart
-	}
-	if timingChanged {
-		schedule.OccurrenceMoves = nil
-		schedule.NextRun = &req.RunAt
-		if schedule.RepeatType != models.RepeatOnce && !req.RunAt.After(now) {
+	if req.CadenceOnly && schedule.NextRun != nil && req.RepeatType != models.RepeatOnce {
+		*schedule = schedule.WithCadence(req.RepeatType, req.RepeatInterval)
+		if !schedule.NextRun.After(now) {
 			schedule.NextRun = schedule.ComputeNextRun(now)
 		}
+	} else {
+		schedule.Timezone = req.Timezone
+		schedule.LocalTime = req.LocalTime
+		schedule.RunAt = req.RunAt
+		schedule.RepeatType = req.RepeatType
+		schedule.RepeatInterval = req.RepeatInterval
+		if timingChanged {
+			schedule.OccurrenceMoves = nil
+			schedule.NextRun = &req.RunAt
+			if schedule.RepeatType != models.RepeatOnce && !req.RunAt.After(now) {
+				schedule.NextRun = schedule.ComputeNextRun(now)
+			}
+		}
+	}
+	if req.ClearContextOnStart != nil {
+		schedule.ClearContextOnStart = *req.ClearContextOnStart
 	}
 	result.Changes = []string{"absolute_form"}
 	if err := s.scheduleRepo.UpdateForTask(ctx, schedule, task.ID); err != nil {

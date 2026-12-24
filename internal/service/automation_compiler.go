@@ -378,13 +378,10 @@ func (c *AutomationCompiler) Save(ctx context.Context, request AutomationSaveReq
 					// Recover the exact occurrence for an unchanged start or next minute.
 					nextMinute := stored.NextRun.In(stored.Location()).Format("2006-01-02T15:04")
 					if runAtText == base.RunAt || (runAtText == base.NextRun && runAtText == nextMinute) {
-						scheduleWrite.RunAt = *stored.NextRun
-						scheduleWrite.LocalTime = ""
-						if scheduleWrite.RepeatType.IsCalendarRepeat() && stored.NextRun.Equal(stored.RunAt) {
-							scheduleWrite.LocalTime = stored.LocalTime
-							nextMinute = stored.WallAnchor().Format("2006-01-02T15:04")
-						}
-						node.Config["run_at"] = nextMinute
+						updated := stored.WithCadence(scheduleWrite.RepeatType, scheduleWrite.RepeatInterval)
+						scheduleWrite.RunAt, scheduleWrite.LocalTime = updated.RunAt, updated.LocalTime
+						scheduleWrite.NextRun, scheduleWrite.OccurrenceMoves = updated.NextRun, updated.OccurrenceMoves
+						node.Config["run_at"] = updated.WallAnchor().Format("2006-01-02T15:04")
 					}
 				}
 			}
@@ -400,7 +397,11 @@ func (c *AutomationCompiler) Save(ctx context.Context, request AutomationSaveReq
 				scheduleWrite.RunAt = exact.UTC()
 			}
 		}
-		if !scheduleWrite.PreserveTiming && !scheduleWrite.RunAt.After(c.now()) {
+		firstRun := scheduleWrite.RunAt
+		if scheduleWrite.NextRun != nil {
+			firstRun = *scheduleWrite.NextRun
+		}
+		if !scheduleWrite.PreserveTiming && !firstRun.After(c.now()) {
 			return nil, fmt.Errorf("choose a future start date and time for %q", node.Key)
 		}
 		write.Schedules = append(write.Schedules, scheduleWrite)

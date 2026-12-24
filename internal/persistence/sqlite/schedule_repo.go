@@ -372,6 +372,20 @@ func (r *ScheduleRepo) UpdateBatchForProject(ctx context.Context, projectID stri
 	return err
 }
 
+// The timing update triggers clear exceptions for the old series. Restore
+// compatible moves in the same transaction as the new rule.
+func restoreScheduleMoves(ctx context.Context, exec sqlExecutor, id string, moves map[int64]int64) error {
+	if len(moves) == 0 {
+		return nil
+	}
+	encoded, err := json.Marshal(moves)
+	if err != nil {
+		return err
+	}
+	_, err = exec.ExecContext(ctx, `UPDATE schedules SET occurrence_moves = ? WHERE id = ? AND occurrence_moves = '{}'`, string(encoded), id)
+	return err
+}
+
 // UpdateForTask updates timing and schedule-owned policy only while the row is
 // still owned by the supplied task. It deliberately leaves enabled unchanged:
 // stale timing snapshots must not restore a pause that won the race.
@@ -397,7 +411,7 @@ func (r *ScheduleRepo) UpdateForTask(ctx context.Context, s *models.Schedule, ta
 		if rowsAffected == 0 {
 			return persistence.ErrNotFound
 		}
-		return nil
+		return restoreScheduleMoves(ctx, exec, s.ID, s.OccurrenceMoves)
 	})
 	if err == nil {
 		r.notifyTask(ctx, taskID)
