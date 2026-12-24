@@ -15,15 +15,14 @@ import (
 
 type xRuntime struct {
 	*XAccounts
-	c            channel.Connection
-	opts         XOptions
-	inboxReady   chan struct{}
-	budgetCheck  chan struct{}
-	lease        string
-	ended        chan error
-	connected    chan struct{}
-	subscription string
-	bearerID     string
+	c           channel.Connection
+	opts        XOptions
+	inboxReady  chan struct{}
+	budgetCheck chan struct{}
+	lease       string
+	ended       chan error
+	connected   chan struct{}
+	bearerID    string
 }
 
 func (x *XAccounts) open(ctx context.Context, c channel.Connection) (channel.Runtime, error) {

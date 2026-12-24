@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"sync/atomic"
 	"testing"
@@ -127,5 +128,80 @@ func TestXRemovalBackoff(t *testing.T) {
 		next, d := xRemovalBackoff(delay, channel.ErrUnavailable)
 		require.WithinDuration(t, before.Add(time.Duration(seconds)*time.Second), next, 100*time.Millisecond)
 		delay = d
+	}
+}
+
+func TestXUnconfirmedSubscriptionCleanup(t *testing.T) {
+	for _, found := range []bool{true, false} {
+		t.Run(fmt.Sprintf("found=%t", found), func(t *testing.T) {
+			ctx, x, api, g, token := setupXRefresh(t, time.Hour)
+			o, err := x.db.Inbound(ctx, g.C.ID, "", g.C.Account)
+			require.NoError(t, err)
+			require.NoError(t, x.db.XRotateApp(ctx, o.Project, g, x.seal(appLabel(g.C), xApp{Bearer: "app-bearer"})))
+			g, err = x.db.XLoad(ctx, g.C.ID)
+			require.NoError(t, err)
+			runtime, err := x.open(ctx, g.C)
+			require.NoError(t, err)
+			var created, failedLookup bool
+			var removed []string
+			api.Hook = func(req *http.Request) (int, string) {
+				if req.Method == "DELETE" {
+					removed = append(removed, req.URL.Path)
+					return 200, `{"data":{"deleted":true}}`
+				}
+				require.Equal(t, "/2/activity/subscriptions", req.URL.Path)
+				if req.Method == "POST" {
+					saved, e := x.db.XLoad(ctx, g.C.ID)
+					require.NoError(t, e)
+					require.Equal(t, xSubscriptionPending, saved.Subscription)
+					created = true
+					return 201, `{"data":` // connection lost during the creation response
+				}
+				require.Equal(t, "11", req.URL.Query().Get("user_id"))
+				if !created {
+					return 200, `{"data":[]}`
+				}
+				if !failedLookup {
+					failedLookup = true
+					return 503, `{}`
+				}
+				if req.URL.Query().Get("pagination_token") == "" {
+					return 200, `{"data":[{"event_type":"post.mention.create","filter":{"user_id":"22"},"tag":"ov-idle","subscription_id":"22"},{"event_type":"post.mention.create","filter":{"user_id":"11"},"tag":"another-app","subscription_id":"33"},{"event_type":"post.mention.create","filter":{"user_id":"11"},"tag":"ov-idle","subscription_id":"44","webhook_id":"55"}],"meta":{"next_token":"next"}}`
+				}
+				require.Equal(t, "next", req.URL.Query().Get("pagination_token"))
+				if !found {
+					return 200, `{"data":[]}`
+				}
+				return 200, `{"data":[{"event_type":"post.mention.create","filter":{"user_id":"11"},"tag":"ov-idle","subscription_id":"123"}]}`
+			}
+			require.ErrorIs(t, runtime.(*xRuntime).joinStream(ctx, g, token), errXTransport)
+			g, err = x.db.XLoad(ctx, g.C.ID)
+			require.NoError(t, err)
+			require.NoError(t, x.db.XReserve(ctx, g, g.Cap-g.Used))
+			res, err := x.Manage(ctx, o.Project, XManage{Operation: "disable", Connection: g.C.ID, Revision: g.C.Revision})
+			require.NoError(t, err)
+			require.Equal(t, map[string]bool{"disabled": true, "unsubscribed": false}, res)
+			require.True(t, failedLookup)
+			rows, err := x.alerts.ListByProject(ctx, o.Project, 10)
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			restart := NewXAccounts(x.db, x.base, xfixture.Key, xfixture.Redirect, api)
+			restart.SetAlertService(x.alerts)
+			pending, err := restart.db.XPendingRemovals(ctx)
+			require.NoError(t, err)
+			require.Len(t, pending, 1)
+			require.True(t, restart.retryDisabledCleanup(ctx, pending[0]).IsZero())
+			if found {
+				require.Equal(t, []string{"/2/activity/subscriptions/123"}, removed)
+			} else {
+				require.Empty(t, removed)
+			}
+			after, err := restart.db.XLoad(ctx, g.C.ID)
+			require.NoError(t, err)
+			require.Empty(t, after.Subscription)
+			rows, err = x.alerts.ListByProject(ctx, o.Project, 10)
+			require.NoError(t, err)
+			require.Empty(t, rows)
+		})
 	}
 }

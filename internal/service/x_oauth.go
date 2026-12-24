@@ -351,6 +351,10 @@ func (x *XAccounts) request(ctx context.Context, g persistence.XGrant, t xToken,
 	return x.requestOnce(ctx, fresh.g, fresh.t, method, path, body, out, check)
 }
 func (x *XAccounts) requestOnce(ctx context.Context, g persistence.XGrant, t xToken, method, path string, body, out any, check func() error) error {
+	// A concurrent disable must not check for absence while creation is in flight.
+	if method == http.MethodPost && path == "/activity/subscriptions" {
+		defer x.lock(g.C.ID)()
+	}
 	select {
 	case x.slots <- struct{}{}:
 		defer func() { <-x.slots }()
@@ -373,15 +377,18 @@ func (x *XAccounts) requestOnce(ctx context.Context, g persistence.XGrant, t xTo
 	if err = x.checkRate(ctx, g, endpoint); err != nil {
 		return err
 	}
-	// Only removing this grant's recorded subscription may proceed without
-	// spending headroom. Otherwise the cap itself prevents stopping delivery.
+	// At the cap allow only cleanup of a recorded subscription, including
+	// looking up its ID when X did not confirm creation.
 	cleanup := method == http.MethodDelete && strings.HasPrefix(path, "/activity/subscriptions/")
+	lookup := method == http.MethodGet && req.URL.Path == "/2/activity/subscriptions" && g.C.Revision == 0 && g.Subscription == xSubscriptionPending && req.URL.Query().Get("user_id") == g.C.Account
 	if cleanup {
 		if !xNumeric.MatchString(g.Subscription) || path != "/activity/subscriptions/"+g.Subscription {
 			return channel.ErrConflict
 		}
-	} else if err = x.reserve(ctx, g); err != nil {
-		return err
+	} else if !lookup {
+		if err = x.reserve(ctx, g); err != nil {
+			return err
+		}
 	}
 	if check != nil {
 		if err = check(); err != nil {

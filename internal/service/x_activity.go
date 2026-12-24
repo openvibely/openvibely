@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
@@ -97,47 +98,27 @@ func (r *xRuntime) joinStream(ctx context.Context, g persistence.XGrant, t xToke
 			return err
 		}
 	}
-	// Only subscribe when the user-context listing confirms no existing match.
-	var list struct {
-		Data []xActivity
-		Meta struct {
-			Next string `json:"next_token"`
-		}
-	}
-	err := r.request(ctx, g, t, "GET", "/activity/subscriptions?user_id="+r.c.Account, nil, &list, nil)
-
+	id, err := r.findSubscription(ctx, g, t)
 	if err != nil {
 		return err
 	}
-	tag := "ov-" + r.c.ID
-	matches := func(a xActivity) bool {
-		return a.Event == "post.mention.create" && a.Filter.User == r.c.Account && a.Tag == tag && xNumeric.MatchString(a.ID) && a.Webhook == ""
-	}
-	found := false
-	for _, a := range list.Data {
-		if matches(a) {
-			found = true
-			r.subscription = a.ID
-		}
-	}
-	if !found {
-		if list.Meta.Next != "" {
-			return channel.ErrTerminal
-		}
-		body := map[string]any{"event_type": "post.mention.create", "filter": map[string]string{"user_id": r.c.Account}, "tag": tag}
+	if id == "" {
+		body := map[string]any{"event_type": "post.mention.create", "filter": map[string]string{"user_id": r.c.Account}, "tag": "ov-" + r.c.ID}
 		var created struct {
 			Data struct{ Subscription xActivity }
 		}
-		err = r.request(ctx, g, t, "POST", "/activity/subscriptions", body, &created, nil)
+		err = r.request(ctx, g, t, "POST", "/activity/subscriptions", body, &created, func() error {
+			return r.db.XSubscription(ctx, r.c, xSubscriptionPending)
+		})
 		if err != nil {
 			return err
 		}
-		if !matches(created.Data.Subscription) {
+		if !created.Data.Subscription.matches(r.c) || !xNumeric.MatchString(created.Data.Subscription.ID) {
 			return channel.ErrTerminal
 		}
-		r.subscription = created.Data.Subscription.ID
+		id = created.Data.Subscription.ID
 	}
-	if err := r.db.XSubscription(ctx, r.c, r.subscription); err != nil {
+	if err := r.db.XSubscription(ctx, r.c, id); err != nil {
 		return err
 	}
 	r.mu.Lock()
@@ -240,19 +221,76 @@ func (x *XAccounts) listen(ctx context.Context, s *xStream, g persistence.XGrant
 	}
 }
 
+// X subscription IDs are numeric. A nonempty marker keeps the existing
+// cleanup worker responsible until the creation outcome is known.
+const xSubscriptionPending = "pending"
+
+func (a xActivity) matches(c channel.Connection) bool {
+	return a.Event == "post.mention.create" && a.Filter.User == c.Account && a.Tag == "ov-"+c.ID && a.Webhook == ""
+}
+
+func (x *XAccounts) findSubscription(ctx context.Context, g persistence.XGrant, t xToken) (string, error) {
+	q := url.Values{"user_id": {g.C.Account}}
+	seen := map[string]bool{}
+	for {
+		var list struct {
+			Data   []xActivity
+			Errors []json.RawMessage
+			Meta   struct {
+				Next string `json:"next_token"`
+			}
+		}
+		if err := x.request(ctx, g, t, "GET", "/activity/subscriptions?"+q.Encode(), nil, &list, nil); err != nil {
+			return "", err
+		}
+		if len(list.Errors) > 0 || list.Data == nil {
+			return "", errXTransport
+		}
+		for _, a := range list.Data {
+			if a.matches(g.C) {
+				if !xNumeric.MatchString(a.ID) {
+					return "", errXTransport
+				}
+				return a.ID, nil
+			}
+		}
+		next := list.Meta.Next
+		if next == "" {
+			return "", nil
+		}
+		if seen[next] {
+			return "", errXTransport
+		}
+		seen[next] = true
+		q.Set("pagination_token", next)
+	}
+}
+
 // Only remove the subscription recorded for this connection.
 func (x *XAccounts) unsubscribe(ctx context.Context, g persistence.XGrant, t xToken, revision int64) error {
 	if g.Subscription == "" {
 		return nil
-	}
-	if !xNumeric.MatchString(g.Subscription) {
-		return channel.ErrConflict
 	}
 	c := g.C
 	c.Revision = revision
 	// Explicit retirement has already fenced local dispatch.
 	if !g.C.Enabled || revision != g.C.Revision {
 		g.C.Revision = 0
+	}
+	if g.Subscription == xSubscriptionPending {
+		probe := g
+		probe.C.Revision = 0 // Cleanup may run after retirement or at the spending cap.
+		id, err := x.findSubscription(ctx, probe, t)
+		if err != nil {
+			return err
+		}
+		if err := x.db.XSubscription(ctx, c, id); err != nil || id == "" {
+			return err
+		}
+		g.Subscription = id
+	}
+	if !xNumeric.MatchString(g.Subscription) {
+		return channel.ErrConflict
 	}
 	var result struct{ Data struct{ Deleted bool } }
 	if err := x.request(ctx, g, t, "DELETE", "/activity/subscriptions/"+g.Subscription, nil, &result, nil); err != nil {
