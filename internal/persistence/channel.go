@@ -19,6 +19,7 @@ type ChannelStore interface {
 	Assign(context.Context, string, string, bool, bool, int64) error
 	Bind(context.Context, string, string, string, string) error
 	Resolve(context.Context, string, string, string) (channel.Origin, error)
+	ResolveWebhook(context.Context, string, string) (channel.Origin, error)
 	Inbound(context.Context, string, string, string) (channel.Origin, error)
 	Accept(context.Context, channel.Event, func(Tx) (string, error)) (bool, error)
 	Checkpoint(context.Context, string) (string, string, error)

@@ -170,6 +170,31 @@ func resolveChannel(ctx context.Context, q sqlExecutor, project, provider, id st
 	}
 	return o, nil
 }
+
+// ResolveWebhook uses the authenticated endpoint ID, independent of project defaults.
+// Only projects without any managed webhook assignments retain legacy admission.
+func (s *ChannelStore) ResolveWebhook(ctx context.Context, project, endpoint string) (channel.Origin, error) {
+	o := channel.Origin{Project: project, Provider: "webhook", Account: endpoint}
+	var matches int
+	err := s.db.QueryRowContext(ctx, `WITH endpoints AS (
+   SELECT c.id,c.scope,c.revision,a.grant_revision,
+          (c.account=? AND c.enabled=1 AND a.active=1) AS matched
+   FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
+   WHERE a.project_id=? AND a.provider='webhook' AND c.legacy=0
+ ) SELECT id,scope,revision,grant_revision,sum(matched) OVER ()
+   FROM endpoints ORDER BY matched DESC LIMIT 1`, endpoint, project).Scan(&o.ConnectionID, &o.Scope, &o.Revision, &o.Assignment, &matches)
+	if err == sql.ErrNoRows {
+		return o, nil
+	}
+	if err != nil {
+		return channel.Origin{}, err
+	}
+	if matches != 1 {
+		return channel.Origin{}, channel.ErrUnavailable
+	}
+	return o, nil
+}
+
 func (s *ChannelStore) Inbound(ctx context.Context, id, conversation, route string) (channel.Origin, error) {
 	return inboundChannel(ctx, s.db, id, conversation, route)
 }
