@@ -68,28 +68,27 @@ templ AccountSettingsContent(user models.Principal, local bool) {
 				</form>
 			</dialog>
 		}
-		<div class="settings-footer"><span role="status" data-feedback></span><button class="btn btn-ghost" type="button" hidden data-reset>Cancel</button><button type="button" class="btn btn-primary" data-save>Save changes</button></div>
+		<div class="settings-footer"><span role="status" data-feedback></span><button type="button" class="btn btn-primary" data-save>Save changes</button></div>
 	</div>
 	<script>
  (()=>{
  const root=document.getElementById('account-settings-content');
  const find=selector=>root.querySelector(selector);
  const profile=find('[data-profile]'), input=find('[name=display_name]'), file=find('[type=file]');
- const upload=find('[data-upload]'), remove=find('[data-remove]'), reset=find('[data-reset]'), save=find('[data-save]'), feedback=find('[data-feedback]');
+ const upload=find('[data-upload]'), remove=find('[data-remove]'), save=find('[data-save]'), feedback=find('[data-feedback]');
  const dialog=find('dialog');
- let savedPhoto='',photo='',dirtyPhoto=false;
+ let photo='',dirtyPhoto=false;
  function preview(){
    window.paintAccountAvatar(find('.account-avatar'),input.value.trim()||root.dataset.username,photo,root.dataset.username);
    remove.hidden=!photo;
    upload.textContent=photo?'Change photo':'Upload photo';
-   reset.hidden=!dirtyPhoto && input.value===input.defaultValue;
    feedback.textContent='';
  }
  function initialise(){
    if (!root.isConnected) return;
    const current=window.currentAccount;
    if(current && current.user_id===root.dataset.accountId){
-     if(!dirtyPhoto)photo=savedPhoto=current.photo||'';
+     if(!dirtyPhoto)photo=current.photo||'';
      find('[data-org]').textContent=[current.org_name,current.role].filter(Boolean).join(' · ');
      find('[data-org-row]').hidden=!current.org_name;
    }
@@ -98,7 +97,6 @@ templ AccountSettingsContent(user models.Principal, local bool) {
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initialise,{once:true});else initialise();
  if(!window.currentAccount)document.addEventListener('accountReady',initialise,{once:true});
  input.oninput=preview;
- reset.onclick=()=>{profile.reset();photo=savedPhoto;dirtyPhoto=false;preview()};
  remove.onclick=()=>{photo='';dirtyPhoto=true;preview()};
  upload.onclick=()=>file.click();
  file.onchange=async()=>{
@@ -122,15 +120,15 @@ templ AccountSettingsContent(user models.Principal, local bool) {
    const body=new URLSearchParams(new FormData(form));
    body.set('user_id',root.dataset.accountId);body.set('action',password?'password':'profile');
    if(!password&&dirtyPhoto)body.set('photo',photo);
-   const controls=[...form.elements];if(!password)controls.push(save,reset);
+   const controls=[...form.elements];if(!password)controls.push(save);
    controls.forEach(el=>el.disabled=true);status.textContent='';
    try{
      const res=await fetch('/settings/account',{method:'POST',body,redirect:'error'});
      if(res.status!==204){const error=await res.json().catch(()=>null);status.textContent=error?.message||'Could not save changes.';return}
      if(password){dialog.close();feedback.textContent='Password changed.'}
      else{
-       input.value=input.defaultValue=input.value.trim()===root.dataset.username?'':input.value.trim();
-       savedPhoto=photo;dirtyPhoto=false;preview();feedback.textContent='Changes saved.';
+       input.value=input.value.trim()===root.dataset.username?'':input.value.trim();
+       dirtyPhoto=false;preview();feedback.textContent='Changes saved.';
        document.dispatchEvent(new Event('accountChanged'));
      }
    }catch{status.textContent='Could not save changes. Reload and try again.'}
