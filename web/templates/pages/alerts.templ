@@ -587,7 +587,7 @@ templ AlertDetailWithState(alert models.Alert,state CardListState, options model
             <button type="button" class="btn btn-sm btn-link px-0" data-task-id={ *alert.SourceTaskID } onclick="openAlertTaskDialog(this.dataset.taskId)">View source task</button>
         }
         <p class="font-semibold">Follow-up instructions</p>
-        <pre class="whitespace-pre-wrap break-words font-sans" dir="auto">{ alert.Body }</pre>
+        <pre class="whitespace-pre-wrap break-words font-sans" dir="auto">{ alert.FollowupInstructions() }</pre>
         if alert.DecisionState == models.AlertDecisionPending && alert.SourceTaskID != nil && alert.ExecutionID != nil {
             <form hx-post={ CardListActionURL("alerts",fmt.Sprintf("/alerts/%s/approve",alert.ID),state) } hx-target="#alerts-content" hx-select="#alerts-content" hx-swap="outerHTML show:none">
                 <input type="hidden" name="followup_revision" value={ alert.IdempotencyKey }/>

@@ -944,7 +944,7 @@ func TestCustomHookFollowupNotificationDetail(t *testing.T) {
 	c.SetParamNames("id")
 	c.SetParamValues(a.ID)
 	require.NoError(t, h.GetAlertDetail(c))
-	require.Contains(t, rec.Body.String(), "Verify the proposed fix")
+	require.Contains(t, rec.Body.String(), a.FollowupInstructions())
 	require.Contains(t, rec.Body.String(), "Approve and queue follow-up")
 
 	// A delayed hook must never attach its instructions to a newer execution.
