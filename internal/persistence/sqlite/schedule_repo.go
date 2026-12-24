@@ -317,8 +317,8 @@ func (r *ScheduleRepo) Update(ctx context.Context, s *models.Schedule) error {
 	return nil
 }
 
-// UpdateBatchForProject atomically reloads and updates schedules owned by one
-// project. Reloading after the immediate transaction acquires the writer lock
+// UpdateBatchForProject atomically reloads and updates schedules in the
+// selected scope. Reloading after the immediate transaction acquires the writer lock
 // prevents stale caller snapshots from overwriting scheduler or policy changes.
 // Only movement-owned fields are written, preserving each schedule's enabled state.
 func (r *ScheduleRepo) UpdateBatchForProject(ctx context.Context, projectID string, scheduleIDs []string, move func(*models.Schedule) error) error {
@@ -329,11 +329,12 @@ func (r *ScheduleRepo) UpdateBatchForProject(ctx context.Context, projectID stri
 	err := withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
 		for _, scheduleID := range scheduleIDs {
 			var schedule models.Schedule
+			var ownerProjectID string
 			err := scanSchedule(exec.QueryRowContext(ctx,
 				`SELECT s.id, s.task_id, s.run_at, s.timezone, s.local_time, s.occurrence_moves, s.repeat_type, s.repeat_interval, s.enabled,
-				        s.clear_context_on_start, s.next_run, s.last_run, s.created_at, s.updated_at
+				        s.clear_context_on_start, s.next_run, s.last_run, s.created_at, s.updated_at, t.project_id
 				 FROM schedules s JOIN tasks t ON t.id = s.task_id
-				 WHERE s.id = ? AND `+editableProjectPredicate(ctx, "t.project_id", projectID)+``, scheduleID, projectID), &schedule)
+				 WHERE s.id = ? AND `+editableProjectPredicate(ctx, "t.project_id", projectID)+``, scheduleID, projectID), &schedule, &ownerProjectID)
 			if err == sql.ErrNoRows {
 				return fmt.Errorf("updating schedule %s in batch: schedule not owned by project", scheduleID)
 			}
@@ -345,7 +346,7 @@ func (r *ScheduleRepo) UpdateBatchForProject(ctx context.Context, projectID stri
 			if err := move(&schedule); err != nil {
 				return fmt.Errorf("moving schedule %s in batch: %w", scheduleID, err)
 			}
-			if err := moveScheduleSkips(ctx, exec, projectID, before, schedule); err != nil {
+			if err := moveScheduleSkips(ctx, exec, ownerProjectID, before, schedule); err != nil {
 				return fmt.Errorf("moving schedule skips: %w", err)
 			}
 			schedule.RunAt = normalizeScheduleTime(schedule.RunAt)
