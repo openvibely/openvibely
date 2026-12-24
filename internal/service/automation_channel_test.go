@@ -1131,7 +1131,7 @@ func TestPublicationXAccountChanges(t *testing.T) {
 		// Simulate an approval saved before the service checked post length.
 		store, err := svc.publications()
 		require.NoError(t, err)
-		require.NoError(t, store.ReviewPublication(human, project, a.ID, rev, "approve", "", "", nil))
+		require.NoError(t, store.ReviewPublication(human, project, a.ID, rev, "approve", "", "", "", nil))
 		router := NewChannelMessageRouter(h.stores.ChannelTargets, h.stores.Settings)
 		mock := &publicationMock{}
 		router.SetXService(mock)

@@ -24,6 +24,12 @@ func (f *retryDiscordFixture) Run(ctx context.Context, g channel.Generation) err
 	return ctx.Err()
 }
 func (*retryDiscordFixture) Close() {}
+func (*retryDiscordFixture) DiscordDMRecipient(_ context.Context, id string) (string, error) {
+	if id != "room" {
+		return "", channel.ErrUnavailable
+	}
+	return "", nil
+}
 func (f *retryDiscordFixture) Send(_ context.Context, a channel.Action) channel.Result {
 	f.sent = append(f.sent, a)
 	return channel.Result{OK: true}
