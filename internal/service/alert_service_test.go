@@ -85,7 +85,8 @@ func TestAlertService_CreateTaskFailedAlert(t *testing.T) {
 		Status:    models.StatusPending,
 		Prompt:    "test prompt",
 	}
-	if err := taskRepo.Create(context.Background(), task); err != nil {
+	creator := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID})
+	if err := taskRepo.Create(creator, task); err != nil {
 		t.Fatalf("creating task: %v", err)
 	}
 
@@ -111,7 +112,7 @@ func TestAlertService_CreateTaskFailedAlert(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	alerts, err := alertSvc.ListByProject(context.Background(), p.ID, 50)
+	alerts, err := alertSvc.ListByProject(creator, p.ID, 50)
 	if err != nil {
 		t.Fatalf("listing alerts: %v", err)
 	}
