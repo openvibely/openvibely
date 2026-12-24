@@ -4197,11 +4197,13 @@ func TestHandler_RescheduleTask(t *testing.T) {
 	ctx := context.Background()
 	project := createProject(t, h, "Test Project")
 	task := createTask(t, h, project.ID, "Task to Reschedule", func(tk *models.Task) { tk.Category = models.CategoryScheduled })
-	originalTime := time.Date(2026, 2, 22, 10, 30, 0, 0, time.UTC)
+	year := time.Now().Year() + 1
+	originalTime := time.Date(year, 2, 22, 10, 30, 0, 0, time.Local).UTC()
 	schedule := createSchedule(t, h, task.ID, originalTime)
 
 	form := url.Values{}
-	form.Set("new_date", "2026-02-23")
+	expectedTime := time.Date(year, 2, 23, 14, 30, 0, 0, time.Local)
+	form.Set("new_date", expectedTime.Format(time.DateOnly))
 	form.Set("hour", "14")
 	rec := htmxPatch(e, "/schedules/"+schedule.ID+"/reschedule", form)
 	assertCode(t, rec, http.StatusNoContent)
@@ -4211,7 +4213,6 @@ func TestHandler_RescheduleTask(t *testing.T) {
 		t.Fatalf("fetch schedule: %v", err)
 	}
 
-	expectedTime := time.Date(2026, 2, 23, 14, 30, 0, 0, time.Local)
 	if !updated.RunAt.Equal(expectedTime) {
 		t.Errorf("RunAt: got %v, want %v", updated.RunAt, expectedTime)
 	}

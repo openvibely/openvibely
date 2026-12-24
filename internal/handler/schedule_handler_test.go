@@ -2293,3 +2293,41 @@ func TestRescheduleSelectedOccurrences(t *testing.T) {
 	require.Equal(t, start, *saved.NextRun)
 	require.Len(t, saved.OccurrenceMoves, 2)
 }
+
+func TestRescheduleTask_RejectPastOneTimeDrop(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().Build()
+	create := func(at time.Time) string {
+		task := tc.CreateTask(project.ID).WithTitle(at.String()).Build()
+		return tc.CreateSchedule(task.ID).WithRepeatType(models.RepeatOnce).WithRunAt(at).Build().ID
+	}
+	start := time.Now().UTC().Truncate(time.Hour).Add(48 * time.Hour)
+	later := start.Add(48 * time.Hour)
+	id, other := create(start), create(later)
+	past := start.Add(-72 * time.Hour)
+	form := url.Values{"calendar_timezone": {"UTC"}, "new_date": {past.Format(time.DateOnly)}, "hour": {past.Format("15")}}
+	reject := func(source string) {
+		t.Helper()
+		rec := tc.HTMX().Patch("/schedules/" + source + "/reschedule?project_id=" + project.ID).WithForm(form).Execute()
+		require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+		require.Contains(t, rec.Body.String(), "Run at must be in the future")
+		for key, want := range map[string]time.Time{id: start, other: later} {
+			saved, err := tc.scheduleRepo.GetByID(context.Background(), key)
+			require.NoError(t, err)
+			require.True(t, saved.RunAt.Equal(want))
+			require.NotNil(t, saved.NextRun)
+			require.True(t, saved.NextRun.Equal(want))
+		}
+	}
+	reject(id) // Older clients omit the occurrence list.
+	form.Set("source_date", start.Format(time.DateOnly))
+	form.Set("source_hour", start.Format("15"))
+	form.Set("occurrences", fmt.Sprintf(`{"%s":[%d]}`, id, start.Unix()))
+	reject(id)
+	// The dragged card lands tomorrow, but its companion would land yesterday.
+	form.Set("schedule_ids", other+","+id)
+	form.Set("occurrences", fmt.Sprintf(`{"%s":[%d],"%s":[%d]}`, other, later.Unix(), id, start.Unix()))
+	form.Set("source_date", later.Format(time.DateOnly))
+	form.Set("new_date", past.Add(48*time.Hour).Format(time.DateOnly))
+	reject(other)
+}
