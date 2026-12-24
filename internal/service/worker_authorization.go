@@ -2,11 +2,25 @@ package service
 
 import (
 	"context"
+	"errors"
+	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
+
+// CancelUnauthorizedExecution is restricted to local admission cleanup. The
+// revoked request cannot authorize a general task update or completion hook.
+func CancelUnauthorizedExecution(actor context.Context, tasks persistence.TaskStore, task, execution string, expected models.ExecutionStatus) (bool, error) {
+	store, ok := tasks.(persistence.UnauthorizedExecutionCanceller)
+	if !ok {
+		return false, errors.New("task store does not support admission cancellation")
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(actor), 30*time.Second)
+	defer cancel()
+	return store.CancelUnauthorizedExecution(ctx, task, execution, expected)
+}
 
 // SetRunAuthorization enables durable identity checks on production workers.
 // Tests and embedded users without an authorization store retain legacy behavior.

@@ -49,7 +49,8 @@ func (h *Handler) StartChannelTaskRun(ctx context.Context, req service.ChannelTa
 			err = h.requireFollowupAccess(authorized, accessParams)
 		}
 		if err != nil {
-			h.completeWithFailure(context.WithoutCancel(ctx), req.ExecID, req.TaskID, "channel authorization failed", 0, req.ReplyContext)
+			accessParams.IsTaskFollowup = true
+			h.cancelUnauthorizedTurn(accessParams, models.ExecQueued)
 			return
 		}
 		ctx = authorized

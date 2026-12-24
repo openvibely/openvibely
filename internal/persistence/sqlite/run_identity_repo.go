@@ -195,31 +195,6 @@ func resourceScope(ctx context.Context, db sqlExecutor, kind, id string) (string
 	return project, org, err
 }
 
-// Only the reserved execution being rejected can release its running card.
-// A later admission or a concurrently started run is never closed here.
-func (r *RunIdentityRepo) RejectReservation(ctx context.Context, task, execution string) error {
-	return r.rejectReservation(ctx, task, execution, models.ExecQueued)
-}
-
-// RejectClaimedReservation is only for the claiming worker before provider dispatch.
-func (r *RunIdentityRepo) RejectClaimedReservation(ctx context.Context, task, execution string) error {
-	return r.rejectReservation(ctx, task, execution, models.ExecRunning)
-}
-
-func (r *RunIdentityRepo) rejectReservation(ctx context.Context, task, execution string, expected models.ExecutionStatus) error {
-	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
-		result, err := tx.ExecContext(ctx, `UPDATE executions SET status='cancelled',completed_at=datetime('now'),error_message='Execution authorization denied' WHERE task_id=? AND id=? AND status=? AND is_followup=0 AND dispatch_id IS NULL`, task, execution, expected)
-		if err != nil {
-			return err
-		}
-		if n, err := result.RowsAffected(); err != nil || n == 0 {
-			return err
-		}
-		_, err = tx.ExecContext(ctx, `UPDATE tasks SET status='cancelled',updated_at=datetime('now') WHERE id=? AND status='running' AND NOT EXISTS(SELECT 1 FROM executions WHERE task_id=tasks.id AND (history_order>(SELECT history_order FROM executions WHERE id=?) OR status IN ('queued','running')))`, task, execution)
-		return err
-	})
-}
-
 // FinishRevoked records only the terminal state of the already-admitted call.
 // Never authorize a general edit, clear another reservation or run Git here.
 func (r *RunIdentityRepo) FinishRevoked(ctx context.Context, task, execution string, success bool) error {

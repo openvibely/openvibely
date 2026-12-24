@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/auth"
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/pageintegration"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/internal/testutil"
@@ -313,5 +315,75 @@ func TestAuthenticatedFollowupRestart(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+func TestRevokedBeforeStreamingCancelsWithoutFailure(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	ctx := t.Context()
+	h := tc.handler
+	h.SetAuthMode(auth.AuthModeLocal)
+	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
+	org := service.NewOrganizationService(tc.stores.Organizations, "secret")
+	h.SetOrganizationService(org)
+	h.SetRunIdentityStore(tc.stores.RunIdentities)
+	invite, err := org.Invite(ctx, models.BootstrapUserID, "member")
+	require.NoError(t, err)
+	user, err := org.Accept(ctx, invite, "revoked-chat", "long-password-value", "")
+	require.NoError(t, err)
+	h.executionStreamHub = events.NewExecutionStreamHub()
+	caller := testutil.NewMockLLMCaller()
+	h.llmSvc.SetLLMCaller(caller)
+	model := tc.CreateLLMConfig().Build()
+	t.Run("queued chat", func(t *testing.T) {
+		require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", user.UserID, "editor"))
+		input := models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: "default", AgentConfigID: model.ID, Content: "Queued", Source: models.TaskOriginWeb}
+		require.NoError(t, tc.stores.ThreadInputs.CreateQueued(models.WithPrincipal(ctx, user.Principal), &input))
+		require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", user.UserID, "viewer"))
+		require.ErrorIs(t, h.startQueuedChatInput(ctx, input), authz.ErrDenied)
+		stored, err := tc.stores.ThreadInputs.GetByID(ctx, input.ID)
+		require.NoError(t, err)
+		require.Equal(t, models.ThreadInputCancelled, stored.InputStatus)
+	})
+	for _, category := range []models.TaskCategory{models.CategoryActive, models.CategoryChat, models.CategoryPageChat} {
+		t.Run(string(category), func(t *testing.T) {
+			require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", user.UserID, "editor"))
+			actor := models.WithPrincipal(ctx, user.Principal)
+			task := &models.Task{Title: "Revoked " + string(category), ProjectID: "default", Category: category, Status: models.StatusRunning}
+			exec := &models.Execution{AgentConfigID: model.ID, Status: models.ExecRunning, IsFollowup: category != models.CategoryChat}
+			want := category
+			if category == models.CategoryActive {
+				task.Status, exec.Status, want = models.StatusQueued, models.ExecQueued, models.CategoryBacklog
+			}
+			require.NoError(t, tc.stores.Tasks.Create(actor, task))
+			exec.TaskID = task.ID
+			require.NoError(t, tc.stores.Executions.Create(actor, exec))
+			params := streamingResponseParams{ProjectID: task.ProjectID, TaskID: task.ID, ExecID: exec.ID, PrincipalID: "user:" + user.UserID, IsTaskFollowup: category == models.CategoryActive, Agent: *model}
+			if category == models.CategoryPageChat {
+				params.PageConversation = &pageintegration.Conversation{}
+			}
+			require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", user.UserID, "viewer"))
+			stream, unsubscribe, err := h.executionStreamHub.Subscribe(exec.ID)
+			require.NoError(t, err)
+			defer unsubscribe()
+			h.processStreamingResponse(params)
+			require.Zero(t, caller.CallCount())
+			select {
+			case event := <-stream:
+				require.Equal(t, string(models.ExecCancelled), event.Status)
+			case <-time.After(time.Second):
+				t.Fatal("missing cancellation event")
+			}
+			stored, err := tc.stores.Executions.GetByID(ctx, exec.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.ExecCancelled, stored.Status)
+			card, err := tc.stores.Tasks.GetByID(ctx, task.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.StatusCancelled, card.Status)
+			require.Equal(t, want, card.Category)
+			alerts, err := tc.stores.Alerts.ListByProject(ctx, task.ProjectID, 10)
+			require.NoError(t, err)
+			require.Empty(t, alerts)
+		})
 	}
 }

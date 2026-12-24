@@ -330,12 +330,38 @@ func (h *Handler) startStreamingResponse(params streamingResponseParams) error {
 	return nil
 }
 
+func deniedRun(err error) bool {
+	return errors.Is(err, authz.ErrDenied) || errors.Is(err, persistence.ErrOrgDenied)
+}
+
+func (h *Handler) cancelUnauthorizedTurn(params streamingResponseParams, expected models.ExecutionStatus) {
+	if params.ExecID == "" {
+		return
+	}
+	changed, err := service.CancelUnauthorizedExecution(context.Background(), h.taskRepo, params.TaskID, params.ExecID, expected)
+	if err != nil {
+		applog.Infof("[handler] closing denied execution %s: %v", params.ExecID, err)
+		return
+	}
+	if changed {
+		h.publishExecutionTerminal(params.ExecID, models.ExecCancelled, "Execution authorization denied")
+		params.suppressQueuedTurnPromotion = true
+		h.finalizeStreamingTurn(params, "")
+	}
+}
+
 func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 	if params.ProjectID == models.AllProjectsID && !params.IsTaskFollowup {
 		params.SystemContext = combineContexts(params.SystemContext, llmprompt.AllProjectsChatContext)
 	}
 	if params.updateWorkDone != nil {
 		defer params.updateWorkDone()
+	}
+	// Task follow-ups wait for a worker slot. Both chat surfaces already
+	// have a running execution when streaming admission begins.
+	admissionStatus := models.ExecRunning
+	if params.IsTaskFollowup {
+		admissionStatus = models.ExecQueued
 	}
 	baseCtx := context.Background()
 	if params.CancellationContext != nil {
@@ -353,7 +379,7 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 		}
 		scoped, err := h.projectAccessSvc.ResourceActor(baseCtx, "task", params.TaskID, params.ProjectID, user)
 		if err != nil || h.projectAccessSvc.Require(scoped, params.ProjectID, authz.Edit) != nil || h.projectAccessSvc.ChatResourceAllowed(scoped, "task", params.TaskID) != nil {
-			h.completeWithFailure(baseCtx, params.ExecID, params.TaskID, "chat access denied", 0, params.ChannelReply)
+			h.cancelUnauthorizedTurn(params, admissionStatus)
 			return
 		}
 		project, task := params.ProjectID, params.TaskID
@@ -369,7 +395,7 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 	if h.organizationSvc != nil && strings.HasPrefix(params.PrincipalID, "user:") {
 		user, err := h.organizationSvc.Store.UserByID(baseCtx, strings.TrimPrefix(params.PrincipalID, "user:"))
 		if err != nil || user == nil || user.Disabled || user.Role == "" {
-			h.completeWithFailure(baseCtx, params.ExecID, params.TaskID, "initiating user no longer has organization access", 0, params.ChannelReply)
+			h.cancelUnauthorizedTurn(params, admissionStatus)
 			return
 		}
 		baseCtx = models.WithPrincipal(baseCtx, user.Principal)
@@ -377,7 +403,7 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 	if h.projectAccessSvc != nil && isGoalContinuation(params.InputOrigin, params.InputOriginAgent) {
 		authorizedCtx, err := h.queuedGoalContinuationContext(baseCtx, models.ThreadInput{GoalID: params.GoalID, TaskID: params.TaskID, Source: models.TaskOriginSystemAgent, OriginAgent: models.AgentSystemKindGoal, AuthorUserID: strings.TrimPrefix(params.PrincipalID, "user:")})
 		if err != nil {
-			h.completeWithFailure(baseCtx, params.ExecID, params.TaskID, "goal continuation authorization failed", 0, params.ChannelReply)
+			h.cancelUnauthorizedTurn(params, admissionStatus)
 			return
 		}
 		baseCtx = authorizedCtx
@@ -389,7 +415,7 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 			err = h.requireFollowupAccess(authorizedCtx, params)
 		}
 		if err != nil {
-			h.completeWithFailure(baseCtx, params.ExecID, params.TaskID, "follow-up authorization failed", 0, params.ChannelReply)
+			h.cancelUnauthorizedTurn(params, admissionStatus)
 			return
 		}
 		baseCtx = authorizedCtx
@@ -398,7 +424,7 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 	if params.PageConversation != nil {
 		authorizedCtx, err := h.pagePrincipalContext(baseCtx, params.PrincipalID, params.ProjectID, authz.Edit)
 		if err != nil {
-			h.completeWithFailure(baseCtx, params.ExecID, params.TaskID, "page conversation authorization failed", 0, params.ChannelReply)
+			h.cancelUnauthorizedTurn(params, admissionStatus)
 			return
 		}
 		baseCtx = authorizedCtx
@@ -465,9 +491,19 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 		}
 	}
 	defer cleanupRuntimeCancellation()
+	cancelIfDenied := func(err error) bool {
+		if !deniedRun(err) && !deniedRun(context.Cause(baseCtx)) {
+			return false
+		}
+		h.cancelUnauthorizedTurn(params, admissionStatus)
+		return true
+	}
 	completeCancelledBeforeModel := func() {
 		defer cleanupWaitCancellation()
 		defer cleanupRuntimeCancellation()
+		if cancelIfDenied(nil) {
+			return
+		}
 		h.completeWithCancellation(params.ExecID, params.TaskID, "", 0, 0, 0, params.ChannelReply)
 		h.finalizeStreamingTurn(params, "")
 	}
@@ -510,9 +546,7 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 		if err := h.workerSvc.AcquireWorkerSlots(waitCtx, params.ProjectID, agentConfigID); err != nil {
 			applog.Infof("[handler] processStreamingResponse exec=%s task=%s cancelled waiting for worker capacity project=%s model=%s: %v",
 				params.ExecID, params.TaskID, params.ProjectID, agentConfigID, err)
-			// Keep completion tracking until finalization and deferred cleanup finish.
-			h.completeWithCancellation(params.ExecID, params.TaskID, "", 0, 0, 0, params.ChannelReply)
-			h.finalizeStreamingTurn(params, "")
+			completeCancelledBeforeModel()
 			return
 		}
 		defer h.workerSvc.ReleaseWorkerSlots(params.ProjectID, agentConfigID)
@@ -521,12 +555,25 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 			completeCancelledBeforeModel()
 			return
 		}
+		// The caller may have lost edit or maintainer access while waiting.
+		if h.projectAccessSvc != nil {
+			if err := h.requireFollowupAccess(waitCtx, params); err != nil {
+				h.cancelUnauthorizedTurn(params, admissionStatus)
+				return
+			}
+		}
+	}
+	if params.IsTaskFollowup {
 		if err := h.execRepo.MarkRunning(preRuntimeCtx(), params.ExecID); err != nil {
+			if cancelIfDenied(err) {
+				return
+			}
 			applog.Infof("[handler] processStreamingResponse exec=%s failed to mark execution running: %v", params.ExecID, err)
 			h.completeWithFailure(ctx, params.ExecID, params.TaskID, err.Error(), 0, params.ChannelReply)
 			h.finalizeStreamingTurn(params, "")
 			return
 		}
+		admissionStatus = models.ExecRunning
 		startRuntimeCancellation()
 
 		// Transition task from "queued" to "running" now that worker slots are acquired
@@ -539,6 +586,9 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 			if task.Status == models.StatusQueued {
 				applog.Infof("[handler] processStreamingResponse exec=%s task=%s transitioning from queued to running", params.ExecID, params.TaskID)
 				if err := h.taskRepo.UpdateStatus(preRuntimeCtx(), params.TaskID, models.StatusRunning); err != nil {
+					if cancelIfDenied(err) {
+						return
+					}
 					applog.Infof("[handler] processStreamingResponse exec=%s task=%s failed to update status to running: %v", params.ExecID, params.TaskID, err)
 				}
 			}
@@ -550,20 +600,8 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 		}
 		// The initial start event may precede worker admission. Refresh the
 		// queue after MarkRunning has committed, without remounting the transcript.
-		if h.broadcaster != nil {
+		if h.workerSvc != nil && h.broadcaster != nil {
 			h.broadcaster.Publish(events.TaskEvent{Type: events.TaskThreadExecutionRunning, ProjectID: params.ProjectID, TaskID: params.TaskID, ExecID: params.ExecID})
-		}
-	} else if params.IsTaskFollowup {
-		if err := h.execRepo.MarkRunning(preRuntimeCtx(), params.ExecID); err != nil {
-			applog.Infof("[handler] processStreamingResponse exec=%s failed to mark execution running without worker service: %v", params.ExecID, err)
-			h.completeWithFailure(ctx, params.ExecID, params.TaskID, err.Error(), 0, params.ChannelReply)
-			h.finalizeStreamingTurn(params, "")
-			return
-		}
-		if task, err := h.taskRepo.GetByID(preRuntimeCtx(), params.TaskID); err == nil && task != nil && task.Status == models.StatusQueued {
-			if err := h.taskRepo.UpdateStatus(preRuntimeCtx(), params.TaskID, models.StatusRunning); err != nil {
-				applog.Infof("[handler] processStreamingResponse exec=%s task=%s failed to update status to running without worker service: %v", params.ExecID, params.TaskID, err)
-			}
 		}
 	}
 
@@ -574,8 +612,14 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 		steeringWakeup, unsubscribeSteeringWakeup = h.threadInputRepo.SubscribeSteeringWakeups(params.ExecID)
 		defer unsubscribeSteeringWakeup()
 	}
+	if cancelIfDenied(nil) {
+		return
+	}
 	if err := h.prepareAutomationTaskFollowup(ctx, &params); err != nil {
 		applog.Infof("[handler] processStreamingResponse exec=%s task=%s Automation follow-up context error: %v", params.ExecID, params.TaskID, err)
+		if cancelIfDenied(err) {
+			return
+		}
 		h.completeWithFailure(ctx, params.ExecID, params.TaskID, err.Error(), 0, params.ChannelReply)
 		h.finalizeStreamingTurn(params, "")
 		return
@@ -609,6 +653,9 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 	if params.DeferHistoryLoad && params.IsTaskFollowup && params.Task != nil {
 		priorExecs, err := h.execRepo.ListByTaskChronologicalLimit(persistence.WithModelHistory(ctx, params.Agent.Provider), params.TaskID, taskThreadHistoryLimit)
 		if err != nil {
+			if cancelIfDenied(err) {
+				return
+			}
 			h.completeWithFailure(ctx, params.ExecID, params.TaskID, "Load conversation history: "+err.Error(), 0, params.ChannelReply)
 			h.finalizeStreamingTurn(params, "")
 			return
@@ -617,6 +664,9 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 	}
 	lifecycleFiles, attachmentErr := h.prepareChatAttachmentContext(ctx, &params)
 	if attachmentErr != nil {
+		if cancelIfDenied(attachmentErr) {
+			return
+		}
 		h.completeWithFailure(ctx, params.ExecID, params.TaskID, attachmentErr.Error(), 0, params.ChannelReply)
 		h.finalizeStreamingTurn(params, "")
 		return
@@ -714,6 +764,9 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 		workDir, worktreeCtx, workDirErr := h.resolveWorktreeWorkDir(ctx, params.Task)
 		if workDirErr != nil {
 			applog.Infof("[handler] processStreamingResponse exec=%s deferred worktree error: %v", params.ExecID, workDirErr)
+			if cancelIfDenied(workDirErr) {
+				return
+			}
 			h.completeWithFailure(ctx, params.ExecID, params.TaskID, workDirErr.Error(), 0)
 			if lifecycleAfter != nil {
 				lifecycleAfter(workDirErr, llmcontracts.ChatContext{})
@@ -724,6 +777,24 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 		params.SystemContext = combineContexts(sysCtx, worktreeCtx)
 		params.WorkDir = workDir
 
+	}
+
+	// Preparation may have waited on Git or lifecycle hooks. Recheck the
+	// current grant before the first provider call, not just the watcher tick.
+	if h.projectAccessSvc != nil && ctx.Err() == nil {
+		var err error
+		if params.IsTaskFollowup || isVerifiedChannelRun(params) {
+			err = h.requireFollowupAccess(ctx, params)
+		} else {
+			err = h.projectAccessSvc.Require(ctx, params.ProjectID, authz.Edit)
+		}
+		if err != nil {
+			h.cancelUnauthorizedTurn(params, admissionStatus)
+			return
+		}
+	}
+	if cancelIfDenied(nil) {
+		return
 	}
 
 	applog.Infof("[handler] processStreamingResponse exec=%s task=%s agent=%s model=%s followup=%v history=%d",
@@ -1783,18 +1854,26 @@ func (h *Handler) startNextQueuedTurnAfter(ctx context.Context, completed stream
 }
 
 func (h *Handler) startQueuedChatInput(ctx context.Context, input models.ThreadInput) error {
-	if input.ProjectID == models.AllProjectsID && h.projectAccessSvc != nil {
-		// Restore the queued sender before loading history or any provider context.
-		scoped, err := h.projectAccessSvc.ResourceActor(ctx, "input", input.ID, input.ProjectID, input.AuthorUserID)
-		if err != nil {
-			return err
+	if h.projectAccessSvc != nil {
+		// Verify the queued sender before loading history or any provider context.
+		user := input.AuthorUserID
+		if user == "" && !h.authEnabled() {
+			user = models.BootstrapUserID
 		}
-		restored, err := h.followupUserContext(scoped, input.AuthorUserID)
+		restored, err := h.projectAccessSvc.ResourceActor(ctx, "input", input.ID, input.ProjectID, user)
+		if err == nil {
+			restored, err = h.followupUserContext(restored, user)
+		}
+		if err == nil {
+			err = h.projectAccessSvc.Require(restored, input.ProjectID, authz.Edit)
+		}
 		if err == nil {
 			err = h.projectAccessSvc.ChatResourceAllowed(restored, "input", input.ID)
 		}
 		if err != nil {
-			h.cancelUnstartableQueuedInput(ctx, input)
+			if deniedRun(err) {
+				h.cancelUnstartableQueuedInput(ctx, input)
+			}
 			return err
 		}
 		ctx = restored
@@ -2301,7 +2380,7 @@ func (h *Handler) startQueuedTaskThreadInput(ctx context.Context, input models.T
 	if h.projectAccessSvc != nil {
 		scoped, err := h.projectAccessSvc.ResourceActor(ctx, "input", input.ID, input.ProjectID, input.AuthorUserID)
 		if err != nil {
-			return err
+			return h.rejectUnauthorizedQueuedFollowup(ctx, input, err)
 		}
 		restored, err := h.followupUserContext(scoped, input.AuthorUserID)
 		if err == nil {

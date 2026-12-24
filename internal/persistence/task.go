@@ -6,6 +6,12 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 )
 
+// UnauthorizedExecutionCanceller is local to the server dispatching the run.
+// It is deliberately excluded from the RPC task store.
+type UnauthorizedExecutionCanceller interface {
+	CancelUnauthorizedExecution(ctx context.Context, taskID, executionID string, expected models.ExecutionStatus) (bool, error)
+}
+
 // Explicit deletion may discard only the transfer observed by the caller.
 // An empty transfer ID means the task was not moving when selected.
 type taskDeletionKey struct{}

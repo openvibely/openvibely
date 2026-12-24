@@ -648,6 +648,16 @@ func (w *WorkerService) executeTask(task models.Task, agentConfigID string, prep
 		w.dispatchNext()
 	}()
 
+	cancelDenied := func(actor context.Context, expected models.ExecutionStatus) {
+		changed, err := CancelUnauthorizedExecution(actor, w.taskRepo, task.ID, reservedExecutionID, expected)
+		if err != nil {
+			applog.Infof("[worker] closing denied task %s execution %s: %v", task.ID, reservedExecutionID, err)
+			retryReserved = ordinaryReserved && expected == models.ExecQueued
+		} else if changed && reservedExecutionID != "" {
+			w.llmSvc.publishExecutionTerminal(reservedExecutionID, models.ExecCancelled, "Execution authorization denied")
+		}
+	}
+
 	if w.runIdentities != nil {
 		authorizationExecutionID := reservedExecutionID
 		if isPrepared {
@@ -662,19 +672,10 @@ func (w *WorkerService) executeTask(task models.Task, agentConfigID string, prep
 		}
 		if err != nil {
 			executionErr = fmt.Errorf("task execution authorization: %w", err)
-			if ordinaryReserved {
-				if errors.Is(err, persistence.ErrProjectDenied) || errors.Is(err, persistence.ErrOrgDenied) {
-					if closer, ok := w.runIdentities.(interface {
-						RejectReservation(context.Context, string, string) error
-					}); ok {
-						if closeErr := closer.RejectReservation(context.Background(), task.ID, reservedExecutionID); closeErr != nil {
-							applog.Infof("[worker] closing denied reservation %s: %v", reservedExecutionID, closeErr)
-							retryReserved = true
-						}
-					}
-				} else {
-					retryReserved = taskCtx.Err() == nil
-				}
+			if !isPrepared && w.taskRepo != nil && (errors.Is(err, persistence.ErrProjectDenied) || errors.Is(err, persistence.ErrOrgDenied)) {
+				cancelDenied(authorizedCtx, models.ExecQueued)
+			} else if ordinaryReserved {
+				retryReserved = taskCtx.Err() == nil
 			}
 			completionAttempted = false
 			return
@@ -862,18 +863,8 @@ func (w *WorkerService) executeTask(task models.Task, agentConfigID string, prep
 		if err := w.checkRunPermission(taskCtx, task); err != nil {
 			executionErr = err
 			completionAttempted = false
-			if ordinaryReserved {
-				if closer, ok := w.runIdentities.(interface {
-					RejectClaimedReservation(context.Context, string, string) error
-				}); ok {
-					if err := closer.RejectClaimedReservation(context.Background(), task.ID, reservedExecutionID); err != nil {
-						applog.Infof("[worker] closing denied claim %s: %v", reservedExecutionID, err)
-					}
-				}
-			} else if !isPrepared && w.taskRepo != nil {
-				if err := w.taskRepo.UpdateStatus(context.Background(), task.ID, models.StatusCancelled); err != nil {
-					applog.Infof("[worker] closing denied task %s: %v", task.ID, err)
-				}
+			if !isPrepared && w.taskRepo != nil {
+				cancelDenied(taskCtx, models.ExecRunning)
 			}
 			return
 		}

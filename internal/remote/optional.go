@@ -281,6 +281,17 @@ func (s *TaskStore) SaveTaskModel(ctx context.Context, taskID string, agent *mod
 	return store.SaveTaskModel(ctx, taskID, agent, effort, tier, choice, prefs, previous)
 }
 
+func (s *TaskStore) CancelUnauthorizedExecution(ctx context.Context, task, execution string, expected models.ExecutionStatus) (bool, error) {
+	store, ok := s.local.(persistence.UnauthorizedExecutionCanceller)
+	if _, remote := remoteid.ServerOf(task); remote || !ok {
+		return false, ErrUnsupported
+	}
+	if _, remote := remoteid.ServerOf(execution); remote {
+		return false, ErrUnsupported
+	}
+	return store.CancelUnauthorizedExecution(ctx, task, execution, expected)
+}
+
 // Recovery happens on the owning server. Never forward a local scope lookup
 // over RPC or trust a remote resource to supply a local organization ID.
 func (s *ProjectAccessStore) RunScope(ctx context.Context, kind, id string) (string, string, error) {
@@ -297,8 +308,6 @@ func (s *ProjectAccessStore) RunScope(ctx context.Context, kind, id string) (str
 type localRunStore interface {
 	RunScope(context.Context, string, string) (string, string, error)
 	RequireGitTask(context.Context, string, string) error
-	RejectReservation(context.Context, string, string) error
-	RejectClaimedReservation(context.Context, string, string) error
 	FinishRevoked(context.Context, string, string, bool) error
 }
 
@@ -327,20 +336,6 @@ func (s *RunIdentityStore) RequireGitTask(ctx context.Context, task, execution s
 		return err
 	}
 	return store.RequireGitTask(ctx, task, execution)
-}
-func (s *RunIdentityStore) RejectReservation(ctx context.Context, task, execution string) error {
-	store, err := s.recovery(task, execution)
-	if err != nil {
-		return err
-	}
-	return store.RejectReservation(ctx, task, execution)
-}
-func (s *RunIdentityStore) RejectClaimedReservation(ctx context.Context, task, execution string) error {
-	store, err := s.recovery(task, execution)
-	if err != nil {
-		return err
-	}
-	return store.RejectClaimedReservation(ctx, task, execution)
 }
 func (s *RunIdentityStore) FinishRevoked(ctx context.Context, task, execution string, success bool) error {
 	store, err := s.recovery(task, execution)

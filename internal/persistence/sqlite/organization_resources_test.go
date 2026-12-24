@@ -191,7 +191,13 @@ func TestRejectReservationOnlyClosesAffectedRun(t *testing.T) {
 	_, err := db.Exec(`INSERT INTO tasks(id,project_id,title,category,status) VALUES('reserved','default','run','active','running');
  INSERT INTO executions(id,task_id,status) VALUES('current','reserved','queued')`)
 	require.NoError(t, err)
-	repo := NewRunIdentityRepo(db)
+	repo := NewTaskRepo(db, nil)
+	cancel := func(task, execution string, expected models.ExecutionStatus, want bool) {
+		t.Helper()
+		changed, err := repo.CancelUnauthorizedExecution(t.Context(), task, execution, expected)
+		require.NoError(t, err)
+		require.Equal(t, want, changed)
+	}
 	check := func(wantTask, wantExec string) {
 		t.Helper()
 		var task, exec string
@@ -199,19 +205,26 @@ func TestRejectReservationOnlyClosesAffectedRun(t *testing.T) {
 		require.Equal(t, wantTask, task)
 		require.Equal(t, wantExec, exec)
 	}
-	require.NoError(t, repo.RejectReservation(t.Context(), "other", "current"))
+	cancel("other", "current", models.ExecQueued, false)
 	check("running", "queued")
-	require.NoError(t, repo.RejectReservation(t.Context(), "reserved", "current"))
+	cancel("reserved", "current", models.ExecQueued, true)
 	check("cancelled", "cancelled")
-	_, err = db.Exec(`UPDATE tasks SET status='running' WHERE id='reserved'; INSERT INTO executions(id,task_id,status) VALUES('next','reserved','running')`)
+	_, err = db.Exec(`UPDATE tasks SET status='running',category='active' WHERE id='reserved'; INSERT INTO executions(id,task_id,status) VALUES('next','reserved','running')`)
 	require.NoError(t, err)
-	require.NoError(t, repo.RejectReservation(t.Context(), "reserved", "current"))
-	require.NoError(t, repo.RejectReservation(t.Context(), "reserved", "next"))
+	cancel("reserved", "current", models.ExecQueued, false)
+	cancel("reserved", "next", models.ExecQueued, false)
 	_, err = db.Exec(`UPDATE executions SET status='running' WHERE id='current'`)
 	require.NoError(t, err)
-	require.NoError(t, repo.RejectClaimedReservation(t.Context(), "reserved", "current"))
+	cancel("reserved", "current", models.ExecRunning, true)
 	var next string
 	require.NoError(t, db.QueryRow(`SELECT status FROM executions WHERE id='next'`).Scan(&next))
 	require.Equal(t, "running", next)
+	check("running", "cancelled")
+	cancel("reserved", "", models.ExecRunning, false)
+	// Even a finished successor owns the task. The active-run guard alone
+	// would not protect it while its board update is still pending.
+	_, err = db.Exec(`UPDATE executions SET status='completed' WHERE id='next'; UPDATE executions SET status='running' WHERE id='current'`)
+	require.NoError(t, err)
+	cancel("reserved", "current", models.ExecRunning, true)
 	check("running", "cancelled")
 }

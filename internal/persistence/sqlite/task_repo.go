@@ -1671,9 +1671,53 @@ func (r *TaskRepo) updateStatus(ctx context.Context, id string, status models.Ta
 // case the follow-up must retain the task state it established, even if it has
 // already reached a terminal status.
 func (r *TaskRepo) FinalizeExecutionCancellation(ctx context.Context, taskID, executionID string) (bool, error) {
+	return r.finalizeCancellation(ctx, taskID, executionID, "")
+}
+
+// CancelUnauthorizedExecution closes only the run at the observed admission
+// stage. A delayed queue rejection must never stop an already claimed run.
+func (r *TaskRepo) CancelUnauthorizedExecution(ctx context.Context, taskID, executionID string, expected models.ExecutionStatus) (bool, error) {
+	if expected != models.ExecQueued && expected != models.ExecRunning {
+		return false, errors.New("invalid execution admission status")
+	}
+	return r.finalizeCancellation(ctx, taskID, executionID, expected)
+}
+
+func (r *TaskRepo) finalizeCancellation(ctx context.Context, taskID, executionID string, deniedAt models.ExecutionStatus) (bool, error) {
+	cancelled := false
 	var task *models.Task
 	finalized := false
 	err := withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
+		// Legacy worker claims do not have an execution until dispatch. Only
+		// touch the matching board state if no execution owns it instead.
+		withoutExecution := deniedAt != "" && executionID == ""
+		if deniedAt != "" && !withoutExecution {
+			result, err := exec.ExecContext(ctx, `UPDATE executions SET status='cancelled', completed_at=datetime('now'),
+				error_message='Execution authorization denied'
+				WHERE task_id=? AND id=? AND status=? AND dispatch_id IS NULL`, taskID, executionID, deniedAt)
+			if err != nil {
+				return err
+			}
+			if n, err := result.RowsAffected(); err != nil || n == 0 {
+				return err
+			}
+			cancelled = true
+		}
+		if !withoutExecution {
+			var successor bool
+			err := exec.QueryRowContext(ctx, `SELECT EXISTS (
+				SELECT 1 FROM executions newer WHERE newer.task_id=current.task_id AND newer.history_order>current.history_order
+			) FROM executions current WHERE current.id=? AND current.task_id=?`, executionID, taskID).Scan(&successor)
+			if errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("cancelled execution not found for task: %s", executionID)
+			}
+			if err != nil {
+				return fmt.Errorf("checking cancellation execution ownership: %w", err)
+			}
+			if successor {
+				return nil
+			}
+		}
 		var err error
 		task, err = getTaskWithExecutor(ctx, exec, `SELECT `+taskSelectColumns+` FROM tasks WHERE id = ?`, taskID)
 		if err != nil {
@@ -1682,24 +1726,30 @@ func (r *TaskRepo) FinalizeExecutionCancellation(ctx context.Context, taskID, ex
 		if task == nil {
 			return fmt.Errorf("task not found: %s", taskID)
 		}
-
-		var cancelledHistoryOrder int64
-		if err := exec.QueryRowContext(ctx, `SELECT history_order FROM executions
-			WHERE id = ? AND task_id = ?`, executionID, taskID).Scan(&cancelledHistoryOrder); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return fmt.Errorf("cancelled execution not found for task: %s", executionID)
+		if deniedAt != "" {
+			if withoutExecution {
+				actor, ok := models.PrincipalFromContext(ctx)
+				if !ok || actor.UserID == "" {
+					return nil
+				}
+				var ownsClaim bool
+				if err := exec.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM task_run_identities WHERE task_id=? AND user_id=?)`, taskID, actor.UserID).Scan(&ownsClaim); err != nil || !ownsClaim {
+					return err
+				}
+				expected := models.StatusRunning
+				if deniedAt == models.ExecQueued {
+					expected = models.StatusPending
+				}
+				if task.Category != models.CategoryActive || task.Status != expected {
+					return nil
+				}
+			} else if task.Status != models.StatusRunning && task.Status != models.StatusQueued {
+				return nil
 			}
-			return fmt.Errorf("loading cancelled execution order: %w", err)
-		}
-		var successorExists bool
-		if err := exec.QueryRowContext(ctx, `SELECT EXISTS (
-			SELECT 1 FROM executions
-			WHERE task_id = ? AND history_order > ?
-		)`, taskID, cancelledHistoryOrder).Scan(&successorExists); err != nil {
-			return fmt.Errorf("checking cancellation execution ownership: %w", err)
-		}
-		if successorExists {
-			return nil
+			var busy bool
+			if err := exec.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM executions WHERE task_id=? AND status IN ('queued','running'))`, taskID).Scan(&busy); err != nil || busy {
+				return err
+			}
 		}
 
 		category := task.Category
@@ -1750,7 +1800,8 @@ func (r *TaskRepo) FinalizeExecutionCancellation(ctx context.Context, taskID, ex
 			})
 		}
 	}
-	return finalized, nil
+	// An older execution can be closed without changing its successor's card.
+	return finalized || cancelled, nil
 }
 
 func isActiveBoardStatus(status models.TaskStatus) bool {

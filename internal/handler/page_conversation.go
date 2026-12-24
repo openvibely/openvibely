@@ -191,7 +191,9 @@ func (h *Handler) startPageChatTurnOnOwner(requestCtx context.Context, binding p
 
 func (h *Handler) launchPageChat(ctx context.Context, binding pageintegration.Conversation, task *models.Task, exec *models.Execution, agent *models.LLMConfig, message, sessionID string, turn pageQueuedContext) (attachments []models.ChatAttachment, launchErr error) {
 	defer func() {
-		if launchErr != nil {
+		if deniedRun(launchErr) {
+			h.cancelUnauthorizedTurn(streamingResponseParams{ProjectID: task.ProjectID, TaskID: task.ID, ExecID: exec.ID, PageConversation: &binding}, models.ExecRunning)
+		} else if launchErr != nil {
 			h.completeWithFailure(context.Background(), exec.ID, task.ID, launchErr.Error(), 0)
 		}
 	}()

@@ -96,6 +96,7 @@ func TestWorkerAlreadyRunningFinishesAfterRevocationWithoutPolling(t *testing.T)
 
 type revokeAfterClaimStore struct {
 	persistence.TaskStore
+	persistence.UnauthorizedExecutionCanceller
 	afterClaim func()
 }
 
@@ -129,7 +130,7 @@ func TestWorkerRevokedAfterReservedClaim(t *testing.T) {
 	llm.SetLLMCaller(caller)
 	worker := NewWorkerService(llm, 1, env.Projects)
 	revoked := make(chan error, 1)
-	worker.SetTaskRepo(revokeAfterClaimStore{env.Tasks, func() {
+	worker.SetTaskRepo(revokeAfterClaimStore{env.Tasks, env.Tasks.(persistence.UnauthorizedExecutionCanceller), func() {
 		revoked <- env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, task.ProjectID, user.UserID, "viewer")
 	}})
 	worker.SetLLMConfigRepo(env.LLMConfigs)
@@ -150,5 +151,6 @@ func TestWorkerRevokedAfterReservedClaim(t *testing.T) {
 	stored, err := env.Tasks.GetByID(ctx, task.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.StatusCancelled, stored.Status)
+	require.Equal(t, models.CategoryBacklog, stored.Category)
 	require.Zero(t, caller.CallCount())
 }
