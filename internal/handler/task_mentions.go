@@ -63,7 +63,7 @@ func (h *Handler) resolveTaskMentions(ctx context.Context, projectID, message, i
 	var b strings.Builder
 	for _, p := range parts {
 		if p.ID == "" {
-			b.WriteString(p.Text)
+			b.WriteString(p.Source())
 			continue
 		}
 		key := p.Project + "/" + p.ID
@@ -146,7 +146,7 @@ func (h *Handler) peerWriteMentions(ctx context.Context, source, destination, te
 	var b strings.Builder
 	for _, part := range parts {
 		if part.ID == "" {
-			b.WriteString(part.Text)
+			b.WriteString(part.Source())
 			continue
 		}
 		server, id, remote := remoteid.Split(part.ID)
@@ -207,7 +207,7 @@ func (h *Handler) remapThreadMentions(ctx context.Context, source, destination, 
 		var b strings.Builder
 		for _, part := range parts {
 			if part.ID == "" {
-				b.WriteString(part.Text)
+				b.WriteString(part.Source())
 			} else if target := resolve(part); target != "" {
 				b.WriteString(taskmention.Link(part.Text, target))
 			} else {

@@ -127,6 +127,7 @@ func runThreadSendNavigation(t *testing.T, script string) {
 
 func TestBrowserFunctional_ThreadSendInvalidation(t *testing.T) {
 	runThreadSendNavigation(t, `
+ root().querySelector('[data-execution-pair]').innerHTML='<div class="chat-bubble-user-msg"><div class="whitespace-pre-wrap">Ask <span data-user-mention="u1">alice</span></div></div>';
  await nav('b'); await nav('c');
  const stream={addEventListener(){}, close(){this.closed=true}};
  window.openVibelyLive={execution:()=>stream};
@@ -135,6 +136,7 @@ func TestBrowserFunctional_ThreadSendInvalidation(t *testing.T) {
  await nav('a');
  const a=pages.get('/tasks/a'), b=pages.get('/tasks/b'), c=pages.get('/tasks/c');
  assert(a&&b&&c,'cache warmup');
+ assert(a.html.includes('data-user-mention="u1"'),'cached user badge lost');
  pages.set('/tasks/a?tab=changes',a);
  const foreign={...a,threadKey:cache.threadKey('q','a')};
  pages.set('/tasks/a?project_id=q',foreign);
