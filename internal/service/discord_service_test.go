@@ -335,9 +335,24 @@ func TestDiscordActionHandlersSendMessageUsesChannelRouter(t *testing.T) {
 	router := NewChannelMessageRouter(targetRepo, settingsRepo)
 	router.SetDiscordService(svc)
 	svc.SetChannelMessageRouter(router)
-	if err := db.Fixtures.SeedChannelTarget(ctx, models.ChannelTarget{ID: "discord-target", ProjectID: project.ID, Platform: "discord", Name: "ops", TargetID: "chan-1", ThreadID: "thread-1"}); err != nil {
+	if err := db.Fixtures.SeedChannelTarget(ctx, models.ChannelTarget{ID: "discord-target", ProjectID: project.ID, Platform: "discord", Name: "ops", TargetID: "111", ThreadID: "222"}); err != nil {
 		t.Fatalf("save target: %v", err)
 	}
+	session, err := discordgo.New("Bot fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session.Client = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Method != http.MethodGet || !strings.HasSuffix(req.URL.Path, "/channels/222") {
+			t.Fatalf("unexpected request %s %s", req.Method, req.URL.Path)
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"id":"222","type":11,"parent_id":"111"}`)),
+		}, nil
+	})}
+	svc.session = session
 	var gotChannelID, gotMessageID, gotText string
 	svc.sendMessageFunc = func(channelID, messageID, text string) (string, error) {
 		gotChannelID, gotMessageID, gotText = channelID, messageID, text
@@ -352,7 +367,7 @@ func TestDiscordActionHandlersSendMessageUsesChannelRouter(t *testing.T) {
 	if !strings.Contains(out, `"ok":true`) || !strings.Contains(out, `discord-msg-2`) {
 		t.Fatalf("unexpected send_message output: %s", out)
 	}
-	if gotChannelID != "thread-1" || gotMessageID != "" || gotText != "hello ops" {
+	if gotChannelID != "222" || gotMessageID != "" || gotText != "hello ops" {
 		t.Fatalf("unexpected routed send channel=%q message=%q text=%q", gotChannelID, gotMessageID, gotText)
 	}
 }
