@@ -58,6 +58,23 @@ func (r *TaskRepo) PrepareSwarmRerun(ctx context.Context, parent, child *models.
 		if active != 0 {
 			return persistence.ErrProjectDenied
 		}
+		// A manual review keeps the generation, so an in-flight merger cannot
+		// distinguish its original review from the replacement. Serialize this
+		// check with the merger's dispatch claim.
+		if child.SwarmRole == models.SwarmRoleReviewer {
+			var merging bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+				SELECT 1 FROM tasks m WHERE m.parent_task_id = ? AND m.swarm_role IN ('merger','integrator')
+				AND (m.status = 'running' OR EXISTS (
+					SELECT 1 FROM executions e WHERE e.task_id = m.id AND e.status = 'running'
+				))
+			)`, parent.ID).Scan(&merging); err != nil {
+				return err
+			}
+			if merging {
+				return persistence.ErrSwarmMergerRunning
+			}
+		}
 		// Both configs must be valid before any state is changed.
 		if _, err := models.ParseSwarmConfig(parentConfig); err != nil {
 			return err

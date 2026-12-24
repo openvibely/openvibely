@@ -373,6 +373,9 @@ var actSwarm = defineAction("task.swarm", ownTaskRef[swarmArgs], func(h *Handler
 		if errors.Is(err, service.ErrSwarmRoleActive) {
 			return "", statusErr(http.StatusConflict, "swarm role is already running; wait for it to finish before retrying")
 		}
+		if errors.Is(err, persistence.ErrSwarmMergerRunning) {
+			return "", statusErr(http.StatusConflict, "Wait for the merger to finish before rerunning the reviewer.")
+		}
 		if errors.Is(err, persistence.ErrSwarmNotReady) {
 			if a.Role == models.SwarmRoleReviewer {
 				return "", statusErr(http.StatusConflict, "Cannot start reviewer. Workers still have unfinished or queued work.")
