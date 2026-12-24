@@ -157,53 +157,6 @@ func TestScheduleContent_RightClickContextMenuContract(t *testing.T) {
 	}
 }
 
-func TestScheduleCalendarMonthlyProjectionClampsMonthEnd(t *testing.T) {
-	anchor := time.Date(2026, time.January, 31, 10, 0, 0, 0, time.UTC)
-	tests := []struct {
-		name     string
-		current  time.Time
-		next     bool
-		expected time.Time
-	}{
-		{
-			name:     "forward January 31 clamps to February 28",
-			current:  anchor,
-			next:     true,
-			expected: time.Date(2026, time.February, 28, 10, 0, 0, 0, time.UTC),
-		},
-		{
-			name:     "forward February 28 recovers to March 31",
-			current:  time.Date(2026, time.February, 28, 10, 0, 0, 0, time.UTC),
-			next:     true,
-			expected: time.Date(2026, time.March, 31, 10, 0, 0, 0, time.UTC),
-		},
-		{
-			name:     "rewind March 31 clamps to February 28",
-			current:  time.Date(2026, time.March, 31, 10, 0, 0, 0, time.UTC),
-			expected: time.Date(2026, time.February, 28, 10, 0, 0, 0, time.UTC),
-		},
-		{
-			name:     "rewind February 28 recovers to January 31",
-			current:  time.Date(2026, time.February, 28, 10, 0, 0, 0, time.UTC),
-			expected: anchor,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var got time.Time
-			if tt.next {
-				got = schedNextOccurrence(tt.current, anchor, models.RepeatMonthly, 1)
-			} else {
-				got = schedPrevOccurrence(tt.current, anchor, models.RepeatMonthly, 1)
-			}
-			if !got.Equal(tt.expected) {
-				t.Fatalf("got %v, want %v", got, tt.expected)
-			}
-		})
-	}
-}
-
 func TestBuildTaskOccurrenceMap_MonthlyMonthEndProjectionAndRewind(t *testing.T) {
 	anchor := time.Date(2026, time.January, 31, 10, 0, 0, 0, time.Local)
 	tests := []struct {
@@ -212,6 +165,18 @@ func TestBuildTaskOccurrenceMap_MonthlyMonthEndProjectionAndRewind(t *testing.T)
 		startOfWeek time.Time
 		expected    time.Time
 	}{
+		{
+			name:        "projects forward from January 31 to clamped February",
+			nextRun:     anchor,
+			startOfWeek: time.Date(2026, time.February, 22, 0, 0, 0, 0, time.Local),
+			expected:    time.Date(2026, time.February, 28, 10, 0, 0, 0, time.Local),
+		},
+		{
+			name:        "rewinds from clamped February to January 31",
+			nextRun:     time.Date(2026, time.February, 28, 10, 0, 0, 0, time.Local),
+			startOfWeek: time.Date(2026, time.January, 25, 0, 0, 0, 0, time.Local),
+			expected:    anchor,
+		},
 		{
 			name:        "projects forward from clamped February to anchored March",
 			nextRun:     time.Date(2026, time.February, 28, 10, 0, 0, 0, time.Local),
