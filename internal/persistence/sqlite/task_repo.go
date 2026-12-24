@@ -144,7 +144,7 @@ const swarmChildTaskSelectColumns = `id, project_id, title, category, priority, 
 const scheduleCalendarTaskSelectColumns = `t.id, t.project_id, t.title, t.category, t.status`
 
 const scheduleCalendarQuery = `SELECT ` + scheduleCalendarTaskSelectColumns + `,
-		 s.id, s.task_id, s.run_at, COALESCE(s.timezone,''), s.occurrence_moves, s.repeat_type, s.repeat_interval, s.enabled, s.clear_context_on_start, s.next_run, s.last_run, s.created_at, s.updated_at,
+		 s.id, s.task_id, s.run_at, COALESCE(s.timezone,''), COALESCE(s.local_time,''), s.occurrence_moves, s.repeat_type, s.repeat_interval, s.enabled, s.clear_context_on_start, s.next_run, s.last_run, s.created_at, s.updated_at,
 		 COALESCE(automation_node.name, '')
 		 FROM tasks t
 		 LEFT JOIN schedules s ON t.id = s.task_id
@@ -3034,7 +3034,7 @@ func (r *TaskRepo) listWithSchedulesByProjectQuery(ctx context.Context, query, p
 	for rows.Next() {
 		var tws persistence.TaskWithSchedule
 		var schedID, schedTaskID sql.NullString
-		var schedTimezone string
+		var schedTimezone, localTime string
 		var moves occurrenceMoves
 		var schedRunAt, schedCreatedAt, schedUpdatedAt sql.NullTime
 		var schedRepeatType, schedRepeatInterval, schedEnabled, schedClearContext sql.NullString
@@ -3042,7 +3042,7 @@ func (r *TaskRepo) listWithSchedulesByProjectQuery(ctx context.Context, query, p
 
 		if err := rows.Scan(
 			&tws.Task.ID, &tws.Task.ProjectID, &tws.Task.Title, &tws.Task.Category, &tws.Task.Status,
-			&schedID, &schedTaskID, &schedRunAt, &schedTimezone, &moves, &schedRepeatType, &schedRepeatInterval, &schedEnabled, &schedClearContext, &schedNextRun, &schedLastRun, &schedCreatedAt, &schedUpdatedAt,
+			&schedID, &schedTaskID, &schedRunAt, &schedTimezone, &localTime, &moves, &schedRepeatType, &schedRepeatInterval, &schedEnabled, &schedClearContext, &schedNextRun, &schedLastRun, &schedCreatedAt, &schedUpdatedAt,
 			&tws.AutomationScheduleName,
 		); err != nil {
 			return nil, fmt.Errorf("scanning task with schedule: %w", err)
@@ -3058,10 +3058,10 @@ func (r *TaskRepo) listWithSchedulesByProjectQuery(ctx context.Context, query, p
 				fmt.Sscanf(schedRepeatInterval.String, "%d", &repeatInterval)
 			}
 			tws.Schedule = &models.Schedule{
-				ID:                  schedID.String,
-				TaskID:              schedTaskID.String,
-				RunAt:               schedRunAt.Time,
-				Timezone:            schedTimezone,
+				ID:       schedID.String,
+				TaskID:   schedTaskID.String,
+				RunAt:    schedRunAt.Time,
+				Timezone: schedTimezone, LocalTime: localTime,
 				OccurrenceMoves:     moves,
 				RepeatType:          models.RepeatType(schedRepeatType.String),
 				RepeatInterval:      repeatInterval,

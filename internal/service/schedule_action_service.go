@@ -59,6 +59,7 @@ type ScheduleActionService struct {
 // contract used after each surface has parsed its own input format. It persists
 // only the schedule row; higher-level create methods apply linked task effects.
 type CreateScheduleForTaskRequest struct {
+	LocalTime           string
 	Timezone            string
 	TaskID              string
 	RunAt               time.Time
@@ -70,6 +71,7 @@ type CreateScheduleForTaskRequest struct {
 // CreateAbsoluteScheduleForTaskRequest is the browser-form creation contract:
 // the form has already parsed an absolute local datetime into RunAt.
 type CreateAbsoluteScheduleForTaskRequest struct {
+	LocalTime              string
 	Timezone               string
 	ProjectID              string
 	TaskID                 string
@@ -85,6 +87,7 @@ type CreateAbsoluteScheduleForTaskRequest struct {
 // replaces the schedule timing with an absolute RunAt value rather than the
 // runtime-tool HH:MM grammar.
 type ModifyAbsoluteScheduleRequest struct {
+	LocalTime              string
 	Timezone               string
 	ProjectID              string
 	ScheduleID             string
@@ -131,6 +134,7 @@ func (s *ScheduleActionService) CreateForTask(ctx context.Context, req CreateSch
 	schedule := &models.Schedule{
 		TaskID:              req.TaskID,
 		Timezone:            req.Timezone,
+		LocalTime:           req.LocalTime,
 		RunAt:               req.RunAt,
 		RepeatType:          req.RepeatType,
 		RepeatInterval:      interval,
@@ -154,6 +158,7 @@ func (s *ScheduleActionService) CreateAbsoluteForTask(ctx context.Context, req C
 	schedule, err := s.CreateForTask(ctx, CreateScheduleForTaskRequest{
 		TaskID:              task.ID,
 		Timezone:            req.Timezone,
+		LocalTime:           req.LocalTime,
 		RunAt:               req.RunAt,
 		RepeatType:          req.RepeatType,
 		RepeatInterval:      req.RepeatInterval,
@@ -185,7 +190,7 @@ func (s *ScheduleActionService) ModifyAbsolute(ctx context.Context, req ModifyAb
 	if _, err := models.ScheduleLocation(req.Timezone); err != nil {
 		return result, actionError(ScheduleActionTimeError, "", fmt.Errorf("Invalid timezone %q", req.Timezone))
 	}
-	timingChanged := schedule.Timezone != req.Timezone || !schedule.RunAt.Equal(req.RunAt) || schedule.RepeatType != req.RepeatType
+	timingChanged := schedule.LocalTime != req.LocalTime || schedule.Timezone != req.Timezone || !schedule.RunAt.Equal(req.RunAt) || schedule.RepeatType != req.RepeatType
 	if req.RepeatType != models.RepeatOnce {
 		timingChanged = timingChanged || schedule.RepeatInterval != req.RepeatInterval
 	}
@@ -196,6 +201,7 @@ func (s *ScheduleActionService) ModifyAbsolute(ctx context.Context, req ModifyAb
 		}
 	}
 	schedule.Timezone = req.Timezone
+	schedule.LocalTime = req.LocalTime
 	schedule.RunAt = req.RunAt
 	schedule.RepeatType = req.RepeatType
 	schedule.RepeatInterval = req.RepeatInterval
@@ -334,6 +340,7 @@ func (s *ScheduleActionService) Create(ctx context.Context, projectID string, re
 	schedule, err := s.CreateForTask(ctx, CreateScheduleForTaskRequest{
 		TaskID:              task.ID,
 		Timezone:            req.Timezone,
+		LocalTime:           models.ScheduleLocalTime(repeatType, fmt.Sprintf("%02d:%02d", hour, minute), runAt.In(loc)),
 		RunAt:               runAt.UTC(),
 		RepeatType:          repeatType,
 		RepeatInterval:      interval,
@@ -396,7 +403,7 @@ func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, re
 
 	timezoneChanged := req.Timezone != "" && req.Timezone != schedule.Timezone
 	if req.Time != "" || timezoneChanged || weekdayChanged {
-		oldLocal := schedule.RunAt.In(schedule.Location())
+		oldLocal := schedule.WallAnchor()
 		if timezoneChanged {
 			if _, err := models.ScheduleLocation(req.Timezone); err != nil {
 				return result, actionError(ScheduleActionTimeError, req.Timezone, err)
@@ -417,8 +424,9 @@ func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, re
 			wall := time.Date(oldLocal.Year(), oldLocal.Month(), oldLocal.Day(), hour, minute, 0, 0, time.UTC)
 			schedule.RunAt = models.ResolveScheduleWallTime(wall, loc).UTC()
 		}
+		schedule.LocalTime = models.ScheduleLocalTime(repeatType, fmt.Sprintf("%02d:%02d", hour, minute), schedule.RunAt.In(loc))
 		if req.Time != "" {
-			changes = append(changes, "time→"+schedule.RunAt.In(loc).Format("15:04"))
+			changes = append(changes, "time→"+req.Time)
 		}
 		timeChanged = true
 	}
@@ -481,7 +489,10 @@ func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, re
 		return nil
 	}
 	if timeChanged {
-		if !original.RunAt.Equal(schedule.RunAt) || original.Timezone != schedule.Timezone || original.RepeatType != schedule.RepeatType || original.RepeatInterval != schedule.RepeatInterval {
+		if !schedule.RepeatType.IsCalendarRepeat() {
+			schedule.LocalTime = ""
+		}
+		if original.LocalTime != schedule.LocalTime || !original.RunAt.Equal(schedule.RunAt) || original.Timezone != schedule.Timezone || original.RepeatType != schedule.RepeatType || original.RepeatInterval != schedule.RepeatInterval {
 			schedule.OccurrenceMoves = nil
 		}
 		if schedule.RepeatType == models.RepeatOnce {
@@ -765,7 +776,7 @@ func scheduleActionRunAt(now time.Time, hour, minute int, repeatType models.Repe
 	if repeatType == models.RepeatOnce {
 		return models.ResolveScheduleWallTime(wall.AddDate(0, 0, 1), now.Location()), nil
 	}
-	anchor := models.Schedule{RunAt: runAt, Timezone: req.Timezone, RepeatType: repeatType, RepeatInterval: interval}
+	anchor := models.Schedule{RunAt: runAt, LocalTime: models.ScheduleLocalTime(repeatType, wall.Format("15:04"), runAt), Timezone: req.Timezone, RepeatType: repeatType, RepeatInterval: interval}
 	next := anchor.ComputeNextRun(now)
 	if next == nil {
 		return time.Time{}, actionError(ScheduleActionTimeError, "", fmt.Errorf("Cannot calculate the next run."))
@@ -784,7 +795,7 @@ func (r *ScheduleActionResult) CreationMessage(days []string) string {
 		zone = "server local"
 	}
 	return fmt.Sprintf("Scheduled task %q [TASK_ID:%s] at %s (%s). First run %s (%s).",
-		r.Task.Title, r.Task.ID, when.Format("15:04"), repeat, when.Format("2006-01-02 15:04:05 MST"), zone)
+		r.Task.Title, r.Task.ID, r.Schedule.WallAnchor().Format("15:04"), repeat, when.Format("2006-01-02 15:04:05 MST"), zone)
 }
 
 func nextScheduleActionWeekday(now time.Time, target time.Weekday, hour, minute int) time.Time {

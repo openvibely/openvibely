@@ -698,6 +698,7 @@ func (h *Handler) CreateTask(c echo.Context) error {
 	if category == models.CategoryScheduled || scheduledDraft {
 		args.Schedule = &createScheduleForm{
 			Timezone:            scheduledFormValues.timezone,
+			LocalTime:           scheduledFormValues.localTime,
 			RunAt:               scheduledFormValues.runAt,
 			RepeatType:          scheduledFormValues.repeatType,
 			RepeatInterval:      scheduledFormValues.repeatInterval,
@@ -798,6 +799,7 @@ type threadDraftForm struct {
 }
 
 type createScheduleForm struct {
+	LocalTime           string
 	Timezone            string
 	RunAt               time.Time
 	RepeatType          models.RepeatType
@@ -1038,6 +1040,7 @@ func (h *Handler) createTask(ctx context.Context, a createTaskArgs) (createdTask
 		sched, err := service.NewScheduleActionService(h.taskRepo, h.scheduleRepo).CreateForTask(ctx, service.CreateScheduleForTaskRequest{
 			TaskID:              t.ID,
 			Timezone:            sc.Timezone,
+			LocalTime:           sc.LocalTime,
 			RunAt:               sc.RunAt,
 			RepeatType:          sc.RepeatType,
 			RepeatInterval:      sc.RepeatInterval,
