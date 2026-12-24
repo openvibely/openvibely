@@ -74,7 +74,7 @@ var actAlertMutation = defineAction("alert.mutate", func(h *Handler, ctx context
 		if err = h.requireActionProject(ctx, alert.ProjectID, authz.Edit); err != nil {
 			return struct{}{}, err
 		}
-		_, err = h.enqueueTaskThreadInputConfigured(ctx, *alert.SourceTaskID, alert.Body, models.TaskOriginWeb, "", func(input *models.ThreadInput) { input.ApprovedAlertID = alert.ID })
+		_, err = h.enqueueTaskThreadInputConfigured(ctx, *alert.SourceTaskID, alert.FollowupInstructions(), models.TaskOriginWeb, "", func(input *models.ThreadInput) { input.ApprovedAlertID = alert.ID })
 		if err != nil {
 			return struct{}{}, err
 		}

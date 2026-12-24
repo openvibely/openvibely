@@ -244,7 +244,7 @@ func (h *Handler) setAlertDecision(c echo.Context, state models.AlertDecisionSta
 	}
 	if err := h.mutateAlert(ctx, args); err != nil {
 		if args.Operation == "follow_up" {
-			return echo.NewHTTPError(http.StatusConflict, "Follow-up unavailable. Check whether the source task is busy or has changed and refresh Alerts.")
+			return echo.NewHTTPError(http.StatusConflict, "Follow-up unavailable. Refresh Alerts and check whether the source task is still available and unmerged.")
 		}
 		if args.Operation == "publication" {
 			if args.PublicationAction == "regenerate" {
