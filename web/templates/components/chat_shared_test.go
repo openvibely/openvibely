@@ -127,26 +127,29 @@ func TestChatInputForm_ComposerHintHasNoTooltipAndKeepsAccessibleName(t *testing
 			if !strings.Contains(form, `novalidate`) {
 				t.Fatalf("composer form must suppress native validation tooltips: %s", form)
 			}
-			textareaStart := strings.Index(body, "<textarea")
-			if textareaStart == -1 {
-				t.Fatal("composer textarea is missing")
+			if strings.Contains(body, "<textarea") {
+				t.Fatal("composer must have a single editing surface")
 			}
-			textareaEnd := strings.Index(body[textareaStart:], ">")
-			if textareaEnd == -1 {
-				t.Fatal("composer textarea opening tag is incomplete")
+			editorStart := strings.Index(body, "<ov-editor")
+			if editorStart == -1 {
+				t.Fatal("composer editor is missing")
 			}
-			textarea := body[textareaStart : textareaStart+textareaEnd+1]
-			if strings.Contains(textarea, `title=`) {
-				t.Fatalf("composer textarea must not have a tooltip: %s", textarea)
+			editorEnd := strings.Index(body[editorStart:], ">")
+			if editorEnd == -1 {
+				t.Fatal("composer editor opening tag is incomplete")
 			}
-			if !strings.Contains(textarea, `aria-label="Message"`) {
-				t.Fatalf("composer textarea must retain an accessible name: %s", textarea)
+			editor := body[editorStart : editorStart+editorEnd+1]
+			if strings.Contains(editor, `title=`) {
+				t.Fatalf("composer editor must not have a tooltip: %s", editor)
 			}
-			if !strings.Contains(textarea, `required`) {
-				t.Fatalf("composer textarea must retain required semantics: %s", textarea)
+			if !strings.Contains(editor, `aria-label="Message"`) {
+				t.Fatalf("composer editor must retain an accessible name: %s", editor)
 			}
-			if !strings.Contains(textarea, `placeholder="Enter sends or queues"`) {
-				t.Fatalf("composer textarea must retain its visible keyboard hint: %s", textarea)
+			if !strings.Contains(editor, `required`) {
+				t.Fatalf("composer editor must retain required semantics: %s", editor)
+			}
+			if !strings.Contains(editor, `placeholder="Enter sends or queues"`) {
+				t.Fatalf("composer editor must retain its visible keyboard hint: %s", editor)
 			}
 		})
 	}

@@ -98,7 +98,7 @@ func TestBrowserFunctional_ConversationModelPicker(t *testing.T) {
  assert(requestedFavorites.includes('project_id=r-1234567890abcdef-project'),'shared Chat favorites use chosen destination');
  assert(document.querySelector('#conversation-model-picker .ov-mp-star[aria-pressed=true]'),'remote favorite is displayed');
  window.ovModelPicker.close();window.fetch=scopeFetch;destination.remove();remoteInput.remove();projectField.name='_project_id';projectField.value=originalProject;
- const textarea=document.querySelector('textarea');textarea.focus();
+ const textarea=document.querySelector('ov-editor');textarea.focus();
  const apple=/Mac|iPhone|iPad|iPod|iOS/i.test(navigator.userAgentData?.platform || navigator.platform || navigator.userAgent || '');
  assert(trigger.title===(apple?'Models (⌘M)':'Models (Ctrl+M)'),'initial model hint before opening menu');
  const shortcut=(extra={})=>{const e=new KeyboardEvent('keydown',{key:'M',metaKey:apple,ctrlKey:!apple,shiftKey:false,bubbles:true,cancelable:true,...extra});document.activeElement.dispatchEvent(e);return e;};
@@ -384,7 +384,7 @@ func TestBrowserFunctional_TaskModelPickerPersistence(t *testing.T) {
  </script>`+content.String()+`<div id="browser-result"></div><script>
  (async()=>{const assert=(v,m)=>{if(!v)throw Error(m)},wait=ms=>new Promise(r=>setTimeout(r,ms));try{
  const trigger=document.getElementById('task-form-agent-select'),panel=document.getElementById('conversation-model-picker'),effort=document.querySelector('[name=reasoning_effort]');
- document.querySelector('textarea').focus();
+ document.querySelector('ov-editor').focus();
  const apple=/Mac|iPhone|iPad|iPod|iOS/i.test(navigator.userAgentData?.platform || navigator.platform || navigator.userAgent || '');
  const shortcut=new KeyboardEvent('keydown',{key:'M',metaKey:apple,ctrlKey:!apple,shiftKey:false,bubbles:true,cancelable:true});document.activeElement.dispatchEvent(shortcut);
  assert(shortcut.defaultPrevented && !panel.hidden && document.activeElement===panel.querySelector('input'),'task shortcut opens picker and focuses search');
