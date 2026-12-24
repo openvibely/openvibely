@@ -8906,7 +8906,7 @@ func TestSwarmQueuedRoleFollowupWaitsForDependencies(t *testing.T) {
 			require.True(t, claimed)
 			first := &models.Execution{TaskID: target.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: "first"}
 			require.NoError(t, h.execRepo.Create(ctx, first))
-			rec := htmxPost(e, "/tasks/"+target.ID+"/thread", url.Values{"message": {"second"}})
+			rec := htmxPost(e, "/tasks/"+target.ID+"/thread", url.Values{"message": {"Only say hello."}})
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 			require.NoError(t, h.taskRepo.UpdateStatus(ctx, worker.ID, models.StatusRunning))
 			require.NoError(t, h.swarmSvc.HandleChildFollowup(ctx, worker.ID, "revision"))
@@ -8936,10 +8936,27 @@ func TestSwarmQueuedRoleFollowupWaitsForDependencies(t *testing.T) {
 				checkDeferred()
 				finish(child(models.SwarmRoleReviewer))
 			}
-			// No manual queue promotion after the final prerequisite completes.
+			// Even an explicit promotion must wait for the fresh role execution.
+			h.PromoteQueuedTaskThreadInput(target.ID)
+			require.Equal(t, models.StatusPending, child(role).Status)
+			pending, err := h.threadInputRepo.ListPendingForTask(ctx, target.ID)
+			require.NoError(t, err)
+			require.Len(t, pending, 1)
+			claim, claimed, err := h.taskRepo.ClaimTaskForDispatch(ctx, target.ID)
+			require.NoError(t, err)
+			require.True(t, claimed)
+			cfg, err := models.ParseSwarmConfig(claim.Task.SwarmConfig)
+			require.NoError(t, err)
+			require.Equal(t, 2, cfg.RerunGeneration)
+			fresh := &models.Execution{TaskID: target.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: claim.Task.Prompt}
+			require.NoError(t, h.execRepo.Create(ctx, fresh))
+			require.NoError(t, h.execRepo.Complete(ctx, fresh.ID, models.ExecCompleted, "fresh result", "", 0, 0))
+			finish(target)
+			// Simulate the worker's normal end-of-turn queue drain.
+			h.PromoteQueuedTaskThreadInput(target.ID)
 			require.Eventually(t, func() bool {
 				runs, err := h.execRepo.ListByTaskChronological(ctx, target.ID)
-				return err == nil && len(runs) == 2 && runs[1].IsFollowup && runs[1].Status == models.ExecCompleted
+				return err == nil && len(runs) == 3 && runs[2].IsFollowup && runs[2].PromptSent == "Only say hello." && runs[2].Status == models.ExecCompleted
 			}, 3*time.Second, 10*time.Millisecond)
 		})
 	}
@@ -9475,6 +9492,12 @@ func TestSwarmFollowupRechecksAfterCapacityWait(t *testing.T) {
 			require.Equal(t, models.ExecCompleted, run.Status)
 			if role == models.SwarmRoleReviewer {
 				cfg, err := models.ParseSwarmConfig(child(role).SwarmConfig)
+				require.NoError(t, err)
+				require.Less(t, cfg.ReviewedGeneration, 2)
+				require.Equal(t, 2, cfg.RerunGeneration)
+				require.Equal(t, models.StatusPending, child(role).Status)
+				finish(child(role))
+				cfg, err = models.ParseSwarmConfig(child(role).SwarmConfig)
 				require.NoError(t, err)
 				require.Equal(t, 2, cfg.ReviewedGeneration)
 			}
