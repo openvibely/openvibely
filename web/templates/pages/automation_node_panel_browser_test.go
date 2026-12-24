@@ -106,6 +106,16 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 	runComposerFocusCDP(t, chrome, server.URL+"/edit?project_id="+project.ID, "automation-node-panel", func(b *composerFocusCDP) {
 		// htmx binds forms on DOMContentLoaded; earlier Graph clicks fall back to a native navigating POST.
 		b.waitFor("builder ready", `String(document.readyState==='complete'&&typeof document.getElementById('automation-builder')?.hasUnsavedAutomationChanges==='function')`, "true")
+		zone := b.evaluate(`Intl.DateTimeFormat().resolvedOptions().timeZone`)
+		b.click("[data-automation-builder-save]")
+		select {
+		case draft := <-saved:
+			if got := draft.Nodes[0].Config["timezone"]; got != zone {
+				t.Fatalf("saving without opening the schedule editor sent timezone %v, want %q", got, zone)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("initial Save request did not reach server")
+		}
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1500, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.waitFor("footer layout", `String((function(){var f=document.querySelector('[data-automation-footer]').getBoundingClientRect(),add=document.querySelector('[data-automation-add-node-open]').getBoundingClientRect(),zoom=document.querySelector('[data-automation-graph-tool]').getBoundingClientRect(),save=document.querySelector('[data-automation-builder-save]').getBoundingClientRect();return Math.abs((add.left+add.right)/2-(f.left+f.right)/2)<2&&zoom.right<add.left&&save.left>add.right&&Math.abs((zoom.top+zoom.bottom)/2-(save.top+save.bottom)/2)<2&&!document.querySelector('[data-automation-builder-toolbar]');})())`, "true")
 
@@ -168,6 +178,7 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 		b.click(`[data-schedule-save]`)
 		b.waitFor("unchanged Apply preserves clock-only value", `document.querySelector('[name="node_first_run_at"]').value`, "09:00")
 		b.click(`[data-automation-node-detail="first"] [data-inspector-schedule-open]`)
+		b.evaluate(`document.querySelector('[data-schedule-editor] [name="timezone"]').value='Asia/Tokyo';'selected'`)
 		b.evaluate(`document.querySelector('[data-schedule-editor] [name="run_at"]').value='2040-03-04T10:30';window.refreshScheduleDateTimes(document.querySelector('#automation-schedule-editor'));document.querySelector('[data-schedule-editor] input[type=checkbox]').checked=false;'edited'`)
 		b.click(`[data-schedule-save]`)
 		b.waitFor("schedule draft updated", `String(document.querySelector('[name="node_first_run_at"]').value==='2040-03-04T10:30' && !document.querySelector('[name="node_first_clear_context_on_start"]').checked)`, "true")
@@ -223,6 +234,9 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 		b.click("[data-automation-builder-save]")
 		select {
 		case result := <-saved:
+			if got := result.Nodes[0].Config["timezone"]; got != "Asia/Tokyo" {
+				t.Fatalf("draft reload lost explicitly selected timezone: %v", got)
+			}
 			if len(result.Nodes) != 3 || result.Nodes[0].Config["prompt"] != "Preserve this edited prompt" || fmt.Sprint(result.Nodes[0].Config["priority"]) != "4" || result.Nodes[0].Config["run_at"] != "2040-03-04T10:30" || result.Nodes[0].Config["clear_context_on_start"] != false || result.Edges[0].Label != "Reviewed" {
 				t.Fatalf("save lost edits: %#v", result)
 			}
@@ -265,6 +279,7 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 
 		b.call("Page.navigate", map[string]any{"url": server.URL + "/edit?linked=true&project_id=" + project.ID}, nil)
 		b.waitFor("linked schedule loaded", `String(document.readyState==='complete' && !!document.querySelector('[data-next-run="2040-04-05T12:00"]'))`, "true")
+		b.waitFor("linked server-local schedule retains its timezone", `document.querySelector('[name="node_first_timezone"]').value`, "")
 		b.evaluate(`document.querySelector('[data-node-key="first"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'opened'`)
 		b.click("#automation-inspector-tab-schedule")
 		b.click(`[data-automation-node-detail="first"] [data-inspector-schedule-open]`)
