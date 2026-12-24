@@ -1,0 +1,291 @@
+package channel
+
+import (
+	"errors"
+	"slices"
+	"strings"
+)
+
+var ErrInvalidPolicy = errors.New("invalid channel permission change or unverified member")
+var ErrReview = errors.New("channel action requires review in Alerts")
+
+type Member struct {
+	ID    string `json:"id"`
+	RunAs string `json:"run_as,omitempty"`
+}
+
+// nil Members inherits. A non-nil empty slice is an explicit denial in list mode.
+type Rule struct {
+	Mode    string   `json:"mode"`
+	Members []Member `json:"members"`
+}
+type Rules map[string]Rule
+type Document map[string]Rules // empty key is the provider default
+
+type Field struct {
+	Modes []string `json:"modes"`
+	List  bool     `json:"list"`
+}
+type Effective struct {
+	Rule
+	InheritsMode bool `json:"inherits_mode"`
+	InheritsList bool `json:"inherits_list"`
+	Count        int  `json:"count"`
+}
+type AccountPolicy struct {
+	ID         string               `json:"id"`
+	Name       string               `json:"name"`
+	Enabled    bool                 `json:"enabled"`
+	Revision   int64                `json:"revision"`
+	Assignment int64                `json:"assignment"`
+	Values     map[string]Effective `json:"values"`
+	Custom     bool                 `json:"custom"`
+}
+type FilterCounts struct {
+	Modes      map[string]int `json:"modes"`
+	CustomMode int            `json:"custom_mode"`
+	CustomList int            `json:"custom_list"`
+}
+type Snapshot struct {
+	Operations      []Capability            `json:"operations"`
+	Filters         map[string]FilterCounts `json:"filters"`
+	Total           int                     `json:"total"`
+	ChangedAccounts int                     `json:"changed_accounts"`
+	ChangedProvider bool                    `json:"changed_provider"`
+	Provider        string                  `json:"provider"`
+	Version         string                  `json:"version"`
+	Revision        int64                   `json:"revision"`
+	Fields          map[string]Field        `json:"fields"`
+	Defaults        map[string]Effective    `json:"defaults"`
+	Accounts        []AccountPolicy         `json:"accounts"`
+	Custom          int                     `json:"custom"`
+	Changed         []string                `json:"changed_ids"`
+}
+type Edit struct {
+	IDs     []string `json:"ids"`
+	Field   string   `json:"field"`
+	Op      string   `json:"op"`
+	Mode    string   `json:"mode,omitempty"`
+	Members []Member `json:"members"`
+	Confirm bool     `json:"confirm,omitempty"`
+}
+type Changes struct {
+	Provider string `json:"provider"`
+	Version  string `json:"version"`
+	Edits    []Edit `json:"edits"`
+}
+
+// Index includes dormant overrides. Never infer customization from membership.
+func (s *Snapshot) Index() {
+	s.Operations = Capabilities(s.Provider)
+	s.Total = len(s.Accounts)
+	s.ChangedProvider = slices.Contains(s.Changed, "")
+	s.ChangedAccounts = len(s.Changed)
+	if s.ChangedProvider {
+		s.ChangedAccounts--
+	}
+	s.Filters = map[string]FilterCounts{}
+	for key, f := range s.Fields {
+		counts := FilterCounts{Modes: map[string]int{}}
+		for _, a := range s.Accounts {
+			v := a.Values[key]
+			counts.Modes[v.Mode]++
+			if !v.InheritsMode {
+				counts.CustomMode++
+			}
+			if f.List && !v.InheritsList {
+				counts.CustomList++
+			}
+		}
+		s.Filters[key] = counts
+	}
+}
+
+func Fields(provider string) map[string]Field {
+	f := map[string]Field{}
+	for _, c := range Capabilities(provider) {
+		if c.Operation == "ingest" {
+			if provider == "webhook" {
+				f["inbound.endpoint"] = Field{Modes: []string{"off", "enabled"}}
+				continue
+			}
+			for _, k := range append(slices.Clone(c.Targets), "sender") {
+				f["inbound."+k] = Field{[]string{"off", "list", "all"}, true}
+			}
+			continue
+		}
+		modes := []string{"off", "ask", "allow"}
+		if c.Operation == "read" || c.Operation == "ack" || c.Operation == "publish_pr" || c.Operation == "replace_branch" || c.Operation == "forward_feedback" {
+			modes = []string{"off", "allow"}
+		}
+		f["actions."+c.Operation] = Field{Modes: modes}
+		for _, k := range c.Targets {
+			if k == "user" {
+				f["actions.dm"] = Field{Modes: []string{"off", "ask", "allow"}}
+			}
+			f["outbound."+k] = Field{[]string{"list", "all"}, true}
+		}
+	}
+	return f
+}
+func (d Document) Resolve(id, key string, f Field) Effective {
+	base, own := d[""][key], d[id][key]
+	v := Effective{Rule: own, InheritsMode: id != "" && own.Mode == "", InheritsList: id != "" && f.List && own.Members == nil}
+	if v.Mode == "" {
+		v.Mode = base.Mode
+	}
+	if v.Mode == "" {
+		v.Mode = f.Modes[0]
+	}
+	if f.List && v.Members == nil {
+		v.Members = base.Members
+		if v.Members == nil {
+			v.Members = []Member{}
+		}
+	}
+	v.Count = len(v.Members)
+	return v
+}
+func (d Document) Apply(id string, e Edit, f Field) error {
+	if len(f.Modes) == 0 {
+		return ErrInvalidPolicy
+	}
+	r := d[id][e.Field]
+	if (e.Op != "mode" && e.Mode != "") || (e.Op != "add" && e.Op != "remove" && e.Op != "replace" && e.Members != nil) {
+		return ErrInvalidPolicy
+	}
+	switch e.Op {
+	case "mode":
+		if !slices.Contains(f.Modes, e.Mode) {
+			return ErrInvalidPolicy
+		}
+		r.Mode = e.Mode
+	case "defaults":
+		if id == "" {
+			return ErrInvalidPolicy
+		}
+		r = Rule{}
+	case "reset_list":
+		if id == "" || !f.List {
+			return ErrInvalidPolicy
+		}
+		r.Members = nil
+	case "replace", "remove", "add":
+		if !f.List || e.Members == nil {
+			return ErrInvalidPolicy
+		}
+		current := d.Resolve(id, e.Field, f).Members
+		if e.Op == "replace" && len(e.IDs) > 1 && len(current) > 0 && !e.Confirm {
+			return ErrInvalidPolicy
+		}
+		members := slices.Clone(current)
+		if e.Op == "replace" {
+			members = []Member{}
+		}
+		seen := map[string]bool{}
+		for _, m := range e.Members {
+			if m.ID == "" || strings.TrimSpace(m.ID) != m.ID || seen[m.ID] {
+				return ErrInvalidPolicy
+			}
+			seen[m.ID] = true
+			index := slices.IndexFunc(members, func(old Member) bool { return old.ID == m.ID })
+			if e.Op == "remove" {
+				if index >= 0 {
+					members = slices.Delete(members, index, index+1)
+				}
+			} else if index < 0 {
+				members = append(members, m)
+			}
+		}
+		if e.Op != "replace" && slices.Equal(current, members) {
+			return nil
+		}
+		r.Members = members
+	default:
+		return ErrInvalidPolicy
+	}
+	// Providers have no parent. Returning to a built-in value is a no-op.
+	if id == "" {
+		if r.Mode == f.Modes[0] {
+			r.Mode = ""
+		}
+		if len(r.Members) == 0 {
+			r.Members = nil
+		}
+	}
+	if r.Mode == "" && r.Members == nil {
+		delete(d[id], e.Field)
+		if len(d[id]) == 0 {
+			delete(d, id)
+		}
+	} else {
+		if d[id] == nil {
+			d[id] = Rules{}
+		}
+		d[id][e.Field] = r
+	}
+	return nil
+}
+
+// Evaluate combines every applicable gate. The caller separately verifies the
+// installation, grant, actor, and the current binding for each matched member.
+func (d Document) Evaluate(a Action, verify func(string, Member) bool) error {
+	o := a.Origin
+	if !Supports(o.Provider, a.Operation, a.Kind) || a.Target == "" {
+		return ErrUnavailable
+	}
+	fields := Fields(o.Provider)
+	ask := false
+	gate := func(key, target string) bool {
+		f, ok := fields[key]
+		if !ok {
+			return false
+		}
+		v := d.Resolve(o.ConnectionID, key, f)
+		switch v.Mode {
+		case "all", "allow", "enabled":
+			return true
+		case "ask":
+			ask = true
+			return true
+		case "list":
+			for _, m := range v.Members {
+				if m.ID == target {
+					return (m.RunAs == "" || m.RunAs == o.Principal) && verify(key, m)
+				}
+			}
+		}
+		return false
+	}
+	if (a.Operation == "reply" || a.Operation == "ack") && (o.Sender == "" || a.Kind != o.TargetKind || a.Target != o.Conversation || a.Thread != o.Parent) {
+		return ErrUnavailable
+	}
+	if a.Operation == "ingest" || o.Sender != "" {
+		kind, target := o.TargetKind, o.AdmissionTarget
+		if target == "" {
+			target = o.Conversation
+		}
+		if a.Operation == "ingest" {
+			kind, target = a.Kind, a.Target
+		}
+		if o.Sender == "" || !gate("inbound."+kind, target) || o.Provider != "webhook" && !gate("inbound.sender", o.Sender) {
+			return ErrUnavailable
+		}
+	}
+	if a.Operation != "ingest" {
+		destination := a.Target
+		if o.Provider == "telegram" && a.Thread != "" && a.Operation == "send" {
+			destination += ":" + a.Thread
+		}
+		if a.Operation == "forward_feedback" && !gate("actions.read", "") {
+			return ErrUnavailable
+		}
+		if !gate("actions."+a.Operation, "") || !gate("outbound."+a.Kind, destination) || a.Kind == "user" && !gate("actions.dm", "") {
+			return ErrUnavailable
+		}
+	}
+	if ask {
+		return ErrReview
+	}
+	return nil
+}

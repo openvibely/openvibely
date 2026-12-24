@@ -5,12 +5,14 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/models"
 )
 
 // ChannelStore is internal. Mutations require the caller to enforce credential
 // ownership and organization authority. Never expose Desired to project clients.
 type ChannelStore interface {
 	channel.Ownership
+	ChannelPermissions
 	Save(context.Context, channel.Connection, int64) error
 	Desired(context.Context) ([]channel.Connection, error)
 	Assignment(context.Context, string, string) (channel.Assignment, error)
@@ -40,4 +42,41 @@ func WithFollowupOrigin(ctx context.Context, o channel.Origin) context.Context {
 func FollowupOrigin(ctx context.Context) (channel.Origin, bool) {
 	o, ok := ctx.Value(followupOriginKey{}).(channel.Origin)
 	return o, ok
+}
+
+type ChannelPermissions interface {
+	Permissions(context.Context, string, []channel.Changes, bool) ([]channel.Snapshot, error)
+	RecordMember(context.Context, channel.Origin, string, channel.Member, bool) error
+	Authorize(context.Context, channel.Action) error
+	Review(context.Context, string, string, string) (channel.Action, bool, error)
+	FinishReview(context.Context, string, channel.Result) error
+}
+type channelReviewKey struct{}
+
+func WithChannelReview(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, channelReviewKey{}, id)
+}
+func ChannelReview(ctx context.Context) string {
+	id, _ := ctx.Value(channelReviewKey{}).(string)
+	return id
+}
+
+type publicationKey struct{}
+
+func WithPublication(ctx context.Context, a *models.Alert) context.Context {
+	return context.WithValue(ctx, publicationKey{}, a)
+}
+func ChannelPublication(ctx context.Context) *models.Alert {
+	a, _ := ctx.Value(publicationKey{}).(*models.Alert)
+	return a
+}
+
+type deliveryKey struct{}
+
+func WithDeliveryClaim(ctx context.Context, id, token string) context.Context {
+	return context.WithValue(ctx, deliveryKey{}, [2]string{id, token})
+}
+func DeliveryClaim(ctx context.Context) (string, string) {
+	v, _ := ctx.Value(deliveryKey{}).([2]string)
+	return v[0], v[1]
 }

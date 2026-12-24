@@ -590,6 +590,9 @@ func (s *SlackService) SendTaskCompletionToThread(ctx context.Context, channelID
 }
 
 func (s *SlackService) SendTaskCompletionNotification(ctx context.Context, task models.Task, output string, errMsg string) {
+	if !s.channelMessageRouter.LegacyAllowed(ctx, task.ProjectID, "slack") {
+		return
+	}
 	if task.CreatedVia != models.TaskOriginSlack && task.ID != "" && s.taskRepo != nil {
 		loaded, err := s.taskRepo.GetByID(ctx, task.ID)
 		if err == nil && loaded != nil {
@@ -1737,6 +1740,9 @@ func (s *SlackService) checkAuthorization(ctx context.Context, projectID, slackU
 }
 
 func (s *SlackService) checkAuthorizationResult(ctx context.Context, projectID, slackUserID string) (bool, error) {
+	if projectID != "" && !s.channelMessageRouter.LegacyAllowed(ctx, projectID, "slack") {
+		return false, nil
+	}
 	if s.slackAuthRepo == nil {
 		return true, nil
 	}
@@ -2458,7 +2464,9 @@ func (s *SlackService) postSlackMessage(channelID, threadTS, text string) (strin
 var errSlackBotTokenMissing = errors.New("slack bot token is not configured")
 
 func (s *SlackService) SendOutboundMessage(ctx context.Context, channelID, threadTS, text string) SendMessageResult {
-	_ = ctx
+	if !s.channelMessageRouter.permitsSingletonSend(ctx, "slack") {
+		return beforeSendError("channel authorization required")
+	}
 	if strings.TrimSpace(channelID) == "" {
 		return SendMessageResult{SafeToRetry: true, Platform: "slack", Error: "slack channel id is required"}
 	}
@@ -2473,7 +2481,9 @@ func (s *SlackService) SendOutboundMessage(ctx context.Context, channelID, threa
 }
 
 func (s *SlackService) SendOutboundDirectMessage(ctx context.Context, userID, text string) SendMessageResult {
-	_ = ctx
+	if !s.channelMessageRouter.permitsSingletonSend(ctx, "slack") {
+		return beforeSendError("channel authorization required")
+	}
 	userID = strings.TrimSpace(userID)
 	if userID == "" {
 		return SendMessageResult{SafeToRetry: true, Platform: "slack", Error: "slack user id is required"}
@@ -2545,6 +2555,9 @@ func (s *SlackService) resolveBotToken(ctx context.Context) string {
 // originating Slack thread. Unlike task completion notifications, this is only
 // for chat-category tasks that were promoted from queued channel input.
 func (s *SlackService) SendChatResponse(ctx context.Context, task models.Task, output string, errMsg string) {
+	if !s.channelMessageRouter.LegacyAllowed(ctx, task.ProjectID, "slack") {
+		return
+	}
 	if task.CreatedVia != models.TaskOriginSlack || task.Category != models.CategoryChat || s.slackTaskContextRepo == nil {
 		return
 	}

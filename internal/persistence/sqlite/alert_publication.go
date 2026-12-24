@@ -166,7 +166,11 @@ func loadPublicationAccount(ctx context.Context, c sqlExecutor, p *models.AlertP
 		if err != nil {
 			return err
 		}
-		p.Account = fmt.Sprintf("%s · %s · %d/%d", o.Scope, o.Account, o.Revision, o.Assignment)
+		_, revision, err := readRules(ctx, c, t.ProjectID, t.Platform)
+		if err != nil {
+			return err
+		}
+		p.Account = fmt.Sprintf("%s · %s · %d/%d · policy %d", o.Scope, o.Account, o.Revision, o.Assignment, revision)
 		return nil
 	}
 	rows, err := c.QueryContext(ctx, `SELECT key,value FROM app_settings

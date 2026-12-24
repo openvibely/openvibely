@@ -107,7 +107,7 @@ func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, re
 		o.Principal = models.BootstrapUserID
 	}
 	a := channel.Action{Origin: o, Operation: "send", Kind: t.TargetKind, Target: t.TargetID, Thread: t.ThreadID, Body: req.Message, Subject: strings.TrimSpace(req.Subject)}
-	if a.Subject == "" {
+	if a.Subject == "" && persistence.ChannelPublication(ctx) == nil {
 		a.Subject = t.DefaultSubject
 	}
 	if o.Assignment != 0 {
@@ -125,6 +125,9 @@ func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, re
 			return beforeSendError(problem)
 		}
 		result := r.sendBound(ctx, a, nil)
+		if result.PendingReview {
+			return SendMessageResult{Error: channel.ErrReview.Error()}
+		}
 		if !result.OK {
 			return SendMessageResult{SafeToRetry: result.SafeToRetry, MessageID: result.MessageID, Error: "channel delivery blocked or unconfirmed"}
 		}
@@ -146,7 +149,7 @@ func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, re
 		}
 		req.expectedAccount = r.xAccount
 	}
-	return r.dispatch(ctx, req, t)
+	return r.dispatch(context.WithValue(ctx, legacyDispatchKey{}, o), req, t)
 }
 func (r *ChannelMessageRouter) sendBound(ctx context.Context, a channel.Action, renew func(context.Context, channel.Origin) error) channel.Result {
 	o := a.Origin
@@ -159,12 +162,20 @@ func (r *ChannelMessageRouter) sendBound(ctx context.Context, a channel.Action, 
 		// Manager invokes this after all waits. Check ownership last, since
 		// permission checks can themselves block.
 		checkErr = r.authorizeDelivery(ctx, a)
-		if checkErr != nil || renew == nil {
-			return checkErr
+		if checkErr == nil && renew != nil {
+			checkErr = renew(ctx, a.Origin)
 		}
-		checkErr = renew(ctx, a.Origin)
+		if checkErr == nil {
+			checkErr = r.policy(ctx, a)
+			if checkErr != nil && !errors.Is(checkErr, channel.ErrReview) {
+				checkErr = authz.ErrDenied
+			}
+		}
 		return checkErr
 	})
+	if errors.Is(checkErr, channel.ErrReview) {
+		return channel.Result{Blocked: true, PendingReview: true}
+	}
 	if checkErr != nil {
 		return preSendFailure(checkErr)
 	}
@@ -176,9 +187,6 @@ func (r *ChannelMessageRouter) authorizeDelivery(ctx context.Context, a channel.
 	o := a.Origin
 	if err := r.requireProject(ctx, o.Project, authz.Edit); err != nil {
 		return err
-	}
-	if r.policy(ctx, a) != nil {
-		return authz.ErrDenied
 	}
 	live, err := r.connections.Resolve(ctx, o.Project, o.Provider, o.ConnectionID)
 	if err != nil {
@@ -217,13 +225,17 @@ func (r *ChannelMessageRouter) Receive(ctx context.Context, e channel.Event, ver
 		return false, authz.ErrDenied
 	}
 	o.Sender, o.Parent, o.TargetKind = e.Origin.Sender, e.Origin.Parent, e.TargetKind
+	o.AdmissionTarget = e.Route
+	if o.AdmissionTarget == "" {
+		o.AdmissionTarget = o.Conversation
+	}
 	principal, err := verify(ctx, o)
 	if err != nil || principal.UserID == "" {
 		return false, authz.ErrDenied
 	}
 	o.Principal = principal.UserID
 	ctx = models.WithPrincipal(ctx, principal)
-	if r.requireProject(ctx, o.Project, authz.Edit) != nil || r.policy(ctx, channel.Action{Origin: o, Operation: "ingest", Kind: e.TargetKind, Target: e.Route}) != nil {
+	if r.requireProject(ctx, o.Project, authz.Edit) != nil || r.policy(ctx, channel.Action{Origin: o, Operation: "ingest", Kind: e.TargetKind, Target: o.AdmissionTarget}) != nil {
 		return false, authz.ErrDenied
 	}
 	e.Origin = o
@@ -245,7 +257,7 @@ func (r *ChannelMessageRouter) deliverJob(ctx context.Context, id string, ticks 
 	if err != nil {
 		return err
 	}
-	work, cancel := context.WithCancelCause(ctx)
+	work, cancel := context.WithCancelCause(persistence.WithDeliveryClaim(ctx, id, claim))
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -384,4 +396,62 @@ func (r *ChannelMessageRouter) RunDeliveryPass(ctx context.Context) error {
 		}
 	}
 	return first
+}
+
+func (r *ChannelMessageRouter) Permissions(ctx context.Context, project string, changes []channel.Changes, save bool) ([]channel.Snapshot, error) {
+	if r == nil || r.connections == nil || r.requireProject(ctx, project, authz.Manage) != nil {
+		return nil, authz.ErrDenied
+	}
+	return r.connections.Permissions(ctx, project, changes, save)
+}
+
+// ReviewChannelAction is called only by the human Alerts decision handler.
+func (r *ChannelMessageRouter) ReviewChannelAction(ctx context.Context, project, id, state string) (bool, error) {
+	if r == nil || r.connections == nil {
+		return false, nil
+	}
+	a, handled, err := r.connections.Review(ctx, project, id, state)
+	if err != nil || !handled || state != "approved" {
+		return handled, err
+	}
+	result := r.sendBound(persistence.WithChannelReview(ctx, id), a, nil)
+	return true, r.connections.FinishReview(context.WithoutCancel(ctx), id, result)
+}
+
+// LegacyAllowed prevents a singleton listener or completion callback from
+// taking over a converted (including revoked) project/provider assignment.
+func (r *ChannelMessageRouter) LegacyAllowed(ctx context.Context, project, provider string) bool {
+	if r == nil || r.connections == nil {
+		return true
+	}
+	o, err := r.connections.Resolve(ctx, project, provider, "")
+	return err == nil && o.Assignment == 0
+}
+func (r *ChannelMessageRouter) WebhookAllowed(ctx context.Context, project, endpoint string) bool {
+	if r == nil || r.connections == nil {
+		return true
+	}
+	o, err := r.connections.Resolve(ctx, project, "webhook", "")
+	if err != nil {
+		return false
+	}
+	if o.Assignment == 0 {
+		return true
+	}
+	p, _ := models.PrincipalFromContext(ctx)
+	o.Principal = p.UserID
+	o.Sender = endpoint
+	return o.Account == endpoint && r.policy != nil && r.policy(ctx, channel.Action{Origin: o, Operation: "ingest", Kind: "endpoint", Target: endpoint}) == nil
+}
+
+// Singleton senders are transport implementations, never an alternate public
+// authorization path. Require the project resolved by routeSend in production.
+type legacyDispatchKey struct{}
+
+func (r *ChannelMessageRouter) permitsSingletonSend(ctx context.Context, provider string) bool {
+	if r == nil || r.connections == nil {
+		return true
+	}
+	o, ok := ctx.Value(legacyDispatchKey{}).(channel.Origin)
+	return ok && o.Provider == provider && o.Assignment == 0 && r.requireProject(ctx, o.Project, authz.Edit) == nil && r.LegacyAllowed(ctx, o.Project, provider)
 }

@@ -628,6 +628,9 @@ func (s *DiscordService) SendTaskCompletionToThread(ctx context.Context, channel
 }
 
 func (s *DiscordService) SendTaskCompletionNotification(ctx context.Context, task models.Task, output string, errMsg string) {
+	if !s.channelMessageRouter.LegacyAllowed(ctx, task.ProjectID, "discord") {
+		return
+	}
 	if task.CreatedVia != models.TaskOriginDiscord && task.ID != "" && s.taskRepo != nil {
 		loaded, err := s.taskRepo.GetByID(ctx, task.ID)
 		if err == nil && loaded != nil {
@@ -647,6 +650,9 @@ func (s *DiscordService) SendTaskCompletionNotification(ctx context.Context, tas
 }
 
 func (s *DiscordService) SendChatResponse(ctx context.Context, task models.Task, output string, errMsg string) {
+	if !s.channelMessageRouter.LegacyAllowed(ctx, task.ProjectID, "discord") {
+		return
+	}
 	if task.CreatedVia != models.TaskOriginDiscord || task.Category != models.CategoryChat || s.discordTaskContextRepo == nil || !s.IsSendResponsesEnabled(ctx) {
 		return
 	}
@@ -669,6 +675,9 @@ func (s *DiscordService) SendChatResponse(ctx context.Context, task models.Task,
 }
 
 func (s *DiscordService) checkAuthorization(ctx context.Context, projectID, discordUserID string) bool {
+	if projectID != "" && !s.channelMessageRouter.LegacyAllowed(ctx, projectID, "discord") {
+		return false
+	}
 	if s.requiresVerifiedDiscordIdentity() {
 		_, err := s.authorizeSenderAction(ctx, projectID, discordUserID)
 		return err == nil
@@ -924,7 +933,9 @@ func (s *DiscordService) setActiveProject(ctx context.Context, userID, projectID
 var errDiscordBotTokenMissing = errors.New("discord bot token is not configured")
 
 func (s *DiscordService) SendOutboundMessage(ctx context.Context, channelID, threadID, text string) SendMessageResult {
-	_ = ctx
+	if !s.channelMessageRouter.permitsSingletonSend(ctx, "discord") {
+		return beforeSendError("channel authorization required")
+	}
 	channelID = strings.TrimSpace(channelID)
 	threadID = strings.TrimSpace(threadID)
 	if channelID == "" {
@@ -941,7 +952,9 @@ func (s *DiscordService) SendOutboundMessage(ctx context.Context, channelID, thr
 }
 
 func (s *DiscordService) SendOutboundDirectMessage(ctx context.Context, userID, text string) SendMessageResult {
-	_ = ctx
+	if !s.channelMessageRouter.permitsSingletonSend(ctx, "discord") {
+		return beforeSendError("channel authorization required")
+	}
 	userID = strings.TrimSpace(userID)
 	if userID == "" {
 		return SendMessageResult{SafeToRetry: true, Platform: "discord", Error: "discord user id is required"}
