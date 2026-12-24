@@ -1160,3 +1160,41 @@ func TestOutboundTargetMutationDoesNotAffectAuthorizedUsers(t *testing.T) {
 		t.Fatalf("expected 0 outbound targets after removal, got %d err=%v", len(remaining), err)
 	}
 }
+
+func TestEditingMigratedOutboundTargetChangesPlatform(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().WithName("Migrated target").Build()
+	target := models.ChannelTarget{ID: persistence.NewID(), ProjectID: project.ID, Platform: "slack", ConnectionID: "legacy:slack", TargetID: "COLD", Name: "alerts"}
+	if err := tc.stores.Fixtures.SeedChannelTarget(t.Context(), target); err != nil {
+		t.Fatal(err)
+	}
+	repo := tc.stores.ChannelTargets
+	discord := &outboundTargetTestDiscord{}
+	router := service.NewChannelMessageRouter(repo, tc.settingsRepo)
+	router.ConfigureConnections(tc.stores.ChannelConnections, nil, nil)
+	router.SetDiscordService(discord)
+	tc.handler.SetChannelTargetRepo(repo)
+	tc.handler.SetChannelMessageRouter(router)
+	save := func(platform, destination, wantConnection string) {
+		t.Helper()
+		form := url.Values{
+			"project_id": {project.ID}, "target_row_id": {target.ID}, "target_platform": {platform},
+			"target_kind": {"channel"}, "target_name": {target.Name}, "target_target_id": {destination},
+			"target_thread_id": {""}, "target_is_home": {"true"}, "target_default_subject": {""},
+		}
+		rec := tc.HTMX().Post("/channels/send-message-explicit-targets").WithForm(form).Execute()
+		if rec.Header().Get("HX-Trigger") != "outbound-targets-card-refresh" {
+			t.Fatalf("save failed: %s", rec.Body.String())
+		}
+		got, err := repo.FindByName(t.Context(), project.ID, platform, target.Name)
+		if err != nil || got == nil || got.ID != target.ID || got.ConnectionID != wantConnection || !got.Home {
+			t.Fatalf("unexpected saved target: %+v, %v", got, err)
+		}
+	}
+	save("slack", "CNEW", "legacy:slack")
+	save("discord", "1518288288572641398", "")
+	result := router.Send(t.Context(), project.ID, service.SendMessageRequest{Target: "discord:#alerts", Message: "fixture"})
+	if !result.OK || discord.channelID != "1518288288572641398" {
+		t.Fatalf("edited alias failed to reach Discord: %+v", result)
+	}
+}

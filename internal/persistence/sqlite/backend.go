@@ -61,6 +61,7 @@ func NewStores(db *sql.DB, broadcaster *events.Broadcaster) persistence.Stores {
 		Attachments:          NewAttachmentRepo(db),
 		Automations:          automations,
 		ChannelTargets:       NewChannelTargetRepo(db),
+		ChannelConnections:   NewChannelStore(db),
 		ChatAttachments:      NewChatAttachmentRepo(db),
 		ChatInputRequests:    NewChatInputRequestRepo(db),
 		DiscordAuth:          NewDiscordAuthRepo(db),
