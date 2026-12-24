@@ -260,3 +260,38 @@ func TestChannelPermissionLegacyRecipientCutover(t *testing.T) {
 	require.Empty(t, writes)
 	require.Empty(t, email.to)
 }
+
+func TestChannelPermissionWebhookEndpoint(t *testing.T) {
+	ctx, env, _, _, _, _, _, p, r, _, _, _, _ := setupChannelMessageRouterTest(t)
+	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	store := env.ChannelConnections
+	r.ConfigureConnections(store, nil, store.Authorize)
+	allowed := func(endpoint string) bool { return r.WebhookAllowed(ctx, p.ID, endpoint) }
+	require.True(t, allowed("legacy"))
+	for _, id := range []string{"a", "b"} {
+		c := channel.Connection{ID: id, Provider: "webhook", Scope: p.ID, Account: "endpoint-" + id, OwnerKind: "organization", OwnerID: "default", Enabled: true, CredentialRef: "fixture"}
+		require.NoError(t, store.Save(ctx, c, 0))
+		require.NoError(t, store.Assign(ctx, p.ID, id, true, id == "a", 0))
+	}
+	change := channel.Changes{Provider: "webhook"}
+	view, err := store.Permissions(ctx, p.ID, []channel.Changes{change}, false)
+	require.NoError(t, err)
+	change.Version = view[0].Version
+	change.Edits = []channel.Edit{{IDs: []string{"b"}, Field: "inbound.endpoint", Op: "mode", Mode: "enabled"}}
+	_, err = store.Permissions(ctx, p.ID, []channel.Changes{change}, true)
+	require.NoError(t, err)
+	require.True(t, allowed("endpoint-b"))
+	require.False(t, allowed("endpoint-a"))
+	require.False(t, allowed("unknown"))
+	require.NoError(t, store.Assign(ctx, p.ID, "a", true, false, 1))
+	require.True(t, allowed("endpoint-b"))
+	duplicate := channel.Connection{ID: "duplicate", Provider: "webhook", Scope: "other", Account: "endpoint-b", OwnerKind: "organization", OwnerID: "default", Enabled: true, CredentialRef: "fixture"}
+	require.NoError(t, store.Save(ctx, duplicate, 0))
+	require.NoError(t, store.Assign(ctx, p.ID, duplicate.ID, true, false, 0))
+	require.False(t, allowed("endpoint-b"))
+	duplicate.Enabled = false
+	require.NoError(t, store.Save(ctx, duplicate, 1))
+	require.True(t, allowed("endpoint-b"))
+	require.NoError(t, store.Assign(ctx, p.ID, "b", false, false, 1))
+	require.False(t, allowed("endpoint-b"))
+}

@@ -431,7 +431,7 @@ func (r *ChannelMessageRouter) WebhookAllowed(ctx context.Context, project, endp
 	if r == nil || r.connections == nil {
 		return true
 	}
-	o, err := r.connections.Resolve(ctx, project, "webhook", "")
+	o, err := r.connections.ResolveWebhook(ctx, project, endpoint)
 	if err != nil {
 		return false
 	}
