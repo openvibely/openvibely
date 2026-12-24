@@ -176,6 +176,22 @@ func testKanbanHeaderSearch(t *testing.T, width int) {
 		check("no-results hidden", `!(`+noResults("active")+`)`)
 		check("status cleared", `document.querySelector('[data-kanban-search-status]').textContent === ''`)
 
+		// Exercise a real pointer: a synthetic click cannot catch hover overriding selection.
+		b.click(`[data-kanban-menu-key="column-backlog"] > button`)
+		b.waitFor("column menu positioned", `String(!document.querySelector('[data-kanban-menu-positioning]'))`, "true")
+		b.click(`[data-kanban-menu-key="column-backlog"] > ul > li.group > button`)
+		b.click(`[data-menu-submenu-portaled] > li > button:has([data-filter-count="tag"])`)
+		const tagPanel = `[data-menu-submenu-portaled][data-filter-panel="tag"]`
+		b.click(tagPanel + ` [data-value="bug"]`)
+		b.click(tagPanel + ` [data-value="feature"]`)
+		check("hover preserves the selected tag color", `(() => {
+			const panel = document.querySelector('`+tagPanel+`');
+			const [bug, feature] = panel.querySelectorAll('[aria-pressed="true"]');
+			return feature.matches(':hover') && getComputedStyle(bug).backgroundColor !== 'rgba(0, 0, 0, 0)' &&
+				getComputedStyle(bug).backgroundColor === getComputedStyle(feature).backgroundColor;
+		})()`)
+		b.evaluate(`(window.closeKanbanMenu(null, false), document.querySelector('[data-kanban-category="backlog"] [data-kanban-clear]').click(), 'ok')`)
+
 		b.evaluate(`(document.querySelector('[data-kanban-filter="priority"][data-value="1"][data-column="backlog"]').click(), 'ok')`)
 		check("filter-only hides every backlog card", count("backlog")+` === '0'`)
 		check("filter-only shows no results", noResults("backlog"))
