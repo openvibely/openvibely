@@ -1,6 +1,6 @@
 # App updates
 
-[Server admins](design/organization-phase-one.md#server-administration) can open **Settings → App updates** to enable or disable automatic updates. Automatic updates are enabled by default, including existing installations without a saved preference. The setting applies to the entire installation and persists across restarts.
+Server admins can open **Settings → App updates** to enable or disable automatic updates. Automatic updates are enabled by default, including existing installations without a saved preference. The setting applies to the entire installation and persists across restarts.
 
 On supported binary, desktop, and Docker-agent installations, the background updater checks for releases using the existing daily check interval and retry policy. It verifies and stages eligible releases, stops admitting new work, waits for running tasks, chats, and automation activities to finish, then installs and restarts using the existing recovery and rollback flow.
 

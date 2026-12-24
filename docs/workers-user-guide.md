@@ -1,6 +1,6 @@
 # Workers User Guide
 
-[Server admins](design/organization-phase-one.md#server-administration) can open **Settings → Workers** (`/workers`) to control execution concurrency and monitor queue pressure.
+Server admins can open **Settings → Workers** (`/workers`) to control execution concurrency and monitor queue pressure.
 
 ## What This Page Is For
 
