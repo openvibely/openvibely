@@ -25,14 +25,16 @@ type OrganizationStore interface {
 	RenameOrganization(context.Context, string, string) error
 	UpdateProfile(ctx context.Context, userID, displayName string, photo *string) error
 	ChangePassword(ctx context.Context, userID, oldHash, newHash, sessionHash string) error
+	// UserByID resolves membership in the trusted active organization.
 	UserByID(context.Context, string) (*models.OrgUser, error)
-	UserByUsername(context.Context, string) (*models.OrgUser, error)
+	// UserByUsername resolves credentials only and never confers a role.
+	UserByUsername(context.Context, string) (*models.Account, error)
 	Members(context.Context) ([]models.OrgUser, error)
 	ChangeMember(ctx context.Context, actorID, userID, role string, remove bool) error
 	CreateInvitation(ctx context.Context, actorID, id, tokenHash, role string, expiresAt int64) error
 	Invitations(context.Context) ([]models.OrgInvitation, error)
 	RevokeInvitation(ctx context.Context, actorID, id string) error
-	AcceptInvitation(ctx context.Context, tokenHash string, now int64, newUser models.OrgUser, existingUserID string) (*models.OrgUser, error)
+	AcceptInvitation(ctx context.Context, tokenHash string, now int64, newUser models.Account, existingUserID, sessionHash string) (*models.OrgUser, error)
 	CreateSession(ctx context.Context, tokenHash, userID string, expiresAt int64, verifiedHash *string) error
 	SessionUser(ctx context.Context, tokenHash string, now int64) (*models.OrgUser, error)
 	RevokeSession(context.Context, string) error
