@@ -256,8 +256,10 @@ templ searchableSelectorScript() {
                 detail.path = url.pathname + url.search;
                 if (detail.parameters) delete detail.parameters.project_id;
             });
-            function invalidateBreadcrumbs() {
+            function invalidateBreadcrumbs(event) {
                 document.querySelectorAll('[data-breadcrumb-selector]').forEach(function(root) {
+                    // Background catalog refreshes leave an unchanged composer scope valid.
+                    if (event.type === 'openvibely-project-catalog-updated' && root.mentionScopeCurrent?.()) return;
                     var state = nodes(root);
                     if (state.search && window.htmx) htmx.trigger(state.search, 'htmx:abort');
                     if (state.dialog && state.dialog.open) close(root, false);
