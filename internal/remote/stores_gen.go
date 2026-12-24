@@ -173,6 +173,7 @@ var paramNames = map[string]map[string][]string{
 		"ListByProject":                {"projectID", "limit"},
 		"ListFiltered":                 {"projectID", "filter"},
 		"ListFilteredSummaries":        {"projectID", "filter"},
+		"ListMentionPeople":            {"projectID", "search"},
 		"ListOwnerProjectIDs":          {"projectID", "ids"},
 		"ListSummariesByProject":       {"projectID", "limit"},
 		"MarkAllRead":                  {"projectID"},
@@ -183,6 +184,8 @@ var paramNames = map[string]map[string][]string{
 		"RebindAlertToAutomationInbox": {"projectID", "alertID", "bindings"},
 		"ReleaseClaim":                 {"projectID", "id", "claimant"},
 		"SetDecision":                  {"projectID", "id", "state"},
+		"SetTaskSubscribed":            {"taskID", "subscribed"},
+		"TaskSubscribed":               {"taskID"},
 	},
 	"Attachments": {
 		"CleanupOrphanedFiles": {"uploadsDir"},
@@ -1607,6 +1610,13 @@ func (s *AlertStore) ListFilteredSummaries(ctx context.Context, a1 string, a2 mo
 	return s.local.ListFilteredSummaries(ctx, a1, a2)
 }
 
+func (s *AlertStore) ListMentionPeople(ctx context.Context, a1 string, a2 string) (r0 []models.MentionPerson, r1 error) {
+	if s.r.Remote(ctx, "Alerts", "ListMentionPeople", []any{a1, a2}, func() []any { r0, r1 = s.local.ListMentionPeople(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.ListMentionPeople(ctx, a1, a2)
+}
+
 func (s *AlertStore) ListOwnerProjectIDs(ctx context.Context, a1 string, a2 []string) (r0 []string, r1 error) {
 	if s.r.Remote(ctx, "Alerts", "ListOwnerProjectIDs", []any{a1, a2}, func() []any { r0, r1 = s.local.ListOwnerProjectIDs(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
 		return
@@ -1675,6 +1685,20 @@ func (s *AlertStore) SetDecision(ctx context.Context, a1 string, a2 string, a3 m
 		return
 	}
 	return s.local.SetDecision(ctx, a1, a2, a3)
+}
+
+func (s *AlertStore) SetTaskSubscribed(ctx context.Context, a1 string, a2 bool) (r0 error) {
+	if s.r.Remote(ctx, "Alerts", "SetTaskSubscribed", []any{a1, a2}, func() []any { r0 = s.local.SetTaskSubscribed(ctx, a1, a2); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.SetTaskSubscribed(ctx, a1, a2)
+}
+
+func (s *AlertStore) TaskSubscribed(ctx context.Context, a1 string) (r0 bool, r1 error) {
+	if s.r.Remote(ctx, "Alerts", "TaskSubscribed", []any{a1}, func() []any { r0, r1 = s.local.TaskSubscribed(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.TaskSubscribed(ctx, a1)
 }
 
 type AttachmentStore struct {
