@@ -143,9 +143,12 @@ func applyEdit(ctx context.Context, q sqlExecutor, project string, s channel.Sna
 					targets = append(targets, a)
 				}
 			}
-			// Without a receiving installation we cannot verify a new binding.
-			if len(targets) == 0 {
-				return channel.ErrInvalidPolicy
+		}
+		var existing map[string]string
+		if e.Op == "add" {
+			existing = make(map[string]string)
+			for _, member := range d.Resolve(id, e.Field, f).Members {
+				existing[member.ID] = member.RunAs
 			}
 		}
 		edit := e
@@ -156,6 +159,16 @@ func applyEdit(ctx context.Context, q sqlExecutor, project string, s channel.Sna
 					return channel.ErrInvalidPolicy
 				}
 				continue
+			}
+			if runAs, found := existing[m.ID]; found {
+				if m.RunAs != "" && m.RunAs != runAs {
+					return channel.ErrInvalidPolicy
+				}
+				continue
+			}
+			// New entries require a receiving installation to verify them.
+			if len(targets) == 0 {
+				return channel.ErrInvalidPolicy
 			}
 			for _, a := range targets {
 				var err error
