@@ -34,7 +34,7 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 	publishInspector := func(priority int, tag models.TaskTag) {
 		events <- fmt.Sprintf(`{"type":"task_state","scope":"details-project","sequence":%d,"snapshot":true,"tasks":{"details-task":{"project_id":"details-project","priority":%d,"tag":%q,"tag_value":%q,"tag_class":%q,"title":"Task","category":"completed","status":"completed","status_label":"Completed"}}}`, sequence.Add(1), priority, components.TagLabel(tag), tag, components.TagBadgeClass(tag))
 	}
-	var liveSavedTask atomic.Bool
+	var liveSavedTask, rejectMention atomic.Bool
 	server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/tasks/sidebar" {
 			w.WriteHeader(http.StatusNoContent)
@@ -84,7 +84,12 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 				http.Error(w, "missing project", http.StatusBadRequest)
 				return
 			}
-			component = components.BreadcrumbSelectorResults("Task", "", []models.BreadcrumbSelectorItem{{ID: "t1", Name: "Tab expansion"}}, false, false, project.ID)
+			items := []models.BreadcrumbSelectorItem{{ID: "t1", Name: "Tab expansion"}}
+			if r.FormValue("people") == "1" {
+				component = components.MentionResults([]models.MentionPerson{{UserID: "person1", Username: "alice", DisplayName: "Alice"}}, items, false, project.ID)
+			} else {
+				component = components.BreadcrumbSelectorResults("Task", "", items, false, false, project.ID)
+			}
 		case "/api/tasks/git-branches":
 			fmt.Fprint(w, `["task/example","release"]`)
 			return
@@ -113,6 +118,12 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 				component = TaskAutoMergePanel(task)
 			} else if r.FormValue("field") == "prompt" {
 				task.Prompt = strings.TrimSpace(r.FormValue("value"))
+				if rejectMention.Swap(false) {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusBadRequest)
+					fmt.Fprint(w, `{"message":"@alice is no longer available in this project. Remove the mention or select another person."}`)
+					return
+				}
 				component = TaskPromptPanel(task)
 			} else {
 				http.Error(w, "invalid field", 400)
@@ -492,11 +503,20 @@ window.fetch = (url, ...args) => {
 		b.waitFor("prompt saved", `document.querySelector('[data-detail-editor="prompt"]').dataset.value`, "Updated prompt")
 		b.click(`[data-detail-editor="prompt"]`)
 		b.typeText(" @")
+		b.waitFor("prompt people search", `String(!!document.querySelector('#task-mention-dialog[open] [data-mention-username="alice"]'))`, "true")
+		b.click(`#task-mention-dialog [data-mention-username="alice"]`)
+		b.waitFor("selected prompt user", `document.querySelector('#task-detail-text-editor [data-user-mention="person1"]')?.textContent`, "alice")
+		b.typeText("@")
 		b.waitFor("prompt task search", `String(!!document.querySelector('#task-mention-dialog[open] [data-searchable-selector-id="t1"]'))`, "true")
 		b.click(`#task-mention-dialog [data-searchable-selector-id="t1"]`)
 		b.typeText("today")
+		const savedPrompt = "Updated prompt [alice](ov://user/person1) [Tab expansion](ov://task/t1) today"
+		rejectMention.Store(true)
 		b.click(`#task-detail-text-editor [type="submit"]`)
-		const savedPrompt = "Updated prompt [Tab expansion](ov://task/t1) today"
+		b.waitFor("unavailable person warning", `document.querySelector('#task-detail-text-editor[open] [data-editor-error]')?.textContent`, "@alice is no longer available in this project. Remove the mention or select another person.")
+		b.waitFor("rejected edit keeps both badges", `document.querySelector('#task-detail-text-editor[open] ov-editor')?.value`, savedPrompt)
+		b.click(`#task-detail-text-editor [type="submit"]`)
+		b.waitFor("full prompt supports and retains people", `String(!!document.querySelector('#task-detail-edit [data-mention-people="true"] [data-user-mention="person1"]'))`, "true")
 		b.waitFor("prompt keeps task ID", `document.querySelector('[data-detail-editor="prompt"]').dataset.value`, savedPrompt)
 		b.click(`[data-detail-editor="prompt"]`)
 		b.waitFor("reopened prompt badge", `document.querySelector('#task-detail-text-editor .ov-mention-editor [data-task-mention="t1"]')?.textContent || ''`, "Tab expansion")
