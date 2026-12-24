@@ -366,6 +366,10 @@
         openPicker(editor, editor.getSelection());
     });
 
+    function supportsPeople(input) {
+        return input.dataset.mentionPeople === 'true' || !!input.form?.querySelector('[data-mention-trigger]');
+    }
+
     function openPicker(input, toolbarSelection) {
         const root = document.getElementById('task-mention-picker');
         const picker = window.openVibelySearchableSelector;
@@ -384,7 +388,7 @@
         root.querySelector('[name=project_id]').value = scope;
         const server = input.form.querySelector('[data-task-server-switch] [name=server_id]')?.value;
         const target = destinationProject(project, server);
-        const people = target && (input.dataset.mentionPeople === 'true' || !!input.form.querySelector('[data-mention-trigger]'));
+        const people = target && supportsPeople(input);
         search.placeholder = people ? 'Search people and tasks' : 'Search Tasks';
         root.querySelector('label').textContent = search.placeholder;
         dialog.setAttribute('aria-label', people ? 'Mention a person or link a task' : 'Select Task');
@@ -614,11 +618,15 @@
     document.addEventListener('paste', event => {
         const input = event.target;
         if (!input.matches(source) || input.disabled) return;
-        const text = event.clipboardData?.getData(clipboardType);
+        let text = event.clipboardData?.getData(clipboardType);
         if (!text) return;
         event.preventDefault();
         event.stopPropagation();
         const project = mentionProject(input);
+        // Keep task links intact in mixed selections pasted into task-only composers.
+        if (!supportsPeople(input)) {
+            text = text.replace(token, (raw, title, origin, id, userID) => userID ? '@' + title : raw);
+        }
         let pasted;
         if (!input.dataset.mentionProject) {
             pasted = rewriteTasks(text, (raw, title, origin, id) => origin ? raw : link(title, id, project));
