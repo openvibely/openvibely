@@ -30,6 +30,7 @@ type Assignment struct {
 }
 
 type Origin struct {
+	AdmissionTarget                                     string `json:",omitempty"` // Native route can differ from the reply conversation.
 	Project, Provider, ConnectionID, Account, Scope     string
 	TargetKind, Sender, Principal, Conversation, Parent string
 	Revision, Assignment                                int64
@@ -37,18 +38,22 @@ type Origin struct {
 type Action struct {
 	Origin                                         Origin
 	Operation, Kind, Target, Thread, Subject, Body string
+	Media                                          []string `json:",omitempty"`
 }
 type Result struct {
 	OK, SafeToRetry bool
-	Blocked         bool // Confirmed rejection before a provider write.
+	PendingReview   bool
+	Blocked         bool   // Confirmed rejection before a provider write.
+	Data            []byte // Typed JSON response from a managed request.
 	MessageID       string
 	RetryAfter      time.Duration // Provider delay for confirmed retryable failures.
 }
 type Policy func(context.Context, Action) error
 
 type Capability struct {
-	Operation, Permission string
-	Targets               []string
+	Operation  string   `json:"operation"`
+	Permission string   `json:"permission"`
+	Targets    []string `json:"targets"`
 }
 
 func Capabilities(provider string) []Capability {

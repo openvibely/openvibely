@@ -489,6 +489,7 @@ func buildGitHubIssueRuntimeHandlers(opts githubIssueRuntimeOptions) map[string]
 			if err != nil {
 				return "", err
 			}
+			repoRef.ProjectID = project.ID
 			if err := ConfigureGitHubRepoEndpoint(repoRef, opts.GitHub.GlobalAPIEndpoint(ctx)); err != nil {
 				return "", err
 			}

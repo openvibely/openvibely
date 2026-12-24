@@ -1,0 +1,262 @@
+package service
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/testutil/automationfixture"
+	"github.com/stretchr/testify/require"
+)
+
+func TestChannelPermissionDispatch(t *testing.T) {
+	ctx, env, _, _, _, _, _, p, r, _, _, _, _ := setupChannelMessageRouterTest(t)
+	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, Role: "owner"})
+	store := env.ChannelConnections
+	m := channel.NewManager(2, store)
+	defer m.Shutdown(ctx)
+	r.ConfigureConnections(store, m, store.Authorize)
+	r.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
+	started := make(chan channel.Generation, 2)
+	writes := make(chan channel.Action, 20)
+	for _, provider := range []string{"x", "github"} {
+		m.Register(provider, func(_ context.Context, c channel.Connection) (channel.Runtime, error) {
+			return &channelFixture{c, started, writes}, nil
+		})
+		c := channel.Connection{ID: provider, Provider: provider, Scope: "github.com", Account: "42", OwnerKind: "organization", OwnerID: "default", Enabled: true, CredentialRef: "fixture"}
+		require.NoError(t, store.Save(ctx, c, 0))
+		require.NoError(t, store.Assign(ctx, p.ID, c.ID, true, false, 0))
+	}
+	require.NoError(t, r.ReloadConnections(ctx))
+	for range 2 {
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("fixture missing")
+		}
+	}
+	require.NoError(t, env.ChannelTargets.ReplaceProjectTargets(ctx, p.ID, []models.ChannelTarget{{ID: "target", ConnectionID: "x", Platform: "x", TargetKind: "account", TargetID: "me", Name: "news", Home: true}}))
+	set := func(provider string, modes map[string]string) {
+		t.Helper()
+		change := channel.Changes{Provider: provider}
+		view, err := r.Permissions(ctx, p.ID, []channel.Changes{change}, false)
+		require.NoError(t, err)
+		change.Version = view[0].Version
+		for field, mode := range modes {
+			change.Edits = append(change.Edits, channel.Edit{IDs: []string{""}, Field: field, Op: "mode", Mode: mode})
+		}
+		_, err = r.Permissions(ctx, p.ID, []channel.Changes{change}, true)
+		require.NoError(t, err)
+	}
+	pending := func() string {
+		t.Helper()
+		alerts, err := env.Alerts.ListByProject(ctx, p.ID, 30)
+		require.NoError(t, err)
+		for _, a := range alerts {
+			if a.DecisionState == models.AlertDecisionPending {
+				return a.ID
+			}
+		}
+		t.Fatal("missing review")
+		return ""
+	}
+	send := func(target string) SendMessageResult {
+		return r.Send(ctx, p.ID, SendMessageRequest{Target: target, Message: "exact"})
+	}
+	draft := func() SendMessageResult {
+		return r.SendDirectTarget(ctx, p.ID, ChannelTarget{ConnectionID: "x", Platform: "x", TargetKind: "account", TargetID: "me"}, SendMessageRequest{Message: "draft"})
+	}
+	for _, target := range []string{"x", "x:#news", "x:me"} {
+		require.False(t, send(target).OK)
+	}
+	require.False(t, draft().OK)
+	require.Empty(t, writes)
+	set("x", map[string]string{"actions.send": "ask", "outbound.account": "all"})
+	require.Equal(t, channel.ErrReview.Error(), send("x:#news").Error)
+	require.Empty(t, writes)
+	id := pending()
+	require.Error(t, env.Alerts.SetDecision(ctx, p.ID, id, models.AlertDecisionApproved))
+	_, err := r.ReviewChannelAction(ctx, "wrong", id, "approved")
+	require.Error(t, err)
+	require.Empty(t, writes)
+	handled, err := r.ReviewChannelAction(ctx, p.ID, id, "approved")
+	require.True(t, handled)
+	require.NoError(t, err)
+	require.Len(t, writes, 1)
+	require.Equal(t, "exact", (<-writes).Body)
+	_, err = r.ReviewChannelAction(ctx, p.ID, id, "approved")
+	require.Error(t, err)
+	require.Empty(t, writes)
+	require.Equal(t, channel.ErrReview.Error(), draft().Error)
+	id = pending()
+	set("x", map[string]string{"actions.send": "allow"})
+	_, err = r.ReviewChannelAction(ctx, p.ID, id, "approved")
+	require.Error(t, err)
+	require.Empty(t, writes)
+	for _, target := range []string{"x", "x:#news", "x:me"} {
+		require.True(t, send(target).OK, target)
+	}
+	require.True(t, draft().OK)
+	require.Len(t, writes, 4)
+	for range 4 {
+		<-writes
+	}
+	o, err := store.Resolve(ctx, p.ID, "x", "x")
+	require.NoError(t, err)
+	o.Principal = models.BootstrapUserID
+	require.NoError(t, store.Queue(ctx, "scheduled", channel.Action{Operation: "send", Origin: o, Kind: "account", Target: "me", Body: "later"}, time.Now()))
+	m.SetLimit("x", func(context.Context, channel.Connection, string) error {
+		set("x", map[string]string{"actions.send": "off"})
+		return nil
+	})
+	require.NoError(t, r.DeliverJob(ctx, "scheduled"))
+	require.Empty(t, writes)
+	gh := &GitHubService{channelRouter: r}
+	repo := &GitHubRepoRef{ProjectID: p.ID, FullName: "acme/example", Owner: "acme", Name: "example", HTMLURL: "https://github.com/acme/example"}
+	require.Error(t, gh.CloseIssue(ctx, repo, 3))
+	require.Empty(t, writes)
+	set("github", map[string]string{"actions.close": "ask", "outbound.repository": "all"})
+	require.ErrorIs(t, gh.CloseIssue(ctx, repo, 3), channel.ErrReview)
+	require.Empty(t, writes)
+	alerts, err := env.Alerts.ListByProject(ctx, p.ID, 30)
+	require.NoError(t, err)
+	for _, a := range alerts {
+		if a.Title == "Review github close" {
+			_, err = r.ReviewChannelAction(ctx, p.ID, a.ID, "approved")
+			require.NoError(t, err)
+		}
+	}
+	require.Len(t, writes, 1)
+	require.Equal(t, "close", (<-writes).Operation)
+	require.Error(t, gh.CommentOnIssue(ctx, repo, 3, "comment"))
+	require.Empty(t, writes)
+}
+
+func TestChannelPermissionPublication(t *testing.T) {
+	h := newAutomationSaveStoreHarness(t, "Managed publication")
+	project := h.project.ID
+	ctx := context.Background()
+	human := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	s := h.stores.ChannelConnections
+	c := channel.Connection{ID: "mail", Provider: "email", Scope: "fixture", Account: "sender@example.org", OwnerKind: "organization", OwnerID: "default", CredentialRef: "fixture", Enabled: true}
+	require.NoError(t, s.Save(human, c, 0))
+	require.NoError(t, s.Assign(human, project, c.ID, true, false, 0))
+	change := channel.Changes{Provider: c.Provider}
+	snap, err := s.Permissions(human, project, []channel.Changes{change}, false)
+	require.NoError(t, err)
+	change.Version = snap[0].Version
+	for key, mode := range map[string]string{"actions.send": "ask", "outbound.email": "all"} {
+		change.Edits = append(change.Edits, channel.Edit{IDs: []string{""}, Field: key, Op: "mode", Mode: mode})
+	}
+	snap, err = s.Permissions(human, project, []channel.Changes{change}, true)
+	require.NoError(t, err)
+	target := models.ChannelTarget{ID: "news", ConnectionID: c.ID, ProjectID: project, Name: "news", Platform: "email", TargetKind: "email", TargetID: "team@example.org"}
+	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target}))
+	h.drafts.SetPublicationTargets(h.stores.ChannelTargets)
+	candidate := automationfixture.Publication()
+	for i, n := range candidate.Nodes {
+		if n.Role == "publish_to_channel" {
+			candidate.Nodes[i].Config["destination"] = target.ID
+		}
+	}
+	saved, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: project, Source: "manual", CreatedVia: "web", Candidate: candidate})
+	require.NoError(t, err)
+	d := saved.Definition
+	binding := func(key string) models.AutomationBinding {
+		return models.AutomationBinding{AutomationID: d.Automation.ID, VersionID: d.Version.ID, NodeID: automationNodeByKey(t, d, key).ID}
+	}
+	source := WithAutomationContext(ctx, models.AutomationContext{ProjectID: project, Bindings: []models.AutomationBinding{binding("draft")}})
+	task := automationResourceID(t, d, "draft", "task")
+	svc := NewAlertService(h.stores.Alerts, nil)
+	m := channel.NewManager(1, s)
+	defer m.Shutdown(ctx)
+	writes := make(chan channel.Action, 3)
+	started := make(chan channel.Generation, 1)
+	m.Register("email", func(_ context.Context, c channel.Connection) (channel.Runtime, error) {
+		return &channelFixture{c, started, writes}, nil
+	})
+	r := NewChannelMessageRouter(h.stores.ChannelTargets, h.stores.Settings)
+	r.ConfigureConnections(s, m, s.Authorize)
+	require.NoError(t, r.ReloadConnections(ctx))
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("fixture missing")
+	}
+	approve := func(text string) {
+		a, err := svc.CreateActionable(source, &models.Alert{ProjectID: project, SourceTaskID: &task, Title: "Draft", Body: text, Metadata: map[string]any{"subject": "Subject"}})
+		require.NoError(t, err)
+		require.NoError(t, svc.ReviewPublication(human, project, a.ID, a.Publication.Revision, "approve", "", ""))
+		require.Empty(t, writes)
+	}
+	approve("first")
+	require.NoError(t, svc.deliverPublications(human, r, project, binding("inbox")))
+	require.Len(t, writes, 1)
+	require.Equal(t, "first", (<-writes).Body)
+	approve("second")
+	change.Version = snap[0].Version
+	change.Edits = []channel.Edit{{IDs: []string{""}, Field: "actions.send", Op: "mode", Mode: "off"}}
+	_, err = s.Permissions(human, project, []channel.Changes{change}, true)
+	require.NoError(t, err)
+	require.NoError(t, svc.deliverPublications(human, r, project, binding("inbox")))
+	require.Empty(t, writes)
+}
+
+func TestChannelPermissionLegacyRecipientCutover(t *testing.T) {
+	ctx, env, _, _, _, auth, _, project, r, _, _, email, _ := setupChannelMessageRouterTest(t)
+	require.NoError(t, auth.Create(ctx, &models.EmailAuthorizedSender{ProjectID: project.ID, EmailAddress: "recipient@example.org", AddedBy: "fixture"}))
+	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	s := env.ChannelConnections
+	m := channel.NewManager(1, s)
+	defer m.Shutdown(ctx)
+	r.ConfigureConnections(s, m, s.Authorize)
+	r.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
+	send := func(id string) SendMessageResult {
+		return r.Send(ctx, project.ID, SendMessageRequest{Target: "email:" + id, Message: "hello"})
+	}
+	require.True(t, send("recipient@example.org").OK)
+	email.to = ""
+	require.False(t, send("other@example.org").OK)
+	c := channel.Connection{ID: "managed", Account: "bot@example.org", Provider: "email", Scope: "fixture", OwnerKind: "organization", OwnerID: "default", Enabled: true, CredentialRef: "fixture"}
+	require.NoError(t, s.Save(ctx, c, 0))
+	require.NoError(t, s.Assign(ctx, project.ID, c.ID, true, false, 0))
+	o, err := s.Resolve(ctx, project.ID, c.Provider, c.ID)
+	require.NoError(t, err)
+	writes := make(chan channel.Action, 4)
+	started := make(chan channel.Generation, 1)
+	m.Register("email", func(_ context.Context, c channel.Connection) (channel.Runtime, error) {
+		return &channelFixture{c, started, writes}, nil
+	})
+	require.NoError(t, r.ReloadConnections(ctx))
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("fixture missing")
+	}
+	require.False(t, send("recipient@example.org").OK)
+	require.Empty(t, writes)
+	require.Empty(t, email.to)
+	key := "outbound.email"
+	other := channel.Member{ID: "other@example.org"}
+	require.NoError(t, s.RecordMember(ctx, o, key, other, false))
+	changes := []channel.Changes{{Provider: "email"}}
+	snap, err := s.Permissions(ctx, project.ID, changes, false)
+	require.NoError(t, err)
+	changes[0].Version = snap[0].Version
+	changes[0].Edits = []channel.Edit{{IDs: []string{""}, Field: "actions.send", Op: "mode", Mode: "allow"}, {IDs: []string{""}, Field: key, Op: "add", Members: []channel.Member{other}}}
+	snap, err = s.Permissions(ctx, project.ID, changes, true)
+	require.NoError(t, err)
+	require.False(t, send("recipient@example.org").OK)
+	require.True(t, send(other.ID).OK)
+	require.Len(t, writes, 1)
+	require.Equal(t, other.ID, (<-writes).Target)
+	changes[0].Version = snap[0].Version
+	changes[0].Edits = []channel.Edit{{IDs: []string{c.ID}, Field: key, Op: "replace", Members: []channel.Member{}}}
+	_, err = s.Permissions(ctx, project.ID, changes, true)
+	require.NoError(t, err)
+	require.False(t, send(other.ID).OK)
+	require.Empty(t, writes)
+	require.Empty(t, email.to)
+}
