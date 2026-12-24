@@ -1186,11 +1186,6 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 dropTargets.appendChild(target);
             });
             document.body.appendChild(dropTargets);
-            function rowDragCategory(state) {
-                // A stalled swarm can be dragged from Backlog to Active to retry it.
-                // Scheduled runs also retain their schedule while shown in Active.
-                return state.row.dataset.taskCategory === 'scheduled' ? 'scheduled' : state.group;
-            }
             function positionRowDropTargets(state) {
                 var origin = state.origin;
                 dropTargets.hidden = false;
@@ -1198,7 +1193,7 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 var chrome = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth);
                 dropTargets.style.width = Math.min(origin.width + chrome, innerWidth - 16) + 'px';
                 dropTargets.querySelectorAll('[data-task-list-drop-category]').forEach(function(target) {
-                    var current = target.dataset.taskListDropCategory === rowDragCategory(state);
+                    var current = target.dataset.taskListDropCategory === state.row.dataset.taskCategory;
                     target.classList.toggle('drop-current', current);
                     target.setAttribute('aria-disabled', String(current));
                 });
@@ -1263,7 +1258,9 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 }
                 var values = {project_id: currentProjectID()};
                 var path = '/tasks/' + encodeURIComponent(state.row.dataset.taskListRow);
-                if (destination.category === state.group || destination.category === rowDragCategory(state)) {
+                // Scheduled executions appear in Active without changing their saved category.
+                // Reordering within that displayed group must not unschedule them.
+                if (destination.category === state.group || destination.category === state.row.dataset.taskCategory) {
                     if (!destination.anchor || destination.anchor.dataset.taskCategory !== state.row.dataset.taskCategory) { refreshSoon(0); return; }
                     values[destination.before ? 'before_task_id' : 'after_task_id'] = destination.anchor.dataset.taskListRow;
                     path += '/reorder';
