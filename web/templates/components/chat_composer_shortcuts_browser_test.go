@@ -64,6 +64,7 @@ func TestBrowserFunctional_ChatComposerShortcutsInChrome(t *testing.T) {
 		case "/":
 			w.Header().Set("Content-Type", "text/html")
 			_, _ = fmt.Fprintf(w, `<!doctype html><html><body data-test-result="pending">
+<style>textarea::selection { background-color: rgb(12, 34, 56); }</style>
 <script src="/htmx.js"></script>
 <div id="chat-messages" data-chat-transcript></div>%s
 <div id="task-thread-messages" data-chat-transcript><div data-execution-pair="true" data-exec-status="running" data-exec-id="active-turn"></div></div>%s
@@ -87,6 +88,13 @@ func TestBrowserFunctional_ChatComposerShortcutsInChrome(t *testing.T) {
   if (idleInput.placeholder.includes('click') || idleInput.placeholder.includes('Shift+Enter')) fail('shortcut copy advertised extra shortcuts');
   if (idleInput.getAttribute('title') !== null || activeInput.getAttribute('title') !== null) fail('composer shortcut tooltip is redundant and should be absent');
   if (idleInput.getAttribute('aria-label') !== 'Message' || activeInput.getAttribute('aria-label') !== 'Message') fail('composer accessible name is missing');
+
+  for (var input of [idleInput, activeInput]) {
+    if (getComputedStyle(input, '::selection').backgroundColor !== 'rgba(0, 0, 0, 0)') fail('empty composer can highlight the shortcut hint');
+    input.value = 'draft';
+    if (getComputedStyle(input, '::selection').backgroundColor !== 'rgb(12, 34, 56)') fail('draft selection highlight was suppressed');
+    input.value = '';
+  }
 
   idleInput.value = 'composing'; key(idleInput, {isComposing:true});
   activeInput.value = 'newline'; key(activeInput, {shiftKey:true});
