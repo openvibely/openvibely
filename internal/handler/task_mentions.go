@@ -38,12 +38,27 @@ func init() {
 
 // During a move the incoming task keeps its ID but has not been imported yet.
 func (h *Handler) resolveTaskMentions(ctx context.Context, projectID, message, incomingID string) (string, error) {
-	if !strings.Contains(message, "](ov://task/") {
+	if !strings.Contains(message, "](ov://") {
 		return message, nil
 	}
 	parts, bad := taskmention.Parse(message)
 	if bad {
 		return "", statusErr(http.StatusBadRequest, "Invalid task reference")
+	}
+	var people []models.MentionPerson
+	for _, p := range parts {
+		if p.UserID != "" {
+			people = append(people, models.MentionPerson{UserID: p.UserID, Username: p.Text})
+		}
+	}
+	if len(people) > 0 {
+		name, err := h.alertSvc.FirstUnavailableMention(ctx, projectID, people)
+		if err != nil {
+			return "", err
+		}
+		if name != "" {
+			return "", statusErr(http.StatusBadRequest, "@"+name+" is no longer available in this project. Remove the mention or select another person.")
+		}
 	}
 	if _, remote := remoteid.ServerOf(projectID); remote {
 		for _, part := range parts {

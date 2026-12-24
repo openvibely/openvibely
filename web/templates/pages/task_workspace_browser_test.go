@@ -639,6 +639,12 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 				if err := r.ParseForm(); err != nil {
 					t.Error(err)
 				}
+				if r.FormValue("message") == "[alice](ov://user/gone)" {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusBadRequest)
+					fmt.Fprint(w, `{"message":"@alice is no longer available in this project. Remove the mention or select another person."}`)
+					return
+				}
 				if r.FormValue("message") == "[Gone](ov://task/missing)" {
 					w.Header().Set("Content-Type", "application/json")
 					w.WriteHeader(http.StatusBadRequest)
@@ -794,6 +800,10 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}, nil)
 		b.waitFor("one mention warning", `window.creationErrors.join('|')`, "A mentioned task is unavailable in this project. Remove it or select another task.")
 		b.waitFor("rejected draft retained", `document.getElementById('task-message-input').value`, "[Gone](ov://task/missing)")
+		b.evaluate(`window.creationErrors=[];m.value='[alice](ov://user/gone)';m.dispatchEvent(new Event('input',{bubbles:true}));window.ovTaskMentions.focus(m,m.value.length);'ready'`)
+		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}, nil)
+		b.waitFor("one unavailable person warning", `window.creationErrors.join('|')`, "@alice is no longer available in this project. Remove the mention or select another person.")
+		b.waitFor("rejected person badge retained", `document.getElementById('task-message-input').value`, "[alice](ov://user/gone)")
 		b.evaluate(`m.value='Implement this feature';m.dispatchEvent(new Event('input',{bubbles:true}));m.focus();'ready'`)
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}, nil)
 		b.waitFor("first message navigation", `location.pathname`, "/tasks/created-1")

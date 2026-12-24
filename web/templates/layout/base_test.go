@@ -1890,7 +1890,7 @@ global.clearTimeout = () => {};
 global.setInterval = (fn, ms) => { if(ms === 20000) renewal = fn; else expiry = fn; return ms; };
 global.clearInterval = ms => { if(ms === 20000) renewal = null; else expiry = null; };
 global.window = {addEventListener: (n,f) => listeners[n]=f, removeEventListener: n => delete listeners[n], alert: m => {throw Error(m)}};
-const controls = {'ov-editor': {focus(){}}, '[data-cancel]': {}, '[data-pending-editor-close]': {}, form: {getBoundingClientRect:()=>({left:100, right:500, top:100, bottom:400})}, '[role="alert"]': {}, '[type="submit"]': {}};
+const controls = {'ov-editor': {dataset:{mentionProject:'owning-project'},focus(){}},  '[data-cancel]': {}, '[data-pending-editor-close]': {}, form: {getBoundingClientRect:()=>({left:100, right:500, top:100, bottom:400})}, '[role="alert"]': {}, '[type="submit"]': {}};
 let closed = 0;
 let shown = 0;
 const dialogEvents = {};
@@ -2036,6 +2036,18 @@ global.fetch = (url, options) => {
  // A rejected large save keeps the draft and Cancel still releases the hold.
  opening = window.editPendingThreadInput(button);
  completeHold(); await opening;
+ const unavailable='@alice is no longer available in this project. Remove the mention or select another person.';
+ const warnings=[];
+ window.ovTaskMentions={forDestination:text=>text,showUnavailablePerson:message=>warnings.push(message)};
+ controls['ov-editor'].value = '[alice](ov://user/gone)';
+ global.fetch=async()=>({ok:false,json:async()=>({message:unavailable})});
+ const beforeReject=closed;
+ await controls.form.onsubmit({preventDefault(){}});
+ assert.deepEqual(warnings,[unavailable]);
+ assert.equal(controls['ov-editor'].value,'[alice](ov://user/gone)');
+ assert.equal(controls['ov-editor'].disabled,false);
+ assert.equal(closed,beforeReject);
+ delete window.ovTaskMentions;
  controls['ov-editor'].value = 'large message '.repeat(10000);
  global.fetch = async (url, options) => {
    assert.notEqual(options.keepalive, true);
