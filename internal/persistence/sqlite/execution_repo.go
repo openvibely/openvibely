@@ -9,11 +9,13 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/applog"
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
 type ExecutionRepo struct {
+	broadcaster    *events.Broadcaster
 	db             *sql.DB
 	automationRepo *AutomationRepo
 }
@@ -491,6 +493,7 @@ func (r *ExecutionRepo) CreateDirectTaskFollowupOrQueue(ctx context.Context, e *
 		return false, err
 	}
 	threadRepo := NewThreadInputRepo(r.db)
+	threadRepo.broadcaster = r.broadcaster
 	started := false
 	err = withImmediateTx(ctx, r.db, func(dbexec sqlExecutor) error {
 		var status models.TaskStatus
@@ -566,7 +569,7 @@ func (r *ExecutionRepo) CreateDirectTaskFollowupOrQueue(ctx context.Context, e *
 		}
 		started = true
 		if input.Source != models.TaskOriginSystemAgent {
-			return notifyTaskMentions(ctx, dbexec, e.TaskID, "execution:"+e.ID, input.Content)
+			return notifyTaskMentions(ctx, r.broadcaster, dbexec, e.TaskID, "execution:"+e.ID, input.Content)
 		}
 		return nil
 	})

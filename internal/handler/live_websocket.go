@@ -1268,6 +1268,36 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 			if (ev.Type == events.AccountUsageUpdated && cmd.Op != "account_usage") || (models.IsSharedProjectID(cmd.ProjectID) && !members[ev.ProjectID]) {
 				continue
 			}
+			if ev.Type == events.MentionToast {
+				// Only the active sidebar and authenticated peer relay receive toasts.
+				if !cmd.AlertBadge && !cmd.LocalOnly {
+					continue
+				}
+				p, ok := models.PrincipalFromContext(ctx)
+				if !ok || p.UserID == "" {
+					continue
+				}
+				if ev.RemoteUserID != "" {
+					if ev.RemoteUserID != p.UserID {
+						continue
+					}
+				} else {
+					if ev.MentionRecipient != p.UserID || h.alertSvc == nil {
+						continue
+					}
+					// Recheck access and read the title only on the recipient's stream.
+					a, err := h.alertSvc.GetByID(ctx, ev.ProjectID, ev.AlertID)
+					if err != nil || a == nil || a.IsRead || a.TaskID == nil || a.Source != "task_mention" {
+						continue
+					}
+					ev.AlertTitle = a.Title
+				}
+				cmd.signalBadge()
+				if !send(liveFrame{Event: string(ev.Type), Data: ev}) {
+					return
+				}
+				continue
+			}
 			if ev.Type == events.GitActionChanged {
 				// Keep the typed event for the delivery-time project visibility check.
 				if (ev.RemoteUserID == "" || ev.RemoteUserID == principalUserID(ctx)) && (cmd.LocalOnly || cmd.TaskID == "" || cmd.TaskID == ev.TaskID) && !send(liveFrame{Event: string(ev.Type), Data: ev}) {
