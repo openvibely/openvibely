@@ -205,10 +205,13 @@ func (s Schedule) WithCadence(repeat RepeatType, interval int, now time.Time) Sc
 	anchor := next.UTC()
 	moves := s.OccurrenceMoves
 	if repeat != RepeatOnce {
+		// A combined run can have several original slots. Choose the earliest
+		// even when the run was moved ahead of all of them.
+		found := false
 		for original, actual := range moves {
-			if actual == next.Unix() {
+			if actual == next.Unix() && (!found || original < anchor.Unix()) {
 				anchor = time.Unix(original, 0).UTC()
-				break
+				found = true
 			}
 		}
 	}
