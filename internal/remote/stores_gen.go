@@ -74,27 +74,30 @@ var paramNames = map[string]map[string][]string{
 		"ForPage": {"ref"},
 	},
 	"Organizations": {
-		"AcceptInvitation":   {"tokenHash", "now", "newUser", "existingUserID"},
-		"BindHostedOwner":    {"subject", "email"},
-		"Bootstrap":          {"username", "hash"},
-		"ChangeMember":       {"actorID", "userID", "role", "remove"},
-		"ChangePassword":     {"userID", "oldHash", "newHash", "sessionHash"},
-		"ComparePreferences": {"userID", "expected", "values", "guards"},
-		"CreateInvitation":   {"actorID", "id", "tokenHash", "role", "expiresAt"},
-		"CreateSession":      {"tokenHash", "userID", "expiresAt", "verifiedHash"},
-		"ExtendSession":      {"tokenHash", "now", "expiresAt"},
-		"Invitations":        {},
-		"Members":            {},
-		"Organization":       {},
-		"Preferences":        {"userID", "keys"},
-		"RenameOrganization": {"actor", "name"},
-		"RevokeInvitation":   {"actorID", "id"},
-		"RevokeSession":      {"hash"},
-		"SessionUser":        {"tokenHash", "now"},
-		"SetPreferences":     {"userID", "values"},
-		"UpdateProfile":      {"userID", "displayName", "photo"},
-		"UserByID":           {"id"},
-		"UserByUsername":     {"name"},
+		"AcceptInvitation":      {"tokenHash", "now", "newUser", "existingUserID"},
+		"BindHostedOwner":       {"subject", "email"},
+		"Bootstrap":             {"username", "hash"},
+		"ChangeMember":          {"actorID", "userID", "role", "remove"},
+		"ChangePassword":        {"userID", "oldHash", "newHash", "sessionHash"},
+		"ComparePreferences":    {"userID", "expected", "values", "guards"},
+		"CreateInvitation":      {"actorID", "id", "tokenHash", "role", "expiresAt"},
+		"CreateSession":         {"tokenHash", "userID", "expiresAt", "verifiedHash"},
+		"ExtendSession":         {"tokenHash", "now", "expiresAt"},
+		"InitializeServerAdmin": {"authOff"},
+		"Invitations":           {},
+		"Members":               {},
+		"Organization":          {},
+		"Preferences":           {"userID", "keys"},
+		"RenameOrganization":    {"actor", "name"},
+		"RevokeInvitation":      {"actorID", "id"},
+		"RevokeSession":         {"hash"},
+		"ServerAccounts":        {"actorID"},
+		"SessionUser":           {"tokenHash", "now"},
+		"SetPreferences":        {"userID", "values"},
+		"SetServerAdmin":        {"actorID", "userID", "enabled"},
+		"UpdateProfile":         {"userID", "displayName", "photo"},
+		"UserByID":              {"id"},
+		"UserByUsername":        {"name"},
 	},
 	"GitHubConnections": {
 		"DeleteOwn": {"expected"},
@@ -567,6 +570,8 @@ var paramNames = map[string]map[string][]string{
 		"ListSelectorOptions":        {},
 		"ListWorkerCapacityProjects": {},
 		"Update":                     {"p"},
+		"UpdateSettings":             {"p"},
+		"UpdateWorkerLimit":          {"id", "limit"},
 	},
 	"ReviewComments": {
 		"Create":               {"c"},
@@ -1015,6 +1020,13 @@ func (s *OrganizationStore) ExtendSession(ctx context.Context, a1 string, a2 int
 	return s.local.ExtendSession(ctx, a1, a2, a3)
 }
 
+func (s *OrganizationStore) InitializeServerAdmin(ctx context.Context, a1 bool) (r0 error) {
+	if s.r.Remote(ctx, "Organizations", "InitializeServerAdmin", []any{a1}, func() []any { r0 = s.local.InitializeServerAdmin(ctx, a1); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.InitializeServerAdmin(ctx, a1)
+}
+
 func (s *OrganizationStore) Invitations(ctx context.Context) (r0 []models.OrgInvitation, r1 error) {
 	if s.r.Remote(ctx, "Organizations", "Invitations", []any{}, func() []any { r0, r1 = s.local.Invitations(ctx); return []any{r0, r1} }, &r0, &r1) {
 		return
@@ -1064,6 +1076,13 @@ func (s *OrganizationStore) RevokeSession(ctx context.Context, a1 string) (r0 er
 	return s.local.RevokeSession(ctx, a1)
 }
 
+func (s *OrganizationStore) ServerAccounts(ctx context.Context, a1 string) (r0 []models.ServerAccount, r1 error) {
+	if s.r.Remote(ctx, "Organizations", "ServerAccounts", []any{a1}, func() []any { r0, r1 = s.local.ServerAccounts(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.ServerAccounts(ctx, a1)
+}
+
 func (s *OrganizationStore) SessionUser(ctx context.Context, a1 string, a2 int64) (r0 *models.OrgUser, r1 error) {
 	if s.r.Remote(ctx, "Organizations", "SessionUser", []any{a1, a2}, func() []any { r0, r1 = s.local.SessionUser(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
 		return
@@ -1076,6 +1095,13 @@ func (s *OrganizationStore) SetPreferences(ctx context.Context, a1 string, a2 ma
 		return
 	}
 	return s.local.SetPreferences(ctx, a1, a2)
+}
+
+func (s *OrganizationStore) SetServerAdmin(ctx context.Context, a1 string, a2 string, a3 bool) (r0 error) {
+	if s.r.Remote(ctx, "Organizations", "SetServerAdmin", []any{a1, a2, a3}, func() []any { r0 = s.local.SetServerAdmin(ctx, a1, a2, a3); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.SetServerAdmin(ctx, a1, a2, a3)
 }
 
 func (s *OrganizationStore) UpdateProfile(ctx context.Context, a1 string, a2 string, a3 *string) (r0 error) {
@@ -4332,6 +4358,20 @@ func (s *ProjectStore) Update(ctx context.Context, a1 *models.Project) (r0 error
 		return
 	}
 	return s.local.Update(ctx, a1)
+}
+
+func (s *ProjectStore) UpdateSettings(ctx context.Context, a1 *models.Project) (r0 error) {
+	if s.r.Remote(ctx, "Projects", "UpdateSettings", []any{a1}, func() []any { r0 = s.local.UpdateSettings(ctx, a1); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.UpdateSettings(ctx, a1)
+}
+
+func (s *ProjectStore) UpdateWorkerLimit(ctx context.Context, a1 string, a2 *int) (r0 error) {
+	if s.r.Remote(ctx, "Projects", "UpdateWorkerLimit", []any{a1, a2}, func() []any { r0 = s.local.UpdateWorkerLimit(ctx, a1, a2); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.UpdateWorkerLimit(ctx, a1, a2)
 }
 
 type ReviewCommentStore struct {

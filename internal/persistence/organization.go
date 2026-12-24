@@ -9,6 +9,7 @@ import (
 var ErrOrgDenied = errors.New("organization action is not allowed")
 var ErrInvitationInvalid = errors.New("invitation is invalid, expired, or already used")
 var ErrAccountExists = errors.New("username is unavailable; sign in to join with an existing account")
+var ErrLastServerAdmin = errors.New("promote another active server administrator first")
 var ErrLastOwner = errors.New("the last owner cannot be removed or demoted")
 
 const ProfilePhotoKey = "account.photo"
@@ -16,6 +17,9 @@ const ProfilePhotoKey = "account.photo"
 // OrganizationStore keeps membership changes and invitation consumption atomic.
 // Actor IDs are verified against persisted membership inside each mutation.
 type OrganizationStore interface {
+	InitializeServerAdmin(ctx context.Context, authOff bool) error
+	ServerAccounts(ctx context.Context, actorID string) ([]models.ServerAccount, error)
+	SetServerAdmin(ctx context.Context, actorID, userID string, enabled bool) error
 	Bootstrap(context.Context, string, string) error
 	Organization(context.Context) (*models.Organization, error)
 	RenameOrganization(context.Context, string, string) error
