@@ -7,7 +7,7 @@ import (
 
 func (h *Handler) authorizeCapacityResource(c echo.Context) error {
 	switch c.Path() {
-	case "/workers", "/settings/workers", "/workers/stats/global", "/workers/stats/models", "/api/capacity/global", "/api/capacity/models", "/api/capacity/models/:modelId", "/settings/worktree":
+	case "/settings/worktree":
 		return h.requireCurrentOrgAdmin(c)
 	case "/workers/projects/:projectId/limit":
 		return h.projectAccessSvc.Require(c.Request().Context(), c.Param("projectId"), authz.Manage)

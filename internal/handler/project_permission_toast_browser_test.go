@@ -74,7 +74,7 @@ func TestViewerPermissionToastsInChrome(t *testing.T) {
   for(const path of ['/models','/agents','/skills','/workers']) {
     const response=await fetch(path),count=denials.length;
     if(response.status!==403||!await openVibelyPermissionErrors.fetch(response)||denials.length!==count+1)throw Error('Missing settings permission toast: '+path);
-    if(!denials[count].includes('Organization admin access is required'))throw Error('Wrong settings permission explanation: '+path);
+    if(!denials[count].includes((path==='/workers'?'Server':'Organization')+' admin access is required'))throw Error('Wrong settings permission explanation: '+path);
   }
   {
     const response=await fetch('/tasks?project_id=missing-project'),count=denials.length;
