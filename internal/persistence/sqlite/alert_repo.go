@@ -472,9 +472,6 @@ func appendAlertListPredicates(query string, args []any, filter models.AlertList
 		query += ` AND ` + column("severity") + ` = ?`
 		args = append(args, filter.Severity)
 	}
-	if filter.PersonalOnly {
-		query += ` AND ` + column("personal") + ` = 1`
-	}
 	if strings.TrimSpace(filter.Source) != "" {
 		query += ` AND ` + column("source") + ` = ?`
 		args = append(args, strings.TrimSpace(filter.Source))

@@ -84,19 +84,4 @@ func TestRemoteTaskSubscriptionUsesOwnerSession(t *testing.T) {
 	enabled, err = owner.remoteExecutor.Stores.Alerts.TaskSubscribed(ctx, task.ID)
 	require.NoError(t, err)
 	require.False(t, enabled)
-
-	var seen liveMentions
-	var frames []liveFrame
-	send := func(f liveFrame) bool { frames = append(frames, f); return true }
-	remoteProject := remoteid.ID(sid, project.ID)
-	require.NoError(t, seen.refresh(ctx, h, remoteProject, send))
-	mention := &models.Task{ProjectID: project.ID, Title: "Remote review", Prompt: "@local", Category: models.CategoryActive, Status: models.StatusPending}
-	require.NoError(t, owner.remoteExecutor.Stores.Tasks.Create(ctx, mention))
-	for range 2 {
-		require.NoError(t, seen.refresh(ctx, h, remoteProject, send))
-	}
-	require.Len(t, frames, 1)
-	data := frames[0].Data.(map[string]string)
-	require.Equal(t, remoteProject, data["project_id"])
-	require.Equal(t, remoteid.ID(sid, mention.ID), data["task_id"])
 }

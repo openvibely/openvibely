@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
@@ -59,12 +60,14 @@ func TestTaskNotificationsRecipientsAndReadState(t *testing.T) {
 	require.Len(t, list(bob), 1)
 	// Mention Bob despite his subscription being off; emails and code aren't mentions.
 	require.NoError(t, withImmediateTx(bob, db, func(tx sqlExecutor) error {
-		return notifyTaskMentions(bob, tx, task.ID, "mention-1", "@alice @bob @stranger email@bob `@stranger`")
+		return notifyTaskMentions(bob, nil, tx, task.ID, "mention-1", "@alice @bob @stranger email@bob `@stranger`")
 	}))
 	require.Len(t, list(bob), 2)
 	require.Empty(t, list(stranger))
 	// Retrying the exact message doesn't deliver a second mention.
-	require.NoError(t, withImmediateTx(bob, db, func(tx sqlExecutor) error { return notifyTaskMentions(bob, tx, task.ID, "mention-1", "@alice @bob") }))
+	require.NoError(t, withImmediateTx(bob, db, func(tx sqlExecutor) error {
+		return notifyTaskMentions(bob, nil, tx, task.ID, "mention-1", "@alice @bob")
+	}))
 	require.Len(t, list(bob), 2)
 	_, err = db.Exec(`DELETE FROM project_members WHERE project_id=? AND user_id='alice'`, p.ID)
 	require.NoError(t, err)
@@ -99,11 +102,16 @@ func TestTaskMentionsAcceptedWritesAndRollback(t *testing.T) {
 		require.Len(t, list, want)
 	}
 	agent := createThreadInputLLMConfig(t, ctx, db)
-	tasks := NewTaskRepo(db, nil)
+	b := events.NewBroadcaster()
+	stores := NewStores(db, b)
+	stream, err := b.Subscribe()
+	require.NoError(t, err)
+	defer b.Unsubscribe(stream)
+	tasks := stores.Tasks
 	task := &models.Task{ProjectID: "default", Title: "Mentions", Prompt: "Please review @recipient", Category: models.CategoryActive, Status: models.StatusCompleted, AgentID: &agent.ID}
 	require.NoError(t, tasks.Create(owner, task))
 	count(1)
-	execs := NewExecutionRepo(db)
+	execs := stores.Executions
 	e := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, PromptSent: "Direct @recipient", IsFollowup: true}
 	input := &models.ThreadInput{Content: e.PromptSent}
 	started, err := execs.CreateDirectTaskFollowupOrQueue(owner, e, input)
@@ -111,8 +119,23 @@ func TestTaskMentionsAcceptedWritesAndRollback(t *testing.T) {
 	require.True(t, started)
 	count(2)
 	queued := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, AgentConfigID: agent.ID, Content: "Queued @recipient"}
-	inputs := NewThreadInputRepo(db)
+	inputs := stores.ThreadInputs
 	require.NoError(t, inputs.CreateQueued(owner, queued))
+	count(3)
+	var delivered []string
+	for len(stream) > 0 {
+		if ev := <-stream; ev.Type == events.MentionToast {
+			delivered = append(delivered, ev.MentionRecipient)
+		}
+	}
+	require.Equal(t, []string{"recipient", "recipient", "recipient"}, delivered)
+	// Roll back after the mention has been inserted and its event staged.
+	rollback := &models.Task{ProjectID: "default", Title: "Rollback", Prompt: "@recipient", Category: models.CategoryActive, Status: models.StatusPending}
+	err = tasks.CreateWithGoalAndCallback(owner, rollback, nil, func(persistence.Tx) error { return persistence.ErrProjectDenied })
+	require.ErrorIs(t, err, persistence.ErrProjectDenied)
+	for len(stream) > 0 {
+		require.NotEqual(t, events.MentionToast, (<-stream).Type)
+	}
 	count(3)
 	// Failed admission must not deliver a mention.
 	_, err = db.Exec(`CREATE TRIGGER fail_mention_receipt BEFORE INSERT ON alert_recipients BEGIN SELECT RAISE(ABORT,'receipt failed'); END`)
@@ -189,7 +212,11 @@ func TestQueuedMessageEditMentions(t *testing.T) {
 	alice := models.WithPrincipal(ctx, models.Principal{UserID: "alice"})
 	bob := models.WithPrincipal(ctx, models.Principal{UserID: "bob"})
 	task := createThreadInputTask(t, owner, db, "default")
-	inputs := NewThreadInputRepo(db)
+	b := events.NewBroadcaster()
+	inputs := NewStores(db, b).ThreadInputs
+	stream, err := b.Subscribe()
+	require.NoError(t, err)
+	defer b.Unsubscribe(stream)
 	alerts := NewAlertRepo(db)
 	input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, Content: "Please review"}
 	require.NoError(t, inputs.CreateQueued(owner, input))
@@ -237,6 +264,13 @@ func TestQueuedMessageEditMentions(t *testing.T) {
 	var revoked int
 	require.NoError(t, db.QueryRow(`SELECT count(*) FROM alert_recipients WHERE user_id='revoked'`).Scan(&revoked))
 	require.Zero(t, revoked)
+	var recipients []string
+	for len(stream) > 0 {
+		if ev := <-stream; ev.Type == events.MentionToast {
+			recipients = append(recipients, ev.MentionRecipient)
+		}
+	}
+	require.Equal(t, []string{"alice", "bob"}, recipients)
 }
 
 func TestTaskMentionUsernamePunctuation(t *testing.T) {

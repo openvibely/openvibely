@@ -8,11 +8,13 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
 type ThreadInputRepo struct {
+	broadcaster            *events.Broadcaster
 	db                     *sql.DB
 	slackTaskContextRepo   *SlackTaskContextRepo
 	emailTaskContextRepo   *EmailTaskContextRepo
@@ -327,7 +329,7 @@ func (r *ThreadInputRepo) CreateSteeringForActiveExecution(ctx context.Context, 
 			return fmt.Errorf("creating steering input: %w", err)
 		}
 		*input = created
-		if err := saveInputAuthor(ctx, tx, input); err != nil {
+		if err := r.saveInputAuthor(ctx, tx, input); err != nil {
 			return err
 		}
 		if err := snapshotTelegramInput(ctx, tx, input); err != nil {
@@ -491,7 +493,7 @@ func (r *ThreadInputRepo) createWithExecutor(ctx context.Context, exec sqlExecut
 		return fmt.Errorf("creating thread input: %w", err)
 	}
 	*input = created
-	if err := saveInputAuthor(ctx, exec, input); err != nil {
+	if err := r.saveInputAuthor(ctx, exec, input); err != nil {
 		return err
 	}
 	if origin.ConnectionID != "" {
@@ -1635,7 +1637,7 @@ func (r *ThreadInputRepo) EditPending(ctx context.Context, id, content string, t
 				added = append(added, "@"+name)
 			}
 		}
-		return notifyTaskMentions(ctx, tx, updated.TaskID, "input:"+updated.ID, strings.Join(added, " "))
+		return notifyTaskMentions(ctx, r.broadcaster, tx, updated.TaskID, "input:"+updated.ID, strings.Join(added, " "))
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, persistence.ErrInputNotPending

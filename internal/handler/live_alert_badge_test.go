@@ -11,6 +11,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
@@ -88,8 +89,9 @@ func TestLiveAlertBadgeGrouped(t *testing.T) {
 	viewer, e := setupHubHandler(t)
 	viewer.broadcaster = events.NewBroadcaster()
 	viewer.remoteHub().OnTask = viewer.broadcaster.Publish
-	srv, _, owner := fakeRemoteOV(t, "secret")
-	owner.broadcaster = events.NewBroadcaster()
+	b := events.NewBroadcaster()
+	srv, _, owner := fakeRemoteOV(t, "secret", teststores.WithBroadcaster(b))
+	owner.broadcaster = b
 	local := createProject(t, viewer, "Local")
 	project := createProject(t, owner, "Remote")
 	const repo = "https://github.com/acme/badge.git"
@@ -118,6 +120,12 @@ func TestLiveAlertBadgeGrouped(t *testing.T) {
 	a := createAlert(t, owner, project.ID, "More")
 	owner.broadcaster.Publish(events.TaskEvent{Type: events.AlertCreated, ProjectID: project.ID, AlertID: a.ID})
 	require.EqualValues(t, 3, c.next(t, "group", "alert_count").Data)
+	mention := &models.Task{ProjectID: project.ID, Title: "Remote review", Prompt: "@local", Category: models.CategoryActive, Status: models.StatusPending}
+	require.NoError(t, owner.remoteExecutor.Stores.Tasks.Create(ctx, mention))
+	data := c.next(t, "group", "mention_toast").Data.(map[string]any)
+	sid := savedServerID(t, viewer)
+	require.Equal(t, remoteid.ID(sid, project.ID), data["project_id"])
+	require.Equal(t, remoteid.ID(sid, mention.ID), data["task_id"])
 }
 
 func TestLiveMentionToastInChrome(t *testing.T) {
@@ -163,7 +171,9 @@ func TestLiveMentionToastInChrome(t *testing.T) {
 }
 
 func TestLiveMentionToastAudience(t *testing.T) {
-	h, _, _, stores := setupTestHandlerWithStores(t)
+	b := events.NewBroadcaster()
+	h, app, _, stores := setupTestHandlerWithStores(t, teststores.WithBroadcaster(b))
+	h.broadcaster = b
 	org := service.NewOrganizationService(stores.Organizations, "secret")
 	p := createProject(t, h, "Mentions")
 	token, err := org.Invite(t.Context(), models.BootstrapUserID, "member")
@@ -171,29 +181,92 @@ func TestLiveMentionToastAudience(t *testing.T) {
 	member, err := org.Accept(t.Context(), token, "recipient", "long-password-value", "")
 	require.NoError(t, err)
 	require.NoError(t, stores.ProjectAccess.SetMember(t.Context(), models.BootstrapUserID, p.ID, member.UserID, "viewer"))
-	viewer := models.WithPrincipal(t.Context(), member.Principal)
+
 	owner := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, Username: "alice"})
-	var recipient, sender liveMentions
-	var titles []string
-	send := func(f liveFrame) bool {
-		require.Equal(t, "mention_toast", f.Event)
-		titles = append(titles, f.Data.(map[string]string)["title"])
-		return true
+	connect := func(user models.Principal) *liveTestClient {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			app.ServeHTTP(w, r.WithContext(models.WithPrincipal(r.Context(), user)))
+		}))
+		t.Cleanup(server.Close)
+		c := dialLive(t, server.URL)
+		c.send(t, liveCommand{Op: "live", ID: "sidebar", ProjectID: models.AllProjectsID, AlertBadge: true})
+		c.next(t, "sidebar", "subscribed")
+		c.next(t, "sidebar", "alert_count")
+		return c
 	}
-	require.NoError(t, recipient.refresh(viewer, h, models.AllProjectsID, send))
-	require.NoError(t, sender.refresh(owner, h, models.AllProjectsID, send))
-	mention := func(title string) {
-		require.NoError(t, stores.Tasks.Create(owner, &models.Task{ProjectID: p.ID, Title: title, Prompt: "@recipient", Category: models.CategoryActive, Status: models.StatusPending}))
-	}
-	mention("Review")
-	require.NoError(t, sender.refresh(owner, h, models.AllProjectsID, send))
-	require.Empty(t, titles)
-	for range 2 {
-		require.NoError(t, recipient.refresh(viewer, h, models.AllProjectsID, send))
-	}
-	require.Equal(t, []string{"alice mentioned you in Review"}, titles)
-	mention("Revoked before delivery")
+	sender := connect(models.Principal{UserID: models.BootstrapUserID})
+	recipient := connect(member.Principal)
+	task := &models.Task{ProjectID: p.ID, Title: "Review", Prompt: "@recipient", Category: models.CategoryActive, Status: models.StatusPending}
+	require.NoError(t, stores.Tasks.Create(owner, task))
+	data := recipient.next(t, "sidebar", "mention_toast").Data.(map[string]any)
+	require.Equal(t, "alice mentioned you in Review", data["alert_title"])
+	require.Equal(t, task.ID, data["task_id"])
 	require.NoError(t, stores.ProjectAccess.SetMember(t.Context(), models.BootstrapUserID, p.ID, member.UserID, ""))
-	require.NoError(t, recipient.refresh(viewer, h, models.AllProjectsID, send))
-	require.Len(t, titles, 1)
+	b.Publish(events.TaskEvent{Type: events.MentionToast, ProjectID: p.ID, TaskID: task.ID, MentionRecipient: member.UserID, AlertID: data["alert_id"].(string)})
+	// A later event fences the two streams without relying on sleeps.
+	b.Publish(events.TaskEvent{Type: events.TaskStatusChanged, ProjectID: p.ID, TaskID: task.ID})
+	for _, client := range []*liveTestClient{sender, recipient} {
+		for {
+			select {
+			case frame, ok := <-client.frames:
+				require.True(t, ok)
+				require.NotEqual(t, "mention_toast", frame.Event)
+				if frame.Event != "task_status_changed" {
+					continue
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("missing fence")
+			}
+			break
+		}
+	}
+}
+
+func TestMentionHistoryDoesNotReplayOnDeleteReadOrReconnect(t *testing.T) {
+	b := events.NewBroadcaster()
+	h, app, _, stores := setupTestHandlerWithStores(t, teststores.WithBroadcaster(b))
+	h.broadcaster = b
+	h.alertSvc = service.NewAlertService(stores.Alerts, b)
+	user := models.Principal{UserID: models.BootstrapUserID, Username: "local"}
+	ctx := models.WithPrincipal(t.Context(), user)
+	for i := range 101 {
+		require.NoError(t, stores.Tasks.Create(ctx, &models.Task{ProjectID: "default", Title: fmt.Sprintf("Old mention %d", i), Prompt: "@local", Category: models.CategoryActive, Status: models.StatusPending}))
+	}
+	old, err := stores.Alerts.ListByProject(ctx, "default", 2)
+	require.NoError(t, err)
+	require.Len(t, old, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		app.ServeHTTP(w, r.WithContext(models.WithPrincipal(r.Context(), user)))
+	}))
+	defer server.Close()
+	connect := func() *liveTestClient {
+		c := dialLive(t, server.URL)
+		c.send(t, liveCommand{Op: "live", ID: "sidebar", ProjectID: "default", AlertBadge: true})
+		return c
+	}
+	c := connect()
+	check := func(count int) {
+		t.Helper()
+		for {
+			select {
+			case f, ok := <-c.frames:
+				require.True(t, ok)
+				require.NotEqual(t, "mention_toast", f.Event)
+				if f.Event == "alert_count" {
+					require.EqualValues(t, count, f.Data)
+					return
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("missing badge update")
+			}
+		}
+	}
+	check(101)
+	require.NoError(t, h.alertSvc.Delete(ctx, "default", old[0].ID))
+	check(100)
+	require.NoError(t, h.alertSvc.MarkRead(ctx, "default", old[1].ID))
+	check(99)
+	c.conn.CloseNow()
+	c = connect()
+	check(99)
 }
