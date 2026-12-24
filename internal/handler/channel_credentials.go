@@ -17,9 +17,14 @@ const (
 	discordBotProbe = "https://discord.com/api/v10/users/@me"
 )
 
+type verifiedChannelIdentity struct {
+	userID, teamID, teamName string
+}
+
 // Probe candidate tokens without changing the running client or stored credentials.
 // Slack returns a temporary Socket Mode URL. Never dial, log or save it.
-func (h *Handler) verifyChannelToken(ctx context.Context, endpoint, token string) (string, error) {
+func (h *Handler) verifyChannelToken(ctx context.Context, endpoint, token string) (verifiedChannelIdentity, error) {
+	var empty verifiedChannelIdentity
 	method, auth, label := http.MethodPost, "Bearer ", "Slack app"
 	switch endpoint {
 	case discordBotProbe:
@@ -28,13 +33,13 @@ func (h *Handler) verifyChannelToken(ctx context.Context, endpoint, token string
 		label = "Slack bot"
 	case slackAppProbe:
 	default:
-		return "", statusErr(http.StatusBadRequest, "Unsupported credential check.")
+		return empty, statusErr(http.StatusBadRequest, "Unsupported credential check.")
 	}
 	invalid := statusErr(http.StatusBadRequest, "Invalid "+label+" token. Check it and try again.")
 	unavailable := statusErr(http.StatusServiceUnavailable, "Could not verify the "+label+" token. Try again later.")
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, nil)
 	if err != nil {
-		return "", unavailable
+		return empty, unavailable
 	}
 	if method == http.MethodPost {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -44,49 +49,58 @@ func (h *Handler) verifyChannelToken(ctx context.Context, endpoint, token string
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", unavailable
+		return empty, unavailable
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized {
-		return "", invalid
+		return empty, invalid
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "", unavailable
+		return empty, unavailable
 	}
 	var result struct {
-		OK    bool   `json:"ok"`
-		Error string `json:"error"`
-		URL   string `json:"url"`
-		BotID string `json:"bot_id"`
-		ID    string `json:"id"`
-		Bot   bool   `json:"bot"`
+		OK     bool   `json:"ok"`
+		Error  string `json:"error"`
+		URL    string `json:"url"`
+		BotID  string `json:"bot_id"`
+		UserID string `json:"user_id"`
+		TeamID string `json:"team_id"`
+		Team   string `json:"team"`
+		ID     string `json:"id"`
+		Bot    bool   `json:"bot"`
 	}
 	if json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&result) != nil {
-		return "", unavailable
+		return empty, unavailable
 	}
 	if endpoint == discordBotProbe {
 		if result.ID == "" {
-			return "", unavailable
+			return empty, unavailable
 		}
 		if !result.Bot {
-			return "", invalid
+			return empty, invalid
 		}
-		return result.ID, nil
+		return verifiedChannelIdentity{userID: result.ID}, nil
 	}
 	if !result.OK {
 		switch result.Error {
 		case "invalid_auth", "not_authed", "token_revoked", "token_expired", "account_inactive", "not_allowed_token_type", "missing_scope":
-			return "", invalid
+			return empty, invalid
 		}
-		return "", unavailable
+		return empty, unavailable
 	}
-	if endpoint == slackBotProbe && result.BotID == "" {
-		return "", invalid
+	if endpoint == slackBotProbe {
+		if result.BotID == "" {
+			return empty, invalid
+		}
+		if result.UserID == "" || result.TeamID == "" {
+			return empty, unavailable
+		}
+		return verifiedChannelIdentity{userID: result.UserID, teamID: result.TeamID, teamName: result.Team}, nil
 	}
 	if endpoint == slackAppProbe && result.URL == "" {
-		return "", unavailable
+		return empty, unavailable
 	}
-	return "", nil
+	return empty, nil
 }
 
 func channelSaveError(c echo.Context, err error) error {

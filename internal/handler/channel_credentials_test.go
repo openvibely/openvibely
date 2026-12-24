@@ -25,7 +25,7 @@ func successfulCredentialProbe(r *http.Request) (*http.Response, error) {
 	case slackAppProbe:
 		return probeResponse(200, `{"ok":true,"url":"wss://example.invalid/fixture"}`), nil
 	case slackBotProbe:
-		return probeResponse(200, `{"ok":true,"bot_id":"B1"}`), nil
+		return probeResponse(200, `{"ok":true,"bot_id":"B1","user_id":"U1","team_id":"T1","team":"Workspace"}`), nil
 	case discordBotProbe:
 		return probeResponse(200, `{"id":"42","bot":true}`), nil
 	}
@@ -114,7 +114,7 @@ func TestChannelDiscordEditPreservesMigratedTarget(t *testing.T) {
 	require.NoError(t, tc.settingsRepo.SetMany(ctx, map[string]string{
 		service.DiscordSettingBotToken: "original", service.DiscordSettingBotUserID: "11",
 	}))
-	require.NoError(t, tc.stores.Fixtures.SeedMigratedDiscordConnection(ctx, "11"))
+	require.NoError(t, tc.stores.Fixtures.SeedMigratedChannelConnection(ctx, "discord", "discord", "11"))
 	target := models.ChannelTarget{ID: "alerts", ProjectID: project.ID, Platform: "discord", ConnectionID: "legacy:discord", TargetID: "1518288288572641398", Name: "alerts", Home: true}
 	require.NoError(t, tc.stores.Fixtures.SeedChannelTarget(ctx, target))
 	tc.handler.SetDiscordService(&fakeDiscordService{reloadFn: func(context.Context) error { return nil }})
@@ -130,4 +130,40 @@ func TestChannelDiscordEditPreservesMigratedTarget(t *testing.T) {
 	result := router.Send(ctx, project.ID, service.SendMessageRequest{Target: "discord:#alerts", Message: "fixture"})
 	require.True(t, result.OK, result.Error)
 	require.Equal(t, target.TargetID, discord.channelID)
+}
+
+func TestChannelSlackEditPreservesMigratedTarget(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	ctx := t.Context()
+	project := tc.CreateProject().WithName("Slack edit").Build()
+	require.NoError(t, tc.settingsRepo.SetMany(ctx, map[string]string{
+		service.SlackSettingClientID: "client", service.SlackSettingClientSecret: "secret", service.SlackSettingAppToken: "app",
+		service.SlackSettingBotTokenSource: "manual", service.SlackSettingBotTokenOverride: "original",
+		service.SlackSettingBotUserID: "U0", service.SlackSettingTeamID: "T0",
+	}))
+	require.NoError(t, tc.stores.Fixtures.SeedMigratedChannelConnection(ctx, "slack", "T0", "U0"))
+	target := models.ChannelTarget{ID: "alerts", ProjectID: project.ID, Platform: "slack", ConnectionID: "legacy:slack", TargetID: "C123", ThreadID: "123.456", Name: "alerts", Home: true}
+	require.NoError(t, tc.stores.Fixtures.SeedChannelTarget(ctx, target))
+	form := url.Values{"slack_bot_token": {"replacement"}}
+	tc.handler.channelCredentialTransport = credentialFixtureTransport(func(*http.Request) (*http.Response, error) {
+		return probeResponse(200, `{"ok":true,"bot_id":"B1","user_id":"U1"}`), nil
+	})
+	require.Error(t, tc.handler.configureSlackOnOwner(ctx, form))
+	before, err := tc.stores.ChannelConnections.Resolve(ctx, project.ID, "slack", target.ConnectionID)
+	require.NoError(t, err)
+	require.Equal(t, "U0", before.Account)
+	tc.handler.channelCredentialTransport = credentialFixtureTransport(successfulCredentialProbe)
+	require.NoError(t, tc.handler.configureSlackOnOwner(ctx, form))
+	after, err := tc.stores.ChannelConnections.Resolve(ctx, project.ID, "slack", target.ConnectionID)
+	require.NoError(t, err)
+	require.Equal(t, "U1", after.Account)
+	require.Equal(t, "T1", after.Scope)
+	slack := &outboundTargetTestSlack{}
+	router := service.NewChannelMessageRouter(tc.stores.ChannelTargets, tc.settingsRepo)
+	router.ConfigureConnections(tc.stores.ChannelConnections, nil, nil)
+	router.SetSlackService(slack)
+	result := router.Send(ctx, project.ID, service.SendMessageRequest{Target: "slack:#alerts", Message: "fixture"})
+	require.True(t, result.OK, result.Error)
+	require.Equal(t, target.TargetID, slack.channelID)
+	require.Equal(t, target.ThreadID, slack.threadTS)
 }

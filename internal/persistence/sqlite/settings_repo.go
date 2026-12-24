@@ -237,13 +237,36 @@ func (r *SettingsRepo) CompareAndSetMany(ctx context.Context, expected, values, 
 				return err
 			}
 		}
-		// An in-place Discord token edit keeps migrated targets on the same connection.
+		// In-place edits keep migrated targets on the same verified connection.
 		// A fresh setup after removal must not inherit the previous bot's destinations.
 		if botID := values["discord_bot_user_id"]; botID != "" && values["discord_bot_token"] != "" && expected["discord_bot_token"] != "" {
 			if _, err := tx.ExecContext(ctx, `UPDATE channel_connections SET account=?, revision=revision+1
 				WHERE id='legacy:discord' AND legacy=1 AND provider='discord' AND account<>'' AND account=? AND account<>?`,
 				botID, expected["discord_bot_user_id"], botID); err != nil {
 				return err
+			}
+		}
+		if values["slack_bot_user_id"] != "" && values["slack_team_id"] != "" && values["slack_bot_token_source"] != "" &&
+			(expected["slack_bot_token"] != "" || expected["slack_bot_token_override"] != "") {
+			if _, err := tx.ExecContext(ctx, `UPDATE channel_connections SET account=?, scope=?, revision=revision+1
+				WHERE id='legacy:slack' AND legacy=1 AND provider='slack' AND account<>'' AND account=? AND scope=? AND (account<>? OR scope<>?)`,
+				values["slack_bot_user_id"], values["slack_team_id"], expected["slack_bot_user_id"], expected["slack_team_id"], values["slack_bot_user_id"], values["slack_team_id"]); err != nil {
+				return err
+			}
+		}
+		if account := values["x_account_id"]; account != "" && account != expected["x_account_id"] && values["x_access_token"] != "" && expected["x_access_token"] != "" {
+			res, err := tx.ExecContext(ctx, `UPDATE channel_connections SET account=?, revision=revision+1
+				WHERE id='legacy:x' AND legacy=1 AND provider='x' AND account<>'' AND account=?`, account, expected["x_account_id"])
+			if err != nil {
+				return err
+			}
+			if n, err := res.RowsAffected(); err != nil {
+				return err
+			} else if n == 1 {
+				// Never reuse the previous account's polling position.
+				if _, err := tx.ExecContext(ctx, `UPDATE channel_runtime SET checkpoint=?, pagination=? WHERE connection_id='legacy:x'`, values["x_mentions_since_id"], values["x_mentions_pagination_state"]); err != nil {
+					return err
+				}
 			}
 		}
 		updated = true
