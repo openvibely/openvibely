@@ -120,7 +120,7 @@ func TestLiveAlertBadgeGrouped(t *testing.T) {
 	a := createAlert(t, owner, project.ID, "More")
 	owner.broadcaster.Publish(events.TaskEvent{Type: events.AlertCreated, ProjectID: project.ID, AlertID: a.ID})
 	require.EqualValues(t, 3, c.next(t, "group", "alert_count").Data)
-	mention := &models.Task{ProjectID: project.ID, Title: "Remote review", Prompt: "@local", Category: models.CategoryActive, Status: models.StatusPending}
+	mention := &models.Task{ProjectID: project.ID, Title: "Remote review", Prompt: "[local](ov://user/local-owner)", Category: models.CategoryActive, Status: models.StatusPending}
 	require.NoError(t, owner.remoteExecutor.Stores.Tasks.Create(ctx, mention))
 	data := c.next(t, "group", "mention_toast").Data.(map[string]any)
 	sid := savedServerID(t, viewer)
@@ -147,7 +147,7 @@ func TestLiveMentionToastInChrome(t *testing.T) {
 	env.Handler.alertSvc = service.NewAlertService(env.AlertRepo, b)
 	owner := models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}
 	ctx := models.WithPrincipal(t.Context(), owner)
-	task := &models.Task{ProjectID: "default", Title: "Fix login", Prompt: "@local please review", Category: models.CategoryActive, Status: models.StatusPending}
+	task := &models.Task{ProjectID: "default", Title: "Fix login", Prompt: "[local](ov://user/local-owner) please review", Category: models.CategoryActive, Status: models.StatusPending}
 	env.Echo.POST("/test-mention", func(c echo.Context) error {
 		if err := stores.Stores.Tasks.Create(models.WithPrincipal(ctx, models.Principal{UserID: owner.UserID, Username: "Alice"}), task); err != nil {
 			return err
@@ -171,7 +171,7 @@ func TestLiveMentionToastInChrome(t *testing.T) {
  }catch(e){result=String(e)}
  await fetch('/browser-result',{method:'POST',body:result});
  });</script>`
-	old := &models.Task{ProjectID: "default", Title: "Old", Prompt: "@local", Category: models.CategoryActive, Status: models.StatusPending}
+	old := &models.Task{ProjectID: "default", Title: "Old", Prompt: "[local](ov://user/local-owner)", Category: models.CategoryActive, Status: models.StatusPending}
 	require.NoError(t, stores.Stores.Tasks.Create(ctx, old))
 	runLiveBoardBrowser(t, chrome, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		env.Echo.ServeHTTP(w, r.WithContext(models.WithPrincipal(r.Context(), owner)))
@@ -204,7 +204,7 @@ func TestLiveMentionToastAudience(t *testing.T) {
 	}
 	sender := connect(models.Principal{UserID: models.BootstrapUserID})
 	recipient := connect(member.Principal)
-	task := &models.Task{ProjectID: p.ID, Title: "Review", Prompt: "@recipient", Category: models.CategoryActive, Status: models.StatusPending}
+	task := &models.Task{ProjectID: p.ID, Title: "Review", Prompt: "[recipient](ov://user/" + member.UserID + ")", Category: models.CategoryActive, Status: models.StatusPending}
 	require.NoError(t, stores.Tasks.Create(owner, task))
 	data := recipient.next(t, "sidebar", "mention_toast").Data.(map[string]any)
 	require.Equal(t, "alice mentioned you in Review", data["alert_title"])
@@ -238,7 +238,7 @@ func TestMentionHistoryDoesNotReplayOnDeleteReadOrReconnect(t *testing.T) {
 	user := models.Principal{UserID: models.BootstrapUserID, Username: "local"}
 	ctx := models.WithPrincipal(t.Context(), user)
 	for i := range 101 {
-		require.NoError(t, stores.Tasks.Create(ctx, &models.Task{ProjectID: "default", Title: fmt.Sprintf("Old mention %d", i), Prompt: "@local", Category: models.CategoryActive, Status: models.StatusPending}))
+		require.NoError(t, stores.Tasks.Create(ctx, &models.Task{ProjectID: "default", Title: fmt.Sprintf("Old mention %d", i), Prompt: "[local](ov://user/local-owner)", Category: models.CategoryActive, Status: models.StatusPending}))
 	}
 	old, err := stores.Alerts.ListByProject(ctx, "default", 2)
 	require.NoError(t, err)
