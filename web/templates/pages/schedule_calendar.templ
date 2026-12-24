@@ -31,6 +31,25 @@ func scheduleCardInterval(occurrence TaskOccurrence) models.ScheduleSkip {
  return models.ScheduleSkip{ScheduleID: getScheduleID(occurrence.Task), StartAt: start.Unix(), EndAt: end.Unix()}
 }
 
+// Count scheduled slots, including any moved into or out of this local hour.
+// Avoid enumerating thousands of runs for a per-second schedule.
+func scheduleCardRunCount(occurrence TaskOccurrence, window models.ScheduleSkip) int64 {
+ step := scheduleOccurrenceStep(occurrence)
+ if step <= 0 { return 1 }
+ regular := *occurrence.Task.Schedule
+ regular.OccurrenceMoves = nil
+ first := regular.ComputeNextRun(time.Unix(window.StartAt, -1))
+ var count int64
+ if first != nil && first.Unix() < window.EndAt {
+  count = 1 + (window.EndAt-1-first.Unix())/step
+ }
+ for from, to := range occurrence.Task.Schedule.OccurrenceMoves {
+  if from >= window.StartAt && from < window.EndAt { count-- }
+  if to >= window.StartAt && to < window.EndAt { count++ }
+ }
+ return count
+}
+
 func scheduleOccurrenceStep(occurrence TaskOccurrence) int64 {
  if occurrence.Task.Schedule == nil { return 0 }
  s := occurrence.Task.Schedule
@@ -152,11 +171,12 @@ templ ScheduleCalendarScript() {
    card.dataset.skipStatus = status;
    if (paused || status !== 'none') {
     var label = paused ? 'Paused' : excluded ? 'Skipped' : 'Partially skipped';
-    card.lastElementChild.textContent = label;
+    card.lastElementChild.textContent = label + (card.dataset.runCount ? ' · ' + card.dataset.runCount + ' runs' : '');
     card.title = card.dataset.scheduleTitle + ' (' + label.toLowerCase() + ')' + (paused && status !== 'none' ? ' · This run is also ' + (excluded ? 'skipped' : 'partially skipped') : '');
     card.setAttribute('aria-label', card.title);
    }
    var hint = 'Select schedules (' + selectionModifier + '+click)\nMore actions (Right-click)';
+   if (card.dataset.runCount) hint = card.dataset.runCount + ' runs in this hour. Grouped runs cannot be dragged.\n' + hint;
    card.title = hint;
    card.setAttribute('aria-description', hint);
   });

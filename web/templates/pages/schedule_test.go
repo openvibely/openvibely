@@ -1714,15 +1714,15 @@ func TestScheduleContentSubDailyRepeatLabels(t *testing.T) {
 		interval   int
 		want       string
 	}{
-		{models.RepeatSeconds, 1, "every second"},
-		{models.RepeatSeconds, 30, "every 30 seconds"},
-		{models.RepeatMinutes, 1, "every minute"},
-		{models.RepeatMinutes, 5, "every 5 minutes"},
+		{models.RepeatSeconds, 1, "every second · 3600 runs"},
+		{models.RepeatSeconds, 30, "every 30 seconds · 120 runs"},
+		{models.RepeatMinutes, 1, "every minute · 60 runs"},
+		{models.RepeatMinutes, 5, "every 5 minutes · 12 runs"},
 		{models.RepeatHours, 1, "every hour"},
 		{models.RepeatHours, 2, "every 2 hours"},
 	} {
 		t.Run(tc.want, func(t *testing.T) {
-			runAt := time.Now().Local().Truncate(time.Hour)
+			runAt := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
 			tasks := []persistence.TaskWithSchedule{{
 				Task: models.Task{ID: "task-1", ProjectID: "p1", Title: "Recurring task"},
 				Schedule: &models.Schedule{
@@ -1731,7 +1731,7 @@ func TestScheduleContentSubDailyRepeatLabels(t *testing.T) {
 				},
 			}}
 			var buf bytes.Buffer
-			if err := ScheduleContent(&models.Project{ID: "p1"}, tasks, 0, nil, nil).Render(context.Background(), &buf); err != nil {
+			if err := ScheduleContent(&models.Project{ID: "p1"}, tasks, 0, nil, nil).Render(WithScheduleToday(context.Background(), "2026-12-21", "UTC"), &buf); err != nil {
 				t.Fatalf("render schedule content: %v", err)
 			}
 			if !strings.Contains(buf.String(), ">"+tc.want+"</div>") {
