@@ -15,10 +15,20 @@ func HasRunnableSwarmChild(task models.Task) bool {
 	return false
 }
 
-// BoardCategory groups stalled swarms in Backlog without changing the saved category.
+// BoardCategory reflects swarm activity without changing the saved category.
 func BoardCategory(task models.Task) models.TaskCategory {
-	if task.SwarmRole == models.SwarmRoleParent && task.Category == models.CategoryActive && task.Status == models.StatusBlocked && !HasRunnableSwarmChild(task) {
-		return models.CategoryBacklog
+	if task.SwarmRole != models.SwarmRoleParent {
+		return task.Category
+	}
+	switch task.Category {
+	case models.CategoryBacklog:
+		if task.Status != models.StatusCompleted && HasRunnableSwarmChild(task) {
+			return models.CategoryActive
+		}
+	case models.CategoryActive:
+		if task.Status == models.StatusBlocked && !HasRunnableSwarmChild(task) {
+			return models.CategoryBacklog
+		}
 	}
 	return task.Category
 }
