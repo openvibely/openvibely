@@ -256,7 +256,7 @@ func (r *OrganizationRepo) RevokeInvitation(ctx context.Context, actor, id strin
 		return err
 	})
 }
-func (r *OrganizationRepo) AcceptInvitation(ctx context.Context, hash string, now int64, newUser models.Account, existingID string) (*models.OrgUser, error) {
+func (r *OrganizationRepo) AcceptInvitation(ctx context.Context, hash string, now int64, newUser models.Account, existingID, sessionHash string) (*models.OrgUser, error) {
 	id := existingID
 	if id == "" {
 		id = newUser.UserID
@@ -290,14 +290,26 @@ func (r *OrganizationRepo) AcceptInvitation(ctx context.Context, hash string, no
 			}
 		} else {
 			p, signedIn := models.PrincipalFromContext(ctx)
-			if signedIn && p.UserID != id || !signedIn && newUser.PasswordHash == "" {
+			if signedIn && p.UserID != id {
 				return persistence.ErrOrgDenied
 			}
-			var enabled int
-			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE id=? AND disabled=0 AND (?='' OR password_hash=?)`, id, newUser.PasswordHash, newUser.PasswordHash).Scan(&enabled); err != nil {
+			var valid bool
+			if sessionHash != "" {
+				// Recheck under the write lock so a revoked session cannot rejoin.
+				if !signedIn || p.OrgID == "" {
+					return persistence.ErrOrgDenied
+				}
+				err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM user_sessions s
+ JOIN org_memberships m ON m.user_id=s.user_id AND m.org_id=s.org_id
+ JOIN users u ON u.id=s.user_id AND u.disabled=0
+ WHERE s.token_hash=? AND s.user_id=? AND s.org_id=? AND s.expires_at>?)`, sessionHash, id, p.OrgID, time.Now().Unix()).Scan(&valid)
+			} else {
+				err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id=? AND disabled=0 AND password_hash<>'' AND password_hash=?)`, id, newUser.PasswordHash).Scan(&valid)
+			}
+			if err != nil {
 				return err
 			}
-			if enabled != 1 {
+			if !valid {
 				return persistence.ErrOrgDenied
 			}
 		}

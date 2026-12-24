@@ -489,31 +489,38 @@ func (h *Handler) AcceptOrgInvitation(c echo.Context) error {
 	if !h.organizationSvc.AllowSignup(h.orgAttemptKey(c)) {
 		return h.invitationError(c, http.StatusTooManyRequests, "Too many attempts. Try again later.")
 	}
-	existing := ""
-	if p, ok := models.PrincipalFromContext(c.Request().Context()); ok {
-		existing = p.UserID
+	sessionToken := ""
+	if _, signedIn := models.PrincipalFromContext(c.Request().Context()); signedIn {
+		cookie, err := c.Cookie(h.authCfg.CookieName)
+		if err != nil || cookie.Value == "" {
+			return echo.NewHTTPError(http.StatusUnauthorized, "Sign in again to join")
+		}
+		sessionToken = cookie.Value
 	}
 	// Joining can authenticate an existing account too. Keep that path under
 	// the same credential-failure limits so it cannot bypass /login protection.
 	var finish func(bool)
-	if existing == "" {
+	if sessionToken == "" {
 		var allowed bool
 		finish, allowed = h.organizationSvc.BeginLogin(h.orgAttemptKey(c), c.FormValue("username"))
 		if !allowed {
 			return h.invitationError(c, http.StatusTooManyRequests, "Too many attempts. Try again later.")
 		}
 	}
-	user, err := h.organizationSvc.Accept(c.Request().Context(), c.FormValue("token"), c.FormValue("username"), c.FormValue("password"), existing)
+	user, err := h.organizationSvc.Accept(c.Request().Context(), c.FormValue("token"), c.FormValue("username"), c.FormValue("password"), sessionToken)
 	if finish != nil {
 		finish(errors.Is(err, service.ErrOrgLogin))
 	}
 	if err != nil {
+		if errors.Is(err, persistence.ErrOrgDenied) {
+			return echo.NewHTTPError(http.StatusUnauthorized, "Sign in again to join")
+		}
 		if errors.Is(err, service.ErrOrgCredentials) || errors.Is(err, service.ErrOrgLogin) || errors.Is(err, persistence.ErrInvitationInvalid) || errors.Is(err, persistence.ErrAccountExists) {
 			return h.invitationError(c, http.StatusBadRequest, err.Error())
 		}
 		return err
 	}
-	if existing != "" {
+	if sessionToken != "" {
 		// A signed-in member already has a session. Do not replace a revoked one.
 		return c.Redirect(http.StatusSeeOther, "/organization")
 	}
