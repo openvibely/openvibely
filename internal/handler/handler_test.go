@@ -8849,7 +8849,8 @@ func TestHandler_GetTaskThreadRendersLatestWindowAndEarlierFragment(t *testing.T
 	}
 }
 
-func TestHandler_RerunSwarmRoleConflicts(t *testing.T) {
+func setupSwarmRoleTest(t *testing.T) (*Handler, *echo.Echo, *models.Task, *models.LLMConfig) {
+	t.Helper()
 	h, e, llmConfigRepo := setupTestHandler(t)
 	h.workerSvc = nil
 	ctx := context.Background()
@@ -8876,6 +8877,66 @@ func TestHandler_RerunSwarmRoleConflicts(t *testing.T) {
 		ReviewerPrompt: "Review the worker",
 		MergerPrompt:   "Integrate the worker",
 	}))
+	return h, e, parent, agent
+}
+
+func TestSwarmQueuedRoleFollowupWaitsForDependencies(t *testing.T) {
+	for _, role := range []models.SwarmRole{models.SwarmRoleReviewer, models.SwarmRoleMerger} {
+		t.Run(string(role), func(t *testing.T) {
+			h, e, parent, agent := setupSwarmRoleTest(t)
+			ctx := t.Context()
+			child := func(role models.SwarmRole) *models.Task {
+				task, err := h.taskRepo.FindSwarmChildByRole(ctx, parent.ID, role)
+				require.NoError(t, err)
+				require.NotNil(t, task)
+				return task
+			}
+			finish := func(task *models.Task) {
+				require.NoError(t, h.taskRepo.UpdateStatus(ctx, task.ID, models.StatusCompleted))
+				require.NoError(t, h.swarmSvc.OnChildCompleted(ctx, task.ID))
+			}
+			worker := child(models.SwarmRoleWorker)
+			finish(worker)
+			if role == models.SwarmRoleMerger {
+				finish(child(models.SwarmRoleReviewer))
+			}
+			target := child(role)
+			_, claimed, err := h.taskRepo.ClaimTaskForDispatch(ctx, target.ID)
+			require.NoError(t, err)
+			require.True(t, claimed)
+			first := &models.Execution{TaskID: target.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: "first"}
+			require.NoError(t, h.execRepo.Create(ctx, first))
+			rec := htmxPost(e, "/tasks/"+target.ID+"/thread", url.Values{"message": {"second"}})
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			require.NoError(t, h.taskRepo.UpdateStatus(ctx, worker.ID, models.StatusRunning))
+			require.NoError(t, h.swarmSvc.HandleChildFollowup(ctx, worker.ID, "revision"))
+			require.NoError(t, h.execRepo.Complete(ctx, first.ID, models.ExecCompleted, "done", "", 0, 0))
+			finish(target)
+			checkDeferred := func() {
+				h.PromoteQueuedTaskThreadInput(target.ID)
+				pending, err := h.threadInputRepo.ListPendingForTask(ctx, target.ID)
+				require.NoError(t, err)
+				require.Len(t, pending, 1)
+				require.False(t, child(role).SwarmExecutionActive)
+			}
+			checkDeferred()
+			finish(worker)
+			if role == models.SwarmRoleMerger {
+				checkDeferred()
+				finish(child(models.SwarmRoleReviewer))
+			}
+			// No manual queue promotion after the final prerequisite completes.
+			require.Eventually(t, func() bool {
+				runs, err := h.execRepo.ListByTaskChronological(ctx, target.ID)
+				return err == nil && len(runs) == 2 && runs[1].IsFollowup && runs[1].Status == models.ExecCompleted
+			}, 3*time.Second, 10*time.Millisecond)
+		})
+	}
+}
+
+func TestHandler_RerunSwarmRoleConflicts(t *testing.T) {
+	h, e, parent, agent := setupSwarmRoleTest(t)
+	ctx := context.Background()
 	checkMessageBlocked := func(t *testing.T, role models.SwarmRole, message string) {
 		t.Helper()
 		child, err := h.taskRepo.FindSwarmChildByRole(ctx, parent.ID, role)
@@ -8942,7 +9003,7 @@ func TestHandler_RerunSwarmRoleConflicts(t *testing.T) {
 	require.Contains(t, rec.Body.String(), "Wait for the merger to finish before rerunning the reviewer.")
 
 	checkMessageBlocked(t, models.SwarmRoleReviewer, "Wait for the merger to finish")
-	err = h.threadInputRepo.CreateQueued(ctx, &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: project.ID, TaskID: reviewer.ID, AgentConfigID: agent.ID, Content: "queued review"})
+	err = h.threadInputRepo.CreateQueued(ctx, &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: parent.ProjectID, TaskID: reviewer.ID, AgentConfigID: agent.ID, Content: "queued review"})
 	require.ErrorIs(t, err, persistence.ErrSwarmMergerRunning)
 	pending, err := h.threadInputRepo.ListPendingForTask(ctx, reviewer.ID)
 	require.NoError(t, err)

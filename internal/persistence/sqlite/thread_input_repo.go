@@ -1378,6 +1378,9 @@ func (r *ThreadInputRepo) claimQueuedForTaskExecution(ctx context.Context, input
 			}
 			return fmt.Errorf("checking task admission before queued claim: %w", err)
 		}
+		if err := checkSwarmFollowup(ctx, dbexec, exec.TaskID); err != nil {
+			return err
+		}
 		res, err := dbexec.ExecContext(ctx, `
 			UPDATE thread_inputs
 			SET expected_turn_id = id, updated_at = datetime('now')

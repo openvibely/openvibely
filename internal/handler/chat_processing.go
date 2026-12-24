@@ -2338,6 +2338,10 @@ func (h *Handler) startQueuedTaskThreadInput(ctx context.Context, input models.T
 		if errors.Is(err, persistence.ErrTaskModelChanged) {
 			continue
 		}
+		if errors.Is(err, persistence.ErrSwarmNotReady) || errors.Is(err, persistence.ErrSwarmMergerRunning) {
+			// The input is still pending. Completion of the dependency retries it.
+			return nil
+		}
 		if err != nil {
 			if err != persistence.ErrInputNotPending {
 				applog.Infof("[handler] startQueuedTaskThreadInput input=%s claim error: %v", input.ID, err)

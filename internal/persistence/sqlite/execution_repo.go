@@ -541,7 +541,7 @@ func (r *ExecutionRepo) CreateDirectTaskFollowupOrQueue(ctx context.Context, e *
 			input.InputStatus = models.ThreadInputPending
 			return threadRepo.createQueuedWithExecutor(ctx, dbexec, input)
 		}
-		if err := checkDirectSwarmFollowup(ctx, dbexec, e.TaskID); err != nil {
+		if err := checkSwarmFollowup(ctx, dbexec, e.TaskID); err != nil {
 			return err
 		}
 		if _, err := dbexec.ExecContext(ctx, `UPDATE tasks
