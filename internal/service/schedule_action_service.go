@@ -226,14 +226,11 @@ func (s *ScheduleActionService) ModifyAbsolute(ctx context.Context, req ModifyAb
 			schedule.RunAt = req.RunAt
 			schedule.RepeatType = req.RepeatType
 			schedule.RepeatInterval = req.RepeatInterval
-			if timingChanged && req.RepeatType.IsCalendarRepeat() {
+			if timingChanged && req.RepeatType != models.RepeatOnce {
 				*schedule = schedule.WithExplicitStart(previous, now)
 			} else if timingChanged {
 				schedule.OccurrenceMoves = nil
 				schedule.NextRun = &req.RunAt
-				if schedule.RepeatType != models.RepeatOnce && !req.RunAt.After(now) {
-					schedule.NextRun = schedule.ComputeNextRun(now)
-				}
 			}
 		}
 		err = s.scheduleRepo.UpdateForTask(ctx, schedule, task.ID)
@@ -433,8 +430,8 @@ func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, re
 		oldLocal := schedule.WallAnchor()
 		// Convert the upcoming occurrence in its original zone. The series
 		// anchor can be historical, and the new zone may be on another date.
-		useUpcomingDate := req.Time != "" && !weekdayChanged && repeatType.IsCalendarRepeat() &&
-			(original.RepeatType != repeatType || len(original.OccurrenceMoves) > 0)
+		useUpcomingDate := req.Time != "" && !weekdayChanged && repeatType != models.RepeatOnce &&
+			((repeatType.IsCalendarRepeat() && original.RepeatType != repeatType) || len(original.OccurrenceMoves) > 0)
 		if original.NextRun != nil && (convertingToOnce || useUpcomingDate) {
 			oldLocal = original.NextRun.In(original.Location())
 		}
@@ -530,7 +527,7 @@ func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, re
 		}
 		return nil
 	}
-	if req.Time != "" && repeatType.IsCalendarRepeat() {
+	if req.Time != "" && repeatType != models.RepeatOnce {
 		*schedule = schedule.WithExplicitStart(original, now)
 	} else if weekdayChanged {
 		*schedule = schedule.WithMatchingMoves(schedule.OccurrenceMoves, now)
