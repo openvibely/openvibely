@@ -118,6 +118,27 @@ func TestTaskService_UpdateCategoryStartsPlannerForBacklogSwarmParent(t *testing
 	}
 }
 
+func TestTaskService_UpdateCategoryRetriesBlockedActiveSwarm(t *testing.T) {
+	ctx := context.Background()
+	taskRepo := teststores.New(t).Tasks
+	workerSvc := newTestWorkerService(t)
+	taskSvc := NewTaskService(taskRepo, nil, workerSvc)
+	taskSvc.SetSwarmService(NewSwarmService(taskSvc, taskRepo, nil, workerSvc))
+	parent := &models.Task{ProjectID: "default", Title: "Blocked swarm", Category: models.CategoryActive, Status: models.StatusBlocked, SwarmRole: models.SwarmRoleParent}
+	require.NoError(t, taskRepo.Create(ctx, parent))
+	planner := &models.Task{ProjectID: parent.ProjectID, Title: "Planner", ParentTaskID: &parent.ID, SwarmRole: models.SwarmRolePlanner, Category: models.CategoryCompleted, Status: models.StatusFailed}
+	require.NoError(t, taskRepo.Create(ctx, planner))
+	require.NoError(t, taskSvc.UpdateCategory(ctx, parent.ID, models.CategoryActive))
+	select {
+	case retry := <-workerSvc.Submitted():
+		assert.Equal(t, planner.ID, retry.ID)
+		assert.Equal(t, models.StatusPending, retry.Status)
+		assert.Equal(t, models.CategoryActive, retry.Category)
+	case <-time.After(time.Second):
+		t.Fatal("expected failed planner to be resubmitted")
+	}
+}
+
 func TestTaskService_Create_DefaultsStatus(t *testing.T) {
 	env := teststores.New(t)
 	taskRepo := env.Tasks
