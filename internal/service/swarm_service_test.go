@@ -473,7 +473,7 @@ func TestSwarmServiceScheduledStartMarksExistingPlannerBoundary(t *testing.T) {
 }
 
 func TestSwarmServicePlannerCallbackPersistsApplicationError(t *testing.T) {
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
 	env := teststores.New(t)
 	repo := env.Tasks
 	taskSvc := NewTaskService(repo, nil, nil)
@@ -512,7 +512,7 @@ func TestSwarmServicePlannerCallbackPersistsApplicationError(t *testing.T) {
 }
 
 func TestSwarmServiceFollowupPlannerApplicationErrorPreservesRetryRouting(t *testing.T) {
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
 	env := teststores.New(t)
 	repo := env.Tasks
 	execRepo := env.Executions
@@ -546,7 +546,10 @@ func TestSwarmServiceFollowupPlannerApplicationErrorPreservesRetryRouting(t *tes
 		t.Fatalf("coordinating planner missing: planner=%#v err=%v", planner, err)
 	}
 	followupJSON := fmt.Sprintf(`{"workers":[{"task_id":%q,"title":"Backend worker","prompt":"Update backend","worker_kind":"backend","ownership":["internal/service"],"isolation":"worktree","required":true}]}`, worker.ID)
-	exec := &models.Execution{TaskID: planner.ID, Status: models.ExecRunning, PromptSent: requireFullSwarmTestTask(t, repo, planner.ID).Prompt}
+	fullPlanner, err := repo.GetByID(ctx, planner.ID)
+	require.NoError(t, err)
+	require.NotNil(t, fullPlanner)
+	exec := &models.Execution{TaskID: planner.ID, Status: models.ExecRunning, PromptSent: fullPlanner.Prompt}
 	if err := execRepo.Create(ctx, exec); err != nil {
 		t.Fatalf("create follow-up planner execution: %v", err)
 	}
@@ -570,6 +573,9 @@ func TestSwarmServiceFollowupPlannerApplicationErrorPreservesRetryRouting(t *tes
 	if err != nil || failedParent == nil {
 		t.Fatalf("load failed parent: parent=%#v err=%v", failedParent, err)
 	}
+	failedCfg, err := models.ParseSwarmConfig(failedParent.SwarmConfig)
+	require.NoError(t, err)
+	require.Contains(t, failedCfg.LastError, "context canceled")
 	if failedPlanner.SwarmStatus != "coordinating" || failedParent.SwarmStatus != "needs_coordination" {
 		t.Fatalf("follow-up phase was lost after failure: planner=%q parent=%q", failedPlanner.SwarmStatus, failedParent.SwarmStatus)
 	}
@@ -3102,7 +3108,7 @@ func TestSwarmDemotionPreservesStopAfterChildCallbacks(t *testing.T) {
 	for _, destination := range []models.TaskCategory{models.CategoryBacklog, models.CategoryCompleted} {
 		t.Run(string(destination), func(t *testing.T) {
 			env := teststores.New(t)
-			ctx := context.Background()
+			ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
 			worker := newTestWorkerService(t)
 			tasks := NewTaskService(env.Tasks, nil, worker)
 			swarm := NewSwarmService(tasks, env.Tasks, nil, worker)
@@ -3137,9 +3143,11 @@ func TestSwarmDemotionPreservesStopAfterChildCallbacks(t *testing.T) {
 			}
 			require.NoError(t, swarm.ApplyPlannerOutput(ctx, children[0].ID, PlannerOutput{}))
 			require.NoError(t, swarm.markPlannerOutputInvalid(ctx, children[0], "late invalid output"))
-			swarm.recordPlannerApplicationError(children[0], errors.New("late apply error"))
+			swarm.recordPlannerApplicationError(ctx, children[0], errors.New("late apply error"))
 			require.NoError(t, swarm.RecomputeParentStatus(ctx, parent.ID))
-			stored := requireFullSwarmTestTask(t, env.Tasks, parent.ID)
+			stored, err := env.Tasks.GetByID(ctx, parent.ID)
+			require.NoError(t, err)
+			require.NotNil(t, stored)
 			require.Equal(t, models.StatusCancelled, stored.Status)
 			require.Equal(t, destination, stored.Category)
 			select {
