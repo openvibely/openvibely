@@ -541,6 +541,9 @@ func (r *ExecutionRepo) CreateDirectTaskFollowupOrQueue(ctx context.Context, e *
 			input.InputStatus = models.ThreadInputPending
 			return threadRepo.createQueuedWithExecutor(ctx, dbexec, input)
 		}
+		if err := checkReviewerMerger(ctx, dbexec, e.TaskID); err != nil {
+			return err
+		}
 		if _, err := dbexec.ExecContext(ctx, `UPDATE tasks
 			SET status = 'queued', category = 'active',
 				display_order = `+activeBoardTailOrderExpression+`,

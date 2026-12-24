@@ -8924,6 +8924,18 @@ func TestHandler_RerunSwarmRoleConflicts(t *testing.T) {
 	e.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, req.URL.Path, nil))
 	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
 	require.Contains(t, rec.Body.String(), "Wait for the merger to finish before rerunning the reviewer.")
+
+	form := url.Values{"message": {"review this again"}, "agent_id": {agent.ID}}
+	for _, path := range []string{"/api/tasks/" + reviewer.ID + "/swarm/followup", "/tasks/" + reviewer.ID + "/thread"} {
+		response := htmxPost(e, path, form)
+		require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
+		require.Contains(t, response.Body.String(), "Wait for the merger to finish")
+	}
+	err = h.threadInputRepo.CreateQueued(ctx, &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: project.ID, TaskID: reviewer.ID, AgentConfigID: agent.ID, Content: "queued review"})
+	require.ErrorIs(t, err, persistence.ErrSwarmMergerRunning)
+	pending, err := h.threadInputRepo.ListPendingForTask(ctx, reviewer.ID)
+	require.NoError(t, err)
+	require.Empty(t, pending)
 	after, err := h.taskRepo.GetByID(ctx, parent.ID)
 	require.NoError(t, err)
 	require.Equal(t, before, after)
