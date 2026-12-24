@@ -173,6 +173,7 @@ var paramNames = map[string]map[string][]string{
 		"ListByProject":                {"projectID", "limit"},
 		"ListFiltered":                 {"projectID", "filter"},
 		"ListFilteredSummaries":        {"projectID", "filter"},
+		"ListMentionPeople":            {"projectID", "search"},
 		"ListOwnerProjectIDs":          {"projectID", "ids"},
 		"ListSummariesByProject":       {"projectID", "limit"},
 		"MarkAllRead":                  {"projectID"},
@@ -1608,6 +1609,13 @@ func (s *AlertStore) ListFilteredSummaries(ctx context.Context, a1 string, a2 mo
 		return
 	}
 	return s.local.ListFilteredSummaries(ctx, a1, a2)
+}
+
+func (s *AlertStore) ListMentionPeople(ctx context.Context, a1 string, a2 string) (r0 []models.MentionPerson, r1 error) {
+	if s.r.Remote(ctx, "Alerts", "ListMentionPeople", []any{a1, a2}, func() []any { r0, r1 = s.local.ListMentionPeople(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.ListMentionPeople(ctx, a1, a2)
 }
 
 func (s *AlertStore) ListOwnerProjectIDs(ctx context.Context, a1 string, a2 []string) (r0 []string, r1 error) {
