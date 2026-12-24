@@ -166,6 +166,7 @@ var paramNames = map[string]map[string][]string{
 		"Delete":                       {"projectID", "id"},
 		"DeleteAll":                    {"projectID"},
 		"DeleteBulk":                   {"projectID", "ids"},
+		"FirstUnavailableMention":      {"projectID", "people"},
 		"GetByIDAdmin":                 {"id"},
 		"GetByIDForProject":            {"projectID", "id"},
 		"GetByIdempotencyKey":          {"projectID", "key"},
@@ -1559,6 +1560,13 @@ func (s *AlertStore) DeleteBulk(ctx context.Context, a1 string, a2 []string) (r0
 		return
 	}
 	return s.local.DeleteBulk(ctx, a1, a2)
+}
+
+func (s *AlertStore) FirstUnavailableMention(ctx context.Context, a1 string, a2 []models.MentionPerson) (r0 string, r1 error) {
+	if s.r.Remote(ctx, "Alerts", "FirstUnavailableMention", []any{a1, a2}, func() []any { r0, r1 = s.local.FirstUnavailableMention(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.FirstUnavailableMention(ctx, a1, a2)
 }
 
 func (s *AlertStore) GetByIDAdmin(ctx context.Context, a1 string) (r0 *models.Alert, r1 error) {
