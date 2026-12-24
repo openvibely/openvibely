@@ -112,7 +112,7 @@ func runtimeToolDefinitionSet(defs []llmcontracts.RuntimeToolDefinition) map[str
 
 func buildGitHubIssueRuntimeHandlers(opts githubIssueRuntimeOptions) map[string]chatcontrol.RuntimeActionHandler {
 	// The native service can defer dispatch past channel review and rate limits.
-	_, native := opts.GitHub.(*GitHubService)
+	nativeService, native := opts.GitHub.(*GitHubService)
 	if opts.GitHub != nil && opts.WorkerSvc != nil && opts.WorkerSvc.runOrganizations != nil {
 		opts.GitHub = guardGitHubRuntimeProvider(opts)
 	}
@@ -218,7 +218,9 @@ func buildGitHubIssueRuntimeHandlers(opts githubIssueRuntimeOptions) map[string]
 					}
 					return "", err
 				}
-				if len(requiredLabels) > 0 {
+				// Managed creation provisions labels in the same reviewed action.
+				// Reuse reads the issue first and repairs only missing labels.
+				if len(requiredLabels) > 0 && (!native || (dedupClaim.IssueNumber > 0 && nativeService.channelRouter.LegacyAllowed(ctx, repo.ProjectID, "github"))) {
 					if err := opts.GitHub.EnsureIssueLabels(ctx, repo, requiredLabels); err != nil {
 						releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), automationGitHubIssueDedupPersistenceTimeout)
 						if dedupClaim.IssueNumber == 0 {
@@ -275,7 +277,10 @@ func buildGitHubIssueRuntimeHandlers(opts githubIssueRuntimeOptions) map[string]
 			}
 			var issue *GitHubIssue
 			if err == nil {
-				issue, err = opts.GitHub.CreateIssue(ctx, repo, GitHubCreateIssueRequest{Title: req.Title, Body: req.Body, Labels: req.Labels, Assignees: req.Assignees})
+				issue, err = opts.GitHub.CreateIssue(ctx, repo, GitHubCreateIssueRequest{
+					Title: req.Title, Body: req.Body, Labels: req.Labels, Assignees: req.Assignees,
+					EnsureLabels: native && len(requiredLabels) > 0,
+				})
 			}
 			if dispatch != nil && !dispatch.Dispatched {
 				// Pending reviews carry the source needed to claim the issue again on approval.

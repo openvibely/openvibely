@@ -13,17 +13,22 @@ import (
 
 type issueReviewFixture struct {
 	channelFixture
-	create func() channel.Result
+	create func(channel.Action) channel.Result
 }
 
 func (f *issueReviewFixture) Send(_ context.Context, a channel.Action) channel.Result {
-	if a.Operation == "labels" {
-		return channel.Result{OK: true}
-	}
-	return f.create()
+	return f.create(a)
 }
 
 func TestAutomationGitHubIssueCreationChannelReview(t *testing.T) {
+	for _, modes := range [][2]string{{"ask", "allow"}, {"allow", "ask"}, {"ask", "ask"}} {
+		t.Run("create_"+modes[0]+"_labels_"+modes[1], func(t *testing.T) {
+			testIssueCreationReview(t, modes[0], modes[1])
+		})
+	}
+}
+
+func testIssueCreationReview(t *testing.T, createMode, labelMode string) {
 	gh := &GitHubService{}
 	f, causal, create := newAutomationGitHubIssueDedupHarness(t, gh)
 	actor := models.Principal{UserID: models.BootstrapUserID}
@@ -43,7 +48,13 @@ func TestAutomationGitHubIssueCreationChannelReview(t *testing.T) {
 	fingerprint := githubIssueDedupFingerprint("Example")
 	writes := 0
 	m.Register("github", func(context.Context, channel.Connection) (channel.Runtime, error) {
-		return &issueReviewFixture{channelFixture{c, started, nil}, func() channel.Result {
+		return &issueReviewFixture{channelFixture{c, started, nil}, func(a channel.Action) channel.Result {
+			if a.Subject == "GetIssue" {
+				return channel.Result{OK: true, Data: []byte(`{"Number":42,"Labels":["bug"]}`)}
+			}
+			require.Equal(t, "CreateIssue", a.Subject)
+			require.Contains(t, a.Body, `"Labels":["bug"]`)
+			require.Contains(t, a.Body, `"EnsureLabels":true`)
 			require.Equal(t, "dispatched", f.issueClaim(t, fingerprint).MutationState)
 			writes++
 			return channel.Result{OK: true, Data: []byte(`{"Number":42,"Labels":["bug"]}`)}
@@ -59,7 +70,7 @@ func TestAutomationGitHubIssueCreationChannelReview(t *testing.T) {
 	view, err := store.Permissions(ctx, project, []channel.Changes{change}, false)
 	require.NoError(t, err)
 	change.Version = view[0].Version
-	for field, mode := range map[string]string{"actions.labels": "allow", "actions.create_issue": "ask", "outbound.repository": "all"} {
+	for field, mode := range map[string]string{"actions.read": "allow", "actions.labels": labelMode, "actions.create_issue": createMode, "outbound.repository": "all"} {
 		change.Edits = append(change.Edits, channel.Edit{IDs: []string{""}, Field: field, Op: "mode", Mode: mode})
 	}
 	_, err = store.Permissions(ctx, project, []channel.Changes{change}, true)
@@ -95,5 +106,9 @@ func TestAutomationGitHubIssueCreationChannelReview(t *testing.T) {
 	assertAutomationGitHubIssueProjection(t, f, 42, claim.OwnerToken)
 	_, err = r.ReviewChannelAction(ctx, project, id, "approved")
 	require.Error(t, err)
+	require.Equal(t, 1, writes)
+	output, err := create(models.WithPrincipal(causal("after-approval"), actor), input)
+	require.NoError(t, err)
+	require.Contains(t, output, `"reused":true`)
 	require.Equal(t, 1, writes)
 }
