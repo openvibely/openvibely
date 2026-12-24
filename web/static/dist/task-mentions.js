@@ -136,7 +136,7 @@
     }, true);
     document.addEventListener('beforeinput', event => {
         const input = editorInput(event.target);
-        if (!input || event.defaultPrevented || input.disabled || input.readOnly) return;
+        if (!input || event.defaultPrevented || input.disabled) return;
         if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') {
             restore(event, input, event.inputType === 'historyRedo');
         } else {
@@ -531,7 +531,7 @@
         const fragment = range.cloneContents();
         if (!fragment.querySelector(badge)) return;
         const input = event.type === 'cut' ? editorInput(event.target) : null;
-        if (event.type === 'cut' && (!input || input.disabled || input.readOnly)) return;
+        if (event.type === 'cut' && (!input || input.disabled)) return;
         const cursor = input && selection(input);
         if (input && !cursor) return;
         event.preventDefault();
@@ -553,7 +553,7 @@
     document.addEventListener('cut', copyMentions);
     document.addEventListener('paste', event => {
         const input = event.target;
-        if (!input.matches(source) || input.disabled || input.readOnly) return;
+        if (!input.matches(source) || input.disabled) return;
         const text = event.clipboardData?.getData(clipboardType);
         if (!text) return;
         event.preventDefault();

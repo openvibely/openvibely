@@ -1093,13 +1093,13 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						var pendingContainer = document.getElementById('pending-thread-inputs');
 						if (pendingContainer) return pendingContainer;
 						var form = document.getElementById('chat-form');
-						var textarea = document.getElementById('message-input');
-						if (!form || !textarea) return null;
+						var composerEditor = document.getElementById('message-input');
+						if (!form || !composerEditor) return null;
 						pendingContainer = document.createElement('div');
 						pendingContainer.id = 'pending-thread-inputs';
 						pendingContainer.className = 'space-y-1.5';
-						var textareaWrap = textarea.parentElement;
-						form.insertBefore(pendingContainer, textareaWrap || textarea);
+						var composerEditorWrap = composerEditor.parentElement;
+						form.insertBefore(pendingContainer, composerEditorWrap || composerEditor);
 						return pendingContainer;
 					};
 

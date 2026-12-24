@@ -1943,10 +1943,10 @@ func TestChatInputForm_MessageHistoryCursorGuardsPreventArrowHijack(t *testing.T
 
 	content := buf.String()
 	required := []string{
-		"function isAtMessageHistoryBoundary(textarea, key)",
+		"function isAtMessageHistoryBoundary(editor, key)",
 		"if (start !== end) return false;",
-		"textarea.value.slice(0, start).indexOf('\\n') === -1",
-		"textarea.value.slice(end).indexOf('\\n') === -1",
+		"editor.value.slice(0, start).indexOf('\\n') === -1",
+		"editor.value.slice(end).indexOf('\\n') === -1",
 		"if (messageHistoryIndex === -1 && messageInput.value !== '' && !isAtMessageHistoryBoundary(messageInput, e.key)) return false;",
 	}
 	for _, r := range required {
