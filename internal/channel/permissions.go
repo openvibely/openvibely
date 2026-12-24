@@ -47,6 +47,7 @@ type FilterCounts struct {
 	CustomList int            `json:"custom_list"`
 }
 type Snapshot struct {
+	CanEditDefaults bool                    `json:"can_edit_defaults"`
 	Operations      []Capability            `json:"operations"`
 	Filters         map[string]FilterCounts `json:"filters"`
 	Total           int                     `json:"total"`

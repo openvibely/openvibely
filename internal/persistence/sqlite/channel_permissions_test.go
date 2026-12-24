@@ -227,3 +227,59 @@ func TestChannelPermissionRunAsChangedAfterPreview(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, bob, saved[0].Accounts[0].Values[key].Members[0])
 }
+
+func TestChannelPermissionMixedOwnership(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	project := createThreadInputProject(t, context.Background(), db).ID
+	s := NewChannelStore(db)
+	_, err := db.Exec(`INSERT INTO users(id,username) VALUES('alice','alice'),('bob','bob'); INSERT INTO org_memberships VALUES('default','alice','admin'),('default','bob','admin')`)
+	require.NoError(t, err)
+	actor := func(id string) context.Context {
+		return models.WithPrincipal(t.Context(), models.Principal{UserID: id})
+	}
+	const provider = "github"
+	const field = "actions.read"
+	read := func(id string) channel.Snapshot {
+		t.Helper()
+		result, err := s.Permissions(actor(id), project, []channel.Changes{{Provider: provider}}, false)
+		require.NoError(t, err)
+		snap := result[0]
+		require.Equal(t, 1, snap.Total)
+		require.Equal(t, id, snap.Accounts[0].ID)
+		return snap
+	}
+	owners := []string{"alice", "bob"}
+	for _, id := range owners {
+		c := channel.Connection{ID: id, Provider: provider, Scope: "github.com", Account: id, OwnerKind: "user", OwnerID: id, Enabled: true, CredentialRef: "fixture"}
+		require.NoError(t, s.Save(actor(id), c, 0))
+		require.NoError(t, s.Assign(actor(id), project, id, true, false, 0))
+		if id == "alice" {
+			require.True(t, read(id).CanEditDefaults)
+		}
+	}
+	for i, id := range owners {
+		snap := read(id)
+		require.False(t, snap.CanEditDefaults)
+		other := owners[1-i]
+		edit := channel.Edit{IDs: []string{id}, Field: field, Op: "mode", Mode: "allow"}
+		changes := []channel.Changes{{Provider: provider, Version: snap.Version, Edits: []channel.Edit{edit}}}
+		for _, ids := range [][]string{{""}, {other}, {id, other}} {
+			changes[0].Edits[0].IDs = ids
+			for _, save := range []bool{false, true} {
+				_, err = s.Permissions(actor(id), project, changes, save)
+				require.ErrorIs(t, err, persistence.ErrProjectDenied)
+			}
+		}
+		require.Equal(t, snap.Version, read(id).Version)
+		changes[0].Edits[0] = edit
+		for _, save := range []bool{false, true} {
+			result, err := s.Permissions(actor(id), project, changes, save)
+			require.NoError(t, err)
+			require.Equal(t, []string{id}, result[0].Changed)
+			require.Equal(t, 1, result[0].Filters[field].Modes["allow"])
+		}
+	}
+	for _, id := range owners {
+		require.Equal(t, "allow", read(id).Accounts[0].Values[field].Mode)
+	}
+}
