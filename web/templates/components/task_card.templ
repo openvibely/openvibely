@@ -508,7 +508,6 @@ templ SwarmDetails(task models.Task) {
 					<div class="flex items-center gap-3 text-right text-sm font-medium shrink-0">
 						if child.WorktreeBranch != "" && (child.Status == models.StatusRunning || child.Status == models.StatusCompleted || child.Status == models.StatusFailed || child.Status == models.StatusBlocked) {
 							<a href={ templ.SafeURL(fmt.Sprintf("/tasks/%s?tab=changes&from=swarm-diff", child.ID)) } hx-get={ fmt.Sprintf("/tasks/%s?tab=changes&from=swarm-diff", child.ID) } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true" class="link link-primary no-underline hover:underline">Diff</a>
-							<a href={ templ.SafeURL(fmt.Sprintf("/tasks/%s?tab=thread&from=tasks", child.ID)) } hx-get={ fmt.Sprintf("/tasks/%s?tab=thread&from=tasks", child.ID) } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true" class="link link-primary no-underline hover:underline">Logs</a>
 						} else {
 							<span class="text-base-content/55">{ swarmStatusText(child.Status, child.Category) }</span>
 						}
