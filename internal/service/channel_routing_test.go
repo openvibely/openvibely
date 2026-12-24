@@ -29,6 +29,75 @@ func (f *channelFixture) Send(_ context.Context, a channel.Action) channel.Resul
 	f.writes <- a
 	return channel.Result{OK: true, MessageID: f.ID}
 }
+func TestChannelWorkSurvivesConnectionEdits(t *testing.T) {
+	ctx, env, _, _, _, _, _, project, router, _, _, _, _ := setupChannelMessageRouterTest(t)
+	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	store := env.ChannelConnections
+	manager := channel.NewManager(1, store)
+	defer manager.Shutdown(ctx)
+	started := make(chan channel.Generation, 1)
+	writes := make(chan channel.Action, 4)
+	manager.Register("x", func(_ context.Context, c channel.Connection) (channel.Runtime, error) {
+		return &channelFixture{c, started, writes}, nil
+	})
+	router.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
+	router.ConfigureConnections(store, manager, func(context.Context, channel.Action) error { return nil })
+	c := channel.Connection{ID: "bot", Provider: "x", Scope: "fixture", Account: "42", OwnerKind: "organization", OwnerID: "default", Enabled: true, CredentialRef: "original"}
+	require.NoError(t, store.Save(ctx, c, 0))
+	require.NoError(t, store.Assign(ctx, project.ID, c.ID, true, false, 0))
+	require.NoError(t, env.ChannelTargets.ReplaceProjectTargets(ctx, project.ID, []models.ChannelTarget{
+		{ID: "home", ConnectionID: c.ID, Platform: "x", TargetKind: "account", TargetID: "me", Home: true},
+	}))
+	reload := func() channel.Generation {
+		t.Helper()
+		require.NoError(t, router.ReloadConnections(ctx))
+		select {
+		case g := <-started:
+			return g
+		case <-time.After(5 * time.Second):
+			t.Fatal("fixture failed to start")
+			return channel.Generation{}
+		}
+	}
+	g := reload()
+	o, err := store.Inbound(ctx, c.ID, "conversation", "")
+	require.NoError(t, err)
+	o.Principal, o.Sender, o.TargetKind, o.Parent = models.BootstrapUserID, "sender", "account", "post"
+	e := channel.Event{Origin: o, Lease: g.Lease, Kind: "mention", ID: "event", WorkKind: "execution"}
+	accepted, err := store.Accept(ctx, e, func(persistence.Tx) (string, error) { return "run", nil })
+	require.NoError(t, err)
+	require.True(t, accepted)
+	job := channel.Action{Origin: o, Operation: "send", Kind: "account", Target: "me", Body: "queued"}
+	require.NoError(t, store.Queue(ctx, "job", job, time.Now()))
+	work := router.ForWork("task", "run")
+	c.DisplayName = "renamed"
+	require.NoError(t, store.Save(ctx, c, 1))
+	reload()
+	req := SendMessageRequest{Target: "x:me", Message: "update"}
+	result := work.Send(ctx, project.ID, req)
+	require.True(t, result.OK, result.Error)
+	require.Len(t, writes, 1)
+	require.EqualValues(t, 2, (<-writes).Origin.Revision)
+	c.CredentialRef = "rotated"
+	require.NoError(t, store.Save(ctx, c, 2))
+	require.False(t, work.Send(ctx, project.ID, req).OK)
+	reload()
+	require.NoError(t, router.DeliverJob(ctx, "job"))
+	require.Len(t, writes, 1)
+	require.EqualValues(t, 3, (<-writes).Origin.Revision)
+	require.True(t, work.HandleReply(ctx, &models.Task{ProjectID: project.ID}, ChannelReplyContext{}, "done", ""))
+	require.Len(t, writes, 1)
+	reply := <-writes
+	require.Equal(t, "post", reply.Thread)
+	require.Equal(t, "conversation", reply.Target)
+	o.Revision = 3
+	require.Equal(t, o, reply.Origin)
+	require.NoError(t, store.Assign(ctx, project.ID, c.ID, false, false, 1))
+	require.NoError(t, store.Assign(ctx, project.ID, c.ID, true, false, 2))
+	require.False(t, work.Send(ctx, project.ID, req).OK)
+	require.Empty(t, writes)
+}
+
 func TestChannelManagedIsolationAndReplay(t *testing.T) {
 	ctx, env, _, _, _, _, _, first, r, _, _, _, _ := setupChannelMessageRouterTest(t)
 	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, Role: "owner"})
