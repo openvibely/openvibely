@@ -283,12 +283,13 @@ func (r *OrganizationRepo) BindHostedOwner(ctx context.Context, subject, email s
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
 		var existing string
 		err := tx.QueryRowContext(ctx, `SELECT subject FROM user_identities WHERE provider='hosted_sso' AND user_id=?`, models.BootstrapUserID).Scan(&existing)
+		firstBinding := errors.Is(err, sql.ErrNoRows)
 		if err == nil {
 			if existing != subject {
 				return persistence.ErrOrgDenied
 			}
 		} else {
-			if !errors.Is(err, sql.ErrNoRows) {
+			if !firstBinding {
 				return err
 			}
 			if _, err = tx.ExecContext(ctx, `INSERT INTO user_identities(provider,subject,user_id) VALUES('hosted_sso',?,?)`, subject, models.BootstrapUserID); err != nil {
@@ -296,7 +297,9 @@ func (r *OrganizationRepo) BindHostedOwner(ctx context.Context, subject, email s
 			}
 		}
 		// Follow verified email changes unless the user chose a display name.
-		_, err = tx.ExecContext(ctx, `UPDATE users SET username=?,display_name=CASE WHEN display_name=username THEN ? ELSE display_name END WHERE id=?`, email, email, models.BootstrapUserID)
+		_, err = tx.ExecContext(ctx, `UPDATE users SET username=?, display_name=CASE
+			WHEN display_name=username OR (? AND username='local' AND display_name='Owner') THEN ?
+			ELSE display_name END WHERE id=?`, email, firstBinding, email, models.BootstrapUserID)
 		return err
 	})
 	if err != nil {
