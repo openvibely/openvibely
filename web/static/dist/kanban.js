@@ -14,9 +14,10 @@
         if (filter.priority && !filter.priority.has(data.taskPriority)) return false;
         if (filter.tag && !filter.tag.has((data.taskTag || '').toLowerCase())) return false;
         const merge = filter.merge;
-        if (!merge) return true;
+        // Worktree cleanup clears the branch but preserves the merge status.
+        if (!merge || merge.has(data.taskMerge)) return true;
         if (!data.taskBranch) return merge.has('none');
-        return merge.has(data.taskMerge) || (merge.has('unmerged') && data.taskMerge !== 'merged');
+        return merge.has('unmerged') && data.taskMerge !== 'merged';
     }
     function syncFilterChoices(root, category, filter) {
         root.querySelectorAll('[data-kanban-filter][data-value][data-column="' + category + '"]').forEach(button => {
