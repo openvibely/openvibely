@@ -814,6 +814,20 @@ func keysOfStringSet(values map[string]struct{}) []string {
 	return keys
 }
 
+func (h *Handler) validateModelWorkerLimit(ctx context.Context, limit int) error {
+	if limit <= 0 {
+		return nil
+	}
+	global, err := h.configuredGlobalWorkerLimit(ctx)
+	if err != nil {
+		return errors.New("Could not check the global worker limit. Please try again.")
+	}
+	if global > 0 && limit > global {
+		return fmt.Errorf("Max workers cannot exceed the global worker limit of %d.", global)
+	}
+	return nil
+}
+
 type modelFormMode int
 
 const (
@@ -910,6 +924,12 @@ func (h *Handler) normalizeBrowserModelForm(ctx context.Context, c ownerForm, ag
 	if mw, err := strconv.Atoi(c.FormValue("model_max_workers")); err == nil {
 		if mw < 0 {
 			mw = 0
+		}
+		if err := h.validateModelWorkerLimit(ctx, mw); err != nil {
+			if request, ok := c.(echo.Context); ok {
+				setHTMXToast(request, err.Error(), "error")
+			}
+			return err
 		}
 		agent.MaxWorkers = mw
 	}

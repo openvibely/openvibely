@@ -119,6 +119,18 @@ func (s *ProjectStore) Update(ctx context.Context, p *models.Project) error {
 	}
 	return s.store.Update(ctx, p)
 }
+func (s *ProjectStore) UpdateSettings(ctx context.Context, p *models.Project) error {
+	if err := s.require(ctx, p.ID, Manage); err != nil {
+		return err
+	}
+	return s.store.UpdateSettings(ctx, p)
+}
+func (s *ProjectStore) UpdateWorkerLimit(ctx context.Context, id string, limit *int) error {
+	if err := s.require(ctx, id, Manage); err != nil {
+		return err
+	}
+	return s.store.UpdateWorkerLimit(ctx, id, limit)
+}
 func (s *ProjectStore) DeleteWithCleanupManifest(ctx context.Context, id string, before func(persistence.TaskDeletionManifest) error) (persistence.TaskDeletionManifest, bool, error) {
 	if err := s.require(ctx, id, Own); err != nil {
 		return persistence.TaskDeletionManifest{}, false, err

@@ -141,7 +141,7 @@ func (h *Handler) resolveRemoteProjectCopy(ctx context.Context, source remotePro
 		return result, statusErr(http.StatusBadRequest, "Could not clone on this server: "+err.Error())
 	}
 	p.RepoPath, p.RepoURL = path, normalized
-	if err := h.projectSvc.Update(ctx, p); err != nil {
+	if err := h.projectSvc.UpdateSettings(ctx, p); err != nil {
 		_ = h.projectSvc.Delete(context.WithoutCancel(ctx), p.ID)
 		return result, err
 	}

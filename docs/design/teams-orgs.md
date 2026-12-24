@@ -694,7 +694,6 @@ The [original project-access audit](project-access-audit.md) provides historical
 context; the Phase 2 checklist records current authorization coverage.
 
 ### Phase 1: Users (implemented initial milestone)
-- Implementation and operating instructions: [Organization accounts: Phase 1](organization-phase-one.md).
 - Migration 217 adds users, identities, organization membership, revocable sessions, invitations, and personal preferences through `OrganizationStore`. A default owner/org is backfilled; `project_organizations` associates existing and new projects without changing the existing project schema.
 - `AuthMiddleware` attaches a principal. Auth-off uses the bootstrap owner and is refused for multi-member installations. Local auth uses database accounts seeded once from the configured credentials. Hosted SSO binds the verified workspace owner and retains single-owner access.
 - Organization UI: rename, member listing, role changes/removal, expiring single-use invitation links, and invitation acceptance. Owner/admin boundaries and last-owner protection apply to organization administration.
