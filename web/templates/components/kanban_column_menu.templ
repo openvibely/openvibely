@@ -6,11 +6,30 @@ import (
 )
 
 templ KanbanFilter(category, key, label string, values, labels []string) {
-	@MenuSubmenu(label) {
-		for i, value := range values {
-			<li><button type="button" class="ov-menu-choice" data-kanban-filter={ key } data-value={ value } data-filter-label={ labels[i] } data-column={ category } onclick="kanbanSetFilter(this)"><span data-filter-check aria-hidden="true" style="width:1em;display:inline-block"></span>{ labels[i] }</button></li>
-		}
-	}
+	<li class="group relative">
+		<button type="button" class="justify-between" onclick="positionMenuSubmenu(this.parentElement)" onkeydown="handleMenuSubmenuKeydown(event, this.parentElement)">
+			<span>{ label }<span class="opacity-60" data-filter-count={ key } data-column={ category }></span></span>
+			<span class="ov-menu-chevron" aria-hidden="true">@InspectorChevron()</span>
+		</button>
+		<ul tabindex="-1" data-menu-submenu-panel data-filter-panel={ key } data-column={ category } class="ov-menu ov-menu-actions ov-menu-scroll absolute hidden w-56 max-w-[calc(100vw-2rem)]">
+			if key == "tag" {
+				<li><label class="ov-menu-search">
+					<svg class="h-4 w-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z"></path></svg>
+					<input type="search" data-tag-search placeholder="Search tags" aria-label="Search tags" autocomplete="off"/>
+				</label></li>
+			}
+			<li role="group" aria-label={ label } data-filter-options>
+				for i, value := range values {
+					<button type="button" class="ov-menu-option ov-menu-choice w-full" data-kanban-filter={ key } data-value={ value } data-column={ category } aria-pressed="false" onclick="kanbanSetFilter(this)">{ labels[i] }</button>
+				}
+			</li>
+			if key == "tag" {
+				<li hidden data-tag-empty class="py-2 text-center opacity-60" role="status">No matching tags</li>
+			}
+			<li class="ov-menu-rule" role="separator"></li>
+			<li><button type="button" data-kanban-filter={ key } data-column={ category } onclick="kanbanSetFilter(this)">Clear all</button></li>
+		</ul>
+	</li>
 }
 
 templ KanbanColumnMenu(projectID string, category models.TaskCategory, backlogSort, completedSort string, hasTasks bool) {
@@ -21,12 +40,13 @@ templ KanbanColumnMenu(projectID string, category models.TaskCategory, backlogSo
 			<li class="ov-menu-rule" role="separator"></li>
 			@MenuSubmenu("Filter") {
 				if category == models.CategoryCompleted {
-					@KanbanFilter(cat, "status", "Outcome", []string{"", "completed", "goal-met", "failed", "cancelled"}, []string{"All outcomes", "Succeeded", "Goal met", "Failed", "Cancelled"})
-					@KanbanFilter(cat, "merge", "Merge status", []string{"", "merged", "unmerged", "conflict", "failed", "none"}, []string{"All merge states", "Merged", "Unmerged", "Conflicts", "Merge failed", "No branch"})
+					@KanbanFilter(cat, "status", "Outcome", []string{"completed", "goal-met", "failed", "cancelled"}, []string{"Succeeded", "Goal met", "Failed", "Cancelled"})
+					@KanbanFilter(cat, "merge", "Merge status", []string{"merged", "unmerged", "conflict", "failed", "none"}, []string{"Merged", "Unmerged", "Conflicts", "Merge failed", "No branch"})
 				} else {
-					@KanbanFilter(cat, "status", "Status", []string{"", "pending", "failed", "cancelled", "blocked"}, []string{"All statuses", "Pending", "Failed", "Cancelled", "Blocked"})
+					@KanbanFilter(cat, "status", "Status", []string{"pending", "failed", "cancelled", "blocked"}, []string{"Pending", "Failed", "Cancelled", "Blocked"})
 				}
-				@KanbanFilter(cat, "priority", "Priority", []string{"", "4", "3", "2", "1"}, []string{"All priorities", PriorityLabel(4), PriorityLabel(3), PriorityLabel(2), PriorityLabel(1)})
+				@KanbanFilter(cat, "priority", "Priority", []string{"4", "3", "2", "1"}, []string{PriorityLabel(4), PriorityLabel(3), PriorityLabel(2), PriorityLabel(1)})
+				@KanbanFilter(cat, "tag", "Tags", nil, nil)
 			}
 			@MenuSubmenu("Sort by") {
 				{{ sort := backlogSort
