@@ -245,7 +245,10 @@ type discordThreadFixture struct {
 	writes    int
 }
 
-func (f *discordThreadFixture) DiscordThreadParent(context.Context, string) (string, error) {
+func (f *discordThreadFixture) DiscordThreadParent(_ context.Context, id string) (string, error) {
+	if id != "222" {
+		return "", ErrUnavailable
+	}
 	return f.parent, f.lookupErr
 }
 func (f *discordThreadFixture) Send(context.Context, Action) Result {
@@ -276,6 +279,31 @@ func TestChannelDiscordThreadParent(t *testing.T) {
 	f.lookupErr = nil
 	require.True(t, m.Send(ctx, a, allow).OK)
 	require.Equal(t, 1, f.writes)
+
+	// The conversation is the thread, while Thread identifies the message.
+	a.Origin.Conversation, a.Origin.AdmissionTarget, a.Origin.Parent = "222", "111", "333"
+	a.Origin.Sender, a.Origin.TargetKind = "author", "channel"
+	a.Target, a.Thread = "222", "333"
+	parent := Rule{Mode: "list", Members: []Member{{ID: "111"}}}
+	rules := Rules{"inbound.channel": parent, "inbound.sender": {Mode: "all"}, "outbound.channel": parent, "actions.reply": {Mode: "allow"}, "actions.ack": {Mode: "allow"}}
+	check := func(_ context.Context, action Action) error {
+		return Document{"": rules}.Evaluate(action, func(_ string, m Member) bool { return m.ID == "111" })
+	}
+	for _, op := range []string{"reply", "ack"} {
+		a.Operation = op
+		before := f.writes
+		f.parent = "999"
+		require.True(t, m.Send(ctx, a, check).Blocked)
+		f.parent, f.lookupErr = "111", ErrUnavailable
+		require.True(t, m.Send(ctx, a, check).Blocked)
+		f.lookupErr = nil
+		rules["outbound.channel"] = Rule{Mode: "list", Members: []Member{{ID: "222"}}}
+		require.False(t, m.Send(ctx, a, check).OK)
+		require.Equal(t, before, f.writes)
+		rules["outbound.channel"] = parent
+		require.True(t, m.Send(ctx, a, check).OK)
+		require.Equal(t, before+1, f.writes)
+	}
 }
 
 type discordDestinationFixture struct {

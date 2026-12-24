@@ -41,6 +41,15 @@ type Action struct {
 	Operation, Kind, Target, Thread, Subject, Body string
 	Media                                          []string `json:",omitempty"`
 }
+
+// For Discord thread replies the conversation is the thread and Parent is
+// the message being answered. AdmissionTarget holds the parent channel.
+func (a Action) discordThreadReply() bool {
+	o := a.Origin
+	return o.Provider == "discord" && a.Kind == "channel" && (a.Operation == "reply" || a.Operation == "ack") &&
+		o.AdmissionTarget != "" && o.AdmissionTarget != o.Conversation
+}
+
 type Result struct {
 	OK, SafeToRetry bool
 	PendingReview   bool
