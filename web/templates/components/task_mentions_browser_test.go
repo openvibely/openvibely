@@ -77,7 +77,12 @@ window.SpeechRecognition = class {
  thread.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:personClip}));
  check(thread.value==='Review [alice](ov://user/person1) [alice](ov://task/same) ' && thread.querySelector('[data-user-mention]')?.textContent==='alice','person paste '+thread.value);
  set(input,'');input.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:personClip}));
- check(input.querySelector('[data-user-mention="person1"]') && input.value==='[alice](ov://user/person1)','cross-composer paste '+input.value);
+ check(!input.querySelector('[data-user-mention]') && input.value==='@alice','project Chat should get plain text '+input.value);
+ thread.focus();thread.setSelectionRange(0,thread.value.length);
+ const mixedClip=new DataTransfer();
+ thread.dispatchEvent(new ClipboardEvent('copy',{bubbles:true,cancelable:true,clipboardData:mixedClip}));
+ set(input,'');input.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:mixedClip}));
+ check(input.value==='Review @alice [alice](ov://task/same) ' && !input.querySelector('[data-user-mention]') && input.querySelector('[data-task-mention="same"]'),'mixed project Chat paste '+input.value);
  const plainClip=new DataTransfer(),plainMessage='@alice @lalalla npm install @types/node';
  plainClip.setData('text/plain', plainMessage);
  set(thread,'');thread.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:plainClip}));
@@ -149,6 +154,8 @@ window.SpeechRecognition = class {
  const draft=$('#new-input'), destination=$('#new-task-project');
  set(draft,'@');check(!dialog.open,'unscoped new task picker');
  destination.value='p';
+ set(draft,'');draft.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:personClip}));
+ check(draft.querySelector('[data-user-mention="person1"]') && draft.value==='[alice](ov://user/person1)','new task paste '+draft.value);
  for(const suffix of ['', ' now', '?']) {
    draft.focus();draft.value='See @'+suffix;draft.setSelectionRange(5,5);
    draft.dispatchEvent(new InputEvent('input',{data:'@',bubbles:true}));
