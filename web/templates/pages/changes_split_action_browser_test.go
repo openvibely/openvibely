@@ -386,7 +386,15 @@ func TestBrowserFunctional_ChangesSplitActionComposer(t *testing.T) {
 		b.evaluate(`window.taskWorkspace.openThread();'ok'`)
 		b.click(`#composer-changes-action [data-changes-settings-toggle]`)
 		b.waitFor("no preference reminder", `String(document.querySelector('#composer-changes-action [data-changes-save-state]').hidden)`, "true")
-		b.waitFor("composer popup above trigger", `(()=>{const p=document.querySelector('#composer-changes-split-settings'),b=document.querySelector('#composer-changes-action [data-changes-settings-toggle]');return String(p.matches(':popover-open')&&p.getBoundingClientRect().bottom<=b.getBoundingClientRect().top)})()`, "true")
+		b.evaluate(`window.popupAligned=edge=>{
+		 const panel=document.querySelector('#composer-changes-split-settings');
+		 const trigger=document.querySelector('#composer-changes-action [data-changes-settings-toggle]').getBoundingClientRect();
+		 const popup=panel.getBoundingClientRect();
+		 return String(panel.matches(':popover-open')&&popup.bottom<=trigger.top&&Math.abs(popup[edge]-trigger[edge])<1);
+		};'ok'`)
+		b.waitFor("composer popup opens up and right", `popupAligned('left')`, "true")
+		b.evaluate(`document.querySelector('#composer-changes-action').closest('form').style.left='calc(100% - 650px)';window.dispatchEvent(new Event('resize'));'ok'`)
+		b.waitFor("composer popup falls back to up and left near right edge", `popupAligned('right')`, "true")
 		// The lower fields have less than 140px below them. They must still open down.
 		checkDropdown := func(field string) {
 			b.click("#composer-changes-" + field)
