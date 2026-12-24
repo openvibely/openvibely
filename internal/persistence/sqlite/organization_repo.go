@@ -34,28 +34,36 @@ func activeOrg(ctx context.Context) string {
 	return models.DefaultOrgID
 }
 
-func checkOrgReader(ctx context.Context, db sqlExecutor, admin bool) error {
-	p, ok := models.PrincipalFromContext(ctx)
-	// Internal callers and the public bootstrap invitation page have no principal.
-	if !ok {
-		return nil
-	}
-	role, err := memberRole(ctx, db, p.UserID)
+// Keep authorization and the subsequent read on the same SQLite snapshot.
+// The caller releases the snapshot with Rollback.
+func (r *OrganizationRepo) beginOrgRead(ctx context.Context, admin bool) (*sql.Tx, error) {
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if admin && role != "owner" && role != "admin" {
-		return persistence.ErrOrgDenied
+	// Internal callers and the public bootstrap invitation page have no principal.
+	if p, ok := models.PrincipalFromContext(ctx); ok {
+		if admin {
+			_, err = orgAdminRole(ctx, tx, p.UserID)
+		} else {
+			_, err = memberRole(ctx, tx, p.UserID)
+		}
+		if err != nil {
+			tx.Rollback()
+			return nil, err
+		}
 	}
-	return nil
+	return tx, nil
 }
 
 func (r *OrganizationRepo) Organization(ctx context.Context) (*models.Organization, error) {
-	if err := checkOrgReader(ctx, r.db, false); err != nil {
+	tx, err := r.beginOrgRead(ctx, false)
+	if err != nil {
 		return nil, err
 	}
+	defer tx.Rollback()
 	o := &models.Organization{}
-	err := r.db.QueryRowContext(ctx, `SELECT id,name FROM organizations WHERE id=?`, activeOrg(ctx)).Scan(&o.ID, &o.Name)
+	err = tx.QueryRowContext(ctx, `SELECT id,name FROM organizations WHERE id=?`, activeOrg(ctx)).Scan(&o.ID, &o.Name)
 	return o, err
 }
 
@@ -84,10 +92,12 @@ func (r *OrganizationRepo) UserByUsername(ctx context.Context, name string) (*mo
 	return u, err
 }
 func (r *OrganizationRepo) Members(ctx context.Context) ([]models.OrgUser, error) {
-	if err := checkOrgReader(ctx, r.db, false); err != nil {
+	tx, err := r.beginOrgRead(ctx, false)
+	if err != nil {
 		return nil, err
 	}
-	rows, err := r.db.QueryContext(ctx, orgUserSelect+`WHERE m.org_id=? ORDER BY u.username`, activeOrg(ctx))
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, orgUserSelect+`WHERE m.org_id=? ORDER BY u.username`, activeOrg(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -221,10 +231,12 @@ func (r *OrganizationRepo) CreateInvitation(ctx context.Context, actor, id, hash
 	})
 }
 func (r *OrganizationRepo) Invitations(ctx context.Context) ([]models.OrgInvitation, error) {
-	if err := checkOrgReader(ctx, r.db, true); err != nil {
+	tx, err := r.beginOrgRead(ctx, true)
+	if err != nil {
 		return nil, err
 	}
-	rows, err := r.db.QueryContext(ctx, `SELECT id,role,expires_at,created_by,used,revoked FROM org_invitations WHERE org_id=? ORDER BY expires_at DESC LIMIT 200`, activeOrg(ctx))
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, `SELECT id,role,expires_at,created_by,used,revoked FROM org_invitations WHERE org_id=? ORDER BY expires_at DESC LIMIT 200`, activeOrg(ctx))
 	if err != nil {
 		return nil, err
 	}
