@@ -226,7 +226,7 @@ func (r *ExecutionRepo) GetByIDForProject(ctx context.Context, id, projectID str
 
 func (r *ExecutionRepo) GetLatestCompletedByTask(ctx context.Context, taskID string) (*models.Execution, error) {
 	e, err := scanExecutionRow(r.db.QueryRowContext(ctx,
-		`SELECT `+executionSelectColumns+` FROM executions WHERE task_id = ? AND status = ? ORDER BY completed_at DESC, started_at DESC LIMIT 1`,
+		`SELECT `+executionSelectColumns+` FROM executions WHERE task_id = ? AND status = ? ORDER BY completed_at DESC, started_at DESC, rowid DESC LIMIT 1`,
 		taskID, models.ExecCompleted))
 	if err == sql.ErrNoRows {
 		return nil, nil
