@@ -17,13 +17,13 @@ func TestAgentCardModelBadge(t *testing.T) {
 		{Name: "Default", Model: "inherit"},
 		{Name: "Unset"},
 	}
-	options := []models.AgentModelOption{{Value: id, Label: "Review model (example)"}}
+	options := []models.AgentModelOption{{Value: id, Label: "Review model (example)", BadgeLabel: "Example Pro"}}
 	var page strings.Builder
 	if err := AgentsContent(agents, options).Render(context.Background(), &page); err != nil {
 		t.Fatal(err)
 	}
 	html := page.String()
-	for _, want := range []string{`data-agent-model="` + id + `"`, ">model: Review model (example)</span>", ">model: sonnet</span>", ">model: Unavailable</span>"} {
+	for _, want := range []string{`data-agent-model="` + id + `"`, ">model: Example Pro</span>", ">Review model (example)</option>", ">model: sonnet</span>", ">model: Unavailable</span>"} {
 		if !strings.Contains(html, want) {
 			t.Errorf("missing %q", want)
 		}

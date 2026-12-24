@@ -72,8 +72,8 @@ func agentPermissionDefaultsJSON(perms models.AgentPermissionDefaults) string {
 
 func agentModelLabel(model string, options []models.AgentModelOption) string {
 	for _, option := range options {
-		if option.Value == model && option.Label != "" && option.Label != model {
-			return option.Label
+		if option.Value == model && option.BadgeLabel != "" && option.BadgeLabel != model {
+			return option.BadgeLabel
 		}
 	}
 	// Older agents store provider model slugs directly. Only mask unresolved configuration IDs.
