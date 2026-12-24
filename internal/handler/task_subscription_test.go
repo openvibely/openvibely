@@ -252,20 +252,23 @@ func TestTaskSubscriptionToastsInChrome(t *testing.T) {
 	h.alertSvc = service.NewAlertService(stores.Alerts, h.broadcaster)
 	user := models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}
 	ctx := models.WithPrincipal(t.Context(), user)
-	makeTask := func(title string) *models.Task {
-		task := &models.Task{ProjectID: "default", Title: title, Prompt: "test", Category: models.CategoryActive, Status: models.StatusPending}
+	makeTask := func(title string, category models.TaskCategory) *models.Task {
+		task := &models.Task{ProjectID: "default", Title: title, Prompt: "test", Category: category, Status: models.StatusPending}
 		require.NoError(t, stores.Tasks.Create(ctx, task))
 		return task
 	}
-	muted, followed := makeTask("Muted"), makeTask("Following")
+	muted, followed := makeTask("Muted", models.CategoryActive), makeTask("Following", models.CategoryActive)
+	page := makeTask("Page chat: Test [plugin:example]", models.CategoryPageChat)
+	chat := makeTask("Project Chat", models.CategoryChat)
 	require.NoError(t, stores.Alerts.SetTaskSubscribed(ctx, muted.ID, false))
 	runner := `<script>window.addEventListener('load',async()=>{
  const wait=async f=>{for(let i=0;i<250;i++){if(f())return;await new Promise(r=>setTimeout(r,25))}throw Error('timeout')};
  let result='pass';try{
  await wait(()=>window._sidebarSSE && document.querySelector('#alert-badge .badge'));
- const [muted,followed]=await (await fetch('/test-status',{method:'POST'})).json();
+ const [muted,followed,page,chat]=await (await fetch('/test-status',{method:'POST'})).json();
  const popup=id=>document.querySelector('.toast-notification[data-task-id="'+id+'"]');
- await wait(()=>popup(followed));
+ await wait(()=>popup(followed) && popup(page));
+ if(popup(chat))throw Error('project chat showed a toast');
  if(popup(muted))throw Error('unfollowed task showed a toast');
  }catch(e){result=String(e)}
  await fetch('/browser-result',{method:'POST',body:result});
@@ -273,10 +276,10 @@ func TestTaskSubscriptionToastsInChrome(t *testing.T) {
 	createAlert(t, h, "default", "Ready")
 	runLiveBoardBrowser(t, chrome, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/test-status" {
-			for _, task := range []*models.Task{muted, followed} {
-				h.broadcaster.Publish(events.TaskEvent{Type: events.TaskStatusChanged, ProjectID: task.ProjectID, TaskID: task.ID, TaskName: task.Title, Status: "completed"})
+			for _, task := range []*models.Task{muted, chat, page, followed} {
+				h.broadcaster.Publish(events.TaskEvent{Type: events.TaskStatusChanged, ProjectID: task.ProjectID, TaskID: task.ID, TaskName: task.Title, Category: string(task.Category), Status: "completed"})
 			}
-			io.WriteString(w, `["`+muted.ID+`","`+followed.ID+`"]`)
+			io.WriteString(w, `["`+muted.ID+`","`+followed.ID+`","`+page.ID+`","`+chat.ID+`"]`)
 			return
 		}
 		app.ServeHTTP(w, r.WithContext(models.WithPrincipal(r.Context(), user)))
