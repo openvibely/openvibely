@@ -415,6 +415,7 @@
         if (!response.ok || result.saved !== true) {
           let message = 'Could not save. Please retry.';
           message = result.message || result.error || message;
+          if (result.code === 'model_worker_limit') window.showToast?.(message, 'error');
           throw Error(message);
         }
         form._providerSaved = true;

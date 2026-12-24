@@ -93,7 +93,7 @@ templ projectRepoPathHealth(health models.ProjectRepoPathHealth, remote bool) {
 	}
 }
 
-templ EditProjectDialog(project *models.Project, agents []models.LLMConfig, localRepoPathEnabled bool, globalMaxWorkers int, repoPathHealth models.ProjectRepoPathHealth, computerEnabled ...bool) {
+templ EditProjectDialog(project *models.Project, agents []models.LLMConfig, localRepoPathEnabled bool, globalMaxWorkers int, repoPathHealth models.ProjectRepoPathHealth, canManageInfrastructure, computerEnabled bool) {
 	<dialog id="edit_project_modal" class="modal" data-local-repo-path-enabled={ fmt.Sprintf("%t", localRepoPathEnabled) }>
 			<div class="modal-box">
 				@ModalCloseButton("edit_project_modal", "Close project settings")
@@ -197,8 +197,10 @@ templ EditProjectDialog(project *models.Project, agents []models.LLMConfig, loca
 							<label class="label"><span class="label-text-alt opacity-60">The repository is cloned into managed storage.</span></label>
 					</div>
 				}
-				@ProjectDefaultsFields("edit-project", project, agents, globalMaxWorkers)
-				@ProjectComputerFormOption(len(computerEnabled)>0 && computerEnabled[0])
+				@ProjectDefaultsFields("edit-project", project, agents, globalMaxWorkers, canManageInfrastructure)
+				if canManageInfrastructure {
+					@ProjectComputerFormOption(computerEnabled)
+				}
 </section>
 				@ProjectKnowledgePanel("edit-project", project.ManagedPermissions())
 </div>
@@ -403,13 +405,30 @@ templ EditProjectDialog(project *models.Project, agents []models.LLMConfig, loca
 				updateRepoSourceFields();
 			}
             // Both visible Save buttons submit the entire dialog, not just their tab.
-            var savedSettings = new URLSearchParams(new FormData(editForm)).toString();
+            // Project settings can commit even when the computer toggle fails.
+            function projectSnapshot(fields) {
+                var project = new URLSearchParams(fields);
+                project.delete('computer_enabled');
+                return project.toString();
+            }
+            var savedSettings = projectSnapshot(new FormData(editForm));
+            var savedComputer = !!editForm.elements.computer_enabled?.checked;
             var modalSaving = false;
             var settingsNeedRefresh = false;
             m.saveProjectSettings = async function() {
                 if (modalSaving) return;
                 var settings = new URLSearchParams(new FormData(editForm));
-                var settingsChanged = settings.toString() !== savedSettings;
+                var currentSettings = projectSnapshot(settings);
+                var currentComputer = settings.has('computer_enabled');
+                var settingsChanged = currentSettings !== savedSettings || currentComputer !== savedComputer;
+                var previous = new URLSearchParams(savedSettings);
+                if (settings.get('max_workers') === previous.get('max_workers')) {
+                    settings.delete('max_workers');
+                }
+                if (currentComputer === savedComputer) {
+                    settings.delete('computer_setting_present');
+                    settings.delete('computer_enabled');
+                }
                 if (settingsChanged && !editForm.checkValidity()) {
                     window.selectProjectSettingsTab(m.querySelector('[data-project-tab="general"]'));
                     editForm.reportValidity();
@@ -438,10 +457,14 @@ templ EditProjectDialog(project *models.Project, agents []models.LLMConfig, loca
                 try {
                     if (settingsChanged) {
                         var response = await fetch(editForm.getAttribute('hx-put'), {method:'PUT',headers:{'HX-Request':'true'},body:settings});
-                        if (!await accepted(response, true)) return;
-                        savedSettings = settings.toString();
+                        var success = await accepted(response, true);
+                        if (success || response.headers.get('X-Project-Settings-Saved') === 'true') {
+                            savedSettings = currentSettings;
+                            settingsNeedRefresh = true;
+                        }
+                        if (!success) return;
+                        savedComputer = currentComputer;
                         savedGeneralThisTime = true;
-                        settingsNeedRefresh = true;
                     }
                     if (sharingChanged) {
                         var response = await fetch(sharing.getAttribute('hx-post'), {method:'POST',headers:{'HX-Request':'true'},body:sharingBody});
@@ -546,8 +569,10 @@ templ NewProjectDialog(agents []models.LLMConfig, localRepoPathEnabled bool, glo
 							<input type="url" id="new-project-repo-url" name="repo_url" class="input input-bordered" placeholder="https://github.com/owner/repo" required/>
 							<label class="label"><span class="label-text-alt opacity-60">The repository is cloned into managed storage using configured GitHub auth or your local git credentials.</span></label>
 						</div>				}
-				@ProjectDefaultsFields("new-project", &models.Project{}, agents, globalMaxWorkers)
-				@ProjectComputerFormOption(false)
+				@ProjectDefaultsFields("new-project", &models.Project{}, agents, globalMaxWorkers, models.ServerAdminFromContext(ctx))
+				if models.ServerAdminFromContext(ctx) {
+					@ProjectComputerFormOption(false)
+				}
 </section>
 				@ProjectKnowledgePanel("new-project", models.NewProjectPermissions())
 </div>
@@ -859,7 +884,7 @@ templ projectPermissionHelp(label, help string) {
  </button>
  }
 
-templ ProjectDefaultsFields(prefix string, project *models.Project, agents []models.LLMConfig, globalMaxWorkers int) {
+templ ProjectDefaultsFields(prefix string, project *models.Project, agents []models.LLMConfig, globalMaxWorkers int, canManageInfrastructure bool) {
   <div class="project-defaults-fields">
    <div class="form-control">
     <div class="label">
@@ -878,6 +903,7 @@ templ ProjectDefaultsFields(prefix string, project *models.Project, agents []mod
      }
     </select>
    </div>
+   if canManageInfrastructure {
    <div class="form-control">
     <div class="label">
      <label for={ prefix + "-max-workers" } class="text-sm font-medium">Worker limit</label>
@@ -888,5 +914,6 @@ templ ProjectDefaultsFields(prefix string, project *models.Project, agents []mod
      <p class="text-xs text-warning mt-1">The current project limit exceeds the global limit of { fmt.Sprintf("%d", globalMaxWorkers) }. Lower it before saving.</p>
     }
    </div>
+   }
   </div>
 }

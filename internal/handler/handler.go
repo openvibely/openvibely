@@ -679,6 +679,9 @@ func (h *Handler) SetRemote(hub *remote.Hub, executor *remote.Executor) {
 		hub.OnProjects = h.remoteSessions.projectsChanged
 		hub.OnProjectChanges = h.remoteSessions.projectDelta
 	}
+	if executor != nil {
+		executor.RequireServerAdmin = h.requireServerAdmin
+	}
 	h.remoteExecutor = executor
 }
 
@@ -1129,6 +1132,8 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.GET("/models/oauth/callback", h.OAuthCallback) // Legacy/fallback
 	e.GET("/models/:id/oauth/status", h.OAuthStatus)
 
+	e.GET("/settings/server", h.ServerAdministration)
+	e.POST("/settings/server", h.ServerAdministration)
 	e.GET("/settings/updates", h.UpdateSettings)
 	e.POST("/settings/updates", h.UpdateSettings)
 	e.GET("/settings/computer", h.ProjectComputerSettings)

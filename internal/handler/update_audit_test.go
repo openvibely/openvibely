@@ -17,6 +17,7 @@ func TestSystemUpdateAuditBlocksSideEffectsAndSurvivesCancellation(t *testing.T)
 	h := tc.handler
 	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
 	h.SetOrganizationService(service.NewOrganizationService(tc.stores.Organizations, "secret"))
+	require.NoError(t, h.organizationSvc.Bootstrap(t.Context(), "", "", false))
 	project := createProject(t, h, "update audit")
 	for _, operation := range []string{"apply", "cancel"} {
 		t.Run(operation, func(t *testing.T) {
@@ -56,6 +57,7 @@ func TestSystemUpdateIgnoresSelectedProject(t *testing.T) {
 	h := tc.handler
 	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
 	h.SetOrganizationService(service.NewOrganizationService(tc.stores.Organizations, "secret"))
+	require.NoError(t, h.organizationSvc.Bootstrap(t.Context(), "", "", false))
 	// No project exists, and the remote is not connected. Neither should be
 	// necessary to administer this instance.
 	for _, operation := range []string{"apply", "cancel"} {
