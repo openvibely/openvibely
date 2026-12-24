@@ -37,30 +37,29 @@ func TestMigration267PersonalReadBackfillAndRoundTrip(t *testing.T) {
 	require.NoError(t, rows.Err())
 }
 
-func TestMigration268FollowsExistingAccessibleCreatorsOnly(t *testing.T) {
+func TestMigration267FollowsExistingAccessibleCreatorsOnly(t *testing.T) {
 	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "creator.db"))
 	goose.SetBaseFS(migrations.FS)
 	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 267))
+	require.NoError(t, goose.UpTo(db, ".", 266))
 	_, err := db.Exec(`INSERT INTO users(id,username) VALUES('alice','alice'),('bob','bob');
  INSERT INTO org_memberships VALUES('default','alice','member'),('default','bob','member');
  INSERT INTO project_members VALUES('default','alice','editor');
- INSERT INTO tasks(id,project_id,title,author_user_id) VALUES('a','default','Existing','alice'),('b','default','No access','bob'),('c','default','Unknown','');
- INSERT INTO task_subscriptions VALUES('a','local-owner');`)
+ INSERT INTO tasks(id,project_id,title,author_user_id) VALUES('a','default','Existing','alice'),('b','default','No access','bob'),('c','default','Unknown','');`)
 	require.NoError(t, err)
-	require.NoError(t, goose.UpTo(db, ".", 268))
+	require.NoError(t, goose.UpTo(db, ".", 267))
 	var got string
 	require.NoError(t, db.QueryRow(`SELECT group_concat(pair) FROM (SELECT task_id||':'||user_id pair FROM task_subscriptions ORDER BY pair)`).Scan(&got))
-	require.Equal(t, "a:alice,a:local-owner", got)
-	require.NoError(t, goose.DownTo(db, ".", 267))
-	require.NoError(t, goose.UpTo(db, ".", 268))
+	require.Equal(t, "a:alice", got)
+	require.NoError(t, goose.DownTo(db, ".", 266))
+	require.NoError(t, goose.UpTo(db, ".", 267))
 }
 
-func TestMigration269SkipEmptyTaskNotifications(t *testing.T) {
+func TestMigration267SkipEmptyTaskNotifications(t *testing.T) {
 	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "empty-audience.db"))
 	goose.SetBaseFS(migrations.FS)
 	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 268))
+	require.NoError(t, goose.UpTo(db, ".", 266))
 	_, err := db.Exec(`INSERT INTO tasks(id,project_id,title) VALUES('unfollowed','default','No followers')`)
 	require.NoError(t, err)
 	check := func(want int64) {
@@ -72,8 +71,8 @@ func TestMigration269SkipEmptyTaskNotifications(t *testing.T) {
 		require.Equal(t, want, rows)
 	}
 	check(1)
-	require.NoError(t, goose.UpTo(db, ".", 269))
+	require.NoError(t, goose.UpTo(db, ".", 267))
 	check(0)
-	require.NoError(t, goose.DownTo(db, ".", 268))
+	require.NoError(t, goose.DownTo(db, ".", 266))
 	check(1)
 }
