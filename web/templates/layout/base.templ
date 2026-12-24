@@ -704,7 +704,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 			<style>
                 [data-task-mention], .ov-preview-mention { display:inline-block; max-width:100%; vertical-align:middle; overflow-wrap:anywhere; color:oklch(var(--p)); background:oklch(var(--p)/.12); border-radius:5px; padding:2px 4px; font-weight:500; cursor:pointer; line-height:1.35; }
                 textarea[data-mention-source] { display:none !important; }
-                .ov-mention-editor { white-space:pre-wrap; overflow-wrap:anywhere; overflow-y:auto; min-height:4.265625rem; max-height:min(11.375rem,35vh); outline:none; }
+                .ov-mention-editor { white-space:break-spaces; cursor:text; caret-color:currentColor; overflow-wrap:anywhere; overflow-y:auto; min-height:4.265625rem; max-height:min(11.375rem,35vh); outline:none; }
                 /* OV uses opposite logo fills on light and dark surfaces. */
                 .ov-provider-icon-light { display: none; }
                 .ov-provider-icon-dark { display: inline; }
@@ -3929,7 +3929,8 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-thread-width="focused"] .chat-bubble-user-msg { align-self: flex-end; max-width: 75%; width: fit-content; padding: 10px 16px !important; border-radius: 18px !important; border: 0 !important; }
 				html[data-thread-width="focused"] .chat-bubble-user-msg::before,
 				html[data-thread-width="focused"] .chat-bubble-user-msg::after { display: none !important; }
-				html[data-thread-width="focused"] :is(.chat-bubble-user-msg, .chat-bubble-assistant-msg) > .text-xs.font-semibold:first-child { display: none; }
+				html[data-thread-width="focused"] :is(.chat-bubble-user-msg, .chat-bubble-assistant-msg) > .text-xs.font-semibold:first-child:not(.chat-message-author) { display: none; }
+				.chat-message-author { overflow-wrap: anywhere; opacity: .75; }
 				html[data-thread-width="focused"] .chat-input-container { border-radius: 22px !important; box-shadow: none !important; }
 				html:is([data-shell-frame], [data-theme-surfaces]) :is(.chat-bubble-user-msg, .chat-bubble-assistant-msg) pre { background-color: var(--shell-code) !important; border-color: transparent !important; }
 				html[data-shell-frame] #main-content .chat-input-shadow-gutter { padding-bottom: 14px; }
@@ -4217,6 +4218,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                         } else {
                             dropdown.setAttribute('data-menu-open', 'true');
                             dropdown.classList.add('dropdown-open');
+                            dropdown.querySelector(':scope > .dropdown-content[popover=manual]')?.showPopover?.();
                             if (dropdown.hasAttribute('data-chat-actions-dropdown')) dropdown.setAttribute('data-chat-actions-open', 'true');
                             requestAnimationFrame(() => positionDropdownForViewport(button));
                         }
@@ -4226,6 +4228,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                         closeMenuSubmenus(dropdown, null);
                         dropdown.removeAttribute('data-menu-open');
                         dropdown.removeAttribute('data-chat-actions-open');
+                        dropdown.querySelector(':scope > .dropdown-content[popover=manual]')?.hidePopover?.();
                         dropdown.classList.remove('dropdown-open');
                         dropdown.setAttribute('data-menu-dismissed', '');
                         if (dropdown.contains(document.activeElement)) document.activeElement.blur();
@@ -4241,7 +4244,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
             function dropdownTrigger(target) {
                 const dropdown = target?.closest?.('.dropdown');
                 const trigger = dropdown?.querySelector(':scope > label, :scope > button, :scope > [role="button"]');
-                return trigger?.contains(target) && dropdown.querySelector(':scope > .dropdown-content:not([popover])') ? trigger : null;
+                return trigger?.contains(target) && dropdown.querySelector(':scope > .dropdown-content:not([popover]), :scope > .dropdown-content[popover=manual]') ? trigger : null;
             }
             // Remote text keeps its server's bare IDs; tag a clicked link with the
             // server of the remote item or page it appears in.

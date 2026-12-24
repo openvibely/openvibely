@@ -8,6 +8,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	templateui "github.com/openvibely/openvibely/web/templates"
 	"github.com/openvibely/openvibely/web/templates/components"
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
@@ -142,7 +143,7 @@ templ ChatTranscript(chatHistory []models.Execution, chatAttachments map[string]
 
 // ChatContent renders just the chat content (for HTMX)
 templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, currentProjectID string, chatAttachments map[string][]models.ChatAttachment, pendingInputs []models.ThreadInput, inputRequests []*events.ChatInputRequestEvent, latestPlanComplete bool, hasEarlier bool, windowLimit int, defaultAgentID ...string) {
-	<div id="chat-page-root" class="h-full flex flex-col min-w-0 max-w-full" data-project-id={ currentProjectID } data-chat-revision={ components.ChatTranscriptRevision(chatHistory, nil, currentProjectID) }>
+	<div id="chat-page-root" class="h-full flex flex-col min-w-0 max-w-full" data-project-id={ currentProjectID } data-chat-revision={ components.ChatTranscriptRevision(chatHistory, nil, currentProjectID) } data-message-authors={ fmt.Sprint(templateui.MessageAuthorsEnabled(ctx)) }>
 		@layout.PageTitle("Chat")
 		<div data-page-header class="mb-4 flex items-center justify-between">
 			<div>
@@ -732,13 +733,15 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 				});
 
 				// Helper: create a user message bubble
-				function createUserBubble(message, source) {
+				function createUserBubble(message, source, author) {
 					var bubble = document.createElement('div');
 					bubble.className = 'chat-bubble-user-msg rounded-xl p-4';
 					var roleDiv = document.createElement('div');
-					roleDiv.className = 'text-xs font-semibold opacity-50 mb-2';
-					roleDiv.textContent = 'User';
-					if (source && source !== 'web') {
+					roleDiv.className = 'text-xs font-semibold mb-2 ' + (author ? 'chat-message-author' : 'opacity-50');
+					if (document.getElementById('chat-page-root')?.dataset.messageAuthors === 'true') {
+						roleDiv.textContent = author || 'User';
+					}
+					if (source && source !== 'web' && (!author || source === 'api')) {
 						var badge = document.createElement('span');
 						badge.className = 'badge badge-xs badge-ghost ml-2';
 						badge.textContent = source;
@@ -752,7 +755,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 					textDiv.textContent = message;
                     window.ovTaskMentions?.render(textDiv);
 					innerDiv.appendChild(textDiv);
-					bubble.appendChild(roleDiv);
+					if (roleDiv.hasChildNodes()) bubble.appendChild(roleDiv);
 					bubble.appendChild(innerDiv);
 					return bubble;
 				}
@@ -1578,7 +1581,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 									pair.setAttribute('data-execution-pair', 'true');
 									pair.setAttribute('data-exec-id', data.exec_id);
 									pair.setAttribute('data-exec-status', 'running');
-									pair.appendChild(createUserBubble(data.message, data.source));
+									pair.appendChild(createUserBubble(data.message, data.source, data.author_name?.trim()));
 									pair.appendChild(createStreamingBubble(data.exec_id));
 									chatMessages.appendChild(pair);
 									if (!window.openVibelyLive?.chatSnapshots) window.refreshChatComposerAction?.();

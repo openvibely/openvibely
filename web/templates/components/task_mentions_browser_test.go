@@ -19,7 +19,7 @@ func TestBrowserFunctional_TaskMentions(t *testing.T) {
 	chrome := testChromePath(t)
 	var page bytes.Buffer
 	ctx := context.Background()
-	page.WriteString(`<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/static/app.css"><link rel="stylesheet" href="/static/app-utilities.css"><style>textarea[data-mention-source]{display:none!important}.ov-mention-editor{white-space:pre-wrap}form{width:500px;margin-top:220px}</style><script src="/static/vendor/htmx.min.js"></script><script src="/static/task-mentions.js"></script></head><body data-test-result="pending"><script>
+	page.WriteString(`<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/static/app.css"><link rel="stylesheet" href="/static/app-utilities.css"><style>textarea[data-mention-source]{display:none!important}.ov-mention-editor{white-space:break-spaces;cursor:text}form{width:500px;margin-top:220px}</style><script src="/static/vendor/htmx.min.js"></script><script src="/static/task-mentions.js"></script></head><body data-test-result="pending"><script>
 window.webkitSpeechRecognition = undefined;
 window.SpeechRecognition = class {
  start() { window.testSpeech = this; }
@@ -47,6 +47,47 @@ window.SpeechRecognition = class {
    const search=$('#task-mention-search');set(search,'Tab');key(search,'Enter');
    await wait(()=>!dialog.open);check(input.value==='[Tab expansion](ov://task/t2) ','stale search result '+input.value);
  }
+ const pastedTitle=$('#task-mention-search');
+ set(input,'Review\n@');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
+ window.dispatchEvent(new Event('openvibely-project-catalog-updated'));
+ check(dialog.open && document.activeElement===pastedTitle,'catalog refresh dismissed picker');
+ pastedTitle.value='Tab expansion';
+ pastedTitle.dispatchEvent(new InputEvent('input',{inputType:'insertFromPaste',bubbles:true}));
+ await wait(()=>!dialog.open);
+ const line='Review\n[Tab expansion](ov://task/t2)';
+ check(input.value===line+' ','exact pasted title lost to partial match '+input.value);
+ for(const tail of [' ', '', '\nnext']) {
+   set(input,line+tail);window.ovTaskMentions.focus(input,0);
+   const editor=input.mentionEditor,rect=editor.querySelector('[data-task-mention]').getBoundingClientRect();
+   editor.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1,clientX:rect.right+20,clientY:rect.top+rect.height/2}));
+   document.execCommand('insertText',false,'!');
+   check(input.value===line+(tail===' '?' !':'!'+tail),'click after badge '+JSON.stringify(input.value));
+ }
+ const lines='[One](ov://task/t1)\n[Tab expansion](ov://task/t2) ';
+ for(const mode of ['text','boundary','wrong line','unsupported']) {
+   set(input,lines);window.ovTaskMentions.focus(input,0);
+   const editor=input.mentionEditor,[one,two]=editor.querySelectorAll('[data-task-mention]');
+   const rect=two.getBoundingClientRect();
+   let measuredFirst=false;
+   one.getBoundingClientRect=()=>{measuredFirst=true;return Element.prototype.getBoundingClientRect.call(one)};
+   document.caretPositionFromPoint=mode==='unsupported'?undefined:()=>mode==='boundary'
+     ? {offsetNode:editor,offset:Array.from(editor.childNodes).indexOf(two)+1}
+     : {offsetNode:(mode==='text'?two:one).nextSibling,offset:0};
+   try {
+     editor.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1,clientX:rect.right+20,clientY:rect.top+rect.height/2}));
+   } finally { delete document.caretPositionFromPoint; }
+   if(mode==='text'||mode==='boundary')check(!measuredFirst,'scanned unrelated tag '+mode);
+   document.execCommand('insertText',false,'!');
+   check(input.value===lines+'!','multiple tags '+mode+' '+JSON.stringify(input.value));
+ }
+ set(input,'@');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
+ pastedTitle.value='Duplicate';
+ pastedTitle.dispatchEvent(new InputEvent('input',{inputType:'insertFromPaste',bubbles:true}));
+ await wait(()=>dialog.querySelectorAll('.truncate').length===2 && dialog.querySelector('.truncate').textContent==='Duplicate');
+ check(dialog.open && input.value==='@','ambiguous title inserted');
+ dialog.querySelector('[data-searchable-selector-id="t2"]').click();
+ check(input.value==='[Duplicate](ov://task/t2) ','could not choose duplicate');
+ set(input,'');
  const draft=$('#new-input'), destination=$('#new-task-project');
  set(draft,'@');check(!dialog.open,'unscoped new task picker');
  destination.value='p';
@@ -257,6 +298,10 @@ window.SpeechRecognition = class {
 			items := []models.BreadcrumbSelectorItem{{ID: "t1", Name: "One"}, {ID: "t2", Name: "Tab expansion"}}
 			if r.FormValue("search") == "Tab" {
 				items = items[1:]
+			} else if r.FormValue("search") == "Tab expansion" {
+				items[0].Name = "Debug JSON error in Tab expansion"
+			} else if r.FormValue("search") == "Duplicate" {
+				items[0].Name, items[1].Name = "Duplicate", "Duplicate"
 			} else {
 				for i := 3; i <= 20; i++ {
 					items = append(items, models.BreadcrumbSelectorItem{ID: fmt.Sprintf("t%d", i), Name: fmt.Sprintf("Task %d", i)})
