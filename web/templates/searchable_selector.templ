@@ -161,7 +161,9 @@ templ searchableSelectorScript() {
 				var left = Math.max(margin, Math.min(anchorLeft, window.innerWidth - width - margin));
 				var belowTop = trigger.bottom + gap, below = window.innerHeight - belowTop - margin, above = trigger.top - gap - margin;
 				var top = belowTop, available = below;
-				var openAbove = !!root.mentionAnchor || below < Math.min(height, 160) && above > below;
+				var floating = root.mentionAnchor?.classList.contains('ov-mini');
+                var openAbove = floating ? above >= below : !!root.mentionAnchor || below < Math.min(height, 160) && above > below;
+                if (floating) available = Math.min(below, 304);
 				if (openAbove) {
 					available = root.mentionAnchor ? Math.min(above, 304) : above; // Search, group labels and about six tasks.
 					top = Math.max(margin, trigger.top - gap - Math.min(height, available));

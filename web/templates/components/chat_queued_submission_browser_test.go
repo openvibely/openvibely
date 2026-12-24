@@ -478,9 +478,8 @@ window.addEventListener('load', async () => {
     await window.editPendingThreadInput(document.querySelector('#thread-input-late [aria-label="Edit message"]'));
     const dialog = document.getElementById('pending-input-editor');
     const draft = 'revised [Remote](ov://task/r-1234567890abcdef-peer/t3)';
-    const textarea = dialog.querySelector('textarea');
+    const textarea = dialog.querySelector('ov-editor');
     textarea.value = draft;
-    window.ovTaskMentions.sync(textarea);
     window.openVibelySharedProjects = {local:['local']};
     await dialog.querySelector('form').onsubmit({preventDefault(){}});
     if (!dialog.open || saved !== 'original' || textarea.value !== draft) throw Error('Disconnected edit lost the draft or submitted it');

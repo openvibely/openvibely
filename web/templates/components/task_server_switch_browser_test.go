@@ -48,7 +48,7 @@ window.fetch=async(url,options)=>{
 				fmt.Fprintf(w, `<script>
 setTimeout(async()=>{try{
  const wait=async(fn)=>{for(let i=0;i<150;i++){if(fn())return;await new Promise(r=>setTimeout(r,20));}throw Error('timeout')};
- const root=document.querySelector('[data-task-server-switch]'),form=root.closest('form'),input=form.querySelector('textarea'),button=form.querySelector('[data-composer-server]');
+ const root=document.querySelector('[data-task-server-switch]'),form=root.closest('form'),input=form.querySelector('ov-editor'),button=form.querySelector('[data-composer-server]');
  await wait(()=>root.dataset.loaded==='true');await document.querySelector('.chat-model-select')._ovModelState.ready;
  if(document.querySelector('dialog, [data-copy-open], [data-move-open]'))throw Error('extra controls');
  input.value='Keep my prompt';input.dispatchEvent(new Event('input',{bubbles:true}));
@@ -267,7 +267,7 @@ func TestBrowserFunctional_TaskServerMoveOtherWindow(t *testing.T) {
 				fmt.Fprint(w, `<!doctype html><body data-test-result="pending"><script src="/task-checklist.js"></script><script>window.fetch=async()=>new Response('<select data-project-catalog-servers></select>');</script><div id="messages"></div>`+content.String())
 				fmt.Fprintf(w, `<script>
 (async()=>{try{
- const root=document.querySelector('[data-task-server-switch]'),input=root.closest('form').querySelector('textarea');
+ const root=document.querySelector('[data-task-server-switch]'),input=root.closest('form').querySelector('ov-editor');
  input.value='unsent draft';let navigations=0;
  const clipboard=new DataTransfer();clipboard.setData('text/plain','x'.repeat(6000));
  input.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:clipboard}));
@@ -450,7 +450,7 @@ window.addEventListener('load',async()=>{try{
   const root=document.querySelector('[data-task-server-switch]');
   if(root?.dataset.taskId==='%s'){
    if(!editedWhileLoading||window._taskThreadDrafts['task-thread-draft-%s']!=='typed draft plus edits during loading')throw Error('latest typed draft not copied');
-   if(root.closest('form').querySelector('textarea').value!=='typed draft plus edits during loading')throw Error('latest typed draft not visible');
+   if(root.closest('form').querySelector('ov-editor').value!=='typed draft plus edits during loading')throw Error('latest typed draft not visible');
    const cards=root.closest('form').querySelector('[data-pasted-text-cards]');
    if(cards.hidden||cards.children.length!==2)throw Error('latest pasted cards not restored in destination composer');
    const pastes=window._ovPasteDrafts['openvibely-task-thread-attachments-%s-pasted-text'];

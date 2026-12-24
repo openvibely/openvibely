@@ -1032,7 +1032,7 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 82, "</div><div class=\"form-control mb-4\"><label class=\"label\"><span class=\"label-text\">Prompt</span></label> <textarea name=\"prompt\" data-mention-project=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 82, "</div><div class=\"form-control mb-4\"><label class=\"label\"><span class=\"label-text\">Prompt</span></label> <ov-editor name=\"prompt\" data-mention-project=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1045,7 +1045,7 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 83, "\" class=\"textarea textarea-bordered font-mono\" rows=\"8\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 83, "\" class=\"textarea textarea-bordered font-mono\" aria-label=\"Prompt\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1058,7 +1058,7 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 84, "</textarea></div><div class=\"form-control mb-4\"><label class=\"label\"><span class=\"label-text\">Goal</span></label> <input type=\"hidden\" name=\"goal_present\" value=\"1\"> <textarea name=\"goal\" class=\"textarea textarea-bordered textarea-sm w-full\" rows=\"3\" placeholder=\"Add goal\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 84, "</ov-editor></div><div class=\"form-control mb-4\"><label class=\"label\"><span class=\"label-text\">Goal</span></label> <input type=\"hidden\" name=\"goal_present\" value=\"1\"> <textarea name=\"goal\" class=\"textarea textarea-bordered textarea-sm w-full\" rows=\"3\" placeholder=\"Add goal\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

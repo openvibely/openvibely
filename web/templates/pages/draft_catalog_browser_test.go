@@ -129,11 +129,11 @@ func TestBrowserFunctional_DraftCatalogReconnect(t *testing.T) {
 					b.waitFor("Agent selected", `document.querySelector('[data-draft-property="agent_definition_id"]').value`, "chosen-agent")
 				}
 				if scenario.dirty {
-					b.evaluate(`document.querySelector('textarea[name="message"]').value='keep this draft';'typed'`)
+					b.evaluate(`document.querySelector('[name="message"]').value='keep this draft';'typed'`)
 				}
 				if scenario.pasted {
-					b.evaluate(`var dt=new DataTransfer();dt.setData('text/plain','keep this pasted draft '.repeat(300));document.querySelector('textarea[name="message"]').dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}));'pasted'`)
-					b.waitFor("pasted card created with empty message", `String(document.querySelector('[data-pasted-text-cards]').children.length === 1 && document.querySelector('textarea[name="message"]').value === '')`, "true")
+					b.evaluate(`var dt=new DataTransfer();dt.setData('text/plain','keep this pasted draft '.repeat(300));document.querySelector('[name="message"]').dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}));'pasted'`)
+					b.waitFor("pasted card created with empty message", `String(document.querySelector('[data-pasted-text-cards]').children.length === 1 && document.querySelector('[name="message"]').value === '')`, "true")
 				}
 				attachmentCase := chat && !scenario.remote && scenario.dirty
 				if attachmentCase {
@@ -161,12 +161,12 @@ func TestBrowserFunctional_DraftCatalogReconnect(t *testing.T) {
 				}
 				b.waitFor("destination preserved or defaulted", fmt.Sprintf(`String(document.getElementById(document.querySelector('[data-project-input]').dataset.projectInput).value===%q)`, expected), "true")
 				if scenario.dirty {
-					b.waitFor("text preserved", `document.querySelector('textarea[name="message"]').value`, "keep this draft")
+					b.waitFor("text preserved", `document.querySelector('[name="message"]').value`, "keep this draft")
 				}
 				if scenario.pasted {
 					b.waitFor("pasted card preserved", `String(document.querySelector('[data-pasted-text-cards]').children.length === 1)`, "true")
 					b.evaluate(`document.querySelector('[data-pasted-text-cards] .ov-paste-show').click();'expanded'`)
-					b.waitFor("pasted content preserved", `String(document.querySelector('textarea[name="message"]').value === 'keep this pasted draft '.repeat(300))`, "true")
+					b.waitFor("pasted content preserved", `String(document.querySelector('[name="message"]').value === 'keep this pasted draft '.repeat(300))`, "true")
 				}
 				if scenario.agent {
 					b.waitFor("Agent preserved", `document.querySelector('[data-draft-property="agent_definition_id"]').value`, "chosen-agent")
@@ -177,10 +177,10 @@ func TestBrowserFunctional_DraftCatalogReconnect(t *testing.T) {
 					if chat {
 						b.waitFor("offline destination blocks sending", `String(document.querySelector('form[data-destination-offline="true"]')?.querySelector('[id$="-primary-action"] button[type="submit"]').disabled)`, "true")
 						b.waitFor("offline label", `String(document.querySelector('[data-project-input] .chat-custom-select-label').textContent.includes('Offline'))`, "true")
-						b.waitFor("offline draft preserved", `document.querySelector('textarea[name="message"]').value`, "keep this draft")
+						b.waitFor("offline draft preserved", `document.querySelector('[name="message"]').value`, "keep this draft")
 					} else {
 						b.waitFor("fallback to Local", `document.getElementById("new-task-project").value`, projects[0].ID)
-						b.waitFor("draft preserved", `document.querySelector('textarea[name="message"]').value`, "keep this draft")
+						b.waitFor("draft preserved", `document.querySelector('[name="message"]').value`, "keep this draft")
 					}
 
 					b.evaluate(`window.fetch=window.originalCatalogFetch;window.openVibelySharedProjects.__repo_1234567890abcdef=['local-one','r-1234567890abcdef-remote-one'];window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'reconnected'`)

@@ -208,7 +208,7 @@ window.addEventListener('DOMContentLoaded',function(){
      window.taskWorkspace.togglePanel();
      const panelOpen=round===0;
      assert(document.getElementById('task-details-panel').hidden!==panelOpen,'panel did not toggle during refresh');
-     const input=form.querySelector('textarea'); input.value='draft typed during refresh'; input.dispatchEvent(new Event('input',{bubbles:true}));
+     const input=form.querySelector('ov-editor'); input.value='draft typed during refresh'; input.dispatchEvent(new Event('input',{bubbles:true}));
      const messages=document.getElementById('task-thread-messages');
      let readingHistory=false;
      if(round===1 && messages.querySelectorAll('[data-virtual-chat-row]').length>100){

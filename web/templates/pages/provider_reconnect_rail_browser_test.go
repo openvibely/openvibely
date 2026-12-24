@@ -137,7 +137,7 @@ func TestBrowserFunctional_RailReconnectPreservesPage(t *testing.T) {
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL, "rail-inline-reconnect", func(b *composerFocusCDP) {
 		b.waitFor("accounts ready", `String(document.querySelectorAll('.rail-account').length===4)`, "true")
-		b.evaluate(`window.modelUpdates=0;document.addEventListener('openvibely:provider-models-updated',()=>window.modelUpdates++);window.beforePage=document.getElementById('main-content');window.beforeURL=location.href;window.draft=document.querySelector('#chat-form textarea');window.draft.value='Keep this draft';window.openCount=0;window.open=()=>{window.openCount++;return {opener:null,location:{href:''},close(){}}};'setup'`)
+		b.evaluate(`window.modelUpdates=0;document.addEventListener('openvibely:provider-models-updated',()=>window.modelUpdates++);window.beforePage=document.getElementById('main-content');window.beforeURL=location.href;window.draft=document.querySelector('#chat-form ov-editor');window.draft.value='Keep this draft';window.openCount=0;window.open=()=>{window.openCount++;return {opener:null,location:{href:''},close(){}}};'setup'`)
 		b.evaluate(`window.realFetch=window.fetch;window.allowConnect=false;window.fetch=(path,options)=>String(path).includes('/models/oauth/setup/status')&&!window.allowConnect?Promise.resolve({ok:true,json:async()=>({connected:false})}):window.realFetch(path,options);window.showToast=(message)=>window.lastError=message;'hold completion'`)
 		for _, p := range providers {
 			b.evaluate(`window.allowConnect=false;'hold sign-in'`)

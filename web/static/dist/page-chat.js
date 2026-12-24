@@ -17,7 +17,7 @@
    onClose:close,onLayout:()=>opener.setAttribute('aria-label',panel.hidden?'Open page chat':'Collapse page chat')});
   const refresh=()=>{const view=panel.querySelector('#task-thread-view');if(view && window.reconcileTaskThreadState) return window.reconcileTaskThreadState(view.dataset.taskId);};
   try{side.setOpen(localStorage.getItem('page-chat-open')==='true');}catch(_){}
-  on(opener,'click',()=>{setOpen(panel.hidden);if(!panel.hidden){window.dispatchEvent(new Event('resize'));refresh();panel.querySelector('textarea').focus();}});
+  on(opener,'click',()=>{setOpen(panel.hidden);if(!panel.hidden){window.dispatchEvent(new Event('resize'));refresh();panel.querySelector('ov-editor[name=message]').focus();}});
   on(panel.querySelector('[data-page-chat-close]'),'click',close);
   function destroy(){abort.abort();side.destroy();root._pageChatMounted=false;}
   on(document,'htmx:beforeCleanupElement',e=>{if(e.target===root || e.target.contains(root))destroy();});
