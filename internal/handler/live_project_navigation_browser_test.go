@@ -574,6 +574,7 @@ func TestLiveWebSocketBrowserChatMessageAuthor(t *testing.T) {
 		{true, "web", "alice"},
 		{false, "web", "alice"},
 		{true, "slack", "alice · Slack (Alice S)"},
+		{false, "slack", "alice · Slack (Alice S)"},
 	} {
 		enabled := test.enabled
 		t.Run(fmt.Sprintf("%s/auth=%t", test.source, enabled), func(t *testing.T) {
@@ -608,23 +609,28 @@ func TestLiveWebSocketBrowserChatMessageAuthor(t *testing.T) {
  let result='pass';
  try {
   await wait(()=>window._sidebarSSE?.taskQueue && window._chatLiveEventHandlers);
-  let received=false, bubble;
+  let received=false, bubble, id;
   window.addEventListener('sse-chat-live-event',({detail})=>{
    if(detail.type!=='chat_new_message' || detail.message!=='Teammate message') return;
    // Inspect the live insert before a history refresh can replace it.
-   bubble=document.getElementById('chat-execution-'+detail.exec_id)?.querySelector('.chat-bubble-user-msg');
+   id='chat-execution-'+detail.exec_id;
+   bubble=document.getElementById(id)?.querySelector('.chat-bubble-user-msg');
    received=true;
   });
   await fetch('/teammate-message',{method:'POST'});
   await wait(()=>received);
   if(bubble?.querySelector('.chat-bubble-inner')?.textContent!=='Teammate message') throw Error('missing live message');
+  const enabled=%t, author=%q, source=%q;
   const label=bubble.querySelector('.chat-message-author');
-  if(%t){
-   if(label?.textContent!==%q || !label.offsetHeight || getComputedStyle(label).opacity!=='0.75') throw Error('incorrect author or styling: '+bubble.outerHTML);
-  }else if(label || bubble.textContent!=='Teammate message') throw Error('unexpected user label: '+bubble.outerHTML);
+  if(enabled){
+   if(label?.textContent!==author || !label.offsetHeight || getComputedStyle(label).opacity!=='0.75') throw Error('incorrect author or styling: '+bubble.outerHTML);
+  }else if(label || bubble.textContent!==(source==='web' ? '' : source)+'Teammate message') throw Error('unexpected user label: '+bubble.outerHTML);
+  const html=await (await fetch(location.href)).text();
+  const saved=new DOMParser().parseFromString(html,'text/html').getElementById(id)?.querySelector('.chat-bubble-user-msg');
+  if(!saved || (enabled ? saved.querySelector('.chat-message-author')?.textContent.trim()!==author : saved.textContent.trim()!=='Teammate message')) throw Error('incorrect saved bubble: '+saved?.outerHTML);
  }catch(e){result=String(e)}
  await fetch('/browser-result',{method:'POST',body:result});
- });</script>`, enabled, test.author)
+ });</script>`, enabled, test.author, test.source)
 			runLiveProjectBrowser(t, chrome, tc.echo, "/chat", "default", runner)
 		})
 	}
