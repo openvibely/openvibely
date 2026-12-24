@@ -116,3 +116,39 @@ func TestChannelLeaseAndQueuedOrigin(t *testing.T) {
 	_, _, err = s.Claim(ctx, "uncertain")
 	require.ErrorIs(t, err, channel.ErrUnavailable)
 }
+
+func TestChannelSenderSelectionIgnoresDisabledAccounts(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	project := createThreadInputProject(t, t.Context(), db)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID})
+	store := NewChannelStore(db)
+	add := func(id string, enabled, def bool) {
+		t.Helper()
+		c := channel.Connection{ID: id, Provider: "x", Account: id, Scope: "app", OwnerKind: "organization", OwnerID: "default", CredentialRef: "fixture", Enabled: enabled}
+		require.NoError(t, store.Save(ctx, c, 0))
+		require.NoError(t, store.Assign(ctx, project.ID, id, true, def, 0))
+	}
+	check := func(requested, want string) {
+		t.Helper()
+		o, err := store.Resolve(ctx, project.ID, "x", requested)
+		if want == "" {
+			require.ErrorIs(t, err, channel.ErrUnavailable)
+			return
+		}
+		require.NoError(t, err)
+		require.Equal(t, want, o.ConnectionID)
+	}
+	add("personal", false, true)
+	check("", "")
+	add("company", true, false)
+	check("", "company")
+	check("personal", "")
+	add("marketing", true, false)
+	check("", "")
+	check("marketing", "marketing")
+	require.NoError(t, store.Assign(ctx, project.ID, "personal", true, false, 1))
+	require.NoError(t, store.Assign(ctx, project.ID, "company", true, true, 1))
+	check("", "company")
+	check("personal", "")
+	check("marketing", "marketing")
+}
