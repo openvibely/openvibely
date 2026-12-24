@@ -297,11 +297,16 @@ func (r *ScheduleRepo) Update(ctx context.Context, s *models.Schedule) error {
 	}
 	s.RunAt = normalizeScheduleTime(s.RunAt)
 	s.NextRun = normalizeScheduleNextRun(s.NextRun)
-	_, err := execBoundSQLite(ctx, r.db,
-		`UPDATE schedules SET run_at = ?, timezone = ?, local_time = ?, repeat_type = ?, repeat_interval = ?,
+	err := withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
+		if err := rezoneScheduleSkips(ctx, exec, s.ID, s.Timezone); err != nil {
+			return err
+		}
+		_, err := exec.ExecContext(ctx, `UPDATE schedules SET run_at = ?, timezone = ?, local_time = ?, repeat_type = ?, repeat_interval = ?,
 			enabled = ?, clear_context_on_start = ?, next_run = ?, updated_at = datetime('now')
 		 WHERE id = ?`,
-		s.RunAt, s.Timezone, s.LocalTime, s.RepeatType, s.RepeatInterval, s.Enabled, s.ClearContextOnStart, s.NextRun, s.ID)
+			s.RunAt, s.Timezone, s.LocalTime, s.RepeatType, s.RepeatInterval, s.Enabled, s.ClearContextOnStart, s.NextRun, s.ID)
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("updating schedule: %w", err)
 	}
@@ -396,6 +401,9 @@ func (r *ScheduleRepo) UpdateForTask(ctx context.Context, s *models.Schedule, ta
 		}
 		s.RunAt = normalizeScheduleTime(s.RunAt)
 		s.NextRun = normalizeScheduleNextRun(s.NextRun)
+		if err := rezoneScheduleSkips(ctx, exec, s.ID, s.Timezone); err != nil {
+			return err
+		}
 		result, err := exec.ExecContext(ctx,
 			`UPDATE schedules SET run_at = ?, timezone = ?, local_time = ?, repeat_type = ?, repeat_interval = ?,
 			clear_context_on_start = ?, next_run = ?, updated_at = datetime('now')

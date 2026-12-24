@@ -380,6 +380,57 @@ func suppressedScheduleOccurrence(ctx context.Context, exec sqlExecutor, schedul
 	return false, time.Time{}, nil
 }
 
+// Move only pending schedule-specific skips. Project blackouts and their
+// restore overrides describe absolute windows. Run before updating the row
+// in the same write transaction so dispatch cannot see a half-applied edit.
+func rezoneScheduleSkips(ctx context.Context, exec sqlExecutor, id, zone string) error {
+	var old models.Schedule
+	var project string
+	err := exec.QueryRowContext(ctx, `SELECT t.project_id,s.timezone,s.run_at,s.local_time,s.repeat_type,s.repeat_interval,s.occurrence_moves
+ FROM schedules s JOIN tasks t ON t.id=s.task_id WHERE s.id=? AND s.timezone<>?`, id, zone).Scan(&project, &old.Timezone, &old.RunAt, &old.LocalTime, &old.RepeatType, &old.RepeatInterval, (*occurrenceMoves)(&old.OccurrenceMoves))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	loc, err := models.ScheduleLocation(zone)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	// Remove the source windows together so adjacent skips can shift onto each other.
+	rows, err := exec.QueryContext(ctx, `DELETE FROM schedule_skips
+ WHERE project_id=? AND schedule_id=? AND restored=0 AND end_at>?
+ RETURNING start_at,end_at`, project, id, now.Unix())
+	if err != nil {
+		return err
+	}
+	var skips []models.ScheduleSkip
+	for rows.Next() {
+		skip := models.ScheduleSkip{ScheduleID: id}
+		if err := rows.Scan(&skip.StartAt, &skip.EndAt); err != nil {
+			rows.Close()
+			return err
+		}
+		skips = append(skips, skip)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, skip := range skips {
+		delta := old.SkipTimezoneShift(skip, loc, now)
+		skip.StartAt += delta
+		skip.EndAt += delta
+		if _, err := changeScheduleSkip(ctx, exec, project, skip, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // changeScheduleSkip is shared by user actions and their exact inverse. All
 // callers run inside the same project-validated write transaction.
 func changeScheduleSkip(ctx context.Context, exec sqlExecutor, projectID string, skip models.ScheduleSkip, present bool) (bool, error) {
