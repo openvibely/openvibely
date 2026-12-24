@@ -1378,7 +1378,7 @@ func (r *ThreadInputRepo) claimQueuedForTaskExecution(ctx context.Context, input
 			}
 			return fmt.Errorf("checking task admission before queued claim: %w", err)
 		}
-		if err := checkSwarmFollowup(ctx, dbexec, exec.TaskID); err != nil {
+		if err := checkSwarmFollowup(ctx, dbexec, exec.TaskID, false); err != nil {
 			return err
 		}
 		res, err := dbexec.ExecContext(ctx, `
