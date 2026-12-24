@@ -121,7 +121,7 @@ func (m *Manager) resolve(ctx context.Context, d Dependency) (string, string, er
 		return "", "failed", err
 	}
 	defer unlock()
-	executable := filepath.Join(root, filepath.FromSlash(p.Executable))
+	executable := cachedExecutable(root, p)
 	if err := cachedHealth(ctx, root, executable, d.HealthCheck); err == nil {
 		return executable, "cached", nil
 	}
@@ -146,14 +146,16 @@ func (m *Manager) resolve(ctx context.Context, d Dependency) (string, string, er
 		return "", "failed", err
 	}
 	m.notify(d.Name, "preparing")
-	content := filepath.Join(stage, "content")
-	if err := os.Mkdir(content, 0700); err != nil {
+	// Publish the package and its metadata together without writing into the package.
+	install := filepath.Join(stage, "install")
+	content := filepath.Join(install, payloadDir)
+	if err := os.MkdirAll(content, 0700); err != nil {
 		return "", "failed", err
 	}
 	if err := prepare(ctx, p, archive, content); err != nil {
 		return "", "failed", err
 	}
-	prepared := filepath.Join(content, filepath.FromSlash(p.Executable))
+	prepared := cachedExecutable(install, p)
 	if err := inside(content, prepared); err != nil {
 		return "", "failed", err
 	}
@@ -168,10 +170,10 @@ func (m *Manager) resolve(ctx context.Context, d Dependency) (string, string, er
 	if err != nil {
 		return "", "failed", err
 	}
-	if err := os.WriteFile(filepath.Join(content, ".ready"), []byte(hash), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(install, ".ready"), []byte(hash), 0600); err != nil {
 		return "", "failed", err
 	}
-	if err := os.Rename(content, root); err != nil {
+	if err := os.Rename(install, root); err != nil {
 		// Another process may have installed the identical package while we prepared it.
 		if check := cachedHealth(ctx, root, executable, d.HealthCheck); check != nil {
 			return "", "failed", err
@@ -249,8 +251,14 @@ func lockCache(ctx context.Context, root string, create bool) (func(), error) {
 	}, nil
 }
 
+const payloadDir = "payload"
+
+func cachedExecutable(root string, p Package) string {
+	return filepath.Join(root, payloadDir, filepath.FromSlash(p.Executable))
+}
+
 func cachedHealth(ctx context.Context, root, executable string, args []string) error {
-	if err := inside(root, executable); err != nil {
+	if err := inside(filepath.Join(root, payloadDir), executable); err != nil {
 		return err
 	}
 	want, err := os.ReadFile(filepath.Join(root, ".ready"))
@@ -385,5 +393,7 @@ func (m *Manager) cacheRoot(d Dependency, p Package, platform string) (string, e
 		Check   []string
 	}{p, d.HealthCheck})
 	digest := sha256.Sum256(manifest)
-	return filepath.Abs(filepath.Join(m.CacheDir, d.Name, d.Version, platform, hex.EncodeToString(digest[:])))
+	// Legacy entries may have overwritten a bundled .ready file even when
+	// the executable still passes its health check.
+	return filepath.Abs(filepath.Join(m.CacheDir, d.Name, d.Version, platform, "v2-"+hex.EncodeToString(digest[:])))
 }
