@@ -413,8 +413,13 @@ templ EditProjectDialog(project *models.Project, agents []models.LLMConfig, loca
                 var settings = new URLSearchParams(new FormData(editForm));
                 var currentSettings = settings.toString();
                 var settingsChanged = currentSettings !== savedSettings;
-                if (settings.get('max_workers') === new URLSearchParams(savedSettings).get('max_workers')) {
+                var previous = new URLSearchParams(savedSettings);
+                if (settings.get('max_workers') === previous.get('max_workers')) {
                     settings.delete('max_workers');
+                }
+                if (settings.has('computer_enabled') === previous.has('computer_enabled')) {
+                    settings.delete('computer_setting_present');
+                    settings.delete('computer_enabled');
                 }
                 if (settingsChanged && !editForm.checkValidity()) {
                     window.selectProjectSettingsTab(m.querySelector('[data-project-tab="general"]'));
