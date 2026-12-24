@@ -239,7 +239,7 @@ func (s *LLMService) SetGitHubPRFeedbackRepo(repo persistence.GitHubPRFeedbackSt
 	s.githubPRFeedbackRepo = repo
 }
 
-func (s *LLMService) taskSendMessageRuntimeTools(task models.Task) *llmcontracts.RuntimeTools {
+func (s *LLMService) taskSendMessageRuntimeTools(task models.Task, executions ...string) *llmcontracts.RuntimeTools {
 	if s == nil || s.channelMessageRouter == nil || strings.TrimSpace(task.ProjectID) == "" {
 		return nil
 	}
@@ -258,7 +258,7 @@ func (s *LLMService) taskSendMessageRuntimeTools(task models.Task) *llmcontracts
 		Definitions: filtered,
 		Executor: chatcontrol.BuildRuntimeToolExecutorForActions(models.ChatModeOrchestrate, chatcontrol.SurfaceWeb, map[string]chatcontrol.RuntimeActionHandler{
 			"send_message": func(ctx context.Context, input json.RawMessage) (string, error) {
-				return ExecuteSendMessageTool(ctx, s.channelMessageRouter.WithAuditContext(string(chatcontrol.SurfaceWeb), "task"), task.ProjectID, input)
+				return ExecuteSendMessageTool(ctx, s.channelMessageRouter.ForWork(task.ID, executions...).WithAuditContext(string(chatcontrol.SurfaceWeb), "task"), task.ProjectID, input)
 			},
 		}, map[string]bool{"send_message": true}),
 	}
@@ -311,7 +311,7 @@ func (s *LLMService) TaskActionRuntimeTools(ctx context.Context, task models.Tas
 		AfterPRFeedbackForwarded: s.promoteQueuedTaskThreadAfterCompletion,
 		SuppressIssueComments:    automationBound,
 	})
-	runtime := llmcontracts.CompositeRuntimeTools(s.taskSendMessageRuntimeTools(task), s.taskControlRuntimeTools(task), githubTools, s.automationBootstrapRuntimeTools(ctx, task), s.computerSvc.RuntimeTools(ctx, task.ProjectID, task.ID))
+	runtime := llmcontracts.CompositeRuntimeTools(s.taskSendMessageRuntimeTools(task, executionIDs...), s.taskControlRuntimeTools(task), githubTools, s.automationBootstrapRuntimeTools(ctx, task), s.computerSvc.RuntimeTools(ctx, task.ProjectID, task.ID))
 	if s.taskRuntimeProvider != nil {
 		missing := chatcontrol.TaskToolNames(task.CreatedVia)
 		// Automation deliberately suppresses status comments; the application fallback
