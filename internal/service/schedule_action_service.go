@@ -279,15 +279,11 @@ func (s *ScheduleActionService) refreshScheduleNextRun(ctx context.Context, sche
 	if schedule.NextRun != nil && !schedule.NextRun.Before(now) {
 		return nil
 	}
-	nextRun := schedule.ComputeNextRun(now)
-	if nextRun == nil {
-		return nil
-	}
-	changed, err := s.scheduleRepo.UpdateNextRunIfCurrent(ctx, schedule.ID, taskID, schedule.NextRun, nextRun)
+	nextRun, err := s.scheduleRepo.AdvanceRecurringIfCurrent(ctx, *schedule, now)
 	if err != nil {
 		return err
 	}
-	if changed {
+	if nextRun != nil {
 		schedule.NextRun = nextRun
 		return nil
 	}

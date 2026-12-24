@@ -585,3 +585,63 @@ INSERT INTO project_members VALUES('default','calendar-editor','editor'),('secon
 		})
 	}
 }
+
+func TestScheduleAdvanceUsesMoveAfterDueRead(t *testing.T) {
+	for _, path := range []string{"dispatch", "skip", "automation", "running"} {
+		t.Run(path, func(t *testing.T) {
+			db := testutil.NewTestDB(t)
+			ctx := context.Background()
+			repo := NewScheduleRepo(db)
+			tasks := NewTaskRepo(db, nil)
+			due := time.Date(2036, 1, 7, 6, 0, 0, 0, time.UTC)
+			noon := due.Add(6 * time.Hour)
+			moved := noon.Add(2 * time.Hour)
+			var schedule models.Schedule
+			var project string
+			if path == "automation" {
+				fixture := seedAutomationLiveCountsDefinition(t, db, map[string]string{"trigger": "trigger"})
+				project = fixture.ProjectID
+				task := createRuntimeScheduledTask(t, ctx, tasks, project, "Drag during claim")
+				schedule = createRuntimeAutomationSchedule(t, ctx, db, fixture, task.ID, fixture.Nodes["trigger"], due)
+				schedule.RepeatType, schedule.RepeatInterval = models.RepeatHours, 6
+				require.NoError(t, repo.Update(ctx, &schedule))
+			} else {
+				task := createTestTask(t, tasks)
+				project = task.ProjectID
+				schedule = models.Schedule{TaskID: task.ID, RunAt: due, RepeatType: models.RepeatHours, RepeatInterval: 6, Enabled: true}
+				require.NoError(t, repo.Create(ctx, &schedule))
+			}
+			if path == "skip" {
+				_, err := repo.ApplyCalendarAction(ctx, project, models.ScheduleCalendarAction{Action: "skip", Skips: []models.ScheduleSkip{{ScheduleID: schedule.ID, StartAt: due.Unix(), EndAt: due.Add(time.Hour).Unix()}}}, due)
+				require.NoError(t, err)
+			}
+			// Commit a drag between the scheduler's due read and its write.
+			stale := schedule.ComputeNextRun(due)
+			require.Equal(t, noon, *stale)
+			require.NoError(t, repo.UpdateBatchForProject(ctx, project, []string{schedule.ID}, func(row *models.Schedule) error {
+				return row.MoveOccurrences([]int64{noon.Unix()}, func(time.Time) time.Time { return moved }, due)
+			}))
+			switch path {
+			case "running":
+				next, err := repo.AdvanceRecurringIfCurrent(ctx, schedule, due)
+				require.NoError(t, err)
+				require.Equal(t, moved, *next)
+			case "dispatch":
+				ok, err := repo.ClaimCalendarOccurrence(ctx, schedule, due, stale)
+				require.NoError(t, err)
+				require.True(t, ok)
+			case "skip":
+				ok, err := repo.AdvanceSuppressedOccurrence(ctx, schedule, due)
+				require.NoError(t, err)
+				require.True(t, ok)
+			case "automation":
+				_, _, err := NewAutomationRepo(db).ClaimScheduledOccurrence(ctx, schedule, due, stale)
+				require.NoError(t, err)
+			}
+			saved, err := repo.GetByID(ctx, schedule.ID)
+			require.NoError(t, err)
+			require.Equal(t, moved, *saved.NextRun)
+			require.Equal(t, noon.Add(6*time.Hour), *saved.ComputeNextRun(moved))
+		})
+	}
+}

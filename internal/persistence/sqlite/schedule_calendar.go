@@ -397,6 +397,45 @@ func changeScheduleSkip(ctx context.Context, exec sqlExecutor, projectID string,
 	return n > 0, err
 }
 
+// A drag can change future runs without changing the occurrence being claimed.
+// Read the recurrence under the same write lock that advances next_run.
+func currentScheduleNextRun(ctx context.Context, exec sqlExecutor, schedule models.Schedule, from time.Time) (*time.Time, error) {
+	var current models.Schedule
+	err := exec.QueryRowContext(ctx, `SELECT run_at, timezone, local_time, occurrence_moves, repeat_type, repeat_interval
+ FROM schedules WHERE id = ? AND task_id = ?`, schedule.ID, schedule.TaskID).Scan(
+		&current.RunAt, &current.Timezone, &current.LocalTime, (*occurrenceMoves)(&current.OccurrenceMoves), &current.RepeatType, &current.RepeatInterval)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil // The guarded update will match no rows.
+	}
+	if err != nil {
+		return nil, err
+	}
+	return current.ComputeNextRun(from), nil
+}
+
+// AdvanceRecurringIfCurrent skips missed runs on resume or while a task is running.
+func (r *ScheduleRepo) AdvanceRecurringIfCurrent(ctx context.Context, schedule models.Schedule, now time.Time) (*time.Time, error) {
+	var advanced *time.Time
+	err := withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
+		next, err := currentScheduleNextRun(ctx, exec, schedule, now)
+		if err != nil || next == nil {
+			return err
+		}
+		changed, err := updateNextRunIfCurrent(ctx, exec, schedule.ID, schedule.TaskID, schedule.NextRun, next)
+		if changed {
+			advanced = next
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if advanced != nil {
+		r.notifyTask(ctx, schedule.TaskID)
+	}
+	return advanced, nil
+}
+
 // ClaimCalendarOccurrence serializes ordinary dispatch admission with calendar
 // mutations. A blackout committed before admission prevents dispatch; a run
 // already admitted is not cancelled by a subsequent pause.
@@ -439,6 +478,10 @@ func (r *ScheduleRepo) ClaimCalendarOccurrence(ctx context.Context, schedule mod
 
 		suppressed, _, err := suppressedScheduleOccurrence(ctx, exec, schedule.ID, *schedule.NextRun)
 		if err != nil || suppressed {
+			return err
+		}
+		next, err = currentScheduleNextRun(ctx, exec, schedule, now)
+		if err != nil {
 			return err
 		}
 		result, err := exec.ExecContext(ctx, `UPDATE schedules SET last_run = ?, next_run = ?, updated_at = datetime('now')
@@ -548,7 +591,11 @@ func (r *ScheduleRepo) AdvanceSuppressedOccurrence(ctx context.Context, schedule
 		if !until.IsZero() && !until.After(now) {
 			from = until.Add(-time.Nanosecond)
 		}
-		_, err = exec.ExecContext(ctx, `UPDATE schedules SET next_run = ?, updated_at = datetime('now') WHERE id = ? AND task_id = ? AND enabled = 1 AND next_run = ?`, normalizeScheduleNextRun(schedule.ComputeNextRun(from)), schedule.ID, schedule.TaskID, normalizeScheduleTime(*schedule.NextRun))
+		next, err := currentScheduleNextRun(ctx, exec, schedule, from)
+		if err != nil {
+			return err
+		}
+		_, err = exec.ExecContext(ctx, `UPDATE schedules SET next_run = ?, updated_at = datetime('now') WHERE id = ? AND task_id = ? AND enabled = 1 AND next_run = ?`, normalizeScheduleNextRun(next), schedule.ID, schedule.TaskID, normalizeScheduleTime(*schedule.NextRun))
 		return err
 	})
 	return suppressed, err
