@@ -167,7 +167,7 @@ func (h *Handler) organizationMe(c echo.Context) error {
 			if err != nil {
 				return err
 			}
-			if u != nil {
+			if u != nil && !u.Disabled && u.Role != "" {
 				p = u.Principal
 				ok = true
 			}
@@ -352,11 +352,11 @@ func (h *Handler) organizationData(c echo.Context) (organizationPageData, error)
 	}
 	org, err := h.organizationSvc.Store.Organization(c.Request().Context())
 	if err != nil {
-		return organizationPageData{}, err
+		return organizationPageData{}, orgActionError(err)
 	}
 	members, err := h.organizationSvc.Store.Members(c.Request().Context())
 	if err != nil {
-		return organizationPageData{}, err
+		return organizationPageData{}, orgActionError(err)
 	}
 	data := organizationPageData{Org: org, Principal: p, Members: members, Admin: p.IsOrgAdmin(), Local: h.authMode == auth.AuthModeLocal, AuthOff: !h.authEnabled()}
 	owners := 0
@@ -373,7 +373,7 @@ func (h *Handler) organizationData(c echo.Context) (organizationPageData, error)
 	if data.Admin {
 		data.Invitations, err = h.organizationSvc.Store.Invitations(c.Request().Context())
 	}
-	return data, err
+	return data, orgActionError(err)
 }
 func (h *Handler) OrganizationPage(c echo.Context) error {
 	data, err := h.organizationData(c)
@@ -456,7 +456,7 @@ func (h *Handler) ChangeOrgMember(c echo.Context) error {
 	if err := h.organizationSvc.Store.ChangeMember(c.Request().Context(), p.UserID, c.Param("id"), c.FormValue("role"), remove); err != nil {
 		return orgActionError(err)
 	}
-	h.organizationSvc.NotifyUser(c.Param("id"))
+	h.organizationSvc.NotifyMembership(c.Param("id"), p.OrgID)
 	return redirectToOrganization(c)
 }
 func (h *Handler) OrgInvitePage(c echo.Context) error {
@@ -489,35 +489,42 @@ func (h *Handler) AcceptOrgInvitation(c echo.Context) error {
 	if !h.organizationSvc.AllowSignup(h.orgAttemptKey(c)) {
 		return h.invitationError(c, http.StatusTooManyRequests, "Too many attempts. Try again later.")
 	}
-	existing := ""
-	if p, ok := models.PrincipalFromContext(c.Request().Context()); ok {
-		existing = p.UserID
+	sessionToken := ""
+	if _, signedIn := models.PrincipalFromContext(c.Request().Context()); signedIn {
+		cookie, err := c.Cookie(h.authCfg.CookieName)
+		if err != nil || cookie.Value == "" {
+			return echo.NewHTTPError(http.StatusUnauthorized, "Sign in again to join")
+		}
+		sessionToken = cookie.Value
 	}
 	// Joining can authenticate an existing account too. Keep that path under
 	// the same credential-failure limits so it cannot bypass /login protection.
 	var finish func(bool)
-	if existing == "" {
+	if sessionToken == "" {
 		var allowed bool
 		finish, allowed = h.organizationSvc.BeginLogin(h.orgAttemptKey(c), c.FormValue("username"))
 		if !allowed {
 			return h.invitationError(c, http.StatusTooManyRequests, "Too many attempts. Try again later.")
 		}
 	}
-	user, err := h.organizationSvc.Accept(c.Request().Context(), c.FormValue("token"), c.FormValue("username"), c.FormValue("password"), existing)
+	user, err := h.organizationSvc.Accept(c.Request().Context(), c.FormValue("token"), c.FormValue("username"), c.FormValue("password"), sessionToken)
 	if finish != nil {
 		finish(errors.Is(err, service.ErrOrgLogin))
 	}
 	if err != nil {
+		if errors.Is(err, persistence.ErrOrgDenied) {
+			return echo.NewHTTPError(http.StatusUnauthorized, "Sign in again to join")
+		}
 		if errors.Is(err, service.ErrOrgCredentials) || errors.Is(err, service.ErrOrgLogin) || errors.Is(err, persistence.ErrInvitationInvalid) || errors.Is(err, persistence.ErrAccountExists) {
 			return h.invitationError(c, http.StatusBadRequest, err.Error())
 		}
 		return err
 	}
-	if existing != "" {
+	if sessionToken != "" {
 		// A signed-in member already has a session. Do not replace a revoked one.
 		return c.Redirect(http.StatusSeeOther, "/organization")
 	}
-	token, err := h.organizationSvc.NewPasswordSession(c.Request().Context(), user, h.authCfg.SessionTTL)
+	token, err := h.organizationSvc.NewPasswordSession(c.Request().Context(), user.UserID, user.PasswordHash, h.authCfg.SessionTTL)
 	if errors.Is(err, service.ErrOrgLogin) {
 		return c.Redirect(http.StatusSeeOther, "/login")
 	}

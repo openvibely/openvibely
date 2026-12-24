@@ -9,10 +9,10 @@ import (
 )
 
 func init() {
-	goose.AddNamedMigrationContext("266_schedule_timing.go", upScheduleTiming266, downScheduleTiming266)
+	goose.AddNamedMigrationContext("267_schedule_timing.go", upScheduleTiming267, downScheduleTiming267)
 }
 
-func upScheduleTiming266(ctx context.Context, tx *sql.Tx) error {
+func upScheduleTiming267(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx, `
 ALTER TABLE schedules ADD COLUMN timezone TEXT NOT NULL DEFAULT '';
 ALTER TABLE thread_inputs ADD COLUMN schedule_timezone TEXT NOT NULL DEFAULT '';
@@ -39,7 +39,7 @@ END;`); err != nil {
 	return err
 }
 
-func downScheduleTiming266(ctx context.Context, tx *sql.Tx) error {
+func downScheduleTiming267(ctx context.Context, tx *sql.Tx) error {
 	_, err := tx.ExecContext(ctx, `
 DROP TRIGGER reset_schedule_moves;
 ALTER TABLE schedules DROP COLUMN local_time;

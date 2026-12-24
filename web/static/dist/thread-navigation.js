@@ -592,7 +592,7 @@
                 swap._ovThreadRefresh = true;
                 htmx.trigger(main, 'htmx:afterSwap', swap);
                 const input = main.querySelector('#task-thread-form [name=message]');
-                (input?.mentionEditor || input)?.focus({preventScroll:true});
+                input?.focus({preventScroll:true});
             } else {
                 htmx.swap(main, entry.html, {swapStyle:'innerHTML', settleDelay:0}, {eventInfo:swap});
             }
@@ -706,7 +706,7 @@
             });
             composers.push({
                 form: live,
-                focusedEditor: live.querySelector('[name=message]:focus, .ov-mention-editor:focus'),
+                focusedEditor: live.querySelector('ov-editor[name=message]:focus'),
                 regions: ['pending-thread-inputs', id + '-primary-action'].map(regionID => ({
                     id: regionID, html: form.querySelector('#' + regionID)?.outerHTML
                 })),

@@ -139,7 +139,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					} else {
 						b.waitFor("probe started", `document.querySelector('#shared-chat-form')?.dataset.destinationCatalogPending || ''`, "false")
 					}
-					b.waitFor("composer unavailable during resolution", `String(document.querySelector('#shared-chat-composer')?.inert && document.querySelector('#shared-chat-form textarea')?.getClientRects().length === 0)`, "true")
+					b.waitFor("composer unavailable during resolution", `String(document.querySelector('#shared-chat-composer')?.inert && document.querySelector('#shared-chat-form ov-editor')?.getClientRects().length === 0)`, "true")
 					b.evaluate(`document.body.addEventListener('htmx:beforeRequest',function(e){if(String(e.detail.requestConfig.path).includes('/chat?')) window.composerHiddenDuringNavigation=document.querySelector('#shared-chat-composer').inert;});'installed'`)
 					if mode == "disconnect" {
 						b.evaluate(`document.body.addEventListener('htmx:beforeRequest',function(e){if(String(e.detail.requestConfig.path).includes('/chat?')) window.resumeNavigationStarted=true;});'installed'`)
@@ -148,10 +148,10 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 						b.waitFor("navigation in flight", `String(window.resumeNavigationStarted)`, "true")
 						b.evaluate(`document.getElementById('shared-chat-form').dataset.destinationOffline='true';'disconnected'`)
 						b.waitFor("offline composer editable", `String(document.querySelector('#shared-chat-composer')?.inert === false)`, "true")
-						b.evaluate(`document.querySelector('#shared-chat-form textarea').value='keep text after disconnect';'typed'`)
+						b.evaluate(`document.querySelector('#shared-chat-form ov-editor').value='keep text after disconnect';'typed'`)
 						b.evaluate(`fetch('/release-navigation').then(function(){setTimeout(function(){window.lateNavigationSettled=true;},300);});'released'`)
 						b.waitFor("late response settled", `String(window.lateNavigationSettled)`, "true")
-						b.waitFor("late navigation discarded", `String(!document.querySelector('#chat-page-root') && document.querySelector('#shared-chat-form textarea')?.value === 'keep text after disconnect')`, "true")
+						b.waitFor("late navigation discarded", `String(!document.querySelector('#chat-page-root') && document.querySelector('#shared-chat-form ov-editor')?.value === 'keep text after disconnect')`, "true")
 						return
 					}
 					if mode == "error" {
@@ -166,7 +166,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 				if mode == "empty-after-probe" {
 					require.Eventually(t, func() bool { return probes.Load() >= 2 }, 10*time.Second, 20*time.Millisecond)
 					b.waitFor("empty response stops restoration", `String(document.querySelector('#shared-chat-composer')?.inert === false)`, "true")
-					b.evaluate(`document.querySelector('#shared-chat-form textarea').value="keep text";'typed'`)
+					b.evaluate(`document.querySelector('#shared-chat-form ov-editor').value="keep text";'typed'`)
 					if probes.Load() != 2 {
 						t.Fatalf("expected probe and navigation, got %d", probes.Load())
 					}
@@ -238,7 +238,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					return
 				}
 				if mode == "draft" {
-					b.evaluate(`document.querySelector('#shared-chat-form textarea').value='keep my unsent message';'set'`)
+					b.evaluate(`document.querySelector('#shared-chat-form ov-editor').value='keep my unsent message';'set'`)
 				}
 				if mode == "reconnect" {
 					b.evaluate(`var f=document.getElementById('shared-chat-form');f.dataset.destinationOffline='true';document.getElementById('shared-chat-project').value='r-1234567890abcdef-remote-one';'offline'`)
@@ -248,7 +248,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					b.evaluate(`document.getElementById('shared-chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'r-1234567890abcdef-remote-one'}}));'selected'`)
 				}
 				if mode == "draft" {
-					b.waitFor("draft retained", `document.querySelector('#shared-chat-form textarea')?.value || ''`, "keep my unsent message")
+					b.waitFor("draft retained", `document.querySelector('#shared-chat-form ov-editor')?.value || ''`, "keep my unsent message")
 				} else {
 					b.waitFor("remote conversation resumed", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, remoteID)
 				}
