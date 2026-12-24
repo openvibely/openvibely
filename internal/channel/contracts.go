@@ -102,6 +102,12 @@ type Runtime interface {
 	Close()
 }
 
+// DiscordDestinationResolver returns the recipient of a one-to-one DM, or an
+// empty ID for a verified guild channel. Unverified destinations return an error.
+type DiscordDestinationResolver interface {
+	DiscordDMRecipient(context.Context, string) (string, error)
+}
+
 // DiscordThreadResolver looks up a thread using the sending runtime's credentials.
 type DiscordThreadResolver interface {
 	DiscordThreadParent(context.Context, string) (string, error)
