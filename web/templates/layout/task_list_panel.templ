@@ -27,7 +27,7 @@ func TaskListGroups(tasks []models.Task) []TaskListGroup {
 		if task.ParentTaskID != nil {
 			continue
 		}
-		category := task.Category
+		category := taskstate.BoardCategory(task)
 		// Scheduled tasks retain their category across runs. Surface admitted
 		// executions in Active until they finish without changing that category.
 		if category == models.CategoryScheduled && (task.Status == models.StatusRunning || task.Status == models.StatusQueued || task.WorkerCapacityQueued || task.AutomationCapacityQueued) {
@@ -911,7 +911,7 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 if (!(taskListApple ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)) return;
                 if (event.code !== 'ArrowUp' && event.code !== 'ArrowDown') return;
                 var target = event.target;
-                if (target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]') && target.id !== 'task-message-input' && target.id !== 'message-input' && !target.matches('textarea[id^="task-message-input--"]')) return;
+                if (target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]') && target.id !== 'task-message-input' && target.id !== 'message-input' && !target.matches('[id^="task-message-input--"]')) return;
                 if (document.querySelector('dialog[open], [data-openvibely-picker-open], [data-menu-open]') || (typeof HTMLElement.prototype.showPopover === 'function' && document.querySelector('[popover]:popover-open:not([role="tooltip"])'))) return;
                 var rows = Array.from(groups.querySelectorAll('[data-task-list-row]')).filter(function(row) {
                     var group = row.closest('.task-list-group');

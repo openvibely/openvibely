@@ -634,3 +634,32 @@ func TestLiveTasksMentionPreview(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, task.Prompt, stored.Prompt)
 }
+
+func TestBlockedSwarmGroupingInChrome(t *testing.T) {
+	bus := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(bus))
+	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: bus})
+	env.Echo.GET("/events/ws", env.Handler.LiveWebSocket)
+	parent := createTask(t, env.Handler, "default", "Blocked swarm", func(task *models.Task) {
+		task.Status, task.SwarmRole = models.StatusBlocked, models.SwarmRoleParent
+	})
+	child := createTask(t, env.Handler, "default", "Planner", func(task *models.Task) {
+		task.ParentTaskID, task.SwarmRole = &parent.ID, models.SwarmRolePlanner
+		task.Status, task.Category = models.StatusFailed, models.CategoryCompleted
+	})
+	runTaskModelScenario(t, env.Echo, "/tasks?project_id=default", `
+ const id='`+parent.ID+`', child='`+child.ID+`';
+ await wait(()=>window.openVibelyTasks?.tasks.has(child));
+ const store=window.openVibelyTasks;
+ const check=async group=>{
+   await wait(()=>document.querySelector('[data-task-list-group="'+group+'"] [data-task-list-row="'+id+'"]') &&
+      document.querySelector('[data-kanban-category="'+group.toLowerCase()+'"] [data-task-id="'+id+'"]'));
+   assert(store.tasks.get(id).category==='active','saved category changed');
+ };
+ await check('Backlog');
+ for (const status of ['running','failed']) {
+   store.accept({scope:store.scope,sequence:store.sequence+1,tasks:{[child]:{...store.tasks.get(child),status}}});
+   await check(status==='running'?'Active':'Backlog');
+ }
+ `)
+}

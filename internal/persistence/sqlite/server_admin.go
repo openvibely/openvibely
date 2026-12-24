@@ -8,10 +8,11 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
-// Phase 1 local login requires membership. Auth-off uses only the bootstrap
+// Until other organizations are publicly accessible, only default members
+// can sign in with a password. Auth-off uses only the bootstrap
 // account, which may have no password and cannot delegate while auth is off.
 const usableLocalAccount = `u.disabled=0 AND u.password_hash<>'' AND EXISTS
- (SELECT 1 FROM org_memberships WHERE org_id='default' AND user_id=u.id)`
+ (SELECT 1 FROM org_memberships WHERE org_id='` + models.DefaultOrgID + `' AND user_id=u.id)`
 
 func (r *OrganizationRepo) InitializeServerAdmin(ctx context.Context, authOff bool) error {
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
@@ -25,9 +26,9 @@ func (r *OrganizationRepo) InitializeServerAdmin(ctx context.Context, authOff bo
 		// An upgraded installation may have transferred ownership and removed
 		// or disabled the original account. Never reinstate its membership.
 		res, err = tx.ExecContext(ctx, `UPDATE users SET is_server_admin=1 WHERE id=(
-			SELECT u.id FROM users u JOIN org_memberships m ON m.user_id=u.id AND m.org_id='default'
+			SELECT u.id FROM users u JOIN org_memberships m ON m.user_id=u.id AND m.org_id=?
 			WHERE u.disabled=0 AND (u.id=? OR m.role='owner') AND (u.password_hash<>'' OR ?)
-			ORDER BY (u.id=?) DESC,u.created_at,u.id LIMIT 1)`, models.BootstrapUserID, authOff, models.BootstrapUserID)
+			ORDER BY (u.id=?) DESC,u.created_at,u.id LIMIT 1)`, models.DefaultOrgID, models.BootstrapUserID, authOff, models.BootstrapUserID)
 		if err != nil {
 			return err
 		}
@@ -56,8 +57,11 @@ func protectLastServerAdmin(ctx context.Context, tx sqlExecutor, id string) erro
 
 func (r *OrganizationRepo) SetServerAdmin(ctx context.Context, actor, id string, enabled bool) error {
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if p, ok := models.PrincipalFromContext(ctx); ok && p.UserID != actor {
+			return persistence.ErrOrgDenied
+		}
 		var allowed bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users u WHERE u.id=? AND u.is_server_admin=1 AND `+usableLocalAccount+`)`, actor).Scan(&allowed); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users u JOIN org_memberships m ON m.user_id=u.id WHERE m.org_id=? AND u.id=? AND u.is_server_admin=1 AND `+usableLocalAccount+`)`, activeOrg(ctx), actor).Scan(&allowed); err != nil {
 			return err
 		}
 		if !allowed {
@@ -84,10 +88,13 @@ func (r *OrganizationRepo) SetServerAdmin(ctx context.Context, actor, id string,
 // Expose only the account information needed for delegation, including
 // inactive admins so their grants can be revoked after membership removal.
 func (r *OrganizationRepo) ServerAccounts(ctx context.Context, actor string) ([]models.ServerAccount, error) {
+	if p, ok := models.PrincipalFromContext(ctx); ok && p.UserID != actor {
+		return nil, persistence.ErrOrgDenied
+	}
 	rows, err := r.db.QueryContext(ctx, `SELECT u.id,u.username,u.is_server_admin,`+usableLocalAccount+`
 		FROM users u WHERE (u.is_server_admin=1 OR (`+usableLocalAccount+`)) AND EXISTS
-		(SELECT 1 FROM users a JOIN org_memberships m ON m.user_id=a.id WHERE m.org_id='default' AND a.id=? AND a.disabled=0 AND a.is_server_admin=1)
-		ORDER BY u.is_server_admin DESC,u.username`, actor)
+		(SELECT 1 FROM users a JOIN org_memberships m ON m.user_id=a.id WHERE m.org_id=? AND a.id=? AND a.disabled=0 AND a.is_server_admin=1)
+		ORDER BY u.is_server_admin DESC,u.username`, activeOrg(ctx), actor)
 	if err != nil {
 		return nil, err
 	}

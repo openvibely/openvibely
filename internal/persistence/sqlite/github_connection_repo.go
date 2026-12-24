@@ -23,7 +23,7 @@ func githubConnectionActor(ctx context.Context, db sqlExecutor) (string, error) 
 		return "", persistence.ErrProjectDenied
 	}
 	var count int
-	err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users u JOIN org_memberships m ON m.user_id=u.id WHERE u.id=? AND u.disabled=0 AND m.org_id=?`, p.UserID, models.DefaultOrgID).Scan(&count)
+	err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users u JOIN org_memberships m ON m.user_id=u.id WHERE u.id=? AND u.disabled=0 AND m.org_id=?`, p.UserID, activeOrg(ctx)).Scan(&count)
 	if err != nil {
 		return "", err
 	}

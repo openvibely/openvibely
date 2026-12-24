@@ -4184,6 +4184,7 @@ func (h *Handler) TaskListPanel(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	tasks = service.AttachSwarmChildren(tasks)
 	menus := make(map[string]templ.Component, len(tasks))
 	for _, task := range tasks {
 		menus[task.ID] = components.TaskListMenuItems(task)

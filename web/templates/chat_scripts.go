@@ -12,7 +12,7 @@ import (
 
 // Only reuse globals from this build. An old browser tab can outlive a server update.
 var ChatScriptVersion = sync.OnceValue(func() string {
-	urls := static.URL("chat-composer.js") + static.URL("chat-rendering.js") + static.URL("chat-model-picker.js")
+	urls := static.URL("task-mentions.js") + static.URL("chat-composer.js") + static.URL("chat-rendering.js") + static.URL("chat-model-picker.js")
 	digest := sha256.Sum256([]byte(urls))
 	return fmt.Sprintf("%x", digest[:6])
 })

@@ -27,8 +27,8 @@ func TestTaskChangeActivity_PreservesComposerHeightCSS(t *testing.T) {
 	for _, fragment := range []string{
 		`class="flex min-h-8 items-center gap-3 rounded-lg px-3 py-1 text-sm text-base-content/80"`,
 		`:is(#task-change-activity,[data-task-change-activity]) { min-width:0; max-width:100%; margin-bottom:0.375rem; }`,
-		`.chat-input-container:has(:is(#task-change-activity,[data-task-change-activity])) > div > textarea[name="message"] { min-height:4.265625rem; height:4.265625rem; }`,
-		`.chat-input-container:has(:is(#task-change-activity,[data-task-change-activity]):not([hidden])) > div > textarea[name="message"] { min-height:1.890625rem; height:1.890625rem; }`,
+		`.chat-input-container:has(:is(#task-change-activity,[data-task-change-activity])) > div > [name="message"] { min-height:4.265625rem; }`,
+		`.chat-input-container:has(:is(#task-change-activity,[data-task-change-activity]):not([hidden])) > div > [name="message"] { min-height:1.890625rem; }`,
 	} {
 		if !strings.Contains(markup, fragment) {
 			t.Fatalf("expected TaskChangeActivity markup to contain %q", fragment)
@@ -185,7 +185,7 @@ window.addEventListener('load', function() {
       fail('textarea did not expand for 4 lines: before=' + taHeightVisible + ' after4=' + taHeight4);
       return;
     }
-    if (getComputedStyle(ta).overflowY !== 'hidden') {
+    if (ta.scrollHeight > ta.clientHeight + 1) {
       fail('expanded 4-line textarea should not scroll yet: overflowY=' + getComputedStyle(ta).overflowY);
       return;
     }
@@ -219,7 +219,7 @@ window.addEventListener('load', function() {
     // A badge should retain the compact height and still grow with the text.
     ta.value = 'Review [Tab expansion](ov://task/t1) ';
     ta.dispatchEvent(new Event('input', { bubbles: true }));
-    if (!ta.mentionEditor || Math.abs(form.getBoundingClientRect().height - hAfterClear) > 1) {
+    if (!ta.querySelector('[data-task-mention]') || Math.abs(form.getBoundingClientRect().height - hAfterClear) > 1) {
       fail('single-line mention changed composer height from ' + hAfterClear + ' to ' + form.getBoundingClientRect().height);
       return;
     }

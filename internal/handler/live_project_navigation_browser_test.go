@@ -648,7 +648,7 @@ func TestLiveWebSocketBrowserChatSteering(t *testing.T) {
   // The composer ignores submit shortcuts while destination setup is pending.
   const form=find('#chat-form');
   await wait(()=>!['destinationOffline','destinationCatalogPending','destinationModelsPending','destinationAttachmentsPending'].some(key=>form.dataset[key]==='true'));
-  const input=find('#chat-form textarea[name=message]');
+  const input=find('#chat-form [name=message]');
   input.focus();input.value='direct steer';input.dispatchEvent(new Event('input',{bubbles:true}));
   input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,metaKey:true,bubbles:true,cancelable:true}));
   await wait(()=>find('#pending-thread-inputs').textContent.includes('direct steer'));
@@ -686,8 +686,8 @@ func TestLiveWebSocketBrowserChatSaveOverlap(t *testing.T) {
   await wait(()=>window._sidebarSSE?.taskQueue && find('#pending-thread-inputs')?.textContent.includes('queued follow-up'));
   for(const id of ['` + queued.ID + `','` + steering.ID + `']){
    const preview=()=>document.getElementById('thread-input-'+id)?.querySelector('[data-pending-input-content]');
-   await window.editPendingThreadInput(preview());await wait(()=>find('#pending-input-editor textarea'));
-   find('#pending-input-editor textarea').value='FirstEdit';
+   await window.editPendingThreadInput(preview());await wait(()=>find('#pending-input-editor ov-editor'));
+   find('#pending-input-editor ov-editor').value='FirstEdit';
    find('#pending-input-editor [type=submit]').click();
    await wait(()=>preview()?.textContent==='FirstEdit');
    const post=async(action,body)=>{
@@ -826,7 +826,7 @@ func TestLiveWebSocketBrowserInspectorRemoteEdits(t *testing.T) {
  const wait=async fn=>{for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,25))}throw Error('timeout '+fn)};
  const edit=async(field,value)=>{if(!(await fetch('/remote-edit',{method:'POST',body:new URLSearchParams({field,value})})).ok)throw Error('failed '+field)};
  const prompt=document.querySelector('#task-prompt-panel button');
- const dialog=document.getElementById('task-detail-text-editor'), text=dialog.querySelector('textarea');
+ const dialog=document.getElementById('task-detail-text-editor'), text=dialog.querySelector('ov-editor');
  let result='pass';
  try {
   await wait(()=>window._sidebarSSE?.taskQueue);
@@ -956,15 +956,15 @@ func TestLiveWebSocketBrowserTaskPanels(t *testing.T) {
   ` + releaseLiveSave + `
   goal().click();const first=find('#task-detail-text-editor');
   const invalid='x'.repeat(2001);
-  first.querySelector('textarea').value=invalid;first.querySelector('[type=submit]').click();
+  first.querySelector('ov-editor').value=invalid;first.querySelector('[type=submit]').click();
   await wait(()=>first.querySelector('[data-editor-error]').textContent);
-  if(!first.open||first.querySelector('textarea').value!==invalid)throw Error('rejection lost goal draft');
-  first.querySelector('textarea').value='First goal';first.querySelector('[type=submit]').click();
+  if(!first.open||first.querySelector('ov-editor').value!==invalid)throw Error('rejection lost goal draft');
+  first.querySelector('ov-editor').value='First goal';first.querySelector('[type=submit]').click();
   await wait(()=>goal().dataset.value==='First goal');
   await edit('goal'); await wait(()=>goal().dataset.value==='Verify all tests');
   await releaseSave();await wait(()=>!first.open);
   if(goal().dataset.value!=='Verify all tests')throw Error('late save reverted goal');
-  goal().click();const dialog=find('#task-detail-text-editor'),text=dialog.querySelector('textarea');text.value='draft';
+  goal().click();const dialog=find('#task-detail-text-editor'),text=dialog.querySelector('ov-editor');text.value='draft';
   await edit('pause');await wait(()=>goal().dataset.goalStatus==='paused');
   if(!dialog.open||text.value!=='draft')throw Error('lost draft');dialog.close();
   await edit('clear');await wait(()=>goal().dataset.value==='');

@@ -21,6 +21,14 @@ type fixtures struct{ db *sql.DB }
 // New uses the same writable database as the test's stores. The caller owns it.
 func New(db *sql.DB) storefixture.Fixtures { return &fixtures{db: db} }
 
+func (f *fixtures) SeedOrganizationOwner(ctx context.Context, orgID, userID string) error {
+	if _, err := f.db.ExecContext(ctx, `INSERT INTO organizations(id,name) VALUES(?,?)`, orgID, orgID); err != nil {
+		return err
+	}
+	_, err := f.db.ExecContext(ctx, `INSERT INTO org_memberships(org_id,user_id,role) VALUES(?,?,'owner')`, orgID, userID)
+	return err
+}
+
 func (f *fixtures) setTime(ctx context.Context, query, id string, at time.Time) error {
 	result, err := f.db.ExecContext(ctx, query, at.UTC().Format("2006-01-02 15:04:05.999999999"), id)
 	if err != nil {

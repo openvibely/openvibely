@@ -63,14 +63,14 @@ templ TaskServerSwitch(taskID, projectID string) {
     function copyDraft(root,target,sentText,sentPastes=[]){
      const form=root.closest('form');
      const destination=Array.from(document.querySelectorAll('[data-task-server-switch]')).find(node=>node.dataset.taskId===target)?.closest('form');
-     const input=destination?.querySelector('textarea[name="message"]');
+     const input=destination?.querySelector('[name="message"]');
      // A tab may already have a composer or only a saved draft. Never overwrite
      // its edits. Ordinary page replacements still recapture edits at cleanup.
      const alreadyOpen=window.openVibelyTaskTabs?.hasTask?.(target);
      const drafts=window._taskThreadDrafts=window._taskThreadDrafts||{};
      const key='task-thread-draft-'+target;
      if(!alreadyOpen||!(input?.value??drafts[key])){
-      const text=form?.querySelector('textarea[name="message"]')?.value||'';
+      const text=form?.querySelector('[name="message"]')?.value||'';
       drafts[key]=text===sentText?'':text;
       if(input&&input.value!==drafts[key]){
        input.value=drafts[key];
@@ -258,10 +258,10 @@ templ TaskServerSwitch(taskID, projectID string) {
     form.addEventListener('htmx:beforeRequest',event=>{
      if(event.detail.elt!==form||destination===current)return;
      if(!modelsReady){event.preventDefault();return;}
-     const input=form.querySelector('textarea[name="message"]');
+     const input=form.querySelector('[name="message"]');
      event.detail.xhr._handoffGeneration=window.openVibelyNavigationGeneration?.();
      submittedText=input?.value||'';button.disabled=true;root._handoffInFlight=true;
-     // The popup temporarily installs its quote in the main textarea and owns its own retry state.
+     // The popup owns its own retry state and leaves the main draft intact.
      const payload=event.detail.requestConfig?.triggeringEvent?._chatSubmissionPayload||event.detail.xhr._chatSubmittedPayload||form._chatNextSubmissionPayload;
      if(!payload?.mini){
       try{sessionStorage.setItem(pendingKey,JSON.stringify({destination,message:submittedText}));}catch(_){}
@@ -323,7 +323,7 @@ templ TaskServerSwitch(taskID, projectID string) {
      options.replaceChildren();for(const server of [{id:current,name:currentName},...servers]){const item=document.createElement('li');item.dataset.value=server.id;item.textContent=server.name;options.appendChild(item);}
      button.parentElement.hidden=!servers.length;
      try{const saved=JSON.parse(sessionStorage.getItem(pendingKey)||'null');if(saved&&servers.some(s=>s.id===saved.destination)){
-      const input=form.querySelector('textarea[name="message"]');if(input&&!input.value){input.value=saved.message;input.dispatchEvent(new Event('input',{bubbles:true}));}
+      const input=form.querySelector('[name="message"]');if(input&&!input.value){input.value=saved.message;input.dispatchEvent(new Event('input',{bubbles:true}));}
       if(!modelRequest){destination=saved.destination;loadModels();}
      }}catch(_){}
      label();root.dataset.loaded='true';

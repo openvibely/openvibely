@@ -64,7 +64,7 @@ func TestBrowserFunctional_ChatComposerShortcutsInChrome(t *testing.T) {
 		case "/":
 			w.Header().Set("Content-Type", "text/html")
 			_, _ = fmt.Fprintf(w, `<!doctype html><html><body data-test-result="pending">
-<style>textarea::selection { background-color: rgb(12, 34, 56); }</style>
+<style>ov-editor::selection { background-color: rgb(12, 34, 56); }</style>
 <script src="/htmx.js"></script>
 <div id="chat-messages" data-chat-transcript></div>%s
 <div id="task-thread-messages" data-chat-transcript><div data-execution-pair="true" data-exec-status="running" data-exec-id="active-turn"></div></div>%s
