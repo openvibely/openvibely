@@ -4217,6 +4217,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                         } else {
                             dropdown.setAttribute('data-menu-open', 'true');
                             dropdown.classList.add('dropdown-open');
+                            dropdown.querySelector(':scope > .dropdown-content[popover=manual]')?.showPopover?.();
                             if (dropdown.hasAttribute('data-chat-actions-dropdown')) dropdown.setAttribute('data-chat-actions-open', 'true');
                             requestAnimationFrame(() => positionDropdownForViewport(button));
                         }
@@ -4226,6 +4227,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                         closeMenuSubmenus(dropdown, null);
                         dropdown.removeAttribute('data-menu-open');
                         dropdown.removeAttribute('data-chat-actions-open');
+                        dropdown.querySelector(':scope > .dropdown-content[popover=manual]')?.hidePopover?.();
                         dropdown.classList.remove('dropdown-open');
                         dropdown.setAttribute('data-menu-dismissed', '');
                         if (dropdown.contains(document.activeElement)) document.activeElement.blur();
@@ -4241,7 +4243,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
             function dropdownTrigger(target) {
                 const dropdown = target?.closest?.('.dropdown');
                 const trigger = dropdown?.querySelector(':scope > label, :scope > button, :scope > [role="button"]');
-                return trigger?.contains(target) && dropdown.querySelector(':scope > .dropdown-content:not([popover])') ? trigger : null;
+                return trigger?.contains(target) && dropdown.querySelector(':scope > .dropdown-content:not([popover]), :scope > .dropdown-content[popover=manual]') ? trigger : null;
             }
             // Remote text keeps its server's bare IDs; tag a clicked link with the
             // server of the remote item or page it appears in.

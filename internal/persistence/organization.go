@@ -11,12 +11,16 @@ var ErrInvitationInvalid = errors.New("invitation is invalid, expired, or alread
 var ErrAccountExists = errors.New("username is unavailable; sign in to join with an existing account")
 var ErrLastOwner = errors.New("the last owner cannot be removed or demoted")
 
+const ProfilePhotoKey = "account.photo"
+
 // OrganizationStore keeps membership changes and invitation consumption atomic.
 // Actor IDs are verified against persisted membership inside each mutation.
 type OrganizationStore interface {
 	Bootstrap(context.Context, string, string) error
 	Organization(context.Context) (*models.Organization, error)
 	RenameOrganization(context.Context, string, string) error
+	UpdateProfile(ctx context.Context, userID, displayName string, photo *string) error
+	ChangePassword(ctx context.Context, userID, oldHash, newHash, sessionHash string) error
 	UserByID(context.Context, string) (*models.OrgUser, error)
 	UserByUsername(context.Context, string) (*models.OrgUser, error)
 	Members(context.Context) ([]models.OrgUser, error)

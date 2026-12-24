@@ -154,11 +154,7 @@ func (h *Handler) organizationMe(c echo.Context) error {
 			return c.JSON(http.StatusUnauthorized, map[string]any{"authenticated": false})
 		}
 		p, claims := session.orgUser.Principal, session.hostedClaims
-		return c.JSON(http.StatusOK, map[string]any{
-			"authenticated": true, "user_id": p.UserID, "org_id": p.OrgID, "role": p.Role,
-			"username": p.Username, "display": p.DisplayName, "email": p.Username,
-			"subject": claims.Subject, "auth_source": auth.HostedAuthSource,
-		})
+		return h.accountIdentity(c, p, map[string]any{"email": p.Username, "subject": claims.Subject, "auth_source": auth.HostedAuthSource})
 	}
 
 	p, ok := models.PrincipalFromContext(c.Request().Context())
@@ -186,7 +182,7 @@ func (h *Handler) organizationMe(c echo.Context) error {
 	if !ok {
 		return c.JSON(http.StatusUnauthorized, map[string]any{"authenticated": false})
 	}
-	return c.JSON(http.StatusOK, map[string]any{"authenticated": h.authEnabled(), "user_id": p.UserID, "org_id": p.OrgID, "role": p.Role, "username": p.Username, "display": p.DisplayName})
+	return h.accountIdentity(c, p, nil)
 }
 func (h *Handler) requireOrgAdmin(c echo.Context) (models.Principal, error) {
 	if h.organizationSvc == nil {
@@ -406,6 +402,7 @@ func (h *Handler) RenameOrganization(c echo.Context) error {
 	if err := h.organizationSvc.Store.RenameOrganization(c.Request().Context(), p.UserID, name); err != nil {
 		return orgActionError(err)
 	}
+	c.Response().Header().Set("HX-Trigger", "accountChanged")
 	return redirectToOrganization(c)
 }
 func (h *Handler) CreateOrgInvitation(c echo.Context) error {

@@ -1,0 +1,148 @@
+package pages
+
+import (
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/web/templates/layout"
+)
+
+templ AccountSettingsPage(projects []models.Project, id string, user models.Principal, local bool) {
+	@layout.Base("Personal account", projects, id) {
+		@AccountSettingsContent(user, local)
+	}
+}
+
+templ AccountSettingsContent(user models.Principal, local bool) {
+	<div id="account-settings-content" class="focused-settings" data-account-id={ user.UserID } data-username={ user.Username } hx-history="false">
+		<style>
+ #account-settings-content {font-size:13px}
+ #account-settings-content .muted {opacity:.55;font-size:12px;line-height:1.5;margin-top:5px}
+ #account-settings-content h2 {font-size:11px;text-transform:uppercase;letter-spacing:.08em;opacity:.5;margin:24px 0 6px;font-weight:500}
+ #account-settings-content .setting-row {display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px 20px;min-height:58px;border-bottom:1px solid oklch(var(--bc)/.07);padding:10px 0;line-height:1.5}
+ #account-settings-content .input {font-size:13px;height:34px;min-height:34px;border-radius:7px;width:min(255px,100%)}
+ #account-settings-content .settings-footer {display:flex;justify-content:flex-end;align-items:center;gap:14px;margin-top:24px;flex-wrap:wrap}
+ #account-settings-content .btn {font-size:12px;height:32px;min-height:32px;font-weight:500;border-radius:7px;padding:0 14px}
+ #account-settings-content .profile-row {justify-content:flex-start;gap:14px;padding:14px 0}
+ #account-settings-content .account-avatar {width:44px;height:44px;font-size:16px;flex:none}
+ #account-settings-content [hidden] {display:none!important}
+ #account-settings-content .profile-copy {flex:1;min-width:120px}
+ #account-settings-content [role=status] {font-size:12px;overflow-wrap:anywhere}
+ </style>
+		<h1>Personal account</h1>
+		<form data-profile method="post" action="/settings/account">
+			<h2>Profile</h2>
+			<div class="setting-row profile-row">
+				<span class="account-avatar" aria-hidden="true"></span>
+				<div class="profile-copy">Profile picture<div class="muted">Your initials appear when you don’t have a photo.</div></div>
+				<input type="file" accept="image/png,image/jpeg,image/webp" hidden/>
+				<button class="btn btn-ghost" type="button" data-remove hidden>Remove</button>
+				<button class="btn" type="button" data-upload>Upload photo</button>
+			</div>
+			<div class="setting-row">
+				<div><label for="profile-display-name">Display name</label><div class="muted">Leave blank to use your username.</div></div>
+				<input
+					class="input input-bordered"
+					id="profile-display-name"
+					name="display_name"
+					maxlength="64"
+					placeholder={ user.Username }
+					if user.DisplayName!=user.Username {
+						value={ user.DisplayName }
+					}
+				/>
+			</div>
+			<div class="setting-row"><div>Username<div class="muted">Used to sign in to OpenVibely.</div></div><span class="break-all">{ user.Username }</span></div>
+			<div class="setting-row" data-org-row hidden>Current organization<span class="break-all" data-org></span></div>
+		</form>
+		if local {
+			<h2>Security</h2>
+			<div class="setting-row">Password<button type="button" class="btn" data-change>Change password</button></div>
+			<dialog class="modal" aria-labelledby="account-password-title">
+				<form class="modal-box" method="post" action="/settings/account">
+					<h3 id="account-password-title" class="text-lg font-semibold">Change password</h3>
+					<p class="muted">Use at least 12 characters and at most 72 bytes. Other sessions will be signed out.</p>
+					<input hidden name="username" value={ user.Username } autocomplete="username"/>
+					<label class="setting-row">Current password<input class="input input-bordered" type="password" name="current" required autocomplete="current-password"/></label>
+					<label class="setting-row">New password<input class="input input-bordered" type="password" name="password" required minlength="12" autocomplete="new-password"/></label>
+					<label class="setting-row">Confirm new password<input class="input input-bordered" type="password" name="confirm" required minlength="12" autocomplete="new-password"/></label>
+					<div class="settings-footer"><span role="status" class="text-error"></span><button type="button" class="btn btn-ghost" data-cancel>Cancel</button><button class="btn btn-primary" type="submit">Change password</button></div>
+				</form>
+			</dialog>
+		}
+		<div class="settings-footer"><span role="status" data-feedback></span><button class="btn btn-ghost" type="button" hidden data-reset>Cancel</button><button type="button" class="btn btn-primary" data-save>Save changes</button></div>
+	</div>
+	<script>
+ (()=>{
+ const root=document.getElementById('account-settings-content');
+ const find=selector=>root.querySelector(selector);
+ const profile=find('[data-profile]'), input=find('[name=display_name]'), file=find('[type=file]');
+ const upload=find('[data-upload]'), remove=find('[data-remove]'), reset=find('[data-reset]'), save=find('[data-save]'), feedback=find('[data-feedback]');
+ const dialog=find('dialog');
+ let savedPhoto='',photo='',dirtyPhoto=false;
+ function preview(){
+   window.paintAccountAvatar(find('.account-avatar'),input.value.trim()||root.dataset.username,photo,root.dataset.username);
+   remove.hidden=!photo;
+   upload.textContent=photo?'Change photo':'Upload photo';
+   reset.hidden=!dirtyPhoto && input.value===input.defaultValue;
+   feedback.textContent='';
+ }
+ function initialise(){
+   if (!root.isConnected) return;
+   const current=window.currentAccount;
+   if(current && current.user_id===root.dataset.accountId){
+     if(!dirtyPhoto)photo=savedPhoto=current.photo||'';
+     find('[data-org]').textContent=[current.org_name,current.role].filter(Boolean).join(' · ');
+     find('[data-org-row]').hidden=!current.org_name;
+   }
+   preview();
+ }
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initialise,{once:true});else initialise();
+ if(!window.currentAccount)document.addEventListener('accountReady',initialise,{once:true});
+ input.oninput=preview;
+ reset.onclick=()=>{profile.reset();photo=savedPhoto;dirtyPhoto=false;preview()};
+ remove.onclick=()=>{photo='';dirtyPhoto=true;preview()};
+ upload.onclick=()=>file.click();
+ file.onchange=async()=>{
+   const chosen=file.files[0];if(!chosen)return;
+   file.value='';save.disabled=upload.disabled=true;
+   const url=URL.createObjectURL(chosen);
+   try{
+     if(!['image/png','image/jpeg','image/webp'].includes(chosen.type)||chosen.size>10*1024*1024)throw new Error();
+     const image=new Image();image.src=url;await image.decode();
+     const canvas=document.createElement('canvas');canvas.width=canvas.height=160;
+     const w=image.naturalWidth,h=image.naturalHeight,size=Math.min(w,h);
+     canvas.getContext('2d').drawImage(image,(w-size)/2,(h-size)/2,size,size,0,0,160,160);
+     photo=canvas.toDataURL('image/jpeg',.9).split(',')[1];dirtyPhoto=true;preview();
+   }catch{feedback.textContent='Choose a PNG, JPEG or WebP image up to 10 MB.'}
+   finally{URL.revokeObjectURL(url);save.disabled=upload.disabled=false}
+ };
+ async function submit(event){
+   event.preventDefault();const form=event.currentTarget;
+   const password=form!==profile;
+   const status=password?dialog.querySelector('[role=status]'):feedback;
+   const body=new URLSearchParams(new FormData(form));
+   body.set('user_id',root.dataset.accountId);body.set('action',password?'password':'profile');
+   if(!password&&dirtyPhoto)body.set('photo',photo);
+   const controls=[...form.elements];if(!password)controls.push(save,reset);
+   controls.forEach(el=>el.disabled=true);status.textContent='';
+   try{
+     const res=await fetch('/settings/account',{method:'POST',body,redirect:'error'});
+     if(res.status!==204){const error=await res.json().catch(()=>null);status.textContent=error?.message||'Could not save changes.';return}
+     if(password){dialog.close();feedback.textContent='Password changed.'}
+     else{
+       input.value=input.defaultValue=input.value.trim()===root.dataset.username?'':input.value.trim();
+       savedPhoto=photo;dirtyPhoto=false;preview();feedback.textContent='Changes saved.';
+       document.dispatchEvent(new Event('accountChanged'));
+     }
+   }catch{status.textContent='Could not save changes. Reload and try again.'}
+   finally{controls.forEach(el=>el.disabled=false)}
+ }
+ profile.onsubmit=submit;save.onclick=()=>profile.requestSubmit();
+ if(dialog){
+   find('[data-change]').onclick=()=>dialog.showModal();
+   find('[data-cancel]').onclick=()=>dialog.close();
+   dialog.onclose=()=>{dialog.querySelector('form').reset();dialog.querySelector('[role=status]').textContent=''};
+   dialog.querySelector('form').onsubmit=submit;
+ }
+ })();
+ </script>
+}
