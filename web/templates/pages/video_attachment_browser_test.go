@@ -118,7 +118,7 @@ func TestBrowserFunctional_PublishedVideoTaskPreview(t *testing.T) {
 		switch r.URL.Path {
 		case "/events/ws":
 			serveBrowserLiveFixture(w, r, nil)
-		case "/files/abc123":
+		case "/files/abc123", "/files/def456":
 			if r.URL.Query().Get("project_id") != "project" {
 				http.NotFound(w, r)
 				return
@@ -129,7 +129,8 @@ func TestBrowserFunctional_PublishedVideoTaskPreview(t *testing.T) {
 			} else if r.URL.Query().Has("thumbnail") {
 				serveTestPoster(w)
 			} else if r.URL.Query().Has("raw") {
-				http.ServeFile(w, r, "testdata/video-preview.webm")
+				// Loop the one-second preview fixture 20 times for native seeking.
+				http.ServeFile(w, r, "testdata/video-seek.webm")
 			}
 		case "/":
 			child := templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
@@ -161,6 +162,49 @@ func TestBrowserFunctional_PublishedVideoTaskPreview(t *testing.T) {
 		b.waitFor("Space starts playback without clicking the video", `String(!clip.paused && clip.currentTime>0)`, "true")
 		pressSpace()
 		b.waitFor("Space pauses playback", `String(clip.paused)`, "true")
+
+		pressArrow := func(key string, code int) {
+			t.Helper()
+			for _, event := range []string{"keyDown", "keyUp"} {
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": event, "key": key, "code": key, "windowsVirtualKeyCode": code}, nil)
+			}
+		}
+		b.evaluate(`window.gallery=document.querySelector('#image-gallery');
+          gallery.addEventListener('keydown', e=>{if(e.key.startsWith('Arrow'))window.arrowCancelled=e.defaultPrevented});
+          'ready'`)
+		seek := func(key string, code int, count, direction string) {
+			t.Helper()
+			b.evaluate(`window.clip=gallery.querySelector('video');clip.pause();clip.focus();clip.currentTime=10;
+              window.clipSource=clip.currentSrc;window.arrowCancelled=null;'ready'`)
+			b.waitFor("focused player ready to seek", `String(document.activeElement===clip && !clip.seeking && clip.currentTime===10)`, "true")
+			pressArrow(key, code)
+			if got := b.evaluate(`String(window.arrowCancelled)`); got != "false" {
+				t.Fatalf("%s cancelled by gallery at %s: %s", key, count, got)
+			}
+			b.waitFor("native seek preserves player and attachment", `String(clip===gallery.querySelector('video') && clip.currentSrc===clipSource &&
+              gallery.querySelector('[data-gallery-count]').textContent==='`+count+`' && !clip.seeking && clip.currentTime`+direction+`10)`, "true")
+		}
+		seek("ArrowRight", 39, "1 / 1", ">")
+		b.evaluate(`gallery.close();'closed'`)
+		b.waitFor("single preview removed", `String(!gallery.open && !clip.hasAttribute('src'))`, "true")
+		b.evaluateAwait(`(async()=>{await renderLiveChatContent(document.querySelector('#response'),
+          '[First](/files/abc123?project_id=project) [Second](/files/def456?project_id=project)',true,true);return 'ready'})()`)
+		b.waitFor("two clips", `String(document.querySelectorAll('#response a img').length)`, "2")
+		b.click("#response a img")
+		waitForClip := func(count string) {
+			t.Helper()
+			b.waitFor("loaded clip "+count, `String(gallery.querySelector('[data-gallery-count]').textContent==='`+count+`' && gallery.querySelector('video')?.readyState>=1)`, "true")
+		}
+		waitForClip("1 / 2")
+		seek("ArrowRight", 39, "1 / 2", ">")
+		b.evaluate(`gallery.focus();'ready'`)
+		pressArrow("ArrowRight", 39)
+		waitForClip("2 / 2")
+		seek("ArrowLeft", 37, "2 / 2", "<")
+		b.evaluate(`gallery.focus();'ready'`)
+		pressArrow("ArrowLeft", 37)
+		waitForClip("1 / 2")
+
 	})
 }
 
