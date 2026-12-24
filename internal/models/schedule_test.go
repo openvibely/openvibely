@@ -449,3 +449,20 @@ func TestScheduleTimezoneRecurrence(t *testing.T) {
 		t.Fatal("legacy schedules must retain server local time")
 	}
 }
+
+func TestScheduleWithCadenceSkipsOnlyMovedOrElapsedRuns(t *testing.T) {
+	nine := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)
+	ten, eleven := nine.Add(time.Hour), nine.Add(2*time.Hour)
+	s := Schedule{RunAt: nine, Timezone: "UTC", RepeatType: RepeatDaily, RepeatInterval: 1,
+		NextRun: &eleven, OccurrenceMoves: map[int64]int64{nine.Unix(): eleven.Unix()}}
+	for _, tc := range []struct{ now, want time.Time }{
+		{nine.Add(-time.Hour), ten},
+		{nine.Add(30 * time.Minute), ten},
+		{ten.Add(30 * time.Minute), eleven},
+	} {
+		updated := s.WithCadence(RepeatHours, 1, tc.now)
+		if updated.NextRun == nil || !updated.NextRun.Equal(tc.want) {
+			t.Errorf("switching to hourly at %v: next run %v, want %v", tc.now, updated.NextRun, tc.want)
+		}
+	}
+}

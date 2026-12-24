@@ -2119,6 +2119,22 @@ func TestScheduleCadenceAfterOccurrenceMove(t *testing.T) {
 	following := nine.AddDate(0, 0, 7)
 	require.Equal(t, &following, saved.ComputeNextRun(eleven))
 
+	// Switching to hourly introduces a run before the moved occurrence.
+	opened, err = h.drafts.LoadCurrentCandidate(ctx, projectID, request.AutomationID)
+	require.NoError(t, err)
+	request.Candidate = opened.Candidate
+	config = automationDraftNodeByKey(t, request.Candidate, "schedule").Config
+	config["repeat_type"] = "hours"
+	_, err = h.compiler.Save(ctx, request)
+	require.NoError(t, err)
+	saved, err = repo.GetByID(ctx, id)
+	require.NoError(t, err)
+	ten := nine.Add(time.Hour)
+	require.Equal(t, &ten, saved.NextRun)
+	require.Equal(t, saved.ComputeNextRun(nine.Add(-time.Hour)), saved.NextRun)
+	require.Equal(t, eleven.Unix(), saved.OccurrenceMoves[nine.Unix()])
+	require.Equal(t, &eleven, saved.ComputeNextRun(ten))
+
 	opened, err = h.drafts.LoadCurrentCandidate(ctx, projectID, request.AutomationID)
 	require.NoError(t, err)
 	request.Candidate = opened.Candidate
