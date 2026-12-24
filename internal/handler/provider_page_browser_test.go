@@ -202,6 +202,18 @@ editor.closest('dialog').close();editor.closest('dialog').dispatchEvent(new Even
 await window.ovProviderEdit('work');
 assert(editor.elements.name.value==='Work'&&editor.querySelector('[data-setting="context_window"]').value==='32000','Cancel retained edits');
 editor.elements.name.value='Renamed';tabs[1].click();editor.querySelector('[data-setting="context_window"]').value='64000';
+const saveFetch=window.fetch, oldToast=window.showToast;
+let limitToast;
+window.showToast=(message,type)=>{limitToast={message,type}};
+const limitMessage='Max workers cannot exceed the global worker limit of 2.';
+window.fetch=async()=>({ok:false,status:400,json:async()=>({code:'model_worker_limit',message:limitMessage})});
+const workers=editor.querySelector('[data-setting="max_workers"]');
+workers.value='10';
+await window.ovProviderSave({preventDefault(){},target:editor,submitter:editor.querySelector('[data-provider-save]')});
+assert(limitToast?.message===limitMessage&&limitToast.type==='error','missing worker limit toast');
+assert(editor.closest('dialog').open&&workers.value==='10'&&!workers.disabled,'invalid save lost the editable draft');
+window.fetch=saveFetch;window.showToast=oldToast;
+workers.value='2';
 await window.ovProviderSave({preventDefault(){},target:editor,submitter:editor.querySelector('[data-provider-save]')});
 assert(editWrites===1&&editedBody.get('name')==='Renamed','single save missing name');
 assert(editedBody.get('api_key_changed')==='false','untouched key overwritten');
