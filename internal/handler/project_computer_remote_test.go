@@ -282,34 +282,3 @@ func TestRemoteProjectEditUsesOwningServerPermissions(t *testing.T) {
 	require.NotNil(t, updated.MaxWorkers)
 	require.Equal(t, 3, *updated.MaxWorkers)
 }
-
-func TestRemoteProjectEditWithoutInfrastructureAction(t *testing.T) {
-	// Simulate a server that predates the infrastructure action.
-	const name = "project.infrastructure"
-	action := serverActions[name]
-	delete(serverActions, name)
-	t.Cleanup(func() { serverActions[name] = action })
-
-	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, IsServerAdmin: true})
-	hub, app := setupHubHandler(t)
-	srv, _, owner := fakeRemoteOV(t, "secret")
-	project := createProject(t, owner, "Original")
-	rec := httptest.NewRecorder()
-	app.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Remote"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}))
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	server := savedServerID(t, hub)
-	require.Eventually(t, func() bool { return hub.remoteSignedIn(ctx, server) && !hub.remoteDown(ctx, server) }, 5*time.Second, 50*time.Millisecond)
-	path := "/projects/" + remoteid.ID(server, project.ID)
-	rec = httptest.NewRecorder()
-	app.ServeHTTP(rec, serversRequest(http.MethodGet, path+"/edit", nil).WithContext(ctx))
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	for _, field := range []string{"max_workers", "computer_setting_present", "computer_enabled"} {
-		require.NotRegexp(t, `<input[^>]*name="`+field+`"`, rec.Body.String())
-	}
-	rec = httptest.NewRecorder()
-	app.ServeHTTP(rec, serversRequest(http.MethodPut, path, url.Values{"name": {"Renamed"}, "repo_source": {"local"}}).WithContext(ctx))
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	updated, err := owner.projectRepo.GetByID(ctx, project.ID)
-	require.NoError(t, err)
-	require.Equal(t, "Renamed", updated.Name)
-}

@@ -19,7 +19,6 @@ import (
 	"github.com/openvibely/openvibely/internal/cardcursor"
 	"github.com/openvibely/openvibely/internal/config"
 	"github.com/openvibely/openvibely/internal/models"
-	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	templateui "github.com/openvibely/openvibely/web/templates"
 	"github.com/openvibely/openvibely/web/templates/layout"
@@ -524,10 +523,7 @@ func (h *Handler) EditProjectDialog(c echo.Context) error {
 	}
 	_, remoteProject := remoteid.ServerOf(projectID)
 	settings, err := actProjectInfrastructure(h, ctx, args)
-	if remoteProject && errors.Is(err, remote.ErrUnsupported) {
-		// Older servers cannot confirm infrastructure permissions.
-		settings = projectInfrastructure{}
-	} else if err != nil {
+	if err != nil {
 		return err
 	}
 	return render(c, http.StatusOK, pages.EditProjectDialog(p, agents, h.isLocalRepoPathEnabled() && !remoteProject, settings.GlobalMaxWorkers, repoPathHealth, settings.CanManage, settings.ComputerEnabled))
