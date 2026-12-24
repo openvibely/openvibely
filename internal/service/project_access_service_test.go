@@ -73,7 +73,7 @@ func TestProjectAccessServiceGatesPrivateAndNotifiesChanges(t *testing.T) {
 	// Rejoining does not restore project access or a previous editor grant.
 	token, err = org.Invite(ctx, models.BootstrapUserID, "member")
 	require.NoError(t, err)
-	_, err = org.Accept(ctx, token, "", "", bob.UserID)
+	_, err = org.Accept(ctx, token, "bob", "bob-long-password", "")
 	require.NoError(t, err)
 	require.ErrorIs(t, s.Require(bobCtx, project.ID, authz.View), authz.ErrDenied)
 	require.ErrorIs(t, s.Require(bobCtx, project.ID, authz.Edit), authz.ErrDenied)

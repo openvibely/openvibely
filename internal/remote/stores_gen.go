@@ -956,7 +956,7 @@ type OrganizationStore struct {
 
 func (s *OrganizationStore) Local() persistence.OrganizationStore { return s.local }
 
-func (s *OrganizationStore) AcceptInvitation(ctx context.Context, a1 string, a2 int64, a3 models.OrgUser, a4 string) (r0 *models.OrgUser, r1 error) {
+func (s *OrganizationStore) AcceptInvitation(ctx context.Context, a1 string, a2 int64, a3 models.Account, a4 string) (r0 *models.OrgUser, r1 error) {
 	if s.r.Remote(ctx, "Organizations", "AcceptInvitation", []any{a1, a2, a3, a4}, func() []any { r0, r1 = s.local.AcceptInvitation(ctx, a1, a2, a3, a4); return []any{r0, r1} }, &r0, &r1) {
 		return
 	}
@@ -1117,7 +1117,7 @@ func (s *OrganizationStore) UserByID(ctx context.Context, a1 string) (r0 *models
 	return s.local.UserByID(ctx, a1)
 }
 
-func (s *OrganizationStore) UserByUsername(ctx context.Context, a1 string) (r0 *models.OrgUser, r1 error) {
+func (s *OrganizationStore) UserByUsername(ctx context.Context, a1 string) (r0 *models.Account, r1 error) {
 	if s.r.Remote(ctx, "Organizations", "UserByUsername", []any{a1}, func() []any { r0, r1 = s.local.UserByUsername(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
 		return
 	}
