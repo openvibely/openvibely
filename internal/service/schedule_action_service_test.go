@@ -7,6 +7,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/testutil/scheduletest"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
@@ -1101,6 +1102,22 @@ func TestScheduleActionModifyNamedWeekdayAfterOriginalSlot(t *testing.T) {
 	require.Equal(t, &moved, saved.NextRun)
 	following := original.AddDate(0, 0, 7)
 	require.Equal(t, &following, saved.ComputeNextRun(moved))
+}
+
+func TestScheduleChatEdits(t *testing.T) {
+	scheduletest.CheckEdits(t, func(t *testing.T, initial models.Schedule) (persistence.ScheduleStore, string, string, func(string, string, models.RepeatType, int)) {
+		ctx := t.Context()
+		env := teststores.New(t)
+		task := &models.Task{ProjectID: "default", Title: "Review", Prompt: "Review", Category: models.CategoryScheduled, Status: models.StatusPending, Priority: 2}
+		require.NoError(t, env.Tasks.Create(ctx, task))
+		initial.TaskID = task.ID
+		require.NoError(t, env.Schedules.Create(ctx, &initial))
+		svc := NewScheduleActionService(env.Tasks, env.Schedules)
+		return env.Schedules, task.ProjectID, initial.ID, func(clock, zone string, repeat models.RepeatType, interval int) {
+			_, err := svc.Modify(ctx, task.ProjectID, ModifyScheduleRequest{ScheduleID: initial.ID, Time: clock, Timezone: zone, Repeat: string(repeat), Interval: &interval})
+			require.NoError(t, err)
+		}
+	})
 }
 
 func TestScheduleActionModifyAfterOccurrenceMove(t *testing.T) {

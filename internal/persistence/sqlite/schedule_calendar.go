@@ -508,19 +508,21 @@ func updateScheduleSkips(ctx context.Context, exec sqlExecutor, updated models.S
 	old := models.Schedule{ID: id}
 	var project string
 	err := exec.QueryRowContext(ctx, `SELECT t.project_id,s.timezone,s.run_at,s.local_time,s.repeat_type,s.repeat_interval,s.occurrence_moves
- FROM schedules s JOIN tasks t ON t.id=s.task_id WHERE s.id=? AND (s.timezone<>? OR s.repeat_type<>? OR s.repeat_interval<>? OR s.occurrence_moves<>'{}')`, id, zone, repeat, interval).Scan(&project, &old.Timezone, &old.RunAt, &old.LocalTime, &old.RepeatType, &old.RepeatInterval, (*occurrenceMoves)(&old.OccurrenceMoves))
+ FROM schedules s JOIN tasks t ON t.id=s.task_id WHERE s.id=?`, id).Scan(&project, &old.Timezone, &old.RunAt, &old.LocalTime, &old.RepeatType, &old.RepeatInterval, (*occurrenceMoves)(&old.OccurrenceMoves))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	cadenceChanged := old.RepeatType.IsSubDaily() && (old.RepeatType != repeat || old.RepeatInterval != interval)
+	// Hour-wide skip records describe the original runs. A start-only
+	// edit can change those slots just as a new interval does.
+	slotsChanged := old.RepeatType.IsSubDaily() && (old.RepeatType != repeat || old.RepeatInterval != interval || !old.RunAt.Equal(updated.RunAt))
 	now := time.Now()
 	// An explicit start can undo a drag even when the rule itself is unchanged.
 	// Match the original slot in the new zone, just like WithExplicitStart.
 	var returned map[int64][]int64
-	if repeat != models.RepeatOnce && len(old.OccurrenceMoves) > 0 {
+	if len(old.OccurrenceMoves) > 0 {
 		previous := old
 		if old.Timezone != zone {
 			previous = old.WithRecurringTimezone(zone, now)
@@ -529,7 +531,12 @@ func updateScheduleSkips(ctx context.Context, exec sqlExecutor, updated models.S
 			if _, kept := updated.OccurrenceMoves[slot]; kept || moved <= now.Unix() {
 				continue
 			}
-			if run := updated.ComputeNextRun(time.Unix(slot, -1)); run != nil && run.Unix() == slot {
+			// ComputeNextRun only enumerates recurring slots.
+			run := &updated.RunAt
+			if repeat != models.RepeatOnce {
+				run = updated.ComputeNextRun(time.Unix(slot, -1))
+			}
+			if run != nil && run.Unix() == slot {
 				if returned == nil {
 					returned = make(map[int64][]int64)
 				}
@@ -537,7 +544,7 @@ func updateScheduleSkips(ctx context.Context, exec sqlExecutor, updated models.S
 			}
 		}
 	}
-	if !cadenceChanged && old.Timezone == zone && len(returned) == 0 {
+	if !slotsChanged && old.Timezone == zone && len(returned) == 0 {
 		return nil
 	}
 	loc, err := models.ScheduleLocation(zone)
@@ -557,7 +564,7 @@ func updateScheduleSkips(ctx context.Context, exec sqlExecutor, updated models.S
 		return err
 	}
 	// A moved run and a regular slot may shift differently across DST.
-	if old.RepeatType.IsSubDaily() && (cadenceChanged || len(old.OccurrenceMoves) > 0) {
+	if old.RepeatType.IsSubDaily() && (slotsChanged || len(old.OccurrenceMoves) > 0) {
 		skips = originalSkippedRuns(old, skips)
 	}
 	for _, skip := range skips {

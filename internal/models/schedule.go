@@ -110,13 +110,32 @@ func (s Schedule) SkipTimezoneShift(skip ScheduleSkip, loc *time.Location, now t
 	return ResolveScheduleWallTime(at.In(oldLoc), loc).Unix() - at.Unix()
 }
 
-// WithTimezoneAndCadence translates the rule and its moves together before
-// choosing the original slot for the new frequency in the destination zone.
-func (s Schedule) WithTimezoneAndCadence(zone string, repeat RepeatType, interval int, now time.Time) Schedule {
-	s = s.WithRecurringTimezone(zone, now)
-	if s.NextRun != nil && (repeat != s.RepeatType || interval != s.RepeatInterval) {
-		return s.WithCadence(repeat, interval, now)
+// ResolveTimingEdit applies the proposed timing to an existing schedule. A
+// displayed next run may be a move, so only an explicit start resets it.
+func (s Schedule) ResolveTimingEdit(previous Schedule, startEdited bool, now time.Time) Schedule {
+	if s.RepeatType == RepeatOnce {
+		if !startEdited && previous.NextRun != nil {
+			s.RunAt = previous.NextRun.UTC()
+			if previous.Timezone != s.Timezone {
+				s.RunAt = ResolveScheduleWallTime(previous.NextRun.In(previous.Location()), s.Location()).UTC()
+			}
+		}
+		s.LocalTime, s.OccurrenceMoves = "", nil
+		run := s.RunAt
+		s.NextRun = &run
+		return s
 	}
+	if startEdited || previous.NextRun == nil || (previous.RepeatType == RepeatOnce && previous.Timezone != s.Timezone) {
+		return s.WithExplicitStart(previous, now)
+	}
+	if previous.Timezone != s.Timezone {
+		previous = previous.WithRecurringTimezone(s.Timezone, now)
+	}
+	if previous.NextRun != nil && (previous.RepeatType != s.RepeatType || previous.RepeatInterval != s.RepeatInterval) {
+		previous = previous.WithCadence(s.RepeatType, s.RepeatInterval, now)
+	}
+	s.RunAt, s.LocalTime = previous.RunAt, previous.LocalTime
+	s.NextRun, s.OccurrenceMoves = previous.NextRun, previous.OccurrenceMoves
 	return s
 }
 
