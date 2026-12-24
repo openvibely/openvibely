@@ -431,7 +431,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 		projectChanges = projectWatch.C()
 	}
 	if h.organizationSvc != nil {
-		userWatch = h.organizationSvc.Watch(principal.UserID)
+		userWatch = h.organizationSvc.WatchMembership(principal.UserID, principal.OrgID)
 		defer userWatch.Close()
 		userChanges = userWatch.C()
 	}

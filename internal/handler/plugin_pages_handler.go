@@ -602,7 +602,8 @@ func (h *Handler) PluginEvents(c echo.Context) error {
 		projectChanges = projectWatch.C()
 	}
 	if h.organizationSvc != nil {
-		userWatch = h.organizationSvc.Watch(userID)
+		p, _ := models.PrincipalFromContext(c.Request().Context())
+		userWatch = h.organizationSvc.WatchMembership(userID, p.OrgID)
 		defer userWatch.Close()
 		userChanges = userWatch.C()
 	}
