@@ -38,15 +38,16 @@
         const list = panel.querySelector('[data-filter-options]');
         const empty = panel.querySelector('[data-tag-empty]');
         const options = new Map();
-        function addTag(label, value = label.toLowerCase()) {
-            if (options.has(value)) return;
+        function addTag(label) {
+            const value = label.toLowerCase();
+            if (!value || options.has(value)) return;
             const button = textElement('button', label);
             button.className = 'ov-menu-option ov-menu-choice w-full';
             button.type = 'button';
             Object.assign(button.dataset, {column: panel.dataset.column, kanbanFilter: 'tag', value});
             button.setAttribute('aria-pressed', String(!!filters.get(key(col))?.tag?.has(value)));
             button.onclick = () => window.kanbanSetFilter(button);
-            list.insertBefore(button, options.get('') || null);
+            list.appendChild(button);
             options.set(value, button);
         }
         function search() {
@@ -69,14 +70,13 @@
         addTag('Bug');
         addTag('Feature');
         const tags = cards(col.closest('#kanban-board')).map(card => card.dataset.taskTag).filter(Boolean);
-        tags.sort((a, b) => a.localeCompare(b)).forEach(tag => addTag(tag));
-        addTag('Untagged', '');
-        filters.get(key(col))?.tag?.forEach(tag => addTag(tag));
+        tags.sort((a, b) => a.localeCompare(b)).forEach(addTag);
+        filters.get(key(col))?.tag?.forEach(addTag);
         fetch('/api/tasks/tags?project_id=' + encodeURIComponent(col.dataset.projectId))
             .then(response => response.ok ? response.json() : [])
             .then(tags => {
                 if (!panel.isConnected || !Array.isArray(tags)) return;
-                tags.forEach(tag => addTag(tag));
+                tags.forEach(addTag);
                 search();
             }).catch(() => { /* The board already supplied the available card tags. */ });
     });
