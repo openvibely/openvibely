@@ -218,9 +218,10 @@ func (s Schedule) WithCadence(repeat RepeatType, interval int, now time.Time) Sc
 	}
 	s.RunAt, s.RepeatType, s.RepeatInterval = anchor, repeat, interval
 	s.OccurrenceMoves = nil
-	// Keep only moves whose original slot still exists in the new series.
+	// A run completed early still suppresses its original slot if that
+	// slot belongs to the new series. ComputeNextRun ignores past destinations.
 	for original, actual := range moves {
-		if actual < next.Unix() || original < anchor.Unix() {
+		if original < anchor.Unix() {
 			continue
 		}
 		slot := s.nextRegularRun(time.Unix(original, -1))
