@@ -491,6 +491,21 @@ func TestScheduleWithCadenceSkipsOnlyMovedOrElapsedRuns(t *testing.T) {
 	}
 }
 
+func TestScheduleWithCadenceKeepsDelayedRunAfterOriginalSlot(t *testing.T) {
+	nine := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)
+	three, five := nine.Add(6*time.Hour), nine.Add(8*time.Hour)
+	s := Schedule{RunAt: nine.AddDate(0, 0, -1), Timezone: "UTC", RepeatType: RepeatHours, RepeatInterval: 6,
+		NextRun: &three, OccurrenceMoves: map[int64]int64{nine.Unix(): five.Unix()}}
+	updated := s.WithCadence(RepeatHours, 3, nine.Add(time.Hour))
+	noon := nine.Add(3 * time.Hour)
+	if updated.NextRun == nil || !updated.NextRun.Equal(noon) {
+		t.Fatalf("next run = %v, want noon", updated.NextRun)
+	}
+	if next := updated.ComputeNextRun(three); next == nil || !next.Equal(five) {
+		t.Fatalf("after 3 PM = %v, want delayed 5 PM run", next)
+	}
+}
+
 func TestScheduleTimezoneMoveDoesNotReplayCompletedRun(t *testing.T) {
 	// Today's 9 AM already ran in New York, but it's only 7 AM in LA.
 	today := time.Date(2040, 1, 2, 14, 0, 0, 0, time.UTC)
