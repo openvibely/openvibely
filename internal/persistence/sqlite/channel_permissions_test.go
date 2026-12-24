@@ -1,0 +1,192 @@
+package sqlite
+
+import (
+	"context"
+	"sync"
+	"testing"
+
+	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/testutil"
+	"github.com/stretchr/testify/require"
+)
+
+func TestChannelPermissionChanges(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID})
+	project := createThreadInputProject(t, context.Background(), db).ID
+	s := NewChannelStore(db)
+	ids := []string{"a", "b", "c", "d"}
+	const key = "inbound.sender"
+	for _, id := range ids {
+		c := channel.Connection{ID: id, Provider: "x", Account: id, Scope: "app", OwnerKind: "organization", OwnerID: "default", Enabled: true, CredentialRef: "fixture"}
+		require.NoError(t, s.Save(ctx, c, 0))
+		require.NoError(t, s.Assign(ctx, project, id, true, false, 0))
+		o, err := s.Resolve(ctx, project, "x", id)
+		require.NoError(t, err)
+		for _, native := range []string{"alice", "bob", "jim"} {
+			require.NoError(t, s.RecordMember(ctx, o, key, channel.Member{ID: native, RunAs: models.BootstrapUserID}, false))
+		}
+	}
+	get := func() channel.Snapshot {
+		v, err := s.Permissions(ctx, project, []channel.Changes{{Provider: "x"}}, false)
+		require.NoError(t, err)
+		return v[0]
+	}
+	snap := get()
+	edit := func(ids []string, op, mode string, members ...channel.Member) channel.Edit {
+		return channel.Edit{IDs: ids, Field: key, Op: op, Mode: mode, Members: members}
+	}
+	save := func(edits ...channel.Edit) {
+		t.Helper()
+		v, err := s.Permissions(ctx, project, []channel.Changes{{Provider: "x", Version: snap.Version, Edits: edits}}, true)
+		require.NoError(t, err)
+		snap = v[0]
+		require.Equal(t, snap.Version, get().Version)
+	}
+	def := []string{""}
+	save(edit(def, "mode", "all"), edit(def, "mode", "off"))
+	require.Zero(t, snap.Revision)
+	require.Empty(t, snap.Changed)
+	alice := channel.Member{ID: "alice"}
+	jim := channel.Member{ID: "jim"}
+	save(edit(def, "mode", "list"), edit(def, "add", "", alice, channel.Member{ID: "bob"}), edit(ids[1:2], "mode", "all"), edit(ids[2:], "add", "", jim), edit(ids[3:], "mode", "off"))
+	for i, a := range snap.Accounts {
+		v := a.Values[key]
+		require.Equal(t, i%2 == 0, v.InheritsMode)
+		require.Equal(t, i < 2, v.InheritsList)
+		require.Equal(t, models.BootstrapUserID, v.Members[0].RunAs)
+	}
+	require.Equal(t, 3, snap.Custom)
+	before := snap
+	save(edit(ids, "add", "", alice), edit(ids, "remove", "", channel.Member{ID: "missing"}))
+	require.Empty(t, snap.Changed)
+	require.Equal(t, before.Version, snap.Version)
+	save(edit(ids, "add", "", jim))
+	require.Equal(t, []string{"a", "b"}, snap.Changed)
+	for i, a := range snap.Accounts {
+		v := a.Values[key]
+		require.Equal(t, before.Accounts[i].Values[key].Mode, v.Mode)
+		require.Equal(t, i%2 == 0, v.InheritsMode)
+		require.Equal(t, 3, v.Count)
+	}
+	save(edit(def, "mode", "off"), edit(ids[1:2], "reset_list", ""))
+	require.Equal(t, "all", snap.Accounts[1].Values[key].Mode)
+	require.Equal(t, 2, snap.Accounts[1].Values[key].Count)
+	require.Equal(t, "off", snap.Accounts[0].Values[key].Mode)
+	save(edit(ids[1:2], "defaults", ""), edit(ids[:1], "replace", "", []channel.Member{}...))
+	require.Empty(t, snap.Accounts[0].Values[key].Members)
+	require.False(t, snap.Accounts[0].Values[key].InheritsList)
+	require.False(t, snap.Accounts[1].Custom)
+	for _, bad := range []channel.Edit{edit(ids, "add", "", channel.Member{ID: "alice", RunAs: "other"}), edit(ids, "add", "", channel.Member{ID: "unknown"}), edit(ids, "replace", "", alice), edit(ids, "mode", "allow"), edit([]string{"a", "other"}, "mode", "all")} {
+		_, err := s.Permissions(ctx, project, []channel.Changes{{Provider: "x", Version: snap.Version, Edits: []channel.Edit{edit(def, "mode", "all"), bad}}}, true)
+		require.Error(t, err)
+		require.Equal(t, snap.Version, get().Version)
+	}
+	// The first provider is already written inside the transaction when the second fails.
+	_, err := s.Permissions(ctx, project, []channel.Changes{{Provider: "x", Version: snap.Version, Edits: []channel.Edit{edit(def, "mode", "all")}}, {Provider: "github", Version: "invalid"}}, true)
+	require.Error(t, err)
+	require.Equal(t, snap.Version, get().Version)
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	for _, mode := range []string{"all", "list"} {
+		wg.Go(func() {
+			_, err := s.Permissions(ctx, project, []channel.Changes{{Provider: "x", Version: snap.Version, Edits: []channel.Edit{edit(def, "mode", mode)}}}, true)
+			errs <- err
+		})
+	}
+	wg.Wait()
+	a, b := <-errs, <-errs
+	if a != nil {
+		a, b = b, a
+	}
+	require.NoError(t, a)
+	require.ErrorIs(t, b, channel.ErrConflict)
+}
+
+func TestChannelReviewRevocationAndReplay(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID})
+	project := createThreadInputProject(t, context.Background(), db).ID
+	s := NewChannelStore(db)
+	c := channel.Connection{ID: "fixture", Provider: "slack", Account: "account", Scope: "scope", OwnerKind: "organization", OwnerID: "default", Enabled: true, CredentialRef: "fixture"}
+	require.NoError(t, s.Save(ctx, c, 0))
+	require.NoError(t, s.Assign(ctx, project, c.ID, true, false, 0))
+	o, err := s.Resolve(ctx, project, c.Provider, c.ID)
+	require.NoError(t, err)
+	o.Principal = models.BootstrapUserID
+	change := channel.Changes{Provider: c.Provider}
+	snap, err := s.Permissions(ctx, project, []channel.Changes{change}, false)
+	require.NoError(t, err)
+	change.Version = snap[0].Version
+	for k, v := range map[string]string{"inbound.channel": "all", "inbound.sender": "all", "actions.send": "allow", "actions.dm": "ask", "actions.reply": "allow", "outbound.user": "all", "outbound.channel": "all"} {
+		change.Edits = append(change.Edits, channel.Edit{IDs: []string{""}, Field: k, Op: "mode", Mode: v})
+	}
+	_, err = s.Permissions(ctx, project, []channel.Changes{change}, true)
+	require.NoError(t, err)
+	a := channel.Action{Origin: o, Operation: "send", Target: "U1", Kind: "user", Body: "message", Media: []string{"fixture:1"}}
+	request := func() string {
+		require.ErrorIs(t, s.Authorize(ctx, a), channel.ErrReview)
+		var id string
+		require.NoError(t, db.QueryRow(`SELECT alert_id FROM channel_reviews ORDER BY rowid DESC LIMIT 1`).Scan(&id))
+		return id
+	}
+	id := request()
+	// Build an already expired fixture without mutating the immutable request.
+	_, err = db.Exec(`INSERT INTO alerts(id,project_id,title,body,decision_state) SELECT 'expired',project_id,title,body,'pending' FROM alerts WHERE id=?`, id)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO channel_reviews(alert_id,payload,revision,expires) SELECT 'expired',payload,revision,unixepoch()-1 FROM channel_reviews WHERE alert_id=?`, id)
+	require.NoError(t, err)
+	_, _, err = s.Review(ctx, project, "expired", "approved")
+	require.Error(t, err)
+	_, err = db.Exec(`UPDATE channel_reviews SET payload='{}' WHERE alert_id=?`, id)
+	require.Error(t, err)
+	_, _, err = s.Review(ctx, project, id, "rejected")
+	require.NoError(t, err)
+	_, _, err = s.Review(ctx, project, id, "approved")
+	require.Error(t, err)
+	id = request()
+	_, err = db.Exec(`UPDATE alerts SET body='changed' WHERE id=?`, id)
+	require.NoError(t, err)
+	_, _, err = s.Review(ctx, project, id, "approved")
+	require.Error(t, err)
+	id = request()
+	approved, _, err := s.Review(ctx, project, id, "approved")
+	require.NoError(t, err)
+	review := persistence.WithChannelReview(ctx, id)
+	altered := approved
+	altered.Media = []string{"fixture:2"}
+	require.Error(t, s.Authorize(review, altered))
+	altered = approved
+	altered.Target = "U2"
+	require.Error(t, s.Authorize(review, altered))
+	_, err = db.Exec(`UPDATE users SET disabled=1 WHERE id=?`, o.Principal)
+	require.NoError(t, err)
+	require.Error(t, s.Authorize(review, approved))
+	_, err = db.Exec(`UPDATE users SET disabled=0 WHERE id=?`, o.Principal)
+	require.NoError(t, err)
+	require.NoError(t, s.Authorize(review, approved))
+	require.Error(t, s.Authorize(review, approved))
+	require.NoError(t, s.FinishReview(ctx, id, channel.Result{}))
+	require.Error(t, s.Authorize(review, approved))
+	id = request()
+	_, _, err = s.Review(ctx, project, id, "approved")
+	require.NoError(t, err)
+	require.NoError(t, s.Assign(ctx, project, c.ID, false, false, 1))
+	require.Error(t, s.Authorize(persistence.WithChannelReview(ctx, id), a))
+	require.NoError(t, s.Assign(ctx, project, c.ID, true, false, 2))
+	o, err = s.Resolve(ctx, project, c.Provider, c.ID)
+	require.NoError(t, err)
+	o.Principal = models.BootstrapUserID
+	o.Sender = "sender"
+	o.TargetKind = "channel"
+	o.Conversation = "C1"
+	member := channel.Member{ID: o.Sender, RunAs: o.Principal}
+	reply := channel.Action{Origin: o, Operation: "reply", Kind: "channel", Target: "C1", Body: "automatic"}
+	require.Error(t, s.Authorize(ctx, reply))
+	require.NoError(t, s.RecordMember(ctx, o, "inbound.sender", member, false))
+	require.NoError(t, s.Authorize(ctx, reply))
+	require.NoError(t, s.RecordMember(ctx, o, "inbound.sender", member, true))
+	require.Error(t, s.Authorize(ctx, reply))
+}

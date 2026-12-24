@@ -69,6 +69,7 @@ type GitHubConnectionStatus struct {
 }
 
 type GitHubRepoRef struct {
+	ProjectID  string `json:"-"`
 	Owner      string
 	Name       string
 	FullName   string
@@ -232,6 +233,7 @@ type githubAppConfig struct {
 }
 
 type GitHubService struct {
+	channelRouter           *ChannelMessageRouter
 	gitRuntime              *gitidentity.Runtime
 	gitRunIdentities        persistence.RunIdentityStore
 	personalConnections     persistence.GitHubConnectionStore
@@ -765,6 +767,10 @@ func (s *GitHubService) DefaultBranch(ctx context.Context, repo *GitHubRepoRef) 
 	if repo == nil {
 		return "", fmt.Errorf("repository reference is required")
 	}
+	var response string
+	if managed, err := s.managedOperation(ctx, repo, "read", "DefaultBranch", []any{}, &response); managed {
+		return response, err
+	}
 	token, err := s.createOperationAccessToken(ctx, githubAPIBaseURLForRepo(repo, s.apiBaseURL))
 	if err != nil {
 		return "", err
@@ -829,6 +835,10 @@ func (s *GitHubService) ReplaceBranchHead(ctx context.Context, repo *GitHubRepoR
 		return "", fmt.Errorf("replacement worktree HEAD is not a GitHub commit SHA")
 	}
 
+	var response string
+	if managed, err := s.managedOperation(ctx, repo, "replace_branch", "ReplaceBranchHead", req, &response); managed {
+		return response, err
+	}
 	token, err := s.createOperationAccessToken(ctx, githubAPIBaseURLForRepo(repo, s.apiBaseURL))
 	if err != nil {
 		return "", err
@@ -918,6 +928,10 @@ func (s *GitHubService) PublishBranch(ctx context.Context, repo *GitHubRepoRef, 
 		return nil, publishStepError("collect local changes for branch", branch, err)
 	}
 
+	var response *GitHubPublishBranchResult
+	if managed, err := s.managedOperation(ctx, repo, "publish_pr", "PublishBranch", publishReq, &response); managed {
+		return response, err
+	}
 	token, err := s.createOperationAccessToken(ctx, githubAPIBaseURLForRepo(repo, s.apiBaseURL))
 	if err != nil {
 		return nil, publishStepError("authenticate with GitHub to publish branch", branch, err)
@@ -1891,6 +1905,10 @@ func (s *GitHubService) GetPullRequest(ctx context.Context, repo *GitHubRepoRef,
 		return nil, fmt.Errorf("pull request number must be positive")
 	}
 
+	var response *GitHubPullRequest
+	if managed, err := s.managedOperation(ctx, repo, "read", "GetPullRequest", []any{number}, &response); managed {
+		return response, err
+	}
 	token, err := s.createOperationAccessToken(ctx, githubAPIBaseURLForRepo(repo, s.apiBaseURL))
 	if err != nil {
 		return nil, err
@@ -1937,6 +1955,9 @@ func (s *GitHubService) UpdatePullRequestBody(ctx context.Context, repo *GitHubR
 		return fmt.Errorf("pull request body is required")
 	}
 
+	if managed, err := s.managedOperation(ctx, repo, "publish_pr", "UpdatePullRequestBody", []any{number, body}, nil); managed {
+		return err
+	}
 	token, err := s.createOperationAccessToken(ctx, githubAPIBaseURLForRepo(repo, s.apiBaseURL))
 	if err != nil {
 		return err
@@ -1950,10 +1971,20 @@ func (s *GitHubService) UpdatePullRequestBody(ctx context.Context, repo *GitHubR
 }
 
 func (s *GitHubService) FindPullRequestByBranch(ctx context.Context, repo *GitHubRepoRef, branch string) (*GitHubPullRequest, error) {
+	var response *GitHubPullRequest
+	if managed, err := s.managedOperation(ctx, repo, "read", "FindPullRequestByBranch", []any{branch}, &response); managed {
+		return response, err
+	}
+
 	return s.findPullRequest(ctx, repo, branch, "", "")
 }
 
 func (s *GitHubService) FindPullRequestForTarget(ctx context.Context, repo *GitHubRepoRef, head, headRepo, base string) (*GitHubPullRequest, error) {
+	var response *GitHubPullRequest
+	if managed, err := s.managedOperation(ctx, repo, "read", "FindPullRequestForTarget", []any{head, headRepo, base}, &response); managed {
+		return response, err
+	}
+
 	return s.findPullRequest(ctx, repo, head, headRepo, base)
 }
 func (s *GitHubService) findPullRequest(ctx context.Context, repo *GitHubRepoRef, branch, headRepo, base string) (*GitHubPullRequest, error) {
@@ -2033,6 +2064,10 @@ func (s *GitHubService) CreatePullRequest(ctx context.Context, repo *GitHubRepoR
 		return nil, fmt.Errorf("pull request title/head/base are required")
 	}
 
+	var response *GitHubPullRequest
+	if managed, err := s.managedOperation(ctx, repo, "publish_pr", "CreatePullRequest", createReq, &response); managed {
+		return response, err
+	}
 	token, err := s.createOperationAccessToken(ctx, githubAPIBaseURLForRepo(repo, s.apiBaseURL))
 	if err != nil {
 		return nil, err
@@ -2092,6 +2127,9 @@ func (s *GitHubService) EnsureIssueLabels(ctx context.Context, repo *GitHubRepoR
 	if len(labels) == 0 {
 		return nil
 	}
+	if managed, err := s.managedOperation(ctx, repo, "labels", "EnsureIssueLabels", labels, nil); managed {
+		return err
+	}
 	token, err := s.createOperationAccessToken(ctx, githubAPIBaseURLForRepo(repo, s.apiBaseURL))
 	if err != nil {
 		return err
@@ -2138,6 +2176,16 @@ func (s *GitHubService) CreateIssue(ctx context.Context, repo *GitHubRepoRef, cr
 		return nil, fmt.Errorf("issue title is required")
 	}
 
+	labels, err := cleanGitHubIssueLabels(createReq.Labels)
+	if err != nil {
+		return nil, err
+	}
+	createReq.Labels = labels
+	createReq.Assignees = cleanGitHubStringList(createReq.Assignees)
+	var response *GitHubIssue
+	if managed, err := s.managedOperation(ctx, repo, "create_issue", "CreateIssue", createReq, &response); managed {
+		return response, err
+	}
 	token, err := s.createOperationAccessToken(ctx, githubAPIBaseURLForRepo(repo, s.apiBaseURL))
 	if err != nil {
 		return nil, err
@@ -2146,10 +2194,6 @@ func (s *GitHubService) CreateIssue(ctx context.Context, repo *GitHubRepoRef, cr
 	payload := map[string]any{"title": createReq.Title}
 	if strings.TrimSpace(createReq.Body) != "" {
 		payload["body"] = createReq.Body
-	}
-	labels, err := cleanGitHubIssueLabels(createReq.Labels)
-	if err != nil {
-		return nil, err
 	}
 	if len(labels) > 0 {
 		payload["labels"] = labels
@@ -2179,6 +2223,10 @@ func (s *GitHubService) GetIssue(ctx context.Context, repo *GitHubRepoRef, issue
 		return nil, fmt.Errorf("issue number is required")
 	}
 
+	var response *GitHubIssue
+	if managed, err := s.managedOperation(ctx, repo, "read", "GetIssue", []any{issueNumber}, &response); managed {
+		return response, err
+	}
 	token, err := s.createOperationAccessToken(ctx, githubAPIBaseURLForRepo(repo, s.apiBaseURL))
 	if err != nil {
 		return nil, err
@@ -2210,6 +2258,9 @@ func (s *GitHubService) CommentOnIssue(ctx context.Context, repo *GitHubRepoRef,
 		return fmt.Errorf("comment body is required")
 	}
 
+	if managed, err := s.managedOperation(ctx, repo, "comment", "CommentOnIssue", []any{issueNumber, bodyText}, nil); managed {
+		return err
+	}
 	token, err := s.createOperationAccessToken(ctx, githubAPIBaseURLForRepo(repo, s.apiBaseURL))
 	if err != nil {
 		return err
@@ -2229,6 +2280,10 @@ func (s *GitHubService) ListPullRequestFeedback(ctx context.Context, repo *GitHu
 	}
 	if prNumber <= 0 {
 		return nil, fmt.Errorf("pull request number is required")
+	}
+	var response []GitHubPullRequestFeedback
+	if managed, err := s.managedOperation(ctx, repo, "forward_feedback", "ListPullRequestFeedback", prNumber, &response); managed {
+		return response, err
 	}
 	token, err := s.createOperationAccessToken(ctx, githubAPIBaseURLForRepo(repo, s.apiBaseURL))
 	if err != nil {
@@ -2337,6 +2392,9 @@ func (s *GitHubService) AddLabelsToIssue(ctx context.Context, repo *GitHubRepoRe
 		return fmt.Errorf("at least one label is required")
 	}
 
+	if managed, err := s.managedOperation(ctx, repo, "labels", "AddLabelsToIssue", []any{issueNumber, cleaned}, nil); managed {
+		return err
+	}
 	token, err := s.createOperationAccessToken(ctx, githubAPIBaseURLForRepo(repo, s.apiBaseURL))
 	if err != nil {
 		return err
@@ -2358,6 +2416,9 @@ func (s *GitHubService) CloseIssue(ctx context.Context, repo *GitHubRepoRef, iss
 		return fmt.Errorf("issue number is required")
 	}
 
+	if managed, err := s.managedOperation(ctx, repo, "close", "CloseIssue", issueNumber, nil); managed {
+		return err
+	}
 	token, err := s.createOperationAccessToken(ctx, githubAPIBaseURLForRepo(repo, s.apiBaseURL))
 	if err != nil {
 		return err
@@ -2376,6 +2437,11 @@ func (s *GitHubService) GetAuthenticatedUser(ctx context.Context) (*GitHubAuthen
 }
 
 func (s *GitHubService) GetAuthenticatedUserForRepo(ctx context.Context, repo *GitHubRepoRef) (*GitHubAuthenticatedUser, error) {
+	var response *GitHubAuthenticatedUser
+	if managed, err := s.managedOperation(ctx, repo, "read", "GetAuthenticatedUserForRepo", []any{}, &response); managed {
+		return response, err
+	}
+
 	if repo == nil {
 		return nil, fmt.Errorf("repository reference is required")
 	}
@@ -2510,6 +2576,11 @@ func (s *GitHubService) getPATAuthenticatedUserForRepo(ctx context.Context, repo
 }
 
 func (s *GitHubService) ListAssignedIssues(ctx context.Context, repo *GitHubRepoRef, assignee string) ([]GitHubIssue, error) {
+	var response []GitHubIssue
+	if managed, err := s.managedOperation(ctx, repo, "read", "ListAssignedIssues", []any{assignee}, &response); managed {
+		return response, err
+	}
+
 	if repo == nil {
 		return nil, fmt.Errorf("repository reference is required")
 	}
@@ -2526,6 +2597,14 @@ func (s *GitHubService) ListAssignedIssues(ctx context.Context, repo *GitHubRepo
 }
 
 func (s *GitHubService) ListAuthenticatedAssignedIssues(ctx context.Context, repo *GitHubRepoRef) (*GitHubAuthenticatedUser, []GitHubIssue, error) {
+	var response struct {
+		First  *GitHubAuthenticatedUser
+		Second []GitHubIssue
+	}
+	if managed, err := s.managedOperation(ctx, repo, "read", "ListAuthenticatedAssignedIssues", []any{}, &response); managed {
+		return response.First, response.Second, err
+	}
+
 	user, token, err := s.authenticatedPATUserAndToken(ctx, repo, "github_list_my_assigned_issues")
 	if err != nil {
 		return nil, nil, err
@@ -2538,6 +2617,14 @@ func (s *GitHubService) ListAuthenticatedAssignedIssues(ctx context.Context, rep
 }
 
 func (s *GitHubService) ListAuthenticatedCreatedIssues(ctx context.Context, repo *GitHubRepoRef) (*GitHubAuthenticatedUser, []GitHubIssue, error) {
+	var response struct {
+		First  *GitHubAuthenticatedUser
+		Second []GitHubIssue
+	}
+	if managed, err := s.managedOperation(ctx, repo, "read", "ListAuthenticatedCreatedIssues", []any{}, &response); managed {
+		return response.First, response.Second, err
+	}
+
 	user, token, err := s.authenticatedPATUserAndToken(ctx, repo, "github_list_existing_automation_issues")
 	if err != nil {
 		return nil, nil, err
@@ -2623,6 +2710,11 @@ func (s *GitHubService) listIssuesWithToken(ctx context.Context, repo *GitHubRep
 }
 
 func (s *GitHubService) FindPullRequestForIssue(ctx context.Context, repo *GitHubRepoRef, issueNumber int) (*GitHubPullRequest, error) {
+	var response *GitHubPullRequest
+	if managed, err := s.managedOperation(ctx, repo, "read", "FindPullRequestForIssue", []any{issueNumber}, &response); managed {
+		return response, err
+	}
+
 	if repo == nil {
 		return nil, fmt.Errorf("repository reference is required")
 	}
@@ -2655,6 +2747,11 @@ func (s *GitHubService) FindPullRequestForIssue(ctx context.Context, repo *GitHu
 }
 
 func (s *GitHubService) ListAssignedIssuesWithPullRequests(ctx context.Context, repo *GitHubRepoRef, assignee string) ([]GitHubIssueWithPullRequest, error) {
+	var response []GitHubIssueWithPullRequest
+	if managed, err := s.managedOperation(ctx, repo, "read", "ListAssignedIssuesWithPullRequests", []any{assignee}, &response); managed {
+		return response, err
+	}
+
 	issues, err := s.ListAssignedIssues(ctx, repo, assignee)
 	if err != nil {
 		return nil, err

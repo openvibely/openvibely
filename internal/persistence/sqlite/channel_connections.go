@@ -248,6 +248,17 @@ func (s *ChannelStore) Accept(ctx context.Context, e channel.Event, work func(pe
 		if err != nil || !current.Matches(o) {
 			return channel.ErrConflict
 		}
+		// Recheck inside the receipt transaction if a policy has been saved since
+		// the adapter verified the event. Legacy projects have no policy document.
+		var configured bool
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM channel_permissions WHERE project_id=? AND provider=?)`, o.Project, o.Provider).Scan(&configured); err != nil {
+			return err
+		}
+		if configured {
+			if _, err := checkChannelAction(ctx, q, channel.Action{Origin: o, Operation: "ingest", Kind: e.TargetKind, Target: o.AdmissionTarget}); err != nil {
+				return err
+			}
+		}
 		res, err := q.ExecContext(ctx, `INSERT INTO channel_receipts(connection_id,kind,event_id,project_id,work_id) VALUES(?,?,?,?,'') ON CONFLICT DO NOTHING`, o.ConnectionID, e.Kind, e.ID, o.Project)
 		if err != nil {
 			return err

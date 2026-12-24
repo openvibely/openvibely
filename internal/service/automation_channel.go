@@ -204,7 +204,7 @@ func (s *AlertService) deliverPublications(ctx context.Context, router *ChannelM
 				ConnectionID: t.ConnectionID, ProjectID: project, Platform: t.Platform, TargetKind: t.TargetKind, Name: t.Name,
 				TargetID: t.TargetID, ThreadID: t.ThreadID, DefaultSubject: t.DefaultSubject, Home: t.Home,
 			}
-			result = router.WithAuditContext("automation", p.ApprovedBy).SendDirectTarget(ctx, project, target, SendMessageRequest{Message: a.Body, Subject: p.Subject})
+			result = router.WithAuditContext("automation", p.ApprovedBy).SendDirectTarget(persistence.WithPublication(ctx, a), project, target, SendMessageRequest{Message: a.Body, Subject: p.Subject})
 			if !result.OK {
 				if result.SafeToRetry && result.MessageID == "" {
 					problem = "Nothing was sent. Check channel configuration and message requirements before retrying. Changes to the message or account require a fresh review."

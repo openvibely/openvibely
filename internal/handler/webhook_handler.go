@@ -136,6 +136,9 @@ func (h *Handler) createWebhookTaskFromEndpoint(ctx context.Context, endpoint *m
 		}
 	}
 
+	if !h.channelMessageRouter.WebhookAllowed(ctx, endpoint.ProjectID, endpoint.ID) {
+		return nil, authz.ErrDenied
+	}
 	defaults := endpoint.TaskDefaults
 	if err := h.validateWebhookModel(ctx, defaults.AgentID); err != nil {
 		return nil, err
