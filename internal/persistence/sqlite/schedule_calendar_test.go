@@ -870,3 +870,44 @@ func TestScheduleDragIntoSkippedHourAndUndo(t *testing.T) {
 		})
 	}
 }
+
+func TestScheduleAllProjectsDragKeepsSkipsInOwningProjects(t *testing.T) {
+	ctx := t.Context()
+	db := testutil.NewTestDB(t)
+	repo := NewScheduleRepo(db)
+	tasks := NewTaskRepo(db, nil)
+	_, err := db.ExecContext(ctx, `INSERT INTO projects(id,name) VALUES ('second','Second')`)
+	require.NoError(t, err)
+	nine := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)
+	eleven := nine.Add(2 * time.Hour)
+	now := nine.Add(-time.Hour)
+	var ids []string
+	var skips []models.ScheduleSkip
+	for _, project := range []string{"default", "second"} {
+		task := createRuntimeScheduledTask(t, ctx, tasks, project, project)
+		s := models.Schedule{TaskID: task.ID, Timezone: "UTC", RunAt: nine, RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true}
+		require.NoError(t, repo.Create(ctx, &s))
+		ids = append(ids, s.ID)
+		skips = append(skips, models.ScheduleSkip{ScheduleID: s.ID, StartAt: nine.Unix(), EndAt: nine.Unix() + 1})
+	}
+	_, err = repo.ApplyCalendarAction(ctx, models.AllProjectsID, models.ScheduleCalendarAction{Action: "skip", Skips: skips}, now)
+	require.NoError(t, err)
+	drag := func(selected []string, from, to time.Time) {
+		t.Helper()
+		require.NoError(t, repo.UpdateBatchForProject(ctx, models.AllProjectsID, selected, func(s *models.Schedule) error {
+			return s.MoveOccurrences([]int64{from.Unix()}, func(time.Time) time.Time { return to }, now)
+		}))
+		for _, id := range selected {
+			skipped, _, err := repo.SuppressedOccurrence(ctx, id, to)
+			require.NoError(t, err)
+			require.True(t, skipped)
+			skipped, _, err = repo.SuppressedOccurrence(ctx, id, from)
+			require.NoError(t, err)
+			require.False(t, skipped)
+		}
+	}
+	for _, selected := range [][]string{ids[:1], ids} {
+		drag(selected, nine, eleven)
+		drag(selected, eleven, nine)
+	}
+}
