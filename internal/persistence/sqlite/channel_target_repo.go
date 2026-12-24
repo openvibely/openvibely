@@ -354,7 +354,11 @@ func upsertChannelTarget(ctx context.Context, exec sqlExecutor, target models.Ch
 		INSERT INTO channel_targets (id, connection_id, project_id, platform, target_kind, name, target_id, thread_id, is_home, default_subject, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
 		ON CONFLICT(id) DO UPDATE SET
-			connection_id = coalesce(nullif(excluded.connection_id,''),channel_targets.connection_id),
+			connection_id = CASE
+				WHEN excluded.platform = channel_targets.platform THEN coalesce(nullif(excluded.connection_id,''),channel_targets.connection_id)
+				WHEN excluded.connection_id = channel_targets.connection_id THEN ''
+				ELSE excluded.connection_id
+			END,
 			platform = excluded.platform,
 			target_kind = excluded.target_kind,
 			name = excluded.name,
