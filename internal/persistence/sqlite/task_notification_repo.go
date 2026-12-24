@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -43,18 +44,43 @@ func personalAlertQuery(ctx context.Context, query string) string {
 	return cte + query
 }
 
-// Search the same audience as task_notification_access, including before a new task exists.
+// Match task_notification_access even when composing a new task that has no ID yet.
+func mentionAudience(ctx context.Context) string {
+	return ` FROM project_organizations po JOIN org_memberships om ON om.org_id=po.org_id
+ JOIN users u ON u.id=om.user_id AND u.disabled=0
+ LEFT JOIN project_members pm ON pm.project_id=po.project_id AND pm.user_id=u.id
+ WHERE po.project_id=?1 AND ` + accessibleProjectPredicate(ctx, "po.project_id", false) + `
+ AND (om.role IN ('owner','admin') OR po.owner_user_id=u.id OR pm.role IN ('viewer','editor','maintainer'))`
+}
+
+// Validate the entire message in one lookup, independent of picker pagination.
+func (r *AlertRepo) FirstUnavailableMention(ctx context.Context, projectID string, people []models.MentionPerson) (string, error) {
+	actor, ok := models.PrincipalFromContext(ctx)
+	if !ok || actor.UserID == "" {
+		return "", persistence.ErrProjectDenied
+	}
+	refs, err := json.Marshal(people)
+	if err != nil {
+		return "", err
+	}
+	var name string
+	err = r.db.QueryRowContext(ctx, `SELECT json_extract(ref.value,'$.Username') FROM json_each(?2) ref
+ WHERE NOT EXISTS (SELECT 1`+mentionAudience(ctx)+`
+ AND u.id=json_extract(ref.value,'$.UserID') AND u.username=json_extract(ref.value,'$.Username') COLLATE BINARY)
+ ORDER BY ref.key LIMIT 1`, projectID, string(refs)).Scan(&name)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return name, err
+}
+
 func (r *AlertRepo) ListMentionPeople(ctx context.Context, projectID, search string) ([]models.MentionPerson, error) {
 	actor, ok := models.PrincipalFromContext(ctx)
 	if !ok || actor.UserID == "" {
 		return nil, persistence.ErrProjectDenied
 	}
 	rows, err := r.db.QueryContext(ctx, `SELECT u.id, u.username, COALESCE(NULLIF(u.display_name,''),u.username)
- FROM project_organizations po JOIN org_memberships om ON om.org_id=po.org_id
- JOIN users u ON u.id=om.user_id AND u.disabled=0
- LEFT JOIN project_members pm ON pm.project_id=po.project_id AND pm.user_id=u.id
- WHERE po.project_id=?1 AND u.id<>?2 AND `+accessibleProjectPredicate(ctx, "po.project_id", false)+`
- AND (om.role IN ('owner','admin') OR po.owner_user_id=u.id OR pm.role IN ('viewer','editor','maintainer'))
+`+mentionAudience(ctx)+` AND u.id<>?2
  AND (instr(lower(u.username),lower(?3)) OR instr(lower(u.display_name),lower(?3)))
  ORDER BY u.username=?3 DESC, u.username LIMIT 10`, projectID, actor.UserID, strings.TrimPrefix(search, "@"))
 	if err != nil {

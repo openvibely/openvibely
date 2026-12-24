@@ -552,7 +552,10 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 						var result = response.editorBody;
                         saveUncertain = false;
                         if (await window.openVibelyPermissionErrors?.fetch(response)) return;
-						if (!response.ok) throw new Error(result.message || 'Failed to edit message');
+						if (!response.ok) {
+                            window.ovTaskMentions?.showUnavailablePerson?.(result.message);
+                            throw new Error(result.message || 'Failed to edit message');
+                        }
 						var currentRow = document.getElementById('thread-input-' + inputID);
 						var currentPreview = currentRow && currentRow.querySelector('[data-pending-input-content]');
 						if (response.status !== 204 && currentPreview) {
