@@ -36,3 +36,22 @@ func TestMigration267PersonalReadBackfillAndRoundTrip(t *testing.T) {
 	require.False(t, rows.Next())
 	require.NoError(t, rows.Err())
 }
+
+func TestMigration268FollowsExistingAccessibleCreatorsOnly(t *testing.T) {
+	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "creator.db"))
+	goose.SetBaseFS(migrations.FS)
+	require.NoError(t, goose.SetDialect("sqlite3"))
+	require.NoError(t, goose.UpTo(db, ".", 267))
+	_, err := db.Exec(`INSERT INTO users(id,username) VALUES('alice','alice'),('bob','bob');
+ INSERT INTO org_memberships VALUES('default','alice','member'),('default','bob','member');
+ INSERT INTO project_members VALUES('default','alice','editor');
+ INSERT INTO tasks(id,project_id,title,author_user_id) VALUES('a','default','Existing','alice'),('b','default','No access','bob'),('c','default','Unknown','');
+ INSERT INTO task_subscriptions VALUES('a','local-owner');`)
+	require.NoError(t, err)
+	require.NoError(t, goose.UpTo(db, ".", 268))
+	var got string
+	require.NoError(t, db.QueryRow(`SELECT group_concat(pair) FROM (SELECT task_id||':'||user_id pair FROM task_subscriptions ORDER BY pair)`).Scan(&got))
+	require.Equal(t, "a:alice,a:local-owner", got)
+	require.NoError(t, goose.DownTo(db, ".", 267))
+	require.NoError(t, goose.UpTo(db, ".", 268))
+}

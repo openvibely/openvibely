@@ -126,6 +126,14 @@ func TestLiveAlertBadgeGrouped(t *testing.T) {
 	sid := savedServerID(t, viewer)
 	require.Equal(t, remoteid.ID(sid, project.ID), data["project_id"])
 	require.Equal(t, remoteid.ID(sid, mention.ID), data["task_id"])
+	for _, following := range []bool{true, false} {
+		if !following {
+			require.NoError(t, owner.remoteExecutor.Stores.Alerts.SetTaskSubscribed(ctx, mention.ID, false))
+		}
+		b.Publish(events.TaskEvent{Type: events.TaskStatusChanged, ProjectID: project.ID, TaskID: mention.ID, Status: "completed"})
+		status := c.next(t, "group", "task_status_changed").Data.(map[string]any)
+		require.Equal(t, following, status["show_task_toast"] == true)
+	}
 }
 
 func TestLiveMentionToastInChrome(t *testing.T) {
