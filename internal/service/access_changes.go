@@ -5,6 +5,7 @@ import "sync"
 // AccessChange names what changed. An empty UserID means every user of the
 // project; an empty ProjectID means every project of the user.
 type AccessChange struct {
+	OrgID            string // Empty for account-wide changes.
 	UserID           string
 	ProjectID        string
 	CloseConnections bool
@@ -14,6 +15,7 @@ type AccessChange struct {
 type AccessWatch struct {
 	hub         *accessHub
 	userID      string
+	orgID       string
 	signal      chan struct{}
 	mu          sync.Mutex
 	pending     []AccessChange
@@ -54,7 +56,11 @@ type accessHub struct {
 }
 
 func (h *accessHub) watch(userID string) *AccessWatch {
-	w := &AccessWatch{hub: h, userID: userID, signal: make(chan struct{}, 1)}
+	return h.watchOrg(userID, "")
+}
+
+func (h *accessHub) watchOrg(userID, orgID string) *AccessWatch {
+	w := &AccessWatch{hub: h, userID: userID, orgID: orgID, signal: make(chan struct{}, 1)}
 	h.mu.Lock()
 	if h.watches == nil {
 		h.watches = map[*AccessWatch]struct{}{}
@@ -69,6 +75,9 @@ func (h *accessHub) notify(change AccessChange) {
 	defer h.mu.Unlock()
 	for w := range h.watches {
 		if change.UserID != "" && change.UserID != w.userID {
+			continue
+		}
+		if change.OrgID != "" && w.orgID != "" && change.OrgID != w.orgID {
 			continue
 		}
 		if change.ProjectID != "" && w.projects != nil && !w.allProjects && !w.projects[change.ProjectID] {

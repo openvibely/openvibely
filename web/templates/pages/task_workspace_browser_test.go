@@ -132,7 +132,7 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		case "/tasks/details-task/goal":
 			component = TaskGoalPanel(task.ID, &models.TaskGoal{Objective: r.FormValue("goal"), Status: models.TaskGoalStatusActive})
 		case "/tasks/details-task/thread":
-			fmt.Fprint(w, `<div style="display:flex;flex-direction:column;flex:1;min-height:0"><form id="task-thread-form" style="margin-top:auto;padding:16px"><textarea name="message">Retained draft</textarea></form></div>`)
+			fmt.Fprint(w, `<div style="display:flex;flex-direction:column;flex:1;min-height:0"><form id="task-thread-form" style="margin-top:auto;padding:16px"><ov-editor name="message">Retained draft</ov-editor></form></div>`)
 			return
 		case "/tasks/details-task/changes/summary":
 			fmt.Fprint(w, `{"files":0}`)
@@ -326,7 +326,7 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		b.waitFor("keyboard focus remains visible", `String(!document.getElementById('task-panel-divider').hasAttribute('data-pointer-focus'))`, "true")
 		b.evaluate(`window.gutterNavigationSettled=false; window.openVibelyNavigate('/tasks/details-task?tab=details').then(function(){window.gutterNavigationSettled=true}); 'started'`)
 		b.waitFor("in-app task navigation settled", `String(window.gutterNavigationSettled)`, "true")
-		b.waitFor("saved details ready", `String(Boolean(document.querySelector('#task-detail-content[data-task-id="details-task"]') && document.querySelector('#task-thread-form textarea')))`, "true")
+		b.waitFor("saved details ready", `String(Boolean(document.querySelector('#task-detail-content[data-task-id="details-task"]') && document.querySelector('#task-thread-form ov-editor')))`, "true")
 		assertHeaderActions := func() {
 			b.waitFor("inline header actions present and aligned", `(function(){var view=document.getElementById('task-detail-view'),run=document.querySelector('#task-detail-actions [data-run-url]'),del=view.querySelector('[aria-label="Delete task"]');return String(Boolean(run && del && view.contains(run) && view.contains(del) && Math.abs(run.getBoundingClientRect().right-del.getBoundingClientRect().right)<1))})()`, "true")
 		}
@@ -334,7 +334,7 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		liveSavedTask.Store(true)
 		b.evaluate(`window.beforeGutterReload=true; 'marked'`)
 		b.reload()
-		b.waitFor("saved details after reload", `String(!window.beforeGutterReload && Boolean(document.querySelector('#task-detail-content[data-task-id="details-task"]') && document.querySelector('#task-thread-form textarea')))`, "true")
+		b.waitFor("saved details after reload", `String(!window.beforeGutterReload && Boolean(document.querySelector('#task-detail-content[data-task-id="details-task"]') && document.querySelector('#task-thread-form ov-editor')))`, "true")
 		assertTabGutters()
 		assertHeaderActions()
 		result := b.evaluateAwait(`(async()=>{
@@ -346,10 +346,10 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
  for(let i=0;i<150&&row.dataset.value!==value;i++)await new Promise(r=>setTimeout(r,10));
  if(row.dataset.value!==value)return 'action changed';
  document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
- document.querySelector('[data-detail-editor="prompt"]').click();const dialog=document.getElementById('task-detail-text-editor');dialog.querySelector('textarea').value='Keep draft';dialog.querySelector('[type="submit"]').click();
+ document.querySelector('[data-detail-editor="prompt"]').click();const dialog=document.getElementById('task-detail-text-editor');dialog.querySelector('ov-editor').value='Keep draft';dialog.querySelector('[type="submit"]').click();
  for(let i=0;i<100&&dialog.querySelector('[type="submit"]').disabled;i++)await new Promise(r=>setTimeout(r,10));
- const ok=toasts.length===2&&toasts.every(m=>m==='Editor access required')&&dialog.open&&dialog.querySelector('textarea').value==='Keep draft'&&!dialog.querySelector('[data-editor-error]').textContent;
- dialog.close();window.fetch=originalFetch;window.showToast=originalToast;return ok?'ok':JSON.stringify({toasts,open:dialog.open,draft:dialog.querySelector('textarea').value});})()`)
+ const ok=toasts.length===2&&toasts.every(m=>m==='Editor access required')&&dialog.open&&dialog.querySelector('ov-editor').value==='Keep draft'&&!dialog.querySelector('[data-editor-error]').textContent;
+ dialog.close();window.fetch=originalFetch;window.showToast=originalToast;return ok?'ok':JSON.stringify({toasts,open:dialog.open,draft:dialog.querySelector('ov-editor').value});})()`)
 		if result != "ok" {
 			t.Fatal(result)
 		}
@@ -487,7 +487,7 @@ window.fetch = (url, ...args) => {
 		b.waitFor("reassigned Bug uses red badge", `document.querySelector('[data-tag-badge].badge-error [data-property-label]')?.textContent || ''`, "Bug")
 		b.waitFor("mounted thread preserved", `String(window.retainedThread===document.getElementById('task-thread-form'))`, "true")
 		b.click(`[data-detail-editor="prompt"]`)
-		b.evaluate(`document.querySelector('#task-detail-text-editor textarea').value='Updated prompt'; 'edited'`)
+		b.evaluate(`document.querySelector('#task-detail-text-editor ov-editor').value='Updated prompt'; 'edited'`)
 		b.click(`#task-detail-text-editor [type="submit"]`)
 		b.waitFor("prompt saved", `document.querySelector('[data-detail-editor="prompt"]').dataset.value`, "Updated prompt")
 		b.click(`[data-detail-editor="prompt"]`)
@@ -512,7 +512,7 @@ window.fetch = (url, ...args) => {
 		const remotePrompt = savedPrompt + " [Remote task](ov://task/peer/r-1234567890abcdef-t2)"
 		b.waitFor("prompt save qualifies only the remote task", `document.querySelector('[data-detail-editor="prompt"]').dataset.value`, remotePrompt)
 		b.waitFor("full edit form uses the same remote ID", `(() => {
- const input=document.querySelector('#task-detail-edit textarea[name="prompt"]');
+ const input=document.querySelector('#task-detail-edit [name="prompt"]');
  const detail={elt:input.form,parameters:{prompt:input.value},verb:'put'};
  const valid=input.form.dispatchEvent(new CustomEvent('htmx:configRequest',{bubbles:true,cancelable:true,detail}));
  return valid ? detail.parameters.prompt.trim() : 'blocked';
@@ -544,7 +544,7 @@ window.fetch = (url, ...args) => {
 
 		for _, field := range []string{"goal", "prompt"} {
 			b.click(`[data-detail-editor="` + field + `"]`)
-			b.evaluate(`document.querySelector('#task-detail-text-editor textarea').value='Discard this edit'; 'edited'`)
+			b.evaluate(`document.querySelector('#task-detail-text-editor ov-editor').value='Discard this edit'; 'edited'`)
 			b.click(`#task-detail-text-editor .modal-backdrop button`)
 			b.waitFor("backdrop dismisses "+field, `String(document.getElementById('task-detail-text-editor').open)`, "false")
 			b.click(`[data-detail-editor="` + field + `"]`)
@@ -552,7 +552,7 @@ window.fetch = (url, ...args) => {
 			if field == "prompt" {
 				want = remotePrompt
 			}
-			b.waitFor("dismiss discarded "+field, `document.querySelector('#task-detail-text-editor textarea').value`, want)
+			b.waitFor("dismiss discarded "+field, `document.querySelector('#task-detail-text-editor ov-editor').value`, want)
 			b.click(`#task-detail-text-editor [data-editor-cancel]`)
 		}
 		b.click(`[data-detail-editor="goal"]`)
@@ -563,7 +563,7 @@ window.fetch = (url, ...args) => {
 		b.click(`#task-detail-text-editor [type="submit"]`)
 		b.waitFor("goal restored", `document.querySelector('[data-detail-editor="goal"]').dataset.value`, "Saved goal")
 		b.click(`[data-detail-editor="goal"]`)
-		b.evaluate(`document.querySelector('#task-detail-text-editor textarea').value=''; 'empty'`)
+		b.evaluate(`document.querySelector('#task-detail-text-editor ov-editor').value=''; 'empty'`)
 		b.click(`#task-detail-text-editor [type="submit"]`)
 		b.waitFor("empty goal clears", `document.querySelector('[data-detail-editor="goal"]').dataset.value`, "")
 
@@ -715,7 +715,7 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 		b.evaluate(`window.originalSidebar=document.getElementById('sidebar'); 'saved'`)
 		b.evaluate(`sessionStorage.setItem('openvibely.new-task-composer.draft-project', JSON.stringify({message:'Review [One](ov://task/t1)'})); 'saved'`)
 		b.click(`a[hx-get^="/tasks/new"]`)
-		b.waitFor("new workspace navigation", `location.pathname+':'+String(Boolean(document.querySelector('#task-detail-content textarea[name="message"]')))`, "/tasks/new:true")
+		b.waitFor("new workspace navigation", `location.pathname+':'+String(Boolean(document.querySelector('#task-detail-content [name="message"]')))`, "/tasks/new:true")
 		b.waitFor("no creation dialog", `String(document.querySelector('dialog[open]')===null)`, "true")
 		b.waitFor("initial composer settled", `String(!document.querySelector('.htmx-settling, .htmx-swapping, .htmx-request'))`, "true")
 		for _, choice := range []string{"merge", "create_pr", "off"} {
@@ -766,7 +766,7 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 
 		b.click(`input[name="title"]`)
 		b.typeText("New task draft")
-		b.click(`textarea[name="message"]`)
+		b.click(`[name="message"]`)
 		b.typeText("Implement this feature")
 		b.click("#task-details-opener")
 		b.waitFor("draft inspector", `document.getElementById('task-details-opener').getAttribute('aria-expanded')`, "true")
@@ -782,7 +782,7 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 		b.click(`[data-tab="attachments"]`)
 		b.waitFor("draft attachments", `String(document.getElementById('new-task-files').getClientRects().length>0)`, "true")
 		b.click("#task-details-opener")
-		b.waitFor("draft retained", `document.querySelector('textarea[name="message"]').value`, "Implement this feature")
+		b.waitFor("draft retained", `document.querySelector('[name="message"]').value`, "Implement this feature")
 		b.click("#task-resource-selector-button")
 		b.waitFor("task breadcrumb results", `String(document.querySelector('#task-resource-selector-dialog').textContent.includes('Existing task'))`, "true")
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Escape"}, nil)

@@ -101,7 +101,7 @@ Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{windo
  q('[data-computer-dialog] [data-fullscreen-close]').click();if(!q('[data-computer-dialog]').open)q('[data-computer-dialog]').dispatchEvent(new Event('close'));await wait(()=>!q('[data-computer-dialog]').open&&q('[data-computer-preview]').contains(q('[data-computer-screen]')),'viewer closed');
  if(!window.fixtureRFB.viewOnly||overlay.style.display!=='none')throw Error('Live collapse changed connection readiness');
 
- if(q('#task-thread-form textarea')?.value)throw Error('Preview required a message');
+ if(q('#task-thread-form ov-editor')?.value)throw Error('Preview required a message');
  await wait(()=>window.fixtureRFB.painted && !q('[data-retained-frame]'),'mini preview settled');
  await new Promise(r=>setTimeout(r,250));const miniReads=window.computerStatusReads;
  await new Promise(r=>setTimeout(r,5500));if(window.computerStatusReads!==miniReads)throw Error('Mini preview still polls status');
