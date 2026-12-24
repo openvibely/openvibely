@@ -414,6 +414,10 @@ func (s *AlertService) alertChangeOwners(ctx context.Context, projectID string, 
 	return s.alertRepo.ListOwnerProjectIDs(ctx, projectID, ids)
 }
 
+func (s *AlertService) ListMentionPeople(ctx context.Context, projectID, search string) ([]models.MentionPerson, error) {
+	return s.alertRepo.ListMentionPeople(ctx, projectID, search)
+}
+
 func (s *AlertService) TaskSubscribed(ctx context.Context, taskID string) (bool, error) {
 	return s.alertRepo.TaskSubscribed(ctx, taskID)
 }

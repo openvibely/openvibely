@@ -8421,7 +8421,8 @@ func TestHandler_GetTaskThread_DraftClearLogic_DoesNotTreatPollingGetAsSend(t *t
 	assert.Contains(t, body, "if (!event.detail || event.detail.elt !== form) return;")
 	assert.Contains(t, body, "var submittedText = request._chatSubmittedPayload ? request._chatSubmittedPayload.composerText : submittedMessage;")
 	assert.Contains(t, body, "messageInput && (messageInput.value === submittedText || messageInput.value === submittedMessage)")
-	assert.Contains(t, body, "textarea.closest(':is(#task-thread-view,[data-task-thread-view])')")
+	assert.Contains(t, body, "var composerEditor = event.target;")
+	assert.Contains(t, body, "var view = composerEditor && composerEditor.closest(':is(#task-thread-view,[data-task-thread-view])');")
 	assert.NotContains(t, body, "delete window._taskThreadDrafts[")
 }
 
