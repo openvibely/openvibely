@@ -8917,6 +8917,17 @@ func TestSwarmQueuedRoleFollowupWaitsForDependencies(t *testing.T) {
 				pending, err := h.threadInputRepo.ListPendingForTask(ctx, target.ID)
 				require.NoError(t, err)
 				require.Len(t, pending, 1)
+				path := "/tasks/" + target.ID + "/thread/queued/" + pending[0].ID + "/steer"
+				response := htmxPost(e, path, url.Values{"expected_turn_id": {first.ID}})
+				require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
+				if role == models.SwarmRoleReviewer {
+					require.Contains(t, response.Body.String(), "Message remains queued until workers finish.")
+				} else {
+					require.Contains(t, response.Body.String(), "Message remains queued until workers and the reviewer finish.")
+				}
+				stored, err := h.threadInputRepo.GetByID(ctx, pending[0].ID)
+				require.NoError(t, err)
+				require.Equal(t, models.ThreadInputPending, stored.InputStatus)
 				require.False(t, child(role).SwarmExecutionActive)
 			}
 			checkDeferred()
