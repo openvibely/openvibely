@@ -324,3 +324,49 @@ func TestBrowserFunctional_ProjectSubmitProgress(t *testing.T) {
 		})
 	}
 }
+
+func TestBrowserFunctional_ProjectPartialSaveRetry(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		switch r.URL.Path {
+		case "/":
+			if err := layout.Base("Projects", nil, "default").Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
+		case "/dialog":
+			limit := 5
+			project := &models.Project{ID: "test", Name: "Test", RepoPath: "/tmp/project", MaxWorkers: &limit}
+			if err := EditProjectDialog(project, nil, true, 5, models.ProjectRepoPathHealth{}, true, true).Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL, "partial-save", func(b *composerFocusCDP) {
+		b.waitFor("shell", `String(document.readyState==='complete' && !!window.htmx)`, "true")
+		b.evaluate(`htmx.ajax('GET','/dialog',{target:'#project-settings-container',swap:'innerHTML'});'ok'`)
+		b.waitFor("dialog", `String(!!document.querySelector('dialog[open] form[hx-put]'))`, "true")
+		b.evaluate(`window.projectForm=document.querySelector('dialog[open] form[hx-put]');
+			window.attempts=[];
+			const originalFetch=window.fetch;
+			window.fetch=async (url,opts)=>{
+				if(opts?.method!=='PUT') return originalFetch(url,opts);
+				attempts.push([opts.body.get('max_workers'),opts.body.get('computer_setting_present'),opts.body.has('computer_enabled')]);
+				return new Response(null,{status:204,headers:{'X-Project-Settings-Saved':'true'}});
+			};
+			projectForm.elements.computer_enabled.click();'ok'`)
+		// Retry the busy toggle alone, then restore the original worker limit.
+		for i, limit := range []int{2, 2, 5} {
+			b.evaluate(fmt.Sprintf(`projectForm.elements.max_workers.value='%d';projectForm.requestSubmit();'ok'`, limit))
+			b.waitFor("partial save", `String(attempts.length && !projectForm.elements.max_workers.disabled ? attempts.length : 0)`, fmt.Sprint(i+1))
+		}
+		if got := b.evaluate(`JSON.stringify(attempts)`); got != `[["2","1",false],[null,"1",false],["5","1",false]]` {
+			t.Fatalf("unexpected retry fields: %s", got)
+		}
+	})
+}
