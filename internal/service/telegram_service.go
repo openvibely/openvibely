@@ -737,6 +737,7 @@ func (s *TelegramService) handleChatMessageWithDurableHandoff(parentCtx context.
 	durablyHandedOff := false
 	ctx = models.WithChannelSenderName(ctx, models.TaskOriginTelegram, message.From.UserName)
 	runChannelChatIngress(ctx, channelChatIngressOptions{
+		Router:          s.channelMessageRouter,
 		PromoteQueued:   s.queuedTurnPromoter,
 		Platform:        "telegram",
 		ProjectID:       projectID,

@@ -125,6 +125,7 @@ type Handler struct {
 	githubAuthRepo             persistence.GitHubAuthStore
 	githubSvc                  GitHubServiceProvider
 	personalGitHub             *service.GitHubService
+	channelCredentialTransport http.RoundTripper
 	slackSvc                   SlackServiceProvider
 	discordSvc                 DiscordServiceProvider
 	channelMessageRouter       *service.ChannelMessageRouter

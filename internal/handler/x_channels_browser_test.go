@@ -47,6 +47,11 @@ func (f *browserXAPI) setMentionsError(err error) {
 }
 
 func TestXChannelsProductionHandlersInChrome(t *testing.T) {
+	for _, size := range []string{"1440,900", "390,844"} {
+		t.Run(size, func(t *testing.T) { runXChannelsBrowser(t, size) })
+	}
+}
+func runXChannelsBrowser(t *testing.T, size string) {
 	chrome := findChromeForBrowserTest(t)
 	if chrome == "" {
 		t.Skip("Chrome/Chromium executable not found")
@@ -225,7 +230,7 @@ window.addEventListener('DOMContentLoaded', function() {
 	defer stderrFile.Close()
 
 	cmd := exec.Command(chrome,
-		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer", "--disable-dev-shm-usage",
+		"--headless=new", "--window-size="+size, "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer", "--disable-dev-shm-usage",
 		"--disable-background-networking", "--disable-background-timer-throttling", "--no-first-run", "--no-default-browser-check",
 		server.URL+"/channels?project_id="+projectOne.ID,
 	)

@@ -242,6 +242,13 @@ func TestXConfigureInstallsCandidateBeforeFirstPoll(t *testing.T) {
 
 func TestXConfigureInitializesCursorAndCancelsReplacedService(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
+	ctx := t.Context()
+	require.NoError(t, h.settingsRepo.Set(ctx, service.XSettingAccessToken, "old-token"))
+	require.NoError(t, db.Fixtures.SeedMigratedChannelConnection(ctx, "x", "x", "old"))
+	require.NoError(t, db.Fixtures.SeedChannelTarget(ctx, models.ChannelTarget{ID: "announcements", ProjectID: "default", Platform: "x", TargetKind: "account", TargetID: "me", Name: "announcements", ConnectionID: "legacy:x"}))
+	router := service.NewChannelMessageRouter(db.ChannelTargets, db.Settings)
+	router.ConfigureConnections(db.ChannelConnections, nil, nil)
+	h.SetChannelMessageRouter(router)
 	authRepo := db.XAuth
 	selectionRepo := db.XUserProjects
 	contextRepo := db.XTaskContexts
@@ -258,7 +265,8 @@ func TestXConfigureInitializesCursorAndCancelsReplacedService(t *testing.T) {
 	h.SetXService(old)
 
 	originalFactory := newXAPIClientForSettings
-	newXAPIClientForSettings = func(service.XCredentials) service.XAPI { return &readyXSettingsAPI{newest: "99"} }
+	api := &readyXSettingsAPI{newest: "99"}
+	newXAPIClientForSettings = func(service.XCredentials) service.XAPI { return api }
 	t.Cleanup(func() {
 		newXAPIClientForSettings = originalFactory
 		if h.xService != nil {
@@ -283,6 +291,14 @@ func TestXConfigureInitializesCursorAndCancelsReplacedService(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, paginationState)
 	require.True(t, h.xService.Status().Running)
+	checkpoint, page, err := db.ChannelConnections.Checkpoint(ctx, "legacy:x")
+	require.NoError(t, err)
+	require.Equal(t, "99", checkpoint)
+	require.Empty(t, page)
+	require.False(t, h.xService.SendReplyForAccount(ctx, "old", "post", "previous", ""))
+	result := router.Send(ctx, "default", service.SendMessageRequest{Target: "x:#announcements", Message: "fixture"})
+	require.True(t, result.OK, result.Error)
+	require.Equal(t, []string{"|fixture"}, api.posted)
 }
 
 func TestXConfigurePreservesCursorForSameAccountAndBaselinesAccountChange(t *testing.T) {

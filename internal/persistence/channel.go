@@ -1,0 +1,43 @@
+package persistence
+
+import (
+	"context"
+	"time"
+
+	"github.com/openvibely/openvibely/internal/channel"
+)
+
+// ChannelStore is internal. Mutations require the caller to enforce credential
+// ownership and organization authority. Never expose Desired to project clients.
+type ChannelStore interface {
+	channel.Ownership
+	Save(context.Context, channel.Connection, int64) error
+	Desired(context.Context) ([]channel.Connection, error)
+	Assignment(context.Context, string, string) (channel.Assignment, error)
+	Assign(context.Context, string, string, bool, bool, int64) error
+	Bind(context.Context, string, string, string, string) error
+	Resolve(context.Context, string, string, string) (channel.Origin, error)
+	Inbound(context.Context, string, string, string) (channel.Origin, error)
+	Accept(context.Context, channel.Event, func(Tx) (string, error)) (bool, error)
+	Checkpoint(context.Context, string) (string, string, error)
+	Origin(context.Context, string, string) (channel.Origin, error)
+	Remember(context.Context, Tx, string, string, channel.Origin) error
+	Queue(context.Context, string, channel.Action, time.Time) error
+	Due(context.Context) ([]string, error)
+	Claim(context.Context, string) (channel.Action, string, error)
+	RenewDelivery(context.Context, string, string) error
+	RenewDeliveryForDispatch(context.Context, string, string, channel.Origin) error
+	Finish(context.Context, string, string, channel.Result, time.Time) error
+}
+
+type followupOriginKey struct{}
+
+// WithFollowupOrigin carries the verified caller's destination only during admission.
+func WithFollowupOrigin(ctx context.Context, o channel.Origin) context.Context {
+	return context.WithValue(ctx, followupOriginKey{}, o)
+}
+
+func FollowupOrigin(ctx context.Context) (channel.Origin, bool) {
+	o, ok := ctx.Value(followupOriginKey{}).(channel.Origin)
+	return o, ok
+}
