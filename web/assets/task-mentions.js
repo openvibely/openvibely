@@ -300,7 +300,8 @@
         if (!editor || event.defaultPrevented || !event.clipboardData) return;
         event.preventDefault();
         if (!editor.disabled && !event.clipboardData.files.length) {
-            editor.insertText(event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n'));
+            const text = event.clipboardData.getData('text/plain');
+            if (text) editor.insertText(text.replace(/\r\n?/g, '\n'));
         }
     });
 
