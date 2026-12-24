@@ -11,16 +11,15 @@ func (h *Handler) UpdateSettings(c echo.Context) error {
 	if h.updateCoordinator == nil {
 		return echo.NewHTTPError(http.StatusServiceUnavailable, "App updates are unavailable")
 	}
-	canManage := h.requireServerAdmin(c.Request().Context()) == nil
+	if err := h.requireServerAdmin(c.Request().Context()); err != nil {
+		return err
+	}
 	saved := false
 	message := ""
 	var attemptedValue *bool
 	if c.Request().Method == http.MethodPost {
 		if !computerSameOrigin(c.Request()) {
 			return echo.NewHTTPError(http.StatusForbidden, "Cross-origin request denied")
-		}
-		if !canManage {
-			return echo.NewHTTPError(http.StatusForbidden, "Administrator access required")
 		}
 		value := c.FormValue("automatic_updates")
 		if value != "" && value != "true" && value != "false" {
@@ -45,11 +44,11 @@ func (h *Handler) UpdateSettings(c echo.Context) error {
 		snapshot.AutomaticUpdates = *attemptedValue
 	}
 	if isHTMX(c) {
-		return render(c, http.StatusOK, pages.UpdateSettingsContent(projectID, snapshot, canManage, saved, message))
+		return render(c, http.StatusOK, pages.UpdateSettingsContent(projectID, snapshot, saved, message))
 	}
 	projects, err := h.projectSvc.ListSelectorOptions(c.Request().Context())
 	if err != nil {
 		return err
 	}
-	return render(c, http.StatusOK, pages.UpdateSettingsPage(projects, projectID, snapshot, canManage, saved, message))
+	return render(c, http.StatusOK, pages.UpdateSettingsPage(projects, projectID, snapshot, saved, message))
 }
