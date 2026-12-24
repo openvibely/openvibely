@@ -1418,9 +1418,12 @@ func (s *SwarmService) recomputeParentStatusLocked(ctx context.Context, parentTa
 	status := models.StatusBlocked
 	anyRunnable := false
 	anyFailed := false
+	anyCancelled := false
 	anyBlocked := false
 	for _, child := range children {
 		switch child.Status {
+		case models.StatusCancelled:
+			anyCancelled = true
 		case models.StatusFailed:
 			anyFailed = true
 		case models.StatusBlocked:
@@ -1435,9 +1438,9 @@ func (s *SwarmService) recomputeParentStatusLocked(ctx context.Context, parentTa
 		if !child.SwarmExecutionActive && !child.SwarmInputPending && child.Status != models.StatusPending && child.Status != models.StatusQueued {
 			continue
 		}
-		// A downstream queue cannot make progress past a failed prerequisite.
-		// A repair queued on the failed task itself can still run.
-		if anyFailed && (child.SwarmRole == models.SwarmRoleReviewer || isMergerRole(child.SwarmRole)) {
+		// Downstream queues cannot run past a failed or cancelled prerequisite.
+		// A repair queued on the prerequisite itself can still run.
+		if (anyFailed || anyCancelled) && (child.SwarmRole == models.SwarmRoleReviewer || isMergerRole(child.SwarmRole)) {
 			if !persistence.SwarmWorkersReady(children, parentCfg.Generation) ||
 				(isMergerRole(child.SwarmRole) && !persistence.SwarmReviewReady(children, parentCfg)) {
 				continue

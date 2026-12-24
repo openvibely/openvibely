@@ -2892,6 +2892,32 @@ func TestSwarmServiceFailedWorkerFollowupRepairStartsReviewerOnce(t *testing.T) 
 	f.assertNoSubmission()
 }
 
+func TestSwarmCancelledWorkerKeepsQueuedSuccessorBlocked(t *testing.T) {
+	for _, role := range []models.SwarmRole{models.SwarmRoleReviewer, models.SwarmRoleMerger} {
+		t.Run(string(role), func(t *testing.T) {
+			f := newFailedChildRepairFixture(t, 1, true, true)
+			worker, target := f.workers[0], f.reviewer
+			f.terminal(worker, models.StatusCompleted)
+			f.submittedRole(models.SwarmRoleReviewer)
+			if role == models.SwarmRoleMerger {
+				f.terminal(f.reviewer, models.StatusCompleted)
+				f.submittedRole(models.SwarmRoleMerger)
+				target = f.merger
+			}
+			require.NoError(t, f.repo.UpdateStatus(f.ctx, target.ID, models.StatusRunning))
+			input := f.enqueue(target)
+			require.NoError(t, f.svc.HandleChildFollowup(f.ctx, worker.ID, "revision"))
+			f.terminal(worker, models.StatusCancelled)
+			f.terminal(target, models.StatusCompleted)
+			require.Equal(t, models.StatusBlocked, requireFullSwarmTestTask(t, f.repo, f.parent.ID).Status)
+			stored, err := f.inputs.GetByID(f.ctx, input.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.ThreadInputPending, stored.InputStatus)
+			f.assertNoSubmission()
+		})
+	}
+}
+
 func TestSwarmFailedWorkerWithQueuedReviewWaitsForRunningSibling(t *testing.T) {
 	f := newFailedChildRepairFixture(t, 2, true, true)
 	f.enqueue(f.reviewer)
