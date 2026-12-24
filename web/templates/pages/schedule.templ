@@ -939,8 +939,6 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 			var selectedScheduleCards = new Set();
 			var draggedTaskId = null;
 			var draggedHasSchedule = false;
-			// Flag to suppress scroll-to-now after drag-drop reschedule
-			var _schedDragDropJustCompleted = false;
 			// Flag to suppress click events that fire after short drags.
 			// Browsers may fire click after a very short drag (e.g. adjacent slot),
 			// even though the drag completed successfully. Without this guard,
@@ -1250,45 +1248,7 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 					var mutationURL = '/schedules/' + encodeURIComponent(draggedScheduleId) + '/reschedule';
 					if (mutationProjectId) mutationURL += '?project_id=' + encodeURIComponent(mutationProjectId);
 
-					fetch(mutationURL, {
-						method: 'PATCH',
-						headers: {
-							'HX-Request': 'true'
-						},
-						body: formData
-					}).then(async function(response) {
-						if (await window.openVibelyPermissionErrors?.fetch(response)) return;
-						if (response.status === 409 && window.showToast) {
-							window.showToast('This schedule changed. Refreshing the calendar.', 'failed');
-						}
-						if (response.ok || response.status === 409) {
-							// Suppress scroll-to-now so viewport stays where the user dropped the task
-							_schedDragDropJustCompleted = true;
-							// Use HTMX to refresh just the schedule content instead of full reload
-							var urlParams = new URLSearchParams(window.location.search);
-							var projectId = urlParams.get('project_id') || '';
-							var week = urlParams.get('week') || '';
-							var url = '/schedule?project_id=' + projectId;
-							if (week) url += '&week=' + week;
-                            var calendarToday = document.getElementById('schedule-content')?.dataset.calendarToday;
-                            url += "&calendar_timezone=" + encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone);
-                            if (calendarToday) url += '&calendar_today=' + encodeURIComponent(calendarToday);
-							htmx.ajax('GET', url, {
-								target: '#schedule-content',
-								swap: 'outerHTML show:none'
-							});
-						} else {
-							if (window.showToast) {
-								var error = response.status === 400 ? await response.json().catch(function() { return null; }) : null;
-								window.showToast(error?.message || 'Failed to reschedule task', 'failed');
-							}
-						}
-					}).catch(function(error) {
-						console.error('Error rescheduling task:', error);
-						if (window.showToast) {
-							window.showToast('Error rescheduling task', 'failed');
-						}
-					});
+					scheduleRoot.moveScheduleRuns(mutationURL, formData, _schedulePointerDrag.dragCards.length);
 				}
 
 				resetSchedulePointerDrag();
@@ -1604,8 +1564,7 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 					try { updateNowIndicator(); } catch(e) { console.error('updateNowIndicator error:', e); }
 					// After drag-drop reschedule, skip the scroll so the viewport stays
 					// where the user dropped the task. Still reveal the container.
-					if (restoredCalendarScroll || _schedDragDropJustCompleted) {
-						_schedDragDropJustCompleted = false;
+					if (restoredCalendarScroll) {
 						scrollToNowIndicator(false);
 					} else {
 						scrollToNowIndicator(shouldAutoScroll());

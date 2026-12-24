@@ -826,7 +826,7 @@ func (h *Handler) RescheduleTask(c echo.Context) error {
 	}
 	projectID := h.mutationProjectID(c)
 
-	if _, err := actReschedule(h, c.Request().Context(), rescheduleArgs{Occurrences: occurrences, Timezone: c.FormValue("calendar_timezone"), ScheduleID: scheduleID, ProjectID: projectID, ScheduleIDs: ids, Date: newDate, Hour: hour, SourceDate: c.FormValue("source_date"), SourceHour: c.FormValue("source_hour")}); err != nil {
+	if _, err := actReschedule(h, c.Request().Context(), rescheduleArgs{Undo: c.FormValue("undo") == "true", Occurrences: occurrences, Timezone: c.FormValue("calendar_timezone"), ScheduleID: scheduleID, ProjectID: projectID, ScheduleIDs: ids, Date: newDate, Hour: hour, SourceDate: c.FormValue("source_date"), SourceHour: c.FormValue("source_hour")}); err != nil {
 		return err
 	}
 

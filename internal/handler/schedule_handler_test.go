@@ -2503,3 +2503,48 @@ func TestScheduleDragAfterSavedTimezoneChange(t *testing.T) {
 	require.Equal(t, &eleven, saved.NextRun)
 	require.Equal(t, &eleven, saved.ComputeNextRun(now))
 }
+
+func TestRescheduleTask_UndoGroupedDragPreservesSkip(t *testing.T) {
+	ctx := context.Background()
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().Build()
+	zone, err := time.LoadLocation("America/New_York")
+	require.NoError(t, err)
+	start := time.Date(2036, 3, 8, 1, 30, 0, 0, zone).UTC()
+	// The 02:30 drop lands at 03:30 during spring forward. Undo must
+	// restore 01:30 even though subtracting the drag delta gives 02:30.
+	drop := time.Date(2036, 3, 9, 3, 30, 0, 0, zone).UTC()
+	create := func(repeat models.RepeatType) string {
+		task := tc.CreateTask(project.ID).WithTitle(string(repeat)).Build()
+		return tc.CreateSchedule(task.ID).WithRunAt(start).WithRepeatType(repeat).WithRepeatInterval(1).Build().ID
+	}
+	daily, once := create(models.RepeatDaily), create(models.RepeatOnce)
+	_, err = tc.scheduleRepo.ApplyCalendarAction(ctx, project.ID, models.ScheduleCalendarAction{Action: "skip", Skips: []models.ScheduleSkip{{ScheduleID: daily, StartAt: start.Unix(), EndAt: start.Unix() + 1}}}, time.Now())
+	require.NoError(t, err)
+	selection, err := json.Marshal(map[string][]int64{daily: {start.Unix()}, once: {start.Unix()}})
+	require.NoError(t, err)
+	form := url.Values{"source_date": {"2036-03-08"}, "source_hour": {"1"}, "new_date": {"2036-03-09"}, "hour": {"2"}, "calendar_timezone": {zone.String()}, "schedule_ids": {daily + "," + once}, "occurrences": {string(selection)}}
+	move := func() {
+		t.Helper()
+		rec := tc.HTMX().Patch("/schedules/" + daily + "/reschedule?project_id=" + project.ID).WithForm(form).Execute()
+		require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	}
+	check := func(at time.Time) {
+		t.Helper()
+		saved, err := tc.scheduleRepo.GetByID(ctx, once)
+		require.NoError(t, err)
+		require.Equal(t, at, saved.RunAt)
+		state, err := tc.scheduleRepo.CalendarState(ctx, project.ID)
+		require.NoError(t, err)
+		require.Equal(t, []models.ScheduleSkip{{ScheduleID: daily, StartAt: at.Unix(), EndAt: at.Unix() + 1}}, state.Skips)
+	}
+	move()
+	check(drop)
+	form.Set("undo", "true")
+	move()
+	check(start)
+	saved, err := tc.scheduleRepo.GetByID(ctx, daily)
+	require.NoError(t, err)
+	require.Empty(t, saved.OccurrenceMoves)
+	require.Equal(t, start, *saved.NextRun)
+}
