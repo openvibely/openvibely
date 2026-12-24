@@ -22,6 +22,9 @@ type GitHubRepositoryOptions struct {
 func (s *GitHubService) RepositoryOptions(ctx context.Context, repo *GitHubRepoRef) (*GitHubRepositoryOptions, error) {
 	var response *GitHubRepositoryOptions
 	if managed, err := s.managedOperation(ctx, repo, "read", "RepositoryOptions", []any{}, &response); managed {
+		if err == nil && response != nil && response.Parent != nil {
+			response.Parent.ProjectID = repo.ProjectID
+		}
 		return response, err
 	}
 
