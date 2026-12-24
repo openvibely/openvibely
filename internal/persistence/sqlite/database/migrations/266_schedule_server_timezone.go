@@ -9,7 +9,7 @@ import (
 )
 
 func init() {
-	goose.AddNamedMigrationContext("264_schedule_server_timezone.go", upScheduleServerTimezone, downScheduleServerTimezone)
+	goose.AddNamedMigrationContext("266_schedule_server_timezone.go", upScheduleServerTimezone, downScheduleServerTimezone)
 }
 
 func upScheduleServerTimezone(ctx context.Context, tx *sql.Tx) error {

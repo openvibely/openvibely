@@ -426,13 +426,26 @@ func (s *SlackService) HandleOAuthCallback(ctx context.Context, code, state, red
 		return fmt.Errorf("missing oauth code or state")
 	}
 
-	expectedState := strings.TrimSpace(s.getSetting(ctx, SlackSettingOAuthState))
+	if s.settingsRepo == nil {
+		return fmt.Errorf("settings repository not configured")
+	}
+	keys := []string{SlackSettingOAuthState, SlackSettingClientID, SlackSettingClientSecret, SlackSettingBotToken, SlackSettingBotTokenOverride, SlackSettingBotTokenSource, SlackSettingBotUserID, SlackSettingTeamID, SlackSettingSendResponses}
+	expected, err := s.settingsRepo.GetMany(ctx, keys)
+	if err != nil {
+		return fmt.Errorf("read slack oauth settings: %w", err)
+	}
+	for _, key := range keys {
+		if _, ok := expected[key]; !ok {
+			expected[key] = ""
+		}
+	}
+	expectedState := strings.TrimSpace(expected[SlackSettingOAuthState])
 	if expectedState == "" || state != expectedState {
 		return fmt.Errorf("invalid oauth state")
 	}
 
-	clientID := strings.TrimSpace(s.getSetting(ctx, SlackSettingClientID))
-	clientSecret := strings.TrimSpace(s.getSetting(ctx, SlackSettingClientSecret))
+	clientID := strings.TrimSpace(expected[SlackSettingClientID])
+	clientSecret := strings.TrimSpace(expected[SlackSettingClientSecret])
 	if clientID == "" || clientSecret == "" {
 		return fmt.Errorf("slack client id and client secret are required")
 	}
@@ -497,13 +510,15 @@ func (s *SlackService) HandleOAuthCallback(ctx context.Context, code, state, red
 		SlackSettingConnectedAt:    time.Now().UTC().Format(time.RFC3339),
 		SlackSettingOAuthState:     "",
 	}
-	if strings.TrimSpace(s.getSetting(ctx, SlackSettingSendResponses)) == "" {
+	if strings.TrimSpace(expected[SlackSettingSendResponses]) == "" {
 		oauthSettings[SlackSettingSendResponses] = "true"
 	}
-	if s.settingsRepo != nil {
-		if err := s.settingsRepo.SetMany(ctx, oauthSettings); err != nil {
-			return fmt.Errorf("save slack oauth settings: %w", err)
-		}
+	updated, err := s.settingsRepo.CompareAndSetMany(ctx, expected, oauthSettings, nil)
+	if err != nil {
+		return fmt.Errorf("save slack oauth settings: %w", err)
+	}
+	if !updated {
+		return fmt.Errorf("slack configuration changed during OAuth, please reconnect")
 	}
 
 	return s.ReloadFromSettings(ctx)
@@ -1311,6 +1326,7 @@ func (s *SlackService) processIncomingMessageWithHandoff(parent context.Context,
 		}
 	}
 	runChannelChatIngress(ctx, channelChatIngressOptions{
+		Router:          s.channelMessageRouter,
 		PromoteQueued:   s.queuedTurnPromoter,
 		Platform:        "slack",
 		ProjectID:       projectID,

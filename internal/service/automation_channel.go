@@ -201,7 +201,7 @@ func (s *AlertService) deliverPublications(ctx context.Context, router *ChannelM
 			problem = "Delivery stopped before sending. The approved version, account or destination could not be verified. Review a fresh proposal."
 		default:
 			target := ChannelTarget{
-				ProjectID: project, Platform: t.Platform, TargetKind: t.TargetKind, Name: t.Name,
+				ConnectionID: t.ConnectionID, ProjectID: project, Platform: t.Platform, TargetKind: t.TargetKind, Name: t.Name,
 				TargetID: t.TargetID, ThreadID: t.ThreadID, DefaultSubject: t.DefaultSubject, Home: t.Home,
 			}
 			result = router.WithAuditContext("automation", p.ApprovedBy).SendDirectTarget(ctx, project, target, SendMessageRequest{Message: a.Body, Subject: p.Subject})

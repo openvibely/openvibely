@@ -422,7 +422,7 @@ func (h *Handler) chatActionHandlers(params streamingResponseParams, collector *
 			if h.channelMessageRouter == nil {
 				return "", fmt.Errorf("channel message router unavailable")
 			}
-			return service.ExecuteSendMessageTool(ctx, h.channelMessageRouter.WithAuditContext(string(surface), params.RuntimeOriginAgent), params.ProjectID, input)
+			return service.ExecuteSendMessageTool(ctx, h.channelMessageRouter.ForWork(params.TaskID, params.ExecID).WithAuditContext(string(surface), params.RuntimeOriginAgent), params.ProjectID, input)
 		},
 		"github_create_issue": func(ctx context.Context, input json.RawMessage) (string, error) {
 			return h.executeGitHubCreateIssueTool(ctx, params.ProjectID, input)
@@ -1195,6 +1195,10 @@ func (h *Handler) executeSendToTaskTool(ctx context.Context, params streamingRes
 		if goal == nil {
 			return "", fmt.Errorf("task goal is unavailable; continuation was not queued")
 		}
+	}
+	ctx, err = h.channelMessageRouter.ForWork(params.TaskID, params.ExecID).FollowupContext(ctx, params.ChannelReply)
+	if err != nil {
+		return "", err
 	}
 	queued, err := h.enqueueTaskThreadInput(ctx, taskID, req.Message, origin, originAgent, params.ChannelReply)
 	if err != nil {

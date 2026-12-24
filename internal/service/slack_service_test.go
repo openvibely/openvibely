@@ -154,6 +154,7 @@ func TestSlackService_HandleOAuthCallback(t *testing.T) {
 	require.NoError(t, settingsRepo.Set(retrytest.Context(), SlackSettingConnectedAt, "2024-01-02T03:04:05Z"))
 	require.NoError(t, settingsRepo.Set(retrytest.Context(), SlackSettingOAuthState, "state-123"))
 
+	require.NoError(t, env.Fixtures.SeedMigratedChannelConnection(t.Context(), "slack", "T-old", "U-old"))
 	oauthSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, "/oauth.v2.access", r.URL.Path)
 		_ = r.ParseForm()
@@ -174,6 +175,10 @@ func TestSlackService_HandleOAuthCallback(t *testing.T) {
 	err := svc.HandleOAuthCallback(retrytest.Context(), "code-1", "state-123", "http://localhost:8080/channels/slack/callback")
 	require.NoError(t, err)
 
+	origin, err := env.ChannelConnections.Resolve(t.Context(), "default", "slack", "legacy:slack")
+	require.NoError(t, err)
+	require.Equal(t, "U123", origin.Account)
+	require.Equal(t, "T123", origin.Scope)
 	botToken, _ := settingsRepo.Get(retrytest.Context(), SlackSettingBotToken)
 	tokenSource, _ := settingsRepo.Get(retrytest.Context(), SlackSettingBotTokenSource)
 	botUserID, _ := settingsRepo.Get(retrytest.Context(), SlackSettingBotUserID)
