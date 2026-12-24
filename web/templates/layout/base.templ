@@ -701,12 +701,8 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 					window.__ov_applyRuntimeMode && window.__ov_applyRuntimeMode();
 				</script>
 			}
+			@MentionBadgeStyles()
 			<style>
-                [data-task-mention], .ov-preview-mention { display:inline-block; max-width:100%; vertical-align:middle; overflow-wrap:anywhere; color:oklch(var(--p)); background:oklch(var(--p)/.12); border-radius:5px; padding:2px 4px; font-weight:500; cursor:pointer; line-height:1.35; }
-                /* Keep the badge within the text metrics WebKit uses for caret height. */
-                [data-user-mention] { color:oklch(var(--p)); font-weight:500; }
-                .ov-mention-editor [data-user-mention] { background:oklch(var(--p)/.12); }
-                .ov-mention-editor :is([data-user-mention],[data-task-mention]) { vertical-align:baseline; line-height:1.1; padding:0 2px; margin-inline:2px; border-radius:3px; box-shadow:0 0 0 2px oklch(var(--p)/.12); }
                 ov-editor { display:block; }
                 .ov-mention-editor { white-space:break-spaces; cursor:text; caret-color:currentColor; overflow-wrap:anywhere; overflow-y:auto; min-height:4.265625rem; max-height:min(11.375rem,35vh); outline:none; }
                 /* OV uses opposite logo fills on light and dark surfaces. */
@@ -7757,4 +7753,13 @@ templ AggregateProjectHelpers() {
 			};
 		})();
 	</script>
+}
+
+templ MentionBadgeStyles() {
+    <style>
+        [data-task-mention], [data-user-mention], .ov-preview-mention { display:inline-block; max-width:100%; vertical-align:middle; overflow-wrap:anywhere; color:oklch(var(--p)); background:oklch(var(--p)/.12); border-radius:5px; padding:2px 4px; font-weight:500; line-height:1.35; }
+        [data-task-mention], .ov-preview-mention { cursor:pointer; }
+        /* Keep the badge within the text metrics WebKit uses for caret height. */
+        .ov-mention-editor :is([data-user-mention],[data-task-mention]) { vertical-align:baseline; line-height:1.1; padding:0 2px; margin-inline:2px; border-radius:3px; box-shadow:0 0 0 2px oklch(var(--p)/.12); }
+    </style>
 }

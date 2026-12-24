@@ -12,6 +12,7 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/static"
 	templateui "github.com/openvibely/openvibely/web/templates"
+	"github.com/openvibely/openvibely/web/templates/layout"
 	"github.com/stretchr/testify/require"
 )
 
@@ -27,6 +28,9 @@ window.SpeechRecognition = class {
 };
 </script><div id="chat-page-root"><div id="messages"></div>`)
 	require.NoError(t, ChatInputForm(ChatInputFormConfig{FormID: "chat-form", InputID: "message-input", ProjectID: "p", PostEndpoint: "/send", TargetID: "messages"}).Render(ctx, &page))
+	require.NoError(t, layout.MentionBadgeStyles().Render(ctx, &page))
+	page.WriteString(`</div><div id="sent-mentions" style="--p:60% 0.2 265">`)
+	require.NoError(t, taskMentionText("@alice [alice](ov://task/same)").Render(ctx, &page))
 	page.WriteString(`</div><div id="task-thread-view">`)
 	require.NoError(t, ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "task-message-input", ProjectID: "p", TaskID: "other", AllowTaskServerMove: true, PostEndpoint: "/send", TargetID: "messages"}).Render(ctx, &page))
 	page.WriteString(`</div><input name="destination_project" type="hidden" form="new-form" id="new-task-project">`)
@@ -41,7 +45,14 @@ window.SpeechRecognition = class {
  const check=(value,msg)=>{if(!value)throw Error(msg)};
  async function wait(fn){for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,15))}throw Error('timeout '+fn)}
  try {
- set(thread,'Review');thread.form.querySelector('[data-mention-trigger]').click();
+ const trigger=thread.form.querySelector('[data-mention-trigger]');
+ set(thread,'Review this');thread.setSelectionRange(7,11);trigger.focus();trigger.click();
+ await wait(()=>dialog.open && dialog.querySelector('[data-mention-username]'));
+ check(thread.value==='Review this','opening toolbar picker changed draft');
+ set($('#task-mention-search'),'alice');key($('#task-mention-search'),'Escape');
+ await wait(()=>!dialog.open && document.activeElement===thread);
+ check(thread.value==='Review this' && thread.selectionStart===7 && thread.selectionEnd===11,'cancel lost draft selection '+thread.value+' '+thread.getSelection());
+ trigger.click();
  await wait(()=>dialog.open && dialog.querySelector('[data-mention-username]'));
  check([...dialog.querySelectorAll('[data-breadcrumb-selector-section]')].map(n=>n.textContent.trim()).join(',')==='People,Tasks','section headings');
  const personSearch=$('#task-mention-search');
@@ -51,6 +62,13 @@ window.SpeechRecognition = class {
  document.execCommand('insertText',false,'@');await wait(()=>dialog.open && dialog.querySelector('[data-mention-username]'));
  dialog.querySelector('[data-searchable-selector-id="same"]').click();await wait(()=>!dialog.open);
  check(thread.value==='Review @alice [alice](ov://task/same) ' && thread.querySelector('[data-user-mention]') && thread.querySelector('[data-task-mention]'),'mixed chips '+thread.value);
+ for(const container of [thread,$('#sent-mentions')]){
+   const user=container.querySelector('[data-user-mention]'), task=container.querySelector('[data-task-mention]');
+   const u=getComputedStyle(user), t=getComputedStyle(task);
+   check(u.backgroundColor!=='rgba(0, 0, 0, 0)' && u.borderRadius!=='0px','missing badge styling '+container.id);
+   for(const prop of ['backgroundColor','color','borderRadius','padding','fontWeight','lineHeight']) check(u[prop]===t[prop],'different '+prop+' in '+container.id);
+   check(user.matches('span') && u.cursor!=='pointer' && task.matches('button') && t.cursor==='pointer','mention interactions '+container.id);
+ }
  set(thread,'');
  set(input,'a@');check(!dialog.open,'email opened picker');
  for(let i=0;i<2;i++) {

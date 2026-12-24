@@ -382,12 +382,10 @@
         const trigger = event.target.closest('[data-mention-trigger]');
         const editor = trigger?.form?.querySelector(source);
         if (!editor || editor.disabled || !mentionProject(editor)) return;
-        const [start, end] = editor.getSelection();
-        replace(editor, start, end, start && !/\s/.test(editor.value[start-1]) ? ' @' : '@');
-        openPicker(editor);
+        openPicker(editor, editor.getSelection());
     });
 
-    function openPicker(input) {
+    function openPicker(input, toolbarSelection) {
         const root = document.getElementById('task-mention-picker');
         const picker = window.openVibelySearchableSelector;
         const project = mentionProject(input);
@@ -395,9 +393,10 @@
         const dialog = root.querySelector('dialog');
         const search = root.querySelector('[data-searchable-selector-search]');
         const results = root.querySelector('[data-searchable-selector-results]');
-        const start = input.selectionStart - 1;
+        // The toolbar has no typed @ to replace. Keep its selection intact until a pick.
+        const [start, end] = toolbarSelection ?? [input.selectionStart - 1, input.selectionStart];
         const initial = input.value;
-        if (dialog.open || !/(^|\s)@$/.test(initial.slice(0,start+1))) return;
+        if (dialog.open || (!toolbarSelection && !/(^|\s)@$/.test(initial.slice(0, end)))) return;
         root.mentionAnchor = input.closest('.ov-mini') || input.form;
         const scope = searchScope(project);
         root.mentionScopeCurrent = () => input.isConnected && mentionProject(input) === project && searchScope(project) === scope;
@@ -420,16 +419,21 @@
             if (events.signal.aborted) return;
             events.abort();
             observer.disconnect();
+            visibility.disconnect();
             window.htmx?.trigger(search, 'htmx:abort');
             picker.close(root, false);
             delete root.mentionAnchor;
             delete root.mentionScopeCurrent;
             if (!input.isConnected || input.value !== initial || mentionProject(input) !== project) return;
             if (insertion) {
-                const next = initial.charAt(start + 1);
+                const prefix = start && !/\s/.test(initial[start - 1]) ? ' ' : '';
+                const next = initial.charAt(end);
                 // Reuse an existing space and keep punctuation against the badge.
                 const space = !(insertion.startsWith('@') && next === '.') && next !== ' ' && /[\s.,!?;:…)\]}]/.test(next) ? '' : ' ';
-                replace(input, start, start + 1 + (next === ' ' ? 1 : 0), insertion + space);
+                replace(input, start, end + (next === ' ' ? 1 : 0), prefix + insertion + space);
+            } else if (toolbarSelection) {
+                input.focus({preventScroll:true});
+                input.setSelectionRange(start, end);
             } else if (insertion === '') replace(input, start, start+1, '');
             else if (search.value) replace(input, start, start+1, '@' + search.value);
             else focus(input, start+1);
@@ -491,9 +495,11 @@
                 event.preventDefault(); finish('');
             }
         }, {signal:events.signal});
-        dialog.addEventListener('close', () => {
+        // A native close event can arrive a frame later, after the picker has reopened.
+        const visibility = new MutationObserver(() => {
             if (!dialog.open) finish();
-        }, {signal:events.signal});
+        });
+        visibility.observe(dialog, {attributes:true, attributeFilter:['open']});
         root.querySelector('[data-searchable-selector-trigger]').click();
     }
 
