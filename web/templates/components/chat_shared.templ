@@ -2106,15 +2106,20 @@ func DedupTaskSummaries(text string) string {
 
 func chatPendingSteeringInputRowForTask(input models.ThreadInput, taskID string) templ.Component {
 	if input.ProviderSteeringState == "accepted_ambiguous" {
-		return ChatAmbiguousSteeringInputRowForTask(input.ID, input.Content, taskID)
+		return ChatAmbiguousSteeringInputRowForTask(input.ID, input.Content, taskID, input.AuthorName)
 	}
 	return ChatSteeringInputRowForTask(input.ID, input.Content, input.AttachmentSessionID != "", taskID, input.AuthorName)
 }
 
-templ ChatAmbiguousSteeringInputRowForTask(inputID, message string, taskID string) {
+templ ChatAmbiguousSteeringInputRowForTask(inputID, message, taskID string, author ...string) {
 	<div id={ "thread-input-" + inputID } class="steering-input-row flex min-h-8 items-center gap-3 rounded-lg bg-warning/10 px-3 py-1.5 text-sm text-base-content/80" data-thread-input-id={ inputID } data-task-id={ taskID } data-input-mode="steering" data-tooltip-disabled>
 		<div class="min-w-0 flex-1">
-			<div class="text-xs font-semibold text-warning">Steering delivery uncertain</div>
+			<div class="text-xs font-semibold text-warning">
+				if templateui.MessageAuthorsEnabled(ctx) {
+					{ chatAuthorLabel(ctx, "User", author) } ·
+				}
+				Steering delivery uncertain
+			</div>
 			<div class="truncate">{ pendingInputPreview(message) }</div>
 			<div class="text-xs opacity-60">The provider may or may not have received it. Discard it here, or resend it if needed.</div>
 		</div>
