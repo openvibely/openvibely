@@ -186,7 +186,7 @@ func (s *AlertService) deliverPublications(ctx context.Context, router *ChannelM
 		problem := ""
 		retryable := false
 		result := SendMessageResult{}
-		reviewCtx := models.WithPrincipal(ctx, models.Principal{UserID: p.ApprovedBy})
+		reviewCtx := withChannelActor(ctx, p.ApprovedBy)
 		// A queued approval may predate content validation at review time.
 		switch validation := outboundContentError(t.Platform, a.Body); {
 		case validation != "":

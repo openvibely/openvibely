@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
-	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
@@ -44,7 +43,7 @@ func (r *ChannelMessageRouter) sendReviewedIssue(ctx context.Context, review per
 	if r.issueStore == nil || o.Provider != "github" || review.Operation != "create_issue" || !ok || json.Unmarshal([]byte(review.Body), &req) != nil || req.Title == "" {
 		return blocked, channel.ErrUnavailable
 	}
-	ctx = models.WithPrincipal(ctx, models.Principal{UserID: o.Principal})
+	ctx = withChannelActor(ctx, o.Principal)
 	d := &persistence.GitHubIssueDispatch{Store: r.issueStore, Project: o.Project, Repository: repo, Fingerprint: githubIssueDedupFingerprint(req.Title), ReviewedIssue: *review.Issue}
 	claim, err := d.Store.AcquireGitHubIssueDedupLease(ctx, o.Project, repo, d.Fingerprint, d.Claim.OwnerToken, d.Claim.Source, time.Now().UTC(), automationGitHubIssueDedupLeaseDuration)
 	if err != nil {

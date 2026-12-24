@@ -151,12 +151,19 @@ func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, re
 	}
 	return r.dispatch(context.WithValue(ctx, legacyDispatchKey{}, o), req, t)
 }
+
+// Keep the active organization, but never transfer a reviewer's privileges to the sender.
+func withChannelActor(ctx context.Context, user string) context.Context {
+	p, _ := models.PrincipalFromContext(ctx)
+	return models.WithPrincipal(ctx, models.Principal{UserID: user, OrgID: p.OrgID})
+}
+
 func (r *ChannelMessageRouter) sendBound(ctx context.Context, a channel.Action, renew func(context.Context, channel.Origin) error) channel.Result {
 	o := a.Origin
 	if r.manager == nil || r.connections == nil || r.policy == nil || o.Assignment == 0 || o.Principal == "" || o.ConnectionID == "" || a.Target == "" {
 		return channel.Result{Blocked: true}
 	}
-	ctx = models.WithPrincipal(ctx, models.Principal{UserID: o.Principal})
+	ctx = withChannelActor(ctx, o.Principal)
 	var checkErr error
 	result := r.manager.Send(ctx, a, func(ctx context.Context, a channel.Action) error {
 		// Manager invokes this after all waits. Check ownership last, since
@@ -308,6 +315,17 @@ func preSendFailure(err error) channel.Result {
 
 func (r *ChannelMessageRouter) dispatchDelivery(ctx context.Context, a channel.Action, renew func(context.Context, channel.Origin) error) channel.Result {
 	o := a.Origin
+	// Background deliveries have no session. Resolve scope from the stored project.
+	if p, _ := models.PrincipalFromContext(ctx); p.OrgID == "" && r.access != nil {
+		project, err := r.access.store.Get(ctx, o.Project)
+		if err != nil {
+			return preSendFailure(err)
+		}
+		if project == nil || project.OrgID == "" {
+			return channel.Result{Blocked: true}
+		}
+		ctx = models.WithPrincipal(ctx, models.Principal{UserID: o.Principal, OrgID: project.OrgID})
+	}
 	live, err := r.connections.Resolve(ctx, o.Project, o.Provider, o.ConnectionID)
 	if err != nil {
 		return preSendFailure(err)
