@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/web/templates/taskstate"
 	"strings"
 )
 
@@ -20,7 +21,7 @@ func filterByCategory(tasks []models.Task, cat models.TaskCategory) []models.Tas
 		if models.IsSwarmChildRole(t.SwarmRole) {
 			continue
 		}
-		if boardCategory(t) == cat {
+		if taskstate.BoardCategory(t) == cat {
 			result = append(result, t)
 		}
 	}
@@ -36,15 +37,15 @@ func filterActiveColumn(tasks []models.Task) []models.Task {
 		if models.IsSwarmChildRole(t.SwarmRole) {
 			continue
 		}
-		if boardCategory(t) == models.CategoryActive {
+		if taskstate.BoardCategory(t) == models.CategoryActive {
 			result = append(result, t)
-		} else if boardCategory(t) == models.CategoryScheduled &&
+		} else if taskstate.BoardCategory(t) == models.CategoryScheduled &&
 			isAutomationTask(t) && (t.Status == models.StatusPending || t.Status == models.StatusQueued) {
 			// Scheduled Automation tasks are normally managed on the Schedule page,
 			// but a capacity-queued occurrence is runnable work and belongs in the
 			// board's pending dropzone while it waits for worker admission.
 			result = append(result, t)
-		} else if boardCategory(t) == models.CategoryScheduled && t.Status == models.StatusRunning {
+		} else if taskstate.BoardCategory(t) == models.CategoryScheduled && t.Status == models.StatusRunning {
 			result = append(result, t)
 		}
 	}
@@ -55,26 +56,6 @@ func isAutomationTask(task models.Task) bool {
 	return task.AutomationCapacityQueued
 }
 
-func hasRunnableSwarmChild(task models.Task) bool {
-	if task.SwarmRole != models.SwarmRoleParent {
-		return false
-	}
-	for _, child := range task.SwarmChildren {
-		switch child.Status {
-		case models.StatusRunning, models.StatusPending, models.StatusQueued:
-			return true
-		}
-	}
-	return false
-}
-
-func boardCategory(task models.Task) models.TaskCategory {
-	if task.SwarmRole == models.SwarmRoleParent && task.Category == models.CategoryActive && task.Status == models.StatusBlocked && !hasRunnableSwarmChild(task) {
-		return models.CategoryBacklog
-	}
-	return task.Category
-}
-
 func activeBoardStatus(task models.Task) models.TaskStatus {
 	if models.IsTerminalStatus(task.Status) {
 		return task.Status
@@ -82,7 +63,7 @@ func activeBoardStatus(task models.Task) models.TaskStatus {
 	if task.WorkerCapacityQueued {
 		return models.StatusQueued
 	}
-	if hasRunnableSwarmChild(task) {
+	if taskstate.HasRunnableSwarmChild(task) {
 		return models.StatusRunning
 	}
 	return task.Status
