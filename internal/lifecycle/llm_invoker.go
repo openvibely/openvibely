@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -377,10 +378,11 @@ func filterRuntimeToolsForAgent(rt *llmcontracts.RuntimeTools, agentDef *models.
 			defs = append(defs, def)
 		}
 	}
+	_, scoped := granted[strings.ToLower(models.AgentToolScopedFiles)]
 	return &llmcontracts.RuntimeTools{
 		Definitions:      defs,
 		Executor:         filteredRuntimeToolExecutor(rt.Executor, allowed),
-		Filter:           filteredRuntimeToolFilter(rt.Filter, allowed),
+		Filter:           filteredRuntimeToolFilter(rt.Filter, allowed, scoped),
 		Metadata:         rt.Metadata,
 		SkipDefaultTools: rt.SkipDefaultTools,
 	}
@@ -430,6 +432,8 @@ func isSelectionOnlyRouteHook(hook models.AgentLifecycleHook, agentDef *models.A
 	}
 }
 
+var scopedFileToolNames = []string{"list_files", "read_file", "write_file", "edit_file", "grep_search", "delete_file"}
+
 func allowedRuntimeToolNamesForAgent(agentDef *models.Agent) map[string]struct{} {
 	allowed := make(map[string]struct{}, len(agentDef.Tools))
 	for _, tool := range agentDef.Tools {
@@ -439,7 +443,7 @@ func allowedRuntimeToolNamesForAgent(agentDef *models.Agent) map[string]struct{}
 		}
 		allowed[name] = struct{}{}
 		if strings.EqualFold(name, models.AgentToolScopedFiles) {
-			for _, scopedTool := range []string{"list_files", "read_file", "write_file", "edit_file", "grep_search", "delete_file"} {
+			for _, scopedTool := range scopedFileToolNames {
 				allowed[scopedTool] = struct{}{}
 			}
 		}
@@ -459,10 +463,15 @@ func filteredRuntimeToolExecutor(base llmcontracts.RuntimeToolExecutor, allowed 
 	}
 }
 
-func filteredRuntimeToolFilter(base llmcontracts.RuntimeToolFilter, allowed map[string]struct{}) llmcontracts.RuntimeToolFilter {
+func filteredRuntimeToolFilter(base llmcontracts.RuntimeToolFilter, allowed map[string]struct{}, scoped bool) llmcontracts.RuntimeToolFilter {
 	return func(name string) (bool, bool) {
 		key := strings.ToLower(strings.TrimSpace(name))
 		if _, ok := allowed[key]; !ok {
+			// Direct calls attach ScopedFiles after hook filtering. Let that
+			// session decide access to its own tools when it is present.
+			if scoped && slices.Contains(scopedFileToolNames, key) {
+				return false, false
+			}
 			return false, true
 		}
 		if base != nil {
