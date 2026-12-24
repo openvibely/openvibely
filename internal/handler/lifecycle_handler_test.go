@@ -350,7 +350,7 @@ func TestHandler_SaveAgentLifecycleHooks_ReconcilesSet(t *testing.T) {
 
 	payload := []hookSavePayload{
 		{When: "before_run", SkillKey: "load_project_context", Blocking: true, Enabled: true, OutputContract: "context_block"},
-		{When: "after_complete", SkillKey: "summarize_activity", Blocking: false, Enabled: true, OutputContract: "activity_summary"},
+		{When: "after_complete", SkillKey: "summarize_activity", Blocking: false, Enabled: true, OutputContract: "activity_summary", RunPolicyJSON: `{"working_directory":"worktree","condition":"changed"}`},
 	}
 	body, _ := json.Marshal(payload)
 	req := httptest.NewRequest(http.MethodPut, "/agents/"+agent.ID+"/lifecycle-hooks", bytes.NewReader(body))
@@ -372,6 +372,9 @@ func TestHandler_SaveAgentLifecycleHooks_ReconcilesSet(t *testing.T) {
 	have := map[string]bool{}
 	for _, h := range hooks {
 		have[string(h.When)+"/"+h.SkillKey] = true
+		if h.When == models.LifecycleAfterComplete && h.RunPolicyJSON != payload[1].RunPolicyJSON {
+			t.Errorf("lost hook policy: %q", h.RunPolicyJSON)
+		}
 	}
 	if !have["before_run/load_project_context"] || !have["after_complete/summarize_activity"] {
 		t.Fatalf("unexpected hooks after save: %+v", hooks)
