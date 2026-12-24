@@ -75,7 +75,9 @@ func TestTaskSubscriptionBreadcrumbInChrome(t *testing.T) {
 	h.SetProjectAccessService(service.NewProjectAccessService(stores.ProjectAccess))
 	h.SetOrganizationService(service.NewOrganizationService(stores.Organizations, "secret"))
 	p := createProject(t, h, "Subscription browser")
-	task := createTask(t, h, p.ID, "Subscribe here")
+	owner := models.Principal{UserID: models.BootstrapUserID}
+	task := &models.Task{ProjectID: p.ID, Title: "Subscribe here", Prompt: "test", Category: models.CategoryActive, Status: models.StatusPending}
+	require.NoError(t, stores.Tasks.Create(models.WithPrincipal(t.Context(), owner), task))
 	result := make(chan string, 1)
 	runner := `<script>(async()=>{
  const wait=(f)=>new Promise((resolve,reject)=>{const end=Date.now()+12000;(function poll(){if(f()&&!document.querySelector('.htmx-settling,.htmx-swapping,.htmx-request'))return resolve();if(Date.now()>end)return reject(Error('timeout'));setTimeout(poll,30)})();});
@@ -84,14 +86,13 @@ func TestTaskSubscriptionBreadcrumbInChrome(t *testing.T) {
  root.querySelector('[data-searchable-selector-trigger]').click();
  await wait(()=>root.querySelector('[data-task-subscription] button'));
  const button=()=>root.querySelector('[data-task-subscription] button');
- if(button().getAttribute('aria-checked')!=='false')throw Error('initial subscription');
- button().click();await wait(()=>button()?.getAttribute('aria-checked')==='true');
+ if(button().getAttribute('aria-checked')!=='true')throw Error('creator should follow');
  button().click();await wait(()=>button()?.getAttribute('aria-checked')==='false');
+ button().click();await wait(()=>button()?.getAttribute('aria-checked')==='true');
  if(!document.querySelector('[data-task-detail-root]')&&!document.querySelector('[data-task-id]'))throw Error('task lost');
  await fetch('/browser-result',{method:'POST',body:'pass'});
  } catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)});}
 })();</script>`
-	owner := models.Principal{UserID: models.BootstrapUserID}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
@@ -180,4 +181,104 @@ func TestTaskSubscriptionAllProjectsBadgeOnQuestion(t *testing.T) {
 	require.NoError(t, stores.ChatInputRequests.Create(ctx, persistence.ChatInputRequestRecord{ID: "question-live", ProjectID: p.ID, ExecutionID: execution.ID, QuestionsJSON: `[]`, ExpiresAt: time.Now().Add(time.Hour)}))
 	h.chatBroadcaster.Publish(events.ChatEvent{Type: events.ChatUserInputRequested, ProjectID: p.ID, ExecID: execution.ID})
 	require.EqualValues(t, 1, c.next(t, "personal", "alert_count").Data)
+}
+
+func TestTaskSubscriptionCreatorAndViewer(t *testing.T) {
+	h, app, _, stores := setupTestHandlerWithStores(t)
+	h.broadcaster = events.NewBroadcaster()
+	h.alertSvc = service.NewAlertService(stores.Alerts, h.broadcaster)
+	p := createProject(t, h, "Follower delivery")
+	org := service.NewOrganizationService(stores.Organizations, "secret")
+	token, err := org.Invite(t.Context(), models.BootstrapUserID, "member")
+	require.NoError(t, err)
+	member, err := org.Accept(t.Context(), token, "viewer", "long-password-value", "")
+	require.NoError(t, err)
+	require.NoError(t, stores.ProjectAccess.SetMember(t.Context(), models.BootstrapUserID, p.ID, member.UserID, "viewer"))
+	creator := models.Principal{UserID: models.BootstrapUserID, Username: "local"}
+	ctx := models.WithPrincipal(t.Context(), creator)
+	viewer := models.WithPrincipal(t.Context(), member.Principal)
+	task := &models.Task{ProjectID: p.ID, Title: "Follow test", Prompt: "check", Category: models.CategoryActive, Status: models.StatusPending}
+	require.NoError(t, stores.Tasks.Create(ctx, task))
+	connect := func(user models.Principal) *liveTestClient {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			app.ServeHTTP(w, r.WithContext(models.WithPrincipal(r.Context(), user)))
+		}))
+		t.Cleanup(server.Close)
+		c := dialLive(t, server.URL)
+		c.send(t, liveCommand{Op: "live", ID: "sidebar", ProjectID: p.ID, AlertBadge: true})
+		c.next(t, "sidebar", "subscribed")
+		c.next(t, "sidebar", "alert_count")
+		return c
+	}
+	authorClient, viewerClient := connect(creator), connect(member.Principal)
+	check := func(authorFollows bool) {
+		t.Helper()
+		for _, status := range []string{"completed", "failed", "cancelled"} {
+			h.broadcaster.Publish(events.TaskEvent{Type: events.TaskStatusChanged, ProjectID: p.ID, TaskID: task.ID, Status: status})
+			for client, want := range map[*liveTestClient]bool{authorClient: authorFollows, viewerClient: !authorFollows} {
+				data := client.next(t, "sidebar", "task_status_changed").Data.(map[string]any)
+				require.Equal(t, status, data["status"])
+				require.Equal(t, want, data["show_task_toast"] == true)
+			}
+		}
+	}
+	check(true)
+	execution := &models.Execution{TaskID: task.ID, Status: models.ExecRunning}
+	require.NoError(t, stores.Executions.Create(ctx, execution))
+	require.NoError(t, stores.Executions.Complete(ctx, execution.ID, models.ExecCompleted, "done", "", 0, 0))
+	require.NoError(t, stores.Alerts.SetTaskSubscribed(ctx, task.ID, false))
+	require.NoError(t, stores.Alerts.SetTaskSubscribed(viewer, task.ID, true))
+	check(false)
+	failure := &models.Execution{TaskID: task.ID, Status: models.ExecRunning}
+	require.NoError(t, stores.Executions.Create(ctx, failure))
+	require.NoError(t, stores.Executions.Complete(ctx, failure.ID, models.ExecFailed, "", "failed", 0, 0))
+	authorCards, err := stores.Alerts.ListByProject(ctx, p.ID, 10)
+	require.NoError(t, err)
+	require.Len(t, authorCards, 1)
+	require.Contains(t, authorCards[0].Title, "completed")
+	viewerCards, err := stores.Alerts.ListByProject(viewer, p.ID, 10)
+	require.NoError(t, err)
+	require.Len(t, viewerCards, 1)
+	require.Contains(t, viewerCards[0].Title, "failed")
+}
+
+func TestTaskSubscriptionToastsInChrome(t *testing.T) {
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" || testing.Short() {
+		t.Skip("Chrome regression")
+	}
+	h, app, _, stores := setupTestHandlerWithStores(t)
+	h.broadcaster = events.NewBroadcaster()
+	h.alertSvc = service.NewAlertService(stores.Alerts, h.broadcaster)
+	user := models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}
+	ctx := models.WithPrincipal(t.Context(), user)
+	makeTask := func(title string) *models.Task {
+		task := &models.Task{ProjectID: "default", Title: title, Prompt: "test", Category: models.CategoryActive, Status: models.StatusPending}
+		require.NoError(t, stores.Tasks.Create(ctx, task))
+		return task
+	}
+	muted, followed := makeTask("Muted"), makeTask("Following")
+	require.NoError(t, stores.Alerts.SetTaskSubscribed(ctx, muted.ID, false))
+	runner := `<script>window.addEventListener('load',async()=>{
+ const wait=async f=>{for(let i=0;i<250;i++){if(f())return;await new Promise(r=>setTimeout(r,25))}throw Error('timeout')};
+ let result='pass';try{
+ await wait(()=>window._sidebarSSE && document.querySelector('#alert-badge .badge'));
+ const [muted,followed]=await (await fetch('/test-status',{method:'POST'})).json();
+ const popup=id=>document.querySelector('.toast-notification[data-task-id="'+id+'"]');
+ await wait(()=>popup(followed));
+ if(popup(muted))throw Error('unfollowed task showed a toast');
+ }catch(e){result=String(e)}
+ await fetch('/browser-result',{method:'POST',body:result});
+ });</script>`
+	createAlert(t, h, "default", "Ready")
+	runLiveBoardBrowser(t, chrome, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/test-status" {
+			for _, task := range []*models.Task{muted, followed} {
+				h.broadcaster.Publish(events.TaskEvent{Type: events.TaskStatusChanged, ProjectID: task.ProjectID, TaskID: task.ID, TaskName: task.Title, Status: "completed"})
+			}
+			io.WriteString(w, `["`+muted.ID+`","`+followed.ID+`"]`)
+			return
+		}
+		app.ServeHTTP(w, r.WithContext(models.WithPrincipal(r.Context(), user)))
+	}), "default", runner)
 }

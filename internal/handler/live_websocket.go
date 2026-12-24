@@ -1268,6 +1268,12 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 			if (ev.Type == events.AccountUsageUpdated && cmd.Op != "account_usage") || (models.IsSharedProjectID(cmd.ProjectID) && !members[ev.ProjectID]) {
 				continue
 			}
+			// Keep status updates visible to all project members. Only the sidebar
+			// and the peer relay need the signed-in user's toast preference.
+			if ev.Type == events.TaskStatusChanged && models.IsTerminalStatus(models.TaskStatus(ev.Status)) && ev.RemoteUserID == "" && (cmd.AlertBadge || cmd.LocalOnly) && h.alertSvc != nil {
+				following, err := h.alertSvc.TaskSubscribed(ctx, ev.TaskID)
+				ev.ShowTaskToast = err == nil && following
+			}
 			if ev.Type == events.MentionToast {
 				// Only the active sidebar and authenticated peer relay receive toasts.
 				if !cmd.AlertBadge && !cmd.LocalOnly {
