@@ -1850,6 +1850,19 @@ func (r *TaskRepo) ClaimTask(ctx context.Context, id string) (bool, error) {
 		return false, fmt.Errorf("task not found: %s", id)
 	}
 
+	if task.Status == models.StatusPending {
+		if err := recheckSwarmDispatch(ctx, tx, task); err != nil {
+			return false, err
+		}
+		if task.Status == models.StatusBlocked {
+			if err := tx.Commit(); err != nil {
+				return false, err
+			}
+			r.publishBlockedSwarmTask(task)
+			return false, nil
+		}
+	}
+
 	result, err := tx.ExecContext(ctx,
 		`UPDATE tasks SET
 			status = 'running',
@@ -1914,6 +1927,17 @@ func (r *TaskRepo) ClaimTaskForDispatch(ctx context.Context, id string) (*persis
 		if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
 			return nil, false, err
 		}
+		return &persistence.TaskDispatchClaim{Task: *task}, false, nil
+	}
+
+	if err := recheckSwarmDispatch(ctx, conn, task); err != nil {
+		return nil, false, err
+	}
+	if task.Status == models.StatusBlocked {
+		if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
+			return nil, false, err
+		}
+		r.publishBlockedSwarmTask(task)
 		return &persistence.TaskDispatchClaim{Task: *task}, false, nil
 	}
 
