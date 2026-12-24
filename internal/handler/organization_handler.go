@@ -167,7 +167,7 @@ func (h *Handler) organizationMe(c echo.Context) error {
 			if err != nil {
 				return err
 			}
-			if u != nil {
+			if u != nil && !u.Disabled && u.Role != "" {
 				p = u.Principal
 				ok = true
 			}
@@ -352,11 +352,11 @@ func (h *Handler) organizationData(c echo.Context) (organizationPageData, error)
 	}
 	org, err := h.organizationSvc.Store.Organization(c.Request().Context())
 	if err != nil {
-		return organizationPageData{}, err
+		return organizationPageData{}, orgActionError(err)
 	}
 	members, err := h.organizationSvc.Store.Members(c.Request().Context())
 	if err != nil {
-		return organizationPageData{}, err
+		return organizationPageData{}, orgActionError(err)
 	}
 	data := organizationPageData{Org: org, Principal: p, Members: members, Admin: p.IsOrgAdmin(), Local: h.authMode == auth.AuthModeLocal, AuthOff: !h.authEnabled()}
 	owners := 0
@@ -373,7 +373,7 @@ func (h *Handler) organizationData(c echo.Context) (organizationPageData, error)
 	if data.Admin {
 		data.Invitations, err = h.organizationSvc.Store.Invitations(c.Request().Context())
 	}
-	return data, err
+	return data, orgActionError(err)
 }
 func (h *Handler) OrganizationPage(c echo.Context) error {
 	data, err := h.organizationData(c)
@@ -456,7 +456,7 @@ func (h *Handler) ChangeOrgMember(c echo.Context) error {
 	if err := h.organizationSvc.Store.ChangeMember(c.Request().Context(), p.UserID, c.Param("id"), c.FormValue("role"), remove); err != nil {
 		return orgActionError(err)
 	}
-	h.organizationSvc.NotifyUser(c.Param("id"))
+	h.organizationSvc.NotifyMembership(c.Param("id"), p.OrgID)
 	return redirectToOrganization(c)
 }
 func (h *Handler) OrgInvitePage(c echo.Context) error {
@@ -517,7 +517,7 @@ func (h *Handler) AcceptOrgInvitation(c echo.Context) error {
 		// A signed-in member already has a session. Do not replace a revoked one.
 		return c.Redirect(http.StatusSeeOther, "/organization")
 	}
-	token, err := h.organizationSvc.NewPasswordSession(c.Request().Context(), user, h.authCfg.SessionTTL)
+	token, err := h.organizationSvc.NewPasswordSession(c.Request().Context(), user.UserID, user.PasswordHash, h.authCfg.SessionTTL)
 	if errors.Is(err, service.ErrOrgLogin) {
 		return c.Redirect(http.StatusSeeOther, "/login")
 	}

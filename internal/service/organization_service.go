@@ -219,7 +219,7 @@ func (s *OrganizationService) reserveAttempts(keys []string, limits []int) ([]ti
 	}
 	return starts, true
 }
-func (s *OrganizationService) VerifyCredentials(ctx context.Context, username, password string) (*models.OrgUser, error) {
+func (s *OrganizationService) VerifyCredentials(ctx context.Context, username, password string) (*models.Account, error) {
 	user, err := s.Store.UserByUsername(ctx, strings.TrimSpace(username))
 	if err != nil {
 		return nil, err
@@ -229,7 +229,7 @@ func (s *OrganizationService) VerifyCredentials(ctx context.Context, username, p
 		hash = []byte(user.PasswordHash)
 	}
 	match := bcrypt.CompareHashAndPassword(hash, []byte(password)) == nil
-	if !match || user == nil || user.Disabled {
+	if !match || user == nil || user.Disabled || user.PasswordHash == "" {
 		return nil, ErrOrgLogin
 	}
 	return user, nil
@@ -239,19 +239,16 @@ func (s *OrganizationService) Login(ctx context.Context, username, password stri
 	if err != nil {
 		return "", err
 	}
-	if user.Role == "" {
-		return "", ErrOrgLogin
-	}
-	return s.NewPasswordSession(ctx, user, ttl)
+	return s.NewPasswordSession(ctx, user.UserID, user.PasswordHash, ttl)
 }
 
 // NewPasswordSession checks the verified hash in the session insert so a
 // concurrent password change either revokes this session or prevents it.
-func (s *OrganizationService) NewPasswordSession(ctx context.Context, user *models.OrgUser, ttl time.Duration) (string, error) {
-	if user.PasswordHash == "" {
+func (s *OrganizationService) NewPasswordSession(ctx context.Context, userID, verifiedHash string, ttl time.Duration) (string, error) {
+	if verifiedHash == "" {
 		return "", ErrOrgLogin
 	}
-	token, err := s.newSession(ctx, user.UserID, ttl, &user.PasswordHash)
+	token, err := s.newSession(ctx, userID, ttl, &verifiedHash)
 	if errors.Is(err, persistence.ErrOrgDenied) {
 		return "", ErrOrgLogin
 	}
@@ -300,7 +297,7 @@ func (s *OrganizationService) Logout(ctx context.Context, token string) error {
 	}
 	err = s.Store.RevokeSession(ctx, hash)
 	if err == nil && user != nil {
-		s.changes.notify(AccessChange{UserID: user.UserID, CloseConnections: true})
+		s.changes.notify(AccessChange{UserID: user.UserID, OrgID: user.OrgID, CloseConnections: true})
 	}
 	return err
 }
@@ -323,7 +320,7 @@ func (s *OrganizationService) Accept(ctx context.Context, token, username, passw
 	if len(token) != 43 {
 		return nil, persistence.ErrInvitationInvalid
 	}
-	user := models.OrgUser{}
+	user := models.Account{}
 	if existingID == "" {
 		username = strings.TrimSpace(username)
 		if username == "" {
@@ -358,7 +355,7 @@ func (s *OrganizationService) Accept(ctx context.Context, token, username, passw
 			if err != nil {
 				return nil, err
 			}
-			user = models.OrgUser{Principal: models.Principal{UserID: id, Username: username, DisplayName: username}, PasswordHash: string(hash)}
+			user = models.Account{UserID: id, Username: username, DisplayName: username, PasswordHash: string(hash)}
 		}
 	}
 	joined, err := s.Store.AcceptInvitation(ctx, s.tokenHash(token), time.Now().Unix(), user, existingID)
@@ -374,6 +371,14 @@ func (s *OrganizationService) Accept(ctx context.Context, token, username, passw
 }
 func (s *OrganizationService) Watch(userID string) *AccessWatch {
 	return s.changes.watch(userID)
+}
+
+func (s *OrganizationService) WatchMembership(userID, orgID string) *AccessWatch {
+	return s.changes.watchOrg(userID, orgID)
+}
+
+func (s *OrganizationService) NotifyMembership(userID, orgID string) {
+	s.changes.notify(AccessChange{UserID: userID, OrgID: orgID})
 }
 
 // NotifyUser tells that user's watchers to recheck their session and every project.

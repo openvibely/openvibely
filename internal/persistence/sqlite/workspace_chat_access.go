@@ -16,8 +16,9 @@ func workspaceChatPredicate(ctx context.Context, projectColumn, ownerColumn stri
 	if !ok {
 		return "1=1"
 	}
+	org := "CAST(X'" + hex.EncodeToString([]byte(activeOrg(ctx))) + "' AS TEXT)"
 	user := "CAST(X'" + hex.EncodeToString([]byte(p.UserID)) + "' AS TEXT)"
-	return "(" + projectColumn + " != '__all_projects__' OR (" + ownerColumn + " = " + user + " OR (" + ownerColumn + " = '' AND EXISTS (SELECT 1 FROM org_memberships m JOIN users u ON u.id=m.user_id WHERE u.id=" + user + " AND u.disabled=0 AND m.org_id='default' AND m.role IN ('owner','admin')))))"
+	return "(" + projectColumn + " != '__all_projects__' OR (" + ownerColumn + " = " + user + " OR (" + ownerColumn + " = '' AND EXISTS (SELECT 1 FROM org_memberships m JOIN users u ON u.id=m.user_id WHERE u.id=" + user + " AND u.disabled=0 AND m.org_id=" + org + " AND m.role IN ('owner','admin')))))"
 }
 func workspaceExecutionPredicate(ctx context.Context) string {
 	return "EXISTS (SELECT 1 FROM tasks chat_task WHERE chat_task.id=e.task_id AND " + workspaceChatPredicate(ctx, "chat_task.project_id", "chat_task.chat_owner_user_id") + ")"

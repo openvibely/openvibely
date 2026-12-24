@@ -20,6 +20,7 @@ func accessibleProjectPredicate(ctx context.Context, column string, edit bool) s
 	// A hex SQL literal preserves the existing query's placeholder layout without
 	// interpolating unescaped identity text. The subquery is evaluated by SQLite,
 	// not by an extra authorization query per returned row.
+	org := "CAST(X'" + hex.EncodeToString([]byte(activeOrg(ctx))) + "' AS TEXT)"
 	user := "CAST(X'" + hex.EncodeToString([]byte(principal.UserID)) + "' AS TEXT)"
 	memberRole := "am.role IN ('viewer','editor','maintainer')"
 	if edit {
@@ -29,7 +30,7 @@ func accessibleProjectPredicate(ctx context.Context, column string, edit bool) s
  JOIN org_memberships om ON om.org_id=ap.org_id
  JOIN users au ON au.id=om.user_id AND au.disabled=0
  LEFT JOIN project_members am ON am.project_id=ap.project_id AND am.user_id=au.id
- WHERE au.id=` + user + ` AND (om.role IN ('owner','admin') OR ap.owner_user_id=au.id OR ` + memberRole + `)) AND ` + scope
+ WHERE ap.org_id=` + org + ` AND au.id=` + user + ` AND (om.role IN ('owner','admin') OR ap.owner_user_id=au.id OR ` + memberRole + `)) AND ` + scope
 }
 
 // aggregateProjectPredicate scopes an All projects or shared project read. A
