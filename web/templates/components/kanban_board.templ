@@ -57,6 +57,10 @@ func isAutomationTask(task models.Task) bool {
 }
 
 func activeBoardStatus(task models.Task) models.TaskStatus {
+	// A Backlog swarm enters this column only because a child is active.
+	if task.Category == models.CategoryBacklog && taskstate.BoardCategory(task) == models.CategoryActive {
+		return models.StatusRunning
+	}
 	if models.IsTerminalStatus(task.Status) {
 		return task.Status
 	}

@@ -637,15 +637,23 @@ func TestLiveTasksMentionPreview(t *testing.T) {
 }
 
 func TestBlockedSwarmGroupingInChrome(t *testing.T) {
+	for _, category := range []models.TaskCategory{models.CategoryActive, models.CategoryBacklog} {
+		t.Run(string(category), func(t *testing.T) {
+			testBlockedSwarmGrouping(t, category)
+		})
+	}
+}
+
+func testBlockedSwarmGrouping(t *testing.T, category models.TaskCategory) {
 	bus := events.NewBroadcaster()
 	stores := teststores.New(t, teststores.WithBroadcaster(bus))
 	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: bus})
 	env.Echo.GET("/events/ws", env.Handler.LiveWebSocket)
 	parent := createTask(t, env.Handler, "default", "Blocked swarm", func(task *models.Task) {
-		task.Status, task.SwarmRole = models.StatusBlocked, models.SwarmRoleParent
+		task.Category, task.Status, task.SwarmRole = category, models.StatusBlocked, models.SwarmRoleParent
 	})
-	child := createTask(t, env.Handler, "default", "Planner", func(task *models.Task) {
-		task.ParentTaskID, task.SwarmRole = &parent.ID, models.SwarmRolePlanner
+	child := createTask(t, env.Handler, "default", "Merger", func(task *models.Task) {
+		task.ParentTaskID, task.SwarmRole = &parent.ID, models.SwarmRoleMerger
 		task.Status, task.Category = models.StatusFailed, models.CategoryCompleted
 	})
 	runTaskModelScenario(t, env.Echo, "/tasks?project_id=default", `
@@ -655,12 +663,12 @@ func TestBlockedSwarmGroupingInChrome(t *testing.T) {
  const check=async group=>{
    await wait(()=>document.querySelector('[data-task-list-group="'+group+'"] [data-task-list-row="'+id+'"]') &&
       document.querySelector('[data-kanban-category="'+group.toLowerCase()+'"] [data-task-id="'+id+'"]'));
-   assert(store.tasks.get(id).category==='active','saved category changed');
+   assert(store.tasks.get(id).category==='`+string(category)+`','saved category changed');
  };
  await check('Backlog');
- for (const status of ['running','failed']) {
+ for (const status of ['pending','queued','running','failed']) {
    store.accept({scope:store.scope,sequence:store.sequence+1,tasks:{[child]:{...store.tasks.get(child),status}}});
-   await check(status==='running'?'Active':'Backlog');
+   await check(status==='failed'?'Backlog':'Active');
  }
  `)
 }
