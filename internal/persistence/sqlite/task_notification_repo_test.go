@@ -22,6 +22,15 @@ func TestTaskNotificationsRecipientsAndReadState(t *testing.T) {
 	alice := models.WithPrincipal(ctx, models.Principal{UserID: "alice", Username: "alice"})
 	bob := models.WithPrincipal(ctx, models.Principal{UserID: "bob", Username: "bob"})
 	stranger := models.WithPrincipal(ctx, models.Principal{UserID: "stranger", Username: "stranger"})
+	people, err := repo.ListMentionPeople(alice, p.ID, "")
+	require.NoError(t, err)
+	require.Contains(t, people, models.MentionPerson{Username: "bob", DisplayName: "bob"})
+	for _, person := range people {
+		require.NotContains(t, []string{"alice", "stranger"}, person.Username)
+	}
+	people, err = repo.ListMentionPeople(stranger, p.ID, "")
+	require.NoError(t, err)
+	require.Empty(t, people)
 	task := &models.Task{ProjectID: p.ID, Title: "Notifications", Prompt: "hello", Category: models.CategoryActive, Status: models.StatusPending}
 	require.NoError(t, NewTaskRepo(db, nil).Create(ctx, task))
 	require.NoError(t, repo.SetTaskSubscribed(alice, task.ID, true))
@@ -84,6 +93,8 @@ func TestTaskNotificationsRecipientsAndReadState(t *testing.T) {
 }
 
 func TestTaskMentionNames(t *testing.T) {
+	require.Equal(t, []string{"bob+work@example.com"}, taskMentionNames("@bob+work@example.com email@example.com"))
+	require.Equal(t, []string{"alice"}, taskMentionNames("[@bob follow-up](ov://task/t1) @alice"))
 	require.Equal(t, []string{"alice", "bob"}, taskMentionNames("@alice, (@bob) email@stranger `@code`\n```\n@fenced\n``` @alice"))
 }
 
