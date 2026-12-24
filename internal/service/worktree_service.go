@@ -2383,7 +2383,7 @@ func (ws *WorktreeService) cleanupWorktreeUnlocked(ctx context.Context, task *mo
 		pruneCmd.Run()
 	}
 
-	finalizeCtx, finalizeCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	finalizeCtx, finalizeCancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer finalizeCancel()
 
 	// Delete branch if requested, but guard against active descendants

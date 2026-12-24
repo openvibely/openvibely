@@ -3876,11 +3876,29 @@ func (r *TaskRepo) UpdateAgentID(ctx context.Context, id, agentID string) error 
 	return nil
 }
 
+// Keep the stored task's edit grant and its Git metadata change in one transaction.
+func (r *TaskRepo) writeGitMetadata(ctx context.Context, id, query string, args ...any) error {
+	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireTaskEdit(ctx, tx, id, false); err != nil {
+			return err
+		}
+		result, err := tx.ExecContext(ctx, query, append(args, id)...)
+		if err != nil {
+			return err
+		}
+		count, err := result.RowsAffected()
+		if err == nil && count == 0 {
+			return persistence.ErrProjectDenied
+		}
+		return err
+	})
+}
+
 // UpdateWorktreeInfo sets the worktree path and branch for a task.
 func (r *TaskRepo) UpdateWorktreeInfo(ctx context.Context, id, worktreePath, branch string) error {
-	_, err := execBoundSQLite(ctx, r.db,
+	err := r.writeGitMetadata(ctx, id,
 		`UPDATE tasks SET worktree_path = ?, worktree_branch = ?, updated_at = datetime('now') WHERE id = ?`,
-		worktreePath, branch, id)
+		worktreePath, branch)
 	if err != nil {
 		return fmt.Errorf("updating worktree info: %w", err)
 	}
@@ -3890,9 +3908,9 @@ func (r *TaskRepo) UpdateWorktreeInfo(ctx context.Context, id, worktreePath, bra
 
 // UpdateMergeStatus sets the merge status for a task.
 func (r *TaskRepo) UpdateMergeStatus(ctx context.Context, id string, status models.MergeStatus) error {
-	_, err := execBoundSQLite(ctx, r.db,
+	err := r.writeGitMetadata(ctx, id,
 		`UPDATE tasks SET merge_status = ?, updated_at = datetime('now') WHERE id = ?`,
-		status, id)
+		status)
 	if err != nil {
 		return fmt.Errorf("updating merge status: %w", err)
 	}
@@ -3903,11 +3921,11 @@ func (r *TaskRepo) UpdateMergeStatus(ctx context.Context, id string, status mode
 // SetActiveMergeConflictOwner records the only task allowed to recover a
 // no-MERGE_HEAD conflict in a project's repository.
 func (r *TaskRepo) SetActiveMergeConflictOwner(ctx context.Context, projectID, taskID string) error {
-	_, err := execBoundSQLite(ctx, r.db, `
+	err := r.writeGitMetadata(ctx, taskID, `
 		INSERT INTO project_merge_conflict_owners (project_id, task_id, created_at)
-		VALUES (?, ?, CURRENT_TIMESTAMP)
+		SELECT project_id, id, CURRENT_TIMESTAMP FROM tasks WHERE project_id = ? AND id = ?
 		ON CONFLICT(project_id) DO UPDATE SET task_id = excluded.task_id, created_at = CURRENT_TIMESTAMP`,
-		projectID, taskID)
+		projectID)
 	if err != nil {
 		return fmt.Errorf("setting active merge conflict owner: %w", err)
 	}
@@ -3932,8 +3950,13 @@ func (r *TaskRepo) ActiveMergeConflictOwner(ctx context.Context, projectID strin
 // ClearActiveMergeConflictOwner removes ownership only when it still belongs
 // to taskID, so one task cannot clear a newer task's conflict record.
 func (r *TaskRepo) ClearActiveMergeConflictOwner(ctx context.Context, taskID string) error {
-	_, err := execBoundSQLite(ctx, r.db,
-		`DELETE FROM project_merge_conflict_owners WHERE task_id = ?`, taskID)
+	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireTaskEdit(ctx, tx, taskID, false); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM project_merge_conflict_owners WHERE task_id = ?`, taskID)
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("clearing active merge conflict owner: %w", err)
 	}
@@ -3943,7 +3966,7 @@ func (r *TaskRepo) ClearActiveMergeConflictOwner(ctx context.Context, taskID str
 // UpdateMergeTargetBranch changes only the manual merge destination. It must
 // preserve independently configured automatic merge flags, including concurrent edits.
 func (r *TaskRepo) UpdateMergeTargetBranch(ctx context.Context, id, targetBranch string) error {
-	_, err := execBoundSQLite(ctx, r.db, `UPDATE tasks SET merge_target_branch = ?, updated_at = datetime('now') WHERE id = ?`, targetBranch, id)
+	err := r.writeGitMetadata(ctx, id, `UPDATE tasks SET merge_target_branch = ?, updated_at = datetime('now') WHERE id = ?`, targetBranch)
 	if err == nil {
 		r.invalidateBoard(ctx, id)
 	}
@@ -4024,9 +4047,8 @@ func (r *TaskRepo) UpdateAutoMergeSettings(ctx context.Context, id string, autoM
 
 // ClearWorktreeInfo removes worktree path/branch from a task (after cleanup).
 func (r *TaskRepo) ClearWorktreeInfo(ctx context.Context, id string) error {
-	_, err := execBoundSQLite(ctx, r.db,
-		`UPDATE tasks SET worktree_path = '', worktree_branch = '', updated_at = datetime('now') WHERE id = ?`,
-		id)
+	err := r.writeGitMetadata(ctx, id,
+		`UPDATE tasks SET worktree_path = '', worktree_branch = '', updated_at = datetime('now') WHERE id = ?`)
 	if err != nil {
 		return fmt.Errorf("clearing worktree info: %w", err)
 	}

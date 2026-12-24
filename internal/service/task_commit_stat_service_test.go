@@ -388,7 +388,7 @@ func TestFinalizeTaskOutputChangesRecordsProducedCommitStat(t *testing.T) {
 }
 
 func TestMergeBranchRecordsAppCreatedMergeCommitStat(t *testing.T) {
-	ctx := context.Background()
+	ctx := worktreeOwnerContext(t)
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks

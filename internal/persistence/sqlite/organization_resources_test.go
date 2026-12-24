@@ -455,10 +455,18 @@ func TestTaskWriteScope(t *testing.T) {
 	actor := models.WithPrincipal(org, models.Principal{UserID: models.BootstrapUserID, OrgID: "second"})
 	task := &models.Task{ProjectID: "p2", Title: "Original", Category: models.CategoryActive, Status: models.StatusPending, Priority: 2}
 	require.NoError(t, repo.Create(org, task))
+	require.NoError(t, repo.UpdateWorktreeInfo(actor, task.ID, "/saved", "task/saved"))
+	require.NoError(t, repo.UpdateMergeStatus(org, task.ID, models.MergeStatusPending))
+	require.NoError(t, repo.UpdateMergeTargetBranch(org, task.ID, "main"))
+	require.NoError(t, repo.SetActiveMergeConflictOwner(org, task.ProjectID, task.ID))
 	executions := NewExecutionRepo(db)
 	run := &models.Execution{TaskID: task.ID, Status: models.ExecRunning}
 	require.NoError(t, executions.Create(actor, run))
 	require.NoError(t, repo.UpdateDetailProperty(actor, task.ID, "prompt", "saved"))
+	_, err = db.Exec(`UPDATE project_members SET role='viewer' WHERE project_id='p2'`)
+	require.NoError(t, err)
+	require.ErrorIs(t, repo.ClearWorktreeInfo(actor, task.ID), persistence.ErrProjectDenied)
+	require.ErrorIs(t, repo.UpdateMergeStatus(actor, task.ID, models.MergeStatusMerged), persistence.ErrProjectDenied)
 	_, err = db.Exec(`DELETE FROM project_members WHERE project_id='p2'`)
 	require.NoError(t, err)
 	for name, ctx := range map[string]context.Context{"missing": t.Context(), "foreign": wrong, "revoked": actor} {
@@ -479,6 +487,12 @@ func TestTaskWriteScope(t *testing.T) {
 			require.ErrorIs(t, repo.UpdateStatus(ctx, task.ID, models.StatusFailed), persistence.ErrProjectDenied)
 			require.ErrorIs(t, repo.UpdateCategory(ctx, task.ID, models.CategoryBacklog), persistence.ErrProjectDenied)
 			require.ErrorIs(t, repo.UpdateAutoMerge(ctx, task.ID, true, "main"), persistence.ErrProjectDenied)
+			require.ErrorIs(t, repo.UpdateWorktreeInfo(ctx, task.ID, "/foreign", "other"), persistence.ErrProjectDenied)
+			require.ErrorIs(t, repo.ClearWorktreeInfo(ctx, task.ID), persistence.ErrProjectDenied)
+			require.ErrorIs(t, repo.UpdateMergeStatus(ctx, task.ID, models.MergeStatusMerged), persistence.ErrProjectDenied)
+			require.ErrorIs(t, repo.UpdateMergeTargetBranch(ctx, task.ID, "other"), persistence.ErrProjectDenied)
+			require.ErrorIs(t, repo.SetActiveMergeConflictOwner(ctx, task.ProjectID, task.ID), persistence.ErrProjectDenied)
+			require.ErrorIs(t, repo.ClearActiveMergeConflictOwner(ctx, task.ID), persistence.ErrProjectDenied)
 			require.ErrorIs(t, repo.Delete(ctx, task.ID), persistence.ErrProjectDenied)
 			changed.ID = ""
 			require.ErrorIs(t, repo.Create(ctx, &changed), persistence.ErrProjectDenied)
@@ -502,6 +516,16 @@ func TestTaskWriteScope(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "Original", saved.Title)
 	require.Equal(t, "saved", saved.Prompt)
+	require.Equal(t, "/saved", saved.WorktreePath)
+	require.Equal(t, "task/saved", saved.WorktreeBranch)
+	require.Equal(t, "main", saved.MergeTargetBranch)
+	require.Equal(t, models.MergeStatusPending, saved.MergeStatus)
+	conflict, err := repo.ActiveMergeConflictOwner(org, task.ProjectID)
+	require.NoError(t, err)
+	require.Equal(t, task.ID, conflict)
+	require.NoError(t, repo.ClearActiveMergeConflictOwner(org, task.ID))
+	require.ErrorIs(t, repo.SetActiveMergeConflictOwner(org, "default", task.ID), persistence.ErrProjectDenied)
+	require.NoError(t, repo.ClearWorktreeInfo(server, task.ID))
 	saved.Title = "Changed"
 	require.NoError(t, repo.Update(org, saved))
 	saved.ProjectID = "default"
