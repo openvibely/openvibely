@@ -240,6 +240,17 @@ window.addEventListener('DOMContentLoaded', async function() {
   filter('status','goal-met').click();
   filter('status','completed').click();
   check(visible().length === 3, 'Succeeded still includes completed tasks without achieved goals');
+  const mergedCard = document.getElementById('task-merged');
+  const branch = mergedCard.dataset.taskBranch;
+  mergedCard.dataset.taskBranch = '';
+  filter('merge','merged').click();
+  check(visible().length === 1 && visible()[0] === mergedCard, 'Merged still matches after branch cleanup');
+  filter('merge','none').click();
+  check(visible().length === 2, 'Merged and No branch include the cleaned task once');
+  filter('merge','merged').click();
+  check(visible().length === 2 && visible().includes(mergedCard), 'No branch also matches cleaned tasks');
+  filter('merge','none').click();
+  mergedCard.dataset.taskBranch = branch;
   filter('merge','unmerged').click();
   filter('merge','none').click();
   check(visible().length === 2, 'unmerged or no branch intersects succeeded outcome');
