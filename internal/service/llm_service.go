@@ -158,7 +158,24 @@ func (s *LLMService) SetXService(xSvc *XService) {
 	s.xServiceMu.Unlock()
 }
 
-func (s *LLMService) sendXTaskCompletionNotification(ctx context.Context, task models.Task, output, errMsg string) {
+func (s *LLMService) notifyBackgroundCompletion(ctx context.Context, task models.Task, exec *models.Execution) {
+	output, errMsg := exec.Output, exec.ErrorMessage
+	if s.channelMessageRouter.ForWork(task.ID, exec.ID).HandleReply(ctx, &task, ChannelReplyContext{}, output, errMsg) {
+		return
+	}
+	// Legacy workers never sent cancellation notifications.
+	if exec.Status == models.ExecCancelled {
+		return
+	}
+	if s.telegramSvc != nil {
+		s.telegramSvc.SendTaskCompletionNotification(ctx, task, output, errMsg)
+	}
+	if s.slackSvc != nil {
+		s.slackSvc.SendTaskCompletionNotification(ctx, task, output, errMsg)
+	}
+	if s.discordSvc != nil {
+		s.discordSvc.SendTaskCompletionNotification(ctx, task, output, errMsg)
+	}
 	s.xServiceMu.RLock()
 	xSvc := s.xSvc
 	s.xServiceMu.RUnlock()
@@ -239,7 +256,7 @@ func (s *LLMService) SetGitHubPRFeedbackRepo(repo persistence.GitHubPRFeedbackSt
 	s.githubPRFeedbackRepo = repo
 }
 
-func (s *LLMService) taskSendMessageRuntimeTools(task models.Task) *llmcontracts.RuntimeTools {
+func (s *LLMService) taskSendMessageRuntimeTools(task models.Task, executions ...string) *llmcontracts.RuntimeTools {
 	if s == nil || s.channelMessageRouter == nil || strings.TrimSpace(task.ProjectID) == "" {
 		return nil
 	}
@@ -258,7 +275,7 @@ func (s *LLMService) taskSendMessageRuntimeTools(task models.Task) *llmcontracts
 		Definitions: filtered,
 		Executor: chatcontrol.BuildRuntimeToolExecutorForActions(models.ChatModeOrchestrate, chatcontrol.SurfaceWeb, map[string]chatcontrol.RuntimeActionHandler{
 			"send_message": func(ctx context.Context, input json.RawMessage) (string, error) {
-				return ExecuteSendMessageTool(ctx, s.channelMessageRouter.WithAuditContext(string(chatcontrol.SurfaceWeb), "task"), task.ProjectID, input)
+				return ExecuteSendMessageTool(ctx, s.channelMessageRouter.ForWork(task.ID, executions...).WithAuditContext(string(chatcontrol.SurfaceWeb), "task"), task.ProjectID, input)
 			},
 		}, map[string]bool{"send_message": true}),
 	}
@@ -311,7 +328,7 @@ func (s *LLMService) TaskActionRuntimeTools(ctx context.Context, task models.Tas
 		AfterPRFeedbackForwarded: s.promoteQueuedTaskThreadAfterCompletion,
 		SuppressIssueComments:    automationBound,
 	})
-	runtime := llmcontracts.CompositeRuntimeTools(s.taskSendMessageRuntimeTools(task), s.taskControlRuntimeTools(task), githubTools, s.automationBootstrapRuntimeTools(ctx, task), s.computerSvc.RuntimeTools(ctx, task.ProjectID, task.ID))
+	runtime := llmcontracts.CompositeRuntimeTools(s.taskSendMessageRuntimeTools(task, executionIDs...), s.taskControlRuntimeTools(task), githubTools, s.automationBootstrapRuntimeTools(ctx, task), s.computerSvc.RuntimeTools(ctx, task.ProjectID, task.ID))
 	if s.taskRuntimeProvider != nil {
 		missing := chatcontrol.TaskToolNames(task.CreatedVia)
 		// Automation deliberately suppresses status comments; the application fallback
@@ -1493,16 +1510,7 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 					}
 					exec.Status = models.ExecFailed
 					exec.ErrorMessage = syncErr.Error()
-					if s.telegramSvc != nil {
-						s.telegramSvc.SendTaskCompletionNotification(finalizeCtx, task, "", syncErr.Error())
-					}
-					if s.slackSvc != nil {
-						s.slackSvc.SendTaskCompletionNotification(finalizeCtx, task, "", syncErr.Error())
-					}
-					if s.discordSvc != nil {
-						s.discordSvc.SendTaskCompletionNotification(finalizeCtx, task, "", syncErr.Error())
-					}
-					s.sendXTaskCompletionNotification(finalizeCtx, task, "", syncErr.Error())
+					s.notifyBackgroundCompletion(finalizeCtx, task, exec)
 					s.promoteQueuedTaskThreadAfterCompletion(task.ID)
 					return exec, llmcontracts.ChatContext{}, fmt.Errorf("startup worktree auto-merge failed: %w", syncErr)
 				}
@@ -1719,6 +1727,7 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		}
 		exec.Status = models.ExecCancelled
 		exec.ErrorMessage = reason
+		s.notifyBackgroundCompletion(bgCtx, task, exec)
 		s.promoteQueuedTaskThreadAfterCompletion(task.ID)
 		return exec, result.ChatContext, fmt.Errorf("task cancelled")
 	}
@@ -1780,17 +1789,7 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		}
 		exec.Status = models.ExecFailed
 		exec.ErrorMessage = err.Error()
-		// Send Telegram notification for tasks created via Telegram
-		if s.telegramSvc != nil {
-			s.telegramSvc.SendTaskCompletionNotification(bgCtx, task, "", err.Error())
-		}
-		if s.slackSvc != nil {
-			s.slackSvc.SendTaskCompletionNotification(bgCtx, task, "", err.Error())
-		}
-		if s.discordSvc != nil {
-			s.discordSvc.SendTaskCompletionNotification(bgCtx, task, "", err.Error())
-		}
-		s.sendXTaskCompletionNotification(bgCtx, task, "", err.Error())
+		s.notifyBackgroundCompletion(bgCtx, task, exec)
 		s.promoteQueuedTaskThreadAfterCompletion(task.ID)
 		return exec, result.ChatContext, fmt.Errorf("calling LLM: %w", err)
 	}
@@ -1927,17 +1926,7 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		}
 		exec.Status = models.ExecFailed
 		exec.ErrorMessage = reason
-		// Send Telegram notification for tasks created via Telegram
-		if s.telegramSvc != nil {
-			s.telegramSvc.SendTaskCompletionNotification(finalizeCtx, task, "", reason)
-		}
-		if s.slackSvc != nil {
-			s.slackSvc.SendTaskCompletionNotification(finalizeCtx, task, "", reason)
-		}
-		if s.discordSvc != nil {
-			s.discordSvc.SendTaskCompletionNotification(finalizeCtx, task, "", reason)
-		}
-		s.sendXTaskCompletionNotification(finalizeCtx, task, "", reason)
+		s.notifyBackgroundCompletion(finalizeCtx, task, exec)
 		s.promoteQueuedTaskThreadAfterCompletion(task.ID)
 		return exec, result.ChatContext, nil
 	}
@@ -2024,17 +2013,7 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		}
 	}
 
-	// Send Telegram notification for tasks created via Telegram
-	if s.telegramSvc != nil {
-		s.telegramSvc.SendTaskCompletionNotification(finalizeCtx, task, output, "")
-	}
-	if s.slackSvc != nil {
-		s.slackSvc.SendTaskCompletionNotification(finalizeCtx, task, output, "")
-	}
-	if s.discordSvc != nil {
-		s.discordSvc.SendTaskCompletionNotification(finalizeCtx, task, output, "")
-	}
-	s.sendXTaskCompletionNotification(finalizeCtx, task, output, "")
+	s.notifyBackgroundCompletion(finalizeCtx, task, exec)
 	s.promoteQueuedTaskThreadAfterCompletion(task.ID)
 
 	return exec, result.ChatContext, nil

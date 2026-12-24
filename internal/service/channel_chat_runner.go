@@ -49,6 +49,7 @@ type ChannelTaskRunRequest struct {
 }
 
 type ChannelReplyContext struct {
+	ConnectionID     string `json:"connection_id,omitempty"`
 	Source           string
 	TelegramUserID   int64
 	TelegramChatID   int64
