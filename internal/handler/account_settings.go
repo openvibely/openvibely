@@ -18,6 +18,19 @@ import (
 	"github.com/openvibely/openvibely/web/templates/pages"
 )
 
+// Search appears for multiple memberships. Leave CreatePath empty until
+// the user can create an organization on this instance.
+type organizationMenu struct {
+	CreatePath  string                       `json:"create_path"`
+	Memberships []organizationMenuMembership `json:"memberships,omitempty"`
+}
+
+type organizationMenuMembership struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Role string `json:"role"`
+}
+
 func (h *Handler) accountIdentity(c echo.Context, p models.Principal, extra map[string]any) error {
 	ctx := c.Request().Context()
 	org, err := h.organizationSvc.Store.Organization(ctx)
@@ -29,6 +42,9 @@ func (h *Handler) accountIdentity(c echo.Context, p models.Principal, extra map[
 		return err
 	}
 	data := map[string]any{"authenticated": h.authEnabled(), "user_id": p.UserID, "org_id": p.OrgID, "org_name": org.Name, "role": p.Role, "username": p.Username, "display": p.DisplayName, "photo": prefs[persistence.ProfilePhotoKey]}
+	data["org_menu"] = organizationMenu{
+		Memberships: []organizationMenuMembership{{ID: p.OrgID, Name: org.Name, Role: string(p.Role)}},
+	}
 	for k, v := range extra {
 		data[k] = v
 	}
