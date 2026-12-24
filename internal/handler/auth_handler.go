@@ -122,7 +122,7 @@ func (h *Handler) recognizeSession(request *http.Request, now time.Time) session
 		}
 		if h.organizationSvc != nil {
 			user, bindErr := h.organizationSvc.HostedSession(request.Context(), cookie.Value)
-			if bindErr != nil || user == nil || user.Disabled || user.Role == "" {
+			if bindErr != nil || user == nil || user.OrgID != models.DefaultOrgID || user.Disabled || user.Role == "" {
 				return sessionRecognition{hostedCookieState: hostedCookieInvalid, err: bindErr}
 			}
 			return sessionRecognition{orgUser: user, hostedClaims: claims, hostedCookieState: hostedCookieValid}
@@ -139,7 +139,8 @@ func (h *Handler) recognizeSession(request *http.Request, now time.Time) session
 			if err != nil {
 				return sessionRecognition{err: err}
 			}
-			if user == nil {
+			// Keep secondary organizations internal until resource isolation ships.
+			if user == nil || user.OrgID != models.DefaultOrgID {
 				return sessionRecognition{err: auth.ErrInvalidToken}
 			}
 			return sessionRecognition{orgUser: user, localUser: &auth.User{Username: user.Username, Display: user.DisplayName}, localToken: cookie.Value}

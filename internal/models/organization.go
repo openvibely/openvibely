@@ -35,6 +35,18 @@ type Organization struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 }
+
+// Account is an installation-wide identity. It carries no organization authority.
+type Account struct {
+	UserID        string `json:"user_id"`
+	Username      string `json:"username"`
+	DisplayName   string `json:"display_name"`
+	PasswordHash  string `json:"-" remote:"-"`
+	Disabled      bool   `json:"disabled"`
+	IsServerAdmin bool   `json:"-" remote:"-"`
+}
+
+// OrgUser is the account projected onto one current membership.
 type OrgUser struct {
 	Principal
 	PasswordHash string `json:"-" remote:"-"`

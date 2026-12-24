@@ -718,3 +718,27 @@ func TestOrganizationIgnoresSelectedRemoteProject(t *testing.T) {
 		})
 	}
 }
+
+func TestOrganizationPublicRequestsCannotSelectOrganization(t *testing.T) {
+	_, e := organizationTestApp(t, true)
+	login := orgRequest(e, http.MethodPost, "/login?org_id=other", url.Values{"username": {"alice"}, "password": {"alice-password-long"}, "org_id": {"other"}}, nil)
+	cookie := orgCookie(t, login)
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/auth/me?org_id=other", nil)
+	req.AddCookie(cookie)
+	req.Header.Set("X-Organization-ID", "other")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	var identity struct {
+		OrgID string           `json:"org_id"`
+		Menu  organizationMenu `json:"org_menu"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &identity))
+	require.Equal(t, models.DefaultOrgID, identity.OrgID)
+	require.Empty(t, identity.Menu.CreatePath)
+	require.Len(t, identity.Menu.Memberships, 1)
+	require.Equal(t, models.DefaultOrgID, identity.Menu.Memberships[0].ID)
+	for _, path := range []string{"/organizations", "/organization/switch", "/api/organizations", "/api/organizations/switch"} {
+		require.Equal(t, http.StatusNotFound, orgRequest(e, http.MethodPost, path, url.Values{"org_id": {"other"}}, cookie).Code, path)
+	}
+}
