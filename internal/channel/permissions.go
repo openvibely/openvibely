@@ -117,7 +117,7 @@ func Fields(provider string) map[string]Field {
 			continue
 		}
 		modes := []string{"off", "ask", "allow"}
-		if c.Operation == "read" || c.Operation == "ack" || c.Operation == "publish_pr" || c.Operation == "replace_branch" || c.Operation == "forward_feedback" {
+		if provider == "x" && slices.Contains([]string{"timeline", "search", "bookmarks"}, c.Operation) || c.Operation == "read" || c.Operation == "ack" || c.Operation == "publish_pr" || c.Operation == "replace_branch" || c.Operation == "forward_feedback" {
 			modes = []string{"off", "allow"}
 		}
 		f["actions."+c.Operation] = Field{Modes: modes}
@@ -302,6 +302,22 @@ func (d Document) Evaluate(a Action, verify func(string, Member) bool) error {
 			return ErrUnavailable
 		}
 		kind := policyKind(a.Kind, destination)
+		if o.Provider == "x" {
+			switch a.Operation {
+			case "reply":
+				kind, destination = "public", o.Sender
+				ask = true
+			case "thread", "media", "quote":
+				if !gate("actions.send", "") {
+					return ErrUnavailable
+				}
+			case "follow", "unfollow", "repost":
+				ask = true
+			}
+			if kind == "user" {
+				ask = true
+			}
+		}
 		if !gate("actions."+a.Operation, "") || !gate("outbound."+kind, destination) || kind == "user" && !gate("actions.dm", "") {
 			return ErrUnavailable
 		}

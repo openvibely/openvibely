@@ -418,6 +418,18 @@ func (h *Handler) chatActionHandlers(params streamingResponseParams, collector *
 		"merge_task": func(ctx context.Context, input json.RawMessage) (string, error) {
 			return h.executeMergeTaskTool(ctx, params, input)
 		},
+		"x_read": func(ctx context.Context, input json.RawMessage) (string, error) {
+			return service.ExecuteXTool(ctx, h.channelMessageRouter.ForWork(params.TaskID, params.ExecID), params.ProjectID, "x_read", input)
+		},
+		"x_search": func(ctx context.Context, input json.RawMessage) (string, error) {
+			return service.ExecuteXTool(ctx, h.channelMessageRouter.ForWork(params.TaskID, params.ExecID), params.ProjectID, "x_search", input)
+		},
+		"x_relationship": func(ctx context.Context, input json.RawMessage) (string, error) {
+			return service.ExecuteXTool(ctx, h.channelMessageRouter.ForWork(params.TaskID, params.ExecID), params.ProjectID, "x_relationship", input)
+		},
+		"x_post_action": func(ctx context.Context, input json.RawMessage) (string, error) {
+			return service.ExecuteXTool(ctx, h.channelMessageRouter.ForWork(params.TaskID, params.ExecID), params.ProjectID, "x_post_action", input)
+		},
 		"send_message": func(ctx context.Context, input json.RawMessage) (string, error) {
 			if h.channelMessageRouter == nil {
 				return "", fmt.Errorf("channel message router unavailable")
@@ -1381,8 +1393,8 @@ func explicitlyGrantedTaskThreadRuntimeTools(agentDef *models.Agent) []string {
 	granted := []string{}
 	for _, tool := range agentDef.Tools {
 		switch strings.ToLower(strings.TrimSpace(tool)) {
-		case "send_message":
-			granted = append(granted, "send_message")
+		case "send_message", "x_read", "x_search", "x_relationship", "x_post_action":
+			granted = append(granted, strings.ToLower(strings.TrimSpace(tool)))
 		}
 	}
 	granted = append(granted, explicitlyGrantedGoalStatusTools(agentDef)...)

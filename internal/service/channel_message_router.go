@@ -312,6 +312,17 @@ func (r *ChannelMessageRouter) Send(ctx context.Context, projectID string, req S
 			req.ConnectionID = o.ConnectionID
 		}
 	}
+	if platform == "x" && ref == "reply" && r.connections != nil {
+		_, _, post, _ := parseSendMessageTarget(req.Target)
+		res := r.XAction(ctx, projectID, XAction{Connection: req.ConnectionID, Operation: "reply", Post: post, Text: req.Message})
+		if res.PendingReview {
+			return beforeSendError(channel.ErrReview.Error())
+		}
+		if !res.OK {
+			return SendMessageResult{Error: "X reply blocked or unconfirmed"}
+		}
+		return SendMessageResult{OK: true, MessageID: res.MessageID}
+	}
 	resolved, err := r.resolveTarget(channel.WithTargetFilter(ctx, req.ConnectionID), projectID, req.Target)
 	if err != nil {
 		return r.auditAndReturn(ctx, projectID, "", "", "", "", req.Message, beforeSendError(err.Error()))
@@ -412,6 +423,13 @@ func (r *ChannelMessageRouter) resolveTarget(ctx context.Context, projectID, raw
 		return fromStoredTarget(*target), nil
 	}
 
+	if platform == "x" && ref == "user" && xNumeric.MatchString(threadID) && r.connections != nil {
+		o, err := r.connections.Resolve(ctx, projectID, "x", channel.TargetFilter(ctx))
+		if err != nil || o.Assignment == 0 {
+			return resolvedMessageTarget{}, channel.ErrUnavailable
+		}
+		return resolvedMessageTarget{Platform: "x", TargetKind: "user", TargetID: threadID, ConnectionID: o.ConnectionID}, nil
+	}
 	// Handle explicit user DM syntax: slack:user:<user_id> and discord:user:<user_id>.
 	// Saved user-kind targets are preferred, then authorized users are allowed
 	// as direct recipients, then explicit DM policy applies.

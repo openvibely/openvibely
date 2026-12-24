@@ -1,48 +1,73 @@
-# X (formerly Twitter) Channel Setup
+# Connect X with your developer app
 
-This guide covers the supported X integration from `/channels`.
+You supply and fund an [X developer app](https://developer.x.com/). Check [current pricing](https://docs.x.com/x-api/getting-started/pricing), endpoint access and spending controls there before connecting. Each X identity grants access separately. You can reuse one app for several identities in the same organization. Use a dedicated app for OpenVibely so other subscribers do not generate unexpected stream charges.
 
-## Supported Scope
+## Configure the server
 
-OpenVibely uses X API v2 with OAuth 1.0a user-context credentials to:
+1. Enable OAuth 2.0 user authentication in the developer console. Register the exact callback URL, including the port. Set `OV_X_REDIRECT_URI` on the OpenVibely server to that URL. Use `https://your-host/channels/x/oauth/callback` for web access or a fixed loopback address such as `http://127.0.0.1:9111/channels/x/oauth/callback` on desktop. Use the same origin and browser throughout. Preserve the original Host header at a reverse proxy and exclude callback query strings and request bodies from logs.
+2. Set `OV_X_GRANT_KEY` to a persistent base64-encoded 32-byte random key, for example from `openssl rand -base64 32`. Store it separately from database backups. Losing or replacing the key makes the encrypted app credentials and grants unreadable. Restart the server with both variables available.
+3. As an organization administrator with project access, use the authenticated server endpoints below. The existing Channels form still configures legacy OAuth 1.0a. These OAuth 2.0 endpoints require the local SQLite service. Keep credentials out of chat, tasks and URLs.
 
-- Verify the authenticated X account with `GET /2/users/me`.
-- Poll mentions of that account with `GET /2/users/:id/mentions`.
-- Post assistant replies and explicit outbound posts with `POST /2/tweets`.
+## Authorize an account
 
-X API products and access tiers change independently of OpenVibely. Your developer app and account must have access to the endpoints above and read/write user authentication. OpenVibely does not create credentials, perform an authorization grant on your behalf, or bypass provider access restrictions.
+Send JSON to `POST /channels/x/oauth/start?project_id=PROJECT` from the logged-in browser. This example requests mention intake and posting. The amounts illustrate the units only. Choose your own estimates and set consent only after the account holder agrees.
 
-## Configure X
+```json
+{
+  "Client": "YOUR_CLIENT_ID",
+  "Secret": "CONFIDENTIAL_CLIENT_SECRET",
+  "AppBearer": "APP_ONLY_BEARER_TOKEN",
+  "AppCap": 1000000,
+  "Cap": 500000,
+  "Estimate": 10000,
+  "Intake": true,
+  "AutomationConsent": true,
+  "Scopes": ["tweet.write"]
+}
+```
 
-1. Create or select an X developer app in the X Developer Portal.
-2. Enable OAuth 1.0a user authentication with read and write permissions.
-3. Generate a consumer key, consumer secret, access token, and access token secret for the account OpenVibely will use.
-4. Open `/channels`, choose `X (formerly Twitter)`, and enter all four values.
-5. Choose a polling interval from 15 to 300 seconds and save.
-6. Use `Test connection` to verify the authenticated account.
+Omit `Secret` for a public client. Include the app bearer on first registration if the app will stream. Later connections can omit saved secrets. The first registration fixes the app cap and credentials. Follow `url` in the same browser within ten minutes. The [PKCE flow](https://docs.x.com/fundamentals/authentication/oauth-2-0/authorization-code) checks the session principal, browser cookie, host and single-use state. Restart authorization if the server restarted. The callback verifies the numeric identity with X and returns `connection_id`.
 
-Credential fields are write-only. Leaving a field blank preserves its saved value; saved secrets are never displayed by the settings page. Removing the integration deletes all four credentials and stops mention polling.
+Repeat for each account. For new consent on an existing connection include `Connection` and its current `Revision` plus the complete desired options. A different numeric X identity requires a new connection. Base scopes are `tweet.read`, `users.read` and `offline.access`. Add only the optional scopes needed below. New connections still need project permissions.
 
-## Readiness and Failures
+## Enable mentions
 
-The channel is ready only after all credentials are present and X verifies the authenticated user. A configured card can still show disconnected when credentials are invalid, the app lacks endpoint access, the account's API tier does not support mention reads, or X is unavailable. In those states OpenVibely keeps polling stopped or reports the provider failure rather than accepting unauthenticated traffic.
+1. Assign one receiving project. In Channels, bind the allowed sender's numeric X ID to an active application user with project access under **Authorized mention authors for this project**.
+2. Verify the handle for each receiving connection using `POST /channels/x/accounts?project_id=PROJECT` with `{"Operation":"verify","Connection":"ID","Revision":1,"Field":"inbound.sender","Handle":"@jimbob"}`. Check that the returned numeric ID matches and the Run as user is present. If only the X profile is returned, complete the binding and verify again.
+3. Use channel permissions to enable `inbound.account` for the receiver and set `inbound.sender` to a list containing the verified ID. An inherited list requires verification on each applicable account. Recheck bindings after configuration changes. Authorizing a sender does not grant public posting rights.
 
-Mention reads retry bounded rate-limit and temporary server responses. Tweet creation is not automatically retried after ambiguous transport or server failures because doing so could create duplicate posts. Polling and retry waits stop promptly during shutdown or reconfiguration.
+**Developer API intake uses only the [X Activity HTTP stream](https://docs.x.com/x-api/activity/introduction).** OpenVibely validates or creates a `post.mention.create` subscription with the user's grant and shares one stream per app. It checks the subscription tag, receiving ID, author, Run as binding and current policy. Self-posts, reposts, stale deliveries over five minutes old and duplicate posts on that connection do not run commands. Each accepted post has a durable receipt and checkpoint alongside its work.
 
-## Authorize Inbound Users
+Protected posts and replies that only include the implicit replying-to list can be absent. There is no timeline scan, polling fallback or switch to a personal session. Transient failures use exponential backoff with jitter and respect provider retry windows. Inspect `Streaming`, `Problem`, `Health.NextRetry` and `LastGap` in `GET /channels/x/accounts?project_id=PROJECT`. `LastGap` is the Unix time of a possible interruption. Stream redelivery is deduplicated, but events missed during downtime or before a receipt commits may be lost. Check X manually for gaps. Fix access, quotas or consent before reconnecting after a terminal error or repeated failures.
 
-Inbound mentions are denied by default. Add each allowed author's numeric X user ID under `Authorized mention authors for this project`. The allowlist is project-scoped; a user can switch only to another project where the same numeric X user ID is authorized.
+## Actions and approvals
 
-Usernames are optional labels and are not used as security identities. Use the immutable numeric user ID from X.
+Use `send_message` with a saved connection-bound alias or `x:me` for an original post. Select a unique account or set a project default. Pin scheduled work to a saved account-specific target. A failed bound send cannot switch identities. Use `x:reply:POST_ID` from the original X conversation and `x:user:USER_ID` for a direct message. Explicit reads never feed inbound work.
 
-OpenVibely durably records mention receipt IDs before handing work to the shared channel ingress path. Completed or in-flight receipts are not processed again, and the mention cursor advances only after the fetched batch has been durably handled.
+| Operation | Additional scopes and restrictions |
+| --- | --- |
+| Original, thread, quote, repost | `tweet.write`. Threads accept 2–25 parts. Reposts require review. Public text containing @ signs is blocked. |
+| Reply | `tweet.write`, `Intake`, `Responses`, `WrittenApproval`, the author's numeric ID in `ReplyOptIn`, a verified parent and human review. |
+| Media post | `media` and `tweet.write`. One base64 JPEG, PNG or MP4, up to 16 MiB before encoding, subject to X limits. |
+| Home timeline, recent search | Base scopes. One page per explicit request. |
+| Bookmarks | `bookmark.read` to list and `bookmark.write` to add or remove. |
+| Text DM | `dm.read`, `dm.write`, the recipient ID in `DMOptIn` and human review. |
+| Follow and unfollow | `follows.write` and human review for each target. |
 
-## Replies and Outbound Posts
+Enable the relevant `actions.*` and `outbound.*` permissions. Verify restricted public or DM targets with the `verify` operation and `outbound.public` or `outbound.user`. Use `x_read`, `x_search`, `x_relationship` and `x_post_action` for supported tool actions. Administrators can also use `POST /channels/x/action?project_id=PROJECT`, for example `{"connection_id":"ID","operation":"bookmark","post_id":"123","user_id":"456"}`. Post interactions verify the actual author. Threads take `parts`, media posts take `media` and `text`, and search takes `text`.
 
-`Post assistant responses as replies` controls replies for X-created chat and task turns. X responses are limited to 280 weighted characters. OpenVibely follows X's entity accounting: recognized URLs count as 23 characters, emoji sequences count as one entity, and characters outside X's one-unit ranges count as two. Longer assistant output is truncated without splitting recognized entities.
+Review the exact account, target and content in Alerts. Expired, rejected or stale approvals cannot authorize a send. Follow [X's automation rules](https://help.x.com/en/rules-and-policies/x-automation). AI reply bots require prior written authorization from X. The consent fields are administrator attestations. Keep evidence of opt-in, honor opt-outs promptly by disabling access and updating consent, and avoid duplicate or substantially similar posts across accounts. Exact normalized duplicate posts are blocked. Human review remains necessary for similarity and context. Automated likes, bulk engagement, encrypted XChat and inbound DM automation are unavailable.
 
-For explicit `send_message` actions, create an outbound target with platform `X`, target ID `me`, and a project-local name such as `announcements`. X outbound targets intentionally support only the authenticated account (`x:me`); arbitrary usernames, user IDs, direct messages, and thread IDs are unsupported.
+## Costs and recovery
 
-## Project and Task Behavior
+Amounts are micro-US dollars over a rolling 24 hours. `Estimate` is an operator-supplied allowance per API request or received mention. Allow for multiple results, uploads, lookups, reconnects and partial failures. `Cap` applies to one account and `AppCap` to the whole app. Concurrent reservations share the limits. `Used`, `AppUsed` and `Paused` show estimates and the next window change. X can bill stream deliveries before local processing. Estimates cannot guarantee the invoice. Set provider-side limits too.
 
-Authorized mentions use the same channel ingress, runtime-action, task, queued-input, and cancellation lifecycle as other OpenVibely channels. The selected project is persisted per numeric X user, but it is revalidated against that project's allowlist for every new mention. Disabling or removing X stops polling; previously created OpenVibely tasks remain available in their projects.
+If a write is unconfirmed, check X before taking further action. The server retains write fingerprints and returned IDs, including partial thread and upload results. It blocks automatic repetition of uncertain writes. There is no automatic rollback or resume of a partial thread.
+
+Use `POST /channels/x/accounts?project_id=PROJECT` with `Connection`, `Revision` and `Operation` set to `test`, `default` (include `Default`), `disable`, `enable`, `reconnect` or `disconnect`. Testing identity can incur charges. Disable stops local use. Disconnect removes the local grant and attempts remote revocation. Check `revoked` and `unsubscribed`, remove any remaining Activity subscriptions in X and revoke access directly in X if needed. Shared app credentials remain for other accounts.
+
+## Legacy migration
+
+Existing OAuth 1.0a credentials support original outbound posts. For a single-project default-organization installation, include `Migrate: true` in a fresh OAuth 2.0 authorization for the **same numeric account**. The server preserves historical tasks and cursor data, imports identifiable completed receipts and rebinds compatible `me` aliases. Shared or mismatched installations require explicit account and target setup. Check aliases, schedules, pending work and sender permissions after migration. The old tokens are never converted. Retire them in X once verified.
+
+See [personal accounts without developer credentials](x-personal-account-feasibility.md) for the separate access question.

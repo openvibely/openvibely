@@ -95,6 +95,7 @@ type Handler struct {
 	liveLimits                 livelimits.Limits
 	telegramService            *service.TelegramService
 	xService                   *service.XService
+	xAccounts                  *service.XAccounts
 	xServiceMu                 sync.RWMutex
 	xConfigMu                  sync.Mutex
 	emailService               EmailServiceProvider
@@ -1183,6 +1184,11 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.POST("/channels/discord/configure", h.handleDiscordConfigure)
 	e.POST("/channels/discord/remove", h.handleDiscordRemove)
 	e.POST("/channels/discord/test", h.handleDiscordTest)
+	e.POST("/channels/x/oauth/start", h.xAccountsAPI)
+	e.GET("/channels/x/oauth/callback", h.xAccountsAPI)
+	e.GET("/channels/x/accounts", h.xAccountsAPI)
+	e.POST("/channels/x/accounts", h.xAccountsAPI)
+	e.POST("/channels/x/action", h.xAccountsAPI)
 	e.POST("/channels/x/configure", h.handleXConfigure)
 	e.POST("/channels/x/test", h.handleXTest)
 	e.POST("/channels/x/remove", h.handleXRemove)

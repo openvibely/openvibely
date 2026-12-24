@@ -1,0 +1,333 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
+	"github.com/openvibely/openvibely/internal/testutil/xfixture"
+	"github.com/stretchr/testify/require"
+)
+
+func TestXAccountsDurableRouting(t *testing.T) {
+	env := teststores.New(t)
+	ctx, base, _, auth, _, p, other := setupXServiceTestWithStores(t, env)
+	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
+	db := env.ChannelConnections.(persistence.XStore)
+	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: p.ID, XUserID: "77", Username: "jimbob", ApplicationUserID: models.BootstrapUserID}))
+	require.NoError(t, env.LLMConfigs.Create(ctx, &models.LLMConfig{Name: "X", Provider: models.ProviderTest, Model: "test", IsDefault: true}))
+	router := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+	router.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
+	manager := channel.NewManager(4, db)
+	router.ConfigureConnections(db, manager, db.Authorize)
+	base.SetRuntime(nil, nil, nil, func(context.Context, ChannelChatRunRequest) {}, nil, nil, nil, router)
+	api := &xfixture.API{Streams: make(chan *io.PipeWriter, 3)}
+	x := NewXAccounts(db, base, xfixture.Key, xfixture.Redirect, api)
+	require.NotNil(t, x)
+	connect := func(code string) string {
+		t.Helper()
+		link, err := x.Begin(ctx, p.ID, "browser", XConnect{Client: "app", AppBearer: "app-bearer", AppCap: 500, Cap: 200, Estimate: 1, XOptions: XOptions{Intake: true, Responses: true, WrittenApproval: true, AutomationConsent: true, Scopes: strings.Fields("tweet.write dm.read dm.write bookmark.read bookmark.write follows.write media"), DMOptIn: []string{"77"}, ReplyOptIn: []string{"77"}}})
+		require.NoError(t, err)
+		u, _ := url.Parse(link)
+		q := u.Query()
+		api.Bind(code, q.Get("code_challenge"))
+		state := q.Get("state")
+		_, err = x.Callback(models.WithPrincipal(ctx, models.Principal{UserID: "other"}), "browser", "127.0.0.1:9111", state, code)
+		require.Error(t, err)
+		_, err = x.Callback(ctx, "browser", "untrusted.example", state, code)
+		require.Error(t, err)
+		_, err = x.Callback(ctx, "wrong", "127.0.0.1:9111", state, code)
+		require.Error(t, err)
+		id, err := x.Callback(ctx, "browser", "127.0.0.1:9111", state, code)
+		require.NoError(t, err)
+		return id
+	}
+	first, second := connect("11"), connect("22")
+	link, err := x.Begin(ctx, p.ID, "browser", XConnect{Client: "app", Connection: first, Revision: 1, Cap: 200, Estimate: 1})
+	require.NoError(t, err)
+	redirect, err := url.Parse(link)
+	require.NoError(t, err)
+	api.Bind("33", redirect.Query().Get("code_challenge"))
+	_, err = x.Callback(ctx, "browser", "127.0.0.1:9111", redirect.Query().Get("state"), "33")
+	require.Error(t, err)
+	original, err := db.XLoad(ctx, first)
+	require.NoError(t, err)
+	require.Equal(t, "11", original.C.Account)
+	require.EqualValues(t, 1, original.C.Revision)
+	require.NoError(t, manager.Shutdown(ctx))
+	for _, id := range []string{first, second} {
+		v, err := x.Manage(ctx, p.ID, XManage{Connection: id, Revision: 1, Operation: "verify", Handle: "@jimbob", Field: "inbound.sender"})
+		require.NoError(t, err)
+		require.Equal(t, "77", v.(channel.Member).ID)
+	}
+	change := channel.Changes{Provider: "x"}
+	snap, err := router.Permissions(ctx, p.ID, []channel.Changes{change}, false)
+	require.NoError(t, err)
+	change.Version = snap[0].Version
+	for key, mode := range map[string]string{"inbound.account": "all", "inbound.sender": "list", "actions.send": "allow", "actions.reply": "allow", "outbound.account": "all", "outbound.public": "all", "outbound.user": "all", "actions.dm": "allow", "actions.thread": "allow", "actions.search": "allow", "actions.timeline": "allow", "actions.quote": "allow", "actions.media": "allow", "actions.follow": "allow", "actions.bookmark": "allow", "actions.repost": "allow"} {
+		change.Edits = append(change.Edits, channel.Edit{IDs: []string{""}, Field: key, Op: "mode", Mode: mode})
+	}
+	change.Edits = append(change.Edits, channel.Edit{IDs: []string{""}, Field: "inbound.sender", Op: "add", Members: []channel.Member{{ID: "77"}}})
+	_, err = router.Permissions(ctx, p.ID, []channel.Changes{change}, true)
+	require.NoError(t, err)
+	tweet := XTweet{ID: "101", ConversationID: "99", AuthorID: "77", Text: "ship it"}
+	api.Hook = func(req *http.Request) (int, string) {
+		if strings.HasSuffix(req.URL.Path, "/mentions") {
+			t.Error("Developer API must never read mention timelines")
+		}
+		return 0, ""
+	}
+	for _, id := range []string{first, second} {
+		g, err := db.XLoad(ctx, id)
+		require.NoError(t, err)
+		require.NotContains(t, string(g.Token), "refresh-")
+		require.NoError(t, db.Acquire(ctx, g.C, "lease"))
+
+		runtime, err := x.open(ctx, g.C)
+		require.NoError(t, err)
+		r := runtime.(*xRuntime)
+		require.NoError(t, r.acceptStream(ctx, "lease", tweet))
+		require.NoError(t, r.acceptStream(ctx, "lease", tweet))
+		require.NoError(t, r.acceptStream(ctx, "lease", XTweet{ID: "102", AuthorID: "88", Text: "unauthorized"}))
+		require.NoError(t, db.Release(ctx, id, "lease"))
+		cursor, _, err := db.Checkpoint(ctx, id)
+		require.NoError(t, err)
+		require.Equal(t, "101", cursor)
+	}
+	tasks, err := env.Tasks.ListByProject(ctx, p.ID, string(models.CategoryChat))
+	require.NoError(t, err)
+	require.Len(t, tasks, 1)
+	a, err := db.Origin(ctx, "task", tasks[0].ID)
+	require.NoError(t, err)
+	require.Equal(t, first, a.ConnectionID)
+	queued, err := env.ThreadInputs.ListPendingForChat(ctx, p.ID)
+	require.NoError(t, err)
+	require.Len(t, queued, 1)
+	b, err := db.Origin(ctx, "input", queued[0].ID)
+	require.NoError(t, err)
+	require.Equal(t, second, b.ConnectionID)
+	tools, managed := x.InputTools(ctx, tasks[0].ID, queued[0])
+	require.True(t, managed)
+	require.NotNil(t, tools)
+	bad := queued[0]
+	bad.XAccountID = "11"
+	tools, managed = x.InputTools(ctx, tasks[0].ID, bad)
+	require.True(t, managed)
+	require.Nil(t, tools)
+	g, err := db.XLoad(ctx, first)
+	require.NoError(t, err)
+	var token xToken
+	require.NoError(t, x.unseal(grantLabel(g.C), g.Token, &token))
+	token.Until = 1
+	require.NoError(t, db.XRotate(ctx, g, x.seal(grantLabel(g.C), token)))
+	require.ErrorIs(t, db.XRotate(ctx, g, g.Token), channel.ErrConflict)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if _, _, err := x.token(ctx, g.C); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	require.Equal(t, 1, api.Refresh)
+	manager = channel.NewManager(4, db)
+	defer manager.Shutdown(ctx)
+	router.ConfigureConnections(db, manager, db.Authorize)
+	x = NewXAccounts(db, base, xfixture.Key, xfixture.Redirect, api)
+	require.NoError(t, router.ReloadConnections(ctx))
+	waitStream := func() *io.PipeWriter {
+		t.Helper()
+		require.Eventually(t, func() bool {
+			v, err := x.List(ctx, p.ID)
+			return err == nil && len(v) == 2 && v[0].Streaming && v[1].Streaming
+		}, 6*time.Second, 15*time.Millisecond)
+		select {
+		case w := <-api.Streams:
+			return w
+		default:
+			t.Fatal("no HTTP stream")
+			return nil
+		}
+	}
+	w := waitStream()
+	require.Empty(t, api.Streams)
+	// Stream replay after restart must not repeat either account's work.
+	event := func(account, tag, id string) {
+		_, err := fmt.Fprintf(w, `{"data":{"created_at":%q,"event_type":"post.mention.create","filter":{"user_id":%q},"tag":"ov-%s","payload":{"id":%q,"conversation_id":"99","author_id":"77","text":"ship it"}}}`+"\n", time.Now().UTC().Format(time.RFC3339), account, tag, id)
+		require.NoError(t, err)
+	}
+	event("11", second, "109")
+	event("11", first, "101")
+	event("22", second, "101")
+	event("22", second, "103")
+	require.Eventually(t, func() bool { cursor, _, _ := db.Checkpoint(ctx, second); return cursor == "103" }, time.Second*3, 10*time.Millisecond)
+	require.NoError(t, w.Close())
+	require.Eventually(t, func() bool { return manager.Status(first, time.Hour).State == "backoff" }, time.Second, 5*time.Millisecond)
+	w = waitStream()
+	g, err = db.XLoad(ctx, first)
+	require.NoError(t, err)
+	require.Positive(t, g.LastGap)
+	require.Empty(t, api.Streams)
+	queued, err = env.ThreadInputs.ListPendingForChat(ctx, p.ID)
+	require.NoError(t, err)
+	require.Len(t, queued, 2)
+	require.False(t, router.Send(ctx, p.ID, SendMessageRequest{Target: "x:me", Message: "ambiguous"}).OK)
+	require.False(t, router.Send(ctx, other.ID, SendMessageRequest{Target: "x:me", ConnectionID: first, Message: "wrong"}).OK)
+	for _, o := range []channel.Origin{a, b} {
+		reply := channel.Action{Origin: o, Kind: "account", Operation: "reply", Target: o.Conversation, Thread: o.Parent, Body: "reply " + o.Account}
+		require.True(t, router.sendBound(ctx, reply, nil).PendingReview)
+		alerts, err := env.Alerts.ListByProject(ctx, p.ID, 20)
+		require.NoError(t, err)
+		var alert string
+		for _, v := range alerts {
+			if v.DecisionState == models.AlertDecisionPending {
+				alert = v.ID
+			}
+		}
+		require.NotEmpty(t, alert)
+		_, err = router.ReviewChannelAction(ctx, p.ID, alert, "approved")
+		require.NoError(t, err)
+	}
+	require.Equal(t, []string{"11:reply 11", "22:reply 22"}, api.Writes)
+	send := func(id, text string) SendMessageResult {
+		return router.Send(ctx, p.ID, SendMessageRequest{Target: "x:me", ConnectionID: id, Message: text})
+	}
+	scheduled := channel.Action{Origin: a, Operation: "send", Kind: "account", Target: "me", Body: "scheduled"}
+	require.NoError(t, db.Queue(ctx, "scheduled-x", scheduled, time.Now().Add(-time.Second)))
+	require.NoError(t, router.RunDeliveryPass(ctx))
+	require.Contains(t, api.Writes, "11:scheduled")
+	require.True(t, send(first, "original").OK)
+	require.False(t, send(second, "original").OK)
+	require.False(t, send(first, "uncertain").SafeToRetry)
+	require.False(t, send(first, "uncertain").OK)
+	require.Len(t, api.Writes, 5)
+	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "thread", Parts: []string{"part one", "part two"}}).OK)
+	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "search", Text: "test"}).OK)
+	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "bookmark", User: "77", Post: "101"}).OK)
+	require.False(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "bookmark", User: "99", Post: "101"}).OK)
+	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "media", Text: "image", Media: "iVBORw0KGgo="}).OK)
+	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "follow", User: "77"}).PendingReview)
+	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "repost", User: "77", Post: "101"}).PendingReview)
+	require.Equal(t, channel.ErrReview.Error(), router.Send(ctx, p.ID, SendMessageRequest{ConnectionID: first, Target: "x:user:77", Message: "hello"}).Error)
+	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "timeline"}).OK)
+	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "quote", Text: "quote", Post: "101", User: "77"}).OK)
+	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "media", Text: "video", Media: "AAAAGGZ0eXBtcDQyAAAAAG1wNDJpc29t"}).OK)
+	require.NotEqual(t, channel.ErrReview.Error(), router.Send(ctx, p.ID, SendMessageRequest{ConnectionID: first, Target: "x:user:88", Message: "no opt-in"}).Error)
+	disconnected, err := x.Manage(ctx, p.ID, XManage{Operation: "disconnect", Connection: first, Revision: 1})
+	require.Equal(t, map[string]bool{"disconnected": true, "revoked": true, "unsubscribed": true}, disconnected)
+	require.NoError(t, err)
+	require.False(t, send(first, "disabled").OK)
+	senders, err := auth.ListByProject(ctx, p.ID)
+	require.NoError(t, err)
+	require.Len(t, senders, 1)
+	require.NoError(t, auth.Delete(ctx, p.ID, senders[0].ID))
+	require.Error(t, db.XCheck(ctx, channel.Action{Origin: b, Kind: "account", Operation: "ingest", Target: b.Account}))
+	require.False(t, router.sendBound(ctx, channel.Action{Origin: b, Kind: "account", Operation: "reply", Target: b.Conversation, Thread: b.Parent, Body: "revoked"}, nil).PendingReview)
+	require.True(t, send(second, "still works").OK)
+	raw, _ := json.Marshal(g)
+	require.NotContains(t, string(raw), "access-")
+	require.NoError(t, db.XPause(ctx, "app", time.Now().Unix()+60))
+	require.False(t, send(second, "limited").OK)
+}
+
+func TestXStreamDeniedOrThrottled(t *testing.T) {
+	for _, code := range []int{403, 429} {
+		t.Run(fmt.Sprint(code), func(t *testing.T) {
+			env := teststores.New(t)
+			ctx, base, _, _, _, project, _ := setupXServiceTestWithStores(t, env)
+			ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
+			db := env.ChannelConnections.(persistence.XStore)
+			manager := channel.NewManager(1, db)
+			defer manager.Shutdown(ctx)
+			router := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+			router.ConfigureConnections(db, manager, db.Authorize)
+			base.SetRuntime(nil, nil, nil, nil, nil, nil, nil, router)
+			api := &xfixture.API{Hook: func(req *http.Request) (int, string) {
+				if req.URL.Path != "/2/activity/stream" {
+					t.Errorf("unexpected request %s", req.URL.Path)
+				}
+				return code, "{}"
+			}}
+			x := NewXAccounts(db, base, xfixture.Key, xfixture.Redirect, api)
+			c := channel.Connection{ID: "test", Provider: "x", Account: "11", Scope: "app", OwnerID: models.DefaultOrgID, Config: `{"Intake":true}`}
+			g := persistence.XGrant{C: c, App: []byte("app"), Token: []byte("fixture"), AppCap: 100, Cap: 10, Estimate: 1}
+			require.NoError(t, db.XCommit(ctx, project.ID, g, false, false))
+			g, err := db.XLoad(ctx, c.ID)
+			require.NoError(t, err)
+			r := &xRuntime{XAccounts: x, c: g.C, ended: make(chan error, 1)}
+			streamCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			s := &xStream{members: map[string]*xRuntime{c.Account: r}, cancel: cancel}
+			x.streams[c.Scope] = s
+			x.listen(streamCtx, s, g, "app-bearer")
+			err = <-r.ended
+			status, e := x.List(ctx, project.ID)
+			require.NoError(t, e)
+			require.Len(t, status, 1)
+			require.False(t, status[0].Streaming)
+			require.NotEmpty(t, status[0].Problem)
+			if code == 403 {
+				require.ErrorIs(t, err, channel.ErrTerminal)
+			} else {
+				var retry channel.RetryAfter
+				require.ErrorAs(t, err, &retry)
+				require.Positive(t, retry.Delay)
+				require.Greater(t, status[0].Paused, time.Now().Unix())
+				require.Error(t, db.XReserve(ctx, g, 1))
+			}
+		})
+	}
+}
+
+func TestXStreamHundredReceivers(t *testing.T) {
+	env := teststores.New(t)
+	ctx, base, _, _, _, project, _ := setupXServiceTestWithStores(t, env)
+	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
+	db := env.ChannelConnections.(persistence.XStore)
+	manager := channel.NewManager(8, db)
+	defer manager.Shutdown(ctx)
+	router := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+	router.ConfigureConnections(db, manager, db.Authorize)
+	base.SetRuntime(nil, nil, nil, nil, nil, nil, nil, router)
+	api := &xfixture.API{Streams: make(chan *io.PipeWriter, 2)}
+	x := NewXAccounts(db, base, xfixture.Key, xfixture.Redirect, api)
+	app := x.seal(appLabel(channel.Connection{OwnerID: models.DefaultOrgID, Scope: "app"}), xApp{Bearer: "app-bearer"})
+	var wg sync.WaitGroup
+	for n := range 100 {
+		id := fmt.Sprint(n + 1)
+		c := channel.Connection{ID: "receiver-" + id, Provider: "x", Scope: "app", OwnerID: models.DefaultOrgID, Account: id, Config: `{"Intake":true,"AutomationConsent":true,"Scopes":["tweet.read"]}`}
+		token := xToken{Access: "access-" + id, Refresh: "refresh-" + id, Scope: "tweet.read", Until: time.Now().Unix() + 3600}
+		g := persistence.XGrant{C: c, App: app, AppCap: 500, Cap: 5, Estimate: 1, Token: x.seal(grantLabel(c), token)}
+		require.NoError(t, db.XCommit(ctx, project.ID, g, false, false))
+		g, err := db.XLoad(ctx, c.ID)
+		require.NoError(t, err)
+		rt, err := x.open(ctx, g.C)
+		require.NoError(t, err)
+		defer rt.Close()
+		wg.Go(func() {
+			if err := rt.(*xRuntime).joinStream(ctx, g, token); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	require.Eventually(t, func() bool {
+		x.mu.Lock()
+		defer x.mu.Unlock()
+		s := x.streams["app"]
+		return s != nil && s.connected && len(s.members) == 100
+	}, 3*time.Second, 10*time.Millisecond)
+	require.Len(t, api.Streams, 1)
+}

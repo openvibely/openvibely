@@ -1,0 +1,401 @@
+package service
+
+import (
+	"bytes"
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+)
+
+var xNumeric = regexp.MustCompile(`^[1-9][0-9]{0,19}$`)
+var xHandle = regexp.MustCompile(`^[a-zA-Z0-9_]{1,15}$`)
+var errXBudget = errors.New("X spending estimate or shared rate limit reached")
+var errXTransport = errors.New("X request unconfirmed")
+
+type XOptions = channel.XOptions
+type XConnect struct {
+	Client, Secret, AppBearer, Connection string
+	Revision, AppCap, Cap, Estimate       int64
+	Default, Migrate                      bool
+	XOptions
+}
+type xApp struct{ Secret, Bearer string }
+type xToken struct {
+	Access  string `json:"access_token"`
+	Refresh string `json:"refresh_token"`
+	Expires int64  `json:"expires_in"`
+	Scope   string `json:"scope"`
+	Until   int64
+}
+type xConsent struct {
+	actor, org, project, browser, verifier string
+	expires                                time.Time
+	grant                                  persistence.XGrant
+	options                                XOptions
+	def, migrate                           bool
+}
+type XAccounts struct {
+	db       persistence.XStore
+	router   *ChannelMessageRouter
+	base     *XService
+	vault    cipher.AEAD
+	redirect string
+	client   *http.Client
+	slots    chan struct{}
+	locks    sync.Map
+	mu       sync.Mutex
+	pending  map[string]xConsent
+	streams  map[string]*xStream
+}
+
+func NewXAccounts(db persistence.XStore, s *XService, key, redirect string, transport http.RoundTripper) *XAccounts {
+	raw, err := base64.StdEncoding.DecodeString(key)
+	if err != nil || len(raw) != 32 {
+		return nil
+	}
+	u, err := url.Parse(redirect)
+	if err != nil || u.Host == "" || u.User != nil || u.Path != "/channels/x/oauth/callback" || u.RawQuery != "" || u.Fragment != "" || u.Scheme != "https" && (u.Scheme != "http" || u.Hostname() != "127.0.0.1" && u.Hostname() != "::1") {
+		return nil
+	}
+	block, _ := aes.NewCipher(raw)
+	aead, _ := cipher.NewGCMWithRandomNonce(block)
+	x := &XAccounts{db: db, base: s, router: s.channelMessageRouter, vault: aead, redirect: redirect, client: NewXAPIClient(XCredentials{}).client, slots: make(chan struct{}, 8), pending: map[string]xConsent{}, streams: map[string]*xStream{}}
+	if transport != nil {
+		x.client.Transport = transport
+	}
+	x.router.manager.Register("x", x.open)
+	return x
+}
+func (x *XAccounts) seal(label string, v any) []byte {
+	raw, _ := json.Marshal(v)
+	return x.vault.Seal(nil, nil, raw, []byte(label))
+}
+func (x *XAccounts) unseal(label string, b []byte, v any) error {
+	raw, err := x.vault.Open(nil, nil, b, []byte(label))
+	if err != nil || json.Unmarshal(raw, v) != nil {
+		return channel.ErrTerminal
+	}
+	return nil
+}
+func appLabel(c channel.Connection) string   { return "app/" + c.OwnerID + "/" + c.Scope }
+func grantLabel(c channel.Connection) string { return appLabel(c) + "/" + c.ID + "/" + c.Account }
+func (x *XAccounts) lock(id string) func() {
+	v, _ := x.locks.LoadOrStore(id, new(sync.Mutex))
+	m := v.(*sync.Mutex)
+	m.Lock()
+	return m.Unlock
+}
+func (x *XAccounts) Begin(ctx context.Context, project, browser string, in XConnect) (string, error) {
+	org, err := x.db.XAdmin(ctx, project, in.Connection)
+	if err != nil {
+		return "", err
+	}
+	actor, _ := models.PrincipalFromContext(ctx)
+	if browser == "" || in.Client == "" || len(in.Client) > 256 || strings.ContainsAny(in.Client, "/: \t\n") || in.Estimate < 1 || in.Cap < in.Estimate || in.Cap > 1e12 || in.Migrate && in.Connection != "" {
+		return "", channel.ErrInvalidPolicy
+	}
+	scopes := []string{"tweet.read", "users.read", "offline.access"}
+	for _, scope := range in.Scopes {
+		switch scope {
+		case "tweet.write", "bookmark.read", "bookmark.write", "follows.read", "follows.write", "dm.read", "dm.write", "media":
+		default:
+			return "", channel.ErrInvalidPolicy
+		}
+		if !slices.Contains(scopes, scope) {
+			scopes = append(scopes, scope)
+		}
+	}
+	if !in.AutomationConsent && (len(scopes) > 3 || in.Intake) || in.Responses && (!in.WrittenApproval || !in.Intake || !slices.Contains(scopes, "tweet.write")) {
+		return "", channel.ErrInvalidPolicy
+	}
+	for _, id := range slices.Concat(in.DMOptIn, in.ReplyOptIn) {
+		if !xNumeric.MatchString(id) {
+			return "", channel.ErrInvalidPolicy
+		}
+	}
+	in.Scopes = scopes
+	c := channel.Connection{ID: persistence.NewID(), Provider: "x", OwnerKind: "organization", OwnerID: org, Scope: in.Client, Enabled: true}
+	if in.Connection != "" {
+		old, err := x.db.XLoad(ctx, in.Connection)
+		if err != nil || old.C.Revision != in.Revision || old.C.Scope != in.Client {
+			return "", channel.ErrConflict
+		}
+		c = old.C
+	}
+	app, cap, err := x.db.XApp(ctx, org, in.Client)
+	if err != nil {
+		return "", err
+	}
+	creds := xApp{in.Secret, in.AppBearer}
+	if app == nil {
+		cap = in.AppCap
+		app = x.seal(appLabel(c), creds)
+	} else if x.unseal(appLabel(c), app, &creds) != nil || in.Secret != "" && in.Secret != creds.Secret || in.AppBearer != "" && in.AppBearer != creds.Bearer {
+		return "", channel.ErrConflict
+	}
+	if cap < in.Estimate || cap > 1e12 || in.Intake && creds.Bearer == "" {
+		return "", channel.ErrInvalidPolicy
+	}
+	g := persistence.XGrant{C: c, App: app, AppCap: cap, Cap: in.Cap, Estimate: in.Estimate}
+	state := rand.Text()
+	verifier := rand.Text() + rand.Text()
+	sum := sha256.Sum256([]byte(verifier))
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	for k, v := range x.pending {
+		if time.Now().After(v.expires) {
+			delete(x.pending, k)
+		}
+	}
+	if len(x.pending) >= 128 {
+		return "", channel.ErrUnavailable
+	}
+	x.pending[state] = xConsent{actor.UserID, org, project, browser, verifier, time.Now().Add(10 * time.Minute), g, in.XOptions, in.Default, in.Migrate}
+	q := url.Values{"response_type": {"code"}, "client_id": {in.Client}, "redirect_uri": {x.redirect}, "scope": {strings.Join(scopes, " ")}, "state": {state}, "code_challenge_method": {"S256"}, "code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])}}
+	return "https://x.com/i/oauth2/authorize?" + q.Encode(), nil
+}
+func (x *XAccounts) CallbackOrigin(scheme, host string) bool {
+	u, err := url.Parse(x.redirect)
+	return err == nil && scheme == u.Scheme && host == u.Host
+}
+func (x *XAccounts) Callback(ctx context.Context, browser, host, state, code string) (string, error) {
+	actor, _ := models.PrincipalFromContext(ctx)
+	u, _ := url.Parse(x.redirect)
+	x.mu.Lock()
+	p, ok := x.pending[state]
+	if !ok || actor.UserID != p.actor || p.browser != browser || host != u.Host {
+		x.mu.Unlock()
+		return "", channel.ErrUnavailable
+	}
+	delete(x.pending, state)
+	x.mu.Unlock()
+	if code == "" || time.Now().After(p.expires) {
+		return "", channel.ErrUnavailable
+	}
+	g := p.grant
+	c := &g.C
+	defer x.lock(c.ID)()
+	id := ""
+	if c.Revision != 0 {
+		id = c.ID
+	}
+	if org, err := x.db.XAdmin(ctx, p.project, id); err != nil || org != p.org {
+		return "", channel.ErrUnavailable
+	}
+	var t xToken
+	if err := x.oauth(ctx, g, "token", url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {x.redirect}, "code_verifier": {p.verifier}}, &t); err != nil {
+		return "", err
+	}
+	if !t.valid(p.options.Scopes) {
+		return "", channel.ErrTerminal
+	}
+	// A disabled connection can still be reauthorized. The commit fences its revision.
+	probe := g
+	probe.C.Revision = 0
+	me, err := x.me(ctx, probe, t)
+	if err != nil || c.Account != "" && c.Account != me.ID {
+		return "", channel.ErrUnavailable
+	}
+	c.Account = me.ID
+	c.DisplayName = me.Username
+	raw, _ := json.Marshal(p.options)
+	c.Config = string(raw)
+	g.Token = x.seal(grantLabel(*c), t)
+	if !x.base.startAllowed() {
+		return "", channel.ErrUnavailable
+	}
+	if err = x.db.XCommit(ctx, p.project, g, p.def, p.migrate); err != nil {
+		return "", err
+	}
+	if p.migrate {
+		x.base.Stop()
+	}
+	return c.ID, x.router.ReloadConnections(ctx)
+}
+func (t xToken) valid(scopes []string) bool {
+	if t.Access == "" || t.Refresh == "" || t.Until <= time.Now().Unix() {
+		return false
+	}
+	for _, v := range scopes {
+		if !slices.Contains(strings.Fields(t.Scope), v) {
+			return false
+		}
+	}
+	return true
+}
+func (x *XAccounts) oauth(ctx context.Context, g persistence.XGrant, op string, q url.Values, t *xToken) error {
+	var app xApp
+	if x.unseal(appLabel(g.C), g.App, &app) != nil {
+		return channel.ErrTerminal
+	}
+	if app.Secret == "" {
+		q.Set("client_id", g.C.Scope)
+	}
+	req, _ := http.NewRequestWithContext(ctx, "POST", xAPIBaseURL+"/2/oauth2/"+op, strings.NewReader(q.Encode()))
+	if app.Secret != "" {
+		req.SetBasicAuth(g.C.Scope, app.Secret)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	res, err := x.client.Do(req)
+	if err != nil {
+		return errXTransport
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return channel.ErrTerminal
+	}
+	if t == nil {
+		return nil
+	}
+	if json.NewDecoder(io.LimitReader(res.Body, 65536)).Decode(t) != nil {
+		return channel.ErrTerminal
+	}
+	t.Until = time.Now().Unix() + t.Expires
+	return nil
+}
+func (x *XAccounts) token(ctx context.Context, c channel.Connection) (persistence.XGrant, xToken, error) {
+	defer x.lock(c.ID)()
+	g, err := x.db.XLoad(ctx, c.ID)
+	var t xToken
+	if err != nil || !g.C.Enabled || g.C.Revision != c.Revision || g.C.Account != c.Account || x.unseal(grantLabel(g.C), g.Token, &t) != nil || g.Problem == "reauthorize" {
+		return g, t, channel.ErrTerminal
+	}
+	if t.Until <= time.Now().Unix()+60 {
+		var next xToken
+		err = x.oauth(ctx, g, "token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {t.Refresh}}, &next)
+		if err == nil {
+			if next.Scope == "" {
+				next.Scope = t.Scope
+			}
+			if !next.valid(strings.Fields(t.Scope)) {
+				err = channel.ErrTerminal
+			}
+		}
+		if err != nil {
+			_ = x.db.XProblem(context.WithoutCancel(ctx), g, "reauthorize")
+			return g, t, channel.ErrTerminal
+		}
+		if err = x.db.XRotate(ctx, g, x.seal(grantLabel(g.C), next)); err != nil {
+			return g, t, err
+		}
+		g.Version++
+		t = next
+	}
+	return g, t, nil
+}
+func (x *XAccounts) me(ctx context.Context, g persistence.XGrant, t xToken) (XUser, error) {
+	var v struct{ Data XUser }
+	err := x.request(ctx, g, t, "GET", "/users/me", nil, &v, nil)
+	if err != nil {
+		return XUser{}, err
+	}
+	if !xNumeric.MatchString(v.Data.ID) || !xHandle.MatchString(v.Data.Username) {
+		return XUser{}, channel.ErrTerminal
+	}
+	return v.Data, nil
+}
+func (x *XAccounts) request(ctx context.Context, g persistence.XGrant, t xToken, method, path string, body, out any, check func() error) error {
+	select {
+	case x.slots <- struct{}{}:
+		defer func() { <-x.slots }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	var buf bytes.Buffer
+	if body != nil {
+		if err := json.NewEncoder(&buf).Encode(body); err != nil {
+			return err
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, method, xAPIBaseURL+"/2"+path, &buf)
+	if err != nil {
+		return channel.ErrUnavailable
+	}
+	req.Header.Set("Authorization", "Bearer "+t.Access)
+	req.Header.Set("Content-Type", "application/json")
+	if err = x.reserve(ctx, g); err != nil {
+		return err
+	}
+	if check != nil {
+		if err = check(); err != nil {
+			return err
+		}
+	}
+	res, err := x.client.Do(req)
+	if err != nil {
+		return errXTransport
+	}
+	defer res.Body.Close()
+	if res.StatusCode == 429 || res.Header.Get("x-rate-limit-remaining") == "0" {
+		until := xRetryTime(res)
+		_ = x.db.XPause(ctx, g.C.Scope, until)
+		if res.StatusCode == 429 {
+			return channel.RetryAfter{Delay: time.Until(time.Unix(until, 0))}
+		}
+	}
+	if res.StatusCode == 401 || res.StatusCode == 403 {
+		if res.StatusCode == 401 {
+			_ = x.db.XProblem(ctx, g, "reauthorize")
+		}
+		return channel.ErrTerminal
+	}
+	if res.StatusCode >= 500 {
+		return errXTransport
+	}
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return fmt.Errorf("X rejected request (%d)", res.StatusCode)
+	}
+	if g.Problem == errXBudget.Error() {
+		_ = x.db.XProblem(ctx, g, "")
+	}
+	if out != nil && json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(out) != nil {
+		return errXTransport
+	}
+	return nil
+}
+
+func xRetryTime(res *http.Response) int64 {
+	until, _ := strconv.ParseInt(res.Header.Get("x-rate-limit-reset"), 10, 64)
+	retry, _ := strconv.ParseInt(res.Header.Get("Retry-After"), 10, 64)
+	now := time.Now().Unix()
+	if date, e := http.ParseTime(res.Header.Get("Retry-After")); e == nil && date.Unix() > until {
+		until = date.Unix()
+	}
+	if until < now+retry {
+		until = now + retry
+	}
+	if until <= now {
+		until = now + 900
+	}
+	return until
+}
+
+func (x *XAccounts) reserve(ctx context.Context, g persistence.XGrant) error {
+	if err := x.db.XReserve(ctx, g, g.Estimate); err != nil {
+		if at, e := x.db.XResumeAt(ctx, g); e == nil && at > time.Now().Unix() {
+			_ = x.db.XProblem(ctx, g, errXBudget.Error())
+			return channel.RetryAfter{Delay: time.Until(time.Unix(at, 0))}
+		}
+		return err
+	}
+	return nil
+}

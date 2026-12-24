@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service/authz"
@@ -55,7 +54,7 @@ func TestXRequestAndRestartIdentity(t *testing.T) {
 	require.ErrorIs(t, err, authz.ErrDenied)
 	require.ErrorIs(t, restored.Start(), authz.ErrDenied)
 	require.ErrorIs(t, svc.StartVerified(XUser{ID: "bot"}), authz.ErrDenied)
-	require.ErrorIs(t, svc.pollOnce(ctx), authz.ErrDenied)
+
 	require.Equal(t, before, api.calls)
 	require.False(t, svc.Status().Running)
 	worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
@@ -68,64 +67,6 @@ func TestXRequestAndRestartIdentity(t *testing.T) {
 	principal, ok = models.PrincipalFromContext(runCtx)
 	require.True(t, ok)
 	require.Equal(t, models.BootstrapUserID, principal.UserID)
-}
-
-func TestXPollRevocationDuringProviderWork(t *testing.T) {
-	for _, blocked := range []bool{false, true} {
-		name := "returned page"
-		if blocked {
-			name = "blocked request"
-		}
-		t.Run(name, func(t *testing.T) {
-			env := teststores.New(t)
-			ctx, svc, settings, _, _, _, _ := setupXServiceTestWithStores(t, env)
-			org := NewOrganizationService(env.Organizations, "secret")
-			invite, err := org.Invite(ctx, models.BootstrapUserID, "admin")
-			require.NoError(t, err)
-			user, err := org.Accept(ctx, invite, "installer", "long-password-value", "")
-			require.NoError(t, err)
-			require.NoError(t, settings.SetMany(ctx, map[string]string{XSettingRunAsUserID: user.UserID, XSettingConfigurationID: "generation", XSettingSinceID: "10"}))
-			worker := &WorkerService{}
-			worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, false)
-			svc.SetCredentialAuthorization(worker)
-			svc.SetConfigurationID("generation")
-			svc.me = XUser{ID: "bot"}
-			api := &fakeXAPI{}
-			calls := 0
-			api.mentionsFunc = func(callCtx context.Context, _, _, _ string) (xMentionsResponse, error) {
-				calls++
-				require.NoError(t, env.Organizations.ChangeMember(ctx, models.BootstrapUserID, user.UserID, "member", false))
-				if blocked {
-					select {
-					case <-callCtx.Done():
-						return xMentionsResponse{}, callCtx.Err()
-					case <-time.After(5 * time.Second):
-						t.Error("provider request was not cancelled")
-						return xMentionsResponse{}, context.DeadlineExceeded
-					}
-				}
-				// Invalid data must not be processed after revocation; cursor must not advance.
-				page := xMentionsResponse{Data: []XTweet{{ID: "20"}}}
-				page.Meta.NewestID = "20"
-				page.Meta.NextToken = "next"
-				return page, nil
-			}
-			svc.SetAPI(api)
-			err = svc.pollOnce(ctx)
-			if blocked {
-				require.ErrorIs(t, err, context.Canceled)
-			} else {
-				require.ErrorIs(t, err, authz.ErrDenied)
-			}
-			require.Equal(t, 1, calls)
-			cursor, err := settings.Get(ctx, XSettingSinceID)
-			require.NoError(t, err)
-			require.Equal(t, "10", cursor)
-			pagination, err := settings.Get(ctx, XSettingPaginationState)
-			require.NoError(t, err)
-			require.Empty(t, pagination)
-		})
-	}
 }
 
 func TestXIngressDoesNotInheritInstallerIdentity(t *testing.T) {

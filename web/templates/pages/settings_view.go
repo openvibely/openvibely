@@ -19,7 +19,6 @@ type ChannelsSettingsView struct {
 	XHasConsumerSecret     bool
 	XHasAccessToken        bool
 	XHasAccessTokenSecret  bool
-	XPollIntervalSeconds   string
 	XSendResponses         bool
 	CurrentProjectID       string
 	CurrentProjectName     string

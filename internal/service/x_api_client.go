@@ -38,24 +38,14 @@ type XUser struct {
 	Name     string `json:"name"`
 }
 type XTweet struct {
+	References []struct {
+		Type string `json:"type"`
+	} `json:"referenced_tweets"`
 	ID             string `json:"id"`
 	Text           string `json:"text"`
 	AuthorID       string `json:"author_id"`
 	ConversationID string `json:"conversation_id"`
 }
-type XMentionsResponse struct {
-	Data     []XTweet `json:"data"`
-	Includes struct {
-		Users []XUser `json:"users"`
-	} `json:"includes"`
-	Meta struct {
-		NewestID  string `json:"newest_id"`
-		NextToken string `json:"next_token"`
-	} `json:"meta"`
-}
-
-type xMentionsResponse = XMentionsResponse
-
 type XAPIClient struct {
 	baseURL     string
 	client      *http.Client
@@ -90,18 +80,6 @@ func (c *XAPIClient) Me(ctx context.Context) (XUser, error) {
 		return XUser{}, fmt.Errorf("X API returned no authenticated user")
 	}
 	return out.Data, nil
-}
-func (c *XAPIClient) Mentions(ctx context.Context, userID, sinceID, paginationToken string) (xMentionsResponse, error) {
-	q := url.Values{"max_results": {"100"}, "tweet.fields": {"author_id,conversation_id"}, "expansions": {"author_id"}, "user.fields": {"username,name"}}
-	if sinceID != "" {
-		q.Set("since_id", sinceID)
-	}
-	if paginationToken != "" {
-		q.Set("pagination_token", paginationToken)
-	}
-	var out xMentionsResponse
-	err := c.doJSON(ctx, http.MethodGet, "/2/users/"+url.PathEscape(userID)+"/mentions", q, nil, &out)
-	return out, err
 }
 func (c *XAPIClient) Post(ctx context.Context, text, replyTo string) (string, error) {
 	payload := map[string]any{"text": text}

@@ -17,7 +17,7 @@ func (h *Handler) StartDynamicLocalChannels() {
 	defer h.xConfigMu.Unlock()
 	if svc := h.getXService(); svc != nil && svc.Status().Configured {
 		if err := svc.Start(); err != nil {
-			applog.Infof("warning: failed to start X polling: %v", err)
+			applog.Infof("warning: failed to start X sender: %v", err)
 		} else if h.channelMessageRouter != nil {
 			h.channelMessageRouter.SetXService(svc)
 		}

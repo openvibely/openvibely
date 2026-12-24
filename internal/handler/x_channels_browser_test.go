@@ -21,28 +21,20 @@ import (
 
 type browserXAPI struct {
 	mu          sync.RWMutex
-	mentionsErr error
+	identityErr error
 }
 
 func (f *browserXAPI) Me(context.Context) (service.XUser, error) {
-	return service.XUser{ID: "browser-bot", Username: "openvibely"}, nil
-}
-func (f *browserXAPI) Mentions(context.Context, string, string, string) (service.XMentionsResponse, error) {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
-	if f.mentionsErr != nil {
-		return service.XMentionsResponse{}, f.mentionsErr
-	}
-	var out service.XMentionsResponse
-	out.Meta.NewestID = "100"
-	return out, nil
+	return service.XUser{ID: "browser-bot", Username: "openvibely"}, f.identityErr
 }
 func (f *browserXAPI) Post(context.Context, string, string) (string, error) {
 	return "browser-post", nil
 }
-func (f *browserXAPI) setMentionsError(err error) {
+func (f *browserXAPI) setIdentityError(err error) {
 	f.mu.Lock()
-	f.mentionsErr = err
+	f.identityErr = err
 	f.mu.Unlock()
 }
 
@@ -77,10 +69,10 @@ func runXChannelsBrowser(t *testing.T, size string) {
 		status := c.QueryParam("status")
 		message := c.QueryParam("message")
 		switch message {
-		case "fail-mentions":
-			api.setMentionsError(io.ErrUnexpectedEOF)
-		case "restore-mentions":
-			api.setMentionsError(nil)
+		case "fail-identity":
+			api.setIdentityError(io.ErrUnexpectedEOF)
+		case "restore-identity":
+			api.setIdentityError(nil)
 		case "stop-service":
 			h.StopXService()
 		}
@@ -141,7 +133,7 @@ window.addEventListener('DOMContentLoaded', function() {
     if (!modal || !modal.open) fail('production X modal did not open');
     var form = modal.querySelector('form[action^="/channels/x/configure?"]');
     ['x_consumer_key','x_consumer_secret','x_access_token','x_access_token_secret'].forEach(function(name) { form.elements[name].value = name + '-value'; });
-    form.elements.x_poll_interval_seconds.value = '300';
+
 	await submitAndWaitForChannelsRefresh(form, 'production configure refresh');
     await waitFor(function() { return document.querySelector('[data-channel-type="x"]') && document.body.textContent.indexOf('Connected') >= 0; }, 'production configure refresh');
 
@@ -151,10 +143,10 @@ window.addEventListener('DOMContentLoaded', function() {
     if (!testButton) fail('missing production connection-test control');
 	    var successFeedback = await runConnectionTest('Connection successful');
 	    if (successFeedback.indexOf('Connection successful') < 0) fail('unexpected production connection success feedback: ' + successFeedback);
-	    await report('progress', 'fail-mentions');
+	    await report('progress', 'fail-identity');
 	    var failureFeedback = await runConnectionTest('Connection failed');
-	    if (failureFeedback.indexOf('Connection failed') < 0) fail('unexpected production mention-read failure feedback: ' + failureFeedback);
-	    await report('progress', 'restore-mentions');
+	    if (failureFeedback.indexOf('Connection failed') < 0) fail('unexpected production identity failure feedback: ' + failureFeedback);
+	    await report('progress', 'restore-identity');
     var authForm = modal.querySelector('form[action="/channels/x/authorized-users"]');
     authForm.elements.x_user_id.value = '123';
     authForm.elements.x_username.value = 'alice';
@@ -167,7 +159,7 @@ window.addEventListener('DOMContentLoaded', function() {
 	    if (projectTwoModal.textContent.indexOf('@alice') >= 0 || projectTwoModal.textContent.indexOf('No users authorized') < 0) fail('project-one authorization leaked into project two');
     await report('progress', 'stop-service');
 	    await refreshChannels('` + projectTwo.ID + `', 'production disconnected-state refresh');
-    await waitFor(function() { return document.body.textContent.indexOf('Configured, polling offline') >= 0; }, 'production disconnected state');
+    await waitFor(function() { return document.body.textContent.indexOf('Configured, offline') >= 0; }, 'production disconnected state');
 
 	    await refreshChannels('` + projectOne.ID + `', 'production return-to-project-one refresh');
     await waitFor(function() { return document.querySelector('[data-channel-type="x"]'); }, 'return to project one');
