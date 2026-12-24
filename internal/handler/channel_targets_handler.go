@@ -88,7 +88,7 @@ func (h *Handler) handleOutboundTargetTest(c echo.Context) error {
 			targetRef += ":" + strings.TrimSpace(target.ThreadID)
 		}
 	}
-	result := h.channelMessageRouter.WithAuditContext("web", "test_button").Send(c.Request().Context(), projectID, service.SendMessageRequest{Target: targetRef, Message: "Test message from OpenVibely", Subject: target.DefaultSubject})
+	result := h.channelMessageRouter.WithAuditContext("web", "test_button").Send(c.Request().Context(), projectID, service.SendMessageRequest{ConnectionID: target.ConnectionID, Target: targetRef, Message: "Test message from OpenVibely", Subject: target.DefaultSubject})
 	return outboundTargetTestResultHTML(c, result)
 }
 

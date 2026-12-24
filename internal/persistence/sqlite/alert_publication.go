@@ -105,8 +105,9 @@ func matchingReplyTarget(ctx context.Context, c sqlExecutor, a *models.Alert) (s
 	default:
 		return "", errNoReplyTarget
 	}
+	connection, _ := a.Metadata["connection_id"].(string)
 	var id string
-	err := c.QueryRowContext(ctx, `SELECT MIN(id) FROM channel_targets WHERE project_id=? AND platform=? AND target_kind=? AND target_id=? AND thread_id=? HAVING COUNT(*)=1`, a.ProjectID, platform, kind, target, thread).Scan(&id)
+	err := c.QueryRowContext(ctx, `SELECT MIN(id) FROM channel_targets WHERE project_id=? AND platform=? AND target_kind=? AND target_id=? AND thread_id=? AND (connection_id=? OR (?='' AND connection_id LIKE 'legacy:%')) HAVING COUNT(*)=1`, a.ProjectID, platform, kind, target, thread, connection, connection).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", errNoReplyTarget
 	}
@@ -144,7 +145,7 @@ func loadPublicationTarget(ctx context.Context, c sqlExecutor, a *models.Alert, 
 			return errReviewChanged
 		}
 	}
-	t, err := scanChannelTarget(c.QueryRowContext(ctx, `SELECT id,project_id,platform,target_kind,name,target_id,thread_id,is_home,default_subject,created_at,updated_at FROM channel_targets WHERE project_id=? AND id=?`, project, id))
+	t, err := scanChannelTarget(c.QueryRowContext(ctx, `SELECT id,connection_id,project_id,platform,target_kind,name,target_id,thread_id,is_home,default_subject,created_at,updated_at FROM channel_targets WHERE project_id=? AND id=?`, project, id))
 	if err != nil {
 		return err
 	}
@@ -160,6 +161,14 @@ func loadPublicationTarget(ctx context.Context, c sqlExecutor, a *models.Alert, 
 
 func loadPublicationAccount(ctx context.Context, c sqlExecutor, p *models.AlertPublication) error {
 	t := p.Target
+	if t.ConnectionID != "" && !strings.HasPrefix(t.ConnectionID, "legacy:") {
+		o, err := resolveChannel(ctx, c, t.ProjectID, t.Platform, t.ConnectionID)
+		if err != nil {
+			return err
+		}
+		p.Account = fmt.Sprintf("%s · %s · %d/%d", o.Scope, o.Account, o.Revision, o.Assignment)
+		return nil
+	}
 	rows, err := c.QueryContext(ctx, `SELECT key,value FROM app_settings
         WHERE substr(key,1,length(?)+1)=? || '_' AND (key GLOB '*token*' OR key GLOB '*secret*' OR key GLOB '*account*'
         OR key GLOB '*address' OR key GLOB '*smtp*' OR key GLOB '*provider'
@@ -196,6 +205,11 @@ func publicationRevision(body string, p *models.AlertPublication, nonce string) 
 	// The recipient and subject are already resolved. Keep the name, routing
 	// defaults and database timestamps in the audit snapshot only.
 	target := p.Target
+	// The account hash already pins singleton credentials. Preserve hashes for
+	// approved pre-263 snapshots when the same target gains a legacy ID.
+	if target.ConnectionID == "legacy:"+target.Platform {
+		target.ConnectionID = ""
+	}
 	target.Name, target.Home, target.DefaultSubject = "", false, ""
 	target.CreatedAt, target.UpdatedAt = time.Time{}, time.Time{}
 	data, _ := json.Marshal([]any{nonce, body, p.Subject, p.AutomationID, p.VersionID, p.InboxID, p.NodeID, target, p.Account})
