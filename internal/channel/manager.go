@@ -376,6 +376,18 @@ func (m *Manager) Send(ctx context.Context, a Action, authorize Policy) Result {
 	if scope != o.Scope || id != o.Account || ctx.Err() != nil || attempt.Err() != nil {
 		return fail
 	}
+	// Verify before final authorization so a slow lookup cannot outlive a grant.
+	// In replies and acknowledgements Thread is the original message reference.
+	if o.Provider == "discord" && a.Operation == "send" && a.Thread != "" {
+		resolver, ok := r.(DiscordThreadResolver)
+		if !ok || a.Kind != "channel" || a.Target == "" {
+			return Result{Blocked: true}
+		}
+		parent, err := resolver.DiscordThreadParent(ctx, a.Thread)
+		if err != nil || parent != a.Target {
+			return Result{Blocked: true}
+		}
+	}
 	if authorize == nil || authorize(ctx, a) != nil {
 		return Result{}
 	}

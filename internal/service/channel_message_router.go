@@ -674,7 +674,7 @@ func fromStoredTarget(target models.ChannelTarget) resolvedMessageTarget {
 
 var slackNativeTargetPattern = regexp.MustCompile(`^[CGD][A-Z0-9]+$`)
 var slackUserTargetPattern = regexp.MustCompile(`^U[A-Z0-9]+$`)
-var discordUserTargetPattern = regexp.MustCompile(`^[0-9]+$`)
+var discordSnowflakePattern = regexp.MustCompile(`^[0-9]+$`)
 
 func isNativeTarget(platform, ref string) bool {
 	ref = strings.TrimSpace(ref)
@@ -701,7 +701,7 @@ func isOutboundDirectUserTarget(platform, ref string) bool {
 	case "slack":
 		return slackUserTargetPattern.MatchString(ref)
 	case "discord":
-		return discordUserTargetPattern.MatchString(ref)
+		return discordSnowflakePattern.MatchString(ref)
 	default:
 		return false
 	}
@@ -769,7 +769,7 @@ func validateOutboundUserDMTarget(platform, targetID string) error {
 			return fmt.Errorf("Invalid Slack user ID %q; expected format U...", strings.TrimSpace(targetID))
 		}
 	case "discord":
-		if !discordUserTargetPattern.MatchString(strings.TrimSpace(targetID)) {
+		if !discordSnowflakePattern.MatchString(strings.TrimSpace(targetID)) {
 			return fmt.Errorf("Invalid Discord user ID %q; expected a numeric snowflake", strings.TrimSpace(targetID))
 		}
 	default:
