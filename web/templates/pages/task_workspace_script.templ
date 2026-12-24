@@ -124,6 +124,8 @@ templ TaskWorkspaceScript() {
 			var wasDiff = !changes.classList.contains('hidden');
 			var messages = root.querySelector(':is(#task-thread-messages,[data-thread-role="task-thread-messages"])');
 			if (diff && !wasDiff) {
+				// Opening Changes from the thread starts a new return path.
+				if (push !== false) root.querySelector('[data-swarm-diff-return]')?.removeAttribute('data-swarm-diff-return');
 				if (messages && window.compensateChatEarlierLayout) window.compensateChatEarlierLayout(messages);
 				var tracker = messages && window.resolveScrollTracker ? window.resolveScrollTracker('scrollTracker_task-thread-messages', messages) : null;
 				scrollState = messages ? {

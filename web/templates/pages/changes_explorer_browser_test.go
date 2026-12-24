@@ -83,6 +83,13 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		switch r.URL.Path {
 		case "/tasks":
 			content := templ.Raw(`<a id="open-explorer-task" href="/tasks/explorer-task" hx-get="/tasks/explorer-task" hx-target="#main-content" hx-push-url="true">Task</a>`)
+			content = templ.Join(content, components.SwarmDetails(models.Task{SwarmChildren: []models.Task{*task}}))
+			if r.Header.Get("HX-Request") == "true" {
+				if err := content.Render(r.Context(), w); err != nil {
+					t.Error(err)
+				}
+				return
+			}
 			if err := layout.Base("Tasks", []models.Project{project}, project.ID).Render(templ.WithChildren(r.Context(), content), w); err != nil {
 				t.Error(err)
 			}
@@ -165,6 +172,15 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		}
 	}))
 	defer server.Close()
+	if !saved {
+		runComposerFocusCDP(t, chrome, server.URL+"/tasks?project_id="+project.ID, "swarm-diff-return", func(b *composerFocusCDP) {
+			b.click(`details.group summary`)
+			b.click(`details.group a[href*="tab=changes"]`)
+			b.waitFor("swarm changes", `String(!!document.querySelector('#changes-explorer-host [data-explorer-path]'))`, "true")
+			b.click(`#changes-explorer-host .explorer-back`)
+			b.waitFor("return to project board", `String(location.pathname==='/tasks' && new URLSearchParams(location.search).get('project_id')==='explorer-project' && !!document.querySelector('#open-explorer-task'))`, "true")
+		})
+	}
 	runComposerFocusCDP(t, chrome, server.URL+"/tasks?project_id="+project.ID, "changes-explorer", func(b *composerFocusCDP) {
 		b.waitFor("board ready", `String(document.readyState==='complete' && !!window.htmx)`, "true")
 		b.evaluate(`document.getElementById('open-explorer-task').click();'task'`)
