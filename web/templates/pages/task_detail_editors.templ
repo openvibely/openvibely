@@ -162,7 +162,7 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
  }
  @components.InspectorDialog(components.TaskPaneDOMID(ctx, task.ID, "task-detail-text-editor"), "") {
    <form method="post">
-    <textarea aria-label="Value" class="textarea textarea-bordered w-full h-48" required></textarea>
+    <ov-editor aria-label="Value" class="textarea textarea-bordered w-full h-48"></ov-editor>
     <p data-editor-error role="alert" class="text-error text-sm"></p>
     <div class="modal-action"><button type="button" class="btn btn-ghost" data-goal-action="pause" hidden>Pause</button><button type="button" class="btn btn-ghost" data-goal-action="resume" hidden>Resume</button><button type="button" class="btn btn-outline btn-error" data-goal-action="clear" hidden>Clear goal</button><button type="button" class="btn btn-ghost" data-editor-cancel>Cancel</button><button type="submit" class="btn btn-primary">Save</button></div>
    </form>
@@ -251,7 +251,6 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
   });
   var pickerOpen = pickerUI.isOpen, hidePicker = pickerUI.close, returnToRow = pickerUI.returnFocus;
   var taskID = root.dataset.taskId, projectID = root.dataset.projectId;
-  window.ovTaskMentions?.sync(root.querySelector('textarea[name=prompt]'));
   var destination = root.querySelector('#new-task-project');
   on(root, 'composer-model-options-updated', function(event) {
    if (!taskID || event.target !== window.taskPaneElement(root, 'task-thread-form-agent-select')) return;
@@ -325,7 +324,6 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    var editInput = root.querySelector(':is(#task-detail-edit,[id^=task-detail-edit--]) [name="' + name + '"]');
    if (editInput) {
     editInput.value = value;
-    if (name === 'prompt') window.ovTaskMentions?.sync(editInput);
    }
    if (dropdown) return;
    var html = await response.text();
@@ -592,16 +590,15 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    }
    current = editor; field = editor.dataset.detailEditor;
    dialog.querySelector('[data-editor-title]').textContent = field === 'goal' ? 'Goal' : 'Prompt';
-   var input = dialog.querySelector('textarea');
+   var input = dialog.querySelector('ov-editor');
    // The goal editor shares this dialog but only prompts support task references.
    if (field === 'prompt') input.dataset.mentionProject = projectID;
    else if (input.hasAttribute('data-mention-project')) {
     input.value = '';
-    window.ovTaskMentions?.sync(input);
     delete input.dataset.mentionProject;
    }
    input.value = !taskID && field==='prompt' ? root.querySelector('#task-message-input').value : editor.dataset.value || '';
-   input.required = field !== 'goal';
+   input.toggleAttribute('required', field !== 'goal');
    input.dispatchEvent(new Event('input', {bubbles:true}));
    dialog.querySelectorAll('[data-goal-action]').forEach(function(button) {
     var status = editor.dataset.goalStatus;
@@ -609,8 +606,7 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    });
    dialog.querySelector('[data-editor-error]').textContent = '';
    dialog.showModal();
-   if (input.mentionEditor) window.ovTaskMentions.focus(input, input.value.length);
-   else input.focus();
+   input.focus();
   });
   on(picker, 'click', function(event) {
    var option = event.target.closest('button[data-value], button[data-custom-tag]'); if (!option || busy) return;
@@ -647,14 +643,14 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    event.preventDefault(); if (busy) return; busy = true;
    var button = dialog.querySelector('[type="submit"]'); button.disabled = true;
    try {
-    var value = dialog.querySelector('textarea').value;
+    var value = dialog.querySelector('ov-editor').value;
+    if (field === 'prompt' && !value.trim()) { dialog.querySelector('[data-editor-error]').textContent = 'Prompt cannot be empty'; return; }
     if (taskID) {
      if (await save(field, value, field === 'goal' && !value.trim() ? 'clear' : '') === false) return;
     }
     else {
      var draft=field==='prompt'?root.querySelector('#task-message-input'):root.querySelector('[data-draft-property="goal"]');
      draft.value=value; current.dataset.value=value;
-     if(field==='prompt') window.ovTaskMentions?.sync(draft);
      draft.dispatchEvent(new Event('input',{bubbles:true}));
      current.querySelector('[data-property-label]').textContent=value?'View / Edit':field==='prompt'?'Add prompt':'Add goal';
     }

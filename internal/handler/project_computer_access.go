@@ -21,7 +21,7 @@ func (h *Handler) computerStreamAccess(parent context.Context, project string) (
 		projectChanges = projectWatch.C()
 	}
 	if h.organizationSvc != nil {
-		userWatch = h.organizationSvc.Watch(principal.UserID)
+		userWatch = h.organizationSvc.WatchMembership(principal.UserID, principal.OrgID)
 		userChanges = userWatch.C()
 	}
 	cleanup := func() { projectWatch.Close(); userWatch.Close() }

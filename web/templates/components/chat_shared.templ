@@ -506,8 +506,8 @@ templ ChatBubbleStreaming(role, execID, messagesContainerID, pausePollingTargetI
 							stopThreadPolling();
 							var form = streamElement('task-thread-form');
 							if (form) {
-								var textarea = streamElement('task-message-input');
-								if (textarea && window.refreshChatComposerShortcutHint) window.refreshChatComposerShortcutHint(textarea);
+								var composerEditor = streamElement('task-message-input');
+								if (composerEditor && window.refreshChatComposerShortcutHint) window.refreshChatComposerShortcutHint(composerEditor);
 								refreshThreadComposerAction();
 							}
 							var messages = streamElement(messagesId);
@@ -1033,8 +1033,8 @@ templ ChatStreamingResumeInitScript() {
 							stopThreadPolling();
 							var form = streamElement('task-thread-form');
 							if (form) {
-								var textarea = streamElement('task-message-input');
-								if (textarea && window.refreshChatComposerShortcutHint) window.refreshChatComposerShortcutHint(textarea);
+								var composerEditor = streamElement('task-message-input');
+								if (composerEditor && window.refreshChatComposerShortcutHint) window.refreshChatComposerShortcutHint(composerEditor);
 								refreshThreadComposerAction();
 							}
 							var messages = streamElement(messagesId);
@@ -1708,13 +1708,16 @@ templ chatScript(name string) {
 templ ChatInputForm(config ChatInputFormConfig) {
 	@templateui.MenuStyles()
 	@templ.Raw("<style>" + conversationModelPickerCSS + "</style>")
+	if templateui.ChatScriptMode(ctx) == 0 {
+		@chatScript("task-mentions.js")
+	}
 	@chatScript("chat-model-picker.js")
 	<style>
         /* Match the composer split action's label gap and chevron right inset. */
         .chat-input-container :is(.chat-model-select, .chat-mode-select, .chat-project-select, [data-composer-server]) { column-gap:10px; padding-right:4px; }
-        .chat-input-container > div > textarea[name="message"] { display:block; min-height:4.265625rem; max-height:min(11.375rem, 35vh); overflow-y:hidden; }
-        .chat-input-container textarea[name="message"]::placeholder { -webkit-user-select:none; user-select:none; }
-        .chat-input-container textarea[name="message"]:placeholder-shown::selection { background-color:transparent; }
+        .chat-input-container > div > ov-editor { display:block; white-space:break-spaces; overflow-wrap:anywhere; min-height:4.265625rem; max-height:min(11.375rem, 35vh); overflow-y:auto; }
+        ov-editor:empty::selection { background-color:transparent; }
+        ov-editor:empty::before { content:attr(placeholder); opacity:.4; pointer-events:none; -webkit-user-select:none; user-select:none; }
 		.ov-paste-card { position:relative; display:flex; align-items:center; gap:10px; padding:8px 32px 8px 8px; width:260px; cursor:pointer; max-width:100%; border:1px solid oklch(var(--bc)/.14); border-radius:10px; }
 		.ov-paste-icon { display:flex; align-items:center; justify-content:center; flex-shrink:0; width:36px; height:40px; border-radius:8px; background:oklch(var(--bc)/.04); color:oklch(var(--bc)/.55); }
 		.ov-paste-copy { min-width:0; flex:1; }
@@ -1795,21 +1798,24 @@ templ ChatInputForm(config ChatInputFormConfig) {
 			@ChatComposerQueuedInputRowsForTask(config.PendingInputs, config.QueuedSteerEndpointFor, config.TaskID)
 			<!-- Keep the client-owned paste preview through polling morphs. -->
 			<div id={ config.FormID + "-pasted-text" } data-pasted-text-cards class="flex flex-wrap gap-2 mb-2" hidden></div>
-			<!-- Textarea -->
+			<!-- Message editor -->
 			<div>
-				<textarea
+				<ov-editor
 					id={ config.InputID }
+                    contenteditable="true"
+                    role="textbox"
+                    aria-multiline="true"
 					name="message"
                     if config.ProjectID != "" || config.ProjectInputID != "" {
                         data-mention-project={ config.ProjectID }
                     }
-					class="w-full resize-none bg-transparent text-sm leading-relaxed focus:outline-none placeholder:opacity-40 p-0 text-left"
+					class="ov-mention-editor w-full bg-transparent text-sm leading-relaxed focus:outline-none p-0 text-left"
 					placeholder="Enter sends or queues"
 					aria-label="Message"
-					rows="3"
-					enterkeyhint="send"
 					required
-				></textarea>
+					aria-required="true"
+					enterkeyhint="send"
+				></ov-editor>
 			</div>
 			<!-- Bottom controls row -->
 			<div class="flex items-center justify-between gap-2 pt-2 min-w-0 max-w-full overflow-hidden">
@@ -1913,6 +1919,9 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					}
 				</div>
 				<div id={ config.FormID + "-action-cluster" } class="flex items-center gap-2 flex-shrink-0">
+                    if threadProjectID(ctx) == "" && (config.TaskID != "" || config.ProjectInputID == "new-task-project") {
+                        <button type="button" data-mention-trigger class="btn btn-ghost btn-sm rounded-full min-h-0 h-8 w-8 p-0 text-lg opacity-75 hover:opacity-100" aria-label="Mention a person or link a task" title="Mention a person or link a task">{ "@" }</button>
+                    }
 					<!-- Attachment button -->
 					<label for={ chatFileInputID(config.FormID) } class="btn btn-ghost btn-sm rounded-full min-h-0 h-8 w-8 p-0 flex-shrink-0 opacity-50 hover:opacity-100 hover:bg-base-300" data-tooltip-disabled aria-label="Attach files">
 						<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -2310,7 +2319,9 @@ func composerProjectChoiceLabel(ctx context.Context, config ChatInputFormConfig,
 templ taskMentionText(text string) {
     {{ parts, _ := taskmention.Parse(text) }}
     for _, part := range parts {
-        if part.ID == "" {
+        if part.UserID != "" {
+            <span data-user-mention={ part.UserID }>{ part.Text }</span>
+        } else if part.ID == "" {
             { part.Text }
         } else {
             <button type="button" data-task-mention={ part.ID } if part.Project != "" { data-origin-project={ part.Project } }>{ part.Text }</button>

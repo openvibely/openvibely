@@ -94,7 +94,7 @@ func testSharedTabOffline(t *testing.T, page string) {
  }
  try {
  await wait(()=>text().includes('Remote shared task') && text().includes('Local shared task') && text().includes('Second remote task'));
- const draft=document.querySelector('textarea[name="message"]');
+ const draft=document.querySelector('[name="message"]');
  draft.value='keep this draft';
  if (!detail) {
    history.replaceState({},'', '/tasks/new?project_id=` + remoteID + `');
@@ -126,7 +126,7 @@ func testSharedTabOffline(t *testing.T, page string) {
    if(!refreshedDoc.querySelector('#task-thread-form')) throw Error('refresh lost local workspace');
    const refreshedSidebar=await fetch('/tasks/sidebar'+location.search,{headers:{'HX-Request':'true'}}).then(r=>r.text());
    if(!refreshedSidebar.includes('Local shared task')) throw Error('refreshed sidebar lost local task');
-   if(document.querySelector('textarea[name="message"]') !== draft || draft.value !== 'keep this draft') throw Error('draft replaced');
+   if(document.querySelector('[name="message"]') !== draft || draft.value !== 'keep this draft') throw Error('draft replaced');
    if(!document.getElementById('no-reload-marker')) throw Error('page reloaded');
  }
  await fetch('/box?offline=0',{method:'POST'});
@@ -136,7 +136,7 @@ func testSharedTabOffline(t *testing.T, page string) {
  if(viewingRemote){
    await wait(()=>document.getElementById('task-detail-content')?.dataset.taskId === detail.dataset.taskId && window._taskSSE?.command.task_id === detail.dataset.taskId,30000);
  } else {
-   if(document.querySelector('textarea[name="message"]') !== draft || draft.value !== 'keep this draft') throw Error('draft replaced on reconnect');
+   if(document.querySelector('[name="message"]') !== draft || draft.value !== 'keep this draft') throw Error('draft replaced on reconnect');
    if(detail) checkOpenTask();
    else if(!document.getElementById('no-reload-marker')) throw Error('page reloaded');
  }

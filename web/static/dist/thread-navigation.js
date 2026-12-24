@@ -445,7 +445,7 @@
                     get byteLength() { return caughtUp() ? live.offset : seedOffset; }});
             } else {
                 // Keep the rendered buttons and any enclosing quote markup in the cached shell.
-                if (kind === 'text' && node.querySelector('[data-task-mention]')) return;
+                if (kind === 'text' && node.querySelector('[data-task-mention],[data-user-mention]')) return;
                 const source = {kind, text: kind === 'output' ? node.getAttribute('data-raw-content') : node.textContent};
                 if (kind === 'output' && node.hasAttribute('data-initial-byte-length')) {
                     const offset = Number(node.getAttribute('data-initial-byte-length'));
@@ -592,7 +592,7 @@
                 swap._ovThreadRefresh = true;
                 htmx.trigger(main, 'htmx:afterSwap', swap);
                 const input = main.querySelector('#task-thread-form [name=message]');
-                (input?.mentionEditor || input)?.focus({preventScroll:true});
+                input?.focus({preventScroll:true});
             } else {
                 htmx.swap(main, entry.html, {swapStyle:'innerHTML', settleDelay:0}, {eventInfo:swap});
             }
@@ -706,7 +706,7 @@
             });
             composers.push({
                 form: live,
-                focusedEditor: live.querySelector('[name=message]:focus, .ov-mention-editor:focus'),
+                focusedEditor: live.querySelector('ov-editor[name=message]:focus'),
                 regions: ['pending-thread-inputs', id + '-primary-action'].map(regionID => ({
                     id: regionID, html: form.querySelector('#' + regionID)?.outerHTML
                 })),

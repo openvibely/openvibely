@@ -61,6 +61,9 @@ templ TaskWorkspaceScript() {
 		function historyView(tab) {
 			var url = displayedURL();
 			url.searchParams.set('tab', tab);
+			if (url.searchParams.get('from') === 'swarm-diff' && !root.querySelector('[data-swarm-diff-return]')) {
+				url.searchParams.delete('from');
+			}
             var paneHistory = new CustomEvent('task-pane-history', {bubbles:true, cancelable:true, detail:{root:root, tab:tab}});
             root.dispatchEvent(paneHistory);
 			if (!paneHistory.defaultPrevented && !(window.updateCachedThreadNavigationURL && window.updateCachedThreadNavigationURL(url.href)) && url.href !== window.location.href) window.workspaceNavigation.commit(url.href);
@@ -124,6 +127,8 @@ templ TaskWorkspaceScript() {
 			var wasDiff = !changes.classList.contains('hidden');
 			var messages = root.querySelector(':is(#task-thread-messages,[data-thread-role="task-thread-messages"])');
 			if (diff && !wasDiff) {
+				// Opening Changes from the thread starts a new return path.
+				if (push !== false) root.querySelector('[data-swarm-diff-return]')?.removeAttribute('data-swarm-diff-return');
 				if (messages && window.compensateChatEarlierLayout) window.compensateChatEarlierLayout(messages);
 				var tracker = messages && window.resolveScrollTracker ? window.resolveScrollTracker('scrollTracker_task-thread-messages', messages) : null;
 				scrollState = messages ? {
@@ -795,6 +800,7 @@ templ TaskWorkspaceScript() {
                     (!url.searchParams.has('project_id') || url.searchParams.get('project_id') === root.dataset.projectId);
             },
             show: function(url) {
+                root.updateTaskBreadcrumb?.(url.searchParams);
                 const tab = applyURL(url);
                 // Back and Forward apply the view without pushing another history entry.
                 window.openVibelyTaskTabs?.rememberSidebarView?.(root, tab);

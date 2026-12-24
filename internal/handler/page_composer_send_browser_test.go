@@ -38,7 +38,7 @@ func testPageComposerSingleSendBrowser(t *testing.T, liveFirst bool) {
  if(document.readyState==='loading')await new Promise(r=>document.addEventListener('DOMContentLoaded',r,{once:true}));
  document.querySelector('[data-page-chat-toggle]').click();
  const form=document.getElementById('task-thread-form');
- const input=form.querySelector('textarea');
+ const input=form.querySelector('ov-editor');
  input.value='analyze the data for me';input.dispatchEvent(new Event('input',{bubbles:true}));
  form.addEventListener('htmx:beforeRequest',async event=>{
   if(event.detail.elt!==form)return;

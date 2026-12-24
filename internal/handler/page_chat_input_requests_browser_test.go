@@ -73,7 +73,7 @@ func testPageSideChatQuestion(t *testing.T, analyze bool) {
             toggle.click();
             if (ANALYZE_TEST) {
                 // The empty page conversation must use the owning project's task picker.
-                const input = composer.querySelector('textarea[name=message]');
+                const input = composer.querySelector('[name=message]');
                 input.focus();
                 document.execCommand('insertText', false, '@');
                 const row = await waitFor(() => document.querySelector('#task-mention-dialog[open] [data-selector-active]'), 'page mention picker missing');
