@@ -2014,6 +2014,8 @@ func TestSlackService_SendToTaskUsesSharedRunnerAndQueuesActiveTask(t *testing.T
 
 	task := &models.Task{Title: "Slack task", Prompt: "work", Category: models.CategoryCompleted, Status: models.StatusCompleted, ProjectID: project.ID, AgentID: &agent.ID}
 	require.NoError(t, taskRepo.Create(ctx, task))
+	var notifications []models.ThreadInput
+	taskSvc.SetTaskInputQueuedHook(func(input models.ThreadInput) { notifications = append(notifications, input) })
 	var runnerReq ChannelTaskRunRequest
 	runnerCalled := false
 	svc.SetChannelTaskRunner(func(_ context.Context, req ChannelTaskRunRequest) {
@@ -2046,6 +2048,9 @@ func TestSlackService_SendToTaskUsesSharedRunnerAndQueuesActiveTask(t *testing.T
 	require.Len(t, inputs, 1)
 	require.Equal(t, "do more", inputs[0].Content)
 	require.Equal(t, active.ID, inputs[0].RunExecutionID)
+	require.Len(t, notifications, 1)
+	require.Equal(t, inputs[0].ID, notifications[0].ID)
+	require.Equal(t, active.ID, notifications[0].RunExecutionID)
 	require.Equal(t, models.TaskOriginSlack, inputs[0].Source)
 	require.Equal(t, "C1", inputs[0].SlackChannelID)
 	require.Equal(t, "1710000000.100000", inputs[0].SlackThreadTS)
@@ -2311,6 +2316,7 @@ func TestSlackService_SendOutboundMessage_MissingTokenReturnsCleanError(t *testi
 	res := svc.SendOutboundMessage(context.Background(), "C123", "", "hello")
 	require.False(t, res.OK)
 	require.Contains(t, res.Error, "slack bot token is not configured")
+	require.True(t, res.SafeToRetry)
 }
 
 func TestSlackService_ConnectURLIncludesFilesReadScope(t *testing.T) {
@@ -4062,4 +4068,47 @@ func TestSlackOAuthRevocationDuringExchangePreservesCredentials(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, want, got, key)
 	}
+}
+
+func TestSlackService_ChatAdmissionDuringAttachmentDownload(t *testing.T) {
+	svc, env, tasks, execs, inputs, _, projectID := newSlackSocketIngressTestService(t)
+	ctx := t.Context()
+	dir := t.TempDir()
+	svc.SetUploadsDir(dir)
+	acks := 0
+	svc.ackSocketRequestFn = func(*socketmode.Client, socketmode.Request) { acks++ }
+	turn := &models.Execution{Status: models.ExecRunning, PromptSent: "web"}
+	svc.downloadSlackAttachmentsFn = func(context.Context, []slackIncomingFile) (string, []models.Attachment, []models.ChatAttachment, error) {
+		agent, err := env.LLMConfigs.GetDefault(ctx)
+		require.NoError(t, err)
+		task := &models.Task{ProjectID: projectID, Title: "Web", Category: models.CategoryChat, Status: models.StatusRunning, Prompt: "web"}
+		require.NoError(t, tasks.Create(ctx, task))
+		turn.TaskID, turn.AgentConfigID = task.ID, agent.ID
+		require.NoError(t, execs.Create(ctx, turn))
+		path := filepath.Join(t.TempDir(), "note.txt")
+		require.NoError(t, os.WriteFile(path, []byte("note"), 0600))
+		return "", nil, []models.ChatAttachment{{FileName: "note.txt", FilePath: path, MediaType: "text/plain", FileSize: 4}}, nil
+	}
+	event := slackSocketMessageEvent("E-admission", "1710000000.400000")
+	data := event.Data.(slackevents.EventsAPIEvent)
+	message := data.InnerEvent.Data.(slackevents.MessageEvent)
+	message.Message = &slack.Msg{Files: []slack.File{{ID: "F1", Name: "note.txt", Mimetype: "text/plain", URLPrivateDownload: "https://files.slack.com/note.txt"}}}
+	data.InnerEvent.Data = message
+	event.Data = data
+	svc.handleSocketEvent(ctx, nil, event)
+	svc.handleSocketEvent(ctx, nil, event)
+	require.Equal(t, 2, acks)
+	pending, err := inputs.ListPendingForChat(ctx, projectID)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	require.Equal(t, turn.ID, pending[0].RunExecutionID)
+	files, err := filepath.Glob(filepath.Join(dir, "chat", "pending", pending[0].AttachmentSessionID, "*_note.txt"))
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	content, err := os.ReadFile(files[0])
+	require.NoError(t, err)
+	require.Equal(t, "note", string(content))
+	all, err := tasks.ListByProject(ctx, projectID, "")
+	require.NoError(t, err)
+	require.Len(t, all, 1)
 }

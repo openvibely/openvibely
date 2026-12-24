@@ -515,9 +515,9 @@ func TestCardSearch_ChannelsMutationsRefreshContainerWithoutFullPageReload(t *te
 		`hx-target="this"`,
 		`hx-swap="outerHTML"`,
 		`window.refreshCardSearches = initAllCardSearches`,
-		`var webhookAvailableAgents = [];`,
-		`var selectedWebhookAgentIDs = [];`,
-		`var activeWebhookSection = 'config';`,
+		`window.openWebhookCreateModal=`,
+		`window.openWebhookEditModal=`,
+		`window.closeWebhookModal=`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("expected Channels searchable refresh contract to contain %q", want)

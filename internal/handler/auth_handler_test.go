@@ -14,6 +14,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/auth"
+	"github.com/openvibely/openvibely/internal/themes"
 )
 
 func authTestHandler(t *testing.T) (*Handler, *echo.Echo) {
@@ -59,7 +60,7 @@ func TestAuthLoginPage_Render(t *testing.T) {
 func TestAuthLogin_NativeTransition(t *testing.T) {
 	h, e := authTestHandler(t)
 	h.SetDesktopMode(true)
-	for _, theme := range []string{"openvibely-dark", "openvibely-light"} {
+	for _, theme := range []string{themes.DefaultDarkThemeID, "openvibely-dark", "openvibely-light"} {
 		if err := h.settingsRepo.Set(t.Context(), uiPreferenceThemeKey, theme); err != nil {
 			t.Fatal(err)
 		}
@@ -73,6 +74,9 @@ func TestAuthLogin_NativeTransition(t *testing.T) {
 		}
 		if strings.Contains(html, `id="desktop-login-transition"`) != (runtime.GOOS == "darwin") {
 			t.Fatalf("%s: incorrect transition platform scope", theme)
+		}
+		if !strings.Contains(html, "background-color: inherit;") {
+			t.Fatalf("%s: native title bar must inherit the login page background", theme)
 		}
 		if strings.Contains(html, "SetBackgroundColour") {
 			t.Fatal("login must not paint the native window")
@@ -124,20 +128,38 @@ func TestAuthLogin_SuccessSetsCookieAndRedirects(t *testing.T) {
 
 func TestAuthLogin_UsesSavedThemePreference(t *testing.T) {
 	h, e := authTestHandler(t)
-	req := httptest.NewRequest(http.MethodGet, "/login", nil)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `data-theme="dark"`) || strings.Contains(rec.Body.String(), `ov-avatar`) {
-		t.Fatalf("expected default dark login theme without avatar, got status %d", rec.Code)
+	check := func(saved, want string) {
+		t.Helper()
+		if err := h.settingsRepo.Set(t.Context(), uiPreferenceThemeKey, saved); err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/login", nil))
+		html := rec.Body.String()
+		if rec.Code != http.StatusOK || !strings.Contains(html, `data-color-theme="`+want+`"`) || strings.Contains(html, `ov-avatar`) {
+			t.Fatalf("saved %q: expected login theme %q, status %d", saved, want, rec.Code)
+		}
+		for _, theme := range themes.Catalog() {
+			if theme.ID != want {
+				continue
+			}
+			for _, fragment := range []string{`data-theme="` + theme.Mode + `"`, "--login-page:" + theme.SurfaceCSS["--ov-surface-default-page"], "--login-card:" + theme.SurfaceCSS["--ov-surface-default-card"], "--ov-input-bg:" + theme.CSS["--ov-input-bg"], "--ov-button-bg:" + theme.CSS["--ov-button-bg"], "--ov-focus:" + theme.CSS["--ov-focus"]} {
+				if !strings.Contains(html, fragment) {
+					t.Errorf("%s: missing %s", want, fragment)
+				}
+			}
+		}
 	}
-
-	if err := h.settingsRepo.Set(t.Context(), uiPreferenceThemeKey, "openvibely-light"); err != nil {
-		t.Fatalf("set theme pref: %v", err)
-	}
-	rec = httptest.NewRecorder()
-	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/login", nil))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `data-theme="light"`) || strings.Contains(rec.Body.String(), `ov-avatar`) {
-		t.Fatalf("expected light login theme without avatar, got status %d", rec.Code)
+	check("", themes.DefaultDarkThemeID)
+	check("missing-theme", themes.DefaultDarkThemeID)
+	check("dark", themes.OpenVibelyDarkThemeID)
+	check("light", themes.OpenVibelyLightThemeID)
+	for _, theme := range themes.Catalog() {
+		want := theme.ID
+		if want == "openvibely-layered" {
+			want = themes.OpenVibelyDarkThemeID
+		}
+		check(theme.ID, want)
 	}
 }
 
@@ -384,6 +406,57 @@ func TestAuthMiddleware_AllowsAuthenticatedPassThrough(t *testing.T) {
 
 	if rec.Code == http.StatusFound || rec.Code == http.StatusUnauthorized {
 		t.Fatalf("expected authenticated request to pass through, got %d", rec.Code)
+	}
+}
+
+func TestAuthLogin_ColonUsernameSessionAuthenticatesProtectedRequest(t *testing.T) {
+	h, e := authTestHandler(t)
+	h.SetAuthConfig(auth.Config{
+		Enabled:       true,
+		Username:      "ops:prod",
+		Password:      "secret",
+		SessionSecret: "test-signing-secret",
+		SessionTTL:    time.Hour,
+	})
+
+	form := url.Values{}
+	form.Set("username", "ops:prod")
+	form.Set("password", "secret")
+	form.Set("next", "")
+	loginReq := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(form.Encode()))
+	loginReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	loginRec := httptest.NewRecorder()
+	e.ServeHTTP(loginRec, loginReq)
+	if loginRec.Code != http.StatusFound {
+		t.Fatalf("expected login redirect 302, got %d", loginRec.Code)
+	}
+	var sessionCookie *http.Cookie
+	for _, c := range loginRec.Result().Cookies() {
+		if c.Name == auth.DefaultCookieName {
+			sessionCookie = c
+		}
+	}
+	if sessionCookie == nil {
+		t.Fatal("expected session cookie after login")
+	}
+
+	meReq := httptest.NewRequest(http.MethodGet, "/auth/me", nil)
+	meReq.AddCookie(sessionCookie)
+	meRec := httptest.NewRecorder()
+	e.ServeHTTP(meRec, meReq)
+	if meRec.Code != http.StatusOK {
+		t.Fatalf("expected authenticated /auth/me 200, got %d body=%s", meRec.Code, meRec.Body.String())
+	}
+	if !strings.Contains(meRec.Body.String(), `"authenticated":true`) || !strings.Contains(meRec.Body.String(), `"username":"ops:prod"`) {
+		t.Fatalf("expected authenticated ops:prod session, got %s", meRec.Body.String())
+	}
+
+	protectedReq := httptest.NewRequest(http.MethodGet, "/tasks", nil)
+	protectedReq.AddCookie(sessionCookie)
+	protectedRec := httptest.NewRecorder()
+	e.ServeHTTP(protectedRec, protectedReq)
+	if protectedRec.Code == http.StatusFound || protectedRec.Code == http.StatusUnauthorized {
+		t.Fatalf("expected colon-username session to reach protected route, got %d", protectedRec.Code)
 	}
 }
 

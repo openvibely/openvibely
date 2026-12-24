@@ -4181,7 +4181,7 @@ func TestHandler_Chat_PlanCompletionPrompt_StreamingFlagOnSend(t *testing.T) {
 
 	// In the beforeRequest handler for chat-form, streaming flag must be set
 	// before hiding the prompt
-	beforeReqIdx := strings.Index(body, "triggerEl.id === 'chat-form'")
+	beforeReqIdx := strings.Index(body, "triggerEl?.id === 'chat-form'")
 	require.NotEqual(t, -1, beforeReqIdx, "beforeRequest chat-form check must exist")
 
 	streamFlagIdx := strings.Index(body[beforeReqIdx:], "_chatStreamInProgress = true")
@@ -4189,6 +4189,7 @@ func TestHandler_Chat_PlanCompletionPrompt_StreamingFlagOnSend(t *testing.T) {
 
 	hideIdx := strings.Index(body[beforeReqIdx:], "hidePlanCompletionPrompt")
 	require.NotEqual(t, -1, hideIdx, "prompt must be hidden on send")
+	require.Less(t, streamFlagIdx, hideIdx)
 }
 
 func TestHandler_Chat_PlanCompletionPrompt_LatestResponseOnly(t *testing.T) {
@@ -4903,7 +4904,7 @@ func TestHandler_Chat_RenderChatMarkdown_EscapesRawHTMLLikeTags(t *testing.T) {
 	assert.Contains(t, body, "window.renderChatMarkdownFallback = function(text)")
 	assert.Contains(t, body, `data-chat-markdown-fallback="true"`)
 	assert.Contains(t, body, "return window.renderChatMarkdownFallback(text);")
-	assert.Contains(t, body, "(inToolOutput || inMarkdownFallback) && window.isInsideCode")
+	assert.Contains(t, body, "(inToolOutput || inMarkdownFallback) && window.isInsideCodeRanges")
 	assert.Contains(t, body, "return window.sanitizeChatHTML(window.marked.parse(escapedText));")
 	assert.NotContains(t, body, "OVMDHTML")
 }
@@ -5465,4 +5466,70 @@ func TestHandler_ClearChatDesktopRestoresDestinationAwareDraft(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestTaskThreadQueuedSteerAfterWorkerCapacityWait(t *testing.T) {
+	h, e, configs := setupTestHandler(t)
+	ctx := t.Context()
+	h.workerSvc.Resize(1)
+	project := createProject(t, h, "Worker wait")
+	h.workerSvc.SetProjectRepo(h.projectRepo)
+	agent := createAgent(t, configs, func(a *models.LLMConfig) { a.Provider = models.ProviderTest })
+	h.workerSvc.SetLLMConfigRepo(h.llmConfigRepo)
+	task := &models.Task{ProjectID: project.ID, Title: "Waiting follow-up", Status: models.StatusCompleted, Category: models.CategoryCompleted, AgentID: &agent.ID}
+	require.NoError(t, h.taskRepo.Create(ctx, task))
+	h.broadcaster = events.NewBroadcaster()
+	sub, err := h.broadcaster.Subscribe()
+	require.NoError(t, err)
+	defer h.broadcaster.Unsubscribe(sub)
+	running := make(chan string, 1)
+	finish := make(chan struct{})
+	defer close(finish)
+	h.llmSvc.SetLLMCaller(llmCallerFunc(func(ctx context.Context, _ string, _ []models.Attachment, _ models.LLMConfig, id string, _ string) (string, string, int, error) {
+		select {
+		case running <- id:
+		default:
+		}
+		select {
+		case <-finish:
+		case <-ctx.Done():
+		}
+		return "done", "", 1, nil
+	}))
+	require.True(t, h.workerSvc.TryAcquireProjectSlot(project.ID))
+	release := sync.OnceFunc(func() { h.workerSvc.ReleaseProjectSlot(project.ID) })
+	defer release()
+	endpoint := "/tasks/" + task.ID + "/thread"
+	assertCode(t, postForm(e, endpoint, url.Values{"message": {"first"}}), http.StatusOK)
+	assertCode(t, postForm(e, endpoint, url.Values{"message": {"next"}}), http.StatusOK)
+	rows, err := h.threadInputRepo.ListPendingForTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Empty(t, rows[0].RunExecutionID)
+	release()
+	var execID string
+	select {
+	case execID = <-running:
+	case <-time.After(5 * time.Second):
+		t.Fatal("follow-up did not start")
+	}
+	stored, err := h.threadInputRepo.GetByID(ctx, rows[0].ID)
+	require.NoError(t, err)
+	require.Equal(t, execID, stored.RunExecutionID)
+	for {
+		select {
+		case ev := <-sub:
+			if ev.Type != events.TaskThreadExecutionRunning {
+				continue
+			}
+			require.Equal(t, task.ID, ev.TaskID)
+			require.Equal(t, execID, ev.ExecID)
+		case <-time.After(time.Second):
+			t.Fatal("missing running event")
+		}
+		break
+	}
+	rec := postForm(e, endpoint+"/queued/"+stored.ID+"/steer?expected_turn_id="+execID, nil)
+	assertCode(t, rec, http.StatusOK)
+	require.Contains(t, rec.Body.String(), `data-input-mode="steering"`)
 }

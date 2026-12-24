@@ -68,6 +68,83 @@ func ComposerChangesAction(task *models.Task, taskPR *models.TaskPullRequest, lo
 	})
 }
 
+func changesPickerButton(id, label string) templ.Component {
+	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
+		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
+		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
+			return templ_7745c5c3_CtxErr
+		}
+		templ_7745c5c3_Buffer, templ_7745c5c3_IsBuffer := templruntime.GetBuffer(templ_7745c5c3_W)
+		if !templ_7745c5c3_IsBuffer {
+			defer func() {
+				templ_7745c5c3_BufErr := templruntime.ReleaseBuffer(templ_7745c5c3_Buffer)
+				if templ_7745c5c3_Err == nil {
+					templ_7745c5c3_Err = templ_7745c5c3_BufErr
+				}
+			}()
+		}
+		ctx = templ.InitializeContext(ctx)
+		ctx = templ.ClearChildren(ctx)
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<label for=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var4 string
+		templ_7745c5c3_Var4, templ_7745c5c3_Err = templruntime.NewAttributeExpression(id).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 21, Col: 16}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var4)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "\">")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var5 string
+		templ_7745c5c3_Var5, templ_7745c5c3_Err = templ.JoinStringErrs(label)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 21, Col: 26}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var5))
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "</label> <button type=\"button\" id=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var6 string
+		templ_7745c5c3_Var6, templ_7745c5c3_Err = templruntime.NewAttributeExpression(id).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 22, Col: 30}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var6)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "\" class=\"select select-bordered select-sm w-full\" data-changes-picker=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var7 string
+		templ_7745c5c3_Var7, templ_7745c5c3_Err = templruntime.NewAttributeExpression(label).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 22, Col: 108}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var7)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 5, "\" aria-expanded=\"false\" disabled><span class=\"block truncate\"></span></button>")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		return nil
+	})
+}
+
 func changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, localUnavailable, composer bool) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
@@ -93,98 +170,98 @@ func changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, l
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<div data-changes-split data-composer-action=\"")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		var templ_7745c5c3_Var4 string
-		templ_7745c5c3_Var4, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(composer)).Resolve(ctx)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 23, Col: 68}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var4)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "\" data-task-id=\"")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		var templ_7745c5c3_Var5 string
-		templ_7745c5c3_Var5, templ_7745c5c3_Err = templruntime.NewAttributeExpression(task.ID).Resolve(ctx)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 23, Col: 93}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var5)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "\" data-project-id=\"")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		var templ_7745c5c3_Var6 string
-		templ_7745c5c3_Var6, templ_7745c5c3_Err = templruntime.NewAttributeExpression(task.ProjectID).Resolve(ctx)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 23, Col: 128}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var6)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "\" data-local-available=\"")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		var templ_7745c5c3_Var7 string
-		templ_7745c5c3_Var7, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(!localUnavailable && task.MergeStatus != models.MergeStatusMerged)).Resolve(ctx)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 23, Col: 231}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var7)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 5, "\" data-task-merged=\"")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		var templ_7745c5c3_Var8 string
-		templ_7745c5c3_Var8, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(task.MergeStatus == models.MergeStatusMerged)).Resolve(ctx)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 23, Col: 309}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var8)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "\" data-linked-pr=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "<div data-changes-split data-composer-action=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var9 string
-		templ_7745c5c3_Var9, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(taskPR != nil)).Resolve(ctx)
+		templ_7745c5c3_Var9, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(composer)).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 23, Col: 354}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 30, Col: 68}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var9)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "\" data-task-running=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "\" data-task-id=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var10 string
-		templ_7745c5c3_Var10, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(task.Status == models.StatusRunning)).Resolve(ctx)
+		templ_7745c5c3_Var10, templ_7745c5c3_Err = templruntime.NewAttributeExpression(task.ID).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 23, Col: 424}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 30, Col: 93}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var10)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 8, "\"><div class=\"join ov-changes-split\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 8, "\" data-project-id=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var11 string
+		templ_7745c5c3_Var11, templ_7745c5c3_Err = templruntime.NewAttributeExpression(task.ProjectID).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 30, Col: 128}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var11)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 9, "\" data-local-available=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var12 string
+		templ_7745c5c3_Var12, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(!localUnavailable && task.MergeStatus != models.MergeStatusMerged)).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 30, Col: 231}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var12)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 10, "\" data-task-merged=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var13 string
+		templ_7745c5c3_Var13, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(task.MergeStatus == models.MergeStatusMerged)).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 30, Col: 309}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var13)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 11, "\" data-linked-pr=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var14 string
+		templ_7745c5c3_Var14, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(taskPR != nil)).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 30, Col: 354}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var14)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 12, "\" data-task-running=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var15 string
+		templ_7745c5c3_Var15, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(task.Status == models.StatusRunning)).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 30, Col: 424}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var15)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 13, "\" data-primary-disabled=\"true\"><div class=\"join ov-changes-split\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -193,38 +270,38 @@ func changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, l
 				templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
 				templ_7745c5c3_Buffer := templ.GetBuffer()
 				var templ_7745c5c3_ElementScripts []templ.ComponentScript
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 9, "<a class=\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 14, "<a class=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var11 = []any{"btn join-item btn-disabled", templ.KV("btn-primary btn-sm", !composer), templ.KV("btn-ghost btn-xs h-6 min-h-0 text-xs font-normal px-2", composer)}
-				templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var11...)
+				var templ_7745c5c3_Var16 = []any{"btn join-item btn-disabled", templ.KV("ov-changes-action-btn btn-sm", !composer), templ.KV("btn-ghost btn-xs h-6 min-h-0 text-xs font-normal px-2", composer)}
+				templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var16...)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var12 string
-				templ_7745c5c3_Var12, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var11).String()).Resolve(ctx)
+				var templ_7745c5c3_Var17 string
+				templ_7745c5c3_Var17, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var16).String()).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
 					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 1, Col: 0}
 				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var12)
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var17)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 10, "\" data-linked-pr-action aria-disabled=\"true\" tabindex=\"-1\" href=\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 15, "\" data-linked-pr-action aria-disabled=\"true\" tabindex=\"-1\" href=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var13 string
-				templ_7745c5c3_Var13, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL(taskPR.PRURL)).ResolveURL(ctx)
+				var templ_7745c5c3_Var18 string
+				templ_7745c5c3_Var18, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL(taskPR.PRURL)).ResolveURL(ctx)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 26, Col: 257}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 33, Col: 267}
 				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var13)
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var18)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 11, "\" target=\"_blank\" rel=\"noopener noreferrer\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 16, "\" target=\"_blank\" rel=\"noopener noreferrer\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -238,20 +315,20 @@ func changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, l
 				}
 				templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 12, ">View PR #")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 17, ">View PR #")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var14 string
-			templ_7745c5c3_Var14, templ_7745c5c3_Err = templ.JoinStringErrs(fmt.Sprint(taskPR.PRNumber))
+			var templ_7745c5c3_Var19 string
+			templ_7745c5c3_Var19, templ_7745c5c3_Err = templ.JoinStringErrs(fmt.Sprint(taskPR.PRNumber))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 26, Col: 340}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 33, Col: 350}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var14))
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var19))
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 13, "</a> ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 18, "</a> ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -260,30 +337,30 @@ func changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, l
 			templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
 			templ_7745c5c3_Buffer := templ.GetBuffer()
 			var templ_7745c5c3_ElementScripts []templ.ComponentScript
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 14, "<button type=\"button\" class=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 19, "<button type=\"button\" class=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var15 = []any{"btn join-item", templ.KV("btn-primary btn-sm", !composer), templ.KV("btn-ghost btn-xs h-6 min-h-0 text-xs font-normal px-2", composer)}
-			templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var15...)
+			var templ_7745c5c3_Var20 = []any{"btn join-item", templ.KV("ov-changes-action-btn btn-sm", !composer), templ.KV("btn-ghost btn-xs h-6 min-h-0 text-xs font-normal px-2", composer)}
+			templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var20...)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var16 string
-			templ_7745c5c3_Var16, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var15).String()).Resolve(ctx)
+			var templ_7745c5c3_Var21 string
+			templ_7745c5c3_Var21, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var20).String()).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
 				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 1, Col: 0}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var16)
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var21)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 15, "\" data-changes-primary disabled aria-disabled=\"true\" aria-busy=\"true\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 20, "\" data-changes-primary disabled aria-disabled=\"true\" aria-busy=\"true\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if taskPR != nil {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 16, " hidden")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 21, " hidden")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -298,7 +375,22 @@ func changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, l
 			}
 			templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 17, ">Loading…</button> ")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 22, ">")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		if composer {
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 23, "<span class=\"composer-action-skeleton\" role=\"status\" aria-label=\"Loading Git action\"></span>")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+		} else {
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 24, "Loading…")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 25, "</button> ")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -306,38 +398,38 @@ func changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, l
 			templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
 			templ_7745c5c3_Buffer := templ.GetBuffer()
 			var templ_7745c5c3_ElementScripts []templ.ComponentScript
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 18, "<button type=\"button\" class=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 26, "<button type=\"button\" class=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var17 = []any{"btn join-item", templ.KV("btn-primary btn-sm", !composer), templ.KV("btn-ghost btn-xs h-6 min-h-0 text-xs font-normal px-2", composer)}
-			templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var17...)
+			var templ_7745c5c3_Var22 = []any{"btn join-item", templ.KV("ov-changes-action-btn btn-sm", !composer), templ.KV("btn-ghost btn-xs h-6 min-h-0 text-xs font-normal px-2", composer)}
+			templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var22...)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var18 string
-			templ_7745c5c3_Var18, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var17).String()).Resolve(ctx)
+			var templ_7745c5c3_Var23 string
+			templ_7745c5c3_Var23, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var22).String()).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
 				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 1, Col: 0}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var18)
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var23)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 19, "\" data-changes-settings-toggle disabled popovertarget=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 27, "\" data-changes-settings-toggle disabled popovertarget=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var19 string
-			templ_7745c5c3_Var19, templ_7745c5c3_Err = templruntime.NewAttributeExpression(prefix + "-split-settings").Resolve(ctx)
+			var templ_7745c5c3_Var24 string
+			templ_7745c5c3_Var24, templ_7745c5c3_Err = templruntime.NewAttributeExpression(prefix + "-split-settings").Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 29, Col: 251}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 42, Col: 261}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var19)
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var24)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 20, "\" aria-label=\"Action settings\" aria-expanded=\"false\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 28, "\" aria-label=\"Action settings\" aria-expanded=\"false\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -351,206 +443,147 @@ func changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, l
 			}
 			templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 21, ">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 29, ">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		if composer {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 22, "<svg class=\"flex-shrink-0 pointer-events-none\" xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"6 9 12 15 18 9\"></polyline></svg>")
+			templ_7745c5c3_Err = components.ComposerActionChevron().Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		} else {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 23, "<svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-4 w-4\" viewBox=\"0 0 24 24\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"m6 9 6 6 6-6z\"></path></svg>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 30, "<svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-3.5 w-3.5\" viewBox=\"0 0 24 24\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"m6 9 6 6 6-6z\"></path></svg>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 24, "</button></div><div id=\"")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		var templ_7745c5c3_Var20 string
-		templ_7745c5c3_Var20, templ_7745c5c3_Err = templruntime.NewAttributeExpression(prefix + "-split-settings").Resolve(ctx)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 37, Col: 38}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var20)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 25, "\" data-changes-settings data-menu-content hidden popover=\"manual\" class=\"ov-menu ov-changes-settings\" style=\"position:fixed;inset:auto;margin:0;\"><div class=\"join flex w-full\" role=\"group\" aria-label=\"Action type\"><button type=\"button\" class=\"btn btn-sm join-item flex-1\" data-changes-mode=\"pr\" aria-pressed=\"false\">Pull request</button> <button type=\"button\" class=\"btn btn-sm join-item flex-1\" data-changes-mode=\"local\" aria-pressed=\"false\">Local merge</button></div><div data-changes-pr-fields><label for=\"")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		var templ_7745c5c3_Var21 string
-		templ_7745c5c3_Var21, templ_7745c5c3_Err = templruntime.NewAttributeExpression(prefix + "-target-repo").Resolve(ctx)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 43, Col: 40}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var21)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 26, "\">Target repository</label> <select id=\"")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		var templ_7745c5c3_Var22 string
-		templ_7745c5c3_Var22, templ_7745c5c3_Err = templruntime.NewAttributeExpression(prefix + "-target-repo").Resolve(ctx)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 44, Col: 40}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var22)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 27, "\" class=\"select select-bordered select-sm w-full\" data-changes-repo></select> <label for=\"")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		var templ_7745c5c3_Var23 string
-		templ_7745c5c3_Var23, templ_7745c5c3_Err = templruntime.NewAttributeExpression(prefix + "-target-branch").Resolve(ctx)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 45, Col: 42}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var23)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 28, "\">Target branch</label> <select id=\"")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		var templ_7745c5c3_Var24 string
-		templ_7745c5c3_Var24, templ_7745c5c3_Err = templruntime.NewAttributeExpression(prefix + "-target-branch").Resolve(ctx)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 46, Col: 42}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var24)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 29, "\" class=\"select select-bordered select-sm w-full\" data-changes-branch></select> <button type=\"button\" class=\"btn btn-ghost btn-xs mt-2\" data-changes-more hidden>Load more branches</button><p class=\"text-xs opacity-60 mt-2\" data-changes-linked-note hidden>The linked PR keeps its original destination.</p></div><div data-changes-local-fields hidden><label for=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 31, "</button></div><div id=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var25 string
-		templ_7745c5c3_Var25, templ_7745c5c3_Err = templruntime.NewAttributeExpression(prefix + "-local-branch").Resolve(ctx)
+		templ_7745c5c3_Var25, templ_7745c5c3_Err = templruntime.NewAttributeExpression(prefix + "-split-settings").Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 51, Col: 41}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 50, Col: 38}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var25)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 30, "\">Target branch</label> <select id=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 32, "\" data-changes-settings data-menu-content hidden popover=\"manual\" class=\"ov-menu ov-changes-settings\" style=\"position:fixed;inset:auto;margin:0;\"><div class=\"join ov-changes-join flex w-full\" role=\"group\" aria-label=\"Action type\"><button type=\"button\" class=\"btn btn-sm join-item flex-1\" data-changes-mode=\"pr\" aria-pressed=\"false\">Pull request</button> <button type=\"button\" class=\"btn btn-sm join-item flex-1\" data-changes-mode=\"local\" aria-pressed=\"false\">Local merge</button></div><div data-changes-pr-fields>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		var templ_7745c5c3_Var26 string
-		templ_7745c5c3_Var26, templ_7745c5c3_Err = templruntime.NewAttributeExpression(prefix + "-local-branch").Resolve(ctx)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 52, Col: 41}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var26)
+		templ_7745c5c3_Err = changesPickerButton(prefix+"-target-repo", "Target repository").Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 31, "\" class=\"select select-bordered select-sm w-full\" data-changes-local-branch></select> <label for=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 33, "<select hidden data-changes-repo></select>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		var templ_7745c5c3_Var27 string
-		templ_7745c5c3_Var27, templ_7745c5c3_Err = templruntime.NewAttributeExpression(prefix + "-merge-method").Resolve(ctx)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 53, Col: 41}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var27)
+		templ_7745c5c3_Err = changesPickerButton(prefix+"-target-branch", "Target branch").Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 32, "\">Merge method</label> <select id=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 34, "<select hidden data-changes-branch></select><p class=\"text-xs opacity-60 mt-2\" data-changes-linked-note hidden>The linked PR keeps its original destination.</p></div><div data-changes-local-fields hidden>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		var templ_7745c5c3_Var28 string
-		templ_7745c5c3_Var28, templ_7745c5c3_Err = templruntime.NewAttributeExpression(prefix + "-merge-method").Resolve(ctx)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 54, Col: 41}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var28)
+		templ_7745c5c3_Err = changesPickerButton(prefix+"-local-branch", "Target branch").Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 33, "\" class=\"select select-bordered select-sm w-full\" data-changes-method>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 35, "<select hidden data-changes-local-branch></select>")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = changesPickerButton(prefix+"-merge-method", "Merge method").Render(ctx, templ_7745c5c3_Buffer)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 36, "<select hidden data-changes-method>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		for _, action := range components.TaskWorktreeMergeActions() {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 34, "<option value=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 37, "<option value=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var29 string
-			templ_7745c5c3_Var29, templ_7745c5c3_Err = templruntime.NewAttributeExpression(action.MergeType).Resolve(ctx)
+			var templ_7745c5c3_Var26 string
+			templ_7745c5c3_Var26, templ_7745c5c3_Err = templruntime.NewAttributeExpression(action.MergeType).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 56, Col: 38}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 68, Col: 38}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var29)
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 35, "\">")
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var26)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var30 string
-			templ_7745c5c3_Var30, templ_7745c5c3_Err = templ.JoinStringErrs(action.Label)
-			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 56, Col: 55}
-			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var30))
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 38, "\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 36, "</option>")
+			var templ_7745c5c3_Var27 string
+			templ_7745c5c3_Var27, templ_7745c5c3_Err = templ.JoinStringErrs(action.Label)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 68, Col: 55}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var27))
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 39, "</option>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 37, "</select><p class=\"text-xs opacity-60 mt-2\" data-changes-method-help></p></div><p class=\"text-xs opacity-60 mt-4\" data-changes-save-state role=\"status\">Choices are remembered for this project.</p><p class=\"text-xs text-error mt-2\" data-changes-error role=\"alert\" hidden></p><button type=\"button\" class=\"btn btn-ghost btn-xs mt-2\" data-changes-retry hidden>Retry loading</button></div><div hidden data-changes-transports>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 40, "</select></div><div class=\"ov-menu ov-changes-options p-0\" data-menu-content hidden popover=\"manual\" role=\"group\"><div class=\"ov-menu-search\"><input type=\"text\" autocomplete=\"off\" placeholder=\"Search branches\" aria-label=\"Search branches\"></div><div class=\"ov-menu-list ov-menu-scroll\" data-options data-prefer-exact-value=\"case-sensitive\"></div><div role=\"status\" class=\"px-3 py-2 text-xs\"></div><button type=\"button\" class=\"ov-menu-option\" data-branch-retry hidden>Retry loading branches</button></div><p class=\"text-xs opacity-60 mt-4\" data-changes-save-state role=\"status\" hidden>Preferences were not saved. Change a setting to retry.</p><p class=\"text-xs text-error mt-2\" data-changes-error role=\"alert\" hidden></p><button type=\"button\" class=\"btn btn-ghost btn-xs mt-2\" data-changes-retry hidden>Retry loading</button></div><div hidden data-changes-transports>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		if !localUnavailable && task.MergeStatus != models.MergeStatusMerged {
 			for _, action := range components.TaskWorktreeMergeActions() {
-				templ_7745c5c3_Err = components.TaskWorktreeMergeActionItem(task, action, "changes", "#changes-content", "innerHTML", "[data-changes-split] button", "changes_tab").Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = components.TaskWorktreeMergeActionItem(task, action).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
 		}
 		if taskPR == nil {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 38, "<button type=\"button\" data-changes-pr-transport hx-post=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 41, "<button type=\"button\" data-changes-pr-transport hx-post=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var31 string
-			templ_7745c5c3_Var31, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks/%s/worktree/pull-request", task.ID)).Resolve(ctx)
+			var templ_7745c5c3_Var28 string
+			templ_7745c5c3_Var28, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks/%s/worktree/pull-request", task.ID)).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 72, Col: 117}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 89, Col: 117}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var31)
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var28)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 39, "\" hx-target=\"#changes-content\" hx-swap=\"innerHTML\" hx-disabled-elt=\"[data-changes-split] button\">Create PR</button>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 42, "\" hx-target=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var29 string
+			templ_7745c5c3_Var29, templ_7745c5c3_Err = templruntime.NewAttributeExpression("#" + components.TaskPaneDOMID(ctx, task.ID, "changes-content")).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/changes_split_action.templ`, Line: 89, Col: 195}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var29)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 43, "\" hx-swap=\"innerHTML\" hx-disabled-elt=\"[data-changes-split] button\">Create PR</button>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 40, "</div></div><style>\n  .ov-changes-split { border-radius:var(--rounded-btn,.5rem);overflow:hidden; }\n  .ov-changes-split.join > [data-changes-primary], .ov-changes-split.join > [data-linked-pr-action] { border-top-left-radius:var(--rounded-btn,.5rem);border-bottom-left-radius:var(--rounded-btn,.5rem); }\n  .ov-changes-split > .btn { transition:background-color 100ms ease; }\n  .ov-changes-split > [data-changes-settings-toggle] { position:relative;border-left-width:0; }\n  .ov-changes-split > [data-changes-settings-toggle]::before { content:\"\";position:absolute;left:0;top:-1px;bottom:-1px;width:1px;background:var(--board-page-bg, var(--ov-content-bg, var(--fallback-b1, oklch(var(--b1) / 1))));pointer-events:none; }\n  [data-color-theme][data-theme] .ov-changes-split > .btn:active { transform:none; }\n  /* Keep the hit area fixed between pointer press and release, including the edges. */\n  .ov-changes-settings { width:320px;max-width:calc(100vw - 16px);padding:16px;overflow:auto; }\n  .ov-changes-settings label { display:block;font-size:12px;opacity:.75;margin:14px 0 6px; }\n  [data-changes-split] [hidden] { display:none !important; }\n  @media(prefers-reduced-motion:reduce) { .ov-changes-split > .btn { transition:none; } }\n\n  [data-composer-action=\"true\"] .ov-changes-split { border-radius:6px;color:oklch(var(--bc));display:flex; }\n  [data-composer-action=\"true\"] .ov-changes-split > .btn { opacity:.5;border-radius:0; }\n  [data-composer-action=\"true\"] .ov-changes-split > :first-child { border-radius:6px 0 0 6px;padding-right:6px;border-right-width:0; }\n  [data-composer-action=\"true\"] .ov-changes-split > [data-changes-primary] { border-radius:6px 0 0 6px;padding-right:6px;border-right-width:0; }\n  [data-composer-action=\"true\"] .ov-changes-split > [data-changes-settings-toggle] { border-radius:0 6px 6px 0;width:18px;min-width:18px;padding:0;border-left-width:0;border-right-width:0;margin-left:0;justify-content:center; }\n  [data-composer-action=\"true\"] .ov-changes-split > [data-changes-settings-toggle]::before { display:none; }\n  [data-composer-action=\"true\"] .ov-changes-split > .btn:hover:not(:disabled),\n  [data-composer-action=\"true\"] [data-changes-settings-toggle][aria-expanded=\"true\"] { opacity:1; }\n  [data-composer-action=\"true\"] { --composer-action-hover:rgba(255,255,255,.12); }\n  [data-theme=\"light\"] [data-composer-action=\"true\"] { --composer-action-hover:var(--ov-l-surface-hover); }\n  [data-ov-theme-layer=\"custom\"] [data-composer-action=\"true\"] { --composer-action-hover:var(--ov-hover-bg); }\n  [data-composer-action=\"true\"] .ov-changes-split:is(:hover,:has([aria-expanded=\"true\"])) > .btn:not(:hover):not(:disabled):not([aria-expanded=\"true\"]) { background:color-mix(in srgb,var(--composer-action-hover) 45%,transparent) !important; }\n  [data-composer-action=\"true\"] .ov-changes-split > [aria-expanded=\"true\"]:not(:disabled) { background:var(--composer-action-hover) !important; }\n </style>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 44, "</div></div><style>\n  .ov-changes-split { border-radius:6px; }\n  .ov-changes-split.join > .join-item[data-changes-primary], .ov-changes-split.join > .join-item[data-linked-pr-action] { border-top-left-radius:6px !important;border-bottom-left-radius:6px !important; }\n  .ov-changes-split.join > .join-item[data-changes-settings-toggle] { border-top-right-radius:6px !important;border-bottom-right-radius:6px !important; }\n  .ov-changes-split > .btn { transition:background-color 100ms ease, color 100ms ease, filter 100ms ease, opacity 100ms ease; }\n  .ov-changes-split > [data-changes-settings-toggle] { position:relative;border-left-width:0; }\n  .ov-changes-split > [data-changes-settings-toggle]::before { content:\"\";position:absolute;left:0;top:5px;bottom:5px;width:1px;background:rgba(17, 20, 24, 0.24);pointer-events:none; }\n  [data-theme=\"light\"] .ov-changes-split > [data-changes-settings-toggle]::before { background:rgba(255, 255, 255, 0.22); }\n  [data-changes-split][data-primary-disabled=\"true\"] .ov-changes-split > [data-changes-settings-toggle]::before { top:4px;bottom:4px;background:var(--ov-border-subtle, rgba(166, 173, 187, 0.2)); }\n  [data-theme=\"light\"] [data-changes-split][data-primary-disabled=\"true\"] .ov-changes-split > [data-changes-settings-toggle]::before { background:var(--ov-l-border-strong, #CECECE); }\n  [data-color-theme][data-theme] .ov-changes-split > .btn:active { transform:none; }\n  /* Keep the hit area fixed between pointer press and release, including the edges. */\n  .ov-changes-settings { width:320px;max-width:calc(100vw - 16px);padding:16px;overflow:auto; }\n  .ov-changes-settings label { display:block;font-size:12px;opacity:.75;margin:14px 0 6px; }\n  .ov-changes-settings [data-changes-picker] { display:block;text-align:left; }\n  .ov-changes-options { position:fixed;inset:auto;margin:0;display:flex;flex-direction:column;overflow:hidden;z-index:1; }\n  .ov-changes-options .ov-menu-option { width:100%;overflow-wrap:anywhere; }\n  .ov-changes-options .ov-menu-scroll { overscroll-behavior:contain; }\n  .ov-changes-options [role=\"status\"]:empty { display:none; }\n  [data-changes-split] [hidden] { display:none !important; }\n  @media(prefers-reduced-motion:reduce) { .ov-changes-split > .btn { transition:none; } }\n\n  [data-composer-action=\"true\"] .ov-changes-split { border-radius:6px;color:oklch(var(--bc));display:flex; }\n  [data-composer-action=\"true\"] .ov-changes-split > .btn { opacity:.5;border-radius:0; }\n  /* Keep validated labels at their resting contrast during a background check. */\n  [data-composer-action=\"true\"][data-revalidating] .ov-changes-split > .btn { color:inherit; background:transparent; }\n  [data-composer-action=\"true\"] .ov-changes-split > :first-child { border-radius:6px 0 0 6px;padding-right:6px;border-right-width:0; }\n  [data-composer-action=\"true\"] .ov-changes-split > [data-changes-primary] { border-radius:6px 0 0 6px;padding-right:6px;border-right-width:0; }\n  [data-composer-action=\"true\"] .ov-changes-split > [data-changes-settings-toggle] { border-radius:0 6px 6px 0;width:18px;min-width:18px;padding:0;border-left-width:0;border-right-width:0;margin-left:0;justify-content:center; }\n  [data-composer-action=\"true\"] .ov-changes-split > [data-changes-settings-toggle]::before { display:none; }\n  [data-composer-action=\"true\"] .ov-changes-split > .btn:hover:not(:disabled),\n  [data-composer-action=\"true\"] [data-changes-settings-toggle][aria-expanded=\"true\"] { opacity:1; }\n  [data-composer-action=\"true\"] { --composer-action-hover:rgba(255,255,255,.12); }\n  [data-theme=\"light\"] [data-composer-action=\"true\"] { --composer-action-hover:var(--ov-l-surface-hover); }\n  [data-ov-theme-layer=\"custom\"] [data-composer-action=\"true\"] { --composer-action-hover:var(--ov-hover-bg); }\n  [data-composer-action=\"true\"] .ov-changes-split:is(:hover,:has([aria-expanded=\"true\"])) > .btn:not(:hover):not(:disabled):not([aria-expanded=\"true\"]) { background:color-mix(in srgb,var(--composer-action-hover) 45%,transparent) !important; }\n  [data-composer-action=\"true\"] .ov-changes-split > [aria-expanded=\"true\"]:not(:disabled) { background:var(--composer-action-hover) !important; }\n </style>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -579,7 +612,7 @@ func changesSplitActionScript() templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 41, "<script>\n (() => {\n  if(window.ovChangesSplit){window.ovChangesSplit.init();return;}\n  const states=new WeakMap();\n  function init(){document.querySelectorAll('[data-changes-split]').forEach(root=>{\n   if(states.has(root))return;\n   const find=s=>root.querySelector(s),primary=find('[data-changes-primary]'),toggle=find('[data-changes-settings-toggle]'),panel=find('[data-changes-settings]');\n   const repo=find('[data-changes-repo]'),branch=find('[data-changes-branch]'),localBranch=find('[data-changes-local-branch]'),method=find('[data-changes-method]'),error=find('[data-changes-error]'),saveState=find('[data-changes-save-state]'),more=find('[data-changes-more]'),retry=find('[data-changes-retry]');\n   const endpoint='/tasks/'+encodeURIComponent(root.dataset.taskId)+'/worktree/';\n   let settingsLoading=true,prefs=null,linkedTarget=null,choices=[],pending=Promise.resolve(),saveFailed=false,busy=false,saveCount=0,page=0,branchVersion=0,githubError='',localVersion=0,localChecked='',localLoading=false,mergeAllowed=false,rebaseAllowed=false;\n   const linked=root.dataset.linkedPr==='true',canLocal=root.dataset.localAvailable==='true';\n   function showError(message){error.textContent=message||'';error.hidden=!message;}\n   function scopedURL(path){const url=new URL(path,location.origin);url.searchParams.set('project_id',root.dataset.projectId);return url.pathname+url.search;}\n   async function request(url,options){const response=await fetch(scopedURL(url),{credentials:'same-origin',...options});if(!response.ok){let message='Request failed ('+response.status+')';try{const data=await response.json();message=data.message||message;}catch{}throw new Error(message);}return response.status===204?null:response.json();}\n   function fill(select,items){select.replaceChildren(...items.map(item=>{const option=document.createElement('option');option.value=item.value;option.textContent=item.label;return option;}));}\n   const nativePopover=typeof panel.showPopover==='function'&&typeof panel.hidePopover==='function';\n   if(!nativePopover){panel.removeAttribute('popover');toggle.removeAttribute('popovertarget');}\n   function isOpen(){return nativePopover?panel.matches(':popover-open'):!panel.hidden;}\n   function position(){if(!isOpen())return;const r=toggle.getBoundingClientRect();panel.style.maxHeight=Math.max(0,innerHeight-16)+'px';panel.style.left=Math.max(8,Math.min(r.right-panel.offsetWidth,innerWidth-panel.offsetWidth-8))+'px';panel.style.top=Math.max(8,Math.min(root.dataset.composerAction==='true'?r.top-panel.offsetHeight-8:r.bottom+4,innerHeight-panel.offsetHeight-8))+'px';}\n   const controller=window.ovMenuController.create({trigger:()=>toggle,panels:[panel],isOpen,open:()=>{if(toggle.disabled)return;panel.hidden=false;if(nativePopover)panel.showPopover();else panel.setAttribute('data-menu-open','true');toggle.setAttribute('aria-expanded','true');position();},close:()=>{if(nativePopover)panel.hidePopover();panel.hidden=true;panel.removeAttribute('data-menu-open');toggle.setAttribute('aria-expanded','false');}});\n   toggle.addEventListener('click',event=>{event.preventDefault();if(!toggle.disabled)controller.toggle(event);});\n   panel.addEventListener('toggle',position);\n   const state={position,close:()=>controller.close(false)};states.set(root,state);\n   const linkedAction=find('[data-linked-pr-action]');\n   if(linkedAction)linkedAction.addEventListener('click',event=>{if(linkedAction.getAttribute('aria-disabled')==='true')event.preventDefault();});\n   function setGroupDisabled(disabled){toggle.disabled=disabled||(root.dataset.taskMerged==='true'&&prefs?.mode==='local');if(linkedAction){linkedAction.classList.toggle('btn-disabled',disabled);linkedAction.setAttribute('aria-disabled',String(disabled));if(disabled)linkedAction.setAttribute('tabindex','-1');else linkedAction.removeAttribute('tabindex');}if(toggle.disabled&&isOpen())controller.close(false);}\n   function render(){\n    setGroupDisabled(settingsLoading||busy);\n    if(settingsLoading||!prefs)return;\n    const rebaseOption=method.querySelector('[value=\"rebase\"]');if(rebaseOption){rebaseOption.disabled=localChecked!==prefs.local_branch||!rebaseAllowed;rebaseOption.hidden=rebaseOption.disabled;}\n    const pr=prefs.mode==='pr',choice=choices.find(c=>c.url===prefs.repository),localValid=Array.from(localBranch.options).some(o=>o.value===prefs.local_branch),methodValid=Array.from(method.options).some(o=>o.value===prefs.method&&!o.disabled);\n    find('[data-changes-pr-fields]').hidden=!pr;find('[data-changes-local-fields]').hidden=pr;\n    root.querySelectorAll('[data-changes-mode]').forEach(button=>{const selected=button.dataset.changesMode===prefs.mode;button.classList.toggle('btn-active',selected);button.setAttribute('aria-pressed',String(selected));});\n    repo.value=linkedTarget?.repository||prefs.repository;const selectedBranch=linkedTarget?linkedTarget.branch:prefs.branch;if(!Array.from(branch.options).some(o=>o.value===selectedBranch)){const option=document.createElement('option');option.value=selectedBranch;option.textContent=selectedBranch||(linkedTarget?'See linked PR':'Select a branch');branch.append(option);}branch.value=selectedBranch;localBranch.value=prefs.local_branch;method.value=prefs.method;\n    repo.disabled=linked;branch.disabled=linked;find('[data-changes-linked-note]').hidden=!linked;\n    const view=find('[data-linked-pr-action]');if(view)view.hidden=!pr;primary.hidden=pr&&linked;\n    const names={merge:'Merge',ff:'Fast-forward',rebase:'Rebase',squash:'Squash merge'};\n    const destinations={merge:'Merge into ',ff:'Fast-forward ',rebase:'Rebase onto ',squash:'Squash merge into '};\n    primary.textContent=pr?'Create PR':(names[prefs.method]||'Merge');\n    primary.title=pr?(choice?choice.name+':'+prefs.branch:'Select a PR destination'):(destinations[prefs.method]||'Merge into ')+prefs.local_branch;\n    primary.setAttribute('aria-label',pr?primary.textContent+' ('+primary.title+')':primary.title);\n    if(root.dataset.taskRunning==='true')primary.title='Wait for the task to finish before '+(pr?'creating a pull request.':'merging or rebasing.');\n    const checkingLocal=!pr&&localLoading,waiting=saveCount>0||checkingLocal;\n    primary.disabled=root.dataset.taskRunning==='true'||busy||saveFailed||(pr?(!choice||!prefs.branch):(!canLocal||!localValid||(!checkingLocal&&(!methodValid||localChecked!==prefs.local_branch||!mergeAllowed))));\n    primary.setAttribute('aria-busy',String(waiting||busy));\n    primary.setAttribute('aria-disabled',String(primary.disabled||waiting));\n    const descriptions={merge:'Combine the task branch with the target using a merge commit.',ff:'Move the target forward only if its history has not diverged.',squash:'Combine the task changes into one commit on the target branch.',rebase:'Replay task commits onto the target. This does not merge them into the target branch.'};\n    find('[data-changes-method-help]').textContent=descriptions[prefs.method]||'This method is unavailable for this task.';\n    position();\n   }\n   function save(){\n    const snapshot={...prefs};saveCount++;saveState.textContent='Saving…';render();\n    pending=pending.catch(()=>{}).then(()=>request(endpoint+'action-settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(snapshot)})).then(()=>{saveFailed=false;saveState.textContent='Choices are remembered for this project.';showError(prefs.mode==='pr'?githubError:'');}).catch(err=>{saveFailed=true;showError(err.message);saveState.textContent='Preferences were not saved. Change a setting to retry.';}).finally(()=>{saveCount--;render();});\n   }\n   async function loadBranches(reset){\n    if(linked||!prefs||!prefs.repository)return;\n    if(reset){page=0;branchVersion++;more.hidden=true;more.textContent='Load more branches';branch.replaceChildren();render();}\n    const version=branchVersion,repository=prefs.repository,next=page+1;more.disabled=true;\n    try{const data=await request(endpoint+'action-branches?repository='+encodeURIComponent(repository)+'&page='+next);if(version!==branchVersion||!root.isConnected)return;page=next;for(const name of data.branches){if(Array.from(branch.options).some(o=>o.value===name))continue;const option=document.createElement('option');option.value=name;option.textContent=name;branch.append(option);}more.hidden=!data.has_more;}\n    catch(err){if(version===branchVersion){showError(err.message);more.hidden=false;more.textContent='Retry loading branches';}}\n    finally{if(version===branchVersion)more.disabled=false;position();}\n   }\n   async function loadLocalEligibility(){\n    const target=prefs.local_branch,version=++localVersion;localChecked='';mergeAllowed=false;rebaseAllowed=false;localLoading=canLocal&&!!target;render();\n    if(!localLoading)return;\n    try{const data=await request(endpoint+'action-local?target='+encodeURIComponent(target));if(version!==localVersion||!root.isConnected)return;localChecked=target;mergeAllowed=data.merge_available===true;rebaseAllowed=data.rebase_available===true;if(prefs.mode==='local')showError(mergeAllowed?'':data.reason||'Local merge is unavailable.');}\n    catch(err){if(version===localVersion)showError(err.message);}\n    finally{if(version===localVersion){localLoading=false;render();}}\n   }\n   root.querySelectorAll('[data-changes-mode]').forEach(button=>button.addEventListener('click',()=>{if(!prefs)return;prefs.mode=button.dataset.changesMode;render();save();if(prefs.mode==='pr')loadBranches(true);else loadLocalEligibility();}));\n   repo.addEventListener('change',()=>{prefs.repository=repo.value;prefs.branch=choices.find(c=>c.url===repo.value)?.default_branch||'';render();save();loadBranches(true);});\n   branch.addEventListener('change',()=>{prefs.branch=branch.value.trim();render();save();});\n   localBranch.addEventListener('change',()=>{prefs.local_branch=localBranch.value;loadLocalEligibility();save();});\n   method.addEventListener('change',()=>{prefs.method=method.value;render();save();});\n   more.addEventListener('click',()=>loadBranches(false));\n   primary.addEventListener('click',async()=>{\n    if(primary.disabled||primary.getAttribute('aria-disabled')==='true'||!prefs)return;\n    await pending;if(primary.disabled||primary.getAttribute('aria-disabled')==='true'||!prefs)return;\n    let transport,values;\n    if(prefs.mode==='pr'){transport=find('[data-changes-pr-transport]');values={target_repo:prefs.repository,base:prefs.branch};}\n    else{transport=Array.from(root.querySelectorAll('[data-merge-type]')).find(el=>el.dataset.mergeType===prefs.method);values={merge_type:prefs.method,merge_source:'changes_tab',changes_target:prefs.local_branch};}\n    if(!transport)return;transport.setAttribute('hx-post',scopedURL(transport.getAttribute('hx-post')));transport.setAttribute('hx-vals',JSON.stringify(values));window.htmx.process(transport);controller.close(false);transport.click();\n   });\n   root.addEventListener('htmx:beforeRequest',()=>{busy=true;render();});\n   root.addEventListener('htmx:afterRequest',()=>{busy=false;render();});\n   async function load(){settingsLoading=true;setGroupDisabled(true);retry.hidden=true;primary.disabled=true;primary.setAttribute('aria-disabled','true');primary.setAttribute('aria-busy','true');try{\n    const data=await request(endpoint+'action-settings');if(!root.isConnected)return;prefs=data.preferences;choices=data.repositories||[];linkedTarget=data.linked_pr||null;githubError=data.github_error||'';\n    if(linkedTarget&&!choices.some(c=>c.url===linkedTarget.repository))choices.push({url:linkedTarget.repository,name:linkedTarget.repository.replace(/^https:\\/\\//,''),default_branch:linkedTarget.branch});\n    fill(repo,choices.map(c=>({value:c.url,label:c.name})));\n    if(prefs.repository&&!choices.some(c=>c.url===prefs.repository)){const option=document.createElement('option');option.value=prefs.repository;option.textContent=prefs.repository.replace(/^https:\\/\\//,'')+' · Unavailable';option.disabled=true;repo.append(option);}\n    fill(localBranch,data.local_branches.map(name=>({value:name,label:name})));\n    showError(prefs.mode==='pr'?githubError:'');retry.hidden=!githubError;settingsLoading=false;render();loadLocalEligibility();if(prefs.mode==='pr')loadBranches(true);\n   }catch(err){settingsLoading=false;setGroupDisabled(false);primary.disabled=true;primary.setAttribute('aria-disabled','true');primary.setAttribute('aria-busy','false');showError(err.message);primary.textContent='Action unavailable';retry.hidden=false;}}\n   retry.addEventListener('click',load);state.load=load;load();\n  });}\n  window.ovChangesSplit={init,refresh:container=>container.querySelectorAll('[data-changes-split]').forEach(root=>states.get(root)?.load())};\n  document.addEventListener('htmx:afterSwap',init);\n  document.addEventListener('htmx:beforeSwap',event=>{document.querySelectorAll('[data-changes-split]').forEach(root=>{if(event.detail?.target?.contains(root))states.get(root)?.close();});},true);\n  window.addEventListener('resize',()=>document.querySelectorAll('[data-changes-split]').forEach(root=>states.get(root)?.position()));\n  document.addEventListener('scroll',()=>document.querySelectorAll('[data-changes-split]').forEach(root=>states.get(root)?.position()),true);\n  init();\n })();\n </script>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 45, "<script>\n (() => {\n  if(window.ovChangesSplit){window.ovChangesSplit.init();return;}\n  const states=new WeakMap();\n  // Cached choices are for presentation only. Revalidate before enabling either control.\n  const snapshots=new Map(),remembered=new Map();\n  const scope=project=>JSON.stringify([document.documentElement.dataset.preferenceUserId,project]);\n  function cache(store,key,value){\n   store.set(key,value);\n   if(store.size>100)store.delete(store.keys().next().value);\n  }\n  const names={merge:'Merge',ff:'Fast-forward',rebase:'Rebase',squash:'Squash merge'};\n  function actionName(prefs){return prefs.mode==='pr'?'Create PR':(names[prefs.method]||'Merge');}\n  const labels=window.ovComposerActionLabels ??= new Map();\n  function restoreLabel(button,id){\n   const label=labels.get(id);\n   if(!label||!button?.querySelector('.composer-action-skeleton'))return;\n   const project=button.closest('[data-project-id]')?.dataset.projectId;\n   const snapshot=snapshots.get(scope(project)+':'+id);\n   if(snapshot&&!snapshot.disabled)button.parentElement.dataset.revalidating='true';\n   button.textContent=label;\n   button.removeAttribute('aria-label');\n  }\n  function init(){\n   document.querySelectorAll('[data-composer-changes-action] > button[aria-busy=\"true\"]').forEach(button=>{\n    restoreLabel(button,button.closest('[data-task-change-activity]')?.dataset.taskId);\n   });\n   document.querySelectorAll('[data-changes-split]').forEach(root=>{\n   if(states.has(root))return;\n   const find=s=>root.querySelector(s),primary=find('[data-changes-primary]'),toggle=find('[data-changes-settings-toggle]'),panel=find('[data-changes-settings]');\n   const repo=find('[data-changes-repo]'),branch=find('[data-changes-branch]'),localBranch=find('[data-changes-local-branch]'),method=find('[data-changes-method]'),error=find('[data-changes-error]'),saveState=find('[data-changes-save-state]'),retry=find('[data-changes-retry]');\n   const endpoint='/tasks/'+encodeURIComponent(root.dataset.taskId)+'/worktree/';\n   let settingsLoading=true,prefs=null,linkedTarget=null,choices=[],pending=Promise.resolve(),saveFailed=false,busy=false,saveCount=0,page=0,branchVersion=0,githubError='',localError='',localVersion=0,localChecked='',localLoading=false,mergeAllowed=false,rebaseAllowed=false;\n   const linked=root.dataset.linkedPr==='true',canLocal=root.dataset.localAvailable==='true';\n   const composer=root.dataset.composerAction==='true';\n   const projectKey=scope(root.dataset.projectId),cacheKey=projectKey+':'+root.dataset.taskId;\n   const cached=snapshots.get(cacheKey);\n   if(composer&&!linked){\n    // A save may have finished after the previous view detached. Never guess an older task's choice.\n    const last=remembered.get(projectKey);\n    const label=cached?.label||(last?.task===root.dataset.taskId?last.label:null);\n    if(label){primary.textContent=label;primary.removeAttribute('aria-label');}\n    else restoreLabel(primary,root.dataset.taskId);\n   }\n   let loadVersion=0;\n   function showError(message){error.textContent=message||'';error.hidden=!message;}\n   function scopedURL(path){const url=new URL(path,location.origin);url.searchParams.set('project_id',root.dataset.projectId);return url.pathname+url.search;}\n   async function request(mode,url,options={}){\n    const path=scopedURL(url);\n    const response=window.openVibelyJSON ? await window.openVibelyJSON(mode,path,options,{task_id:root.dataset.taskId}) : await fetch(path,{credentials:'same-origin',...options});\n    if(!response.ok){let message='Request failed ('+response.status+')';try{const data=await response.json();message=data.message||message;}catch{}throw new Error(message);}return response.status===204?null:response.json();}\n   function fill(select,items){select.replaceChildren(...items.map(item=>{const option=document.createElement('option');option.value=item.value;option.textContent=item.label;return option;}));}\n   const nativePopover=typeof panel.showPopover==='function'&&typeof panel.hidePopover==='function';\n   if(!nativePopover){panel.removeAttribute('popover');toggle.removeAttribute('popovertarget');}\n   function isOpen(){return nativePopover?panel.matches(':popover-open'):!panel.hidden;}\n   function position(){if(!isOpen())return;const r=toggle.getBoundingClientRect();panel.style.maxHeight=Math.max(0,innerHeight-16)+'px';panel.style.left=Math.max(8,Math.min(r.right-panel.offsetWidth,innerWidth-panel.offsetWidth-8))+'px';panel.style.top=Math.max(8,Math.min(root.dataset.composerAction==='true'?r.top-panel.offsetHeight-8:r.bottom+4,innerHeight-panel.offsetHeight-8))+'px';positionOptions();}\n   const controller=window.ovMenuController.create({trigger:()=>toggle,panels:[panel],isOpen,escape:()=>{if(active){closeOptions(true);return false;}},open:()=>{if(toggle.disabled)return;panel.hidden=false;if(nativePopover)panel.showPopover();else panel.setAttribute('data-menu-open','true');toggle.setAttribute('aria-expanded','true');position();},close:()=>{closeOptions();if(nativePopover)panel.hidePopover();panel.hidden=true;panel.removeAttribute('data-menu-open');toggle.setAttribute('aria-expanded','false');}});\n   toggle.addEventListener('click',event=>{event.preventDefault();if(!toggle.disabled)controller.toggle(event);});\n   panel.addEventListener('toggle',position);\n   // Scope the echo to this control, even when another picker shows the same task.\n   const pickerID=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');\n   const state={pickerID,position,render,merged:confirmed=>{\n    snapshots.delete(cacheKey);\n    controller.close(false);\n    // A follow-up can restore the original server metadata without changing the diff.\n    const metadata=root.closest('[data-changes-metadata]');\n    if(metadata && root.dataset.taskMerged!=='true')metadata.dataset.changesMetadata='';\n    root.dataset.taskMerged='true';root.dataset.localAvailable='false';\n    // Keep the HTMX request source mounted until its completion event bubbles.\n    if(confirmed&&root.dataset.composerAction==='true'){\n     if(busy)root.hidden=true;else root.remove();\n    }else render();\n   }};states.set(root,state);\n   const linkedAction=find('[data-linked-pr-action]');\n   if(linkedAction)linkedAction.addEventListener('click',event=>{if(linkedAction.getAttribute('aria-disabled')==='true')event.preventDefault();});\n   function setGroupDisabled(disabled){toggle.disabled=disabled||(root.dataset.taskMerged==='true'&&prefs?.mode==='local');if(linkedAction){linkedAction.classList.toggle('btn-disabled',disabled);linkedAction.setAttribute('aria-disabled',String(disabled));if(disabled)linkedAction.setAttribute('tabindex','-1');else linkedAction.removeAttribute('tabindex');}if(disabled)root.dataset.primaryDisabled='true';if(toggle.disabled&&isOpen())controller.close(false);}\n   function render(){\n    const merging=prefs?.mode==='local'&&window.isTaskMergePending?.(root.dataset.taskId)===true;\n    setGroupDisabled(settingsLoading||busy||merging);\n    saveState.hidden=!saveFailed||saveCount>0;\n    if(settingsLoading||!prefs)return;\n    const rebaseOption=method.querySelector('[value=\"rebase\"]');if(rebaseOption){rebaseOption.disabled=localChecked!==prefs.local_branch||!rebaseAllowed;rebaseOption.hidden=rebaseOption.disabled;}\n    const pr=prefs.mode==='pr',choice=choices.find(c=>c.url===prefs.repository),localValid=Array.from(localBranch.options).some(o=>o.value===prefs.local_branch),methodValid=Array.from(method.options).some(o=>o.value===prefs.method&&!o.disabled);\n    find('[data-changes-pr-fields]').hidden=!pr;find('[data-changes-local-fields]').hidden=pr;\n    root.querySelectorAll('[data-changes-mode]').forEach(button=>{const selected=button.dataset.changesMode===prefs.mode;button.classList.toggle('btn-active',selected);button.setAttribute('aria-pressed',String(selected));});\n    repo.value=linkedTarget?.repository||prefs.repository;const selectedBranch=linkedTarget?linkedTarget.branch:prefs.branch;if(!Array.from(branch.options).some(o=>o.value===selectedBranch)){const option=document.createElement('option');option.value=selectedBranch;option.textContent=selectedBranch||(linkedTarget?'See linked PR':'Select a branch');branch.append(option);}branch.value=selectedBranch;localBranch.value=prefs.local_branch;method.value=prefs.method;\n    repo.disabled=linked;branch.disabled=linked;find('[data-changes-linked-note]').hidden=!linked;\n    for(const select of selects){\n     const button=select.previousElementSibling;\n     const text=select.selectedOptions[0]?.textContent||'Select '+button.dataset.changesPicker.toLowerCase();\n     button.firstElementChild.textContent=text;\n     button.setAttribute('aria-label',button.dataset.changesPicker+': '+text);\n     button.disabled=select.disabled||!select.options.length;\n    }\n    if(active===method)renderOptions();\n    const view=find('[data-linked-pr-action]');if(view)view.hidden=!pr;primary.hidden=pr&&linked;\n    const destinations={merge:'Merge into ',ff:'Fast-forward ',rebase:'Rebase onto ',squash:'Squash merge into '};\n    primary.textContent=actionName(prefs);\n    if(composer&&root.isConnected&&root.dataset.taskMerged!=='true'&&!saveFailed&&!saveCount){\n     labels.set(root.dataset.taskId,pr&&linked?view.textContent:primary.textContent);\n     if(labels.size>100)labels.delete(labels.keys().next().value);\n    }\n    primary.title=pr?(choice?choice.name+':'+prefs.branch:'Select a PR destination'):(destinations[prefs.method]||'Merge into ')+prefs.local_branch;\n    primary.setAttribute('aria-label',pr?primary.textContent+' ('+primary.title+')':primary.title);\n    if(root.dataset.taskRunning==='true')primary.title='Wait for the task to finish before '+(pr?'creating a pull request.':'merging or rebasing.');\n    const checkingLocal=!pr&&localLoading,waiting=saveCount>0||checkingLocal;\n    primary.disabled=root.dataset.taskRunning==='true'||busy||merging||saveFailed||(pr?(!choice||!prefs.branch):(root.dataset.taskMerged==='true'||!canLocal||!localValid||(!checkingLocal&&(!methodValid||localChecked!==prefs.local_branch||!mergeAllowed))));\n    root.dataset.primaryDisabled=String(pr&&linked?(linkedAction?.getAttribute('aria-disabled')==='true'):primary.disabled);\n    primary.setAttribute('aria-busy',String(waiting||busy||merging));\n    primary.setAttribute('aria-disabled',String(primary.disabled||waiting));\n    if(!checkingLocal)delete root.dataset.revalidating;\n    if(root.isConnected&&!busy&&!merging&&!saveCount&&!saveFailed&&!checkingLocal&&root.dataset.taskMerged!=='true'){\n     cache(snapshots,cacheKey,{label:primary.textContent,disabled:root.dataset.primaryDisabled==='true'});\n    }\n    position();\n   }\n   function save(){\n    const snapshot={...prefs};saveCount++;render();\n    pending=pending.catch(()=>{}).then(()=>request('git_save',endpoint+'action-settings',{\n     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...snapshot,picker_id:pickerID})\n    })).then(()=>{\n     cache(remembered,projectKey,{task:root.dataset.taskId,label:actionName(snapshot)});\n     if(!root.isConnected)snapshots.delete(cacheKey);\n     saveFailed=false;\n     showError(prefs.mode==='pr'?githubError:localError);\n    }).catch(err=>{\n     saveFailed=true;showError(err.message);\n    }).finally(()=>{saveCount--;render();});\n   }\n   // Keep the selects as the source of values and change events. The nested\n   // popover shares the settings controller so Escape dismisses one level.\n   const selects=[repo,branch,localBranch,method];\n   const options=find('.ov-changes-options'),search=options.querySelector('input'),list=options.querySelector('[data-options]');\n   const status=options.querySelector('[role=\"status\"]'),branchRetry=find('[data-branch-retry]');\n   let active=null,hasMore=true,loading=false,branchError='';\n   if(!nativePopover)options.removeAttribute('popover');\n   function positionOptions(){\n    if(!active)return;\n    const r=active.previousElementSibling.getBoundingClientRect();\n    options.style.width=r.width+'px';\n    options.style.left=r.left+'px';\n    options.style.top=r.bottom+4+'px';\n    options.style.maxHeight=Math.max(0,Math.min(300,innerHeight-r.bottom-12))+'px';\n   }\n   function closeOptions(restore=false){\n    if(!active)return;\n    const button=active.previousElementSibling;\n    active=null;\n    if(nativePopover)options.hidePopover();\n    options.hidden=true;\n    button.setAttribute('aria-expanded','false');\n    if(restore)button.focus({preventScroll:true});\n   }\n   function highlightExact(previous){\n    const exact=window.ovMenuController.exactOption(list.children,search.value.trim());\n    if(!exact)return;\n    exact.setAttribute('data-active','');\n    if(exact.value!==previous)window.openVibelyScrollIntoPanel(exact,{container:list});\n   }\n   search.addEventListener('focus',()=>highlightExact());\n   function renderOptions(added=null){\n    const query=search.value.trim(),remote=active===branch;\n    const contains=window.ovMenuController.searchPattern(query);\n    const rows=document.createDocumentFragment();\n    const focused=document.activeElement;\n    for(const option of added||active.options){\n     if(!option.value||option.hidden||!contains.test(option.textContent))continue;\n     const row=document.createElement('button');\n     row.type='button';row.className='ov-menu-option ov-menu-choice';\n     row.value=option.value;row.textContent=option.textContent;row.disabled=option.disabled;\n     row.setAttribute('aria-pressed',String(option.selected));\n     rows.append(row);\n    }\n    const restore=!added&&list.contains(focused);\n    const previous=list.querySelector('[data-active]')?.value;\n    if(added)list.append(rows);else list.replaceChildren(rows);\n    if(restore)Array.from(list.children).find(row=>row.value===focused.value)?.focus({preventScroll:true});\n    if(focused===search)highlightExact(previous);\n    branchRetry.hidden=!remote||!branchError;\n    status.textContent=remote&&branchError?branchError:remote&&loading?'Loading branches…':list.childElementCount?'':'No matches';\n    positionOptions();\n    if(remote&&hasMore&&!branchError)loadBranches();\n   }\n   for(const select of selects){\n    const button=select.previousElementSibling;\n    button.addEventListener('click',()=>{\n     if(active===select)return closeOptions(true);\n     closeOptions();active=select;\n     button.setAttribute('aria-expanded','true');\n     options.setAttribute('aria-label',button.dataset.changesPicker);\n     search.parentElement.hidden=select!==branch&&select!==localBranch;\n     search.value='';options.hidden=false;\n     if(nativePopover)options.showPopover();\n     list.scrollTop=0;renderOptions();\n     const selected=list.querySelector('[aria-pressed=\"true\"]:enabled');\n     window.openVibelyScrollIntoPanel(selected,{container:list});\n     (search.parentElement.hidden?selected||list.querySelector(':enabled'):search)?.focus({preventScroll:true});\n    });\n   }\n   panel.addEventListener('click',event=>{\n    if(options.contains(event.target)||event.target.closest('[data-changes-picker]'))return;\n    // Labels dismiss the list without forwarding the click to their buttons.\n    if(event.target.closest('label'))event.preventDefault();\n    closeOptions();\n   },true);\n   list.addEventListener('click',event=>{\n    const row=event.target.closest('button');if(!row||!active)return;\n    const select=active;closeOptions(true);\n    if(row.value===select.value)return;\n    select.value=row.value;select.dispatchEvent(new Event('change',{bubbles:true}));\n   });\n   search.addEventListener('input',()=>{list.scrollTop=0;renderOptions();});\n   options.addEventListener('keydown',event=>{\n    if(event.isComposing)return;\n    if(event.key==='Tab'){closeOptions(true);return;}\n    const exact=list.querySelector('[data-active]');\n    if(event.key==='Enter'&&event.target===search){\n     event.preventDefault();\n     if(!exact&&active===branch&&hasMore&&search.value.trim())return;\n     (exact||options.querySelector('button:enabled:not([hidden])'))?.click();\n     return;\n    }\n    if(!['ArrowDown','ArrowUp'].includes(event.key))return;\n    event.preventDefault();\n    const rows=Array.from(list.querySelectorAll(':enabled'));\n    if(!search.parentElement.hidden)rows.unshift(search);\n    if(!branchRetry.hidden)rows.push(branchRetry);\n    const start=event.target===search&&exact?exact:event.target;\n    const index=rows.indexOf(start)+(event.key==='ArrowDown'?1:-1);\n    if(rows[index]){exact?.removeAttribute('data-active');rows[index].focus();}\n   });\n   function resetBranches(){\n    closeOptions();page=0;branchVersion++;hasMore=true;loading=false;branchError='';\n    branch.replaceChildren();render();\n   }\n   branchRetry.addEventListener('click',loadBranches);\n   async function loadBranches(){\n    if(!root.isConnected||active!==branch||!hasMore||loading||linked||!prefs?.repository)return;\n    const version=branchVersion,next=page+1,added=[];\n    if(document.activeElement===branchRetry)search.focus({preventScroll:true});\n    loading=true;branchError='';branchRetry.hidden=true;status.textContent='Loading branches…';\n    try{\n     const data=await request('git_branches',endpoint+'action-branches?repository='+encodeURIComponent(prefs.repository)+'&page='+next);\n     if(version!==branchVersion||!root.isConnected)return;\n     const known=new Set(Array.from(branch.options,o=>o.value));\n     for(const name of data.branches){\n      if(known.has(name))continue;\n      known.add(name);added.push(new Option(name,name));\n     }\n     branch.append(...added);page=next;hasMore=data.has_more;\n    }catch(err){if(version===branchVersion)branchError=err.message;}\n    finally{\n     if(version===branchVersion){loading=false;if(root.isConnected&&active===branch)renderOptions(added);}\n    }\n   }\n   async function loadLocalEligibility(){\n    const target=prefs.local_branch,version=++localVersion;\n    localChecked='';localError='';\n    if(prefs.mode==='local')showError('');\n    mergeAllowed=false;rebaseAllowed=false;localLoading=canLocal&&!!target;render();\n    if(!localLoading)return;\n    try{\n     const data=await request('git_local',endpoint+'action-local?target='+encodeURIComponent(target));\n     if(version!==localVersion||!root.isConnected)return;\n     localChecked=target;mergeAllowed=data.merge_available===true;rebaseAllowed=data.rebase_available===true;\n     localError=mergeAllowed?'':data.reason||'Local merge is unavailable.';\n    }catch(err){if(version===localVersion)localError=err.message;}\n    finally{if(version===localVersion){localLoading=false;if(prefs?.mode==='local'&&!saveFailed)showError(localError);render();}}\n   }\n   root.querySelectorAll('[data-changes-mode]').forEach(button=>button.addEventListener('click',()=>{if(!prefs)return;prefs.mode=button.dataset.changesMode;render();save();if(prefs.mode==='pr')resetBranches();else loadLocalEligibility();}));\n   repo.addEventListener('change',()=>{prefs.repository=repo.value;prefs.branch=choices.find(c=>c.url===repo.value)?.default_branch||'';render();save();resetBranches();});\n   branch.addEventListener('change',()=>{prefs.branch=branch.value.trim();render();save();});\n   localBranch.addEventListener('change',()=>{prefs.local_branch=localBranch.value;loadLocalEligibility();save();});\n   method.addEventListener('change',()=>{prefs.method=method.value;render();save();});\n   primary.addEventListener('click',async()=>{\n    if(primary.disabled||primary.getAttribute('aria-disabled')==='true'||!prefs)return;\n    await pending;if(primary.disabled||primary.getAttribute('aria-disabled')==='true'||!prefs)return;\n    let transport,values;\n    if(prefs.mode==='pr'){transport=find('[data-changes-pr-transport]');values={target_repo:prefs.repository,base:prefs.branch};}\n    else{transport=Array.from(root.querySelectorAll('[data-merge-type]')).find(el=>el.dataset.mergeType===prefs.method);values={merge_type:prefs.method,merge_source:'changes_tab',changes_target:prefs.local_branch};}\n    if(!transport)return;transport.setAttribute('hx-post',scopedURL(transport.getAttribute('hx-post')));transport.setAttribute('hx-vals',JSON.stringify(values));window.htmx.process(transport);controller.close(false);transport.click();\n   });\n   root.addEventListener('htmx:beforeRequest',()=>{busy=true;render();});\n   root.addEventListener('htmx:afterRequest',()=>{\n    busy=false;\n    if(root.hidden && root.dataset.taskMerged==='true')root.remove();\n    else render();\n   });\n   async function load(){\n    if(saveCount||busy)return;\n    const version=++loadVersion;\n    localVersion++;branchVersion++;\n    const previous=snapshots.get(cacheKey);\n    if(composer && previous && !previous.disabled && !root.hidden && root.dataset.taskRunning!=='true')root.dataset.revalidating='true';\n    settingsLoading=true;setGroupDisabled(true);retry.hidden=true;primary.disabled=true;primary.setAttribute('aria-disabled','true');primary.setAttribute('aria-busy','true');try{\n    const data=await request('git_settings',endpoint+'action-settings');\n    if(version!==loadVersion||!root.isConnected)return;\n    saveFailed=false;prefs=data.preferences;choices=data.repositories||[];linkedTarget=data.linked_pr||null;githubError=data.github_error||'';\n    if(linked)prefs.mode='pr';\n    if(linkedTarget&&!choices.some(c=>c.url===linkedTarget.repository))choices.push({url:linkedTarget.repository,name:linkedTarget.repository.replace(/^https:\\/\\//,''),default_branch:linkedTarget.branch});\n    fill(repo,choices.map(c=>({value:c.url,label:c.name})));\n    if(prefs.repository&&!choices.some(c=>c.url===prefs.repository)){const option=document.createElement('option');option.value=prefs.repository;option.textContent=prefs.repository.replace(/^https:\\/\\//,'')+' · Unavailable';option.disabled=true;repo.append(option);}\n    fill(localBranch,data.local_branches.map(name=>({value:name,label:name})));\n    showError(prefs.mode==='pr'?githubError:localError);retry.hidden=!githubError;settingsLoading=false;loadLocalEligibility();if(prefs.mode==='pr')resetBranches();\n   }catch(err){\n    if(version!==loadVersion||!root.isConnected)return;\n    delete root.dataset.revalidating;snapshots.delete(cacheKey);labels.delete(root.dataset.taskId);\n    prefs=null;settingsLoading=false;setGroupDisabled(false);primary.disabled=true;\n    root.dataset.primaryDisabled=String(!(linked&&linkedAction&&!linkedAction.hidden&&linkedAction.getAttribute('aria-disabled')!=='true'));primary.setAttribute('aria-disabled','true');primary.setAttribute('aria-busy','false');showError(err.message);primary.textContent='Action unavailable';primary.setAttribute('aria-label','Action unavailable');retry.hidden=false;\n   }}\n   // Reuse the loaded choices when a sibling picker saves a known target.\n   // A new repository or local branch needs a fresh list from its owner.\n   state.update=next=>{\n    if(saveCount||busy)return;\n    if(!next||!prefs||settingsLoading||linked||\n       (next.mode==='pr'&&!choices.some(c=>c.url===next.repository))||\n       (next.mode==='local'&&!Array.from(localBranch.options).some(o=>o.value===next.local_branch)))return load();\n    closeOptions();\n    const previous=prefs;\n    prefs={...prefs,mode:next.mode,method:next.method};\n    if(next.mode==='local')prefs.local_branch=next.local_branch;\n    else {prefs.repository=next.repository;prefs.branch=next.branch;}\n    saveFailed=false;showError(prefs.mode==='pr'?githubError:localError);\n    if(prefs.mode==='local'&&(previous.local_branch!==prefs.local_branch||previous.mode!=='local'))loadLocalEligibility();\n    else if(prefs.mode==='pr'&&(previous.repository!==prefs.repository||previous.mode!=='pr'))resetBranches();\n    render();\n   };\n   retry.addEventListener('click',load);state.load=load;load();\n  });}\n  // Refresh only the affected task, including the other view of that task.\n  function refreshTask(event){\n   const id=event.detail?.task_id;\n   document.querySelectorAll('[data-changes-split]').forEach(root=>{\n    const state=states.get(root);\n    if(!state||event.detail?.picker_id===state.pickerID)return;\n    if(id&&root.dataset.taskId!==id)return;\n    if(event.detail?.project_id&&root.dataset.projectId!==event.detail.project_id)return;\n    state.update(event.detail?.preferences);\n   });\n  }\n  window.addEventListener('git-action-changed',refreshTask);\n  window.addEventListener('sse-live-connected',event=>{if(event.detail?.reconnected)refreshTask(event);});\n  function updateMergedActions(event){\n   if(event.type==='task-merged')labels.delete(event.detail.task_id);\n   document.querySelectorAll('[data-changes-split]').forEach(root=>{\n    if(root.dataset.taskId===event.detail.task_id)states.get(root)?.merged(event.type==='task-merged');\n   });\n  }\n  window.addEventListener('task-merge-acknowledged',updateMergedActions);\n  window.addEventListener('task-merged',updateMergedActions);\n  function renderTask(id){document.querySelectorAll('[data-changes-split]').forEach(root=>{\n   if(root.dataset.taskId===id)states.get(root)?.render();\n  });}\n  function syncMerged(container){\n   container.querySelectorAll('[data-changes-split]:not([data-task-merged=\"true\"])').forEach(root=>states.get(root)?.merged(true));\n  }\n  window.ovChangesSplit={init,renderTask,syncMerged,refresh:container=>container.querySelectorAll('[data-changes-split]').forEach(root=>states.get(root)?.load())};\n  document.addEventListener('htmx:afterSwap',init);\n  window.addEventListener('resize',()=>document.querySelectorAll('[data-changes-split]').forEach(root=>states.get(root)?.position()));\n  document.addEventListener('scroll',()=>document.querySelectorAll('[data-changes-split]').forEach(root=>states.get(root)?.position()),true);\n  init();\n })();\n </script>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

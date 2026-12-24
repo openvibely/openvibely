@@ -1239,6 +1239,19 @@ definitions:
         type: string
       display_order:
         type: integer
+      git_auto_action:
+        enum:
+        - "off"
+        - merge
+        - create_pr
+        type: string
+      git_auto_error:
+        type: string
+      git_auto_trigger:
+        enum:
+        - completion
+        - goal_achieved
+        type: string
       goal_met:
         description: 'Derived: task''s persisted goal is achieved'
         type: boolean
@@ -1256,6 +1269,8 @@ definitions:
       merge_status:
         $ref: '#/definitions/models.MergeStatus'
       merge_target_branch:
+        type: string
+      model_selection:
         type: string
       parent_task_id:
         description: 'Optional: references parent task for chaining or swarm grouping'
@@ -3261,6 +3276,26 @@ paths:
               type: string
             type: object
       summary: Start swarm planner
+      tags:
+      - tasks
+  /api/tasks/git-branches:
+    get:
+      parameters:
+      - description: Project ID
+        in: query
+        name: project_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Local branches
+          schema:
+            items:
+              type: string
+            type: array
+      summary: List local task target branches
       tags:
       - tasks
   /api/tasks/reference-catalog:

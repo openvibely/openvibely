@@ -31,7 +31,8 @@ func TestSavedTaskComputerTabStartsBeforeFirstMessage(t *testing.T) {
 	require.NoError(t, pages.TaskDetailPage(nil, &models.Task{ID: "task", ProjectID: "project", Title: "Preview", Category: models.CategoryActive, Status: models.StatusPending}, nil, nil, nil, nil, nil, nil, "computer", nil).Render(t.Context(), &page))
 	html := strings.ReplaceAll(page.String(), static.URL("vendor/novnc/core/rfb.js"), "/fixture-rfb.js")
 
-	html = strings.Replace(html, "const root=document.getElementById('project-computer');", `
+	require.Contains(t, html, "const root=document.currentScript.closest('[data-computer-project]');")
+	html = strings.Replace(html, "const root=document.currentScript.closest('[data-computer-project]');", `
  window.addEventListener('live-transport-disconnected',event=>event.stopImmediatePropagation());
  window.computerStatusReads=0;const statusFetch=window.fetch;
  window.fetch=(url,options)=>{if(String(url).includes('/computer/status'))window.computerStatusReads++;return statusFetch(url,options)};
@@ -43,7 +44,7 @@ func TestSavedTaskComputerTabStartsBeforeFirstMessage(t *testing.T) {
   setTimeout(()=>{if(!closed){handlers.onopen?.();push();}},0);
   return {close(){if(!closed)window.closedComputerSubscriptions++;closed=true}};
  };
- const root=document.getElementById('project-computer');`, 1)
+ const root=document.currentScript.closest('[data-computer-project]');`, 1)
 	// Count retry-controller attempts, not status subscriptions also opened by
 	// startup and visibility events while the initial failure is settling.
 	html = strings.Replace(html, "const screenRetry=window.openVibelyRetry(()=>refresh());", "window.screenRetryAttempts=[];const screenRetry=window.openVibelyRetry(()=>{window.screenRetryAttempts.push(performance.now());return refresh();});", 1)

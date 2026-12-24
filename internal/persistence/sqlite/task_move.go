@@ -187,7 +187,7 @@ func (r *TaskRepo) ImportTaskMove(ctx context.Context, snapshot models.TaskMoveS
 			if _, err = tx.ExecContext(ctx, `DELETE FROM executions WHERE task_id=?`, task.ID); err != nil {
 				return err
 			}
-			if _, err = tx.ExecContext(ctx, `UPDATE tasks SET title=?,prompt=?,tag=?,priority=?,status='blocked',category='backlog',agent_id=NULL,agent_definition_id=NULL,auto_merge=0,auto_merge_on_goal_achieved=0,merge_target_branch=?,base_branch=?,base_commit_sha=? WHERE id=?`, task.Title, task.Prompt, task.Tag, task.Priority, task.MergeTargetBranch, task.BaseBranch, task.BaseCommitSHA, task.ID); err != nil {
+			if _, err = tx.ExecContext(ctx, `UPDATE tasks SET title=?,prompt=?,tag=?,priority=?,status='blocked',category='backlog',agent_id=NULL,model_selection='default',agent_definition_id=NULL,auto_merge=0,auto_merge_on_goal_achieved=0,git_auto_action='off',git_auto_trigger='completion',merge_target_branch=?,base_branch=?,base_commit_sha=? WHERE id=?`, task.Title, task.Prompt, task.Tag, task.Priority, task.MergeTargetBranch, task.BaseBranch, task.BaseCommitSHA, task.ID); err != nil {
 				return err
 			}
 		} else if err := r.createWithID(ctx, tx, task, original.ID); err != nil {
@@ -254,6 +254,11 @@ func (r *TaskRepo) ImportTaskMove(ctx context.Context, snapshot models.TaskMoveS
 				}
 			}
 		}
+		if snapshot.Checklist != nil {
+			if err := putChecklist(ctx, tx, task.ID, *snapshot.Checklist); err != nil {
+				return err
+			}
+		}
 		for _, att := range snapshot.Attachments {
 			att.TaskID = task.ID
 			if att.ExecutionID != "" {
@@ -280,7 +285,11 @@ func (r *TaskRepo) FinishTaskMoveImport(ctx context.Context, taskID, transferID,
 		if ready {
 			return nil
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET worktree_path=?,worktree_branch=?,status='completed',category='completed',merge_status='pending' WHERE id=?`, worktreePath, branch, taskID); err != nil {
+		mergeStatus := models.MergeStatusNone
+		if worktreePath != "" && branch != "" {
+			mergeStatus = models.MergeStatusPending
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET worktree_path=?,worktree_branch=?,status='completed',category='completed',merge_status=? WHERE id=?`, worktreePath, branch, mergeStatus, taskID); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE task_move_imports SET ready=1 WHERE task_id=? AND transfer_id=?`, taskID, transferID)

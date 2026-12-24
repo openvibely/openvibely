@@ -69,6 +69,18 @@ type Execution struct {
 type TaskExecutionMetrics struct {
 	LatestStartedAt  *time.Time
 	LatestDurationMs int64
+	MeasuredAt       time.Time // Sampled by the execution owner, which may be a remote server.
+}
+
+func (m TaskExecutionMetrics) ElapsedMs() int64 {
+	if m.LatestStartedAt == nil {
+		return 0
+	}
+	now := m.MeasuredAt
+	if now.IsZero() { // Older peers only send the start time.
+		now = time.Now()
+	}
+	return max(0, now.Sub(*m.LatestStartedAt).Milliseconds())
 }
 
 // ExecutionReplayMessage preserves one exact user/assistant exchange made
@@ -83,7 +95,6 @@ type ExecutionReplayMessage struct {
 
 // LiveExecution identifies an active thread without loading transcript blobs.
 type LiveExecution struct {
-	Stale        bool         `json:"stale,omitempty"`
 	HistoryOrder int64        `json:"history_order,string"`
 	ID           string       `json:"id"`
 	TaskID       string       `json:"task_id"`

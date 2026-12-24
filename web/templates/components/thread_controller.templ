@@ -9,6 +9,7 @@ templ ThreadControllerScript() {
         if (window.openVibelyThreadController) return;
         var controller = {};
         var views = new Map();
+        var restorations = new WeakMap();
         // Every conversation supplies its container, scope and optional scroll policy.
         controller.prepareTranscript = function(messages) {
             if (!messages) return Promise.resolve(false);
@@ -46,7 +47,9 @@ templ ThreadControllerScript() {
             if (bounded) window.openVibelyThreadCache?.suppressReplay(id, project);
             var source = window.openVibelyThreadCache && !bounded
                 ? window.openVibelyThreadCache.execution(id, project, seed, container, offset)
-                : window.openVibelyLive.execution(id, offset, project);
+                : bounded && window.openVibelyThreadCache?.windowExecution
+                    ? window.openVibelyThreadCache.windowExecution(id, project, offset, container)
+                    : window.openVibelyLive.execution(id, offset, project);
             if (!container) return source;
             var close = source.close.bind(source);
             var closed = false;
@@ -70,6 +73,8 @@ templ ThreadControllerScript() {
             return source;
         };
         controller.releaseTranscript = function(messages) {
+            // A history window reuses the viewport, but owns its own scroll position.
+            restorations.delete(messages);
             views.forEach(function(source, container) {
                 if (messages.contains(container)) source.close();
             });
@@ -77,6 +82,26 @@ templ ThreadControllerScript() {
         controller.detach = function(container) {
             var source = views.get(container);
             if (source) source.close();
+        };
+        // A pane refresh must release only the subscriptions under that pane.
+        // The cache/transport may retain its background execution independently.
+        controller.hasStreams = function(root) {
+            if (!root) return false;
+            for (var container of views.keys()) {
+                if (container === root || root.contains(container)) return true;
+            }
+            return false;
+        };
+        controller.detachWithin = function(root) {
+            if (!root) return;
+            views.forEach(function(source, container) {
+                if (container === root || root.contains(container)) {
+                    // A transcript morph can reuse this node. Let hydration reattach
+                    // the stream from its saved offset after releasing the old view.
+                    delete container._sseConnected;
+                    source.close();
+                }
+            });
         };
         function detachRemovedViews() {
             views.forEach(function(source, container) {
@@ -93,42 +118,61 @@ templ ThreadControllerScript() {
 				options = options || {};
 				var messages = options.messages;
 				if (!messages) return Promise.resolve(false);
+				var restoration = {};
+				restorations.set(messages, restoration);
+				function isCurrent() {
+					return messages.isConnected && restorations.get(messages) === restoration;
+				}
 				var tracker = typeof options.getTracker === 'function' ? options.getTracker() : options.tracker;
 				var state = options.state || window.getChatTranscriptScrollState(options.stateKey);
 				var pinned = state ? state.pinned !== false && !state.userScrolledUp : options.defaultPinned !== false;
 				var initialIntentRevision = tracker ? tracker.intentRevision : 0;
+				function restoreReadingPosition() {
+					var anchor = state.rowAnchor;
+					if (anchor) {
+						var pair = messages.querySelector('#' + CSS.escape(anchor.pair));
+						var row = pair && pair.querySelector('[data-chat-lazy-row="' + CSS.escape(anchor.index) + '"]');
+						if (row) {
+							messages.scrollTop += row.getBoundingClientRect().top - messages.getBoundingClientRect().top - anchor.offset;
+							return;
+						}
+					}
+					messages.scrollTop = Math.max(0, state.scrollTop || 0);
+				}
 				if (tracker) tracker.userScrolledUp = !pinned;
 				// Keep an already-rendered cached transcript visible. Cold history is
 				// revealed as one batch after rendering, before images or fonts settle.
 				// Visibility is controlled by a data attribute, not an inline style:
 				// HTMX's delayed style settling must not hide it again after this reveal.
 				if (pinned) messages.scrollTop = messages.scrollHeight;
-				else if (state) messages.scrollTop = Math.max(0, state.scrollTop || 0);
+				else if (state) restoreReadingPosition();
 				window.observeChatTranscriptLayout({
 					messages: messages, tracker: tracker, getTracker: options.getTracker, stateKey: options.stateKey
 				});
 				var rendered = Promise.resolve(options.renderPromise).catch(function() { return false; }).then(async function() {
 					do {
-						if (!messages.isConnected) return false;
+						if (!isCurrent()) return false;
 						if (window.waitForChatTranscriptViewport && !await window.waitForChatTranscriptViewport(messages)) return false;
+						if (!isCurrent()) return false;
 						tracker = typeof options.getTracker === 'function' ? options.getTracker() : tracker;
 						if (tracker && tracker.flushPendingScrollIntent) tracker.flushPendingScrollIntent();
 						var intentChanged = tracker && tracker.intentRevision !== initialIntentRevision;
 						if (intentChanged ? !tracker.userScrolledUp : pinned) messages.scrollTop = messages.scrollHeight;
-						else if (state && !intentChanged) messages.scrollTop = Math.max(0, state.scrollTop || 0);
+						else if (state && !intentChanged) restoreReadingPosition();
 						if (window.renderVisibleChatRows) await window.renderVisibleChatRows(messages);
+						if (!isCurrent()) return false;
 						// Live controls and row measurements settle on the next layout frames.
 						// Keep cold history hidden until its final scroll position is ready.
 						if (messages.hasAttribute('data-transcript-hydrating')) await waitForLayout();
 						// The reader may switch panels while async Markdown is rendering.
 						// Never mark a hidden, unmeasured viewport ready for first display.
-					} while (messages.isConnected && window.waitForChatTranscriptViewport && !messages.clientHeight);
-					if (!messages.isConnected) return false;
+					} while (isCurrent() && window.waitForChatTranscriptViewport && !messages.clientHeight);
+					if (!isCurrent()) return false;
 					tracker = typeof options.getTracker === 'function' ? options.getTracker() : tracker;
 					if (tracker && tracker.flushPendingScrollIntent) tracker.flushPendingScrollIntent();
 					var intentChanged = tracker && tracker.intentRevision !== initialIntentRevision;
 					if (intentChanged ? !tracker.userScrolledUp : pinned) messages.scrollTop = messages.scrollHeight;
-					else if (state && !intentChanged) messages.scrollTop = Math.max(0, state.scrollTop || 0);
+					else if (state && !intentChanged) restoreReadingPosition();
 					messages.style.visibility = '';
 					messages.removeAttribute('data-transcript-hydrating');
 					if (window.refreshVirtualChatRows) window.refreshVirtualChatRows(messages);
@@ -136,6 +180,7 @@ templ ThreadControllerScript() {
 				});
 
 				function waitForImages() {
+					if (!isCurrent()) return Promise.resolve();
 					if (!options.waitForImages) return Promise.resolve();
 					var images = messages.querySelectorAll('img[data-chat-attachment-image="true"]');
 					return Promise.all(Array.prototype.map.call(images, function(img) {
@@ -172,7 +217,7 @@ templ ThreadControllerScript() {
 					}));
 				}
 				function waitForFonts() {
-					if (!document.fonts || !document.fonts.ready) return Promise.resolve();
+					if (!isCurrent() || !document.fonts || !document.fonts.ready) return Promise.resolve();
 					return Promise.race([
 						Promise.resolve(document.fonts.ready).catch(function() {}),
 						new Promise(function(resolve) { setTimeout(resolve, 1000); })
@@ -184,13 +229,13 @@ templ ThreadControllerScript() {
 					});
 				}
 				return rendered.then(waitForImages).then(waitForFonts).then(waitForLayout).then(function() {
-					if (!messages.isConnected) return false;
+					if (!isCurrent()) return false;
 					tracker = typeof options.getTracker === 'function' ? options.getTracker() : tracker;
 					if (tracker && tracker.flushPendingScrollIntent) tracker.flushPendingScrollIntent();
 					var intentChanged = tracker && tracker.intentRevision !== initialIntentRevision;
 					if (intentChanged) pinned = !tracker.userScrolledUp;
 					if (pinned) messages.scrollTop = messages.scrollHeight;
-					else if (state && !intentChanged) messages.scrollTop = Math.max(0, state.scrollTop || 0);
+					else if (state && !intentChanged) restoreReadingPosition();
 					if (tracker && !intentChanged) tracker.userScrolledUp = !pinned;
 					messages.style.visibility = '';
 					messages.removeAttribute('data-transcript-hydrating');
@@ -239,45 +284,42 @@ templ ThreadControllerScript() {
 				}
 				container._scheduledChatRender = request;
 				var promise = new Promise(function(resolve) { request.resolve = resolve; });
+				request.scope = initialMessages || window;
 				request.initialRender = !!initialRender;
 				if (initialRender) initialRender.initial.set(container, promise);
-					window._chatContentRenderQueue.push(request);
-					function drain() {
-						if (window._chatContentRenderActive >= 1) return;
-						while (window._chatContentRenderQueue.length > 0) {
-							var queuedRequest = window._chatContentRenderQueue[0];
-							if (isCurrentRequest(queuedRequest)) break;
-							window._chatContentRenderQueue.shift();
-							if (queuedRequest.container._scheduledChatRender === queuedRequest) queuedRequest.container._scheduledChatRender = null;
-							queuedRequest.finished = true;
-							queuedRequest.resolve(false);
+				var queue = window._chatContentRenderQueue;
+				queue.push(request);
+				function drain() {
+					if (window._chatContentRenderActive >= 1) return;
+					clearTimeout(window._chatRenderResumeTimer);
+					var now = Date.now(), wait = Infinity, next;
+					// Serialize history work, but never make a different transcript
+					// wait for this pane's stream to go quiet.
+					for (var i = 0; i < queue.length;) {
+						var queued = queue[i];
+						if (!isCurrentRequest(queued)) {
+							queue.splice(i, 1);
+							if (queued.container._scheduledChatRender === queued) queued.container._scheduledChatRender = null;
+							queued.finished = true;
+							queued.resolve(false);
+							continue;
 						}
-						if (window._chatContentRenderQueue.length === 0) return;
-						var now = Date.now();
-					var oldestRequest = window._chatContentRenderQueue[0];
-					var maxDeferralRemaining = oldestRequest && !oldestRequest.initialRender ? (window._chatRenderMaxLiveDeferralMS || 1000) - (now - oldestRequest.enqueuedAt) : 0;
-					if ((window._liveChatRenderActive || 0) > 0) {
-						if (maxDeferralRemaining > 0) {
-							clearTimeout(window._chatRenderResumeTimer);
-							window._chatRenderResumeTimer = setTimeout(drain, maxDeferralRemaining);
-							return;
+						var remaining = queued.initialRender ? 0 : (window._chatRenderMaxLiveDeferralMS || 1000) - (now - queued.enqueuedAt);
+						var quiet = (queued.scope._chatLiveRenderQuietUntil || 0) - now;
+						if (queued.scope._liveChatRenderActive > 0) quiet = remaining;
+						if (remaining > 0 && quiet > 0) {
+							wait = Math.min(wait, quiet, remaining);
+							i++;
+							continue;
 						}
-						if (window.cancelLiveChatRenders) window.cancelLiveChatRenders();
+						next = queue.splice(i, 1)[0];
+						break;
 					}
-					var quietRemaining = (window._chatLiveRenderQuietUntil || 0) - now;
-					if (quietRemaining > 0 && maxDeferralRemaining > 0) {
-						clearTimeout(window._chatRenderResumeTimer);
-						window._chatRenderResumeTimer = setTimeout(drain, Math.min(quietRemaining, maxDeferralRemaining));
+					if (!next) {
+						if (wait < Infinity) window._chatRenderResumeTimer = setTimeout(drain, wait);
 						return;
 					}
-					var next = window._chatContentRenderQueue.shift();
-					while (next && !isCurrentRequest(next)) {
-						if (next.container._scheduledChatRender === next) next.container._scheduledChatRender = null;
-						next.finished = true;
-						next.resolve(false);
-						next = window._chatContentRenderQueue.shift();
-					}
-					if (!next) return;
+					if (next.scope._liveChatRenderActive > 0) window.cancelLiveChatRenders(next.scope);
 					window._chatContentRenderActive++;
 					next.container._scheduledChatRender = null;
 					next.container._activeScheduledChatRender = next;
@@ -381,10 +423,10 @@ templ ThreadControllerScript() {
 					container._markdownWorkerState = null;
 				}
 			}
-			window.cancelLiveChatRenders = function() {
+			window.cancelLiveChatRenders = function(scope) {
 				if (window._liveChatRenderRequests) {
 					window._liveChatRenderRequests.forEach(function(liveRequest) {
-						liveRequest.cancel();
+						if (!scope || liveRequest.scope === scope) liveRequest.cancel();
 					});
 				}
 			};
@@ -417,15 +459,16 @@ templ ThreadControllerScript() {
 					return window.scheduleChatContentRender(container, textBuffer, yieldBetweenBatches);
 				}
 				var renderRevision = window.setChatRawContent ? window.setChatRawContent(container, textBuffer || '') : (textBuffer || '');
-				window._liveChatRenderActive = (window._liveChatRenderActive || 0) + 1;
+				var scope = initialMessages || window;
+				scope._liveChatRenderActive = (scope._liveChatRenderActive || 0) + 1;
 				if (!window._liveChatRenderRequests) window._liveChatRenderRequests = new Set();
-				var liveRequest = { container: container, finished: false, cancel: null, timeout: null };
+				var liveRequest = { scope: scope, container: container, finished: false, cancel: null, timeout: null };
 				var outerResolve;
 				var outerReject;
 				var outerPromise = new Promise(function(resolve, reject) { outerResolve = resolve; outerReject = reject; });
 				liveRequest.promise = outerPromise;
 				var activeRequest = window._activeChatContentRender;
-				if (activeRequest && activeRequest.finish) {
+				if (activeRequest && activeRequest.scope === scope && activeRequest.finish) {
 					var interruptedRequest = activeRequest;
 					activeRequest.finish(false, false, true);
 					setTimeout(function() {
@@ -451,20 +494,13 @@ templ ThreadControllerScript() {
 						if (container.getAttribute('data-raw-revision')) container.setAttribute('data-rendered-revision', renderRevision);
 					}
 					if (container._activeLiveChatRender === liveRequest) container._activeLiveChatRender = null;
-					window._liveChatRenderActive = Math.max(0, (window._liveChatRenderActive || 1) - 1);
+					scope._liveChatRenderActive--;
 					window._liveChatRenderRequests.delete(liveRequest);
-					var quietMS = window._chatLiveRenderQuietMS || 300;
-					window._chatLiveRenderQuietUntil = Date.now() + quietMS;
-					// Continuous output may finish faster than the quiet period. Keep
-					// the oldest hydration request's deadline instead of postponing
-					// it on every delta (the transcript stays hidden until it resolves).
-					var oldestQueued = window._chatContentRenderQueue && window._chatContentRenderQueue[0];
-					var resumeMS = oldestQueued ? Math.min(quietMS, Math.max(0,
-						(window._chatRenderMaxLiveDeferralMS || 1000) - (Date.now() - oldestQueued.enqueuedAt))) : quietMS;
-					clearTimeout(window._chatRenderResumeTimer);
-					window._chatRenderResumeTimer = setTimeout(function() {
-						if (window._drainChatContentRenderQueue) window._drainChatContentRenderQueue();
-					}, resumeMS);
+					scope._chatLiveRenderQuietUntil = Date.now() + (window._chatLiveRenderQuietMS || 300);
+					if (window._chatContentRenderQueue.length) {
+						clearTimeout(window._chatRenderResumeTimer);
+						window._chatRenderResumeTimer = setTimeout(window._drainChatContentRenderQueue, 0);
+					}
 					if (err) outerReject(err);
 					else outerResolve(result);
 				}

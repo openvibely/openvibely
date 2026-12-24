@@ -22,8 +22,14 @@ let clicks=0,secondClicks=0,scrolled=null,noDefault=false;
 const option={click(){clicks++},focus(){pickerDocument.activeElement=this}};
 const secondOption={click(){secondClicks++},focus(){pickerDocument.activeElement=this}};
 let body=between(read('../components/inspector_controls.templ'),"on(picker, 'keydown', function(e) {",'\n  });');
-let handler=new Function('document','window','picker','return function(e,isBusy,options,active){'+body+'}')(pickerDocument,{openVibelyScrollIntoPanel(item){scrolled=item}},{hasAttribute(){return noDefault}});
+let handler=new Function('document','window','picker','return function(e,isBusy,options,active,optionsState="ready",search=null){'+body+'}')(pickerDocument,{openVibelyScrollIntoPanel(item){scrolled=item}},{hasAttribute(){return noDefault}});
 for(const extra of [{isComposing:true},{keyCode:229},{defaultPrevented:true},{metaKey:true},{ctrlKey:true},{altKey:true}]) handler(event(extra),()=>false,()=>[option],option);
+const search={};
+for(const state of ['loading','missing']) {
+ const enter=event({target:search});
+ handler(enter,()=>false,()=>[option],option,state,search);
+ assert.equal(enter.defaultPrevented,true);
+}
 assert.equal(clicks,0); handler(event(),()=>false,()=>[option],option);assert.equal(clicks,1);
 handler(event({key:'ArrowDown'}),()=>false,()=>[option,secondOption],option);
 assert.equal(pickerDocument.activeElement,secondOption);assert.equal(scrolled,secondOption);
@@ -47,7 +53,7 @@ let selectedCount=0;handler=new Function('event','selected','tabNames','selectTa
 const panel={dataset:{},querySelector(){return {focus(){}}}};
 for(const extra of [{metaKey:true},{ctrlKey:true},{altKey:true},{shiftKey:true}]) handler(event({...extra,key:'ArrowRight',target:{closest(){return {}}}}),'details',['details','schedules'],()=>selectedCount++,panel,{});
 assert.equal(selectedCount,0);
-body=between(read('../layout/project_tabs.templ'),"var tab = event.target.closest('[data-project-tab]');\n    if (!tab) return;",'\n   });');
+body=between(read('../layout/project_tabs.templ'),"var tab = event.target.closest('[data-project-tab],[data-workspace-tab]');\n    if (!tab) return;",'\n   });');
 handler=new Function('event','list',body);
 handler(event({metaKey:true}),{querySelectorAll(){throw Error('modified arrow reached tab navigation')}});
 body=between(read('../layout/base.templ'),"if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;",'\n\t\t\t\t\t\t});');
@@ -72,7 +78,7 @@ popoverOpen=true;handler(event({key:'Escape'}),doc,()=>{});assert.equal(cleared,
 popoverOpen=false;handler(event({key:'Escape'}),doc,()=>{});assert.equal(cleared,2);assert.equal(popoverQueries,2);
 // Stop at the last modifier listener, not safeSubmit: submission handlers can
 // live between these blocks and require a full DOM form outside this audit's scope.
-const composer=read('../components/chat_shared.templ');
+const composer=read('../../assets/chat-composer.js');
 const modifierStart='// Dispose global modifier listeners when this composer is replaced.';
 const modifierEnd="window.addEventListener('blur', consumeShortcutModifierVisual, {signal: modifierAbort.signal});";
 assert(composer.indexOf(modifierStart)>=0,'modifier cleanup start missing');

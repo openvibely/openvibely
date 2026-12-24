@@ -99,7 +99,7 @@ func wireTestHandler(t testing.TB, stores persistence.Stores, o testHandlerOptio
 	alertSvc := service.NewAlertService(env.AlertRepo, nil)
 	upcomingSvc := service.NewUpcomingService(upcomingRepo)
 	if o.taskGoals {
-		env.TaskGoals = service.NewTaskGoalService(stores.TaskGoals, env.TaskRepo, nil)
+		env.TaskGoals = service.NewTaskGoalService(stores.TaskGoals, env.TaskRepo, o.broadcaster)
 		env.TaskSvc.SetTaskGoalService(env.TaskGoals)
 		env.WorkerSvc.SetTaskGoalService(env.TaskGoals)
 	}

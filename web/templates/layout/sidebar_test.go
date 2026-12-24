@@ -330,9 +330,12 @@ func TestSidebar_AlertsKeepsUnreadCountSeparateFromSystemUpdateBadge(t *testing.
 	}
 
 	html := buf.String()
+	if strings.Contains(html, "/alerts/unread-count") {
+		t.Fatal("sidebar must not fetch the unread count over HTTP")
+	}
 	for _, required := range []string{
 		`id="alert-badge"`,
-		`hx-get="/alerts/unread-count?project_id=project-1"`,
+		`alertBadge: record.active`,
 		`sidebar-alert-indicators`,
 		`id="system-update-nav-badge"`,
 		`badge badge-sm badge-primary badge-outline inline-flex items-center sidebar-update-badge hidden`,
@@ -768,11 +771,17 @@ func TestSidebar_ScopesAndRetargetsLiveEvents(t *testing.T) {
 	html := buf.String()
 
 	for _, want := range []string{
-		"function retargetLiveEvents(projectID, taskID)",
-		"JSON.stringify([projectID || '', taskID || ''])",
-		"window.openVibelyLive.live(projectID, taskID, liveSSEHandlers)",
-		"function currentTaskID()",
-		"if (scope === liveScope) return;",
+		"function retargetLiveEvents(projectID, taskID = currentTaskID(projectID))",
+		"window.openVibelyLive.thread(projectID, taskID, threadHandlers)",
+		"function currentTaskID(projectID)",
+		"window.openVibelyProjectInScope(owner, projectID)",
+		"thread.command.task_id !== taskID",
+		"var projectLives = new Map();",
+		"wanted.add(ref.project_id)",
+		"window.openVibelyLive.live(id, '',",
+		"window.openVibelyTaskTabs?.revalidateProject(id)",
+		"if (projectLives.has(id)) return;",
+		"record.source.close(); projectLives.delete(id);",
 		"window.openVibelyRetargetLiveEvents(newProjectId, '');",
 		"if (target && target.id === 'main-content') retargetLiveEventsForCurrentLocation();",
 	} {

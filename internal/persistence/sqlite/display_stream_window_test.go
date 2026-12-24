@@ -171,3 +171,20 @@ func TestDisplayPlanSpansStructuredAndLiveOutput(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "<proposed_plan>approval</proposed_plan>\n", page.Plan)
 }
+
+func TestDisplayByteRangeAcrossStorageBoundary(t *testing.T) {
+	db, repo, owner := conversationTestRepo(t)
+	ctx, id := t.Context(), owner.ExecutionID
+	prefix := "café\n[Using tool: shell | echo]\n[Tool shell done]\n🌍\n[/Tool]\n"
+	require.NoError(t, repo.FinalizeOutput(ctx, id, prefix))
+	raw := "αβγ" + strings.Repeat("x", 65536) + "tail"
+	require.NoError(t, repo.AppendOutput(ctx, id, raw))
+	source := prefix + raw
+	base := len(prefix)
+	// The byte reader must preserve exact slices, even through a code point.
+	for _, span := range [][2]int{{0, 0}, {2, base - 2}, {base - 9, base + 3}, {base, base + 6}, {base + 1, base + 32769}, {base + 32768, len(source) - 1}} {
+		got, err := readDisplayByteRange(ctx, db, id, int64(base), int64(span[0]), int64(span[1]))
+		require.NoError(t, err)
+		require.Equal(t, source[span[0]:span[1]], got)
+	}
+}

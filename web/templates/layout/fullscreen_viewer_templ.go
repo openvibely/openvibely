@@ -9,6 +9,8 @@ package layout
 import "github.com/a-h/templ"
 import templruntime "github.com/a-h/templ/runtime"
 
+var fullscreenControllerOnce = templ.NewOnceHandle()
+
 // FullscreenViewer is the shared gallery frame for file previews and desktops.
 func FullscreenViewer(attributes templ.Attributes) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
@@ -62,7 +64,33 @@ func FullscreenViewer(attributes templ.Attributes) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "</div></dialog><script>\n  if (!window.openVibelyBindFullscreenViewers) {\n   window.openVibelyBindFullscreenViewers = function() {\n    document.querySelectorAll('dialog[data-fullscreen-viewer]').forEach(dialog => {\n     if(dialog.dataset.fullscreenBound)return;\n     dialog.dataset.fullscreenBound='true';\n     const isBackdrop=target=>target instanceof Element && !target.closest('#toast-container,img,video,canvas,button,a,input,textarea,select,[contenteditable],[data-result-content],[data-gallery-name],[data-gallery-count],[data-fullscreen-title],[data-fullscreen-interactive]');\n     let backdropPress=false;\n     dialog.addEventListener('pointerdown',event=>{backdropPress=event.button===0&&isBackdrop(event.target)},true);\n     dialog.addEventListener('pointerup',event=>{const released=document.elementFromPoint(event.clientX,event.clientY);backdropPress=backdropPress&&event.button===0&&released&&dialog.contains(released)&&isBackdrop(released)},true);\n     dialog.addEventListener('pointercancel',()=>{backdropPress=false});\n     dialog.addEventListener('close',()=>{backdropPress=false});\n     dialog.addEventListener('click',event=>{if(backdropPress&&isBackdrop(event.target))dialog.close();backdropPress=false},true);\n     dialog.querySelector('[data-fullscreen-close]')?.addEventListener('click',()=>dialog.close());\n    });\n   };\n  }\n  window.openVibelyBindFullscreenViewers();\n </script>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "</div></dialog>")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Var2 := templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
+			templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
+			templ_7745c5c3_Buffer, templ_7745c5c3_IsBuffer := templruntime.GetBuffer(templ_7745c5c3_W)
+			if !templ_7745c5c3_IsBuffer {
+				defer func() {
+					templ_7745c5c3_BufErr := templruntime.ReleaseBuffer(templ_7745c5c3_Buffer)
+					if templ_7745c5c3_Err == nil {
+						templ_7745c5c3_Err = templ_7745c5c3_BufErr
+					}
+				}()
+			}
+			ctx = templ.InitializeContext(ctx)
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 5, "<script>\n  if (!window.openVibelyBindFullscreenViewers) {\n   window.openVibelyBindFullscreenViewers = function() {\n    document.querySelectorAll('dialog[data-fullscreen-viewer]').forEach(dialog => {\n     if(dialog.dataset.fullscreenBound)return;\n     dialog.dataset.fullscreenBound='true';\n     const isBackdrop=target=>target instanceof Element && !target.closest('#toast-container,img,video,canvas,button,a,input,textarea,select,[contenteditable],[data-result-content],[data-gallery-name],[data-gallery-count],[data-fullscreen-title],[data-fullscreen-interactive]');\n     let backdropPress=false;\n     dialog.addEventListener('pointerdown',event=>{backdropPress=event.button===0&&isBackdrop(event.target)},true);\n     dialog.addEventListener('pointerup',event=>{const released=document.elementFromPoint(event.clientX,event.clientY);backdropPress=backdropPress&&event.button===0&&released&&dialog.contains(released)&&isBackdrop(released)},true);\n     dialog.addEventListener('pointercancel',()=>{backdropPress=false});\n     dialog.addEventListener('close',()=>{backdropPress=false});\n     dialog.addEventListener('click',event=>{if(backdropPress&&isBackdrop(event.target))dialog.close();backdropPress=false},true);\n     dialog.querySelector('[data-fullscreen-close]')?.addEventListener('click',()=>dialog.close());\n    });\n   };\n  }\n </script>")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			return nil
+		})
+		templ_7745c5c3_Err = fullscreenControllerOnce.Once().Render(templ.WithChildren(ctx, templ_7745c5c3_Var2), templ_7745c5c3_Buffer)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "<script>window.openVibelyBindFullscreenViewers();</script>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -86,13 +114,13 @@ func FullscreenViewerHeader(closeAttributes templ.Attributes) templ.Component {
 			}()
 		}
 		ctx = templ.InitializeContext(ctx)
-		templ_7745c5c3_Var2 := templ.GetChildren(ctx)
+		templ_7745c5c3_Var3 := templ.GetChildren(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 5, "<header data-fullscreen-header>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "<header data-fullscreen-header>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templ_7745c5c3_Var2.Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = templ_7745c5c3_Var3.Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -100,7 +128,7 @@ func FullscreenViewerHeader(closeAttributes templ.Attributes) templ.Component {
 			templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
 			templ_7745c5c3_Buffer := templ.GetBuffer()
 			var templ_7745c5c3_ElementScripts []templ.ComponentScript
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "<button data-fullscreen-close data-tooltip-disabled type=\"button\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 8, "<button data-fullscreen-close data-tooltip-disabled type=\"button\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -118,7 +146,7 @@ func FullscreenViewerHeader(closeAttributes templ.Attributes) templ.Component {
 			}
 			templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "><svg class=\"h-4 w-4\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\" aria-hidden=\"true\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M6 18L18 6M6 6l12 12\"></path></svg></button></header>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 9, "><svg class=\"h-4 w-4\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\" aria-hidden=\"true\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M6 18L18 6M6 6l12 12\"></path></svg></button></header>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

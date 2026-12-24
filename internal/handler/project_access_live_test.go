@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -60,6 +61,19 @@ func TestProjectAccessWebSocketRevokesOnlyDeniedSubscription(t *testing.T) {
 		}
 	}
 	next("", "ready")
+	task := createTask(t, tc.handler, project.ID, "Protected task", func(tk *models.Task) { tk.Category = models.CategoryBacklog })
+	require.NoError(t, wsjson.Write(ctx, conn, liveCommand{Op: "ui", ID: "ui-1", Mode: "property", TaskID: task.ID, ProjectID: project.ID, Fields: url.Values{"field": {"priority"}, "value": {"4"}}}))
+	for {
+		var frame liveFrame
+		require.NoError(t, wsjson.Read(ctx, conn, &frame))
+		if frame.ID != "ui-1" {
+			continue
+		}
+		require.Equal(t, "ui_result", frame.Event)
+		require.Equal(t, float64(403), frame.Data.(map[string]any)["status"], "%+v", frame)
+		break
+	}
+
 	require.NoError(t, wsjson.Write(ctx, conn, liveCommand{Op: "live", ID: "private", ProjectID: project.ID}))
 	next("private", "subscribed")
 	require.NoError(t, wsjson.Write(ctx, conn, liveCommand{Op: "live", ID: "shared", ProjectID: "default"}))

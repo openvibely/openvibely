@@ -501,8 +501,8 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 						class="btn btn-xs btn-ghost px-1"
 						aria-label="Previous week"
 					>
-						<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
+						<svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m15 18-6-6 6-6"></path>
 						</svg>
 					</button>
 					<button
@@ -513,8 +513,8 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 						class="btn btn-xs btn-ghost px-1"
 						aria-label="Next week"
 					>
-						<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
+						<svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m9 6 6 6-6 6"></path>
 						</svg>
 					</button>
 				</div>
@@ -754,18 +754,8 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 							@components.TaskTagInput(models.TagNone)
 						</div>
 					</div>
-					<!-- Git Worktree: Automatic merge triggers -->
-					<div class="form-control mt-3 space-y-2">
-						<label class="label cursor-pointer justify-start gap-2">
-							<input type="checkbox" name="auto_merge" class="toggle toggle-sm toggle-primary"/>
-							<span class="label-text">Auto-merge to target branch on successful completion</span>
-						</label>
-						<label class="label cursor-pointer justify-start gap-2">
-							<input type="checkbox" name="auto_merge_on_goal_achieved" class="toggle toggle-sm toggle-primary"/>
-							<span class="label-text">Auto-merge to target branch when goal is achieved</span>
-						</label>
-					</div>
-					<!-- Schedule Configuration -->
+					@TaskGitForm(&models.Task{ProjectID:projectID(currentProject)})
+<!-- Schedule Configuration -->
 					<div class="divider text-xs opacity-60">Schedule Configuration</div>
 					<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
 						<div class="form-control">

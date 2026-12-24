@@ -70,6 +70,10 @@ func (h *Handler) notifyProviderCatalogChange(before, after []models.DiscoveredM
 	if bytes.Equal(old, next) {
 		return
 	}
+	h.broadcastProviderCatalog()
+}
+
+func (h *Handler) broadcastProviderCatalog() {
 	h.providerRefreshMu.Lock()
 	defer h.providerRefreshMu.Unlock()
 	h.providerCatalogRevision = time.Now().UTC().Format(time.RFC3339Nano)
@@ -242,6 +246,7 @@ func (h *Handler) RenameProvider(c echo.Context) error {
 	if err := h.llmConfigRepo.RenameProviderConnection(c.Request().Context(), c.Param("id"), c.FormValue("name")); err != nil {
 		return echo.NewHTTPError(400, err.Error())
 	}
+	h.broadcastProviderCatalog()
 	return providerActionSaved(c)
 }
 
@@ -422,6 +427,7 @@ func (h *Handler) DeleteProvider(c echo.Context) error {
 	if err := h.llmConfigRepo.DeleteProviderConnection(c.Request().Context(), c.Param("id")); err != nil {
 		return echo.NewHTTPError(409, err.Error())
 	}
+	h.broadcastProviderCatalog()
 	h.syncAccountUsage()
 	return providerActionSaved(c)
 }
@@ -454,22 +460,6 @@ func (h *Handler) UpdateProviderKey(c echo.Context) error {
 	}
 	h.refreshProviderForAction(c.Request().Context(), *p)
 	return providerActionSaved(c)
-}
-
-func (h *Handler) SetProviderDefault(c echo.Context) error {
-	configs, err := h.llmConfigRepo.ListPickerOptions(c.Request().Context())
-	if err != nil {
-		return err
-	}
-	for _, cfg := range configs {
-		if cfg.ProviderConnectionID == c.Param("id") && cfg.Model == c.FormValue("model") {
-			if err = h.llmConfigRepo.SetDefault(c.Request().Context(), cfg.ID); err != nil {
-				return err
-			}
-			return providerActionSaved(c)
-		}
-	}
-	return echo.NewHTTPError(400, "Choose an available model from this account")
 }
 
 // RefreshProviderCatalogs runs after the owning server's scheduled token refresh.

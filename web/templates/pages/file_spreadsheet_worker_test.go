@@ -94,6 +94,40 @@ for (const {name, bytes, rows: expected} of cases) {
 	}
 }
 
+func TestSpreadsheetWorkerParsesTSVWithTabDelimiter(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node required")
+	}
+	script := `
+const assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm');
+const XLSX = require('../../assets/file-vendor/xlsx.full.min.js');
+const utf16 = (text) => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, 'utf16le')]);
+const cases = [
+ {name:'comma-rich tsv', bytes:Buffer.from('Name\tNote\nAda\ta,b,c,d\n', 'utf8'), rows:[['Name','Note'],['Ada','a,b,c,d']]},
+ {name:'semicolon-rich tsv', bytes:Buffer.from('Name\tNote\nBo\tx;y;z\n', 'utf8'), rows:[['Name','Note'],['Bo','x;y;z']]},
+ {name:'utf16 tsv', bytes:utf16('Name\tNote\nAda\ta,b,c,d\n'), rows:[['Name','Note'],['Ada','a,b,c,d']]},
+ {name:'nul-containing tsv', bytes:Buffer.concat([Buffer.from('Name\tNote\nAda\ta,b,c,d\n', 'utf8'), Buffer.from([0])]), rows:[['Name','Note'],['Ada','a,b,c,d'],['\u0000','']]},
+];
+for (const {name, bytes, rows: expected} of cases) {
+ const input = Uint8Array.from(bytes).buffer;
+ let output;
+ const context = {XLSX, TextDecoder, importScripts(){}, postMessage(value){output=value}, close(){}};
+ vm.createContext(context);
+ vm.runInContext(fs.readFileSync('../../assets/files/file-spreadsheet-worker.js','utf8'), context);
+ context.onmessage({data:{buffer:input, tsv:true}});
+ assert.equal(output.error, undefined, name);
+ assert.equal(output.sheets[0].totalColumns, 2, name);
+ assert.deepEqual(output.sheets[0].rows, expected, name);
+}
+`
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if output, err := exec.CommandContext(ctx, node, "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("spreadsheet worker TSV delimiter: %v\n%s", err, output)
+	}
+}
+
 func TestSpreadsheetWorkerDecodesUTF8Text(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -125,5 +159,43 @@ for (const {name, text} of cases) {
 	defer cancel()
 	if output, err := exec.CommandContext(ctx, node, "-e", script).CombinedOutput(); err != nil {
 		t.Fatalf("spreadsheet worker utf-8 decoding: %v\n%s", err, output)
+	}
+}
+
+func TestSpreadsheetWorkerCSVSeparators(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node required")
+	}
+	script := `
+const assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm');
+const XLSX = require('../../static/dist/vendor/xlsx.full.min.js');
+const worker = fs.readFileSync('../../static/dist/file-spreadsheet-worker.js','utf8');
+const tags = 'red;blue;green;gold;pink';
+const rows = [['Name','Tags'],['Ada',tags],['Bo','orange']];
+for (const [text, expected] of [
+ ['Name,Tags\nAda,'+tags+'\nBo,orange\n', rows],
+ ['Name,Tags\nAda,"'+tags+'"\nBo,orange\n', rows],
+ ['Name,Tags\r\n"Ada, ""A""\nLovelace",'+tags+'\r\nBo,orange', [rows[0],['Ada, "A"\nLovelace',tags],rows[2]]],
+ ['Name;Tags\nAda;red,blue\nBo;orange', [rows[0],['Ada','red,blue'],rows[2]]],
+ ['sep=value,Tags\nAda,'+tags+'\nBo,orange\n', [['sep=value','Tags'],rows[1],rows[2]]],
+ ['sep=;\nName;Tags\nAda;red,blue', [rows[0],['Ada','red,blue']]],
+]) {
+ let output;
+ const context = {XLSX, TextDecoder, importScripts(){}, postMessage(value){output=value}, close(){}};
+ vm.runInNewContext(worker, context);
+ context.onmessage({data:{buffer:new TextEncoder().encode(text).buffer, csv:true}});
+ assert.equal(output.error, undefined, text);
+ const sheet = output.sheets[0];
+ assert.equal(sheet.totalRows, expected.length, text);
+ assert.equal(sheet.totalColumns, 2, text);
+ assert.deepEqual(sheet.rows, expected, text);
+ assert.equal(sheet.truncated, false, text);
+}
+`
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if output, err := exec.CommandContext(ctx, node, "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("spreadsheet worker CSV separators: %v\n%s", err, output)
 	}
 }

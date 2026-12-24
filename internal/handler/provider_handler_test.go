@@ -230,7 +230,16 @@ func TestProviderDefaultPreservesCredentialOwner(t *testing.T) {
 	require.NoError(t, repo.SaveProviderCatalog(ctx, conn.ID, []models.DiscoveredModel{{ID: "child", Visible: true}}, "live"))
 	before, err := repo.GetByID(ctx, owner.ID)
 	require.NoError(t, err)
-	rec := postForm(e, "/providers/"+conn.ID+"/default", url.Values{"model": {"child"}})
+	options, err := repo.ListPickerOptions(ctx)
+	require.NoError(t, err)
+	var childID string
+	for _, option := range options {
+		if option.ProviderConnectionID == conn.ID && option.Model == "child" {
+			childID = option.ID
+		}
+	}
+	require.NotEmpty(t, childID)
+	rec := postForm(e, "/providers/"+conn.ID+"/settings", url.Values{"name": {owner.Name}, "default_id": {childID}})
 	require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
 	current, err := repo.GetDefault(ctx)
 	require.NoError(t, err)
@@ -333,8 +342,14 @@ func TestProviderUnifiedSettingsSave(t *testing.T) {
 		}
 	}
 	require.NotEmpty(t, id)
+	changed, _ := h.providerCatalogWatch()
 	rec = postForm(e, "/providers/"+ps[0].ID+"/settings", url.Values{"name": {"Local renamed"}, "model_settings": {`[{"id":"` + id + `","context_window":32000,"default_max_tokens":4096,"temperature":0.6,"max_workers":3}]`}, "default_id": {id}})
 	require.Equal(t, 303, rec.Code, rec.Body.String())
+	select {
+	case <-changed:
+	default:
+		t.Fatal("provider settings save did not notify catalog subscribers")
+	}
 	cfg, err := repo.GetByID(t.Context(), id)
 	require.NoError(t, err)
 	require.Equal(t, 32000, cfg.ContextWindow)

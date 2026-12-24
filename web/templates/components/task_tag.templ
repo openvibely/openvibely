@@ -3,16 +3,17 @@ package components
 import "github.com/openvibely/openvibely/internal/models"
 
 // TaskTagInput suggests built-in and project tags while allowing free text.
-templ TaskTagInput(tag models.TaskTag) {
- <input type="text" name="tag" aria-label="Tag" value={ string(tag) } list="task-tag-defaults" placeholder="None" class="input input-bordered w-full"/>
- <datalist id="task-tag-defaults"><option value="feature">Feature</option><option value="bug">Bug</option></datalist>
+templ TaskTagInput(tag models.TaskTag, taskIDs ...string) {
+ {{ taskID := ""; if len(taskIDs)>0 { taskID=taskIDs[0] } }}
+ <input type="text" name="tag" aria-label="Tag" value={ string(tag) } list={ TaskPaneDOMID(ctx, taskID, "task-tag-defaults") } placeholder="None" class="input input-bordered w-full"/>
+ <datalist id={ TaskPaneDOMID(ctx, taskID, "task-tag-defaults") }><option value="feature">Feature</option><option value="bug">Bug</option></datalist>
  <script>
   (function(input) {
    var latestRequest = 0;
    input.addEventListener('focus', async function() {
     var request = ++latestRequest;
     input.list.querySelectorAll('[data-custom-option]').forEach(option => option.remove());
-    var project = input.form?.elements.namedItem('destination_project')?.value || new URL(input.form?.action || location.href).searchParams.get('project_id') || new URL(location.href).searchParams.get('project_id') || '';
+    var project = input.form?.elements.namedItem('destination_project')?.value || new URL(input.form?.action || location.href).searchParams.get('project_id') || input.closest('[data-task-pane]')?.dataset.projectId || new URL(location.href).searchParams.get('project_id') || '';
     try {
      var response = await fetch('/api/tasks/tags?project_id=' + encodeURIComponent(project));
      if (!response.ok) return;

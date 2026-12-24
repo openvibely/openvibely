@@ -13,9 +13,9 @@ import (
 	"github.com/openvibely/openvibely/internal/transcript"
 )
 
-// runningDisplayWindow bounds the public seed, not provider replay. Raw storage
-// still needs one server-side scan; the browser receives only this window and
-// the call headers needed to interpret results crossing its boundary.
+const runningItemTarget = 75
+
+// runningDisplayWindow is the contiguous fallback when no safe prefix is indexed.
 func runningDisplayWindow(output string, before int64, budget int, revision string) (models.DisplayTail, error) {
 	end := len(output)
 	if revision != "" {
@@ -36,7 +36,12 @@ func runningDisplayWindow(output string, before int64, budget int, revision stri
 		}
 		end = int(before)
 	}
-	items := transcript.ParseDisplay(output[:end])
+	return selectRunningWindow(output[:end], budget, revision)
+}
+
+func selectRunningWindow(output string, budget int, revision string) (models.DisplayTail, error) {
+	end := len(output)
+	items := transcript.ParseDisplay(output)
 	offsets := make([]int, len(items)+1)
 	// Preserve original bytes, including CRLF and encoded tool output.
 	for i, item := range items {
@@ -49,7 +54,7 @@ func runningDisplayWindow(output string, before int64, budget int, revision stri
 	used := 0
 	for start > 0 {
 		size := offsets[start] - offsets[start-1]
-		if start < len(items) && (len(items)-start >= 75 || used+size > budget) {
+		if start < len(items) && (len(items)-start >= runningItemTarget || used+size > budget) {
 			break
 		}
 		start--
@@ -146,6 +151,10 @@ func runningUnstableText(text string) bool {
 	if strings.Contains(text, "[Tool ") || runningReferenceDefinition.MatchString(text) {
 		return true
 	}
+	return runningOpenTicks(text)
+}
+
+func runningOpenTicks(text string) bool {
 	ranges := markers.MarkdownCodeRanges(text)
 	r := 0
 	for i := 0; i < len(text); i++ {

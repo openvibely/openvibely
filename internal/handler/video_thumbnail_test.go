@@ -55,7 +55,9 @@ func TestGeneratedVideoThumbnailAndPlayback(t *testing.T) {
 		require.Equal(t, "original video", original.Body.String())
 	}
 	require.Equal(t, 404, tc.HTTP().Get("/files/"+f.ID+"?thumbnail=1&project_id="+tc.CreateProject().Build().ID).Execute().Code)
-	require.NoError(t, tc.handler.taskSvc.Delete(t.Context(), task.ID))
+	deleted, deleteErr := tc.handler.taskSvc.DeleteWithResult(t.Context(), task.ID)
+	require.NoError(t, deleteErr)
+	require.True(t, deleted)
 	require.NoFileExists(t, filecontent.VideoThumbnailPath(f.FilePath))
 	// A request that resolved the file just before deletion must not recreate its JPEG.
 	_, err := tc.handler.taskSvc.VideoThumbnail(t.Context(), task.ID, f.FilePath)

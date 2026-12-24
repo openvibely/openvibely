@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -170,7 +171,9 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 				if got := browser.evaluate(`String(document.querySelector('.drawer-content').getBoundingClientRect().bottom <= innerHeight + 1)`); got != "true" {
 					t.Fatal("shared page shell extends below viewport", got)
 				}
-				browser.evaluate(`window.originalDividerTabStyle=document.documentElement.getAttribute('data-tab-style'); 'ready'`)
+				// These geometry and focus checks target the Classic frame and native dark theme.
+				browser.evaluate(`window.applyOpenVibelyTheme('openvibely-dark', false); 'ready'`)
+				browser.evaluate(`window.openVibelyDisplay.set('chrome','current'); window.originalDividerTabStyle=document.documentElement.getAttribute('data-tab-style'); 'ready'`)
 				for _, style := range []string{"detached", "attached"} {
 					browser.evaluate(`document.documentElement.setAttribute('data-tab-style','` + style + `'); 'ready'`)
 					var divider struct{ X, Y, Gap float64 }
@@ -213,8 +216,8 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 						t.Fatal("tab width must stay unchanged", got)
 					}
 					browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": divider.X + 1, "y": divider.Y, "button": "left", "buttons": 1, "clickCount": 1}, nil)
-					browser.waitFor("divider activates tab", `document.querySelector('[data-project-tab][aria-selected="true"]').dataset.projectTab`, "p01")
 					browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": divider.X + 1, "y": divider.Y, "button": "left", "buttons": 0, "clickCount": 1}, nil)
+					browser.waitFor("divider activates tab", `document.querySelector('[data-project-tab][aria-selected="true"]').dataset.projectTab`, "p01")
 					browser.waitFor("divider navigation", `new URLSearchParams(location.search).get('project_id')`, "p01")
 					browser.click(`[data-project-tab="p00"]`)
 					browser.waitFor("restore project after divider check", `new URLSearchParams(location.search).get('project_id')`, "p00")
@@ -293,14 +296,16 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 				if got := browser.evaluate(`(function(){var reference=document.createElement('span');reference.style.outline='1px solid oklch(var(--bc) / .5)';document.body.append(reference);var neutral=getComputedStyle(reference).outlineColor;reference.remove();var controls=Array.from(document.querySelectorAll('#desktop-project-titlebar button:not([data-project-tab]):not(#project-selector-trigger)')).filter(e=>e.getClientRects().length&&!e.disabled);return String(controls.length>0&&controls.every(e=>{e.focus({preventScroll:true});var s=getComputedStyle(e);return e.matches(':focus-visible')&&s.outlineWidth==='1px'&&s.outlineColor===neutral}));})()`); got != "true" {
 					t.Fatal("title-bar controls must have thin neutral keyboard focus", got)
 				}
-				// Selection happens on press, before release or drag movement.
+				// Selection happens on release; pressing must preserve the destination.
 				for _, id := range []string{"p01", "p00"} {
 					var point struct{ X, Y float64 }
 					if err := json.Unmarshal([]byte(browser.evaluate(`JSON.stringify((function(){var r=document.querySelector('[data-project-tab="`+id+`"] ').getBoundingClientRect();return {X:r.x+80,Y:r.y+15};})())`)), &point); err != nil {
 						t.Fatal(err)
 					}
 					browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": point.X, "y": point.Y, "button": "left", "buttons": 1, "clickCount": 1}, nil)
-					browser.waitFor("activate tab before mouse release", `document.querySelector('[data-project-tab][aria-selected="true"]').dataset.projectTab`, id)
+					if got := browser.evaluate(`document.querySelector('[data-project-tab][aria-selected="true"]').dataset.projectTab`); got == id {
+						t.Fatal("press activated inactive project before release")
+					}
 					browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": point.X, "y": point.Y, "button": "left", "buttons": 0, "clickCount": 1}, nil)
 					browser.waitFor("project navigation after press", `new URLSearchParams(location.search).get('project_id')`, id)
 				}
@@ -352,6 +357,7 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 				refreshDuringDrag := false
 				var beforeDrop func()
 				dragTab := func(id string, delta float64) {
+					previousProject := browser.evaluate(`document.getElementById('project-selector').value`)
 					browser.waitFor("tab motion settled", `String(document.querySelectorAll('.desktop-project-tab').length > 0 && Array.from(document.querySelectorAll('.desktop-project-tab')).every(t=>t.getAnimations().length===0))`, "true")
 					var p struct{ X, Y float64 }
 					if err := json.Unmarshal([]byte(browser.evaluate(`JSON.stringify((function(){var r=document.querySelector('[data-project-tab="`+id+`"] ').getBoundingClientRect();return {X:r.x+80,Y:r.y+15};})())`)), &p); err != nil {
@@ -375,6 +381,12 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 						beforeDrop()
 					}
 					browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": p.X + delta, "y": p.Y, "button": "left", "buttons": 0, "clickCount": 1}, nil)
+					if got := browser.evaluate(`document.getElementById('project-selector').value`); got != previousProject && beforeDrop == nil {
+						t.Fatalf("reorder switched project: %s -> %s", previousProject, got)
+					}
+					browser.waitFor("reorder motion settled", `String(Array.from(document.querySelectorAll('.desktop-project-tab')).every(t=>t.getAnimations().length===0))`, "true")
+					browser.click(`[data-project-tab="` + id + `"]`)
+
 				}
 				browser.evaluate(`String(document.getElementById('desktop-project-tabs').scrollLeft = 0)`)
 				dragTab("p00", 130)
@@ -395,13 +407,13 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 				}
 				dragTab("p00", -130)
 				browser.waitFor("drag left", `Array.from(document.querySelectorAll('[data-project-tab]')).filter(t=>t.dataset.projectTab!=='__all_projects__').slice(0,2).map(t=>t.dataset.projectTab).join(',')`, "p00,p01")
-				// Repeatedly press the inactive tab and drag it left, switching projects
-				// during each gesture (including revisits to cached project pages).
+				// Reorder inactive tabs without switching, then explicitly click them
+				// (including revisits to cached project pages).
 				for i, id := range []string{"p01", "p00", "p01", "p00"} {
 					refreshDuringDrag = i > 0
 					dragTab(id, -130)
 					browser.waitFor("inactive tab dragged left", `document.querySelector('[data-project-tab]').dataset.projectTab`, id)
-					browser.waitFor("drag switches project", `new URLSearchParams(location.search).get('project_id')`, id)
+					browser.waitFor("explicit click after reorder switches project", `new URLSearchParams(location.search).get('project_id')`, id)
 				}
 				// Catalog membership can change while the tab DOM is deliberately
 				// retained. Unavailable and newly available pins must keep their slots.
@@ -442,9 +454,8 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 					t.Fatal("last tab must stop at its resting position", got)
 				}
 				browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": 1200, "y": wall.Y, "button": "left", "buttons": 0, "clickCount": 1}, nil)
-				// Pressing p23 starts navigation, whose completion scrolls it back into view.
-				// Finish that navigation before measuring and clicking p00.
-				browser.waitFor("wall drag navigation settled", `String(new URLSearchParams(location.search).get('project_id') === 'p23' && !window.openVibelyProtectedProjectID)`, "true")
+				// Reordering p23 leaves the current project selected.
+				browser.waitFor("wall drag navigation settled", `String(new URLSearchParams(location.search).get('project_id') === 'p01' && !window.openVibelyProtectedProjectID)`, "true")
 				browser.evaluate(`document.querySelector('[data-project-tab="p00"]').scrollIntoView({block:'nearest',inline:'start'}); 'ready'`)
 				browser.waitFor("wall drag settled", `String(Array.from(document.querySelectorAll(".desktop-project-tab")).every(t=>t.getAnimations().length===0))`, "true")
 				browser.click(`[data-project-tab="p00"]`)
@@ -828,6 +839,7 @@ func TestBrowserFunctional_ServerSettingsRegroup(t *testing.T) {
 		b.waitFor("tabs ready", `String(!!window.openVibelyProjectTabsRender)`, "true")
 		b.evaluate(`openServerModal();document.getElementById('server_password').value='keep me';window.dispatchEvent(new Event('openvibely-servers-changed')); 'sent'`)
 		b.waitFor("catalog loaded", `String(!!window.openVibelySharedProjects['__repo_1234567890abcdef'])`, "true")
+		b.waitFor("plugin sidebar grouped", `document.getElementById('plugin-pages-nav').dataset.pluginProject`, group.ID)
 		b.waitFor("settings sidebar grouped", `String(document.getElementById('project-selector').value==='__repo_1234567890abcdef' && document.getElementById('task-list-groups').getAttribute('hx-get')==='/tasks/sidebar?project_id=__repo_1234567890abcdef' && location.pathname==='/servers')`, "true")
 		b.waitFor("modal and return scope preserved", `String(document.getElementById('server_modal').open && document.getElementById('server_password').value==='keep me' && Array.from(document.querySelectorAll('[data-settings-back]')).every(x=>x.getAttribute('href')==='/tasks?project_id=__repo_1234567890abcdef'))`, "true")
 		t.Log("state:", b.evaluate(`JSON.stringify({tabs:Array.from(document.querySelectorAll('[data-project-tab]')).map(x=>x.dataset.projectTab),selection:document.getElementById('project-selector').value,list:document.getElementById('task-list-groups').getAttribute('hx-get'),url:location.pathname+location.search})`))
@@ -1004,5 +1016,77 @@ func TestBrowserFunctional_AnalyticsScopePreservesInflightPreview(t *testing.T) 
 		b.evaluate(`document.querySelector('dialog[open]').close();'closed'`)
 		b.waitFor("new content", `String(!!document.getElementById('audit-new-scope'))`, "true")
 		b.waitFor("preview destroyed", `String(!document.querySelector('dialog[open]'))`, "true")
+	})
+}
+
+func TestBrowserFunctional_AllProjectsPluginNavServerChanges(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	projects := []models.Project{{ID: "local", Name: "Local"}}
+	const remoteID = "r-1234567890abcdef-one"
+	var connected atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		ctx := r.Context()
+		w.Header().Set("Content-Type", "text/html")
+		if connected.Load() {
+			ctx = layout.WithRemoteServers(ctx, []layout.RemoteServer{{ID: "1234567890abcdef", Name: "Remote", Projects: []layout.RemoteProject{{ID: remoteID, Name: "One"}}}})
+		}
+		switch r.URL.Path {
+		case "/tasks":
+			_ = layout.Base("Tasks", projects, r.URL.Query().Get("project_id")).Render(ctx, w)
+		case "/ui/project-catalog":
+			_ = layout.ProjectCatalog(projects, r.URL.Query().Get("current")).Render(ctx, w)
+		case "/plugin-pages/nav":
+			scope := r.URL.Query().Get("project_id")
+			if scope != "local" && scope != remoteID && scope != models.AllProjectsID {
+				t.Errorf("unexpected sidebar scope: %s", r.URL)
+			}
+			if scope != remoteID {
+				fmt.Fprint(w, `<li id="local-page">Local</li>`)
+			}
+			if scope != "local" && connected.Load() {
+				fmt.Fprint(w, `<li id="remote-page">Remote</li>`)
+			}
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/tasks?project_id="+models.AllProjectsID, "plugin-server-changes", func(b *composerFocusCDP) {
+		b.waitFor("local pages loaded", `document.getElementById('plugin-pages-nav')?.textContent.trim() || ''`, "Local")
+		b.evaluate(`document.getElementById('main-content').innerHTML='<input id="draft" value="keep me">'; 'ready'`)
+		for _, online := range []bool{true, false} {
+			connected.Store(online)
+			b.evaluate(`window.dispatchEvent(new Event('openvibely-servers-changed')); 'sent'`)
+			want := "Local"
+			if online {
+				want += "Remote"
+			}
+			b.waitFor("sidebar reflects connected servers", `document.getElementById('plugin-pages-nav')?.textContent.trim() || ''`, want)
+			b.waitFor("workspace preserved", `String(location.search==='?project_id=__all_projects__' && document.getElementById('draft')?.value==='keep me')`, "true")
+		}
+	})
+
+	connected.Store(true)
+	runComposerFocusCDP(t, chrome, server.URL+"/tasks?project_id=local", "plugin-local-unchanged", func(b *composerFocusCDP) {
+		b.waitFor("initial sidebar", `document.getElementById('plugin-pages-nav')?.textContent.trim() || ''`, "Local")
+		b.evaluate(`window.catalogUpdates=0;window.navRequests=0;window.addEventListener('openvibely-project-catalog-updated',()=>window.catalogUpdates++);document.getElementById('plugin-pages-nav').addEventListener('htmx:beforeRequest',()=>window.navRequests++);'ready'`)
+		for i, event := range []string{"live-transport-connected", "openvibely-servers-changed"} {
+			connected.Store(i == 0)
+			b.evaluate(`window.dispatchEvent(new Event('` + event + `'));'sent'`)
+			b.waitFor("catalog refreshed", `String(window.catalogUpdates)`, fmt.Sprint(i+1))
+		}
+		if got := b.evaluate(`String(window.navRequests)`); got != "0" {
+			t.Errorf("unchanged local sidebar made %s extra requests", got)
+		}
+	})
+	connected.Store(true)
+	runComposerFocusCDP(t, chrome, server.URL+"/tasks?project_id="+remoteID, "plugin-remote-changes", func(b *composerFocusCDP) {
+		b.waitFor("remote sidebar", `document.getElementById('plugin-pages-nav')?.textContent.trim() || ''`, "Remote")
+		connected.Store(false)
+		b.evaluate(`window.dispatchEvent(new Event('openvibely-servers-changed'));'sent'`)
+		b.waitFor("offline sidebar cleared", `String(document.getElementById('plugin-pages-nav')?.childElementCount)`, "0")
 	})
 }

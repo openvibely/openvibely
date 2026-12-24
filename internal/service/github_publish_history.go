@@ -32,7 +32,19 @@ func (s *GitHubService) publishTaskHistory(ctx context.Context, repo *GitHubRepo
 	}
 	token, err := s.createOperationAccessToken(ctx, githubAPIBaseURLForRepo(repo, s.apiBaseURL))
 	if err != nil {
-		return nil, err
+		return nil, publishStepError("authenticate with GitHub to publish branch", branch, err)
+	}
+	if req.RequireNewBranch || req.ExpectedHeadSHA != "" {
+		remoteHead, err := s.githubBranchCommitSHA(ctx, token, repo, branch)
+		if err != nil && !isGitHubRefMissingError(err) {
+			return nil, publishStepError("look up task branch", branch, fmt.Errorf("checking remote task branch: %w", err))
+		}
+		if req.RequireNewBranch && remoteHead != "" {
+			return nil, errRemoteBranchExists
+		}
+		if !strings.EqualFold(remoteHead, req.ExpectedHeadSHA) {
+			return nil, errRemotePRChanged
+		}
 	}
 	previous, err := s.runGit(ctx, dir, nil, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
@@ -85,10 +97,24 @@ func (s *GitHubService) publishTaskHistory(ctx context.Context, repo *GitHubRepo
 	if !isGitHubCommitSHA(sha) {
 		return nil, fmt.Errorf("task HEAD is not a GitHub commit SHA")
 	}
-	// An explicit SHA pins this request's publication. A normal push rejects
-	// divergent remote history; publication never silently force-pushes.
-	if _, err := s.runGit(ctx, dir, gitHubTokenEnvForURL(token, remote), "push", "--no-follow-tags", remote, sha+":refs/heads/"+branch); err != nil {
-		return nil, fmt.Errorf("publishing task history failed (remote history must fast-forward): %w", err)
+	ref := "refs/heads/" + branch
+	args := []string{"push", "--no-follow-tags"}
+	if req.RequireNewBranch {
+		// An empty expected value requires the ref to be absent. Even a
+		// fast-forward is rejected if the branch appeared after our check.
+		args = append(args, "--porcelain", "--force-with-lease="+ref+":")
+	}
+	out, err := s.runGit(ctx, dir, gitHubTokenEnvForURL(token, remote), append(args, remote, sha+":"+ref)...)
+	if req.RequireNewBranch {
+		for _, line := range strings.Split(string(out), "\n") {
+			// Git reports an identical existing head as up to date (success).
+			if strings.HasPrefix(line, "=\t") || strings.HasPrefix(line, "!\t") && strings.Contains(line, "(stale info)") {
+				return nil, errRemoteBranchExists
+			}
+		}
+	}
+	if err != nil {
+		return nil, publishStepError("push commit history for branch", branch, fmt.Errorf("publishing task history failed (remote history must fast-forward): %w", err))
 	}
 	result := &GitHubPublishBranchResult{HeadSHA: sha, CreatedCommit: created}
 	if created {

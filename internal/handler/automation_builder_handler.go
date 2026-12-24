@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -81,7 +82,12 @@ func (h *Handler) BuildAutomationWeb(c echo.Context) error {
 	rawYAML, yamlSubmitted := automationDraftFormValue(c, "automation_yaml")
 	hasPostedCandidate := yamlSubmitted || strings.TrimSpace(c.FormValue("candidate_json")) != ""
 	if hasPostedCandidate {
+		baseline, baselineErr := automationScheduleBaselineFromForm(c)
+		if baselineErr != nil {
+			return baselineErr
+		}
 		candidate, err = decodeAutomationBuilderCandidate(c)
+		candidate.ScheduleBaseline = baseline
 	} else {
 		switch source {
 		case "template":
@@ -107,8 +113,9 @@ func (h *Handler) BuildAutomationWeb(c echo.Context) error {
 			if fallbackErr != nil {
 				return fallbackErr
 			}
+			fallback.ScheduleBaseline = candidate.ScheduleBaseline
 			return h.renderAutomationBuilder(c, models.AutomationBuilderPage{
-				Result: models.AutomationDraftResult{Candidate: fallback}, Source: source, YAML: rawYAML, YAMLProvided: true, InitialView: automationBuilderInitialView(c),
+				Result: models.AutomationDraftResult{Candidate: fallback}, Source: source, YAML: rawYAML, YAMLProvided: true, InitialView: "yaml",
 				Error: "YAML did not parse: " + err.Error(),
 			})
 		}
@@ -178,6 +185,15 @@ func (h *Handler) DuplicateAutomationBuilder(c echo.Context) error {
 	if !service.AutomationAdapterCanCreate(candidate.AdapterKey) {
 		return echo.NewHTTPError(http.StatusNotFound, "automation not found")
 	}
+	// A copy has no linked schedules. Keep only the upcoming occurrence.
+	starts := make(map[string]models.AutomationScheduleBaseline)
+	for _, node := range candidate.Nodes {
+		if base, ok := candidate.ScheduleBaseline[node.Key]; ok && base.NextRun != "" {
+			node.Config["run_at"] = base.NextRun
+			starts[node.Key] = models.AutomationScheduleBaseline{NextRun: base.NextRun, NextRunExact: base.NextRunExact}
+		}
+	}
+	candidate.ScheduleBaseline = starts
 	candidate.Name = automationDuplicateName(candidate.Name)
 	result, err := h.previewAutomationBuilderCandidate(ctx, projectID, candidate, nil)
 	if err != nil {
@@ -240,18 +256,28 @@ func (h *Handler) EditAutomationBuilder(c echo.Context) error {
 		h.applyAutomationTemplateDefaultModel(ctx, projectID, &candidate)
 		candidate.Name = opened.Candidate.Name
 	} else if rawYAML, yamlSubmitted := automationDraftFormValue(c, "automation_yaml"); !isOpenRequest && (yamlSubmitted || strings.TrimSpace(c.FormValue("candidate_json")) != "") {
+		// A retry keeps the submitted YAML, so it must also keep the schedule
+		// values that the user originally saw, even when decoding fails.
+		baseline, baselineErr := automationScheduleBaselineFromForm(c)
+		if baselineErr != nil {
+			return baselineErr
+		}
 		candidate, err = decodeAutomationBuilderCandidate(c)
 		if err != nil {
 			validated, validationErr := h.automationDraftSvc.PreviewCandidate(ctx, projectID, opened.Candidate, opened.Definition)
 			if validationErr != nil {
 				return echo.NewHTTPError(http.StatusBadRequest, validationErr.Error())
 			}
+			if baseline != nil {
+				validated.Candidate.ScheduleBaseline = baseline
+			}
 			return h.renderAutomationBuilder(c, models.AutomationBuilderPage{
 				Result: *validated, AutomationID: automationID, Source: opened.Definition.Version.Source,
 				TemplateUpdateAvailable: templateUpdateAvailable, LifecycleState: opened.Definition.Automation.LifecycleState,
-				YAML: rawYAML, YAMLProvided: true, Error: "YAML did not parse: " + err.Error(),
+				YAML: rawYAML, YAMLProvided: true, InitialView: "yaml", Error: "YAML did not parse: " + err.Error(),
 			})
 		}
+		candidate.ScheduleBaseline = baseline
 		if err := h.applySubmittedAutomationBuilderCandidate(c, &candidate, yamlSubmitted); err != nil {
 			return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 		}
@@ -301,6 +327,16 @@ func (h *Handler) previewAutomationBuilderLocal(ctx context.Context, projectID s
 	result.ValidationErrors = plan.Validation
 	h.automationDraftSvc.ApplyVisionSourcePreview(ctx, projectID, result)
 	return result, nil
+}
+
+func automationScheduleBaselineFromForm(c echo.Context) (map[string]models.AutomationScheduleBaseline, error) {
+	var baseline map[string]models.AutomationScheduleBaseline
+	if raw := c.FormValue("schedule_baseline"); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &baseline); err != nil {
+			return nil, echo.NewHTTPError(http.StatusBadRequest, "invalid schedule baseline")
+		}
+	}
+	return baseline, nil
 }
 
 func decodeAutomationBuilderCandidate(c echo.Context) (models.AutomationDraftCandidate, error) {
@@ -453,6 +489,16 @@ func applyAutomationDraftFormValues(c echo.Context, candidate *models.Automation
 				node.Config["clear_context_on_start"] = c.FormValue(prefix+"clear_context_on_start") == "true"
 			}
 		}
+		if node.Role == "publish_to_channel" {
+			if mode, ok := automationDraftFormValue(c, prefix+"destination_mode"); ok {
+				node.Config["destination_mode"] = mode
+			}
+			if node.Config["destination_mode"] == "matching" {
+				delete(node.Config, "destination")
+			} else if v, ok := automationDraftFormValue(c, prefix+"destination"); ok {
+				node.Config["destination"] = v
+			}
+		}
 		_, hasNotificationType := node.Config["notification_type"]
 		if hasNotificationType || node.Role == "create_github_issue" || node.Role == "open_pull_request" {
 			if value, exists := automationDraftFormValue(c, prefix+"instructions"); exists {
@@ -571,6 +617,8 @@ func (h *Handler) applyAutomationBuilderAction(c echo.Context, candidate *models
 			nodeType, role = models.AutomationNodeTrigger, "native_inbox"
 			defaultAdapterKey = service.AutomationAdapterNativeSDLC
 			allowedResources = map[string]bool{"task": true, "schedule": true}
+		case "publish_to_channel":
+			nodeType, role = models.AutomationNodeAction, "publish_to_channel"
 		case "native_implementation":
 			nodeType, role = models.AutomationNodeAgentTask, "implementation"
 			defaultAdapterKey = service.AutomationAdapterNativeSDLC
@@ -868,6 +916,9 @@ func (h *Handler) renderAutomationBuilder(c echo.Context, page models.Automation
 	// unsaved preview (or a failed save), even after replacing the whole editor.
 	page.UnsavedChanges = page.UnsavedChanges || c.Request().Method == http.MethodPost
 	projectID, _ := h.automationBuilderProjectID(c)
+	if h.channelTargetRepo != nil && !models.IsAggregateProject(projectID) {
+		page.OutboundTargets, _ = h.channelTargetRepo.ListByProject(c.Request().Context(), projectID)
+	}
 	if !page.YAMLProvided && page.YAML == "" {
 		encodedYAML, err := service.EncodeAutomationDraftYAML(page.Result.Candidate)
 		if err != nil {
@@ -882,7 +933,7 @@ func (h *Handler) renderAutomationBuilder(c echo.Context, page models.Automation
 		}
 	}
 	if h.automationCapabilitySvc != nil && !models.IsAggregateProject(projectID) {
-		capabilities, err := h.automationCapabilitySvc.Build(c.Request().Context(), projectID)
+		capabilities, err := h.automationCapabilitySvc.BuildForEditor(c.Request().Context(), projectID)
 		if err != nil {
 			return err
 		}

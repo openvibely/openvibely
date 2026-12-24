@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	llmgitdiff "github.com/openvibely/openvibely/internal/llm/gitdiff"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -557,6 +558,29 @@ func TestParseWorktreeNameStatusProjections(t *testing.T) {
 	}
 }
 
+func TestBranchAncestryIgnoresMatchingTags(t *testing.T) {
+	for _, tag := range []string{"main", "feature"} {
+		t.Run(tag, func(t *testing.T) {
+			repoDir := createTestGitRepo(t)
+			ws := &WorktreeService{}
+			runGitTest(t, repoDir, "checkout", "-b", "feature")
+			writeAndCommitTestFile(t, repoDir, "feature.txt", "feature", "add feature")
+			// Each tag points at the opposite branch, making a short ref look merged.
+			other := "feature"
+			if tag == "feature" {
+				other = "main"
+			}
+			runGitTest(t, repoDir, "tag", tag, "refs/heads/"+other)
+			if ws.isBranchTipMergedIntoTarget(repoDir, "feature", "main") {
+				t.Error("unmerged feature branch reported merged")
+			}
+			if !ws.branchHasCommitsBeyondTarget(repoDir, "feature", "main") {
+				t.Error("feature commit hidden by tag")
+			}
+		})
+	}
+}
+
 func TestWorktreeGitStateHelpersDetectMergedBranchesAndConflicts(t *testing.T) {
 	repoDir := createTestGitRepo(t)
 	ws := &WorktreeService{}
@@ -758,6 +782,46 @@ func TestSetupWorktree(t *testing.T) {
 	}
 }
 
+func TestSetupWorktreeAndSyncIgnoreMatchingTag(t *testing.T) {
+	for _, lineage := range []bool{false, true} {
+		t.Run(fmt.Sprintf("lineage=%t", lineage), func(t *testing.T) {
+			ctx := context.Background()
+			stores := teststores.New(t).Stores
+			ws := NewWorktreeService(stores.Tasks, stores.Projects, stores.Settings)
+			repo := createTestGitRepo(t)
+			base := runGitTest(t, repo, "rev-parse", "HEAD")
+			writeAndCommitTestFile(t, repo, "tag-only.txt", "unrelated", "tag commit")
+			runGitTest(t, repo, "checkout", "-b", "release", base)
+			writeAndCommitTestFile(t, repo, "branch-only.txt", "wanted", "branch commit")
+			tip := runGitTest(t, repo, "rev-parse", "HEAD")
+			runGitTest(t, repo, "tag", "release", "refs/heads/main")
+			task := &models.Task{ProjectID: "default", Title: "Matching tag", Category: models.CategoryActive, Status: models.StatusPending, MergeTargetBranch: "release"}
+			want := tip
+			if lineage {
+				task.BaseCommitSHA = base
+				want = base
+			}
+			if err := stores.Tasks.Create(ctx, task); err != nil {
+				t.Fatal(err)
+			}
+			path, branch, err := ws.SetupWorktree(ctx, task, repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := runGitTest(t, path, "rev-parse", "HEAD"); got != want {
+				t.Fatalf("checkout got %s, want %s", got, want)
+			}
+			task.WorktreePath, task.WorktreeBranch = path, branch
+			if err := ws.SyncWorktreeFromMainAtStart(ctx, task, repo); err != nil {
+				t.Fatal(err)
+			}
+			if got := runGitTest(t, path, "rev-parse", "HEAD"); got != tip {
+				t.Fatalf("sync got %s, want release branch %s", got, tip)
+			}
+		})
+	}
+}
+
 func TestSetupWorktree_ReusesStoredWorktreeWhenBaseNoLongerExists(t *testing.T) {
 	storeEnv := teststores.New(t)
 	taskRepo := storeEnv.Stores.Tasks
@@ -894,19 +958,14 @@ func TestSyncWorktreeFromMainAtStart_CleanWorktreeAutoMergeSuccess(t *testing.T)
 		t.Fatalf("git commit on main: %v\n%s", err, out)
 	}
 
-	changed, err := ws.SyncWorktreeFromMainAtStartWithResult(ctx, task, repoDir)
-	if err != nil {
-		t.Fatalf("SyncWorktreeFromMainAtStart: %v", err)
-	}
-	if !changed {
-		t.Fatal("expected startup sync to report an advanced worktree HEAD")
-	}
-	changed, err = ws.SyncWorktreeFromMainAtStartWithResult(ctx, task, repoDir)
-	if err != nil {
-		t.Fatalf("second SyncWorktreeFromMainAtStart: %v", err)
-	}
-	if changed {
-		t.Fatal("expected already-up-to-date startup sync to report no HEAD change")
+	want := runGitTest(t, repoDir, "rev-parse", "HEAD")
+	for attempt := 1; attempt <= 2; attempt++ {
+		if err := ws.SyncWorktreeFromMainAtStart(ctx, task, repoDir); err != nil {
+			t.Fatalf("startup sync %d: %v", attempt, err)
+		}
+		if got := runGitTest(t, wtPath, "rev-parse", "HEAD"); got != want {
+			t.Fatalf("startup sync %d: HEAD = %s, want %s", attempt, got, want)
+		}
 	}
 
 	if _, err := os.Stat(filepath.Join(wtPath, "main_update.txt")); err != nil {
@@ -1653,6 +1712,16 @@ func TestSyncWorktreeFromMainAtStart_DoesNotClearDirtyConflictStatus(t *testing.
 	}
 	if got.MergeStatus != models.MergeStatusConflict {
 		t.Fatalf("expected dirty conflict status to be preserved, got %q", got.MergeStatus)
+	}
+}
+
+func TestTruncateCommitSubjectUTF8Boundary(t *testing.T) {
+	prefix := strings.Repeat("a", 70)
+	if got := truncateCommitSubject(prefix + "🚀"); got != prefix {
+		t.Fatalf("split emoji at byte limit: got %q, want %q", got, prefix)
+	}
+	if got := truncateCommitSubject(prefix + "éx"); got != prefix+"é" {
+		t.Fatalf("lost character ending at byte limit: got %q, want %q", got, prefix+"é")
 	}
 }
 
@@ -2791,6 +2860,9 @@ func TestMergeBranch(t *testing.T) {
 	os.WriteFile(filepath.Join(wtPath, "feature.txt"), []byte("new feature\n"), 0644)
 	CommitWorktreeChanges(wtPath, "add feature")
 
+	// A tag matching the task branch must not redirect the merge to the old tip.
+	runGitTest(t, repoDir, "tag", branchName, "HEAD")
+
 	// Merge
 	result, err := ws.MergeBranch(ctx, task, repoDir, "merge")
 	if err != nil {
@@ -2861,6 +2933,44 @@ func TestMergeBranch_ReturnsErrorWhenAutoCommitFails(t *testing.T) {
 	}
 	if dbTask.MergeStatus != models.MergeStatusFailed {
 		t.Fatalf("expected merge status failed, got %q", dbTask.MergeStatus)
+	}
+}
+
+func TestMergeBranch_MissingTargetDoesNotRestoreMatchingFile(t *testing.T) {
+	ctx := t.Context()
+	db := teststores.New(t).Stores
+	ws := NewWorktreeService(db.Tasks, db.Projects, db.Settings)
+	repo := createTestGitRepo(t)
+	original := GetCurrentBranch(repo)
+	writeAndCommitTestFile(t, repo, "release", "original", "Add release file")
+	runGitTest(t, repo, "branch", "release")
+	task := &models.Task{ProjectID: "default", Title: "Missing target", Category: models.CategoryActive, Status: models.StatusCompleted, MergeTargetBranch: "release"}
+	if err := db.Tasks.Create(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	dir, branch, err := ws.SetupWorktree(ctx, task, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task.WorktreePath, task.WorktreeBranch = dir, branch
+	writeAndCommitTestFile(t, dir, "feature.txt", "change", "Add feature")
+	runGitTest(t, repo, "branch", "-d", "release")
+	file := filepath.Join(repo, "release")
+	if err := os.WriteFile(file, []byte("local edits"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	before := string(runGitTest(t, repo, "rev-parse", "HEAD"))
+	if _, err := ws.MergeBranch(ctx, task, repo, "merge"); err == nil {
+		t.Error("merge succeeded despite missing target branch")
+	}
+	if GetCurrentBranch(repo) != original || string(runGitTest(t, repo, "rev-parse", "HEAD")) != before {
+		t.Error("merge changed the current branch or its tip")
+	}
+	if data, err := os.ReadFile(file); err != nil || string(data) != "local edits" {
+		t.Errorf("local edits lost: %q, %v", data, err)
+	}
+	if saved, err := db.Tasks.GetByID(ctx, task.ID); err != nil || saved == nil || saved.MergeStatus != models.MergeStatusFailed {
+		t.Errorf("expected failed merge status, got %+v, %v", saved, err)
 	}
 }
 
@@ -4835,43 +4945,83 @@ func TestGoalAutoMergeIntegratesDirtyAlreadyReachableWorktreeBeforeReconciliatio
 	}
 }
 
-func TestHandlePostExecutionAutoMergeUsesRunningFinalizationState(t *testing.T) {
-	storeEnv := teststores.New(t)
-	ctx := context.Background()
-	taskRepo := storeEnv.Stores.Tasks
-	projectRepo := storeEnv.Stores.Projects
-	ws := NewWorktreeService(taskRepo, projectRepo, storeEnv.Stores.Settings)
-	repoDir := createTestGitRepo(t)
-	target := GetDefaultBranch(repoDir)
-	project := &models.Project{Name: "Completion merge project", RepoPath: repoDir}
-	if err := projectRepo.Create(ctx, project); err != nil {
-		t.Fatal(err)
-	}
-	task := &models.Task{ProjectID: project.ID, Title: "Completion merge", Category: models.CategoryActive, Status: models.StatusRunning, Priority: 2, AutoMerge: true, MergeTargetBranch: target}
-	if err := taskRepo.Create(ctx, task); err != nil {
-		t.Fatal(err)
-	}
-	worktreePath, branch, err := ws.SetupWorktree(ctx, task, repoDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	task.WorktreePath = worktreePath
-	task.WorktreeBranch = branch
-	if err := os.WriteFile(filepath.Join(worktreePath, "completion-merge.txt"), []byte("merged\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+func TestFinalizeGitAutoMergeUsesRunningFinalizationState(t *testing.T) {
+	for _, scenario := range []struct {
+		name    string
+		initial bool
+		action  string
+	}{
+		{"already enabled", true, ""},
+		{"enabled during run", false, models.GitMerge},
+		{"disabled during run", true, models.GitOff},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			storeEnv := teststores.New(t)
+			ctx := context.Background()
+			taskRepo := storeEnv.Stores.Tasks
+			projectRepo := storeEnv.Stores.Projects
+			ws := NewWorktreeService(taskRepo, projectRepo, storeEnv.Stores.Settings)
+			repoDir := createTestGitRepo(t)
+			target := GetDefaultBranch(repoDir)
+			project := &models.Project{Name: "Completion merge project", RepoPath: repoDir}
+			if err := projectRepo.Create(ctx, project); err != nil {
+				t.Fatal(err)
+			}
+			task := &models.Task{ProjectID: project.ID, Title: "Completion merge", Category: models.CategoryActive, Status: models.StatusRunning, Priority: 2, AutoMerge: scenario.initial, MergeTargetBranch: target}
+			if err := taskRepo.Create(ctx, task); err != nil {
+				t.Fatal(err)
+			}
+			worktreePath, branch, err := ws.SetupWorktree(ctx, task, repoDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			task.WorktreePath = worktreePath
+			task.WorktreeBranch = branch
+			if err := os.WriteFile(filepath.Join(worktreePath, "completion-merge.txt"), []byte("merged\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
 
-	ws.HandlePostExecution(ctx, task, &models.Execution{}, repoDir)
+			if scenario.action != "" {
+				if err := taskRepo.UpdateDetailProperty(ctx, task.ID, "git_auto_action", scenario.action); err != nil {
+					t.Fatal(err)
+				}
+			}
+			execution := &models.Execution{TaskID: task.ID, Status: models.ExecRunning, PromptSent: "merge changes"}
+			if err := storeEnv.Stores.Executions.Create(ctx, execution); err != nil {
+				t.Fatal(err)
+			}
+			output := ws.FinalizeTaskOutputChanges(ctx, task, execution, repoDir, WorktreeTaskOutputFinalizationOptions{})
+			if output.CommitError != nil {
+				t.Fatal(output.CommitError)
+			}
+			// The worker records pending changes before handing off to FinalizeGit.
+			if output.DiffOutput == "" {
+				t.Fatal("expected a diff for the new file")
+			}
+			if err := taskRepo.UpdateMergeStatus(ctx, task.ID, models.MergeStatusPending); err != nil {
+				t.Fatal(err)
+			}
+			if err := ws.FinalizeGit(ctx, task.ID, execution, nil); err != nil {
+				t.Fatal(err)
+			}
 
-	persisted, err := taskRepo.GetByID(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if persisted.Status != models.StatusRunning {
-		t.Fatalf("HandlePostExecution changed status = %q, want running until caller finalizes", persisted.Status)
-	}
-	if persisted.MergeStatus != models.MergeStatusMerged || !IsBranchMerged(repoDir, branch, target) {
-		t.Fatalf("completion auto-merge did not run before terminal status: task=%+v", persisted)
+			persisted, err := taskRepo.GetByID(ctx, task.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if persisted.Status != models.StatusRunning {
+				t.Fatalf("FinalizeGit changed status = %q, want running until caller finalizes", persisted.Status)
+			}
+			if scenario.action == models.GitOff {
+				if persisted.MergeStatus != models.MergeStatusPending || IsBranchMerged(repoDir, branch, target) {
+					t.Fatal("disabled auto-merge should leave the changes pending")
+				}
+				return
+			}
+			if persisted.MergeStatus != models.MergeStatusMerged || !IsBranchMerged(repoDir, branch, target) {
+				t.Fatalf("completion auto-merge did not run before terminal status: task=%+v", persisted)
+			}
+		})
 	}
 }
 
@@ -5346,7 +5496,6 @@ func TestCleanupOrphanedWorktrees(t *testing.T) {
 
 	// Create a task and its worktree
 	task := &models.Task{
-		ID:        "test-task",
 		ProjectID: project.ID,
 		Title:     "Test Task",
 		Category:  models.CategoryActive,
@@ -5431,7 +5580,6 @@ func TestCleanupOrphanedWorktrees_SkipsWhenTaskStillExists(t *testing.T) {
 	}
 
 	task := &models.Task{
-		ID:        "existing-task-id",
 		ProjectID: project.ID,
 		Title:     "Existing Task",
 		Category:  models.CategoryActive,
@@ -5495,7 +5643,6 @@ func TestCleanupOrphanedWorktrees_SkipsFollowupWhenTaskStillExistsWithStaleMetad
 	}
 
 	task := &models.Task{
-		ID:                "followup-existing-task-id",
 		ProjectID:         project.ID,
 		Title:             "Existing Followup Task",
 		Category:          models.CategoryCompleted,
@@ -5569,7 +5716,6 @@ func TestCleanupOrphanedWorktrees_SkipsDirtyOrUnmergedOrphanedWorktrees(t *testi
 	}
 
 	unmergedTask := &models.Task{
-		ID:        "unmerged-orphan-task-id",
 		ProjectID: project.ID,
 		Title:     "Unmerged Orphan",
 		Category:  models.CategoryActive,
@@ -5594,7 +5740,6 @@ func TestCleanupOrphanedWorktrees_SkipsDirtyOrUnmergedOrphanedWorktrees(t *testi
 	}
 
 	dirtyTask := &models.Task{
-		ID:        "dirty-orphan-task-id",
 		ProjectID: project.ID,
 		Title:     "Dirty Orphan",
 		Category:  models.CategoryActive,
@@ -5635,28 +5780,149 @@ func TestCleanupOrphanedWorktrees_SkipsDirtyOrUnmergedOrphanedWorktrees(t *testi
 	}
 }
 
-func TestTaskIDFromWorktreePath(t *testing.T) {
-	tests := []struct {
-		name string
-		path string
-		id   string
-		ok   bool
-	}{
-		{name: "valid", path: "/tmp/repo/.worktrees/task_abc123", id: "abc123", ok: true},
-		{name: "followup", path: "/tmp/repo/.worktrees/task_abc123_followup_1781070494882330000", id: "abc123", ok: true},
-		{name: "actual long followup", path: "/tmp/repo/.worktrees/task_c9e1a52b817437cef5c95387ccc011e1_followup_1781070494882330000", id: "c9e1a52b817437cef5c95387ccc011e1", ok: true},
-		{name: "missing prefix", path: "/tmp/repo/.worktrees/abc123", id: "", ok: false},
-		{name: "empty id", path: "/tmp/repo/.worktrees/task_", id: "", ok: false},
-		{name: "empty followup id", path: "/tmp/repo/.worktrees/task__followup_1781070494882330000", id: "", ok: false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			id, ok := taskIDFromWorktreePath(tt.path)
-			if id != tt.id || ok != tt.ok {
-				t.Fatalf("taskIDFromWorktreePath(%q) = (%q, %v), want (%q, %v)", tt.path, id, ok, tt.id, tt.ok)
+func TestCleanupMissingTaskWorktree(t *testing.T) {
+	for _, scenario := range []string{"removed", "unmerged", "after merge", "missing root", "dangling link", "external", "running", "keep"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := context.Background()
+			env := teststores.New(t)
+			ws := NewWorktreeService(env.Tasks, env.Projects, env.Settings)
+			repo := createTestGitRepo(t)
+			project := &models.Project{Name: "Missing checkout", RepoPath: repo}
+			if err := env.Projects.Create(ctx, project); err != nil {
+				t.Fatal(err)
+			}
+			task := &models.Task{ProjectID: project.ID, Title: "Keep this task", Category: models.CategoryCompleted, Status: models.StatusCompleted, MergeTargetBranch: GetDefaultBranch(repo)}
+			if scenario == "running" {
+				task.Status = models.StatusRunning
+			}
+			if err := env.Tasks.Create(ctx, task); err != nil {
+				t.Fatal(err)
+			}
+			path, branch, err := ws.SetupWorktree(ctx, task, repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "unmerged" {
+				runGitTest(t, path, "commit", "--allow-empty", "-m", "unmerged work")
+			}
+			tip := gitRevParseTest(t, repo, branch)
+			if err := os.RemoveAll(path); err != nil {
+				t.Fatal(err)
+			}
+			wantClear := false
+			switch scenario {
+			case "removed", "unmerged", "after merge":
+				wantClear = true
+			case "missing root":
+				if err := os.Remove(filepath.Dir(path)); err != nil {
+					t.Fatal(err)
+				}
+				wantClear = true
+			case "dangling link":
+				if err := os.Symlink(filepath.Join(repo, "missing"), path); err != nil {
+					t.Skipf("symlink unavailable: %v", err)
+				}
+			case "external":
+				path = TaskWorktreePath(t.TempDir(), task.ID)
+				if err := env.Tasks.UpdateWorktreeInfo(ctx, task.ID, path, branch); err != nil {
+					t.Fatal(err)
+				}
+			case "keep":
+				if err := env.Settings.Set(ctx, "worktree_cleanup", "keep"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario == "after merge" {
+				ws.reconcileVerifiedMergedTask(ctx, task.ID, project.ID, repo)
+			} else if err := ws.CleanupMergedWorktrees(ctx); err != nil {
+				t.Fatal(err)
+			}
+			stored, err := env.Tasks.GetByID(ctx, task.ID)
+			if err != nil || stored == nil || stored.Title != task.Title || stored.Status != task.Status {
+				t.Fatalf("task not preserved: %+v, %v", stored, err)
+			}
+			if got := gitRevParseTest(t, repo, branch); got != tip {
+				t.Fatalf("branch moved from %s to %s", tip, got)
+			}
+			if wantClear {
+				path, branch = "", ""
+			}
+			if stored.WorktreePath != path || stored.WorktreeBranch != branch {
+				t.Fatalf("worktree metadata = (%q, %q), want (%q, %q)", stored.WorktreePath, stored.WorktreeBranch, path, branch)
 			}
 		})
+	}
+}
+
+func TestCleanupMergedWorktreesSkipsExternalTaskPath(t *testing.T) {
+	ctx := context.Background()
+	env := teststores.New(t)
+	ws := NewWorktreeService(env.Tasks, env.Projects, env.Settings)
+	repo := createTestGitRepo(t)
+	project := &models.Project{Name: "External checkout", RepoPath: repo}
+	if err := env.Projects.Create(ctx, project); err != nil {
+		t.Fatal(err)
+	}
+	task := &models.Task{ProjectID: project.ID, Title: "External", Category: models.CategoryCompleted, Status: models.StatusCompleted, MergeTargetBranch: GetDefaultBranch(repo)}
+	if err := env.Tasks.Create(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	path := TaskWorktreePath(t.TempDir(), task.ID)
+	runGitTest(t, repo, "worktree", "add", "-b", "external", path, "HEAD")
+	if err := env.Tasks.UpdateWorktreeInfo(ctx, task.ID, path, "external"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ws.CleanupMergedWorktrees(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ws.reconcileVerifiedMergedTask(ctx, task.ID, project.ID, repo)
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, repo, "show-ref", "--verify", "refs/heads/external")
+}
+
+func TestCleanupOrphanedWorktreesRequiresOVPath(t *testing.T) {
+	ctx := context.Background()
+	env := teststores.New(t)
+	ws := NewWorktreeService(env.Tasks, env.Projects, env.Settings)
+	repo := createTestGitRepo(t)
+	project := &models.Project{Name: "Cleanup paths", RepoPath: repo}
+	if err := env.Projects.Create(ctx, project); err != nil {
+		t.Fatal(err)
+	}
+	const name = "task_c9e1a52b817437cef5c95387ccc011e1"
+	root := filepath.Join(repo, ".worktrees")
+	protected := []string{
+		filepath.Join(t.TempDir(), ".worktrees", name),
+		filepath.Join(repo, name),
+		filepath.Join(root, "nested", name),
+		filepath.Join(root, "manual"),
+		filepath.Join(root, "task_abc123"),
+		filepath.Join(root, name+"_followup_invalid"),
+		filepath.Join(root, name+"0"),
+		filepath.Join(root, "task_"+strings.Repeat("z", 32)),
+	}
+	for i, path := range protected {
+		runGitTest(t, repo, "worktree", "add", "-b", fmt.Sprintf("manual-%d", i), path, "HEAD")
+	}
+	followup := filepath.Join(root, name+"_followup_1781070494882330000")
+	runGitTest(t, repo, "worktree", "add", "-b", "followup", followup, "HEAD")
+	count, err := ws.CleanupOrphanedWorktrees(ctx)
+	if err != nil || count != 1 {
+		t.Fatalf("expected only the follow-up to be removed, got %d, err %v", count, err)
+	}
+	if _, err := os.Stat(followup); !os.IsNotExist(err) {
+		t.Fatal("expected follow-up removal")
+	}
+	for i, path := range protected {
+		if removed, err := ws.cleanupOrphanedWorktree(ctx, project, path); err != nil || removed {
+			t.Fatalf("revalidation of %s: removed=%v err=%v", path, removed, err)
+		}
+		if _, err := os.Stat(path); err != nil {
+			t.Fatal(err)
+		}
+		runGitTest(t, repo, "show-ref", "--verify", fmt.Sprintf("refs/heads/manual-%d", i))
 	}
 }
 
@@ -5763,7 +6029,7 @@ func TestWorktreeDiffWaitsForCleanup(t *testing.T) {
 				if err := os.Remove(filepath.Join(worktreePath, "README.md")); err != nil {
 					return err
 				}
-				if diff, ok := captureWorktreeDiffAgainstTarget(worktreePath, "main"); !ok || !strings.Contains(diff, "deleted file mode") {
+				if limiter := llmgitdiff.NewLimiter(); !captureWorktreeDiffAgainstTarget(limiter, worktreePath, "main") || !strings.Contains(limiter.String(), "deleted file mode") {
 					t.Fatal("fixture must expose a spurious deletion during cleanup")
 				}
 				done = make(chan string, 1)
@@ -6266,7 +6532,7 @@ func TestIsBranchDivergedFromTargetRequiresUniqueCommitsOnBothSides(t *testing.T
 }
 
 func TestCleanupMergedWorktreesDoesNotInventMerge(t *testing.T) {
-	for _, scenario := range []string{"unchanged", "synced main", "app merged", "missing branch", "missing history", "unmerged changes", "followup changes"} {
+	for _, scenario := range []string{"unchanged", "synced main", "app merged", "missing branch", "missing history", "unmerged changes", "followup changes", "self target"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := context.Background()
 			storeEnv := teststores.New(t)
@@ -6321,7 +6587,13 @@ func TestCleanupMergedWorktreesDoesNotInventMerge(t *testing.T) {
 				}
 				git("merge", "--ff-only", branch)
 			}
-			if scenario == "unmerged changes" || scenario == "followup changes" {
+			if scenario == "self target" {
+				// Simulate an invalid target saved before validation was added.
+				if err := tasks.UpdateMergeTargetBranch(ctx, task.ID, branch); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario == "unmerged changes" || scenario == "followup changes" || scenario == "self target" {
 				if err := os.WriteFile(filepath.Join(path, "new.txt"), []byte("new"), 0644); err != nil {
 					t.Fatal(err)
 				}

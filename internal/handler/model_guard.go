@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	noModelsConfiguredMessage  = "No providers connected. Add a provider to continue."
+	noModelsConfiguredMessage  = "No supported models available. Check your provider settings."
 	noModelsConfiguredLinkURL  = "/providers"
 	noModelsConfiguredLinkText = "Open Providers"
 )

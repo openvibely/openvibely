@@ -29,7 +29,7 @@ func TestTaskGoalRoutes_HTMXEditPauseResumeClear(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("set goal status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "All checks pass") || !strings.Contains(rec.Body.String(), `>active</span>`) {
+	if !strings.Contains(rec.Body.String(), "All checks pass") || !strings.Contains(rec.Body.String(), `data-property-label>Active</span>`) {
 		t.Fatalf("set goal body missing panel content: %s", rec.Body.String())
 	}
 	if strings.Contains(rec.Body.String(), "Active: true") || strings.Contains(rec.Body.String(), "Active: false") {
@@ -40,7 +40,7 @@ func TestTaskGoalRoutes_HTMXEditPauseResumeClear(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("pause goal status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "All checks pass") || !strings.Contains(rec.Body.String(), `>paused</span>`) {
+	if !strings.Contains(rec.Body.String(), "All checks pass") || !strings.Contains(rec.Body.String(), `data-property-label>Paused</span>`) {
 		t.Fatalf("pause goal body missing refreshed paused panel: %s", rec.Body.String())
 	}
 
@@ -48,7 +48,7 @@ func TestTaskGoalRoutes_HTMXEditPauseResumeClear(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("resume goal status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "All checks pass") || !strings.Contains(rec.Body.String(), `>active</span>`) {
+	if !strings.Contains(rec.Body.String(), "All checks pass") || !strings.Contains(rec.Body.String(), `data-property-label>Active</span>`) {
 		t.Fatalf("resume goal body missing refreshed active panel: %s", rec.Body.String())
 	}
 
@@ -247,7 +247,7 @@ func TestUpdateTask_EditFormSavesGoalAndRefreshesReadOnlySummary(t *testing.T) {
 		t.Fatalf("unexpected saved goal: %#v", goal)
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, "Ship a clearer details UX") || !strings.Contains(body, `>active</span>`) {
+	if !strings.Contains(body, "Ship a clearer details UX") || !strings.Contains(body, `data-property-label>Active</span>`) {
 		t.Fatalf("expected refreshed read-only goal summary, got: %s", body)
 	}
 	if strings.Contains(body, "Active: true") || strings.Contains(body, "Active: false") {

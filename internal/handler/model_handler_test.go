@@ -2370,15 +2370,6 @@ func TestModelMutations_HTMXReturnRefreshedList(t *testing.T) {
 
 	statementCounter.Reset()
 	statementCounter.SetEnabled(true)
-	defaultRec := htmxPost(e, "/models/"+created.ID+"/set-default", nil)
-	statementCounter.SetEnabled(false)
-	assertRefreshedModelsResponse(t, defaultRec, "Add provider")
-	require.Zero(t, statementCounter.Snapshot().ModelCardReads)
-	require.Zero(t, statementCounter.Snapshot().ModelFullCatalogReads)
-	assertNotContains(t, defaultRec, largePayload)
-
-	statementCounter.Reset()
-	statementCounter.SetEnabled(true)
 	deleteRec := htmxDelete(e, "/models/"+created.ID)
 	statementCounter.SetEnabled(false)
 	if deleteRec.Code != http.StatusOK {
@@ -4460,22 +4451,11 @@ func TestUpdateModel_PreservesProjectIDInRedirect(t *testing.T) {
 	}
 }
 
-func TestModelMutations_DefaultAndDeleteRedirectToPlainModels(t *testing.T) {
+func TestDeleteModel_RedirectToPlainModels(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
 	ctx := context.Background()
 
-	defaultCandidate := createAgent(t, llmConfigRepo, func(a *models.LLMConfig) {
-		a.Name = "Default Redirect Model"
-		a.IsDefault = false
-	})
-	setDefaultRec := postForm(e, "/models/"+defaultCandidate.ID+"/set-default?project_id=preserved-by-create-update-only", nil)
-	if setDefaultRec.Code != http.StatusSeeOther {
-		t.Fatalf("set default response code = %d, want %d: %s", setDefaultRec.Code, http.StatusSeeOther, setDefaultRec.Body.String())
-	}
-	if location := setDefaultRec.Header().Get("Location"); location != "/models" {
-		t.Errorf("set default redirect = %q, want /models", location)
-	}
-
+	createAgent(t, llmConfigRepo, func(a *models.LLMConfig) { a.IsDefault = true })
 	deleteCandidate := createAgent(t, llmConfigRepo, func(a *models.LLMConfig) {
 		a.Name = "Delete Redirect Model"
 		a.IsDefault = false

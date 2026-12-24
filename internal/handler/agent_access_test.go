@@ -39,7 +39,7 @@ func TestSharedDefinitionHTTPRequiresCurrentOrgAdmin(t *testing.T) {
 		{"POST", "/agents/id/skills"}, {"POST", "/agents/plugins/install"}, {"POST", "/agents/plugins/uninstall"},
 		{"GET", "/providers/id/reconnect"},
 		{"GET", "/models"}, {"POST", "/models"}, {"PUT", "/models/id"}, {"POST", "/models/id"},
-		{"GET", "/models/id/edit-details"}, {"POST", "/models/id/set-default"}, {"DELETE", "/models/bulk"}, {"DELETE", "/models/id"},
+		{"GET", "/models/id/edit-details"}, {"DELETE", "/models/bulk"}, {"DELETE", "/models/id"},
 		{"POST", "/models/oauth-connections/id/rename"}, {"POST", "/models/oauth-connections/id/models"}, {"POST", "/models/oauth-connections/id/delete"},
 		{"POST", "/models/oauth/setup"}, {"DELETE", "/models/oauth/setup"}, {"GET", "/models/oauth/setup/status"},
 		{"GET", "/models/id/oauth/initiate"}, {"POST", "/models/id/oauth/disconnect"}, {"POST", "/models/oauth/manual-complete"},

@@ -116,8 +116,12 @@ func (h *Handler) mergeTaskFromChat(ctx context.Context, taskID, projectID, merg
 
 	out.OK = true
 	out.Result = "merged"
-	if result != nil {
+	if result != nil && result.Success {
 		out.MergeCommit = result.MergeCommit
+		if _, err := h.publishTaskMerge(ctx, task.ID, preflight.project.RepoPath, mergeType, out.TargetBranch); err != nil {
+			// Git already succeeded. Report the confirmation issue without inviting a second merge.
+			out.Message = err.Error()
+		}
 	}
 	return out
 }

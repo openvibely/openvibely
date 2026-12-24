@@ -41,7 +41,19 @@ func TestExecuteTaskEditsRefreshesBlockedChildChainConfigAndActivationCreatesGra
 			ChildTitle: "Grandchild",
 		},
 	}
-	summary := ExecuteTaskEdits(ctx, []TaskEditRequest{{ID: parent.ID, Chain: updatedChain}}, project.ID, taskSvc, nil, "")
+	notifications := 0
+	taskSvc.SetTaskChainChangedHook(func(changed *models.Task) {
+		notifications++
+		require.Equal(t, parent.ID, changed.ID)
+		saved, err := taskRepo.GetByID(ctx, changed.ID)
+		require.NoError(t, err)
+		require.Equal(t, changed.ChainConfig, saved.ChainConfig)
+	})
+	edits := []TaskEditRequest{{ID: parent.ID, Chain: updatedChain}}
+	summary := ExecuteTaskEdits(ctx, edits, project.ID, taskSvc, nil, "")
+	require.Equal(t, 1, notifications)
+	require.Contains(t, ExecuteTaskEdits(ctx, edits, project.ID, taskSvc, nil, ""), "[TASK_EDITED:"+parent.ID+"]")
+	require.Equal(t, 1, notifications, "unchanged follow-up settings should not notify viewers again")
 	require.Contains(t, summary, "[TASK_EDITED:"+parent.ID+"]")
 	refreshedChild, err := taskRepo.FindBlockedChildByParent(ctx, parent.ID)
 	require.NoError(t, err)

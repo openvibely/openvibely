@@ -98,6 +98,8 @@ func TestChatInputRequestBrowserRendersSubmitsRetriesAndDisablesControls(t *test
 			fail(message);
 		}
 		try {
+			// The shortcut color and selection ring assertions cover the native themes.
+			window.applyOpenVibelyTheme('openvibely-dark', false);
 			var eventData = %s;
 			await waitFor(function() { return document.querySelector('[data-chat-input-request-id="%s"]'); }, 'startup reconciliation did not render the input request card');
 			var executionPair = document.createElement('div');
@@ -155,18 +157,14 @@ func TestChatInputRequestBrowserRendersSubmitsRetriesAndDisablesControls(t *test
 				if (recommendedStyle.color !== 'rgb(17, 24, 39)') fail('recommended shortcut text should be black on the purple answer card');
 				if (recommendedStyle.fontWeight === '700' || Number(recommendedStyle.fontWeight) >= 600) fail('recommended shortcut text should not be bold');
 				if (getComputedStyle(recommendedShortcut).getPropertyValue('--btn-focus-scale').trim() !== '1') fail('recommended shortcut can still shrink on click');
-				var previousTheme = document.documentElement.getAttribute('data-theme') || '';
-				var previousColorTheme = document.documentElement.getAttribute('data-color-theme') || '';
-				document.documentElement.setAttribute('data-theme', 'light');
-				document.documentElement.setAttribute('data-color-theme', 'openvibely-light');
+				window.applyOpenVibelyTheme('openvibely-light', false);
 				await nextFrame();
 				var lightCustomButton = card.querySelector('[data-chat-input-custom-option]');
 				var lightCustomStyle = getComputedStyle(lightCustomButton);
 				var lightRecommendedStyle = getComputedStyle(recommendedShortcut);
 				if (lightCustomStyle.color === 'rgb(255, 255, 255)' || lightCustomStyle.color === lightCustomStyle.backgroundColor) fail('custom answer option text is unreadable in light mode');
 				if (lightRecommendedStyle.color !== 'rgb(17, 24, 39)') fail('recommended shortcut text should stay black in light mode');
-				if (previousTheme) document.documentElement.setAttribute('data-theme', previousTheme); else document.documentElement.removeAttribute('data-theme');
-				if (previousColorTheme) document.documentElement.setAttribute('data-color-theme', previousColorTheme); else document.documentElement.removeAttribute('data-color-theme');
+				window.applyOpenVibelyTheme('openvibely-dark', false);
 				await nextFrame();
 				var nextButton = card.querySelector('button[data-chat-input-nav="next"]');
 				if (!nextButton || !nextButton.disabled) fail('Next should stay disabled until the user selects an answer');

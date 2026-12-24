@@ -568,7 +568,7 @@ if DRY_RUN=1 SKIP_RELEASE_SIGNING_ENV=1 OPENVIBELY_RELEASE_KEY_ID=release-test O
 else
     pass "release build: requires macOS signing and notarization credentials"
 fi
-for required in '--force --deep --options runtime --timestamp' '--force --options runtime --timestamp' 'codesign --verify'; do
+for required in '--force --options runtime --timestamp' '--entitlements "$repo_root/assets/desktop/macos.entitlements"' 'codesign --verify --deep --strict' 'codesign --verify --strict'; do
     if grep -q -- "$required" "${SCRIPT_DIR}/sign-macos.sh"; then
         pass "macOS signing helper: includes $required"
     else

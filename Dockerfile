@@ -1,7 +1,7 @@
 # =============================================================================
 # Stage 1: Builder — compile Go binary with all generated assets
 # =============================================================================
-FROM golang:1.27.4-alpine AS builder
+FROM golang:1.27.5-alpine AS builder
 
 RUN apk add --no-cache git ca-certificates tzdata
 
@@ -94,6 +94,7 @@ RUN dnf -y upgrade --refresh --setopt=install_weak_deps=False \
       sed \
       shadow-utils \
       tar \
+      tini \
       tzdata \
       unzip \
       util-linux \
@@ -172,5 +173,6 @@ WORKDIR /data
 
 USER 10001:10001
 
-ENTRYPOINT ["/usr/local/bin/openvibely-entrypoint"]
+# Reap orphaned descendants of agent commands and forward signals to OV.
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/openvibely-entrypoint"]
 CMD ["/openvibely"]

@@ -27,8 +27,8 @@ func TestComposerDestinationModelOptions(t *testing.T) {
 	srv, _, owner := fakeRemoteOV(t, "secret")
 	project := &models.Project{Name: "Remote destination", RepoPath: t.TempDir()}
 	require.NoError(t, owner.remoteExecutor.Stores.Projects.Create(ctx, project))
-	lm := &models.LLMConfig{Name: "Only on desktop", Provider: models.ProviderAnthropic, Model: "claude-sonnet-4-5-20250929"}
-	rm := &models.LLMConfig{Name: "Only on remote", Provider: models.ProviderAnthropic, Model: lm.Model}
+	lm := &models.LLMConfig{Name: "Only on desktop", Provider: models.ProviderOpenAI, Model: "gpt-6.1-sol"}
+	rm := &models.LLMConfig{Name: "Only on remote", Provider: models.ProviderOpenAI, Model: lm.Model}
 	require.NoError(t, local.Stores.LLMConfigs.Create(ctx, lm))
 	require.NoError(t, owner.remoteExecutor.Stores.LLMConfigs.Create(ctx, rm))
 	rec := httptest.NewRecorder()
@@ -92,6 +92,48 @@ func TestComposerDestinationModelOptions(t *testing.T) {
 	require.Equal(t, http.StatusOK, r.Code, r.Body.String())
 	require.Contains(t, r.Body.String(), lm.Name)
 	require.NotContains(t, r.Body.String(), rm.Name)
+	// Existing remote tasks save their own settings on the peer. Only the hub
+	// remembers the selection, under this signed-in user's remote server key.
+	task := createTask(t, owner, project.ID, "Remote preference", backlog)
+	endpoint := "/conversation/model-settings?project_id=" + remoteid.ID(sid, project.ID) + "&task_id=" + remoteid.ID(sid, task.ID)
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, serversRequest(http.MethodPost, endpoint, url.Values{"agent_id": {remoteid.ID(sid, rm.ID)}, "remember_model": {"true"}, "remember_effort": {"true"}, "reasoning_effort": {"high"}}))
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	stored, err := owner.taskRepo.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, &rm.ID, stored.AgentID)
+	// A remote picker receives its catalog via the same browser socket, with
+	// the hub's preferences. Provider changes travel back through the peer hub.
+	e.GET("/events/ws", h.LiveWebSocket)
+	browser := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { e.ServeHTTP(w, signedIn(r)) }))
+	defer browser.Close()
+	client := dialLive(t, browser.URL)
+	client.send(t, liveCommand{Op: "task_catalog", ID: "task_catalog", ServerID: sid})
+	snapshot := client.next(t, "task_catalog", "task_catalog").Data.(map[string]any)
+	require.Contains(t, snapshot["html"], remoteid.ID(sid, rm.ID))
+	require.NotContains(t, snapshot["html"], lm.Name)
+	require.Contains(t, snapshot["options"], "high")
+	require.Equal(t, remoteid.ID(sid, rm.ID), snapshot["selected"])
+	require.Equal(t, "default", taskCatalogSnapshot(t, e, "default", "")["selected"])
+	added := &models.LLMConfig{Name: "Discovered later", Provider: models.ProviderOpenAI, Model: "gpt-5.5"}
+	require.NoError(t, owner.remoteExecutor.Stores.LLMConfigs.Create(ctx, added))
+	owner.broadcastProviderCatalog()
+	require.Contains(t, client.next(t, "task_catalog", "task_catalog").Data.(map[string]any)["html"], remoteid.ID(sid, added.ID))
+	save := &liveModelSave{User: models.BootstrapUserID, RememberEffort: true}
+	save.AgentID, save.Effort = remoteid.ID(sid, rm.ID), "medium"
+	client.send(t, liveCommand{Op: "task_model_save", ID: "remote-model", ServerID: sid, ProjectID: remoteid.ID(sid, project.ID), TaskID: remoteid.ID(sid, task.ID), ModelSave: save})
+	require.Equal(t, true, client.next(t, "remote-model", "task_model_saved").Data.(map[string]any)["ok"])
+	updated, err := owner.taskRepo.TaskModelSettings(ctx, task.ID, rm.ID)
+	require.NoError(t, err)
+	require.Equal(t, "medium", updated.Effort)
+	boardTask, err := h.taskSvc.BoardTask(ctx, remoteid.ID(sid, project.ID), remoteid.ID(sid, task.ID))
+	require.NoError(t, err)
+	require.NotNil(t, boardTask)
+	require.Equal(t, "medium", boardTask.BoardModelEffort)
+	client.conn.CloseNow()
+	peer, err := owner.settingsRepo.Get(ctx, taskModelKey(""))
+	require.NoError(t, err)
+	require.Empty(t, peer)
 	hub.Close(models.BootstrapUserID, sid)
 	r = getCatalog(sid, "")
 	require.NotEqual(t, http.StatusOK, r.Code)

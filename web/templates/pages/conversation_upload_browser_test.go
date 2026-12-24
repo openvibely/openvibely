@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -30,10 +31,13 @@ func TestBrowserFunctional_ConversationUploadsAfterSettings(t *testing.T) {
 			content = ChatContent(nil, nil, r.URL.Query().Get("project_id"), nil, nil, nil, false, false, 30)
 		case "/tasks/one", "/tasks/two", "/tasks/one/thread", "/tasks/two/thread":
 			task := &models.Task{ID: strings.Split(r.URL.Path, "/")[2], ProjectID: project.ID, Title: "Task", Category: models.CategoryActive, Status: models.StatusCompleted}
+			thread := components.TaskThreadView(task, nil, nil, nil, nil, nil, false, 30)
 			if r.URL.Path == "/tasks/"+task.ID {
-				content = TaskDetailContent(task, nil, nil, nil, nil, nil, nil, "chat", nil)
+				// GetTask embeds the initial thread for the chat tab and Settings
+				// refreshes. A lazy shell would briefly remove the restored composer.
+				content = TaskDetailContent(task, nil, nil, nil, nil, nil, nil, "chat", nil, thread)
 			} else {
-				content = components.TaskThreadView(task, nil, nil, nil, nil, nil, false, 30)
+				content = thread
 			}
 		default:
 			w.WriteHeader(http.StatusNoContent)
@@ -41,17 +45,25 @@ func TestBrowserFunctional_ConversationUploadsAfterSettings(t *testing.T) {
 		}
 		if r.Header.Get("HX-Request") == "true" {
 			if r.URL.Path != "/agents" && failReturn.Swap(false) {
-				http.Error(w, "Unavailable", http.StatusServiceUnavailable)
+				// A 5xx keeps the restored composer visible. A 429 shows the retry screen.
+				http.Error(w, "Too Many Requests", http.StatusTooManyRequests)
 				return
 			}
-			if err := content.Render(r.Context(), w); err != nil {
-				t.Error(err)
-			}
+		}
+		var rendered bytes.Buffer
+		var err error
+		if r.Header.Get("HX-Request") == "true" {
+			err = content.Render(r.Context(), &rendered)
+		} else {
+			err = layout.Base("Uploads", []models.Project{project}, project.ID).Render(templ.WithChildren(r.Context(), content), &rendered)
+		}
+		if err != nil {
+			t.Error(err)
 			return
 		}
-		if err := layout.Base("Uploads", []models.Project{project}, project.ID).Render(templ.WithChildren(r.Context(), content), w); err != nil {
-			t.Error(err)
-		}
+		// Navigation can cancel a background refresh. Check template rendering
+		// independently of delivery to a browser that may already have left.
+		_, _ = w.Write(rendered.Bytes())
 	}))
 	defer server.Close()
 	for _, view := range []struct{ name, url, other, form string }{
@@ -132,8 +144,8 @@ attach('draft.txt');'started'`)
 					}
 					b.waitFor("ready to submit", `composer()&&composer().dataset.attachmentStateKey===owner?statusOfUpload():''`, `["ready",true,false]`)
 					if scenario == "back" {
-						b.evaluate(`window.alert=msg=>window.uploadAlert=msg;attach('second.txt');attach('third.txt');attach('fourth.txt');'queued'`)
-						b.waitFor("three file limit", `String(window.uploadAlert)`, "Maximum 3 files allowed")
+						b.evaluate(`window.showToast=(msg,type)=>window.uploadToast=[msg,type];attach('second.txt');attach('third.txt');attach('fourth.txt');'queued'`)
+						b.waitFor("three file limit", `JSON.stringify(window.uploadToast)`, `["Maximum 3 files allowed","error"]`)
 						b.waitFor("append to session", `JSON.stringify([uploads.length,uploads[1]?.body.get('attachment_session_id')])`, `[2,"ready"]`)
 						b.evaluate(`uploads[1].disconnect();'lost confirmation'`)
 						b.waitFor("append retry", `String(!composer().querySelector('[data-attachment-retry]').hidden)`, "true")

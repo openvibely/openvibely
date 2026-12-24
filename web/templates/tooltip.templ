@@ -6,6 +6,7 @@ templ Tooltips() {
  .ov-tooltip[hidden] { display:none; }
  .ov-tooltip-row { display:flex; align-items:baseline; justify-content:space-between; gap:12px; white-space:pre-wrap; overflow-wrap:anywhere; }
  .ov-tooltip-row + .ov-tooltip-row { margin-top:5px; }
+ .ov-tooltip-row.ov-token { display:grid; grid-template-columns:88px 1fr; justify-items:start; }
  .ov-tooltip kbd { flex-shrink:0; padding:0 4px; border:1px solid oklch(var(--bc) / .16); border-radius:3px; background:oklch(var(--bc) / .08); color:inherit; font:11px/16px system-ui,sans-serif; white-space:nowrap; }
  [data-tip]::before,[data-tip]::after { content:none !important; display:none !important; }
  </style>
@@ -51,7 +52,9 @@ templ Tooltips() {
     var row=document.createElement('div');row.className='ov-tooltip-row';
     // Existing labels keep their wording; only recognizable shortcuts get a badge.
     var match=line.match(/^(.*?)\s*\(((?:⌘|Ctrl\+|Command\+|Shift\+|Esc|Enter|Click|Drag|Rightclick|Right-click)[^)]*)\)$/)||line.match(/^(.*?:)\s*((?:⌘|Ctrl\+|Command\+).*)$/);
-    if(match){var label=document.createElement('span');label.textContent=match[1];var key=document.createElement('kbd');key.textContent=match[2];row.append(label,key);}
+    var token=line.match(/^(\{\{\w+\}\})\s+(.+)$/);
+    if(token){row.classList.add('ov-token');var badge=document.createElement('kbd');badge.textContent=token[1];row.append(badge,token[2]);}
+    else if(match){var label=document.createElement('span');label.textContent=match[1];var key=document.createElement('kbd');key.textContent=match[2];row.append(label,key);}
     else {var parts=line.split(/((?:Command|Ctrl)\+click)/);parts.forEach(function(part){var node=document.createElement(/^(Command|Ctrl)\+click$/.test(part)?'kbd':'span');node.textContent=part;row.appendChild(node);});}
     tip.appendChild(row);
    });

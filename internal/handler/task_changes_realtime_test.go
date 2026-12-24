@@ -679,12 +679,19 @@ func TestTaskChangesSummaryAuthoritativePreservedDiffAndScope(t *testing.T) {
 		task.Status = status
 		if status == models.StatusCompleted {
 			task.MergeStatus = models.MergeStatusMerged
+			task.MergeTargetBranch = "develop"
+			if err := tc.taskRepo.UpdateMergeTargetBranch(ctx, task.ID, task.MergeTargetBranch); err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.taskRepo.UpdateMergeStatus(ctx, task.ID, task.MergeStatus); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if err := tc.taskRepo.Update(ctx, task); err != nil {
 			t.Fatal(err)
 		}
 		got := read()
-		for key, want := range map[string]any{"title": task.Title, "files": float64(2), "insertions": float64(2), "deletions": float64(1), "status": string(status), "review_comments": float64(0)} {
+		for key, want := range map[string]any{"title": task.Title, "files": float64(2), "insertions": float64(2), "deletions": float64(1), "status": string(status), "merge_status": string(task.MergeStatus), "target_branch": task.MergeTargetBranch, "worktree_summary": "", "has_worktree": false, "worktree_branch": "", "worktree_path": "", "review_comments": float64(0)} {
 			if got[key] != want {
 				t.Errorf("%s: %s = %v, want %v", status, key, got[key], want)
 			}

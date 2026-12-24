@@ -250,7 +250,7 @@ func TestAutomationDraftScheduleConfigValidationMatchesForCustomAndMaintainedSch
 		code    string
 		message string
 	}{
-		{name: "malformed run_at", field: "run_at", value: "25:99", code: "run_at", message: "Trigger time must use HH:MM local time."},
+		{name: "malformed run_at", field: "run_at", value: "25:99", code: "run_at", message: "Trigger time must use HH:MM or YYYY-MM-DDTHH:MM local time."},
 		{name: "unsupported repeat_type", field: "repeat_type", value: "yearly", code: "repeat_type", message: "Unsupported schedule repeat type."},
 		{name: "oversized repeat_interval", field: "repeat_interval", value: models.MaxScheduleRepeatInterval + 1, code: "repeat_interval", message: "Schedule interval must be between 1 and 365."},
 		{name: "disabled schedule", field: "enabled", value: false, code: "enabled", message: "Schedule execution is controlled by the Automation lifecycle and must be enabled."},
@@ -493,9 +493,9 @@ func TestGitHubSDLCPromptsUseRepositoryFallbackAndTrustedLocalDeduplication(t *t
 	require.Contains(t, githubSDLCDevInboxPrompt, "Do not leave approved implementation work in Backlog")
 	require.Contains(t, githubSDLCDevInboxPrompt, "Do not post status comments on GitHub issues")
 	require.NotContains(t, githubSDLCDevInboxPrompt, "github_comment_on_issue")
-	require.Contains(t, githubSDLCDevInboxPrompt, "github_open_pull_request")
-	require.Contains(t, githubSDLCImplementationPrompt, "Supply pr_body with a concise factual Markdown summary of the changes and validation")
-	require.Contains(t, githubSDLCImplementationPrompt, "Closes #<source issue number>")
+	require.NotContains(t, githubSDLCDevInboxPrompt, "github_open_pull_request")
+	require.NotContains(t, githubSDLCImplementationPrompt, "github_open_pull_request")
+	require.Contains(t, githubSDLCImplementationPrompt, "summarize the changes and validation results")
 	require.Contains(t, githubSDLCImplementationPrompt, "Do not include task IDs, product or automation boilerplate, or process narration")
 	for name, prompt := range map[string]string{
 		"vision suggestions":  githubSDLCOfferingManagerPrompt,
