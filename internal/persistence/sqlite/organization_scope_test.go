@@ -1,6 +1,8 @@
 package sqlite
 
 import (
+	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -170,4 +172,28 @@ func TestOrganizationDemotionAndServerAdminUsability(t *testing.T) {
 	admins, err := r.ServerAccounts(ctx, alice)
 	require.NoError(t, err)
 	require.NotEmpty(t, admins)
+}
+
+func TestOrganizationInvitationReadUsesAuthorizationSnapshot(t *testing.T) {
+	reader, writer, counter := testutil.NewFileBackedSplitStatementCountingTestDB(t)
+	repo := NewOrganizationRepo(reader)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	// Commit a demotion and a new invitation after authorization, before listing.
+	changed := false
+	counter.SetObserver(func(_ context.Context, query string) {
+		if !strings.Contains(query, "FROM org_invitations") {
+			return
+		}
+		counter.SetObserver(nil)
+		_, err := writer.Exec(`UPDATE org_memberships SET role='member' WHERE user_id='local-owner';
+ INSERT INTO org_invitations(id,org_id,token_hash,role,created_by,expires_at) VALUES('later','default','hash','member','local-owner',12345)`)
+		require.NoError(t, err)
+		changed = true
+	})
+	invites, err := repo.Invitations(ctx)
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Empty(t, invites)
+	_, err = repo.Invitations(ctx)
+	require.ErrorIs(t, err, persistence.ErrOrgDenied)
 }
