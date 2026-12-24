@@ -23,6 +23,31 @@ func TestBrowserFunctional_TaskWorkspacePanes(t *testing.T) {
 		if static.ServeAsset(w, r) {
 			return
 		}
+		switch r.URL.Path {
+		case "/tasks/right/changes":
+			ctx := r.Context()
+			if r.Header.Get("X-Task-Pane") == "1" {
+				ctx = components.WithTaskPane(ctx)
+			}
+			task := &models.Task{ID: "right", ProjectID: "project-right", WorktreeBranch: "task/right", MergeStatus: models.MergeStatusPending}
+			diff := "diff --git a/file b/file\n--- a/file\n+++ b/file\n@@ -0,0 +1 @@\n+revision " + r.URL.Query().Get("revision") + "\n"
+			if err := TaskChangesWorktreeContent(diff, task, nil, nil, nil, false, false).Render(ctx, w); err != nil {
+				t.Error(err)
+			}
+			return
+		case "/tasks/right/worktree/action-settings":
+			io.WriteString(w, `{"preferences":{"mode":"local","method":"ff","local_branch":"main"},"local_branches":["main"]}`)
+			return
+		case "/tasks/right/worktree/action-local":
+			io.WriteString(w, `{"merge_available":true}`)
+			return
+		case "/tasks/right/worktree/merge":
+			if r.Method != http.MethodPost || r.FormValue("merge_type") != "ff" || r.FormValue("changes_target") != "main" || r.FormValue("project_id") != "project-right" {
+				t.Errorf("unexpected merge request %s %v", r.Method, r.Form)
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		if r.URL.Path == "/tasks/right/thread" {
 			task := &models.Task{ID: "right", ProjectID: "project-right", Status: models.StatusCompleted, Category: models.CategoryCompleted}
 			executions := []models.Execution{{ID: "right", TaskID: "right", Status: models.ExecCompleted, PromptSent: "Prompt", Output: "Updated answer"}}
@@ -83,6 +108,20 @@ func TestBrowserFunctional_TaskWorkspacePanes(t *testing.T) {
 		}
 	}))
 	defer server.Close()
+	t.Run("fast forward after Changes refresh", func(t *testing.T) {
+		runComposerFocusCDP(t, chrome, server.URL, "pane-ff", func(b *composerFocusCDP) {
+			b.waitFor("pane host loaded", `String(!!window.openVibelyTaskPaneHost && !!document.getElementById('pane-host'))`, "true")
+			b.evaluate(`openVibelyTaskPaneHost.create(document.getElementById('pane-host')).show({kind:'split', tasks:[{task_id:'left',project_id:'project-left'},{task_id:'right',project_id:'project-right'}]});
+window.rightPane=()=>document.querySelector('[data-task-workspace-root][data-task-id="right"]');'mount'`)
+			b.waitFor("right task ready", `String(!!rightPane()?._taskPageAdapter)`, "true")
+			b.evaluate(`window.taskWorkspaceFor(rightPane()).openChanges();window.content=taskPaneElement(rightPane(),'changes-content');window.ff=()=>content.querySelector('[data-changes-primary][aria-disabled="false"]');'open'`)
+			b.waitFor("initial fast forward", `String(ff()?.textContent)`, "Fast-forward")
+			b.evaluate(`window.oldFF=ff();content.setAttribute('hx-get',content.getAttribute('hx-get')+'&revision=2');rightPane()._taskPageAdapter.updateDiff();'refresh'`)
+			b.waitFor("refreshed fast forward", `String(!oldFF.isConnected && !!ff())`, "true")
+			b.evaluate(`window.merges=[];document.addEventListener('htmx:afterRequest',e=>{if(e.detail.requestConfig.verb==='post')merges.push(e.detail.requestConfig.path)});ff().click();'merge'`)
+			b.waitFor("one merge for the right task", `JSON.stringify(merges)`, `["/tasks/right/worktree/merge?project_id=project-right"]`)
+		})
+	})
 	t.Run("breadcrumb shortcut follows focus", func(t *testing.T) {
 		runComposerFocusCDP(t, chrome, server.URL, "pane-shortcuts", func(b *composerFocusCDP) {
 			b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1800, "height": 1000, "deviceScaleFactor": 1, "mobile": false}, nil)

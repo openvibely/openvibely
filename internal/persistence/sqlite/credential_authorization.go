@@ -16,7 +16,7 @@ func requireCredentialActor(ctx context.Context, tx sqlExecutor) error {
 		return nil
 	} // provider refresh and legacy internal callers
 	var allowed int
-	err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users u JOIN org_memberships m ON m.user_id=u.id WHERE u.id=? AND u.disabled=0 AND m.org_id=? AND m.role IN ('owner','admin')`, actor.UserID, models.DefaultOrgID).Scan(&allowed)
+	err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users u JOIN org_memberships m ON m.user_id=u.id WHERE u.id=? AND u.disabled=0 AND m.org_id=? AND m.role IN ('owner','admin')`, actor.UserID, activeOrg(ctx)).Scan(&allowed)
 	if err != nil {
 		return err
 	}
