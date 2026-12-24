@@ -239,12 +239,17 @@ func TestChannelPermissionPublication(t *testing.T) {
 	snap, err := s.Permissions(human, project, []channel.Changes{change}, false)
 	require.NoError(t, err)
 	change.Version = snap[0].Version
-	for key, mode := range map[string]string{"actions.send": "ask", "outbound.email": "all"} {
-		change.Edits = append(change.Edits, channel.Edit{IDs: []string{""}, Field: key, Op: "mode", Mode: mode})
+	origin, err := s.Resolve(human, project, c.Provider, c.ID)
+	require.NoError(t, err)
+	recipient := channel.Member{ID: "team@example.org"}
+	require.NoError(t, s.RecordMember(human, origin, "outbound.email", recipient, false))
+	change.Edits = []channel.Edit{
+		{IDs: []string{""}, Field: "actions.send", Op: "mode", Mode: "ask"},
+		{IDs: []string{""}, Field: "outbound.email", Op: "add", Members: []channel.Member{recipient}},
 	}
 	snap, err = s.Permissions(human, project, []channel.Changes{change}, true)
 	require.NoError(t, err)
-	target := models.ChannelTarget{ID: "news", ConnectionID: c.ID, ProjectID: project, Name: "news", Platform: "email", TargetKind: "email", TargetID: "team@example.org"}
+	target := models.ChannelTarget{ID: "news", ConnectionID: c.ID, ProjectID: project, Name: "news", Platform: "email", TargetKind: "email", TargetID: recipient.ID}
 	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target}))
 	h.drafts.SetPublicationTargets(h.stores.ChannelTargets)
 	candidate := automationfixture.Publication()
@@ -266,8 +271,10 @@ func TestChannelPermissionPublication(t *testing.T) {
 	defer m.Shutdown(ctx)
 	writes := make(chan channel.Action, 3)
 	started := make(chan channel.Generation, 1)
+	provider := &deliveryProvider{}
 	m.Register("email", func(_ context.Context, c channel.Connection) (channel.Runtime, error) {
-		return &channelFixture{c, started, writes}, nil
+		provider.channelFixture = channelFixture{c, started, writes}
+		return provider, nil
 	})
 	r := NewChannelMessageRouter(h.stores.ChannelTargets, h.stores.Settings)
 	r.ConfigureConnections(s, m, s.Authorize)
@@ -277,16 +284,34 @@ func TestChannelPermissionPublication(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("fixture missing")
 	}
-	approve := func(text string) {
+	approve := func(text string) *models.Alert {
 		a, err := svc.CreateActionable(source, &models.Alert{ProjectID: project, SourceTaskID: &task, Title: "Draft", Body: text, Metadata: map[string]any{"subject": "Subject"}})
 		require.NoError(t, err)
 		require.NoError(t, svc.ReviewPublication(human, project, a.ID, a.Publication.Revision, "approve", "", ""))
 		require.Empty(t, writes)
+		return a
 	}
-	approve("first")
+	first := approve("first")
+	require.NoError(t, s.RecordMember(human, origin, "outbound.email", recipient, true))
+	require.NoError(t, svc.deliverPublications(human, r, project, binding("inbox")))
+	require.Empty(t, writes)
+	blocked, err := svc.GetByID(human, project, first.ID)
+	require.NoError(t, err)
+	require.Contains(t, blocked.ProcessingError, "Nothing was sent")
+	require.True(t, blocked.CanRetryPublication())
+	require.NoError(t, s.RecordMember(human, origin, "outbound.email", recipient, false))
+	require.NoError(t, svc.ReviewPublication(human, project, first.ID, first.Publication.Revision, "retry", "", ""))
 	require.NoError(t, svc.deliverPublications(human, r, project, binding("inbox")))
 	require.Len(t, writes, 1)
 	require.Equal(t, "first", (<-writes).Body)
+
+	provider.afterWrite = func(context.Context) channel.Result { return channel.Result{} }
+	uncertain := approve("uncertain")
+	require.NoError(t, svc.deliverPublications(human, r, project, binding("inbox")))
+	require.Len(t, writes, 1)
+	require.Equal(t, "uncertain", (<-writes).Body)
+	require.Error(t, svc.ReviewPublication(human, project, uncertain.ID, uncertain.Publication.Revision, "retry", "", ""))
+
 	approve("second")
 	change.Version = snap[0].Version
 	change.Edits = []channel.Edit{{IDs: []string{""}, Field: "actions.send", Op: "mode", Mode: "off"}}
