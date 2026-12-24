@@ -46,6 +46,8 @@ func NewStores(db *sql.DB, broadcaster *events.Broadcaster) persistence.Stores {
 	pullRequests.SetBroadcaster(broadcaster)
 	reviews := NewReviewCommentRepo(db)
 	reviews.broadcaster = broadcaster
+	channels := NewChannelStore(db)
+	channels.broadcaster = broadcaster
 	schedules := NewScheduleRepo(db)
 	schedules.broadcaster = broadcaster
 	alerts := NewAlertRepo(db)
@@ -61,7 +63,7 @@ func NewStores(db *sql.DB, broadcaster *events.Broadcaster) persistence.Stores {
 		Attachments:          NewAttachmentRepo(db),
 		Automations:          automations,
 		ChannelTargets:       NewChannelTargetRepo(db),
-		ChannelConnections:   NewChannelStore(db),
+		ChannelConnections:   channels,
 		ChatAttachments:      NewChatAttachmentRepo(db),
 		ChatInputRequests:    NewChatInputRequestRepo(db),
 		DiscordAuth:          NewDiscordAuthRepo(db),

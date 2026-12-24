@@ -9,13 +9,17 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
-type ChannelStore struct{ db *sql.DB }
+type ChannelStore struct {
+	db          *sql.DB
+	broadcaster *events.Broadcaster
+}
 
-func NewChannelStore(db *sql.DB) *ChannelStore { return &ChannelStore{db} }
+func NewChannelStore(db *sql.DB) *ChannelStore { return &ChannelStore{db: db} }
 func channelChange(res sql.Result, err error) error {
 	if err != nil {
 		return err
