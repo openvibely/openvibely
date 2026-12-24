@@ -715,6 +715,7 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 	applog.Infof("[handler] processStreamingResponse exec=%s task=%s agent=%s model=%s followup=%v history=%d",
 		params.ExecID, params.TaskID, params.Agent.Name, params.Agent.Model, params.IsTaskFollowup, len(params.ChatHistory))
 
+	service.CaptureHookBaseline(ctx, params.WorkDir, params.ExecID)
 	stopDiffBroadcast, diffBroadcastDone := h.startFollowupDiffSnapshotBroadcast(ctx, params.TaskID, params.ExecID, params.WorkDir, params.IsTaskFollowup)
 
 	var result llmcontracts.AgentResult

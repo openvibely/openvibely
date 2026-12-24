@@ -883,3 +883,23 @@ func TestRenderHookPromptDoesNotRepeatPromptOverride(t *testing.T) {
 		t.Fatalf("prompt override appears %d times, want 1:\n%s", got, prompt)
 	}
 }
+
+func TestLLMHookInvoker_LateScopedFilesUseSessionFilter(t *testing.T) {
+	base := &llmcontracts.RuntimeTools{Definitions: []llmcontracts.RuntimeToolDefinition{{Name: "skill_view"}}}
+	session := &llmcontracts.RuntimeTools{
+		Definitions: []llmcontracts.RuntimeToolDefinition{{Name: "read_file"}, {Name: "write_file"}, {Name: "delete_file"}, {Name: "send_to_task"}},
+		Filter:      func(name string) (bool, bool) { return name != "delete_file", true },
+	}
+	agent := &models.Agent{Tools: []string{"skill_view", models.AgentToolScopedFiles}}
+	combined := llmcontracts.CompositeRuntimeTools(filterRuntimeToolsForAgent(base, agent), session)
+	allowed := llmcontracts.ComposeRuntimeToolFilter(nil, combined, llmcontracts.RuntimeToolPolicyOptions{})
+	for name, want := range map[string]bool{"read_file": true, "write_file": true, "delete_file": false, "send_to_task": false} {
+		if allowed(name) != want {
+			t.Errorf("%s allowed = %v, want %v", name, !want, want)
+		}
+	}
+	agent.Tools = []string{"skill_view"}
+	if llmcontracts.CompositeRuntimeTools(filterRuntimeToolsForAgent(base, agent), session).HasDefinition("read_file") {
+		t.Fatal("late file tools require a ScopedFiles grant")
+	}
+}

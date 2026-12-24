@@ -196,8 +196,9 @@ func Limit(diff string) string {
 // only when its content can still be shown.
 func (l *Limiter) AddUntracked(workDir, relPath string) {
 	absPath := filepath.Join(workDir, relPath)
-	info, err := os.Stat(absPath)
-	if err != nil || info.IsDir() {
+	// Never follow a worktree symlink or open a pipe when previewing new files.
+	info, err := os.Lstat(absPath)
+	if err != nil || !info.Mode().IsRegular() {
 		return
 	}
 	if !l.fileSlots() {
