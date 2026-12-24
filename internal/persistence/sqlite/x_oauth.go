@@ -181,6 +181,23 @@ func (s *ChannelStore) XLimits(ctx context.Context, client, account string) (map
 	return limits, rows.Err()
 }
 
+func (s *ChannelStore) XAssignedProjects(ctx context.Context, id string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT project_id FROM channel_assignments WHERE connection_id=? AND active=1`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var projects []string
+	for rows.Next() {
+		var project string
+		if err := rows.Scan(&project); err != nil {
+			return nil, err
+		}
+		projects = append(projects, project)
+	}
+	return projects, rows.Err()
+}
+
 func (s *ChannelStore) XProblem(ctx context.Context, g persistence.XGrant, msg string) error {
 	return channelChange(execBoundSQLite(ctx, s.db, `UPDATE x_grants SET problem=? WHERE connection=? AND version=? AND problem<>'reauthorize'
  AND EXISTS(SELECT 1 FROM channel_connections WHERE id=? AND enabled=? AND revision=? AND (enabled OR (x_grants.subscription<>'' AND length(x_grants.sealed)>0)))

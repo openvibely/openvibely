@@ -48,6 +48,7 @@ func channelCardMatchesFilters(view ChannelsSettingsView, channelType string, co
 }
 
 type XAccountCard struct {
+	RequiresReconnect bool
 	Selection string
 	Status service.XConnectionStatus
 }
@@ -367,7 +368,9 @@ templ settingsContent(view ChannelsSettingsView) {
 							</div>
 							<div class="mt-3 flex gap-2">
 								<span class="badge badge-sm badge-outline">Global</span>
-							if card.X.Status.Connected {
+							if card.X.RequiresReconnect {
+								<span class="badge badge-warning">Reconnect required</span>
+							} else if card.X.Status.Connected {
 								<span class="badge badge-success">Connected</span>
 								if card.X.Status.Streaming {
 									<span class="badge badge-ghost">Streaming</span>
@@ -384,7 +387,7 @@ templ settingsContent(view ChannelsSettingsView) {
 								<span class="badge badge-ghost">{ "@" + card.X.Status.Username }</span>
 							}
 						</div>
-						if card.X.Status.LastError != "" {
+						if !card.X.RequiresReconnect && card.X.Status.LastError != "" {
 							<p class="text-xs text-warning mt-2">{ card.X.Status.LastError }</p>
 						}
 						</div>

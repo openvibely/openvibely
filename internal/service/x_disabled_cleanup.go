@@ -80,7 +80,7 @@ func (x *XAccounts) removeDisabledSubscription(ctx context.Context, project stri
 		retry.unauthorized = errors.Is(err, errXUnauthorized)
 	}
 	if x.alerts != nil && project != "" {
-		_ = x.alerts.xStreamAlert(ctx, project, g.C, xStreamBudget, err != nil)
+		_ = x.alerts.xAccountAlert(ctx, project, g.C, xStreamBudget, err != nil)
 	}
 	if err == nil {
 		x.cleanupRetries.Delete(g.C.ID)

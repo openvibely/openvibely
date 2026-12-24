@@ -240,6 +240,9 @@ func (x *XAccounts) Callback(ctx context.Context, browser, host, state, code str
 	if err = x.db.XCommit(ctx, p.project, g, p.def, p.migrate); err != nil {
 		return "", err
 	}
+	if c.Revision != 0 {
+		x.reconnectAlert(context.WithoutCancel(ctx), *c, false)
+	}
 	if p.migrate {
 		x.base.Stop()
 	}

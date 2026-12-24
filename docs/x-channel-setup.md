@@ -120,6 +120,8 @@ After verifying the outcome on X, send `{"Operation":"reconcile","Connection":"I
 
 Use `POST /channels/x/accounts?project_id=PROJECT` with `Connection`, `Revision` and `Operation` set to `test`, `default` (include `Default`), `disable`, `enable`, `reconnect` or `disconnect`. Testing identity can incur charges. Disable stops local use immediately. If X cannot remove the mention subscription, a toast and an Alert warn that charges may continue. Cleanup retries after 1, 2, 4, 8, 16 and 32 seconds, then every minute, respecting longer rate limits. Pending cleanup resumes after restart and stops when you enable the account. OpenVibely can refresh the disabled grant for this cleanup only. If X rejects the refresh grant as invalid, reauthorize the account or remove the subscription directly in X.
 
+If X rejects an enabled account’s refresh token as invalid, Settings shows **Reconnect required**. Each assigned project gets a warning toast and an Alert, including for posting-only accounts. Repeat OAuth sign-in with the existing `Connection` and current `Revision` to clear the warning. The `reconnect` operation alone only restarts the connection.
+
 Disconnect removes the local grant and attempts remote revocation. Check `revoked` and `unsubscribed`, remove any remaining Activity subscriptions in X and revoke access directly in X if needed. Shared app credentials remain for other accounts.
 
 ## Legacy migration

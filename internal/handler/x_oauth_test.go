@@ -27,6 +27,9 @@ func TestXOAuthAccountsHTTP(t *testing.T) {
 		t.Run(origin, func(t *testing.T) { testXHTTP(t, origin, "GET /2/activity/stream") })
 	}
 }
+func TestXPostingOnlyReconnectHTTP(t *testing.T) {
+	testXHTTP(t, "http://127.0.0.1:9111", "revoked")
+}
 func TestXFailedPollingStatusHTTP(t *testing.T) {
 	testXHTTP(t, "http://127.0.0.1:9111", "failed poll")
 }
@@ -80,8 +83,11 @@ func testXHTTP(t *testing.T, origin, failure string) {
 			unsubscribed.Store(strings.TrimPrefix(req.URL.Path, "/2/activity/subscriptions/"), true)
 		}
 		if req.URL.Path == "/2/oauth2/token" && req.FormValue("grant_type") == "refresh_token" {
+			if failure == "revoked" && req.FormValue("refresh_token") == "refresh-11" {
+				return 400, `{"error":"invalid_grant"}`
+			}
 			client, secret, ok := req.BasicAuth()
-			if !ok || client != "app" || secret != "replacement-secret" {
+			if failure != "revoked" && (!ok || client != "app" || secret != "replacement-secret") {
 				return 401, "{}"
 			}
 			refreshed.Store(req.FormValue("refresh_token"), true)
@@ -142,8 +148,16 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		return rec
 	}
 	query := "?project_id=" + p.ID
-	for _, id := range []string{"11", "22"} {
-		rec := call("oauth/start"+query, `{"Client":"app","Intake":true,"AppBearer":"`+bearer+`","Secret":"private-secret","AppCap":1000,"Cap":100,"Estimate":1,"AutomationConsent":true,"Scopes":["tweet.write"]}`, nil, 200)
+	connect := func(id, existing string) {
+		t.Helper()
+		options := `"Intake":true`
+		if failure == "revoked" {
+			options = `"Intake":false`
+		}
+		if existing != "" {
+			options += `,"Connection":"` + existing + `","Revision":1`
+		}
+		rec := call("oauth/start"+query, `{"Client":"app",`+options+`,"AppBearer":"`+bearer+`","Secret":"private-secret","AppCap":1000,"Cap":100,"Estimate":1,"AutomationConsent":true,"Scopes":["tweet.write"]}`, nil, 200)
 		var start struct{ URL string }
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &start))
 		u, err := url.Parse(start.URL)
@@ -159,11 +173,56 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		call(cb, "", cookie, 200)
 		call(cb, "", cookie, 403)
 	}
+	connect("11", "")
+	connect("22", "")
 	_, errList := h.xAccounts.List(ctx, p.ID)
 	require.NoError(t, errList)
 	var accounts []service.XStatus
 	require.NoError(t, json.Unmarshal(call("accounts"+query, "", nil, 200).Body.Bytes(), &accounts))
 	require.Len(t, accounts, 2)
+	if failure == "revoked" {
+		var id string
+		for _, a := range accounts {
+			if a.Connection.Account == "11" {
+				id = a.Connection.ID
+			}
+			require.Eventually(t, func() bool { return m.Status(a.Connection.ID, time.Hour).State == "ready" }, 3*time.Second, 10*time.Millisecond)
+		}
+		for range 2 {
+			require.NoError(t, h.xAccounts.RefreshGrants(ctx, 3*time.Hour))
+		}
+		list, err := h.xAccounts.List(ctx, p.ID)
+		require.NoError(t, err)
+		for _, a := range list {
+			require.Equal(t, a.Connection.Account != "11", xAccountConnected(a))
+		}
+		rows, err := env.Alerts.ListByProject(ctx, p.ID, 10)
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		require.Contains(t, rows[0].Title, "@user11")
+		select {
+		case ev := <-sub:
+			require.Equal(t, "x_reauthorize", ev.AlertSource)
+			require.Equal(t, "warning", ev.AlertSeverity)
+		case <-time.After(time.Second):
+			t.Fatal("missing reconnect toast")
+		}
+		require.Empty(t, sub)
+		req := httptest.NewRequest("GET", "/channels"+query, nil).WithContext(ctx)
+		req.Header.Set("HX-Request", "true")
+		rec := httptest.NewRecorder()
+		require.NoError(t, h.handleChannels(e.NewContext(req, rec)))
+		require.Equal(t, 1, strings.Count(rec.Body.String(), `badge badge-warning">Reconnect required`))
+		connect("11", id)
+		rows, err = env.Alerts.ListByProject(ctx, p.ID, 10)
+		require.NoError(t, err)
+		require.Empty(t, rows)
+		require.Eventually(t, func() bool {
+			current, e := h.xAccounts.List(ctx, p.ID)
+			return e == nil && len(current) == 2 && xAccountConnected(current[0]) && xAccountConnected(current[1])
+		}, 3*time.Second, 10*time.Millisecond)
+		return
+	}
 	_, err = db.Resolve(ctx, p.ID, "x", "")
 	require.Error(t, err)
 	change := channel.Changes{Provider: "x"}
