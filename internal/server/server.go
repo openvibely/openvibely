@@ -917,6 +917,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	githubSvc.SetChannelMessageRouter(channelMessageRouter)
 	channelManager := channel.NewManager(8, stores.ChannelConnections)
 	channelMessageRouter.ConfigureConnections(stores.ChannelConnections, channelManager, stores.ChannelConnections.Authorize)
+	channelMessageRouter.SetIssueAutomations(automationRepo)
 	channelMessageRouter.SetProjectAuthorization(projectAccessSvc, cfg.AuthMode == auth.AuthModeDisabled)
 	xSettingValues, _ := settingsRepo.GetMany(context.Background(), []string{service.XSettingConsumerKey, service.XSettingConsumerSecret, service.XSettingAccessToken, service.XSettingAccessTokenSecret, service.XSettingPollIntervalSeconds})
 	xCredentials := service.XCredentials{ConsumerKey: xSettingValues[service.XSettingConsumerKey], ConsumerSecret: xSettingValues[service.XSettingConsumerSecret], AccessToken: xSettingValues[service.XSettingAccessToken], AccessTokenSecret: xSettingValues[service.XSettingAccessTokenSecret]}

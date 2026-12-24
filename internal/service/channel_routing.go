@@ -171,6 +171,9 @@ func (r *ChannelMessageRouter) sendBound(ctx context.Context, a channel.Action, 
 				checkErr = authz.ErrDenied
 			}
 		}
+		if d := persistence.IssueDispatch(ctx); checkErr == nil && d != nil && !d.Dispatched {
+			checkErr = authz.ErrDenied
+		}
 		return checkErr
 	})
 	if errors.Is(checkErr, channel.ErrReview) {
@@ -410,12 +413,18 @@ func (r *ChannelMessageRouter) ReviewChannelAction(ctx context.Context, project,
 	if r == nil || r.connections == nil {
 		return false, nil
 	}
-	a, handled, err := r.connections.Review(ctx, project, id, state)
+	review, handled, err := r.connections.Review(ctx, project, id, state)
 	if err != nil || !handled || state != "approved" {
 		return handled, err
 	}
-	result := r.sendBound(persistence.WithChannelReview(ctx, id), a, nil)
-	return true, r.connections.FinishReview(context.WithoutCancel(ctx), id, result)
+	ctx = persistence.WithChannelReview(ctx, id)
+	var result channel.Result
+	if review.Issue != nil {
+		result, err = r.sendReviewedIssue(ctx, review)
+	} else {
+		result = r.sendBound(ctx, review.Action, nil)
+	}
+	return true, errors.Join(err, r.connections.FinishReview(context.WithoutCancel(ctx), id, result))
 }
 
 // LegacyAllowed prevents a singleton listener or completion callback from
