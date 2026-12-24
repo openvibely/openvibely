@@ -128,6 +128,25 @@ func applyEdit(ctx context.Context, q sqlExecutor, project string, s channel.Sna
 				return channel.ErrInvalidPolicy
 			}
 			targets = targets[i : i+1]
+			// Rejoining the default list can introduce members never verified here.
+			if (e.Op == "reset_list" || e.Op == "defaults") && d[id][e.Field].Members != nil {
+				for _, m := range d[""][e.Field].Members {
+					if _, err := verifiedMember(ctx, q, project, id, e.Field, m); err != nil {
+						return err
+					}
+				}
+			}
+		} else if len(e.Members) > 0 && e.Op != "remove" {
+			targets = nil
+			for _, a := range s.Accounts {
+				if d[a.ID][e.Field].Members == nil {
+					targets = append(targets, a)
+				}
+			}
+			// Without a receiving installation we cannot verify a new binding.
+			if len(targets) == 0 {
+				return channel.ErrInvalidPolicy
+			}
 		}
 		edit := e
 		edit.Members = slices.Clone(e.Members)

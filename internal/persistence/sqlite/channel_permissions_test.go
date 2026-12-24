@@ -80,13 +80,44 @@ func TestChannelPermissionChanges(t *testing.T) {
 	require.Empty(t, snap.Accounts[0].Values[key].Members)
 	require.False(t, snap.Accounts[0].Values[key].InheritsList)
 	require.False(t, snap.Accounts[1].Custom)
-	for _, bad := range []channel.Edit{edit(ids, "add", "", channel.Member{ID: "alice", RunAs: "other"}), edit(ids, "add", "", channel.Member{ID: "unknown"}), edit(ids, "replace", "", alice), edit(ids, "mode", "allow"), edit([]string{"a", "other"}, "mode", "all")} {
+	// Only B inherits the list. A has an explicit empty list, C and D have custom lists.
+	origin, err := s.Resolve(ctx, project, "x", "b")
+	require.NoError(t, err)
+	local := channel.Member{ID: "local", RunAs: models.BootstrapUserID}
+	require.NoError(t, s.RecordMember(ctx, origin, key, local, false))
+	snap = get()
+	addLocal := edit(def, "add", "", channel.Member{ID: local.ID})
+	preview, err := s.Permissions(ctx, project, []channel.Changes{{Provider: "x", Version: snap.Version, Edits: []channel.Edit{addLocal}}}, false)
+	require.NoError(t, err)
+	require.Contains(t, preview[0].Accounts[1].Values[key].Members, local)
+	save(addLocal)
+	require.Equal(t, preview[0].Accounts, snap.Accounts)
+	require.Empty(t, snap.Accounts[0].Values[key].Members)
+	require.NotContains(t, snap.Accounts[2].Values[key].Members, local)
+	save(edit(def, "replace", "", local))
+	for _, op := range []string{"reset_list", "defaults"} {
+		_, err := s.Permissions(ctx, project, []channel.Changes{{Provider: "x", Version: snap.Version, Edits: []channel.Edit{edit(ids[:1], op, "")}}}, true)
+		require.ErrorIs(t, err, channel.ErrInvalidPolicy)
+		require.Equal(t, snap.Version, get().Version)
+	}
+	// A batch cannot introduce unverified defaults after the last receiver opts out.
+	_, err = s.Permissions(ctx, project, []channel.Changes{{Provider: "x", Version: snap.Version, Edits: []channel.Edit{
+		edit(ids[1:2], "replace", "", []channel.Member{}...), edit(def, "add", "", channel.Member{ID: "unknown"}),
+	}}}, true)
+	require.ErrorIs(t, err, channel.ErrInvalidPolicy)
+	require.Equal(t, snap.Version, get().Version)
+	for _, bad := range []channel.Edit{
+		edit(def, "add", "", channel.Member{ID: "unknown"}),
+		edit(ids, "add", "", channel.Member{ID: "alice", RunAs: "other"}),
+		edit(ids, "add", "", channel.Member{ID: "unknown"}),
+		edit(ids, "replace", "", alice), edit(ids, "mode", "allow"), edit([]string{"a", "other"}, "mode", "all"),
+	} {
 		_, err := s.Permissions(ctx, project, []channel.Changes{{Provider: "x", Version: snap.Version, Edits: []channel.Edit{edit(def, "mode", "all"), bad}}}, true)
 		require.Error(t, err)
 		require.Equal(t, snap.Version, get().Version)
 	}
 	// The first provider is already written inside the transaction when the second fails.
-	_, err := s.Permissions(ctx, project, []channel.Changes{{Provider: "x", Version: snap.Version, Edits: []channel.Edit{edit(def, "mode", "all")}}, {Provider: "github", Version: "invalid"}}, true)
+	_, err = s.Permissions(ctx, project, []channel.Changes{{Provider: "x", Version: snap.Version, Edits: []channel.Edit{edit(def, "mode", "all")}}, {Provider: "github", Version: "invalid"}}, true)
 	require.Error(t, err)
 	require.Equal(t, snap.Version, get().Version)
 	var wg sync.WaitGroup
