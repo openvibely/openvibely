@@ -5,12 +5,18 @@ import "context"
 const DefaultOrgID = "default"
 const BootstrapUserID = "local-owner"
 
+type ServerAccount struct {
+	UserID, Username      string
+	IsServerAdmin, Usable bool
+}
+
 type Principal struct {
-	UserID      string `json:"user_id"`
-	OrgID       string `json:"org_id"`
-	Username    string `json:"username"`
-	DisplayName string `json:"display_name"`
-	Role        string `json:"role"`
+	IsServerAdmin bool   `json:"-" remote:"-"`
+	UserID        string `json:"user_id"`
+	OrgID         string `json:"org_id"`
+	Username      string `json:"username"`
+	DisplayName   string `json:"display_name"`
+	Role          string `json:"role"`
 }
 
 func (p Principal) IsOrgAdmin() bool { return p.Role == "owner" || p.Role == "admin" }
@@ -43,4 +49,10 @@ type OrgInvitation struct {
 	CreatedBy string `json:"created_by"`
 	Used      bool   `json:"used"`
 	Revoked   bool   `json:"revoked"`
+}
+
+// ServerAdminFromContext is for presentation only. Mutations recheck storage.
+func ServerAdminFromContext(ctx context.Context) bool {
+	p, _ := PrincipalFromContext(ctx)
+	return p.IsServerAdmin
 }

@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
@@ -19,19 +20,24 @@ func (h *Handler) projectAccessBoundary(next echo.HandlerFunc) echo.HandlerFunc 
 		if h.personalGitHub != nil {
 			c.SetRequest(c.Request().WithContext(h.personalGitHub.GitContext(c.Request().Context())))
 		}
-		if h.projectAccessSvc != nil {
-			switch c.Path() {
-			case "/settings/updates":
-				if c.Request().Method == http.MethodPost {
-					if err := h.requireCurrentOrgAdmin(c); err != nil {
-						return projectAccessResponse(c, err)
-					}
-				}
-			case "/api/system/update/apply", "/api/system/update/cancel":
-				if err := h.requireCurrentOrgAdmin(c); err != nil {
-					return projectAccessResponse(c, err)
-				}
+		switch c.Path() {
+		case "/workers/projects/:projectId/limit":
+			// The owning server checks remote grants in actProjectWorkerLimit.
+			if _, remote := remoteid.ServerOf(c.Param("projectId")); remote {
+				break
 			}
+			fallthrough
+		case "/settings/server", "/settings/updates", "/settings/computer", "/api/system/update/apply", "/api/system/update/cancel",
+			"/workers", "/settings/workers", "/workers/stats/global", "/workers/stats/projects", "/workers/stats/models",
+			"/api/capacity/global", "/api/capacity/models", "/api/capacity/models/:modelId":
+			if err := h.requireServerAdmin(c.Request().Context()); err != nil {
+				if errors.Is(err, authz.ErrDenied) && c.Request().Method == http.MethodGet && (c.Path() == "/workers" || c.Path() == "/settings/workers") {
+					return settingsPermissionDenied(c, "Server admin access is required to open Workers settings.")
+				}
+				return projectAccessResponse(c, err)
+			}
+		}
+		if h.projectAccessSvc != nil {
 			if err := h.authorizeChannelTrustResource(c); err != nil {
 				return projectAccessResponse(c, err)
 			}
