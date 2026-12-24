@@ -9373,3 +9373,95 @@ func TestProjectChatAdmissionAfterEmailStarts(t *testing.T) {
 		})
 	}
 }
+
+type swarmSlotProbe struct {
+	persistence.ExecutionStore
+	attempt chan error
+}
+
+func (p swarmSlotProbe) MarkRunning(ctx context.Context, id string) error {
+	err := p.ExecutionStore.MarkRunning(ctx, id)
+	select {
+	case p.attempt <- err:
+	default:
+	}
+	return err
+}
+
+func TestSwarmFollowupRechecksAfterCapacityWait(t *testing.T) {
+	for _, role := range []models.SwarmRole{models.SwarmRoleReviewer, models.SwarmRoleMerger} {
+		t.Run(string(role), func(t *testing.T) {
+			h, e, parent, agent := setupSwarmRoleTest(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			child := func(role models.SwarmRole) *models.Task {
+				task, err := h.taskRepo.FindSwarmChildByRole(ctx, parent.ID, role)
+				require.NoError(t, err)
+				require.NotNil(t, task)
+				return task
+			}
+			finish := func(task *models.Task) {
+				require.NoError(t, h.taskRepo.UpdateStatus(ctx, task.ID, models.StatusCompleted))
+				require.NoError(t, h.swarmSvc.OnChildCompleted(ctx, task.ID))
+			}
+			worker, reviewer := child(models.SwarmRoleWorker), child(models.SwarmRoleReviewer)
+			finish(worker)
+			finish(reviewer)
+			target := child(role)
+			if role == models.SwarmRoleMerger {
+				first := &models.Execution{TaskID: target.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: "merge"}
+				require.NoError(t, h.execRepo.Create(ctx, first))
+				require.NoError(t, h.execRepo.Complete(ctx, first.ID, models.ExecCompleted, "first", "", 0, 0))
+				finish(target)
+			}
+			h.workerSvc = service.NewWorkerService(h.llmSvc, 1, h.projectRepo)
+			probe := swarmSlotProbe{h.execRepo, make(chan error, 1)}
+			h.execRepo = probe
+			require.NoError(t, h.workerSvc.AcquireWorkerSlots(ctx, parent.ProjectID, agent.ID))
+			var delayed streamingResponseParams
+			h.startStreamingResponseOverride = func(params streamingResponseParams) error { delayed = params; return nil }
+			rec := htmxPost(e, "/api/tasks/"+target.ID+"/swarm/followup", url.Values{"message": {"again"}, "agent_id": {agent.ID}})
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			require.NotEmpty(t, delayed.ExecID)
+			delayed.CancellationContext = ctx
+			done := make(chan struct{})
+			go func() { defer close(done); h.processStreamingResponse(delayed) }()
+			dependency := worker
+			if role == models.SwarmRoleMerger {
+				dependency = reviewer
+				_, err := h.swarmSvc.RerunRole(ctx, parent.ID, models.SwarmRoleReviewer)
+				require.NoError(t, err)
+			} else {
+				require.NoError(t, h.swarmSvc.HandleChildFollowup(ctx, worker.ID, "revision"))
+			}
+			require.NoError(t, h.taskRepo.UpdateStatus(ctx, dependency.ID, models.StatusRunning))
+			h.workerSvc.ReleaseWorkerSlots(parent.ProjectID, agent.ID)
+			select {
+			case err := <-probe.attempt:
+				require.ErrorIs(t, err, persistence.ErrSwarmNotReady)
+			case <-ctx.Done():
+				t.Fatal("missing readiness check")
+			}
+			// The only slot must be available to the dependency.
+			require.NoError(t, h.workerSvc.AcquireWorkerSlots(ctx, parent.ProjectID, agent.ID))
+			run, err := h.execRepo.GetByID(ctx, delayed.ExecID)
+			require.NoError(t, err)
+			require.Equal(t, models.ExecQueued, run.Status)
+			finish(dependency)
+			h.workerSvc.ReleaseWorkerSlots(parent.ProjectID, agent.ID)
+			select {
+			case <-done:
+			case <-ctx.Done():
+				t.Fatal("follow-up did not resume")
+			}
+			run, err = h.execRepo.GetByID(ctx, delayed.ExecID)
+			require.NoError(t, err)
+			require.Equal(t, models.ExecCompleted, run.Status)
+			if role == models.SwarmRoleReviewer {
+				cfg, err := models.ParseSwarmConfig(child(role).SwarmConfig)
+				require.NoError(t, err)
+				require.Equal(t, 2, cfg.ReviewedGeneration)
+			}
+		})
+	}
+}
