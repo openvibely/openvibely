@@ -84,6 +84,7 @@ type SwarmService struct {
 	projectRepo        persistence.ProjectStore
 	orchestration      sync.Mutex
 	promoteQueuedInput func(string)
+	progress           chan struct{}
 }
 
 func NewSwarmService(taskSvc *TaskService, taskRepo persistence.TaskStore, execRepo persistence.ExecutionStore, workerSvc *WorkerService) *SwarmService {
@@ -715,6 +716,24 @@ func (s *SwarmService) StartReadyWorkers(ctx context.Context, parentTaskID strin
 	return nil
 }
 
+// FollowupProgress lets executions waiting for prerequisites retry without
+// occupying a worker slot. Subscribe before checking readiness to avoid a lost wakeup.
+func (s *SwarmService) FollowupProgress() <-chan struct{} {
+	s.orchestration.Lock()
+	defer s.orchestration.Unlock()
+	if s.progress == nil {
+		s.progress = make(chan struct{})
+	}
+	return s.progress
+}
+
+func (s *SwarmService) signalProgressLocked() {
+	if s.progress != nil {
+		close(s.progress)
+		s.progress = nil
+	}
+}
+
 func (s *SwarmService) OnChildCompleted(ctx context.Context, childTaskID string) error {
 	child, err := s.taskRepo.GetByID(ctx, childTaskID)
 	if err != nil || child == nil || child.ParentTaskID == nil || !models.IsSwarmChildRole(child.SwarmRole) {
@@ -725,6 +744,7 @@ func (s *SwarmService) OnChildCompleted(ctx context.Context, childTaskID string)
 	}
 	s.orchestration.Lock()
 	defer s.orchestration.Unlock()
+	defer s.signalProgressLocked()
 	return s.onChildCompletedLocked(ctx, childTaskID)
 }
 
@@ -1355,6 +1375,7 @@ func (s *SwarmService) RerunRole(ctx context.Context, parentTaskID string, role 
 func (s *SwarmService) RecomputeParentStatus(ctx context.Context, parentTaskID string) error {
 	s.orchestration.Lock()
 	defer s.orchestration.Unlock()
+	defer s.signalProgressLocked()
 
 	children, err := s.taskRepo.ListSwarmChildren(ctx, parentTaskID)
 	if err != nil {

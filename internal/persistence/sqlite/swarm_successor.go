@@ -110,9 +110,9 @@ func checkSwarmDependencies(ctx context.Context, tx sqlExecutor, parentID string
 	return nil
 }
 
-// Direct and promoted messages bypass pool dispatch. Check dependencies before admitting
-// the execution, using the generation HandleChildFollowup will assign.
-func checkSwarmFollowup(ctx context.Context, tx sqlExecutor, taskID string) error {
+// Direct and promoted messages bypass pool dispatch. Check dependencies at
+// admission and again when a queued execution gets capacity.
+func checkSwarmFollowup(ctx context.Context, tx sqlExecutor, taskID string, starting bool) error {
 	var parentID, raw string
 	var role models.SwarmRole
 	err := tx.QueryRowContext(ctx, `SELECT p.id, p.swarm_config, c.swarm_role
@@ -133,7 +133,13 @@ func checkSwarmFollowup(ctx context.Context, tx sqlExecutor, taskID string) erro
 	if err != nil || cfg.Generation == 0 {
 		return err
 	}
-	return checkSwarmDependencies(ctx, tx, parentID, cfg, role)
+	if err := checkSwarmDependencies(ctx, tx, parentID, cfg, role); err != nil || !starting {
+		return err
+	}
+	// A worker revision may have finished during the capacity wait.
+	_, err = tx.ExecContext(ctx, `UPDATE tasks SET swarm_config=json_set(swarm_config, '$.rerun_generation', ?)
+		WHERE id=? AND COALESCE(json_extract(swarm_config, '$.rerun_generation'), 0) < ?`, cfg.Generation, taskID, cfg.Generation)
+	return err
 }
 
 // The pool may wait for capacity after scheduling. Recheck in the transaction

@@ -454,6 +454,11 @@ func (r *ExecutionRepo) MarkRunning(ctx context.Context, id string) error {
 		if err := requireAutomationExecution(ctx, tx, id); err != nil {
 			return err
 		}
+		if status == models.ExecQueued {
+			if err := checkSwarmFollowup(ctx, tx, taskID, true); err != nil {
+				return err
+			}
+		}
 		res, err := tx.ExecContext(ctx, `UPDATE executions SET status=?,started_at=datetime('now'),completed_at=NULL WHERE id=? AND status IN (?,?)`, models.ExecRunning, id, models.ExecQueued, models.ExecRunning)
 		if err != nil {
 			return fmt.Errorf("marking execution running: %w", err)
@@ -541,7 +546,7 @@ func (r *ExecutionRepo) CreateDirectTaskFollowupOrQueue(ctx context.Context, e *
 			input.InputStatus = models.ThreadInputPending
 			return threadRepo.createQueuedWithExecutor(ctx, dbexec, input)
 		}
-		if err := checkSwarmFollowup(ctx, dbexec, e.TaskID); err != nil {
+		if err := checkSwarmFollowup(ctx, dbexec, e.TaskID, false); err != nil {
 			return err
 		}
 		if _, err := dbexec.ExecContext(ctx, `UPDATE tasks

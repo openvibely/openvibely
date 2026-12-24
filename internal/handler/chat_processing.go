@@ -475,36 +475,55 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 	// orchestrator stays responsive even when all task workers are busy.
 	// Task follow-ups (IsTaskFollowup=true) respect worker limits because they
 	// execute code against active tasks and share resources with task workers.
-	if params.IsTaskFollowup && h.workerSvc != nil {
-		agentConfigID := params.Agent.ID
-
-		// Register DispatchNext FIRST so it runs LAST (Go defers are LIFO).
-		// After this thread follow-up releases project+model slots, the worker
-		// pool needs to check if any queued tasks can now be dispatched.
-		defer h.workerSvc.DispatchNext()
-
-		// Block until all global, project, and model slots are available. The
-		// combined admission keeps a blocked model from holding unrelated
-		// global/project capacity while this follow-up waits.
-		if err := h.workerSvc.AcquireWorkerSlots(waitCtx, params.ProjectID, agentConfigID); err != nil {
-			applog.Infof("[handler] processStreamingResponse exec=%s task=%s cancelled waiting for worker capacity project=%s model=%s: %v",
-				params.ExecID, params.TaskID, params.ProjectID, agentConfigID, err)
-			// Keep completion tracking until finalization and deferred cleanup finish.
-			h.completeWithCancellation(params.ExecID, params.TaskID, "", 0, 0, 0, params.ChannelReply)
-			h.finalizeStreamingTurn(params, "")
-			return
+	if params.IsTaskFollowup {
+		if h.workerSvc != nil {
+			// Dispatch after releasing the slots held by a successful start.
+			defer h.workerSvc.DispatchNext()
 		}
-		defer h.workerSvc.ReleaseWorkerSlots(params.ProjectID, agentConfigID)
-		applog.Infof("[handler] processStreamingResponse exec=%s acquired project + model slots for %s", params.ExecID, agentConfigID)
-		if alreadyCancelledBeforeModel() {
-			completeCancelledBeforeModel()
-			return
-		}
-		if err := h.execRepo.MarkRunning(preRuntimeCtx(), params.ExecID); err != nil {
-			applog.Infof("[handler] processStreamingResponse exec=%s failed to mark execution running: %v", params.ExecID, err)
-			h.completeWithFailure(ctx, params.ExecID, params.TaskID, err.Error(), 0, params.ChannelReply)
-			h.finalizeStreamingTurn(params, "")
-			return
+		for {
+			if h.workerSvc != nil {
+				if err := h.workerSvc.AcquireWorkerSlots(waitCtx, params.ProjectID, params.Agent.ID); err != nil {
+					completeCancelledBeforeModel()
+					return
+				}
+			}
+			var progress <-chan struct{}
+			if h.swarmSvc != nil && (params.Task == nil || models.IsSwarmChildRole(params.Task.SwarmRole)) {
+				progress = h.swarmSvc.FollowupProgress()
+			}
+			if alreadyCancelledBeforeModel() || waitCtx.Err() != nil {
+				if h.workerSvc != nil {
+					h.workerSvc.ReleaseWorkerSlots(params.ProjectID, params.Agent.ID)
+				}
+				completeCancelledBeforeModel()
+				return
+			}
+			err := h.execRepo.MarkRunning(preRuntimeCtx(), params.ExecID)
+			if err == nil {
+				if h.workerSvc != nil {
+					defer h.workerSvc.ReleaseWorkerSlots(params.ProjectID, params.Agent.ID)
+				}
+				break
+			}
+			if h.workerSvc != nil {
+				h.workerSvc.ReleaseWorkerSlots(params.ProjectID, params.Agent.ID)
+			}
+			if progress == nil || !(errors.Is(err, persistence.ErrSwarmNotReady) || errors.Is(err, persistence.ErrSwarmMergerRunning)) {
+				applog.Infof("[handler] processStreamingResponse exec=%s failed to mark execution running: %v", params.ExecID, err)
+				h.completeWithFailure(baseCtx, params.ExecID, params.TaskID, err.Error(), 0, params.ChannelReply)
+				h.finalizeStreamingTurn(params, "")
+				return
+			}
+			// Keep the same queued execution, but free capacity for its dependencies.
+			if h.workerSvc != nil {
+				h.workerSvc.DispatchNext()
+			}
+			select {
+			case <-progress:
+			case <-waitCtx.Done():
+				completeCancelledBeforeModel()
+				return
+			}
 		}
 		startRuntimeCancellation()
 
@@ -529,20 +548,8 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 		}
 		// The initial start event may precede worker admission. Refresh the
 		// queue after MarkRunning has committed, without remounting the transcript.
-		if h.broadcaster != nil {
+		if h.workerSvc != nil && h.broadcaster != nil {
 			h.broadcaster.Publish(events.TaskEvent{Type: events.TaskThreadExecutionRunning, ProjectID: params.ProjectID, TaskID: params.TaskID, ExecID: params.ExecID})
-		}
-	} else if params.IsTaskFollowup {
-		if err := h.execRepo.MarkRunning(preRuntimeCtx(), params.ExecID); err != nil {
-			applog.Infof("[handler] processStreamingResponse exec=%s failed to mark execution running without worker service: %v", params.ExecID, err)
-			h.completeWithFailure(ctx, params.ExecID, params.TaskID, err.Error(), 0, params.ChannelReply)
-			h.finalizeStreamingTurn(params, "")
-			return
-		}
-		if task, err := h.taskRepo.GetByID(preRuntimeCtx(), params.TaskID); err == nil && task != nil && task.Status == models.StatusQueued {
-			if err := h.taskRepo.UpdateStatus(preRuntimeCtx(), params.TaskID, models.StatusRunning); err != nil {
-				applog.Infof("[handler] processStreamingResponse exec=%s task=%s failed to update status to running without worker service: %v", params.ExecID, params.TaskID, err)
-			}
 		}
 	}
 
