@@ -3764,6 +3764,7 @@ var actThreadSteer = defineAction("thread.steer", ownTaskRef[threadSteerArgs], f
 		h.broadcaster.Publish(events.TaskEvent{
 			Type:           kind,
 			ProjectID:      input.ProjectID,
+			AuthorName:     h.taskInputAuthor(input.AuthorName),
 			TaskID:         input.TaskID,
 			ExecID:         input.RunExecutionID,
 			Message:        input.Content,

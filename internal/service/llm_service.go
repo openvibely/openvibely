@@ -2070,6 +2070,7 @@ func (s *LLMService) publishTaskThreadInputQueuedEvents(inputs []models.ThreadIn
 		}
 		s.broadcaster.Publish(events.TaskEvent{
 			Type:           events.TaskThreadInputQueued,
+			AuthorName:     channelEventAuthor(s.taskSvc, input.AuthorName),
 			ProjectID:      input.ProjectID,
 			TaskID:         input.TaskID,
 			ExecID:         input.RunExecutionID,
