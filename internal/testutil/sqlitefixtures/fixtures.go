@@ -89,7 +89,9 @@ func (f *fixtures) SetLegacyAgentName(ctx context.Context, id, name string) erro
 }
 
 func (f *fixtures) AgeChannelDelivery(ctx context.Context, id string, seconds int) error {
-	_, err := f.db.ExecContext(ctx, `UPDATE channel_deliveries SET expires=expires-? WHERE id=? AND state='sending'`, seconds, id)
+	_, err := f.db.ExecContext(ctx, `UPDATE channel_deliveries SET
+		expires=CASE WHEN state='sending' THEN expires-? ELSE expires END,
+		due=CASE WHEN state='retry' THEN due-? ELSE due END WHERE id=?`, seconds, seconds, id)
 	return err
 }
 

@@ -64,15 +64,6 @@ func (r *ChannelMessageRouter) FollowupContext(ctx context.Context, reply Channe
 	return persistence.WithFollowupOrigin(ctx, o), nil
 }
 
-// Only the configuration revision may advance. Keep the original conversation,
-// sender and principal, and require the exact same account and project grant.
-func refreshDeliveryOrigin(saved, live channel.Origin) (channel.Origin, bool) {
-	if saved.Assignment != 0 && saved.Revision > 0 && saved.Revision < live.Revision {
-		saved.Revision = live.Revision
-	}
-	return saved, saved.Matches(live)
-}
-
 func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, req SendMessageRequest, t resolvedMessageTarget) (res SendMessageResult) {
 	id := t.ConnectionID
 	if req.ConnectionID != "" {
@@ -102,7 +93,7 @@ func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, re
 		id = o.ConnectionID
 		if work.Provider == t.Platform {
 			var ok bool
-			o, ok = refreshDeliveryOrigin(work, o)
+			o, ok = work.WithCurrentRevision(o)
 			if !ok {
 				return fail
 			}
@@ -193,8 +184,11 @@ func (r *ChannelMessageRouter) authorizeDelivery(ctx context.Context, a channel.
 	if err != nil {
 		return err
 	}
-	if !live.Matches(o) {
+	if _, ok := o.WithCurrentRevision(live); !ok {
 		return channel.ErrUnavailable
+	}
+	if live.Revision != o.Revision {
+		return channel.ErrConfigChanged
 	}
 	return nil
 }
@@ -274,8 +268,10 @@ func (r *ChannelMessageRouter) deliverJob(ctx context.Context, id string, ticks 
 
 	result := r.dispatchDelivery(work, a, func(ctx context.Context, o channel.Origin) error {
 		err := r.connections.RenewDeliveryForDispatch(ctx, id, claim, o)
-		// A confirmed denial still needs to be recorded by the live claimant.
-		if err != nil && !errors.Is(err, authz.ErrDenied) {
+		// Denials and configuration edits are pre-send outcomes. A runtime
+		// reload can also cancel the attempt without losing the job claim.
+		attemptCanceled := ctx.Err() != nil && errors.Is(err, context.Canceled)
+		if err != nil && !attemptCanceled && !errors.Is(err, authz.ErrDenied) && !errors.Is(err, channel.ErrConfigChanged) {
 			cancel(err)
 		}
 		return err
@@ -302,7 +298,7 @@ func (r *ChannelMessageRouter) dispatchDelivery(ctx context.Context, a channel.A
 		return preSendFailure(err)
 	}
 	var ok bool
-	a.Origin, ok = refreshDeliveryOrigin(o, live)
+	a.Origin, ok = o.WithCurrentRevision(live)
 	if !ok {
 		return preSendFailure(channel.ErrUnavailable)
 	}
