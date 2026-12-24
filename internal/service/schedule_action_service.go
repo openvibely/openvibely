@@ -385,15 +385,17 @@ func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, re
 			return result, actionError(ScheduleActionIntervalError, fmt.Sprintf("%d", *req.Interval), err)
 		}
 	}
-	if len(req.Days) > 0 && repeatType == models.RepeatWeekly {
+	weekdayChanged := len(req.Days) > 0 && repeatType == models.RepeatWeekly
+	if weekdayChanged {
 		if err := validateScheduleActionWeekdays(req.Days); err != nil {
 			return result, actionError(ScheduleActionDaysError, strings.Join(req.Days, ","), err)
 		}
 	}
 
-	if req.Time != "" || req.Timezone != "" && req.Timezone != schedule.Timezone {
+	timezoneChanged := req.Timezone != "" && req.Timezone != schedule.Timezone
+	if req.Time != "" || timezoneChanged || weekdayChanged {
 		oldLocal := schedule.RunAt.In(schedule.Location())
-		if req.Timezone != "" {
+		if timezoneChanged {
 			if _, err := models.ScheduleLocation(req.Timezone); err != nil {
 				return result, actionError(ScheduleActionTimeError, req.Timezone, err)
 			}
@@ -403,9 +405,18 @@ func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, re
 		if req.Time == "" {
 			hour, minute = oldLocal.Hour(), oldLocal.Minute()
 		}
-		schedule.RunAt = time.Date(oldLocal.Year(), oldLocal.Month(), oldLocal.Day(), hour, minute, 0, 0, schedule.Location()).UTC()
+		// Resolve only the final date. The original date may have a different DST gap.
+		loc := schedule.Location()
+		if weekdayChanged {
+			target, _ := scheduleActionWeekday(req.Days[0]) // validated above
+			schedule.RunAt = nextScheduleActionWeekday(time.Now().In(loc), target, hour, minute).UTC()
+			changes = append(changes, "days→"+req.Days[0])
+		} else {
+			wall := time.Date(oldLocal.Year(), oldLocal.Month(), oldLocal.Day(), hour, minute, 0, 0, time.UTC)
+			schedule.RunAt = models.ResolveScheduleWallTime(wall, loc).UTC()
+		}
 		if req.Time != "" {
-			changes = append(changes, fmt.Sprintf("time→%s", req.Time))
+			changes = append(changes, "time→"+schedule.RunAt.In(loc).Format("15:04"))
 		}
 		timeChanged = true
 	}
@@ -426,14 +437,6 @@ func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, re
 	if req.Interval != nil {
 		schedule.RepeatInterval = *req.Interval
 		changes = append(changes, fmt.Sprintf("interval→%d", *req.Interval))
-		timeChanged = true
-	}
-	if len(req.Days) > 0 && schedule.RepeatType == models.RepeatWeekly {
-		now := time.Now().In(schedule.Location())
-		runAt := schedule.RunAt.In(schedule.Location())
-		base := time.Date(now.Year(), now.Month(), now.Day(), runAt.Hour(), runAt.Minute(), 0, 0, now.Location())
-		schedule.RunAt = nextScheduleActionWeekday(base, now, req.Days).UTC()
-		changes = append(changes, fmt.Sprintf("days→%s", strings.Join(req.Days, ",")))
 		timeChanged = true
 	}
 	if req.Enabled != nil {
@@ -779,28 +782,14 @@ func (r *ScheduleActionResult) CreationMessage(days []string) string {
 		r.Task.Title, r.Task.ID, when.Format("15:04"), repeat, when.Format("2006-01-02 15:04:05 MST"), zone)
 }
 
-func nextScheduleActionWeekday(base, now time.Time, days []string) time.Time {
-	bestOffset := 8
-	for _, day := range days {
-		target, ok := scheduleActionWeekday(day)
-		if !ok {
-			continue
-		}
-		offset := int(target - base.Weekday())
-		if offset < 0 {
-			offset += 7
-		}
-		if offset == 0 && base.Before(now) {
-			offset = 7
-		}
-		if offset < bestOffset {
-			bestOffset = offset
-		}
+func nextScheduleActionWeekday(now time.Time, target time.Weekday, hour, minute int) time.Time {
+	offset := int(target-now.Weekday()+7) % 7
+	wall := time.Date(now.Year(), now.Month(), now.Day()+offset, hour, minute, 0, 0, time.UTC)
+	next := models.ResolveScheduleWallTime(wall, now.Location())
+	if !next.After(now) {
+		return models.ResolveScheduleWallTime(wall.AddDate(0, 0, 7), now.Location())
 	}
-	if bestOffset == 8 {
-		return time.Time{}
-	}
-	return base.AddDate(0, 0, bestOffset)
+	return next
 }
 
 func actionError(kind ScheduleActionErrorKind, value string, err error) error {
