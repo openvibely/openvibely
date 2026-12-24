@@ -207,6 +207,10 @@ window.SpeechRecognition = class {
  set(thread,first);check(thread.textContent==='Review Tab expansion','draft restore');
  set(input,first+' and @');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
  dialog.querySelector('[data-searchable-selector-id="t1"]').click();await wait(()=>input.value.includes('ov://task/t1'));
+ const draftBadge=input.querySelector('[data-task-mention]');
+ draftBadge.focus();
+ check(key(draftBadge,'Enter'),'composer intercepted Enter on a mention');
+ input.focus();
  key(input,'Enter');await wait(()=>$('#messages')?.querySelectorAll('[data-task-mention]').length===2);
  check(!input.value&&!input.querySelector('[data-task-mention]'),'accepted draft retained');check(!$('#messages').textContent.includes('ov://'),'raw reference shown');
  $('#messages [data-task-mention]').click();check(window.visited==='/tasks/t2?project_id=p','badge navigation');
