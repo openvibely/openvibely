@@ -59,7 +59,7 @@ func TestAlertHTTPPermissionsAndRevocation(t *testing.T) {
 		}
 		for _, route := range routes {
 			minimum := 2
-			if route.method == "GET" {
+			if route.method == "GET" || strings.HasSuffix(route.path, "/read") || route.path == "/alerts/read-all" || route.path == "/alerts/read-bulk" {
 				minimum = 1
 			}
 			want := 404

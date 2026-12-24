@@ -183,6 +183,8 @@ var paramNames = map[string]map[string][]string{
 		"RebindAlertToAutomationInbox": {"projectID", "alertID", "bindings"},
 		"ReleaseClaim":                 {"projectID", "id", "claimant"},
 		"SetDecision":                  {"projectID", "id", "state"},
+		"SetTaskSubscribed":            {"taskID", "subscribed"},
+		"TaskSubscribed":               {"taskID"},
 	},
 	"Attachments": {
 		"CleanupOrphanedFiles": {"uploadsDir"},
@@ -1675,6 +1677,20 @@ func (s *AlertStore) SetDecision(ctx context.Context, a1 string, a2 string, a3 m
 		return
 	}
 	return s.local.SetDecision(ctx, a1, a2, a3)
+}
+
+func (s *AlertStore) SetTaskSubscribed(ctx context.Context, a1 string, a2 bool) (r0 error) {
+	if s.r.Remote(ctx, "Alerts", "SetTaskSubscribed", []any{a1, a2}, func() []any { r0 = s.local.SetTaskSubscribed(ctx, a1, a2); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.SetTaskSubscribed(ctx, a1, a2)
+}
+
+func (s *AlertStore) TaskSubscribed(ctx context.Context, a1 string) (r0 bool, r1 error) {
+	if s.r.Remote(ctx, "Alerts", "TaskSubscribed", []any{a1}, func() []any { r0, r1 = s.local.TaskSubscribed(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.TaskSubscribed(ctx, a1)
 }
 
 type AttachmentStore struct {
