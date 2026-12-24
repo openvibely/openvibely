@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"github.com/openvibely/openvibely/internal/applog"
 	"net/http"
 	"strconv"
 	"time"
@@ -119,20 +118,17 @@ var actReschedule = defineAction("schedule.move", func(h *Handler, ctx context.C
 	}
 	// Older clients do not identify the selected occurrence.
 	if len(ids) == 1 && len(a.Occurrences) == 0 {
-		schedule, task, err := h.requireScheduleInRequestProject(ctx, scheduleID, projectID)
+		_, task, err := h.requireScheduleInRequestProject(ctx, scheduleID, projectID)
 		if err != nil {
 			return struct{}{}, err
 		}
-		runAtLocal := schedule.RunAt.In(loc)
-		wall := time.Date(newDate.Year(), newDate.Month(), newDate.Day(), hour, runAtLocal.Minute(), runAtLocal.Second(), 0, time.UTC)
-		newScheduleTime := models.ResolveScheduleWallTime(wall, loc).UTC()
-		if err := updateScheduleAfterMove(schedule, func(time.Time) time.Time { return newScheduleTime }, time.Now()); err != nil {
-			return struct{}{}, err
-		}
-		if err := h.scheduleRepo.UpdateForTask(ctx, schedule, task.ID); err != nil {
-			applog.Infof("[handler] RescheduleTask error updating schedule: %v", err)
-			return struct{}{}, err
-		}
+		err = h.scheduleRepo.UpdateBatchForProject(ctx, task.ProjectID, []string{scheduleID}, func(schedule *models.Schedule) error {
+			runAtLocal := schedule.RunAt.In(loc)
+			wall := time.Date(newDate.Year(), newDate.Month(), newDate.Day(), hour, runAtLocal.Minute(), runAtLocal.Second(), 0, time.UTC)
+			newScheduleTime := models.ResolveScheduleWallTime(wall, loc).UTC()
+			return updateScheduleAfterMove(schedule, func(time.Time) time.Time { return newScheduleTime }, time.Now())
+		})
+		return struct{}{}, err
 	} else {
 		if projectID == "" && len(ids) > 1 {
 			return struct{}{}, statusErr(http.StatusBadRequest, "project_id is required for grouped rescheduling")

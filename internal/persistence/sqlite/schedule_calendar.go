@@ -380,6 +380,87 @@ func suppressedScheduleOccurrence(ctx context.Context, exec sqlExecutor, schedul
 	return false, time.Time{}, nil
 }
 
+// MoveOccurrences replaces the move map. Compare by original slot so a second
+// drag, a return to the regular slot, and overlapping runs use the visible source.
+func moveScheduleSkips(ctx context.Context, exec sqlExecutor, project string, before, after models.Schedule) error {
+	moves := make(map[int64]int64)
+	for original, dest := range after.OccurrenceMoves {
+		source, ok := before.OccurrenceMoves[original]
+		if !ok {
+			source = original
+		}
+		if source != dest {
+			moves[source] = dest
+		}
+	}
+	for original, source := range before.OccurrenceMoves {
+		if _, ok := after.OccurrenceMoves[original]; !ok {
+			moves[source] = original
+		}
+	}
+	// One-time and legacy calendar drags update the next run directly.
+	if len(moves) == 0 && before.NextRun != nil && after.NextRun != nil && !before.NextRun.Equal(*after.NextRun) {
+		moves[before.NextRun.Unix()] = after.NextRun.Unix()
+	}
+
+	// Remove all source skips before inserting destinations, since a group
+	// can move into a selected neighbour's slot. Blackouts stay in place.
+	var pending []models.ScheduleSkip
+	for source, dest := range moves {
+		rows, err := exec.QueryContext(ctx, `DELETE FROM schedule_skips
+            WHERE project_id=? AND schedule_id=? AND restored=0 AND start_at<=? AND end_at>?
+            RETURNING start_at,end_at`, project, before.ID, source, source)
+		if err != nil {
+			return err
+		}
+		windows, err := readScheduleSkipWindows(rows, before.ID)
+		if err != nil {
+			return err
+		}
+		if len(windows) == 0 {
+			continue
+		}
+		// A subdaily card can cover a whole hour. Keep any other runs in
+		// that window skipped, but only suppress the moved run at its target.
+		for _, window := range windows {
+			for _, part := range []models.ScheduleSkip{
+				{ScheduleID: before.ID, StartAt: window.StartAt, EndAt: source},
+				{ScheduleID: before.ID, StartAt: source + 1, EndAt: window.EndAt},
+			} {
+				if part.StartAt >= part.EndAt {
+					continue
+				}
+				next := before.ComputeNextRun(time.Unix(part.StartAt, -1))
+				if next != nil && next.Unix() < part.EndAt {
+					if _, err := changeScheduleSkip(ctx, exec, project, part, true); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		pending = append(pending, models.ScheduleSkip{ScheduleID: before.ID, StartAt: dest, EndAt: dest + 1})
+	}
+	for _, skip := range pending {
+		if _, err := changeScheduleSkip(ctx, exec, project, skip, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func readScheduleSkipWindows(rows *sql.Rows, id string) ([]models.ScheduleSkip, error) {
+	defer rows.Close()
+	var skips []models.ScheduleSkip
+	for rows.Next() {
+		skip := models.ScheduleSkip{ScheduleID: id}
+		if err := rows.Scan(&skip.StartAt, &skip.EndAt); err != nil {
+			return nil, err
+		}
+		skips = append(skips, skip)
+	}
+	return skips, rows.Err()
+}
+
 // Move only pending schedule-specific skips. Project blackouts and their
 // restore overrides describe absolute windows. Run before updating the row
 // in the same write transaction so dispatch cannot see a half-applied edit.
@@ -406,17 +487,7 @@ func rezoneScheduleSkips(ctx context.Context, exec sqlExecutor, id, zone string)
 	if err != nil {
 		return err
 	}
-	var skips []models.ScheduleSkip
-	for rows.Next() {
-		skip := models.ScheduleSkip{ScheduleID: id}
-		if err := rows.Scan(&skip.StartAt, &skip.EndAt); err != nil {
-			rows.Close()
-			return err
-		}
-		skips = append(skips, skip)
-	}
-	err = rows.Err()
-	rows.Close()
+	skips, err := readScheduleSkipWindows(rows, id)
 	if err != nil {
 		return err
 	}
