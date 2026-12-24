@@ -175,7 +175,7 @@ func testScheduleCalendarHeader(t *testing.T, paused, mobile, mixed bool) {
   function check(value,message) { if(!value) throw new Error(message); }
   function tick() { return new Promise(function(resolve){setTimeout(resolve,30);}); }
   var requests=[];
-  window.fetch=async function(url,opts) { if(url.includes('/schedule/calendar-action')) { var request=JSON.parse(opts.body);requests.push(request);var inverse=request.skips?{action:request.action==='skip'?'restore':'skip',skips:request.skips}:{action:'resume',schedule_ids:['s0','s1']};return new Response(JSON.stringify({undo:inverse}),{status:200,headers:{'Content-Type':'application/json'}}); } if(url.includes('/reschedule')) { requests.push({action:'drag',ids:opts.body.get('schedule_ids')});return new Response('',{status:200}); } return nativeFetch(url,opts); };
+  window.fetch=async function(url,opts) { if(url.includes('/schedule/calendar-action')) { var request=JSON.parse(opts.body);requests.push(request);var inverse=request.skips?{action:request.action==='skip'?'restore':'skip',skips:request.skips}:{action:'resume',schedule_ids:['s0','s1']};return new Response(JSON.stringify({undo:inverse}),{status:200,headers:{'Content-Type':'application/json'}}); } if(url.includes('/reschedule')) { requests.push({action:'drag',ids:opts.body.get('schedule_ids'),occurrences:JSON.parse(opts.body.get('occurrences'))});return new Response('',{status:200}); } return nativeFetch(url,opts); };
   var nativeAjax=htmx.ajax;
   htmx.ajax=function(){return Promise.resolve();};
   window.addEventListener('error',function(event){report('fail',event.message);});
@@ -458,6 +458,7 @@ func testScheduleCalendarHeader(t *testing.T, paused, mobile, mixed bool) {
    check(a.classList.contains('dragging')&&b.classList.contains('dragging'),'box-selected group must move together');
    a.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,cancelable:true,pointerType:'mouse',pointerId:9,clientX:tr.left+10,clientY:tr.top+10}));await tick();
    check(requests[2].action==='drag'&&requests[2].ids==='s0,s1','group drag must send both IDs');
+   check(requests[2].occurrences.s0[0]===Number(a.dataset.occurrenceFirst)&&requests[2].occurrences.s1[0]===Number(b.dataset.occurrenceFirst),'group drag must identify each occurrence');
    selectScheduleContextCard(a);
    root.querySelector('#schedule-context-menu [data-calendar-action="restore"]').click();await tick();
    check(requests[3].action==='restore' && requests[3].skips.length===1 && requests[3].skips[0].schedule_id==='s0','unskip targets only selected skipped runs');

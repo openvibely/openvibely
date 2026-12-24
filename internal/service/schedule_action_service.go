@@ -203,6 +203,7 @@ func (s *ScheduleActionService) ModifyAbsolute(ctx context.Context, req ModifyAb
 		schedule.ClearContextOnStart = *req.ClearContextOnStart
 	}
 	if timingChanged {
+		schedule.OccurrenceMoves = nil
 		schedule.NextRun = &req.RunAt
 		if schedule.RepeatType != models.RepeatOnce && !req.RunAt.After(now) {
 			schedule.NextRun = schedule.ComputeNextRun(now)
@@ -363,6 +364,7 @@ func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, re
 	}
 	result := &ScheduleActionResult{Task: task, Schedule: schedule}
 
+	original := *schedule
 	changes := make([]string, 0, 6)
 	timeChanged := false
 	var hour, minute int
@@ -479,6 +481,9 @@ func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, re
 		return nil
 	}
 	if timeChanged {
+		if !original.RunAt.Equal(schedule.RunAt) || original.Timezone != schedule.Timezone || original.RepeatType != schedule.RepeatType || original.RepeatInterval != schedule.RepeatInterval {
+			schedule.OccurrenceMoves = nil
+		}
 		if schedule.RepeatType == models.RepeatOnce {
 			if err := validateOneTimeRunAt(schedule.RunAt, time.Now()); err != nil {
 				return result, err

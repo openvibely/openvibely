@@ -52,25 +52,106 @@ func (s Schedule) Location() *time.Location {
 }
 
 type Schedule struct {
-	Timezone            string     `json:"timezone,omitempty"`
-	ID                  string     `json:"id"`
-	TaskID              string     `json:"task_id"`
-	RunAt               time.Time  `json:"run_at"`
-	RepeatType          RepeatType `json:"repeat_type"`
-	RepeatInterval      int        `json:"repeat_interval"`
-	Enabled             bool       `json:"enabled"`
-	ClearContextOnStart bool       `json:"clear_context_on_start"`
-	NextRun             *time.Time `json:"next_run"`
-	LastRun             *time.Time `json:"last_run"`
-	CreatedAt           time.Time  `json:"created_at"`
-	UpdatedAt           time.Time  `json:"updated_at"`
+	// OccurrenceMoves maps original UTC Unix seconds to their replacement instants.
+	OccurrenceMoves     map[int64]int64 `json:"occurrence_moves,omitempty"`
+	Timezone            string          `json:"timezone,omitempty"`
+	ID                  string          `json:"id"`
+	TaskID              string          `json:"task_id"`
+	RunAt               time.Time       `json:"run_at"`
+	RepeatType          RepeatType      `json:"repeat_type"`
+	RepeatInterval      int             `json:"repeat_interval"`
+	Enabled             bool            `json:"enabled"`
+	ClearContextOnStart bool            `json:"clear_context_on_start"`
+	NextRun             *time.Time      `json:"next_run"`
+	LastRun             *time.Time      `json:"last_run"`
+	CreatedAt           time.Time       `json:"created_at"`
+	UpdatedAt           time.Time       `json:"updated_at"`
 }
 
-// ComputeNextRun calculates the next run time based on repeat settings.
-// It advances from RunAt in fixed intervals until it finds a time after 'from'.
-// This preserves exact day-of-week (weekly), day-of-month (monthly), and time-of-day,
-// regardless of when the scheduler actually processes the schedule.
+// ComputeNextRun merges moved occurrences with the unchanged recurrence.
 func (s *Schedule) ComputeNextRun(from time.Time) *time.Time {
+	next := s.nextRegularRun(from)
+	if len(s.OccurrenceMoves) == 0 || next == nil {
+		return next
+	}
+	for next != nil {
+		if _, moved := s.OccurrenceMoves[next.Unix()]; !moved {
+			break
+		}
+		next = s.nextRegularRun(*next)
+	}
+	for _, stamp := range s.OccurrenceMoves {
+		moved := time.Unix(stamp, 0).UTC()
+		if moved.After(from) && (next == nil || moved.Before(*next)) {
+			next = &moved
+		}
+	}
+	return next
+}
+
+// MoveOccurrences applies one calendar drag. Resolve the original identities before
+// changing any of them so adjacent selections can move into each other's slots.
+func (s *Schedule) MoveOccurrences(sources []int64, move func(time.Time) time.Time, now time.Time) error {
+	if len(sources) == 0 || s.RepeatType == RepeatOnce {
+		return fmt.Errorf("expected recurring occurrences")
+	}
+	moves := make(map[int64]int64, len(s.OccurrenceMoves)+len(sources))
+	originals := make(map[int64]int64, len(s.OccurrenceMoves))
+	for original, actual := range s.OccurrenceMoves {
+		moves[original] = actual
+		originals[actual] = original
+	}
+	targets := make(map[int64]int64, len(sources))
+	for _, source := range sources {
+		at := time.Unix(source, 0).UTC()
+		if at.Year() > 9999 {
+			return fmt.Errorf("invalid occurrence date")
+		}
+		if !at.After(now) {
+			return fmt.Errorf("cannot move a past run")
+		}
+		original, ok := originals[source]
+		if !ok {
+			regular := s.nextRegularRun(at.Add(-time.Nanosecond))
+			if _, moved := s.OccurrenceMoves[source]; moved || regular == nil || regular.Unix() != source {
+				return fmt.Errorf("occurrence has changed")
+			}
+			original = source
+		}
+		dest := move(at).Unix()
+		if time.Unix(dest, 0).UTC().Year() > 9999 {
+			return fmt.Errorf("invalid destination date")
+		}
+		if dest <= now.Unix() {
+			return fmt.Errorf("choose a future time")
+		}
+		if _, exists := targets[dest]; exists {
+			return fmt.Errorf("two occurrences cannot run at the same time")
+		}
+		targets[dest] = original
+		delete(originals, source)
+		if dest == original {
+			delete(moves, original)
+		} else {
+			moves[original] = dest
+		}
+	}
+	for dest, original := range targets {
+		_, occupied := originals[dest]
+		_, vacated := moves[dest]
+		regular := s.nextRegularRun(time.Unix(dest, -1))
+		if occupied || (dest != original && !vacated && regular != nil && regular.Unix() == dest) {
+			return fmt.Errorf("another occurrence already runs at that time")
+		}
+	}
+	s.OccurrenceMoves = moves
+	if s.NextRun == nil || s.NextRun.After(now) {
+		s.NextRun = s.ComputeNextRun(now)
+	}
+	return nil
+}
+
+func (s *Schedule) nextRegularRun(from time.Time) *time.Time {
 	if ValidateScheduleRepeatInterval(s.RepeatInterval) != nil {
 		return nil
 	}

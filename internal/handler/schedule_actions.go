@@ -97,6 +97,7 @@ func (h *Handler) toggleScheduleEnabled(ctx context.Context, id, projectID strin
 }
 
 type rescheduleArgs struct {
+	Occurrences            map[string][]int64
 	Timezone               string
 	ScheduleID, ProjectID  string
 	ScheduleIDs            []string
@@ -116,8 +117,8 @@ var actReschedule = defineAction("schedule.move", func(h *Handler, ctx context.C
 	if hour < 0 || hour > 23 || len(ids) == 0 {
 		return struct{}{}, statusErr(http.StatusBadRequest, "invalid schedule move")
 	}
-	// Preserve the established exact-target behavior for ordinary single-card drags.
-	if len(ids) == 1 {
+	// Older clients do not identify the selected occurrence.
+	if len(ids) == 1 && len(a.Occurrences) == 0 {
 		schedule, task, err := h.requireScheduleInRequestProject(ctx, scheduleID, projectID)
 		if err != nil {
 			return struct{}{}, err
@@ -131,7 +132,7 @@ var actReschedule = defineAction("schedule.move", func(h *Handler, ctx context.C
 			return struct{}{}, err
 		}
 	} else {
-		if projectID == "" {
+		if projectID == "" && len(ids) > 1 {
 			return struct{}{}, statusErr(http.StatusBadRequest, "project_id is required for grouped rescheduling")
 		}
 		sourceDate, err := time.Parse("2006-01-02", a.SourceDate)
@@ -153,12 +154,22 @@ var actReschedule = defineAction("schedule.move", func(h *Handler, ctx context.C
 			return models.ResolveScheduleWallTime(wall, loc).UTC()
 		}
 		for _, id := range ids {
-			if _, _, err := h.requireScheduleInRequestProject(ctx, id, projectID); err != nil {
+			_, task, err := h.requireScheduleInRequestProject(ctx, id, projectID)
+			if err != nil {
 				return struct{}{}, err
+			}
+			if projectID == "" {
+				projectID = task.ProjectID
 			}
 		}
 		now := time.Now()
 		if err := h.scheduleRepo.UpdateBatchForProject(ctx, projectID, ids, func(schedule *models.Schedule) error {
+			if len(a.Occurrences) > 0 && schedule.RepeatType != models.RepeatOnce {
+				if err := schedule.MoveOccurrences(a.Occurrences[schedule.ID], move, now); err != nil {
+					return statusErr(http.StatusBadRequest, err.Error())
+				}
+				return nil
+			}
 			updateScheduleAfterMove(schedule, move, now)
 			return nil
 		}); err != nil {
