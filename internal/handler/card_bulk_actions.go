@@ -17,14 +17,19 @@ import (
 // This scope is internal to action registration; clients cannot use it as a project.
 const instanceActionProject = "__instance_action__"
 
+func (h *Handler) actionOrganizationStore() persistence.OrganizationStore {
+	if h.organizationSvc != nil {
+		return h.organizationSvc.Store
+	}
+	if h.remoteExecutor != nil {
+		return h.remoteExecutor.Stores.Organizations
+	}
+	return nil
+}
+
 func (h *Handler) requireActionAdmin(ctx context.Context) error {
 	ctx = h.projectRuntimePrincipalContext(ctx)
-	var store persistence.OrganizationStore
-	if h.organizationSvc != nil {
-		store = h.organizationSvc.Store
-	} else if h.remoteExecutor != nil {
-		store = h.remoteExecutor.Stores.Organizations
-	}
+	store := h.actionOrganizationStore()
 	if store == nil {
 		if h.projectAccessSvc == nil && h.remoteExecutor == nil {
 			return nil
