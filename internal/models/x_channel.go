@@ -15,6 +15,7 @@ type XAuthorizedUser struct {
 
 // XTaskContext preserves the tweet reply destination for channel-origin work.
 type XTaskContext struct {
+	ConnectionID   string    `json:"connection_id,omitempty"`
 	TaskID         string    `json:"task_id"`
 	ProjectID      string    `json:"project_id"`
 	AccountID      string    `json:"account_id"`
