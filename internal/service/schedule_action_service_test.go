@@ -26,6 +26,8 @@ func TestScheduleActionServiceCreateRejectsMalformedInputsWithoutPersistence(t *
 		name string
 		req  ScheduleTaskRequest
 	}{
+		{name: "past date", req: ScheduleTaskRequest{TaskID: task.ID, Time: "09:00", Date: "yesterday", Timezone: "America/New_York"}},
+		{name: "invalid date", req: ScheduleTaskRequest{TaskID: task.ID, Time: "09:00", Date: "2026-02-30"}},
 		{name: "trailing time text", req: ScheduleTaskRequest{TaskID: task.ID, Time: "09:30junk", Repeat: "daily"}},
 		{name: "time with seconds", req: ScheduleTaskRequest{TaskID: task.ID, Time: "09:30:45", Repeat: "daily"}},
 		{name: "unsupported repeat", req: ScheduleTaskRequest{TaskID: task.ID, Time: "09:30", Repeat: "yearly"}},
@@ -896,4 +898,46 @@ func TestScheduleActionServiceModifyAbsoluteOneTimeValidation(t *testing.T) {
 			require.Equal(t, models.StatusPending, storedTask.Status)
 		})
 	}
+}
+
+func TestScheduleActionFirstRun(t *testing.T) {
+	loc, err := time.LoadLocation("America/New_York")
+	require.NoError(t, err)
+	now := time.Date(2026, 12, 21, 20, 0, 0, 0, time.UTC).In(loc) // Monday 3 PM
+	for _, tc := range []struct {
+		name, date, weekday string
+		repeat              models.RepeatType
+		hour, interval      int
+		want                string
+	}{
+		{"past time only", "", "", models.RepeatOnce, 9, 1, "2026-12-22 09:00"},
+		{"later today", "", "", models.RepeatOnce, 17, 1, "2026-12-21 17:00"},
+		{"at current minute", "", "", models.RepeatOnce, 15, 1, "2026-12-22 15:00"},
+		{"daily", "", "", models.RepeatDaily, 9, 1, "2026-12-22 09:00"},
+		{"same weekday", "", "mon", models.RepeatWeekly, 9, 1, "2026-12-28 09:00"},
+		{"later weekday", "", "fri", models.RepeatWeekly, 9, 1, "2026-12-25 09:00"},
+		{"interval on boundary", "", "", models.RepeatHours, 9, 6, "2026-12-21 21:00"},
+		{"relative date", "tomorrow", "", models.RepeatOnce, 17, 1, "2026-12-22 17:00"},
+		{"explicit date", "2027-01-02", "", models.RepeatOnce, 9, 1, "2027-01-02 09:00"},
+		{"past today", "today", "", models.RepeatOnce, 9, 1, ""},
+		{"explicit past recurring", "2026-12-20", "", models.RepeatDaily, 9, 1, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := ScheduleTaskRequest{Timezone: loc.String(), Date: tc.date}
+			if tc.weekday != "" {
+				req.Days = []string{tc.weekday}
+			}
+			got, err := scheduleActionRunAt(now, tc.hour, 0, tc.repeat, tc.interval, req)
+			if tc.want == "" {
+				require.ErrorContains(t, err, "Run at must be in the future")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got.In(loc).Format("2006-01-02 15:04"))
+		})
+	}
+	spring := time.Date(2027, 3, 13, 18, 0, 0, 0, loc)
+	got, err := scheduleActionRunAt(spring, 2, 30, models.RepeatOnce, 1, ScheduleTaskRequest{Timezone: loc.String()})
+	require.NoError(t, err)
+	require.Equal(t, "2027-03-14 03:30", got.In(loc).Format("2006-01-02 15:04"))
 }

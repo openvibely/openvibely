@@ -3298,7 +3298,8 @@ func (h *Handler) TaskThreadSend(c echo.Context) error {
 		}
 	}
 	out, err := actThreadSend(h, ctx, threadSendArgs{
-		TaskRef: TaskRef{TaskID: taskID}, Message: c.FormValue("message"), AgentID: c.FormValue("agent_id"),
+		ScheduleTimezone: c.FormValue("schedule_timezone"),
+		TaskRef:          TaskRef{TaskID: taskID}, Message: c.FormValue("message"), AgentID: c.FormValue("agent_id"),
 		Checklist: checklistSelection(c), SessionID: c.FormValue("attachment_session_id"), Effort: parseEffortForm(c),
 		ManagedModelSelection: c.FormValue("model_selection_managed") == "1", Previous: previousTaskModel(c),
 		PreserveDefault: c.FormValue("preserve_default") == "1",
@@ -3361,6 +3362,7 @@ func (h *Handler) selectThreadActionAgent(ctx context.Context, projectID, agentI
 }
 
 type threadSendArgs struct {
+	ScheduleTimezone string
 	TaskRef
 	Checklist             checklistSendFiles `remote:"raw"`
 	Message               string             `remote:"raw"`
@@ -3563,6 +3565,7 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 	}
 
 	admission, err := h.admitTaskFollowup(ctx, taskFollowupAdmissionRequest{
+		ScheduleTimezone:    a.ScheduleTimezone,
 		Task:                task,
 		Agent:               agent,
 		Message:             message,
@@ -3641,6 +3644,7 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 	// HTTP handler and into the background goroutine, eliminating the per-execution O(N) block
 	// that caused visible UI hangs on tasks with many prior executions.
 	if err := h.startDirectTaskFollowup(task, streamingResponseParams{
+		ScheduleTimezone:  a.ScheduleTimezone,
 		updateWorkDone:    updateWorkDone,
 		PrincipalID:       principalIDFromContext(ctx),
 		ExecID:            exec.ID,
