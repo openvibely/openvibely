@@ -2678,6 +2678,12 @@ selectPane('left').openChanges();'left changes'`)
 			b.waitFor("left file tree", `treeFiles()`, "left.go")
 			b.evaluate(`selectPane('right');'right conversation'`)
 			b.waitFor("conversation restores task list", `String(!treeFiles() && document.getElementById('task-list-panel').getAttribute('aria-label')==='Tasks')`, "true")
+			require.Equal(t, "true", b.evaluate(`(()=>{
+				const left = taskWorkspaceFor(document.querySelector('[data-task-pane][data-task-id=left]'));
+				const wheel = new WheelEvent('wheel', {deltaY:120, bubbles:true, cancelable:true});
+				return String(left.changesView.dispatchEvent(wheel));
+			})()`), "scrolling the diff should retain native wheel behavior")
+			b.waitFor("scrolling the unfocused diff restores its tree", `treeFiles()`, "left.go")
 			b.evaluate(`selectPane('right').openChanges();'right changes'`)
 			b.waitFor("right file tree", `treeFiles()`, "right.go")
 			b.evaluate(`selectPane('left');'return to left'`)
