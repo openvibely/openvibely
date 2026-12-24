@@ -31,13 +31,13 @@ func TestChannelPermissionDispatch(t *testing.T) {
 	ctx, env, _, _, _, _, _, p, r, _, _, _, _ := setupChannelMessageRouterTest(t)
 	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, Role: "owner"})
 	store := env.ChannelConnections
-	m := channel.NewManager(2, store)
+	m := channel.NewManager(3, store)
 	defer m.Shutdown(ctx)
 	r.ConfigureConnections(store, m, store.Authorize)
 	r.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
-	started := make(chan channel.Generation, 2)
+	started := make(chan channel.Generation, 3)
 	writes := make(chan channel.Action, 20)
-	for _, provider := range []string{"x", "github"} {
+	for _, provider := range []string{"x", "github", "slack"} {
 		m.Register(provider, func(_ context.Context, c channel.Connection) (channel.Runtime, error) {
 			fixture := &channelFixture{c, started, writes}
 			if c.Provider == "github" {
@@ -50,14 +50,17 @@ func TestChannelPermissionDispatch(t *testing.T) {
 		require.NoError(t, store.Assign(ctx, p.ID, c.ID, true, false, 0))
 	}
 	require.NoError(t, r.ReloadConnections(ctx))
-	for range 2 {
+	for range 3 {
 		select {
 		case <-started:
 		case <-time.After(5 * time.Second):
 			t.Fatal("fixture missing")
 		}
 	}
-	require.NoError(t, env.ChannelTargets.ReplaceProjectTargets(ctx, p.ID, []models.ChannelTarget{{ID: "target", ConnectionID: "x", Platform: "x", TargetKind: "account", TargetID: "me", Name: "news", Home: true}}))
+	require.NoError(t, env.ChannelTargets.ReplaceProjectTargets(ctx, p.ID, []models.ChannelTarget{
+		{ID: "target", ConnectionID: "x", Platform: "x", TargetKind: "account", TargetID: "me", Name: "news", Home: true},
+		{ID: "dm", ConnectionID: "slack", Platform: "slack", TargetKind: "channel", TargetID: "D123", Name: "private", Home: true},
+	}))
 	set := func(provider string, modes map[string]string) {
 		t.Helper()
 		change := channel.Changes{Provider: provider}
@@ -85,6 +88,28 @@ func TestChannelPermissionDispatch(t *testing.T) {
 	send := func(target string) SendMessageResult {
 		return r.Send(ctx, p.ID, SendMessageRequest{Target: target, Message: "exact"})
 	}
+	t.Run("Slack DM conversation IDs", func(t *testing.T) {
+		set("slack", map[string]string{"actions.send": "allow", "outbound.channel": "all", "outbound.user": "all", "actions.dm": "off"})
+		for _, target := range []string{"slack:D456", "slack:#private", "slack"} {
+			require.False(t, send(target).OK, target)
+		}
+		require.Empty(t, writes)
+		require.True(t, send("slack:C123").OK)
+		require.Equal(t, "C123", (<-writes).Target)
+		set("slack", map[string]string{"actions.dm": "ask"})
+		require.Equal(t, channel.ErrReview.Error(), send("slack:#private").Error)
+		require.Empty(t, writes)
+		_, err := r.ReviewChannelAction(ctx, p.ID, pending(), "approved")
+		require.NoError(t, err)
+		require.Len(t, writes, 1)
+		require.Equal(t, "D123", (<-writes).Target)
+		set("slack", map[string]string{"actions.dm": "allow", "outbound.user": "list"})
+		require.False(t, send("slack:D456").OK)
+		require.Empty(t, writes)
+		set("slack", map[string]string{"outbound.user": "all", "outbound.channel": "list"})
+		require.True(t, send("slack:D456").OK)
+		require.Equal(t, "D456", (<-writes).Target)
+	})
 	draft := func() SendMessageResult {
 		return r.SendDirectTarget(ctx, p.ID, ChannelTarget{ConnectionID: "x", Platform: "x", TargetKind: "account", TargetID: "me"}, SendMessageRequest{Message: "draft"})
 	}

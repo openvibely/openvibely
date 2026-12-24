@@ -236,6 +236,14 @@ func (d Document) Evaluate(a Action, verify func(string, Member) bool) error {
 	if !Supports(o.Provider, a.Operation, a.Kind) || a.Target == "" {
 		return ErrUnavailable
 	}
+	// Slack D IDs address existing DMs. Keep the conversation ID for delivery,
+	// but apply user permissions even when a saved target says "channel".
+	policyKind := func(kind, target string) string {
+		if o.Provider == "slack" && strings.HasPrefix(target, "D") {
+			return "user"
+		}
+		return kind
+	}
 	fields := Fields(o.Provider)
 	ask := false
 	gate := func(key, target string) bool {
@@ -270,6 +278,7 @@ func (d Document) Evaluate(a Action, verify func(string, Member) bool) error {
 		if a.Operation == "ingest" {
 			kind, target = a.Kind, a.Target
 		}
+		kind = policyKind(policyKind(kind, o.Conversation), target)
 		if o.Sender == "" || !gate("inbound."+kind, target) || o.Provider != "webhook" && !gate("inbound.sender", o.Sender) {
 			return ErrUnavailable
 		}
@@ -289,7 +298,8 @@ func (d Document) Evaluate(a Action, verify func(string, Member) bool) error {
 		if a.Operation == "forward_feedback" && !gate("actions.read", "") {
 			return ErrUnavailable
 		}
-		if !gate("actions."+a.Operation, "") || !gate("outbound."+a.Kind, destination) || a.Kind == "user" && !gate("actions.dm", "") {
+		kind := policyKind(a.Kind, destination)
+		if !gate("actions."+a.Operation, "") || !gate("outbound."+kind, destination) || kind == "user" && !gate("actions.dm", "") {
 			return ErrUnavailable
 		}
 	}
