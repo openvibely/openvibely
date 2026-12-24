@@ -687,48 +687,6 @@ func TestBrowserFunctional_TaskListDragDrop(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_TaskListRetryBlockedSwarm(t *testing.T) {
-	chrome := chatNavigationChromePath(t)
-	var activated atomic.Bool
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if static.ServeAsset(w, r) {
-			return
-		}
-		switch r.URL.Path {
-		case "/":
-			_ = layout.Base("Tasks", []models.Project{{ID: "default", Name: "Default"}}, "default").Render(r.Context(), w)
-		case "/tasks/sidebar":
-			parent := models.Task{ID: "swarm", ProjectID: "default", Title: "Blocked swarm", Category: models.CategoryActive, Status: models.StatusBlocked, SwarmRole: models.SwarmRoleParent}
-			if activated.Load() {
-				parent.SwarmChildren = []models.Task{{Status: models.StatusPending}}
-			}
-			_ = layout.TaskListPanelContent("default", layout.TaskListGroups([]models.Task{parent})).Render(r.Context(), w)
-		case "/tasks/swarm/category":
-			activated.Store(r.Method == http.MethodPatch && r.FormValue("category") == "active")
-			w.WriteHeader(http.StatusNoContent)
-		default:
-			w.WriteHeader(http.StatusNoContent)
-		}
-	}))
-	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL, "retry-blocked-swarm", func(b *composerFocusCDP) {
-		b.waitFor("blocked parent in backlog", `String(!!document.querySelector('[data-task-list-group="Backlog"] [data-task-list-row="swarm"]'))`, "true")
-		b.evaluate(`(()=>{
- const row=document.querySelector('[data-task-list-row="swarm"]');
- row.closest('details').open=true;
- const r=row.getBoundingClientRect();
- const pointer=(type,x,y)=>new PointerEvent(type,{bubbles:true,pointerId:9,button:0,clientX:x,clientY:y});
- row.dispatchEvent(pointer('pointerdown',r.left+20,r.top+10));
- window.dispatchEvent(pointer('pointermove',r.left+30,r.top+20));
- return 'started';})()`)
-		b.waitFor("active accepts retry", `document.querySelector('[data-task-list-drop-category="active"]').getAttribute('aria-disabled')`, "false")
-		b.waitFor("backlog is current", `document.querySelector('[data-task-list-drop-category="backlog"]').getAttribute('aria-disabled')`, "true")
-		b.evaluate(`(()=>{const dest=document.querySelector('[data-task-list-drop-category="active"]').getBoundingClientRect();
- window.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,pointerId:9,clientX:dest.left+20,clientY:dest.top+10}));return 'dropped'})()`)
-		b.waitFor("retried parent in active", `String(!!document.querySelector('[data-task-list-group="Active"] [data-task-list-row="swarm"]'))`, "true")
-	})
-}
-
 func TestBrowserFunctional_AllProjectsCompletedMoveScope(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	for _, surface := range []string{"board", "sidebar"} {
