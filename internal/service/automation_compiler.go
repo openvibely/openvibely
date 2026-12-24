@@ -366,31 +366,26 @@ func (c *AutomationCompiler) Save(ctx context.Context, request AutomationSaveReq
 				node.Config["repeat_type"] = string(stored.RepeatType)
 				node.Config["repeat_interval"] = stored.RepeatInterval
 			}
-			if base.StartEdited && scheduleWrite.RepeatType != models.RepeatOnce && schedule.RunAt.After(c.now()) {
-				schedule.RepeatType, schedule.RepeatInterval = scheduleWrite.RepeatType, scheduleWrite.RepeatInterval
-				updated := schedule.WithExplicitStart(*stored, c.now())
-				scheduleWrite.NextRun, scheduleWrite.OccurrenceMoves = updated.NextRun, updated.OccurrenceMoves
-			} else if frequencyUnchanged && zoneUnchanged && runAtText == base.RunAt {
+			schedule.RepeatType, schedule.RepeatInterval = scheduleWrite.RepeatType, scheduleWrite.RepeatInterval
+			layout := automationRunAtLayout(runAtText)
+			if !base.StartEdited && frequencyUnchanged && zoneUnchanged && runAtText == base.RunAt {
 				scheduleWrite.PreserveTiming = true
 				scheduleWrite.RunAt = stored.RunAt
 				node.Config["run_at"] = stored.WallAnchor().Format("2006-01-02T15:04")
 			} else {
-				layout := automationRunAtLayout(runAtText)
-				scheduleWrite.PreserveTiming = schedule.Timezone == stored.Timezone && stored.WallAnchor().Format(layout) == schedule.WallAnchor().Format(layout) &&
-					stored.RepeatType == scheduleWrite.RepeatType && stored.RepeatInterval == scheduleWrite.RepeatInterval
-				zoneEdit := schedule.Timezone != stored.Timezone && stored.RepeatType != models.RepeatOnce && scheduleWrite.RepeatType != models.RepeatOnce
-				if opened && (schedule.Timezone == stored.Timezone || zoneEdit) && !scheduleWrite.PreserveTiming && stored.NextRun != nil {
-					// Recover the exact occurrence for an unchanged start or next minute.
-					nextMinute := stored.NextRun.In(stored.Location()).Format("2006-01-02T15:04")
-					if runAtText == base.RunAt || (runAtText == base.NextRun && runAtText == nextMinute) {
-						var updated models.Schedule
-						if zoneEdit {
-							updated = stored.WithTimezoneAndCadence(schedule.Timezone, scheduleWrite.RepeatType, scheduleWrite.RepeatInterval, c.now())
-						} else {
-							updated = stored.WithCadence(scheduleWrite.RepeatType, scheduleWrite.RepeatInterval, c.now())
-						}
-						scheduleWrite.RunAt, scheduleWrite.LocalTime = updated.RunAt, updated.LocalTime
-						scheduleWrite.NextRun, scheduleWrite.OccurrenceMoves = updated.NextRun, updated.OccurrenceMoves
+				scheduleWrite.PreserveTiming = !base.StartEdited && schedule.Timezone == stored.Timezone && stored.WallAnchor().Format(layout) == schedule.WallAnchor().Format(layout) &&
+					stored.RepeatType == schedule.RepeatType && stored.RepeatInterval == schedule.RepeatInterval
+				if !scheduleWrite.PreserveTiming {
+					unchanged := opened && (runAtText == base.RunAt || (stored.NextRun != nil && runAtText == base.NextRun && runAtText == stored.NextRun.In(stored.Location()).Format("2006-01-02T15:04")))
+					startEdited := base.StartEdited || !unchanged
+					now := c.now()
+					if startEdited && !schedule.RunAt.After(now) {
+						return nil, fmt.Errorf("choose a future start date and time for %q", node.Key)
+					}
+					updated := schedule.ResolveTimingEdit(*stored, startEdited, now)
+					scheduleWrite.RunAt, scheduleWrite.LocalTime = updated.RunAt, updated.LocalTime
+					scheduleWrite.NextRun, scheduleWrite.OccurrenceMoves = updated.NextRun, updated.OccurrenceMoves
+					if !startEdited {
 						node.Config["run_at"] = updated.WallAnchor().Format("2006-01-02T15:04")
 					}
 				}
