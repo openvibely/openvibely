@@ -1360,6 +1360,23 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 					padding-left: 16px;
 					padding-right: 12px;
 				}
+				/* WebKit paints selection across empty scrollport margins and form padding.
+				   Reset inherited highlights on children, leaving custom theme colors in charge. */
+				html :is([data-chat-transcript], [data-thread-refresh-preview], .chat-input-shadow-gutter, .chat-input-container, .ov-mini)::selection {
+					background-color: transparent;
+				}
+				:where([data-chat-transcript], [data-thread-refresh-preview], .chat-input-shadow-gutter, .chat-input-container, .ov-mini) > *::selection {
+					background-color: Highlight;
+					color: HighlightText;
+				}
+				.chat-input-container, .ov-mini {
+					-webkit-user-select: none;
+					user-select: none;
+				}
+				:is(.chat-input-container, .ov-mini) :is(ov-editor, [data-pending-input-content]) {
+					-webkit-user-select: text;
+					user-select: text;
+				}
 				.ov-task-quote {
                     border-left:2px solid var(--ov-primary,var(--ov-primary-action-color));
                     padding-left:9px; margin:0 0 8px; opacity:.85; display:-webkit-box;

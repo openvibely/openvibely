@@ -150,6 +150,11 @@
         document.addEventListener('task-pane-history', event => {
             const entry = selected(), root = event.detail.root;
             if (!hostElement?.contains(root) || !viewNames.has(event.detail.tab)) return;
+            // Pinned tabs persist the return destination separately from the URL.
+            const origin = host.origin(root.dataset.taskId);
+            if (origin?.get('from') === 'swarm-diff' && !root.querySelector('[data-swarm-diff-return]')) {
+                origin.delete('from');
+            }
             if (rememberSidebarView(root, event.detail.tab)) return;
             if (!entry.tasks?.some(ref => ref.task_id === root.dataset.taskId)) return;
             event.preventDefault();
