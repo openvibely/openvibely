@@ -1036,6 +1036,7 @@ func TestScheduleActionModifyAfterOccurrenceMove(t *testing.T) {
 		edit            ModifyScheduleRequest
 		next, following time.Time
 	}{
+		{"weekly and timezone", models.RepeatDaily, 1, ModifyScheduleRequest{Repeat: "weekly", Timezone: "America/Los_Angeles"}, eleven.Add(8 * time.Hour), nine.AddDate(0, 0, 7).Add(8 * time.Hour)},
 		{"six hours timezone", models.RepeatHours, 6, ModifyScheduleRequest{Timezone: "America/Los_Angeles"}, eleven.Add(8 * time.Hour), nine.Add(14 * time.Hour)},
 		{"timezone", models.RepeatDaily, 1, ModifyScheduleRequest{Timezone: "America/Los_Angeles"}, eleven.Add(8 * time.Hour), nine.AddDate(0, 0, 1).Add(8 * time.Hour)},
 		{"weekly", models.RepeatDaily, 1, ModifyScheduleRequest{Repeat: "weekly"}, eleven, nine.AddDate(0, 0, 7)},

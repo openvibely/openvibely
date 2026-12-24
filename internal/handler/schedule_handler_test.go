@@ -2440,11 +2440,18 @@ func TestScheduleCadenceAfterOccurrenceMove(t *testing.T) {
 }
 
 func TestScheduleTimezoneAfterOccurrenceMove(t *testing.T) {
-	t.Run("daily", func(t *testing.T) { testScheduleTimezoneAfterMove(t, models.RepeatDaily, 1, 24*time.Hour) })
-	t.Run("six hours", func(t *testing.T) { testScheduleTimezoneAfterMove(t, models.RepeatHours, 6, 6*time.Hour) })
+	t.Run("daily to weekly", func(t *testing.T) {
+		testScheduleTimezoneAfterMove(t, models.RepeatDaily, models.RepeatWeekly, 1, 7*24*time.Hour)
+	})
+	t.Run("daily", func(t *testing.T) {
+		testScheduleTimezoneAfterMove(t, models.RepeatDaily, models.RepeatDaily, 1, 24*time.Hour)
+	})
+	t.Run("six hours", func(t *testing.T) {
+		testScheduleTimezoneAfterMove(t, models.RepeatHours, models.RepeatHours, 6, 6*time.Hour)
+	})
 }
 
-func testScheduleTimezoneAfterMove(t *testing.T, repeat models.RepeatType, interval int, step time.Duration) {
+func testScheduleTimezoneAfterMove(t *testing.T, repeat, newRepeat models.RepeatType, interval int, step time.Duration) {
 	ctx := context.Background()
 	nine := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)
 	eleven := nine.Add(2 * time.Hour)
@@ -2458,12 +2465,13 @@ func testScheduleTimezoneAfterMove(t *testing.T, repeat models.RepeatType, inter
 		return s.MoveOccurrences([]int64{nine.Unix()}, func(time.Time) time.Time { return eleven }, time.Now())
 	}))
 	endpoint := "/schedules/" + id + "?project_id=" + projectID + "&from=task-panel"
-	form := url.Values{"original_run_at": {"2040-01-02T11:00"}, "run_at": {"2040-01-02T11:00"}, "repeat_type": {string(repeat)}, "repeat_interval": {fmt.Sprint(interval)}, "timezone": {"America/Los_Angeles"}, "original_timezone": {"UTC"}, "original_repeat_type": {string(repeat)}, "original_repeat_interval": {fmt.Sprint(interval)}}
+	form := url.Values{"original_run_at": {"2040-01-02T11:00"}, "run_at": {"2040-01-02T11:00"}, "repeat_type": {string(newRepeat)}, "repeat_interval": {fmt.Sprint(interval)}, "timezone": {"America/Los_Angeles"}, "original_timezone": {"UTC"}, "original_repeat_type": {string(repeat)}, "original_repeat_interval": {fmt.Sprint(interval)}}
 	rec := tc.HTTP().Put(endpoint).WithForm(form).Execute()
 	require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
 	saved, err := repo.GetByID(ctx, id)
 	require.NoError(t, err)
 	require.Equal(t, "America/Los_Angeles", saved.Timezone)
+	require.Equal(t, newRepeat, saved.RepeatType)
 	localNine := nine.Add(8 * time.Hour)
 	localEleven := eleven.Add(8 * time.Hour)
 	require.Equal(t, localNine, saved.RunAt)

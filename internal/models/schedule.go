@@ -82,6 +82,16 @@ type Schedule struct {
 	UpdatedAt           time.Time       `json:"updated_at"`
 }
 
+// WithTimezoneAndCadence translates the rule and its moves together before
+// choosing the original slot for the new frequency in the destination zone.
+func (s Schedule) WithTimezoneAndCadence(zone string, repeat RepeatType, interval int, now time.Time) Schedule {
+	s = s.WithRecurringTimezone(zone, now)
+	if s.NextRun != nil && (repeat != s.RepeatType || interval != s.RepeatInterval) {
+		return s.WithCadence(repeat, interval, now)
+	}
+	return s
+}
+
 // WithRecurringTimezone changes the local start without making a moved run
 // the anchor of the series. Callers supply a validated recurring schedule.
 func (s Schedule) WithRecurringTimezone(zone string, now time.Time) Schedule {

@@ -2149,11 +2149,18 @@ func TestScheduleCadenceAfterOccurrenceMove(t *testing.T) {
 }
 
 func TestScheduleTimezoneAfterOccurrenceMove(t *testing.T) {
-	t.Run("daily", func(t *testing.T) { testScheduleTimezoneAfterMove(t, models.RepeatDaily, 1, 24*time.Hour) })
-	t.Run("six hours", func(t *testing.T) { testScheduleTimezoneAfterMove(t, models.RepeatHours, 6, 6*time.Hour) })
+	t.Run("daily to weekly", func(t *testing.T) {
+		testScheduleTimezoneAfterMove(t, models.RepeatDaily, models.RepeatWeekly, 1, 7*24*time.Hour)
+	})
+	t.Run("daily", func(t *testing.T) {
+		testScheduleTimezoneAfterMove(t, models.RepeatDaily, models.RepeatDaily, 1, 24*time.Hour)
+	})
+	t.Run("six hours", func(t *testing.T) {
+		testScheduleTimezoneAfterMove(t, models.RepeatHours, models.RepeatHours, 6, 6*time.Hour)
+	})
 }
 
-func testScheduleTimezoneAfterMove(t *testing.T, repeat models.RepeatType, interval int, step time.Duration) {
+func testScheduleTimezoneAfterMove(t *testing.T, repeat, newRepeat models.RepeatType, interval int, step time.Duration) {
 	ctx := context.Background()
 	nine := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)
 	eleven := nine.Add(2 * time.Hour)
@@ -2174,6 +2181,7 @@ func testScheduleTimezoneAfterMove(t *testing.T, repeat models.RepeatType, inter
 	require.NoError(t, err)
 	request.Candidate = opened.Candidate
 	config = automationDraftNodeByKey(t, request.Candidate, "schedule").Config
+	config["repeat_type"] = string(newRepeat)
 	config["timezone"] = "America/Los_Angeles"
 	config["run_at"] = "2040-01-02T11:00"
 	_, err = h.compiler.Save(ctx, request)
@@ -2181,6 +2189,7 @@ func testScheduleTimezoneAfterMove(t *testing.T, repeat models.RepeatType, inter
 	saved, err := repo.GetByID(ctx, id)
 	require.NoError(t, err)
 	require.Equal(t, "America/Los_Angeles", saved.Timezone)
+	require.Equal(t, newRepeat, saved.RepeatType)
 	localNine := nine.Add(8 * time.Hour)
 	localEleven := eleven.Add(8 * time.Hour)
 	require.Equal(t, localNine, saved.RunAt)
