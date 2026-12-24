@@ -1193,6 +1193,10 @@ func (h *Handler) executeSendToTaskTool(ctx context.Context, params streamingRes
 			return "", fmt.Errorf("task goal is unavailable; continuation was not queued")
 		}
 	}
+	ctx, err = h.channelMessageRouter.ForWork(params.TaskID, params.ExecID).FollowupContext(ctx, params.ChannelReply)
+	if err != nil {
+		return "", err
+	}
 	queued, err := h.enqueueTaskThreadInput(ctx, taskID, req.Message, origin, originAgent, params.ChannelReply)
 	if err != nil {
 		return "", err
