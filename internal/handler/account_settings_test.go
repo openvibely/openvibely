@@ -68,7 +68,9 @@ func TestAccountProfile(t *testing.T) {
 }
 
 func TestAccountPassword(t *testing.T) {
-	_, e := organizationTestApp(t, true)
+	tc, e := organizationTestApp(t, true)
+	watch := tc.handler.organizationSvc.Watch(models.BootstrapUserID)
+	defer watch.Close()
 	login := func(password string) *http.Cookie {
 		return orgCookie(t, orgRequest(e, "POST", "/login", url.Values{"username": {"alice"}, "password": {password}}, nil))
 	}
@@ -76,8 +78,13 @@ func TestAccountPassword(t *testing.T) {
 	form := url.Values{"action": {"password"}, "user_id": {models.BootstrapUserID}, "current": {"wrong"}, "password": {"another-password"}, "confirm": {"another-password"}}
 	change := func() int { return orgRequest(e, "POST", "/settings/account", form, cookie).Code }
 	require.Equal(t, 400, change())
+	require.Empty(t, watch.Drain())
 	form.Set("current", "alice-password-long")
 	require.Equal(t, 204, change())
+	changes := watch.Drain()
+	require.Len(t, changes, 1)
+	require.Equal(t, models.BootstrapUserID, changes[0].UserID)
+	require.True(t, changes[0].CloseConnections)
 	require.Equal(t, 200, orgRequest(e, "GET", "/auth/me", nil, cookie).Code)
 	require.Equal(t, 401, orgRequest(e, "GET", "/auth/me", nil, other).Code)
 	login("another-password")
