@@ -3,12 +3,18 @@ package taskmention
 import "testing"
 
 func TestMentionPrompt(t *testing.T) {
+	const person = "[alice+work@example.org](ov://user/u1)"
+	if got := Readable(person); got != "@alice+work@example.org" {
+		t.Fatal(got)
+	}
 	const ref = "[Tab expansion](ov://task/task_123)"
 	const marker = "[Task: Tab expansion, task_id=task_123]"
 	for _, test := range []struct {
 		in, want string
 		bad      bool
 	}{
+		{person + " " + ref, "@alice+work@example.org " + marker, false},
+		{"@alice npm install @types/node", "@alice npm install @types/node", false},
 		{"`Review " + ref, "`Review " + marker, false},
 		{"🙂 " + ref + " / " + ref, "🙂 " + marker + " / " + marker, false},
 		{"a@b.org @Tab [x](/tasks/1)", "a@b.org @Tab [x](/tasks/1)", false},

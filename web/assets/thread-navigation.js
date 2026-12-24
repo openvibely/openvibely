@@ -445,7 +445,7 @@
                     get byteLength() { return caughtUp() ? live.offset : seedOffset; }});
             } else {
                 // Keep the rendered buttons and any enclosing quote markup in the cached shell.
-                if (kind === 'text' && node.querySelector('[data-task-mention]')) return;
+                if (kind === 'text' && node.querySelector('[data-task-mention],[data-user-mention]')) return;
                 const source = {kind, text: kind === 'output' ? node.getAttribute('data-raw-content') : node.textContent};
                 if (kind === 'output' && node.hasAttribute('data-initial-byte-length')) {
                     const offset = Number(node.getAttribute('data-initial-byte-length'));
