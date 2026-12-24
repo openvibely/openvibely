@@ -376,9 +376,6 @@ func (s *OrganizationService) Accept(ctx context.Context, token, username, passw
 	joined.PasswordHash = user.PasswordHash
 	return joined, nil
 }
-func (s *OrganizationService) Watch(userID string) *AccessWatch {
-	return s.changes.watch(userID)
-}
 
 func (s *OrganizationService) WatchMembership(userID, orgID string) *AccessWatch {
 	return s.changes.watchOrg(userID, orgID)
