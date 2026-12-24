@@ -133,8 +133,13 @@ func sweepRegisteredRoutes(t *testing.T, role string) {
 			form := url.Values{"project_id": {project.ID}, "task_id": {task.ID}, "name": {"changed"}, "title": {"changed"}, "content": {"changed"}, "message": {"changed"}}
 			reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			defer cancel()
-			req := httptest.NewRequest(route.Method, "http://example.com"+path, strings.NewReader(form.Encode())).WithContext(reqCtx)
-			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			body, contentType := form.Encode(), "application/x-www-form-urlencoded"
+			if route.Path == "/alerts/read-bulk" {
+				body, contentType = `{"ids":["`+alert.ID+`"]}`, "application/json"
+				scoped = true
+			}
+			req := httptest.NewRequest(route.Method, "http://example.com"+path, strings.NewReader(body)).WithContext(reqCtx)
+			req.Header.Set("Content-Type", contentType)
 			req.Header.Set("Origin", "http://example.com")
 			req.AddCookie(cookie)
 			rec := httptest.NewRecorder()
@@ -144,6 +149,15 @@ func sweepRegisteredRoutes(t *testing.T, role string) {
 				for _, header := range rec.Header().Values("HX-Trigger") {
 					require.NotContains(t, header, marker)
 				}
+			}
+			// Read receipts belong to the viewer. The owner must still see an unread alert below.
+			if role == "viewer" && route.Method == http.MethodPost && (route.Path == "/alerts/:id/read" || route.Path == "/alerts/read-all" || route.Path == "/alerts/read-bulk") {
+				require.Equal(t, http.StatusOK, rec.Code)
+				viewer := models.WithPrincipal(ctx, sweeper.Principal)
+				stored, err := tc.alertRepo.GetByIDForProject(viewer, project.ID, alert.ID)
+				require.NoError(t, err)
+				require.True(t, stored.IsRead)
+				return
 			}
 			if scoped || role != "" && rec.Code < 300 && !orgLevelRoutes[route.Path] {
 				require.GreaterOrEqual(t, rec.Code, 400, "non-member reached a private resource handler")
@@ -180,7 +194,8 @@ func sweepRegisteredRoutes(t *testing.T, role string) {
 	require.NoError(t, err)
 	require.Equal(t, "private", storedPolicy.Visibility)
 	require.Equal(t, models.BootstrapUserID, storedPolicy.OwnerUserID)
-	alerts, err := tc.alertRepo.ListByProject(ctx, project.ID, 10)
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	alerts, err := tc.alertRepo.ListByProject(owner, project.ID, 10)
 	require.NoError(t, err)
 	require.Len(t, alerts, 1)
 	require.False(t, alerts[0].IsRead)
