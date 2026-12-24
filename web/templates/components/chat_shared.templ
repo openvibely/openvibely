@@ -282,7 +282,7 @@ templ ChatAssistantBubble(content string, tail *models.DisplayTail) {
 
 templ chatBubble(role, content string, author []string, tail []*models.DisplayTail) {
 	<div class={ chatBubbleClass(role), "rounded-xl p-4" }>
-		<div class={ "text-xs font-semibold opacity-50 mb-2", templ.KV("chat-message-author", hasChatAuthor(ctx, role, author)) }>
+		<div class={ "text-xs font-semibold mb-2", chatAuthorClass(ctx, role, author) }>
 			{ chatAuthorLabel(ctx, role, author) }
 		</div>
 		<div class="chat-bubble-inner">
@@ -357,7 +357,7 @@ templ ChatBubbleRunning(role, partialOutput string) {
 // ChatBubbleWithAttachments renders a message with inline attachment display.
 templ ChatBubbleWithAttachments(role, content string, attachments []models.ChatAttachment, projectID string, author ...string) {
 	<div class={ chatBubbleClass(role), "rounded-xl p-4" }>
-		<div class={ "text-xs font-semibold opacity-50 mb-2 flex items-center gap-2", templ.KV("chat-message-author", hasChatAuthor(ctx, role, author)) }>
+		<div class={ "text-xs font-semibold mb-2 flex items-center gap-2", chatAuthorClass(ctx, role, author) }>
 			{ chatAuthorLabel(ctx, role, author) }
 			if len(attachments) > 0 {
 				<span class="badge badge-sm badge-neutral">
@@ -2151,6 +2151,11 @@ func pickerDefaultDetail(agents []models.LLMConfig, defaultID string) string {
 
 func hasChatAuthor(ctx context.Context, role string, author []string) bool {
  return role == "User" && templateui.MessageAuthorsEnabled(ctx) && len(author) > 0 && strings.TrimSpace(author[0]) != ""
+}
+
+func chatAuthorClass(ctx context.Context, role string, author []string) string {
+ if hasChatAuthor(ctx, role, author) { return "chat-message-author" }
+ return "opacity-50"
 }
 
 func chatAuthorLabel(ctx context.Context, role string, author []string) string {
