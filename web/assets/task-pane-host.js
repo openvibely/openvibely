@@ -212,7 +212,7 @@
             }
             function hasConversation(root) {
                 const view = root.querySelector('[data-task-thread-view]');
-                return !!(root.querySelector('[data-task-pane-complete]') && view?.querySelector('[data-chat-transcript]') && view.querySelector('textarea[name="message"]'));
+                return !!(root.querySelector('[data-task-pane-complete]') && view?.querySelector('[data-chat-transcript]') && view.querySelector('[name="message"]'));
             }
             function mount(pane, html) {
                 window.htmx.swap(pane.element, html, {swapStyle: 'innerHTML', settleDelay: 0});
