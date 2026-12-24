@@ -777,7 +777,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 
 									// Show toast notifications for task completion events (current project only).
 									// Skip chat tasks — chat responses appear inline in the chat UI.
-									if (eventType === 'task_status_changed' && projectSelector && data.category !== 'chat') {
+									if (eventType === 'task_status_changed' && data.show_task_toast && projectSelector && data.category !== 'chat') {
 										const currentProjectID = projectSelector.value;
 										if (window.openVibelyProjectInScope(data.project_id, currentProjectID)) {
 											const terminalStatuses = ['completed', 'failed', 'cancelled'];

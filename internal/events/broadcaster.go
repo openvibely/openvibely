@@ -88,6 +88,7 @@ type TaskEvent struct {
 	Merge          *MergeNotification `json:"merge,omitempty"`
 	GitPickerID    string             `json:"picker_id,omitempty" remote:"raw"`
 
+	ShowTaskToast       bool          `json:"show_task_toast,omitempty"` // Set per recipient by the originating server.
 	MentionRecipient    string        `json:"-"` // Local only. Peers use their authenticated socket identity.
 	RemoteUserID        string        `json:"-"` // local owner of the remote socket that delivered the event
 	AlertSource         string        `json:"alert_source,omitempty"`
