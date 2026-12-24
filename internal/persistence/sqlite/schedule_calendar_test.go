@@ -1014,3 +1014,47 @@ func TestScheduleTimezoneSkipOverridesOnlyConflictingRestore(t *testing.T) {
 		})
 	}
 }
+
+func TestScheduleGroupedDragUndoKeepsRestoredRun(t *testing.T) {
+	ctx := t.Context()
+	db := testutil.NewTestDB(t)
+	repo := NewScheduleRepo(db)
+	task := createTestTask(t, NewTaskRepo(db, nil))
+	nine := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)
+	now := nine.Add(-2 * time.Hour)
+	s := models.Schedule{TaskID: task.ID, Timezone: "UTC", RunAt: nine, RepeatType: models.RepeatMinutes, RepeatInterval: 60, Enabled: true}
+	require.NoError(t, repo.Create(ctx, &s))
+	ten := nine.Add(time.Hour)
+	blackout := models.ScheduleSkip{StartAt: nine.Unix(), EndAt: ten.Add(time.Hour).Unix()}
+	action := func(name string, window models.ScheduleSkip) {
+		t.Helper()
+		_, err := repo.ApplyCalendarAction(ctx, task.ProjectID, models.ScheduleCalendarAction{Action: name, Skips: []models.ScheduleSkip{window}}, now)
+		require.NoError(t, err)
+	}
+	action("skip", blackout)
+	action("restore", models.ScheduleSkip{ScheduleID: s.ID, StartAt: nine.Unix(), EndAt: ten.Unix()})
+	action("skip", models.ScheduleSkip{ScheduleID: s.ID, StartAt: ten.Unix(), EndAt: ten.Add(time.Hour).Unix()})
+	check := func(first time.Time) {
+		t.Helper()
+		activeSkipped, _, err := repo.SuppressedOccurrence(ctx, s.ID, first)
+		require.NoError(t, err)
+		require.False(t, activeSkipped, first.String())
+		skipped, _, err := repo.SuppressedOccurrence(ctx, s.ID, first.Add(time.Hour))
+		require.NoError(t, err)
+		require.True(t, skipped)
+		state, err := repo.CalendarState(ctx, task.ProjectID)
+		require.NoError(t, err)
+		require.Contains(t, state.Skips, blackout)
+	}
+	drag := func(first time.Time, delta time.Duration) {
+		t.Helper()
+		require.NoError(t, repo.UpdateBatchForProject(ctx, task.ProjectID, []string{s.ID}, func(row *models.Schedule) error {
+			return row.MoveOccurrences([]int64{first.Unix(), first.Add(time.Hour).Unix()}, func(at time.Time) time.Time { return at.Add(delta) }, now)
+		}))
+		check(first.Add(delta))
+	}
+	check(nine)
+	// The skipped 10 AM run takes the restored 9 AM slot until Undo.
+	drag(nine, -time.Hour)
+	drag(nine.Add(-time.Hour), time.Hour)
+}

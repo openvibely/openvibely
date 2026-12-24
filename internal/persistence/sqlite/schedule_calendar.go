@@ -428,15 +428,26 @@ func moveScheduleSkips(ctx context.Context, exec sqlExecutor, project string, be
 		if err != nil {
 			return err
 		}
-		if !skipped {
+		dest, moved := moves[slot]
+		if !moved {
 			continue
 		}
-		if dest, moved := moves[slot]; moved {
-			pending = append(pending, models.ScheduleSkip{ScheduleID: before.ID, StartAt: dest, EndAt: dest + 1})
+		// Collect explicit restores before any incoming skip can erase them.
+		// Project-wide blackouts stay at their original times.
+		restored, err := clearScheduleCoverage(ctx, exec, project, before, slot, slot+1, true)
+		if err != nil {
+			return err
+		}
+		if skipped || restored {
+			pending = append(pending, models.ScheduleSkip{ScheduleID: before.ID, StartAt: dest, EndAt: dest + 1, Restored: restored})
 		}
 	}
 	for _, skip := range pending {
-		if err := insertMovedSkip(ctx, exec, project, before, skip); err != nil {
+		if skip.Restored {
+			if _, err := changeScheduleSkip(ctx, exec, project, skip, true); err != nil {
+				return err
+			}
+		} else if err := insertMovedSkip(ctx, exec, project, before, skip); err != nil {
 			return err
 		}
 	}
