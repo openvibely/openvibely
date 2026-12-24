@@ -285,6 +285,9 @@ func (d Document) Evaluate(a Action, verify func(string, Member) bool) error {
 	}
 	if a.Operation != "ingest" {
 		destination := a.Target
+		if a.discordThreadReply() {
+			destination = o.AdmissionTarget
+		}
 		if o.Provider == "telegram" && a.Thread != "" && a.Operation == "send" {
 			destination += ":" + a.Thread
 		}
