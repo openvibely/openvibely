@@ -168,6 +168,7 @@
         static formAssociated = true;
         #internals = this.attachInternals();
         #cursor = [0, 0];
+        #backward = false;
         static {
             // WebKit can clear the selection before blur reaches the editor.
             document.addEventListener('selectionchange', () => {
@@ -176,13 +177,18 @@
             });
         }
         #saveSelection() {
-            this.#cursor = selection(this) || this.#cursor;
+            const cursor = selection(this);
+            if (!cursor) return;
+            this.#cursor = cursor;
+            const sel = getSelection();
+            const range = sel.getRangeAt(0);
+            this.#backward = !sel.isCollapsed && sel.focusNode === range.startContainer && sel.focusOffset === range.startOffset;
         }
         constructor() {
             super();
             bindEditor(this);
             this.addEventListener('blur', this.#saveSelection);
-            this.addEventListener('focus', () => this.setSelectionRange(...this.#cursor));
+            this.addEventListener('focus', () => this.setSelectionRange(...this.#cursor, this.#backward));
         }
         connectedCallback() {
             this.setAttribute('role', 'textbox');
@@ -222,10 +228,12 @@
         getSelection() { return (document.activeElement === this && selection(this)) || this.#cursor; }
         get selectionStart() { return this.getSelection()[0]; }
         get selectionEnd() { return this.getSelection()[1]; }
-        setSelectionRange(start, end) {
+        setSelectionRange(start, end, backward = false) {
             this.#cursor = [start, end];
+            this.#backward = backward;
             if (document.activeElement !== this) return;
-            getSelection().setBaseAndExtent(...boundary(this, start), ...boundary(this, end));
+            // Keep offsets ordered for editing, but restore the original anchor and focus.
+            getSelection().setBaseAndExtent(...boundary(this, backward ? end : start), ...boundary(this, backward ? start : end));
         }
         setRangeText(text, start, end) {
             const value = this.value;
