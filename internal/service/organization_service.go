@@ -43,16 +43,23 @@ func NewOrganizationService(store persistence.OrganizationStore, secret string) 
 	dummy, _ := bcrypt.GenerateFromPassword([]byte("invalid-account-comparison"), bcrypt.DefaultCost)
 	return &OrganizationService{Store: store, secret: secret, dummyHash: dummy, attempts: map[string]orgLoginWindow{}}
 }
+
+// Bootstrap initializes a local installation, including its one-time grant.
 func (s *OrganizationService) Bootstrap(ctx context.Context, username, password string, authEnabled bool) error {
+	if err := s.BootstrapAccounts(ctx, username, password, authEnabled); err != nil {
+		return err
+	}
+	return s.Store.InitializeServerAdmin(ctx, !authEnabled)
+}
+
+// BootstrapAccounts sets up sign-in without granting platform privileges.
+func (s *OrganizationService) BootstrapAccounts(ctx context.Context, username, password string, authEnabled bool) error {
 	if authEnabled && username != "" {
 		user, err := s.Store.UserByID(ctx, models.BootstrapUserID)
 		if err != nil {
 			return err
 		}
-		if user == nil {
-			return persistence.ErrNotFound
-		}
-		if user.PasswordHash == "" {
+		if user != nil && !user.Disabled && user.Role != "" && user.PasswordHash == "" {
 			hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 			if err != nil {
 				return err

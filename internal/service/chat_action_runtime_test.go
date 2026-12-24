@@ -2628,9 +2628,53 @@ func (f fakeProjectCloneProvider) CloneProjectRepo(ctx context.Context, projectI
 	return "/tmp/openvibely-test/" + projectID, "https://github.com/acme/widgets", nil
 }
 
+func projectWorkerAdmin(t *testing.T, store persistence.OrganizationStore) context.Context {
+	t.Helper()
+	require.NoError(t, store.InitializeServerAdmin(t.Context(), true))
+	return models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, IsServerAdmin: true})
+}
+
+func projectRuntimeWorkers(store persistence.OrganizationStore, limit int) *WorkerService {
+	workers := NewWorkerService(nil, limit, nil)
+	workers.SetRunAuthorization(nil, store, nil, false)
+	return workers
+}
+
+func TestCreateProjectWorkerLimitRequiresServerAdmin(t *testing.T) {
+	env := teststores.New(t)
+	ctx := t.Context()
+	// The organization owner has no stored server grant, despite the stale flag.
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner", IsServerAdmin: true})
+	clones := 0
+	opts := CreateGitHubProjectRuntimeOptions{WorkerSvc: projectRuntimeWorkers(env.Organizations, 1), ProjectSvc: NewProjectService(env.Projects), GitHubSvc: fakeProjectCloneProvider{cloneFn: func(ctx context.Context, id, url string) (string, string, error) {
+		clones++
+		return "/repos/" + id, url, nil
+	}}}
+	before, err := env.Projects.List(ctx)
+	require.NoError(t, err)
+	for _, caller := range []context.Context{ctx, owner} {
+		out, err := ExecuteCreateGitHubProjectRuntime(caller, json.RawMessage(`{"name":"Limited","repo_url":"https://github.com/acme/widgets","max_workers":2}`), opts)
+		require.NoError(t, err)
+		var resp createGitHubProjectRuntimeResponse
+		require.NoError(t, json.Unmarshal([]byte(out), &resp))
+		require.False(t, resp.OK)
+		require.Contains(t, resp.Error, "Server admin")
+	}
+	after, err := env.Projects.List(ctx)
+	require.NoError(t, err)
+	require.Len(t, after, len(before))
+	require.Zero(t, clones)
+	out, err := ExecuteCreateGitHubProjectRuntime(owner, json.RawMessage(`{"name":"Ordinary","repo_url":"https://github.com/acme/widgets"}`), opts)
+	require.NoError(t, err)
+	var resp createGitHubProjectRuntimeResponse
+	require.NoError(t, json.Unmarshal([]byte(out), &resp))
+	require.True(t, resp.OK, resp.Error)
+	require.Equal(t, 1, clones)
+}
+
 func TestExecuteCreateGitHubProjectRuntimeCreatesGitHubBackedProject(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := projectWorkerAdmin(t, env.Organizations)
 	projectRepo := env.Projects
 	projectSvc := NewProjectService(projectRepo)
 	modelRepo := env.LLMConfigs
@@ -2639,6 +2683,7 @@ func TestExecuteCreateGitHubProjectRuntimeCreatesGitHubBackedProject(t *testing.
 
 	var cloneProjectID, cloneRepoURL string
 	out, err := ExecuteCreateGitHubProjectRuntime(ctx, json.RawMessage(fmt.Sprintf(`{"name":" Runtime GitHub Project ","description":"from chat","repo_url":"https://github.com/acme/widgets","default_agent_config_id":%q,"max_workers":3}`, model.ID)), CreateGitHubProjectRuntimeOptions{
+		WorkerSvc:  projectRuntimeWorkers(env.Organizations, 0),
 		ProjectSvc: projectSvc,
 		GitHubSvc: fakeProjectCloneProvider{cloneFn: func(ctx context.Context, projectID, repoURL string) (string, string, error) {
 			cloneProjectID = projectID
@@ -2674,11 +2719,12 @@ func TestExecuteCreateGitHubProjectRuntimeCreatesGitHubBackedProject(t *testing.
 
 func TestExecuteCreateGitHubProjectRuntimeRejectsUnsupportedWorkerLimitsBeforeSideEffects(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := projectWorkerAdmin(t, env.Organizations)
 	projectRepo := env.Projects
 	projectSvc := NewProjectService(projectRepo)
 	cloneCalls := 0
 	opts := CreateGitHubProjectRuntimeOptions{
+		WorkerSvc:  projectRuntimeWorkers(env.Organizations, 0),
 		ProjectSvc: projectSvc,
 		GitHubSvc: fakeProjectCloneProvider{cloneFn: func(ctx context.Context, projectID, repoURL string) (string, string, error) {
 			cloneCalls++
@@ -2716,12 +2762,13 @@ func TestExecuteCreateGitHubProjectRuntimeRejectsUnsupportedWorkerLimitsBeforeSi
 
 func TestExecuteCreateGitHubProjectRuntimeAllowsWorkerLimitAboveTen(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := projectWorkerAdmin(t, env.Organizations)
 	projectRepo := env.Projects
 	projectSvc := NewProjectService(projectRepo)
 	cloneCalls := 0
 
 	out, err := ExecuteCreateGitHubProjectRuntime(ctx, json.RawMessage(`{"name":"High Limit Project","repo_url":"https://github.com/acme/high-limit","max_workers":100}`), CreateGitHubProjectRuntimeOptions{
+		WorkerSvc:  projectRuntimeWorkers(env.Organizations, 0),
 		ProjectSvc: projectSvc,
 		GitHubSvc: fakeProjectCloneProvider{cloneFn: func(ctx context.Context, projectID, repoURL string) (string, string, error) {
 			cloneCalls++
@@ -2743,10 +2790,10 @@ func TestExecuteCreateGitHubProjectRuntimeAllowsWorkerLimitAboveTen(t *testing.T
 
 func TestExecuteCreateGitHubProjectRuntimeHonorsFiniteGlobalWorkerLimit(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := projectWorkerAdmin(t, env.Organizations)
 	projectRepo := env.Projects
 	projectSvc := NewProjectService(projectRepo)
-	workerSvc := NewWorkerService(nil, 25, projectRepo)
+	workerSvc := projectRuntimeWorkers(env.Organizations, 25)
 	cloneCalls := 0
 	opts := CreateGitHubProjectRuntimeOptions{
 		ProjectSvc: projectSvc,
@@ -2933,7 +2980,7 @@ func TestSlackTelegramDiscordRuntimesCreateGitHubProject(t *testing.T) {
 
 func TestExecuteUpdateProjectSettingsRuntimeUpdatesAndClearsDefaults(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := projectWorkerAdmin(t, env.Organizations)
 	projectRepo := env.Projects
 	projectSvc := NewProjectService(projectRepo)
 	llmConfigRepo := env.LLMConfigs
@@ -2948,6 +2995,7 @@ func TestExecuteUpdateProjectSettingsRuntimeUpdatesAndClearsDefaults(t *testing.
 
 	dispatchCalls := 0
 	out, err := ExecuteUpdateProjectSettingsRuntime(ctx, UpdateProjectSettingsRuntimeOptions{
+		WorkerSvc:          projectRuntimeWorkers(env.Organizations, 0),
 		ProjectID:          project.ID,
 		Input:              json.RawMessage(`{"project_id":"` + project.ID + `","project_name":"Runtime Settings Project","new_name":"Renamed Runtime Project","description":"updated","default_model":"runtime model b","max_workers":2}`),
 		ProjectSvc:         projectSvc,
@@ -2977,6 +3025,7 @@ func TestExecuteUpdateProjectSettingsRuntimeUpdatesAndClearsDefaults(t *testing.
 	require.Equal(t, "updated", updated.Description)
 
 	out, err = ExecuteUpdateProjectSettingsRuntime(ctx, UpdateProjectSettingsRuntimeOptions{
+		WorkerSvc:          projectRuntimeWorkers(env.Organizations, 0),
 		ProjectID:          project.ID,
 		Input:              json.RawMessage(`{"clear_default_model":true,"max_workers":0}`),
 		ProjectSvc:         projectSvc,
@@ -3057,7 +3106,7 @@ func TestApplyProjectWorkerLimitUpdateClassifiesDispatchFromEffectiveLimits(t *t
 
 func TestExecuteUpdateProjectSettingsRuntimeRejectsInvalidInputsWithoutPartialUpdate(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := projectWorkerAdmin(t, env.Organizations)
 	projectRepo := env.Projects
 	projectSvc := NewProjectService(projectRepo)
 	llmConfigRepo := env.LLMConfigs
@@ -3072,6 +3121,7 @@ func TestExecuteUpdateProjectSettingsRuntimeRejectsInvalidInputsWithoutPartialUp
 
 	run := func(input string) updateProjectSettingsRuntimeResponse {
 		out, err := ExecuteUpdateProjectSettingsRuntime(ctx, UpdateProjectSettingsRuntimeOptions{
+			WorkerSvc:     projectRuntimeWorkers(env.Organizations, 0),
 			ProjectID:     project.ID,
 			Input:         json.RawMessage(input),
 			ProjectSvc:    projectSvc,
@@ -3105,12 +3155,38 @@ func TestExecuteUpdateProjectSettingsRuntimeRejectsInvalidInputsWithoutPartialUp
 	}
 }
 
+func TestChannelProjectWorkerLimitDeniedBeforeValidation(t *testing.T) {
+	env := teststores.New(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, IsServerAdmin: true})
+	project := &models.Project{Name: "Original"}
+	require.NoError(t, env.Projects.Create(ctx, project))
+	update := buildChannelProjectActionHandlers(channelProjectActionHandlerOptions{
+		ProjectID: project.ID, ProjectRepo: env.Projects, ProjectSvc: NewProjectService(env.Projects), WorkerSvc: projectRuntimeWorkers(env.Organizations, 5),
+	})["update_project_settings"]
+	for _, input := range []string{`{"max_workers":100,"new_name":"Rejected"}`, `{"max_workers":2}`, `{"max_workers":0}`, `{"clear_max_workers":true}`} {
+		out, err := update(ctx, json.RawMessage(input))
+		require.NoError(t, err)
+		var resp updateProjectSettingsRuntimeResponse
+		require.NoError(t, json.Unmarshal([]byte(out), &resp))
+		require.False(t, resp.OK)
+		require.Equal(t, "Server admin access is required to set max_workers", resp.Error)
+	}
+	out, err := update(ctx, json.RawMessage(`{"description":"Allowed"}`))
+	require.NoError(t, err)
+	require.Contains(t, out, `"ok":true`)
+	saved, err := env.Projects.GetByID(ctx, project.ID)
+	require.NoError(t, err)
+	require.Equal(t, "Original", saved.Name)
+	require.Equal(t, "Allowed", saved.Description)
+	require.Nil(t, saved.MaxWorkers)
+}
+
 func TestExecuteUpdateProjectSettingsRuntimeRejectsWorkerLimitAboveFiniteGlobal(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := projectWorkerAdmin(t, env.Organizations)
 	projectRepo := env.Projects
 	projectSvc := NewProjectService(projectRepo)
-	workerSvc := NewWorkerService(nil, 10, projectRepo)
+	workerSvc := projectRuntimeWorkers(env.Organizations, 10)
 	currentLimit := 5
 	project := &models.Project{Name: "Finite Update Project", MaxWorkers: &currentLimit}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -3170,7 +3246,7 @@ func TestExecuteUpdateProjectSettingsRuntimeRejectsAmbiguousModelName(t *testing
 
 func TestBuildChannelProjectActionHandlersUpdateProjectSettings(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := projectWorkerAdmin(t, env.Organizations)
 	projectRepo := env.Projects
 	projectSvc := NewProjectService(projectRepo)
 	llmConfigRepo := env.LLMConfigs
@@ -3180,6 +3256,7 @@ func TestBuildChannelProjectActionHandlersUpdateProjectSettings(t *testing.T) {
 	require.NoError(t, llmConfigRepo.Create(ctx, model))
 
 	handlers := buildChannelProjectActionHandlers(channelProjectActionHandlerOptions{
+		WorkerSvc: projectRuntimeWorkers(env.Organizations, 0),
 		ProjectID: project.ID, ProjectRepo: projectRepo, ProjectSvc: projectSvc, LLMConfigRepo: llmConfigRepo,
 	})
 	out, err := handlers["update_project_settings"](ctx, json.RawMessage(`{"default_model_id":"`+model.ID+`","max_workers":1}`))
@@ -3193,10 +3270,10 @@ func TestBuildChannelProjectActionHandlersUpdateProjectSettings(t *testing.T) {
 
 func TestBuildChannelProjectActionHandlersCreateProjectUsesOuterWorkerService(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := projectWorkerAdmin(t, env.Organizations)
 	projectRepo := env.Projects
 	projectSvc := NewProjectService(projectRepo)
-	workerSvc := NewWorkerService(nil, 25, projectRepo)
+	workerSvc := projectRuntimeWorkers(env.Organizations, 25)
 
 	handlers := buildChannelProjectActionHandlers(channelProjectActionHandlerOptions{
 		ProjectRepo: projectRepo,
