@@ -113,7 +113,7 @@ func taskMentionNames(text string) []string {
 	seen := map[string]bool{}
 	var names []string
 	for _, m := range mentionUsername.FindAllStringSubmatch(text, -1) {
-		name := strings.ToLower(strings.TrimRight(m[1], "."))
+		name := strings.ToLower(m[1])
 		if name != "" && !seen[name] {
 			seen[name] = true
 			names = append(names, name)
@@ -123,7 +123,7 @@ func taskMentionNames(text string) []string {
 }
 
 var mentionCode = regexp.MustCompile("(?s)```.*?```|`[^`\\n]*`")
-var mentionUsername = regexp.MustCompile(`(?:^|[\s(\[{,:;!?])@([\pL\pN_][\pL\pN_.-]*)`)
+var mentionUsername = regexp.MustCompile(`(?:^|[\s(\[{,:;!?])@([\pL\pN_.-]+)`)
 
 func notifyTaskMentions(ctx context.Context, db sqlExecutor, taskID, key, text string) error {
 	if taskID == "" {
@@ -135,7 +135,13 @@ func notifyTaskMentions(ctx context.Context, db sqlExecutor, taskID, key, text s
 	}
 	for _, name := range taskMentionNames(text) {
 		var user, project, title string
-		err := db.QueryRowContext(ctx, `SELECT user_id,project_id,title FROM task_notification_access WHERE task_id=? AND username=? COLLATE NOCASE`, taskID, name).Scan(&user, &project, &title)
+		// Resolve the exact account before checking access. An inaccessible @john.
+		// must never redirect the notification to @john.
+		err := db.QueryRowContext(ctx, `SELECT user_id,project_id,title FROM task_notification_access
+			WHERE task_id=? AND user_id=COALESCE(
+				(SELECT id FROM users WHERE username=? COLLATE NOCASE),
+				(SELECT id FROM users WHERE username=? COLLATE NOCASE)
+			)`, taskID, name, strings.TrimRight(name, ".")).Scan(&user, &project, &title)
 		if err == sql.ErrNoRows {
 			continue
 		}

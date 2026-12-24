@@ -238,3 +238,34 @@ func TestQueuedMessageEditMentions(t *testing.T) {
 	require.NoError(t, db.QueryRow(`SELECT count(*) FROM alert_recipients WHERE user_id='revoked'`).Scan(&revoked))
 	require.Zero(t, revoked)
 }
+
+func TestTaskMentionUsernamePunctuation(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	owner := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, Username: "admin"})
+	for _, name := range []string{"-bob", ".alice", "john", "john.", "carol"} {
+		_, err := db.Exec(`INSERT INTO users(id,username) VALUES(?,?); INSERT INTO org_memberships VALUES('default',?,'member'); INSERT INTO project_members VALUES('default',?,'viewer')`, name, name, name, name)
+		require.NoError(t, err)
+	}
+	task := createThreadInputTask(t, owner, db, "default")
+	inputs := NewThreadInputRepo(db)
+	input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, Content: "@-bob @.alice please check with @John. Thanks @carol."}
+	require.NoError(t, inputs.CreateQueued(owner, input))
+	check := func(name string, want int) {
+		t.Helper()
+		ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: name})
+		count, err := NewAlertRepo(db).CountUnread(ctx, "default")
+		require.NoError(t, err)
+		require.Equal(t, want, count, name)
+	}
+	for _, name := range []string{"-bob", ".alice", "john.", "carol"} {
+		check(name, 1)
+	}
+	check("john", 0)
+	_, err := inputs.EditPending(owner, input.ID, "@john please review")
+	require.NoError(t, err)
+	check("john", 1)
+	_, err = db.Exec(`DELETE FROM project_members WHERE user_id='john.'`)
+	require.NoError(t, err)
+	require.NoError(t, inputs.CreateQueued(owner, &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, Content: "@john. please review"}))
+	check("john", 1)
+}
