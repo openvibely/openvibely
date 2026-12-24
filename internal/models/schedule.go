@@ -216,28 +216,21 @@ func (s Schedule) WithCalendarTimezone(zone string, now time.Time) Schedule {
 	return s
 }
 
-// WithCadence anchors the new rule at the earlier of the next regular slot
-// and the original slot of the pending run.
+// WithCadence starts from the original rule, before applying calendar moves.
 // Callers must supply a schedule with a pending run.
 func (s Schedule) WithCadence(repeat RepeatType, interval int, now time.Time) Schedule {
-	next := *s.NextRun
-	anchor := next.UTC()
+	anchor := s.NextRun.UTC()
 	moves := s.OccurrenceMoves
-	if repeat != RepeatOnce {
-		// A combined run can have several original slots. Choose the earliest
-		// even when the run was moved ahead of all of them.
-		found := false
-		for original, actual := range moves {
-			if actual == next.Unix() && (!found || original < anchor.Unix()) {
-				anchor = time.Unix(original, 0).UTC()
-				found = true
-			}
+	// Without moves, the saved next run is already the exact start to keep.
+	if repeat != RepeatOnce && len(moves) > 0 {
+		if regular := s.nextRegularRun(now); regular != nil {
+			anchor = regular.UTC()
 		}
-		// A later run dragged ahead of the next regular slot must not
-		// push the start past that slot. Keep the drag as an exception.
-		if found {
-			if regular := s.nextRegularRun(now); regular != nil && regular.Before(anchor) {
-				anchor = regular.UTC()
+		// A delayed run can still be pending after its original slot has
+		// passed, even if another regular run will execute first.
+		for original, actual := range moves {
+			if actual > now.Unix() && original < anchor.Unix() {
+				anchor = time.Unix(original, 0).UTC()
 			}
 		}
 	}
