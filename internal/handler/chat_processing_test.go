@@ -6388,7 +6388,8 @@ func TestCompleteWithFailure_UpdatesTaskStatus(t *testing.T) {
 		Category: models.CategoryActive, Priority: 2, Prompt: "Test",
 		Status: models.StatusRunning,
 	}
-	if err := h.taskSvc.Create(ctx, task); err != nil {
+	creator := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	if err := h.taskSvc.Create(creator, task); err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
@@ -6426,7 +6427,7 @@ func TestCompleteWithFailure_UpdatesTaskStatus(t *testing.T) {
 	}
 
 	// Verify failure alert was created
-	alerts, err := h.alertSvc.ListByProject(ctx, project.ID, 100)
+	alerts, err := h.alertSvc.ListByProject(creator, project.ID, 100)
 	if err != nil {
 		t.Fatalf("failed to list alerts: %v", err)
 	}
@@ -6518,7 +6519,8 @@ func TestCompleteWithFailure_WorksWithExpiredContext(t *testing.T) {
 		Category: models.CategoryActive, Priority: 2, Prompt: "Test",
 		Status: models.StatusRunning,
 	}
-	if err := h.taskSvc.Create(ctx, task); err != nil {
+	creator := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	if err := h.taskSvc.Create(creator, task); err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
@@ -6557,7 +6559,7 @@ func TestCompleteWithFailure_WorksWithExpiredContext(t *testing.T) {
 	}
 
 	// Verify alert was created even with expired caller context
-	alerts, err := h.alertSvc.ListByProject(ctx, project.ID, 100)
+	alerts, err := h.alertSvc.ListByProject(creator, project.ID, 100)
 	if err != nil {
 		t.Fatalf("failed to list alerts: %v", err)
 	}
