@@ -245,3 +245,98 @@ func TestChannelBackgroundCompletion(t *testing.T) {
 		require.Equal(t, 1, legacy)
 	}
 }
+
+func TestChannelFollowupKeepsCallerOrigin(t *testing.T) {
+	ctx, env, _, _, _, _, _, project, router, _, _, _, _ := setupChannelMessageRouterTest(t)
+	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	store := env.ChannelConnections
+	manager := channel.NewManager(2, store)
+	defer manager.Shutdown(ctx)
+	started := map[string]chan channel.Generation{"slack": make(chan channel.Generation, 1), "discord": make(chan channel.Generation, 1)}
+	writes := make(chan channel.Action, 2)
+	factory := func(_ context.Context, c channel.Connection) (channel.Runtime, error) {
+		return &channelFixture{c, started[c.ID], writes}, nil
+	}
+	router.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
+	router.ConfigureConnections(store, manager, func(context.Context, channel.Action) error { return nil })
+	for _, provider := range []string{"slack", "discord"} {
+		manager.Register(provider, factory)
+		c := channel.Connection{ID: provider, Provider: provider, Account: provider + "bot", Scope: "fixture", OwnerKind: "organization", OwnerID: "default", Enabled: true, CredentialRef: "fixture"}
+		require.NoError(t, store.Save(ctx, c, 0))
+		require.NoError(t, store.Assign(ctx, project.ID, c.ID, true, false, 0))
+	}
+	require.NoError(t, router.ReloadConnections(ctx))
+	agent := &models.LLMConfig{Name: "Followup", Provider: models.ProviderTest, Model: "test"}
+	require.NoError(t, env.LLMConfigs.Create(ctx, agent))
+	task := &models.Task{ProjectID: project.ID, Title: "Followup", Category: models.CategoryBacklog, Status: models.StatusPending, AgentID: &agent.ID, CreatedVia: models.TaskOriginSlack}
+	require.NoError(t, env.Tasks.Create(ctx, task))
+	origin := func(provider string) channel.Origin {
+		o, err := store.Inbound(ctx, provider, provider+"-room", "")
+		require.NoError(t, err)
+		o.Principal, o.Sender, o.TargetKind, o.Parent = models.BootstrapUserID, "sender", "channel", provider+"-parent"
+		return o
+	}
+	original, caller := origin("slack"), origin("discord")
+	for _, o := range []channel.Origin{original, caller} {
+		var g channel.Generation
+		select {
+		case g = <-started[o.ConnectionID]:
+		case <-time.After(5 * time.Second):
+			t.Fatal("startup timed out")
+		}
+		kind, id := "task", task.ID
+		if o.Provider == "discord" {
+			kind, id = "execution", "caller"
+		}
+		ok, err := store.Accept(ctx, channel.Event{Origin: o, Lease: g.Lease, Kind: "message", ID: o.Parent, WorkKind: kind}, func(persistence.Tx) (string, error) { return id, nil })
+		require.NoError(t, err)
+		require.True(t, ok)
+	}
+	var run ChannelTaskRunRequest
+	opts := channelThreadActionHandlerOptions{
+		ProjectID: project.ID, Platform: "discord", Source: "discord",
+		TaskRepo: env.Tasks, ExecRepo: env.Executions, ThreadInputRepo: env.ThreadInputs, LLMConfigRepo: env.LLMConfigs,
+		ChannelMessageRouter: router.ForWork("source", "caller"),
+		ReplyContext:         ChannelReplyContext{Source: "discord", ConnectionID: "discord"},
+		ChannelTaskRunner:    func(_ context.Context, req ChannelTaskRunRequest) { run = req },
+	}
+	request := SendToTaskRequest{TaskID: task.ID, Message: "continue"}
+	require.Contains(t, runChannelSendToTaskAction(ctx, opts, request), "Sent message")
+	got, err := store.Origin(ctx, "execution", run.ExecID)
+	require.NoError(t, err)
+	require.Equal(t, caller, got)
+	require.True(t, router.ForWork(task.ID, run.ExecID).HandleReply(ctx, task, run.ReplyContext, "done", ""))
+	require.Len(t, writes, 1)
+	reply := <-writes
+	require.Equal(t, caller.Conversation, reply.Target)
+	require.Equal(t, caller.Parent, reply.Thread)
+	require.Equal(t, caller.ConnectionID, reply.Origin.ConnectionID)
+	got, err = store.Origin(ctx, "task", task.ID)
+	require.NoError(t, err)
+	require.Equal(t, original, got)
+
+	require.NoError(t, env.Executions.Complete(ctx, run.ExecID, models.ExecFailed, "", "failure", 0, 0))
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, task.ID, models.StatusFailed))
+	retry := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, IsFollowup: true}
+	input := &models.ThreadInput{RetrySourceExecutionID: run.ExecID, ConnectionID: original.ConnectionID, Source: models.TaskOriginWeb}
+	admitted, err := env.Executions.CreateDirectTaskFollowupOrQueue(ctx, retry, input)
+	require.ErrorIs(t, err, persistence.ErrProjectDenied)
+	require.False(t, admitted)
+	input.ConnectionID = ""
+	retry.ID = ""
+	admitted, err = env.Executions.CreateDirectTaskFollowupOrQueue(ctx, retry, input)
+	require.NoError(t, err)
+	require.True(t, admitted)
+	got, err = store.Origin(ctx, "execution", retry.ID)
+	require.NoError(t, err)
+	require.Equal(t, caller, got)
+
+	// If admission finds a busy task the same caller must follow the queued input.
+	require.Contains(t, runChannelSendToTaskAction(ctx, opts, request), "Queued message")
+	pending, err := env.ThreadInputs.ListPendingForTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	got, err = store.Origin(ctx, "input", pending[0].ID)
+	require.NoError(t, err)
+	require.Equal(t, caller, got)
+}

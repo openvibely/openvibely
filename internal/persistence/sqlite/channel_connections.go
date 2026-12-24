@@ -165,9 +165,12 @@ func (s *ChannelStore) Checkpoint(ctx context.Context, id string) (string, strin
 	return cursor, page, err
 }
 func (s *ChannelStore) Origin(ctx context.Context, kind, id string) (channel.Origin, error) {
+	return readChannelOrigin(ctx, s.db, kind, id)
+}
+func readChannelOrigin(ctx context.Context, q sqlExecutor, kind, id string) (channel.Origin, error) {
 	var o channel.Origin
 	var b []byte
-	err := s.db.QueryRowContext(ctx, `SELECT origin FROM channel_origins WHERE kind=? AND resource_id=?`, kind, id).Scan(&b)
+	err := q.QueryRowContext(ctx, `SELECT origin FROM channel_origins WHERE kind=? AND resource_id=?`, kind, id).Scan(&b)
 	if err == sql.ErrNoRows {
 		return o, nil
 	}
@@ -336,4 +339,32 @@ func copyChannelOrigin(ctx context.Context, q sqlExecutor, fromKind, fromID, toK
 	_, err := q.ExecContext(ctx, `INSERT INTO channel_origins(kind,resource_id,project_id,connection_id,origin)
  SELECT ?,?,project_id,connection_id,origin FROM channel_origins WHERE kind=? AND resource_id=?`, toKind, toID, fromKind, fromID)
 	return err
+}
+
+// Both immediate execution and queue admission use the same immutable source.
+func followupChannelOrigin(ctx context.Context, q sqlExecutor, input *models.ThreadInput, project, task string) (channel.Origin, error) {
+	o, bound := persistence.FollowupOrigin(ctx)
+	if id := input.RetrySourceExecutionID; id != "" {
+		prior, err := readChannelOrigin(ctx, q, "execution", id)
+		if err != nil {
+			return channel.Origin{}, err
+		}
+		if prior.ConnectionID != "" {
+			var sourceTask string
+			if err := q.QueryRowContext(ctx, `SELECT task_id FROM executions WHERE id=?`, id).Scan(&sourceTask); err != nil {
+				return channel.Origin{}, err
+			}
+			if sourceTask != task || bound && o != prior {
+				return channel.Origin{}, persistence.ErrProjectDenied
+			}
+			o, bound = prior, true
+		}
+	}
+	if bound {
+		if o.Project != project || o.ConnectionID == "" || input.ConnectionID != "" && input.ConnectionID != o.ConnectionID {
+			return channel.Origin{}, persistence.ErrProjectDenied
+		}
+		input.ConnectionID = o.ConnectionID
+	}
+	return o, nil
 }

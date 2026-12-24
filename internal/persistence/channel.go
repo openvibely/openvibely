@@ -26,3 +26,15 @@ type ChannelStore interface {
 	Claim(context.Context, string) (channel.Action, string, error)
 	Finish(context.Context, string, string, channel.Result, time.Time) error
 }
+
+type followupOriginKey struct{}
+
+// WithFollowupOrigin carries the verified caller's destination only during admission.
+func WithFollowupOrigin(ctx context.Context, o channel.Origin) context.Context {
+	return context.WithValue(ctx, followupOriginKey{}, o)
+}
+
+func FollowupOrigin(ctx context.Context) (channel.Origin, bool) {
+	o, ok := ctx.Value(followupOriginKey{}).(channel.Origin)
+	return o, ok
+}

@@ -57,6 +57,7 @@ type channelChatIngressQueueOptions struct {
 }
 
 type channelTaskThreadSendOptions struct {
+	Router                     *ChannelMessageRouter
 	Platform                   string
 	ProjectID                  string
 	TaskID                     string
@@ -403,6 +404,10 @@ func runChannelTaskThreadSend(ctx context.Context, task *models.Task, opts chann
 	if strings.TrimSpace(opts.Message) == "" {
 		return "send_to_task requires message."
 	}
+	admissionCtx, err := opts.Router.FollowupContext(ctx, opts.ReplyContext)
+	if err != nil {
+		return formatErr("Error resolving follow-up sender: %v", err)
+	}
 	activeExec, queueBehindFirstTurn, err := findActiveOrStartingChannelTaskTurn(ctx, opts.ExecRepo, task)
 	if err != nil {
 		if opts.ActiveLookupErrorResult != nil {
@@ -453,7 +458,7 @@ func runChannelTaskThreadSend(ctx context.Context, task *models.Task, opts chann
 			queued.ConnectionID = opts.ReplyContext.ConnectionID
 		}
 		queued.BindActiveTurn = true
-		if err := opts.ThreadInputRepo.CreateQueued(ctx, queued); err != nil {
+		if err := opts.ThreadInputRepo.CreateQueued(admissionCtx, queued); err != nil {
 			if opts.QueueErrorResult != nil {
 				return opts.QueueErrorResult(task, err)
 			}
@@ -508,7 +513,7 @@ func runChannelTaskThreadSend(ctx context.Context, task *models.Task, opts chann
 	if opts.ReplyContext.ConnectionID != "" {
 		queued.ConnectionID = opts.ReplyContext.ConnectionID
 	}
-	started, err := opts.ExecRepo.CreateDirectTaskFollowupOrQueue(ctx, exec, queued)
+	started, err := opts.ExecRepo.CreateDirectTaskFollowupOrQueue(admissionCtx, exec, queued)
 	if err != nil {
 		if opts.ExecutionCreateErrorResult != nil {
 			return opts.ExecutionCreateErrorResult(task, err)
