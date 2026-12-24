@@ -813,9 +813,6 @@ func (s *SwarmService) onChildCompletedLocked(ctx context.Context, childTaskID s
 	}
 	workersReady := persistence.SwarmWorkersReady(children, parentCfg.Generation)
 	if child.Status == models.StatusCompleted && parentCfg.ReviewerEnabled && workersReady {
-		if child.SwarmRole == models.SwarmRoleWorker && s.retryQueuedFollowup(findChild(children, models.SwarmRoleReviewer)) {
-			return s.recomputeParentStatusLocked(ctx, parent.ID)
-		}
 		if reviewer := nextSwarmReview(children, parentCfg.Generation); reviewer != nil {
 			if source := reviewSource(child, children, parentCfg.Generation); source != nil {
 				if err := s.dispatchCompletedChildSuccessor(ctx, parent, source, reviewer); err != nil {
@@ -823,6 +820,9 @@ func (s *SwarmService) onChildCompletedLocked(ctx context.Context, childTaskID s
 				}
 				return s.recomputeParentStatusLocked(ctx, parent.ID)
 			}
+		}
+		if child.SwarmRole == models.SwarmRoleWorker && s.retryQueuedFollowup(findChild(children, models.SwarmRoleReviewer)) {
+			return s.recomputeParentStatusLocked(ctx, parent.ID)
 		}
 	}
 	if child.SwarmRole == models.SwarmRoleReviewer && child.Status == models.StatusCompleted {
@@ -849,9 +849,6 @@ func (s *SwarmService) onChildCompletedLocked(ctx context.Context, childTaskID s
 	}
 	readyToMerge := persistence.SwarmWorkersReady(children, parentCfg.Generation) && persistence.SwarmReviewReady(children, parentCfg)
 	if parentCfg.MergerEnabled && parentCfg.Generation > parentCfg.MergedGeneration && child.Status == models.StatusCompleted && readyToMerge {
-		if !isMergerRole(child.SwarmRole) && s.retryQueuedFollowup(findMergerChild(children)) {
-			return s.recomputeParentStatusLocked(ctx, parent.ID)
-		}
 		if merger := nextSwarmMerger(children, parentCfg.Generation, isMergerRole(child.SwarmRole)); merger != nil {
 			source := child
 			if isMergerRole(child.SwarmRole) {
@@ -867,6 +864,9 @@ func (s *SwarmService) onChildCompletedLocked(ctx context.Context, childTaskID s
 				}
 				return s.recomputeParentStatusLocked(ctx, parent.ID)
 			}
+		}
+		if !isMergerRole(child.SwarmRole) && s.retryQueuedFollowup(findMergerChild(children)) {
+			return s.recomputeParentStatusLocked(ctx, parent.ID)
 		}
 	}
 	if isMergerRole(child.SwarmRole) && child.Status == models.StatusCompleted {
@@ -916,8 +916,8 @@ func (s *SwarmService) onChildCompletedLocked(ctx context.Context, childTaskID s
 	return s.recomputeParentStatusLocked(ctx, parent.ID)
 }
 
-// A message deferred after a previous run owns the next turn. First-run
-// messages still wait for normal dispatch. Promotion can reenter orchestration.
+// Retry deferred messages only after checking for a required role run.
+// Promotion can reenter orchestration.
 func (s *SwarmService) retryQueuedFollowup(task *models.Task) bool {
 	if s.promoteQueuedInput == nil || task == nil || !task.SwarmInputPending || task.SwarmExecutionActive {
 		return false
@@ -931,7 +931,6 @@ func (s *SwarmService) retryQueuedFollowup(task *models.Task) bool {
 
 func nextSwarmReview(children []models.Task, generation int) *models.Task {
 	reviewer := findChild(children, models.SwarmRoleReviewer)
-	// PrepareSwarmSuccessor checks whether pending input must wait for the first review.
 	if reviewer == nil || reviewer.SwarmExecutionActive {
 		return nil
 	}
@@ -950,7 +949,6 @@ func nextSwarmReview(children []models.Task, generation int) *models.Task {
 
 func nextSwarmMerger(children []models.Task, generation int, mergerCallback bool) *models.Task {
 	merger := findMergerChild(children)
-	// PrepareSwarmSuccessor lets the first merge run ahead of its queued input.
 	if merger == nil || merger.SwarmExecutionActive {
 		return nil
 	}

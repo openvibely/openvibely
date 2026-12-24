@@ -1856,10 +1856,12 @@ func (r *TaskRepo) SetPendingIfNotRunningOrQueuedForEnabledSchedule(ctx context.
 	return updated, nil
 }
 
+// Pending reviews and merges must run their role prompt before queued messages.
 const taskThreadInputOwnsAdmissionPredicate = `EXISTS (
 	SELECT 1 FROM thread_inputs i
 	WHERE i.scope = 'task_thread' AND i.task_id = tasks.id AND i.input_status = 'pending'
 	  AND EXISTS (SELECT 1 FROM executions history WHERE history.task_id = tasks.id)
+	  AND NOT (tasks.status='pending' AND tasks.swarm_role IN ('reviewer','merger','integrator'))
 )`
 
 // ClaimTask atomically sets status to running only if the task is currently pending.
