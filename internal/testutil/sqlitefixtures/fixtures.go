@@ -88,6 +88,28 @@ func (f *fixtures) SetLegacyAgentName(ctx context.Context, id, name string) erro
 	return err
 }
 
+func (f *fixtures) AgeChannelDelivery(ctx context.Context, id string, seconds int) error {
+	_, err := f.db.ExecContext(ctx, `UPDATE channel_deliveries SET
+		expires=CASE WHEN state='sending' THEN expires-? ELSE expires END,
+		due=CASE WHEN state='retry' THEN due-? ELSE due END WHERE id=?`, seconds, seconds, id)
+	return err
+}
+
+func (f *fixtures) ChannelDeliveryState(ctx context.Context, id string) (string, error) {
+	var state string
+	err := f.db.QueryRowContext(ctx, `SELECT state FROM channel_deliveries WHERE id=?`, id).Scan(&state)
+	return state, err
+}
+
+func (f *fixtures) SeedMigratedChannelConnection(ctx context.Context, provider, scope, account string) error {
+	_, err := f.db.ExecContext(ctx, `INSERT INTO channel_connections(id,provider,owner_kind,owner_id,scope,account,display_name,credential_ref,enabled,legacy)
+		VALUES(?,?,'organization','default',?,?,?,?,0,1)`, "legacy:"+provider, provider, scope, account, provider, "settings:"+provider)
+	if err == nil && provider == "x" {
+		_, err = f.db.ExecContext(ctx, `INSERT INTO channel_runtime(connection_id,checkpoint,pagination) VALUES('legacy:x','old','old-page')`)
+	}
+	return err
+}
+
 func (f *fixtures) SeedChannelTarget(ctx context.Context, target models.ChannelTarget) error {
 	return sqlite.NewChannelTargetRepo(f.db).Upsert(ctx, target)
 }

@@ -548,6 +548,17 @@ func (r *ExecutionRepo) CreateDirectTaskFollowupOrQueue(ctx context.Context, e *
 		if err := createIdentifiedExecution(ctx, dbexec, e); err != nil {
 			return err
 		}
+		origin, err := followupChannelOrigin(ctx, dbexec, input, projectID, e.TaskID)
+		if err != nil {
+			return err
+		}
+		if origin.ConnectionID != "" {
+			if err := rememberChannel(ctx, dbexec, "execution", e.ID, origin); err != nil {
+				return err
+			}
+		} else if input.ConnectionID != "" && !strings.HasPrefix(input.ConnectionID, "legacy:") {
+			return persistence.ErrProjectDenied
+		}
 		if _, identified := models.PrincipalFromContext(ctx); identified && input.Source == models.TaskOriginSystemAgent && input.OriginAgent == models.AgentSystemKindGoal {
 			if _, err := dbexec.ExecContext(ctx, `UPDATE execution_run_identities SET goal_id=?,goal_continuation=1 WHERE execution_id=?`, input.GoalID, e.ID); err != nil {
 				return err
