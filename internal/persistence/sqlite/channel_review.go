@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 )
@@ -60,7 +61,7 @@ func currentPublication(ctx context.Context, q sqlExecutor, a channel.Action, cl
 }
 
 func (s *ChannelStore) Authorize(ctx context.Context, a channel.Action) error {
-	pending := false
+	var pendingID string
 	dispatch := persistence.IssueDispatch(ctx)
 	var issue *persistence.ReviewedIssue
 	if dispatch != nil {
@@ -124,10 +125,13 @@ func (s *ChannelStore) Authorize(ctx context.Context, a channel.Action) error {
 			return err
 		}
 		_, err = q.ExecContext(ctx, `INSERT INTO channel_reviews(alert_id,payload,revision,expires) VALUES(?,?,?,unixepoch()+86400)`, id, string(raw), rev)
-		pending = true
+		pendingID = id
 		return err
 	})
-	if err == nil && pending {
+	if err == nil && pendingID != "" {
+		if s.broadcaster != nil {
+			s.broadcaster.Publish(events.TaskEvent{Type: events.AlertCreated, ProjectID: a.Origin.Project, AlertID: pendingID})
+		}
 		return channel.ErrReview
 	}
 	if err == nil && dispatch != nil {

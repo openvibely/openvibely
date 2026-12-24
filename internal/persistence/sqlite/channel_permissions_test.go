@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
@@ -109,7 +110,8 @@ func TestChannelReviewRevocationAndReplay(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID})
 	project := createThreadInputProject(t, context.Background(), db).ID
-	s := NewChannelStore(db)
+	b := events.NewBroadcaster()
+	s := NewStores(db, b).ChannelConnections
 	c := channel.Connection{ID: "fixture", Provider: "slack", Account: "account", Scope: "scope", OwnerKind: "organization", OwnerID: "default", Enabled: true, CredentialRef: "fixture"}
 	require.NoError(t, s.Save(ctx, c, 0))
 	require.NoError(t, s.Assign(ctx, project, c.ID, true, false, 0))
@@ -126,10 +128,28 @@ func TestChannelReviewRevocationAndReplay(t *testing.T) {
 	_, err = s.Permissions(ctx, project, []channel.Changes{change}, true)
 	require.NoError(t, err)
 	a := channel.Action{Origin: o, Operation: "send", Target: "U1", Kind: "user", Body: "message", Media: []string{"fixture:1"}}
+	updates, err := b.SubscribeProject(project)
+	require.NoError(t, err)
+	defer b.Unsubscribe(updates)
+	_, err = db.Exec(`CREATE TRIGGER fail_review BEFORE INSERT ON channel_reviews BEGIN SELECT RAISE(ABORT, 'fixture'); END`)
+	require.NoError(t, err)
+	require.Error(t, s.Authorize(ctx, a))
+	require.Empty(t, updates, "rolled-back reviews must not notify subscribers")
+	_, err = db.Exec(`DROP TRIGGER fail_review`)
+	require.NoError(t, err)
 	request := func() string {
 		require.ErrorIs(t, s.Authorize(ctx, a), channel.ErrReview)
 		var id string
 		require.NoError(t, db.QueryRow(`SELECT alert_id FROM channel_reviews ORDER BY rowid DESC LIMIT 1`).Scan(&id))
+		select {
+		case event := <-updates:
+			require.Equal(t, events.AlertCreated, event.Type)
+			require.Equal(t, project, event.ProjectID)
+			require.Equal(t, id, event.AlertID)
+		default:
+			t.Fatal("missing channel review alert event")
+		}
+		require.Empty(t, updates)
 		return id
 	}
 	id := request()
