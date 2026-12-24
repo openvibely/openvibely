@@ -6,6 +6,7 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 )
 
+var ErrSwarmMergerRunning = errors.New("swarm merger is running")
 var ErrSwarmNotReady = errors.New("swarm has outstanding work")
 
 // SwarmWorkersReady compares each required worker with its own assignment.
