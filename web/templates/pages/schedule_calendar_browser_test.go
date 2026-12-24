@@ -164,6 +164,12 @@ func testScheduleCalendarHeader(t *testing.T, paused, mobile, mixed bool) {
 		at := day.Add(12 * time.Hour)
 		tasks = append(tasks, persistence.TaskWithSchedule{Task: models.Task{ID: fmt.Sprintf("t%d", i), ProjectID: project.ID, Title: fmt.Sprintf("Task %d", i)}, Schedule: &models.Schedule{ID: fmt.Sprintf("s%d", i), RunAt: at, NextRun: &at, RepeatType: models.RepeatMinutes, RepeatInterval: 10, Enabled: true}})
 	}
+	nine, ten := day.Add(9*time.Hour), day.Add(10*time.Hour)
+	tasks = append(tasks, persistence.TaskWithSchedule{
+		Task: models.Task{ID: "moved", ProjectID: project.ID, Title: "Moved run"},
+		Schedule: &models.Schedule{ID: "moved", RunAt: nine, NextRun: &ten, RepeatType: models.RepeatMinutes,
+			RepeatInterval: 90, Enabled: true, OccurrenceMoves: map[int64]int64{nine.Unix(): ten.Unix()}},
+	})
 	at := day.AddDate(0, 0, -1).Add(8 * time.Hour)
 	tasks = append(tasks, persistence.TaskWithSchedule{Task: models.Task{ID: "unaffected", ProjectID: project.ID, Title: "Unaffected run"}, Schedule: &models.Schedule{ID: "unaffected", RunAt: at, NextRun: &at, RepeatType: models.RepeatOnce, RepeatInterval: 1, Enabled: true}})
 	hourlyAt := day.AddDate(0, 0, -1).Add(50 * time.Minute)
@@ -396,6 +402,9 @@ func testScheduleCalendarHeader(t *testing.T, paused, mobile, mixed bool) {
     check(partial.dataset.calendarMuted==='false','partial exclusion stays active '+id);
     check(!getComputedStyle(partial.firstElementChild).textDecorationLine.includes('line-through'),'partial exclusion title stays normal '+id);
    });
+   var moved=root.querySelector('.drop-zone[data-date="'+days[1].dataset.calendarDay+'"][data-hour="10"] [data-schedule-id="moved"]');
+   check(moved.lastElementChild.textContent==='Partially skipped · 2 runs','skipped 10 AM move and active 10:30 AM run: '+moved.lastElementChild.textContent);
+   check(moved.dataset.calendarMuted==='false','mixed moved and regular runs stay active');
    check(hourCard('s4').lastElementChild.textContent==='Skipped · 6 runs','adjacent exclusions fully cover block');
    var a=root.querySelector('[data-schedule-id="s0"]'),b=root.querySelector('[data-schedule-id="s1"]');
    check(a.lastElementChild.textContent==='Skipped','skipped run status');
@@ -552,6 +561,7 @@ func testScheduleCalendarHeader(t *testing.T, paused, mobile, mixed bool) {
 			{StartAt: day.AddDate(0, 0, 5).Add(23 * time.Hour).Unix(), EndAt: day.AddDate(0, 0, 5).Add(23*time.Hour + 30*time.Minute).Unix()},
 			// A partial exclusion without cards must still be restorable from its date header.
 			{StartAt: day.AddDate(0, 0, 5).Add(6 * time.Hour).Unix(), EndAt: day.AddDate(0, 0, 5).Add(7 * time.Hour).Unix()},
+			{ScheduleID: "moved", StartAt: ten.Unix(), EndAt: ten.Unix() + 1},
 			{ScheduleID: "s0", StartAt: day.Add(8 * time.Hour).Unix(), EndAt: day.Add(8*time.Hour).Unix() + 1},
 			{ScheduleID: "s2", StartAt: day.Add(12*time.Hour + 20*time.Minute).Unix(), EndAt: day.Add(12*time.Hour + 30*time.Minute).Unix()},
 			{ScheduleID: "s3", StartAt: day.Add(12 * time.Hour).Unix(), EndAt: day.Add(13 * time.Hour).Unix()},
