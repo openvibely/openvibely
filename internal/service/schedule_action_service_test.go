@@ -1017,3 +1017,42 @@ func TestScheduleActionFirstRunInDSTGap(t *testing.T) {
 		})
 	}
 }
+
+func TestScheduleActionModifyCadenceAfterMove(t *testing.T) {
+	ctx := context.Background()
+	env := teststores.New(t)
+	project := &models.Project{Name: "Chat recurrence"}
+	require.NoError(t, env.Projects.Create(ctx, project))
+	task := &models.Task{ProjectID: project.ID, Title: "Review", Prompt: "Review changes", Category: models.CategoryScheduled, Status: models.StatusPending, Priority: 2}
+	require.NoError(t, env.Tasks.Create(ctx, task))
+	svc := NewScheduleActionService(env.Tasks, env.Schedules)
+	nine := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)
+	eleven := nine.Add(2 * time.Hour)
+	two := 2
+	for _, tc := range []struct {
+		name            string
+		edit            ModifyScheduleRequest
+		next, following time.Time
+	}{
+		{"weekly", ModifyScheduleRequest{Repeat: "weekly"}, eleven, nine.AddDate(0, 0, 7)},
+		{"interval only", ModifyScheduleRequest{Interval: &two}, eleven, nine.AddDate(0, 0, 2)},
+		{"hourly", ModifyScheduleRequest{Repeat: "hours"}, nine.Add(time.Hour), eleven},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &models.Schedule{TaskID: task.ID, Timezone: "UTC", RunAt: nine, RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true}
+			require.NoError(t, env.Schedules.Create(ctx, s))
+			require.NoError(t, env.Schedules.UpdateBatchForProject(ctx, project.ID, []string{s.ID}, func(stored *models.Schedule) error {
+				return stored.MoveOccurrences([]int64{nine.Unix()}, func(time.Time) time.Time { return eleven }, time.Now())
+			}))
+			tc.edit.ScheduleID = s.ID
+			_, err := svc.Modify(ctx, project.ID, tc.edit)
+			require.NoError(t, err)
+			saved, err := env.Schedules.GetByID(ctx, s.ID)
+			require.NoError(t, err)
+			require.Equal(t, nine, saved.RunAt)
+			require.Equal(t, eleven.Unix(), saved.OccurrenceMoves[nine.Unix()])
+			require.Equal(t, &tc.next, saved.NextRun)
+			require.Equal(t, &tc.following, saved.ComputeNextRun(tc.next))
+		})
+	}
+}
