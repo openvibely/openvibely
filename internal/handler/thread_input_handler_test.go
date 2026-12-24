@@ -425,7 +425,8 @@ func TestEditHoldOwnerRoutes(t *testing.T) {
 	tc.Assert(tc.HTTP().Post(base + "/edit").WithForm(url.Values{"edit_token": {"owner"}, "content": {"saved"}}).Execute()).StatusCode(http.StatusOK)
 }
 
-func TestCancelLastQueuedSwarmInputReleasesReviewer(t *testing.T) {
+func queuedSwarmWorker(t *testing.T) (*TestContext, *models.Task, *models.Task, models.ThreadInput) {
+	t.Helper()
 	tc := NewStoreTestContext(t)
 	h := tc.handler
 	ctx := t.Context()
@@ -441,8 +442,14 @@ func TestCancelLastQueuedSwarmInputReleasesReviewer(t *testing.T) {
 	require.NoError(t, err)
 	input := models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: project.ID, TaskID: worker.ID, InputMode: models.ThreadInputModeQueued, Content: "cancel me"}
 	require.NoError(t, h.threadInputRepo.CreateQueued(ctx, &input))
+	return tc, parent, worker, input
+}
+
+func TestCancelLastQueuedSwarmInputReleasesReviewer(t *testing.T) {
+	tc, parent, worker, input := queuedSwarmWorker(t)
+	h, ctx := tc.handler, t.Context()
 	require.NoError(t, h.taskRepo.UpdateStatus(ctx, worker.ID, models.StatusCompleted))
-	require.NoError(t, svc.OnChildCompleted(ctx, worker.ID))
+	require.NoError(t, h.swarmSvc.OnChildCompleted(ctx, worker.ID))
 	reviewer, err := h.taskRepo.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleReviewer)
 	require.NoError(t, err)
 	require.Equal(t, models.StatusBlocked, reviewer.Status)
@@ -451,4 +458,22 @@ func TestCancelLastQueuedSwarmInputReleasesReviewer(t *testing.T) {
 	reviewer, err = h.taskRepo.GetByID(ctx, reviewer.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.StatusPending, reviewer.Status)
+}
+
+func TestCancelLastQueuedSwarmInputOnFailedWorker(t *testing.T) {
+	tc, parent, worker, input := queuedSwarmWorker(t)
+	h, ctx := tc.handler, t.Context()
+	require.NoError(t, h.taskRepo.UpdateStatus(ctx, worker.ID, models.StatusFailed))
+	require.NoError(t, h.swarmSvc.OnChildCompleted(ctx, worker.ID))
+	before, err := h.taskRepo.GetByID(ctx, parent.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.StatusRunning, before.Status)
+	rec := tc.HTTP().Post("/thread-inputs/" + input.ID + "/cancel").Execute()
+	tc.Assert(rec).StatusCode(http.StatusOK)
+	after, err := h.taskRepo.GetByID(ctx, parent.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.StatusFailed, after.Status)
+	reviewer, err := h.taskRepo.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleReviewer)
+	require.NoError(t, err)
+	require.Equal(t, models.StatusBlocked, reviewer.Status)
 }
