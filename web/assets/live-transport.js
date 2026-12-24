@@ -256,8 +256,12 @@
         if (t.category === 'scheduled') {
             if (row) return t.capacity || t.worker_queued || ['running','queued'].includes(t.status) ? 'active' : 'scheduled';
             if (t.status !== 'running' && !(t.capacity && ['queued','pending'].includes(t.status))) return '';
-        } else if (t.category !== 'active') return t.category;
+        } else if (t.category !== 'active' && t.category !== 'backlog') return t.category;
         const busy = children.some(([,child]) => ['running','pending','queued'].includes(child.status));
+        if (t.category === 'backlog') {
+            if (t.swarm === 'swarm_parent' && t.status !== 'completed' && busy) return row ? 'active' : 'running';
+            return 'backlog';
+        }
         if (t.swarm === 'swarm_parent' && t.status === 'blocked' && !busy) return 'backlog';
         if (row) return t.category;
         if (!['running','pending','queued','blocked'].includes(t.status)) return '';
