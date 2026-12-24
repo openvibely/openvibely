@@ -13,11 +13,28 @@ import (
 	"github.com/openvibely/openvibely/internal/repokey"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
+	"github.com/openvibely/openvibely/internal/taskmention"
 )
 
 type remoteProjectSource struct {
-	Name    string `json:"name"`
-	RepoURL string `json:"repo_url"`
+	Name    string                 `json:"name"`
+	RepoURL string                 `json:"repo_url"`
+	People  []models.MentionPerson `json:"people,omitempty"`
+}
+
+// A task being moved keeps its own ID. Any other task link needs a project
+// that already exists. People can be checked by the destination before cloning.
+func (source *remoteProjectSource) copyAction(parts []taskmention.Part, movingID string) string {
+	for _, part := range parts {
+		if part.ID != "" && part.ID != movingID {
+			return "project.lookup_copy"
+		}
+	}
+	source.People = mentionedPeople(parts)
+	if len(source.People) > 0 {
+		return "project.clone_copy_with_people"
+	}
+	return "project.clone_copy"
 }
 
 var actRemoteProjectSource = defineAction("project.copy_source", func(h *Handler, ctx context.Context, id string) (string, authz.Permission, error) {
@@ -64,9 +81,9 @@ type remoteProjectCopyResult struct {
 
 func init() {
 	registerAction("project.lookup_copy", remoteProjectCopyOwner, (*Handler).lookupRemoteProjectCopy)
-	registerAction("project.clone_copy", remoteProjectCopyOwner, func(h *Handler, ctx context.Context, a remoteProjectSource) (remoteProjectCopyResult, error) {
-		return h.cloneRemoteProject(ctx, a)
-	})
+	registerAction("project.clone_copy", remoteProjectCopyOwner, (*Handler).cloneRemoteProject)
+	// Older destinations must not silently ignore recipients and start cloning.
+	registerAction("project.clone_copy_with_people", remoteProjectCopyOwner, (*Handler).cloneRemoteProject)
 }
 
 // Reusing a project requires edit access; only creating one requires admin.
@@ -125,6 +142,23 @@ func (h *Handler) resolveRemoteProjectCopy(ctx context.Context, source remotePro
 	}
 	if err := h.requireActionAdmin(ctx); err != nil {
 		return result, err
+	}
+	// Before creation there are no project grants. Only active org admins and
+	// owners will have access. Existing copies use normal project validation.
+	if len(source.People) > 0 {
+		store := h.actionOrganizationStore()
+		if store == nil {
+			return result, authz.ErrDenied
+		}
+		for _, person := range source.People {
+			user, err := store.UserByID(ctx, person.UserID)
+			if err != nil {
+				return result, err
+			}
+			if user == nil || user.Disabled || !user.IsOrgAdmin() || user.Username != person.Username {
+				return result, unavailablePerson(person.Username)
+			}
+		}
 	}
 	if h.githubSvc == nil {
 		return result, statusErr(http.StatusBadRequest, "Repository cloning is unavailable on this server.")
@@ -203,18 +237,16 @@ func (h *Handler) prepareNewTaskDestination(next echo.HandlerFunc) echo.HandlerF
 		if !found {
 			return echo.NewHTTPError(400, "Select a connected remote server")
 		}
-		// A fresh clone cannot contain referenced tasks. Resolve mentions against
-		// an existing copy before transferring attachments or changing sessions.
-		action := "project.clone_copy"
-		hasMentions := strings.Contains(prompt, "](ov://task/")
-		if hasMentions {
-			action = "project.lookup_copy"
+		parts, malformed := taskmention.Parse(prompt)
+		if malformed {
+			return echo.NewHTTPError(http.StatusBadRequest, "Invalid task reference")
 		}
+		action := source.copyAction(parts, "")
 		var result remoteProjectCopyResult
 		if err := h.remoteHub().Act(ctx, server, action, source, &result); err != nil {
 			return actionHTTPError(err)
 		}
-		if hasMentions || strings.Contains(prompt, "](ov://user/") {
+		if action != "project.clone_copy" {
 			if _, err := h.canonicalTaskMentions(ctx, result.ProjectID, prompt); err != nil {
 				return actionHTTPError(err)
 			}

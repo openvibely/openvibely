@@ -56,25 +56,47 @@ func TestRemoteProjectCopyCreatesMissingDestinationAndReusesIt(t *testing.T) {
 	require.Contains(t, rec.Body.String(), sid)
 	require.Contains(t, rec.Body.String(), "data-project-catalog-servers")
 	destination := remoteid.ID(sid, "__all_projects__")
+	org := service.NewOrganizationService(owner.remoteExecutor.Stores.Organizations, "secret")
+	invite := func(name, role string) *models.OrgUser {
+		t.Helper()
+		token, err := org.Invite(ctx, models.BootstrapUserID, role)
+		require.NoError(t, err)
+		user, err := org.Accept(ctx, token, name, "long-password-value", "")
+		require.NoError(t, err)
+		return user
+	}
+	member := invite("member", "member")
+	admin := invite("admin-copy", "admin")
+	memberRef := "[member](ov://user/" + member.UserID + ")"
+	adminRef := "[admin-copy](ov://user/" + admin.UserID + ")"
 	before, err := owner.projectSvc.List(ctx)
 	require.NoError(t, err)
 	for _, tc := range []struct{ path, field string }{{endpoint, "message"}, {"/tasks?project_id=" + p.ID, "prompt"}} {
-		rec = httptest.NewRecorder()
-		e.ServeHTTP(rec, serversRequest(http.MethodPost, tc.path, url.Values{
-			"destination_project": {destination}, "title": {"Invalid mention"}, "category": {"backlog"},
-			tc.field: {"Review [Missing](ov://task/missing)"}, "attachment_session_id": {session},
-		}))
-		require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
-		require.Contains(t, rec.Body.String(), "Task unavailable in this project")
-		require.Zero(t, calls, "invalid references must not start a clone")
-		after, err := owner.projectSvc.List(ctx)
-		require.NoError(t, err)
-		require.Len(t, after, len(before))
+		for _, invalid := range []struct{ prompt, warning string }{
+			{"Review [Missing](ov://task/missing)", "Task unavailable in this project"},
+			{"Review [alice](ov://user/missing)", "@alice is no longer available in this project"},
+			{adminRef + " and " + memberRef, "@member is no longer available in this project"},
+		} {
+			rec = httptest.NewRecorder()
+			e.ServeHTTP(rec, serversRequest(http.MethodPost, tc.path, url.Values{
+				"destination_project": {destination}, "title": {"Invalid mention"}, "category": {"backlog"},
+				tc.field: {invalid.prompt}, "attachment_session_id": {session},
+			}))
+			require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+			require.Contains(t, rec.Body.String(), invalid.warning)
+			require.Zero(t, calls, "invalid references must not start a clone")
+			after, err := owner.projectSvc.List(ctx)
+			require.NoError(t, err)
+			require.Len(t, after, len(before))
+		}
 	}
 	var created string
-	for i := 0; i < 2; i++ {
+	for i, person := range []string{adminRef, memberRef} {
+		if i == 1 {
+			require.NoError(t, owner.remoteExecutor.Stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, remoteid.Strip(sid, created), member.UserID, "viewer"))
+		}
 		rec = httptest.NewRecorder()
-		e.ServeHTTP(rec, serversRequest(http.MethodPost, endpoint, url.Values{"destination_project": {destination}, "title": {fmt.Sprintf("Remote new task %d", i)}, "category": {"backlog"}, "message": {"Work remotely"}, "attachment_session_id": {session}}))
+		e.ServeHTTP(rec, serversRequest(http.MethodPost, endpoint, url.Values{"destination_project": {destination}, "title": {fmt.Sprintf("Remote new task %d", i)}, "category": {"backlog"}, "message": {"Work remotely " + person}, "attachment_session_id": {session}}))
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		projects, err := owner.projectSvc.List(ctx)
 		require.NoError(t, err)
