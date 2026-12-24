@@ -23,7 +23,7 @@ func resolveExecutionAuthor(ctx context.Context, db sqlExecutor, e *models.Execu
 	}
 	return nil
 }
-func saveInputAuthor(ctx context.Context, db sqlExecutor, input *models.ThreadInput) error {
+func (r *ThreadInputRepo) saveInputAuthor(ctx context.Context, db sqlExecutor, input *models.ThreadInput) error {
 	if err := stampWorkspaceChatOwner(ctx, db, "thread_inputs", input.ID, input.ProjectID); err != nil {
 		return err
 	}
@@ -34,7 +34,7 @@ func saveInputAuthor(ctx context.Context, db sqlExecutor, input *models.ThreadIn
 			return err
 		}
 		if input.Source != models.TaskOriginSystemAgent {
-			return notifyTaskMentions(ctx, db, input.TaskID, "input:"+input.ID, input.Content)
+			return notifyTaskMentions(ctx, r.broadcaster, db, input.TaskID, "input:"+input.ID, input.Content)
 		}
 	}
 	return nil

@@ -9,14 +9,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestMigration266PersonalReadBackfillAndRoundTrip(t *testing.T) {
+func TestMigration267PersonalReadBackfillAndRoundTrip(t *testing.T) {
 	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "notifications.db"))
 	goose.SetBaseFS(migrations.FS)
 	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 265))
+	require.NoError(t, goose.UpTo(db, ".", 266))
 	_, err := db.Exec(`INSERT INTO users(id,username) VALUES('alice','alice'),('bob','bob'); INSERT INTO alerts(id,project_id,type,severity,title,is_read) VALUES('old-read','default','custom','info','Read',1),('old-unread','default','custom','info','Unread',0)`)
 	require.NoError(t, err)
-	require.NoError(t, goose.UpTo(db, ".", 266))
+	require.NoError(t, goose.UpTo(db, ".", 267))
 	var count int
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM alert_reads WHERE alert_id='old-read' AND user_id IN ('alice','bob')`).Scan(&count))
 	require.Equal(t, 2, count)
@@ -26,8 +26,8 @@ func TestMigration266PersonalReadBackfillAndRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM alert_reads WHERE user_id='new'`).Scan(&count))
 	require.Zero(t, count)
-	require.NoError(t, goose.DownTo(db, ".", 265))
-	require.NoError(t, goose.UpTo(db, ".", 266))
+	require.NoError(t, goose.DownTo(db, ".", 266))
+	require.NoError(t, goose.UpTo(db, ".", 267))
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM alerts WHERE id IN ('old-read','old-unread')`).Scan(&count))
 	require.Equal(t, 2, count)
 	rows, err := db.Query(`PRAGMA foreign_key_check`)

@@ -115,7 +115,6 @@ type AlertSummary struct {
 }
 
 type AlertListFilter struct {
-	PersonalOnly             bool `json:",omitempty"`
 	DecisionState            AlertDecisionState
 	ProcessingState          AlertProcessingState
 	Type                     AlertType

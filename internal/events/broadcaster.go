@@ -45,6 +45,7 @@ const (
 	TaskBoardUpdated              TaskEventType = "task_board_updated"
 	TaskDeleted                   TaskEventType = "task_deleted"
 	MixtureProgress               TaskEventType = "mixture_progress"
+	MentionToast                  TaskEventType = "mention_toast"
 	AlertCreated                  TaskEventType = "alert_created"
 	AutomationDefinitionUpdated   TaskEventType = "automation_definition_updated"
 	AutomationInvocationStarted   TaskEventType = "automation_invocation_started"
@@ -87,6 +88,7 @@ type TaskEvent struct {
 	Merge          *MergeNotification `json:"merge,omitempty"`
 	GitPickerID    string             `json:"picker_id,omitempty" remote:"raw"`
 
+	MentionRecipient    string        `json:"-"` // Local only. Peers use their authenticated socket identity.
 	RemoteUserID        string        `json:"-"` // local owner of the remote socket that delivered the event
 	AlertSource         string        `json:"alert_source,omitempty"`
 	AlertTitle          string        `json:"alert_title,omitempty"`

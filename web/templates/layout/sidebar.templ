@@ -849,8 +849,8 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 								listeners: {
                                     'mention_toast': function(event) {
                                         const mention = JSON.parse(event.data);
-                                        window.showToast?.(mention.title, 'Mention', '', {
-                                            toastKey: 'mention:' + mention.id,
+                                        window.showToast?.(mention.alert_title, 'Mention', '', {
+                                            toastKey: 'mention:' + mention.alert_id,
                                             clickURL: '/tasks/' + encodeURIComponent(mention.task_id) + '?project_id=' + encodeURIComponent(mention.project_id)
                                         });
                                     },
