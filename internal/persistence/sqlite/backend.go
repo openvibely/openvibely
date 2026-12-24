@@ -37,6 +37,9 @@ func NewStores(db *sql.DB, broadcaster *events.Broadcaster) persistence.Stores {
 	automations := NewAutomationRepo(db)
 	automations.SetBroadcaster(broadcaster)
 	executions := NewExecutionRepo(db)
+	executions.broadcaster = broadcaster
+	inputs := NewThreadInputRepo(db)
+	inputs.broadcaster = broadcaster
 	executions.SetAutomationRepo(automations)
 	configs := NewLLMConfigRepo(db)
 	configs.broadcaster = broadcaster
@@ -93,7 +96,7 @@ func NewStores(db *sql.DB, broadcaster *events.Broadcaster) persistence.Stores {
 		Tasks:                tasks,
 		TelegramAuth:         NewTelegramAuthRepo(db),
 		TelegramUserProjects: NewTelegramUserProjectRepo(db),
-		ThreadInputs:         NewThreadInputRepo(db),
+		ThreadInputs:         inputs,
 		Upcoming:             NewUpcomingRepo(db),
 		Usage:                NewUsageRepo(db),
 		Webhooks:             NewWebhookRepo(db),
