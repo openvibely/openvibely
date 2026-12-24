@@ -2388,3 +2388,38 @@ func TestRescheduleTask_RejectStaleOneTimeDrop(t *testing.T) {
 		require.Equal(t, want, *saved.NextRun)
 	}
 }
+
+func TestScheduleCadenceAfterOccurrenceMove(t *testing.T) {
+	ctx := context.Background()
+	nine := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)
+	eleven := nine.Add(2 * time.Hour)
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().Build()
+	task := tc.CreateTask(project.ID).Build()
+	schedule := &models.Schedule{TaskID: task.ID, Timezone: "UTC", RunAt: nine, RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true}
+	require.NoError(t, tc.scheduleRepo.Create(ctx, schedule))
+	repo, projectID, id := tc.scheduleRepo, project.ID, schedule.ID
+	require.NoError(t, repo.UpdateBatchForProject(ctx, projectID, []string{id}, func(s *models.Schedule) error {
+		return s.MoveOccurrences([]int64{nine.Unix()}, func(time.Time) time.Time { return eleven }, time.Now())
+	}))
+	endpoint := "/schedules/" + id + "?project_id=" + projectID + "&from=task-panel"
+	form := url.Values{"original_run_at": {"2040-01-02T11:00"}, "run_at": {"2040-01-02T11:00"}, "repeat_type": {"weekly"}, "repeat_interval": {"1"}, "timezone": {"UTC"}, "original_timezone": {"UTC"}, "original_repeat_type": {"daily"}, "original_repeat_interval": {"1"}}
+	rec := tc.HTTP().Put(endpoint).WithForm(form).Execute()
+	require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
+	saved, err := repo.GetByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, models.RepeatWeekly, saved.RepeatType)
+	require.Equal(t, nine, saved.RunAt)
+	require.Equal(t, &eleven, saved.NextRun)
+	require.Equal(t, &eleven, saved.ComputeNextRun(nine.Add(-time.Hour)))
+	following := nine.AddDate(0, 0, 7)
+	require.Equal(t, &following, saved.ComputeNextRun(eleven))
+	form.Set("run_at", "2040-01-02T12:00")
+	form.Set("original_repeat_type", "weekly")
+	rec = tc.HTTP().Put(endpoint).WithForm(form).Execute()
+	require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
+	saved, err = repo.GetByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, nine.Add(3*time.Hour), saved.RunAt)
+	require.Empty(t, saved.OccurrenceMoves)
+}
