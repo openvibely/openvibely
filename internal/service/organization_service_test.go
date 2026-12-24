@@ -159,6 +159,28 @@ func TestOrganizationLastOwnerConcurrentChanges(t *testing.T) {
 	require.Equal(t, 1, success)
 }
 
+func TestOrganizationHostedOwnerDisplayName(t *testing.T) {
+	store := teststores.New(t).Organizations
+	ctx := t.Context()
+	owner, err := store.UserByID(ctx, models.BootstrapUserID)
+	require.NoError(t, err)
+	require.Equal(t, "local", owner.Username)
+	require.Equal(t, "Owner", owner.DisplayName)
+
+	bind := func(email, display string) {
+		t.Helper()
+		user, err := store.BindHostedOwner(ctx, "verified-subject", email)
+		require.NoError(t, err)
+		require.Equal(t, email, user.Username)
+		require.Equal(t, display, user.DisplayName)
+	}
+	bind("first@example.com", "first@example.com")
+	bind("second@example.com", "second@example.com")
+	// Even the original placeholder is a valid choice after the first sign-in.
+	require.NoError(t, store.UpdateProfile(ctx, owner.UserID, "Owner", nil))
+	bind("third@example.com", "Owner")
+}
+
 func TestOrganizationHostedOwnerBindingDoesNotAdmitSecondIdentity(t *testing.T) {
 	env := teststores.New(t)
 	first, err := env.Organizations.BindHostedOwner(t.Context(), "verified-subject", "owner@example.com")
