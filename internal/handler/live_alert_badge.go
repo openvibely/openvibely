@@ -23,6 +23,7 @@ func (h *Handler) streamAlertBadge(ctx context.Context, cmd liveCommand, send fu
 		defer hub.WatchReconcile(principalUserID(ctx), server, cmd.badgeChanged)()
 	}
 	cmd.signalBadge()
+	var mentions liveMentions
 	last := -1
 	failures := 0
 	var retry <-chan time.Time
@@ -45,13 +46,19 @@ func (h *Handler) streamAlertBadge(ctx context.Context, cmd liveCommand, send fu
 			read = models.WithScopeProjects(read, sharedMemberIDs(shared))
 		}
 		count, err := h.alertSvc.CountUnread(read, cmd.ProjectID)
+		var mentionErr error
+		if p, ok := models.PrincipalFromContext(read); err == nil && ok && p.UserID != "" && (count > 0 || last < 0) {
+			mentionErr = mentions.refresh(read, h, cmd.ProjectID, send)
+		}
 		cancel()
-		if err != nil {
+		if err != nil || mentionErr != nil {
 			if failures < 3 {
 				retry = time.After(time.Second << failures)
 				failures++
 			}
-			continue
+			if err != nil {
+				continue
+			}
 		}
 		if count != last {
 			if !send(liveFrame{Event: "alert_count", Data: count}) {
@@ -60,4 +67,30 @@ func (h *Handler) streamAlertBadge(ctx context.Context, cmd liveCommand, send fu
 			last = count
 		}
 	}
+}
+
+// Keep mention details on the recipient's badge stream, never the project broadcast.
+// Seed on subscribe so reconnects don't toast the existing inbox. Include read rows
+// so marking one read cannot shift an older unread mention into the window.
+type liveMentions map[string]bool
+
+func (seen *liveMentions) refresh(ctx context.Context, h *Handler, projectID string, send func(liveFrame) bool) error {
+	rows, err := h.alertSvc.ListSummariesPage(ctx, projectID, models.AlertListFilter{Source: "task_mention", PersonalOnly: true, Limit: 100})
+	if err != nil {
+		return err
+	}
+	next := make(liveMentions, len(rows))
+	for _, a := range rows {
+		next[a.ID] = true
+		if *seen == nil || (*seen)[a.ID] || a.IsRead || a.TaskID == nil || a.Source != "task_mention" {
+			continue
+		}
+		if !send(liveFrame{Event: "mention_toast", Data: map[string]string{
+			"id": a.ID, "project_id": a.ProjectID, "task_id": *a.TaskID, "title": a.Title,
+		}}) {
+			return context.Canceled
+		}
+	}
+	*seen = next
+	return nil
 }
