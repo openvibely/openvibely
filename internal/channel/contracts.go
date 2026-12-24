@@ -101,6 +101,12 @@ type Runtime interface {
 	Send(context.Context, Action) Result
 	Close()
 }
+
+// DiscordThreadResolver looks up a thread using the sending runtime's credentials.
+type DiscordThreadResolver interface {
+	DiscordThreadParent(context.Context, string) (string, error)
+}
+
 type Factory func(context.Context, Connection) (Runtime, error)
 type RetryAfter struct{ Delay time.Duration }
 
