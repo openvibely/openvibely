@@ -295,9 +295,8 @@ func (r *OrganizationRepo) BindHostedOwner(ctx context.Context, subject, email s
 				return err
 			}
 		}
-		// Profile values come only from verified hosted identity. Keep the
-		// stable local ID and membership so all existing references survive.
-		_, err = tx.ExecContext(ctx, `UPDATE users SET username=?,display_name=? WHERE id=?`, email, email, models.BootstrapUserID)
+		// Follow verified email changes unless the user chose a display name.
+		_, err = tx.ExecContext(ctx, `UPDATE users SET username=?,display_name=CASE WHEN display_name=username THEN ? ELSE display_name END WHERE id=?`, email, email, models.BootstrapUserID)
 		return err
 	})
 	if err != nil {
@@ -367,4 +366,41 @@ func (r *OrganizationRepo) ComparePreferences(ctx context.Context, userID string
 		return nil
 	})
 	return updated, err
+}
+
+func (r *OrganizationRepo) UpdateProfile(ctx context.Context, userID, displayName string, photo *string) error {
+	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		result, err := tx.ExecContext(ctx, `UPDATE users SET display_name=? WHERE id=? AND disabled=0 AND EXISTS (SELECT 1 FROM org_memberships WHERE user_id=users.id AND org_id='default')`, displayName, userID)
+		if err != nil {
+			return err
+		}
+		if n, err := result.RowsAffected(); err != nil {
+			return err
+		} else if n != 1 {
+			return persistence.ErrOrgDenied
+		}
+		if photo == nil {
+			return nil
+		}
+		return setPreferences(ctx, tx, userID, map[string]string{persistence.ProfilePhotoKey: *photo})
+	})
+}
+
+// Check both the verified password and the session again under the write lock.
+func (r *OrganizationRepo) ChangePassword(ctx context.Context, userID, oldHash, newHash, sessionHash string) error {
+	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		result, err := tx.ExecContext(ctx, `UPDATE users SET password_hash=? WHERE id=? AND password_hash=? AND disabled=0
+ AND EXISTS (SELECT 1 FROM user_sessions WHERE user_id=users.id AND token_hash=? AND expires_at>?)
+ AND EXISTS (SELECT 1 FROM org_memberships WHERE user_id=users.id AND org_id='default')`, newHash, userID, oldHash, sessionHash, time.Now().Unix())
+		if err != nil {
+			return err
+		}
+		if n, err := result.RowsAffected(); err != nil {
+			return err
+		} else if n != 1 {
+			return persistence.ErrOrgDenied
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM user_sessions WHERE user_id=? AND token_hash<>?`, userID, sessionHash)
+		return err
+	})
 }

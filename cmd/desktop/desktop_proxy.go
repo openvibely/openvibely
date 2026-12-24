@@ -217,5 +217,5 @@ func desktopOriginMatches(u *url.URL, host string) bool {
 }
 
 func desktopAuthPath(path string) bool {
-	return path == "/servers" || strings.HasPrefix(path, "/servers/") || path == "/login" || path == "/logout" || path == "/invite" || path == "/organization" || strings.HasPrefix(path, "/organization/")
+	return path == "/servers" || strings.HasPrefix(path, "/servers/") || path == "/login" || path == "/logout" || path == "/invite" || path == "/settings/account" || path == "/organization" || strings.HasPrefix(path, "/organization/")
 }

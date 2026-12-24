@@ -354,3 +354,27 @@ func (s *OrganizationService) RegisterHostedSession(ctx context.Context, token, 
 func (s *OrganizationService) HostedSession(ctx context.Context, token string) (*models.OrgUser, error) {
 	return s.Store.SessionUser(ctx, s.tokenHash(token), time.Now().Unix())
 }
+
+// ChangePassword is only used for local sessions. Keep the requesting session.
+func (s *OrganizationService) ChangePassword(ctx context.Context, p models.Principal, ip, token, current, next string) error {
+	if !utf8.ValidString(next) || utf8.RuneCountInString(next) < 12 || len(next) > 72 || current == next {
+		return ErrOrgCredentials
+	}
+	finish, ok := s.BeginLogin(ip, p.Username)
+	if !ok {
+		return ErrOrgRateLimited
+	}
+	user, err := s.VerifyCredentials(ctx, p.Username, current)
+	finish(errors.Is(err, ErrOrgLogin))
+	if err != nil {
+		return err
+	}
+	if user.UserID != p.UserID || len(current) > 72 {
+		return ErrOrgLogin
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(next), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	return s.Store.ChangePassword(ctx, p.UserID, user.PasswordHash, string(hash), s.tokenHash(token))
+}
