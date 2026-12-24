@@ -20,25 +20,29 @@ import (
 // HookInput is the structured payload the runner gives every hook execution.
 // SkillBody is set when the runner pre-loaded the configured skill markdown.
 type HookInput struct {
-	When            models.LifecycleWhen           `json:"when"`
-	TaskID          string                         `json:"task_id"`
-	TaskRunID       string                         `json:"task_run_id"`
-	ProjectID       string                         `json:"project_id,omitempty"`
-	TaskTitle       string                         `json:"task_title,omitempty"`
-	TaskPrompt      string                         `json:"task_prompt,omitempty"`
-	WorkDir         string                         `json:"work_dir,omitempty"`
-	ActiveModeAgent string                         `json:"active_mode_agent,omitempty"`
-	SkillKey        string                         `json:"skill_key,omitempty"`
-	SkillBody       string                         `json:"skill_body,omitempty"`
-	PromptOverride  string                         `json:"prompt_override,omitempty"`
-	OutputContract  models.LifecycleOutputContract `json:"output_contract,omitempty"`
-	PreviousOutputs []HookOutput                   `json:"previous_outputs,omitempty"`
-	Extras          map[string]any                 `json:"extras,omitempty"`
+	Tools            *llmcontracts.RuntimeTools     `json:"-"`
+	ReadOnlyCheckout bool                           `json:"-"`
+	Skip             bool                           `json:"-"`
+	When             models.LifecycleWhen           `json:"when"`
+	TaskID           string                         `json:"task_id"`
+	TaskRunID        string                         `json:"task_run_id"`
+	ProjectID        string                         `json:"project_id,omitempty"`
+	TaskTitle        string                         `json:"task_title,omitempty"`
+	TaskPrompt       string                         `json:"task_prompt,omitempty"`
+	WorkDir          string                         `json:"work_dir,omitempty"`
+	ActiveModeAgent  string                         `json:"active_mode_agent,omitempty"`
+	SkillKey         string                         `json:"skill_key,omitempty"`
+	SkillBody        string                         `json:"skill_body,omitempty"`
+	PromptOverride   string                         `json:"prompt_override,omitempty"`
+	OutputContract   models.LifecycleOutputContract `json:"output_contract,omitempty"`
+	PreviousOutputs  []HookOutput                   `json:"previous_outputs,omitempty"`
+	Extras           map[string]any                 `json:"extras,omitempty"`
 }
 
 // HookOutput is what a hook returns. The runner validates Payload against the
 // configured OutputContract before persisting/applying it.
 type HookOutput struct {
+	skipped        bool
 	HookID         string                         `json:"hook_id"`
 	AgentID        string                         `json:"agent_id"`
 	SkillKey       string                         `json:"skill_key"`
@@ -236,6 +240,9 @@ func (r *Runner) RunSlotFiltered(ctx context.Context, when models.LifecycleWhen,
 
 	runOne := func(hook models.AgentLifecycleHook) HookOutput {
 		out := r.runHook(ctx, hook, input)
+		if out.skipped {
+			return out
+		}
 		mu.Lock()
 		results = append(results, out)
 		mu.Unlock()
@@ -286,6 +293,9 @@ func (r *Runner) runHook(ctx context.Context, hook models.AgentLifecycleHook, in
 	hookInput := input
 	if r.inputCustomizer != nil {
 		hookInput = r.inputCustomizer(ctx, hook, hookInput)
+	}
+	if hookInput.Skip {
+		return HookOutput{skipped: true}
 	}
 	hookInput.SkillKey = hook.SkillKey
 	hookInput.PromptOverride = hook.PromptOverride
