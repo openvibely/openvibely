@@ -1,0 +1,118 @@
+package sqlite
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/testutil"
+	"github.com/stretchr/testify/require"
+)
+
+func TestChannelLeaseAndQueuedOrigin(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	p := createThreadInputProject(t, ctx, db)
+	task := createThreadInputTask(t, ctx, db, p.ID)
+	require.NoError(t, NewTaskRepo(db, nil).UpdateStatus(ctx, task.ID, models.StatusCompleted))
+	agent := createThreadInputLLMConfig(t, ctx, db)
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	s := NewChannelStore(db)
+	c := channel.Connection{ID: "one", Provider: "x", Scope: "app", Account: "42", OwnerKind: "organization", OwnerID: "default", Enabled: true, Revision: 1, CredentialRef: "fixture-ref", Config: `{"private":"fixture"}`}
+	data, err := json.Marshal(c)
+	require.NoError(t, err)
+	require.NotContains(t, string(data), "fixture")
+	require.NoError(t, s.Save(owner, c, 0))
+	duplicate := c
+	duplicate.ID = "two"
+	require.Error(t, s.Save(owner, duplicate, 0))
+	duplicate = c
+	duplicate.Account = "other"
+	require.ErrorIs(t, s.Save(owner, duplicate, 1), channel.ErrConflict)
+	require.NoError(t, s.Assign(owner, p.ID, c.ID, true, true, 0))
+	require.NoError(t, s.Acquire(ctx, c, "first"))
+	require.ErrorIs(t, s.Acquire(ctx, c, "other"), channel.ErrConflict)
+	o, err := s.Inbound(ctx, c.ID, "thread", "")
+	require.NoError(t, err)
+	o.Principal = models.BootstrapUserID
+	o.Sender = "sender"
+	o.TargetKind = "account"
+	o.Parent = "post"
+	e := channel.Event{Origin: o, Kind: "mention", ID: "post", Checkpoint: "123", Pagination: "page2", WorkKind: "input", Lease: "first"}
+	inputs := NewThreadInputRepo(db)
+	makeInput := func() *models.ThreadInput {
+		return &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: p.ID, TaskID: task.ID, AgentConfigID: agent.ID, Content: "queued"}
+	}
+	failed := errors.New("fixture failure")
+	accepted, err := s.Accept(ctx, e, func(tx persistence.Tx) (string, error) { return "", failed })
+	require.ErrorIs(t, err, failed)
+	require.False(t, accepted)
+	cursor, _, err := s.Checkpoint(ctx, c.ID)
+	require.NoError(t, err)
+	require.Empty(t, cursor)
+	input := makeInput()
+	accepted, err = s.Accept(ctx, e, func(tx persistence.Tx) (string, error) {
+		if err := inputs.CreateQueuedInTx(ctx, tx, input); err != nil {
+			return "", err
+		}
+		if err := s.Remember(ctx, tx, "task", task.ID, o); err != nil {
+			return "", err
+		}
+		return input.ID, nil
+	})
+	require.NoError(t, err)
+	require.True(t, accepted)
+	loaded, err := inputs.GetByID(ctx, input.ID)
+	require.NoError(t, err)
+	require.Equal(t, c.ID, loaded.ConnectionID)
+	promoted := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: input.Content, IsFollowup: true}
+	require.NoError(t, inputs.ClaimQueuedForTaskExecution(ctx, input.ID, promoted))
+	retry := makeInput()
+	retry.RetrySourceExecutionID = promoted.ID
+	require.NoError(t, inputs.CreateQueued(ctx, retry))
+	require.Equal(t, c.ID, retry.ConnectionID)
+	schedule := &models.Schedule{TaskID: task.ID, RunAt: time.Now(), RepeatType: models.RepeatOnce, RepeatInterval: 1, Enabled: false}
+	require.NoError(t, NewScheduleRepo(db).Create(ctx, schedule))
+	for kind, id := range map[string]string{"task": task.ID, "execution": promoted.ID, "input": retry.ID, "schedule": schedule.ID} {
+		got, err := s.Origin(ctx, kind, id)
+		require.NoError(t, err)
+		require.Equal(t, o, got, kind)
+	}
+	c.CredentialRef = "rotated"
+	require.NoError(t, s.Save(owner, c, 1))
+	require.ErrorIs(t, s.Save(owner, c, 1), channel.ErrConflict)
+	require.ErrorIs(t, s.Renew(ctx, c, "first"), channel.ErrConflict)
+	c.Revision++
+	require.NoError(t, s.Acquire(ctx, c, "second"))
+	require.ErrorIs(t, s.Release(ctx, c.ID, "first"), channel.ErrConflict)
+	s = NewChannelStore(db)
+	e.Origin.Revision++
+	e.Lease = "second"
+	unexpected := func(tx persistence.Tx) (string, error) { t.Fatal("duplicate or stale handoff"); return "", nil }
+	accepted, err = s.Accept(ctx, e, unexpected)
+	require.NoError(t, err)
+	require.False(t, accepted)
+	e.ID = "next"
+	e.Lease = "first"
+	_, err = s.Accept(ctx, e, unexpected)
+	require.ErrorIs(t, err, channel.ErrConflict)
+	cursor, page, err := s.Checkpoint(ctx, c.ID)
+	require.NoError(t, err)
+	require.Equal(t, "123", cursor)
+	require.Equal(t, "page2", page)
+	a := channel.Action{Origin: e.Origin, Operation: "reply", Kind: "account", Target: "thread"}
+	require.NoError(t, s.Queue(ctx, "uncertain", a, time.Now()))
+	_, claim, err := s.Claim(ctx, "uncertain")
+	require.NoError(t, err)
+	require.NoError(t, s.Finish(ctx, "uncertain", claim, channel.Result{SafeToRetry: true, MessageID: "partial"}, time.Now()))
+	ids, err := s.Due(ctx)
+	require.NoError(t, err)
+	require.Empty(t, ids)
+	_, _, err = s.Claim(ctx, "uncertain")
+	require.ErrorIs(t, err, channel.ErrUnavailable)
+}

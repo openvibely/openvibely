@@ -1,0 +1,123 @@
+// Package channel defines native channel contracts. Only trusted provider adapters
+// may supply verified accounts and authenticated external events.
+package channel
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+)
+
+var ErrUnavailable = errors.New("channel connection unavailable or ambiguous")
+var ErrConflict = errors.New("channel revision or ownership changed")
+var ErrTerminal = errors.New("channel credentials revoked or configuration invalid")
+
+type Connection struct {
+	ID, Provider, Scope, Account, DisplayName string
+	OwnerKind, OwnerID                        string `json:"-"`
+	CredentialRef, Config                     string `json:"-"`
+	Enabled, Legacy                           bool
+	Revision                                  int64
+}
+type Origin struct {
+	Project, Provider, ConnectionID, Account, Scope     string
+	TargetKind, Sender, Principal, Conversation, Parent string
+	Revision, Assignment                                int64
+}
+type Action struct {
+	Origin                                         Origin
+	Operation, Kind, Target, Thread, Subject, Body string
+}
+type Result struct {
+	OK, SafeToRetry bool
+	MessageID       string
+}
+type Policy func(context.Context, Action) error
+
+type Capability struct {
+	Operation, Permission string
+	Targets               []string
+}
+
+func Capabilities(provider string) []Capability {
+	var kinds []string
+	switch provider {
+	case "slack", "discord":
+		kinds = []string{"channel", "user"}
+	case "telegram":
+		kinds = []string{"chat"}
+	case "email":
+		kinds = []string{"email"}
+	case "x":
+		kinds = []string{"account"}
+	case "webhook":
+		return []Capability{{"ingest", "endpoint", []string{"endpoint"}}}
+	case "github":
+		var out []Capability
+		for _, op := range []string{"read", "create_issue", "comment", "labels", "close", "publish_pr", "replace_branch", "forward_feedback"} {
+			out = append(out, Capability{op, op, []string{"repository"}})
+		}
+		return out
+	default:
+		return nil
+	}
+	return []Capability{{"ingest", "inbound", kinds}, {"send", "outbound", kinds}, {"reply", "responses", kinds}, {"ack", "system", kinds}}
+}
+func Supports(provider, op, kind string) bool {
+	for _, c := range Capabilities(provider) {
+		if c.Operation == op {
+			for _, k := range c.Targets {
+				if k == kind {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// Open verifies identity without sending. Run must stop on cancellation and
+// heartbeat after a successful poll, including an empty poll. Never retry writes here.
+type Runtime interface {
+	Identity() (scope, account string)
+	Run(context.Context, Generation) error
+	Send(context.Context, Action) Result
+	Close()
+}
+type Factory func(context.Context, Connection) (Runtime, error)
+type RetryAfter struct{ Delay time.Duration }
+
+func (RetryAfter) Error() string { return "provider throttled" }
+
+type Ownership interface {
+	Acquire(context.Context, Connection, string) error
+	Renew(context.Context, Connection, string) error
+	Release(context.Context, string, string) error
+}
+type Event struct {
+	Origin                                                               Origin
+	TargetKind, Route, Lease, Kind, ID, Checkpoint, Pagination, WorkKind string
+}
+
+func (o Origin) Matches(other Origin) bool {
+	return o.ConnectionID == other.ConnectionID && o.Provider == other.Provider && o.Project == other.Project && o.Account == other.Account && o.Scope == other.Scope && o.Revision == other.Revision && o.Assignment == other.Assignment
+}
+
+type filterKey struct{}
+
+func WithTargetFilter(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, filterKey{}, id)
+}
+func TargetFilter(ctx context.Context) string { id, _ := ctx.Value(filterKey{}).(string); return id }
+func SendDestinations() string {
+	var parts []string
+	for _, p := range []string{"slack", "discord", "email", "telegram", "x"} {
+		for _, c := range Capabilities(p) {
+			if c.Operation == "send" {
+				parts = append(parts, p+" ("+strings.Join(c.Targets, ", ")+")")
+			}
+		}
+	}
+	return strings.Join(parts, ", ")
+}

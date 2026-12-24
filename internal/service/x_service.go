@@ -698,6 +698,7 @@ func (s *XService) ingestMention(ctx context.Context, projectID string, tweet XT
 	}
 	ctx = models.WithChannelSenderName(ctx, models.TaskOriginX, user.Username)
 	runChannelChatIngress(ctx, channelChatIngressOptions{
+		Router:        s.channelMessageRouter,
 		PromoteQueued: s.queuedTurnPromoter,
 		Platform:      "x", ProjectID: projectID, Message: text, Source: models.TaskOriginX, Surface: chatcontrol.SurfaceX, Start: s.now(),
 		TaskRepo: s.taskRepo, ExecRepo: s.execRepo, ThreadInputRepo: s.threadInputRepo, LLMConfigRepo: s.llmConfigRepo,
@@ -859,7 +860,7 @@ func (s *XService) runtimeTools(callerTaskID, projectID, accountID, userID, conv
 		QueuedTaskThreadPromoter: s.queuedTaskThreadPromoter,
 		OnTaskInputQueued:        s.taskSvc.notifyTaskInputQueued,
 		CompleteExecution:        channelCompletionFunc("x", s.execRepo, s.taskRepo, s.executionStreamHub, s.queuedTurnPromoter),
-		ChannelMessageRouter:     s.channelMessageRouter,
+		ChannelMessageRouter:     s.channelMessageRouter.ForWork(callerTaskID).withXAccount(accountID),
 		ReplyContext:             ChannelReplyContext{Source: models.TaskOriginX, XAccountID: accountID, XConversationID: conversationID, XReplyToTweetID: replyToTweetID, XUserID: userID, XUsername: username},
 		NewQueuedInput: func(_ *models.Task, _, _ string) *models.ThreadInput {
 			return &models.ThreadInput{XAccountID: accountID, XConversationID: conversationID, XReplyToTweetID: replyToTweetID, XUserID: userID, XUsername: username}

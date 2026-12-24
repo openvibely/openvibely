@@ -2058,6 +2058,7 @@ func channelReplyFromThreadInput(input models.ThreadInput) service.ChannelReplyC
 		DiscordThreadID:  input.DiscordThreadID,
 		DiscordMessageID: input.DiscordMessageID,
 		DiscordUserID:    input.DiscordUserID,
+		ConnectionID:     input.ConnectionID,
 		XAccountID:       input.XAccountID,
 		XConversationID:  input.XConversationID,
 		XReplyToTweetID:  input.XReplyToTweetID,
@@ -2556,7 +2557,7 @@ func (h *Handler) completeTaskSuccess(ctx context.Context, execID, taskID, outpu
 		h.worktreeSvc.ReconcilePendingGit(ctx, taskID)
 	}
 	h.publishExecutionTerminal(execID, models.ExecCompleted, "")
-	h.sendChannelResponse(ctx, task, channelReply, output, "", telegramMessageID)
+	h.sendChannelResponse(ctx, task, channelReply, output, "", telegramMessageID, execID)
 	h.notifySwarmChildTerminal(ctx, taskID)
 	return persistence.CompleteSuccessCompleted, nil
 }
@@ -2714,11 +2715,14 @@ func (h *Handler) completeWithCancellation(execID, taskID, output string, tokens
 		reply = channelReply[0]
 	}
 	h.notifySwarmChildTerminal(ctx, taskID)
-	h.sendChannelResponse(ctx, task, reply, output, "cancelled", telegramMessageID)
+	h.sendChannelResponse(ctx, task, reply, output, "cancelled", telegramMessageID, execID)
 }
 
-func (h *Handler) sendChannelResponse(ctx context.Context, task *models.Task, reply service.ChannelReplyContext, output, errMsg string, telegramMessageID int) {
+func (h *Handler) sendChannelResponse(ctx context.Context, task *models.Task, reply service.ChannelReplyContext, output, errMsg string, telegramMessageID int, execution ...string) {
 	if task == nil {
+		return
+	}
+	if h.channelMessageRouter.ForWork(task.ID, execution...).HandleReply(ctx, task, reply, output, errMsg) {
 		return
 	}
 	if reply.Source == models.TaskOriginTelegram && task.Category != models.CategoryChat && reply.TelegramChatID != 0 {
@@ -2969,7 +2973,7 @@ func (h *Handler) completeWithFailure(_ context.Context, execID, taskID, errorMe
 		applog.Infof("[handler] completeWithFailure task=%s error getting task: %v", taskID, err)
 		return
 	}
-	h.sendChannelResponse(ctx, task, channelReply, "", errorMessage, telegramMessageID)
+	h.sendChannelResponse(ctx, task, channelReply, "", errorMessage, telegramMessageID, execID)
 	if task != nil && (task.Category == models.CategoryActive || task.Category == models.CategoryCompleted) {
 		if err := h.taskRepo.UpdateCategory(ctx, taskID, models.CategoryBacklog); err != nil {
 			applog.Infof("[handler] completeWithFailure task=%s error moving to backlog: %v", taskID, err)
@@ -3010,7 +3014,7 @@ func (h *Handler) completeWithFailureAndOutput(_ context.Context, execID, taskID
 		applog.Infof("[handler] completeWithFailureAndOutput task=%s error getting task: %v", taskID, err)
 		return
 	}
-	h.sendChannelResponse(ctx, task, channelReply, output, errorMessage, telegramMessageID)
+	h.sendChannelResponse(ctx, task, channelReply, output, errorMessage, telegramMessageID, execID)
 	if task != nil && (task.Category == models.CategoryActive || task.Category == models.CategoryCompleted) {
 		if err := h.taskRepo.UpdateCategory(ctx, taskID, models.CategoryBacklog); err != nil {
 			applog.Infof("[handler] completeWithFailureAndOutput task=%s error moving to backlog: %v", taskID, err)
@@ -4428,6 +4432,7 @@ func (h *Handler) enqueueTaskThreadInputConfigured(ctx context.Context, taskID, 
 	goalID, _ := ctx.Value(continuationGoalKey{}).(string)
 	reply := firstChannelReply(channelReply)
 	queued := &models.ThreadInput{
+		ConnectionID:   reply.ConnectionID,
 		BindActiveTurn: true,
 		Scope:          models.ThreadInputScopeTask,
 		ProjectID:      task.ProjectID,

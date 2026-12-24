@@ -1,0 +1,162 @@
+package channel
+
+import (
+	"context"
+	"fmt"
+	"runtime"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+type fake struct {
+	Connection
+	active      *atomic.Int32
+	generations chan Generation
+}
+
+func (f *fake) Identity() (string, string) { return f.Scope, f.Account }
+func (f *fake) Run(ctx context.Context, g Generation) error {
+	f.generations <- g
+	<-ctx.Done()
+	return ctx.Err()
+}
+func (f *fake) Close()                              { f.active.Add(-1) }
+func (f *fake) Send(context.Context, Action) Result { return Result{OK: true} }
+func TestChannelHundredRuntimes(t *testing.T) {
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	m := NewManager(6, nil)
+	m.backoff = time.Millisecond
+	var busy, peak, failures atomic.Int32
+	var active [100]atomic.Int32
+	generations := make(chan Generation, 200)
+	var all []Connection
+	for i := range active {
+		id := fmt.Sprint(i)
+		all = append(all, Connection{ID: id, Provider: "x", Account: id, Scope: "app", Enabled: true, Revision: 1, CredentialRef: "fixture"})
+	}
+	m.Register("x", func(ctx context.Context, c Connection) (Runtime, error) {
+		current := busy.Add(1)
+		defer busy.Add(-1)
+		for high := peak.Load(); current > high; high = peak.Load() {
+			if peak.CompareAndSwap(high, current) {
+				break
+			}
+		}
+		time.Sleep(time.Millisecond)
+		if c.ID == "0" {
+			failures.Add(1)
+			return nil, RetryAfter{Delay: time.Millisecond}
+		}
+		var i int
+		fmt.Sscan(c.ID, &i)
+		if active[i].Add(1) != 1 {
+			t.Error("concurrent owner")
+		}
+		return &fake{c, &active[i], generations}, nil
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	defer m.Shutdown(ctx)
+	start := time.Now()
+	require.NoError(t, m.Reload(all))
+	require.NoError(t, m.Reload(all))
+	require.ErrorIs(t, m.Reload(append(all, all[0])), ErrConflict)
+	var stale Generation
+	for range 99 {
+		select {
+		case g := <-generations:
+			if g.slot.conn.ID == "1" {
+				stale = g
+			}
+			require.True(t, g.Pulse())
+		case <-ctx.Done():
+			t.Fatal("startup timeout")
+		}
+	}
+	startup := time.Since(start)
+	runtime.ReadMemStats(&after)
+	require.LessOrEqual(t, peak.Load(), int32(6))
+	require.Eventually(t, func() bool { return m.Status("0", 0).State == "disconnected" }, 4*time.Second, time.Millisecond)
+	require.Equal(t, int32(8), failures.Load())
+	t.Logf("startup=%s allocated=%dB peak opens=%d queued at completion=%d retries=%d", startup, after.TotalAlloc-before.TotalAlloc, peak.Load(), len(generations), m.Status("0", 0).Retries)
+	require.Equal(t, "stalled", m.Status("1", time.Nanosecond).State)
+	require.True(t, stale.Pulse())
+	all[1].Revision++
+	all[1].CredentialRef = "rotated"
+	require.NoError(t, m.Reload(all))
+	require.False(t, stale.Pulse())
+	var group sync.WaitGroup
+	for range 20 {
+		group.Go(func() { _ = m.Reconnect("1"); m.Status("2", 0) })
+	}
+	group.Wait()
+	for range 10 {
+		all[1].Enabled = false
+		require.NoError(t, m.Reload(all))
+		all[1].Enabled = true
+		require.NoError(t, m.Reload(all))
+	}
+	require.Eventually(t, func() bool { return m.Status("1", 0).State == "ready" }, time.Second, time.Millisecond)
+	require.Equal(t, "ready", m.Status("2", 0).State)
+	require.NoError(t, m.Reconnect("0"))
+	require.Eventually(t, func() bool { return m.Status("0", 0).State == "backoff" }, time.Second, time.Millisecond)
+	require.NoError(t, m.Shutdown(ctx))
+	for i := range active {
+		require.Zero(t, active[i].Load())
+	}
+	require.ErrorIs(t, m.Reload(all), ErrUnavailable)
+}
+
+func TestChannelManagerTerminalAndLimits(t *testing.T) {
+	m := NewManager(1, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	defer m.Shutdown(ctx)
+	var opened atomic.Int32
+	var attempts atomic.Int32
+	events := make(chan Generation, 2)
+	m.SetLimit("x", func(ctx context.Context, c Connection, op string) error {
+		if op == "send" {
+			return RetryAfter{Delay: time.Hour}
+		}
+		return nil
+	})
+	m.Register("x", func(ctx context.Context, c Connection) (Runtime, error) {
+		attempts.Add(1)
+		if c.ID == "revoked" {
+			return nil, ErrTerminal
+		}
+		opened.Add(1)
+		return &fake{c, &opened, events}, nil
+	})
+	good := Connection{ID: "one", Provider: "x", Scope: "app", Account: "one", Revision: 1, Enabled: true, CredentialRef: "ref"}
+	bad, missing := good, good
+	bad.ID, bad.Account = "revoked", "two"
+	missing.ID, missing.Account, missing.CredentialRef = "missing", "three", ""
+	require.NoError(t, m.Test(ctx, good))
+	require.Zero(t, opened.Load())
+	require.NoError(t, m.Reload([]Connection{good, bad, missing}))
+	select {
+	case g := <-events:
+		require.NoError(t, g.WaitForPoll(ctx))
+	case <-ctx.Done():
+		t.Fatal("runtime did not start")
+	}
+	require.Eventually(t, func() bool {
+		return m.Status("revoked", 0).State == "disconnected" && m.Status("missing", 0).State == "disconnected"
+	}, time.Second, time.Millisecond)
+	require.Equal(t, int32(3), attempts.Load())
+	require.Zero(t, m.Status("revoked", 0).Retries)
+	a := Action{Origin: Origin{Provider: "x", ConnectionID: "one", Scope: "app", Account: "one", Revision: 1}, Operation: "send", Kind: "account"}
+	allow := func(context.Context, Action) error { return nil }
+	require.False(t, m.Send(ctx, a, allow).OK)
+	m.SetLimit("x", nil)
+	require.True(t, m.Send(ctx, a, allow).OK)
+	a.Origin.Account = "two"
+	require.False(t, m.Send(ctx, a, allow).OK)
+}

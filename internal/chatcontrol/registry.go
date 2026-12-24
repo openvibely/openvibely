@@ -43,6 +43,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/openvibely/openvibely/internal/channel"
+
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/pkg/toolschema"
@@ -634,6 +636,7 @@ var sendMessageParams = &toolschema.Schema{
 			Enum:        []any{"send", "list"},
 			Description: "send delivers a message. list returns a bounded page of configured outbound targets including their target_kind.",
 		},
+		"connection_id": {Type: "string", Description: "Exact assigned sending account from action=list. A saved target must match. Supported destinations: " + channel.SendDestinations()},
 		"target": {
 			Type:        "string",
 			Description: "Delivery target. Format: platform, platform:#target-name, platform:target_id, or platform:target_id:thread_id. Saved outbound targets and home targets are preferred first. Authorized channel users/senders can be used as direct recipients, including email:person@example.com for an authorized Email sender, telegram:123456789 for an authorized Telegram numeric user ID, and slack:user:U123... or discord:user:1518288288572641398 for direct messages. Arbitrary unsaved explicit targets require the project policy. For Discord channel sends use discord:channel:<channel_id> or discord:channel:<channel_id>:<thread_id>. Prefer saved/named targets; call action=list to see configured targets.",
