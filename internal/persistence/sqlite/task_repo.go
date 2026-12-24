@@ -1054,7 +1054,7 @@ func (r *TaskRepo) createWithID(ctx context.Context, exec sqlExecutor, t *models
 		return err
 	}
 	if p, ok := models.PrincipalFromContext(ctx); ok {
-		_, err := exec.ExecContext(ctx, `UPDATE tasks SET author_user_id=?, author_name=? WHERE id=?`, p.UserID, p.Username, t.ID)
+		_, err := exec.ExecContext(ctx, `UPDATE tasks SET author_user_id=?, author_name=? WHERE id=?`, p.UserID, messageAuthorName(ctx, exec, p), t.ID)
 		if err != nil {
 			return err
 		}

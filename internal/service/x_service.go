@@ -696,6 +696,7 @@ func (s *XService) ingestMention(ctx context.Context, projectID string, tweet XT
 		handoffErr = err
 		return alreadyHandedOff, err
 	}
+	ctx = models.WithChannelSenderName(ctx, models.TaskOriginX, user.Username)
 	runChannelChatIngress(ctx, channelChatIngressOptions{
 		PromoteQueued: s.queuedTurnPromoter,
 		Platform:      "x", ProjectID: projectID, Message: text, Source: models.TaskOriginX, Surface: chatcontrol.SurfaceX, Start: s.now(),

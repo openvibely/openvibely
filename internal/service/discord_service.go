@@ -451,6 +451,7 @@ func (s *DiscordService) processIncomingMessage(msg discordIncomingMessage) {
 		return
 	}
 	discordAckID := ""
+	ctx = models.WithChannelSenderName(ctx, models.TaskOriginDiscord, msg.Username)
 	runChannelChatIngress(ctx, channelChatIngressOptions{
 		PromoteQueued:   s.queuedTurnPromoter,
 		Platform:        "discord",
@@ -611,7 +612,7 @@ func (s *DiscordService) recordQueuedAttachmentFailure(ctx context.Context, proj
 	}
 	channelCompletionFunc("discord", s.execRepo, s.taskRepo, s.executionStreamHub, s.queuedTurnPromoter)(ctx, exec.ID, task.ID, "", msgText, 0, 0)
 	if s.chatBroadcaster != nil {
-		s.chatBroadcaster.Publish(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: projectID, ExecID: exec.ID, TaskID: task.ID, Message: msg.Text, Source: msg.Source, AgentName: "", HasAttachments: len(msg.Attachments) > 0})
+		s.chatBroadcaster.Publish(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: projectID, ExecID: exec.ID, AuthorName: channelEventAuthor(s.taskSvc, exec.AuthorName), TaskID: task.ID, Message: msg.Text, Source: msg.Source, AgentName: "", HasAttachments: len(msg.Attachments) > 0})
 	}
 }
 

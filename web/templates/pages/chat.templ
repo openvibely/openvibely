@@ -741,7 +741,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 					if (document.getElementById('chat-page-root')?.dataset.messageAuthors === 'true') {
 						roleDiv.textContent = author || 'User';
 					}
-					if (source && source !== 'web') {
+					if (source && source !== 'web' && (!author || source === 'api')) {
 						var badge = document.createElement('span');
 						badge.className = 'badge badge-xs badge-ghost ml-2';
 						badge.textContent = source;

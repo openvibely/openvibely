@@ -1326,6 +1326,7 @@ func (s *EmailService) processIncomingMessageWithNormalizedSelfAddress(ctx conte
 	}
 	handedOff := false
 	receiptRecorded := false
+	ctx = models.WithChannelSenderName(ctx, models.TaskOriginEmail, msg.FromAddress)
 	runChannelChatIngress(ctx, channelChatIngressOptions{
 		PromoteQueued:    s.queuedTurnPromoter,
 		Platform:         "email",
