@@ -56,7 +56,9 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 				return
 			}
 			content = ThemesContent(nil)
-		case "/providers", "/agents", "/skills", "/channels":
+		case "/settings/account":
+			content = AccountSettingsContent(models.Principal{Username: "alice"}, true)
+		case "/providers", "/agents", "/skills", "/channels", "/organization":
 			content = templ.Raw(`<div id="` + r.URL.Path[1:] + `-container">Configuration</div>`)
 		case "/settings/updates":
 			content = UpdateSettingsContent("project", update.CoordinatorSnapshot{AutomaticUpdates: true, AutomaticUpdatesSupported: true}, true, false, "")
@@ -97,6 +99,18 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		}
 	}))
 	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/tasks?project_id=first", "account-menu-project", func(b *composerFocusCDP) {
+		b.waitFor("project selector ready", `String(document.readyState==='complete' && !!window.htmx)`, "true")
+		b.evaluate(`const picker=document.getElementById('project-selector');picker.value='second';picker.dispatchEvent(new Event('change',{bubbles:true}));'switched'`)
+		b.waitFor("second project", `String(location.search==="?project_id=second" && !!document.getElementById("message-input") && !document.querySelector(".htmx-settling,.htmx-swapping"))`, "true")
+		for _, path := range []string{"/settings/account", "/organization"} {
+			b.evaluate(`document.querySelector('#sidebar-user-menu a[href^="` + path + `?"]').click();'opened'`)
+			b.waitFor("avatar link to "+path, `location.pathname+location.search`, path+"?project_id=second")
+			b.waitFor("settings settled", `String(document.documentElement.classList.contains('appearance-settings') && !document.querySelector('.htmx-settling,.htmx-swapping'))`, "true")
+			b.evaluate(`document.querySelector('[data-settings-back]').click();'back'`)
+			b.waitFor("Back restores second project", `location.pathname+location.search`, "/chat?project_id=second")
+		}
+	})
 	for _, section := range []string{"layout", "chat"} {
 		t.Run("retry-"+section, func(t *testing.T) {
 			runComposerFocusCDP(t, chrome, server.URL+"/tasks?project_id=first", "settings-retry-"+section, func(b *composerFocusCDP) {
