@@ -1890,7 +1890,7 @@ global.clearTimeout = () => {};
 global.setInterval = (fn, ms) => { if(ms === 20000) renewal = fn; else expiry = fn; return ms; };
 global.clearInterval = ms => { if(ms === 20000) renewal = null; else expiry = null; };
 global.window = {addEventListener: (n,f) => listeners[n]=f, removeEventListener: n => delete listeners[n], alert: m => {throw Error(m)}};
-const controls = {textarea: {focus(){}}, '[data-cancel]': {}, '[data-pending-editor-close]': {}, form: {getBoundingClientRect:()=>({left:100, right:500, top:100, bottom:400})}, '[role="alert"]': {}, '[type="submit"]': {}};
+const controls = {'ov-editor': {focus(){}}, '[data-cancel]': {}, '[data-pending-editor-close]': {}, form: {getBoundingClientRect:()=>({left:100, right:500, top:100, bottom:400})}, '[role="alert"]': {}, '[type="submit"]': {}};
 let closed = 0;
 let shown = 0;
 const dialogEvents = {};
@@ -1913,19 +1913,19 @@ global.fetch = (url, options) => {
  assert.equal(shown, 1);
  assert.equal(requests[0].url, '/thread-inputs/input-1/edit-hold?project_id=owning-project');
  // Clicking inside, or dragging from the editor onto the backdrop, keeps it open.
- dialogEvents.pointerdown({button:0, target:controls.textarea});
- await dialogEvents.click({target:controls.textarea});
- dialogEvents.pointerdown({button:0, target:controls.textarea});
+ dialogEvents.pointerdown({button:0, target:controls['ov-editor']});
+ await dialogEvents.click({target:controls['ov-editor']});
+ dialogEvents.pointerdown({button:0, target:controls['ov-editor']});
  await dialogEvents.click({target:dialog});
  assert.equal(closed, 0);
  assert.equal(requests.length, 1);
  // A drag into the editor can produce a click targeted at the common ancestor (dialog).
- controls.textarea.value = 'unsaved draft';
+ controls['ov-editor'].value = 'unsaved draft';
  dialogEvents.pointerdown({button:0, target:dialog, clientX:50, clientY:50});
  await dialogEvents.click({target:dialog, clientX:200, clientY:200});
  assert.equal(closed, 0);
  assert.equal(requests.length, 1);
- assert.equal(controls.textarea.value, 'unsaved draft');
+ assert.equal(controls['ov-editor'].value, 'unsaved draft');
  // Cancelled pointer gestures must not leave a dismissal armed.
  dialogEvents.pointerdown({button:0, target:dialog, clientX:50, clientY:50});
  dialogEvents.pointercancel();
@@ -1942,10 +1942,10 @@ global.fetch = (url, options) => {
  requests = []; closed = 0;
  opening = window.editPendingThreadInput(button);
  completeHold(); await opening;
- controls.textarea.value = 'draft';
+ controls['ov-editor'].value = 'draft';
  listeners['htmx:afterSwap']({detail:{target:{id:'pending-thread-inputs', contains:()=>true}}});
  assert.equal(closed, 0);
- assert.equal(controls.textarea.value, 'draft');
+ assert.equal(controls['ov-editor'].value, 'draft');
  // A rejected navigation never swaps and must not cancel the editor.
  if (listeners['htmx:beforeSwap']) listeners['htmx:beforeSwap']({detail:{target:{id:'main-content'}, shouldSwap:false}});
  assert.equal(closed, 0);
@@ -1972,7 +1972,7 @@ global.fetch = (url, options) => {
  // Failed renewal preserves the editor draft and prevents saving under a lost hold.
  opening = window.editPendingThreadInput(button);
  completeHold(); await opening;
- controls.textarea.value = 'unsaved draft';
+ controls['ov-editor'].value = 'unsaved draft';
  const workingFetch = global.fetch;
  global.fetch = () => new Promise(()=>{});
  const pending = renewal();
@@ -1981,7 +1981,7 @@ global.fetch = (url, options) => {
  assert.notEqual(renewal, null);
  now += 120000;
  expiry();
- assert.equal(controls.textarea.value, 'unsaved draft');
+ assert.equal(controls['ov-editor'].value, 'unsaved draft');
  assert.equal(controls['[type="submit"]'].disabled, true);
  assert.ok(controls['[role="alert"]'].textContent);
  assert.equal(renewal, null);
@@ -2021,13 +2021,13 @@ global.fetch = (url, options) => {
  global.fetch = workingFetch;
  opening = window.editPendingThreadInput(button);
  completeHold(); await opening;
- controls.textarea.value = 'saved draft';
+ controls['ov-editor'].value = 'saved draft';
  global.fetch = async () => ({ok:true, json:()=>new Promise(()=>{})});
  const save = controls.form.onsubmit({preventDefault(){}});
  await Promise.resolve(); await Promise.resolve();
  timeout(); await save;
- assert.equal(controls.textarea.value, 'saved draft');
- assert.equal(controls.textarea.disabled, false);
+ assert.equal(controls['ov-editor'].value, 'saved draft');
+ assert.equal(controls['ov-editor'].disabled, false);
  assert.match(controls['[role="alert"]'].textContent, /timed out/);
  global.fetch = workingFetch;
  const beforeExit = requests.length;
@@ -2036,7 +2036,7 @@ global.fetch = (url, options) => {
  // A rejected large save keeps the draft and Cancel still releases the hold.
  opening = window.editPendingThreadInput(button);
  completeHold(); await opening;
- controls.textarea.value = 'large message '.repeat(10000);
+ controls['ov-editor'].value = 'large message '.repeat(10000);
  global.fetch = async (url, options) => {
    assert.notEqual(options.keepalive, true);
    return {ok:false, json:async()=>({message:'Save rejected'})};
@@ -2052,7 +2052,7 @@ global.fetch = (url, options) => {
  opening = window.editPendingThreadInput(button);
  completeHold(); await opening;
  const largeDraft = '🦆 &'.repeat(20000);
- controls.textarea.value = largeDraft;
+ controls['ov-editor'].value = largeDraft;
  let finishSave;
  const saveRequests = [];
  global.fetch = (url, options) => {
@@ -2092,7 +2092,7 @@ global.fetch = (url, options) => {
  global.fetch = workingFetch;
  opening = window.editPendingThreadInput(button);
  completeHold(); await opening;
- controls.textarea.value = 'Keep denied draft';
+ controls['ov-editor'].value = 'Keep denied draft';
  global.fetch = async () => new Response(JSON.stringify({message:'Editor access required'}), {status:403,headers:{'X-OpenVibely-Permission-Denied':'true'}});
  const closedBeforeDenied = closed;
  controls['[role="alert"]'].textContent='';controls['[type="submit"]'].disabled=false;
@@ -2105,14 +2105,14 @@ global.fetch = (url, options) => {
  await controls.form.onsubmit({preventDefault(){}});
  assert.equal(toasts.length, 3);
  assert.equal(closed, closedBeforeDenied);
- assert.equal(controls.textarea.value, 'Keep denied draft');
- assert.equal(controls.textarea.disabled, false);
+ assert.equal(controls['ov-editor'].value, 'Keep denied draft');
+ assert.equal(controls['ov-editor'].disabled, false);
  assert.equal(controls['[role="alert"]'].textContent, '');
  global.fetch=async()=>new Response(JSON.stringify({message:'Request origin rejected'}),{status:403});
  await controls.form.onsubmit({preventDefault(){}});
  assert.equal(controls['[role="alert"]'].textContent,'Request origin rejected');
  assert.equal(toasts.length,3);
- assert.equal(controls.textarea.value,'Keep denied draft');
+ assert.equal(controls['ov-editor'].value,'Keep denied draft');
  global.fetch = workingFetch;
  listeners.pagehide();
  // Dismissal must still work after access is reduced to Viewer. The rejected
@@ -2121,7 +2121,7 @@ global.fetch = (url, options) => {
   global.fetch = workingFetch;
   opening = window.editPendingThreadInput(button);
   completeHold(); await opening;
-  controls.textarea.value = 'Discard this draft';
+  controls['ov-editor'].value = 'Discard this draft';
   const beforeClose = closed;
   const beforeToast = toasts.length;
   const deniedRequests = [];

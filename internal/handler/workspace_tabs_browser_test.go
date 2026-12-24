@@ -304,7 +304,7 @@ const workspaceTabsRealBrowserScript = `
  const wait=async(fn,label)=>{for(let n=0;n<500;n++){if(await fn())return;await new Promise(r=>setTimeout(r,20));}throw Error(label);};
  const root=i=>Array.from(document.querySelectorAll('[data-task-pane]')).find(el=>el.dataset.taskId===refs[i].task_id);
  const form=i=>root(i)?.querySelector('form[id^="task-thread-form"]');
- const input=i=>form(i)?.querySelector('textarea');
+ const input=i=>form(i)?.querySelector('ov-editor');
  await wait(()=>window.openVibelyTaskTabs,'tab controller');
  const subscriptions=[], nativeLive=window.openVibelyLive.live;
  window.openVibelyLive.live=function(project,task,handlers){
