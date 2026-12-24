@@ -645,6 +645,7 @@
         };
         action.onclick = send.onclick = () => perform(m,action.textContent);
         input.onkeydown = e => {
+            if (e.target !== input) return;
             if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send.click(); }
         };
         input.focus({preventScroll:true});

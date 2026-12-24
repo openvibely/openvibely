@@ -322,6 +322,10 @@ func TestTaskChecklistBrowser(t *testing.T) {
  result.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));result.click();
  check(instruction.isConnected && instruction.querySelector('[data-task-mention]') && instruction.value.includes('](ov://task/'),'mini mention insertion');
  check(new FormData(form).getAll('message').length===1 && !input.value,'mini note leaked into main draft');
+ const miniBadge=instruction.querySelector('[data-task-mention]');
+ miniBadge.focus();
+ check(miniBadge.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true})) && !quoted && instruction.isConnected,'mini composer intercepted Enter on a mention');
+ instruction.focus();
  instruction.clear();
  instruction.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',shiftKey:true,bubbles:true}));
  check(!quoted && instruction.isConnected,'Shift+Enter submitted');
