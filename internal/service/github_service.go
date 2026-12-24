@@ -217,10 +217,11 @@ type githubBranchChange struct {
 }
 
 type GitHubCreateIssueRequest struct {
-	Title     string
-	Body      string
-	Labels    []string
-	Assignees []string
+	EnsureLabels bool `json:",omitempty"`
+	Title        string
+	Body         string
+	Labels       []string
+	Assignees    []string
 }
 
 type runGitFunc func(ctx context.Context, dir string, extraEnv []string, args ...string) ([]byte, error)
@@ -2134,6 +2135,10 @@ func (s *GitHubService) EnsureIssueLabels(ctx context.Context, repo *GitHubRepoR
 	if err != nil {
 		return err
 	}
+	return s.ensureIssueLabels(ctx, repo, token, labels)
+}
+
+func (s *GitHubService) ensureIssueLabels(ctx context.Context, repo *GitHubRepoRef, token string, labels []string) error {
 	for _, label := range labels {
 		endpoint := fmt.Sprintf("%s/repos/%s/%s/labels/%s", githubAPIBaseURLForRepo(repo, s.apiBaseURL), url.PathEscape(repo.Owner), url.PathEscape(repo.Name), url.PathEscape(label))
 		req, err := s.newGitHubJSONRequest(ctx, http.MethodGet, endpoint, token, nil)
@@ -2191,6 +2196,11 @@ func (s *GitHubService) CreateIssue(ctx context.Context, repo *GitHubRepoRef, cr
 		return nil, err
 	}
 
+	if createReq.EnsureLabels {
+		if err := s.ensureIssueLabels(ctx, repo, token, labels); err != nil {
+			return nil, fmt.Errorf("ensuring GitHub issue labels: %w", err)
+		}
+	}
 	payload := map[string]any{"title": createReq.Title}
 	if strings.TrimSpace(createReq.Body) != "" {
 		payload["body"] = createReq.Body
