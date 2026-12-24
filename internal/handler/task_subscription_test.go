@@ -42,6 +42,7 @@ func TestTaskSubscriptionViewerAccess(t *testing.T) {
 	rec := request("GET", selector, "")
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Contains(t, rec.Body.String(), `data-mention-username=`)
+	require.Contains(t, rec.Body.String(), `data-mention-user-id=`)
 	require.NotContains(t, rec.Body.String(), `data-mention-username="subscriber"`)
 	require.Contains(t, rec.Body.String(), `data-searchable-selector-id="`+task.ID+`"`)
 	rec = request("POST", "/tasks/"+task.ID+"/subscription", "subscribed=true")
