@@ -7,6 +7,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 )
 
 // GetSwarm returns a swarm parent and its child task summary.
@@ -102,6 +103,8 @@ var actSwarmFollowup = defineAction("swarm.followup", ownTaskRef[swarmFollowupAr
 	return nil, statusErr(http.StatusBadRequest, "task is not part of a swarm")
 })
 
+const reviewerMessageConflict = "Wait for the merger to finish before messaging the reviewer."
+
 func (h *Handler) acceptSwarmChildFollowup(ctx context.Context, task *models.Task, message, agentID string) (map[string]string, error) {
 	agent, err := h.selectAgent(ctx, agentID, message, false)
 	if err != nil {
@@ -121,6 +124,9 @@ func (h *Handler) acceptSwarmChildFollowup(ctx context.Context, task *models.Tas
 		FatalQueueCareError: true,
 	})
 	if err != nil {
+		if errors.Is(err, persistence.ErrSwarmMergerRunning) {
+			return nil, statusErr(http.StatusConflict, reviewerMessageConflict)
+		}
 		if admissionErr, ok := err.(*taskFollowupAdmissionError); ok {
 			switch admissionErr.Op {
 			case taskFollowupAdmissionOpActiveCheck:
