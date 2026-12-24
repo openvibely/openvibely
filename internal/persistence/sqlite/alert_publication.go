@@ -159,9 +159,25 @@ func loadPublicationTarget(ctx context.Context, c sqlExecutor, a *models.Alert, 
 	return loadPublicationAccount(ctx, c, p)
 }
 
+func managedPublication(p *models.AlertPublication) bool {
+	id := p.Target.ConnectionID
+	return id != "" && !strings.HasPrefix(id, "legacy:")
+}
+
+func publicationApprovalExpired(a *models.Alert, now time.Time) bool {
+	return a.DecidedAt == nil || now.Sub(*a.DecidedAt) >= 24*time.Hour
+}
+
+func renewPublicationApproval(a *models.Alert, actor string, now time.Time) {
+	if managedPublication(a.Publication) && publicationApprovalExpired(a, now) {
+		a.Publication.ApprovedBy = actor
+		a.DecidedAt = &now
+	}
+}
+
 func loadPublicationAccount(ctx context.Context, c sqlExecutor, p *models.AlertPublication) error {
 	t := p.Target
-	if t.ConnectionID != "" && !strings.HasPrefix(t.ConnectionID, "legacy:") {
+	if managedPublication(p) {
 		o, err := resolveChannel(ctx, c, t.ProjectID, t.Platform, t.ConnectionID)
 		if err != nil {
 			return err
@@ -290,6 +306,7 @@ func (r *AlertRepo) ReviewPublication(ctx context.Context, project, id, revision
 			a.Claimant = ""
 			a.ClaimedAt = nil
 			if op == "retry" {
+				renewPublicationApproval(a, actor.UserID, now)
 				return audit()
 			}
 			// Continue to review in this transaction. No queued state is visible to the inbox.

@@ -51,7 +51,7 @@ func currentPublication(ctx context.Context, q sqlExecutor, a channel.Action, cl
 	p := saved.Publication
 	t := p.Target
 	active, err := publicationSourceActive(ctx, q, saved.ProjectID, p)
-	if err != nil || !active || !canChannelAct(ctx, q, saved.ProjectID, p.ApprovedBy, false) || saved.DecidedAt == nil || time.Since(*saved.DecidedAt) >= 24*time.Hour {
+	if err != nil || !active || !canChannelAct(ctx, q, saved.ProjectID, p.ApprovedBy, false) || publicationApprovalExpired(saved, time.Now()) {
 		return false
 	}
 	return a.Operation == "send" && a.Origin.ConnectionID == t.ConnectionID &&
