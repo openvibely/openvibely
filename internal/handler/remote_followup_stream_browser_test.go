@@ -184,7 +184,7 @@ func testRemoteFollowupStream(t *testing.T, mode string) {
  await call('complete');
  await wait(()=>thread()?.innerText.includes('first reply')&&thread().querySelector('[data-exec-status=completed]'));
  const session=()=>thread().querySelector('[name=attachment_session_id]').value;
- const draft=()=>thread().querySelector('textarea[name=message]');
+ const draft=()=>thread().querySelector('[name=message]');
  let upload, editor, queuedID;
  if(queued||reconnect){
    const transfer=new DataTransfer();

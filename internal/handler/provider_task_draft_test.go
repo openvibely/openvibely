@@ -277,7 +277,7 @@ func TestTaskDetailsReplacesUnavailableModelInChrome(t *testing.T) {
  window.taskWorkspace.openPanel('details');
  document.querySelector('[data-detail-editor="prompt"]').click();
  const dialog=document.getElementById('task-detail-text-editor');
- dialog.querySelector('textarea').value='Updated prompt';
+ dialog.querySelector('ov-editor').value='Updated prompt';
  dialog.querySelector('[type="submit"]').click();
  await wait(()=>!!finishPromptSave && !picker.disabled);
  removeModel();
