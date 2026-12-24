@@ -2207,6 +2207,9 @@ func (s *GitHubService) CreateIssue(ctx context.Context, repo *GitHubRepoRef, cr
 		return nil, err
 	}
 
+	if err := markIssueDispatch(ctx); err != nil {
+		return nil, err
+	}
 	var raw githubIssueAPI
 	if err := s.doGitHubJSON(req, &raw); err != nil {
 		return nil, err

@@ -61,6 +61,14 @@ func currentPublication(ctx context.Context, q sqlExecutor, a channel.Action, cl
 
 func (s *ChannelStore) Authorize(ctx context.Context, a channel.Action) error {
 	pending := false
+	dispatch := persistence.IssueDispatch(ctx)
+	var issue *persistence.ReviewedIssue
+	if dispatch != nil {
+		if a.Origin.Project != dispatch.Project || a.Origin.Provider != "github" || a.Operation != "create_issue" {
+			return channel.ErrUnavailable
+		}
+		issue = &dispatch.ReviewedIssue
+	}
 	err := withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
 		o := a.Origin
 		if o.Assignment != 0 {
@@ -85,7 +93,7 @@ func (s *ChannelStore) Authorize(ctx context.Context, a channel.Action) error {
 			}
 			return nil
 		}
-		raw, err := json.Marshal(a)
+		raw, err := json.Marshal(persistence.ReviewedAction{Action: a, Issue: issue})
 		if err != nil {
 			return err
 		}
@@ -98,9 +106,16 @@ func (s *ChannelStore) Authorize(ctx context.Context, a channel.Action) error {
 				return channel.ErrUnavailable
 			}
 			// A crash after this transaction has an uncertain outcome. Never reclaim.
-			return channelChange(q.ExecContext(ctx, `UPDATE channel_reviews SET outcome='unknown' WHERE alert_id=? AND outcome='approved' AND expires>unixepoch()`, id))
+			if err := channelChange(q.ExecContext(ctx, `UPDATE channel_reviews SET outcome='unknown' WHERE alert_id=? AND outcome='approved' AND expires>unixepoch()`, id)); err != nil {
+				return err
+			}
+			decision = nil
 		}
 		if decision == nil {
+			// Commit the automation dispatch and review consumption together.
+			if dispatch != nil {
+				return markGitHubIssueDedupDispatched(ctx, q, o.Project, dispatch.Repository, dispatch.Fingerprint, dispatch.Claim.OwnerToken)
+			}
 			return nil
 		}
 		id := persistence.NewID()
@@ -115,10 +130,13 @@ func (s *ChannelStore) Authorize(ctx context.Context, a channel.Action) error {
 	if err == nil && pending {
 		return channel.ErrReview
 	}
+	if err == nil && dispatch != nil {
+		dispatch.Dispatched = true
+	}
 	return err
 }
 
-func (s *ChannelStore) Review(ctx context.Context, project, id, state string) (a channel.Action, handled bool, err error) {
+func (s *ChannelStore) Review(ctx context.Context, project, id, state string) (review persistence.ReviewedAction, handled bool, err error) {
 	p, _ := models.PrincipalFromContext(ctx)
 	err = withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
 		var raw, owner, outcome, body string
@@ -135,9 +153,10 @@ func (s *ChannelStore) Review(ctx context.Context, project, id, state string) (a
 		if project != owner && !models.IsAggregateProject(project) || !canChannelAct(ctx, q, owner, p.UserID, true) {
 			return persistence.ErrProjectDenied
 		}
-		if outcome != "pending" || json.Unmarshal([]byte(raw), &a) != nil || a.Origin.Project != owner {
+		if outcome != "pending" || json.Unmarshal([]byte(raw), &review) != nil || review.Origin.Project != owner {
 			return channel.ErrConflict
 		}
+		a := review.Action
 		switch state {
 		case "approved":
 			display := reviewBody(a)

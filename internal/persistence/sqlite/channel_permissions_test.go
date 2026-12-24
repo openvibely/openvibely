@@ -152,7 +152,8 @@ func TestChannelReviewRevocationAndReplay(t *testing.T) {
 	_, _, err = s.Review(ctx, project, id, "approved")
 	require.Error(t, err)
 	id = request()
-	approved, _, err := s.Review(ctx, project, id, "approved")
+	reviewed, _, err := s.Review(ctx, project, id, "approved")
+	approved := reviewed.Action
 	require.NoError(t, err)
 	review := persistence.WithChannelReview(ctx, id)
 	altered := approved

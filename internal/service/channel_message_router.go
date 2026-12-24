@@ -89,6 +89,7 @@ type outboundXState struct {
 }
 
 type ChannelMessageRouter struct {
+	issueStore      persistence.AutomationStore
 	xAccount        string
 	task, execution string
 	connections     persistence.ChannelStore
