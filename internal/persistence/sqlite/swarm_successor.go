@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"errors"
 
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
@@ -81,15 +82,78 @@ func checkSwarmReadiness(ctx context.Context, tx sqlExecutor, parent *models.Tas
 	if err != nil {
 		return err
 	}
-	children, err := listSwarmChildren(ctx, tx, parent.ID)
+	if target.RerunGeneration != cfg.Generation {
+		return persistence.ErrSwarmNotReady
+	}
+	return checkSwarmDependencies(ctx, tx, parent.ID, cfg, role)
+}
+
+func checkSwarmDependencies(ctx context.Context, tx sqlExecutor, parentID string, cfg models.SwarmConfig, role models.SwarmRole) error {
+	children, err := listSwarmChildren(ctx, tx, parentID)
 	if err != nil {
 		return err
 	}
-	if target.RerunGeneration != cfg.Generation || !persistence.SwarmWorkersReady(children, cfg.Generation) {
+	if !persistence.SwarmWorkersReady(children, cfg.Generation) {
 		return persistence.ErrSwarmNotReady
 	}
 	if role != models.SwarmRoleReviewer && !persistence.SwarmReviewReady(children, cfg) {
 		return persistence.ErrSwarmNotReady
 	}
 	return nil
+}
+
+// The pool may wait for capacity after scheduling. Recheck in the transaction
+// that claims the slot, so queue promotion cannot race this decision.
+func recheckSwarmDispatch(ctx context.Context, tx sqlExecutor, task *models.Task) error {
+	if task.Status != models.StatusPending || task.ParentTaskID == nil {
+		return nil
+	}
+	switch task.SwarmRole {
+	case models.SwarmRoleReviewer, models.SwarmRoleMerger, models.SwarmRoleLegacyIntegrator:
+	default:
+		return nil
+	}
+	var raw string
+	var status models.TaskStatus
+	if err := tx.QueryRowContext(ctx, `SELECT status,swarm_config FROM tasks WHERE id=? AND project_id=? AND swarm_role='swarm_parent'`, *task.ParentTaskID, task.ProjectID).Scan(&status, &raw); err != nil {
+		return err
+	}
+	parent, err := models.ParseSwarmConfig(raw)
+	if err != nil || parent.Generation == 0 {
+		return err
+	}
+	cfg, err := models.ParseSwarmConfig(task.SwarmConfig)
+	if err != nil {
+		return err
+	}
+	err = checkSwarmDependencies(ctx, tx, *task.ParentTaskID, parent, task.SwarmRole)
+	if err != nil && !errors.Is(err, persistence.ErrSwarmNotReady) {
+		return err
+	}
+	if err != nil || status == models.StatusCancelled || cfg.RerunGeneration > parent.Generation {
+		task.Status = models.StatusBlocked
+		task.SwarmStatus = "pending"
+		// A deferred manual review must remain eligible when the queue drains.
+		if task.SwarmRole == models.SwarmRoleReviewer {
+			cfg.ReviewedGeneration = min(cfg.ReviewedGeneration, parent.Generation-1)
+		}
+	} else if cfg.RerunGeneration < parent.Generation {
+		// The newer work already finished while this task was pending. There may
+		// be no further completion callback to schedule another attempt.
+		cfg.RerunGeneration = parent.Generation
+	} else {
+		return nil
+	}
+	task.SwarmConfig, err = cfg.JSON()
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE tasks SET status=?,swarm_status=?,swarm_config=?,updated_at=datetime('now') WHERE id=?`, task.Status, task.SwarmStatus, task.SwarmConfig, task.ID)
+	return err
+}
+
+func (r *TaskRepo) publishBlockedSwarmTask(task *models.Task) {
+	if r.broadcaster != nil {
+		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskStatusChanged, TaskID: task.ID, TaskName: task.Title, ProjectID: task.ProjectID, Status: string(models.StatusBlocked), OldStatus: string(models.StatusPending), Category: string(task.Category)})
+	}
 }

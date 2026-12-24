@@ -3333,3 +3333,108 @@ func TestSwarmRequiredWorkerNotSuccessful(t *testing.T) {
 		require.ErrorIs(t, err, persistence.ErrSwarmNotReady)
 	}
 }
+
+func TestSwarmDispatchWaitsForNewWorkerInput(t *testing.T) {
+	for _, review := range []bool{true, false} {
+		role := models.SwarmRoleMerger
+		if review {
+			role = models.SwarmRoleReviewer
+		}
+		t.Run(string(role), func(t *testing.T) {
+			f := newFailedChildRepairFixture(t, 1, review, true)
+			target := f.merger
+			if review {
+				target = f.reviewer
+			}
+			w := f.workers[0]
+			f.terminal(w, models.StatusCompleted)
+			f.submittedRole(role)
+			input := f.enqueue(w)
+			claim, claimed, err := f.repo.ClaimTaskForDispatch(f.ctx, target.ID)
+			require.NoError(t, err)
+			require.False(t, claimed)
+			require.Equal(t, models.StatusBlocked, claim.Task.Status)
+			require.NoError(t, f.workerSvc.CancelQueuedTask(f.ctx, target.ID, ""))
+			_, err = f.inputs.CancelPending(f.ctx, input.ID)
+			require.NoError(t, err)
+			require.NoError(t, f.svc.RecomputeParentStatus(f.ctx, f.parent.ID))
+			f.submittedRole(role)
+			_, claimed, err = f.repo.ClaimTaskForDispatch(f.ctx, target.ID)
+			require.NoError(t, err)
+			require.True(t, claimed)
+			f.assertNoSubmission()
+		})
+	}
+}
+
+func TestSwarmDispatchRequiresFreshReviewBeforeMerge(t *testing.T) {
+	f := newFailedChildRepairFixture(t, 1, true, true)
+	w := f.workers[0]
+	f.terminal(w, models.StatusCompleted)
+	f.submittedRole(models.SwarmRoleReviewer)
+	require.NoError(t, f.workerSvc.CancelQueuedTask(f.ctx, f.reviewer.ID, ""))
+	f.terminal(f.reviewer, models.StatusCompleted)
+	f.submittedRole(models.SwarmRoleMerger)
+	require.NoError(t, f.svc.HandleChildFollowup(f.ctx, w.ID, "revision"))
+	f.terminal(w, models.StatusCompleted)
+	f.submittedRole(models.SwarmRoleReviewer)
+	claim, claimed, err := f.repo.ClaimTaskForDispatch(f.ctx, f.merger.ID)
+	require.NoError(t, err)
+	require.False(t, claimed)
+	require.Equal(t, models.StatusBlocked, claim.Task.Status)
+	require.NoError(t, f.workerSvc.CancelQueuedTask(f.ctx, f.merger.ID, ""))
+	f.terminal(f.reviewer, models.StatusCompleted)
+	f.submittedRole(models.SwarmRoleMerger)
+	_, claimed, err = f.repo.ClaimTaskForDispatch(f.ctx, f.merger.ID)
+	require.NoError(t, err)
+	require.True(t, claimed)
+}
+
+func TestSwarmDispatchUsesWorkCompletedWhileQueued(t *testing.T) {
+	f := newFailedChildRepairFixture(t, 1, true, true)
+	w := f.workers[0]
+	f.terminal(w, models.StatusCompleted)
+	f.submittedRole(models.SwarmRoleReviewer)
+	require.NoError(t, f.svc.HandleChildFollowup(f.ctx, w.ID, "revision"))
+	f.terminal(w, models.StatusCompleted)
+	f.assertNoSubmission()
+	claim, claimed, err := f.repo.ClaimTaskForDispatch(f.ctx, f.reviewer.ID)
+	require.NoError(t, err)
+	require.True(t, claimed)
+	cfg, err := models.ParseSwarmConfig(claim.Task.SwarmConfig)
+	require.NoError(t, err)
+	require.Equal(t, 2, cfg.RerunGeneration)
+	f.terminal(f.reviewer, models.StatusCompleted)
+	f.submittedRole(models.SwarmRoleMerger)
+}
+
+func TestSwarmReviewerWaitsForRunningFollowupAtClaim(t *testing.T) {
+	for _, direct := range []bool{false, true} {
+		t.Run(fmt.Sprintf("direct=%v", direct), func(t *testing.T) {
+			f := newFailedChildRepairFixture(t, 1, true, true)
+			w := f.workers[0]
+			f.terminal(w, models.StatusCompleted)
+			f.submittedRole(models.SwarmRoleReviewer)
+			require.NoError(t, f.svc.HandleChildFollowup(f.ctx, w.ID, "revision"))
+			require.NoError(t, f.repo.UpdateStatus(f.ctx, w.ID, models.StatusRunning))
+			var claimed bool
+			var err error
+			if direct {
+				claimed, err = f.repo.ClaimTask(f.ctx, f.reviewer.ID)
+			} else {
+				_, claimed, err = f.repo.ClaimTaskForDispatch(f.ctx, f.reviewer.ID)
+			}
+			require.NoError(t, err)
+			require.False(t, claimed)
+			reviewer, err := f.repo.GetByID(f.ctx, f.reviewer.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.StatusBlocked, reviewer.Status)
+			require.NoError(t, f.workerSvc.CancelQueuedTask(f.ctx, f.reviewer.ID, ""))
+			f.terminal(w, models.StatusCompleted)
+			f.submittedRole(models.SwarmRoleReviewer)
+			_, claimed, err = f.repo.ClaimTaskForDispatch(f.ctx, f.reviewer.ID)
+			require.NoError(t, err)
+			require.True(t, claimed)
+		})
+	}
+}
