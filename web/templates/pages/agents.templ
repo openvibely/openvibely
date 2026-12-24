@@ -526,24 +526,26 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 				return scoped;
 			}
 
-			let agentPluginState = { marketplaces: [], installed: [], available: [], runtime: [] };
-			let selectedPluginIDs = [];
-			let generatedSkillsState = [];
-					let generatedMCPServersState = [];
-					let agentOwnedSkillsState = { routed_skills: [], can_manage: false, protected: false };
-				let editingAgentSkillOriginalHandle = '';
-				let activeAgentSection = 'details';
-				let activeAgentID = '';
-				let agentModalGeneration = 0;
-				let agentModalHydration = { generation: 0, agentID: '', detailLoaded: true, hooksLoaded: true };
-				var deleteAgentID = '';
-		let installingPluginIDs = new Set();
-		let uninstallingPluginIDs = new Set();
-		let pendingUninstalledPluginIDs = new Set();
-		let addingMarketplace = false;
-		let removingMarketplaceNames = new Set();
-		let syncingMarketplaceNames = new Set();
-		let restoringDefaultMarketplaces = false;
+			// HTMX replays this classic script on each visit. Keep page globals redeclarable
+			// and advance request counters so old responses cannot hydrate a new editor.
+			var agentPluginState = { marketplaces: [], installed: [], available: [], runtime: [] };
+			var selectedPluginIDs = [];
+			var generatedSkillsState = [];
+			var generatedMCPServersState = [];
+			var agentOwnedSkillsState = { routed_skills: [], can_manage: false, protected: false };
+			var editingAgentSkillOriginalHandle = '';
+			var activeAgentSection = 'details';
+			var activeAgentID = '';
+			var agentModalGeneration = (window.agentModalGeneration || 0) + 1;
+			var agentModalHydration = { generation: agentModalGeneration, agentID: '', detailLoaded: true, hooksLoaded: true };
+			var deleteAgentID = '';
+			var installingPluginIDs = new Set();
+			var uninstallingPluginIDs = new Set();
+			var pendingUninstalledPluginIDs = new Set();
+			var addingMarketplace = false;
+			var removingMarketplaceNames = new Set();
+			var syncingMarketplaceNames = new Set();
+			var restoringDefaultMarketplaces = false;
 
 				function openDeleteAgentConfirm(button) {
 					if (!button) return;
@@ -610,11 +612,11 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 				});
 			}
 
-			let pluginSearchTerm = '';
-			let pluginRenderTimer = null;
-			let pluginCatalogLoading = false;
-			let pluginStateRequestToken = 0;
-			let pluginStateLoadInFlight = 0;
+			var pluginSearchTerm = '';
+			var pluginRenderTimer = null;
+			var pluginCatalogLoading = false;
+			var pluginStateRequestToken = (window.pluginStateRequestToken || 0) + 1;
+			var pluginStateLoadInFlight = 0;
 
 		function debouncedRenderPluginCatalog() {
 			if (pluginRenderTimer) {
@@ -1763,8 +1765,8 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 
 			}
 
-			let lifecycleHooksState = [];
-			let lifecycleProtectedAgent = false;
+			var lifecycleHooksState = [];
+			var lifecycleProtectedAgent = false;
 
 			async function loadLifecycleHooksForAgent(agentID, generation) {
 				if (!isCurrentAgentModalLoad(agentID, generation)) return;
@@ -2093,8 +2095,8 @@ window.renderSkillDependencyDetails?.(document.getElementById('agent_skill_depen
 			})();
 			setTimeout(() => {
 				const form = document.getElementById('agent_form');
-				if (form && !window._agentFormSubmitHooked) {
-					window._agentFormSubmitHooked = true;
+				if (form && !form.dataset.agentSubmitHooked) {
+					form.dataset.agentSubmitHooked = 'true';
 					form.addEventListener('submit', (event) => {
 						if (!validateScopedFilesDirectoryInput()) {
 							event.preventDefault();
