@@ -2332,7 +2332,7 @@
 						var permission = code === 'microphone-denied' ? 'Microphone' : 'Speech Recognition';
 						message = 'Allow OpenVibely in System Settings → Privacy & Security → ' + permission + '.';
 					} else if (code === 'missing-bundle') {
-						message = 'Launch OpenVibely.app to use dictation on macOS.';
+						message = 'This build is missing macOS privacy descriptions for dictation. Rebuild or update OpenVibely and restart it.';
 					} else if (code === 'speech-unavailable') {
 						message = 'macOS speech recognition is unavailable. Check your dictation language and connection.';
 					} else if (code === 'not-allowed' || code === 'NotAllowedError' || code === 'service-not-allowed') {

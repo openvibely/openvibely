@@ -8,6 +8,14 @@
 - (WKWebView *)webView;
 @end
 
+int ovHasDictationUsageDescriptions(void) {
+    @autoreleasepool {
+        NSDictionary *info = NSBundle.mainBundle.infoDictionary;
+        return [info[@"NSMicrophoneUsageDescription"] length] > 0 &&
+               [info[@"NSSpeechRecognitionUsageDescription"] length] > 0;
+    }
+}
+
 // One session per window. All session state is confined to the main queue.
 @interface OVDictation : NSObject <WKScriptMessageHandler> {
     WKWebView *view;
@@ -130,9 +138,8 @@
     if (session) [self fail:@"aborted"];
     view = [message.webView retain];
     NSString *token = session = [body[@"id"] copy];
-    // TCC terminates unbundled development builds missing usage descriptions.
-    NSDictionary *info = NSBundle.mainBundle.infoDictionary;
-    if (!info[@"NSMicrophoneUsageDescription"] || !info[@"NSSpeechRecognitionUsageDescription"]) {
+    // macOS can terminate a process that requests access without privacy descriptions.
+    if (!ovHasDictationUsageDescriptions()) {
         [self fail:@"missing-bundle"]; return;
     }
     [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted) {
