@@ -1058,3 +1058,59 @@ func TestScheduleGroupedDragUndoKeepsRestoredRun(t *testing.T) {
 	drag(nine, -time.Hour)
 	drag(nine.Add(-time.Hour), time.Hour)
 }
+
+func TestScheduleCadenceSkipsOnlyOriginalRuns(t *testing.T) {
+	for _, tc := range []struct {
+		repeat            models.RepeatType
+		interval, minutes int
+	}{
+		{models.RepeatHours, 1, 30}, {models.RepeatMinutes, 30, 15},
+	} {
+		t.Run(string(tc.repeat), func(t *testing.T) {
+			ctx := t.Context()
+			db := testutil.NewTestDB(t)
+			repo := NewScheduleRepo(db)
+			task := createTestTask(t, NewTaskRepo(db, nil))
+			nine := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)
+			now := nine.Add(-time.Hour)
+			s := models.Schedule{TaskID: task.ID, Timezone: "UTC", RunAt: nine, NextRun: &nine, RepeatType: tc.repeat, RepeatInterval: tc.interval, Enabled: true}
+			require.NoError(t, repo.Create(ctx, &s))
+			hour := models.ScheduleSkip{ScheduleID: s.ID, StartAt: nine.Unix(), EndAt: nine.Add(time.Hour).Unix()}
+			_, err := repo.ApplyCalendarAction(ctx, task.ProjectID, models.ScheduleCalendarAction{Action: "skip", Skips: []models.ScheduleSkip{hour}}, now)
+			require.NoError(t, err)
+			updated := s.WithCadence(models.RepeatMinutes, tc.minutes, now)
+			require.NoError(t, repo.UpdateForTask(ctx, &updated, task.ID))
+			step := time.Duration(tc.minutes) * time.Minute
+			for i := 0; i*tc.minutes <= 60; i++ {
+				at := nine.Add(time.Duration(i) * step)
+				skipped, until, err := repo.SuppressedOccurrence(ctx, s.ID, at)
+				require.NoError(t, err)
+				require.Equal(t, i%2 == 0 && i*tc.minutes < 60, skipped, at.String())
+				if skipped {
+					require.False(t, until.After(at.Add(step)), "dispatch must stop before the next active run")
+				}
+			}
+			saved, err := repo.GetByID(ctx, s.ID)
+			require.NoError(t, err)
+			advanced, err := repo.AdvanceSuppressedOccurrence(ctx, *saved, nine)
+			require.NoError(t, err)
+			require.True(t, advanced)
+			saved, err = repo.GetByID(ctx, s.ID)
+			require.NoError(t, err)
+			require.Equal(t, nine.Add(step), *saved.NextRun)
+		})
+	}
+}
+
+func TestScheduleOriginalSkippedRunsIncludesMovedSlots(t *testing.T) {
+	nine := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)
+	slot := func(minutes int) int64 { return nine.Add(time.Duration(minutes) * time.Minute).Unix() }
+	s := models.Schedule{ID: "s", RunAt: nine, RepeatType: models.RepeatMinutes, RepeatInterval: 30, OccurrenceMoves: map[int64]int64{slot(30): slot(45)}}
+	windows := []models.ScheduleSkip{{ScheduleID: s.ID, StartAt: slot(0), EndAt: slot(60)}}
+	require.Equal(t, []models.ScheduleSkip{
+		{ScheduleID: s.ID, StartAt: slot(0), EndAt: slot(0) + 1},
+		{ScheduleID: s.ID, StartAt: slot(45), EndAt: slot(45) + 1},
+	}, originalSkippedRuns(s, windows))
+	s.RepeatType, s.RepeatInterval, s.OccurrenceMoves = models.RepeatSeconds, 1, nil
+	require.Equal(t, windows, originalSkippedRuns(s, windows))
+}
