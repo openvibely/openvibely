@@ -110,9 +110,9 @@ func checkSwarmDependencies(ctx context.Context, tx sqlExecutor, parentID string
 	return nil
 }
 
-// Direct messages bypass pool dispatch. Check dependencies before admitting
+// Direct and promoted messages bypass pool dispatch. Check dependencies before admitting
 // the execution, using the generation HandleChildFollowup will assign.
-func checkDirectSwarmFollowup(ctx context.Context, tx sqlExecutor, taskID string) error {
+func checkSwarmFollowup(ctx context.Context, tx sqlExecutor, taskID string) error {
 	var parentID, raw string
 	var role models.SwarmRole
 	err := tx.QueryRowContext(ctx, `SELECT p.id, p.swarm_config, c.swarm_role
