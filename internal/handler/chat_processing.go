@@ -2041,8 +2041,14 @@ func (h *Handler) xRuntimeToolsForThreadInput(taskID string, input models.Thread
 }
 
 func channelReplyFromThreadInput(input models.ThreadInput) service.ChannelReplyContext {
+	source := input.Source
+	if source == models.TaskOriginWeb && input.RetrySourceExecutionID != "" {
+		// Web initiated the retry. Resolve the reply from the saved execution
+		// origin just as we do when the retry starts immediately.
+		source = ""
+	}
 	return service.ChannelReplyContext{
-		Source:           input.Source,
+		Source:           source,
 		TelegramChatID:   input.TelegramChatID,
 		TelegramUserID:   input.TelegramUserID,
 		SlackTeamID:      input.SlackTeamID,
