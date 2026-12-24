@@ -160,3 +160,33 @@ func TestChannelManagerTerminalAndLimits(t *testing.T) {
 	a.Origin.Account = "two"
 	require.False(t, m.Send(ctx, a, allow).OK)
 }
+
+type intermittentRuntime struct {
+	*fake
+	pollOK bool
+}
+
+func (r *intermittentRuntime) Run(_ context.Context, g Generation) error {
+	if r.pollOK {
+		g.Pulse()
+	}
+	return fmt.Errorf("fixture disconnect")
+}
+
+func TestChannelManagerResetsRetriesAfterSuccessfulPoll(t *testing.T) {
+	m := NewManager(1, nil)
+	m.backoff = time.Millisecond
+	defer m.Shutdown(context.Background())
+	var attempts, active atomic.Int32
+	c := Connection{ID: "one", Provider: "x", Scope: "app", Account: "one", Enabled: true, CredentialRef: "fixture"}
+	m.Register(c.Provider, func(_ context.Context, c Connection) (Runtime, error) {
+		active.Add(1)
+		// Nine healthy sessions followed by failures before the first poll.
+		return &intermittentRuntime{&fake{Connection: c, active: &active}, attempts.Add(1) <= 9}, nil
+	})
+	require.NoError(t, m.Reload([]Connection{c}))
+	require.Eventually(t, func() bool { return m.Status(c.ID, 0).State == "disconnected" }, 4*time.Second, time.Millisecond)
+	// The last healthy session's disconnect starts a fresh seven-retry budget.
+	require.Equal(t, int32(9+7), attempts.Load())
+	require.Equal(t, 7, m.Status(c.ID, 0).Retries)
+}
