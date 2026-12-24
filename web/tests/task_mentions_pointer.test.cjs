@@ -81,6 +81,13 @@ for (const engine of [chromium, webkit]) {
         await page.keyboard.press('Shift+ArrowLeft');
         await roundTrip();
         assert.deepEqual(await editor.evaluate(el => el.getSelection()), [4, 5]);
+        await page.keyboard.press('Shift+ArrowLeft');
+        assert.deepEqual(await editor.evaluate(el => el.getSelection()), [3, 5]);
+        await editor.evaluate(el => el.setSelectionRange(1, 1));
+        await page.keyboard.press('Shift+ArrowRight');
+        await roundTrip();
+        await page.keyboard.press('Shift+ArrowRight');
+        assert.deepEqual(await editor.evaluate(el => el.getSelection()), [1, 3]);
     });
 
     test(`${engine.name()} uses one editor for plain text, mentions and submission`, async t => {
