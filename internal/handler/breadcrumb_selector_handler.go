@@ -97,6 +97,18 @@ func (h *Handler) GetBreadcrumbSelectorResults(c echo.Context) error {
 	for i := range items {
 		items[i].URL = breadcrumbSelectorItemURL(c.Param("resource"), items[i].ID, projectID, c.QueryParam("tab"), c.QueryParam("view"), c.QueryParam("from"), c.QueryParam("automation_id"), c.QueryParam("automation_name"))
 	}
+	if kind == "Task" && c.QueryParam("people") == "1" && h.alertSvc != nil {
+		// Task links can span shared checkouts. Usernames belong to the sending project only.
+		origin := c.QueryParam("mention_project")
+		if origin == "" || (origin != projectID && !models.IsSharedProjectID(projectID)) || models.IsAggregateProject(origin) {
+			return echo.NewHTTPError(http.StatusNotFound, "selector unavailable")
+		}
+		people, lookupErr := h.alertSvc.ListMentionPeople(c.Request().Context(), origin, search)
+		if lookupErr != nil {
+			return lookupErr
+		}
+		return render(c, http.StatusOK, components.MentionResults(people, items, hasMore, projectID))
+	}
 	if kind == "Task" && currentID != "" && h.alertSvc != nil {
 		subscribed, subErr := h.alertSvc.TaskSubscribed(c.Request().Context(), currentID)
 		if subErr == nil {

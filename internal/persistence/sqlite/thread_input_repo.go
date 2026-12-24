@@ -1627,17 +1627,7 @@ func (r *ThreadInputRepo) EditPending(ctx context.Context, id, content string, t
 		if updated.Source == models.TaskOriginSystemAgent {
 			return nil
 		}
-		previousMentions := make(map[string]bool)
-		for _, name := range taskMentionNames(previous) {
-			previousMentions[name] = true
-		}
-		var added []string
-		for _, name := range taskMentionNames(content) {
-			if !previousMentions[name] {
-				added = append(added, "@"+name)
-			}
-		}
-		return notifyTaskMentions(ctx, r.broadcaster, tx, updated.TaskID, "input:"+updated.ID, strings.Join(added, " "))
+		return notifyTaskMentions(ctx, r.broadcaster, tx, updated.TaskID, "input:"+updated.ID, content, previous)
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, persistence.ErrInputNotPending

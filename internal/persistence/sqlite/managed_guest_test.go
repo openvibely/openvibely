@@ -10,6 +10,7 @@ import (
 )
 
 func TestManagedGuestUpgradeDefault(t *testing.T) {
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
 	for _, model := range []string{"free", "account-model"} {
 		t.Run(model, func(t *testing.T) {
 			ctx := t.Context()
@@ -78,6 +79,7 @@ func TestBuiltinOpenVibelyReusesConnection(t *testing.T) {
 }
 
 func TestBuiltinOpenVibelyCreatesGuestAfterPreviousRemoval(t *testing.T) {
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
 	ctx := t.Context()
 	db := testutil.NewTestDB(t)
 	_, err := db.Exec(`DELETE FROM agent_configs`)
