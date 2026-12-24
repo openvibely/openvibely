@@ -159,7 +159,10 @@ func TestHandlerSupportsChatActionToolsResolvesMixtureAggregator(t *testing.T) {
 
 func TestUpdateProjectSettingsCapabilityAndInheritedDefaultModel(t *testing.T) {
 	h, _, llmConfigRepo, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, IsServerAdmin: true})
+	org := service.NewOrganizationService(db.Organizations, "secret")
+	h.SetOrganizationService(org)
+	h.workerSvc = service.NewWorkerService(nil, 5, db.Projects)
 	project := &models.Project{Name: "Chat Project Settings"}
 	require.NoError(t, h.projectRepo.Create(ctx, project))
 	model := &models.LLMConfig{Name: "Chat Project Model", Provider: models.ProviderTest, Model: "test-project-default"}
@@ -204,6 +207,13 @@ func TestUpdateProjectSettingsCapabilityAndInheritedDefaultModel(t *testing.T) {
 	require.True(t, handled)
 	require.True(t, isErr)
 	require.Contains(t, blockedOut, "not available in plan mode")
+
+	denied, handled, _, err := orchestrateRT.Executor(ctx, "update_project_settings", json.RawMessage(`{"max_workers":100}`))
+	require.NoError(t, err)
+	require.True(t, handled)
+	require.Contains(t, denied, "Server admin access is required")
+	require.NotContains(t, denied, "global worker limit")
+	require.NoError(t, org.Bootstrap(ctx, "", "", false))
 
 	out, handled, isErr, err := orchestrateRT.Executor(ctx, "update_project_settings", json.RawMessage(`{"default_model":"chat project model","max_workers":2}`))
 	require.NoError(t, err)

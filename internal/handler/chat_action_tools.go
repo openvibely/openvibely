@@ -593,7 +593,8 @@ func (h *Handler) chatActionHandlers(params streamingResponseParams, collector *
 					h.workerSvc.DispatchNext()
 				}
 			}
-			return service.ExecuteUpdateProjectSettingsRuntime(ctx, service.UpdateProjectSettingsRuntimeOptions{ProjectID: params.ProjectID,
+			return service.ExecuteUpdateProjectSettingsRuntime(h.projectRuntimePrincipalContext(ctx), service.UpdateProjectSettingsRuntimeOptions{ProjectID: params.ProjectID,
+				RequireServerAdmin: h.requireServerAdmin,
 				Input:              input,
 				ProjectSvc:         h.projectSvc,
 				ProjectRepo:        h.projectRepo,
