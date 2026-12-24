@@ -387,6 +387,22 @@ func (m *Manager) Send(ctx context.Context, a Action, authorize Policy) Result {
 		if err != nil || parent != a.Target {
 			return Result{Blocked: true}
 		}
+	} else if o.Provider == "discord" && a.Kind == "channel" {
+		resolver, ok := r.(DiscordDestinationResolver)
+		if !ok || a.Target == "" {
+			return Result{Blocked: true}
+		}
+		recipient, err := resolver.DiscordDMRecipient(ctx, a.Target)
+		if err != nil {
+			return Result{Blocked: true}
+		}
+		if recipient != "" {
+			// Replies and acknowledgements must match their immutable origin.
+			if a.Operation != "send" {
+				return Result{Blocked: true}
+			}
+			a.Kind, a.Target = "user", recipient
+		}
 	}
 	if authorize == nil || authorize(ctx, a) != nil {
 		return Result{}

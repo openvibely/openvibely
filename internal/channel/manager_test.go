@@ -277,3 +277,58 @@ func TestChannelDiscordThreadParent(t *testing.T) {
 	require.True(t, m.Send(ctx, a, allow).OK)
 	require.Equal(t, 1, f.writes)
 }
+
+type discordDestinationFixture struct {
+	*fake
+	recipient string
+	err       error
+	writes    []Action
+}
+
+func (f *discordDestinationFixture) DiscordDMRecipient(context.Context, string) (string, error) {
+	return f.recipient, f.err
+}
+func (f *discordDestinationFixture) Send(_ context.Context, a Action) Result {
+	f.writes = append(f.writes, a)
+	return Result{OK: true}
+}
+func TestChannelDiscordDestination(t *testing.T) {
+	ctx := t.Context()
+	m := NewManager(1, nil)
+	defer m.Shutdown(ctx)
+	c := Connection{ID: "bot", Provider: "discord", Scope: "guild", Account: "bot", Revision: 1, Enabled: true, CredentialRef: "fixture"}
+	started := make(chan Generation, 1)
+	f := &discordDestinationFixture{fake: &fake{c, new(atomic.Int32), started}, recipient: "333"}
+	m.Register("discord", func(context.Context, Connection) (Runtime, error) { return f, nil })
+	require.NoError(t, m.Reload([]Connection{c}))
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("fixture did not start")
+	}
+	a := Action{Origin: Origin{Provider: c.Provider, ConnectionID: c.ID, Account: c.Account, Scope: c.Scope, Revision: 1}, Operation: "send", Kind: "channel", Target: "111"}
+	rules := Rules{"actions.send": {Mode: "allow"}, "outbound.channel": {Mode: "all"}, "outbound.user": {Mode: "list", Members: []Member{{ID: "333"}}}, "actions.dm": {Mode: "off"}}
+	var decision error
+	check := func(_ context.Context, action Action) error {
+		decision = Document{"": rules}.Evaluate(action, func(field string, m Member) bool { return field == "outbound.user" && m.ID == "333" })
+		return decision
+	}
+	require.False(t, m.Send(ctx, a, check).OK)
+	require.ErrorIs(t, decision, ErrUnavailable)
+	rules["actions.dm"] = Rule{Mode: "ask"}
+	require.False(t, m.Send(ctx, a, check).OK)
+	require.ErrorIs(t, decision, ErrReview)
+	rules["actions.dm"] = Rule{Mode: "allow"}
+	f.recipient = "444"
+	require.False(t, m.Send(ctx, a, check).OK)
+	f.recipient, f.err = "", ErrUnavailable
+	require.True(t, m.Send(ctx, a, check).Blocked)
+	require.Empty(t, f.writes)
+	f.recipient, f.err = "333", nil
+	require.True(t, m.Send(ctx, a, check).OK)
+	require.Equal(t, "user", f.writes[0].Kind)
+	require.Equal(t, "333", f.writes[0].Target)
+	f.recipient = ""
+	require.True(t, m.Send(ctx, a, check).OK)
+	require.Equal(t, a, f.writes[1])
+}
