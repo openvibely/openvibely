@@ -65,6 +65,9 @@ func (r *TaskRepo) PrepareSwarmRerun(ctx context.Context, parent, child *models.
 		if _, err := models.ParseSwarmConfig(childConfig); err != nil {
 			return err
 		}
+		if err := checkSwarmReadiness(ctx, tx, savedParent, child.SwarmRole, childConfig); err != nil {
+			return err
+		}
 		var order int
 		if err := tx.QueryRowContext(ctx, activeBoardTailOrderQuery, parent.ProjectID).Scan(&order); err != nil {
 			return err

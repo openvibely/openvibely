@@ -2796,6 +2796,8 @@ func TestSwarmServiceRerunRoleRejectsActiveRoleExecutionWithoutRetargeting(t *te
 }
 
 type failedChildRepairFixture struct {
+	configs   persistence.LLMConfigStore
+	inputs    persistence.ThreadInputStore
 	t         *testing.T
 	ctx       context.Context
 	repo      persistence.TaskStore
@@ -2834,7 +2836,7 @@ func newFailedChildRepairFixture(t *testing.T, workers int, reviewerEnabled, mer
 	}
 	children, err := repo.ListSwarmChildren(ctx, parent.ID)
 	require.NoError(t, err)
-	f := &failedChildRepairFixture{t: t, ctx: ctx, repo: repo, execRepo: execRepo, svc: svc, workerSvc: workerSvc, parent: parent}
+	f := &failedChildRepairFixture{configs: env.LLMConfigs, inputs: env.ThreadInputs, t: t, ctx: ctx, repo: repo, execRepo: execRepo, svc: svc, workerSvc: workerSvc, parent: parent}
 	for i := range children {
 		child := children[i]
 		switch child.SwarmRole {
@@ -3182,4 +3184,152 @@ func TestSwarmMoveDestinationSurvivesCallbackBeforeCascade(t *testing.T) {
 	stored := requireFullSwarmTestTask(t, env.Tasks, parent.ID)
 	require.Equal(t, models.StatusCancelled, stored.Status)
 	require.Equal(t, models.CategoryCompleted, stored.Category)
+}
+
+func TestSwarmOverlappingWorkerGenerations(t *testing.T) {
+	f := newFailedChildRepairFixture(t, 4, true, true)
+	for _, i := range []int{1, 2, 3} {
+		require.NoError(t, f.svc.HandleChildFollowup(f.ctx, f.workers[i].ID, "coordinate"))
+	}
+	for _, i := range []int{1, 0, 3, 2} {
+		f.assertNoSubmission()
+		f.terminal(f.workers[i], models.StatusCompleted)
+		worker, err := f.repo.GetByID(f.ctx, f.workers[i].ID)
+		require.NoError(t, err)
+		cfg, err := models.ParseSwarmConfig(worker.SwarmConfig)
+		require.NoError(t, err)
+		require.Equal(t, i+1, cfg.CompletedGeneration)
+	}
+	f.submittedRole(models.SwarmRoleReviewer)
+	f.terminal(f.reviewer, models.StatusCompleted)
+	f.submittedRole(models.SwarmRoleMerger)
+	f.assertNoSubmission()
+}
+
+func TestSwarmWorkerFollowupDuringReview(t *testing.T) {
+	for _, workerFirst := range []bool{true, false} {
+		t.Run(fmt.Sprintf("workerFirst=%v", workerFirst), func(t *testing.T) {
+			f := newFailedChildRepairFixture(t, 2, true, true)
+			for _, w := range f.workers {
+				f.terminal(w, models.StatusCompleted)
+			}
+			f.submittedRole(models.SwarmRoleReviewer)
+			// The fixture has no execution pool. Release the first review just as
+			// executeTask does before its terminal callback.
+			require.NoError(t, f.workerSvc.CancelQueuedTask(f.ctx, f.reviewer.ID, ""))
+			require.NoError(t, f.repo.UpdateStatus(f.ctx, f.reviewer.ID, models.StatusRunning))
+			w := f.workers[0]
+			require.NoError(t, f.svc.HandleChildFollowup(f.ctx, w.ID, "revision"))
+			first, second := w, f.reviewer
+			if !workerFirst {
+				first, second = second, first
+			}
+			f.terminal(first, models.StatusCompleted)
+			f.assertNoSubmission()
+			f.terminal(second, models.StatusCompleted)
+			f.submittedRole(models.SwarmRoleReviewer)
+			f.assertNoSubmission()
+			f.terminal(f.reviewer, models.StatusCompleted)
+			f.submittedRole(models.SwarmRoleMerger)
+		})
+	}
+}
+
+func (f *failedChildRepairFixture) enqueue(w *models.Task) models.ThreadInput {
+	f.t.Helper()
+	input := models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: w.ProjectID, TaskID: w.ID, InputMode: models.ThreadInputModeQueued, Content: "coordinate"}
+	require.NoError(f.t, f.inputs.CreateQueued(f.ctx, &input))
+	return input
+}
+
+func TestSwarmWaitsForQueuedWorkerFollowups(t *testing.T) {
+	f := newFailedChildRepairFixture(t, 2, true, true)
+	w := f.workers[0]
+	model := models.LLMConfig{Name: "Worker", Provider: "test", Model: "test"}
+	require.NoError(t, f.configs.Create(f.ctx, &model))
+	queue := []models.ThreadInput{f.enqueue(w), f.enqueue(w)}
+	for _, worker := range f.workers {
+		f.terminal(worker, models.StatusCompleted)
+	}
+	for _, input := range queue {
+		f.assertNoSubmission()
+		exec := models.Execution{TaskID: w.ID, AgentConfigID: model.ID, IsFollowup: true, Status: models.ExecQueued}
+		require.NoError(t, f.inputs.ClaimQueuedForTaskExecutionWithModel(f.ctx, input.ID, &exec, w.AgentID, &model))
+		require.NoError(t, f.svc.HandleChildFollowup(f.ctx, w.ID, input.Content))
+		// Late completion of the previous turn cannot credit this assignment.
+		f.terminal(w, models.StatusCompleted)
+		f.assertNoSubmission()
+		row, err := f.repo.GetByID(f.ctx, w.ID)
+		require.NoError(t, err)
+		cfg, err := models.ParseSwarmConfig(row.SwarmConfig)
+		require.NoError(t, err)
+		require.Less(t, cfg.CompletedGeneration, cfg.RerunGeneration)
+		require.NoError(t, f.execRepo.MarkRunning(f.ctx, exec.ID))
+		f.terminal(w, models.StatusCompleted)
+		f.assertNoSubmission()
+		require.NoError(t, f.execRepo.Complete(f.ctx, exec.ID, models.ExecCompleted, "ok", "", 0, 0))
+		f.terminal(w, models.StatusCompleted)
+	}
+	f.submittedRole(models.SwarmRoleReviewer)
+	f.assertNoSubmission()
+}
+
+func TestSwarmQueueArrivesDuringSuccessorClaim(t *testing.T) {
+	for _, review := range []bool{true, false} {
+		f := newFailedChildRepairFixture(t, 2, review, true)
+		f.terminal(f.workers[0], models.StatusCompleted)
+		var input models.ThreadInput
+		f.svc.taskRepo = &swarmBeforeReadyWriteStore{TaskStore: f.repo, before: func() { input = f.enqueue(f.workers[0]) }}
+		f.terminal(f.workers[1], models.StatusCompleted)
+		f.assertNoSubmission()
+		f.svc.taskRepo = f.repo
+		_, err := f.inputs.CancelPending(f.ctx, input.ID)
+		require.NoError(t, err)
+		require.NoError(t, f.svc.OnChildCompleted(f.ctx, f.workers[0].ID))
+		if review {
+			f.submittedRole(models.SwarmRoleReviewer)
+		} else {
+			f.submittedRole(models.SwarmRoleMerger)
+		}
+	}
+}
+
+func TestSwarmFreshReviewFinishesBeforeStaleMerger(t *testing.T) {
+	f := newFailedChildRepairFixture(t, 1, true, true)
+	worker := f.workers[0]
+	f.terminal(worker, models.StatusCompleted)
+	f.submittedRole(models.SwarmRoleReviewer)
+	require.NoError(t, f.workerSvc.CancelQueuedTask(f.ctx, f.reviewer.ID, ""))
+	f.terminal(f.reviewer, models.StatusCompleted)
+	f.submittedRole(models.SwarmRoleMerger)
+	require.NoError(t, f.workerSvc.CancelQueuedTask(f.ctx, f.merger.ID, ""))
+	require.NoError(t, f.repo.UpdateStatus(f.ctx, f.merger.ID, models.StatusRunning))
+	require.NoError(t, f.svc.HandleChildFollowup(f.ctx, worker.ID, "new changes"))
+	f.terminal(worker, models.StatusCompleted)
+	f.submittedRole(models.SwarmRoleReviewer)
+	f.terminal(f.reviewer, models.StatusCompleted)
+	f.assertNoSubmission()
+	f.terminal(f.merger, models.StatusCompleted)
+	f.submittedRole(models.SwarmRoleMerger)
+	parent, err := f.repo.GetByID(f.ctx, f.parent.ID)
+	require.NoError(t, err)
+	require.NotEqual(t, models.StatusCompleted, parent.Status)
+	merger, err := f.repo.GetByID(f.ctx, f.merger.ID)
+	require.NoError(t, err)
+	cfg, err := models.ParseSwarmConfig(merger.SwarmConfig)
+	require.NoError(t, err)
+	require.Equal(t, 2, cfg.RerunGeneration)
+	require.Zero(t, cfg.MergedGeneration)
+}
+
+func TestSwarmRequiredWorkerNotSuccessful(t *testing.T) {
+	for _, status := range []models.TaskStatus{models.StatusFailed, models.StatusCancelled} {
+		f := newFailedChildRepairFixture(t, 2, true, true)
+		f.terminal(f.workers[0], status)
+		require.NoError(t, f.svc.HandleChildFollowup(f.ctx, f.workers[1].ID, "coordinate"))
+		f.terminal(f.workers[1], models.StatusCompleted)
+		f.assertNoSubmission()
+		_, err := f.svc.RerunRole(f.ctx, f.parent.ID, models.SwarmRoleReviewer)
+		require.ErrorIs(t, err, persistence.ErrSwarmNotReady)
+	}
 }

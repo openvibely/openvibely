@@ -2019,6 +2019,7 @@ func (h *Handler) cancelUnstartableQueuedInput(ctx context.Context, input models
 	}
 	if cancelled, err := h.threadInputRepo.CancelPending(ctx, input.ID); err == nil {
 		h.publishThreadInputCancelledEvent(cancelled)
+		h.recheckSwarmAfterInputCancellation(ctx, cancelled)
 	} else if !errors.Is(err, persistence.ErrInputNotPending) {
 		applog.Infof("[handler] cancelUnstartableQueuedInput input=%s error: %v", input.ID, err)
 	}
@@ -2647,6 +2648,24 @@ func (h *Handler) blockGitHubSDLCSuccessWithoutPullRequest(ctx context.Context, 
 		return true, fmt.Sprintf("GitHub SDLC implementation linked pull request #%d is not reviewable with the current published task work: %v; rerun after resolving PR publication", pullRequest.PRNumber, err)
 	}
 	return false, ""
+}
+
+// Cancelling the final input leaves no execution to send a completion event.
+func (h *Handler) recheckSwarmAfterInputCancellation(ctx context.Context, input *models.ThreadInput) {
+	if h.swarmSvc == nil || input == nil || input.Scope != models.ThreadInputScopeTask {
+		return
+	}
+	task, err := h.taskRepo.GetByID(ctx, input.TaskID)
+	if err != nil {
+		applog.Infof("[handler] checking cancelled input task=%s: %v", input.TaskID, err)
+		return
+	}
+	if task == nil || task.ParentTaskID == nil || task.Status != models.StatusCompleted || !models.IsSwarmChildRole(task.SwarmRole) {
+		return
+	}
+	if err := h.swarmSvc.RecomputeParentStatus(ctx, *task.ParentTaskID); err != nil {
+		applog.Infof("[handler] swarm input cancellation task=%s: %v", task.ID, err)
+	}
 }
 
 func (h *Handler) notifySwarmChildTerminal(ctx context.Context, taskID string) {
