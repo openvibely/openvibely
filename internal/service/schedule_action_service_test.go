@@ -1018,7 +1018,7 @@ func TestScheduleActionFirstRunInDSTGap(t *testing.T) {
 	}
 }
 
-func TestScheduleActionModifyCadenceAfterMove(t *testing.T) {
+func TestScheduleActionModifyAfterOccurrenceMove(t *testing.T) {
 	ctx := context.Background()
 	env := teststores.New(t)
 	project := &models.Project{Name: "Chat recurrence"}
@@ -1034,6 +1034,7 @@ func TestScheduleActionModifyCadenceAfterMove(t *testing.T) {
 		edit            ModifyScheduleRequest
 		next, following time.Time
 	}{
+		{"timezone", ModifyScheduleRequest{Timezone: "America/Los_Angeles"}, eleven.Add(8 * time.Hour), nine.AddDate(0, 0, 1).Add(8 * time.Hour)},
 		{"weekly", ModifyScheduleRequest{Repeat: "weekly"}, eleven, nine.AddDate(0, 0, 7)},
 		{"interval only", ModifyScheduleRequest{Interval: &two}, eleven, nine.AddDate(0, 0, 2)},
 		{"hourly", ModifyScheduleRequest{Repeat: "hours"}, nine.Add(time.Hour), eleven},
@@ -1049,8 +1050,12 @@ func TestScheduleActionModifyCadenceAfterMove(t *testing.T) {
 			require.NoError(t, err)
 			saved, err := env.Schedules.GetByID(ctx, s.ID)
 			require.NoError(t, err)
-			require.Equal(t, nine, saved.RunAt)
-			require.Equal(t, eleven.Unix(), saved.OccurrenceMoves[nine.Unix()])
+			anchor := nine
+			if tc.edit.Timezone != "" {
+				anchor = nine.Add(8 * time.Hour)
+			}
+			require.Equal(t, anchor, saved.RunAt)
+			require.Equal(t, anchor.Add(2*time.Hour).Unix(), saved.OccurrenceMoves[anchor.Unix()])
 			require.Equal(t, &tc.next, saved.NextRun)
 			require.Equal(t, &tc.following, saved.ComputeNextRun(tc.next))
 		})

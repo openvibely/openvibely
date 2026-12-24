@@ -374,11 +374,17 @@ func (c *AutomationCompiler) Save(ctx context.Context, request AutomationSaveReq
 				layout := automationRunAtLayout(runAtText)
 				scheduleWrite.PreserveTiming = schedule.Timezone == stored.Timezone && stored.WallAnchor().Format(layout) == schedule.WallAnchor().Format(layout) &&
 					stored.RepeatType == scheduleWrite.RepeatType && stored.RepeatInterval == scheduleWrite.RepeatInterval
-				if opened && schedule.Timezone == stored.Timezone && !scheduleWrite.PreserveTiming && stored.NextRun != nil {
+				zoneOnly := frequencyUnchanged && schedule.Timezone != stored.Timezone && stored.RepeatType.IsCalendarRepeat() && len(stored.OccurrenceMoves) > 0
+				if opened && (schedule.Timezone == stored.Timezone || zoneOnly) && !scheduleWrite.PreserveTiming && stored.NextRun != nil {
 					// Recover the exact occurrence for an unchanged start or next minute.
 					nextMinute := stored.NextRun.In(stored.Location()).Format("2006-01-02T15:04")
 					if runAtText == base.RunAt || (runAtText == base.NextRun && runAtText == nextMinute) {
-						updated := stored.WithCadence(scheduleWrite.RepeatType, scheduleWrite.RepeatInterval, c.now())
+						var updated models.Schedule
+						if zoneOnly {
+							updated = stored.WithCalendarTimezone(schedule.Timezone, c.now())
+						} else {
+							updated = stored.WithCadence(scheduleWrite.RepeatType, scheduleWrite.RepeatInterval, c.now())
+						}
 						scheduleWrite.RunAt, scheduleWrite.LocalTime = updated.RunAt, updated.LocalTime
 						scheduleWrite.NextRun, scheduleWrite.OccurrenceMoves = updated.NextRun, updated.OccurrenceMoves
 						node.Config["run_at"] = updated.WallAnchor().Format("2006-01-02T15:04")
