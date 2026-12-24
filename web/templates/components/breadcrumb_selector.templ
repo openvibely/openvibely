@@ -148,7 +148,7 @@ templ MentionResults(people []models.MentionPerson, items []models.BreadcrumbSel
 			if len(people)>0 {
 				@selectorSection("People")
 				for _, person := range people {
-					<button type="button" class={ templateui.SearchableSelectorOptionClass } role="option" aria-selected="false" data-breadcrumb-selector-option data-searchable-selector-option data-mention-username={ person.Username }>
+					<button type="button" class={ templateui.SearchableSelectorOptionClass } role="option" aria-selected="false" data-breadcrumb-selector-option data-searchable-selector-option data-mention-user-id={ person.UserID } data-mention-username={ person.Username }>
 						<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="7" r="4"></circle><path d="M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2"></path></svg>
 						<span class="min-w-0 flex-1 truncate text-left">{ person.DisplayName }</span>
 						<span class="truncate text-xs opacity-60">{ "@"+person.Username }</span>

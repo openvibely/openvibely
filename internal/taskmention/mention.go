@@ -1,4 +1,4 @@
-// Package taskmention handles inline task references in user-authored messages.
+// Package taskmention handles inline task and user references in user-authored messages.
 package taskmention
 
 import (
@@ -8,16 +8,24 @@ import (
 )
 
 // Keep this grammar aligned with web/assets/task-mentions.js.
-var tokens = regexp.MustCompile(`\[([^\[\]\r\n]{1,512})\]\(ov://task/(?:([a-zA-Z0-9_-]{1,128})/)?([a-zA-Z0-9_-]{1,128})\)|\]\(ov://task/`)
+var tokens = regexp.MustCompile(`\[([^\[\]\r\n]{1,512})\]\(ov://(?:task/(?:([a-zA-Z0-9_-]{1,128})/)?([a-zA-Z0-9_-]{1,128})|user/([a-zA-Z0-9_.-]{1,128}))\)|\]\(ov://task/`)
 
 type Part struct {
 	Text    string
-	ID      string
+	ID      string // Task ID only. Only task links participate in checkout remapping.
 	Project string
+	UserID  string
+}
+
+func (p Part) Source() string {
+	if p.UserID != "" {
+		return "[" + p.Text + "](ov://user/" + p.UserID + ")"
+	}
+	return p.Text
 }
 
 func Parse(s string) (parts []Part, malformed bool) {
-	if !strings.Contains(s, "](ov://task/") {
+	if !strings.Contains(s, "](ov://") {
 		return []Part{{Text: s}}, false
 	}
 	last := 0
@@ -29,7 +37,12 @@ func Parse(s string) (parts []Part, malformed bool) {
 		if m[0] > last {
 			parts = append(parts, Part{Text: s[last:m[0]]})
 		}
-		part := Part{Text: s[m[2]:m[3]], ID: s[m[6]:m[7]]}
+		part := Part{Text: s[m[2]:m[3]]}
+		if m[8] >= 0 {
+			part.UserID = s[m[8]:m[9]]
+		} else {
+			part.ID = s[m[6]:m[7]]
+		}
 		if m[4] >= 0 {
 			part.Project = s[m[4]:m[5]]
 		}
@@ -40,27 +53,6 @@ func Parse(s string) (parts []Part, malformed bool) {
 		parts = append(parts, Part{Text: s[last:]})
 	}
 	return parts, malformed
-}
-
-// UserSpan indexes the original text including the leading @.
-type UserSpan struct{ Start, End int }
-
-// Skip code and task links before matching usernames. Some hosted accounts
-// use an email as their username, so never resolve just its local part.
-var userTokens = regexp.MustCompile("(?s)```.*?```|`[^`\\n]*`|" + tokens.String() + `|(?:^|[\s(\[{,:;!?])@([\pL\pN_.+-]+(?:@[\pL\pN_.-]+)?)`)
-
-func UserSpans(text string) []UserSpan {
-	if !strings.Contains(text, "@") {
-		return nil
-	}
-	var spans []UserSpan
-	for _, match := range userTokens.FindAllStringSubmatchIndex(text, -1) {
-		start, end := match[len(match)-2], match[len(match)-1]
-		if start >= 0 {
-			spans = append(spans, UserSpan{start - 1, end})
-		}
-	}
-	return spans
 }
 
 func Label(title string) string {
@@ -84,13 +76,13 @@ func Link(title, id string) string { return "[" + Label(title) + "](ov://task/" 
 
 // Readable keeps internal task IDs out of plain-text titles and previews.
 func Readable(s string) string {
-	if !strings.Contains(s, "](ov://task/") {
+	if !strings.Contains(s, "](ov://") {
 		return s
 	}
 	parts, _ := Parse(s)
 	var b strings.Builder
 	for _, p := range parts {
-		if p.ID != "" {
+		if p.ID != "" || p.UserID != "" {
 			b.WriteByte('@')
 		}
 		b.WriteString(p.Text)
@@ -116,13 +108,16 @@ func Prompt(s string) string { return PromptWithResolver(s, nil) }
 const PendingProject = "pending-"
 
 func PromptWithResolver(s string, resolve func(Part) string) string {
-	if !strings.Contains(s, "](ov://task/") {
+	if !strings.Contains(s, "](ov://") {
 		return s
 	}
 	parts, _ := Parse(s)
 	var b strings.Builder
 	for _, p := range parts {
 		if p.ID == "" {
+			if p.UserID != "" {
+				b.WriteByte('@')
+			}
 			b.WriteString(p.Text)
 			continue
 		}

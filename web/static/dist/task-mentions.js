@@ -1,4 +1,4 @@
-// The editable DOM is the draft. Serialize task badges only at text boundaries.
+// The editable DOM is the draft. Serialize badges only at text boundaries.
 // Keep the grammar in sync with internal/taskmention.
 (() => {
     if (customElements.get('ov-editor')) return;
@@ -8,8 +8,9 @@
     const clipboardType = 'application/x-openvibely-task-mentions';
     // Drafts carry the picker project. Stored peer links pair the source project
     // with the task ID qualified by the execution host.
-    const token = /\[([^\[\]\r\n]{1,512})\]\(ov:\/\/task\/(?:([a-zA-Z0-9_-]{1,128})\/)?([a-zA-Z0-9_-]{1,128})\)/gu;
-    function link(title, id, project) {
+    const token = /\[([^\[\]\r\n]{1,512})\]\(ov:\/\/(?:task\/(?:([a-zA-Z0-9_-]{1,128})\/)?([a-zA-Z0-9_-]{1,128})|user\/([a-zA-Z0-9_.-]{1,128}))\)/gu;
+    function link(title, id, project, userID) {
+        if (userID) return `[${title}](ov://user/${userID})`;
         // Match taskmention.Label, counting Unicode code points rather than UTF-16 units.
         const label = title.replace(/[\[\]\\\p{Cc}\u2028\u2029]/gu, ' ').replace(/\p{White_Space}+/gu, ' ').replace(/^ | $/g, '') || 'Untitled task';
         const chars = Array.from(label);
@@ -18,33 +19,19 @@
 
     function parse(text) {
         return Array.from(text.matchAll(token), match => {
-            const [raw, title, project, id] = match;
-            return {start: match.index, end: match.index + raw.length, title, project, id};
+            const [raw, title, project, id, userID] = match;
+            return {start: match.index, end: match.index + raw.length, title, project, id, userID};
         });
     }
 
-    // People serialize as plain @username. Only decorate handles selected in this
-    // editor, so typing a partial name never traps the caret in a badge.
+    // Only task links need to be remapped between project checkouts.
+    function rewriteTasks(text, rewrite) {
+        return text.replace(token, (raw, title, origin, id, userID) =>
+            userID ? raw : rewrite(raw, title, origin, id));
+    }
+
     function editorRefs(editor, text) {
-        if (!editor.matches(source)) return [];
-        const tasks = parse(text);
-        if (!editor.mentionUsers?.size || !text.includes('@')) return tasks;
-        const refs = [];
-        let start = 0;
-        function addPeople(end) {
-            for (const match of text.slice(start, end).matchAll(/(?:^|[\s(\[{,:;!?])@([\p{L}\p{N}_.+-]+(?:@[\p{L}\p{N}_.-]+)?)/gu)) {
-                if (!editor.mentionUsers.has(match[1])) continue;
-                const after = start + match.index + match[0].length;
-                refs.push({start:after-match[1].length-1, end:after, username:match[1]});
-            }
-        }
-        for (const task of tasks) {
-            addPeople(task.start);
-            refs.push(task);
-            start = task.end;
-        }
-        addPeople(text.length);
-        return refs;
+        return editor.matches(source) ? parse(text) : [];
     }
 
     // WebKit needs a line box for the caret after a terminal non-editable badge.
@@ -57,22 +44,16 @@
         const fragment = document.createDocumentFragment();
         let start = 0;
         for (const ref of refs) {
-            if (ref.username) {
-                const person = document.createElement('span');
-                person.contentEditable = 'false';
-                person.dataset.userMention = ref.username;
-                person.textContent = ref.username;
-                fragment.append(text.slice(start, ref.start), person);
-                start = ref.end;
-                continue;
+            const chip = document.createElement(ref.userID ? 'span' : 'button');
+            chip.contentEditable = 'false';
+            if (ref.userID) chip.dataset.userMention = ref.userID;
+            else {
+                chip.type = 'button';
+                chip.dataset.taskMention = ref.id;
+                if (ref.project) chip.dataset.originProject = ref.project;
             }
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.contentEditable = 'false';
-            button.dataset.taskMention = ref.id;
-            if (ref.project) button.dataset.originProject = ref.project;
-            button.textContent = ref.title;
-            fragment.append(text.slice(start, ref.start), button);
+            chip.textContent = ref.title;
+            fragment.append(text.slice(start, ref.start), chip);
             start = ref.end;
         }
         if (text) fragment.append(text.slice(start));
@@ -86,8 +67,7 @@
 
     function serialize(node) {
         if (node.nodeType === Node.TEXT_NODE) return node.data;
-        if (node.matches?.('[data-user-mention]')) return '@' + node.textContent;
-        if (node.matches?.(badge)) return link(node.textContent, node.dataset.taskMention, node.dataset.originProject);
+        if (node.matches?.(editorBadge)) return link(node.textContent, node.dataset.taskMention, node.dataset.originProject, node.dataset.userMention);
         if (node.nodeName === 'BR') return node.hasAttribute('data-mention-placeholder') ? '' : '\n';
         return Array.from(node.childNodes, serialize).join('');
     }
@@ -239,7 +219,7 @@
             } else if (this.matches('ov-editor[name=prompt]')) {
                 // Initial server text may still be parsing on first connection.
                 queueMicrotask(() => {
-                    if (this.isConnected && !this.querySelector(badge) && this.textContent.includes('](ov://task/')) {
+                    if (this.isConnected && !this.querySelector(editorBadge) && this.textContent.includes('](ov://')) {
                         render(this, this.textContent);
                     }
                 });
@@ -430,7 +410,7 @@
                 const prefix = start && !/\s/.test(initial[start - 1]) ? ' ' : '';
                 const next = initial.charAt(end);
                 // Reuse an existing space and keep punctuation against the badge.
-                const space = !(insertion.startsWith('@') && next === '.') && next !== ' ' && /[\s.,!?;:…)\]}]/.test(next) ? '' : ' ';
+                const space = next !== ' ' && /[\s.,!?;:…)\]}]/.test(next) ? '' : ' ';
                 replace(input, start, end + (next === ' ' ? 1 : 0), prefix + insertion + space);
             } else if (toolbarSelection) {
                 input.focus({preventScroll:true});
@@ -475,9 +455,7 @@
             event.stopPropagation();
             const username = row.dataset.mentionUsername;
             if (username) {
-                input.mentionUsers ??= new Set();
-                input.mentionUsers.add(username);
-                finish('@' + username);
+                finish(link(username, null, null, row.dataset.mentionUserId));
                 return;
             }
             let id = row.dataset.searchableSelectorId;
@@ -521,7 +499,7 @@
     function historyKey(input, text) {
         if (!text.includes('](ov://task/')) return text;
         const project = mentionProject(input);
-        return text.replace(token, (raw, title, origin, id) => {
+        return rewriteTasks(text, (raw, title, origin, id) => {
             const owner = sourceProject(project, origin, id);
             return owner ? link(title, rawID(id), owner === project ? null : owner) : raw;
         });
@@ -530,7 +508,7 @@
     function forDestination(text, project, moveServer, taskID) {
         const destination = destinationProject(project, moveServer);
         let invalid;
-        const message = text.replace(token, (raw, title, origin, id) => {
+        const message = rewriteTasks(text, (raw, title, origin, id) => {
             const owner = sourceProject(project, origin, id);
             // Only the moving task follows the composer. Sibling tasks stay on the source.
             const self = taskID && owner === project && rawID(id) === rawID(taskID);
@@ -601,9 +579,11 @@
         if (input && !cursor) return;
         event.preventDefault();
         // Keep the handle when copying either a sent badge or a draft badge.
-        const people = fragment.querySelectorAll('[data-user-mention]');
-        for (const person of people) person.replaceWith(serialize(person));
-        event.clipboardData.setData('text/plain', people.length ? fragment.textContent : sel.toString());
+        const plain = fragment.querySelector('[data-user-mention]') ? fragment.cloneNode(true) : null;
+        if (plain) {
+            for (const person of plain.querySelectorAll('[data-user-mention]')) person.replaceWith('@' + person.textContent);
+        }
+        event.clipboardData.setData('text/plain', plain ? plain.textContent : sel.toString());
         // The copy event can target the body. Resolve the selection before losing its pane context.
         const project = originProject(range.commonAncestorContainer);
         if (project) {
@@ -629,7 +609,7 @@
         const project = mentionProject(input);
         let pasted;
         if (!input.dataset.mentionProject) {
-            pasted = text.replace(token, (raw, title, origin, id) => origin ? raw : link(title, id, project));
+            pasted = rewriteTasks(text, (raw, title, origin, id) => origin ? raw : link(title, id, project));
         } else if (input.form?.querySelector('[data-task-server-switch]') &&
             parse(text).every(ref => !ref.project || destinationProject(project, projectServer(ref.project)) === ref.project)) {
             // Match picker insertion. Keep sibling copies qualified until Send checks the destination.

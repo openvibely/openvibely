@@ -24,7 +24,7 @@ func TestTaskNotificationsRecipientsAndReadState(t *testing.T) {
 	stranger := models.WithPrincipal(ctx, models.Principal{UserID: "stranger", Username: "stranger"})
 	people, err := repo.ListMentionPeople(alice, p.ID, "")
 	require.NoError(t, err)
-	require.Contains(t, people, models.MentionPerson{Username: "bob", DisplayName: "bob"})
+	require.Contains(t, people, models.MentionPerson{UserID: "bob", Username: "bob", DisplayName: "bob"})
 	for _, person := range people {
 		require.NotContains(t, []string{"alice", "stranger"}, person.Username)
 	}
@@ -69,13 +69,13 @@ func TestTaskNotificationsRecipientsAndReadState(t *testing.T) {
 	require.Len(t, list(bob), 1)
 	// Mention Bob despite his subscription being off; emails and code aren't mentions.
 	require.NoError(t, withImmediateTx(bob, db, func(tx sqlExecutor) error {
-		return notifyTaskMentions(bob, nil, tx, task.ID, "mention-1", "@alice @bob @stranger email@bob `@stranger`")
+		return notifyTaskMentions(bob, nil, tx, task.ID, "mention-1", "[alice](ov://user/alice) [bob](ov://user/bob) [stranger](ov://user/stranger) email@bob `@stranger`")
 	}))
 	require.Len(t, list(bob), 2)
 	require.Empty(t, list(stranger))
 	// Retrying the exact message doesn't deliver a second mention.
 	require.NoError(t, withImmediateTx(bob, db, func(tx sqlExecutor) error {
-		return notifyTaskMentions(bob, nil, tx, task.ID, "mention-1", "@alice @bob")
+		return notifyTaskMentions(bob, nil, tx, task.ID, "mention-1", "[alice](ov://user/alice) [bob](ov://user/bob)")
 	}))
 	require.Len(t, list(bob), 2)
 	_, err = db.Exec(`DELETE FROM project_members WHERE project_id=? AND user_id='alice'`, p.ID)
@@ -90,12 +90,6 @@ func TestTaskNotificationsRecipientsAndReadState(t *testing.T) {
 	var alertsCreated int
 	require.NoError(t, db.QueryRow(`SELECT count(*) FROM alerts WHERE idempotency_key='task-question:q2'`).Scan(&alertsCreated))
 	require.Zero(t, alertsCreated)
-}
-
-func TestTaskMentionNames(t *testing.T) {
-	require.Equal(t, []string{"bob+work@example.com"}, taskMentionNames("@bob+work@example.com email@example.com"))
-	require.Equal(t, []string{"alice"}, taskMentionNames("[@bob follow-up](ov://task/t1) @alice"))
-	require.Equal(t, []string{"alice", "bob"}, taskMentionNames("@alice, (@bob) email@stranger `@code`\n```\n@fenced\n``` @alice"))
 }
 
 func TestTaskMentionsAcceptedWritesAndRollback(t *testing.T) {
@@ -119,17 +113,17 @@ func TestTaskMentionsAcceptedWritesAndRollback(t *testing.T) {
 	require.NoError(t, err)
 	defer b.Unsubscribe(stream)
 	tasks := stores.Tasks
-	task := &models.Task{ProjectID: "default", Title: "Mentions", Prompt: "Please review @recipient", Category: models.CategoryActive, Status: models.StatusCompleted, AgentID: &agent.ID}
+	task := &models.Task{ProjectID: "default", Title: "Mentions", Prompt: "Please review [recipient](ov://user/recipient)", Category: models.CategoryActive, Status: models.StatusCompleted, AgentID: &agent.ID}
 	require.NoError(t, tasks.Create(owner, task))
 	count(1)
 	execs := stores.Executions
-	e := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, PromptSent: "Direct @recipient", IsFollowup: true}
+	e := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, PromptSent: "Direct [recipient](ov://user/recipient)", IsFollowup: true}
 	input := &models.ThreadInput{Content: e.PromptSent}
 	started, err := execs.CreateDirectTaskFollowupOrQueue(owner, e, input)
 	require.NoError(t, err)
 	require.True(t, started)
 	count(2)
-	queued := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, AgentConfigID: agent.ID, Content: "Queued @recipient"}
+	queued := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, AgentConfigID: agent.ID, Content: "Queued [recipient](ov://user/recipient)"}
 	inputs := stores.ThreadInputs
 	require.NoError(t, inputs.CreateQueued(owner, queued))
 	count(3)
@@ -141,7 +135,7 @@ func TestTaskMentionsAcceptedWritesAndRollback(t *testing.T) {
 	}
 	require.Equal(t, []string{"recipient", "recipient", "recipient"}, delivered)
 	// Roll back after the mention has been inserted and its event staged.
-	rollback := &models.Task{ProjectID: "default", Title: "Rollback", Prompt: "@recipient", Category: models.CategoryActive, Status: models.StatusPending}
+	rollback := &models.Task{ProjectID: "default", Title: "Rollback", Prompt: "[recipient](ov://user/recipient)", Category: models.CategoryActive, Status: models.StatusPending}
 	err = tasks.CreateWithGoalAndCallback(owner, rollback, nil, func(persistence.Tx) error { return persistence.ErrProjectDenied })
 	require.ErrorIs(t, err, persistence.ErrProjectDenied)
 	for len(stream) > 0 {
@@ -161,7 +155,7 @@ func TestTaskMentionsAcceptedWritesAndRollback(t *testing.T) {
 	_, err = db.Exec(`DROP TRIGGER fail_mention_receipt`)
 	require.NoError(t, err)
 	// Private chats never create task mentions.
-	private := &models.Task{ProjectID: "default", Title: "Private", Prompt: "@recipient", Category: models.CategoryChat, Status: models.StatusPending}
+	private := &models.Task{ProjectID: "default", Title: "Private", Prompt: "[recipient](ov://user/recipient)", Category: models.CategoryChat, Status: models.StatusPending}
 	require.NoError(t, tasks.Create(owner, private))
 	count(3)
 	// A disabled recipient receives no new mention and cannot read old ones.
@@ -229,7 +223,7 @@ func TestQueuedMessageEditMentions(t *testing.T) {
 	require.NoError(t, err)
 	defer b.Unsubscribe(stream)
 	alerts := NewAlertRepo(db)
-	input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, Content: "Please review"}
+	input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, Content: "Please review @alice @lalalla npm install @types/node [bob](ov://user/alice) [alice](ov://user/bob)"}
 	require.NoError(t, inputs.CreateQueued(owner, input))
 	list := func(user context.Context, want int) []models.Alert {
 		t.Helper()
@@ -239,37 +233,38 @@ func TestQueuedMessageEditMentions(t *testing.T) {
 		return a
 	}
 	list(alice, 0)
-	_, err = inputs.EditPending(owner, input.ID, "Please review @alice")
+	list(bob, 0)
+	_, err = inputs.EditPending(owner, input.ID, "Please review [alice](ov://user/alice)")
 	require.NoError(t, err)
 	a := list(alice, 1)
 	require.NoError(t, alerts.MarkRead(alice, "default", a[0].ID))
-	_, err = inputs.EditPending(owner, input.ID, "Please review @alice again")
+	_, err = inputs.EditPending(owner, input.ID, "Please review [alice](ov://user/alice) again")
 	require.NoError(t, err)
 	require.True(t, list(alice, 1)[0].IsRead, "unchanged mentions must not reset read state")
 	require.NoError(t, alerts.Delete(alice, "default", a[0].ID))
 	_, err = inputs.EditPending(owner, input.ID, "No mentions")
 	require.NoError(t, err)
-	_, err = inputs.EditPending(owner, input.ID, "@alice")
+	_, err = inputs.EditPending(owner, input.ID, "[alice](ov://user/alice)")
 	require.NoError(t, err)
 	list(alice, 0)
 	// Wrong edit token rejects both the content change and notification.
 	_, err = inputs.SetEditHold(owner, input.ID, true, "editor-token")
 	require.NoError(t, err)
-	_, err = inputs.EditPending(owner, input.ID, "@bob", "wrong-token")
+	_, err = inputs.EditPending(owner, input.ID, "[bob](ov://user/bob)", "wrong-token")
 	require.ErrorIs(t, err, persistence.ErrInputNotPending)
 	list(bob, 0)
 	// A delivery write failure rolls back the accepted edit and retains the hold.
 	_, err = db.Exec(`CREATE TRIGGER fail_edit_notification BEFORE INSERT ON alert_recipients BEGIN SELECT RAISE(ABORT,'receipt failed'); END`)
 	require.NoError(t, err)
-	_, err = inputs.EditPending(owner, input.ID, "@bob", "editor-token")
+	_, err = inputs.EditPending(owner, input.ID, "[bob](ov://user/bob)", "editor-token")
 	require.ErrorContains(t, err, "receipt failed")
 	list(bob, 0)
 	saved, err := inputs.GetByID(owner, input.ID)
 	require.NoError(t, err)
-	require.Equal(t, "@alice", saved.Content)
+	require.Equal(t, "[alice](ov://user/alice)", saved.Content)
 	_, err = db.Exec(`DROP TRIGGER fail_edit_notification; DELETE FROM project_members WHERE user_id='revoked'`)
 	require.NoError(t, err)
-	_, err = inputs.EditPending(owner, input.ID, "@bob @revoked", "editor-token")
+	_, err = inputs.EditPending(owner, input.ID, "[bob](ov://user/bob) [revoked](ov://user/revoked)", "editor-token")
 	require.NoError(t, err)
 	list(bob, 1)
 	var revoked int
@@ -293,7 +288,7 @@ func TestTaskMentionUsernamePunctuation(t *testing.T) {
 	}
 	task := createThreadInputTask(t, owner, db, "default")
 	inputs := NewThreadInputRepo(db)
-	input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, Content: "@-bob @.alice please check with @John. Thanks @carol."}
+	input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, Content: "[-bob](ov://user/-bob) [.alice](ov://user/.alice) please check with [john.](ov://user/john.) Thanks [carol](ov://user/carol)."}
 	require.NoError(t, inputs.CreateQueued(owner, input))
 	check := func(name string, want int) {
 		t.Helper()
@@ -306,12 +301,12 @@ func TestTaskMentionUsernamePunctuation(t *testing.T) {
 		check(name, 1)
 	}
 	check("john", 0)
-	_, err := inputs.EditPending(owner, input.ID, "@john please review")
+	_, err := inputs.EditPending(owner, input.ID, "[john](ov://user/john) please review")
 	require.NoError(t, err)
 	check("john", 1)
 	_, err = db.Exec(`DELETE FROM project_members WHERE user_id='john.'`)
 	require.NoError(t, err)
-	require.NoError(t, inputs.CreateQueued(owner, &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, Content: "@john. please review"}))
+	require.NoError(t, inputs.CreateQueued(owner, &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, Content: "[john.](ov://user/john.) please review"}))
 	check("john", 1)
 }
 
