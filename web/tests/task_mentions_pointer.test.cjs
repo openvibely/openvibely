@@ -20,8 +20,10 @@ for (const engine of [chromium, webkit]) {
         await page.addScriptTag({path: join(__dirname, '../assets/task-mentions.js')});
         const draft = page.locator('textarea');
         const tag = '[Tab expansion](ov://task/t2)';
-        for (const [before, after] of [
+        for (const [before, after, spaceOffset] of [
             ['Review\n' + tag, ''],
+            [tag + '  ', '   ', 2],
+            [tag + '  ', '   \nnext', 2],
             ['[One](ov://task/t1)\n' + tag + ' ', ''],
             ['Review\n' + tag, '\n[Three](ov://task/t3)'],
         ]) {
@@ -30,8 +32,15 @@ for (const engine of [chromium, webkit]) {
                 window.ovTaskMentions.sync(input);
                 window.ovTaskMentions.focus(input, 0);
             }, before + after);
-            const box = await page.locator('[data-task-mention="t2"]').boundingBox();
-            const x = box.x + box.width + 30, y = box.y + box.height / 2;
+            const badge = page.locator('[data-task-mention="t2"]');
+            const box = await badge.boundingBox();
+            const y = box.y + box.height / 2;
+            const x = spaceOffset === undefined ? box.x + box.width + 30 : await badge.evaluate((button, offset) => {
+                const range = document.createRange();
+                range.setStart(button.nextSibling, offset);
+                range.collapse(true);
+                return range.getBoundingClientRect().left;
+            }, spaceOffset);
             await page.mouse.click(x, y);
             const cursor = await page.evaluate(([x, y]) => getComputedStyle(document.elementFromPoint(x, y)).cursor, [x, y]);
             assert.equal(cursor, 'text');
