@@ -76,7 +76,8 @@ var actRemoteProjectSource = defineAction("project.copy_source", func(h *Handler
 })
 
 type remoteProjectCopyResult struct {
-	ProjectID string `json:"project_id"`
+	ProjectID         string `json:"project_id"`
+	UnavailablePerson string `json:"unavailable_person,omitempty"`
 }
 
 func init() {
@@ -156,7 +157,9 @@ func (h *Handler) resolveRemoteProjectCopy(ctx context.Context, source remotePro
 				return result, err
 			}
 			if user == nil || user.Disabled || !user.IsOrgAdmin() || user.Username != person.Username {
-				return result, unavailablePerson(person.Username)
+				// Like an unresolved task link, leave ProjectID empty so moves use
+				// the shared transfer warning. New tasks can name the missing person.
+				return remoteProjectCopyResult{UnavailablePerson: person.Username}, nil
 			}
 		}
 	}
@@ -245,6 +248,9 @@ func (h *Handler) prepareNewTaskDestination(next echo.HandlerFunc) echo.HandlerF
 		var result remoteProjectCopyResult
 		if err := h.remoteHub().Act(ctx, server, action, source, &result); err != nil {
 			return actionHTTPError(err)
+		}
+		if result.UnavailablePerson != "" {
+			return actionHTTPError(unavailablePerson(result.UnavailablePerson))
 		}
 		if action != "project.clone_copy" {
 			if _, err := h.canonicalTaskMentions(ctx, result.ProjectID, prompt); err != nil {
