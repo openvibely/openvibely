@@ -2858,11 +2858,18 @@ func (r *AutomationRepo) ReleaseGitHubIssueDedupLease(ctx context.Context, proje
 	repositoryFullName = strings.ToLower(strings.TrimSpace(repositoryFullName))
 	titleFingerprint = strings.TrimSpace(titleFingerprint)
 	ownerToken = strings.TrimSpace(ownerToken)
+	// Ordinary releases must never clear a dispatched or completed issue.
+	state := "reserved"
+	if d := persistence.IssueDispatch(ctx); d != nil && d.Dispatched && d.ConfirmedUnsent &&
+		d.Project == projectID && strings.EqualFold(d.Repository, repositoryFullName) &&
+		d.Fingerprint == titleFingerprint && d.Claim.OwnerToken == ownerToken {
+		state = "dispatched"
+	}
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
 		var encoded string
 		err := tx.QueryRowContext(ctx, `SELECT projection_source_json FROM automation_github_issue_dedup_leases
    WHERE project_id=? AND repository_full_name=? AND title_fingerprint=? AND owner_token=?
-   AND mutation_state='reserved' AND created_issue_number IS NULL`, projectID, repositoryFullName, titleFingerprint, ownerToken).Scan(&encoded)
+   AND mutation_state=? AND created_issue_number IS NULL`, projectID, repositoryFullName, titleFingerprint, ownerToken, state).Scan(&encoded)
 		if errors.Is(err, sql.ErrNoRows) {
 			return errors.New("GitHub issue duplicate lease is not releasable by this owner")
 		}

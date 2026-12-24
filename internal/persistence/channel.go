@@ -63,7 +63,8 @@ type GitHubIssueDispatch struct {
 	Store                            AutomationStore
 	Project, Repository, Fingerprint string
 	ReviewedIssue
-	Dispatched bool
+	Dispatched      bool
+	ConfirmedUnsent bool
 }
 
 type issueDispatchKey struct{}

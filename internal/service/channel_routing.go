@@ -192,6 +192,9 @@ func (r *ChannelMessageRouter) sendBound(ctx context.Context, a channel.Action, 
 	if checkErr != nil {
 		return preSendFailure(checkErr)
 	}
+	if d := persistence.IssueDispatch(ctx); d != nil && d.Dispatched {
+		d.ConfirmedUnsent = !result.OK && result.MessageID == "" && len(result.Data) == 0 && (result.Blocked || result.SafeToRetry)
+	}
 	return result
 }
 
