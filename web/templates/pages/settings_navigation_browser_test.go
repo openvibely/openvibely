@@ -1038,3 +1038,43 @@ func TestBrowserFunctional_SettingsNewTaskDraft(t *testing.T) {
 		})
 	}
 }
+
+func TestBrowserFunctional_AccountOrganizationMenu(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	var multiple atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		switch r.URL.Path {
+		case "/auth/me":
+			w.Header().Set("Content-Type", "application/json")
+			extra := ""
+			if multiple.Load() {
+				extra = `,{"id":"acme","name":"Acme Corp","role":"member"}`
+			}
+			w.Write([]byte(`{"authenticated":true,"username":"alice","org_id":"default","org_name":"My Organization","org_menu":{"memberships":[{"id":"default","name":"My Organization","role":"owner"}` + extra + `]}}`))
+		case "/fixture/account":
+			if err := layout.Base("Account", nil, "").Render(templ.WithChildren(r.Context(), SkillsContent(nil, true)), w); err != nil {
+				t.Error(err)
+			}
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/fixture/account", "account-org-menu", func(b *composerFocusCDP) {
+		b.waitFor("membership loaded", `String(document.querySelectorAll('#account-org-list .ov-menu-row').length)`, "1")
+		b.evaluate(`window.orgSearch=document.querySelector('#account-org-search');document.querySelector('#sidebar-user-menu-trigger').click();'opened'`)
+		b.waitFor("disabled create action and no search", `String(orgSearch.hidden && document.querySelector('#account-org-create:disabled').getClientRects().length>0)`, "true")
+		multiple.Store(true)
+		b.evaluateAwait(`window.refreshAccount().then(()=>'refreshed')`)
+		b.waitFor("search shown for multiple memberships", `String(orgSearch.getClientRects().length>0)`, "true")
+		b.evaluate(`orgSearch.value=' AcME ';orgSearch.dispatchEvent(new Event('input'));'filtered'`)
+		b.waitFor("matching organization only", `document.querySelector('#account-org-list').innerText.includes('My Organization')?'unfiltered':document.querySelector('#account-org-list .ov-menu-row:not([hidden]) .account-menu-organization')?.textContent`, "Acme Corp")
+		b.evaluate(`orgSearch.value='missing';orgSearch.dispatchEvent(new Event('input'));'filtered'`)
+		b.waitFor("empty results", `String(!document.querySelector('#account-org-empty').hidden)`, "true")
+		b.evaluate(`document.querySelector('#sidebar-user-menu-trigger').click();document.querySelector('#sidebar-user-menu-trigger').click();'reopened'`)
+		b.waitFor("search reset", `String(orgSearch.value==='' && document.querySelectorAll('#account-org-list .ov-menu-row:not([hidden])').length===2)`, "true")
+	})
+}
