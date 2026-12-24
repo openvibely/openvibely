@@ -47,6 +47,12 @@ type Account struct {
 }
 
 // OrgUser is the account projected onto one current membership.
+// MentionPerson is the public portion of a project participant shown in the composer.
+type MentionPerson struct {
+	Username    string
+	DisplayName string
+}
+
 type OrgUser struct {
 	Principal
 	PasswordHash string `json:"-" remote:"-"`
