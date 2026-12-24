@@ -7,13 +7,13 @@ import (
  "github.com/openvibely/openvibely/web/templates/layout"
 )
 
-templ UpdateSettingsPage(projects []models.Project, projectID string, snapshot update.CoordinatorSnapshot, canManage, saved bool, message string) {
+templ UpdateSettingsPage(projects []models.Project, projectID string, snapshot update.CoordinatorSnapshot, saved bool, message string) {
  @layout.Base("App updates", projects, projectID) {
-  @UpdateSettingsContent(projectID, snapshot, canManage, saved, message)
+  @UpdateSettingsContent(projectID, snapshot, saved, message)
  }
 }
 
-templ UpdateSettingsContent(projectID string, snapshot update.CoordinatorSnapshot, canManage, saved bool, message string) {
+templ UpdateSettingsContent(projectID string, snapshot update.CoordinatorSnapshot, saved bool, message string) {
  <div id="update-settings-content" class="focused-settings">
  <style>
  #update-settings-content{font-size:13px}
@@ -28,7 +28,7 @@ templ UpdateSettingsContent(projectID string, snapshot update.CoordinatorSnapsho
  <form method="post" action={ templ.SafeURL("/settings/updates?project_id=" + url.QueryEscape(projectID)) } hx-post={ "/settings/updates?project_id=" + url.QueryEscape(projectID) } hx-target="#update-settings-content" hx-swap="outerHTML" hx-disabled-elt="find button[type=submit]">
   <div class="setting-row">
    <div class="label-copy"><label for="automatic-updates">Automatic updates</label><div class="muted">Download and install new versions automatically.</div></div>
-   <input id="automatic-updates" name="automatic_updates" value="true" type="checkbox" class="toggle toggle-sm" checked?={ snapshot.AutomaticUpdates } disabled?={ !canManage }/>
+   <input id="automatic-updates" name="automatic_updates" value="true" type="checkbox" class="toggle toggle-sm" checked?={ snapshot.AutomaticUpdates }/>
   </div>
   if !snapshot.AutomaticUpdatesSupported {
    <p class="muted" role="status">Automatic installation is unavailable for this installation.</p>
@@ -36,20 +36,15 @@ templ UpdateSettingsContent(projectID string, snapshot update.CoordinatorSnapsho
   if snapshot.ConfigurationError != "" {
    <p class="text-error">{ snapshot.ConfigurationError }</p>
   }
-  if !canManage {
-   <p class="muted">An administrator can change update settings.</p>
-  }
   if message != "" {
    <span hidden data-update-settings-error>{ message }</span>
   }
-  if canManage {
-   <div class="settings-footer">
-    if saved {
-     <span class="text-xs opacity-60" role="status">Update settings saved.</span>
-    }
-    <button class="btn btn-primary" type="submit">Save changes</button>
-   </div>
-  }
+  <div class="settings-footer">
+   if saved {
+    <span class="text-xs opacity-60" role="status">Update settings saved.</span>
+   }
+   <button class="btn btn-primary" type="submit">Save changes</button>
+  </div>
  </form>
  <script>
  (()=>{

@@ -12,8 +12,10 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
 
@@ -54,7 +56,7 @@ func TestRemoteProjectComputerRunsOnRemote(t *testing.T) {
 	remoteProject := remoteid.ID(server, project.ID)
 
 	rec = httptest.NewRecorder()
-	e.ServeHTTP(rec, serversRequest(http.MethodGet, "/projects/"+remoteProject+"/edit", nil))
+	e.ServeHTTP(rec, serversRequest(http.MethodGet, "/projects/"+remoteProject+"/edit", nil).WithContext(models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, IsServerAdmin: true})))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Regexp(t, `name="computer_enabled"[^>]*checked`, rec.Body.String())
 
@@ -208,4 +210,75 @@ func TestComputerSettingsIgnoresRemoteNavigationButRejectsRemoteSave(t *testing.
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Contains(t, rec.Body.String(), local.Name)
 	require.NotContains(t, rec.Body.String(), "value=\""+remoteProject+"\"")
+}
+
+func TestRemoteProjectEditUsesOwningServerPermissions(t *testing.T) {
+	ctx := t.Context()
+	hub, app := setupHubHandler(t)
+	srv, _, owner := fakeRemoteOV(t, "secret")
+	owner.computerSvc = service.NewProjectComputerService(owner.projectRepo, liveComputerFixture{})
+	stores := owner.remoteExecutor.Stores
+	org := service.NewOrganizationService(stores.Organizations, "secret")
+	owner.SetOrganizationService(org)
+	owner.SetProjectAccessService(service.NewProjectAccessService(stores.ProjectAccess))
+	require.NoError(t, org.Bootstrap(ctx, "alice", "alice-long-password", true))
+	const alice = models.BootstrapUserID
+	token, err := org.Invite(ctx, alice, "member")
+	require.NoError(t, err)
+	bob, err := org.Accept(ctx, token, "bob", "bob-long-password", "")
+	require.NoError(t, err)
+	require.NoError(t, org.Store.SetServerAdmin(ctx, alice, bob.UserID, true))
+	project := createProject(t, owner, "Original")
+	policy, err := stores.ProjectAccess.Get(ctx, project.ID)
+	require.NoError(t, err)
+	policy.OwnerUserID = bob.UserID
+	require.NoError(t, stores.ProjectAccess.Update(ctx, alice, *policy))
+	require.NoError(t, stores.ProjectAccess.SetMember(ctx, bob.UserID, project.ID, alice, "maintainer"))
+	require.NoError(t, owner.workerRepo.SetMaxWorkers(ctx, 7))
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Remote"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}))
+	require.Equal(t, 200, rec.Code, rec.Body.String())
+	server := savedServerID(t, hub)
+	require.Eventually(t, func() bool { return hub.remoteSignedIn(ctx, server) && !hub.remoteDown(ctx, server) }, 5*time.Second, 50*time.Millisecond)
+	localStores := remote.Wrap(teststores.New(t).Stores, &remote.Router{Hub: hub.remoteHub()})
+	hub.SetProjectAccessService(service.NewProjectAccessService(localStores.ProjectAccess))
+	local := service.NewOrganizationService(localStores.Organizations, "local")
+	hub.SetOrganizationService(local)
+	path := "/projects/" + remoteid.ID(server, project.ID)
+	limitPath := "/workers" + path + "/limit"
+	request := func(method, target string, localAdmin bool, form url.Values) *httptest.ResponseRecorder {
+		req := serversRequest(method, target, form).WithContext(models.WithPrincipal(ctx, models.Principal{UserID: alice, IsServerAdmin: localAdmin}))
+		res := httptest.NewRecorder()
+		app.ServeHTTP(res, req)
+		return res
+	}
+	rec = request("GET", path+"/edit", false, nil)
+	require.Equal(t, 200, rec.Code, rec.Body.String())
+	require.Regexp(t, `name="max_workers"[^>]*max="7"`, rec.Body.String())
+	require.Contains(t, rec.Body.String(), `name="computer_setting_present"`)
+	require.Equal(t, 404, request("GET", "/api/capacity/global", false, nil).Code)
+	rec = request("POST", limitPath, false, url.Values{"max_workers": {"3"}})
+	require.Equal(t, 200, rec.Code, rec.Body.String())
+	rec = request("POST", path+"/computer/time-zone", false, url.Values{"time_zone": {"Europe/Paris"}})
+	require.Equal(t, 200, rec.Code, rec.Body.String())
+	require.NoError(t, local.Bootstrap(ctx, "", "", false))
+	require.Equal(t, 200, request("GET", "/api/capacity/global", true, nil).Code)
+	require.NoError(t, org.Store.SetServerAdmin(ctx, alice, alice, false))
+	require.Equal(t, 404, request("POST", limitPath, true, url.Values{"max_workers": {"5"}}).Code)
+	require.Equal(t, 404, request("POST", path+"/computer/time-zone", true, url.Values{"time_zone": {"UTC"}}).Code)
+	state, err := owner.computerSvc.Get(ctx, project.ID)
+	require.NoError(t, err)
+	require.Equal(t, "Europe/Paris", state.TimeZone)
+	rec = request("GET", path+"/edit", true, nil)
+	require.Equal(t, 200, rec.Code, rec.Body.String())
+	for _, field := range []string{"max_workers", "computer_setting_present", "computer_enabled"} {
+		require.NotRegexp(t, `<input[^>]*name="`+field+`"`, rec.Body.String())
+	}
+	rec = request("PUT", path, true, url.Values{"name": {"Renamed"}, "repo_source": {"local"}})
+	require.Equal(t, 200, rec.Code, rec.Body.String())
+	updated, err := owner.projectRepo.GetByID(ctx, project.ID)
+	require.NoError(t, err)
+	require.Equal(t, "Renamed", updated.Name)
+	require.NotNil(t, updated.MaxWorkers)
+	require.Equal(t, 3, *updated.MaxWorkers)
 }

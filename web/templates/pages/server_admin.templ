@@ -1,0 +1,79 @@
+package pages
+
+import (
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/web/templates/layout"
+	"net/url"
+)
+
+templ ServerAdministrationPage(projects []models.Project, project string, content templ.Component) {
+	@layout.Base("Server administration", projects, project) {
+		@content
+	}
+}
+
+templ ServerAdministrationContent(project string, accounts []models.ServerAccount, actor string, authenticated bool) {
+	{{ usable, candidates := 0, 0 }}
+	for _, a := range accounts {
+		if a.IsServerAdmin && a.Usable {
+			{{ usable++ }}
+		} else if !a.IsServerAdmin {
+			{{ candidates++ }}
+		}
+	}
+	<div id="server-admin-content" class="focused-settings">
+		<style>
+ #server-admin-content{font-size:13px}
+ #server-admin-content .muted{font-size:12px;opacity:.65;line-height:1.5;margin-top:5px}
+ #server-admin-content h2{font-size:13px;font-weight:600;margin-top:24px}
+ #server-admin-content .setting-row{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid oklch(var(--bc)/.07);min-height:58px;padding:10px 0;overflow-wrap:anywhere}
+ #server-admin-content .btn,#server-admin-content select{font-size:12px;height:32px;min-height:32px;border-radius:7px}
+ #server-admin-content select{min-width:0;max-width:70%}
+ </style>
+		<h1>Server administration</h1>
+		<p class="muted">Server admins manage app updates, workers and Project Computer settings. Organization and project permissions stay separate.</p>
+		<h2>Server admins</h2>
+		for _, a := range accounts {
+			if a.IsServerAdmin {
+				<form method="post" action={ templ.SafeURL("/settings/server?project_id=" + url.QueryEscape(project)) } class="setting-row">
+					<div>
+						{ a.Username }
+						if a.UserID==actor {
+							<span class="muted">(you)</span>
+						}
+						if authenticated && !a.Usable {
+							<div class="muted">Inactive account</div>
+						}
+					</div>
+					if authenticated {
+						<input type="hidden" name="user_id" value={ a.UserID }/>
+						<button name="action" value="demote" class="btn btn-sm btn-ghost text-error" aria-label={ "Demote " + a.Username } disabled?={ a.Usable && usable<=1 }>Demote</button>
+					}
+				</form>
+			}
+		}
+		if !authenticated {
+			<p class="muted">Authentication is off. Anyone who can reach this server has administrator access. Enable authentication before adding admins.</p>
+		} else {
+			if usable==1 {
+				<p class="muted">Promote another user before demoting the last active admin.</p>
+			}
+			<h2>Add an admin</h2>
+			if candidates==0 {
+				<p class="muted">No other active users are available.</p>
+			} else {
+				<form class="setting-row" method="post" action={ templ.SafeURL("/settings/server?project_id=" + url.QueryEscape(project)) }>
+					<select name="user_id" class="select select-bordered select-sm" aria-label="Existing user" required>
+						<option value="">Choose a user</option>
+						for _, a := range accounts {
+							if !a.IsServerAdmin {
+								<option value={ a.UserID }>{ a.Username }</option>
+							}
+						}
+					</select>
+					<button class="btn btn-sm btn-primary" name="action" value="promote">Promote</button>
+				</form>
+			}
+		}
+	</div>
+}
