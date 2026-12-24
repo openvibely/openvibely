@@ -96,6 +96,15 @@ func TestOrganizationMembershipScope(t *testing.T) {
 	}
 	invite, err = s.Invite(bob, "bob", "member")
 	require.NoError(t, err)
+	// A request authenticated before removal cannot rejoin with the old session
+	// or substitute the same account's still-valid default session.
+	for _, token := range []string{secondary, primary} {
+		_, err = s.Accept(other, invite, "", "", token)
+		require.ErrorIs(t, err, persistence.ErrOrgDenied)
+	}
+	removed, err := r.UserByID(other, alice)
+	require.NoError(t, err)
+	require.Nil(t, removed)
 	joined, err = s.Accept(other, invite, "alice", "alice-password", "")
 	require.NoError(t, err)
 	current, err = s.Session(ctx, secondary)
@@ -148,11 +157,11 @@ func TestOrganizationDemotionAndServerAdminUsability(t *testing.T) {
 	require.NoError(t, r.ChangeMember(bob, "bob", alice, "admin", false))
 	require.ErrorIs(t, r.CreateInvitation(other, alice, "c", "forged", "admin", now+60), persistence.ErrOrgDenied)
 	require.NoError(t, r.ChangeMember(bob, "bob", alice, "owner", false))
-	_, err = r.AcceptInvitation(other, "secondary", now, models.Account{}, alice)
+	_, err = r.AcceptInvitation(other, "secondary", now, models.Account{}, alice, "")
 	require.ErrorIs(t, err, persistence.ErrInvitationInvalid)
-	_, err = r.AcceptInvitation(ctx, "primary", now, models.Account{}, "bob")
+	_, err = r.AcceptInvitation(ctx, "primary", now, models.Account{}, "bob", "")
 	require.ErrorIs(t, err, persistence.ErrOrgDenied)
-	joined, err := r.AcceptInvitation(ctx, "primary", now, models.Account{PasswordHash: "hash"}, "bob")
+	joined, err := r.AcceptInvitation(ctx, "primary", now, models.Account{PasswordHash: "hash"}, "bob", "")
 	require.NoError(t, err)
 	require.Equal(t, "owner", joined.Role, "an invitation cannot overwrite an existing role")
 	require.NoError(t, r.ChangeMember(bob, "bob", alice, "", true))

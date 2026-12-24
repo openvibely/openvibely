@@ -34,7 +34,7 @@ type OrganizationStore interface {
 	CreateInvitation(ctx context.Context, actorID, id, tokenHash, role string, expiresAt int64) error
 	Invitations(context.Context) ([]models.OrgInvitation, error)
 	RevokeInvitation(ctx context.Context, actorID, id string) error
-	AcceptInvitation(ctx context.Context, tokenHash string, now int64, newUser models.Account, existingUserID string) (*models.OrgUser, error)
+	AcceptInvitation(ctx context.Context, tokenHash string, now int64, newUser models.Account, existingUserID, sessionHash string) (*models.OrgUser, error)
 	CreateSession(ctx context.Context, tokenHash, userID string, expiresAt int64, verifiedHash *string) error
 	SessionUser(ctx context.Context, tokenHash string, now int64) (*models.OrgUser, error)
 	RevokeSession(context.Context, string) error

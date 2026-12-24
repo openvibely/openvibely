@@ -314,14 +314,21 @@ func (s *OrganizationService) Invite(ctx context.Context, actor, role string) (s
 	return token, err
 }
 
-// Accept joins an existing password-verified account or creates one. The store
+// Accept joins a session- or password-verified account or creates one. The store
 // atomically consumes the invitation with membership creation, preventing reuse.
-func (s *OrganizationService) Accept(ctx context.Context, token, username, password, existingID string) (*models.OrgUser, error) {
+func (s *OrganizationService) Accept(ctx context.Context, token, username, password, sessionToken string) (*models.OrgUser, error) {
 	if len(token) != 43 {
 		return nil, persistence.ErrInvitationInvalid
 	}
 	user := models.Account{}
-	if existingID == "" {
+	var existingID, sessionHash string
+	if sessionToken != "" {
+		p, ok := models.PrincipalFromContext(ctx)
+		if !ok || p.UserID == "" || p.OrgID == "" {
+			return nil, persistence.ErrOrgDenied
+		}
+		existingID, sessionHash = p.UserID, s.tokenHash(sessionToken)
+	} else {
 		username = strings.TrimSpace(username)
 		if username == "" {
 			return nil, fmt.Errorf("%w: enter a username", ErrOrgCredentials)
@@ -358,7 +365,7 @@ func (s *OrganizationService) Accept(ctx context.Context, token, username, passw
 			user = models.Account{UserID: id, Username: username, DisplayName: username, PasswordHash: string(hash)}
 		}
 	}
-	joined, err := s.Store.AcceptInvitation(ctx, s.tokenHash(token), time.Now().Unix(), user, existingID)
+	joined, err := s.Store.AcceptInvitation(ctx, s.tokenHash(token), time.Now().Unix(), user, existingID, sessionHash)
 	if errors.Is(err, persistence.ErrOrgDenied) && user.PasswordHash != "" {
 		return nil, ErrOrgLogin
 	}
