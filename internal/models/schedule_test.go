@@ -508,3 +508,20 @@ func TestScheduleIntervalTimezoneMovesAcrossDST(t *testing.T) {
 		next = changed.ComputeNextRun(*next)
 	}
 }
+
+func TestScheduleSkipTimezoneShiftAcrossSpringForward(t *testing.T) {
+	// New York's Sunday 2:30 run shifts to 3:30. UTC has no gap.
+	start := time.Date(2040, 3, 10, 7, 30, 0, 0, time.UTC)
+	now := start.Add(-time.Hour)
+	s := Schedule{RunAt: start, Timezone: "America/New_York", RepeatType: RepeatDaily, RepeatInterval: 1}
+	sunday := start.Add(24 * time.Hour)
+	skip := ScheduleSkip{StartAt: sunday.Unix(), EndAt: sunday.Unix() + 1}
+	if got := s.SkipTimezoneShift(skip, time.UTC, now); got != -5*3600 {
+		t.Fatalf("daily skip shift = %d, want -5 hours", got)
+	}
+	// A six-hour schedule follows the same fixed spacing across the gap.
+	s.RepeatType, s.RepeatInterval = RepeatHours, 6
+	if got := s.SkipTimezoneShift(skip, time.UTC, now); got != -5*3600 {
+		t.Fatalf("interval skip shift = %d, want -5 hours", got)
+	}
+}

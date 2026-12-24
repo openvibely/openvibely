@@ -645,3 +645,61 @@ func TestScheduleAdvanceUsesMoveAfterDueRead(t *testing.T) {
 		})
 	}
 }
+
+func TestScheduleTimezonePreservesIndividualSkip(t *testing.T) {
+	ctx := context.Background()
+	db := testutil.NewTestDB(t)
+	repo := NewScheduleRepo(db)
+	task := createTestTask(t, NewTaskRepo(db, nil))
+	nine := time.Date(2040, 1, 2, 14, 0, 0, 0, time.UTC)
+	now := nine.Add(-24 * time.Hour)
+	s := models.Schedule{TaskID: task.ID, Timezone: "America/New_York", RunAt: nine, NextRun: &nine, RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true}
+	require.NoError(t, repo.Create(ctx, &s))
+	skip := models.ScheduleSkip{ScheduleID: s.ID, StartAt: nine.Unix(), EndAt: nine.Unix() + 1}
+	blackout := models.ScheduleSkip{StartAt: now.Unix(), EndAt: now.Add(time.Hour).Unix()}
+	for _, window := range []models.ScheduleSkip{skip, blackout} {
+		_, err := repo.ApplyCalendarAction(ctx, task.ProjectID, models.ScheduleCalendarAction{Action: "skip", Skips: []models.ScheduleSkip{window}}, now)
+		require.NoError(t, err)
+	}
+	updated := s.WithRecurringTimezone("America/Los_Angeles", now)
+	require.NoError(t, repo.UpdateForTask(ctx, &updated, task.ID))
+	saved, err := repo.GetByID(ctx, s.ID)
+	require.NoError(t, err)
+	pacific := nine.Add(3 * time.Hour)
+	require.Equal(t, &pacific, saved.NextRun)
+	for at, want := range map[time.Time]bool{nine: false, pacific: true, now: true, now.Add(3 * time.Hour): false} {
+		suppressed, _, err := repo.SuppressedOccurrence(ctx, s.ID, at)
+		require.NoError(t, err)
+		require.Equal(t, want, suppressed, at.String())
+	}
+	skipped, err := repo.AdvanceSuppressedOccurrence(ctx, *saved, pacific)
+	require.NoError(t, err)
+	require.True(t, skipped)
+	saved, err = repo.GetByID(ctx, s.ID)
+	require.NoError(t, err)
+	require.Equal(t, pacific.AddDate(0, 0, 1), *saved.NextRun)
+}
+
+func TestScheduleTimezoneKeepsAdjacentSkippedHours(t *testing.T) {
+	ctx := context.Background()
+	db := testutil.NewTestDB(t)
+	repo := NewScheduleRepo(db)
+	task := createTestTask(t, NewTaskRepo(db, nil))
+	start := time.Date(2040, 1, 2, 14, 0, 0, 0, time.UTC)
+	s := models.Schedule{TaskID: task.ID, Timezone: "America/New_York", RunAt: start, NextRun: &start, RepeatType: models.RepeatHours, RepeatInterval: 1, Enabled: true}
+	require.NoError(t, repo.Create(ctx, &s))
+	now := start.Add(-time.Hour)
+	for _, at := range []time.Time{start, start.Add(time.Hour)} {
+		skip := models.ScheduleSkip{ScheduleID: s.ID, StartAt: at.Unix(), EndAt: at.Add(time.Hour).Unix()}
+		_, err := repo.ApplyCalendarAction(ctx, task.ProjectID, models.ScheduleCalendarAction{Action: "skip", Skips: []models.ScheduleSkip{skip}}, now)
+		require.NoError(t, err)
+	}
+	updated := s.WithRecurringTimezone("America/Chicago", now)
+	require.NoError(t, repo.Update(ctx, &updated))
+	for i, want := range []bool{false, true, true, false} {
+		at := start.Add(time.Duration(i) * time.Hour)
+		suppressed, _, err := repo.SuppressedOccurrence(ctx, s.ID, at)
+		require.NoError(t, err)
+		require.Equal(t, want, suppressed, at.String())
+	}
+}
