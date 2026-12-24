@@ -437,8 +437,8 @@ func authorizeChannelOwner(ctx context.Context, q sqlExecutor, kind, owner, proj
 	}
 	var allowed bool
 	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users u JOIN org_memberships m ON m.user_id=u.id
- WHERE u.id=? AND u.disabled=0 AND (?='' OR m.org_id=(SELECT org_id FROM project_organizations WHERE project_id=?)) AND
- ((?='organization' AND m.org_id=? AND m.role IN ('admin','owner')) OR (?='user' AND u.id=?)))`, p.UserID, project, project, kind, owner, kind, owner).Scan(&allowed)
+ WHERE u.id=? AND u.disabled=0 AND m.org_id=? AND (?='' OR m.org_id=(SELECT org_id FROM project_organizations WHERE project_id=?)) AND
+ ((?='organization' AND m.org_id=? AND m.role IN ('admin','owner')) OR (?='user' AND u.id=?)))`, p.UserID, activeOrg(ctx), project, project, kind, owner, kind, owner).Scan(&allowed)
 	if err != nil {
 		return err
 	}

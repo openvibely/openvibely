@@ -268,7 +268,7 @@ func (r *XInboundReceiptRepo) CompleteWithHandoff(ctx context.Context, tweetID, 
 				}
 				installerID = identity.InstallerUserID
 			}
-			if _, err := orgActor(ctx, tx, installerID); err != nil {
+			if _, err := orgAdminRole(ctx, tx, installerID); err != nil {
 				return err
 			}
 			var saved string

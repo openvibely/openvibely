@@ -718,3 +718,81 @@ func TestOrganizationIgnoresSelectedRemoteProject(t *testing.T) {
 		})
 	}
 }
+
+func TestOrganizationPublicRequestsCannotSelectOrganization(t *testing.T) {
+	tc, e := organizationTestApp(t, true)
+	ctx := t.Context()
+	require.NoError(t, tc.stores.Fixtures.SeedOrganizationOwner(ctx, "other", models.BootstrapUserID))
+	other := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: "other"})
+	svc := tc.handler.organizationSvc
+	token, err := svc.NewSession(other, models.BootstrapUserID, time.Hour)
+	require.NoError(t, err)
+	session, err := svc.Session(ctx, token)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	require.Equal(t, "other", session.OrgID)
+	require.Equal(t, models.BootstrapUserID, session.UserID)
+
+	// A valid internal session must not authenticate public HTTP requests.
+	secondary := &http.Cookie{Name: auth.DefaultCookieName, Value: token}
+	require.Equal(t, http.StatusUnauthorized, orgRequest(e, http.MethodGet, "/auth/me", nil, secondary).Code)
+	require.Equal(t, http.StatusFound, orgRequest(e, http.MethodGet, "/organization", nil, secondary).Code)
+
+	login := orgRequest(e, http.MethodPost, "/login?org_id=other", url.Values{"username": {"alice"}, "password": {"alice-password-long"}, "org_id": {"other"}}, nil)
+	cookie := orgCookie(t, login)
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/auth/me?org_id=other", nil)
+	req.AddCookie(cookie)
+	req.Header.Set("X-Organization-ID", "other")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	var identity struct {
+		OrgID string           `json:"org_id"`
+		Menu  organizationMenu `json:"org_menu"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &identity))
+	require.Equal(t, models.DefaultOrgID, identity.OrgID)
+	require.Empty(t, identity.Menu.CreatePath)
+	require.Len(t, identity.Menu.Memberships, 1)
+	require.Equal(t, models.DefaultOrgID, identity.Menu.Memberships[0].ID)
+	for _, path := range []string{"/organizations", "/organization/switch", "/api/organizations", "/api/organizations/switch"} {
+		require.Equal(t, http.StatusNotFound, orgRequest(e, http.MethodPost, path, url.Values{"org_id": {"other"}}, cookie).Code, path)
+	}
+}
+
+func TestOrganizationInvitationRechecksSignedInSession(t *testing.T) {
+	tc, e := organizationTestApp(t, true)
+	svc := tc.handler.organizationSvc
+	ctx := t.Context()
+	const owner = models.BootstrapUserID
+	invite, err := svc.Invite(ctx, owner, "member")
+	require.NoError(t, err)
+	bob, err := svc.Accept(ctx, invite, "bob", "bob-password-long", "")
+	require.NoError(t, err)
+	token, err := svc.NewSession(ctx, bob.UserID, time.Hour)
+	require.NoError(t, err)
+	invite, err = svc.Invite(ctx, owner, "admin")
+	require.NoError(t, err)
+	form := url.Values{"token": {invite}}
+	// Pause after middleware authentication and revoke just this session.
+	req := httptest.NewRequest(http.MethodPost, "http://example.com/invite", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", "http://example.com")
+	req.AddCookie(&http.Cookie{Name: auth.DefaultCookieName, Value: token})
+	c := e.NewContext(req, httptest.NewRecorder())
+	err = tc.handler.organizationAuth(c, func(c echo.Context) error {
+		require.NoError(t, svc.Logout(ctx, token))
+		return tc.handler.AcceptOrgInvitation(c)
+	})
+	var denied *echo.HTTPError
+	require.ErrorAs(t, err, &denied)
+	require.Equal(t, http.StatusUnauthorized, denied.Code)
+	// The same invitation remains usable with a fresh session.
+	fresh, err := svc.NewSession(ctx, bob.UserID, time.Hour)
+	require.NoError(t, err)
+	result := orgRequest(e, http.MethodPost, "/invite", form, &http.Cookie{Name: auth.DefaultCookieName, Value: fresh})
+	require.Equal(t, http.StatusSeeOther, result.Code, result.Body.String())
+	current, err := svc.Session(ctx, fresh)
+	require.NoError(t, err)
+	require.Equal(t, "member", current.Role)
+}

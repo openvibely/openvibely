@@ -174,6 +174,10 @@ func TestBrowserFunctional_WorkspaceTabSettingsReturn(t *testing.T) {
 	runWorkspaceTabBar(t, "settings")
 }
 
+func TestBrowserFunctional_WorkspaceTabSwarmDiffReload(t *testing.T) {
+	runWorkspaceTabBar(t, "swarm-diff-reload")
+}
+
 func TestBrowserFunctional_WorkspaceTabChangesExplorer(t *testing.T) {
 	runWorkspaceTabBar(t, "explorer")
 }
@@ -411,7 +415,7 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 		tasks[0].Prompt = "An earlier prompt"
 		tasks[2].ProjectID = "p1"
 	}
-	if deletedSide == "rapid-task" || deletedSide == "parked-inspector" || deletedSide == "single-sidebar" || deletedSide == "project-visit" || deletedSide == "evicted-pane" {
+	if deletedSide == "swarm-diff-reload" || deletedSide == "rapid-task" || deletedSide == "parked-inspector" || deletedSide == "single-sidebar" || deletedSide == "project-visit" || deletedSide == "evicted-pane" {
 		saved = `{"version":1,"selected":"project:p1","tabs":[{"id":"project:p1","kind":"project","project_id":"p1"},{"id":"project:p2","kind":"project","project_id":"p2"},{"id":"task:left","kind":"task","tasks":[{"task_id":"left","project_id":"p1"}]},{"id":"task:right","kind":"task","tasks":[{"task_id":"right","project_id":"p2"}]}]}`
 	}
 	if taskMenu {
@@ -612,7 +616,7 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 		var task *models.Task
 		for i := range tasks {
 			changesPath := "/tasks/" + tasks[i].ID + "/changes"
-			if (deletedSide == "project-visit" || deletedSide == "explorer" || deletedSide == "settings" || deletedSide == "settings-move-retained") && (r.URL.Path == changesPath || r.URL.Path == changesPath+"/file") {
+			if (deletedSide == "swarm-diff-reload" || deletedSide == "project-visit" || deletedSide == "explorer" || deletedSide == "settings" || deletedSide == "settings-move-retained") && (r.URL.Path == changesPath || r.URL.Path == changesPath+"/file") {
 				id := tasks[i].ID
 				if deletedSide == "project-visit" && id == "third" && r.URL.Path == changesPath {
 					select {
@@ -872,6 +876,20 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			open("right")
 			b.click(menu + `[data-tab-action=separate]`)
 			b.waitFor("separated tabs and background task", `String(window.openVibelyTaskTabs.snapshot().tabs.filter(tab=>tab.kind==='task').length)`, "3")
+			return
+		}
+		if deletedSide == "swarm-diff-reload" {
+			const tree = `String(!!document.querySelector('[data-explorer-path="left.go"]'))`
+			b.evaluate(`openVibelyTaskTabs.openTaskLink('/tasks/left?tab=changes&from=swarm-diff');'swarm diff'`)
+			b.waitFor("pinned swarm diff", tree, "true")
+			b.waitFor("initial board destination", `String(history.state.taskOrigin?.params.includes('from=swarm-diff'))`, "true")
+			b.evaluate(`taskWorkspace.openThread();'thread'`)
+			b.evaluate(`taskWorkspace.openChanges();'reopen'`)
+			b.waitFor("thread diff", tree, "true")
+			b.reload()
+			b.waitFor("restored pinned diff", tree, "true")
+			b.click(`#changes-explorer-host .explorer-back`)
+			b.waitFor("back to pinned worker thread", `String(new URLSearchParams(location.search).get('workspace_task')==='left' && document.querySelector('[data-task-pane-slot=left] [id^=tab-chat]')?.checkVisibility())`, "true")
 			return
 		}
 		if deletedSide == "parked-inspector" {
@@ -2944,7 +2962,7 @@ lastVisited(movedInput);'previous task'`)
 		}
 		return
 	}
-	if rapidSwitch || taskMenu || deletedSide == "evicted-pane" || deletedSide == "project-visit" || deletedSide == "single-sidebar" || sidebarHandoff || sidebarDeletion || deletedSide == "sidebar-edit" || deletedSide == "sidebar-hover" || deletedSide == "panel-retry" || shortcutDuringSwitch || strings.HasPrefix(deletedSide, "delayed-title") || deletedSide == "new-task-drop" || deletedSide == "last-visited" || deletedSide == "navigation" || strings.HasPrefix(deletedSide, "settings-") {
+	if rapidSwitch || taskMenu || deletedSide == "swarm-diff-reload" || deletedSide == "evicted-pane" || deletedSide == "project-visit" || deletedSide == "single-sidebar" || sidebarHandoff || sidebarDeletion || deletedSide == "sidebar-edit" || deletedSide == "sidebar-hover" || deletedSide == "panel-retry" || shortcutDuringSwitch || strings.HasPrefix(deletedSide, "delayed-title") || deletedSide == "new-task-drop" || deletedSide == "last-visited" || deletedSide == "navigation" || strings.HasPrefix(deletedSide, "settings-") {
 		return
 	}
 	if deletedSide == "handoff" || external {
