@@ -11,6 +11,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+type githubOptionsFixture struct{ *channelFixture }
+
+func (f githubOptionsFixture) Send(ctx context.Context, a channel.Action) channel.Result {
+	result := f.channelFixture.Send(ctx, a)
+	if a.Subject == "RepositoryOptions" {
+		result.Data = []byte(`{"default_branch":"main"}`)
+		if a.Target == "github.com/acme/example" {
+			result.Data = []byte(`{"parent":{"Owner":"upstream","Name":"example","FullName":"upstream/example","HTMLURL":"https://github.com/upstream/example"}}`)
+		}
+	}
+	return result
+}
+
 func TestChannelPermissionDispatch(t *testing.T) {
 	ctx, env, _, _, _, _, _, p, r, _, _, _, _ := setupChannelMessageRouterTest(t)
 	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, Role: "owner"})
@@ -23,7 +36,11 @@ func TestChannelPermissionDispatch(t *testing.T) {
 	writes := make(chan channel.Action, 20)
 	for _, provider := range []string{"x", "github"} {
 		m.Register(provider, func(_ context.Context, c channel.Connection) (channel.Runtime, error) {
-			return &channelFixture{c, started, writes}, nil
+			fixture := &channelFixture{c, started, writes}
+			if c.Provider == "github" {
+				return githubOptionsFixture{fixture}, nil
+			}
+			return fixture, nil
 		})
 		c := channel.Connection{ID: provider, Provider: provider, Scope: "github.com", Account: "42", OwnerKind: "organization", OwnerID: "default", Enabled: true, CredentialRef: "fixture"}
 		require.NoError(t, store.Save(ctx, c, 0))
@@ -131,6 +148,21 @@ func TestChannelPermissionDispatch(t *testing.T) {
 	require.Len(t, writes, 1)
 	require.Equal(t, "close", (<-writes).Operation)
 	require.Error(t, gh.CommentOnIssue(ctx, repo, 3, "comment"))
+	require.Empty(t, writes)
+
+	set("github", map[string]string{"actions.read": "allow"})
+	fork, err := gh.RepositoryOptions(ctx, repo)
+	require.NoError(t, err)
+	require.NotNil(t, fork.Parent)
+	require.Equal(t, p.ID, fork.Parent.ProjectID)
+	require.Equal(t, "github.com/acme/example", (<-writes).Target)
+	parent, err := gh.RepositoryOptions(ctx, fork.Parent)
+	require.NoError(t, err)
+	require.Equal(t, "main", parent.DefaultBranch)
+	require.Equal(t, "github.com/upstream/example", (<-writes).Target)
+	set("github", map[string]string{"actions.read": "off"})
+	_, err = gh.RepositoryOptions(ctx, fork.Parent)
+	require.ErrorIs(t, err, channel.ErrUnavailable)
 	require.Empty(t, writes)
 }
 
