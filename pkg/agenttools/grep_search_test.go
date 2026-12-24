@@ -327,3 +327,23 @@ func rawGrepInput(pattern, path, include string) json.RawMessage {
 	}
 	return input
 }
+
+func TestGrepSearchIncludeDiagnostics(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "sample.go"), []byte("type Sample struct{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ include, want, problem string }{
+		{"*.go[", "", "invalid include"},
+		{"*.go", "sample.go:1: type Sample struct{}\n", ""},
+		{"", "sample.go:1: type Sample struct{}\n", ""},
+		{"*.txt", `No matches found for pattern "type Sample"`, ""},
+	} {
+		input := rawGrepInput("type Sample", "sample.go", tc.include)
+		out, err := agenttools.Execute(context.Background(), root, "grep_search", input)
+		if out != tc.want || (tc.problem == "" && err != nil) ||
+			(tc.problem != "" && (err == nil || !strings.Contains(err.Error(), tc.problem))) {
+			t.Errorf("include=%q output=%q err=%v", tc.include, out, err)
+		}
+	}
+}

@@ -50,6 +50,12 @@ func SearchFiles(ctx context.Context, root, pattern string, opts SearchOptions) 
 	if err != nil {
 		return nil, fmt.Errorf("invalid pattern %q: %w", pattern, err)
 	}
+	// Validate once before walking, even if the directory has no files.
+	if opts.Include != "" {
+		if _, err := filepath.Match(opts.Include, ""); err != nil {
+			return nil, fmt.Errorf("invalid include glob %q: %w", opts.Include, err)
+		}
+	}
 	if opts.FileSystem == nil {
 		opts.FileSystem = localFileSystem{}
 	}
