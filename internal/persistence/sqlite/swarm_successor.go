@@ -41,19 +41,13 @@ func (r *TaskRepo) PrepareSwarmSuccessor(ctx context.Context, parentID, sourceID
 			before.Status == models.StatusRunning || before.Status == models.StatusPending || before.Status == models.StatusQueued {
 			return persistence.ErrProjectDenied
 		}
-		// Match dispatch ordering. A message queued before the first run waits
-		// for that run. Once execution history exists, the message goes first.
-		var active, inputFirst bool
-		if err := tx.QueryRowContext(ctx, `SELECT
-			EXISTS(SELECT 1 FROM executions WHERE task_id=tasks.id AND status IN ('queued','running')),
-			`+taskThreadInputOwnsAdmissionPredicate+` FROM tasks WHERE id=?`, target.ID).Scan(&active, &inputFirst); err != nil {
+		// A required role run takes priority over messages left by an older run.
+		var active bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM executions WHERE task_id=? AND status IN ('queued','running'))`, target.ID).Scan(&active); err != nil {
 			return err
 		}
 		if active {
 			return persistence.ErrProjectDenied
-		}
-		if inputFirst {
-			return persistence.ErrSwarmNotReady
 		}
 		if err := checkSwarmReadiness(ctx, tx, parent, target.SwarmRole, target.SwarmConfig); err != nil {
 			return err
@@ -113,11 +107,12 @@ func checkSwarmDependencies(ctx context.Context, tx sqlExecutor, parentID string
 // Direct and promoted messages bypass pool dispatch. Check dependencies at
 // admission and again when a queued execution gets capacity.
 func checkSwarmFollowup(ctx context.Context, tx sqlExecutor, taskID string, starting bool) error {
-	var parentID, raw string
+	var parentID, raw, childRaw string
+	var status models.TaskStatus
 	var role models.SwarmRole
-	err := tx.QueryRowContext(ctx, `SELECT p.id, p.swarm_config, c.swarm_role
+	err := tx.QueryRowContext(ctx, `SELECT p.id, p.swarm_config, c.swarm_role, c.status, c.swarm_config
 		FROM tasks c JOIN tasks p ON p.id = c.parent_task_id
-		WHERE c.id = ? AND c.swarm_role IN ('reviewer','merger','integrator')`, taskID).Scan(&parentID, &raw, &role)
+		WHERE c.id = ? AND c.swarm_role IN ('reviewer','merger','integrator')`, taskID).Scan(&parentID, &raw, &role, &status, &childRaw)
 	if err == sql.ErrNoRows {
 		return nil
 	}
@@ -133,13 +128,19 @@ func checkSwarmFollowup(ctx context.Context, tx sqlExecutor, taskID string, star
 	if err != nil || cfg.Generation == 0 {
 		return err
 	}
-	if err := checkSwarmDependencies(ctx, tx, parentID, cfg, role); err != nil || !starting {
-		return err
+	if !starting {
+		// Queue drains can race the completion callback that schedules a fresh run.
+		child, err := models.ParseSwarmConfig(childRaw)
+		if err != nil {
+			return err
+		}
+		if status == models.StatusPending || status == models.StatusBlocked || (status == models.StatusCompleted && child.RerunGeneration < cfg.Generation) {
+			return persistence.ErrSwarmNotReady
+		}
 	}
-	// A worker revision may have finished during the capacity wait.
-	_, err = tx.ExecContext(ctx, `UPDATE tasks SET swarm_config=json_set(swarm_config, '$.rerun_generation', ?)
-		WHERE id=? AND COALESCE(json_extract(swarm_config, '$.rerun_generation'), 0) < ?`, cfg.Generation, taskID, cfg.Generation)
-	return err
+	// Keep an admitted follow-up on its original assignment. If a worker
+	// revised it during the capacity wait, completion schedules a fresh role run.
+	return checkSwarmDependencies(ctx, tx, parentID, cfg, role)
 }
 
 // The pool may wait for capacity after scheduling. Recheck in the transaction
