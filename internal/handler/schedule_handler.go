@@ -330,6 +330,7 @@ func (h *Handler) UpdateSchedule(c echo.Context) error {
 
 	// The picker shows NextRun to the minute. Keep the original recurrence
 	// anchor for context edits, or the exact upcoming run for cadence edits.
+	settingsOnly := false
 	cadenceOnly := false
 	original := c.FormValue("original_run_at")
 	submitted := c.FormValue("run_at")
@@ -341,6 +342,7 @@ func (h *Handler) UpdateSchedule(c echo.Context) error {
 		if formValues.repeatType == schedule.RepeatType && (formValues.repeatType == models.RepeatOnce || formValues.repeatInterval == schedule.RepeatInterval) {
 			formValues.runAt = schedule.RunAt
 			formValues.localTime = schedule.LocalTime
+			settingsOnly = true
 		} else {
 			formValues.runAt = *schedule.NextRun
 			cadenceOnly = true
@@ -363,6 +365,7 @@ func (h *Handler) UpdateSchedule(c echo.Context) error {
 	}
 
 	result, err := actModifySchedule(h, c.Request().Context(), service.ModifyAbsoluteScheduleRequest{
+		SettingsOnly:               settingsOnly,
 		CadenceOnly:                cadenceOnly,
 		TimezoneWithUnchangedStart: formValues.timezone != schedule.Timezone && submitted == original && formValues.repeatType != models.RepeatOnce,
 		ProjectID:                  h.mutationProjectID(c),
