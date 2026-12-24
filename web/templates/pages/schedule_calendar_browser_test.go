@@ -392,11 +392,11 @@ func testScheduleCalendarHeader(t *testing.T, paused, mobile, mixed bool) {
    function hourCard(id) { return root.querySelector('.drop-zone[data-date="'+days[1].dataset.calendarDay+'"][data-hour="12"] [data-schedule-id="'+id+'"]'); }
    ['s2','s3'].forEach(function(id) {
     var partial=hourCard(id);
-    check(partial.lastElementChild.textContent==='Partially skipped','partial exclusion label '+id);
+    check(partial.lastElementChild.textContent==='Partially skipped · 6 runs','partial exclusion label '+id);
     check(partial.dataset.calendarMuted==='false','partial exclusion stays active '+id);
     check(!getComputedStyle(partial.firstElementChild).textDecorationLine.includes('line-through'),'partial exclusion title stays normal '+id);
    });
-   check(hourCard('s4').lastElementChild.textContent==='Skipped','adjacent exclusions fully cover block');
+   check(hourCard('s4').lastElementChild.textContent==='Skipped · 6 runs','adjacent exclusions fully cover block');
    var a=root.querySelector('[data-schedule-id="s0"]'),b=root.querySelector('[data-schedule-id="s1"]');
    check(a.lastElementChild.textContent==='Skipped','skipped run status');
    check(b.lastElementChild.textContent==='Paused','paused schedule status');
@@ -409,6 +409,13 @@ func testScheduleCalendarHeader(t *testing.T, paused, mobile, mixed bool) {
    check(visible('skip') && visible('pause') && !visible('restore') && !visible('resume'),'normal run only offers skip and pause');
    check(toolbar.querySelector('[data-calendar-action="skip"]').textContent==='Skip' && toolbar.querySelector('[data-calendar-action="pause"]').textContent==='Pause','single occurrence uses concise action labels');
    check(root.querySelector('#schedule-context-menu [data-schedule-context-action="run"]').textContent==='Run' && root.querySelector('#schedule-context-menu [data-schedule-context-action="edit"]').textContent==='Edit','card menu uses concise Run and Edit labels');
+   var grouped=Array.from(root.querySelectorAll('[data-schedule-id="s2"]')).find(c=>c.dataset.skipStatus==='none');
+   check(grouped.lastElementChild.textContent.trim()==='every 10 minutes · 6 runs','grouped card shows its run count');
+   down(grouped); check(!window._schedulePointerDrag,'a grouped card cannot start a drag'); up();
+   grouped.dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:true}));
+   check(selectedScheduleCards.has(normal)&&selectedScheduleCards.has(grouped),'mixed selection');
+   down(normal); check(!window._schedulePointerDrag,'mixed selection cannot start a drag'); up();
+   clearScheduleSelection();
    selectScheduleContextCard(hourCard('s2'));
    check(toolbar.querySelector('[data-calendar-action="skip"]').textContent==='Skip','hour block acts on multiple runs');
    clearScheduleSelection();

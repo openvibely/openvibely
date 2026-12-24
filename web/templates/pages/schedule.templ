@@ -483,17 +483,24 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 									style="border-right: 1px solid var(--ov-schedule-grid-border);"
 								>
 									for _, occurrence := range getTasksForHour(weekData.TasksByDateTime, day.Date, slot.Hour) {
+                                        {{ window := scheduleCardInterval(occurrence) }}
+                                        {{ count := scheduleCardRunCount(occurrence, window) }}
+                                        {{ cursor := "cursor-pointer" }}
+                                        {{ if count == 1 { cursor = "cursor-grab active:cursor-grabbing drag-cursor-surface" } }}
 										if occurrence.Task.Schedule != nil && !occurrence.Task.Schedule.Enabled {
 											<div
-												class="text-[10px] px-1.5 py-1 mb-0.5 rounded bg-base-300 opacity-50 cursor-grab active:cursor-grabbing drag-cursor-surface transition-colors border-l-2 border-base-content border-opacity-20 overflow-hidden"
+												class={ "text-[10px] px-1.5 py-1 mb-0.5 rounded bg-base-300 opacity-50", cursor, "transition-colors border-l-2 border-base-content border-opacity-20 overflow-hidden" }
 												title={ scheduleDisplayTitle(occurrence.Task) + " (disabled)" }
 												aria-label={ "Scheduled task " + scheduleDisplayTitle(occurrence.Task) + " (paused)" }
 												tabindex="0"
 												data-schedule-card
+                                                if count > 1 {
+                                                    data-run-count={ fmt.Sprint(count) }
+                                                }
 												data-occurrence-first={ fmt.Sprint(occurrence.OccurrenceTime.Unix()) }
                                                 data-occurrence-step={ fmt.Sprint(scheduleOccurrenceStep(occurrence)) }
-                                                data-occurrence-start={ fmt.Sprint(scheduleCardInterval(occurrence).StartAt) }
-												data-occurrence-end={ fmt.Sprint(scheduleCardInterval(occurrence).EndAt) }
+                                                data-occurrence-start={ fmt.Sprint(window.StartAt) }
+												data-occurrence-end={ fmt.Sprint(window.EndAt) }
 												data-schedule-id={ getScheduleID(occurrence.Task) }
 												data-task-id={ occurrence.Task.Task.ID }
 											data-schedule-title={ scheduleDisplayTitle(occurrence.Task) }
@@ -509,15 +516,18 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 											</div>
 										} else {
 											<div
-												class="text-[10px] px-1.5 py-1 mb-0.5 rounded bg-indigo-600 bg-opacity-30 hover:bg-opacity-40 cursor-grab active:cursor-grabbing drag-cursor-surface transition-colors border-l-2 border-indigo-500 overflow-hidden"
+												class={ "text-[10px] px-1.5 py-1 mb-0.5 rounded bg-indigo-600 bg-opacity-30 hover:bg-opacity-40", cursor, "transition-colors border-l-2 border-indigo-500 overflow-hidden" }
 												title={ scheduleDisplayTitle(occurrence.Task) }
 												aria-label={ "Scheduled task " + scheduleDisplayTitle(occurrence.Task) }
 												tabindex="0"
 												data-schedule-card
+                                                if count > 1 {
+                                                    data-run-count={ fmt.Sprint(count) }
+                                                }
 												data-occurrence-first={ fmt.Sprint(occurrence.OccurrenceTime.Unix()) }
                                                 data-occurrence-step={ fmt.Sprint(scheduleOccurrenceStep(occurrence)) }
-                                                data-occurrence-start={ fmt.Sprint(scheduleCardInterval(occurrence).StartAt) }
-												data-occurrence-end={ fmt.Sprint(scheduleCardInterval(occurrence).EndAt) }
+                                                data-occurrence-start={ fmt.Sprint(window.StartAt) }
+												data-occurrence-end={ fmt.Sprint(window.EndAt) }
 												data-schedule-id={ getScheduleID(occurrence.Task) }
 												data-task-id={ occurrence.Task.Task.ID }
 											data-schedule-title={ scheduleDisplayTitle(occurrence.Task) }
@@ -530,7 +540,9 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 											>
 												<div class="font-semibold truncate leading-tight">{ scheduleDisplayTitle(occurrence.Task) }</div>
 												if occurrence.Task.Schedule != nil && occurrence.Task.Schedule.RepeatType.IsSubDaily() {
-													<div class="opacity-60 leading-tight">{ models.FormatRepeatPattern(occurrence.Task.Schedule.RepeatType, occurrence.Task.Schedule.RepeatInterval) }</div>
+													{{ label := models.FormatRepeatPattern(occurrence.Task.Schedule.RepeatType, occurrence.Task.Schedule.RepeatInterval) }}
+                                                    {{ if count > 1 { label += fmt.Sprintf(" · %d runs", count) } }}
+                                                    <div class="opacity-60 leading-tight">{ label }</div>
 												} else {
 													<div class="opacity-60 leading-tight">{ formatTime(&occurrence.OccurrenceTime) }</div>
 												}
@@ -1144,7 +1156,9 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 				function handleSchedulePointerDown(event) {
 					if (event.button !== 0 || _schedulePointerDrag || document.getElementById('schedule-content').dataset.calendarBusy === 'true') return;
 					var card = event.currentTarget;
-					_schedulePointerDrag = {
+                    if (card.dataset.runCount) return;
+                    if (selectedScheduleCards.has(card) && Array.from(selectedScheduleCards).some(c => c.dataset.runCount)) return;
+                    _schedulePointerDrag = {
 						card: card,
 						pointerId: event.pointerId,
 						startX: event.clientX,
