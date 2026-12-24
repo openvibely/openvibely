@@ -156,6 +156,8 @@ func TestCancelSwarmObservedDoesNotCancelNewReviewerAdmissionBeforeRouting(t *te
 	parent := &models.Task{ProjectID: "default", Title: "Active reviewer parent", Category: models.CategoryActive, Status: models.StatusRunning, SwarmRole: models.SwarmRoleParent, SwarmConfig: `{"generation":1}`}
 	require.NoError(t, repo.Create(ctx, parent))
 	parentID := parent.ID
+	worker := &models.Task{ProjectID: parent.ProjectID, Title: "Worker", Prompt: "work", Category: models.CategoryCompleted, Status: models.StatusCompleted, ParentTaskID: &parentID, SwarmRole: models.SwarmRoleWorker, SwarmConfig: `{"required":true,"rerun_generation":1,"completed_generation":1}`}
+	require.NoError(t, repo.Create(ctx, worker))
 	reviewer := &models.Task{ProjectID: "default", Title: "Reviewer", Category: models.CategoryCompleted, Status: models.StatusCompleted, ParentTaskID: &parentID, SwarmRole: models.SwarmRoleReviewer, SwarmConfig: `{"rerun_generation":1}`}
 	require.NoError(t, repo.Create(ctx, reviewer))
 	observed, _, err := taskSvc.ObserveTaskCancellation(ctx, parent.ID)
@@ -3506,4 +3508,35 @@ func TestSwarmFirstReviewResumesBeforeItsQueuedFollowup(t *testing.T) {
 	f.terminal(r, models.StatusCompleted)
 	f.submittedRole(models.SwarmRoleMerger)
 	f.assertNoSubmission()
+}
+
+func TestSwarmDirectFollowupWaitsForPendingDependencyInput(t *testing.T) {
+	for _, role := range []models.SwarmRole{models.SwarmRoleReviewer, models.SwarmRoleMerger} {
+		t.Run(string(role), func(t *testing.T) {
+			f := newFailedChildRepairFixture(t, 1, true, true)
+			dependency, target := f.workers[0], f.reviewer
+			f.terminal(dependency, models.StatusCompleted)
+			f.submittedRole(models.SwarmRoleReviewer)
+			if role == models.SwarmRoleMerger {
+				dependency, target = f.reviewer, f.merger
+				f.terminal(dependency, models.StatusCompleted)
+				f.submittedRole(models.SwarmRoleMerger)
+			}
+			require.NoError(t, f.workerSvc.CancelQueuedTask(f.ctx, target.ID, ""))
+			require.NoError(t, f.repo.UpdateStatus(f.ctx, target.ID, models.StatusCompleted))
+			input := f.enqueue(dependency)
+			send := func() (bool, error) {
+				exec := &models.Execution{TaskID: target.ID, IsFollowup: true, PromptSent: "check again"}
+				return f.execRepo.CreateDirectTaskFollowupOrQueue(f.ctx, exec, &models.ThreadInput{Content: exec.PromptSent})
+			}
+			started, err := send()
+			require.ErrorIs(t, err, persistence.ErrSwarmNotReady)
+			require.False(t, started)
+			_, err = f.inputs.CancelPending(f.ctx, input.ID)
+			require.NoError(t, err)
+			started, err = send()
+			require.NoError(t, err)
+			require.True(t, started)
+		})
+	}
 }
