@@ -1525,7 +1525,7 @@
 						// Keyboard submission and message history navigation
 						if (messageInput) {
 						messageInput.addEventListener('keydown', function(e) {
-							if (handleMessageHistoryKeydown(e)) return;
+							if (e.target !== messageInput || handleMessageHistoryKeydown(e)) return;
 							if (e.isComposing || e.keyCode === 229) return;
 							if (e.key === 'Enter' && !e.shiftKey) {
 								e.preventDefault();
