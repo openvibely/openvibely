@@ -8849,7 +8849,7 @@ func TestHandler_GetTaskThreadRendersLatestWindowAndEarlierFragment(t *testing.T
 	}
 }
 
-func TestHandler_RerunSwarmReviewerRejectsActiveRoleExecution(t *testing.T) {
+func TestHandler_RerunSwarmRoleConflicts(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
 	h.workerSvc = nil
 	ctx := context.Background()
@@ -8876,6 +8876,19 @@ func TestHandler_RerunSwarmReviewerRejectsActiveRoleExecution(t *testing.T) {
 		ReviewerPrompt: "Review the worker",
 		MergerPrompt:   "Integrate the worker",
 	}))
+	for _, tc := range []struct{ role, message string }{
+		{"reviewer", "Cannot start reviewer. Workers still have unfinished or queued work."},
+		{"merger", "Cannot start merger. Workers or the reviewer still have unfinished or queued work."},
+	} {
+		t.Run(tc.role+" waits for workers", func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/tasks/"+parent.ID+"/swarm/rerun-"+tc.role, nil)
+			rec := httptest.NewRecorder()
+			e.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+			require.Contains(t, rec.Body.String(), tc.message)
+		})
+	}
+
 	reviewer, err := h.taskRepo.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleReviewer)
 	require.NoError(t, err)
 	require.NotNil(t, reviewer)
