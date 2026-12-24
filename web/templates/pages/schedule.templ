@@ -1258,7 +1258,10 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 						body: formData
 					}).then(async function(response) {
 						if (await window.openVibelyPermissionErrors?.fetch(response)) return;
-						if (response.ok) {
+						if (response.status === 409 && window.showToast) {
+							window.showToast('This schedule changed. Refreshing the calendar.', 'failed');
+						}
+						if (response.ok || response.status === 409) {
 							// Suppress scroll-to-now so viewport stays where the user dropped the task
 							_schedDragDropJustCompleted = true;
 							// Use HTMX to refresh just the schedule content instead of full reload

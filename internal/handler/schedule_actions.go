@@ -172,6 +172,13 @@ var actReschedule = defineAction("schedule.move", func(h *Handler, ctx context.C
 				}
 				return nil
 			}
+			// Check the displayed source under the batch write lock before applying the drag delta.
+			if len(a.Occurrences) > 0 {
+				sources := a.Occurrences[schedule.ID]
+				if len(sources) != 1 || schedule.NextRun == nil || sources[0] != schedule.NextRun.Unix() {
+					return statusErr(http.StatusConflict, "This schedule changed. Refreshing the calendar.")
+				}
+			}
 			return updateScheduleAfterMove(schedule, move, now)
 		}); err != nil {
 			return struct{}{}, err

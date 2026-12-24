@@ -466,6 +466,15 @@ func testScheduleCalendarHeader(t *testing.T, paused, mobile, mixed bool) {
    a.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,cancelable:true,pointerType:'mouse',pointerId:9,clientX:tr.left+10,clientY:tr.top+10}));await tick();
    check(requests[2].action==='drag'&&requests[2].ids==='s0,s1','group drag must send both IDs');
    check(requests[2].occurrences.s0[0]===Number(a.dataset.occurrenceFirst)&&requests[2].occurrences.s1[0]===Number(b.dataset.occurrenceFirst),'group drag must identify each occurrence');
+   var dragFetch=window.fetch, dragAjax=htmx.ajax, dragToast=window.showToast, conflictMessage, conflictRefresh;
+   window.fetch=async()=>new Response('',{status:409});
+   window.showToast=message=>{conflictMessage=message;};
+   htmx.ajax=async(method,url,options)=>{conflictRefresh=method==='GET' && url.startsWith('/schedule?') && options.target==='#schedule-content';};
+   a.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,pointerType:'mouse',button:0,pointerId:10,clientX:ar.left+5,clientY:ar.top+5}));
+   a.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,cancelable:true,pointerType:'mouse',pointerId:10,clientX:tr.left+10,clientY:tr.top+10}));
+   a.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,cancelable:true,pointerType:'mouse',pointerId:10,clientX:tr.left+10,clientY:tr.top+10}));await tick();
+   check(conflictRefresh && conflictMessage.includes('schedule changed'),'stale drag must explain conflict and reload calendar');
+   window.fetch=dragFetch;htmx.ajax=dragAjax;window.showToast=dragToast;
    selectScheduleContextCard(a);
    root.querySelector('#schedule-context-menu [data-calendar-action="restore"]').click();await tick();
    check(requests[3].action==='restore' && requests[3].skips.length===1 && requests[3].skips[0].schedule_id==='s0','unskip targets only selected skipped runs');
