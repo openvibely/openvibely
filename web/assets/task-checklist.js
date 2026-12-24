@@ -459,10 +459,13 @@
         const range = selected || document.createRange();
         let nodes = [node];
         let heading = '';
+        const wholeTable = !selected && node.matches('table');
         if (!selected) {
             range.selectNodeContents(node);
             const list = node.matches('ol,ul') ? node : node.matches('p,h1,h2,h3,h4,h5,h6') && node.nextElementSibling;
-            if (list && list.matches('ol,ul')) {
+            if (wholeTable) {
+                nodes = [...node.querySelectorAll(':scope > tbody > tr')];
+            } else if (list && list.matches('ol,ul')) {
                 if (list !== node) heading = node.innerText.trim();
                 nodes = [...list.children].filter(el => el.matches('li'));
                 range.setEndAfter(list);
@@ -473,7 +476,7 @@
             const title = content.split('\n', 1)[0].trim();
             return {id:uid(), title:title.slice(0,200), content};
         }).filter(item => item.content);
-        const text = [heading,...items.map(item => item.content)].filter(Boolean).join('\n');
+        const text = wholeTable ? node.innerText.trim() : [heading,...items.map(item => item.content)].filter(Boolean).join('\n');
         return {range,items,text};
     }
     const prompts = {
@@ -494,7 +497,7 @@
         m.busy = busy;
         const saving = m.action.textContent === 'Add to checklist';
         m.send.disabled = m.action.disabled = busy || m.pending || (saving
-            ? m.form.dataset.destinationOffline === 'true' : m.form._composerSendBlocked());
+            ? !m.items.length || m.form.dataset.destinationOffline === 'true' : m.form._composerSendBlocked());
     }
     function openMini() {
         const {host} = hovered;
@@ -666,7 +669,7 @@
         const save = label === 'Add to checklist';
         const note = input.value.trim();
         if (label === 'Custom' && !note) return input.focus();
-        if (!m.items.length || !form.isConnected || moving(form)) return close();
+        if (!m.text || !form.isConnected || moving(form)) return close();
         if (form.dataset.destinationOffline === 'true') { m.status.textContent = 'Server unavailable'; return; }
         if (m.busy || m.pending || (!save && form._composerSendBlocked())) return;
         const names = m.names || [];
