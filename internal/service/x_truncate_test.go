@@ -205,3 +205,25 @@ func TestTruncateXPostCandidateURLAtEmojiBoundary(t *testing.T) {
 		})
 	}
 }
+
+func TestXSplitReply(t *testing.T) {
+	link := "https://example.com/" + strings.Repeat("x", 320)
+	emoji := "👩‍💻"
+	for _, tc := range []struct {
+		text string
+		want []string
+	}{
+		{" short reply ", []string{"short reply"}},
+		{strings.Repeat("a", 270) + " Saturday morning", []string{strings.Repeat("a", 270) + " Saturday", "morning"}},
+		{strings.Repeat("界", 141), []string{strings.Repeat("界", 140), "界"}},
+		{strings.Repeat("a", 279) + emoji, []string{strings.Repeat("a", 279), emoji}},
+		{strings.Repeat("a", 256) + " " + link + " more", []string{strings.Repeat("a", 256) + " " + link, "more"}},
+		{strings.Repeat("a", 561), []string{strings.Repeat("a", 280), strings.Repeat("a", 280), "a"}},
+	} {
+		parts := splitXReply(tc.text)
+		require.Equal(t, tc.want, parts)
+		for _, part := range parts {
+			require.True(t, xValidPost(part))
+		}
+	}
+}

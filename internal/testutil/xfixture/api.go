@@ -24,6 +24,7 @@ type API struct {
 	streamBearer  string
 	Challenge     map[string]string
 	Writes        []string
+	ReplyParents  []string
 	Refresh       int
 	Streams       chan *io.PipeWriter
 	Subscriptions map[string]map[string]any
@@ -150,8 +151,16 @@ func (f *API) RoundTrip(req *http.Request) (*http.Response, error) {
 	case "/2/tweets/101":
 		return respond(200, `{"data":{"id":"101","conversation_id":"99","author_id":"77"}}`)
 	case "/2/tweets":
-		var payload struct{ Text string }
+		var payload struct {
+			Text  string
+			Reply struct {
+				Parent string `json:"in_reply_to_tweet_id"`
+			}
+		}
 		_ = json.NewDecoder(req.Body).Decode(&payload)
+		if payload.Reply.Parent != "" {
+			f.ReplyParents = append(f.ReplyParents, payload.Reply.Parent)
+		}
 		f.Writes = append(f.Writes, account+":"+payload.Text)
 		if payload.Text == "uncertain" {
 			return nil, io.ErrUnexpectedEOF

@@ -110,25 +110,6 @@ func ExecuteXTool(ctx context.Context, r *ChannelMessageRouter, project, name st
 }
 func xDigest(v string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(v))) }
 
-// Durable work keeps its identity across retries and restarts. A direct
-// invocation without a caller-provided ID is a new intentional operation.
-func xOperationID(ctx context.Context, a channel.Action) string {
-	var id string
-	if a.OperationID != "" {
-		id = "client:" + a.OperationID
-	} else if delivery, _ := persistence.DeliveryClaim(ctx); delivery != "" {
-		id = "delivery:" + delivery
-	} else if review := persistence.ChannelReview(ctx); review != "" {
-		id = "review:" + review
-	} else if publication := persistence.ChannelPublication(ctx); publication != nil {
-		id = "publication:" + publication.ID
-	} else {
-		id = "manual:" + rand.Text()
-	}
-	o := a.Origin
-	return "attempt/" + xDigest(o.ConnectionID+"/"+o.Project+"/"+o.Principal+"/"+id)
-}
-
 func xRejected(err error) bool {
 	var retry channel.RetryAfter
 	return errors.Is(err, errXUnauthorized) || errors.Is(err, channel.ErrTerminal) || errors.Is(err, errXRejected) || errors.As(err, &retry)
@@ -221,6 +202,10 @@ func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 		if !r.opts.WrittenApproval || !r.opts.Responses || !slices.Contains(r.opts.ReplyOptIn, o.Sender) || !xNumeric.MatchString(o.Sender) || a.Target != o.Conversation || a.Thread != o.Parent {
 			return fail
 		}
+		parts = splitXReply(a.Body)
+		if len(parts) == 0 {
+			return fail
+		}
 		parent = o.Parent
 	case "follow", "unfollow":
 		if !has("follows.write") || a.Thread != "" {
@@ -283,7 +268,9 @@ func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 	// Bound the lifetime of an active write below the reconciliation delay.
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	operationID := xOperationID(ctx, a)
+	// The queue and approval system claim their own work. Each dispatch
+	// gets a fresh identity, even when a caller repeats operation_id.
+	operationID := "attempt/" + rand.Text()
 	result := fail
 	for i, text := range parts {
 		w := persistence.XWrite{Project: o.Project, Operation: op, ID: fmt.Sprintf("%s/part/%d", operationID, i)}
@@ -292,11 +279,7 @@ func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 			content = text
 		}
 		w.Fingerprint = xDigest(o.Account + "/" + op + "/" + a.Target + "/" + a.Thread + "/" + content)
-		if op == "reply" {
-			w.ReplyKey = "reply/" + o.Account + "/" + o.Parent
-		}
 		if path == "/tweets" {
-			w.PublicPost = true
 			w.Fingerprint = xDigest("post/" + strings.ToLower(strings.Join(strings.Fields(text), " ")))
 		}
 		// Reserve before spending on the write or uploading its media. A

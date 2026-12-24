@@ -187,18 +187,16 @@ func (s *ChannelStore) XProblem(ctx context.Context, g persistence.XGrant, msg s
  AND EXISTS(SELECT 1 FROM x_apps WHERE client=x_grants.client AND sealed=?)`, msg, g.C.ID, g.Version, g.C.ID, g.C.Enabled, g.C.Revision, g.App))
 }
 
-// A single INSERT serializes competing attempts, content checks and the
-// one-reply-per-interaction rule. Unconfirmed writes never age out.
+// Block only unresolved matching writes on the same X account.
 func (s *ChannelStore) XReserveWrite(ctx context.Context, c channel.Connection, w persistence.XWrite) error {
 	if w.ID == "" || w.Fingerprint == "" {
 		return channel.ErrUnavailable
 	}
-	return channelChange(execBoundSQLite(ctx, s.db, `INSERT INTO x_effects(key,connection,fingerprint,reply_key,project_id,operation,attempt)
- SELECT ?1,?2,?3,NULLIF(?4,''),?8,?9,lower(hex(randomblob(16))) WHERE NOT EXISTS (
+	return channelChange(execBoundSQLite(ctx, s.db, `INSERT INTO x_effects(key,connection,fingerprint,project_id,operation,attempt)
+ SELECT ?1,?2,?3,?4,?5,lower(hex(randomblob(16))) WHERE NOT EXISTS (
  SELECT 1 FROM x_effects e JOIN channel_connections c ON c.id=e.connection
- WHERE e.fingerprint=?3 AND (c.account=?5 OR (?6 AND c.owner_id=?7))
- AND (e.outcome='unknown' OR (?6 AND e.at>unixepoch()-86400))
- ) ON CONFLICT DO NOTHING`, w.ID, c.ID, w.Fingerprint, w.ReplyKey, c.Account, w.PublicPost, c.OwnerID, w.Project, w.Operation))
+ WHERE e.fingerprint=?3 AND c.account=?6 AND e.outcome='unknown'
+ ) ON CONFLICT DO NOTHING`, w.ID, c.ID, w.Fingerprint, w.Project, w.Operation, c.Account))
 }
 
 // An empty outcome releases only a confirmed unsent attempt. Ambiguous

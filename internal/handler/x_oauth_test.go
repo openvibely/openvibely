@@ -204,7 +204,7 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		require.Contains(t, api.Writes, c.Account+":last "+c.Account)
 		before := len(api.Writes)
 		call("action"+query, `{"operation":"thread","operation_id":"launch","parts":["changed `+c.Account+`","other `+c.Account+`"],"connection_id":"`+c.ID+`"}`, nil, 200)
-		require.Len(t, api.Writes, before)
+		require.Len(t, api.Writes, before+2)
 		require.JSONEq(t, "[]", call("accounts"+query, `{"Operation":"uncertain","Connection":"`+c.ID+`","Revision":1}`, nil, 200).Body.String())
 		call("accounts"+query, `{"Operation":"reconcile","Connection":"`+c.ID+`","Revision":1,"Attempt":"unknown","Outcome":"not_sent"}`, nil, 409)
 		call("action"+query, `{"operation":"like","connection_id":"`+c.ID+`"}`, nil, 403)

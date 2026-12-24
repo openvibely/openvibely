@@ -301,7 +301,7 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	deliveryState("scheduled-x", "sent")
 	require.Contains(t, api.Writes, "11:scheduled")
 	require.True(t, send(first, "original").OK)
-	require.False(t, send(second, "original").OK)
+	require.True(t, send(second, "original").OK)
 	scheduled.Body = "uncertain"
 	require.NoError(t, db.Queue(ctx, "scheduled-unknown", scheduled, time.Now().Add(-time.Second)))
 	require.NoError(t, router.RunDeliveryPass(ctx))
@@ -309,15 +309,24 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.NoError(t, router.RunDeliveryPass(ctx))
 	require.False(t, send(first, "uncertain").SafeToRetry)
 	require.False(t, send(first, "uncertain").OK)
-	require.Len(t, api.Writes, 5)
-	require.False(t, send(second, " UNCERTAIN ").SafeToRetry)
+	require.Len(t, api.Writes, 6)
+	require.True(t, send(second, " UNCERTAIN ").OK)
 	req := SendMessageRequest{Target: "x:me", ConnectionID: first, Message: "rejected", OperationID: "retry-1"}
 	rejectNext.Store(true)
 	require.False(t, router.Send(ctx, p.ID, req).OK)
 	require.True(t, router.Send(ctx, p.ID, req).OK)
-	req.Message = "different text"
-	require.False(t, router.Send(ctx, p.ID, req).OK)
-	require.Len(t, api.Writes, 6)
+	require.True(t, router.Send(ctx, p.ID, req).OK)
+	require.Len(t, api.Writes, 9)
+	long := strings.Repeat("a", 280)
+	for _, text := range []string{"Sorry, Saturday", long + " Draft only."} {
+		reply := channel.Action{Origin: a, Kind: "account", Operation: "reply", Target: a.Conversation, Thread: a.Parent, Body: text}
+		before := len(api.Writes)
+		require.True(t, router.sendBound(ctx, reply, nil).PendingReview)
+		require.Len(t, api.Writes, before)
+		approve()
+	}
+	require.Equal(t, []string{"11:Sorry, Saturday", "11:" + long, "11:Draft only."}, api.Writes[9:])
+	require.Equal(t, []string{a.Parent, a.Parent, "901"}, api.ReplyParents[2:])
 	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "thread", Parts: []string{"part one", "part two"}}).OK)
 	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "search", Text: "test"}).OK)
 	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "bookmark", User: "77", Post: "101"}).OK)
@@ -326,7 +335,7 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "unbookmark", User: "77", Post: "101"}).OK)
 	bookmark := XAction{Connection: first, Operation: "bookmark", User: "77", Post: "101", OperationID: "re-add"}
 	require.True(t, router.XAction(ctx, p.ID, bookmark).OK)
-	require.False(t, router.XAction(ctx, p.ID, bookmark).OK)
+	require.True(t, router.XAction(ctx, p.ID, bookmark).OK)
 	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "media", Text: "another image post", Media: "iVBORw0KGgo="}).OK)
 	mediaChange := channel.Changes{Provider: "x"}
 	snap, err = router.Permissions(ctx, p.ID, []channel.Changes{mediaChange}, false)
