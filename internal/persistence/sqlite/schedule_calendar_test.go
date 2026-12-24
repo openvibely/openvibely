@@ -962,3 +962,55 @@ func TestScheduleSkippedDragIntoRestoredHour(t *testing.T) {
 		})
 	}
 }
+
+func TestScheduleTimezoneSkipOverridesOnlyConflictingRestore(t *testing.T) {
+	for _, minutes := range []int{60, 20} {
+		interval := time.Duration(minutes) * time.Minute
+		t.Run(interval.String(), func(t *testing.T) {
+			ctx := t.Context()
+			db := testutil.NewTestDB(t)
+			repo := NewScheduleRepo(db)
+			task := createTestTask(t, NewTaskRepo(db, nil))
+			nine := time.Date(2040, 1, 2, 14, 0, 0, 0, time.UTC)
+			now := nine.Add(-time.Hour)
+			s := models.Schedule{TaskID: task.ID, Timezone: "America/New_York", RunAt: nine, RepeatType: models.RepeatMinutes, RepeatInterval: minutes, Enabled: true}
+			require.NoError(t, repo.Create(ctx, &s))
+			ten := nine.Add(time.Hour)
+			blackout := models.ScheduleSkip{StartAt: ten.Unix(), EndAt: ten.Add(2 * time.Hour).Unix()}
+			action := func(name string, skip models.ScheduleSkip) {
+				t.Helper()
+				_, err := repo.ApplyCalendarAction(ctx, task.ProjectID, models.ScheduleCalendarAction{Action: name, Skips: []models.ScheduleSkip{skip}}, now)
+				require.NoError(t, err)
+			}
+			action("skip", blackout)
+			for _, at := range []time.Time{ten, ten.Add(time.Hour)} {
+				action("restore", models.ScheduleSkip{ScheduleID: s.ID, StartAt: at.Unix(), EndAt: at.Add(time.Hour).Unix()})
+			}
+			// An individual skip inside the first hour lands inside a restored card.
+			source, end := nine, ten
+			if minutes == 20 {
+				source = nine.Add(interval)
+				end = source.Add(time.Second)
+			}
+			target := source.Add(time.Hour)
+			action("skip", models.ScheduleSkip{ScheduleID: s.ID, StartAt: source.Unix(), EndAt: end.Unix()})
+			check := func(at time.Time, want bool) {
+				t.Helper()
+				skipped, _, err := repo.SuppressedOccurrence(ctx, s.ID, at)
+				require.NoError(t, err)
+				require.Equal(t, want, skipped, at.String())
+			}
+			check(source, true)
+			check(target, false)
+			updated := s.WithRecurringTimezone("America/Chicago", now)
+			require.NoError(t, repo.UpdateForTask(ctx, &updated, task.ID))
+			check(source, false)
+			for at := ten; at.Before(ten.Add(2 * time.Hour)); at = at.Add(interval) {
+				check(at, at.Equal(target))
+			}
+			state, err := repo.CalendarState(ctx, task.ProjectID)
+			require.NoError(t, err)
+			require.Contains(t, state.Skips, blackout)
+		})
+	}
+}
