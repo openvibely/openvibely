@@ -133,3 +133,49 @@ for (const engine of [chromium, webkit]) {
         assert.equal(await value(), '');
     });
 }
+
+for (const engine of [chromium, webkit]) {
+    test(`${engine.name()} limits drag highlights to messages and draft text`, async t => {
+        const browser = await engine.launch();
+        t.after(() => browser.close());
+        const page = await browser.newPage();
+        const selectionStyles = layout.match(/^[^{}\n]*(?:\.ov-mini|::selection)[^{}\n]*\{[^{}]*\}/gm).join('\n');
+        await page.setContent(`<html data-ov-theme-layer="custom"><style>${styles}\n${selectionStyles}
+            body { --ov-selection-bg:rgb(12, 34, 56); font:16px sans-serif }
+            article,form { width:400px; margin:auto } form,.ov-mini { padding:16px }
+            ov-editor { display:block; min-height:64px }
+        </style><header>Task title</header><section data-chat-transcript>
+        <article>First message</article><article class="chat-markdown"></article></section>
+        <div class="chat-input-shadow-gutter"><form class="chat-input-container"><div><ov-editor></ov-editor></div><button>Send</button></form></div>`);
+        for (const file of ['static/dist/vendor/marked.min.js', 'assets/task-mentions.js']) {
+            await page.addScriptTag({path:join(__dirname, '..', file)});
+        }
+        await page.evaluate(() => {
+            document.querySelector('.chat-markdown').innerHTML = marked.parse('Second **message**\n\n```\nsample code\n```\n\n|Column|\n|---|\n|Cell|');
+        });
+        const paint = selector => page.locator(selector).evaluate(el => getComputedStyle(el, '::selection').backgroundColor);
+        const drag = async (x, y, endX, endY) => {
+            await page.mouse.move(x, y);
+            await page.mouse.down();
+            await page.mouse.move(endX, endY, {steps:12});
+            await page.mouse.up();
+            return page.evaluate(() => getSelection().toString());
+        };
+        const {x,y,height} = await page.locator('form').boundingBox();
+        assert.equal(await drag(x+30, y+4, x+350, y+height+5), '');
+        const selected = await drag(9, 12, x+350, y+height+5);
+        for (const text of ['First message', 'Second message', 'sample code', 'Cell']) assert.ok(selected.includes(text), selected);
+        for (const el of ['section', 'form']) assert.equal(await paint(el), 'rgba(0, 0, 0, 0)');
+        for (const el of ['p', 'code', 'td']) assert.equal(await paint(el), 'rgb(12, 34, 56)');
+        await page.evaluate(() => document.documentElement.dataset.ovThemeLayer = 'native');
+        assert.notEqual(await paint('p'), 'rgba(0, 0, 0, 0)');
+        await page.evaluate(() => document.documentElement.dataset.ovThemeLayer = 'custom');
+        for (const className of ['chat-input-container', 'ov-mini']) {
+            await page.locator('form').evaluate((form, name) => { form.className = name; }, className);
+            await page.locator('ov-editor').evaluate(el => { el.value = 'Draft text'; });
+            const box = await page.locator('ov-editor').boundingBox();
+            assert.equal(await drag(box.x+1, box.y+8, box.x+160, box.y+8), 'Draft text');
+            assert.equal(await paint('ov-editor'), 'rgb(12, 34, 56)');
+        }
+    });
+}

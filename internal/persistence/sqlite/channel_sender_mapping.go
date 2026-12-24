@@ -19,7 +19,7 @@ func authorizeSenderMutation(ctx context.Context, tx sqlExecutor, before, after 
 		}
 		return "", nil
 	}
-	actor, err := scanOrgUser(tx.QueryRowContext(ctx, orgUserSelect+`WHERE u.id=?`, p.UserID))
+	actor, err := scanOrgUser(tx.QueryRowContext(ctx, orgUserSelect+`WHERE m.org_id=? AND u.id=?`, activeOrg(ctx), p.UserID))
 	if err != nil {
 		return "", err
 	}
@@ -30,7 +30,7 @@ func authorizeSenderMutation(ctx context.Context, tx sqlExecutor, before, after 
 		return "", persistence.ErrProjectDenied
 	}
 	if after != "" {
-		target, err := scanOrgUser(tx.QueryRowContext(ctx, orgUserSelect+`WHERE u.id=?`, after))
+		target, err := scanOrgUser(tx.QueryRowContext(ctx, orgUserSelect+`WHERE m.org_id=? AND u.id=?`, activeOrg(ctx), after))
 		if err != nil {
 			return "", err
 		}
@@ -125,7 +125,7 @@ func (r *EmailAuthRepo) BindSender(ctx context.Context, id, user, team string) e
 
 func (r *TelegramAuthRepo) ResolveApplicationUser(ctx context.Context, id int64) (string, error) {
 	var user string
-	err := r.db.QueryRowContext(ctx, `SELECT a.application_user_id FROM telegram_authorized_users a JOIN users u ON u.id=a.application_user_id JOIN org_memberships m ON m.user_id=u.id AND m.org_id='default' WHERE a.telegram_user_id=? AND a.telegram_user_id>0 AND a.mapping_review=0 AND u.disabled=0`, id).Scan(&user)
+	err := r.db.QueryRowContext(ctx, `SELECT a.application_user_id FROM telegram_authorized_users a JOIN users u ON u.id=a.application_user_id JOIN org_memberships m ON m.user_id=u.id AND m.org_id=? WHERE a.telegram_user_id=? AND a.telegram_user_id>0 AND a.mapping_review=0 AND u.disabled=0`, activeOrg(ctx), id).Scan(&user)
 	if err == sql.ErrNoRows {
 		return "", persistence.ErrProjectDenied
 	}
