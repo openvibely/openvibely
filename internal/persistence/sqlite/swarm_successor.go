@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
@@ -30,7 +31,7 @@ func (r *TaskRepo) PrepareSwarmSuccessor(ctx context.Context, parentID, sourceID
 		if err != nil {
 			return err
 		}
-		if parent == nil || source == nil || before == nil || source.ParentTaskID == nil || before.ParentTaskID == nil ||
+		if parent == nil || parent.Status == models.StatusCancelled || source == nil || before == nil || source.ParentTaskID == nil || before.ParentTaskID == nil ||
 			*source.ParentTaskID != parentID || *before.ParentTaskID != parentID || source.ID == before.ID ||
 			source.ProjectID != parent.ProjectID || before.ProjectID != parent.ProjectID || target.ProjectID != before.ProjectID ||
 			source.Status != models.StatusCompleted || before.Status != target.Status || before.Category != target.Category || before.SwarmRole != target.SwarmRole ||
@@ -44,6 +45,9 @@ func (r *TaskRepo) PrepareSwarmSuccessor(ctx context.Context, parentID, sourceID
 		}
 		if active != 0 {
 			return persistence.ErrProjectDenied
+		}
+		if err := checkSwarmReadiness(ctx, tx, parent, target.SwarmRole, target.SwarmConfig); err != nil {
+			return err
 		}
 		var order int
 		if err := tx.QueryRowContext(ctx, activeBoardTailOrderQuery, parent.ProjectID).Scan(&order); err != nil {
@@ -62,6 +66,30 @@ func (r *TaskRepo) PrepareSwarmSuccessor(ctx context.Context, parentID, sourceID
 			r.broadcaster.Publish(events.TaskEvent{Type: events.TaskCategoryChanged, TaskID: target.ID, TaskName: before.Title, ProjectID: before.ProjectID, Category: string(models.CategoryActive), OldCategory: string(before.Category)})
 		}
 		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskStatusChanged, TaskID: target.ID, TaskName: before.Title, ProjectID: before.ProjectID, Status: string(models.StatusPending), OldStatus: string(before.Status), Category: string(models.CategoryActive)})
+	}
+	return nil
+}
+
+// Recheck under the same write lock as the successor claim. Queue promotion
+// replaces a pending input with an execution in a single transaction.
+func checkSwarmReadiness(ctx context.Context, tx sqlExecutor, parent *models.Task, role models.SwarmRole, targetConfig string) error {
+	cfg, err := models.ParseSwarmConfig(parent.SwarmConfig)
+	if err != nil || cfg.Generation == 0 {
+		return err
+	}
+	target, err := models.ParseSwarmConfig(targetConfig)
+	if err != nil {
+		return err
+	}
+	children, err := listSwarmChildren(ctx, tx, parent.ID)
+	if err != nil {
+		return err
+	}
+	if target.RerunGeneration != cfg.Generation || !persistence.SwarmWorkersReady(children, cfg.Generation) {
+		return persistence.ErrSwarmNotReady
+	}
+	if role != models.SwarmRoleReviewer && !persistence.SwarmReviewReady(children, cfg) {
+		return persistence.ErrSwarmNotReady
 	}
 	return nil
 }

@@ -73,6 +73,7 @@ var actInputMutation = defineAction("thread.input.mutate", func(h *Handler, ctx 
 			return inputMutationResult{}, statusErr(http.StatusInternalServerError, "failed to cancel queued input")
 		}
 		h.publishThreadInputCancelledEvent(input)
+		h.recheckSwarmAfterInputCancellation(ctx, input)
 		// Cancelling the head can unblock messages waiting behind an open editor.
 		h.resumeInputQueue(ctx, input)
 		return inputMutationResult{Status: "cancelled"}, nil
