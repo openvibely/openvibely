@@ -63,6 +63,15 @@ func (r *ChannelMessageRouter) FollowupContext(ctx context.Context, reply Channe
 	return persistence.WithFollowupOrigin(ctx, o), nil
 }
 
+// Only the configuration revision may advance. Keep the original conversation,
+// sender and principal, and require the exact same account and project grant.
+func refreshDeliveryOrigin(saved, live channel.Origin) (channel.Origin, bool) {
+	if saved.Assignment != 0 && saved.Revision > 0 && saved.Revision < live.Revision {
+		saved.Revision = live.Revision
+	}
+	return saved, saved.Matches(live)
+}
+
 func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, req SendMessageRequest, t resolvedMessageTarget) (res SendMessageResult) {
 	id := t.ConnectionID
 	if req.ConnectionID != "" {
@@ -91,10 +100,11 @@ func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, re
 		}
 		id = o.ConnectionID
 		if work.Provider == t.Platform {
-			if !work.Matches(o) {
+			var ok bool
+			o, ok = refreshDeliveryOrigin(work, o)
+			if !ok {
 				return fail
 			}
-			o = work
 		}
 	} else if id != "" {
 		return fail
@@ -213,6 +223,16 @@ func (r *ChannelMessageRouter) DeliverJob(ctx context.Context, id string) error 
 	a, claim, err := r.connections.Claim(ctx, id)
 	if err != nil {
 		return err
+	}
+	o := a.Origin
+	live, err := r.connections.Resolve(ctx, o.Project, o.Provider, o.ConnectionID)
+	if err != nil {
+		return r.connections.Finish(ctx, id, claim, channel.Result{SafeToRetry: true}, time.Now().Add(time.Minute))
+	}
+	var ok bool
+	a.Origin, ok = refreshDeliveryOrigin(o, live)
+	if !ok {
+		return r.connections.Finish(ctx, id, claim, channel.Result{SafeToRetry: true}, time.Time{})
 	}
 	result := r.sendBound(ctx, a)
 	due := time.Time{}
