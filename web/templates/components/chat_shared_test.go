@@ -16,6 +16,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/static"
+	templateui "github.com/openvibely/openvibely/web/templates"
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
@@ -2096,17 +2097,24 @@ func TestPendingThreadInputRows_LeavesComposerOwnedInputsOutOfTranscript(t *test
 func TestChatComposerQueuedInputRows_RendersAmbiguousSteeringRecovery(t *testing.T) {
 	inputs := []models.ThreadInput{{
 		ID: "steer-ambiguous", TaskID: "task-1", InputMode: models.ThreadInputModeSteering,
-		Content: "possibly delivered", ProviderSteeringState: "accepted_ambiguous",
+		AuthorName: "alice", Content: "possibly delivered", ProviderSteeringState: "accepted_ambiguous",
 	}}
 	var buf bytes.Buffer
-	if err := ChatComposerQueuedInputRows(inputs, nil).Render(context.Background(), &buf); err != nil {
+	if err := ChatComposerQueuedInputRows(inputs, nil).Render(templateui.WithMessageAuthors(t.Context(), true), &buf); err != nil {
 		t.Fatalf("render ambiguous steering row: %v", err)
 	}
 	content := buf.String()
-	for _, want := range []string{"Steering delivery uncertain", "The provider may or may not have received it", `/thread-inputs/steer-ambiguous/cancel`, "Discard"} {
+	for _, want := range []string{"alice · Steering delivery uncertain", "The provider may or may not have received it", `/thread-inputs/steer-ambiguous/cancel`, "Discard"} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("ambiguous steering row missing %q: %s", want, content)
 		}
+	}
+	buf.Reset()
+	if err := ChatComposerQueuedInputRows(inputs, nil).Render(templateui.WithMessageAuthors(t.Context(), false), &buf); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(buf.String(), "alice") || !strings.Contains(buf.String(), ">Steering delivery uncertain</div>") {
+		t.Fatalf("expected warning without an author when auth is disabled: %s", buf.String())
 	}
 }
 

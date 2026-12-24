@@ -15,6 +15,7 @@ import (
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service/authz"
+	templateui "github.com/openvibely/openvibely/web/templates"
 	"github.com/openvibely/openvibely/web/templates/components"
 )
 
@@ -135,6 +136,7 @@ func (h *Handler) readPromptNavigation(ctx context.Context, cmd liveCommand) (an
 	if task != nil {
 		containerID = "task-thread-messages"
 	}
+	ctx = templateui.WithMessageAuthors(ctx, h.authEnabled())
 	var html bytes.Buffer
 	for i, execution := range page.Executions {
 		// Historical pages are snapshots. Live subscriptions restart when the

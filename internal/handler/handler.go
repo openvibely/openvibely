@@ -878,6 +878,8 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.POST("/login", h.AuthLogin)
 	e.POST("/logout", h.AuthLogout)
 	e.GET("/auth/me", h.AuthMe)
+	e.GET("/settings/account", h.AccountSettings)
+	e.POST("/settings/account", h.AccountSettings)
 	e.GET("/organization", h.OrganizationPage)
 	e.POST("/organization", h.RenameOrganization)
 	e.POST("/organization/invitations", h.CreateOrgInvitation)
