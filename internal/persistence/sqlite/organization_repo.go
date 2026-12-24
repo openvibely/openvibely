@@ -411,12 +411,15 @@ func (r *OrganizationRepo) Preferences(ctx context.Context, id string, keys []st
 	if len(keys) == 0 {
 		return out, nil
 	}
-	if p, ok := models.PrincipalFromContext(ctx); ok && p.UserID != id {
+	if !ownsPreferences(ctx, id) {
 		return nil, persistence.ErrOrgDenied
 	}
 	mapped := map[string]string{}
 	args := []any{id}
 	for _, key := range keys {
+		if strings.HasPrefix(key, "workspace:") {
+			return nil, persistence.ErrOrgDenied
+		}
 		stored := preferenceKey(ctx, key)
 		mapped[stored] = key
 		args = append(args, stored)
@@ -437,7 +440,7 @@ func (r *OrganizationRepo) Preferences(ctx context.Context, id string, keys []st
 }
 func (r *OrganizationRepo) SetPreferences(ctx context.Context, id string, values map[string]string) error {
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
-		if err := checkPreferenceUser(ctx, tx, id); err != nil {
+		if err := checkPreferenceUser(ctx, tx, id, values); err != nil {
 			return err
 		}
 		return setPreferences(ctx, tx, id, values)
@@ -456,7 +459,7 @@ func setPreferences(ctx context.Context, tx sqlExecutor, id string, values map[s
 func (r *OrganizationRepo) ComparePreferences(ctx context.Context, userID string, expected, values, guards map[string]string) (bool, error) {
 	updated := false
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
-		if err := checkPreferenceUser(ctx, tx, userID); err != nil {
+		if err := checkPreferenceUser(ctx, tx, userID, expected, values, guards); err != nil {
 			return err
 		}
 		for _, group := range []map[string]string{expected, guards} {
@@ -483,7 +486,7 @@ func (r *OrganizationRepo) ComparePreferences(ctx context.Context, userID string
 }
 
 func (r *OrganizationRepo) UpdateProfile(ctx context.Context, userID, displayName string, photo *string) error {
-	if p, ok := models.PrincipalFromContext(ctx); ok && p.UserID != userID {
+	if !ownsPreferences(ctx, userID) {
 		return persistence.ErrOrgDenied
 	}
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
@@ -524,16 +527,27 @@ func (r *OrganizationRepo) ChangePassword(ctx context.Context, userID, oldHash, 
 	})
 }
 
-func checkPreferenceUser(ctx context.Context, tx sqlExecutor, id string) error {
-	if p, ok := models.PrincipalFromContext(ctx); ok {
-		if p.UserID != id {
-			return persistence.ErrOrgDenied
-		}
-		_, err := memberRole(ctx, tx, id)
-		return err
-	}
-	return nil
+func ownsPreferences(ctx context.Context, id string) bool {
+	p, ok := models.PrincipalFromContext(ctx)
+	return ok && id != "" && p.UserID == id && p.OrgID != ""
 }
+
+func checkPreferenceUser(ctx context.Context, tx sqlExecutor, id string, groups ...map[string]string) error {
+	if !ownsPreferences(ctx, id) {
+		return persistence.ErrOrgDenied
+	}
+	// Only preferenceKey may select an organization's private storage namespace.
+	for _, group := range groups {
+		for key := range group {
+			if strings.HasPrefix(key, "workspace:") {
+				return persistence.ErrOrgDenied
+			}
+		}
+	}
+	_, err := memberRole(ctx, tx, id)
+	return err
+}
+
 func preferenceKey(ctx context.Context, key string) string {
 	switch key {
 	case "ui.saved_servers", "ui.workspace_tabs", "ui.pinned_project_ids", "ui.selected_project_id", "ui.project_locations":

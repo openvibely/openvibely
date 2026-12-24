@@ -101,7 +101,7 @@ func serversRequest(method, target string, form url.Values) *http.Request {
 
 func savedServerID(t *testing.T, h *Handler) string {
 	t.Helper()
-	servers, err := h.loadSavedServers(context.Background())
+	servers, err := h.loadSavedServers(preferenceOwnerContext(t))
 	require.NoError(t, err)
 	require.Len(t, servers, 1)
 	return servers[0].ID

@@ -621,3 +621,56 @@ func TestTaskGitActionInheritanceByOrganization(t *testing.T) {
 	check(b, b, a, "p2", `{"method":"squash"}`)
 	check(persistence.WithServerMaintenance(t.Context()), b, a, "p2", `{"method":"ff"}`)
 }
+
+func TestPersonalPreferenceOwnership(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := NewOrganizationRepo(db)
+	ctx := t.Context()
+	_, err := db.Exec(`INSERT INTO organizations VALUES('second','Second');
+ INSERT INTO users(id,username) VALUES('bob','bob');
+ INSERT INTO org_memberships VALUES('second','bob','member'),('default','bob','member')`)
+	require.NoError(t, err)
+	actor := func(id, org string) context.Context {
+		return models.WithPrincipal(ctx, models.Principal{UserID: id, OrgID: org})
+	}
+	bob := actor("bob", "second")
+	keys := []string{"ui.workspace_tabs", "ui.theme"}
+	saved := map[string]string{"ui.workspace_tabs": "private", "ui.theme": "dark"}
+	require.NoError(t, repo.SetPreferences(bob, "bob", saved))
+	deny := func(c context.Context) {
+		t.Helper()
+		got, err := repo.Preferences(c, "bob", keys)
+		require.Empty(t, got)
+		if err != nil {
+			require.ErrorIs(t, err, persistence.ErrOrgDenied)
+		}
+		require.ErrorIs(t, repo.SetPreferences(c, "bob", saved), persistence.ErrOrgDenied)
+		photo := "replacement"
+		require.ErrorIs(t, repo.UpdateProfile(c, "bob", "changed", &photo), persistence.ErrOrgDenied)
+		ok, err := repo.ComparePreferences(c, "bob", nil, saved, nil)
+		require.ErrorIs(t, err, persistence.ErrOrgDenied)
+		require.False(t, ok)
+	}
+	for _, c := range []context.Context{ctx, persistence.WithServerMaintenance(ctx), persistence.WithMaintenanceOrg(ctx, "second"), actor("bob", ""), actor(models.BootstrapUserID, "default")} {
+		deny(c)
+	}
+	other := actor("bob", "default")
+	got, err := repo.Preferences(other, "bob", keys)
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"ui.theme": "dark"}, got)
+	raw := "workspace:second:ui.workspace_tabs"
+	_, err = repo.Preferences(other, "bob", []string{raw})
+	require.ErrorIs(t, err, persistence.ErrOrgDenied)
+	require.ErrorIs(t, repo.SetPreferences(other, "bob", map[string]string{raw: "changed"}), persistence.ErrOrgDenied)
+	_, err = repo.ComparePreferences(other, "bob", nil, nil, map[string]string{raw: "private"})
+	require.ErrorIs(t, err, persistence.ErrOrgDenied)
+	ok, err := repo.ComparePreferences(bob, "bob", saved, map[string]string{"ui.workspace_tabs": "updated"}, nil)
+	require.NoError(t, err)
+	require.True(t, ok)
+	_, err = db.Exec(`DELETE FROM org_memberships WHERE org_id='second' AND user_id='bob'`)
+	require.NoError(t, err)
+	deny(bob)
+	_, err = db.Exec(`UPDATE users SET disabled=1 WHERE id='bob'`)
+	require.NoError(t, err)
+	deny(other)
+}

@@ -126,7 +126,10 @@ func TestTaskModelPreferenceRollback(t *testing.T) {
 	repo := NewTaskRepo(db, nil)
 	_, err := db.Exec(`CREATE TRIGGER refuse_preference BEFORE INSERT ON user_preferences BEGIN SELECT RAISE(ABORT, 'preference failed'); END`)
 	require.NoError(t, err)
-	err = repo.SaveTaskModel(ctx, task.ID, agent, "high", "priority", agent.ID, map[string]string{"ui.task_model.local": "{}"}, nil)
+	prefs := map[string]string{"ui.task_model.local": "{}"}
+	require.ErrorIs(t, repo.SaveTaskModel(ctx, task.ID, agent, "high", "priority", agent.ID, prefs, nil), persistence.ErrOrgDenied)
+	owner := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	err = repo.SaveTaskModel(owner, task.ID, agent, "high", "priority", agent.ID, prefs, nil)
 	require.ErrorContains(t, err, "preference failed")
 	stored, err := repo.GetByID(ctx, task.ID)
 	require.NoError(t, err)

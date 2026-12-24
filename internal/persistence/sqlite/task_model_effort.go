@@ -29,6 +29,11 @@ const upsertTaskModelOverrides = `INSERT INTO task_model_overrides(task_id,agent
 func (r *TaskRepo) SaveTaskModel(ctx context.Context, taskID string, agent *models.LLMConfig, effort, tier, choice string, preferences map[string]string, previous *models.TaskModelSnapshot) error {
 	changed := false
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if len(preferences) > 0 {
+			if err := checkPreferenceUser(ctx, tx, persistence.PreferenceUser(ctx), preferences); err != nil {
+				return err
+			}
+		}
 		// Compare inside the write transaction. A queued send may still use its
 		// captured model, but cannot revert a more recent picker edit.
 		if previous != nil {
@@ -56,7 +61,7 @@ func (r *TaskRepo) SaveTaskModel(ctx context.Context, taskID string, agent *mode
 			}
 			// Recovery may fill a missing preference but must preserve existing choices.
 			for key, value := range preferences {
-				if _, err := tx.ExecContext(ctx, `INSERT INTO user_preferences(user_id,key,value) VALUES(?,?,?) ON CONFLICT(user_id,key) DO NOTHING`, persistence.PreferenceUser(ctx), key, value); err != nil {
+				if _, err := tx.ExecContext(ctx, `INSERT INTO user_preferences(user_id,key,value) VALUES(?,?,?) ON CONFLICT(user_id,key) DO NOTHING`, persistence.PreferenceUser(ctx), preferenceKey(ctx, key), value); err != nil {
 					return err
 				}
 			}

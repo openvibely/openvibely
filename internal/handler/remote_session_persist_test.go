@@ -91,21 +91,21 @@ func TestRestartRestoresSavedRemoteSession(t *testing.T) {
 	srv, revoked, _ := fakeRemoteOV(t, "secret")
 	id := connectSavedServer(t, e, h, srv.URL)
 
-	raw, err := h.settingsRepo.Get(context.Background(), remoteSessionsSettingKey)
+	raw, err := h.settingsRepo.Get(preferenceOwnerContext(t), remoteSessionsSettingKey)
 	require.NoError(t, err)
 	require.Contains(t, raw, `"value":"good"`)
 	require.NotContains(t, raw, "secret")
 
 	restarted := restartedHandler(t, stores)
 	restarted.RestoreRemoteSessions(context.Background())
-	require.Eventually(t, func() bool { return restarted.remoteSignedIn(context.Background(), id) }, 5*time.Second, 50*time.Millisecond)
+	require.Eventually(t, func() bool { return restarted.remoteSignedIn(preferenceOwnerContext(t), id) }, 5*time.Second, 50*time.Millisecond)
 	require.Equal(t, "Alice", restarted.remoteSessions.get(models.BootstrapUserID, id).user)
 
 	revoked.Store(true)
 	again := restartedHandler(t, stores)
 	again.RestoreRemoteSessions(context.Background())
 	require.Nil(t, again.remoteSessions.get(models.BootstrapUserID, id))
-	raw, err = h.settingsRepo.Get(context.Background(), remoteSessionsSettingKey)
+	raw, err = h.settingsRepo.Get(preferenceOwnerContext(t), remoteSessionsSettingKey)
 	require.NoError(t, err)
 	require.NotContains(t, raw, id, "a rejected session is forgotten")
 }
