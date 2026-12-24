@@ -141,6 +141,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 						if (automationsBtn) automationsBtn.hidden = true;
 						if (automationsSeparator) automationsSeparator.hidden = true;
 						if (!btn) return;
+						btn.toggleAttribute('data-swarm-diff-return', from === 'swarm-diff' && params.get('tab') === 'changes');
 						var url = btn.dataset.tasksUrl;
 						var text = 'Tasks';
 						if (from === 'schedule') {
@@ -1826,13 +1827,13 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 				if (taskId) {
                     var refresh = ++state.started;
                     var requestedMerge = changesContent._lastMerge;
-					// Fetch new HTML in the background WITHOUT touching the live DOM.
-					// Only swap if content actually changed — this prevents the viewport
-					// jumps caused by the old htmx.ajax() path which replaced innerHTML
-					// before the fingerprint check could run.
-					fetch(changesContent.getAttribute('hx-get'), {signal:pageRequests.signal,
-						headers: { 'HX-Request': 'true' }
-					}).then(function(resp) {
+					// Compare fingerprints before swapping to avoid viewport jumps.
+					// Native fetch doesn't inherit hx-headers. Keep action targets
+					// scoped to this pane when replacing the Changes controls.
+					var headers = { 'HX-Request': 'true' };
+					if (taskPageRoot.hasAttribute('data-task-pane')) headers['X-Task-Pane'] = '1';
+					fetch(changesContent.getAttribute('hx-get'), {signal:pageRequests.signal, headers:headers})
+					.then(function(resp) {
 						if (!resp.ok) throw new Error('HTTP ' + resp.status);
 						return resp.text();
 					}).then(function(html) {

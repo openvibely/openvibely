@@ -24,7 +24,12 @@ templ ChangesExplorerScript() {
         nav.setAttribute('aria-label', 'Changed files');
         var back = document.createElement('button');
         back.type = 'button'; back.className = 'explorer-back'; back.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7M5 12h14"></path></svg><span>Back</span>';
-        back.onclick = function() { if (window.taskWorkspace) window.taskWorkspace.openThread(); };
+        back.onclick = function() {
+            var workspace = window.taskWorkspace;
+            var board = workspace?.root.querySelector('[data-swarm-diff-return]');
+            if (board) board.click();
+            else workspace?.openThread();
+        };
         var search = document.createElement('input');
         search.type = 'search'; search.className = 'input input-bordered input-sm explorer-search';
         search.placeholder = 'Filter files…'; search.setAttribute('aria-label', 'Filter changed files');
