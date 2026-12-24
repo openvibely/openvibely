@@ -473,14 +473,21 @@ func (r *AutomationRepo) SaveCurrentGraph(ctx context.Context, in persistence.Au
 					return nil, nil, fmt.Errorf("schedule for node %q no longer targets the task bound to that same node", write.NodeKey)
 				}
 			} else {
+				next := write.RunAt
+				if write.NextRun != nil {
+					next = *write.NextRun
+				}
 				result, err := conn.ExecContext(ctx, `UPDATE schedules SET task_id = ?, run_at = ?, timezone = ?, local_time = ?, repeat_type = ?, repeat_interval = ?, enabled = ?,
 					clear_context_on_start = CASE WHEN ? THEN clear_context_on_start ELSE ? END, next_run = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND task_id = ?`, taskID, write.RunAt, write.Timezone, write.LocalTime, write.RepeatType,
-					write.RepeatInterval, enabled, write.PreserveContext, write.ClearContextOnStart, write.RunAt, scheduleID, taskID)
+					write.RepeatInterval, enabled, write.PreserveContext, write.ClearContextOnStart, next, scheduleID, taskID)
 				if err != nil {
 					return nil, nil, fmt.Errorf("updating schedule for node %q: %w", write.NodeKey, err)
 				}
 				if affected, _ := result.RowsAffected(); affected != 1 {
 					return nil, nil, fmt.Errorf("schedule for node %q no longer targets the task bound to that same node", write.NodeKey)
+				}
+				if err := restoreScheduleMoves(ctx, conn, scheduleID, write.OccurrenceMoves); err != nil {
+					return nil, nil, err
 				}
 			}
 		}
