@@ -17,6 +17,7 @@ import (
 
 	"github.com/bwmarrin/discordgo"
 	"github.com/openvibely/openvibely/internal/applog"
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/httpclient"
@@ -934,6 +935,27 @@ var errDiscordThread = errors.New("could not verify Discord thread belongs to th
 
 // DiscordThreadLookup can be embedded by a managed runtime with its own session.
 type DiscordThreadLookup struct{ Session *discordgo.Session }
+
+func (l DiscordThreadLookup) DiscordDMRecipient(ctx context.Context, id string) (string, error) {
+	if l.Session == nil || !discordSnowflakePattern.MatchString(id) {
+		return "", channel.ErrUnavailable
+	}
+	ch, err := l.Session.Channel(id, discordgo.WithContext(ctx), discordgo.WithRestRetries(0))
+	if err != nil || ch == nil || ch.ID != id {
+		return "", channel.ErrUnavailable
+	}
+	switch ch.Type {
+	case discordgo.ChannelTypeDM:
+		if len(ch.Recipients) == 1 && ch.Recipients[0] != nil && discordSnowflakePattern.MatchString(ch.Recipients[0].ID) {
+			return ch.Recipients[0].ID, nil
+		}
+	case discordgo.ChannelTypeGuildText, discordgo.ChannelTypeGuildNews, discordgo.ChannelTypeGuildVoice, discordgo.ChannelTypeGuildStageVoice:
+		if ch.GuildID != "" {
+			return "", nil
+		}
+	}
+	return "", channel.ErrUnavailable
+}
 
 func (l DiscordThreadLookup) DiscordThreadParent(ctx context.Context, id string) (string, error) {
 	if l.Session == nil || !discordSnowflakePattern.MatchString(id) {

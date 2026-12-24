@@ -26,6 +26,12 @@ func (f *channelFixture) Run(ctx context.Context, g channel.Generation) error {
 	return ctx.Err()
 }
 func (f *channelFixture) Close() {}
+func (f *channelFixture) DiscordDMRecipient(_ context.Context, id string) (string, error) {
+	if id == "room" || id == "discord-room" {
+		return "", nil
+	}
+	return "", channel.ErrUnavailable
+}
 func (f *channelFixture) Send(_ context.Context, a channel.Action) channel.Result {
 	f.writes <- a
 	return channel.Result{OK: true, MessageID: f.ID}
