@@ -226,7 +226,7 @@ func (r *OrganizationRepo) AcceptInvitation(ctx context.Context, hash string, no
 			}
 		} else {
 			var enabled int
-			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE id=? AND disabled=0`, id).Scan(&enabled); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE id=? AND disabled=0 AND (?='' OR password_hash=?)`, id, newUser.PasswordHash, newUser.PasswordHash).Scan(&enabled); err != nil {
 				return err
 			}
 			if enabled != 1 {
@@ -245,9 +245,9 @@ func (r *OrganizationRepo) AcceptInvitation(ctx context.Context, hash string, no
 	}
 	return r.UserByID(ctx, id)
 }
-func (r *OrganizationRepo) CreateSession(ctx context.Context, hash, id string, expires int64) error {
+func (r *OrganizationRepo) CreateSession(ctx context.Context, hash, id string, expires int64, verifiedHash *string) error {
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
-		result, err := tx.ExecContext(ctx, `INSERT INTO user_sessions(token_hash,user_id,expires_at) SELECT ?,u.id,? FROM users u JOIN org_memberships m ON m.user_id=u.id WHERE u.id=? AND u.disabled=0 AND m.org_id='default'`, hash, expires, id)
+		result, err := tx.ExecContext(ctx, `INSERT INTO user_sessions(token_hash,user_id,expires_at) SELECT ?,u.id,? FROM users u JOIN org_memberships m ON m.user_id=u.id WHERE u.id=? AND u.disabled=0 AND m.org_id='default' AND (? IS NULL OR u.password_hash=?)`, hash, expires, id, verifiedHash, verifiedHash)
 		if err != nil {
 			return err
 		}
@@ -283,21 +283,23 @@ func (r *OrganizationRepo) BindHostedOwner(ctx context.Context, subject, email s
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
 		var existing string
 		err := tx.QueryRowContext(ctx, `SELECT subject FROM user_identities WHERE provider='hosted_sso' AND user_id=?`, models.BootstrapUserID).Scan(&existing)
+		firstBinding := errors.Is(err, sql.ErrNoRows)
 		if err == nil {
 			if existing != subject {
 				return persistence.ErrOrgDenied
 			}
 		} else {
-			if !errors.Is(err, sql.ErrNoRows) {
+			if !firstBinding {
 				return err
 			}
 			if _, err = tx.ExecContext(ctx, `INSERT INTO user_identities(provider,subject,user_id) VALUES('hosted_sso',?,?)`, subject, models.BootstrapUserID); err != nil {
 				return err
 			}
 		}
-		// Profile values come only from verified hosted identity. Keep the
-		// stable local ID and membership so all existing references survive.
-		_, err = tx.ExecContext(ctx, `UPDATE users SET username=?,display_name=? WHERE id=?`, email, email, models.BootstrapUserID)
+		// Follow verified email changes unless the user chose a display name.
+		_, err = tx.ExecContext(ctx, `UPDATE users SET username=?, display_name=CASE
+			WHEN display_name=username OR (? AND username='local' AND display_name='Owner') THEN ?
+			ELSE display_name END WHERE id=?`, email, firstBinding, email, models.BootstrapUserID)
 		return err
 	})
 	if err != nil {
@@ -367,4 +369,41 @@ func (r *OrganizationRepo) ComparePreferences(ctx context.Context, userID string
 		return nil
 	})
 	return updated, err
+}
+
+func (r *OrganizationRepo) UpdateProfile(ctx context.Context, userID, displayName string, photo *string) error {
+	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		result, err := tx.ExecContext(ctx, `UPDATE users SET display_name=? WHERE id=? AND disabled=0 AND EXISTS (SELECT 1 FROM org_memberships WHERE user_id=users.id AND org_id='default')`, displayName, userID)
+		if err != nil {
+			return err
+		}
+		if n, err := result.RowsAffected(); err != nil {
+			return err
+		} else if n != 1 {
+			return persistence.ErrOrgDenied
+		}
+		if photo == nil {
+			return nil
+		}
+		return setPreferences(ctx, tx, userID, map[string]string{persistence.ProfilePhotoKey: *photo})
+	})
+}
+
+// Check both the verified password and the session again under the write lock.
+func (r *OrganizationRepo) ChangePassword(ctx context.Context, userID, oldHash, newHash, sessionHash string) error {
+	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		result, err := tx.ExecContext(ctx, `UPDATE users SET password_hash=? WHERE id=? AND password_hash=? AND disabled=0
+ AND EXISTS (SELECT 1 FROM user_sessions WHERE user_id=users.id AND token_hash=? AND expires_at>?)
+ AND EXISTS (SELECT 1 FROM org_memberships WHERE user_id=users.id AND org_id='default')`, newHash, userID, oldHash, sessionHash, time.Now().Unix())
+		if err != nil {
+			return err
+		}
+		if n, err := result.RowsAffected(); err != nil {
+			return err
+		} else if n != 1 {
+			return persistence.ErrOrgDenied
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM user_sessions WHERE user_id=? AND token_hash<>?`, userID, sessionHash)
+		return err
+	})
 }

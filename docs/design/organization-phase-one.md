@@ -6,7 +6,9 @@ One installation has one organization. Open **Settings → Organization** to ren
 
 Migration 217 creates a default organization and owner, associates existing projects with them, and moves existing `ui.*` settings to that owner's preferences. New projects receive the same default organization association. Project ownership and sharing rules are Phase 2.
 
-With local authentication enabled, `AUTH_USERNAME` and `AUTH_PASSWORD` seed the owner's account once. Passwords are stored as bcrypt hashes. After initialization, changing those environment values does not change the stored account. Password reset/change UI is not included in this phase.
+With local authentication enabled, `AUTH_USERNAME` and `AUTH_PASSWORD` seed the owner's account once. Passwords are stored as bcrypt hashes. After initialization, changing those environment values does not change the stored account. In Settings → Personal account, local users can change their password by supplying the current password. This signs out other sessions. Password recovery is not included.
+
+Personal account also displays the current organization and role. Users can edit their display name and upload or remove a profile photo. The rail avatar shows the photo or initials with an organization badge. With authentication disabled, the profile belongs to the shared local owner.
 
 Existing browser sessions must sign in again after the upgrade. New local sessions are random tokens; only their hashes are stored. Hosted sessions retain signature validation and also require a stored, revocable session. Each new hosted login includes a random session ID, so simultaneous logins remain independent and logging out of one does not revoke another. Existing signed sessions without that ID remain readable and still require their stored session record.
 
@@ -27,7 +29,7 @@ Personal `ui.*` preferences follow the authenticated user. Pending browser saves
 
 ## Hosted behavior
 
-Verified hosted SSO binds the existing workspace owner to the local owner account. The verified hosted email supplies the username, profile display, and attribution for new messages; the internal account ID and Owner role are preserved. `/auth/me` includes `auth_source: "hosted_sso"` so the UI identifies workspace logout correctly. Only a fresh verified SSO exchange updates the stored profile. Existing sessions use the current stored profile without rewriting it from cookie claims; installations still showing a placeholder need a fresh hosted login. Historical message labels remain snapshots. A second hosted identity is rejected. Hosted multi-member invitations and workspace SSO changes remain Phase 6. Logout revokes the local session as well as clearing the cookie.
+Verified hosted SSO binds the existing workspace owner to the local owner account. The verified hosted email supplies the username and default display name. A custom display name survives subsequent sign-ins. The internal account ID and Owner role are preserved. `/auth/me` includes `auth_source: "hosted_sso"` so the UI identifies workspace logout correctly. Only a fresh verified SSO exchange updates the stored email. Existing sessions use the current stored profile without rewriting it from cookie claims; installations still showing a placeholder need a fresh hosted login. Historical message labels remain snapshots. A second hosted identity is rejected. Hosted multi-member invitations and workspace SSO changes remain Phase 6. Logout revokes the local session as well as clearing the cookie.
 
 ## Limits
 

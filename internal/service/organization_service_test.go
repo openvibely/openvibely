@@ -14,6 +14,29 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestOrganizationPasswordChangeRejectsInFlightLogin(t *testing.T) {
+	ctx := t.Context()
+	s := NewOrganizationService(teststores.New(t).Organizations, "secret")
+	require.NoError(t, s.Bootstrap(ctx, "alice", "original-password", true))
+	current, err := s.Login(ctx, "alice", "original-password", time.Hour)
+	require.NoError(t, err)
+	// Pause the second login between credential verification and session creation.
+	verified, err := s.VerifyCredentials(ctx, "alice", "original-password")
+	require.NoError(t, err)
+	require.NoError(t, s.ChangePassword(ctx, verified.Principal, "localhost", current, "original-password", "updated-password"))
+	token, err := s.NewPasswordSession(ctx, verified, time.Hour)
+	require.ErrorIs(t, err, ErrOrgLogin)
+	require.Empty(t, token)
+	invite, err := s.Invite(ctx, verified.UserID, "member")
+	require.NoError(t, err)
+	_, err = s.Store.AcceptInvitation(ctx, s.tokenHash(invite), time.Now().Unix(), *verified, verified.UserID)
+	require.ErrorIs(t, err, persistence.ErrOrgDenied)
+	_, err = s.Accept(ctx, invite, "alice", "updated-password", "")
+	require.NoError(t, err)
+	_, err = s.Login(ctx, "alice", "updated-password", time.Hour)
+	require.NoError(t, err)
+}
+
 func TestOrganizationAccountsInvitesSessionsAndPreferences(t *testing.T) {
 	env := teststores.New(t)
 	s := NewOrganizationService(env.Organizations, "secret")
@@ -74,7 +97,7 @@ func TestOrganizationAccountsInvitesSessionsAndPreferences(t *testing.T) {
 	require.ErrorIs(t, err, ErrOrgLogin)
 	require.NoError(t, s.Bootstrap(ctx, "", "", false))
 	// Expired sessions and invitations fail closed.
-	require.NoError(t, env.Organizations.CreateSession(ctx, s.tokenHash("expired"), owner.UserID, time.Now().Add(-time.Hour).Unix()))
+	require.NoError(t, env.Organizations.CreateSession(ctx, s.tokenHash("expired"), owner.UserID, time.Now().Add(-time.Hour).Unix(), nil))
 	user, err = env.Organizations.SessionUser(ctx, s.tokenHash("expired"), time.Now().Unix())
 	require.NoError(t, err)
 	require.Nil(t, user)
@@ -157,6 +180,28 @@ func TestOrganizationLastOwnerConcurrentChanges(t *testing.T) {
 		}
 	}
 	require.Equal(t, 1, success)
+}
+
+func TestOrganizationHostedOwnerDisplayName(t *testing.T) {
+	store := teststores.New(t).Organizations
+	ctx := t.Context()
+	owner, err := store.UserByID(ctx, models.BootstrapUserID)
+	require.NoError(t, err)
+	require.Equal(t, "local", owner.Username)
+	require.Equal(t, "Owner", owner.DisplayName)
+
+	bind := func(email, display string) {
+		t.Helper()
+		user, err := store.BindHostedOwner(ctx, "verified-subject", email)
+		require.NoError(t, err)
+		require.Equal(t, email, user.Username)
+		require.Equal(t, display, user.DisplayName)
+	}
+	bind("first@example.com", "first@example.com")
+	bind("second@example.com", "second@example.com")
+	// Even the original placeholder is a valid choice after the first sign-in.
+	require.NoError(t, store.UpdateProfile(ctx, owner.UserID, "Owner", nil))
+	bind("third@example.com", "Owner")
 }
 
 func TestOrganizationHostedOwnerBindingDoesNotAdmitSecondIdentity(t *testing.T) {

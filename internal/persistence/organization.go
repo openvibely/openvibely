@@ -11,12 +11,16 @@ var ErrInvitationInvalid = errors.New("invitation is invalid, expired, or alread
 var ErrAccountExists = errors.New("username is unavailable; sign in to join with an existing account")
 var ErrLastOwner = errors.New("the last owner cannot be removed or demoted")
 
+const ProfilePhotoKey = "account.photo"
+
 // OrganizationStore keeps membership changes and invitation consumption atomic.
 // Actor IDs are verified against persisted membership inside each mutation.
 type OrganizationStore interface {
 	Bootstrap(context.Context, string, string) error
 	Organization(context.Context) (*models.Organization, error)
 	RenameOrganization(context.Context, string, string) error
+	UpdateProfile(ctx context.Context, userID, displayName string, photo *string) error
+	ChangePassword(ctx context.Context, userID, oldHash, newHash, sessionHash string) error
 	UserByID(context.Context, string) (*models.OrgUser, error)
 	UserByUsername(context.Context, string) (*models.OrgUser, error)
 	Members(context.Context) ([]models.OrgUser, error)
@@ -25,7 +29,7 @@ type OrganizationStore interface {
 	Invitations(context.Context) ([]models.OrgInvitation, error)
 	RevokeInvitation(ctx context.Context, actorID, id string) error
 	AcceptInvitation(ctx context.Context, tokenHash string, now int64, newUser models.OrgUser, existingUserID string) (*models.OrgUser, error)
-	CreateSession(ctx context.Context, tokenHash, userID string, expiresAt int64) error
+	CreateSession(ctx context.Context, tokenHash, userID string, expiresAt int64, verifiedHash *string) error
 	SessionUser(ctx context.Context, tokenHash string, now int64) (*models.OrgUser, error)
 	RevokeSession(context.Context, string) error
 	// ExtendSession moves a live session's expiry later; it never shortens one.

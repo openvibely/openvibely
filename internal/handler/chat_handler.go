@@ -417,13 +417,14 @@ var actChatSend = defineAction("chat.send", func(h *Handler, ctx context.Context
 	// Broadcast new message event so other tabs/clients update in real-time
 	if h.chatBroadcaster != nil {
 		h.publishChatEvent(events.ChatEvent{
-			Type:      events.ChatNewMessage,
-			ProjectID: projectID,
-			ExecID:    exec.ID,
-			TaskID:    task.ID,
-			Message:   message,
-			Source:    "web",
-			AgentName: agent.Name,
+			Type:       events.ChatNewMessage,
+			AuthorName: exec.AuthorName,
+			ProjectID:  projectID,
+			ExecID:     exec.ID,
+			TaskID:     task.ID,
+			Message:    message,
+			Source:     "web",
+			AgentName:  agent.Name,
 		})
 	}
 

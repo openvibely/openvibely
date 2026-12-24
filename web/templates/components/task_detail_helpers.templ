@@ -689,6 +689,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							var content = document.createElement('div');
 							content.className = 'min-w-0 flex-1';
 							content.innerHTML = '<div class="text-xs font-semibold opacity-70">Steering pending</div>';
+							if (data.author_name) content.firstElementChild.textContent = data.author_name + ' · Steering pending';
 							var preview = document.createElement('div');
 							preview.className = 'truncate';
 							window.setPendingInputPreview(preview, data.message);
