@@ -89,12 +89,14 @@ func TestTaskListGroupsBlockedSwarm(t *testing.T) {
 		{models.StatusQueued, "Active"},
 		{models.StatusPending, "Active"},
 	} {
-		parent := models.Task{Category: models.CategoryActive, Status: models.StatusBlocked, SwarmRole: models.SwarmRoleParent,
-			SwarmChildren: []models.Task{{Status: tt.child}},
-		}
-		groups := TaskListGroups([]models.Task{parent})
-		if len(groups) != 1 || groups[0].Label != tt.want || groups[0].Tasks[0].Category != models.CategoryActive {
-			t.Fatalf("child %s: expected saved Active task in %s, got %+v", tt.child, tt.want, groups)
+		for _, saved := range []models.TaskCategory{models.CategoryActive, models.CategoryBacklog} {
+			parent := models.Task{Category: saved, Status: models.StatusBlocked, SwarmRole: models.SwarmRoleParent,
+				SwarmChildren: []models.Task{{Status: tt.child}},
+			}
+			groups := TaskListGroups([]models.Task{parent})
+			if len(groups) != 1 || groups[0].Label != tt.want || groups[0].Tasks[0].Category != saved {
+				t.Fatalf("child %s: expected saved %s task in %s, got %+v", tt.child, saved, tt.want, groups)
+			}
 		}
 	}
 }
