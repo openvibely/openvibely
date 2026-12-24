@@ -405,7 +405,8 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		accounts, _ := h.xConfiguredAccounts(ctx, resolvedProjectID)
 		for _, a := range accounts {
 			xCards = append(xCards, pages.XAccountCard{
-				Selection: pages.XAccountSelection(a.Connection.ID, a.Connection.Revision),
+				Selection:         pages.XAccountSelection(a.Connection.ID, a.Connection.Revision),
+				RequiresReconnect: a.RequiresReconnect(),
 				Status: service.XConnectionStatus{
 					Configured: true, Connected: xAccountConnected(a), Username: a.Connection.DisplayName,
 					Streaming: a.Streaming, Polling: a.PollHealthy, LastError: a.Problem,

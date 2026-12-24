@@ -86,7 +86,20 @@ func (x *XAccounts) refreshCredential(ctx context.Context, c channel.Connection,
 		g.Version++
 		return xCredential{g, next}, nil
 	}
-	grant.Reauthorize = func() error { return x.db.XProblem(context.WithoutCancel(ctx), current.g, "reauthorize") }
+	grant.Reauthorize = func() error {
+		save := context.WithoutCancel(ctx)
+		if !cleanup {
+			defer x.lock(c.ID)()
+		}
+		if err := x.db.XProblem(save, current.g, "reauthorize"); err != nil {
+			return err
+		}
+		// Disabled cleanup has its own subscription warning.
+		if !cleanup {
+			x.reconnectAlert(save, current.g.C, true)
+		}
+		return nil
+	}
 	v, err := x.refresh.Refresh(ctx, fmt.Sprintf("%s:%d:%t", c.ID, c.Revision, cleanup), grant)
 	if errors.Is(err, oauthrefresh.ErrReauthenticationRequired) {
 		return v, channel.ErrTerminal

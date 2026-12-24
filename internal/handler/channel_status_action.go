@@ -321,7 +321,9 @@ func (h *Handler) xProjectStatus(ctx context.Context, projectID string, xStatus 
 					xStatus.Connected = true
 					xStatus.Running = true
 				}
-				if a.Problem != "" {
+				if a.RequiresReconnect() {
+					problems = append(problems, "@"+a.Connection.DisplayName+" — Reconnect required")
+				} else if a.Problem != "" {
 					problems = append(problems, "@"+a.Connection.DisplayName+" — "+a.Problem)
 				}
 			}
@@ -332,7 +334,7 @@ func (h *Handler) xProjectStatus(ctx context.Context, projectID string, xStatus 
 }
 
 func xAccountConnected(a service.XStatus) bool {
-	return a.Connection.Enabled && a.Health.State == "ready" && (!a.Options.Intake || a.Streaming || a.PollHealthy)
+	return !a.RequiresReconnect() && a.Connection.Enabled && a.Health.State == "ready" && (!a.Options.Intake || a.Streaming || a.PollHealthy)
 }
 
 // Keep disconnected records in the management API for reauthorization only.

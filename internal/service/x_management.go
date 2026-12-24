@@ -23,6 +23,8 @@ type XStatus struct {
 	RateLimits                                            map[string]int64
 }
 
+func (s XStatus) RequiresReconnect() bool { return s.Problem == "reauthorize" }
+
 func (x *XAccounts) List(ctx context.Context, project string) ([]XStatus, error) {
 	org, err := x.db.XAdmin(ctx, project, "")
 	if err != nil {
@@ -143,11 +145,11 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 		x.router.manager.Stop(id)
 		err = x.router.ReloadConnections(ctx)
 		if in.Operation == "enable" && x.alerts != nil {
-			_ = x.alerts.xStreamAlert(ctx, project, g.C, xStreamBudget, false)
+			_ = x.alerts.xAccountAlert(ctx, project, g.C, xStreamBudget, false)
 		}
 		if in.Operation != "enable" {
 			if x.alerts != nil {
-				_ = x.alerts.xStreamAlert(ctx, project, g.C, xStreamAuth, false)
+				_ = x.alerts.xAccountAlert(ctx, project, g.C, xStreamAuth, false)
 			}
 			if in.Operation == "disable" {
 				cleaned := true
@@ -164,13 +166,14 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 				}
 				return map[string]bool{"disabled": true, "unsubscribed": cleaned}, err
 			}
+			x.reconnectAlert(context.WithoutCancel(ctx), g.C, false)
 			var t xToken
 			if x.unseal(grantLabel(g.C), g.Token, &t) != nil {
 				return nil, channel.ErrTerminal
 			}
 			cleaned := x.unsubscribe(ctx, g, t, g.C.Revision+1) == nil
 			if cleaned && x.alerts != nil {
-				_ = x.alerts.xStreamAlert(ctx, project, g.C, xStreamBudget, false)
+				_ = x.alerts.xAccountAlert(ctx, project, g.C, xStreamBudget, false)
 			}
 			revoked := x.oauth(ctx, g, "revoke", map[string][]string{"token": {t.Refresh}, "token_type_hint": {"refresh_token"}}, nil) == nil
 			return map[string]bool{"disconnected": true, "revoked": revoked, "unsubscribed": cleaned}, err
