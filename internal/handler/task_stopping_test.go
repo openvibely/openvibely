@@ -25,7 +25,7 @@ func TestTaskRestartWhileStopping(t *testing.T) {
 				goals := service.NewTaskGoalService(stores.TaskGoals, stores.Tasks, nil)
 				h.SetTaskGoalService(goals)
 				h.taskSvc.SetTaskGoalService(goals)
-				ctx := context.Background()
+				ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
 				agent := createAgent(t, configs)
 				task := createTask(t, h, "default", "Stopping follow-up", func(task *models.Task) {
 					task.Category = models.CategoryActive
@@ -105,7 +105,7 @@ func TestTaskRestartWhileStopping(t *testing.T) {
 				}
 
 				// Finish the delayed execution cleanup, then repeat the same user action.
-				h.completeWithCancellation(execution.ID, task.ID, "partial progress", 0, 1, 0)
+				h.completeWithCancellation(ctx, execution.ID, task.ID, "partial progress", 0, 1, 0)
 				h.workerSvc.DeregisterCancelOwned(task.ID, registration)
 				require.False(t, h.workerSvc.IsTaskStopping(task.ID))
 				mock := testutil.NewMockLLMCaller()

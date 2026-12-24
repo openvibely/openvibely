@@ -7489,7 +7489,7 @@ func TestRetryLatestFailedTaskThreadFollowup_ReplaysFailedFollowupPrompt(t *test
 			t.Run(fmt.Sprintf("%s/interrupted=%t", start, interrupted), func(t *testing.T) {
 				h, _, llmConfigRepo := setupTestHandler(t)
 				h.workerSvc = nil
-				ctx := context.Background()
+				ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
 
 				agent := createAgent(t, llmConfigRepo)
 				project := createProject(t, h, "Retry Failed Followup Project")
@@ -7512,7 +7512,7 @@ func TestRetryLatestFailedTaskThreadFollowup_ReplaysFailedFollowupPrompt(t *test
 				})
 				wantStatus := models.StatusFailed
 				if interrupted {
-					h.completeWithCancellation(failedFollowup.ID, task.ID, "failed follow-up output", 0, 20, 0)
+					h.completeWithCancellation(ctx, failedFollowup.ID, task.ID, "failed follow-up output", 0, 20, 0)
 					wantStatus = models.StatusCancelled
 				} else {
 					h.completeWithFailureAndOutput(ctx, failedFollowup.ID, task.ID, "provider retries exhausted", "failed follow-up output", 0, 20)

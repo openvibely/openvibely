@@ -335,7 +335,7 @@ func TestRevokedBeforeStreamingCancelsWithoutFailure(t *testing.T) {
 	h.executionStreamHub = events.NewExecutionStreamHub()
 	caller := testutil.NewMockLLMCaller()
 	h.llmSvc.SetLLMCaller(caller)
-	model := tc.CreateLLMConfig().Build()
+	model := createAgent(t, tc.llmConfigRepo)
 	t.Run("queued chat", func(t *testing.T) {
 		require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", user.UserID, "editor"))
 		input := models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: "default", AgentConfigID: model.ID, Content: "Queued", Source: models.TaskOriginWeb}

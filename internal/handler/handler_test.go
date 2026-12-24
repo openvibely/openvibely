@@ -66,7 +66,7 @@ func createAgentTB(t testing.TB, repo persistence.LLMConfigStore, opts ...func(*
 	for _, o := range opts {
 		o(a)
 	}
-	if err := repo.Create(context.Background(), a); err != nil {
+	if err := repo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), a); err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	return a
@@ -6614,10 +6614,34 @@ func TestHandler_UpdateTaskCategory_NotifiesSwarmChildCancellation(t *testing.T)
 	assert.Equal(t, models.CategoryCompleted, updatedWorker.Category)
 }
 
+func TestHandler_CompleteWithCancellation_RepliesAfterStop(t *testing.T) {
+	h, _, configs := setupTestHandler(t)
+	agent := createAgent(t, configs)
+	task := createTask(t, h, "default", "Slack follow-up", func(task *models.Task) { task.Status = models.StatusRunning })
+	exec := createExec(t, h, task.ID, agent.ID)
+	owner := models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"}
+	ctx, stop := context.WithCancel(models.WithPrincipal(t.Context(), owner))
+	stop()
+	replies := 0
+	h.slackSvc = &fakeSlackService{taskCompletionFn: func(cleanup context.Context, channel, thread, title, output, problem, user string) {
+		replies++
+		require.NoError(t, cleanup.Err())
+		actor, ok := models.PrincipalFromContext(cleanup)
+		require.True(t, ok)
+		require.Equal(t, owner, actor)
+		require.Equal(t, "C1", channel)
+		require.Equal(t, "partial", output)
+		require.Equal(t, "cancelled", problem)
+	}}
+	reply := service.ChannelReplyContext{Source: models.TaskOriginSlack, SlackChannelID: "C1"}
+	h.completeWithFinalizationError(ctx, exec.ID, task.ID, context.Canceled, "partial", 0, 1, reply)
+	require.Equal(t, 1, replies)
+}
+
 func TestHandler_CompleteWithCancellation_NotifiesSwarmChildCancellation(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Swarm Child Streaming Cancel Project")
 	parent, err := h.swarmSvc.CreateSwarmTask(ctx, service.CreateSwarmTaskRequest{
@@ -6648,7 +6672,7 @@ func TestHandler_CompleteWithCancellation_NotifiesSwarmChildCancellation(t *test
 	exec := &models.Execution{TaskID: worker.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: "work"}
 	require.NoError(t, h.execRepo.Create(ctx, exec))
 
-	h.completeWithCancellation(exec.ID, worker.ID, "partial worker output", 0, 1, 0)
+	h.completeWithCancellation(ctx, exec.ID, worker.ID, "partial worker output", 0, 1, 0)
 
 	updatedParent, err := h.taskRepo.GetByID(ctx, parent.ID)
 	require.NoError(t, err)

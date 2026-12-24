@@ -505,7 +505,7 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 		if cancelIfDenied(nil) {
 			return
 		}
-		h.completeWithCancellation(params.ExecID, params.TaskID, "", 0, 0, 0, params.ChannelReply)
+		h.completeWithCancellation(baseCtx, params.ExecID, params.TaskID, "", 0, 0, 0, params.ChannelReply)
 		h.finalizeStreamingTurn(params, "")
 	}
 	alreadyCancelledBeforeModel := func() bool {
@@ -1041,7 +1041,7 @@ modelLoop:
 		// When max_tokens is hit, partial output is returned. Preserve it in the
 		// execution so the user can see what work was done before the limit.
 		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			h.completeWithCancellation(params.ExecID, params.TaskID, output, tokensUsed, durationMs, params.TelegramInitialAckMessageID, params.ChannelReply)
+			h.completeWithCancellation(ctx, params.ExecID, params.TaskID, output, tokensUsed, durationMs, params.TelegramInitialAckMessageID, params.ChannelReply)
 		} else if output != "" {
 			applog.Infof("[handler] processStreamingResponse exec=%s max_tokens failure, preserving partial output (%d bytes)", params.ExecID, len(output))
 			h.completeWithFailureAndOutput(ctx, params.ExecID, params.TaskID, err.Error(), output, tokensUsed, durationMs, params.TelegramInitialAckMessageID, params.ChannelReply)
@@ -1055,7 +1055,7 @@ modelLoop:
 	if ctx.Err() != nil {
 		finalizeLifecycle(ctx.Err(), result.ChatContext)
 		applog.Infof("[handler] processStreamingResponse exec=%s task=%s context cancelled, skipping final status processing", params.ExecID, params.TaskID)
-		h.completeWithCancellation(params.ExecID, params.TaskID, output, tokensUsed, durationMs, params.TelegramInitialAckMessageID, params.ChannelReply)
+		h.completeWithCancellation(ctx, params.ExecID, params.TaskID, output, tokensUsed, durationMs, params.TelegramInitialAckMessageID, params.ChannelReply)
 		h.finalizeStreamingTurn(params, output)
 		return
 	}
@@ -2621,7 +2621,7 @@ func (h *Handler) deregisterTaskCancellation(taskID string, registrationID uint6
 func (h *Handler) completeWithFinalizationError(ctx context.Context, execID, taskID string, err error, output string, tokensUsed int, durationMs int64, completionOptions ...interface{}) models.ExecutionStatus {
 	if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		telegramMessageID, channelReply := parseCompletionOptions(completionOptions...)
-		h.completeWithCancellation(execID, taskID, output, tokensUsed, durationMs, telegramMessageID, channelReply)
+		h.completeWithCancellation(ctx, execID, taskID, output, tokensUsed, durationMs, telegramMessageID, channelReply)
 		return models.ExecCancelled
 	}
 	h.completeWithFailureAndOutput(ctx, execID, taskID, err.Error(), output, tokensUsed, durationMs, completionOptions...)
@@ -2873,8 +2873,8 @@ func parseCompletionOptions(options ...interface{}) (int, service.ChannelReplyCo
 	return telegramMessageID, channelReply
 }
 
-func (h *Handler) completeWithCancellation(execID, taskID, output string, tokensUsed int, durationMs int64, telegramMessageID int, channelReply ...service.ChannelReplyContext) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+func (h *Handler) completeWithCancellation(parent context.Context, execID, taskID, output string, tokensUsed int, durationMs int64, telegramMessageID int, channelReply ...service.ChannelReplyContext) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 30*time.Second)
 	defer cancel()
 	h.requeuePendingSteeringForExecution(ctx, execID)
 	if err := h.execRepo.Complete(ctx, execID, models.ExecCancelled, output, "cancelled", tokensUsed, durationMs); err != nil {
