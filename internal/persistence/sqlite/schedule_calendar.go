@@ -512,16 +512,20 @@ func readScheduleSkipWindows(rows *sql.Rows, id string) ([]models.ScheduleSkip, 
 // Move only pending schedule-specific skips. Project blackouts and their
 // restore overrides describe absolute windows. Run before updating the row
 // in the same write transaction so dispatch cannot see a half-applied edit.
-func rezoneScheduleSkips(ctx context.Context, exec sqlExecutor, id, zone string) error {
+func updateScheduleSkips(ctx context.Context, exec sqlExecutor, id, zone string, repeat models.RepeatType, interval int) error {
 	old := models.Schedule{ID: id}
 	var project string
 	err := exec.QueryRowContext(ctx, `SELECT t.project_id,s.timezone,s.run_at,s.local_time,s.repeat_type,s.repeat_interval,s.occurrence_moves
- FROM schedules s JOIN tasks t ON t.id=s.task_id WHERE s.id=? AND s.timezone<>?`, id, zone).Scan(&project, &old.Timezone, &old.RunAt, &old.LocalTime, &old.RepeatType, &old.RepeatInterval, (*occurrenceMoves)(&old.OccurrenceMoves))
+ FROM schedules s JOIN tasks t ON t.id=s.task_id WHERE s.id=? AND (s.timezone<>? OR s.repeat_type<>? OR s.repeat_interval<>?)`, id, zone, repeat, interval).Scan(&project, &old.Timezone, &old.RunAt, &old.LocalTime, &old.RepeatType, &old.RepeatInterval, (*occurrenceMoves)(&old.OccurrenceMoves))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
+	}
+	cadenceChanged := old.RepeatType.IsSubDaily() && (old.RepeatType != repeat || old.RepeatInterval != interval)
+	if !cadenceChanged && old.Timezone == zone {
+		return nil
 	}
 	loc, err := models.ScheduleLocation(zone)
 	if err != nil {
@@ -539,15 +543,41 @@ func rezoneScheduleSkips(ctx context.Context, exec sqlExecutor, id, zone string)
 	if err != nil {
 		return err
 	}
+	if cadenceChanged {
+		skips = originalSkippedRuns(old, skips)
+	}
 	for _, skip := range skips {
-		delta := old.SkipTimezoneShift(skip, loc, now)
-		skip.StartAt += delta
-		skip.EndAt += delta
+		if old.Timezone != zone {
+			delta := old.SkipTimezoneShift(skip, loc, now)
+			skip.StartAt += delta
+			skip.EndAt += delta
+		}
 		if err := insertMovedSkip(ctx, exec, project, old, skip); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// A calendar card covers a whole hour. When the frequency changes, keep
+// only the runs that belonged to the old rule, including individual moves.
+func originalSkippedRuns(old models.Schedule, windows []models.ScheduleSkip) []models.ScheduleSkip {
+	var runs []models.ScheduleSkip
+	for _, window := range windows {
+		if window.EndAt-window.StartAt == 1 {
+			runs = append(runs, window)
+			continue
+		}
+		for at := old.ComputeNextRun(time.Unix(window.StartAt, -1)); at != nil && at.Unix() < window.EndAt; at = old.ComputeNextRun(*at) {
+			// Keep consecutive seconds in a single skip window.
+			if n := len(runs); n > 0 && runs[n-1].EndAt == at.Unix() {
+				runs[n-1].EndAt++
+			} else {
+				runs = append(runs, models.ScheduleSkip{ScheduleID: old.ID, StartAt: at.Unix(), EndAt: at.Unix() + 1})
+			}
+		}
+	}
+	return runs
 }
 
 // changeScheduleSkip is shared by user actions and their exact inverse. All
