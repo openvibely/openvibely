@@ -9207,3 +9207,53 @@ func TestCompleteWithSuccessFollowupGitActionFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestSendToTaskDeliveryModes(t *testing.T) {
+	h, _, configs := setupTestHandler(t)
+	ctx := context.Background()
+	agent := createAgent(t, configs)
+	project := createProject(t, h, "Delivery modes")
+	task := createTask(t, h, project.ID, "Destination", func(task *models.Task) {
+		task.Category = models.CategoryActive
+		task.Status = models.StatusRunning
+		task.AgentID = &agent.ID
+	})
+	params := streamingResponseParams{ProjectID: project.ID}
+	send := func(mode string) (string, error) {
+		return h.executeSendToTaskTool(ctx, params, []byte(`{"task_id":"`+task.ID+`","message":"correction"`+mode+`}`))
+	}
+	_, err := send(`,"mode":"steer"`)
+	require.ErrorContains(t, err, "no active turn")
+	active := createExec(t, h, task.ID, agent.ID, func(e *models.Execution) { e.Status = models.ExecRunning })
+	for _, invalid := range []string{"auto", "", "STEER"} {
+		_, err = send(`,"mode":"` + invalid + `"`)
+		require.ErrorContains(t, err, "queue or steer")
+	}
+	pending, err := h.threadInputRepo.ListPendingForTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Empty(t, pending)
+	out, err := send(`,"mode":"steer"`)
+	require.NoError(t, err)
+	steers, err := h.threadInputRepo.PreparePendingSteering(ctx, active.ID, active.ID)
+	require.NoError(t, err)
+	require.Len(t, steers, 1)
+	require.True(t, steers[0].SteeringOnly)
+	require.Contains(t, out, `"message_id":"`+steers[0].ID+`"`)
+	require.Contains(t, out, `"mode":"steer"`)
+	require.NotContains(t, out, "queued_message_id")
+	for _, mode := range []string{"", `,"mode":"queue"`} {
+		out, err = send(mode)
+		require.NoError(t, err)
+		require.Contains(t, out, `"mode":"queue"`)
+		require.Contains(t, out, `"queued_message_id"`)
+	}
+	completed := createTask(t, h, project.ID, "Done", func(task *models.Task) {
+		task.Category = models.CategoryCompleted
+		task.Status = models.StatusCompleted
+	})
+	_, err = h.executeSendToTaskTool(ctx, params, []byte(`{"task_id":"`+completed.ID+`","message":"correction","mode":"steer"}`))
+	require.Error(t, err)
+	pending, err = h.threadInputRepo.ListPendingForTask(ctx, completed.ID)
+	require.NoError(t, err)
+	require.Empty(t, pending)
+}

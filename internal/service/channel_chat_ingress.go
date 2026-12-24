@@ -482,7 +482,7 @@ func runChannelTaskThreadSend(ctx context.Context, task *models.Task, opts chann
 		if opts.QueuedResult != nil {
 			return opts.QueuedResult(task)
 		}
-		return fmt.Sprintf("Queued message to task %q [TASK_ID:%s]. It will run after the active thread turn finishes.", task.Title, task.ID)
+		return fmt.Sprintf("Queued message to task %q [TASK_ID:%s]. It will run after the active thread turn finishes. mode=queue message_id=%s", task.Title, task.ID, queued.ID)
 	}
 	agent, err := selectChannelTaskThreadAgent(ctx, opts.LLMConfigRepo, task, opts.Message)
 	if err != nil {
@@ -530,7 +530,7 @@ func runChannelTaskThreadSend(ctx context.Context, task *models.Task, opts chann
 		if opts.QueuedResult != nil {
 			return opts.QueuedResult(task)
 		}
-		return fmt.Sprintf("Queued message to task %q [TASK_ID:%s]. It will run after the active thread turn finishes.", task.Title, task.ID)
+		return fmt.Sprintf("Queued message to task %q [TASK_ID:%s]. It will run after the active thread turn finishes. mode=queue message_id=%s", task.Title, task.ID, queued.ID)
 	}
 	priorExecs, _ := opts.ExecRepo.ListByTaskChronological(persistence.WithModelHistory(ctx, agent.Provider), task.ID)
 	priorHistory := priorExecs
@@ -562,7 +562,7 @@ func runChannelTaskThreadSend(ctx context.Context, task *models.Task, opts chann
 	if opts.StartedResult != nil {
 		return opts.StartedResult(task)
 	}
-	return fmt.Sprintf("Sent message to task %q [TASK_ID:%s] and started processing.", task.Title, task.ID)
+	return fmt.Sprintf("Sent message to task %q [TASK_ID:%s] and started processing. mode=queue execution_id=%s", task.Title, task.ID, exec.ID)
 }
 
 func selectChannelTaskThreadAgent(ctx context.Context, repo persistence.LLMConfigStore, task *models.Task, message string) (*models.LLMConfig, error) {

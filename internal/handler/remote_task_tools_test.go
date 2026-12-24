@@ -289,6 +289,17 @@ func TestPeerTaskTools(t *testing.T) {
 	require.Contains(t, rec.Body.String(), `data-task-mention="`+backID+`"`)
 	require.Contains(t, rec.Body.String(), `data-origin-project="`+local.ID+`"`)
 	require.Contains(t, call("send_to_task", `{"task_id":"`+runningID+`","message":"remote follow-up"}`), runningID)
+	steered := call("send_to_task", `{"task_id":"`+runningID+`","message":"remote correction","mode":"steer"}`)
+	require.Contains(t, steered, `"mode":"steer"`)
+	require.NotContains(t, steered, "queued_message_id")
+	pendingSteer, err := owner.threadInputRepo.ListPendingForTask(ctx, running.ID)
+	require.NoError(t, err)
+	require.NotEmpty(t, pendingSteer)
+	correction := pendingSteer[len(pendingSteer)-1]
+	require.True(t, correction.SteeringOnly)
+	require.Equal(t, models.ThreadInputModeSteering, correction.InputMode)
+	require.Equal(t, "remote correction", correction.Content)
+	require.Contains(t, steered, correction.ID)
 	target := createTask(t, owner, peer.ID, "Remote prompt", backlog)
 	targetID := remoteid.ID(sid, target.ID)
 	write := func(name, text string) error {
