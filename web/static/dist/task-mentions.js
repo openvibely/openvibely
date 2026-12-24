@@ -21,6 +21,11 @@
         });
     }
 
+    // WebKit needs a line box for the caret after a terminal non-editable badge.
+    function needsPlaceholder(text, refs) {
+        return text.endsWith('\n') || refs.at(-1)?.end === text.length;
+    }
+
     function render(node, text = node.textContent, refs = parse(text)) {
         if (!refs.length) return;
         const fragment = document.createDocumentFragment();
@@ -36,8 +41,7 @@
             start = ref.end;
         }
         fragment.append(text.slice(start));
-        // A final newline needs a line box after it for the browser caret.
-        if (node.classList.contains('ov-mention-editor') && text.endsWith('\n')) {
+        if (node.classList.contains('ov-mention-editor') && needsPlaceholder(text, refs)) {
             const end = document.createElement('br');
             end.dataset.mentionPlaceholder = '';
             fragment.append(end);
@@ -186,6 +190,21 @@
         input.after(editor);
         input.dataset.mentionSource = '';
         input.mentionEditor = editor;
+        // A click in the empty part of a badge-only line can land on the
+        // preceding line in WebKit. Keep native selection for drags and modifiers.
+        editor.addEventListener('click', event => {
+            if (event.target !== editor || event.detail !== 1 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey || !getSelection().isCollapsed) return;
+            for (const button of editor.querySelectorAll(badge)) {
+                const rect = button.getBoundingClientRect();
+                if (event.clientX < rect.right || event.clientY < rect.top || event.clientY >= rect.bottom) continue;
+                const tail = button.nextSibling;
+                if (tail?.nodeType !== Node.TEXT_NODE) continue;
+                const spaces = tail.data.match(/^ *(?=\n|$)/)?.[0];
+                if (spaces === undefined || (spaces === tail.data && tail.nextSibling?.matches(badge))) continue;
+                getSelection().collapse(tail, spaces.length);
+                break;
+            }
+        });
         editor.addEventListener('beforeinput', event => {
             if (input.disabled || input.readOnly || event.inputType.startsWith('format')) {
                 event.preventDefault();
@@ -255,8 +274,10 @@
             delete input.mentionEditor;
             delete input.dataset.mentionSource;
         } else {
-            if (editor && !input.value.endsWith('\n')) editor.querySelector('[data-mention-placeholder]')?.remove();
-            if (editor && serialize(editor) === input.value && editor.querySelectorAll(badge).length === refs.length) return;
+            const placeholder = editor?.querySelector('[data-mention-placeholder]');
+            const needsEnd = needsPlaceholder(input.value, refs);
+            if (!needsEnd) placeholder?.remove();
+            if (editor && (!needsEnd || placeholder === editor.lastChild) && serialize(editor) === input.value && editor.querySelectorAll(badge).length === refs.length) return;
             render(editor || createEditor(input), input.value, refs);
         }
         if (active) focus(input, input.selectionStart);
@@ -295,7 +316,9 @@
         const initial = input.value;
         if (dialog.open || !/(^|\s)@$/.test(initial.slice(0,start+1))) return;
         root.mentionAnchor = input.form;
-        root.querySelector('[name=project_id]').value = searchScope(project);
+        const scope = searchScope(project);
+        root.mentionScopeCurrent = () => input.isConnected && mentionProject(input) === project && searchScope(project) === scope;
+        root.querySelector('[name=project_id]').value = scope;
         search.value = '';
         results.replaceChildren();
         const events = new AbortController();
@@ -311,6 +334,7 @@
             window.htmx?.trigger(search, 'htmx:abort');
             picker.close(root, false);
             delete root.mentionAnchor;
+            delete root.mentionScopeCurrent;
             if (!input.isConnected || input.value !== initial || mentionProject(input) !== project) return;
             if (insertion) {
                 const next = initial.charAt(start + 1);
@@ -323,7 +347,9 @@
         }
         // A result from the previous query must never win a quick Enter.
         let pendingKey = false;
-        search.addEventListener('input', () => {
+        let pasted = false;
+        search.addEventListener('input', event => {
+            pasted = event.inputType === 'insertFromPaste';
             pendingKey = false;
             results.inert = true;
             window.htmx.trigger(search, 'htmx:abort');
@@ -333,7 +359,14 @@
         }, {signal:events.signal});
         root.addEventListener('htmx:afterSwap', () => {
             results.inert = false;
-            if (pendingKey) results.querySelector('[data-searchable-selector-option]')?.click();
+            if (!dialog.open || (!pendingKey && !pasted)) return;
+            const rows = Array.from(results.querySelectorAll('[data-searchable-selector-option]'));
+            const query = search.value.trim().toLowerCase();
+            const exact = rows.filter(row => row.querySelector('.truncate')?.textContent.trim().toLowerCase() === query);
+            // A pasted title is complete. Leave duplicate titles for the user to disambiguate.
+            if (exact.length === 1) exact[0].click();
+            else if (pendingKey) rows[0]?.click();
+            pasted = false;
             pendingKey = false;
         }, {signal:events.signal});
         root.addEventListener('click', event => {
