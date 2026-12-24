@@ -126,7 +126,9 @@ var actReschedule = defineAction("schedule.move", func(h *Handler, ctx context.C
 		runAtLocal := schedule.RunAt.In(loc)
 		wall := time.Date(newDate.Year(), newDate.Month(), newDate.Day(), hour, runAtLocal.Minute(), runAtLocal.Second(), 0, time.UTC)
 		newScheduleTime := models.ResolveScheduleWallTime(wall, loc).UTC()
-		updateScheduleAfterMove(schedule, func(time.Time) time.Time { return newScheduleTime }, time.Now())
+		if err := updateScheduleAfterMove(schedule, func(time.Time) time.Time { return newScheduleTime }, time.Now()); err != nil {
+			return struct{}{}, err
+		}
 		if err := h.scheduleRepo.UpdateForTask(ctx, schedule, task.ID); err != nil {
 			applog.Infof("[handler] RescheduleTask error updating schedule: %v", err)
 			return struct{}{}, err
@@ -170,8 +172,7 @@ var actReschedule = defineAction("schedule.move", func(h *Handler, ctx context.C
 				}
 				return nil
 			}
-			updateScheduleAfterMove(schedule, move, now)
-			return nil
+			return updateScheduleAfterMove(schedule, move, now)
 		}); err != nil {
 			return struct{}{}, err
 		}
