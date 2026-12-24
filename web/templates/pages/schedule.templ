@@ -498,7 +498,7 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
                                                     data-run-count={ fmt.Sprint(count) }
                                                 }
 												data-occurrence-first={ fmt.Sprint(occurrence.OccurrenceTime.Unix()) }
-                                                data-occurrence-step={ fmt.Sprint(scheduleOccurrenceStep(occurrence)) }
+                                                data-skip-status={ scheduleCardSkipStatus(occurrence, window, calendarState) }
                                                 data-occurrence-start={ fmt.Sprint(window.StartAt) }
 												data-occurrence-end={ fmt.Sprint(window.EndAt) }
 												data-schedule-id={ getScheduleID(occurrence.Task) }
@@ -525,7 +525,7 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
                                                     data-run-count={ fmt.Sprint(count) }
                                                 }
 												data-occurrence-first={ fmt.Sprint(occurrence.OccurrenceTime.Unix()) }
-                                                data-occurrence-step={ fmt.Sprint(scheduleOccurrenceStep(occurrence)) }
+                                                data-skip-status={ scheduleCardSkipStatus(occurrence, window, calendarState) }
                                                 data-occurrence-start={ fmt.Sprint(window.StartAt) }
 												data-occurrence-end={ fmt.Sprint(window.EndAt) }
 												data-schedule-id={ getScheduleID(occurrence.Task) }
