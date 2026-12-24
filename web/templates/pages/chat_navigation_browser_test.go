@@ -212,11 +212,12 @@ window.addEventListener('DOMContentLoaded', function() {
     submittedDraft.value = 'submitted browser draft';
     submittedDraft.dispatchEvent(new Event('input', {bubbles: true}));
     var submittedForm = document.getElementById('chat-form');
-    submittedForm.dispatchEvent(new CustomEvent('htmx:afterRequest', {bubbles: true, detail: {
-      elt: submittedForm,
-      successful: true,
-      xhr: {responseText: '<div>accepted</div>'}
-    }}));
+    // The composer snapshots the submitted draft on the outgoing request.
+    var request = {elt: submittedForm, xhr: {getResponseHeader: () => null}};
+    submittedForm.dispatchEvent(new CustomEvent('htmx:beforeRequest', {bubbles: true, detail: request}));
+    request.successful = true;
+    request.xhr.responseText = '<div>accepted</div>';
+    submittedForm.dispatchEvent(new CustomEvent('htmx:afterRequest', {bubbles: true, detail: request}));
     await wait(600);
     if (submittedDraft.value !== '' || localStorage.getItem('chat-draft-project-browser') !== null) {
       fail('successful send did not clear the live draft and cancel its pending debounce');
