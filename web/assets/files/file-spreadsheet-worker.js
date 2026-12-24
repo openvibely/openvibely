@@ -62,7 +62,15 @@ onmessage = event => {
       const range = {s: {r: 0, c: 0}, e: {r: rowCount - 1, c: columns - 1}};
       const rows = rowCount ? XLSX.utils.sheet_to_json(sheet, {
         header: 1, blankrows: true, range, defval: '', raw: false
-      }).map(row => row.map(value => String(value))) : [];
+      }).map((row, r) => row.map((value, c) => {
+        // SheetJS replaces errors with defval or null. Look up only those
+        // candidates inside the preview, without evaluating formulas.
+        if (value === '' || value === null) {
+          const cell = sheet[XLSX.utils.encode_cell({r, c})];
+          if (cell?.t === 'e') return cell.w || XLSX.utils.format_cell(cell) || '#ERROR!';
+        }
+        return String(value);
+      })) : [];
       remainingCells -= rowCount * columns;
       return {name, rows, totalRows, totalColumns, truncated: totalRows > rowCount || totalColumns > columns};
     });
