@@ -4,6 +4,7 @@
     if (customElements.get('ov-editor')) return;
     const source = 'ov-editor[data-mention-project]';
     const badge = '[data-task-mention]';
+    const editorBadge = badge + ',[data-user-mention]';
     const clipboardType = 'application/x-openvibely-task-mentions';
     // Drafts carry the picker project. Stored peer links pair the source project
     // with the task ID qualified by the execution host.
@@ -22,6 +23,30 @@
         });
     }
 
+    // People serialize as plain @username. Only decorate handles selected in this
+    // editor, so typing a partial name never traps the caret in a badge.
+    function editorRefs(editor, text) {
+        if (!editor.matches(source)) return [];
+        const tasks = parse(text);
+        if (!editor.mentionUsers?.size || !text.includes('@')) return tasks;
+        const refs = [];
+        let start = 0;
+        function addPeople(end) {
+            for (const match of text.slice(start, end).matchAll(/(?:^|[\s(\[{,:;!?])@([\p{L}\p{N}_.+-]+(?:@[\p{L}\p{N}_.-]+)?)/gu)) {
+                if (!editor.mentionUsers.has(match[1])) continue;
+                const after = start + match.index + match[0].length;
+                refs.push({start:after-match[1].length-1, end:after, username:match[1]});
+            }
+        }
+        for (const task of tasks) {
+            addPeople(task.start);
+            refs.push(task);
+            start = task.end;
+        }
+        addPeople(text.length);
+        return refs;
+    }
+
     // WebKit needs a line box for the caret after a terminal non-editable badge.
     function needsPlaceholder(text, refs) {
         return text.endsWith('\n') || refs.at(-1)?.end === text.length;
@@ -32,6 +57,15 @@
         const fragment = document.createDocumentFragment();
         let start = 0;
         for (const ref of refs) {
+            if (ref.username) {
+                const person = document.createElement('span');
+                person.contentEditable = 'false';
+                person.dataset.userMention = ref.username;
+                person.textContent = '@' + ref.username;
+                fragment.append(text.slice(start, ref.start), person);
+                start = ref.end;
+                continue;
+            }
             const button = document.createElement('button');
             button.type = 'button';
             button.contentEditable = 'false';
@@ -222,7 +256,7 @@
         set value(text) {
             text = String(text).replace(/\r\n?/g, '\n');
             if (!histories.get(this)?.editing) histories.delete(this);
-            render(this, text, this.matches(source) ? parse(text) : []);
+            render(this, text, editorRefs(this, text));
             this.setSelectionRange(text.length, text.length);
         }
         getSelection() { return (document.activeElement === this && selection(this)) || this.#cursor; }
@@ -262,7 +296,7 @@
                 const tail = button.nextSibling;
                 if (tail?.nodeType !== Node.TEXT_NODE) return false;
                 const spaces = tail.data.match(/^ *(?=\n|$)/)?.[0];
-                if (spaces === undefined || (spaces === tail.data && tail.nextSibling?.matches?.(badge))) return false;
+                if (spaces === undefined || (spaces === tail.data && tail.nextSibling?.matches?.(editorBadge))) return false;
                 const rect = button.getBoundingClientRect();
                 if (x < rect.right || y < rect.top || y >= rect.bottom) return false;
                 // Preserve the browser's caret when it already landed in the trailing spaces.
@@ -274,8 +308,8 @@
             const caret = document.caretPositionFromPoint?.(x, y);
             const node = caret?.offsetNode;
             const candidate = node === editor ? editor.childNodes[caret.offset - 1] : node?.previousSibling;
-            if (candidate?.parentNode === editor && candidate.matches?.(badge) && placeAfter(candidate)) return;
-            for (const button of editor.querySelectorAll(badge)) {
+            if (candidate?.parentNode === editor && candidate.matches?.(editorBadge) && placeAfter(candidate)) return;
+            for (const button of editor.querySelectorAll(editorBadge)) {
                 if (button !== candidate && placeAfter(button)) break;
             }
         });
@@ -292,22 +326,22 @@
             if (event.isComposing) return;
             const text = editor.value;
             if (!text) { editor.replaceChildren(); return; }
-            const refs = editor.matches(source) ? parse(text) : [];
+            const refs = editorRefs(editor, text);
             const placeholder = editor.querySelector('[data-mention-placeholder]');
             const needsEnd = needsPlaceholder(text, refs);
             if (!needsEnd) placeholder?.remove();
-            if ((!needsEnd || placeholder === editor.lastChild) && editor.querySelectorAll(badge).length === refs.length) return;
+            if ((!needsEnd || placeholder === editor.lastChild) && editor.querySelectorAll(editorBadge).length === refs.length) return;
             const cursor = editor.getSelection();
             render(editor, text, refs);
             editor.setSelectionRange(...cursor);
         });
         editor.addEventListener('keydown', event => {
             if (event.isComposing || event.keyCode === 229 || editor.disabled) return;
-            if (!['Backspace','Delete'].includes(event.key) || !editor.querySelector(badge)) return;
+            if (!['Backspace','Delete'].includes(event.key) || !editor.querySelector(editorBadge)) return;
             const [start, end] = editor.getSelection();
             if (start !== end) return;
             const back = event.key === 'Backspace';
-            const ref = parse(editor.value).find(r => back ? r.end === start : r.start === start);
+            const ref = editorRefs(editor, editor.value).find(r => back ? r.end === start : r.start === start);
             if (ref) { event.preventDefault(); replace(editor, ref.start, ref.end, ''); }
         });
         editor.addEventListener('drop', e => e.preventDefault());
@@ -344,6 +378,15 @@
         return window.openVibelySharedProjects?.[searchScope(project)]?.find(id => projectServer(id) === server);
     }
 
+    document.addEventListener('click', event => {
+        const trigger = event.target.closest('[data-mention-trigger]');
+        const editor = trigger?.form?.querySelector(source);
+        if (!editor || editor.disabled || !mentionProject(editor)) return;
+        const [start, end] = editor.getSelection();
+        replace(editor, start, end, start && !/\s/.test(editor.value[start-1]) ? ' @' : '@');
+        openPicker(editor);
+    });
+
     function openPicker(input) {
         const root = document.getElementById('task-mention-picker');
         const picker = window.openVibelySearchableSelector;
@@ -359,6 +402,12 @@
         const scope = searchScope(project);
         root.mentionScopeCurrent = () => input.isConnected && mentionProject(input) === project && searchScope(project) === scope;
         root.querySelector('[name=project_id]').value = scope;
+        const server = input.form.querySelector('[data-task-server-switch] [name=server_id]')?.value;
+        const target = destinationProject(project, server);
+        const people = target && (input.dataset.mentionPeople === 'true' || !!input.form.querySelector('[data-mention-trigger]'));
+        search.placeholder = people ? 'Search people and tasks' : 'Search Tasks';
+        root.querySelector('label').textContent = search.placeholder;
+        dialog.setAttribute('aria-label', people ? 'Mention a person or link a task' : 'Select Task');
         search.value = '';
         results.replaceChildren();
         const events = new AbortController();
@@ -379,7 +428,7 @@
             if (insertion) {
                 const next = initial.charAt(start + 1);
                 // Reuse an existing space and keep punctuation against the badge.
-                const space = next !== ' ' && /[\s.,!?;:…)\]}]/.test(next) ? '' : ' ';
+                const space = !(insertion.startsWith('@') && next === '.') && next !== ' ' && /[\s.,!?;:…)\]}]/.test(next) ? '' : ' ';
                 replace(input, start, start + 1 + (next === ' ' ? 1 : 0), insertion + space);
             } else if (insertion === '') replace(input, start, start+1, '');
             else if (search.value) replace(input, start, start+1, '@' + search.value);
@@ -395,16 +444,18 @@
             window.htmx.trigger(search, 'htmx:abort');
         }, {signal:events.signal});
         root.addEventListener('htmx:configRequest', event => {
-            event.detail.parameters.mention_project = project;
+            event.detail.parameters.mention_project = target || project;
+            if (people) event.detail.parameters.people = '1';
         }, {signal:events.signal});
         root.addEventListener('htmx:afterSwap', () => {
             results.inert = false;
             if (!dialog.open) return;
             const rows = Array.from(results.querySelectorAll('[data-searchable-selector-option]'));
             const query = search.value.trim().toLowerCase();
-            const exact = query && rows.find(row => row.querySelector('.truncate')?.textContent.trim().toLowerCase() === query);
+            const exact = query && (rows.find(row => row.dataset.mentionUsername?.toLowerCase() === query.replace(/^@/, '')) ||
+                rows.find(row => row.querySelector('.truncate')?.textContent.trim().toLowerCase() === query));
             if (pendingKey) (exact || rows[0])?.click();
-            else if (pasted && exact && rows.length === 1) exact.click();
+            else if (pasted && exact && !exact.dataset.mentionUsername && rows.length === 1) exact.click();
             else if (exact) {
                 picker.highlight(root, exact);
                 window.openVibelyScrollIntoPanel?.(exact);
@@ -417,6 +468,13 @@
             if (!row) return;
             event.preventDefault();
             event.stopPropagation();
+            const username = row.dataset.mentionUsername;
+            if (username) {
+                input.mentionUsers ??= new Set();
+                input.mentionUsers.add(username);
+                finish('@' + username);
+                return;
+            }
             let id = row.dataset.searchableSelectorId;
             // Raw message fields travel to the owning server unchanged.
             const owner = row.dataset.selectorProject || project;

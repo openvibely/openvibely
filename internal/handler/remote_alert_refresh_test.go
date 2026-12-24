@@ -11,6 +11,7 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
+	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
@@ -84,4 +85,31 @@ func TestRemoteTaskSubscriptionUsesOwnerSession(t *testing.T) {
 	enabled, err = owner.remoteExecutor.Stores.Alerts.TaskSubscribed(ctx, task.ID)
 	require.NoError(t, err)
 	require.False(t, enabled)
+}
+
+func TestRemoteMentionPeople(t *testing.T) {
+	h, e := setupHubHandler(t)
+	server, _, owner := fakeRemoteOV(t, "secret")
+	stores := owner.remoteExecutor.Stores
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	project := &models.Project{Name: "Remote team"}
+	require.NoError(t, stores.Projects.Create(ctx, project))
+	org := service.NewOrganizationService(stores.Organizations, "secret")
+	token, err := org.Invite(ctx, models.BootstrapUserID, "member")
+	require.NoError(t, err)
+	member, err := org.Accept(ctx, token, "remote-bob", "long-password-value", "")
+	require.NoError(t, err)
+	require.NoError(t, stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project.ID, member.UserID, "viewer"))
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Remote"}, "url": {server.URL}, "username": {"alice"}, "password": {"secret"}}))
+	require.Equal(t, 200, rec.Code)
+	projectID := remoteid.ID(savedServerID(t, h), project.ID)
+	require.Eventually(t, func() bool {
+		people, err := h.alertSvc.ListMentionPeople(ctx, projectID, "bob")
+		return err == nil && len(people) == 1 && people[0].Username == "remote-bob"
+	}, 5*time.Second, 20*time.Millisecond)
+	require.NoError(t, stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project.ID, member.UserID, ""))
+	people, err := h.alertSvc.ListMentionPeople(ctx, projectID, "bob")
+	require.NoError(t, err)
+	require.Empty(t, people)
 }
