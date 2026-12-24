@@ -906,7 +906,8 @@ func nextSwarmReview(children []models.Task, generation int) *models.Task {
 
 func nextSwarmMerger(children []models.Task, generation int, mergerCallback bool) *models.Task {
 	merger := findMergerChild(children)
-	if merger == nil || merger.SwarmExecutionActive || merger.SwarmInputPending {
+	// PrepareSwarmSuccessor lets the first merge run ahead of its queued input.
+	if merger == nil || merger.SwarmExecutionActive {
 		return nil
 	}
 	cfg, err := models.ParseSwarmConfig(merger.SwarmConfig)
@@ -985,8 +986,8 @@ func (s *SwarmService) dispatchCompletedChildSuccessor(ctx context.Context, pare
 
 func hasActiveSwarmWorkBeforeIntegration(children []models.Task) bool {
 	for _, child := range children {
-		if isMergerRole(child.SwarmRole) {
-			continue
+		if isMergerRole(child.SwarmRole) && (child.SwarmInputPending || child.SwarmExecutionActive) {
+			return true
 		}
 		switch child.Status {
 		case models.StatusPending, models.StatusQueued, models.StatusRunning:

@@ -3375,6 +3375,7 @@ func TestSwarmDispatchRequiresFreshReviewBeforeMerge(t *testing.T) {
 	require.NoError(t, f.workerSvc.CancelQueuedTask(f.ctx, f.reviewer.ID, ""))
 	f.terminal(f.reviewer, models.StatusCompleted)
 	f.submittedRole(models.SwarmRoleMerger)
+	input := f.enqueue(f.merger)
 	require.NoError(t, f.svc.HandleChildFollowup(f.ctx, w.ID, "revision"))
 	f.terminal(w, models.StatusCompleted)
 	f.submittedRole(models.SwarmRoleReviewer)
@@ -3388,6 +3389,33 @@ func TestSwarmDispatchRequiresFreshReviewBeforeMerge(t *testing.T) {
 	_, claimed, err = f.repo.ClaimTaskForDispatch(f.ctx, f.merger.ID)
 	require.NoError(t, err)
 	require.True(t, claimed)
+
+	// The first merge must run before its queued message, but only the
+	// follow-up result should be published to the parent.
+	m := f.merger
+	model := models.LLMConfig{Name: "Merger", Provider: "test", Model: "test"}
+	require.NoError(t, f.configs.Create(f.ctx, &model))
+	first := models.Execution{TaskID: m.ID, AgentConfigID: model.ID, Status: models.ExecRunning, PromptSent: "merge"}
+	require.NoError(t, f.execRepo.Create(f.ctx, &first))
+	require.NoError(t, f.inputs.BindPreExecutionQueuedTaskInputs(f.ctx, m.ID, first.ID))
+	require.NoError(t, f.execRepo.Complete(f.ctx, first.ID, models.ExecCompleted, "initial", "", 0, 0))
+	f.terminal(m, models.StatusCompleted)
+	result, err := f.execRepo.GetLatestCompletedByTask(f.ctx, f.parent.ID)
+	require.NoError(t, err)
+	require.Nil(t, result)
+
+	followup := models.Execution{TaskID: m.ID, AgentConfigID: model.ID, Status: models.ExecQueued, IsFollowup: true}
+	require.NoError(t, f.inputs.ClaimQueuedForTaskExecutionWithModel(f.ctx, input.ID, &followup, m.AgentID, &model))
+	require.NoError(t, f.svc.HandleChildFollowup(f.ctx, m.ID, input.Content))
+	require.NoError(t, f.execRepo.MarkRunning(f.ctx, followup.ID))
+	require.NoError(t, f.execRepo.Complete(f.ctx, followup.ID, models.ExecCompleted, "final", "", 0, 0))
+	f.terminal(m, models.StatusCompleted)
+	result, err = f.execRepo.GetLatestCompletedByTask(f.ctx, f.parent.ID)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	require.Equal(t, "final", result.Output)
+	require.Equal(t, models.StatusCompleted, requireFullSwarmTestTask(t, f.repo, f.parent.ID).Status)
+	f.assertNoSubmission()
 }
 
 func TestSwarmDispatchUsesWorkCompletedWhileQueued(t *testing.T) {
