@@ -301,7 +301,7 @@ func (r *ScheduleRepo) Update(ctx context.Context, s *models.Schedule) error {
 	s.RunAt = normalizeScheduleTime(s.RunAt)
 	s.NextRun = normalizeScheduleNextRun(s.NextRun)
 	err := withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
-		if err := rezoneScheduleSkips(ctx, exec, s.ID, s.Timezone); err != nil {
+		if err := updateScheduleSkips(ctx, exec, s.ID, s.Timezone, s.RepeatType, s.RepeatInterval); err != nil {
 			return err
 		}
 		_, err := exec.ExecContext(ctx, `UPDATE schedules SET run_at = ?, timezone = ?, local_time = ?, repeat_type = ?, repeat_interval = ?,
@@ -409,7 +409,7 @@ func (r *ScheduleRepo) UpdateForTask(ctx context.Context, s *models.Schedule, ta
 		}
 		s.RunAt = normalizeScheduleTime(s.RunAt)
 		s.NextRun = normalizeScheduleNextRun(s.NextRun)
-		if err := rezoneScheduleSkips(ctx, exec, s.ID, s.Timezone); err != nil {
+		if err := updateScheduleSkips(ctx, exec, s.ID, s.Timezone, s.RepeatType, s.RepeatInterval); err != nil {
 			return err
 		}
 		result, err := exec.ExecContext(ctx,
