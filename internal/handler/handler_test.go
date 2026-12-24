@@ -8889,6 +8889,10 @@ func TestHandler_RerunSwarmRoleConflicts(t *testing.T) {
 		})
 	}
 
+	worker, err := h.taskRepo.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleWorker)
+	require.NoError(t, err)
+	require.NoError(t, h.taskRepo.UpdateStatus(ctx, worker.ID, models.StatusCompleted))
+	require.NoError(t, h.swarmSvc.OnChildCompleted(ctx, worker.ID))
 	reviewer, err := h.taskRepo.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleReviewer)
 	require.NoError(t, err)
 	require.NotNil(t, reviewer)
@@ -8901,6 +8905,31 @@ func TestHandler_RerunSwarmRoleConflicts(t *testing.T) {
 	e.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
 	assert.Contains(t, rec.Body.String(), "already running")
+
+	// Finish the review and let the merger claim its slot before the rerun.
+	require.NoError(t, h.execRepo.Complete(ctx, exec.ID, models.ExecCompleted, "reviewed", "", 0, 0))
+	require.NoError(t, h.taskRepo.UpdateStatus(ctx, reviewer.ID, models.StatusCompleted))
+	require.NoError(t, h.swarmSvc.OnChildCompleted(ctx, reviewer.ID))
+	merger, err := h.taskRepo.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleMerger)
+	require.NoError(t, err)
+	_, claimed, err := h.taskRepo.ClaimTaskForDispatch(ctx, merger.ID)
+	require.NoError(t, err)
+	require.True(t, claimed)
+	before, err := h.taskRepo.GetByID(ctx, parent.ID)
+	require.NoError(t, err)
+	children, err := h.taskRepo.ListSwarmChildren(ctx, parent.ID)
+	require.NoError(t, err)
+
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, req.URL.Path, nil))
+	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "Wait for the merger to finish before rerunning the reviewer.")
+	after, err := h.taskRepo.GetByID(ctx, parent.ID)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	updated, err := h.taskRepo.ListSwarmChildren(ctx, parent.ID)
+	require.NoError(t, err)
+	require.Equal(t, children, updated)
 }
 
 func TestModelsListOmitsEagerEditConfiguration(t *testing.T) {
