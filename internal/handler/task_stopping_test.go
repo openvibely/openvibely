@@ -22,6 +22,9 @@ func TestTaskRestartWhileStopping(t *testing.T) {
 		for _, action := range []string{"run", "category", "active lane", "batch active lane", "status"} {
 			t.Run(stop+"/"+action, func(t *testing.T) {
 				h, e, configs, stores := setupTestHandlerWithStores(t)
+				h.SetOrganizationService(service.NewOrganizationService(stores.Organizations, "test"))
+				h.SetProjectAccessService(service.NewProjectAccessService(stores.ProjectAccess))
+				h.SetRunIdentityStore(stores.RunIdentities)
 				goals := service.NewTaskGoalService(stores.TaskGoals, stores.Tasks, nil)
 				h.SetTaskGoalService(goals)
 				h.taskSvc.SetTaskGoalService(goals)
@@ -46,7 +49,7 @@ func TestTaskRestartWhileStopping(t *testing.T) {
 				defer h.workerSvc.DeregisterCancelOwned(task.ID, registration)
 				if stop == "stop" {
 					stopResponse := httptest.NewRecorder()
-					e.ServeHTTP(stopResponse, httptest.NewRequest(http.MethodPost, "/tasks/"+task.ID+"/cancel?project_id=default", nil))
+					e.ServeHTTP(stopResponse, httptest.NewRequest(http.MethodPost, "/tasks/"+task.ID+"/cancel?project_id=default", nil).WithContext(ctx))
 					require.Less(t, stopResponse.Code, 400, stopResponse.Body.String())
 				} else {
 					require.NoError(t, h.taskSvc.UpdateCategory(ctx, task.ID, models.CategoryBacklog))
@@ -76,7 +79,7 @@ func TestTaskRestartWhileStopping(t *testing.T) {
 					req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 					req.Header.Set("HX-Request", "true")
 					rec := httptest.NewRecorder()
-					e.ServeHTTP(rec, req)
+					e.ServeHTTP(rec, req.WithContext(ctx))
 					return rec
 				}
 				for i := 0; i < 2; i++ {

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 )
 
@@ -30,7 +31,7 @@ func createAsyncToolCallFixture(t *testing.T, repo *OpenAIAsyncToolCallRepo, pro
 
 func TestExecutionCancellationCancelsOpenAIAsyncToolCalls(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	projectID := "async-cancel-project"
 	taskID := "async-cancel-task"
 	execCompleteID := "async-cancel-complete-exec"

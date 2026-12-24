@@ -455,11 +455,22 @@ func TestTaskWriteScope(t *testing.T) {
 	actor := models.WithPrincipal(org, models.Principal{UserID: models.BootstrapUserID, OrgID: "second"})
 	task := &models.Task{ProjectID: "p2", Title: "Original", Category: models.CategoryActive, Status: models.StatusPending, Priority: 2}
 	require.NoError(t, repo.Create(org, task))
+	executions := NewExecutionRepo(db)
+	run := &models.Execution{TaskID: task.ID, Status: models.ExecRunning}
+	require.NoError(t, executions.Create(actor, run))
 	require.NoError(t, repo.UpdateDetailProperty(actor, task.ID, "prompt", "saved"))
 	_, err = db.Exec(`DELETE FROM project_members WHERE project_id='p2'`)
 	require.NoError(t, err)
 	for name, ctx := range map[string]context.Context{"missing": t.Context(), "foreign": wrong, "revoked": actor} {
 		t.Run(name, func(t *testing.T) {
+			readiness, err := executions.SuccessCompletionReadiness(ctx, run.ID)
+			require.NoError(t, err)
+			require.Equal(t, persistence.CompleteSuccessAlreadyTerminal, readiness)
+			require.ErrorIs(t, executions.Complete(ctx, run.ID, models.ExecFailed, "foreign output", "foreign error", 42, 50), persistence.ErrProjectDenied)
+			_, err = repo.CompleteExecutionSuccess(ctx, run.ID, "foreign success", 1, 2)
+			require.ErrorIs(t, err, persistence.ErrProjectDenied)
+			_, err = executions.CancelActiveByTaskThroughHistoryOrderReturningIDs(ctx, task.ID, 1<<62)
+			require.ErrorIs(t, err, persistence.ErrProjectDenied)
 			changed := *task
 			changed.Title = name
 			require.ErrorIs(t, repo.Update(ctx, &changed), persistence.ErrProjectDenied)
@@ -473,6 +484,20 @@ func TestTaskWriteScope(t *testing.T) {
 			require.ErrorIs(t, repo.Create(ctx, &changed), persistence.ErrProjectDenied)
 		})
 	}
+	stored, err := executions.GetByID(org, run.ID)
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	require.Equal(t, models.ExecRunning, stored.Status)
+	require.Empty(t, stored.Output)
+	require.Empty(t, stored.ErrorMessage)
+	require.Zero(t, stored.TokensUsed)
+	var closed bool
+	require.NoError(t, db.QueryRow(`SELECT steering_closed FROM executions WHERE id=?`, run.ID).Scan(&closed))
+	require.False(t, closed)
+	ready, err := executions.SuccessCompletionReadiness(org, run.ID)
+	require.NoError(t, err)
+	require.Equal(t, persistence.CompleteSuccessCompleted, ready)
+	require.NoError(t, executions.Complete(org, run.ID, models.ExecCompleted, "result", "", 10, 20))
 	saved, err := repo.GetByID(org, task.ID)
 	require.NoError(t, err)
 	require.Equal(t, "Original", saved.Title)

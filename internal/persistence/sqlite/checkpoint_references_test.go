@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/transcript"
 	"github.com/stretchr/testify/require"
 )
@@ -112,7 +113,7 @@ func TestCheckpointReferenceReplacementReleasesBorrowers(t *testing.T) {
 
 func TestStreamingFlushRollbackAndByteCursor(t *testing.T) {
 	db, repo, owner := conversationTestRepo(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	require.NoError(t, repo.AppendOutput(ctx, owner.ExecutionID, "hello "))
 	_, err := db.Exec(`CREATE TRIGGER fail_stream_append BEFORE INSERT ON execution_stream_text BEGIN SELECT RAISE(ABORT,'flush failed'); END`)
 	require.NoError(t, err)

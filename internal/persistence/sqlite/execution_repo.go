@@ -616,7 +616,7 @@ func (r *ExecutionRepo) SetAgentConfigIfEmpty(ctx context.Context, id, agentConf
 	return nil
 }
 
-func reasoningAccessPredicate(ctx context.Context, edit bool) string {
+func executionAccessPredicate(ctx context.Context, edit bool) string {
 	return `EXISTS (SELECT 1 FROM tasks t WHERE t.id=executions.task_id AND ` +
 		scopedChatTaskPredicate(ctx, "t.project_id", "t.chat_owner_user_id", edit) + `)`
 }
@@ -629,7 +629,7 @@ func (r *ExecutionRepo) ReplaceReasoningReplay(ctx context.Context, id, reasonin
 	defer cleanup()
 
 	result, err := tx.ExecContext(ctx,
-		`UPDATE executions SET reasoning_content = ? WHERE id = ? AND `+reasoningAccessPredicate(ctx, true), reasoningContent, id)
+		`UPDATE executions SET reasoning_content = ? WHERE id = ? AND `+executionAccessPredicate(ctx, true), reasoningContent, id)
 	if err != nil {
 		return fmt.Errorf("updating execution reasoning content: %w", err)
 	}
@@ -655,7 +655,7 @@ func (r *ExecutionRepo) ReasoningContentByIDs(ctx context.Context, ids []string)
 	}
 
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT id, COALESCE(reasoning_content, '') FROM executions WHERE id IN (`+strings.Join(placeholders, ",")+`) AND `+reasoningAccessPredicate(ctx, false), args...)
+		`SELECT id, COALESCE(reasoning_content, '') FROM executions WHERE id IN (`+strings.Join(placeholders, ",")+`) AND `+executionAccessPredicate(ctx, false), args...)
 	if err != nil {
 		return nil, fmt.Errorf("loading execution reasoning content: %w", err)
 	}
@@ -695,17 +695,19 @@ func uniqueExecutionIDArgs(ids []string) ([]string, []interface{}) {
 	return placeholders, args
 }
 
+func requireExecutionEdit(ctx context.Context, tx sqlExecutor, id string) error {
+	var taskID string
+	if err := tx.QueryRowContext(ctx, `SELECT task_id FROM executions WHERE id=?`, id).Scan(&taskID); err != nil {
+		return err
+	}
+	return requireTaskEdit(ctx, tx, taskID, false)
+}
+
 func (r *ExecutionRepo) Complete(ctx context.Context, id string, status models.ExecutionStatus, output, errMsg string, tokensUsed int, durationMs int64) error {
 	// An empty result preserves the already-persisted structured display items.
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
-		if _, ok := models.PrincipalFromContext(ctx); ok {
-			var task string
-			if err := tx.QueryRowContext(ctx, `SELECT task_id FROM executions WHERE id=?`, id).Scan(&task); err != nil {
-				return err
-			}
-			if err := requireTaskEdit(ctx, tx, task, false); err != nil {
-				return err
-			}
+		if err := requireExecutionEdit(ctx, tx, id); err != nil {
+			return err
 		}
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE executions SET status = ?, error_message = ?,
@@ -791,7 +793,10 @@ func (r *ExecutionRepo) TaskExecutionHistoryCutoff(ctx context.Context, taskID s
 
 func (r *ExecutionRepo) CancelActiveByTaskThroughHistoryOrderReturningIDs(ctx context.Context, taskID string, cutoff int64) ([]string, error) {
 	var ids []string
-	err := withBoundSQLiteConn(ctx, r.db, func(conn *sql.Conn) error {
+	err := withImmediateTx(ctx, r.db, func(conn sqlExecutor) error {
+		if err := requireTaskEdit(ctx, conn, taskID, false); err != nil {
+			return err
+		}
 		rows, err := conn.QueryContext(ctx,
 			`UPDATE executions
 				 SET status = ?, error_message = 'cancelled', completed_at = datetime('now')
@@ -833,7 +838,7 @@ func (r *ExecutionRepo) SuccessCompletionReadiness(ctx context.Context, id strin
 		SELECT 1 FROM thread_inputs
 		WHERE run_execution_id = executions.id AND turn_id = executions.id
 		  AND input_mode = 'steering' AND input_status = 'pending'
-	) WHERE id = ? AND status = 'running' RETURNING steering_closed`, id).Scan(&closed)
+	) WHERE id = ? AND status = 'running' AND `+executionAccessPredicate(ctx, true)+` RETURNING steering_closed`, id).Scan(&closed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return persistence.CompleteSuccessAlreadyTerminal, nil
 	}
@@ -850,6 +855,12 @@ func (r *ExecutionRepo) completeSuccessIfNoPendingSteering(ctx context.Context, 
 	// Preserve streamed items when no complete provider output was supplied.
 	var changed int64
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireExecutionEdit(ctx, tx, id); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			return err
+		}
 		result, err := tx.ExecContext(ctx,
 			`UPDATE executions SET status = ?, error_message = '',
 			 tokens_used = ?, duration_ms = ?, completed_at = datetime('now')

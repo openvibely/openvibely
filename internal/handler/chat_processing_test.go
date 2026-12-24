@@ -7487,7 +7487,10 @@ func TestRetryLatestFailedTaskThreadFollowup_ReplaysFailedFollowupPrompt(t *test
 	for _, interrupted := range []bool{false, true} {
 		for _, start := range []string{"followup hook", "run task", "move to active"} {
 			t.Run(fmt.Sprintf("%s/interrupted=%t", start, interrupted), func(t *testing.T) {
-				h, _, llmConfigRepo := setupTestHandler(t)
+				h, _, llmConfigRepo, stores := setupTestHandlerWithStores(t)
+				h.SetOrganizationService(service.NewOrganizationService(stores.Organizations, "test"))
+				h.SetProjectAccessService(service.NewProjectAccessService(stores.ProjectAccess))
+				h.SetRunIdentityStore(stores.RunIdentities)
 				h.workerSvc = nil
 				ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
 

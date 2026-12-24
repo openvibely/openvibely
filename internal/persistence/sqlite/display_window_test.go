@@ -46,7 +46,7 @@ func TestDisplayExecutionPreservesCompleteResponse(t *testing.T) {
 func TestDisplayExecutionKeepsEarlierPlanContent(t *testing.T) {
 	db, repo, owner := conversationTestRepo(t)
 	output := "<proposed_plan>Earlier plan</proposed_plan>\n" + strings.Repeat("text\n[Using tool: shell | echo hi]\n[Tool shell done]\n"+strings.Repeat("result\n", 10000)+"[/Tool]\n", 20)
-	require.NoError(t, repo.Complete(t.Context(), owner.ExecutionID, models.ExecCompleted, output, "", 0, 0))
+	require.NoError(t, repo.Complete(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), owner.ExecutionID, models.ExecCompleted, output, "", 0, 0))
 	got, err := repo.GetDisplayExecution(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), owner.ExecutionID)
 	require.NoError(t, err)
 	require.Equal(t, output, got.Output)
@@ -128,7 +128,7 @@ func TestDisplayByteWindowOversizedBlockAndStreaming(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, output, running.Text)
 	require.Zero(t, running.Before)
-	require.NoError(t, repo.Complete(t.Context(), owner.ExecutionID, models.ExecCompleted, "", "", 0, 0))
+	require.NoError(t, repo.Complete(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), owner.ExecutionID, models.ExecCompleted, "", "", 0, 0))
 	done, err := repo.ReadProjectDisplayTail(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), "default", owner.ExecutionID, 0, 1024)
 	require.NoError(t, err)
 	require.Equal(t, output, done.Text)
@@ -222,7 +222,7 @@ func TestDisplayByteWindowKeepsParallelToolGroups(t *testing.T) {
 				group += "[Tool shell done]\nSECOND_RESULT\n[/Tool]\n"
 			}
 			output := prefix + group
-			require.NoError(t, repo.Complete(t.Context(), owner.ExecutionID, models.ExecCompleted, output, "", 0, 0))
+			require.NoError(t, repo.Complete(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), owner.ExecutionID, models.ExecCompleted, output, "", 0, 0))
 			// Even a budget smaller than a result must preserve both FIFO calls.
 			tail, err := repo.ReadProjectDisplayTail(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), "default", owner.ExecutionID, 0, 10)
 			require.NoError(t, err)

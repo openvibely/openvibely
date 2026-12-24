@@ -228,7 +228,7 @@ func BenchmarkExecutionReconnect(b *testing.B) {
 
 func TestExecutionReplayIndexedGroupBoundaries(t *testing.T) {
 	_, repo, owner := conversationTestRepo(t)
-	ctx, id := t.Context(), owner.ExecutionID
+	ctx, id := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), owner.ExecutionID
 	prefix := runningWindowFixture(120)
 	// Both calls share a group until the last outstanding result closes it.
 	group := "[Using tool: shell | a]\n[Using tool: read_file | b]\n[Tool read_file done]\n世🌍\n[/Tool]\n[Tool shell done]\ncafé\n[/Tool]\n"

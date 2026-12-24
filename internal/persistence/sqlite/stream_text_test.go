@@ -16,7 +16,7 @@ import (
 
 func TestRawStreamFinalizationIsAtomicAndIdempotent(t *testing.T) {
 	db, repo, owner := conversationTestRepo(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	for _, part := range []string{"hello ", "世界"} {
 		require.NoError(t, repo.AppendOutput(ctx, owner.ExecutionID, part))
 	}
@@ -74,7 +74,7 @@ func TestInitialReplayBatchRollbackAndRetry(t *testing.T) {
 
 func TestInterruptedStreamCompletesWithoutReturnedOutput(t *testing.T) {
 	db, repo, owner := conversationTestRepo(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	require.NoError(t, repo.AppendOutput(ctx, owner.ExecutionID, "durable partial response"))
 	require.NoError(t, repo.Complete(ctx, owner.ExecutionID, models.ExecCancelled, "", "cancelled", 0, 0))
 	got, err := repo.ReadOutputAfter(ctx, owner.ExecutionID, 0)
