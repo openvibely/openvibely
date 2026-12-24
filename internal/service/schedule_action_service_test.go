@@ -1121,6 +1121,8 @@ func TestScheduleActionModifyAfterOccurrenceMove(t *testing.T) {
 		edit            ModifyScheduleRequest
 		next, following time.Time
 	}{
+		{"six to two hours explicit", models.RepeatHours, 6, ModifyScheduleRequest{Time: "09:00", Interval: &two}, nine, eleven},
+		{"six hours explicit", models.RepeatHours, 6, ModifyScheduleRequest{Time: "09:00"}, nine, nine.Add(6 * time.Hour)},
 		{"same rule explicit", models.RepeatDaily, 1, ModifyScheduleRequest{Time: "09:00"}, nine, nine.AddDate(0, 0, 1)},
 		{"weekly explicit", models.RepeatDaily, 1, ModifyScheduleRequest{Repeat: "weekly", Time: "09:00"}, nine, nine.AddDate(0, 0, 7)},
 		{"weekly explicit with timezone", models.RepeatDaily, 1, ModifyScheduleRequest{Repeat: "weekly", Time: "09:00", Timezone: "America/Los_Angeles"}, nine.Add(8 * time.Hour), nine.AddDate(0, 0, 7).Add(8 * time.Hour)},

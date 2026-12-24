@@ -2087,6 +2087,15 @@ func TestAutomationScheduleStaleTimezone(t *testing.T) {
 }
 
 func TestScheduleExplicitStartAfterOccurrenceMove(t *testing.T) {
+	t.Run("daily to weekly", func(t *testing.T) {
+		testExplicitScheduleStart(t, models.RepeatDaily, models.RepeatWeekly, 1)
+	})
+	t.Run("same six hour interval", func(t *testing.T) {
+		testExplicitScheduleStart(t, models.RepeatHours, models.RepeatHours, 6)
+	})
+}
+
+func testExplicitScheduleStart(t *testing.T, initial, repeat models.RepeatType, interval int) {
 	ctx := context.Background()
 	nine := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)
 	eleven := nine.Add(2 * time.Hour)
@@ -2094,7 +2103,7 @@ func TestScheduleExplicitStartAfterOccurrenceMove(t *testing.T) {
 	candidate := customScheduledTaskCandidate("Scheduled review", "Review one request.")
 	config := candidate.Nodes[0].Config
 	config["run_at"], config["timezone"] = "2040-01-02T09:00", "UTC"
-	config["repeat_type"], config["repeat_interval"] = "daily", 1
+	config["repeat_type"], config["repeat_interval"] = string(initial), interval
 	request := AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate}
 	first, err := h.compiler.Save(ctx, request)
 	require.NoError(t, err)
@@ -2103,7 +2112,11 @@ func TestScheduleExplicitStartAfterOccurrenceMove(t *testing.T) {
 	require.NoError(t, repo.UpdateBatchForProject(ctx, projectID, []string{id}, func(s *models.Schedule) error {
 		return s.MoveOccurrences([]int64{nine.Unix(), nine.AddDate(0, 0, 7).Unix()}, func(slot time.Time) time.Time { return slot.Add(2 * time.Hour) }, time.Now())
 	}))
-	_, err = repo.ApplyCalendarAction(ctx, projectID, models.ScheduleCalendarAction{Action: "skip", Skips: []models.ScheduleSkip{{ScheduleID: id, StartAt: eleven.Unix(), EndAt: eleven.Unix() + 1}}}, time.Now())
+	skipEnd := eleven.Add(time.Second)
+	if initial.IsSubDaily() {
+		skipEnd = eleven.Add(time.Hour)
+	}
+	_, err = repo.ApplyCalendarAction(ctx, projectID, models.ScheduleCalendarAction{Action: "skip", Skips: []models.ScheduleSkip{{ScheduleID: id, StartAt: eleven.Unix(), EndAt: skipEnd.Unix()}}}, time.Now())
 	require.NoError(t, err)
 	opened, err := h.drafts.LoadCurrentCandidate(ctx, projectID, request.AutomationID)
 	require.NoError(t, err)
@@ -2113,17 +2126,23 @@ func TestScheduleExplicitStartAfterOccurrenceMove(t *testing.T) {
 	base.StartEdited = true
 	request.Candidate.ScheduleBaseline["schedule"] = base
 	config["run_at"] = "2040-01-02T09:00"
-	config["repeat_type"] = "weekly"
+	config["repeat_type"] = string(repeat)
 	_, err = h.compiler.Save(ctx, request)
 	require.NoError(t, err)
 	saved, err := repo.GetByID(ctx, id)
 	require.NoError(t, err)
-	require.Equal(t, models.RepeatWeekly, saved.RepeatType)
+	require.Equal(t, repeat, saved.RepeatType)
 	require.Equal(t, nine, saved.RunAt)
 	require.Equal(t, &nine, saved.NextRun)
 	require.NotContains(t, saved.OccurrenceMoves, nine.Unix())
 	following := eleven.AddDate(0, 0, 7)
-	require.Equal(t, &following, saved.ComputeNextRun(nine))
+	if repeat == models.RepeatHours {
+		next := nine.Add(6 * time.Hour)
+		require.Equal(t, &next, saved.ComputeNextRun(nine))
+		require.Equal(t, following.Unix(), saved.OccurrenceMoves[nine.AddDate(0, 0, 7).Unix()])
+	} else {
+		require.Equal(t, &following, saved.ComputeNextRun(nine))
+	}
 	state, err := repo.CalendarState(ctx, projectID)
 	require.NoError(t, err)
 	require.Equal(t, []models.ScheduleSkip{{ScheduleID: id, StartAt: nine.Unix(), EndAt: nine.Unix() + 1}}, state.Skips)
