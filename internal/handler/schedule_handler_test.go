@@ -2356,3 +2356,35 @@ func TestSchedulePickerFirstRunInDSTGap(t *testing.T) {
 	require.Empty(t, edited.LocalTime)
 	require.Equal(t, "2036-03-10T07:30:00Z", edited.ComputeNextRun(*edited.NextRun).UTC().Format(time.RFC3339))
 }
+
+func TestRescheduleTask_RejectStaleOneTimeDrop(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().Build()
+	noon := time.Date(2040, 1, 2, 12, 0, 0, 0, time.UTC)
+	create := func(at time.Time) string {
+		task := tc.CreateTask(project.ID).WithTitle(at.String()).Build()
+		return tc.CreateSchedule(task.ID).WithRepeatType(models.RepeatOnce).WithRunAt(at).Build().ID
+	}
+	id, other := create(noon), create(noon.Add(time.Hour))
+	form := url.Values{"calendar_timezone": {"UTC"}, "source_date": {noon.Format(time.DateOnly)}, "source_hour": {"12"}, "new_date": {noon.Format(time.DateOnly)}, "hour": {"14"}, "occurrences": {fmt.Sprintf(`{"%s":[%d]}`, id, noon.Unix())}}
+	drop := func(source string, status int) {
+		t.Helper()
+		rec := tc.HTMX().Patch("/schedules/" + source + "/reschedule?project_id=" + project.ID).WithForm(form).Execute()
+		require.Equal(t, status, rec.Code, rec.Body.String())
+	}
+	drop(id, http.StatusNoContent)
+	// Another tab still shows noon, and tries to drag that card to 3 PM.
+	form.Set("hour", "15")
+	drop(id, http.StatusConflict)
+	// Move a current card first to verify a stale companion rolls back the batch.
+	form.Set("source_hour", "13")
+	form.Set("schedule_ids", other+","+id)
+	form.Set("occurrences", fmt.Sprintf(`{"%s":[%d],"%s":[%d]}`, other, noon.Add(time.Hour).Unix(), id, noon.Unix()))
+	drop(other, http.StatusConflict)
+	for key, want := range map[string]time.Time{id: noon.Add(2 * time.Hour), other: noon.Add(time.Hour)} {
+		saved, err := tc.scheduleRepo.GetByID(context.Background(), key)
+		require.NoError(t, err)
+		require.Equal(t, want, saved.RunAt)
+		require.Equal(t, want, *saved.NextRun)
+	}
+}
