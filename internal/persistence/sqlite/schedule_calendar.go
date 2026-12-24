@@ -520,7 +520,7 @@ func updateScheduleSkips(ctx context.Context, exec sqlExecutor, updated models.S
 	// An explicit start can undo a drag even when the rule itself is unchanged.
 	// Match the original slot in the new zone, just like WithExplicitStart.
 	var returned map[int64][]int64
-	if repeat.IsCalendarRepeat() && len(old.OccurrenceMoves) > 0 {
+	if repeat != models.RepeatOnce && len(old.OccurrenceMoves) > 0 {
 		previous := old
 		if old.Timezone != zone {
 			previous = old.WithRecurringTimezone(zone, now)

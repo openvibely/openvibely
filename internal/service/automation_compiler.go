@@ -366,7 +366,7 @@ func (c *AutomationCompiler) Save(ctx context.Context, request AutomationSaveReq
 				node.Config["repeat_type"] = string(stored.RepeatType)
 				node.Config["repeat_interval"] = stored.RepeatInterval
 			}
-			if base.StartEdited && scheduleWrite.RepeatType.IsCalendarRepeat() && schedule.RunAt.After(c.now()) {
+			if base.StartEdited && scheduleWrite.RepeatType != models.RepeatOnce && schedule.RunAt.After(c.now()) {
 				schedule.RepeatType, schedule.RepeatInterval = scheduleWrite.RepeatType, scheduleWrite.RepeatInterval
 				updated := schedule.WithExplicitStart(*stored, c.now())
 				scheduleWrite.NextRun, scheduleWrite.OccurrenceMoves = updated.NextRun, updated.OccurrenceMoves
