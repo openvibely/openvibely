@@ -180,6 +180,22 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 			b.click(`#changes-explorer-host .explorer-back`)
 			b.waitFor("return to project board", `String(location.pathname==='/tasks' && new URLSearchParams(location.search).get('project_id')==='explorer-project' && !!document.querySelector('#open-explorer-task'))`, "true")
 		})
+		runComposerFocusCDP(t, chrome, server.URL+"/tasks?project_id="+project.ID, "swarm-diff-history", func(b *composerFocusCDP) {
+			b.click(`details.group summary`)
+			b.click(`details.group a[href*="tab=changes"]`)
+			b.waitFor("swarm diff", `String(!!document.querySelector('#changes-explorer-host [data-explorer-path]'))`, "true")
+			b.click(`#task-breadcrumb-title`)
+			const tab = `new URLSearchParams(location.search).get('tab')`
+			b.waitFor("worker thread", tab, "chat")
+			b.evaluate(`window.taskWorkspace.openChanges();'reopen'`)
+			b.waitFor("thread diff", tab, "changes")
+			b.navigateHistory(-1)
+			b.waitFor("previous thread", tab, "chat")
+			b.navigateHistory(-1)
+			b.waitFor("original swarm diff", tab, "changes")
+			b.click(`#changes-explorer-host .explorer-back`)
+			b.waitFor("return to board after browser Back", `String(location.pathname==='/tasks' && !!document.querySelector('#open-explorer-task'))`, "true")
+		})
 		runComposerFocusCDP(t, chrome, server.URL+"/tasks/explorer-task?tab=changes&from=swarm-diff&project_id="+project.ID, "swarm-diff-reload", func(b *composerFocusCDP) {
 			b.waitFor("swarm diff loaded", `String(!!document.querySelector('#changes-explorer-host [data-explorer-path]'))`, "true")
 			b.click(`#task-breadcrumb-title`)

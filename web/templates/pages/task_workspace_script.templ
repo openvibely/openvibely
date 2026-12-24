@@ -800,6 +800,7 @@ templ TaskWorkspaceScript() {
                     (!url.searchParams.has('project_id') || url.searchParams.get('project_id') === root.dataset.projectId);
             },
             show: function(url) {
+                root.updateTaskBreadcrumb?.(url.searchParams);
                 const tab = applyURL(url);
                 // Back and Forward apply the view without pushing another history entry.
                 window.openVibelyTaskTabs?.rememberSidebarView?.(root, tab);
