@@ -47,7 +47,7 @@ func defaultThreadTaskJSON(raw string) string {
 
 const threadInputSelectColumns = threadInputIdentityColumns + `COALESCE(run_execution_id, '')` + threadInputDetailColumns
 const threadInputIdentityColumns = `id, scope, project_id, COALESCE(task_id, ''), `
-const threadInputDetailColumns = `, COALESCE(agent_config_id, ''), input_mode, input_status, COALESCE(turn_id, ''), COALESCE(expected_turn_id, ''), content, COALESCE(attachment_session_id, ''), queue_position, COALESCE(chat_mode, ''), reasoning_effort, service_tier, COALESCE(source, ''), COALESCE(origin_agent, ''), COALESCE(retry_source_execution_id, ''), COALESCE(telegram_chat_id, 0), COALESCE(slack_team_id, ''), COALESCE(slack_channel_id, ''), COALESCE(slack_thread_ts, ''), COALESCE(slack_user_id, ''), COALESCE(email_from, ''), COALESCE(email_message_id, ''), COALESCE(email_references, ''), COALESCE(email_subject, ''), COALESCE(email_session_key, ''), COALESCE(discord_channel_id, ''), COALESCE(discord_thread_id, ''), COALESCE(discord_message_id, ''), COALESCE(discord_user_id, ''), COALESCE(x_account_id, ''), COALESCE(x_conversation_id, ''), COALESCE(x_reply_to_tweet_id, ''), COALESCE(x_user_id, ''), COALESCE(x_username, ''), created_at, updated_at, applied_at, author_user_id, author_name, goal_id, telegram_user_id`
+const threadInputDetailColumns = `, COALESCE(agent_config_id, ''), input_mode, input_status, COALESCE(turn_id, ''), COALESCE(expected_turn_id, ''), content, COALESCE(attachment_session_id, ''), queue_position, COALESCE(chat_mode, ''), reasoning_effort, service_tier, COALESCE(source, ''), COALESCE(origin_agent, ''), COALESCE(retry_source_execution_id, ''), COALESCE(telegram_chat_id, 0), COALESCE(slack_team_id, ''), COALESCE(slack_channel_id, ''), COALESCE(slack_thread_ts, ''), COALESCE(slack_user_id, ''), COALESCE(email_from, ''), COALESCE(email_message_id, ''), COALESCE(email_references, ''), COALESCE(email_subject, ''), COALESCE(email_session_key, ''), COALESCE(discord_channel_id, ''), COALESCE(discord_thread_id, ''), COALESCE(discord_message_id, ''), COALESCE(discord_user_id, ''), channel_connection_id, COALESCE(x_account_id, ''), COALESCE(x_conversation_id, ''), COALESCE(x_reply_to_tweet_id, ''), COALESCE(x_user_id, ''), COALESCE(x_username, ''), created_at, updated_at, applied_at, author_user_id, author_name, goal_id, telegram_user_id`
 
 func scanThreadInput(scanner interface {
 	Scan(dest ...interface{}) error
@@ -86,7 +86,7 @@ func scanThreadInput(scanner interface {
 		&input.DiscordThreadID,
 		&input.DiscordMessageID,
 		&input.DiscordUserID,
-		&input.XAccountID,
+		&input.ConnectionID, &input.XAccountID,
 		&input.XConversationID,
 		&input.XReplyToTweetID,
 		&input.XUserID,
@@ -278,9 +278,9 @@ func (r *ThreadInputRepo) CreateSteeringForActiveExecution(ctx context.Context, 
 					source, origin_agent, retry_source_execution_id, telegram_chat_id, slack_team_id, slack_channel_id, slack_thread_ts, slack_user_id,
 					email_from, email_message_id, email_references, email_subject, email_session_key,
 					discord_channel_id, discord_thread_id, discord_message_id, discord_user_id,
-					x_account_id, x_conversation_id, x_reply_to_tweet_id, x_user_id, x_username, goal_id
+					channel_connection_id, x_account_id, x_conversation_id, x_reply_to_tweet_id, x_user_id, x_username, goal_id
 				)
-				SELECT lower(hex(randomblob(16))), ?, ?, NULLIF(?, ''), ?, NULLIF(?, ''), ?, ?, ?, ?, ?, NULLIF(?, ''), ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+				SELECT lower(hex(randomblob(16))), ?, ?, NULLIF(?, ''), ?, NULLIF(?, ''), ?, ?, ?, ?, ?, NULLIF(?, ''), ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 				WHERE EXISTS (					SELECT 1 FROM executions e JOIN tasks t ON t.id = e.task_id
 					WHERE e.id = ? AND e.status = 'running'
 					  AND (
@@ -320,7 +320,7 @@ func (r *ThreadInputRepo) CreateSteeringForActiveExecution(ctx context.Context, 
 			input.DiscordThreadID,
 			input.DiscordMessageID,
 			input.DiscordUserID,
-			input.XAccountID,
+			input.ConnectionID, input.XAccountID,
 			input.XConversationID,
 			input.XReplyToTweetID,
 			input.XUserID,
@@ -430,6 +430,10 @@ func (r *ThreadInputRepo) notifySteeringWakeups(activeExecutionID string) {
 }
 
 func (r *ThreadInputRepo) createWithExecutor(ctx context.Context, exec sqlExecutor, input *models.ThreadInput) error {
+	origin, err := followupChannelOrigin(ctx, exec, input, input.ProjectID, input.TaskID)
+	if err != nil {
+		return err
+	}
 	if input.ProjectID == models.AllProjectsID && input.RunExecutionID != "" {
 		var allowed bool
 		if err := exec.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM executions e WHERE e.id=? AND "+workspaceExecutionPredicate(ctx)+")", input.RunExecutionID).Scan(&allowed); err != nil {
@@ -456,8 +460,8 @@ func (r *ThreadInputRepo) createWithExecutor(ctx context.Context, exec sqlExecut
 			source, origin_agent, retry_source_execution_id, telegram_chat_id, slack_team_id, slack_channel_id, slack_thread_ts, slack_user_id,
 			email_from, email_message_id, email_references, email_subject, email_session_key,
 			discord_channel_id, discord_thread_id, discord_message_id, discord_user_id,
-			x_account_id, x_conversation_id, x_reply_to_tweet_id, x_user_id, x_username, goal_id
-		) VALUES (COALESCE(NULLIF(?, ''), lower(hex(randomblob(16)))), ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, NULLIF(?, ''), ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			channel_connection_id, x_account_id, x_conversation_id, x_reply_to_tweet_id, x_user_id, x_username, goal_id
+		) VALUES (COALESCE(NULLIF(?, ''), lower(hex(randomblob(16)))), ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, NULLIF(?, ''), ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		RETURNING `+threadInputSelectColumns, input.ID, input.Scope,
 		input.ProjectID,
 		input.TaskID,
@@ -489,7 +493,7 @@ func (r *ThreadInputRepo) createWithExecutor(ctx context.Context, exec sqlExecut
 		input.DiscordThreadID,
 		input.DiscordMessageID,
 		input.DiscordUserID,
-		input.XAccountID,
+		input.ConnectionID, input.XAccountID,
 		input.XConversationID,
 		input.XReplyToTweetID,
 		input.XUserID,
@@ -503,6 +507,11 @@ func (r *ThreadInputRepo) createWithExecutor(ctx context.Context, exec sqlExecut
 	*input = created
 	if err := saveInputAuthor(ctx, exec, input); err != nil {
 		return err
+	}
+	if origin.ConnectionID != "" {
+		if err := rememberChannel(ctx, exec, "input", input.ID, origin); err != nil {
+			return err
+		}
 	}
 	if err := snapshotTelegramInput(ctx, exec, input); err != nil {
 		return err
@@ -1560,7 +1569,7 @@ func (r *ThreadInputRepo) ClaimQueuedForChatExecution(ctx context.Context, input
 			}
 		}
 		if promoted.Source == models.TaskOriginX {
-			if err := r.xTaskContextRepo.upsertWithExecutor(ctx, tx, &models.XTaskContext{TaskID: task.ID, ProjectID: promoted.ProjectID, AccountID: promoted.XAccountID, ConversationID: promoted.XConversationID, ReplyToTweetID: promoted.XReplyToTweetID, XUserID: promoted.XUserID, Username: promoted.XUsername}); err != nil {
+			if err := r.xTaskContextRepo.upsertWithExecutor(ctx, tx, &models.XTaskContext{TaskID: task.ID, ProjectID: promoted.ProjectID, ConnectionID: promoted.ConnectionID, AccountID: promoted.XAccountID, ConversationID: promoted.XConversationID, ReplyToTweetID: promoted.XReplyToTweetID, XUserID: promoted.XUserID, Username: promoted.XUsername}); err != nil {
 				return fmt.Errorf("creating queued X context: %w", err)
 			}
 		}
@@ -1578,6 +1587,9 @@ func (r *ThreadInputRepo) ClaimQueuedForChatExecution(ctx context.Context, input
 			return fmt.Errorf("creating queued chat execution: %w", err)
 		}
 		if err := snapshotPromotedInputIdentity(ctx, tx, promoted, exec.ID); err != nil {
+			return err
+		}
+		if err := copyChannelOrigin(ctx, tx, "execution", exec.ID, "task", task.ID); err != nil {
 			return err
 		}
 
@@ -1845,6 +1857,9 @@ func (r *ThreadInputRepo) ListAppliedSteeringByExecution(ctx context.Context, ex
 
 // Snapshot the queue's immutable identity in the same transaction as its execution.
 func snapshotPromotedInputIdentity(ctx context.Context, tx sqlExecutor, input models.ThreadInput, executionID string) error {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO channel_origins(kind,resource_id,project_id,connection_id,origin) SELECT 'execution',?,project_id,connection_id,origin FROM channel_origins WHERE kind='input' AND resource_id=? AND project_id=?`, executionID, input.ID, input.ProjectID); err != nil {
+		return err
+	}
 	if err := requireInputProvenance(ctx, tx, input.ID); err != nil {
 		return err
 	}
