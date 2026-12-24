@@ -70,11 +70,14 @@ func TestBrowserFunctional_ComposerPastedText(t *testing.T) {
  const large='hello <script> literal & text\n'.repeat(250);
  // Wait for HTMX to bind the form before exercising Send.
  await wait();
- assert(!paste('short text'),'short paste intercepted');
+ assert(paste('short text') && input.value==='short text' && !cards().length,'short paste did not insert plain text');
+ input.focus();input.setSelectionRange(1,4);
  // Polling morphs retain the form and its listeners. Preview ownership must survive too.
  await htmx.ajax('GET','/composer',{target:'#composer-fixture',swap:'morph:innerHTML'});
  await wait();
  assert(form===document.getElementById('paste-form'),'morph replaced the composer');
+ assert(input.value==='short text' && input.selectionStart===1 && input.selectionEnd===4,'polling lost the draft or selection');
+ input.value='';
  paste(large);
  assert(cards().length===1 && cards()[0].getBoundingClientRect().height>0,'paste after polling has no visible preview');
  await htmx.ajax('GET','/composer',{target:'#composer-fixture',swap:'morph:innerHTML'});
@@ -100,12 +103,12 @@ func TestBrowserFunctional_ComposerPastedText(t *testing.T) {
   assert(randomCalls===2 && ids.length===2 && ids[0]!==ids[1],'fallback IDs are not distinct');
   assert(ids.every(id=>/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id)),'fallback did not produce UUID v4');
   form.querySelectorAll('[aria-label="Remove pasted text"]').forEach(button=>button.click());
-  // Synthetic paste has no browser default insertion; assert that we leave it allowed.
+  // Card preparation failure must fall back to a plain-text insertion.
   for (const unavailable of [undefined,function(){throw Error('random generation failed')}]) {
    crypto.getRandomValues=unavailable;
    input.value='keep SELECTED text';input.setSelectionRange(5,13);
-   assert(!paste(large),'failed card preparation suppressed normal paste');
-   assert(input.value==='keep SELECTED text' && input.selectionStart===5 && input.selectionEnd===13,'failed card preparation deleted the selection');
+   assert(paste(large),'failed card preparation allowed rich HTML');
+   assert(input.value==='keep '+large+' text' && input.selectionStart===5+large.length && input.selectionEnd===input.selectionStart,'fallback paste misplaced text or caret');
    assert(cards().length===0,'failed preparation added a card');
   }
  } finally {crypto.randomUUID=nativeUUID;crypto.getRandomValues=nativeRandomValues;}

@@ -343,12 +343,12 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 								<label class="label">
 									<span class="label-text">Prompt</span>
 								</label>
-								<textarea
+								<ov-editor
 									name="prompt"
 									data-mention-project={ task.ProjectID }
 									class="textarea textarea-bordered font-mono"
-									rows="8"
-								>{ task.Prompt }</textarea>
+									aria-label="Prompt"
+								>{ task.Prompt }</ov-editor>
 							</div>
 							<div class="form-control mb-4">
 								<label class="label">

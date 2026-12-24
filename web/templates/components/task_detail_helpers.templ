@@ -297,7 +297,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
   // Without moveBefore, HTMX temporarily detaches the preserved composer.
   // Restore only the editor that lost focus during this synchronous swap.
   var editor = document.activeElement;
-  var editing = options.eventInfo && target.contains(editor) && editor.matches('textarea[name="message"], .ov-mention-editor');
+  var editing = options.eventInfo && target.contains(editor) && editor.matches('ov-editor[name=message]');
   var selection = editing && editor.isContentEditable && window.getSelection();
   var endpoints = selection && [selection.anchorNode, selection.anchorOffset, selection.focusNode, selection.focusOffset];
   htmx.swap(target, detail.serverResponse, {swapStyle:style}, options);
@@ -1148,7 +1148,7 @@ templ TaskThreadDraftScript() {
  <script>
  function _syncTaskThreadDraftFromTextarea(event) {
   if (!event) {
-   document.querySelectorAll(':is(#task-thread-view,[data-task-thread-view]) :is(#task-message-input,textarea[id^="task-message-input--"])').forEach(function(input) {
+   document.querySelectorAll(':is(#task-thread-view,[data-task-thread-view]) :is(#task-message-input,[id^="task-message-input--"])').forEach(function(input) {
     _syncTaskThreadDraftFromTextarea({target: input});
    });
    return;
@@ -1165,7 +1165,7 @@ templ TaskThreadDraftScript() {
   drafts[key] = textarea.value;
   textarea._taskDraftValue = textarea.value;
   if (!textarea.isConnected) {
-   document.querySelectorAll(':is(#task-thread-view,[data-task-thread-view]) :is(#task-message-input,textarea[id^="task-message-input--"])').forEach(function(current) {
+   document.querySelectorAll(':is(#task-thread-view,[data-task-thread-view]) :is(#task-message-input,[id^="task-message-input--"])').forEach(function(current) {
     if (current.closest(':is(#task-thread-view,[data-task-thread-view])').dataset.taskId !== taskID || current.value !== previous) return;
     current.value = textarea.value;
     current.dispatchEvent(new Event('input', {bubbles: true}));
@@ -1174,7 +1174,7 @@ templ TaskThreadDraftScript() {
  }
  function _restoreTaskThreadDraftToTextarea(swapTarget) {
   var drafts = window._taskThreadDrafts = window._taskThreadDrafts || {};
-  document.querySelectorAll(':is(#task-thread-view,[data-task-thread-view]) :is(#task-message-input,textarea[id^="task-message-input--"])').forEach(function(textarea) {
+  document.querySelectorAll(':is(#task-thread-view,[data-task-thread-view]) :is(#task-message-input,[id^="task-message-input--"])').forEach(function(textarea) {
    var view = textarea.closest(':is(#task-thread-view,[data-task-thread-view])');
    var taskID = view.dataset.taskId;
    if (!taskID) return;
