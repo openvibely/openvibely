@@ -1417,11 +1417,22 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                             </div>
                         </li>
                         <li role="none" id="account-menu-membership" hidden>
-                            <div class="ov-menu-row" data-picker-active>
-                                <span id="account-menu-mark" aria-hidden="true"></span>
-                                <span id="account-menu-organization" class="truncate"></span>
-                                <span id="account-menu-role"></span>
-                            </div>
+                            <input id="account-org-search" type="search" placeholder="Search organizations" aria-label="Search organizations" autocomplete="off" hidden/>
+                            <template id="account-org-template">
+                                <div class="ov-menu-row">
+                                    <span class="account-menu-mark" aria-hidden="true"></span>
+                                    <span class="account-menu-organization truncate"></span>
+                                    <span class="account-menu-role"></span>
+                                </div>
+                            </template>
+                            <div id="account-org-list"></div>
+                            <div id="account-org-empty" role="status" hidden>No matching organizations</div>
+                        </li>
+                        <li role="none">
+                            <button id="account-org-create" type="button" class="w-full" role="menuitem" disabled>
+                                <svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>
+                                Create organization
+                            </button>
                         </li>
                         <li role="none">
                             <a role="menuitem" href={ templ.SafeURL("/settings/account?project_id="+url.QueryEscape(currentProjectID)) } hx-get={ "/settings/account?project_id="+url.QueryEscape(currentProjectID) } hx-target="#main-content" hx-push-url="true">
@@ -1505,9 +1516,13 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
             #sidebar-user-menu .account-menu-profile {display:flex;align-items:center;gap:10px;padding:12px 16px;margin:-6px -6px 6px;border-bottom:1px solid oklch(var(--b3))}
             #account-menu-avatar {flex:none;width:29px;height:29px;font-size:11px}
             #account-menu-membership {margin:0 -6px 6px;padding:0 6px 6px;border-bottom:1px solid oklch(var(--b3))}
+            #account-org-search {display:block;box-sizing:border-box;width:calc(100% + 12px);margin:-6px -6px 6px;padding:12px;border:0;border-bottom:1px solid var(--ov-border-subtle);background:transparent;color:inherit;font:inherit}
+            #account-org-search:focus {outline:none;border-color:oklch(var(--p))}
+            #account-org-empty {padding:10px;opacity:.65}
+            #account-org-list {max-height:30dvh;overflow-y:auto}
             #account-menu-membership .ov-menu-row {gap:8px;padding:7px 10px}
-            #account-menu-mark {display:grid;place-items:center;flex:none;width:26px;height:26px;background:oklch(var(--p));color:oklch(var(--pc));font-size:11px;font-weight:650;border-radius:8px}
-            #account-menu-role {margin-left:auto;border-radius:12px;padding:0 8px;font-size:12px;background:oklch(var(--b2))}
+            .account-menu-mark {display:grid;place-items:center;flex:none;width:26px;height:26px;background:oklch(var(--p));color:oklch(var(--pc));font-size:11px;font-weight:650;border-radius:8px}
+            .account-menu-role {margin-left:auto;border-radius:12px;padding:0 8px;font-size:12px;background:oklch(var(--b2))}
             .account-menu-logout {margin:6px -6px 0;padding:6px 6px 0;border-top:1px solid oklch(var(--b3))}
             .account-menu-logout:has([hidden]) {display:none}
             #sidebar-logout-label::before {content:'';width:16px;height:16px;background:currentColor;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='black' stroke-width='2' stroke-linejoin='round' stroke-linecap='round' fill='none'%3E%3Cpath d='M10 3H4v18h6M10 12h11m-5-5 5 5-5 5'/%3E%3C/svg%3E") center/contain no-repeat}
@@ -1551,6 +1566,48 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 			<script>
 				(function() {
 					let revision = 0;
+                    const search = document.getElementById('account-org-search');
+                    const list = document.getElementById('account-org-list');
+                    function filterOrganizations() {
+                        const query = search.value.trim().toLowerCase();
+                        for (const row of list.children) {
+                            row.hidden = !row.dataset.name.includes(query);
+                        }
+                        document.getElementById('account-org-empty').hidden = !!list.querySelector(':not([hidden]).ov-menu-row');
+                    }
+                    if (search) {
+                        search.addEventListener('input', filterOrganizations);
+                        search.closest('[popover]').addEventListener('beforetoggle', event => {
+                            if (event.newState !== 'open' || search.hidden) return;
+                            search.value = '';
+                            filterOrganizations();
+                            list.scrollTop = 0;
+                        });
+                    }
+                    function renderOrganizations(data) {
+                        const menu = data.org_menu || {};
+                        const memberships = menu.memberships || (data.org_name ? [{id:data.org_id, name:data.org_name, role:data.role}] : []);
+                        document.getElementById('account-menu-membership').hidden = !memberships.length;
+                        search.hidden = memberships.length < 2;
+                        search.value = '';
+                        const template = document.getElementById('account-org-template');
+                        list.replaceChildren();
+                        for (const membership of memberships) {
+                            const row = template.content.firstElementChild.cloneNode(true);
+                            row.toggleAttribute('data-picker-active', membership.id === data.org_id);
+                            row.dataset.name = membership.name.toLowerCase();
+                            row.querySelector('.account-menu-mark').textContent = window.accountInitials(membership.name);
+                            const name = row.querySelector('.account-menu-organization');
+                            name.title = name.textContent = membership.name;
+                            row.querySelector('.account-menu-role').textContent = membership.role || '';
+                            list.append(row);
+                        }
+                        filterOrganizations();
+                        const create = document.getElementById('account-org-create');
+                        const path = menu.create_path || '';
+                        create.disabled = !/^\/[a-zA-Z0-9_-][a-zA-Z0-9_/-]*$/.test(path);
+                        create.onclick = create.disabled ? null : () => window.location.assign(path);
+                    }
                     window.refreshAccount = function() {
                         const request = ++revision;
                         return fetch('/auth/me', { credentials: 'same-origin' })
@@ -1587,11 +1644,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                                 window.paintAccountAvatar(document.getElementById('account-menu-avatar'),display,data.photo,data.username);
                                 document.getElementById('account-menu-name').textContent = display;
                                 document.getElementById('account-menu-username').textContent = display === data.username ? '' : data.username;
-                                document.getElementById('account-menu-membership').hidden = badge.hidden;
-                                document.getElementById('account-menu-mark').textContent = badge.textContent;
-                                const organization = document.getElementById('account-menu-organization');
-                                organization.title = organization.textContent = data.org_name || '';
-                                document.getElementById('account-menu-role').textContent = data.role || '';
+                                renderOrganizations(data);
                                 const button = document.getElementById('sidebar-user-menu-trigger');
                                 button.title = [label,org].filter(Boolean).join(' · ');
                                 button.setAttribute('aria-label','Open user menu, ' + button.title);

@@ -55,6 +55,7 @@ func TestAccountProfile(t *testing.T) {
 	require.Equal(t, "nico-mercer", data["username"])
 	require.Equal(t, "member", data["role"])
 	require.Equal(t, "My Organization", data["org_name"])
+	require.Equal(t, map[string]any{"create_path": "", "memberships": []any{map[string]any{"id": data["org_id"], "name": "My Organization", "role": "member"}}}, data["org_menu"])
 	require.NotEmpty(t, data["photo"])
 	form.Del("photo")
 	form.Set("display_name", "")
