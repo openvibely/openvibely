@@ -141,6 +141,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 						if (automationsBtn) automationsBtn.hidden = true;
 						if (automationsSeparator) automationsSeparator.hidden = true;
 						if (!btn) return;
+						btn.toggleAttribute('data-swarm-diff-return', from === 'swarm-diff' && params.get('tab') === 'changes');
 						var url = btn.dataset.tasksUrl;
 						var text = 'Tasks';
 						if (from === 'schedule') {
