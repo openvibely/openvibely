@@ -179,3 +179,62 @@ func TestTaskNotificationsFailureDedupAndPersonalDelete(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ownerList[0].IsRead)
 }
+
+func TestQueuedMessageEditMentions(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := t.Context()
+	_, err := db.Exec(`INSERT INTO users(id,username) VALUES('alice','alice'),('bob','bob'),('revoked','revoked'); INSERT INTO org_memberships VALUES('default','alice','member'),('default','bob','member'),('default','revoked','member'); INSERT INTO project_members VALUES('default','alice','editor'),('default','bob','editor'),('default','revoked','editor')`)
+	require.NoError(t, err)
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, Username: "admin"})
+	alice := models.WithPrincipal(ctx, models.Principal{UserID: "alice"})
+	bob := models.WithPrincipal(ctx, models.Principal{UserID: "bob"})
+	task := createThreadInputTask(t, owner, db, "default")
+	inputs := NewThreadInputRepo(db)
+	alerts := NewAlertRepo(db)
+	input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, Content: "Please review"}
+	require.NoError(t, inputs.CreateQueued(owner, input))
+	list := func(user context.Context, want int) []models.Alert {
+		t.Helper()
+		a, e := alerts.ListByProject(user, "default", 50)
+		require.NoError(t, e)
+		require.Len(t, a, want)
+		return a
+	}
+	list(alice, 0)
+	_, err = inputs.EditPending(owner, input.ID, "Please review @alice")
+	require.NoError(t, err)
+	a := list(alice, 1)
+	require.NoError(t, alerts.MarkRead(alice, "default", a[0].ID))
+	_, err = inputs.EditPending(owner, input.ID, "Please review @alice again")
+	require.NoError(t, err)
+	require.True(t, list(alice, 1)[0].IsRead, "unchanged mentions must not reset read state")
+	require.NoError(t, alerts.Delete(alice, "default", a[0].ID))
+	_, err = inputs.EditPending(owner, input.ID, "No mentions")
+	require.NoError(t, err)
+	_, err = inputs.EditPending(owner, input.ID, "@alice")
+	require.NoError(t, err)
+	list(alice, 0)
+	// Wrong edit token rejects both the content change and notification.
+	_, err = inputs.SetEditHold(owner, input.ID, true, "editor-token")
+	require.NoError(t, err)
+	_, err = inputs.EditPending(owner, input.ID, "@bob", "wrong-token")
+	require.ErrorIs(t, err, persistence.ErrInputNotPending)
+	list(bob, 0)
+	// A delivery write failure rolls back the accepted edit and retains the hold.
+	_, err = db.Exec(`CREATE TRIGGER fail_edit_notification BEFORE INSERT ON alert_recipients BEGIN SELECT RAISE(ABORT,'receipt failed'); END`)
+	require.NoError(t, err)
+	_, err = inputs.EditPending(owner, input.ID, "@bob", "editor-token")
+	require.ErrorContains(t, err, "receipt failed")
+	list(bob, 0)
+	saved, err := inputs.GetByID(owner, input.ID)
+	require.NoError(t, err)
+	require.Equal(t, "@alice", saved.Content)
+	_, err = db.Exec(`DROP TRIGGER fail_edit_notification; DELETE FROM project_members WHERE user_id='revoked'`)
+	require.NoError(t, err)
+	_, err = inputs.EditPending(owner, input.ID, "@bob @revoked", "editor-token")
+	require.NoError(t, err)
+	list(bob, 1)
+	var revoked int
+	require.NoError(t, db.QueryRow(`SELECT count(*) FROM alert_recipients WHERE user_id='revoked'`).Scan(&revoked))
+	require.Zero(t, revoked)
+}

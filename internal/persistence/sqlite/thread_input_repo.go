@@ -1587,7 +1587,14 @@ func (r *ThreadInputRepo) EditPending(ctx context.Context, id, content string, t
 	if len(tokens) > 0 {
 		token = tokens[0]
 	}
-	updated, err := scanThreadInput(queryRowBoundSQLite(ctx, r.db, `
+	var updated models.ThreadInput
+	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		var previous string
+		if err := tx.QueryRowContext(ctx, `SELECT content FROM thread_inputs WHERE id=?`, id).Scan(&previous); err != nil {
+			return err
+		}
+		var err error
+		updated, err = scanThreadInput(tx.QueryRowContext(ctx, `
 		UPDATE thread_inputs
 		SET content = ?, edit_hold = 0, edit_hold_until = NULL, edit_hold_token = '', updated_at = datetime('now')
 		WHERE id = ? AND input_status = 'pending' AND ((? = '' AND edit_hold_token = '') OR (edit_hold = 1 AND edit_hold_token = ? AND edit_hold_until > datetime('now')))
@@ -1600,6 +1607,24 @@ func (r *ThreadInputRepo) EditPending(ctx context.Context, id, content string, t
 			    AND EXISTS (SELECT 1 FROM executions WHERE id = thread_inputs.run_execution_id AND status = 'running')
 			  )
 		RETURNING `+threadInputSelectColumns, content, id, token, token))
+		if err != nil {
+			return err
+		}
+		if updated.Source == models.TaskOriginSystemAgent {
+			return nil
+		}
+		previousMentions := make(map[string]bool)
+		for _, name := range taskMentionNames(previous) {
+			previousMentions[name] = true
+		}
+		var added []string
+		for _, name := range taskMentionNames(content) {
+			if !previousMentions[name] {
+				added = append(added, "@"+name)
+			}
+		}
+		return notifyTaskMentions(ctx, tx, updated.TaskID, "input:"+updated.ID, strings.Join(added, " "))
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, persistence.ErrInputNotPending
 	}
