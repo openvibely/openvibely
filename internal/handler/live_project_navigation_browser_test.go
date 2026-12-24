@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/auth"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service"
@@ -563,6 +564,62 @@ func liveChatWithPendingEdits(t *testing.T) (string, *TestContext, *models.Execu
 	steering := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: "default", RunExecutionID: active.ID, AgentConfigID: active.AgentConfigID, InputMode: models.ThreadInputModeSteering, InputStatus: models.ThreadInputPending, TurnID: active.ID, ExpectedTurnID: active.ID, Content: "pending steering"}
 	require.NoError(t, tc.handler.threadInputRepo.CreateSteeringForActiveExecution(t.Context(), steering, active.ID))
 	return chrome, tc, first, queued, steering
+}
+
+func TestLiveWebSocketBrowserChatMessageAuthor(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		t.Run(fmt.Sprintf("auth=%t", enabled), func(t *testing.T) {
+			chrome, tc, first, _, _ := liveChatWithPendingEdits(t)
+			if enabled {
+				cfg := auth.Config{Enabled: true, Username: "viewer", Password: "password", SessionSecret: "chat-author-test"}.Normalized()
+				tc.handler.SetAuthConfig(cfg)
+				token, err := cfg.SignToken(time.Now())
+				require.NoError(t, err)
+				tc.echo.Pre(func(next echo.HandlerFunc) echo.HandlerFunc {
+					return func(c echo.Context) error {
+						c.Request().AddCookie(&http.Cookie{Name: cfg.CookieName, Value: token})
+						return next(c)
+					}
+				})
+			}
+			tc.echo.POST("/teammate-message", func(c echo.Context) error {
+				ctx := c.Request().Context()
+				task := &models.Task{ProjectID: "default", Title: "Teammate", Prompt: "Teammate message", Category: models.CategoryChat, Status: models.StatusRunning}
+				if err := tc.taskRepo.Create(ctx, task); err != nil {
+					return err
+				}
+				x := &models.Execution{TaskID: task.ID, AgentConfigID: first.AgentConfigID, Status: models.ExecRunning, PromptSent: task.Prompt, AuthorUserID: models.BootstrapUserID, AuthorName: "alice"}
+				if err := tc.execRepo.Create(ctx, x); err != nil {
+					return err
+				}
+				tc.handler.publishChatEvent(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: task.ProjectID, TaskID: task.ID, ExecID: x.ID, Source: "web", Message: x.PromptSent, AuthorName: x.AuthorName})
+				return c.NoContent(http.StatusNoContent)
+			})
+			runner := fmt.Sprintf(`<script>window.addEventListener('load',async()=>{
+ const wait=async fn=>{for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,25))}throw Error('timeout '+fn)};
+ let result='pass';
+ try {
+  await wait(()=>window._sidebarSSE?.taskQueue && window._chatLiveEventHandlers);
+  let received=false, bubble;
+  window.addEventListener('sse-chat-live-event',({detail})=>{
+   if(detail.type!=='chat_new_message' || detail.message!=='Teammate message') return;
+   // Inspect the live insert before a history refresh can replace it.
+   bubble=document.getElementById('chat-execution-'+detail.exec_id)?.querySelector('.chat-bubble-user-msg');
+   received=true;
+  });
+  await fetch('/teammate-message',{method:'POST'});
+  await wait(()=>received);
+  if(bubble?.querySelector('.chat-bubble-inner')?.textContent!=='Teammate message') throw Error('missing live message');
+  const label=bubble.querySelector('.chat-message-author');
+  if(%t){
+   if(label?.textContent!=='alice' || !label.offsetHeight || getComputedStyle(label).opacity!=='0.75') throw Error('incorrect author or styling: '+bubble.outerHTML);
+  }else if(label || bubble.textContent!=='Teammate message') throw Error('unexpected user label: '+bubble.outerHTML);
+ }catch(e){result=String(e)}
+ await fetch('/browser-result',{method:'POST',body:result});
+ });</script>`, enabled)
+			runLiveProjectBrowser(t, chrome, tc.echo, "/chat", "default", runner)
+		})
+	}
 }
 
 func TestLiveWebSocketBrowserChatSteering(t *testing.T) {
