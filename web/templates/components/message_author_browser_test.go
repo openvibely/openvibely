@@ -25,7 +25,9 @@ func TestBrowserFunctional_MessageAuthorVisibility(t *testing.T) {
 	for _, block := range regexp.MustCompile(`(?s)<style>.*?</style>`).FindAllString(base.String(), -1) {
 		page.WriteString(block)
 	}
-	page.WriteString(`<body>`)
+	utilities, err := os.ReadFile("../../static/dist/app-utilities.css")
+	require.NoError(t, err)
+	page.WriteString(`<style>` + string(utilities) + `</style><body>`)
 	require.NoError(t, ChatBubble("User", "first", "alice").Render(ctx, &page))
 	require.NoError(t, ChatBubbleWithAttachments("User", "second", []models.ChatAttachment{{FileName: "note.txt"}}, "default", "bob@example.com").Render(ctx, &page))
 	require.NoError(t, ChatBubble("User", "legacy").Render(ctx, &page))
@@ -33,6 +35,7 @@ func TestBrowserFunctional_MessageAuthorVisibility(t *testing.T) {
 	require.NoError(t, ChatBubble("User", "local", "hidden").Render(templateui.WithMessageAuthors(ctx, false), &page))
 	page.WriteString(`<script>
  const headers = [...document.querySelectorAll('.chat-bubble-user-msg, .chat-bubble-assistant-msg')].map(b=>b.firstElementChild);
+ document.body.dataset.opacity = headers.slice(0,2).map(h=>getComputedStyle(h).opacity).join(',');
  for (const width of ['focused','full']) {
    document.documentElement.dataset.threadWidth = width;
    const visible = headers.filter(h=>h.offsetHeight && h.offsetWidth).map(h=>h.firstChild.textContent.trim());
@@ -45,6 +48,7 @@ func TestBrowserFunctional_MessageAuthorVisibility(t *testing.T) {
 	require.NoError(t, err)
 	_, body, _ := strings.Cut(string(output), "<body")
 	attrs, _, _ := strings.Cut(body, ">")
+	require.Contains(t, attrs, `data-opacity="0.75,0.75"`)
 	require.Contains(t, attrs, `data-focused="alice,bob@example.com"`)
 	require.Contains(t, attrs, `data-full="alice,bob@example.com,User,Assistant,User"`)
 }
