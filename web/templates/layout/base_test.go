@@ -400,7 +400,7 @@ func TestBaseDropdownToggleRepositionsMenusInsideVisibleScrollBoundary(t *testin
 	}
 	html := buf.String()
 	start := strings.Index(html, "function closestDropdownScrollBoundary")
-	end := strings.Index(html, "function menuDropdownForTarget")
+	end := strings.Index(html, "function kanbanDropdownForTarget")
 	positionStart := strings.Index(html, "function positionDropdownForViewport")
 	positionEnd := strings.Index(html, "function finishKanbanMenuPosition")
 	if start < 0 || end < start || positionStart < 0 || positionEnd < positionStart {
@@ -441,6 +441,7 @@ func TestBaseDropdownToggleRepositionsMenusInsideVisibleScrollBoundary(t *testin
 	  };
 	  const content = {
 	    scrollHeight: menuHeight,
+	    querySelector: function() { return null; },
 	    getBoundingClientRect: function() { return { height: menuHeight }; }
 	  };
 	  const dropdown = {
