@@ -693,7 +693,9 @@ func TestChannelFollowupKeepsCallerOrigin(t *testing.T) {
 		ChannelTaskRunner:    func(_ context.Context, req ChannelTaskRunRequest) { run = req },
 	}
 	request := SendToTaskRequest{TaskID: task.ID, Message: "continue"}
-	require.Contains(t, runChannelSendToTaskAction(ctx, opts, request), "Sent message")
+	result, err := runChannelSendToTaskAction(ctx, opts, request)
+	require.NoError(t, err)
+	require.Contains(t, result, "Sent message")
 	got, err := store.Origin(ctx, "execution", run.ExecID)
 	require.NoError(t, err)
 	require.Equal(t, caller, got)
@@ -724,11 +726,30 @@ func TestChannelFollowupKeepsCallerOrigin(t *testing.T) {
 	require.Equal(t, caller, got)
 
 	// If admission finds a busy task the same caller must follow the queued input.
-	require.Contains(t, runChannelSendToTaskAction(ctx, opts, request), "Queued message")
+	result, err = runChannelSendToTaskAction(ctx, opts, request)
+	require.NoError(t, err)
+	require.Contains(t, result, "Queued message")
 	pending, err := env.ThreadInputs.ListPendingForTask(ctx, task.ID)
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
 	got, err = store.Origin(ctx, "input", pending[0].ID)
+	require.NoError(t, err)
+	require.Equal(t, caller, got)
+	request.Mode = DeliverySteer
+	// A queued execution has no active turn yet. A failed steer must not add a follow-up.
+	_, err = runChannelSendToTaskAction(ctx, opts, request)
+	require.ErrorContains(t, err, "no active turn")
+	pending, err = env.ThreadInputs.ListPendingForTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	require.NoError(t, env.Executions.MarkRunning(ctx, retry.ID))
+	result, err = runChannelSendToTaskAction(ctx, opts, request)
+	require.NoError(t, err)
+	steers, err := env.ThreadInputs.PreparePendingSteering(ctx, retry.ID, retry.ID)
+	require.NoError(t, err)
+	require.Len(t, steers, 1)
+	require.Contains(t, result, steers[0].ID)
+	got, err = store.Origin(ctx, "input", steers[0].ID)
 	require.NoError(t, err)
 	require.Equal(t, caller, got)
 }
