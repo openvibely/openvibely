@@ -193,7 +193,8 @@
         // A click in the empty part of a badge-only line can land on the
         // preceding line in WebKit. Keep native selection for drags and modifiers.
         editor.addEventListener('click', event => {
-            if (event.target !== editor || event.detail !== 1 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey || !getSelection().isCollapsed) return;
+            const selection = getSelection();
+            if (event.target !== editor || event.detail !== 1 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey || !selection.isCollapsed) return;
             const {clientX: x, clientY: y} = event;
             function placeAfter(button) {
                 const tail = button.nextSibling;
@@ -202,7 +203,9 @@
                 if (spaces === undefined || (spaces === tail.data && tail.nextSibling?.matches?.(badge))) return false;
                 const rect = button.getBoundingClientRect();
                 if (x < rect.right || y < rect.top || y >= rect.bottom) return false;
-                getSelection().collapse(tail, spaces.length);
+                // Preserve the browser's caret when it already landed in the trailing spaces.
+                if (selection.focusNode === tail && selection.focusOffset <= spaces.length) return true;
+                selection.collapse(tail, spaces.length);
                 return true;
             }
             // Engines can report either a text offset or a boundary between children.
