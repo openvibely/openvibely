@@ -335,11 +335,34 @@ func (s *ChannelStore) Claim(ctx context.Context, id string) (channel.Action, st
 	return a, claim, err
 }
 
-// RenewDelivery also fences dispatch. Only the live owner can extend a claim,
-// even if recovery has not yet quarantined an expired row.
+// Heartbeats only maintain ownership. A send may already be in flight.
 func (s *ChannelStore) RenewDelivery(ctx context.Context, id, claim string) error {
 	return channelChange(execBoundSQLite(ctx, s.db, `UPDATE channel_deliveries SET expires=unixepoch()+?
 		WHERE id=? AND state='sending' AND claim=? AND expires>unixepoch()`, deliveryLeaseSeconds, id, claim))
+}
+
+// RenewDeliveryForDispatch takes the SQLite writer before checking permissions.
+// No assignment or membership change can commit between these reads and renewal.
+func (s *ChannelStore) RenewDeliveryForDispatch(ctx context.Context, id, claim string, o channel.Origin) error {
+	return withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
+		live, err := resolveChannel(ctx, q, o.Project, o.Provider, o.ConnectionID)
+		if err != nil && err != channel.ErrUnavailable {
+			return err
+		}
+		if err != nil || o.Assignment == 0 || !live.Matches(o) {
+			return persistence.ErrProjectDenied
+		}
+		role, err := projectRole(ctx, q, o.Principal, o.Project)
+		if err != nil {
+			return err
+		}
+		if role != "owner" && role != "maintainer" && role != "editor" {
+			return persistence.ErrProjectDenied
+		}
+		return channelChange(q.ExecContext(ctx, `UPDATE channel_deliveries SET expires=unixepoch()+?
+			WHERE id=? AND project_id=? AND connection_id=? AND state='sending' AND claim=? AND expires>unixepoch()`,
+			deliveryLeaseSeconds, id, o.Project, o.ConnectionID, claim))
+	})
 }
 
 func (s *ChannelStore) Finish(ctx context.Context, id, claim string, result channel.Result, due time.Time) error {

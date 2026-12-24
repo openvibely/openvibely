@@ -40,6 +40,16 @@ func (s deliveryTestStore) RenewDelivery(ctx context.Context, id, token string) 
 	return s.renew(ctx, id, token)
 }
 
+type dispatchTestStore struct {
+	persistence.ChannelStore
+	beforeRenew func()
+}
+
+func (s dispatchTestStore) RenewDeliveryForDispatch(ctx context.Context, id, token string, o channel.Origin) error {
+	s.beforeRenew()
+	return s.ChannelStore.RenewDeliveryForDispatch(ctx, id, token, o)
+}
+
 type deliveryProvider struct {
 	channelFixture
 	afterWrite func(context.Context) channel.Result
@@ -207,9 +217,6 @@ func TestChannelDeliveryLease(t *testing.T) {
 		stopped := make(chan struct{})
 		r := *router
 		r.connections = deliveryTestStore{store, func(ctx context.Context, id, token string) error {
-			if len(writes) == 0 { // final check before provider dispatch
-				return store.RenewDelivery(ctx, id, token)
-			}
 			defer close(stopped)
 			shutdown()
 			<-ctx.Done()
@@ -245,6 +252,40 @@ func TestChannelDeliveryLease(t *testing.T) {
 		checkState(t, id, "blocked")
 		require.Empty(t, writes)
 	})
+	for _, restore := range []bool{false, true} {
+		name := "revoked before final renewal"
+		if restore {
+			name = "revoked and restored before final renewal"
+		}
+		t.Run(name, func(t *testing.T) {
+			manager.SetLimit("x", nil)
+			setAccess := func(active bool) {
+				t.Helper()
+				grant, err := store.Assignment(ctx, project.ID, c.ID)
+				require.NoError(t, err)
+				require.NoError(t, store.Assign(ctx, project.ID, c.ID, active, false, grant.Revision))
+			}
+			setAccess(true)
+			a := job
+			o, err := store.Resolve(ctx, project.ID, c.Provider, c.ID)
+			require.NoError(t, err)
+			o.Principal = job.Origin.Principal
+			a.Origin = o
+			require.NoError(t, store.Queue(ctx, name, a, time.Now()))
+			r := *router
+			r.connections = dispatchTestStore{store, func() {
+				// Simulate a competing writer committing before renewal acquires the database.
+				setAccess(false)
+				if restore {
+					setAccess(true)
+				}
+			}}
+			require.NoError(t, r.deliverJob(ctx, name, nil))
+			checkState(t, name, "blocked")
+			require.Empty(t, writes)
+			require.ErrorIs(t, router.DeliverJob(ctx, name), channel.ErrUnavailable)
+		})
+	}
 }
 
 func TestChannelWorkSurvivesConnectionEdits(t *testing.T) {

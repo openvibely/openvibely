@@ -26,6 +26,7 @@ type ChannelStore interface {
 	Due(context.Context) ([]string, error)
 	Claim(context.Context, string) (channel.Action, string, error)
 	RenewDelivery(context.Context, string, string) error
+	RenewDeliveryForDispatch(context.Context, string, string, channel.Origin) error
 	Finish(context.Context, string, string, channel.Result, time.Time) error
 }
 
