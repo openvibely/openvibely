@@ -378,7 +378,7 @@ func (c *AutomationCompiler) Save(ctx context.Context, request AutomationSaveReq
 					// Recover the exact occurrence for an unchanged start or next minute.
 					nextMinute := stored.NextRun.In(stored.Location()).Format("2006-01-02T15:04")
 					if runAtText == base.RunAt || (runAtText == base.NextRun && runAtText == nextMinute) {
-						updated := stored.WithCadence(scheduleWrite.RepeatType, scheduleWrite.RepeatInterval)
+						updated := stored.WithCadence(scheduleWrite.RepeatType, scheduleWrite.RepeatInterval, c.now())
 						scheduleWrite.RunAt, scheduleWrite.LocalTime = updated.RunAt, updated.LocalTime
 						scheduleWrite.NextRun, scheduleWrite.OccurrenceMoves = updated.NextRun, updated.OccurrenceMoves
 						node.Config["run_at"] = updated.WallAnchor().Format("2006-01-02T15:04")

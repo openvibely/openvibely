@@ -202,10 +202,7 @@ func (s *ScheduleActionService) ModifyAbsolute(ctx context.Context, req ModifyAb
 		}
 	}
 	if req.CadenceOnly && schedule.NextRun != nil && req.RepeatType != models.RepeatOnce {
-		*schedule = schedule.WithCadence(req.RepeatType, req.RepeatInterval)
-		if !schedule.NextRun.After(now) {
-			schedule.NextRun = schedule.ComputeNextRun(now)
-		}
+		*schedule = schedule.WithCadence(req.RepeatType, req.RepeatInterval, now)
 	} else {
 		schedule.Timezone = req.Timezone
 		schedule.LocalTime = req.LocalTime
