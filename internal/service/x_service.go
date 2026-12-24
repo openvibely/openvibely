@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -1302,7 +1303,32 @@ func (s *XService) SendTaskCompletionNotification(ctx context.Context, task mode
 }
 
 func truncateXPost(v string) string {
-	text := strings.TrimSpace(v)
+	return xPostPrefix(strings.TrimSpace(v), "…")
+}
+
+// Keep the exact reviewed text until dispatch. Prefer word boundaries but
+// split a long word at a complete grapheme when necessary.
+func splitXReply(text string) []string {
+	var parts []string
+	for rest := strings.TrimSpace(text); rest != ""; {
+		part := xPostPrefix(rest, "")
+		if part == "" {
+			return nil
+		}
+		if len(part) < len(rest) {
+			next, _ := utf8.DecodeRuneInString(rest[len(part):])
+			if i := strings.LastIndexFunc(part, unicode.IsSpace); i > 0 && !unicode.IsSpace(next) {
+				part = part[:i]
+			}
+		}
+		parts = append(parts, strings.TrimSpace(part))
+		rest = strings.TrimSpace(rest[len(part):])
+	}
+	return parts
+}
+
+func xPostPrefix(text, suffix string) string {
+	suffixWeight := xWeightedCharacters(suffix)
 	normalized := norm.NFC.String(text)
 	urls := xURLRanges(normalized)
 	if xWeightedNormalizedPostLength(normalized, urls) <= xMaxWeightedPostLength {
@@ -1354,19 +1380,19 @@ func truncateXPost(v string) string {
 				// A newly complete entity can change recognition of the
 				// preceding partial domain. Recognize URLs in the candidate:
 				// ranges rejected in the full input may be valid here.
-				candidate := normalized[:candidateNormalizedEnd] + "…"
-				candidateWeight = xWeightedNormalizedPostLength(candidate, xURLRanges(candidate)) - xCharacterWeight('…')
+				candidate := normalized[:candidateNormalizedEnd] + suffix
+				candidateWeight = xWeightedNormalizedPostLength(candidate, xURLRanges(candidate)) - suffixWeight
 			}
 		} else if strings.ContainsRune(normalized[committedEnd:candidateNormalizedEnd], '.') {
 			// URL recognition can depend on preceding labels and on the end
 			// of the candidate. Preserve those rules for text outside the
 			// complete entities, without normalizing a prefix again.
-			candidate := normalized[:candidateNormalizedEnd] + "…"
-			candidateWeight = xWeightedNormalizedPostLength(candidate, xURLRanges(candidate)) - xCharacterWeight('…')
+			candidate := normalized[:candidateNormalizedEnd] + suffix
+			candidateWeight = xWeightedNormalizedPostLength(candidate, xURLRanges(candidate)) - suffixWeight
 		} else {
 			candidateWeight = weight + xWeightedCharacters(normalized[normalizedEnd:candidateNormalizedEnd])
 		}
-		if candidateWeight+xCharacterWeight('…') > xMaxWeightedPostLength {
+		if candidateWeight+suffixWeight > xMaxWeightedPostLength {
 			break
 		}
 		originalEnd, normalizedEnd = candidateOriginalEnd, candidateNormalizedEnd
@@ -1375,7 +1401,7 @@ func truncateXPost(v string) string {
 			committedEnd = normalizedEnd
 		}
 	}
-	return text[:originalEnd] + "…"
+	return text[:originalEnd] + suffix
 }
 
 func (s *XService) messageRouter() *ChannelMessageRouter {

@@ -384,11 +384,8 @@ func (r *ChannelMessageRouter) HandleReply(ctx context.Context, task *models.Tas
 		if problem != "" {
 			body = problem
 		}
-		if o.Provider == "x" {
-			if problem != "" {
-				return true
-			}
-			body = truncateXPost(body)
+		if o.Provider == "x" && problem != "" {
+			return true
 		}
 		a := channel.Action{Origin: o, Operation: "reply", Kind: o.TargetKind, Target: o.Conversation, Thread: o.Parent, Body: body}
 		if r.execution != "" {

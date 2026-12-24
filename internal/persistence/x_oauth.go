@@ -15,10 +15,9 @@ type XGrant struct {
 	Problem, Subscription                                  string
 }
 
-// XWrite identifies one delivery step separately from its duplicate-content guard.
+// XWrite identifies one attempt and guards against repeating an unresolved write.
 type XWrite struct {
-	ID, Fingerprint, ReplyKey, Project, Operation string
-	PublicPost                                    bool
+	ID, Fingerprint, Project, Operation string
 }
 
 type XUnconfirmed struct {

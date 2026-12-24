@@ -86,12 +86,13 @@ func TestXWriteAttemptAndContentGuards(t *testing.T) {
 		return g.C
 	}
 	a, b := connect("11"), connect("22")
-	post := persistence.XWrite{ID: "one", Fingerprint: "text", PublicPost: true}
+	post := persistence.XWrite{ID: "one", Fingerprint: "text"}
 	require.NoError(t, s.XReserveWrite(ctx, a, post))
 	require.NoError(t, s.XFinishWrite(ctx, a.ID, post.ID, "100"))
-	reply := persistence.XWrite{ID: "two", Project: project, Operation: "reply", Fingerprint: "text", PublicPost: true, ReplyKey: "reply/22/101"}
-	require.Error(t, s.XReserveWrite(ctx, b, reply))
-	reply.Fingerprint = "new"
+	reply := persistence.XWrite{ID: "two", Project: project, Operation: "reply", Fingerprint: "text"}
+	require.NoError(t, s.XReserveWrite(ctx, b, reply))
+	require.NoError(t, s.XFinishWrite(ctx, b.ID, reply.ID, "101"))
+	reply.ID, reply.Fingerprint = "pending", "new"
 	require.NoError(t, s.XReserveWrite(ctx, b, reply))
 	pending, err := s.XUnconfirmedWrites(ctx, project, b)
 	require.NoError(t, err)
@@ -104,7 +105,7 @@ func TestXWriteAttemptAndContentGuards(t *testing.T) {
 	require.NoError(t, s.XReserveWrite(ctx, b, post))
 	post.ID = "four"
 	post.Fingerprint = "new"
-	require.Error(t, s.XReserveWrite(ctx, a, post)) // unconfirmed even after a restart
+	require.Error(t, s.XReserveWrite(ctx, b, post)) // unconfirmed even after a restart
 	require.Error(t, s.XFinishWrite(ctx, a.ID, reply.ID, ""))
 	pending, err = s.XUnconfirmedWrites(ctx, project, b)
 	require.NoError(t, err)
@@ -115,7 +116,7 @@ func TestXWriteAttemptAndContentGuards(t *testing.T) {
 	require.Error(t, s.XReconcile(ctx, "wrong-project", b, attempt, "not_sent"))
 	require.NoError(t, s.XReconcile(ctx, project, b, attempt, "not_sent"))
 	require.NoError(t, s.XReserveWrite(ctx, b, reply))
-	_, err = db.Exec(`UPDATE x_effects SET at=0 WHERE key='two'`)
+	_, err = db.Exec(`UPDATE x_effects SET at=0 WHERE key='pending'`)
 	require.NoError(t, err)
 	require.Error(t, s.XReconcile(ctx, project, b, attempt, "not_sent"))
 	pending, err = s.XUnconfirmedWrites(ctx, project, b)
@@ -123,8 +124,8 @@ func TestXWriteAttemptAndContentGuards(t *testing.T) {
 	require.Len(t, pending, 1)
 	require.NoError(t, s.XReconcile(ctx, project, b, pending[0].Attempt, "102"))
 	reply.ID, reply.Fingerprint = "five", "other text"
-	require.Error(t, s.XReserveWrite(ctx, b, reply))
-	require.Error(t, s.XFinishWrite(ctx, b.ID, "two", ""))
+	require.NoError(t, s.XReserveWrite(ctx, b, reply))
+	require.Error(t, s.XFinishWrite(ctx, b.ID, "pending", ""))
 }
 
 func TestXRotateSharedApp(t *testing.T) {
