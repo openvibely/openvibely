@@ -261,6 +261,24 @@ func TestKanbanBoard_RendersCapacityQueuedAutomationInPendingDropzone(t *testing
 	}
 }
 
+func TestKanbanBoard_BacklogSwarmWithRunningMerger(t *testing.T) {
+	parent := models.Task{ID: "retry", Category: models.CategoryBacklog, Status: models.StatusBlocked, SwarmRole: models.SwarmRoleParent,
+		SwarmChildren: []models.Task{
+			{SwarmRole: models.SwarmRoleReviewer, Status: models.StatusCompleted},
+			{SwarmRole: models.SwarmRoleMerger, Status: models.StatusRunning},
+		},
+	}
+	tasks := []models.Task{parent}
+	active := filterActiveColumn(tasks)
+	if len(filterRunningTasks(active)) != 1 || countActiveDisplayedTasks(active) != 1 || len(filterByCategory(tasks, models.CategoryBacklog)) != 0 {
+		t.Fatal("swarm should appear once in Active while the merger runs")
+	}
+	tasks[0].Category, tasks[0].Status = models.CategoryCompleted, models.StatusCompleted
+	if len(filterActiveColumn(tasks)) != 0 || len(filterByCategory(tasks, models.CategoryCompleted)) != 1 {
+		t.Fatal("a stale merger status should not move a completed swarm")
+	}
+}
+
 func TestKanbanBoard_RendersSwarmParentWithRunningChildInProgress(t *testing.T) {
 	tests := []struct {
 		name         string
