@@ -27,6 +27,7 @@ const (
 
 // ChatEvent represents a chat event for real-time updates
 type ChatEvent struct {
+	AudienceOrgID   string                 `json:"-"`
 	AudienceUserID  string                 `json:"-"`
 	RemoteUserID    string                 `json:"-"` // local owner of the remote socket that delivered the event
 	Type            ChatEventType          `json:"type"`

@@ -757,7 +757,7 @@ func (r *TaskRepo) GetDetailActionMetadata(ctx context.Context, id string) (*mod
 	var metadata models.TaskDetailActionMetadata
 	err := r.db.QueryRowContext(ctx,
 		`SELECT `+taskDetailActionMetadataColumns+`
-			 FROM tasks WHERE id = ?`, id).
+			 FROM tasks WHERE id = ? AND `+workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id"), id).
 		Scan(&metadata.ID, &metadata.Status)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -794,7 +794,7 @@ func (r *TaskRepo) FilterNonChatTaskIDs(ctx context.Context, ids []string) (map[
 	}
 	args = append(args, models.CategoryChat)
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT id FROM tasks WHERE id IN (`+strings.Join(placeholders, ",")+`) AND category != ?`, args...)
+		`SELECT id FROM tasks WHERE id IN (`+strings.Join(placeholders, ",")+`) AND category != ? AND `+workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id"), args...)
 	if err != nil {
 		return nil, fmt.Errorf("filtering non-chat task ids: %w", err)
 	}
@@ -814,7 +814,7 @@ func (r *TaskRepo) FilterNonChatTaskIDs(ctx context.Context, ids []string) (map[
 func (r *TaskRepo) GetByProjectAndTitle(ctx context.Context, projectID, title string) (*models.Task, error) {
 	return r.getOne(ctx,
 		`SELECT `+taskSelectColumns+`
-		 FROM tasks WHERE project_id = ? AND title = ? LIMIT 1`, projectID, title)
+		 FROM tasks WHERE project_id = ? AND title = ? AND `+workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id")+` LIMIT 1`, projectID, title)
 }
 
 func (r *TaskRepo) getOne(ctx context.Context, query string, args ...any) (*models.Task, error) {
@@ -962,6 +962,9 @@ func (r *TaskRepo) createWithID(ctx context.Context, exec sqlExecutor, t *models
 	if err := t.NormalizeGitSettings(); err != nil {
 		return err
 	}
+	if err := authorizeTaskWrite(ctx, exec, t, false); err != nil {
+		return err
+	}
 	if err := prepareFirstPlannerParent(ctx, exec, *t); err != nil {
 		return err
 	}
@@ -1023,7 +1026,7 @@ func (r *TaskRepo) createWithID(ctx context.Context, exec sqlExecutor, t *models
 	}
 	// Resolve once, including for scheduled tasks and non-composer callers.
 	if t.AgentID == nil && t.ModelSelection != models.TaskModelAuto && t.SwarmRole == "" && t.Category != models.CategoryChat && t.Category != models.CategoryPageChat {
-		t.AgentID, err = modeldefaults.ForTask(ctx, exec, t.ProjectID)
+		t.AgentID, err = modeldefaults.ForProjectTask(ctx, exec, t.ProjectID)
 		if err != nil {
 			return fmt.Errorf("resolve initial task model: %w", err)
 		}
@@ -1144,7 +1147,23 @@ func (r *TaskRepo) UpdateDetailProperty(ctx context.Context, id, field, value st
 	default:
 		return fmt.Errorf("unsupported task property %q", field)
 	}
-	_, err := execBoundSQLite(ctx, r.db, query, value, id)
+	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		manage := strings.HasPrefix(field, "git_") || strings.HasPrefix(field, "auto_merge") || field == "merge_target_branch"
+		if err := requireTaskEdit(ctx, tx, id, manage); err != nil {
+			return err
+		}
+		if field == "agent_definition_id" && value != "" {
+			var valid bool
+			if err := tx.QueryRowContext(ctx, agentScope(ctx)+`SELECT EXISTS(SELECT 1 FROM agents a JOIN tasks t ON t.id=? WHERE a.id=? AND (a.project_id IS NULL OR a.project_id='' OR a.project_id=t.project_id))`, id, value).Scan(&valid); err != nil {
+				return err
+			}
+			if !valid {
+				return persistence.ErrProjectDenied
+			}
+		}
+		_, err := tx.ExecContext(ctx, query, value, id)
+		return err
+	})
 	if err == nil {
 		r.invalidateBoard(ctx, id)
 	}
@@ -1214,6 +1233,14 @@ func (r *TaskRepo) updateTask(ctx context.Context, t *models.Task, updateTitle b
 		return nil
 	}
 	identity, slack := models.SlackIngressIdentityFromContext(ctx)
+	if _, identified := models.PrincipalFromContext(ctx); identified && !slack {
+		return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+			if err := authorizeTaskWrite(ctx, tx, t, true); err != nil {
+				return err
+			}
+			return apply(tx.ExecContext)
+		})
+	}
 	if !slack {
 		return apply(func(ctx context.Context, query string, args ...interface{}) (sql.Result, error) {
 			return execBoundSQLite(ctx, r.db, query, args...)
@@ -1355,6 +1382,9 @@ func moveTasksToActiveLaneTx(ctx context.Context, exec sqlExecutor, projectID st
 func (r *TaskRepo) UpdateCategory(ctx context.Context, id string, category models.TaskCategory) error {
 	var task *models.Task
 	err := withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
+		if err := requireTaskEdit(ctx, exec, id, false); err != nil {
+			return err
+		}
 		if err := authorizeSwarmWrite(ctx, exec, id); err != nil {
 			return err
 		}
@@ -1576,6 +1606,9 @@ func queueDeferredGoalGit(ctx context.Context, tx sqlExecutor, task *models.Task
 func (r *TaskRepo) updateStatus(ctx context.Context, id string, status models.TaskStatus, executionID string) error {
 	var task *models.Task
 	err := withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
+		if err := requireTaskEdit(ctx, exec, id, false); err != nil {
+			return err
+		}
 		if err := authorizeSwarmWrite(ctx, exec, id); err != nil {
 			return err
 		}
@@ -2447,6 +2480,9 @@ func (r *TaskRepo) deleteWithCleanupManifest(ctx context.Context, id, projectID,
 	}
 	defer cleanup()
 
+	if err = requireTaskEdit(ctx, tx, id, false); err != nil {
+		return manifest, false, err
+	}
 	// Release the matching transfer lock inside the deletion transaction so any
 	// failure (including cleanup validation) restores the retryable transfer.
 	transferID, state, explicit := persistence.TaskDeletionTransfer(ctx, id)
@@ -2711,7 +2747,7 @@ func scanChildUpdates(rows *sql.Rows) ([]events.TaskEvent, error) {
 
 func (r *TaskRepo) Delete(ctx context.Context, id string) error {
 	_, slack := models.SlackIngressIdentityFromContext(ctx)
-	if !slack && r.broadcaster == nil {
+	if _, identified := models.PrincipalFromContext(ctx); !identified && !slack && r.broadcaster == nil {
 		_, err := execTaskDeletion(ctx, r.db, `DELETE FROM tasks WHERE id = ?`, id)
 		if err != nil {
 			return fmt.Errorf("deleting task: %w", err)
@@ -2722,6 +2758,9 @@ func (r *TaskRepo) Delete(ctx context.Context, id string) error {
 	var project string
 	var deleted bool
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireTaskEdit(ctx, tx, id, false); err != nil {
+			return err
+		}
 		if slack {
 			if err := authorizeSlackTaskMutation(ctx, tx, id); err != nil {
 				return err
@@ -3263,7 +3302,7 @@ func (r *TaskRepo) ListByCategory(ctx context.Context, category models.TaskCateg
 // Returns the number of tasks deleted.
 func (r *TaskRepo) DeleteAllCompleted(ctx context.Context, projectID string) (int, error) {
 	result, err := execTaskDeletion(ctx, r.db,
-		`DELETE FROM tasks WHERE id NOT IN (SELECT task_id FROM task_moves) AND id NOT IN (SELECT task_id FROM task_move_imports WHERE ready=0) AND category = 'completed' AND project_id = ?`, projectID)
+		`DELETE FROM tasks WHERE id NOT IN (SELECT task_id FROM task_moves) AND id NOT IN (SELECT task_id FROM task_move_imports WHERE ready=0) AND category = 'completed' AND `+editableProjectPredicate(ctx, "project_id", projectID), projectID)
 	if err != nil {
 		return 0, fmt.Errorf("deleting completed tasks: %w", err)
 	}
@@ -3281,7 +3320,7 @@ func (r *TaskRepo) DeleteAllCompleted(ctx context.Context, projectID string) (in
 // Returns the number of tasks deleted.
 func (r *TaskRepo) DeleteAllBacklog(ctx context.Context, projectID string) (int, error) {
 	result, err := execTaskDeletion(ctx, r.db,
-		`DELETE FROM tasks WHERE id NOT IN (SELECT task_id FROM task_moves) AND id NOT IN (SELECT task_id FROM task_move_imports WHERE ready=0) AND category = 'backlog' AND project_id = ?`, projectID)
+		`DELETE FROM tasks WHERE id NOT IN (SELECT task_id FROM task_moves) AND id NOT IN (SELECT task_id FROM task_move_imports WHERE ready=0) AND category = 'backlog' AND `+editableProjectPredicate(ctx, "project_id", projectID), projectID)
 	if err != nil {
 		return 0, fmt.Errorf("deleting backlog tasks: %w", err)
 	}
@@ -3617,9 +3656,17 @@ func (r *TaskRepo) UpdateAgentID(ctx context.Context, id, agentID string) error 
 	default:
 		value = &agentID
 	}
-	_, err := execBoundSQLite(ctx, r.db,
-		`UPDATE tasks SET agent_id = ?, model_selection = ?, updated_at = datetime('now') WHERE id = ?`,
-		value, mode, id)
+	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireTaskEdit(ctx, tx, id, false); err != nil {
+			return err
+		}
+		if err := requireOwnedModel(ctx, tx, value); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE tasks SET agent_id = ?, model_selection = ?, updated_at = datetime('now') WHERE id = ?`,
+			value, mode, id)
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("updating task agent id: %w", err)
 	}
@@ -3747,6 +3794,18 @@ func (r *TaskRepo) UpdateAutoMergeSettings(ctx context.Context, id string, autoM
 		return nil
 	}
 	identity, slack := models.SlackIngressIdentityFromContext(ctx)
+	if _, identified := models.PrincipalFromContext(ctx); identified && !slack {
+		return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+			var project string
+			if err := tx.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id=?`, id).Scan(&project); err != nil {
+				return err
+			}
+			if err := requireProjectMutation(ctx, tx, project, false); err != nil {
+				return err
+			}
+			return apply(tx.ExecContext)
+		})
+	}
 	if !slack {
 		return apply(func(ctx context.Context, query string, args ...interface{}) (sql.Result, error) {
 			return execBoundSQLite(ctx, r.db, query, args...)

@@ -333,6 +333,7 @@ func TestChannelChatIngressUsesCompactSelectionAndSelectedDetail(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	model := seedChannelRichModel(t, ctx, repo, "Channel Text Default", models.ProviderOpenAICompatible, models.AuthMethodAPIKey, true)
+	seedResourceMember(t, db.Organizations, "sender")
 	ctx = models.WithPrincipal(ctx, models.Principal{UserID: "sender"})
 	counter.SetEnabled(true)
 
@@ -765,5 +766,15 @@ func seedChannelRichModels(tb testing.TB, ctx context.Context, repo persistence.
 		if err := repo.Create(ctx, model); err != nil {
 			tb.Fatalf("create rich model %d: %v", i, err)
 		}
+	}
+}
+
+func seedResourceMember(t *testing.T, store persistence.OrganizationStore, id string) {
+	t.Helper()
+	if err := store.CreateInvitation(t.Context(), models.BootstrapUserID, id, id, "member", time.Now().Add(time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AcceptInvitation(t.Context(), id, time.Now().Unix(), models.Account{UserID: id, Username: id}, "", ""); err != nil {
+		t.Fatal(err)
 	}
 }

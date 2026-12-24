@@ -56,7 +56,7 @@ type SharedAccountUsage struct {
 }
 
 func (s *UsageAnalyticsService) EnableSharedAccountUsage(ctx context.Context, updated func(), evaluate func(context.Context, string, *models.AnalyticsUsageAccountLimitsViewModel, map[string]any) error) *SharedAccountUsage {
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithCancel(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID))
 	c := &SharedAccountUsage{usage: s, ctx: ctx, cancel: cancel, entries: map[string]*accountUsageEntry{}, accountKeys: map[string]string{}, slots: make(chan struct{}, 4), updated: updated, evaluate: evaluate}
 	s.sharedUsage = c
 	return c
@@ -144,6 +144,9 @@ func (c *SharedAccountUsage) read(ctx context.Context, key, provider string, ref
 }
 
 func (c *SharedAccountUsage) readLocked(ctx context.Context, key, provider string, refresh bool) (map[string]AccountUsageSnapshot, bool, error) {
+	if p, ok := models.PrincipalFromContext(ctx); ok && p.OrgID != "" && p.OrgID != models.DefaultOrgID {
+		return nil, false, persistence.ErrOrgDenied
+	}
 	c.readMu.Lock()
 	defer c.readMu.Unlock()
 

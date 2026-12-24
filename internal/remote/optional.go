@@ -280,3 +280,73 @@ func (s *TaskStore) SaveTaskModel(ctx context.Context, taskID string, agent *mod
 	}
 	return store.SaveTaskModel(ctx, taskID, agent, effort, tier, choice, prefs, previous)
 }
+
+// Recovery happens on the owning server. Never forward a local scope lookup
+// over RPC or trust a remote resource to supply a local organization ID.
+func (s *ProjectAccessStore) RunScope(ctx context.Context, kind, id string) (string, string, error) {
+	resolver, ok := s.local.(interface {
+		RunScope(context.Context, string, string) (string, string, error)
+	})
+	if _, remote := remoteid.ServerOf(id); remote || !ok {
+		return "", "", persistence.ErrProjectDenied
+	}
+	return resolver.RunScope(ctx, kind, id)
+}
+
+// Local recovery capabilities are deliberately excluded from the RPC registry.
+type localRunStore interface {
+	RunScope(context.Context, string, string) (string, string, error)
+	RequireGitTask(context.Context, string, string) error
+	RejectReservation(context.Context, string, string) error
+	FinishRevoked(context.Context, string, string, bool) error
+}
+
+func (s *RunIdentityStore) recovery(ids ...string) (localRunStore, error) {
+	for _, id := range ids {
+		if _, remote := remoteid.ServerOf(id); remote {
+			return nil, persistence.ErrProjectDenied
+		}
+	}
+	store, ok := s.local.(localRunStore)
+	if !ok {
+		return nil, persistence.ErrProjectDenied
+	}
+	return store, nil
+}
+func (s *RunIdentityStore) RunScope(ctx context.Context, kind, id string) (string, string, error) {
+	store, err := s.recovery(id)
+	if err != nil {
+		return "", "", err
+	}
+	return store.RunScope(ctx, kind, id)
+}
+func (s *RunIdentityStore) RequireGitTask(ctx context.Context, task, execution string) error {
+	store, err := s.recovery(task, execution)
+	if err != nil {
+		return err
+	}
+	return store.RequireGitTask(ctx, task, execution)
+}
+func (s *RunIdentityStore) RejectReservation(ctx context.Context, task, execution string) error {
+	store, err := s.recovery(task, execution)
+	if err != nil {
+		return err
+	}
+	return store.RejectReservation(ctx, task, execution)
+}
+func (s *RunIdentityStore) FinishRevoked(ctx context.Context, task, execution string, success bool) error {
+	store, err := s.recovery(task, execution)
+	if err != nil {
+		return err
+	}
+	return store.FinishRevoked(ctx, task, execution, success)
+}
+func (s *LLMConfigStore) OAuthOrganizations(ctx context.Context) ([]string, error) {
+	inventory, ok := s.local.(interface {
+		OAuthOrganizations(context.Context) ([]string, error)
+	})
+	if !ok {
+		return nil, persistence.ErrProjectDenied
+	}
+	return inventory.OAuthOrganizations(ctx)
+}

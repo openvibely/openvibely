@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
@@ -18,7 +19,7 @@ var _ persistence.ProjectAccessStore = (*ProjectAccessRepo)(nil)
 
 func (r *ProjectAccessRepo) Get(ctx context.Context, id string) (*models.ProjectAccess, error) {
 	p := &models.ProjectAccess{}
-	err := r.db.QueryRowContext(ctx, `SELECT project_id,org_id,owner_user_id,visibility,org_role FROM project_organizations WHERE project_id=?`, id).Scan(&p.ProjectID, &p.OrgID, &p.OwnerUserID, &p.Visibility, &p.OrgRole)
+	err := r.db.QueryRowContext(ctx, `SELECT project_id,org_id,owner_user_id,visibility,org_role FROM project_organizations WHERE project_id=? AND `+accessibleProjectPredicate(ctx, "project_id", false), id).Scan(&p.ProjectID, &p.OrgID, &p.OwnerUserID, &p.Visibility, &p.OrgRole)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -69,7 +70,7 @@ func (r *ProjectAccessRepo) Role(ctx context.Context, userID, projectID string) 
 	return projectRole(ctx, r.db, userID, projectID)
 }
 func (r *ProjectAccessRepo) Members(ctx context.Context, id string) ([]models.ProjectMember, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT pm.user_id,u.username,pm.role FROM project_members pm JOIN users u ON u.id=pm.user_id JOIN org_memberships m ON m.user_id=u.id JOIN project_organizations p ON p.project_id=pm.project_id AND p.org_id=m.org_id WHERE pm.project_id=? AND u.disabled=0 ORDER BY u.username`, id)
+	rows, err := r.db.QueryContext(ctx, `SELECT pm.user_id,u.username,pm.role FROM project_members pm JOIN users u ON u.id=pm.user_id JOIN org_memberships m ON m.user_id=u.id JOIN project_organizations p ON p.project_id=pm.project_id AND p.org_id=m.org_id WHERE pm.project_id=? AND u.disabled=0 AND `+accessibleProjectPredicate(ctx, "pm.project_id", false)+` ORDER BY u.username`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -85,13 +86,20 @@ func (r *ProjectAccessRepo) Members(ctx context.Context, id string) ([]models.Pr
 	return out, rows.Err()
 }
 func projectAudit(ctx context.Context, db sqlExecutor, projectID, actorID, action, target, details string) error {
-	_, err := db.ExecContext(ctx, `INSERT INTO project_audit_events(project_id,actor_user_id,action,target_id,details) VALUES(?,?,?,?,?)`, projectID, actorID, action, target, details)
+	var org any
+	if projectID == "" && strings.HasPrefix(action, "usage_reset.") {
+		org = activeOrg(ctx)
+	}
+	_, err := db.ExecContext(ctx, `INSERT INTO project_audit_events(project_id,actor_user_id,action,target_id,details,org_id) VALUES(?,?,?,?,?,?)`, projectID, actorID, action, target, details, org)
 	return err
 }
 func (r *ProjectAccessRepo) Record(ctx context.Context, projectID, actorID, action, target, details string) error {
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error { return projectAudit(ctx, tx, projectID, actorID, action, target, details) })
 }
 func (r *ProjectAccessRepo) Update(ctx context.Context, actor string, p models.ProjectAccess) error {
+	if caller, ok := models.PrincipalFromContext(ctx); ok && caller.UserID != actor {
+		return persistence.ErrProjectDenied
+	}
 	if (p.Visibility != "org" && p.Visibility != "private") || (p.OrgRole != "viewer" && p.OrgRole != "editor") {
 		return persistence.ErrProjectDenied
 	}
@@ -138,6 +146,9 @@ func (r *ProjectAccessRepo) SetMember(ctx context.Context, actorID, projectID, u
 // SetMembers applies only submitted changes, atomically with their audit entries.
 func (r *ProjectAccessRepo) SetMembers(ctx context.Context, actorID, projectID string, roles map[string]string) error {
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if caller, ok := models.PrincipalFromContext(ctx); ok && caller.UserID != actorID {
+			return persistence.ErrProjectDenied
+		}
 		for userID, role := range roles {
 			if role != "" && role != "viewer" && role != "editor" && role != "maintainer" {
 				return persistence.ErrProjectDenied
@@ -188,7 +199,13 @@ func setProjectMember(ctx context.Context, tx sqlExecutor, actorID, projectID, u
 }
 
 func (r *ProjectAccessRepo) Audit(ctx context.Context, id string) ([]models.ProjectAuditEvent, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT id,project_id,actor_user_id,action,target_id,details,created_at FROM project_audit_events WHERE project_id=? ORDER BY id DESC LIMIT 200`, id)
+	predicate := accessibleProjectPredicate(ctx, "project_id", false)
+	if p, ok := models.PrincipalFromContext(ctx); ok && id == "" {
+		user := textLiteral(p.UserID)
+		predicate = `((org_id IS NULL AND EXISTS(SELECT 1 FROM users WHERE disabled=0 AND is_server_admin=1 AND id=` + user + `)) OR
+ (org_id=` + memberOrgSQL(ctx) + ` AND EXISTS(SELECT 1 FROM org_memberships m WHERE m.org_id=project_audit_events.org_id AND m.user_id=` + user + ` AND m.role IN ('owner','admin'))))`
+	}
+	rows, err := r.db.QueryContext(ctx, `SELECT id,project_id,actor_user_id,action,target_id,details,created_at FROM project_audit_events WHERE project_id=? AND `+predicate+` ORDER BY id DESC LIMIT 200`, id)
 	if err != nil {
 		return nil, err
 	}

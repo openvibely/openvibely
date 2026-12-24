@@ -1,0 +1,210 @@
+package sqlite
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/testutil"
+	"github.com/stretchr/testify/require"
+)
+
+func TestOrganizationResourceIsolation(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	_, err := db.Exec(`INSERT INTO organizations VALUES('second','Second');
+ INSERT INTO users(id,username) VALUES('bob','bob'),('root','root');
+ UPDATE users SET is_server_admin=1 WHERE id='root';
+ INSERT INTO org_memberships VALUES('second','bob','owner'),('second','local-owner','member'),('default','root','member');
+ INSERT INTO projects(id,name) VALUES('p2','Second');
+ UPDATE project_organizations SET org_id='second',owner_user_id='bob' WHERE project_id='p2';
+ INSERT INTO project_members VALUES('p2','local-owner','editor')`)
+	require.NoError(t, err)
+	actor := func(user, org string) context.Context {
+		return models.WithPrincipal(t.Context(), models.Principal{UserID: user, OrgID: org, Role: "owner", IsServerAdmin: true})
+	}
+	a, b, shared, admin := actor("local-owner", "default"), actor("bob", "second"), actor("local-owner", "second"), actor("root", "second")
+	tasks := NewTaskRepo(db, nil)
+	projects := NewProjectRepo(db)
+	audit := NewProjectAccessRepo(db)
+	require.NoError(t, audit.Record(b, "", "bob", "usage_reset.requested", "instance", "secret"))
+	events, err := audit.Audit(b, "")
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	for _, ctx := range []context.Context{a, admin, shared} {
+		events, err := audit.Audit(ctx, "")
+		require.NoError(t, err)
+		require.Empty(t, events)
+	}
+	catalog := NewLLMConfigRepo(db)
+	agents := NewAgentRepo(db)
+	settings := NewSettingsRepo(db)
+	org := NewOrganizationRepo(db)
+	github := NewGitHubConnectionRepo(db)
+	model := func(ctx context.Context, name string) *models.LLMConfig {
+		m := &models.LLMConfig{Name: name, Provider: models.ProviderOpenAI, Model: "gpt-5.6-luna", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: name, IsDefault: true}
+		require.NoError(t, catalog.Create(ctx, m))
+		return m
+	}
+	alerts := NewAlertRepo(db)
+	monitor := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	require.ErrorIs(t, alerts.Create(monitor, &models.Alert{Title: "Usage alert", ProjectID: "p2"}), persistence.ErrProjectDenied)
+	require.NoError(t, alerts.Create(monitor, &models.Alert{Title: "Usage alert", ProjectID: "default"}))
+	otherAlert := &models.Alert{Title: "Second usage alert", ProjectID: "p2"}
+	require.NoError(t, alerts.Create(b, otherAlert))
+	_, err = alerts.GetByIDAdmin(monitor, otherAlert.ID)
+	require.ErrorIs(t, err, persistence.ErrAlertNotFound)
+	_, err = alerts.GetByIDAdmin(b, otherAlert.ID)
+	require.NoError(t, err)
+	first, second := model(a, "primary"), model(b, "secondary")
+	def, err := catalog.GetDefault(a)
+	require.NoError(t, err)
+	require.Equal(t, first.ID, def.ID)
+	agent := &models.Agent{Name: "private", Description: "other org", Enabled: true, SelectableAsPrimary: true, Model: second.ID}
+	require.NoError(t, agents.Create(b, agent))
+	require.ErrorIs(t, agents.Create(a, &models.Agent{Name: "wrong", ProjectID: "p2"}), persistence.ErrProjectDenied)
+	require.Error(t, agents.Create(shared, &models.Agent{Name: "member"}))
+	task := &models.Task{ProjectID: "p2", Category: models.CategoryActive, Status: models.StatusPending, Title: "other", Priority: 2}
+	require.NoError(t, tasks.Create(shared, task))
+	require.Equal(t, &second.ID, task.AgentID)
+	executions := NewExecutionRepo(db)
+	run := &models.Execution{TaskID: task.ID, AgentConfigID: second.ID, Status: models.ExecCompleted, PromptSent: "private"}
+	require.NoError(t, executions.Create(shared, run))
+	identities := NewRunIdentityRepo(db)
+	require.NoError(t, identities.RequireGitTask(shared, task.ID, run.ID))
+	require.Error(t, identities.RequireGitTask(shared, task.ID, "unrelated"))
+	history, err := executions.ListByTaskChronological(shared, task.ID)
+	require.NoError(t, err)
+	require.Len(t, history, 1)
+	refreshed, err := catalog.UpdateStandardOAuthTokensIfRevision(b, second.ID, second.OAuthConfigRevision, second.Provider, "renewed", "refresh", 123)
+	require.NoError(t, err)
+	require.True(t, refreshed)
+	chat := &models.Task{ProjectID: models.AllProjectsID, Category: models.CategoryChat, Status: models.StatusPending, Title: "second chat", Priority: 2}
+	require.NoError(t, tasks.Create(shared, chat))
+	require.NoError(t, settings.Set(b, "github_auth_mode", "app"))
+	require.NoError(t, org.SetPreferences(shared, "local-owner", map[string]string{"ui.workspace_tabs": "tabs", "ui.selected_project_id": "p2", "ui.theme": "dark"}))
+	prefs, err := org.Preferences(a, "local-owner", []string{"ui.workspace_tabs", "ui.selected_project_id", "ui.theme"})
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"ui.theme": "dark"}, prefs)
+	ok, err := github.SaveOwn(shared, models.GitHubConnection{PAT: "secret"}, 0)
+	require.NoError(t, err)
+	require.True(t, ok)
+	git, err := github.GetOwn(a)
+	require.NoError(t, err)
+	require.Empty(t, git.PAT)
+	schedule := &models.Schedule{TaskID: task.ID, RunAt: time.Now(), Enabled: true, RepeatType: "once", RepeatInterval: 1}
+	require.NoError(t, NewScheduleRepo(db).Create(shared, schedule))
+	hook := &models.WebhookEndpoint{ProjectID: "p2", Name: "hook", Enabled: true, DefaultPriority: 2}
+	hooks := NewWebhookRepo(db)
+	require.NoError(t, hooks.Create(b, hook))
+	resolved, err := hooks.GetByPathToken(t.Context(), hook.PathToken)
+	require.NoError(t, err)
+	require.Equal(t, hook.ID, resolved.ID)
+	for _, untrusted := range []context.Context{a, admin, shared} {
+		secret, err := hooks.GetByPathToken(untrusted, hook.PathToken)
+		require.NoError(t, err)
+		require.Nil(t, secret)
+		_, err = hooks.RotateSecret(untrusted, hook.ID)
+		require.Error(t, err)
+	}
+	storedHook, err := hooks.GetByID(b, hook.ID)
+	require.NoError(t, err)
+	require.Equal(t, hook.Secret, storedHook.Secret)
+	deny := func(ctx context.Context) {
+		t.Helper()
+		require.Error(t, identities.RequireGitTask(ctx, task.ID, run.ID))
+		history, err := executions.ListByTaskChronological(ctx, task.ID)
+		require.NoError(t, err)
+		require.Empty(t, history)
+		status, err := executions.GetAPIChatStatusByID(ctx, run.ID)
+		require.NoError(t, err)
+		require.Nil(t, status)
+		for _, id := range []string{task.ID, chat.ID} {
+			row, err := tasks.GetByID(ctx, id)
+			require.NoError(t, err)
+			require.Nil(t, row)
+		}
+		row, err := projects.GetByID(ctx, "p2")
+		require.NoError(t, err)
+		require.Nil(t, row)
+		got, err := catalog.GetByID(ctx, second.ID)
+		require.NoError(t, err)
+		require.Nil(t, got)
+		defs, err := agents.ListChatAssignableDefinitions(ctx)
+		require.NoError(t, err)
+		for _, d := range defs {
+			require.NotEqual(t, agent.Description, d.Description)
+		}
+		sched, err := NewScheduleRepo(db).GetByID(ctx, schedule.ID)
+		require.NoError(t, err)
+		require.Nil(t, sched)
+		results, total, err := NewScheduleRepo(db).ListSchedulesForDiscovery(ctx, "p2", persistence.ScheduleDiscoveryFilter{})
+		require.NoError(t, err)
+		require.Empty(t, results)
+		require.Zero(t, total)
+		changed, err := NewScheduleRepo(db).UpdateNextRunIfCurrent(ctx, schedule.ID, task.ID, schedule.NextRun, nil)
+		require.NoError(t, err)
+		require.False(t, changed)
+		value, err := settings.Get(ctx, "github_auth_mode")
+		require.NoError(t, err)
+		require.Empty(t, value)
+		rows, err := NewUpcomingRepo(db).ListWaitingActiveTasks(ctx, "p2")
+		require.NoError(t, err)
+		require.Empty(t, rows)
+		rows, err = NewUpcomingRepo(db).ListWaitingActiveTasks(ctx, models.AllProjectsID)
+		require.NoError(t, err)
+		require.Empty(t, rows)
+		foreign, err := hooks.GetByID(ctx, hook.ID)
+		require.NoError(t, err)
+		require.Nil(t, foreign)
+		changed, err = catalog.UpdateStandardOAuthTokensIfRevision(ctx, second.ID, second.OAuthConfigRevision, second.Provider, "bad", "bad", 1)
+		require.NoError(t, err)
+		require.False(t, changed)
+		require.Error(t, catalog.Delete(ctx, second.ID))
+	}
+	deny(a)
+	deny(admin)
+	got, err := tasks.GetByID(shared, chat.ID)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	rows, err := NewUpcomingRepo(db).ListWaitingActiveTasks(shared, models.AllProjectsID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.ErrorIs(t, tasks.Create(a, &models.Task{Title: "foreign", Category: models.CategoryActive, ProjectID: "default", AgentID: &second.ID}), persistence.ErrProjectDenied)
+	_, err = db.Exec(`UPDATE tasks SET agent_id=? WHERE id=?`, first.ID, task.ID)
+	require.NoError(t, err)
+	require.ErrorIs(t, catalog.Delete(a, first.ID), persistence.ErrProjectDenied)
+	_, err = db.Exec(`INSERT INTO tasks(id,title,category,project_id,agent_definition_id) VALUES('wrong','wrong','active','default',?)`, agent.ID)
+	require.NoError(t, err)
+	require.ErrorIs(t, agents.Delete(b, agent.ID), persistence.ErrProjectDenied)
+	_, err = db.Exec(`DELETE FROM org_memberships WHERE org_id='second' AND user_id='local-owner'`)
+	require.NoError(t, err)
+	deny(shared)
+	_, err = db.Exec(`UPDATE users SET disabled=1 WHERE id='bob'`)
+	require.NoError(t, err)
+	deny(b)
+}
+
+func TestRejectReservationOnlyClosesAffectedRun(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	_, err := db.Exec(`INSERT INTO tasks(id,project_id,title,category,status) VALUES('reserved','default','run','active','running');
+ INSERT INTO executions(id,task_id,status) VALUES('current','reserved','queued')`)
+	require.NoError(t, err)
+	repo := NewRunIdentityRepo(db)
+	check := func(wantTask, wantExec string) {
+		t.Helper()
+		var task, exec string
+		require.NoError(t, db.QueryRow(`SELECT t.status,e.status FROM tasks t JOIN executions e ON t.id=e.task_id WHERE e.id='current'`).Scan(&task, &exec))
+		require.Equal(t, wantTask, task)
+		require.Equal(t, wantExec, exec)
+	}
+	require.NoError(t, repo.RejectReservation(t.Context(), "other", "current"))
+	check("running", "queued")
+	require.NoError(t, repo.RejectReservation(t.Context(), "reserved", "current"))
+	check("cancelled", "cancelled")
+	_, err = db.Exec(`UPDATE tasks SET status='running' WHERE id='reserved'; INSERT INTO executions(id,task_id,status) VALUES('next','reserved','running')`)
+	require.NoError(t, err)
+	require.NoError(t, repo.RejectReservation(t.Context(), "reserved", "current"))
+	check("running", "cancelled")
+}

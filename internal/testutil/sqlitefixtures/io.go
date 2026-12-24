@@ -205,6 +205,12 @@ func (c *ioCounter) Snapshot() storefixture.IOStats {
 		if strings.Contains(q, "from agents") && !strings.Contains(q, "system_prompt") && !strings.Contains(q, "description") && strings.Contains(q, "select id, name,") {
 			stats.AgentTaskUIReads++
 		}
+		// Count the physical projection after the organization ownership CTEs.
+		if strings.HasPrefix(q, "with agent_configs as (") {
+			if _, projection, ok := strings.Cut(q, "in (select id from agent_configs)) "); ok {
+				q = projection
+			}
+		}
 		if strings.HasPrefix(q, "select ") && strings.Contains(q, "from agent_configs") {
 			if strings.HasPrefix(q, "select id, name, model, max_workers from agent_configs") {
 				stats.ModelWorkerReads++

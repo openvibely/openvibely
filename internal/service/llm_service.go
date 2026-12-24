@@ -1684,6 +1684,25 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 	if unsubscribeSteeringWakeup != nil {
 		unsubscribeSteeringWakeup()
 	}
+	// An admitted provider call can return after revocation. Close that call
+	// before any steering, worktree, credential or notification side effects.
+	if worker, ok := ctx.Value(runGuardKey{}).(*WorkerService); ok && ctx.Err() == nil {
+		if denied := worker.checkRunPermission(ctx, task); denied != nil {
+			if stopDiffBroadcast != nil {
+				close(stopDiffBroadcast)
+			}
+			if closer, ok := worker.runIdentities.(interface {
+				FinishRevoked(context.Context, string, string, bool) error
+			}); ok {
+				cleanup, stop := context.WithTimeout(context.Background(), 30*time.Second)
+				defer stop()
+				if closeErr := closer.FinishRevoked(cleanup, task.ID, exec.ID, err == nil); closeErr != nil {
+					return exec, result.ChatContext, errors.Join(denied, closeErr)
+				}
+			}
+			return exec, result.ChatContext, denied
+		}
+	}
 	output := result.Output
 	textOnlyOutput := result.TextOnlyOutput
 	tokensUsed := result.Usage.TotalTokens

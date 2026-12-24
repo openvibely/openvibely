@@ -2,10 +2,10 @@ package sqlite
 
 import (
 	"context"
-	"encoding/hex"
+	"strings"
+
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
-	"strings"
 )
 
 // Workspace chat is personal. Empty ownership denotes pre-isolation history,
@@ -16,9 +16,10 @@ func workspaceChatPredicate(ctx context.Context, projectColumn, ownerColumn stri
 	if !ok {
 		return "1=1"
 	}
-	org := "CAST(X'" + hex.EncodeToString([]byte(activeOrg(ctx))) + "' AS TEXT)"
-	user := "CAST(X'" + hex.EncodeToString([]byte(p.UserID)) + "' AS TEXT)"
-	return "(" + projectColumn + " != '__all_projects__' OR (" + ownerColumn + " = " + user + " OR (" + ownerColumn + " = '' AND EXISTS (SELECT 1 FROM org_memberships m JOIN users u ON u.id=m.user_id WHERE u.id=" + user + " AND u.disabled=0 AND m.org_id=" + org + " AND m.role IN ('owner','admin')))))"
+	orgColumn := strings.TrimSuffix(ownerColumn, "chat_owner_user_id") + "chat_org_id"
+	org := memberOrgSQL(ctx)
+	user := textLiteral(p.UserID)
+	return "((" + accessibleProjectPredicate(ctx, projectColumn, false) + " AND " + projectColumn + "!='__all_projects__') OR (" + projectColumn + "='__all_projects__' AND " + orgColumn + "=" + org + " AND (" + ownerColumn + "=" + user + " OR (" + ownerColumn + "='' AND EXISTS (SELECT 1 FROM org_memberships m WHERE m.user_id=" + user + " AND m.org_id=" + org + " AND m.role IN ('owner','admin'))))))"
 }
 func workspaceExecutionPredicate(ctx context.Context) string {
 	return "EXISTS (SELECT 1 FROM tasks chat_task WHERE chat_task.id=e.task_id AND " + workspaceChatPredicate(ctx, "chat_task.project_id", "chat_task.chat_owner_user_id") + ")"
@@ -54,7 +55,7 @@ func stampWorkspaceChatOwner(ctx context.Context, tx sqlExecutor, table, id, pro
 	if !ok {
 		return nil
 	}
-	_, err := tx.ExecContext(ctx, "UPDATE "+table+" SET chat_owner_user_id=? WHERE id=?", p.UserID, id)
+	_, err := tx.ExecContext(ctx, "UPDATE "+table+" SET chat_owner_user_id=?,chat_org_id="+memberOrgSQL(ctx)+" WHERE id=?", p.UserID, id)
 	return err
 }
 

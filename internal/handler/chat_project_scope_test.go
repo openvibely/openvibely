@@ -177,6 +177,9 @@ func TestChatProjectSelectionRechecksSelectedProjectBeforeCache(t *testing.T) {
 	require.True(t, h.liveEventVisible(ctx, visible, liveFrame{Event: "ready"}))
 
 	alice := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID})
+	private := liveFrame{Data: events.ChatEvent{ProjectID: models.AllProjectsID, AudienceUserID: models.BootstrapUserID, AudienceOrgID: "second"}}
+	require.False(t, h.liveEventVisible(alice, visible, private))
+	require.True(t, h.liveEventVisible(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "second"}), visible, private))
 	remoteProject := remoteid.ID("0123456789abcdef", "p1")
 	for _, data := range []any{
 		events.TaskEvent{ProjectID: remoteProject, TaskName: "remote", RemoteUserID: models.BootstrapUserID},

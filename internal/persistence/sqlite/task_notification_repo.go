@@ -26,17 +26,20 @@ func notificationUser(ctx context.Context) string {
 func alertAudience(ctx context.Context) string {
 	user := notificationUser(ctx)
 	if user == "" {
-		return "1=1"
+		return accessibleProjectPredicate(ctx, "alerts.project_id", false)
 	}
 	return accessibleProjectPredicate(ctx, "alerts.project_id", false) + ` AND (alerts.personal=0 OR EXISTS(SELECT 1 FROM alert_recipients ar WHERE ar.alert_id=alerts.id AND ar.user_id=` + user + `))`
 }
 func personalAlertQuery(ctx context.Context, query string) string {
 	user := notificationUser(ctx)
-	if user == "" {
+	receipt := ""
+	if user != "" {
+		query = strings.ReplaceAll(query, "is_read", "user_is_read")
+		receipt = `, EXISTS(SELECT 1 FROM alert_reads rd WHERE rd.alert_id=alerts.id AND rd.user_id=` + user + `) AS user_is_read`
+	} else if alertAudience(ctx) == "1=1" {
 		return query
 	}
-	query = strings.ReplaceAll(query, "is_read", "user_is_read")
-	cte := `WITH alerts AS (SELECT alerts.*, EXISTS(SELECT 1 FROM alert_reads rd WHERE rd.alert_id=alerts.id AND rd.user_id=` + user + `) AS user_is_read FROM main.alerts WHERE ` + alertAudience(ctx) + `) `
+	cte := `WITH alerts AS (SELECT alerts.*` + receipt + ` FROM main.alerts WHERE ` + alertAudience(ctx) + `) `
 	if strings.HasPrefix(query, "WITH ") {
 		return strings.TrimSpace(cte) + ", " + strings.TrimPrefix(query, "WITH ")
 	}
@@ -49,7 +52,7 @@ func (r *AlertRepo) TaskSubscribed(ctx context.Context, taskID string) (bool, er
 		return false, persistence.ErrProjectDenied
 	}
 	var allowed, subscribed bool
-	err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM task_notification_access WHERE task_id=? AND user_id=`+user+`), EXISTS(SELECT 1 FROM task_subscriptions WHERE task_id=? AND user_id=`+user+`)`, taskID, taskID).Scan(&allowed, &subscribed)
+	err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM task_notification_access WHERE `+accessibleProjectPredicate(ctx, "project_id", false)+` AND task_id=? AND user_id=`+user+`), EXISTS(SELECT 1 FROM task_subscriptions WHERE task_id=? AND user_id=`+user+`)`, taskID, taskID).Scan(&allowed, &subscribed)
 	if err != nil {
 		return false, err
 	}
@@ -65,7 +68,7 @@ func (r *AlertRepo) SetTaskSubscribed(ctx context.Context, taskID string, subscr
 	}
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
 		var allowed bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM task_notification_access WHERE task_id=? AND user_id=`+user+`)`, taskID).Scan(&allowed); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM task_notification_access WHERE `+accessibleProjectPredicate(ctx, "project_id", false)+` AND task_id=? AND user_id=`+user+`)`, taskID).Scan(&allowed); err != nil {
 			return err
 		}
 		if !allowed {

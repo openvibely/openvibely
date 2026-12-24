@@ -18,6 +18,7 @@ import (
 	"github.com/openvibely/openvibely/internal/memory"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/internal/update"
 )
 
@@ -661,6 +662,20 @@ func (w *WorkerService) executeTask(task models.Task, agentConfigID string, prep
 		}
 		if err != nil {
 			executionErr = fmt.Errorf("task execution authorization: %w", err)
+			if ordinaryReserved {
+				if errors.Is(err, persistence.ErrProjectDenied) || errors.Is(err, persistence.ErrOrgDenied) {
+					if closer, ok := w.runIdentities.(interface {
+						RejectReservation(context.Context, string, string) error
+					}); ok {
+						if closeErr := closer.RejectReservation(context.Background(), task.ID, reservedExecutionID); closeErr != nil {
+							applog.Infof("[worker] closing denied reservation %s: %v", reservedExecutionID, closeErr)
+							retryReserved = true
+						}
+					}
+				} else {
+					retryReserved = taskCtx.Err() == nil
+				}
+			}
 			completionAttempted = false
 			return
 		}
@@ -842,6 +857,27 @@ func (w *WorkerService) executeTask(task models.Task, agentConfigID string, prep
 		task.Status = models.StatusRunning
 	}
 
+	if w.runIdentities != nil {
+		taskCtx = context.WithValue(taskCtx, runGuardKey{}, w)
+		if err := w.checkRunPermission(taskCtx, task); err != nil {
+			executionErr = err
+			completionAttempted = false
+			if ordinaryReserved {
+				if closer, ok := w.runIdentities.(interface {
+					RejectReservation(context.Context, string, string) error
+				}); ok {
+					if err := closer.RejectReservation(context.Background(), task.ID, reservedExecutionID); err != nil {
+						retryReserved = true
+					}
+				}
+			} else if !isPrepared && w.taskRepo != nil {
+				if err := w.taskRepo.UpdateStatus(context.Background(), task.ID, models.StatusCancelled); err != nil {
+					applog.Infof("[worker] closing denied task %s: %v", task.ID, err)
+				}
+			}
+			return
+		}
+	}
 	if isPrepared {
 		if handled, err := w.runNativeSchedule(taskCtx, task); handled {
 			executionErr = err
@@ -864,6 +900,10 @@ func (w *WorkerService) executeTask(task models.Task, agentConfigID string, prep
 	afterCompleteErr := executionErr
 	if taskCtx.Err() != nil {
 		afterCompleteErr = taskCtx.Err()
+	}
+	if errors.Is(executionErr, authz.ErrDenied) || w.runIdentities != nil && w.checkRunPermission(context.WithoutCancel(taskCtx), task) != nil {
+		completionAttempted = false
+		return
 	}
 	turn.AfterComplete(afterCompleteErr, chatContext)
 }
@@ -1356,6 +1396,15 @@ func (w *WorkerService) getProjectMaxWorkers(projectID string) int {
 // resolveAgentConfigID determines which agent config ID will be used for a task.
 // It mirrors the resolution logic in LLMService.ExecuteTask.
 func (w *WorkerService) resolveAgentConfigID(ctx context.Context, task models.Task) string {
+	if _, identified := models.PrincipalFromContext(ctx); !identified {
+		if resolver, ok := w.runIdentities.(runScopeStore); ok {
+			project, org, err := resolver.RunScope(ctx, "task", task.ID)
+			if err != nil || project != task.ProjectID || org == "" {
+				return ""
+			}
+			ctx = persistence.WithMaintenanceOrg(ctx, org)
+		}
+	}
 	if task.AgentID == nil && task.ModelSelection == models.TaskModelAuto && task.SwarmRole == "" && w.llmConfigRepo != nil {
 		id, _ := AutoModelID(ctx, w.llmConfigRepo, task.Prompt, false)
 		return id

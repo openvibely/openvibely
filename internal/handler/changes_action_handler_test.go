@@ -323,14 +323,20 @@ func TestChangesActionLocalRebaseEligibilityUsesSelectedTarget(t *testing.T) {
 }
 
 func TestGitActionInheritancePerUser(t *testing.T) {
-	h, _, _, _ := setupTestHandlerWithStores(t)
+	h, _, _, stores := setupTestHandlerWithStores(t)
 	ctx := t.Context()
 	project := &models.Project{Name: "Local", RepoPath: createHandlerTestGitRepo(t)}
 	require.NoError(t, h.projectSvc.Create(ctx, project))
 	task := createTask(t, h, project.ID, "First")
-	other := models.WithPrincipal(ctx, models.Principal{UserID: "other"})
+	org := service.NewOrganizationService(stores.Organizations, "secret")
+	invitation, err := org.Invite(ctx, models.BootstrapUserID, "member")
+	require.NoError(t, err)
+	user, err := org.Accept(ctx, invitation, "other", "long-test-password", "")
+	require.NoError(t, err)
+	require.NoError(t, stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project.ID, user.UserID, "editor"))
+	other := models.WithPrincipal(ctx, user.Principal)
 	prefs := changesActionPreferences{Mode: "local", Method: "ff", LocalBranch: "main"}
-	_, err := actChangesSettings(h, other, changesSettingsArgs{TaskID: task.ID, Prefs: prefs})
+	_, err = actChangesSettings(h, other, changesSettingsArgs{TaskID: task.ID, Prefs: prefs})
 	require.NoError(t, err)
 	mine := createTask(t, h, project.ID, "Mine")
 	got, err := h.changesActionSettings(ctx, mine.ID)

@@ -1018,7 +1018,7 @@ func resolveGitHubRuntimeProject(ctx context.Context, opts githubIssueRuntimeOpt
 		return nil, err
 	}
 	if project == nil {
-		return nil, fmt.Errorf("current project not found")
+		return nil, persistence.ErrProjectDenied
 	}
 	return project, nil
 }

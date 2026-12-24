@@ -45,3 +45,18 @@ type OrganizationStore interface {
 	SetPreferences(ctx context.Context, userID string, values map[string]string) error
 	ComparePreferences(ctx context.Context, userID string, expected, values, guards map[string]string) (bool, error)
 }
+
+// MaintenanceOrg is for installation jobs iterating persisted organizations.
+// It never creates a user or overrides a session.
+type maintenanceOrgKey struct{}
+
+func WithMaintenanceOrg(ctx context.Context, org string) context.Context {
+	if _, ok := models.PrincipalFromContext(ctx); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, maintenanceOrgKey{}, org)
+}
+func MaintenanceOrg(ctx context.Context) (string, bool) {
+	org, ok := ctx.Value(maintenanceOrgKey{}).(string)
+	return org, ok
+}

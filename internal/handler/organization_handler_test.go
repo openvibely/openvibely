@@ -177,6 +177,7 @@ func TestOrganizationMemberRemovalClosesWebSocket(t *testing.T) {
 	require.NoError(t, err)
 	member, err := s.Accept(t.Context(), invite, "socket-user", "socket-password-long", "")
 	require.NoError(t, err)
+	require.NoError(t, tc.stores.ProjectAccess.SetMember(t.Context(), models.BootstrapUserID, "default", member.UserID, "viewer"))
 	token, err := s.NewSession(t.Context(), member.UserID, time.Hour)
 	require.NoError(t, err)
 	server := httptest.NewServer(e)

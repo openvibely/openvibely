@@ -452,5 +452,9 @@ func (s *TaskGoalService) authorizeGoalRun(ctx context.Context, goal *models.Tas
 	if err := s.access.Require(ctx, task.ProjectID, permission); err != nil {
 		return err
 	}
-	return s.access.Require(models.WithPrincipal(ctx, models.Principal{UserID: userID}), task.ProjectID, permission)
+	runCtx, err := s.access.ResourceActor(ctx, "task", task.ID, task.ProjectID, userID)
+	if err != nil {
+		return err
+	}
+	return s.access.Require(runCtx, task.ProjectID, permission)
 }

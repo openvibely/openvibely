@@ -6,15 +6,31 @@ import (
 	"strings"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 )
 
 // accessibleProjectPredicate scopes aggregate queries to the caller's real
 // projects before pagination or aggregation. column is an internal SQL identifier.
 // No-principal server jobs retain their existing system-wide behavior.
 func accessibleProjectPredicate(ctx context.Context, column string, edit bool) string {
+	memberRole := "am.role IN ('viewer','editor','maintainer')"
+	if edit {
+		memberRole = "am.role IN ('editor','maintainer')"
+	}
+	return projectRolePredicate(ctx, column, memberRole)
+}
+
+func managedProjectPredicate(ctx context.Context, column string) string {
+	return projectRolePredicate(ctx, column, "am.role='maintainer'")
+}
+
+func projectRolePredicate(ctx context.Context, column, memberRole string) string {
 	scope := scopeProjectsPredicate(ctx, column)
 	principal, ok := models.PrincipalFromContext(ctx)
 	if !ok {
+		if org, scoped := persistence.MaintenanceOrg(ctx); scoped {
+			return column + ` IN (SELECT project_id FROM project_organizations WHERE org_id=` + textLiteral(org) + `) AND ` + scope
+		}
 		return scope
 	}
 	// A hex SQL literal preserves the existing query's placeholder layout without
@@ -22,10 +38,6 @@ func accessibleProjectPredicate(ctx context.Context, column string, edit bool) s
 	// not by an extra authorization query per returned row.
 	org := "CAST(X'" + hex.EncodeToString([]byte(activeOrg(ctx))) + "' AS TEXT)"
 	user := "CAST(X'" + hex.EncodeToString([]byte(principal.UserID)) + "' AS TEXT)"
-	memberRole := "am.role IN ('viewer','editor','maintainer')"
-	if edit {
-		memberRole = "am.role IN ('editor','maintainer')"
-	}
 	return column + ` IN (SELECT ap.project_id FROM project_organizations ap
  JOIN org_memberships om ON om.org_id=ap.org_id
  JOIN users au ON au.id=om.user_id AND au.disabled=0

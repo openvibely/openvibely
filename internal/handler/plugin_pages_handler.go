@@ -190,14 +190,20 @@ func (h *Handler) PluginPage(c echo.Context) error {
 		return err
 	}
 	binding := h.pagePlugins.Conversation(r.Ref())
-	unlock := persistence.LockTaskLifecycle(binding.LockKey())
-	_, err = h.pageConversationTask(ctx, binding, "", "")
-	unlock()
+	// A viewer can open a new page before its first chat exists.
+	if h.projectAccessSvc == nil || h.projectAccessSvc.Require(ctx, in.ProjectID, authz.Edit) == nil {
+		unlock := persistence.LockTaskLifecycle(binding.LockKey())
+		_, err = h.pageConversationTask(ctx, binding, "", "")
+		unlock()
+	}
 	if err != nil {
 		return err
 	}
 	if err := h.loadPluginChatHistory(ctx, &v); err != nil {
 		return err
+	}
+	if v.ChatTask == nil {
+		v.ChatTask = &models.Task{ProjectID: in.ProjectID, Category: pageConversationCategory}
 	}
 	c.SetRequest(c.Request().WithContext(components.WithThreadSurface(ctx, pluginThreadSurface(r.Instance.ID, r.Instance.ProjectID))))
 	c.Response().Header().Set("Cache-Control", "no-store")

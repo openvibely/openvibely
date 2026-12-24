@@ -244,7 +244,7 @@ func (r *AgentRepo) normalizeAndValidateAgentName(ctx context.Context, a *models
 		return nil
 	}
 
-	rows, err := r.db.QueryContext(ctx, `
+	rows, err := r.db.QueryContext(ctx, agentScope(ctx)+`
 		SELECT id
 		FROM agents
 		WHERE LOWER(TRIM(name)) = LOWER(?)
@@ -283,7 +283,7 @@ func (r *AgentRepo) List(ctx context.Context) ([]models.Agent, error) {
 // Task create/edit renders. It intentionally retains disabled, non-selectable,
 // and archived-at rows so handlers can preserve current-assignment semantics.
 func (r *AgentRepo) ListTaskUIOptions(ctx context.Context) ([]persistence.AgentTaskUIOption, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT `+agentTaskUIOptionColumns+` FROM agents
+	rows, err := r.db.QueryContext(ctx, agentScope(ctx)+`SELECT `+agentTaskUIOptionColumns+` FROM agents
 		WHERE COALESCE(generated_status, 'user_edited') <> 'archived'
 		ORDER BY name ASC`)
 	if err != nil {
@@ -305,7 +305,7 @@ func (r *AgentRepo) ListTaskUIOptions(ctx context.Context) ([]persistence.AgentT
 // ListScheduleOptions returns active primary-Agent options available to a
 // project without selecting or hydrating the Agent's rich configuration.
 func (r *AgentRepo) ListScheduleOptions(ctx context.Context, projectID string) ([]persistence.AgentScheduleOption, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT `+agentScheduleOptionColumns+` FROM agents
+	rows, err := r.db.QueryContext(ctx, agentScope(ctx)+`SELECT `+agentScheduleOptionColumns+` FROM agents
 		WHERE COALESCE(generated_status, 'user_edited') <> 'archived'
 		  AND archived_at IS NULL
 		  AND COALESCE(enabled, 1) = 1
@@ -335,7 +335,7 @@ func (r *AgentRepo) ListScheduleOptions(ctx context.Context, projectID string) (
 // It keeps filtering metadata needed by the inspector while avoiding full Agent
 // hydration and decoding only the attached skill names.
 func (r *AgentRepo) ListAgentListSummaries(ctx context.Context) ([]persistence.AgentListSummary, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT `+agentListSummaryColumns+` FROM agents WHERE COALESCE(generated_status, 'user_edited') <> 'archived' ORDER BY name ASC`)
+	rows, err := r.db.QueryContext(ctx, agentScope(ctx)+`SELECT `+agentListSummaryColumns+` FROM agents WHERE COALESCE(generated_status, 'user_edited') <> 'archived' ORDER BY name ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("listing agent list summaries: %w", err)
 	}
@@ -363,7 +363,7 @@ func (r *AgentRepo) ListPageFiltered(ctx context.Context, limit, offset int, fil
 	if cursorErr != nil {
 		return nil, cursorErr
 	}
-	rows, err := r.db.QueryContext(ctx, query, args...)
+	rows, err := r.db.QueryContext(ctx, agentScope(ctx)+query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("listing agent page: %w", err)
 	}
@@ -431,7 +431,7 @@ func buildAgentPageFilteredQuery(limit, offset int, filter persistence.AgentPage
 }
 
 func (r *AgentRepo) ListChatAssignableDefinitions(ctx context.Context) ([]models.ChatAssignableAgentDefinition, error) {
-	rows, err := r.db.QueryContext(ctx, `
+	rows, err := r.db.QueryContext(ctx, agentScope(ctx)+`
 			SELECT id, name, COALESCE(description, ''), COALESCE(key, ''), COALESCE(system_kind, ''),
 			       COALESCE(selectable_as_primary, 1), COALESCE(enabled, 1),
 			       COALESCE(generated_status, 'user_edited'), archived_at
@@ -455,7 +455,7 @@ func (r *AgentRepo) ListChatAssignableDefinitions(ctx context.Context) ([]models
 }
 
 func (r *AgentRepo) ListRuntimeSummaries(ctx context.Context) ([]persistence.AgentRuntimeSummary, error) {
-	rows, err := r.db.QueryContext(ctx, `
+	rows, err := r.db.QueryContext(ctx, agentScope(ctx)+`
 		SELECT name, description, model,
 		       COALESCE(json_array_length(skills), 0) AS skill_count,
 		       COALESCE(json_array_length(mcp_servers), 0) AS mcp_server_count
@@ -487,7 +487,7 @@ func (r *AgentRepo) GetTaskDetailAgentLabel(ctx context.Context, projectID, agen
 	}
 
 	var option persistence.AgentPickerOption
-	err := r.db.QueryRowContext(ctx, `
+	err := r.db.QueryRowContext(ctx, agentScope(ctx)+`
 		SELECT id, name
 		FROM agents
 		WHERE id = ?
@@ -507,7 +507,7 @@ func (r *AgentRepo) GetTaskDetailAgentLabel(ctx context.Context, projectID, agen
 }
 
 func (r *AgentRepo) ListPickerOptions(ctx context.Context) ([]persistence.AgentPickerOption, error) {
-	rows, err := r.db.QueryContext(ctx, `
+	rows, err := r.db.QueryContext(ctx, agentScope(ctx)+`
 		SELECT id, name
 		FROM agents
 		WHERE COALESCE(generated_status, 'user_edited') <> 'archived'
@@ -532,7 +532,7 @@ func (r *AgentRepo) ListPickerOptions(ctx context.Context) ([]persistence.AgentP
 // project-scoped agents owned by projectID. It intentionally keeps the picker
 // projection small: IDs, names, and ownership for filtering combined views.
 func (r *AgentRepo) ListPickerOptionsForProject(ctx context.Context, projectID string) ([]persistence.AgentPickerOption, error) {
-	rows, err := r.db.QueryContext(ctx, `
+	rows, err := r.db.QueryContext(ctx, agentScope(ctx)+`
 		SELECT id, name, CASE WHEN scope = 'project' THEN COALESCE(project_id, '') ELSE '' END
 		FROM agents
 		WHERE COALESCE(generated_status, 'user_edited') <> 'archived'
@@ -558,7 +558,7 @@ func (r *AgentRepo) ListPickerOptionsForProject(ctx context.Context, projectID s
 }
 
 func (r *AgentRepo) ListSkillCatalogRefs(ctx context.Context) ([]persistence.AgentSkillCatalogRef, error) {
-	rows, err := r.db.QueryContext(ctx, `
+	rows, err := r.db.QueryContext(ctx, agentScope(ctx)+`
 		SELECT id, COALESCE(key, ''), project_id
 		FROM agents
 		WHERE COALESCE(generated_status, 'user_edited') <> 'archived'
@@ -590,7 +590,7 @@ func (r *AgentRepo) ListSelectableReferencesForProject(ctx context.Context, proj
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
-	rows, err := r.db.QueryContext(ctx, `SELECT `+agentSelectableReferenceColumns+` FROM agents
+	rows, err := r.db.QueryContext(ctx, agentScope(ctx)+`SELECT `+agentSelectableReferenceColumns+` FROM agents
 		WHERE COALESCE(generated_status, 'user_edited') <> 'archived'
 		  AND archived_at IS NULL
 		  AND COALESCE(enabled, 1) = 1 AND COALESCE(selectable_as_primary, 1) = 1
@@ -616,7 +616,7 @@ func (r *AgentRepo) ListSelectableForProject(ctx context.Context, projectID stri
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
-	rows, err := r.db.QueryContext(ctx, `SELECT `+agentColumns+` FROM agents
+	rows, err := r.db.QueryContext(ctx, agentScope(ctx)+`SELECT `+agentColumns+` FROM agents
 		WHERE COALESCE(generated_status, 'user_edited') <> 'archived'
 		  AND archived_at IS NULL
 		  AND COALESCE(enabled, 1) = 1 AND COALESCE(selectable_as_primary, 1) = 1
@@ -645,7 +645,7 @@ func (r *AgentRepo) ListIncludingArchived(ctx context.Context) ([]models.Agent, 
 }
 
 func (r *AgentRepo) list(ctx context.Context, query string) ([]models.Agent, error) {
-	rows, err := r.db.QueryContext(ctx, query)
+	rows, err := r.db.QueryContext(ctx, agentScope(ctx)+query)
 	if err != nil {
 		return nil, fmt.Errorf("listing agents: %w", err)
 	}
@@ -664,7 +664,7 @@ func (r *AgentRepo) list(ctx context.Context, query string) ([]models.Agent, err
 
 func (r *AgentRepo) GetByID(ctx context.Context, id string) (*models.Agent, error) {
 	a, err := scanAgent(r.db.QueryRowContext(ctx,
-		`SELECT `+agentColumns+` FROM agents WHERE id = ?`, id))
+		agentScope(ctx)+`SELECT `+agentColumns+` FROM agents WHERE id = ?`, id))
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -706,7 +706,7 @@ func (r *AgentRepo) ListSelectableByName(ctx context.Context, name string) ([]mo
 
 func (r *AgentRepo) listByName(ctx context.Context, name, extraWhere string) ([]models.Agent, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT `+agentColumns+` FROM agents WHERE LOWER(TRIM(name)) = LOWER(?) AND COALESCE(generated_status, 'user_edited') <> 'archived'`+extraWhere+` ORDER BY created_at ASC`, strings.TrimSpace(name))
+		agentScope(ctx)+`SELECT `+agentColumns+` FROM agents WHERE LOWER(TRIM(name)) = LOWER(?) AND COALESCE(generated_status, 'user_edited') <> 'archived'`+extraWhere+` ORDER BY created_at ASC`, strings.TrimSpace(name))
 	if err != nil {
 		return nil, fmt.Errorf("listing agents by name: %w", err)
 	}
@@ -730,7 +730,7 @@ func (r *AgentRepo) GetByKey(ctx context.Context, key string) (*models.Agent, er
 		return nil, nil
 	}
 	a, err := scanAgent(r.db.QueryRowContext(ctx,
-		`SELECT `+agentColumns+` FROM agents WHERE key = ? AND COALESCE(generated_status, 'user_edited') <> 'archived' ORDER BY created_at ASC LIMIT 1`, key))
+		agentScope(ctx)+`SELECT `+agentColumns+` FROM agents WHERE key = ? AND COALESCE(generated_status, 'user_edited') <> 'archived' ORDER BY created_at ASC LIMIT 1`, key))
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -748,7 +748,7 @@ func (r *AgentRepo) GetByKeyIncludingArchived(ctx context.Context, key string) (
 		return nil, nil
 	}
 	a, err := scanAgent(r.db.QueryRowContext(ctx,
-		`SELECT `+agentColumns+` FROM agents WHERE key = ? ORDER BY created_at ASC LIMIT 1`, key))
+		agentScope(ctx)+`SELECT `+agentColumns+` FROM agents WHERE key = ? ORDER BY created_at ASC LIMIT 1`, key))
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -776,7 +776,7 @@ func (r *AgentRepo) MarkArchived(ctx context.Context, id, absorbedInto, reason s
 	_, err := execBoundSQLite(ctx, r.db,
 		`UPDATE agents SET generated_status = 'archived', enabled = 0,
 		 absorbed_into = ?, source_refs_json = ?, archived_at = datetime('now'),
-		 updated_at = datetime('now') WHERE id = ?`,
+		 updated_at = datetime('now') WHERE org_id=`+memberOrgSQL(ctx)+` AND id = ?`,
 		absorbed, refsJSON, id)
 	if err != nil {
 		return fmt.Errorf("archiving agent: %w", err)
@@ -786,7 +786,7 @@ func (r *AgentRepo) MarkArchived(ctx context.Context, id, absorbedInto, reason s
 
 func (r *AgentRepo) GetBySystemKind(ctx context.Context, systemKind string) (*models.Agent, error) {
 	a, err := scanAgent(r.db.QueryRowContext(ctx,
-		`SELECT `+agentColumns+` FROM agents WHERE system_kind = ? AND COALESCE(generated_status, 'user_edited') <> 'archived' ORDER BY created_at ASC LIMIT 1`, systemKind))
+		agentScope(ctx)+`SELECT `+agentColumns+` FROM agents WHERE system_kind = ? AND COALESCE(generated_status, 'user_edited') <> 'archived' ORDER BY created_at ASC LIMIT 1`, systemKind))
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -798,7 +798,7 @@ func (r *AgentRepo) GetBySystemKind(ctx context.Context, systemKind string) (*mo
 
 func (r *AgentRepo) ListBySystemKind(ctx context.Context, systemKind string) ([]models.Agent, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT `+agentColumns+` FROM agents WHERE system_kind = ? AND COALESCE(generated_status, 'user_edited') <> 'archived' ORDER BY created_at ASC`, systemKind)
+		agentScope(ctx)+`SELECT `+agentColumns+` FROM agents WHERE system_kind = ? AND COALESCE(generated_status, 'user_edited') <> 'archived' ORDER BY created_at ASC`, systemKind)
 	if err != nil {
 		return nil, fmt.Errorf("listing agents by system kind: %w", err)
 	}
@@ -815,7 +815,28 @@ func (r *AgentRepo) ListBySystemKind(ctx context.Context, systemKind string) ([]
 	return agents, rows.Err()
 }
 
+func validateAgentOwner(ctx context.Context, db sqlExecutor, a *models.Agent) error {
+	if p, ok := models.PrincipalFromContext(ctx); ok {
+		if _, err := orgAdminRole(ctx, db, p.UserID); err != nil {
+			return err
+		}
+		if a.ProjectID != "" {
+			var valid bool
+			if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM project_organizations WHERE project_id=? AND org_id=`+memberOrgSQL(ctx)+`)`, a.ProjectID).Scan(&valid); err != nil {
+				return err
+			}
+			if !valid {
+				return persistence.ErrProjectDenied
+			}
+		}
+	}
+	return requireOwnedModel(ctx, db, &a.Model)
+}
+
 func (r *AgentRepo) Create(ctx context.Context, a *models.Agent) error {
+	if err := validateAgentOwner(ctx, r.db, a); err != nil {
+		return err
+	}
 	applyAgentDefaults(a)
 	if err := r.normalizeAndValidateAgentName(ctx, a); err != nil {
 		return err
@@ -861,13 +882,13 @@ func (r *AgentRepo) Create(ctx context.Context, a *models.Agent) error {
 		absorbedInto = a.AbsorbedInto
 	}
 	err = queryRowBoundSQLite(ctx, r.db,
-		`INSERT INTO agents (
+		`INSERT INTO agents (org_id,
 		   id, name, description, system_prompt, model, tools, tool_config,
 		   plugins, mcp_servers, skills, system_kind,
 		   key, scope, project_id, selectable_as_primary, enabled,
 		   permission_defaults_json, model_defaults_json,
 		   created_by, generated_status, absorbed_into, source_refs_json
-		 ) VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+		 ) VALUES (`+memberOrgSQL(ctx)+`,lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 		   ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 RETURNING id, created_at, updated_at`,
 		a.Name, a.Description, a.SystemPrompt, a.Model,
@@ -904,6 +925,9 @@ func applyAgentDefaults(a *models.Agent) {
 }
 
 func (r *AgentRepo) Update(ctx context.Context, a *models.Agent) error {
+	if err := validateAgentOwner(ctx, r.db, a); err != nil {
+		return err
+	}
 	applyAgentDefaults(a)
 	if err := r.normalizeAndValidateAgentName(ctx, a); err != nil {
 		return err
@@ -959,7 +983,7 @@ func (r *AgentRepo) Update(ctx context.Context, a *models.Agent) error {
 		 created_by = ?, generated_status = ?, absorbed_into = ?, source_refs_json = ?,
 		 archived_at = ?,
 		 updated_at = datetime('now')
-		 WHERE id = ?`,
+		 WHERE org_id=`+memberOrgSQL(ctx)+` AND id = ?`,
 		a.Name, a.Description, a.SystemPrompt, a.Model,
 		toolsJSON, toolConfigJSON, pluginsJSON, mcpJSON, skillsJSON, a.SystemKind,
 		a.Key, string(a.Scope), projectID, boolToInt(a.SelectableAsPrimary), boolToInt(a.Enabled),
@@ -974,6 +998,10 @@ func (r *AgentRepo) Update(ctx context.Context, a *models.Agent) error {
 }
 
 func (r *AgentRepo) DeleteBulk(ctx context.Context, ids []string) error {
+	return r.deleteAgents(ctx, ids, false)
+}
+
+func (r *AgentRepo) deleteAgents(ctx context.Context, ids []string, allowSystem bool) error {
 	if len(ids) == 0 {
 		return fmt.Errorf("at least one agent is required")
 	}
@@ -987,20 +1015,32 @@ func (r *AgentRepo) DeleteBulk(ctx context.Context, ids []string) error {
 	for i := range ids {
 		args[i] = ids[i]
 	}
+	if p, ok := models.PrincipalFromContext(ctx); ok {
+		if _, err := orgAdminRole(ctx, conn, p.UserID); err != nil {
+			return err
+		}
+	}
 	var count, protected int
-	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(CASE WHEN generated_status = 'protected' THEN 1 ELSE 0 END), 0) FROM agents WHERE id IN (`+placeholders+`)`, args...).Scan(&count, &protected); err != nil {
+	if err := conn.QueryRowContext(ctx, agentScope(ctx)+`SELECT COUNT(*), COALESCE(SUM(CASE WHEN generated_status = 'protected' THEN 1 ELSE 0 END), 0) FROM agents WHERE id IN (`+placeholders+`)`, args...).Scan(&count, &protected); err != nil {
 		return err
 	}
 	if count != len(ids) {
 		return fmt.Errorf("agent not found")
 	}
-	if protected > 0 {
+	if protected > 0 && !allowSystem {
 		return fmt.Errorf("protected system agents cannot be deleted")
+	}
+	var foreign bool
+	if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks t LEFT JOIN project_organizations p ON t.project_id=p.project_id WHERE t.agent_definition_id IN (`+placeholders+`) AND (CASE WHEN t.project_id='__all_projects__' THEN t.chat_org_id ELSE p.org_id END) IS NOT `+memberOrgSQL(ctx)+`)`, args...).Scan(&foreign); err != nil {
+		return err
+	}
+	if foreign {
+		return persistence.ErrProjectDenied
 	}
 	if _, err := conn.ExecContext(ctx, `UPDATE tasks SET agent_definition_id = NULL WHERE agent_definition_id IN (`+placeholders+`)`, args...); err != nil {
 		return err
 	}
-	if _, err := conn.ExecContext(ctx, `DELETE FROM agents WHERE id IN (`+placeholders+`)`, args...); err != nil {
+	if _, err := conn.ExecContext(ctx, `DELETE FROM agents WHERE org_id=`+memberOrgSQL(ctx)+` AND id IN (`+placeholders+`)`, args...); err != nil {
 		return err
 	}
 	_, err = conn.ExecContext(ctx, `COMMIT`)
@@ -1008,15 +1048,9 @@ func (r *AgentRepo) DeleteBulk(ctx context.Context, ids []string) error {
 }
 
 func (r *AgentRepo) Delete(ctx context.Context, id string) error {
-	// Nullify FK references in tasks before deleting
-	if _, err := execBoundSQLite(ctx, r.db, `UPDATE tasks SET agent_definition_id = NULL WHERE agent_definition_id = ?`, id); err != nil {
-		return fmt.Errorf("nullifying agent in tasks: %w", err)
-	}
-	_, err := execBoundSQLite(ctx, r.db, `DELETE FROM agents WHERE id = ?`, id)
-	if err != nil {
-		return fmt.Errorf("deleting agent: %w", err)
-	}
-	return nil
+	// Single-record maintenance also removes obsolete system profiles.
+	_, identified := models.PrincipalFromContext(ctx)
+	return r.deleteAgents(ctx, []string{id}, !identified)
 }
 
 func (r *AgentRepo) GetByIDs(ctx context.Context, ids []string) (map[string]*models.Agent, error) {
@@ -1030,7 +1064,7 @@ func (r *AgentRepo) GetByIDs(ctx context.Context, ids []string) (map[string]*mod
 		args[i] = id
 	}
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT `+agentColumns+` FROM agents WHERE id IN (`+strings.Join(placeholders, ",")+`)`, args...)
+		agentScope(ctx)+`SELECT `+agentColumns+` FROM agents WHERE id IN (`+strings.Join(placeholders, ",")+`)`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("batch getting agents: %w", err)
 	}

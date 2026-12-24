@@ -240,7 +240,7 @@ func claimAutomationTaskAdmission(ctx context.Context, conn sqlExecutor, input a
 		}
 	}
 	if runUser != "" {
-		role, err := projectRole(ctx, conn, runUser, input.projectID)
+		role, err := persistedProjectActorRole(ctx, conn, runUser, input.projectID)
 		if err != nil {
 			return automationTaskAdmissionResult{}, err
 		}
@@ -517,7 +517,7 @@ func (r *AutomationRepo) ClaimScheduledOccurrence(ctx context.Context, schedule 
 		return nil, nil, err
 	}
 	if runUser != "" {
-		role, err := projectRole(ctx, conn, runUser, runProject)
+		role, err := persistedProjectActorRole(ctx, conn, runUser, runProject)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -549,7 +549,7 @@ func (r *AutomationRepo) ClaimScheduledOccurrence(ctx context.Context, schedule 
 			return nil, nil, err
 		}
 		if initiatingUser != "" {
-			role, err := projectRole(ctx, conn, initiatingUser, existing.ProjectID)
+			role, err := persistedProjectActorRole(ctx, conn, initiatingUser, existing.ProjectID)
 			if err != nil {
 				return nil, nil, err
 			}

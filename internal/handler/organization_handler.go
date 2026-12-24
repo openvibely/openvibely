@@ -55,6 +55,11 @@ func requireOrgSameOrigin(c echo.Context) error {
 	return nil
 }
 func (h *Handler) organizationAuth(c echo.Context, next echo.HandlerFunc) error {
+	// The inbound handler verifies the endpoint secret and restores its saved
+	// actor. A browser cookie or auth-off owner must not select the tenant.
+	if c.Request().Method == http.MethodPost && c.Path() == "/webhooks/inbound/:pathToken" {
+		return next(c)
+	}
 	path := c.Request().URL.Path
 	if c.Request().Method == http.MethodPost && (path == "/login" || path == "/invite" || strings.HasPrefix(path, "/organization")) {
 		c.Request().Body = http.MaxBytesReader(c.Response(), c.Request().Body, 16<<10)

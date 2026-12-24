@@ -31,6 +31,9 @@ func activeOrg(ctx context.Context) string {
 	if p, ok := models.PrincipalFromContext(ctx); ok && p.OrgID != "" {
 		return p.OrgID
 	}
+	if org, ok := persistence.MaintenanceOrg(ctx); ok {
+		return org
+	}
 	return models.DefaultOrgID
 }
 
@@ -408,11 +411,17 @@ func (r *OrganizationRepo) Preferences(ctx context.Context, id string, keys []st
 	if len(keys) == 0 {
 		return out, nil
 	}
+	if p, ok := models.PrincipalFromContext(ctx); ok && p.UserID != id {
+		return nil, persistence.ErrOrgDenied
+	}
+	mapped := map[string]string{}
 	args := []any{id}
 	for _, key := range keys {
-		args = append(args, key)
+		stored := preferenceKey(ctx, key)
+		mapped[stored] = key
+		args = append(args, stored)
 	}
-	rows, err := r.db.QueryContext(ctx, `SELECT key,value FROM user_preferences WHERE user_id=? AND key IN (`+strings.TrimSuffix(strings.Repeat("?,", len(keys)), ",")+`)`, args...)
+	rows, err := r.db.QueryContext(ctx, `SELECT key,value FROM user_preferences WHERE `+memberOrgSQL(ctx)+` IS NOT NULL AND user_id=? AND key IN (`+strings.TrimSuffix(strings.Repeat("?,", len(keys)), ",")+`)`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -422,19 +431,22 @@ func (r *OrganizationRepo) Preferences(ctx context.Context, id string, keys []st
 		if err := rows.Scan(&key, &value); err != nil {
 			return nil, err
 		}
-		out[key] = value
+		out[mapped[key]] = value
 	}
 	return out, rows.Err()
 }
 func (r *OrganizationRepo) SetPreferences(ctx context.Context, id string, values map[string]string) error {
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := checkPreferenceUser(ctx, tx, id); err != nil {
+			return err
+		}
 		return setPreferences(ctx, tx, id, values)
 	})
 }
 
 func setPreferences(ctx context.Context, tx sqlExecutor, id string, values map[string]string) error {
 	for key, value := range values {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO user_preferences(user_id,key,value) VALUES(?,?,?) ON CONFLICT(user_id,key) DO UPDATE SET value=excluded.value`, id, key, value); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO user_preferences(user_id,key,value) VALUES(?,?,?) ON CONFLICT(user_id,key) DO UPDATE SET value=excluded.value`, id, preferenceKey(ctx, key), value); err != nil {
 			return err
 		}
 	}
@@ -444,10 +456,13 @@ func setPreferences(ctx context.Context, tx sqlExecutor, id string, values map[s
 func (r *OrganizationRepo) ComparePreferences(ctx context.Context, userID string, expected, values, guards map[string]string) (bool, error) {
 	updated := false
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := checkPreferenceUser(ctx, tx, userID); err != nil {
+			return err
+		}
 		for _, group := range []map[string]string{expected, guards} {
 			for key, want := range group {
 				var got string
-				err := tx.QueryRowContext(ctx, `SELECT value FROM user_preferences WHERE user_id=? AND key=?`, userID, key).Scan(&got)
+				err := tx.QueryRowContext(ctx, `SELECT value FROM user_preferences WHERE user_id=? AND key=?`, userID, preferenceKey(ctx, key)).Scan(&got)
 				if err != nil && !errors.Is(err, sql.ErrNoRows) {
 					return err
 				}
@@ -457,7 +472,7 @@ func (r *OrganizationRepo) ComparePreferences(ctx context.Context, userID string
 			}
 		}
 		for key, value := range values {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO user_preferences(user_id,key,value) VALUES(?,?,?) ON CONFLICT(user_id,key) DO UPDATE SET value=excluded.value`, userID, key, value); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO user_preferences(user_id,key,value) VALUES(?,?,?) ON CONFLICT(user_id,key) DO UPDATE SET value=excluded.value`, userID, preferenceKey(ctx, key), value); err != nil {
 				return err
 			}
 		}
@@ -507,4 +522,24 @@ func (r *OrganizationRepo) ChangePassword(ctx context.Context, userID, oldHash, 
 		_, err = tx.ExecContext(ctx, `DELETE FROM user_sessions WHERE user_id=? AND token_hash<>?`, userID, sessionHash)
 		return err
 	})
+}
+
+func checkPreferenceUser(ctx context.Context, tx sqlExecutor, id string) error {
+	if p, ok := models.PrincipalFromContext(ctx); ok {
+		if p.UserID != id {
+			return persistence.ErrOrgDenied
+		}
+		_, err := memberRole(ctx, tx, id)
+		return err
+	}
+	return nil
+}
+func preferenceKey(ctx context.Context, key string) string {
+	switch key {
+	case "ui.workspace_tabs", "ui.pinned_project_ids", "ui.selected_project_id", "ui.project_locations":
+		if org := activeOrg(ctx); org != models.DefaultOrgID {
+			return "workspace:" + org + ":" + key
+		}
+	}
+	return key
 }

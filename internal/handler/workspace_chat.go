@@ -32,6 +32,12 @@ func (h *Handler) publishChatEvent(event events.ChatEvent) bool {
 		if err != nil {
 			return false
 		}
+		ctx, err := h.projectAccessSvc.ResourceActor(context.Background(), kind, id, event.ProjectID, owner)
+		if err != nil {
+			return false
+		}
+		actor, _ := models.PrincipalFromContext(ctx)
+		event.AudienceOrgID = actor.OrgID
 		event.AudienceUserID = owner
 	}
 	h.chatBroadcaster.Publish(event)

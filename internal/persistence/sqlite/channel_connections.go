@@ -44,9 +44,9 @@ func (s *ChannelStore) Save(ctx context.Context, c channel.Connection, expected 
 			return err
 		}
 		if expected == 0 {
-			return channelChange(q.ExecContext(ctx, `INSERT INTO channel_connections(id,provider,scope,account,owner_kind,owner_id,credential_ref,config,display_name,enabled) VALUES(?,?,?,?,?,?,?,?,?,?)`, c.ID, c.Provider, c.Scope, c.Account, c.OwnerKind, c.OwnerID, c.CredentialRef, c.Config, c.DisplayName, c.Enabled))
+			return channelChange(q.ExecContext(ctx, `INSERT INTO channel_connections(org_id,id,provider,scope,account,owner_kind,owner_id,credential_ref,config,display_name,enabled) VALUES(`+memberOrgSQL(ctx)+`,?,?,?,?,?,?,?,?,?,?)`, c.ID, c.Provider, c.Scope, c.Account, c.OwnerKind, c.OwnerID, c.CredentialRef, c.Config, c.DisplayName, c.Enabled))
 		}
-		if err := channelChange(q.ExecContext(ctx, `UPDATE channel_connections SET credential_ref=?,config=?,display_name=?,enabled=?,revision=revision+1 WHERE id=? AND revision=? AND provider=? AND scope=? AND account=? AND owner_kind=? AND owner_id=? AND legacy=0`, c.CredentialRef, c.Config, c.DisplayName, c.Enabled, c.ID, expected, c.Provider, c.Scope, c.Account, c.OwnerKind, c.OwnerID)); err != nil {
+		if err := channelChange(q.ExecContext(ctx, `UPDATE channel_connections SET credential_ref=?,config=?,display_name=?,enabled=?,revision=revision+1 WHERE id=? AND revision=? AND provider=? AND scope=? AND account=? AND owner_kind=? AND owner_id=? AND org_id=`+memberOrgSQL(ctx)+` AND legacy=0`, c.CredentialRef, c.Config, c.DisplayName, c.Enabled, c.ID, expected, c.Provider, c.Scope, c.Account, c.OwnerKind, c.OwnerID)); err != nil {
 			return err
 		}
 		// Fence the old generation in the same transaction as credential rotation.
@@ -56,7 +56,7 @@ func (s *ChannelStore) Save(ctx context.Context, c channel.Connection, expected 
 }
 
 func (s *ChannelStore) Desired(ctx context.Context) ([]channel.Connection, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,provider,scope,account,owner_kind,owner_id,credential_ref,config,display_name,enabled,revision,legacy FROM channel_connections ORDER BY id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,provider,scope,account,owner_kind,owner_id,credential_ref,config,display_name,enabled,revision,legacy FROM channel_connections WHERE `+channelVisibility(ctx)+` ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +83,7 @@ func (s *ChannelStore) Assignment(ctx context.Context, project, id string) (chan
 	var kind, owner string
 	err = tx.QueryRowContext(ctx, `SELECT a.active, a.is_default, a.revision, c.owner_kind, c.owner_id
 		FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
-		WHERE a.project_id=? AND a.connection_id=? AND c.legacy=0`, project, id).
+		WHERE c.org_id=`+memberOrgSQL(ctx)+` AND a.project_id=? AND a.connection_id=? AND c.legacy=0`, project, id).
 		Scan(&a.Active, &a.Default, &a.Revision, &kind, &owner)
 	if err == sql.ErrNoRows {
 		return channel.Assignment{}, channel.ErrUnavailable
@@ -101,14 +101,14 @@ func (s *ChannelStore) Assignment(ctx context.Context, project, id string) (chan
 func (s *ChannelStore) Assign(ctx context.Context, project, id string, active, def bool, expected int64) error {
 	return withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
 		var ownerKind, ownerID string
-		if err := q.QueryRowContext(ctx, `SELECT owner_kind,owner_id FROM channel_connections WHERE id=? AND legacy=0`, id).Scan(&ownerKind, &ownerID); err != nil {
+		if err := q.QueryRowContext(ctx, `SELECT owner_kind,owner_id FROM channel_connections WHERE org_id=`+memberOrgSQL(ctx)+` AND id=? AND legacy=0`, id).Scan(&ownerKind, &ownerID); err != nil {
 			return err
 		}
 		if err := authorizeChannelOwner(ctx, q, ownerKind, ownerID, project); err != nil {
 			return err
 		}
 		if expected == 0 {
-			return channelChange(q.ExecContext(ctx, `INSERT INTO channel_assignments(project_id,connection_id,provider,active,is_default) SELECT ?,id,provider,?,? FROM channel_connections WHERE id=? AND legacy=0`, project, active, def, id))
+			return channelChange(q.ExecContext(ctx, `INSERT INTO channel_assignments(project_id,connection_id,provider,active,is_default) SELECT ?,id,provider,?,? FROM channel_connections WHERE org_id=`+memberOrgSQL(ctx)+` AND id=? AND legacy=0`, project, active, def, id))
 		}
 		// Fence stale edits on every save, but only invalidate work when access changes.
 		return channelChange(q.ExecContext(ctx, `UPDATE channel_assignments
@@ -125,7 +125,7 @@ func (s *ChannelStore) Bind(ctx context.Context, project, id, kind, native strin
 	}
 	return withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
 		var ownerKind, ownerID string
-		if err := q.QueryRowContext(ctx, `SELECT owner_kind,owner_id FROM channel_connections WHERE id=? AND legacy=0`, id).Scan(&ownerKind, &ownerID); err != nil {
+		if err := q.QueryRowContext(ctx, `SELECT owner_kind,owner_id FROM channel_connections WHERE org_id=`+memberOrgSQL(ctx)+` AND id=? AND legacy=0`, id).Scan(&ownerKind, &ownerID); err != nil {
 			return err
 		}
 		if err := authorizeChannelOwner(ctx, q, ownerKind, ownerID, project); err != nil {
@@ -140,6 +140,10 @@ func (s *ChannelStore) Resolve(ctx context.Context, project, provider, id string
 }
 func resolveChannel(ctx context.Context, q sqlExecutor, project, provider, id string) (channel.Origin, error) {
 	o := channel.Origin{Project: project, Provider: provider}
+	var org string
+	if err := q.QueryRowContext(ctx, `SELECT org_id FROM project_organizations WHERE project_id=? AND `+accessibleProjectPredicate(ctx, "project_id", false), project).Scan(&org); err != nil {
+		return channel.Origin{}, channel.ErrUnavailable
+	}
 	var enabled, active, def bool
 	var count int
 	// Keep disabled and revoked rows in the result so an empty eligible set
@@ -147,7 +151,7 @@ func resolveChannel(ctx context.Context, q sqlExecutor, project, provider, id st
 	err := q.QueryRowContext(ctx, `SELECT c.id,c.account,c.scope,c.revision,a.grant_revision,c.enabled,a.active,a.is_default,
 		count(*) FILTER (WHERE a.active=1 AND c.enabled=1) OVER ()
 		FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
-		WHERE a.project_id=? AND a.provider=? AND c.legacy=0 AND (?='' OR c.id=?)
+		WHERE c.org_id=`+textLiteral(org)+` AND a.project_id=? AND a.provider=? AND c.legacy=0 AND (?='' OR c.id=?)
 		ORDER BY a.active DESC, c.enabled DESC, a.is_default DESC LIMIT 1`, project, provider, id, id).Scan(&o.ConnectionID, &o.Account, &o.Scope, &o.Revision, &o.Assignment, &enabled, &active, &def, &count)
 	if err == nil {
 		if !enabled || !active || count > 1 && !def {
@@ -157,6 +161,9 @@ func resolveChannel(ctx context.Context, q sqlExecutor, project, provider, id st
 	}
 	if err != sql.ErrNoRows {
 		return channel.Origin{}, err
+	}
+	if org != models.DefaultOrgID {
+		return channel.Origin{}, channel.ErrUnavailable
 	}
 	if id == "" {
 		return o, nil
@@ -197,7 +204,7 @@ func (s *ChannelStore) Release(ctx context.Context, id, lease string) error {
 }
 func (s *ChannelStore) Checkpoint(ctx context.Context, id string) (string, string, error) {
 	var cursor, page string
-	err := s.db.QueryRowContext(ctx, `SELECT checkpoint,pagination FROM channel_runtime WHERE connection_id=?`, id).Scan(&cursor, &page)
+	err := s.db.QueryRowContext(ctx, `SELECT checkpoint,pagination FROM channel_runtime WHERE connection_id=? AND connection_id IN (SELECT id FROM channel_connections WHERE `+channelVisibility(ctx)+`)`, id).Scan(&cursor, &page)
 	return cursor, page, err
 }
 func (s *ChannelStore) Origin(ctx context.Context, kind, id string) (channel.Origin, error) {
@@ -206,7 +213,7 @@ func (s *ChannelStore) Origin(ctx context.Context, kind, id string) (channel.Ori
 func readChannelOrigin(ctx context.Context, q sqlExecutor, kind, id string) (channel.Origin, error) {
 	var o channel.Origin
 	var b []byte
-	err := q.QueryRowContext(ctx, `SELECT origin FROM channel_origins WHERE kind=? AND resource_id=?`, kind, id).Scan(&b)
+	err := q.QueryRowContext(ctx, `SELECT origin FROM channel_origins WHERE `+accessibleProjectPredicate(ctx, "project_id", false)+` AND kind=? AND resource_id=?`, kind, id).Scan(&b)
 	if err == sql.ErrNoRows {
 		return o, nil
 	}
@@ -284,6 +291,16 @@ func (s *ChannelStore) Queue(ctx context.Context, id string, a channel.Action, d
 	if id == "" || a.Origin.Assignment == 0 || a.Origin.Principal == "" || !channel.Supports(a.Origin.Provider, a.Operation, a.Kind) {
 		return channel.ErrUnavailable
 	}
+	if actor, ok := models.PrincipalFromContext(ctx); ok && actor.UserID != a.Origin.Principal {
+		return persistence.ErrProjectDenied
+	}
+	role, err := persistedProjectActorRole(ctx, s.db, a.Origin.Principal, a.Origin.Project)
+	if err != nil {
+		return err
+	}
+	if role != "editor" && role != "maintainer" && role != "owner" {
+		return persistence.ErrProjectDenied
+	}
 	data, err := json.Marshal(a)
 	if err != nil {
 		return err
@@ -352,7 +369,7 @@ func (s *ChannelStore) RenewDeliveryForDispatch(ctx context.Context, id, claim s
 		if _, ok := o.WithCurrentRevision(live); err != nil || o.Assignment == 0 || !ok {
 			return persistence.ErrProjectDenied
 		}
-		role, err := projectRole(ctx, q, o.Principal, o.Project)
+		role, err := persistedProjectActorRole(ctx, q, o.Principal, o.Project)
 		if err != nil {
 			return err
 		}
@@ -443,4 +460,12 @@ func followupChannelOrigin(ctx context.Context, q sqlExecutor, input *models.Thr
 		input.ConnectionID = o.ConnectionID
 	}
 	return o, nil
+}
+
+func channelVisibility(ctx context.Context) string {
+	p, ok := models.PrincipalFromContext(ctx)
+	if !ok {
+		return "1=1"
+	}
+	return `org_id=` + memberOrgSQL(ctx) + ` AND (owner_kind!='user' OR owner_id=` + textLiteral(p.UserID) + `)`
 }

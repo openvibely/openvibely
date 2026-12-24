@@ -87,5 +87,9 @@ func TestWorkerAlreadyRunningFinishesAfterRevocationWithoutPolling(t *testing.T)
 		stored, err := env.Tasks.GetByID(ctx, task.ID)
 		return err == nil && stored.Status == models.StatusCompleted
 	}, 5*time.Second, 10*time.Millisecond)
+	history, err := env.Executions.ListByTaskChronological(ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, history, 1)
+	require.Equal(t, models.ExecCompleted, history[0].Status)
 	require.ErrorIs(t, worker.SubmitAs(actor, *task), authz.ErrDenied, "next start must be denied")
 }

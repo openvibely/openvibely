@@ -345,6 +345,27 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 		baseCtx = h.updateWorkTracker.AdmittedContext(baseCtx)
 	}
 	baseCtx = h.followupAuthorizationContext(baseCtx)
+	if h.projectAccessSvc != nil && h.organizationSvc != nil {
+		user := strings.TrimPrefix(params.PrincipalID, "user:")
+		if user == "" && !h.authEnabled() {
+			user = models.BootstrapUserID
+			params.PrincipalID = "user:" + user
+		}
+		scoped, err := h.projectAccessSvc.ResourceActor(baseCtx, "task", params.TaskID, params.ProjectID, user)
+		if err != nil || h.projectAccessSvc.Require(scoped, params.ProjectID, authz.Edit) != nil || h.projectAccessSvc.ChatResourceAllowed(scoped, "task", params.TaskID) != nil {
+			h.completeWithFailure(baseCtx, params.ExecID, params.TaskID, "chat access denied", 0, params.ChannelReply)
+			return
+		}
+		project, task := params.ProjectID, params.TaskID
+		var stop context.CancelFunc
+		baseCtx, stop = authz.WatchRun(scoped, func(c context.Context) error {
+			if err := h.projectAccessSvc.Require(c, project, authz.Edit); err != nil {
+				return err
+			}
+			return h.projectAccessSvc.ChatResourceAllowed(c, "task", task)
+		})
+		defer stop()
+	}
 	if h.organizationSvc != nil && strings.HasPrefix(params.PrincipalID, "user:") {
 		user, err := h.organizationSvc.Store.UserByID(baseCtx, strings.TrimPrefix(params.PrincipalID, "user:"))
 		if err != nil || user == nil || user.Disabled || user.Role == "" {
@@ -1656,7 +1677,12 @@ func (h *Handler) startNextQueuedTurnAfter(ctx context.Context, completed stream
 				h.PromoteQueuedChatInput(completed.ProjectID)
 				return
 			}
-			restored, err := h.followupUserContext(ctx, strings.TrimPrefix(completed.PrincipalID, "user:"))
+			user := strings.TrimPrefix(completed.PrincipalID, "user:")
+			scoped, err := h.projectAccessSvc.ResourceActor(ctx, "task", completed.TaskID, completed.ProjectID, user)
+			if err != nil {
+				return
+			}
+			restored, err := h.followupUserContext(scoped, user)
 			if err != nil {
 				return
 			}
@@ -1759,7 +1785,11 @@ func (h *Handler) startNextQueuedTurnAfter(ctx context.Context, completed stream
 func (h *Handler) startQueuedChatInput(ctx context.Context, input models.ThreadInput) error {
 	if input.ProjectID == models.AllProjectsID && h.projectAccessSvc != nil {
 		// Restore the queued sender before loading history or any provider context.
-		restored, err := h.followupUserContext(ctx, input.AuthorUserID)
+		scoped, err := h.projectAccessSvc.ResourceActor(ctx, "input", input.ID, input.ProjectID, input.AuthorUserID)
+		if err != nil {
+			return err
+		}
+		restored, err := h.followupUserContext(scoped, input.AuthorUserID)
 		if err == nil {
 			err = h.projectAccessSvc.ChatResourceAllowed(restored, "input", input.ID)
 		}
@@ -2269,7 +2299,11 @@ func (h *Handler) applySwarmChildFollowupRetryStart(ctx context.Context, task *m
 
 func (h *Handler) startQueuedTaskThreadInput(ctx context.Context, input models.ThreadInput) error {
 	if h.projectAccessSvc != nil {
-		restored, err := h.followupUserContext(ctx, input.AuthorUserID)
+		scoped, err := h.projectAccessSvc.ResourceActor(ctx, "input", input.ID, input.ProjectID, input.AuthorUserID)
+		if err != nil {
+			return err
+		}
+		restored, err := h.followupUserContext(scoped, input.AuthorUserID)
 		if err == nil {
 			err = h.requireFollowupAccess(restored, streamingResponseParams{TaskID: input.TaskID, ProjectID: input.ProjectID})
 		}

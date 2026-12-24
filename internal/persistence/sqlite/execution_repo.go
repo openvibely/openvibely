@@ -83,7 +83,7 @@ func scanTaskThreadExecutionRow(scanner interface {
 }
 
 func (r *ExecutionRepo) ListByTask(ctx context.Context, taskID string) ([]models.Execution, error) {
-	rows, err := r.db.QueryContext(ctx,
+	rows, err := r.db.QueryContext(ctx, executionReadScope(ctx)+
 		`SELECT `+modelHistoryQuery(ctx, executionSelectColumnsLight, false)+` FROM executions WHERE task_id = ? ORDER BY started_at DESC`, taskID)
 	if err != nil {
 		return nil, fmt.Errorf("listing executions: %w", err)
@@ -97,7 +97,7 @@ func (r *ExecutionRepo) GetTaskExecutionMetrics(ctx context.Context, taskID stri
 	var metrics models.TaskExecutionMetrics
 	var latestStarted sql.NullTime
 	var latestDuration sql.NullInt64
-	err := r.db.QueryRowContext(ctx, taskExecutionMetricsSQL, taskID, taskID).Scan(&latestStarted, &latestDuration)
+	err := r.db.QueryRowContext(ctx, executionReadScope(ctx)+taskExecutionMetricsSQL, taskID, taskID).Scan(&latestStarted, &latestDuration)
 	if err != nil {
 		return metrics, fmt.Errorf("getting task execution metrics: %w", err)
 	}
@@ -122,7 +122,7 @@ func (r *ExecutionRepo) ListByTaskIDs(ctx context.Context, taskIDs []string) (ma
 		placeholders[i] = "?"
 		args[i] = id
 	}
-	rows, err := r.db.QueryContext(ctx,
+	rows, err := r.db.QueryContext(ctx, executionReadScope(ctx)+
 		`SELECT `+executionSelectColumnsLight+` FROM executions WHERE task_id IN (`+strings.Join(placeholders, ",")+`) ORDER BY started_at DESC`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("batch listing executions: %w", err)
@@ -141,7 +141,7 @@ func (r *ExecutionRepo) ListByTaskIDs(ctx context.Context, taskIDs []string) (ma
 }
 
 func (r *ExecutionRepo) ListByProject(ctx context.Context, projectID string, limit int) ([]models.Execution, error) {
-	rows, err := r.db.QueryContext(ctx,
+	rows, err := r.db.QueryContext(ctx, executionReadScope(ctx)+
 		`SELECT `+executionSelectColumnsAliasLight+`
 		 FROM executions e
 		 JOIN tasks t ON t.id = e.task_id
@@ -183,7 +183,7 @@ func (r *ExecutionRepo) GetByID(ctx context.Context, id string) (*models.Executi
 // the newest execution included in the task cancellation snapshot.
 func (r *ExecutionRepo) IsTaskExecutionAtHistoryCutoff(ctx context.Context, taskID, execID string, cutoff int64) (bool, error) {
 	var matches bool
-	err := r.db.QueryRowContext(ctx, `SELECT EXISTS (
+	err := r.db.QueryRowContext(ctx, executionReadScope(ctx)+`SELECT EXISTS (
 		SELECT 1 FROM executions
 		WHERE task_id = ? AND id = ? AND history_order = ?
 	)`, taskID, execID, cutoff).Scan(&matches)
@@ -198,7 +198,7 @@ func (r *ExecutionRepo) IsTaskExecutionAtHistoryCutoff(ctx context.Context, task
 // reasoning, diff, timestamps, and other execution-detail payloads.
 func (r *ExecutionRepo) GetAPIChatStatusByID(ctx context.Context, id string) (*models.Execution, error) {
 	var e models.Execution
-	err := r.db.QueryRowContext(ctx, apiChatExecutionStatusSQL, id).Scan(
+	err := r.db.QueryRowContext(ctx, executionReadScope(ctx)+apiChatExecutionStatusSQL, id).Scan(
 		&e.ID, &e.Status, &e.Output, &e.ErrorMessage, &e.TokensUsed, &e.DurationMs)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -225,7 +225,7 @@ func (r *ExecutionRepo) GetByIDForProject(ctx context.Context, id, projectID str
 }
 
 func (r *ExecutionRepo) GetLatestCompletedByTask(ctx context.Context, taskID string) (*models.Execution, error) {
-	e, err := scanExecutionRow(r.db.QueryRowContext(ctx,
+	e, err := scanExecutionRow(r.db.QueryRowContext(ctx, executionReadScope(ctx)+
 		`SELECT `+executionSelectColumns+` FROM executions WHERE task_id = ? AND status = ? ORDER BY completed_at DESC, started_at DESC LIMIT 1`,
 		taskID, models.ExecCompleted))
 	if err == sql.ErrNoRows {
@@ -360,6 +360,12 @@ func createExecutionWithExecutor(ctx context.Context, exec sqlExecutor, e *model
 		if pending {
 			return &persistence.ChatBusyError{}
 		}
+	}
+	if err := requireTaskEdit(ctx, exec, e.TaskID, false); err != nil {
+		return err
+	}
+	if err := requireOwnedModel(ctx, exec, &e.AgentConfigID); err != nil {
+		return err
 	}
 	if err := resolveExecutionAuthor(ctx, exec, e); err != nil {
 		return err
@@ -659,6 +665,15 @@ func uniqueExecutionIDArgs(ids []string) ([]string, []interface{}) {
 func (r *ExecutionRepo) Complete(ctx context.Context, id string, status models.ExecutionStatus, output, errMsg string, tokensUsed int, durationMs int64) error {
 	// An empty result preserves the already-persisted structured display items.
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if _, ok := models.PrincipalFromContext(ctx); ok {
+			var task string
+			if err := tx.QueryRowContext(ctx, `SELECT task_id FROM executions WHERE id=?`, id).Scan(&task); err != nil {
+				return err
+			}
+			if err := requireTaskEdit(ctx, tx, task, false); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE executions SET status = ?, error_message = ?,
 			 tokens_used = ?, duration_ms = ?, completed_at = datetime('now')
@@ -1158,7 +1173,7 @@ func (r *ExecutionRepo) ListEmailChatHistory(ctx context.Context, projectID, ses
 	if limit <= 0 {
 		return []models.Execution{}, nil
 	}
-	rows, err := r.db.QueryContext(ctx, `SELECT `+modelHistoryQuery(ctx, executionSelectColumnsAliasLight, true)+`
+	rows, err := r.db.QueryContext(ctx, executionReadScope(ctx)+`SELECT `+modelHistoryQuery(ctx, executionSelectColumnsAliasLight, true)+`
 		 FROM executions e
 		 JOIN tasks t ON t.id = e.task_id
 		 JOIN email_task_context etc ON etc.task_id = t.id
@@ -1213,7 +1228,7 @@ func chatHistoryPageSQL(projectID, beforeExecID string, limit int) (string, []in
 // selecting any execution payload columns.
 func (r *ExecutionRepo) CountByTask(ctx context.Context, taskID string) (int, error) {
 	var total int
-	if err := r.db.QueryRowContext(ctx, taskExecutionCountSQL, taskID).Scan(&total); err != nil {
+	if err := r.db.QueryRowContext(ctx, executionReadScope(ctx)+taskExecutionCountSQL, taskID).Scan(&total); err != nil {
 		return 0, fmt.Errorf("counting task executions: %w", err)
 	}
 	return total, nil
@@ -1229,7 +1244,7 @@ func (r *ExecutionRepo) ListByTaskChronologicalPage(ctx context.Context, taskID 
 	if offset < 0 {
 		offset = 0
 	}
-	rows, err := r.db.QueryContext(ctx, taskExecutionChronologicalPageSQL, taskID, limit, offset)
+	rows, err := r.db.QueryContext(ctx, executionReadScope(ctx)+taskExecutionChronologicalPageSQL, taskID, limit, offset)
 	if err != nil {
 		return nil, fmt.Errorf("listing executions chronological page: %w", err)
 	}
@@ -1255,7 +1270,7 @@ func scanTaskThreadExecutions(rows *sql.Rows, capacity int) ([]models.Execution,
 
 // ListByTaskChronological returns all executions for a task ordered chronologically (oldest first).
 func (r *ExecutionRepo) ListByTaskChronological(ctx context.Context, taskID string) ([]models.Execution, error) {
-	rows, err := r.db.QueryContext(ctx,
+	rows, err := r.db.QueryContext(ctx, executionReadScope(ctx)+
 		`SELECT `+modelHistoryQuery(ctx, executionSelectColumnsLight, false)+` FROM executions WHERE task_id = ? ORDER BY started_at ASC, rowid ASC`, taskID)
 	if err != nil {
 		return nil, fmt.Errorf("listing executions chronological: %w", err)
@@ -1266,7 +1281,7 @@ func (r *ExecutionRepo) ListByTaskChronological(ctx context.Context, taskID stri
 }
 
 func (r *ExecutionRepo) GetLatestFailedFollowupByTask(ctx context.Context, taskID string) (*models.Execution, error) {
-	e, err := scanExecutionRow(r.db.QueryRowContext(ctx,
+	e, err := scanExecutionRow(r.db.QueryRowContext(ctx, executionReadScope(ctx)+
 		`SELECT `+executionSelectColumns+`
 		 FROM executions
 		 WHERE task_id = ?
@@ -1309,7 +1324,7 @@ func (r *ExecutionRepo) ListByTaskChronologicalBetween(ctx context.Context, task
 	order := strings.LastIndex(query, " ORDER BY")
 	query = query[:order] + boundary + query[order:]
 	args = append(args[:len(args)-1], fromExecID, taskID, limit)
-	rows, err := r.db.QueryContext(ctx, modelHistoryQuery(ctx, query, false), args...)
+	rows, err := r.db.QueryContext(ctx, executionReadScope(ctx)+modelHistoryQuery(ctx, query, false), args...)
 	if err != nil {
 		return nil, fmt.Errorf("listing checkpoint execution range: %w", err)
 	}
@@ -1323,7 +1338,7 @@ func (r *ExecutionRepo) listTaskExecutionPage(ctx context.Context, taskID, befor
 	}
 	query, args := taskExecutionPageSQL(taskID, beforeExecID, limit)
 
-	rows, err := r.db.QueryContext(ctx, modelHistoryQuery(ctx, query, false), args...)
+	rows, err := r.db.QueryContext(ctx, executionReadScope(ctx)+modelHistoryQuery(ctx, query, false), args...)
 	if err != nil {
 		return nil, fmt.Errorf("listing executions chronological page: %w", err)
 	}

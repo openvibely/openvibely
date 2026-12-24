@@ -33,6 +33,7 @@ func TestMemberChannelsOmitsCredentials(t *testing.T) {
 	require.NoError(t, err)
 	user, err := org.Accept(ctx, token, "audit-member", "long-password-value", "")
 	require.NoError(t, err)
+	require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", user.UserID, "viewer"))
 	secrets := map[string]string{
 		service.TelegramSettingBotToken:      "telegram-private-secret",
 		service.GitHubSettingPAT:             "github-private-secret",

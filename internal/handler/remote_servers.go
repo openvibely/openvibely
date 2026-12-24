@@ -436,7 +436,14 @@ func (h *Handler) RestoreRemoteSessions(ctx context.Context) {
 
 func (h *Handler) restoreRemoteSession(ctx context.Context, userID, serverID string, record storedRemoteSession) {
 	r := &h.remoteSessions
-	userCtx := models.WithPrincipal(ctx, models.Principal{UserID: userID})
+	userCtx := models.WithPrincipal(ctx, models.Principal{UserID: userID, OrgID: models.DefaultOrgID})
+	if h.organizationSvc != nil {
+		user, err := h.organizationSvc.Store.UserByID(userCtx, userID)
+		if err != nil || user == nil || user.Disabled || user.Role == "" {
+			return
+		}
+		userCtx = models.WithPrincipal(userCtx, user.Principal)
+	}
 	key := remoteSessionKey{userID, serverID}
 	server, err := h.findSavedServer(userCtx, serverID)
 	if err != nil {

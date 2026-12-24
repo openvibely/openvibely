@@ -75,6 +75,9 @@ type accountMonitorEvent struct {
 func monitorHash(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
 
 func (m *AccountUsageMonitor) RunOnce(ctx context.Context) error {
+	if _, ok := persistence.MaintenanceOrg(ctx); !ok {
+		ctx = persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID)
+	}
 	if m.usage.sharedUsage != nil {
 		_, err := m.usage.sharedUsage.Read(ctx, "", true)
 		return err
@@ -170,6 +173,9 @@ func (m *AccountUsageMonitor) checkAccount(ctx context.Context, group []models.L
 }
 
 func (m *AccountUsageMonitor) EvaluateSnapshot(ctx context.Context, key string, limits *models.AnalyticsUsageAccountLimitsViewModel, resets map[string]any) error {
+	if _, ok := persistence.MaintenanceOrg(ctx); !ok {
+		ctx = persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID)
+	}
 	projects, err := m.projects.List(ctx)
 	if err != nil {
 		return err

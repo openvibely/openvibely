@@ -144,6 +144,11 @@ func (s *GitHubService) GitContext(ctx context.Context) context.Context {
 		if modeErr != nil {
 			return gitidentity.Identity{}, modeErr
 		}
+		if check, ok := operation.Value(gitGrantKey{}).(func(context.Context) error); ok {
+			if err := check(operation); err != nil {
+				return gitidentity.Identity{}, err
+			}
+		}
 		c, err := s.PersonalConnection(operation)
 		if err != nil {
 			return gitidentity.Identity{}, err
@@ -161,19 +166,38 @@ func (s *GitHubService) GitContext(ctx context.Context) context.Context {
 			host = "github.com"
 		}
 		principal, _ := models.PrincipalFromContext(s.personalContext(operation))
-		return gitidentity.Identity{Name: c.AuthorName, Email: c.AuthorEmail, Token: c.PAT, Host: host, Scope: principal.UserID}, nil
+		scope := principal.UserID
+		if principal.OrgID != "" && principal.OrgID != models.DefaultOrgID {
+			scope = principal.OrgID + "/" + scope
+		}
+		return gitidentity.Identity{Name: c.AuthorName, Email: c.AuthorEmail, Token: c.PAT, Host: host, Scope: scope}, nil
 	})
 }
 
 func (s *GitHubService) SetGitRunIdentities(store persistence.RunIdentityStore) {
 	s.gitRunIdentities = store
 }
+
+type gitGrantKey struct{}
+
 func (s *GitHubService) TaskGitContext(ctx context.Context, taskID, executionID string) (context.Context, error) {
-	if _, ok := models.PrincipalFromContext(ctx); ok {
+	authorize := func(ctx context.Context) (context.Context, error) {
+		if store, ok := s.gitRunIdentities.(interface {
+			RequireGitTask(context.Context, string, string) error
+		}); ok {
+			check := func(c context.Context) error { return store.RequireGitTask(c, taskID, executionID) }
+			if err := check(ctx); err != nil {
+				return ctx, err
+			}
+			ctx = context.WithValue(ctx, gitGrantKey{}, check)
+		}
 		return s.GitContext(ctx), nil
 	}
+	if _, ok := models.PrincipalFromContext(ctx); ok {
+		return authorize(ctx)
+	}
 	if s.gitRunIdentities == nil {
-		return s.GitContext(ctx), nil
+		return authorize(ctx)
 	}
 	var user string
 	var err error
@@ -199,7 +223,11 @@ func (s *GitHubService) TaskGitContext(ctx context.Context, taskID, executionID 
 	if user == "" {
 		return ctx, persistence.ErrProjectDenied
 	}
-	return s.GitContext(models.WithPrincipal(ctx, models.Principal{UserID: user})), nil
+	ctx, err = resourceActor(ctx, s.gitRunIdentities, "task", taskID, "", user)
+	if err != nil {
+		return ctx, err
+	}
+	return authorize(ctx)
 }
 
 // UsesPersonalPAT distinguishes personal lifecycle actions from shared App actions.

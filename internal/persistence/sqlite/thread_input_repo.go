@@ -705,7 +705,7 @@ const listRecoverableQueuedChatProjectIDsAfterSQL = `
 	    JOIN tasks active_task ON active_task.id = active.task_id
 	    WHERE active_task.project_id = ti.project_id
 	      AND active_task.category = 'chat'
- AND (ti.project_id != '__all_projects__' OR active_task.chat_owner_user_id=ti.chat_owner_user_id)
+ AND (ti.project_id != '__all_projects__' OR (active_task.chat_owner_user_id=ti.chat_owner_user_id AND active_task.chat_org_id=ti.chat_org_id))
 	      AND active.status = 'running'
 	  )
 	GROUP BY ti.project_id
@@ -849,6 +849,9 @@ func (r *ThreadInputRepo) listWithExecutor(ctx context.Context, exec queryExecut
 }
 
 func listThreadInputs(ctx context.Context, exec queryExecutor, columns, where string, args ...interface{}) ([]models.ThreadInput, error) {
+	if _, ok := models.PrincipalFromContext(ctx); ok {
+		where = strings.Replace(where, "WHERE ", "WHERE "+workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id")+" AND ", 1)
+	}
 	rows, err := exec.QueryContext(ctx, `SELECT `+columns+` FROM thread_inputs `+where, args...)
 	if err != nil {
 		return nil, fmt.Errorf("listing thread inputs: %w", err)
@@ -1533,7 +1536,7 @@ func (r *ThreadInputRepo) ClaimQueuedForChatExecution(ctx context.Context, input
 			return fmt.Errorf("creating queued chat task: %w", err)
 		}
 		task.DisplayOrder = displayOrder
-		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET chat_owner_user_id=(SELECT chat_owner_user_id FROM thread_inputs WHERE id=?) WHERE id=?`, inputID, task.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET (chat_owner_user_id,chat_org_id)=(SELECT chat_owner_user_id,chat_org_id FROM thread_inputs WHERE id=?) WHERE id=?`, inputID, task.ID); err != nil {
 			return err
 		}
 
@@ -1653,7 +1656,7 @@ func (r *ThreadInputRepo) CancelPending(ctx context.Context, id string) (*models
 	cancelled, err := scanThreadInput(queryRowBoundSQLite(ctx, r.db, `
 		UPDATE thread_inputs
 		SET input_status = 'cancelled', updated_at = datetime('now')
-		WHERE id = ? AND input_status = 'pending'
+		WHERE `+inputWritePredicate(ctx)+` AND id = ? AND input_status = 'pending'
 			  AND NOT (
 			    input_mode = 'steering'
 			    AND COALESCE(expected_turn_id, '') = ''
@@ -1674,7 +1677,7 @@ func (r *ThreadInputRepo) CancelPendingForTask(ctx context.Context, taskID strin
 	_, err := execBoundSQLite(ctx, r.db, `
 		UPDATE thread_inputs
 		SET input_status = 'cancelled', updated_at = datetime('now')
-		WHERE task_id = ? AND input_status = 'pending'
+		WHERE `+inputWritePredicate(ctx)+` AND task_id = ? AND input_status = 'pending'
 			  AND NOT (
 			    input_mode = 'steering'
 			    AND COALESCE(expected_turn_id, '') = ''
@@ -1737,7 +1740,7 @@ func (r *ThreadInputRepo) CancelPendingForChat(ctx context.Context, projectID st
 	_, err := execBoundSQLite(ctx, r.db, `
 		UPDATE thread_inputs
 		SET input_status = 'cancelled', updated_at = datetime('now')
-		WHERE `+workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id")+` AND scope = 'chat' AND project_id = ? AND input_status = 'pending'
+		WHERE `+inputWritePredicate(ctx)+` AND scope = 'chat' AND project_id = ? AND input_status = 'pending'
 			  AND NOT (
 			    input_mode = 'steering'
 			    AND COALESCE(expected_turn_id, '') = ''

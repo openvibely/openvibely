@@ -83,6 +83,7 @@ func TestPersonalGitAppModeLeavesGitContextUnchanged(t *testing.T) {
 	require.NoError(t, stores.Settings.Set(t.Context(), GitHubSettingAuthMode, GitHubAuthModeApp))
 	s := personalServiceForTest(t)
 	s.settingsRepo = stores.Settings
+	seedResourceMember(t, stores.Organizations, "alice")
 	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: "alice"})
 	require.False(t, gitidentity.Configured(s.GitContext(ctx)), "App mode must not inject a personal PAT")
 }

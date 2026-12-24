@@ -25,7 +25,7 @@ func NewProjectRepo(db *sql.DB) *ProjectRepo {
 
 func (r *ProjectRepo) List(ctx context.Context) ([]models.Project, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT id, name, description, repo_path, repo_url, is_default, default_agent_config_id, max_workers, skill_memory_permissions, created_at, updated_at
+		projectReadScope(ctx)+`SELECT id, name, description, repo_path, repo_url, is_default, default_agent_config_id, max_workers, skill_memory_permissions, created_at, updated_at
 			 FROM projects WHERE id != '__all_projects__' ORDER BY is_default DESC, name ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("listing projects: %w", err)
@@ -50,7 +50,7 @@ const projectAPIProjectsQuery = `SELECT id, name, repo_path, repo_url, created_a
 // GET /api/projects. Keep this separate from List because management, detail,
 // repository configuration, and runtime callers need the complete project row.
 func (r *ProjectRepo) ListAPIProjects(ctx context.Context) ([]models.ProjectAPIItem, error) {
-	rows, err := r.db.QueryContext(ctx, projectAPIProjectsQuery)
+	rows, err := r.db.QueryContext(ctx, projectReadScope(ctx)+projectAPIProjectsQuery)
 	if err != nil {
 		return nil, fmt.Errorf("listing API projects: %w", err)
 	}
@@ -81,7 +81,7 @@ func (r *ProjectRepo) ListAPIProjects(ctx context.Context) ([]models.ProjectAPII
 // configured worker limit used exclusively by Workers capacity rows. Ordering
 // remains default-first and then name-ascending, matching List.
 func (r *ProjectRepo) ListWorkerCapacityProjects(ctx context.Context) ([]models.ProjectWorkerCapacity, error) {
-	rows, err := r.db.QueryContext(ctx, projectWorkerCapacityProjectsQuery)
+	rows, err := r.db.QueryContext(ctx, projectReadScope(ctx)+projectWorkerCapacityProjectsQuery)
 	if err != nil {
 		return nil, fmt.Errorf("listing project worker capacities: %w", err)
 	}
@@ -105,7 +105,7 @@ const projectRepoValidationProjectsQuery = `SELECT id, name, repo_path, repo_url
 // needed by startup repository-path validation. Keep this separate from List:
 // validation does not need display ordering or project settings and metadata.
 func (r *ProjectRepo) ListRepoValidationProjects(ctx context.Context) ([]persistence.ProjectRepoValidationProject, error) {
-	rows, err := r.db.QueryContext(ctx, projectRepoValidationProjectsQuery)
+	rows, err := r.db.QueryContext(ctx, projectReadScope(ctx)+projectRepoValidationProjectsQuery)
 	if err != nil {
 		return nil, fmt.Errorf("listing project repository validation rows: %w", err)
 	}
@@ -125,7 +125,7 @@ func (r *ProjectRepo) ListRepoValidationProjects(ctx context.Context) ([]persist
 // ForEachRepoRoot scans the compact unordered repository-root projection and
 // invokes visit once per project without materializing a full result slice.
 func (r *ProjectRepo) ForEachRepoRoot(ctx context.Context, visit func(persistence.ProjectRepoRoot)) error {
-	rows, err := r.db.QueryContext(ctx, projectRepoRootsQuery)
+	rows, err := r.db.QueryContext(ctx, projectReadScope(ctx)+projectRepoRootsQuery)
 	if err != nil {
 		return fmt.Errorf("listing project repository roots: %w", err)
 	}
@@ -168,7 +168,7 @@ const projectSelectorOptionsQuery = `SELECT id, name, is_default
 			 FROM projects WHERE id != '__all_projects__' ORDER BY is_default DESC, name ASC, id ASC`
 
 func (r *ProjectRepo) ListSelectorOptions(ctx context.Context) ([]models.Project, error) {
-	rows, err := r.db.QueryContext(ctx, projectSelectorOptionsQuery)
+	rows, err := r.db.QueryContext(ctx, projectReadScope(ctx)+projectSelectorOptionsQuery)
 	if err != nil {
 		return nil, fmt.Errorf("listing project selector options: %w", err)
 	}
@@ -192,7 +192,7 @@ const projectIdentityByIDQuery = `SELECT id, name FROM projects WHERE id = ?`
 // GetByID so their metadata and settings remain available.
 func (r *ProjectRepo) GetIdentityByID(ctx context.Context, id string) (*models.ProjectIdentity, error) {
 	var project models.ProjectIdentity
-	err := r.db.QueryRowContext(ctx, projectIdentityByIDQuery, id).Scan(&project.ID, &project.Name)
+	err := r.db.QueryRowContext(ctx, projectReadScope(ctx)+projectIdentityByIDQuery, id).Scan(&project.ID, &project.Name)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -204,8 +204,18 @@ func (r *ProjectRepo) GetIdentityByID(ctx context.Context, id string) (*models.P
 
 func (r *ProjectRepo) GetByID(ctx context.Context, id string) (*models.Project, error) {
 	var p models.Project
+	scope := projectReadScope(ctx)
+	// All projects is a virtual chat container. Its backing row must never
+	// supply another organization's repository, model or permissions.
+	if id == models.AllProjectsID && scope != "" {
+		var allowed bool
+		if err := r.db.QueryRowContext(ctx, `SELECT `+memberOrgSQL(ctx)+` IS NOT NULL`).Scan(&allowed); err != nil || !allowed {
+			return nil, err
+		}
+		return &models.Project{ID: id, Name: "All projects"}, nil
+	}
 	err := r.db.QueryRowContext(ctx,
-		`SELECT id, name, description, repo_path, repo_url, is_default, default_agent_config_id, max_workers, skill_memory_permissions, created_at, updated_at
+		scope+`SELECT id, name, description, repo_path, repo_url, is_default, default_agent_config_id, max_workers, skill_memory_permissions, created_at, updated_at
 			 FROM projects WHERE id = ?`, id).
 		Scan(&p.ID, &p.Name, &p.Description, &p.RepoPath, &p.RepoURL, &p.IsDefault, &p.DefaultAgentConfigID, &p.MaxWorkers, projectPermissionScanner{&p}, &p.CreatedAt, &p.UpdatedAt)
 	if err == sql.ErrNoRows {
@@ -221,7 +231,7 @@ func (r *ProjectRepo) GetByID(ctx context.Context, id string) (*models.Project, 
 // text, paths, defaults, or timestamps. Missing projects remain denied.
 func (r *ProjectRepo) GetManagedPermissions(ctx context.Context, id string) (models.SkillMemoryPermissions, error) {
 	var p models.Project
-	err := r.db.QueryRowContext(ctx, `SELECT skill_memory_permissions FROM projects WHERE id = ?`, id).
+	err := r.db.QueryRowContext(ctx, projectReadScope(ctx)+`SELECT skill_memory_permissions FROM projects WHERE id = ?`, id).
 		Scan(projectPermissionScanner{&p})
 	if err == sql.ErrNoRows {
 		return models.SkillMemoryPermissions{}, nil
@@ -237,7 +247,7 @@ func (r *ProjectRepo) GetManagedPermissions(ctx context.Context, id string) (mod
 func (r *ProjectRepo) GetDefaultAgentConfigID(ctx context.Context, id string) (*string, error) {
 	var defaultAgentConfigID *string
 	err := r.db.QueryRowContext(ctx,
-		`SELECT default_agent_config_id FROM projects WHERE id = ?`, id).
+		projectReadScope(ctx)+`SELECT default_agent_config_id FROM projects WHERE id = ?`, id).
 		Scan(&defaultAgentConfigID)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -257,6 +267,9 @@ func (r *ProjectRepo) Create(ctx context.Context, p *models.Project) error {
 		return err
 	}
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireOwnedModel(ctx, tx, p.DefaultAgentConfigID); err != nil {
+			return err
+		}
 		if principal, ok := models.PrincipalFromContext(ctx); ok && p.MaxWorkers != nil {
 			if err := requireProjectWorkerAdmin(ctx, tx, principal.UserID); err != nil {
 				return err
@@ -303,6 +316,9 @@ func (r *ProjectRepo) UpdateSettings(ctx context.Context, p *models.Project) err
 func (r *ProjectRepo) update(ctx context.Context, p *models.Project, includeLimit bool) error {
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
 		if err := requireProjectMutation(ctx, tx, p.ID, false); err != nil {
+			return err
+		}
+		if err := requireOwnedModel(ctx, tx, p.DefaultAgentConfigID); err != nil {
 			return err
 		}
 		if includeLimit {
@@ -356,7 +372,8 @@ func writeProjectWorkerLimit(ctx context.Context, tx sqlExecutor, id string, lim
 	if err := tx.QueryRowContext(ctx, `SELECT max_workers FROM projects WHERE id = ?`, id).Scan(&previous); err != nil {
 		return err
 	}
-	if models.ProjectWorkerLimitsEqual(previous, limit) {
+	// The API preserves explicit zero even though it inherits the same capacity as NULL.
+	if (previous == nil) == (limit == nil) && models.ProjectWorkerLimitsEqual(previous, limit) {
 		return nil
 	}
 	principal, identified := models.PrincipalFromContext(ctx)

@@ -1259,6 +1259,8 @@ var actClearChat = defineAction("chat.clear", editProject, func(h *Handler, ctx 
 		event := events.ChatEvent{Type: events.ChatHistoryCleared, ProjectID: projectID}
 		if projectID == models.AllProjectsID {
 			// The deleted resources can no longer be used to look up their owner.
+			actor, _ := models.PrincipalFromContext(ctx)
+			event.AudienceOrgID = actor.OrgID
 			event.AudienceUserID = principalUserID(ctx)
 		}
 		h.chatBroadcaster.Publish(event)

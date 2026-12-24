@@ -130,7 +130,11 @@ func (h *Handler) createWebhookTaskFromEndpoint(ctx context.Context, endpoint *m
 		if userID == "" {
 			return nil, authz.ErrDenied
 		}
-		ctx = models.WithPrincipal(ctx, models.Principal{UserID: userID})
+		var scopeErr error
+		ctx, scopeErr = h.projectAccessSvc.ResourceActor(ctx, "webhook", endpoint.ID, endpoint.ProjectID, userID)
+		if scopeErr != nil {
+			return nil, scopeErr
+		}
 		if err := h.projectAccessSvc.Require(ctx, endpoint.ProjectID, authz.Manage); err != nil {
 			return nil, err
 		}

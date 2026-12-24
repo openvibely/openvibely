@@ -163,7 +163,7 @@ func (h *Handler) liveEventVisible(ctx context.Context, cache liveProjectVisibil
 	case events.ChatEvent:
 		if event.ProjectID == models.AllProjectsID {
 			p, ok := models.PrincipalFromContext(ctx)
-			return !ok || (event.AudienceUserID != "" && event.AudienceUserID == p.UserID)
+			return ok && event.AudienceUserID != "" && event.AudienceUserID == p.UserID && liveOrg(event.AudienceOrgID) == liveOrg(p.OrgID)
 		}
 		projectID, remoteUser = event.ProjectID, event.RemoteUserID
 	default:
@@ -174,7 +174,8 @@ func (h *Handler) liveEventVisible(ctx context.Context, cache liveProjectVisibil
 	}
 	if _, ok := remoteid.ServerOf(projectID); ok {
 		// The remote filtered this event for the account behind the delivering socket.
-		return remoteUser != "" && remoteUser == principalUserID(ctx)
+		p, ok := models.PrincipalFromContext(ctx)
+		return ok && liveOrg(p.OrgID) == models.DefaultOrgID && remoteUser != "" && remoteUser == p.UserID
 	}
 	return cache[projectID]
 }
@@ -492,6 +493,26 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 		}
 		updateWatchProjects()
 	}
+	applyMembershipChanges := func() bool {
+		if userWatch == nil {
+			return true
+		}
+		changes := userWatch.Drain()
+		if len(changes) == 0 {
+			return true
+		}
+		for _, change := range changes {
+			if change.CloseConnections {
+				return false
+			}
+		}
+		if !authorized() {
+			return false
+		}
+		reauthorize([]service.AccessChange{{UserID: principal.UserID}})
+		return true
+	}
+
 	if !authorized() {
 		return nil
 	}
@@ -615,19 +636,9 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 		case <-projectChanges:
 			reauthorize(projectWatch.Drain())
 		case <-userChanges:
-			changes := userWatch.Drain()
-			if len(changes) == 0 {
-				continue
-			}
-			for _, change := range changes {
-				if change.CloseConnections {
-					return nil
-				}
-			}
-			if !authorized() {
+			if !applyMembershipChanges() {
 				return nil
 			}
-			reauthorize([]service.AccessChange{{UserID: principal.UserID}})
 		case cmd := <-commands:
 			if cmd.Op == "live" || cmd.Op == "refresh_tasks" {
 				if !isValidBacklogSort(cmd.BacklogSort) {
@@ -855,6 +866,17 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				}
 			}(cmd)
 		case f := <-out:
+			// select may choose a queued frame before a pending revocation. Drain
+			// access changes before dispatch, without a database query per frame.
+			if !applyMembershipChanges() {
+				return nil
+			}
+			if projectWatch != nil {
+				reauthorize(projectWatch.Drain())
+			}
+			if ctx.Err() != nil {
+				return nil
+			}
 			if f.catalogDone != nil {
 				select {
 				case <-f.catalogDone:
@@ -963,7 +985,7 @@ func (h *Handler) admitLiveSubscription(ctx context.Context, cmd *liveCommand) b
 			return false
 		}
 		principal, ok := models.PrincipalFromContext(ctx)
-		if !ok {
+		if !ok || liveOrg(principal.OrgID) != models.DefaultOrgID {
 			return false
 		}
 		user, err := h.organizationSvc.Store.UserByID(ctx, principal.UserID)
@@ -1675,4 +1697,11 @@ func discardLiveBacklog[T any](events <-chan T) {
 			return
 		}
 	}
+}
+
+func liveOrg(id string) string {
+	if id == "" {
+		return models.DefaultOrgID
+	}
+	return id
 }
