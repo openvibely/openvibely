@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
@@ -1062,6 +1063,77 @@ func TestScheduleActionModifyAfterOccurrenceMove(t *testing.T) {
 			require.Equal(t, anchor.Add(2*time.Hour).Unix(), saved.OccurrenceMoves[anchor.Unix()])
 			require.Equal(t, &tc.next, saved.NextRun)
 			require.Equal(t, &tc.following, saved.ComputeNextRun(tc.next))
+		})
+	}
+}
+
+type dragAfterScheduleRead struct {
+	persistence.ScheduleStore
+	drag func()
+}
+
+func (s *dragAfterScheduleRead) GetByID(ctx context.Context, id string) (*models.Schedule, error) {
+	row, err := s.ScheduleStore.GetByID(ctx, id)
+	if err == nil && s.drag != nil {
+		s.drag()
+		s.drag = nil
+	}
+	return row, err
+}
+
+func TestScheduleActionServiceSettingsSavePreservesConcurrentDrag(t *testing.T) {
+	ctx := context.Background()
+	env := teststores.New(t)
+	project := &models.Project{Name: "Calendar"}
+	require.NoError(t, env.Projects.Create(ctx, project))
+	task := &models.Task{ProjectID: project.ID, Title: "Review", Prompt: "Review", Category: models.CategoryScheduled, Status: models.StatusPending, Priority: 2}
+	require.NoError(t, env.Tasks.Create(ctx, task))
+	nine := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)
+	eleven := nine.Add(2 * time.Hour)
+	for _, tc := range []struct {
+		name       string
+		repeat     models.RepeatType
+		beforeRead bool
+	}{
+		{"daily", models.RepeatDaily, false},
+		{"once", models.RepeatOnce, false},
+		{"once moved after handler read", models.RepeatOnce, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repeat := tc.repeat
+			s := &models.Schedule{TaskID: task.ID, Timezone: "UTC", RunAt: nine, RepeatType: repeat, RepeatInterval: 1, Enabled: true, ClearContextOnStart: true}
+			require.NoError(t, env.Schedules.Create(ctx, s))
+			// Commit the calendar drag between the form service's read and write.
+			store := &dragAfterScheduleRead{ScheduleStore: env.Schedules, drag: func() {
+				require.NoError(t, env.Schedules.UpdateBatchForProject(ctx, project.ID, []string{s.ID}, func(row *models.Schedule) error {
+					if repeat == models.RepeatOnce {
+						row.RunAt = eleven
+						row.NextRun = &eleven
+						return nil
+					}
+					return row.MoveOccurrences([]int64{nine.Unix()}, func(time.Time) time.Time { return eleven }, time.Now())
+				}))
+			}}
+			if tc.beforeRead {
+				store.drag()
+				store.drag = nil
+			}
+			clear := false
+			_, err := NewScheduleActionService(env.Tasks, store).ModifyAbsolute(ctx, ModifyAbsoluteScheduleRequest{
+				ProjectID: project.ID, ScheduleID: s.ID, Timezone: "UTC", RunAt: nine,
+				RepeatType: repeat, RepeatInterval: 1, ClearContextOnStart: &clear, SettingsOnly: tc.beforeRead,
+			})
+			require.NoError(t, err)
+			saved, err := env.Schedules.GetByID(ctx, s.ID)
+			require.NoError(t, err)
+			require.False(t, saved.ClearContextOnStart)
+			require.Equal(t, &eleven, saved.NextRun)
+			if repeat == models.RepeatDaily {
+				require.Equal(t, eleven.Unix(), saved.OccurrenceMoves[nine.Unix()])
+				require.Equal(t, nine, saved.RunAt)
+			} else {
+				require.Equal(t, eleven, saved.RunAt)
+			}
 		})
 	}
 }

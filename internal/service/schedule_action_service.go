@@ -87,6 +87,8 @@ type CreateAbsoluteScheduleForTaskRequest struct {
 // replaces the schedule timing with an absolute RunAt value rather than the
 // runtime-tool HH:MM grammar.
 type ModifyAbsoluteScheduleRequest struct {
+	// The form left timing untouched, even if a drag changed it before the service read.
+	SettingsOnly               bool
 	CadenceOnly                bool
 	TimezoneWithUnchangedStart bool
 	LocalTime                  string
@@ -193,38 +195,46 @@ func (s *ScheduleActionService) ModifyAbsolute(ctx context.Context, req ModifyAb
 		return result, actionError(ScheduleActionTimeError, "", fmt.Errorf("Invalid timezone %q", req.Timezone))
 	}
 	timingChanged := schedule.LocalTime != req.LocalTime || schedule.Timezone != req.Timezone || !schedule.RunAt.Equal(req.RunAt) || schedule.RepeatType != req.RepeatType
-	if req.RepeatType != models.RepeatOnce {
-		timingChanged = timingChanged || schedule.RepeatInterval != req.RepeatInterval
-	}
-	now := time.Now()
-	if timingChanged && req.RepeatType == models.RepeatOnce {
-		if err := validateOneTimeRunAt(req.RunAt, now); err != nil {
-			return result, err
-		}
-	}
-	if req.TimezoneWithUnchangedStart && schedule.RepeatType != models.RepeatOnce && schedule.NextRun != nil {
-		*schedule = schedule.WithTimezoneAndCadence(req.Timezone, req.RepeatType, req.RepeatInterval, now)
-	} else if req.CadenceOnly && schedule.NextRun != nil && req.RepeatType != models.RepeatOnce {
-		*schedule = schedule.WithCadence(req.RepeatType, req.RepeatInterval, now)
-	} else {
-		schedule.Timezone = req.Timezone
-		schedule.LocalTime = req.LocalTime
-		schedule.RunAt = req.RunAt
-		schedule.RepeatType = req.RepeatType
-		schedule.RepeatInterval = req.RepeatInterval
-		if timingChanged {
-			schedule.OccurrenceMoves = nil
-			schedule.NextRun = &req.RunAt
-			if schedule.RepeatType != models.RepeatOnce && !req.RunAt.After(now) {
-				schedule.NextRun = schedule.ComputeNextRun(now)
-			}
-		}
-	}
+	intervalChanged := schedule.RepeatInterval != req.RepeatInterval
+	timingChanged = timingChanged || (req.RepeatType != models.RepeatOnce && intervalChanged)
 	if req.ClearContextOnStart != nil {
 		schedule.ClearContextOnStart = *req.ClearContextOnStart
 	}
 	result.Changes = []string{"absolute_form"}
-	if err := s.scheduleRepo.UpdateForTask(ctx, schedule, task.ID); err != nil {
+	if req.SettingsOnly || (!timingChanged && !intervalChanged) {
+		// A drag may have committed since resolveSchedule. Never write the
+		// previously read next run or occurrence moves for a settings edit.
+		if req.ClearContextOnStart != nil {
+			err = s.scheduleRepo.UpdateClearContextOnStart(ctx, schedule.ID, task.ID, *req.ClearContextOnStart)
+		}
+	} else {
+		now := time.Now()
+		if timingChanged && req.RepeatType == models.RepeatOnce {
+			if err := validateOneTimeRunAt(req.RunAt, now); err != nil {
+				return result, err
+			}
+		}
+		if req.TimezoneWithUnchangedStart && schedule.RepeatType != models.RepeatOnce && schedule.NextRun != nil {
+			*schedule = schedule.WithTimezoneAndCadence(req.Timezone, req.RepeatType, req.RepeatInterval, now)
+		} else if req.CadenceOnly && schedule.NextRun != nil && req.RepeatType != models.RepeatOnce {
+			*schedule = schedule.WithCadence(req.RepeatType, req.RepeatInterval, now)
+		} else {
+			schedule.Timezone = req.Timezone
+			schedule.LocalTime = req.LocalTime
+			schedule.RunAt = req.RunAt
+			schedule.RepeatType = req.RepeatType
+			schedule.RepeatInterval = req.RepeatInterval
+			if timingChanged {
+				schedule.OccurrenceMoves = nil
+				schedule.NextRun = &req.RunAt
+				if schedule.RepeatType != models.RepeatOnce && !req.RunAt.After(now) {
+					schedule.NextRun = schedule.ComputeNextRun(now)
+				}
+			}
+		}
+		err = s.scheduleRepo.UpdateForTask(ctx, schedule, task.ID)
+	}
+	if err != nil {
 		return result, actionError(ScheduleActionPersistError, "", err)
 	}
 	if err := s.applyPrimaryAgentAssignment(ctx, task, req.AgentDefinitionPresent, req.AgentDefinitionID); err != nil {
