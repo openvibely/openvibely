@@ -53,6 +53,8 @@ func (g Generation) Pulse() bool {
 		return false
 	}
 	s.health.LastSuccess = time.Now()
+	// Opening alone does not prove the listener can process events.
+	s.health.Retries = 0
 	return true
 }
 func NewManager(limit int, owner Ownership) *Manager {
@@ -239,7 +241,7 @@ func (m *Manager) Test(ctx context.Context, c Connection) error {
 }
 func (m *Manager) loop(s *slot, f Factory) {
 	delay := time.Duration(randv2.IntN(50)) * time.Millisecond
-	for n := 0; ; n++ {
+	for {
 		select {
 		case <-s.ctx.Done():
 			return
@@ -256,12 +258,12 @@ func (m *Manager) loop(s *slot, f Factory) {
 			return
 		}
 		m.mu.Lock()
-		if errors.Is(err, ErrTerminal) || n >= 7 {
+		if errors.Is(err, ErrTerminal) || s.health.Retries >= 7 {
 			s.health.State = "disconnected"
 			m.mu.Unlock()
 			return
 		}
-		base := m.backoff << n
+		base := m.backoff << s.health.Retries
 		delay = base + time.Duration(randv2.Int64N(int64(base)))
 		var retry RetryAfter
 		if errors.As(err, &retry) {
