@@ -2339,7 +2339,10 @@ func (h *Handler) startQueuedTaskThreadInput(ctx context.Context, input models.T
 			continue
 		}
 		if errors.Is(err, persistence.ErrSwarmNotReady) || errors.Is(err, persistence.ErrSwarmMergerRunning) {
-			// The input is still pending. Completion of the dependency retries it.
+			// Only a manual send needs a response. Automatic promotion waits for completion.
+			if guard, ok := persistence.QueueClaimGuardFor(ctx, input.ID); ok && guard.ExpectedTurnID != "" {
+				return queuedSwarmConflict(task.SwarmRole, err)
+			}
 			return nil
 		}
 		if err != nil {
