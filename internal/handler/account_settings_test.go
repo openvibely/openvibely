@@ -69,7 +69,7 @@ func TestAccountProfile(t *testing.T) {
 
 func TestAccountPassword(t *testing.T) {
 	tc, e := organizationTestApp(t, true)
-	watch := tc.handler.organizationSvc.Watch(models.BootstrapUserID)
+	watch := tc.handler.organizationSvc.WatchMembership(models.BootstrapUserID, models.DefaultOrgID)
 	defer watch.Close()
 	login := func(password string) *http.Cookie {
 		return orgCookie(t, orgRequest(e, "POST", "/login", url.Values{"username": {"alice"}, "password": {password}}, nil))

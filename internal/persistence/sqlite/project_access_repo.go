@@ -32,7 +32,7 @@ func projectRole(ctx context.Context, db sqlExecutor, userID, projectID string) 
 	// queries and mutations authorize each real project separately.
 	if models.IsAggregateProject(projectID) {
 		var role string
-		err := db.QueryRowContext(ctx, `SELECT CASE WHEN m.role IN ('owner','admin') THEN 'owner' ELSE 'editor' END FROM users u JOIN org_memberships m ON m.user_id=u.id WHERE u.id=? AND u.disabled=0 AND m.org_id='default'`, userID).Scan(&role)
+		err := db.QueryRowContext(ctx, `SELECT CASE WHEN m.role IN ('owner','admin') THEN 'owner' ELSE 'editor' END FROM users u JOIN org_memberships m ON m.user_id=u.id WHERE u.id=? AND u.disabled=0 AND m.org_id=?`, userID, activeOrg(ctx)).Scan(&role)
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", nil
 		}
@@ -45,7 +45,7 @@ func projectRole(ctx context.Context, db sqlExecutor, userID, projectID string) 
  FROM project_organizations p JOIN org_memberships m ON m.org_id=p.org_id
  JOIN users u ON u.id=m.user_id AND u.disabled=0
  LEFT JOIN project_members pm ON pm.project_id=p.project_id AND pm.user_id=u.id
- WHERE p.project_id=? AND u.id=?`, projectID, userID).Scan(&rank)
+ WHERE p.project_id=? AND u.id=? AND p.org_id=?`, projectID, userID, activeOrg(ctx)).Scan(&rank)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}

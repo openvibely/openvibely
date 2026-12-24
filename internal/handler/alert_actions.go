@@ -31,18 +31,22 @@ func (h *Handler) mutateAlert(ctx context.Context, a alertMutationArgs) error {
 }
 
 var actAlertMutation = defineAction("alert.mutate", func(h *Handler, ctx context.Context, a alertMutationArgs) (string, authz.Permission, error) {
+	permission := authz.Edit
+	if a.Operation == "read" || a.Operation == "read_bulk" || a.Operation == "read_all" || a.Operation == "check_read" {
+		permission = authz.View
+	}
 	if a.AlertID != "" && models.IsAggregateProject(a.ProjectID) {
 		alert, err := h.alertSvc.GetByID(ctx, a.ProjectID, a.AlertID)
 		if err != nil {
-			return "", authz.Edit, err
+			return "", permission, err
 		}
-		return alert.ProjectID, authz.Edit, nil
+		return alert.ProjectID, permission, nil
 	}
-	return a.ProjectID, authz.Edit, h.requireActionProject(h.projectRuntimePrincipalContext(ctx), a.ProjectID, authz.Edit)
+	return a.ProjectID, permission, h.requireActionProject(h.projectRuntimePrincipalContext(ctx), a.ProjectID, permission)
 }, func(h *Handler, ctx context.Context, a alertMutationArgs) (struct{}, error) {
 	var err error
 	switch a.Operation {
-	case "check":
+	case "check", "check_read":
 		return struct{}{}, nil
 	case "publication":
 		ctx = h.projectRuntimePrincipalContext(ctx)

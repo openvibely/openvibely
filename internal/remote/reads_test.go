@@ -15,7 +15,7 @@ var writeMethods = map[string][]string{
 	"Alerts": {
 		"ClaimApproved", "Create", "CreateIdempotent", "CreateImplementationTask", "Delete", "DeleteAll",
 		"DeleteBulk", "LinkImplementationTask", "MarkAllRead", "MarkProcessing", "MarkRead", "MarkReadBulk",
-		"RebindAlertToAutomationInbox", "ReleaseClaim", "SetDecision",
+		"RebindAlertToAutomationInbox", "ReleaseClaim", "SetDecision", "SetTaskSubscribed",
 	},
 	"Attachments": {
 		"CleanupOrphanedFiles", "Create", "CreateGeneratedFile", "CreateInTx", "Delete", "DeleteByIDForProject",

@@ -23,6 +23,31 @@ func TestBrowserFunctional_TaskWorkspacePanes(t *testing.T) {
 		if static.ServeAsset(w, r) {
 			return
 		}
+		switch r.URL.Path {
+		case "/tasks/right/changes":
+			ctx := r.Context()
+			if r.Header.Get("X-Task-Pane") == "1" {
+				ctx = components.WithTaskPane(ctx)
+			}
+			task := &models.Task{ID: "right", ProjectID: "project-right", WorktreeBranch: "task/right", MergeStatus: models.MergeStatusPending}
+			diff := "diff --git a/file b/file\n--- a/file\n+++ b/file\n@@ -0,0 +1 @@\n+revision " + r.URL.Query().Get("revision") + "\n"
+			if err := TaskChangesWorktreeContent(diff, task, nil, nil, nil, false, false).Render(ctx, w); err != nil {
+				t.Error(err)
+			}
+			return
+		case "/tasks/right/worktree/action-settings":
+			io.WriteString(w, `{"preferences":{"mode":"local","method":"ff","local_branch":"main"},"local_branches":["main"]}`)
+			return
+		case "/tasks/right/worktree/action-local":
+			io.WriteString(w, `{"merge_available":true}`)
+			return
+		case "/tasks/right/worktree/merge":
+			if r.Method != http.MethodPost || r.FormValue("merge_type") != "ff" || r.FormValue("changes_target") != "main" || r.FormValue("project_id") != "project-right" {
+				t.Errorf("unexpected merge request %s %v", r.Method, r.Form)
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		if r.URL.Path == "/tasks/right/thread" {
 			task := &models.Task{ID: "right", ProjectID: "project-right", Status: models.StatusCompleted, Category: models.CategoryCompleted}
 			executions := []models.Execution{{ID: "right", TaskID: "right", Status: models.ExecCompleted, PromptSent: "Prompt", Output: "Updated answer"}}
@@ -83,6 +108,20 @@ func TestBrowserFunctional_TaskWorkspacePanes(t *testing.T) {
 		}
 	}))
 	defer server.Close()
+	t.Run("fast forward after Changes refresh", func(t *testing.T) {
+		runComposerFocusCDP(t, chrome, server.URL, "pane-ff", func(b *composerFocusCDP) {
+			b.waitFor("pane host loaded", `String(!!window.openVibelyTaskPaneHost && !!document.getElementById('pane-host'))`, "true")
+			b.evaluate(`openVibelyTaskPaneHost.create(document.getElementById('pane-host')).show({kind:'split', tasks:[{task_id:'left',project_id:'project-left'},{task_id:'right',project_id:'project-right'}]});
+window.rightPane=()=>document.querySelector('[data-task-workspace-root][data-task-id="right"]');'mount'`)
+			b.waitFor("right task ready", `String(!!rightPane()?._taskPageAdapter)`, "true")
+			b.evaluate(`window.taskWorkspaceFor(rightPane()).openChanges();window.content=taskPaneElement(rightPane(),'changes-content');window.ff=()=>content.querySelector('[data-changes-primary][aria-disabled="false"]');'open'`)
+			b.waitFor("initial fast forward", `String(ff()?.textContent)`, "Fast-forward")
+			b.evaluate(`window.oldFF=ff();content.setAttribute('hx-get',content.getAttribute('hx-get')+'&revision=2');rightPane()._taskPageAdapter.updateDiff();'refresh'`)
+			b.waitFor("refreshed fast forward", `String(!oldFF.isConnected && !!ff())`, "true")
+			b.evaluate(`window.merges=[];document.addEventListener('htmx:afterRequest',e=>{if(e.detail.requestConfig.verb==='post')merges.push(e.detail.requestConfig.path)});ff().click();'merge'`)
+			b.waitFor("one merge for the right task", `JSON.stringify(merges)`, `["/tasks/right/worktree/merge?project_id=project-right"]`)
+		})
+	})
 	t.Run("breadcrumb shortcut follows focus", func(t *testing.T) {
 		runComposerFocusCDP(t, chrome, server.URL, "pane-shortcuts", func(b *composerFocusCDP) {
 			b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1800, "height": 1000, "deviceScaleFactor": 1, "mobile": false}, nil)
@@ -192,16 +231,16 @@ window.fetch=async (url,opts)=>{
  // Finish the real download before the automatic retry aborts its request.
  const html=await result.text();
  if(id==='right' && requests[id]===1) return new Response('');
- const cut=id==='left'?html.indexOf('</textarea>',html.indexOf('name="message"'))+11:html.indexOf('data-task-thread-view');
+ const cut=id==='left'?html.indexOf('</ov-editor>',html.indexOf('name="message"'))+'</ov-editor>'.length:html.indexOf('data-task-thread-view');
  return new Response(html.slice(0,cut));
 };showPane('left');'started'`)
-			b.waitFor("automatic recovery", `String(requests.left===2 && !!document.querySelector('[data-task-pane-slot=left] form:has(textarea[name=message]) button[type=submit]'))`, "true")
+			b.waitFor("automatic recovery", `String(requests.left===2 && !!document.querySelector('[data-task-pane-slot=left] form:has([name=message]) button[type=submit]'))`, "true")
 			b.evaluate(`showPane('right');'started'`)
 			b.waitFor("bounded retry", `String(requests.right===2 && !!document.querySelector('[data-task-pane-slot=right] [role=alert]'))`, "true")
 			b.click(`[data-task-pane-slot=right] button`)
-			b.waitFor("manual retry", `String(requests.right===3 && !!document.querySelector('[data-task-pane-slot=right] textarea[name=message]'))`, "true")
-			b.evaluate(`document.querySelector('[data-task-pane-slot=left] textarea[name=message]').remove();showPane('left');'return'`)
-			b.waitFor("restored editor after background refresh", `String(!!document.querySelector('[data-task-pane-slot=left]:not([aria-busy]) textarea[name=message]')?.offsetWidth)`, "true")
+			b.waitFor("manual retry", `String(requests.right===3 && !!document.querySelector('[data-task-pane-slot=right] [name=message]'))`, "true")
+			b.evaluate(`document.querySelector('[data-task-pane-slot=left] [name=message]').remove();showPane('left');'return'`)
+			b.waitFor("restored editor after background refresh", `String(!!document.querySelector('[data-task-pane-slot=left]:not([aria-busy]) [name=message]')?.offsetWidth)`, "true")
 		})
 	})
 	t.Run("late thread snapshot while workspace parked", func(t *testing.T) {
@@ -212,7 +251,7 @@ window.host=openVibelyTaskPaneHost.create(document.getElementById('pane-host'));
 window.pair={tasks:[{task_id:'left',project_id:'project-left'},{task_id:'right',project_id:'project-right'}]};host.show(pair);'mount'`)
 			b.waitFor("both panes", `String(!!connections.left && !!connections.right)`, "true")
 			b.evaluate(`window.rightView=()=>document.querySelector('[data-task-pane-slot=right] [data-task-thread-view]');
-window.editor=rightView().querySelector('textarea[name=message]');editor.value='keep my draft';
+window.editor=rightView().querySelector('[name=message]');editor.value='keep my draft';
 window.replies=[];openVibelyLive.taskSnapshot=(view,mode)=>mode==='thread'?new Promise(resolve=>replies.push(resolve)):new Promise(()=>{});
 connections.right.onopen();'start'`)
 			b.waitFor("pending snapshot", `String(replies.length)`, "1")

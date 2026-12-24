@@ -171,6 +171,10 @@ func (h *Handler) cardBulkProjects(ctx context.Context, a cardBulkArgs) ([]strin
 }
 
 var actCardBulk = defineAction("cards.bulk", func(h *Handler, ctx context.Context, a cardBulkArgs) (string, authz.Permission, error) {
+	permission := authz.Edit
+	if a.Kind == "alerts" && a.Operation == "read" {
+		permission = authz.View
+	}
 	if len(a.IDs) == 0 || len(a.IDs) > bulkDeleteMaxItems {
 		return "", authz.Edit, statusErr(http.StatusBadRequest, "invalid selection size")
 	}
@@ -183,11 +187,11 @@ var actCardBulk = defineAction("cards.bulk", func(h *Handler, ctx context.Contex
 		return "", authz.Edit, err
 	}
 	for _, p := range projects {
-		if err := h.requireActionProject(h.projectRuntimePrincipalContext(ctx), p, authz.Edit); err != nil {
+		if err := h.requireActionProject(h.projectRuntimePrincipalContext(ctx), p, permission); err != nil {
 			return "", authz.Edit, err
 		}
 	}
-	return projects[0], authz.Edit, nil
+	return projects[0], permission, nil
 }, func(h *Handler, ctx context.Context, a cardBulkArgs) (struct{}, error) {
 	var err error
 	switch a.Kind {
@@ -281,8 +285,12 @@ func (h *Handler) mutateAllAlerts(ctx context.Context, scope, operation string) 
 		return err
 	}
 	// Preflight the same owner permissions used by each server's mutation.
+	check := "check"
+	if operation == "read_all" {
+		check = "check_read"
+	}
 	for _, p := range projects {
-		if _, err := actAlertMutation(h, ctx, alertMutationArgs{ProjectID: p, Operation: "check"}); err != nil {
+		if _, err := actAlertMutation(h, ctx, alertMutationArgs{ProjectID: p, Operation: check}); err != nil {
 			return actionHTTPError(err)
 		}
 	}
