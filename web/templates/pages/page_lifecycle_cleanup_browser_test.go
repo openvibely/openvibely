@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"regexp"
-	"strings"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -26,21 +24,6 @@ func TestBrowserFunctional_PageLifecycleCleanupInChrome(t *testing.T) {
 				t.Fatal(err)
 			}
 			page := rendered.String()
-			if name == "agents" {
-				// Exercise the real installer independently of unrelated page globals.
-				// Replaying the entire legacy script redeclares top-level let bindings.
-				start := strings.Index(page, "(function installAgentErrorHandler()")
-				if start < 0 {
-					t.Fatal("missing Agents error handler installer")
-				}
-				length := strings.Index(page[start:], "})();")
-				if length < 0 {
-					t.Fatal("unterminated Agents error handler installer")
-				}
-				end := start + length + len("})();")
-				installer := page[start:end]
-				page = regexp.MustCompile(`(?s)<script\b[^>]*>.*?</script>`).ReplaceAllString(page, "") + "<script>" + installer + "</script>"
-			}
 			markup, _ := json.Marshal(page)
 			kind, _ := json.Marshal(name)
 			fixture := `<main id="reconnect-result"></main><main id="main-content"></main><script src="` + static.URL("vendor/htmx.min.js") + `"></script><script>
@@ -60,6 +43,12 @@ window.addEventListener('load', async function() {
    htmx.swap(main,markup,{swapStyle:'innerHTML',settleDelay:0});await wait();
    if(kind==='agents') {
     const target=document.getElementById('agents-container');
+    const modal=document.getElementById('agent_modal'),form=document.getElementById('agent_form');
+    modal.showModal();
+    const xhr=Object.assign(new EventTarget(),{status:204});
+    form.dispatchEvent(new CustomEvent('htmx:beforeRequest',{bubbles:true,detail:{elt:form,xhr}}));
+    xhr.dispatchEvent(new Event('load'));
+    check(!modal.open,'save left editor open on visit '+visit+' errors='+errors.join(';'));
     error(target);check(toasts===2*visit+1,'duplicate or missing Agents error handler visit='+visit+' count='+toasts+' errors='+errors.join(';'));
     document.getElementById('agent_modal').close();
     // A card-list-only update must not remove the page's error handler.
