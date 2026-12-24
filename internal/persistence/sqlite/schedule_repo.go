@@ -260,6 +260,9 @@ func (r *ScheduleRepo) Create(ctx context.Context, s *models.Schedule) error {
 		if err != nil {
 			return fmt.Errorf("creating schedule: %w", err)
 		}
+		if err := copyChannelOrigin(ctx, exec, "task", s.TaskID, "schedule", s.ID); err != nil {
+			return err
+		}
 		if err := snapshotDiscordSchedule(ctx, exec, s.ID); err != nil {
 			return err
 		}
