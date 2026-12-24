@@ -45,6 +45,7 @@ type AutomationSaveTask struct {
 }
 
 type AutomationSaveSchedule struct {
+	LocalTime           string
 	Timezone            string
 	NodeKey             string
 	ExistingScheduleID  string

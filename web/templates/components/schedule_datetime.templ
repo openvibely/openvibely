@@ -116,7 +116,33 @@ templ ScheduleDateTime(value string) {
    const below = rect.bottom+6;
    popup.style.top = `${Math.max(8,below+popup.offsetHeight<=window.innerHeight-8 ? below : rect.top-popup.offsetHeight-6)}px`;
   }
+  // Keep the requested clock reading if Repeat is chosen after Run at.
+  const gapSelections=new WeakMap();
+  document.addEventListener('change',event=>{
+   const field=event.target;
+   if(!field.form || !['repeat_type','timezone'].includes(field.name))return;
+   const input=field.form.querySelector('[data-run-at-picker]');
+   if(!input || !stored(input).value)return;
+   const value=stored(input).value, gap=gapSelections.get(input);
+   const selected=new Date((gap?.adjusted===value ? gap.requested : value)+'Z');
+   if(!Number.isNaN(selected.getTime()))write({input,selected});
+  },true);
+  document.addEventListener('close',event=>{
+   const input=event.target.querySelector?.('[data-run-at-picker]');
+   if(input)gapSelections.delete(input);
+  },true);
   function write(state) {
+   const repeat=state.input.form?.elements.repeat_type?.value;
+   gapSelections.delete(state.input);
+   if(!['daily','weekly','monthly'].includes(repeat)) normalizeGap(state);
+   stored(state.input).value = localValue(state.selected);
+   refresh(state.input);
+   state.input.setCustomValidity('');
+   stored(state.input).dispatchEvent(new Event('input',{bubbles:true}));
+   state.input.dispatchEvent(new Event('input',{bubbles:true}));
+   state.input.dispatchEvent(new Event('change',{bubbles:true}));
+  }
+  function normalizeGap(state) {
    // Resolve spring-forward gaps in the chosen zone. Try the previous
    // day's offset first, then correct for any transition before this time.
    const target=state.selected.getTime();
@@ -125,14 +151,11 @@ templ ScheduleDateTime(value string) {
    const projected=wallClock(state.input,instant);
    if(projected.getTime()!==target) {
     const corrected=wallClock(state.input,instant+target-projected.getTime());
-    state.selected=corrected.getTime()===target ? corrected : projected;
+    if(corrected.getTime()!==target){
+     gapSelections.set(state.input,{requested:localValue(state.selected),adjusted:localValue(projected)});
+     state.selected=projected;
+    }
    }
-   stored(state.input).value = localValue(state.selected);
-   refresh(state.input);
-   state.input.setCustomValidity('');
-   stored(state.input).dispatchEvent(new Event('input',{bubbles:true}));
-   state.input.dispatchEvent(new Event('input',{bubbles:true}));
-   state.input.dispatchEvent(new Event('change',{bubbles:true}));
   }
   const menus=new WeakMap();
   function menu(input) {
@@ -233,7 +256,12 @@ templ ScheduleDateTime(value string) {
     function choose(value, reveal) {
      const hour=state.selected.getUTCHours();
      if(kind==='hour')state.selected.setUTCHours(value%12+(hour>=12?12:0));
-     else if(kind==='minute')state.selected.setUTCMinutes(value);
+     else if(kind==='minute') {
+      // The hour may already have been adjusted while choosing the minutes.
+      const gap=gapSelections.get(state.input);
+      if(gap?.adjusted===localValue(state.selected))state.selected=new Date(gap.requested+'Z');
+      state.selected.setUTCMinutes(value);
+     }
      else state.selected.setUTCHours(hour%12+value*12);
      write(state); calendar(state); timeColumns(state,false); column.focus({preventScroll:true});
      if(reveal) {

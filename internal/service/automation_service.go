@@ -222,7 +222,7 @@ func (s *AutomationRegistrationService) registeredNodeConfig(ctx context.Context
 		if schedule.Timezone != "" {
 			config["timezone"] = schedule.Timezone
 		}
-		config["run_at"] = schedule.RunAt.In(models.Schedule{Timezone: schedule.Timezone}.Location()).Format("15:04")
+		config["run_at"] = (models.Schedule{RunAt: schedule.RunAt, Timezone: schedule.Timezone, RepeatType: schedule.RepeatType, LocalTime: schedule.LocalTime}).WallAnchor().Format("15:04")
 		config["repeat_type"] = string(schedule.RepeatType)
 		config["repeat_interval"] = schedule.RepeatInterval
 		config["enabled"] = true

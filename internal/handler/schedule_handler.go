@@ -57,6 +57,7 @@ func parseScheduleRepeatInterval(raw string) (int, error) {
 }
 
 type scheduleFormValues struct {
+	localTime      string
 	timezone       string
 	runAt          time.Time
 	repeatType     models.RepeatType
@@ -76,7 +77,7 @@ func parseScheduleForm(c echo.Context, defaultRepeatType models.RepeatType, exis
 		// An unchanged picker must not undo another editor's timezone change.
 		// The old clock reading may even fall in a DST gap in the new zone.
 		if zone != stored.Timezone && start != "" && start == c.FormValue("original_run_at") {
-			start = stored.RunAt.In(stored.Location()).Format(layout)
+			start = stored.WallAnchor().Format(layout)
 		}
 		zone = stored.Timezone
 	}
@@ -84,10 +85,7 @@ func parseScheduleForm(c echo.Context, defaultRepeatType models.RepeatType, exis
 	if err != nil {
 		return scheduleFormValues{}, echo.NewHTTPError(http.StatusBadRequest, "invalid timezone")
 	}
-	runAt, err := time.ParseInLocation(layout, start, loc)
-	if err == nil && runAt.Format(layout) != start {
-		return scheduleFormValues{}, echo.NewHTTPError(http.StatusBadRequest, "time does not exist in the selected timezone")
-	}
+	wall, err := time.Parse(layout, start)
 	if err != nil {
 		return scheduleFormValues{}, err
 	}
@@ -101,7 +99,12 @@ func parseScheduleForm(c echo.Context, defaultRepeatType models.RepeatType, exis
 	default:
 		return scheduleFormValues{}, echo.NewHTTPError(http.StatusBadRequest, "invalid repeat type")
 	}
+	runAt := models.ResolveScheduleWallTime(wall, loc)
+	if !repeatType.IsCalendarRepeat() && runAt.Format(layout) != start {
+		return scheduleFormValues{}, echo.NewHTTPError(http.StatusBadRequest, "time does not exist in the selected timezone")
+	}
 	return scheduleFormValues{
+		localTime:      models.ScheduleLocalTime(repeatType, wall.Format("15:04"), runAt),
 		timezone:       zone,
 		runAt:          runAt.UTC(),
 		repeatType:     repeatType,
@@ -265,6 +268,7 @@ func (h *Handler) CreateSchedule(c echo.Context) error {
 		ProjectID:              h.mutationProjectID(c),
 		TaskID:                 taskID,
 		Timezone:               formValues.timezone,
+		LocalTime:              formValues.localTime,
 		RunAt:                  formValues.runAt,
 		RepeatType:             formValues.repeatType,
 		RepeatInterval:         formValues.repeatInterval,
@@ -335,8 +339,12 @@ func (h *Handler) UpdateSchedule(c echo.Context) error {
 	if schedule.NextRun != nil && submitted == original && !changed {
 		if formValues.repeatType == schedule.RepeatType && (formValues.repeatType == models.RepeatOnce || formValues.repeatInterval == schedule.RepeatInterval) {
 			formValues.runAt = schedule.RunAt
+			formValues.localTime = schedule.LocalTime
 		} else {
 			formValues.runAt = *schedule.NextRun
+			if formValues.repeatType.IsCalendarRepeat() && schedule.NextRun.Equal(schedule.RunAt) {
+				formValues.localTime = schedule.LocalTime
+			}
 		}
 	} else if !changed && formValues.runAt.Equal(schedule.RunAt.Truncate(time.Minute)) {
 		formValues.runAt = schedule.RunAt
@@ -359,6 +367,7 @@ func (h *Handler) UpdateSchedule(c echo.Context) error {
 		ProjectID:              h.mutationProjectID(c),
 		ScheduleID:             schedule.ID,
 		Timezone:               formValues.timezone,
+		LocalTime:              formValues.localTime,
 		RunAt:                  formValues.runAt,
 		RepeatType:             formValues.repeatType,
 		RepeatInterval:         formValues.repeatInterval,

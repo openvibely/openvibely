@@ -2144,7 +2144,7 @@ func TestParseScheduleFormTimezone(t *testing.T) {
 	for _, tc := range []struct{ zone, date, want string }{
 		{"America/New_York", "2026-12-22T09:00", "2026-12-22T14:00:00Z"},
 		{"Asia/Kathmandu", "2026-12-22T00:30", "2026-12-21T18:45:00Z"},
-		{"America/New_York", "2026-03-08T02:30", ""},
+		{"America/New_York", "2026-03-08T02:30", "2026-03-08T07:30:00Z"},
 		{"Mars/Invalid", "2026-12-22T09:00", ""},
 	} {
 		form := url.Values{"timezone": {tc.zone}, "run_at": {tc.date}}
@@ -2330,4 +2330,29 @@ func TestRescheduleTask_RejectPastOneTimeDrop(t *testing.T) {
 	form.Set("source_date", later.Format(time.DateOnly))
 	form.Set("new_date", past.Add(48*time.Hour).Format(time.DateOnly))
 	reject(other)
+}
+
+func TestSchedulePickerFirstRunInDSTGap(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().Build()
+	task := tc.CreateTask(project.ID).Build()
+	form := url.Values{"run_at": {"2036-03-09T02:30"}, "repeat_type": {"daily"}, "timezone": {"America/New_York"}}
+	rec := tc.HTTP().Post("/tasks/" + task.ID + "/schedule?from=task-panel").WithForm(form).Execute()
+	require.Less(t, rec.Code, 400, rec.Body.String())
+	schedules, err := tc.scheduleRepo.ListByTask(context.Background(), task.ID)
+	require.NoError(t, err)
+	require.Len(t, schedules, 1)
+	s := schedules[0]
+	require.Equal(t, "02:30", s.LocalTime)
+	require.Equal(t, "2036-03-09T07:30:00Z", s.NextRun.UTC().Format(time.RFC3339))
+	require.Equal(t, "2036-03-10T06:30:00Z", s.ComputeNextRun(*s.NextRun).UTC().Format(time.RFC3339))
+	// A deliberate change to 03:30 shares the same first instant but changes the rule.
+	form.Set("original_run_at", form.Get("run_at"))
+	form.Set("run_at", "2036-03-09T03:30")
+	rec = tc.HTTP().Put("/schedules/" + s.ID).WithForm(form).Execute()
+	require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
+	edited, err := tc.scheduleRepo.GetByID(context.Background(), s.ID)
+	require.NoError(t, err)
+	require.Empty(t, edited.LocalTime)
+	require.Equal(t, "2036-03-10T07:30:00Z", edited.ComputeNextRun(*edited.NextRun).UTC().Format(time.RFC3339))
 }

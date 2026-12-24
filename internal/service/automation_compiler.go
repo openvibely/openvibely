@@ -353,7 +353,7 @@ func (c *AutomationCompiler) Save(ctx context.Context, request AutomationSaveReq
 		if err != nil {
 			return nil, err
 		}
-		scheduleWrite := persistence.AutomationSaveSchedule{NodeKey: node.Key, TaskNodeKey: taskNodeKey, Timezone: schedule.Timezone, RunAt: schedule.RunAt,
+		scheduleWrite := persistence.AutomationSaveSchedule{NodeKey: node.Key, TaskNodeKey: taskNodeKey, Timezone: schedule.Timezone, LocalTime: schedule.LocalTime, RunAt: schedule.RunAt,
 			RepeatType: schedule.RepeatType, RepeatInterval: schedule.RepeatInterval, Enabled: schedule.Enabled, ClearContextOnStart: schedule.ClearContextOnStart}
 		scheduleWrite.ExistingScheduleID = existing.ResourceID
 		if stored != nil {
@@ -369,16 +369,21 @@ func (c *AutomationCompiler) Save(ctx context.Context, request AutomationSaveReq
 			if frequencyUnchanged && zoneUnchanged && runAtText == base.RunAt {
 				scheduleWrite.PreserveTiming = true
 				scheduleWrite.RunAt = stored.RunAt
-				node.Config["run_at"] = stored.RunAt.In(stored.Location()).Format("2006-01-02T15:04")
+				node.Config["run_at"] = stored.WallAnchor().Format("2006-01-02T15:04")
 			} else {
 				layout := automationRunAtLayout(runAtText)
-				scheduleWrite.PreserveTiming = schedule.Timezone == stored.Timezone && stored.RunAt.In(stored.Location()).Format(layout) == schedule.RunAt.In(schedule.Location()).Format(layout) &&
+				scheduleWrite.PreserveTiming = schedule.Timezone == stored.Timezone && stored.WallAnchor().Format(layout) == schedule.WallAnchor().Format(layout) &&
 					stored.RepeatType == scheduleWrite.RepeatType && stored.RepeatInterval == scheduleWrite.RepeatInterval
 				if opened && schedule.Timezone == stored.Timezone && !scheduleWrite.PreserveTiming && stored.NextRun != nil {
 					// Recover the exact occurrence for an unchanged start or next minute.
 					nextMinute := stored.NextRun.In(stored.Location()).Format("2006-01-02T15:04")
 					if runAtText == base.RunAt || (runAtText == base.NextRun && runAtText == nextMinute) {
 						scheduleWrite.RunAt = *stored.NextRun
+						scheduleWrite.LocalTime = ""
+						if scheduleWrite.RepeatType.IsCalendarRepeat() && stored.NextRun.Equal(stored.RunAt) {
+							scheduleWrite.LocalTime = stored.LocalTime
+							nextMinute = stored.WallAnchor().Format("2006-01-02T15:04")
+						}
 						node.Config["run_at"] = nextMinute
 					}
 				}
@@ -476,18 +481,23 @@ func (c *AutomationCompiler) scheduleFromNode(taskID string, node models.Automat
 	if err != nil {
 		return models.Schedule{}, err
 	}
-	runAt, err := time.ParseInLocation(layout, runAtText, loc)
-	if err != nil || (layout != "15:04" && runAt.Format(layout) != runAtText) {
+	repeat, _ := node.Config["repeat_type"].(string)
+	rt := models.RepeatType(repeat)
+	wall, err := time.Parse(layout, runAtText)
+	if err != nil {
 		return models.Schedule{}, fmt.Errorf("invalid trigger time for %q", node.Key)
 	}
 	if layout == "15:04" {
 		now := c.now().In(loc)
-		runAt = time.Date(now.Year(), now.Month(), now.Day(), runAt.Hour(), runAt.Minute(), 0, 0, loc)
-		if !runAt.After(now) {
-			runAt = runAt.AddDate(0, 0, 1)
+		wall = time.Date(now.Year(), now.Month(), now.Day(), wall.Hour(), wall.Minute(), 0, 0, time.UTC)
+		if !models.ResolveScheduleWallTime(wall, loc).After(now) {
+			wall = wall.AddDate(0, 0, 1)
 		}
 	}
-	repeat, _ := node.Config["repeat_type"].(string)
+	runAt := models.ResolveScheduleWallTime(wall, loc)
+	if !rt.IsCalendarRepeat() && layout != "15:04" && runAt.Format(layout) != runAtText {
+		return models.Schedule{}, fmt.Errorf("invalid trigger time for %q", node.Key)
+	}
 	interval, _ := draftInt(node.Config["repeat_interval"])
 	if err := models.ValidateScheduleRepeatInterval(interval); err != nil {
 		return models.Schedule{}, fmt.Errorf("invalid repeat interval for %q: %w", node.Key, err)
@@ -496,7 +506,7 @@ func (c *AutomationCompiler) scheduleFromNode(taskID string, node models.Automat
 	if !present {
 		clearContextOnStart = true
 	}
-	return models.Schedule{Timezone: zone, TaskID: taskID, RunAt: runAt.UTC(), RepeatType: models.RepeatType(repeat), RepeatInterval: interval, Enabled: true, ClearContextOnStart: clearContextOnStart}, nil
+	return models.Schedule{Timezone: zone, LocalTime: models.ScheduleLocalTime(rt, wall.Format("15:04"), runAt), TaskID: taskID, RunAt: runAt.UTC(), RepeatType: rt, RepeatInterval: interval, Enabled: true, ClearContextOnStart: clearContextOnStart}, nil
 }
 
 type AutomationLifecycleService struct {

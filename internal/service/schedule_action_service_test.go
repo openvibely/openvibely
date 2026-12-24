@@ -986,3 +986,34 @@ func TestNextScheduleActionWeekdaySpringForward(t *testing.T) {
 	}
 	require.Equal(t, time.Date(2036, 3, 16, 2, 30, 0, 0, loc), nextScheduleActionWeekday(sunday.Add(time.Hour), time.Sunday, 2, 30))
 }
+
+func TestScheduleActionFirstRunInDSTGap(t *testing.T) {
+	env := teststores.New(t)
+	ctx := context.Background()
+	project := &models.Project{Name: "Recurring gap"}
+	require.NoError(t, env.Projects.Create(ctx, project))
+	svc := NewScheduleActionService(env.Tasks, env.Schedules)
+	for repeat, want := range map[string]string{"daily": "2036-03-10 02:30", "weekly": "2036-03-16 02:30", "monthly": "2036-04-09 02:30", "hours": "2036-03-09 04:30", "once": ""} {
+		t.Run(repeat, func(t *testing.T) {
+			task := &models.Task{ProjectID: project.ID, Title: repeat, Prompt: "test", Category: models.CategoryScheduled, Status: models.StatusPending, Priority: 2}
+			require.NoError(t, env.Tasks.Create(ctx, task))
+			result, err := svc.Create(ctx, project.ID, ScheduleTaskRequest{TaskID: task.ID, Date: "2036-03-09", Time: "02:30", Timezone: "America/New_York", Repeat: repeat})
+			require.NoError(t, err)
+			saved, err := env.Schedules.GetByID(ctx, result.Schedule.ID)
+			require.NoError(t, err)
+			require.Equal(t, "2036-03-09 03:30", saved.NextRun.In(saved.Location()).Format("2006-01-02 15:04"))
+			if saved.RepeatType.IsCalendarRepeat() {
+				require.Equal(t, "02:30", saved.LocalTime)
+				require.Contains(t, result.CreationMessage(nil), "at 02:30")
+			} else {
+				require.Empty(t, saved.LocalTime)
+			}
+			next := saved.ComputeNextRun(*saved.NextRun)
+			if want == "" {
+				require.Nil(t, next)
+				return
+			}
+			require.Equal(t, want, next.In(saved.Location()).Format("2006-01-02 15:04"))
+		})
+	}
+}
