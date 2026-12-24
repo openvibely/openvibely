@@ -437,6 +437,19 @@ func (r *ScheduleRepo) MarkRan(ctx context.Context, id string, lastRun time.Time
 // next-run value are unchanged since the caller read it. This prevents a stale
 // resume from overwriting a scheduler advancement or another schedule edit.
 func (r *ScheduleRepo) UpdateNextRunIfCurrent(ctx context.Context, id, taskID string, expected, nextRun *time.Time) (bool, error) {
+	var changed bool
+	err := withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
+		var err error
+		changed, err = updateNextRunIfCurrent(ctx, exec, id, taskID, expected, nextRun)
+		return err
+	})
+	if changed && err == nil {
+		r.notifyTask(ctx, taskID)
+	}
+	return changed && err == nil, err
+}
+
+func updateNextRunIfCurrent(ctx context.Context, exec sqlExecutor, id, taskID string, expected, nextRun *time.Time) (bool, error) {
 	where := `id = ? AND task_id = ? AND enabled = 1`
 	var nextRunValue *time.Time
 	if nextRun != nil {
@@ -452,7 +465,7 @@ func (r *ScheduleRepo) UpdateNextRunIfCurrent(ctx context.Context, id, taskID st
 		legacyPrefix := expected.Round(0).Format("2006-01-02 15:04:05.999999999 -0700 MST") + "%"
 		args = append(args, normalized, legacyPrefix)
 	}
-	result, err := execBoundSQLite(ctx, r.db,
+	result, err := exec.ExecContext(ctx,
 		`UPDATE schedules SET next_run = ?, updated_at = datetime('now') WHERE `+where,
 		args...)
 	if err != nil {
@@ -461,9 +474,6 @@ func (r *ScheduleRepo) UpdateNextRunIfCurrent(ctx context.Context, id, taskID st
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
 		return false, fmt.Errorf("checking schedule next-run update: %w", err)
-	}
-	if rowsAffected > 0 {
-		r.notifyTask(ctx, taskID)
 	}
 	return rowsAffected > 0, nil
 }
