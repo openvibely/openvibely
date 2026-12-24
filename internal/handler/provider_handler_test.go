@@ -342,6 +342,13 @@ func TestProviderUnifiedSettingsSave(t *testing.T) {
 		}
 	}
 	require.NotEmpty(t, id)
+	rec = postForm(e, "/providers/"+ps[0].ID+"/settings", url.Values{"name": {"Should not save"}, "model_settings": {`[{"id":"` + id + `","context_window":32000,"max_workers":10}]`}})
+	require.Equal(t, 400, rec.Code)
+	require.JSONEq(t, `{"code":"model_worker_limit","message":"Max workers cannot exceed the global worker limit of 7."}`, rec.Body.String())
+	unchanged, err := repo.GetByID(t.Context(), id)
+	require.NoError(t, err)
+	require.Zero(t, unchanged.MaxWorkers)
+	require.Zero(t, unchanged.ContextWindow)
 	changed, _ := h.providerCatalogWatch()
 	rec = postForm(e, "/providers/"+ps[0].ID+"/settings", url.Values{"name": {"Local renamed"}, "model_settings": {`[{"id":"` + id + `","context_window":32000,"default_max_tokens":4096,"temperature":0.6,"max_workers":3}]`}, "default_id": {id}})
 	require.Equal(t, 303, rec.Code, rec.Body.String())

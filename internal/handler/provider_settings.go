@@ -167,6 +167,13 @@ func (h *Handler) SaveProviderSettings(c echo.Context) error {
 			return echo.NewHTTPError(400, "Invalid model settings")
 		}
 	}
+	var highestLimit int
+	for _, edit := range edits {
+		highestLimit = max(highestLimit, edit.MaxWorkers)
+	}
+	if err := h.validateModelWorkerLimit(ctx, highestLimit); err != nil {
+		return c.JSON(http.StatusBadRequest, map[string]string{"code": "model_worker_limit", "message": err.Error()})
+	}
 	for _, edit := range edits {
 		model, err := h.llmConfigRepo.GetByID(ctx, edit.ID)
 		if err != nil {
