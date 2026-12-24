@@ -233,6 +233,7 @@ func TestBrowserFunctional_ProjectSubmitProgress(t *testing.T) {
 		{"edit", "local", "Saving..."}, {"edit", "github", "Cloning repository..."}, {"edit-remote", "github", "Saving..."},
 	} {
 		t.Run(tc.mode+"-"+tc.source, func(t *testing.T) {
+			computerEnabled := tc.source == "local"
 			responses := make(chan int, 1)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if static.ServeAsset(w, r) {
@@ -255,6 +256,13 @@ func TestBrowserFunctional_ProjectSubmitProgress(t *testing.T) {
 					}
 					select {
 					case status := <-responses:
+						if tc.mode != "new" {
+							// The first save edits only the description. The retry flips the toggle.
+							changed := status == http.StatusOK
+							if r.PostForm.Has("computer_setting_present") != changed || r.PostForm.Has("computer_enabled") != (changed && !computerEnabled) {
+								t.Errorf("unexpected computer fields in project edit: %v", r.PostForm)
+							}
+						}
 						w.WriteHeader(status)
 					case <-r.Context().Done():
 					}
@@ -271,7 +279,7 @@ func TestBrowserFunctional_ProjectSubmitProgress(t *testing.T) {
 					if tc.mode == "edit-remote" {
 						project.RepoURL = "https://github.com/acme/new"
 					}
-					dialog = EditProjectDialog(project, nil, true, 4, models.ProjectRepoPathHealth{}, true, false)
+					dialog = EditProjectDialog(project, nil, true, 4, models.ProjectRepoPathHealth{}, true, computerEnabled)
 				}
 				if err := dialog.Render(r.Context(), w); err != nil {
 					t.Error(err)
@@ -288,6 +296,9 @@ func TestBrowserFunctional_ProjectSubmitProgress(t *testing.T) {
      submitForm.setAttribute(submitForm.hasAttribute('hx-put')?'hx-put':'hx-post','/submit');htmx.process(submitForm);
      submitForm.elements.description.value='Updated description';submitForm.elements.name.value='Test';submitForm.elements.repo_path.value='/tmp/project';submitForm.elements.repo_url.value='https://github.com/acme/new';submitForm.elements.repo_source.value=%q;submitForm.elements.repo_source.dispatchEvent(new Event('change'));'ok'`, tc.source))
 				for _, status := range []int{http.StatusBadRequest, http.StatusOK} {
+					if tc.mode != "new" && status == http.StatusOK {
+						b.evaluate(`submitForm.elements.computer_enabled.click();'ok'`)
+					}
 					b.evaluate(`submitForm.requestSubmit();'ok'`)
 					b.waitFor("busy label and spinner", fmt.Sprintf(`String(submitButton.disabled && submitButton.innerText.trim()===%q && submitSpinner.getBoundingClientRect().width>0 && getComputedStyle(submitSpinner).opacity==='1' && submitForm.querySelector('[id$="-cancel-button"]').disabled)`, tc.label), "true")
 					for _, viewport := range []struct{ width, height int }{{1280, 900}, {390, 640}, {320, 640}} {
