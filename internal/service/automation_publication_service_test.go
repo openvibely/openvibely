@@ -2177,6 +2177,9 @@ func testScheduleTimezoneAfterMove(t *testing.T, repeat, newRepeat models.Repeat
 	require.NoError(t, repo.UpdateBatchForProject(ctx, projectID, []string{id}, func(s *models.Schedule) error {
 		return s.MoveOccurrences([]int64{nine.Unix()}, func(time.Time) time.Time { return eleven }, time.Now())
 	}))
+	skip := models.ScheduleSkip{ScheduleID: id, StartAt: eleven.Unix(), EndAt: eleven.Unix() + 1}
+	_, err = repo.ApplyCalendarAction(ctx, projectID, models.ScheduleCalendarAction{Action: "skip", Skips: []models.ScheduleSkip{skip}}, time.Now())
+	require.NoError(t, err)
 	opened, err := h.drafts.LoadCurrentCandidate(ctx, projectID, request.AutomationID)
 	require.NoError(t, err)
 	request.Candidate = opened.Candidate
@@ -2195,6 +2198,10 @@ func testScheduleTimezoneAfterMove(t *testing.T, repeat, newRepeat models.Repeat
 	require.Equal(t, localNine, saved.RunAt)
 	require.Equal(t, localEleven.Unix(), saved.OccurrenceMoves[localNine.Unix()])
 	require.Equal(t, &localEleven, saved.NextRun)
+	state, err := repo.CalendarState(ctx, projectID)
+	require.NoError(t, err)
+	skip.StartAt, skip.EndAt = localEleven.Unix(), localEleven.Unix()+1
+	require.Contains(t, state.Skips, skip)
 	following := localNine.Add(step)
 	require.Equal(t, &following, saved.ComputeNextRun(localEleven))
 }

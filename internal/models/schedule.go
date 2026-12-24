@@ -82,6 +82,34 @@ type Schedule struct {
 	UpdatedAt           time.Time       `json:"updated_at"`
 }
 
+// SkipTimezoneShift returns the offset in seconds of the skipped run. A
+// fixed interval follows its grid, while a moved run has its own clock.
+func (s Schedule) SkipTimezoneShift(skip ScheduleSkip, loc *time.Location, now time.Time) int64 {
+	oldLoc := s.Location()
+	at := time.Unix(skip.StartAt, 0)
+	if s.RepeatType != RepeatOnce {
+		first := s.ComputeNextRun(at.Add(-time.Nanosecond))
+		if first == nil || first.Unix() >= skip.EndAt {
+			return 0
+		}
+		at = *first
+		for _, actual := range s.OccurrenceMoves {
+			if actual == at.Unix() {
+				return ResolveScheduleWallTime(at.In(oldLoc), loc).Unix() - at.Unix()
+			}
+		}
+		if s.RepeatType.IsSubDaily() {
+			at = *s.nextRegularRun(now)
+		} else {
+			// Recover the intended clock on a spring-forward date.
+			day, anchor := at.In(oldLoc), s.WallAnchor()
+			wall := time.Date(day.Year(), day.Month(), day.Day(), anchor.Hour(), anchor.Minute(), anchor.Second(), 0, time.UTC)
+			return ResolveScheduleWallTime(wall, loc).Unix() - at.Unix()
+		}
+	}
+	return ResolveScheduleWallTime(at.In(oldLoc), loc).Unix() - at.Unix()
+}
+
 // WithTimezoneAndCadence translates the rule and its moves together before
 // choosing the original slot for the new frequency in the destination zone.
 func (s Schedule) WithTimezoneAndCadence(zone string, repeat RepeatType, interval int, now time.Time) Schedule {

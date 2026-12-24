@@ -473,6 +473,9 @@ func (r *AutomationRepo) SaveCurrentGraph(ctx context.Context, in persistence.Au
 					return nil, nil, fmt.Errorf("schedule for node %q no longer targets the task bound to that same node", write.NodeKey)
 				}
 			} else {
+				if err := rezoneScheduleSkips(ctx, conn, scheduleID, write.Timezone); err != nil {
+					return nil, nil, err
+				}
 				next := write.RunAt
 				if write.NextRun != nil {
 					next = *write.NextRun
