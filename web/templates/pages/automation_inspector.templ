@@ -109,7 +109,7 @@ templ automationInspectorScript() {
     var pad=function(n){return String(n).padStart(2,'0');};
     start=next.getFullYear()+'-'+pad(next.getMonth()+1)+'-'+pad(next.getDate())+'T'+pad(parts[0])+':'+parts[1];
    }
-   form.elements.timezone.value=fields.timezone.value || (source.hasAttribute('data-new-schedule') ? Intl.DateTimeFormat().resolvedOptions().timeZone : '');
+   form.elements.timezone.value=fields.timezone.value;
    form.elements.run_at.value=start;
    form.elements.repeat_type.value=fields.repeat_type.value;
    form.elements.repeat_interval.value=fields.repeat_interval.value;
