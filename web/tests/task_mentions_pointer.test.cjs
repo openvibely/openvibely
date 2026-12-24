@@ -82,8 +82,14 @@ for (const engine of [chromium, webkit]) {
         await page.keyboard.press('Backspace');
         assert.equal(await value(), 'one\ntwo');
         assert.ok(await editor.evaluate(el => document.activeElement === el && !el.form.querySelector('textarea,button')));
-        await editor.evaluate(el => {
+        assert.deepEqual(await editor.evaluate(el => {
             el.setSelectionRange(0, 3);
+            const data = new DataTransfer();
+            data.setData('text/html', '<b>first</b>');
+            el.dispatchEvent(new ClipboardEvent('paste', {clipboardData:data, bubbles:true, cancelable:true}));
+            return [el.value, el.selectionStart, el.selectionEnd];
+        }), ['one\ntwo', 0, 3]);
+        await editor.evaluate(el => {
             const data = new DataTransfer();
             data.setData('text/plain', 'first');
             data.setData('text/html', '<b>first</b>');
