@@ -177,14 +177,6 @@ var actUpdateProject = defineAction("project.update", func(h *Handler, ctx conte
 	}
 	applog.Infof("[handler] UpdateProject id=%s name=%q repo_source=%q repo_path=%q repo_url=%q default_agent=%v max_workers=%v local_repo_path_enabled=%v legacy_local_project=%v", projectID, p.Name, settings.RepoSource, p.RepoPath, p.RepoURL, p.DefaultAgentConfigID, p.MaxWorkers, localRepoPathEnabled, settings.PreserveLegacyLocalProject)
 
-	if a.Computer != nil {
-		if h.computerSvc == nil {
-			return projectUpdateResult{}, statusErr(http.StatusServiceUnavailable, "Project computers unavailable")
-		}
-		if err := h.computerSvc.SetEnabled(ctx, p.ID, *a.Computer); err != nil {
-			return projectUpdateResult{}, statusErr(http.StatusBadRequest, err.Error())
-		}
-	}
 	save := h.projectSvc.UpdateSettings
 	if limitSubmitted {
 		save = h.projectSvc.Update
@@ -192,6 +184,16 @@ var actUpdateProject = defineAction("project.update", func(h *Handler, ctx conte
 	if err := save(ctx, p); err != nil {
 		applog.Infof("[handler] UpdateProject error: %v", err)
 		return projectUpdateResult{Code: http.StatusBadRequest, Message: err.Error()}, nil
+	}
+	// Disabling a computer may stop it, so commit the project before touching it.
+	var result projectUpdateResult
+	if a.Computer != nil {
+		const partialSave = "Project settings saved, but Project Computer could not be updated."
+		if h.computerSvc == nil {
+			result = projectUpdateResult{Code: http.StatusServiceUnavailable, Message: partialSave + " The service is unavailable."}
+		} else if err := h.computerSvc.SetEnabled(ctx, p.ID, *a.Computer); err != nil {
+			result = projectUpdateResult{Code: http.StatusBadRequest, Message: partialSave + " " + err.Error()}
+		}
 	}
 	if defaultChanged {
 		h.broadcastProviderCatalog()
@@ -202,7 +204,7 @@ var actUpdateProject = defineAction("project.update", func(h *Handler, ctx conte
 		h.workerSvc.DispatchNext()
 	}
 
-	return projectUpdateResult{}, nil
+	return result, nil
 })
 
 var actRecoverProject = defineAction("project.reclone", func(h *Handler, ctx context.Context, projectID string) (string, authz.Permission, error) {
