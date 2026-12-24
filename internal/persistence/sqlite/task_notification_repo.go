@@ -115,7 +115,7 @@ func taskMentionNames(text string) []string {
 	var names []string
 	for _, m := range mentionUsername.FindAllStringSubmatch(text, -1) {
 		name := strings.ToLower(m[1])
-		if name != "" && !seen[name] {
+		if !seen[name] {
 			seen[name] = true
 			names = append(names, name)
 		}

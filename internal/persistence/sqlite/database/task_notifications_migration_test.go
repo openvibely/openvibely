@@ -55,3 +55,25 @@ func TestMigration268FollowsExistingAccessibleCreatorsOnly(t *testing.T) {
 	require.NoError(t, goose.DownTo(db, ".", 267))
 	require.NoError(t, goose.UpTo(db, ".", 268))
 }
+
+func TestMigration269SkipEmptyTaskNotifications(t *testing.T) {
+	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "empty-audience.db"))
+	goose.SetBaseFS(migrations.FS)
+	require.NoError(t, goose.SetDialect("sqlite3"))
+	require.NoError(t, goose.UpTo(db, ".", 268))
+	_, err := db.Exec(`INSERT INTO tasks(id,project_id,title) VALUES('unfollowed','default','No followers')`)
+	require.NoError(t, err)
+	check := func(want int64) {
+		t.Helper()
+		result, err := db.Exec(`INSERT INTO alerts(project_id,task_id,type,severity,title,source) VALUES('default','unfollowed','custom','info','Follow-up','task_execution')`)
+		require.NoError(t, err)
+		rows, err := result.RowsAffected()
+		require.NoError(t, err)
+		require.Equal(t, want, rows)
+	}
+	check(1)
+	require.NoError(t, goose.UpTo(db, ".", 269))
+	check(0)
+	require.NoError(t, goose.DownTo(db, ".", 268))
+	check(1)
+}

@@ -37,6 +37,9 @@ func (s *AlertService) Create(ctx context.Context, a *models.Alert) error {
 	if err := s.alertRepo.Create(ctx, a); err != nil {
 		return fmt.Errorf("creating alert: %w", err)
 	}
+	if a.ID == "" { // No eligible followers.
+		return nil
+	}
 	applog.Infof("[alert-svc] created alert id=%s project=%s type=%s", a.ID, a.ProjectID, a.Type)
 	s.publish(a)
 	return nil
