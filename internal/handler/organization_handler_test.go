@@ -720,7 +720,24 @@ func TestOrganizationIgnoresSelectedRemoteProject(t *testing.T) {
 }
 
 func TestOrganizationPublicRequestsCannotSelectOrganization(t *testing.T) {
-	_, e := organizationTestApp(t, true)
+	tc, e := organizationTestApp(t, true)
+	ctx := t.Context()
+	require.NoError(t, tc.stores.Fixtures.SeedOrganizationOwner(ctx, "other", models.BootstrapUserID))
+	other := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: "other"})
+	svc := tc.handler.organizationSvc
+	token, err := svc.NewSession(other, models.BootstrapUserID, time.Hour)
+	require.NoError(t, err)
+	session, err := svc.Session(ctx, token)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	require.Equal(t, "other", session.OrgID)
+	require.Equal(t, models.BootstrapUserID, session.UserID)
+
+	// A valid internal session must not authenticate public HTTP requests.
+	secondary := &http.Cookie{Name: auth.DefaultCookieName, Value: token}
+	require.Equal(t, http.StatusUnauthorized, orgRequest(e, http.MethodGet, "/auth/me", nil, secondary).Code)
+	require.Equal(t, http.StatusFound, orgRequest(e, http.MethodGet, "/organization", nil, secondary).Code)
+
 	login := orgRequest(e, http.MethodPost, "/login?org_id=other", url.Values{"username": {"alice"}, "password": {"alice-password-long"}, "org_id": {"other"}}, nil)
 	cookie := orgCookie(t, login)
 	req := httptest.NewRequest(http.MethodGet, "http://example.com/auth/me?org_id=other", nil)
