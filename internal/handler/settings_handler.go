@@ -977,7 +977,7 @@ func (h *Handler) handleSlackConfigure(c echo.Context) error {
 		return err
 	}
 	if _, err := actChannelConfigure(h, c.Request().Context(), channelConfigureArgs{ProjectID: projectID, Provider: "slack", Values: values}); err != nil {
-		return err
+		return channelSaveError(c, err)
 	}
 	return returnToChannels(c)
 }
@@ -986,7 +986,7 @@ func (h *Handler) configureSlackOnOwner(ctx context.Context, form url.Values) er
 	if h.settingsRepo == nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "settings repository not configured")
 	}
-	keys := []string{service.SlackSettingClientID, service.SlackSettingClientSecret, service.SlackSettingAppToken, service.SlackSettingBotTokenOverride, service.SlackSettingBotTokenSource, service.SlackSettingSendResponses}
+	keys := []string{service.SlackSettingClientID, service.SlackSettingClientSecret, service.SlackSettingAppToken, service.SlackSettingBotToken, service.SlackSettingBotTokenOverride, service.SlackSettingBotTokenSource, service.SlackSettingSendResponses}
 	snapshot, err := h.settingsRepo.GetMany(ctx, keys)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "failed to read Slack configuration").SetInternal(err)
@@ -1006,6 +1006,9 @@ func (h *Handler) configureSlackOnOwner(ctx context.Context, form url.Values) er
 	clientSecret := value(service.SlackSettingClientSecret)
 	appToken := value(service.SlackSettingAppToken)
 	mode := strings.ToLower(strings.TrimSpace(form.Get("slack_bot_token_mode")))
+	if mode == "" {
+		mode = snapshot[service.SlackSettingBotTokenSource]
+	}
 	if mode != service.SlackBotTokenSourceManual {
 		mode = service.SlackBotTokenSourceOAuth
 	}
@@ -1018,6 +1021,22 @@ func (h *Handler) configureSlackOnOwner(ctx context.Context, form url.Values) er
 	}
 	if mode == service.SlackBotTokenSourceManual && token == "" {
 		return echo.NewHTTPError(http.StatusBadRequest, "Slack bot token is required when manual override mode is selected")
+	}
+	if appToken != snapshot[service.SlackSettingAppToken] {
+		if err := h.verifyChannelToken(ctx, slackAppProbe, appToken); err != nil {
+			return err
+		}
+	}
+	// A new OAuth installation gets its bot token during Connect.
+	botToken := snapshot[service.SlackSettingBotToken]
+	if mode == service.SlackBotTokenSourceManual {
+		botToken = token
+	}
+	modeChanged := (mode == service.SlackBotTokenSourceManual) != (snapshot[service.SlackSettingBotTokenSource] == service.SlackBotTokenSourceManual)
+	if botToken != "" && (modeChanged || mode == service.SlackBotTokenSourceManual && token != snapshot[service.SlackSettingBotTokenOverride]) {
+		if err := h.verifyChannelToken(ctx, slackBotProbe, botToken); err != nil {
+			return err
+		}
 	}
 	values := map[string]string{service.SlackSettingClientID: clientID, service.SlackSettingClientSecret: clientSecret, service.SlackSettingAppToken: appToken, service.SlackSettingBotTokenSource: mode}
 	if mode == service.SlackBotTokenSourceManual {
@@ -1135,7 +1154,7 @@ func (h *Handler) handleDiscordConfigure(c echo.Context) error {
 		return err
 	}
 	if _, err := actChannelConfigure(h, c.Request().Context(), channelConfigureArgs{ProjectID: projectID, Provider: "discord", Values: values}); err != nil {
-		return err
+		return channelSaveError(c, err)
 	}
 	return returnToChannels(c)
 }
@@ -1155,6 +1174,11 @@ func (h *Handler) configureDiscordOnOwner(ctx context.Context, form url.Values) 
 	}
 	if botToken == "" {
 		return echo.NewHTTPError(http.StatusBadRequest, "Discord bot token is required")
+	}
+	if botToken != snapshot[service.DiscordSettingBotToken] {
+		if err := h.verifyChannelToken(ctx, discordBotProbe, botToken); err != nil {
+			return err
+		}
 	}
 	values := map[string]string{service.DiscordSettingBotToken: botToken}
 	if sendResponses == "true" || sendResponses == "false" {
