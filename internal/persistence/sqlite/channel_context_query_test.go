@@ -14,7 +14,7 @@ import (
 
 func TestChannelContextNormalizationQueryShape(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	taskRepo := sqlite.NewStores(db, nil).Tasks
 	taskSvc := service.NewTaskService(taskRepo, nil, nil)
 
@@ -239,7 +239,7 @@ func TestChannelTaskContextProjectionOmitsFullDetailColumns(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
 	repo := sqlite.NewStores(db, nil).Tasks
 	counter.SetEnabled(true)
-	if _, err := repo.ListChatContextByProject(t.Context(), "default"); err != nil {
+	if _, err := repo.ListChatContextByProject(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), "default"); err != nil {
 		t.Fatal(err)
 	}
 	counter.SetEnabled(false)

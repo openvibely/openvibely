@@ -779,7 +779,7 @@ func TestTelegramService_BuildChatContext(t *testing.T) {
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	taskSvc.SetAgentRepo(agentRepo)
 
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := &models.Project{
 		Name:      "Test Project",
 		RepoPath:  "/tmp/test",

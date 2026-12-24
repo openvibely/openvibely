@@ -60,12 +60,15 @@ const taskDetailActionMetadataColumns = `id, status`
 // unchanged when a later duplicate value is null. Invalid JSON or
 // invalid known field types become the same disabled configuration that
 // ParseChainConfig returns for malformed input.
-const chatTaskContextQuery = `WITH RECURSIVE
+func chatTaskContextQuery(ctx context.Context) string {
+	// Restrict both the recursive chain input and the final task projection.
+	project := "t.project_id = ? AND (" + accessibleProjectPredicate(ctx, "t.project_id", false) + ")"
+	return `WITH RECURSIVE
 	chain_json AS (
 		SELECT t.id AS task_id, tree.id AS node_id, tree.parent, tree.key, tree.type, tree.value
 		FROM tasks t
 		JOIN json_tree(CASE WHEN json_valid(t.chain_config) THEN t.chain_config ELSE 'null' END) AS tree ON TRUE
-		WHERE t.project_id = ? AND t.category != 'chat' AND t.category != 'page_chat'
+		WHERE ` + project + ` AND t.category != 'chat' AND t.category != 'page_chat'
 	),
 	chain_nodes(task_id, node_id) AS (
 		SELECT task_id, node_id
@@ -134,8 +137,9 @@ const chatTaskContextQuery = `WITH RECURSIVE
 		COALESCE(chain_projection.chain_config, '{}')
 	FROM tasks t
 	LEFT JOIN chain_projection ON chain_projection.task_id = t.id
-	WHERE t.project_id = ? AND t.category != 'chat' AND t.category != 'page_chat'
+	WHERE ` + project + ` AND t.category != 'chat' AND t.category != 'page_chat'
 	ORDER BY t.display_order ASC, t.created_at ASC`
+}
 
 const worktreeCleanupTaskSelectColumns = `id, project_id, status, worktree_path, worktree_branch, auto_merge_on_goal_achieved, git_auto_action, git_auto_trigger, git_auto_run, git_auto_error, merge_target_branch, merge_status`
 
@@ -143,7 +147,8 @@ const swarmChildTaskSelectColumns = `id, project_id, title, category, priority, 
 
 const scheduleCalendarTaskSelectColumns = `t.id, t.project_id, t.title, t.category, t.status`
 
-const scheduleCalendarQuery = `SELECT ` + scheduleCalendarTaskSelectColumns + `,
+func scheduleCalendarQuery(ctx context.Context, projectID string) string {
+	return `SELECT ` + scheduleCalendarTaskSelectColumns + `,
 		 s.id, s.task_id, s.run_at, s.repeat_type, s.repeat_interval, s.enabled, s.clear_context_on_start, s.next_run, s.last_run, s.created_at, s.updated_at,
 		 COALESCE(automation_node.name, '')
 		 FROM tasks t
@@ -153,7 +158,8 @@ const scheduleCalendarQuery = `SELECT ` + scheduleCalendarTaskSelectColumns + `,
 			AND automation_node.version_id = automation_owner.version_id
 			AND automation_node.automation_id = automation_owner.automation_id
 			AND automation_node.project_id = automation_owner.project_id
-		 WHERE t.project_id = ? AND (t.category = 'scheduled' OR s.id IS NOT NULL)`
+		 WHERE ` + analyticsProjectPredicate(ctx, "t.project_id", projectID) + ` AND (t.category = 'scheduled' OR s.id IS NOT NULL)`
+}
 
 const taskSelectColumnsWithGoal = `t.id, t.project_id, t.title, t.category, t.priority, t.status, t.prompt, t.agent_id, t.model_selection, t.agent_definition_id, t.tag, t.display_order, t.parent_task_id, t.chain_config, t.swarm_role, t.swarm_status, t.swarm_config, t.swarm_sequence, t.worktree_path, t.worktree_branch, t.auto_merge, t.auto_merge_on_goal_achieved, t.git_auto_action, t.git_auto_trigger, t.git_auto_run, t.git_auto_error, t.merge_target_branch, t.merge_status, t.base_branch, t.base_commit_sha, t.lineage_depth, t.created_via, t.telegram_chat_id,
 				EXISTS(SELECT 1 FROM task_goals g WHERE g.task_id = t.id AND g.status != 'cleared') AS has_goal,
@@ -220,7 +226,7 @@ func (r *TaskRepo) ListByProject(ctx context.Context, projectID string, category
 // by external-channel Chat context. Chat-category tasks are excluded here just
 // as BuildChatContextWithAgentDefinitions excludes them before formatting.
 func (r *TaskRepo) ListChatContextByProject(ctx context.Context, projectID string) ([]persistence.ChatTaskContextRow, error) {
-	rows, err := r.db.QueryContext(ctx, chatTaskContextQuery, projectID, projectID)
+	rows, err := r.db.QueryContext(ctx, chatTaskContextQuery(ctx), projectID, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("listing chat task context: %w", err)
 	}
@@ -3138,14 +3144,7 @@ func (r *TaskRepo) ReclaimStaleQueuedTask(ctx context.Context, id string, staleD
 }
 
 func (r *TaskRepo) ListWithSchedulesByProject(ctx context.Context, projectID string) ([]persistence.TaskWithSchedule, error) {
-	return r.listWithSchedulesByProjectQuery(ctx, scheduleCalendarQuery, projectID)
-}
-
-func (r *TaskRepo) listWithSchedulesByProjectQuery(ctx context.Context, query, projectID string) ([]persistence.TaskWithSchedule, error) {
-	if models.IsAggregateProject(projectID) {
-		query = strings.ReplaceAll(query, "t.project_id = ?", analyticsProjectPredicate(ctx, "t.project_id", projectID))
-	}
-	rows, err := r.db.QueryContext(ctx, query, projectID)
+	rows, err := r.db.QueryContext(ctx, scheduleCalendarQuery(ctx, projectID), projectID)
 	if err != nil {
 		return nil, fmt.Errorf("listing tasks with schedules: %w", err)
 	}

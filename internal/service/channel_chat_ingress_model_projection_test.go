@@ -16,7 +16,7 @@ import (
 func TestBuildChannelChatContextUsesCompactTaskProjection(t *testing.T) {
 	db := teststores.New(t, teststores.WithIOCounting())
 	counter := db.IO
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	taskRepo := db.Tasks
 	taskSvc := NewTaskService(taskRepo, nil, nil)
 	scheduleRepo := db.Schedules
@@ -65,7 +65,7 @@ func TestBuildChannelChatContextUsesCompactTaskProjection(t *testing.T) {
 
 func TestChannelChatContextCompactTaskProjectionMatchesFullContext(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	taskRepo := db.Tasks
 	taskSvc := NewTaskService(taskRepo, nil, nil)
 	scheduleRepo := db.Schedules
@@ -157,7 +157,7 @@ func TestChannelChatContextCompactTaskProjectionMatchesFullContext(t *testing.T)
 
 func TestChannelChatContextCompactChainProjectionMatchesJSONUnmarshalEdgeCases(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	taskRepo := env.Tasks
 	taskSvc := NewTaskService(taskRepo, nil, nil)
 
@@ -208,7 +208,7 @@ func TestChannelChatContextCompactChainProjectionMatchesJSONUnmarshalEdgeCases(t
 func TestListChatContextByProjectNormalizesActiveTerminalTasks(t *testing.T) {
 	db := teststores.New(t, teststores.WithIOCounting())
 	counter := db.IO
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	taskRepo := db.Tasks
 	taskSvc := NewTaskService(taskRepo, nil, nil)
 
@@ -575,7 +575,7 @@ func newChannelTaskContextBenchmarkFixture(tb testing.TB, taskCount int) *channe
 	tb.Helper()
 	db := teststores.New(tb, teststores.WithIOCounting())
 	counter := db.IO
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	taskRepo := db.Tasks
 	scheduleRepo := db.Schedules
 	payload := strings.Repeat("payload", 128*1024/len("payload"))

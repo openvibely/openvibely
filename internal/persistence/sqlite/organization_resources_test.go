@@ -298,3 +298,39 @@ func TestWorkerLimitsReadOnlyCapacityFields(t *testing.T) {
 	counter.SetEnabled(false)
 	require.Equal(t, []string{"SELECT max_workers, worker_timeout FROM agent_configs WHERE id=?", "SELECT COALESCE(max_workers,0) FROM projects WHERE id=?"}, counter.Statements())
 }
+
+func TestChatContextAndCalendarProjectAccess(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	_, err := db.Exec(`INSERT INTO organizations VALUES('second','Second');
+ INSERT INTO users(id,username) VALUES('owner','owner');
+ INSERT INTO org_memberships VALUES('second','owner','owner'),('second','local-owner','member');
+ INSERT INTO projects(id,name) VALUES('p2','Second');
+ UPDATE project_organizations SET org_id='second',owner_user_id='owner' WHERE project_id='p2';
+ INSERT INTO project_members VALUES('p2','local-owner','viewer')`)
+	require.NoError(t, err)
+	repo := NewTaskRepo(db, nil)
+	org := persistence.WithMaintenanceOrg(t.Context(), "second")
+	task := &models.Task{ProjectID: "p2", Title: "Private schedule", Prompt: "Private prompt", Category: models.CategoryScheduled, Status: models.StatusPending, Priority: 2}
+	require.NoError(t, repo.Create(org, task))
+	viewer := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "second"})
+	check := func(ctx context.Context, want int) {
+		t.Helper()
+		chat, err := repo.ListChatContextByProject(ctx, "p2")
+		require.NoError(t, err)
+		require.Len(t, chat, want)
+		calendar, err := repo.ListWithSchedulesByProject(ctx, "p2")
+		require.NoError(t, err)
+		require.Len(t, calendar, want)
+		if want == 1 {
+			require.Equal(t, task.ID, chat[0].ID)
+			require.Equal(t, task.ID, calendar[0].Task.ID)
+		}
+	}
+	check(viewer, 1)
+	check(org, 1)
+	check(t.Context(), 0)
+	check(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}), 0)
+	_, err = db.Exec(`DELETE FROM project_members WHERE project_id='p2' AND user_id='local-owner'`)
+	require.NoError(t, err)
+	check(viewer, 0)
+}

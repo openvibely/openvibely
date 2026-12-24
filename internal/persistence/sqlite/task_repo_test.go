@@ -104,7 +104,7 @@ func TestTaskRepo_SwarmUpdatesPreserveNewerStopRevision(t *testing.T) {
 func TestTaskRepo_ListChatContextByProjectUsesBoundedProjection(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	longPrompt := strings.Repeat("prompt-payload", 4096)
 	longSwarm := strings.Repeat("swarm-payload", 4096)
@@ -4814,7 +4814,7 @@ func TestTaskRepo_ListWithSchedulesByProject_UsesCalendarProjection(t *testing.T
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
 	scheduleRepo := NewScheduleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	largePrompt := strings.Repeat("p", 64*1024)
 	largeChainConfig := `{"payload":"` + strings.Repeat("c", 16*1024) + `"}`
