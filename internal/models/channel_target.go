@@ -79,6 +79,7 @@ func ParseTelegramThreadID(threadID string) (int, error) {
 
 // ChannelTarget is a saved outbound destination an agent may use with send_message.
 type ChannelTarget struct {
+	ConnectionID   string    `json:"connection_id,omitempty"`
 	ID             string    `json:"id"`
 	ProjectID      string    `json:"project_id"`
 	Platform       string    `json:"platform"`
@@ -94,6 +95,7 @@ type ChannelTarget struct {
 
 // ChannelMessageSend records one send_message attempt for auditability.
 type ChannelMessageSend struct {
+	ConnectionID       string    `json:"connection_id,omitempty"`
 	ID                 string    `json:"id"`
 	ProjectID          string    `json:"project_id"`
 	Platform           string    `json:"platform"`
