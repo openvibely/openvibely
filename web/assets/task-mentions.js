@@ -61,7 +61,7 @@
                 const person = document.createElement('span');
                 person.contentEditable = 'false';
                 person.dataset.userMention = ref.username;
-                person.textContent = '@' + ref.username;
+                person.textContent = ref.username;
                 fragment.append(text.slice(start, ref.start), person);
                 start = ref.end;
                 continue;
@@ -86,6 +86,7 @@
 
     function serialize(node) {
         if (node.nodeType === Node.TEXT_NODE) return node.data;
+        if (node.matches?.('[data-user-mention]')) return '@' + node.textContent;
         if (node.matches?.(badge)) return link(node.textContent, node.dataset.taskMention, node.dataset.originProject);
         if (node.nodeName === 'BR') return node.hasAttribute('data-mention-placeholder') ? '' : '\n';
         return Array.from(node.childNodes, serialize).join('');
@@ -593,13 +594,16 @@
         if (event.target.matches?.('textarea,input')) return;
         const range = sel.getRangeAt(0);
         const fragment = range.cloneContents();
-        if (!fragment.querySelector(badge)) return;
+        if (!fragment.querySelector(editorBadge)) return;
         const input = event.type === 'cut' ? editorInput(event.target) : null;
         if (event.type === 'cut' && (!input || input.disabled)) return;
         const cursor = input && selection(input);
         if (input && !cursor) return;
         event.preventDefault();
-        event.clipboardData.setData('text/plain', sel.toString());
+        // Keep the handle when copying either a sent badge or a draft badge.
+        const people = fragment.querySelectorAll('[data-user-mention]');
+        for (const person of people) person.replaceWith(serialize(person));
+        event.clipboardData.setData('text/plain', people.length ? fragment.textContent : sel.toString());
         // The copy event can target the body. Resolve the selection before losing its pane context.
         const project = originProject(range.commonAncestorContainer);
         if (project) {
