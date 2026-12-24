@@ -254,6 +254,17 @@ func applyCalendarAction(ctx context.Context, exec sqlExecutor, projectID string
 					}
 				}
 				if action.Action == "restore" && restoreProjectSkip {
+					// A single subdaily run is displayed in an hour-wide card.
+					// Restore only that run, leaving the blackout intact around it.
+					s := schedules[requested.ScheduleID]
+					if s.RepeatType.IsSubDaily() {
+						first := s.ComputeNextRun(time.Unix(requested.StartAt, -1))
+						if first != nil && first.Unix() < requested.EndAt {
+							if next := s.ComputeNextRun(*first); next == nil || next.Unix() >= requested.EndAt {
+								requested.StartAt, requested.EndAt = first.Unix(), first.Unix()+1
+							}
+						}
+					}
 					requested.Restored = true
 					if err := change(requested, true); err != nil {
 						return err
@@ -412,26 +423,23 @@ func moveScheduleSkips(ctx context.Context, exec sqlExecutor, project string, be
 		slots[dest] = struct{}{}
 	}
 	var pending []models.ScheduleSkip
-	for slot := range slots {
+	clearSlot := func(slot int64, restored bool) (bool, error) {
 		rows, err := exec.QueryContext(ctx, `DELETE FROM schedule_skips
-            WHERE project_id=? AND schedule_id=? AND restored=0 AND start_at<=? AND end_at>?
-            RETURNING start_at,end_at`, project, before.ID, slot, slot)
+            WHERE project_id=? AND schedule_id=? AND restored=? AND start_at<=? AND end_at>?
+            RETURNING start_at,end_at`, project, before.ID, restored, slot, slot)
 		if err != nil {
-			return err
+			return false, err
 		}
 		windows, err := readScheduleSkipWindows(rows, before.ID)
 		if err != nil {
-			return err
+			return false, err
 		}
-		if len(windows) == 0 {
-			continue
-		}
-		// A subdaily card can cover a whole hour. Keep any other runs in
-		// that window skipped, but only suppress the moved run at its target.
+
+		// Preserve coverage for other runs in the same card.
 		for _, window := range windows {
 			for _, part := range []models.ScheduleSkip{
-				{ScheduleID: before.ID, StartAt: window.StartAt, EndAt: slot},
-				{ScheduleID: before.ID, StartAt: slot + 1, EndAt: window.EndAt},
+				{ScheduleID: before.ID, Restored: restored, StartAt: window.StartAt, EndAt: slot},
+				{ScheduleID: before.ID, Restored: restored, StartAt: slot + 1, EndAt: window.EndAt},
 			} {
 				if part.StartAt >= part.EndAt {
 					continue
@@ -439,16 +447,30 @@ func moveScheduleSkips(ctx context.Context, exec sqlExecutor, project string, be
 				next := before.ComputeNextRun(time.Unix(part.StartAt, -1))
 				if next != nil && next.Unix() < part.EndAt {
 					if _, err := changeScheduleSkip(ctx, exec, project, part, true); err != nil {
-						return err
+						return false, err
 					}
 				}
 			}
+		}
+		return len(windows) > 0, nil
+	}
+	for slot := range slots {
+		skipped, err := clearSlot(slot, false)
+		if err != nil {
+			return err
+		}
+		if !skipped {
+			continue
 		}
 		if dest, moved := moves[slot]; moved {
 			pending = append(pending, models.ScheduleSkip{ScheduleID: before.ID, StartAt: dest, EndAt: dest + 1})
 		}
 	}
 	for _, skip := range pending {
+		// An existing grouped restore must not cancel the incoming skip.
+		if _, err := clearSlot(skip.StartAt, true); err != nil {
+			return err
+		}
 		if _, err := changeScheduleSkip(ctx, exec, project, skip, true); err != nil {
 			return err
 		}
