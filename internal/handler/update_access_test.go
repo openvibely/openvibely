@@ -12,12 +12,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestSystemUpdateMutationsRequireCurrentOrgAdmin(t *testing.T) {
+func TestSystemUpdateMutationsRequireCurrentServerAdmin(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	h, ctx := tc.handler, t.Context()
 	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
 	org := service.NewOrganizationService(tc.stores.Organizations, "secret")
 	h.SetOrganizationService(org)
+	require.NoError(t, org.Bootstrap(ctx, "alice", "alice-password-long", true))
 	h.authMode = auth.AuthModeLocal
 	token, err := org.Invite(ctx, models.BootstrapUserID, "member")
 	require.NoError(t, err)
@@ -49,6 +50,7 @@ func TestSystemUpdateMutationsRequireCurrentOrgAdmin(t *testing.T) {
 		return rec.Header().Get("X-OpenVibely-Can-Manage-Updates")
 	}
 	principal := user.Principal
+	principal.IsServerAdmin = true
 	principal.Role = "owner" // Untrusted/stale claims must not grant instance control.
 	check := func(p models.Principal, want int) {
 		t.Helper()
@@ -62,10 +64,12 @@ func TestSystemUpdateMutationsRequireCurrentOrgAdmin(t *testing.T) {
 	require.Zero(t, calls)
 	require.Equal(t, http.StatusNoContent, request(http.MethodGet, "/api/system/update", principal))
 	require.NoError(t, tc.stores.Organizations.ChangeMember(ctx, models.BootstrapUserID, user.UserID, "admin", false))
+	check(principal, http.StatusNotFound)
+	require.NoError(t, org.Store.SetServerAdmin(ctx, models.BootstrapUserID, user.UserID, true))
 	check(principal, http.StatusAccepted)
 	require.Equal(t, "true", header(principal))
 	require.Equal(t, 3, calls)
-	require.NoError(t, tc.stores.Organizations.ChangeMember(ctx, models.BootstrapUserID, user.UserID, "member", false))
+	require.NoError(t, org.Store.SetServerAdmin(ctx, models.BootstrapUserID, user.UserID, false))
 	check(principal, http.StatusNotFound)
 	require.Equal(t, "false", header(principal))
 	require.Equal(t, 3, calls, "demotion must stop calls before reaching the coordinator")

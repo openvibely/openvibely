@@ -166,6 +166,7 @@ type CreateGitHubProjectRuntimeInput struct {
 }
 
 type CreateGitHubProjectRuntimeOptions struct {
+	RequireServerAdmin         func(context.Context) error
 	ProjectSvc                 *ProjectService
 	GitHubSvc                  GitHubProjectCloneProvider
 	WorkerSvc                  *WorkerService
@@ -197,6 +198,7 @@ type UpdateProjectSettingsRuntimeInput struct {
 }
 
 type UpdateProjectSettingsRuntimeOptions struct {
+	RequireServerAdmin func(context.Context) error
 	ProjectID          string
 	Input              json.RawMessage
 	ProjectSvc         *ProjectService
@@ -1506,6 +1508,23 @@ func matchesChannelProjectTarget(project models.Project, target string) bool {
 	return strings.EqualFold(project.Name, target) || project.ID == target
 }
 
+// Web Chat uses the installation's access check. Channels resolve the current
+// grant from their worker's account store before validating a requested limit.
+func canSetProjectWorkerLimit(ctx context.Context, check func(context.Context) error, workers *WorkerService) bool {
+	actor, ok := models.PrincipalFromContext(ctx)
+	if !ok || actor.UserID == "" {
+		return false
+	}
+	if check != nil {
+		return check(ctx) == nil
+	}
+	if workers == nil || workers.runOrganizations == nil {
+		return false
+	}
+	user, err := workers.runOrganizations.UserByID(ctx, actor.UserID)
+	return err == nil && user != nil && !user.Disabled && user.Role != "" && user.IsServerAdmin
+}
+
 func runtimeGlobalWorkerLimit(workerSvc *WorkerService) int {
 	if workerSvc == nil {
 		return 0
@@ -1558,6 +1577,9 @@ func ExecuteUpdateProjectSettingsRuntime(ctx context.Context, opts UpdateProject
 		return fail(fmt.Sprintf("project_name %q does not match the current project", assertion))
 	}
 
+	if (req.MaxWorkers != nil || req.ClearMaxWorkers) && !canSetProjectWorkerLimit(ctx, opts.RequireServerAdmin, opts.WorkerSvc) {
+		return fail("Server admin access is required to set max_workers")
+	}
 	updated := *project
 	updatedFields := []string{}
 	if req.NewName != nil {
@@ -1595,7 +1617,14 @@ func ExecuteUpdateProjectSettingsRuntime(ctx context.Context, opts UpdateProject
 	shouldDispatch := modelChanged || projectLimitIncrease
 
 	if len(updatedFields) > 0 {
-		if err := opts.ProjectSvc.Update(ctx, &updated); err != nil {
+		save := opts.ProjectSvc.UpdateSettings
+		if workerChanged {
+			save = opts.ProjectSvc.Update
+			if len(updatedFields) == 1 {
+				save = opts.ProjectSvc.UpdateWorkerLimit
+			}
+		}
+		if err := save(ctx, &updated); err != nil {
 			return fail(err.Error())
 		}
 		project = &updated
@@ -1798,6 +1827,9 @@ func ExecuteCreateGitHubProjectRuntime(ctx context.Context, input json.RawMessag
 		return fail("repo_url must be a GitHub repository URL; local filesystem paths and bare local paths are not supported")
 	}
 	if req.MaxWorkers != nil {
+		if !canSetProjectWorkerLimit(ctx, opts.RequireServerAdmin, opts.WorkerSvc) {
+			return fail("Server admin access is required to set max_workers")
+		}
 		if *req.MaxWorkers <= 0 {
 			return fail("max_workers must be a positive integer")
 		}
@@ -1818,6 +1850,9 @@ func ExecuteCreateGitHubProjectRuntime(ctx context.Context, input json.RawMessag
 		MaxWorkers:           req.MaxWorkers,
 	}
 	if err := opts.ProjectSvc.Create(ctx, p); err != nil {
+		if req.MaxWorkers != nil && errors.Is(err, persistence.ErrProjectDenied) {
+			return fail("Server admin access is required to set max_workers")
+		}
 		return fail(err.Error())
 	}
 
@@ -1828,7 +1863,7 @@ func ExecuteCreateGitHubProjectRuntime(ctx context.Context, input json.RawMessag
 	}
 	p.RepoPath = clonedPath
 	p.RepoURL = normalizedURL
-	if err := opts.ProjectSvc.Update(ctx, p); err != nil {
+	if err := opts.ProjectSvc.UpdateSettings(ctx, p); err != nil {
 		_ = opts.ProjectSvc.Delete(ctx, p.ID)
 		return fail("failed to save cloned repository settings")
 	}
