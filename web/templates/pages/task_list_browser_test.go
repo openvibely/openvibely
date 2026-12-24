@@ -416,6 +416,21 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 			b.waitFor("submenu Escape restores task row", `String(!document.querySelector('[data-task-list-context-menu]').hasAttribute('data-kanban-menu-open') && document.activeElement.matches('[data-task-list-row="menu-task"]') && !document.querySelector('[data-menu-submenu-portaled="true"]'))`, "true")
 		}
 
+		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 390, "height": 800, "deviceScaleFactor": 1, "mobile": false}, nil)
+		// The sidebar dismisses its context menu on resize.
+		settleResize := `new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve('ready'))))`
+		b.evaluateAwait(settleResize)
+		b.evaluate(open)
+		b.waitFor("narrow menu ready", `String(!!document.querySelector('[data-task-list-context-menu] [data-task-card-local-submenu]') && document.activeElement.matches('[data-task-list-context-menu] > ul'))`, "true")
+		b.click(`[data-task-list-context-menu] [data-task-card-local-submenu] > button`)
+		parentState := `(()=>{const style=getComputedStyle(document.querySelector('[data-task-list-context-menu] > ul'));return style.visibility + '/' + style.pointerEvents})()`
+		b.waitFor("submenu hides parent and disables its actions", parentState, "hidden/none")
+		b.click(`[data-menu-submenu-portaled] [data-submenu-back] > button`)
+		b.waitFor("Back restores parent actions", parentState, "visible/auto")
+		key("Escape")
+		b.call("Emulation.clearDeviceMetricsOverride", map[string]any{}, nil)
+		b.evaluateAwait(settleResize)
+
 		// A shared close must release a refresh deferred while the menu was open.
 		b.evaluate(open)
 		b.waitFor("menu focused", `String(document.activeElement.matches('[data-task-list-context-menu] > ul'))`, "true")

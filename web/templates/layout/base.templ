@@ -1306,7 +1306,12 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 					z-index: 1001 !important;
 					overflow-y: auto;
 				}
-				[data-submenu-covered] { visibility: hidden !important; pointer-events: none !important; }
+				[data-submenu-covered],
+				#kanban-board [data-kanban-menu-open] > [data-kanban-menu-content][data-submenu-covered],
+				[data-task-list-context-menu][data-kanban-menu-open] > [data-kanban-menu-content][data-submenu-covered] {
+					visibility: hidden !important;
+					pointer-events: none !important;
+				}
                 /* Chat actions are explicitly state-driven so focus alone never opens the destructive menu. */
 				#chat-page-root [data-chat-actions-dropdown]:not([data-chat-actions-open="true"]) > .dropdown-content {
 						visibility: hidden !important;
@@ -4048,6 +4053,30 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                 const panel = target.closest('[data-menu-submenu-portaled="true"]');
                 return panel ? panel.__openVibelySubmenuDropdown : target.closest('[data-menu-dropdown], [data-kanban-menu-key], .dropdown');
             }
+
+            // Reserve the whole cascade before the pointer enters a submenu row.
+            // Shifting on hover would move the trigger out from under the pointer.
+            function reserveSubmenuSpace(root) {
+                if (!root.querySelector('[data-menu-submenu-panel]')) return;
+                const usable = Math.max(1, document.documentElement.clientWidth - 16);
+                root.style.removeProperty('translate');
+                const rect = root.getBoundingClientRect();
+                let depth = 1;
+                let selector = '[data-menu-submenu-panel] [data-menu-submenu-panel]';
+                while (root.querySelector(selector)) {
+                    depth++;
+                    selector += ' [data-menu-submenu-panel]';
+                }
+                const room = Math.max(0, usable - rect.width);
+                const slots = Math.min(depth, Math.floor(room / 180));
+                const width = slots ? Math.min(224, Math.floor(room / slots)) : Math.min(224, usable);
+                const right = rect.left - 8 <= room / 2;
+                const reserved = slots * width;
+                const left = Math.max(8 + (right ? 0 : reserved), Math.min(rect.left, 8 + room - (right ? reserved : 0)));
+                if (Math.abs(left - rect.left) > 0.5) root.style.translate = (left - rect.left) + 'px';
+                root.__submenuLayout = {right, slots, width};
+            }
+
             function kanbanDropdownForTarget(target) {
                 const dropdown = menuDropdownForTarget(target);
                 return dropdown && dropdown.matches('[data-kanban-menu-key]') ? dropdown : null;
@@ -4086,6 +4115,16 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				});
 			}
 
+            function repositionOpenMenus() {
+                document.querySelectorAll('[data-kanban-menu-open="true"], .dropdown-open, [data-menu-open="true"]').forEach(dropdown => {
+                    const root = dropdown.querySelector(':scope > [data-menu-content], :scope > [data-kanban-menu-content]');
+                    if (root) reserveSubmenuSpace(root);
+                });
+                openMenuSubmenuPanels.forEach(layoutSubmenu);
+            }
+            window.addEventListener('resize', () => requestAnimationFrame(repositionOpenMenus));
+            document.addEventListener('openvibely:shell-frame-change', () => requestAnimationFrame(repositionOpenMenus));
+
 			function positionMenuSubmenu(container) {
 				if (!container || !container.querySelector || returningFromMenuSubmenu) return;
 				const sourcePanel = container.querySelector(':scope > [data-menu-submenu-panel]');
@@ -4107,6 +4146,10 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					sourcePanel.style.setProperty('display', 'none', 'important');
 					document.body.appendChild(panel);
                     openMenuSubmenuPanels.add(panel);
+                    panel.addEventListener('ov-submenu-content-change', () => {
+                        if (panel.isConnected && panel.getBoundingClientRect().bottom > window.innerHeight - 8) layoutSubmenu(panel);
+                    });
+                    panel.dispatchEvent(new CustomEvent('ov-submenu-open', {bubbles: true}));
                     if (window.htmx) window.htmx.process(panel);
 				}
 				panel.style.setProperty('display', 'block', 'important');
@@ -4119,47 +4162,42 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				panel.style.right = 'auto';
 				panel.style.bottom = 'auto';
 				panel.style.transform = 'none';
-				const visibleTop = 0;
-				const visibleBottom = window.innerHeight;
-				const availableHeight = Math.max(0, visibleBottom - visibleTop - 16);
-				const panelHeight = Math.min(panel.scrollHeight || panel.getBoundingClientRect().height || 0, availableHeight);
-				const containerRect = container.getBoundingClientRect();
-				const menuRect = menu.getBoundingClientRect();
-				const roomLeft = Math.max(0, menuRect.left - 8);
-				const roomRight = Math.max(0, window.innerWidth - menuRect.right - 8);
-				const openRight = roomRight >= roomLeft;
-				const sideRoom = openRight ? roomRight : roomLeft;
-				const replaceParent = !dropdown.querySelector('[data-task-card-menu-trigger]') && (window.innerWidth < 640 || sideRoom < 180);
-                if (replaceParent && !panel.querySelector(':scope > [data-submenu-back]')) {
+                layoutSubmenu(panel);
+            }
+
+            function layoutSubmenu(panel) {
+                const menu = panel.__openVibelySubmenuParent;
+                const container = panel.__openVibelySubmenuSourcePanel.parentElement;
+                if (!menu.__submenuLayout) reserveSubmenuSpace(menu);
+                const {right, slots, width} = menu.__submenuLayout;
+                const replaceParent = slots === 0;
+                panel.__submenuLayout = {right, slots: Math.max(0, slots - 1), width};
+                const previousBack = panel.querySelector(':scope > [data-submenu-back]');
+                if (!replaceParent) {
+                    previousBack?.remove();
+                    menu.removeAttribute('data-submenu-covered');
+                } else if (!previousBack) {
                     const row = document.createElement('li'); row.setAttribute('data-submenu-back', '');
                     const back = document.createElement('button'); back.type = 'button';
-                    back.textContent = '‹ ' + (parentPanel ? 'Filter' : 'Menu');
+                    const parentSource = menu.__openVibelySubmenuSourcePanel;
+                    back.textContent = '‹ ' + (parentSource?.previousElementSibling?.textContent.trim() || 'Menu');
                     back.onclick = function() { backMenuSubmenu(panel); };
                     row.appendChild(back); panel.prepend(row);
                 }
-                const panelWidth = replaceParent ? Math.min(224, window.innerWidth - 16) : Math.min(224, sideRoom);
-				const desiredLeft = openRight ? menuRect.right - 4 : menuRect.left + 4 - panelWidth;
-				const desiredTop = Math.max(visibleTop + 8, Math.min(containerRect.top, visibleBottom - panelHeight - 8));
-				let positionedLeft = Math.max(8, Math.min(desiredLeft, window.innerWidth - panelWidth - 8));
-				panel.style.left = positionedLeft + 'px';
-				panel.style.top = desiredTop + 'px';
-				panel.style.width = panelWidth + 'px';
-				panel.style.maxHeight = availableHeight + 'px';
-				// Root scrollbar gutters and transformed containing blocks can offset
-				// fixed descendants from their CSS left coordinate. Correct against
-				// the rendered edge, since menuRect is also viewport-relative.
-				let positionedRect = panel.getBoundingClientRect();
-				const targetEdge = openRight ? menuRect.right - 4 : menuRect.left + 4;
-				const renderedEdge = openRight ? positionedRect.left : positionedRect.right;
-				positionedLeft += targetEdge - renderedEdge;
-				panel.style.left = positionedLeft + 'px';
-				positionedRect = panel.getBoundingClientRect();
-				if (positionedRect.left < 8) positionedLeft += 8 - positionedRect.left;
-				if (positionedRect.right > window.innerWidth - 8) positionedLeft -= positionedRect.right - (window.innerWidth - 8);
-				panel.style.left = positionedLeft + 'px';
+                const menuRect = menu.getBoundingClientRect();
+                panel.style.width = width + 'px';
+                panel.style.maxHeight = (window.innerHeight - 16) + 'px';
+                const left = replaceParent ? menuRect.left : right ? menuRect.right : menuRect.left - width;
+                const top = replaceParent ? menuRect.top : container.getBoundingClientRect().top;
+                const x = Math.max(8, Math.min(left, document.documentElement.clientWidth - width - 8));
+                const y = Math.max(8, Math.min(top, window.innerHeight - panel.offsetHeight - 8));
+                panel.style.left = x + 'px';
+                panel.style.top = y + 'px';
+                // Account for transformed containing blocks and scrollbar gutters.
+                const rendered = panel.getBoundingClientRect();
+                panel.style.left = (x + (x - rendered.left)) + 'px';
+                panel.style.top = (y + (y - rendered.top)) + 'px';
                 if (replaceParent) {
-                    panel.style.left = Math.max(8, Math.min(menuRect.left, window.innerWidth - panelWidth - 8)) + 'px';
-                    panel.style.top = Math.max(8, Math.min(menuRect.top, window.innerHeight - panel.getBoundingClientRect().height - 8)) + 'px';
                     // Move focus before hiding its current owner. The Back control
                     // does not open another submenu when focused.
                     if (menu.contains(document.activeElement)) {
@@ -4205,6 +4243,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                     isOpen: () => kanban ? dropdown.getAttribute('data-kanban-menu-open') === 'true' : dropdown.getAttribute('data-menu-open') === 'true' || dropdown.classList.contains('dropdown-open'),
                     open: () => {
                         const button = trigger();
+                        dropdown.__menuOpenGeneration = (dropdown.__menuOpenGeneration || 0) + 1;
                         dropdown.removeAttribute('data-menu-dismissed');
                         if (kanban) {
                             window.openVibelyTaskTabs?.prepareTaskMenu(dropdown);
@@ -4284,7 +4323,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
             });
             document.addEventListener('click', function(event) {
                 const action = event.target.closest('button:not(:disabled), a[href]');
-                if (!action || !action.closest('[data-menu-content], [data-menu-submenu-portaled], ul.dropdown-content') || action.closest('[data-submenu-back], [data-task-card-merge-options-retry]')) return;
+                if (!action || !action.closest('[data-menu-content], [data-menu-submenu-portaled], ul.dropdown-content') || action.closest('[data-submenu-back], [data-task-card-merge-options-retry], [data-filter-panel]')) return;
                 if (action.parentElement.querySelector(':scope > [data-menu-submenu-panel]')) return;
                 const owner = menuDropdownForTarget(action);
                 if (!owner) return;
@@ -4293,11 +4332,12 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                     owner.__runTaskTabAction(action.dataset.tabAction);
                     return;
                 }
+                const generation = owner.__menuOpenGeneration;
                 // Let delegated actions finish before removing a portaled submenu.
                 setTimeout(() => {
                     // A context menu can reopen with new items before this deferred
                     // dismissal runs. Do not let the old action close the new menu.
-                    if (action.isConnected && menuDropdownForTarget(action) === owner) dropdownController(owner).close(false);
+                    if (owner.__menuOpenGeneration === generation && action.isConnected && menuDropdownForTarget(action) === owner) dropdownController(owner).close(false);
                 }, 0);
             }, true);
             document.addEventListener('keydown', function(event) {
@@ -4328,6 +4368,9 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					closeMenuSubmenus(dropdown, container.closest('[data-menu-submenu-portaled="true"]'));
 					return;
 				}
+                // A replacement panel would appear under the stationary pointer
+                // and immediately open another row. Require activation in this case.
+                if (container.parentElement.__submenuLayout?.slots === 0) return;
                 // Row entry is authoritative. Delayed intent heuristics can leave
                 // nested menus waiting on a sibling panel that is no longer active.
                 positionMenuSubmenu(container);
@@ -4339,7 +4382,9 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				event.preventDefault();
 				positionMenuSubmenu(container);
 				const panel = Array.from(openMenuSubmenuPanels).find(candidate => candidate.__openVibelySubmenuSourcePanel === container.querySelector(':scope > [data-menu-submenu-panel]'));
-				const action = panel && Array.from(panel.querySelectorAll('summary, button:not([disabled]), a[href]')).find(function(item) { return item.getClientRects().length > 0; });
+				if (!panel) return;
+				const action = panel.querySelector(':scope > li > .ov-menu-search input') ||
+					Array.from(panel.querySelectorAll('summary, button:not([disabled]), a[href]')).find(item => item.getClientRects().length > 0);
 				if (action) action.focus({preventScroll: true});
 			}
 
@@ -4354,6 +4399,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                     const x = Number(dropdown.dataset.contextX), y = Number(dropdown.dataset.contextY);
                     content.style.left = Math.max(8, Math.min(x, innerWidth - content.offsetWidth - 8)) + 'px';
                     content.style.top = Math.max(8, Math.min(y, innerHeight - content.offsetHeight - 8)) + 'px';
+                    reserveSubmenuSpace(content);
                     return;
                 }
 				const labelRect = label.getBoundingClientRect();
@@ -4390,6 +4436,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					content.style.removeProperty('left');
 					content.style.removeProperty('top');
 				}
+                reserveSubmenuSpace(content);
 			}
 
 			function finishKanbanMenuPosition(dropdown, label) {
@@ -5327,7 +5374,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                     if (trigger && event.target !== trigger && dropdown.getAttribute('data-kanban-menu-positioning') === 'true') finishKanbanMenuPosition(dropdown, trigger);
                 });
 				document.addEventListener('keydown', function(event) {
-                    if (event.key === 'ArrowLeft') {
+                    if (event.key === 'ArrowLeft' && !event.target.matches('input, textarea')) {
                         const panel = event.target.closest('[data-menu-submenu-portaled="true"]');
                         if (panel) { event.preventDefault(); event.stopPropagation(); backMenuSubmenu(panel); return; }
                     }
