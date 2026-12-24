@@ -106,7 +106,17 @@ func TestChannelPermissionChanges(t *testing.T) {
 	}}}, true)
 	require.ErrorIs(t, err, channel.ErrInvalidPolicy)
 	require.Equal(t, snap.Version, get().Version)
+	// With no receivers, adding an existing default needs no new verification.
+	save(edit(ids[1:2], "replace", "", []channel.Member{}...))
+	before = snap
+	save(addLocal)
+	require.Empty(t, snap.Changed)
+	require.Equal(t, before.Version, snap.Version)
+	require.Equal(t, []channel.Member{local}, snap.Defaults[key].Members)
+	require.Equal(t, before.Accounts, snap.Accounts)
 	for _, bad := range []channel.Edit{
+		edit(def, "add", "", channel.Member{ID: local.ID, RunAs: "other"}),
+		edit(def, "add", "", local, channel.Member{ID: "unknown"}),
 		edit(def, "add", "", channel.Member{ID: "unknown"}),
 		edit(ids, "add", "", channel.Member{ID: "alice", RunAs: "other"}),
 		edit(ids, "add", "", channel.Member{ID: "unknown"}),
