@@ -847,6 +847,13 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                                     if (window.htmx) htmx.trigger('body', 'alertUpdate');
 								},
 								listeners: {
+                                    'mention_toast': function(event) {
+                                        const mention = JSON.parse(event.data);
+                                        window.showToast?.(mention.title, 'Mention', '', {
+                                            toastKey: 'mention:' + mention.id,
+                                            clickURL: '/tasks/' + encodeURIComponent(mention.task_id) + '?project_id=' + encodeURIComponent(mention.project_id)
+                                        });
+                                    },
                                     'alert_count': function(event) { renderAlertBadge(Number(event.data)); },
                                     'agents_changed': function() { window.refreshLiveAgents?.(); },
                                     'plugin_pages_changed': handleLiveEvent,
