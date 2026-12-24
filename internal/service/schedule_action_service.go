@@ -87,18 +87,18 @@ type CreateAbsoluteScheduleForTaskRequest struct {
 // replaces the schedule timing with an absolute RunAt value rather than the
 // runtime-tool HH:MM grammar.
 type ModifyAbsoluteScheduleRequest struct {
-	CadenceOnly            bool
-	TimezoneOnly           bool
-	LocalTime              string
-	Timezone               string
-	ProjectID              string
-	ScheduleID             string
-	RunAt                  time.Time
-	RepeatType             models.RepeatType
-	RepeatInterval         int
-	ClearContextOnStart    *bool
-	AgentDefinitionPresent bool
-	AgentDefinitionID      *string
+	CadenceOnly                bool
+	TimezoneWithUnchangedStart bool
+	LocalTime                  string
+	Timezone                   string
+	ProjectID                  string
+	ScheduleID                 string
+	RunAt                      time.Time
+	RepeatType                 models.RepeatType
+	RepeatInterval             int
+	ClearContextOnStart        *bool
+	AgentDefinitionPresent     bool
+	AgentDefinitionID          *string
 }
 
 type scheduleTaskLifecycleOptions struct {
@@ -202,8 +202,8 @@ func (s *ScheduleActionService) ModifyAbsolute(ctx context.Context, req ModifyAb
 			return result, err
 		}
 	}
-	if req.TimezoneOnly && schedule.RepeatType != models.RepeatOnce && schedule.NextRun != nil {
-		*schedule = schedule.WithRecurringTimezone(req.Timezone, now)
+	if req.TimezoneWithUnchangedStart && schedule.RepeatType != models.RepeatOnce && schedule.NextRun != nil {
+		*schedule = schedule.WithTimezoneAndCadence(req.Timezone, req.RepeatType, req.RepeatInterval, now)
 	} else if req.CadenceOnly && schedule.NextRun != nil && req.RepeatType != models.RepeatOnce {
 		*schedule = schedule.WithCadence(req.RepeatType, req.RepeatInterval, now)
 	} else {
@@ -456,9 +456,9 @@ func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, re
 	}
 	cadenceChanged := original.RepeatType != repeatType || original.RepeatInterval != schedule.RepeatInterval
 	cadenceOnly := cadenceChanged && !startChanged && original.NextRun != nil && repeatType != models.RepeatOnce
-	zoneOnly := timezoneChanged && req.Time == "" && !weekdayChanged && !cadenceChanged && repeatType != models.RepeatOnce && original.NextRun != nil
-	if zoneOnly {
-		*schedule = original.WithRecurringTimezone(req.Timezone, time.Now())
+	zoneEdit := timezoneChanged && req.Time == "" && !weekdayChanged && original.RepeatType != models.RepeatOnce && repeatType != models.RepeatOnce && original.NextRun != nil
+	if zoneEdit {
+		*schedule = original.WithTimezoneAndCadence(req.Timezone, repeatType, schedule.RepeatInterval, time.Now())
 	} else if cadenceOnly {
 		*schedule = original.WithCadence(repeatType, schedule.RepeatInterval, time.Now())
 	}
@@ -501,7 +501,7 @@ func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, re
 		}
 		return nil
 	}
-	if timeChanged && !cadenceOnly && !zoneOnly {
+	if timeChanged && !cadenceOnly && !zoneEdit {
 		if !schedule.RepeatType.IsCalendarRepeat() {
 			schedule.LocalTime = ""
 		}
