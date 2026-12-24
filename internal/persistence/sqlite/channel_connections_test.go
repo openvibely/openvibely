@@ -217,9 +217,16 @@ func TestChannelDeliveryClaimOwnership(t *testing.T) {
 	require.NoError(t, err)
 	for id, token := range map[string]string{"expired": expired, "replaced": old} {
 		require.ErrorIs(t, s.RenewDelivery(ctx, id, token), channel.ErrConflict)
+		require.ErrorIs(t, s.RenewDeliveryForDispatch(ctx, id, token, o), channel.ErrConflict)
 		require.ErrorIs(t, s.Finish(ctx, id, token, channel.Result{OK: true}, time.Time{}), channel.ErrConflict)
 	}
 	require.NoError(t, s.RenewDelivery(ctx, "replaced", "new"))
+	_, err = db.Exec(`UPDATE users SET disabled=1 WHERE id=?`, o.Principal)
+	require.NoError(t, err)
+	require.ErrorIs(t, s.RenewDeliveryForDispatch(ctx, "replaced", "new", o), persistence.ErrProjectDenied)
+	_, err = db.Exec(`UPDATE users SET disabled=0 WHERE id=?`, o.Principal)
+	require.NoError(t, err)
+	require.NoError(t, s.RenewDeliveryForDispatch(ctx, "replaced", "new", o))
 	require.NoError(t, s.Finish(ctx, "replaced", "new", channel.Result{OK: true}, time.Time{}))
 	require.ErrorIs(t, s.Finish(ctx, "replaced", old, channel.Result{}, time.Time{}), channel.ErrConflict)
 	// A restarted worker can quarantine the expired attempt, never reclaim it.
