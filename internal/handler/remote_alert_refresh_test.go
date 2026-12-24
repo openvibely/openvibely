@@ -108,7 +108,13 @@ func TestRemoteMentionPeople(t *testing.T) {
 		people, err := h.alertSvc.ListMentionPeople(ctx, projectID, "bob")
 		return err == nil && len(people) == 1 && people[0].Username == "remote-bob" && people[0].UserID == member.UserID
 	}, 5*time.Second, 20*time.Millisecond)
+	ref := "[remote-bob](ov://user/" + member.UserID + ")"
+	got, err := h.canonicalTaskMentions(ctx, projectID, ref)
+	require.NoError(t, err)
+	require.Equal(t, ref, got)
 	require.NoError(t, stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project.ID, member.UserID, ""))
+	_, err = h.canonicalTaskMentions(ctx, projectID, ref)
+	require.ErrorContains(t, err, "@remote-bob is no longer available in this project")
 	people, err := h.alertSvc.ListMentionPeople(ctx, projectID, "bob")
 	require.NoError(t, err)
 	require.Empty(t, people)

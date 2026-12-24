@@ -1147,7 +1147,7 @@ func (r *TaskRepo) UpdateDetailProperty(ctx context.Context, id, field, value st
 	default:
 		return fmt.Errorf("unsupported task property %q", field)
 	}
-	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+	write := func(tx sqlExecutor) error {
 		manage := strings.HasPrefix(field, "git_") || strings.HasPrefix(field, "auto_merge") || field == "merge_target_branch"
 		if err := requireTaskEdit(ctx, tx, id, manage); err != nil {
 			return err
@@ -1163,11 +1163,35 @@ func (r *TaskRepo) UpdateDetailProperty(ctx context.Context, id, field, value st
 		}
 		_, err := tx.ExecContext(ctx, query, value, id)
 		return err
-	})
+	}
+	var err error
+	if field == "prompt" && strings.Contains(value, "](ov://user/") {
+		err = r.writeMentionedPrompt(ctx, id, value, write)
+	} else {
+		err = withImmediateTx(ctx, r.db, write)
+	}
 	if err == nil {
 		r.invalidateBoard(ctx, id)
 	}
 	return err
+}
+
+// Compare against the committed prompt under the same write lock as the edit.
+// Reuse the original prompt's delivery key so retries cannot repeat a mention.
+func (r *TaskRepo) writeMentionedPrompt(ctx context.Context, id, prompt string, write func(sqlExecutor) error) error {
+	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		var previous string
+		if err := tx.QueryRowContext(ctx, "SELECT prompt FROM tasks WHERE id = ?", id).Scan(&previous); err != nil {
+			return err
+		}
+		if err := write(tx); err != nil {
+			return err
+		}
+		if previous == prompt {
+			return nil
+		}
+		return notifyTaskMentions(ctx, r.broadcaster, tx, id, "task:"+id, prompt, previous)
+	})
 }
 
 func (r *TaskRepo) Update(ctx context.Context, t *models.Task) error {
@@ -1233,15 +1257,19 @@ func (r *TaskRepo) updateTask(ctx context.Context, t *models.Task, updateTitle b
 		return nil
 	}
 	identity, slack := models.SlackIngressIdentityFromContext(ctx)
-	if _, identified := models.PrincipalFromContext(ctx); identified && !slack {
-		return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+	if !slack {
+		write := func(tx sqlExecutor) error {
 			if err := authorizeTaskWrite(ctx, tx, t, true); err != nil {
 				return err
 			}
 			return apply(tx.ExecContext)
-		})
-	}
-	if !slack {
+		}
+		if strings.Contains(t.Prompt, "](ov://user/") {
+			return r.writeMentionedPrompt(ctx, t.ID, t.Prompt, write)
+		}
+		if _, identified := models.PrincipalFromContext(ctx); identified {
+			return withImmediateTx(ctx, r.db, write)
+		}
 		return apply(func(ctx context.Context, query string, args ...interface{}) (sql.Result, error) {
 			return execBoundSQLite(ctx, r.db, query, args...)
 		})
