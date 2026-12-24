@@ -349,7 +349,7 @@ func (s *ChannelStore) RenewDeliveryForDispatch(ctx context.Context, id, claim s
 		if err != nil && err != channel.ErrUnavailable {
 			return err
 		}
-		if err != nil || o.Assignment == 0 || !live.Matches(o) {
+		if _, ok := o.WithCurrentRevision(live); err != nil || o.Assignment == 0 || !ok {
 			return persistence.ErrProjectDenied
 		}
 		role, err := projectRole(ctx, q, o.Principal, o.Project)
@@ -358,6 +358,10 @@ func (s *ChannelStore) RenewDeliveryForDispatch(ctx context.Context, id, claim s
 		}
 		if role != "owner" && role != "maintainer" && role != "editor" {
 			return persistence.ErrProjectDenied
+		}
+		if live.Revision != o.Revision {
+			// Do not dispatch through the runtime that loaded the old settings.
+			return channel.ErrConfigChanged
 		}
 		return channelChange(q.ExecContext(ctx, `UPDATE channel_deliveries SET expires=unixepoch()+?
 			WHERE id=? AND project_id=? AND connection_id=? AND state='sending' AND claim=? AND expires>unixepoch()`,

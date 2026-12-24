@@ -376,8 +376,11 @@ func (m *Manager) Send(ctx context.Context, a Action, authorize Policy) Result {
 	if scope != o.Scope || id != o.Account || ctx.Err() != nil || attempt.Err() != nil {
 		return fail
 	}
-	if authorize == nil || authorize(ctx, a) != nil || attempt.Err() != nil || ctx.Err() != nil {
+	if authorize == nil || authorize(ctx, a) != nil {
 		return Result{}
+	}
+	if attempt.Err() != nil || ctx.Err() != nil {
+		return fail
 	}
 	return r.Send(ctx, a)
 }

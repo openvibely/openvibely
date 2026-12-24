@@ -11,6 +11,7 @@ import (
 
 var ErrUnavailable = errors.New("channel connection unavailable or ambiguous")
 var ErrConflict = errors.New("channel revision or ownership changed")
+var ErrConfigChanged = errors.New("channel configuration changed before dispatch")
 var ErrTerminal = errors.New("channel credentials revoked or configuration invalid")
 
 type Connection struct {
@@ -112,6 +113,15 @@ type Event struct {
 
 func (o Origin) Matches(other Origin) bool {
 	return o.ConnectionID == other.ConnectionID && o.Provider == other.Provider && o.Project == other.Project && o.Account == other.Account && o.Scope == other.Scope && o.Revision == other.Revision && o.Assignment == other.Assignment
+}
+
+// Only the configuration revision may advance. Keep the original conversation,
+// sender and principal, and require the exact same account and project grant.
+func (saved Origin) WithCurrentRevision(live Origin) (Origin, bool) {
+	if saved.Assignment != 0 && saved.Revision > 0 && saved.Revision < live.Revision {
+		saved.Revision = live.Revision
+	}
+	return saved, saved.Matches(live)
 }
 
 type filterKey struct{}
