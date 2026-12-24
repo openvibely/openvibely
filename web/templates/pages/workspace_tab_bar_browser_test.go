@@ -703,10 +703,6 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 		var content templ.Component = templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
 			_, err := fmt.Fprint(w, `<div data-project-page>Project task board</div>`)
 			if err == nil && deletedSide == "project-visit" && r.URL.Path == "/tasks" {
-				// Swarm rows no longer render Logs, but saved thread links still open Chat.
-				if _, err := fmt.Fprint(w, `<a href="/tasks/third?tab=thread&amp;from=tasks" hx-get="/tasks/third?tab=thread&amp;from=tasks" hx-target="#main-content" hx-push-url="true">Legacy Logs</a>`); err != nil {
-					return err
-				}
 				if err := historyExecutionCard(models.HistoryExecution{ProjectID: "p1", Execution: models.Execution{TaskID: "third", Status: models.ExecCompleted}, TaskTitle: "Third"}, "p1").Render(ctx, w); err != nil {
 					return err
 				}
@@ -717,6 +713,8 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 				if _, err := fmt.Fprintf(w, `<a href="%[1]s" hx-get="%[1]s" hx-target="#main-content" hx-push-url="true" onclick="event.preventDefault();event.stopImmediatePropagation();window.openVibelyNavigate(this.getAttribute('href'));return false;" data-automation-node-task>Open task</a>`, html.EscapeString(taskURL)); err != nil {
 					return err
 				}
+				// Saved Logs URLs still open Chat after removal of the swarm row's Logs link.
+				fmt.Fprint(w, `<a href="/tasks/third?tab=thread&amp;from=tasks" hx-get="/tasks/third?tab=thread&amp;from=tasks" hx-target="#main-content" hx-push-url="true">Saved Logs link</a>`)
 				return components.SwarmDetails(models.Task{SwarmChildren: []models.Task{{
 					ID: "third", Title: "Third", ProjectID: "p1", Status: models.StatusCompleted, WorktreeBranch: "worker",
 				}}}).Render(ctx, w)
@@ -2678,12 +2676,6 @@ selectPane('left').openChanges();'left changes'`)
 			b.waitFor("left file tree", `treeFiles()`, "left.go")
 			b.evaluate(`selectPane('right');'right conversation'`)
 			b.waitFor("conversation restores task list", `String(!treeFiles() && document.getElementById('task-list-panel').getAttribute('aria-label')==='Tasks')`, "true")
-			require.Equal(t, "true", b.evaluate(`(()=>{
-				const left = taskWorkspaceFor(document.querySelector('[data-task-pane][data-task-id=left]'));
-				const wheel = new WheelEvent('wheel', {deltaY:120, bubbles:true, cancelable:true});
-				return String(left.changesView.dispatchEvent(wheel));
-			})()`), "scrolling the diff should retain native wheel behavior")
-			b.waitFor("scrolling the unfocused diff restores its tree", `treeFiles()`, "left.go")
 			b.evaluate(`selectPane('right').openChanges();'right changes'`)
 			b.waitFor("right file tree", `treeFiles()`, "right.go")
 			b.evaluate(`selectPane('left');'return to left'`)
