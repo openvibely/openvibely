@@ -45,11 +45,42 @@ func FollowupOrigin(ctx context.Context) (channel.Origin, bool) {
 	return o, ok
 }
 
+// ReviewedAction keeps automation provenance in the immutable review payload,
+// separate from the request sent to the adapter or displayed by Alerts.
+type ReviewedAction struct {
+	channel.Action
+	Issue *ReviewedIssue `json:",omitempty"`
+}
+
+type ReviewedIssue struct {
+	Claim          AutomationGitHubIssueDedupClaim
+	TaskCreatedVia string
+}
+
+// GitHubIssueDispatch tracks a single synchronous CreateIssue attempt. Only
+// the review metadata is persisted when the request needs human review.
+type GitHubIssueDispatch struct {
+	Store                            AutomationStore
+	Project, Repository, Fingerprint string
+	ReviewedIssue
+	Dispatched bool
+}
+
+type issueDispatchKey struct{}
+
+func WithIssueDispatch(ctx context.Context, d *GitHubIssueDispatch) context.Context {
+	return context.WithValue(ctx, issueDispatchKey{}, d)
+}
+func IssueDispatch(ctx context.Context) *GitHubIssueDispatch {
+	d, _ := ctx.Value(issueDispatchKey{}).(*GitHubIssueDispatch)
+	return d
+}
+
 type ChannelPermissions interface {
 	Permissions(context.Context, string, []channel.Changes, bool) ([]channel.Snapshot, error)
 	RecordMember(context.Context, channel.Origin, string, channel.Member, bool) error
 	Authorize(context.Context, channel.Action) error
-	Review(context.Context, string, string, string) (channel.Action, bool, error)
+	Review(context.Context, string, string, string) (ReviewedAction, bool, error)
 	FinishReview(context.Context, string, channel.Result) error
 }
 type channelReviewKey struct{}
