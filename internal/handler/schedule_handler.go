@@ -751,7 +751,7 @@ func parseScheduleSelection(anchorID, raw string) ([]string, error) {
 	return ids, nil
 }
 
-func updateScheduleAfterMove(schedule *models.Schedule, move func(time.Time) time.Time, now time.Time) {
+func updateScheduleAfterMove(schedule *models.Schedule, move func(time.Time) time.Time, now time.Time) error {
 	if schedule.RepeatType.IsSubDaily() {
 		base := schedule.RunAt
 		if schedule.NextRun != nil {
@@ -769,11 +769,15 @@ func updateScheduleAfterMove(schedule *models.Schedule, move func(time.Time) tim
 			schedule.NextRun = &next
 		}
 	}
-	if schedule.NextRun != nil && schedule.NextRun.Before(now) {
+	if schedule.RepeatType == models.RepeatOnce && !schedule.NextRun.After(now) {
+		return statusErr(http.StatusBadRequest, "Run at must be in the future.")
+	}
+	if schedule.NextRun.Before(now) {
 		if nextRun := schedule.ComputeNextRun(now); nextRun != nil && nextRun.After(now) {
 			schedule.NextRun = nextRun
 		}
 	}
+	return nil
 }
 
 func (h *Handler) RescheduleTask(c echo.Context) error {
