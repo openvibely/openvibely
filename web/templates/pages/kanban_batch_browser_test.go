@@ -18,7 +18,7 @@ import (
 )
 
 func TestBrowserFunctional_KanbanSelectionFiltersAndBatchResults(t *testing.T) {
-	for _, width := range []int{1280, 390} {
+	for _, width := range []int{1280, 778, 390} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) { testKanbanSelectionFiltersAndBatchResults(t, width) })
 	}
 }
@@ -27,9 +27,9 @@ func testKanbanSelectionFiltersAndBatchResults(t *testing.T, width int) {
 	chrome := chatNavigationChromePath(t)
 	project := models.Project{ID: "batch-project", Name: "Batch"}
 	tasks := []models.Task{
-		{ID: "one", Title: "One", ProjectID: project.ID, Category: models.CategoryCompleted, Status: models.StatusCompleted, WorktreeBranch: "one", Priority: 4, GoalMet: true},
-		{ID: "two", Title: "Two", ProjectID: project.ID, Category: models.CategoryCompleted, Status: models.StatusFailed, WorktreeBranch: "two", Priority: 2},
-		{ID: "merged", Title: "Merged", ProjectID: project.ID, Category: models.CategoryCompleted, Status: models.StatusCompleted, WorktreeBranch: "merged", MergeStatus: models.MergeStatusMerged, GoalMet: true},
+		{ID: "one", Title: "One", Tag: "Channels", ProjectID: project.ID, Category: models.CategoryCompleted, Status: models.StatusCompleted, WorktreeBranch: "one", Priority: 4, GoalMet: true},
+		{ID: "two", Title: "Two", Tag: models.TagBug, ProjectID: project.ID, Category: models.CategoryCompleted, Status: models.StatusFailed, WorktreeBranch: "two", Priority: 2},
+		{ID: "merged", Title: "Merged", Tag: "channels", ProjectID: project.ID, Category: models.CategoryCompleted, Status: models.StatusCompleted, WorktreeBranch: "merged", MergeStatus: models.MergeStatusMerged, GoalMet: true},
 		{ID: "no-branch", Title: "No branch", ProjectID: project.ID, Category: models.CategoryCompleted, Status: models.StatusCompleted},
 		{ID: "backlog", Title: "Backlog", ProjectID: project.ID, Category: models.CategoryBacklog, Status: models.StatusPending},
 		{ID: "active", Title: "Active", ProjectID: project.ID, Category: models.CategoryActive, Status: models.StatusRunning},
@@ -89,6 +89,12 @@ window.addEventListener('DOMContentLoaded', async function() {
         const source = row.querySelector(':scope > [data-menu-submenu-panel]');
         const opened = Array.from(document.querySelectorAll('[data-menu-submenu-portaled="true"]')).find(panel => panel.__openVibelySubmenuSourcePanel === source);
         check(opened && filterPanel.isConnected, name + ' nested sibling opens immediately');
+        const rootRect = dropdown.querySelector('[data-kanban-menu-content]').getBoundingClientRect();
+        const childRect = opened.getBoundingClientRect();
+        check(!opened.querySelector('[data-submenu-back]'), name + ' all panels fit');
+        check(childRect.left >= 0 && childRect.right <= innerWidth, name + ' child within viewport');
+        check((rootRect.right <= filterRect.left+1 && filterRect.right <= childRect.left+1) ||
+              (rootRect.left >= filterRect.right-1 && filterRect.left >= childRect.right-1), name + ' cascade preserves direction');
         row.dispatchEvent(new MouseEvent('mouseleave'));
         opened.dispatchEvent(new MouseEvent('mouseenter'));
         check(opened.isConnected, name + ' row exit into expanded panel preserves selection');
@@ -124,7 +130,7 @@ window.addEventListener('DOMContentLoaded', async function() {
   const panel = document.querySelector('[data-menu-submenu-portaled="true"]');
   check(panel, 'Sort submenu opens');
   check(Array.from(panel.querySelectorAll('button[hx-post]')).every(b => b.querySelector('[data-filter-check]') && !b.classList.contains('active')), 'sort uses checkmarks without persistent highlights');
-  check(panel.querySelector('button[aria-pressed="true"] [data-filter-check]').textContent.trim() === '✓', 'current sort shows the same checkmark as filters');
+  check(panel.querySelector('button[aria-pressed="true"] [data-filter-check]').textContent.trim() === '✓', 'current sort shows a checkmark');
   let sortSettled = false;
   document.body.addEventListener('htmx:afterSettle', event => { if ((event.detail.requestConfig && event.detail.requestConfig.path || '').includes('/completed/sort')) sortSettled = true; });
   panel.querySelector('button[hx-post]').click();
@@ -186,16 +192,47 @@ window.addEventListener('DOMContentLoaded', async function() {
   }
   const currentChoices = Array.from(document.querySelectorAll('[data-menu-submenu-portaled="true"]')).find(p => p !== filterPanel);
   currentChoices.querySelector('[data-kanban-filter="status"][data-value="completed"]').click();
-  check(filter('status','completed').querySelector('[data-filter-check]').textContent === '✓', 'selected filter shows a check');
-  check(!filter('status','completed').classList.contains('active'), 'selected filter has no persistent highlight');
-  check(!document.querySelector('[data-kanban-menu-open="true"], [data-menu-submenu-portaled="true"]'), 'filter choice closes entire menu');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  check(currentChoices.isConnected && filter('status','completed').getAttribute('aria-pressed') === 'true', 'choice stays open and selected');
+  currentChoices.querySelector('[data-value="failed"]').click();
+  check(visible().length === 4, 'multiple outcomes match either value');
+  currentChoices.querySelector('[data-kanban-filter]:not([data-value])').click();
+  check(!currentChoices.querySelector('[aria-pressed="true"]'), 'Clear all resets this group');
+  if (currentChoices.querySelector('[data-submenu-back]')) currentChoices.querySelector('[data-submenu-back] button').click();
+  const tagTrigger = filterPanel.querySelector('[data-filter-count="tag"]').closest('button');
+  check(currentMenu.getAttribute('data-kanban-menu-open') === 'true', 'menu still open before switching');
+  tagTrigger.focus();
+  tagTrigger.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowRight', bubbles:true}));
+  const tags = document.querySelector('[data-menu-submenu-portaled][data-filter-panel="tag"]');
+  const search = tags.querySelector('[data-tag-search]');
+  check(document.activeElement === search, 'keyboard opens search field');
+  await wait(() => tags.querySelector('[data-value=other]'));
+  check(tags.getBoundingClientRect().bottom <= innerHeight - 7, 'loaded tag list stays inside viewport');
+  search.focus(); search.value = 'CHAn'; search.dispatchEvent(new Event('input'));
+  check(tags.querySelectorAll('[data-value]:not([hidden])').length === 1, 'case-insensitive tag search and deduplication');
+  tags.querySelector('[data-value="channels"]').click();
+  check(visible().length === 2, 'case-insensitive custom tag match');
+  search.value = 'bug'; search.dispatchEvent(new Event('input'));
+  tags.querySelector('[data-value="bug"]').click();
+  check(visible().length === 3 && tagTrigger.textContent.includes('2'), 'tag selection survives search');
+  filter('priority','2').click(); filter('priority','4').click();
+  check(visible().length === 2, 'multiple priorities intersect selected tags');
+  filter('priority','2').click(); filter('priority','4').click();
+  tags.querySelector('[data-kanban-filter]:not([data-value])').click();
+  check(search.value === '' && visible().length === 4, 'clear tag choices and search');
+  tags.querySelector('[data-value=""]').click();
+  check(visible().length === 1 && visible()[0].dataset.taskId === 'no-branch', 'Untagged');
+  tags.querySelector('[data-value=""]').click();
   window.closeKanbanMenu(null, false);
   filter('status','goal-met').click();
   check(visible().length === 2 && visible().every(c => c.dataset.taskGoalMet === 'true'), 'Goal met includes achieved goals even when merged');
-  check(filter('status','goal-met').querySelector('[data-filter-check]').textContent === '✓', 'Goal met shows selection checkmark');
+  filter('status','goal-met').click();
   filter('status','completed').click();
   check(visible().length === 3, 'Succeeded still includes completed tasks without achieved goals');
   filter('merge','unmerged').click();
+  filter('merge','none').click();
+  check(visible().length === 2, 'unmerged or no branch intersects succeeded outcome');
+  filter('merge','none').click();
   check(window.kanbanSelection.size === 0, 'filter clears selection');
   check(visible().length === 1 && visible()[0].dataset.taskId === 'one', 'combined filters');
   check(col('completed').querySelector('[data-kanban-count]').textContent === '1', 'badge counts visible tasks');
@@ -205,7 +242,7 @@ window.addEventListener('DOMContentLoaded', async function() {
   check(visible().length === 0 && select('completed').disabled, 'Select all disabled when filters hide every task');
   select('completed').click();
   check(window.kanbanSelection.size === 0, 'empty selection does nothing');
-  filter('priority','').click();
+  filter('priority','1').click();
   check(!select('completed').disabled, 'Select all reenabled when tasks become visible');
   await window.kanbanBatch(action('pr'));
   check((await log()) === 'one:pr', 'filtered batch scope');
@@ -337,6 +374,8 @@ window.addEventListener('DOMContentLoaded', async function() {
 		}
 		w.Header().Set("Content-Type", "text/html")
 		switch {
+		case r.URL.Path == "/api/tasks/tags":
+			fmt.Fprint(w, `["Channels","Other","Docs","Frontend","Backend","Performance","Design","Testing","Build","Release"]`)
 		case r.URL.Path == "/result":
 			result <- r.URL.Query().Get("status")
 		case r.URL.Path == "/mutations":
