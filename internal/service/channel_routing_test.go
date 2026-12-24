@@ -176,3 +176,72 @@ func TestChannelLegacyAuthorizationCompatibility(t *testing.T) {
 	require.False(t, r.Send(ctx, p.ID, req).OK)
 	require.Equal(t, "inbox@example.org", email.to)
 }
+
+func TestChannelBackgroundCompletion(t *testing.T) {
+	discord, env, _, projects, tasks, _, threads := newDiscordServiceForTest(t)
+	ctx := context.Background()
+	project := models.Project{Name: "Background replies"}
+	require.NoError(t, projects.Create(ctx, &project))
+	task := models.Task{ProjectID: project.ID, Title: "Fixture", Category: models.CategoryActive, Status: models.StatusCompleted, CreatedVia: models.TaskOriginDiscord}
+	require.NoError(t, tasks.Create(ctx, &task))
+	require.NoError(t, threads.Upsert(ctx, &models.DiscordTaskContext{TaskID: task.ID, DiscordChannelID: "legacy", DiscordMessageID: "old", DiscordUserID: "user"}))
+	legacy := 0
+	discord.sendMessageFunc = func(_, _, _ string) (string, error) {
+		legacy++
+		return "fixture", nil
+	}
+	store := env.ChannelConnections
+	manager := channel.NewManager(1, store)
+	defer manager.Shutdown(ctx)
+	started := make(chan channel.Generation, 1)
+	writes := make(chan channel.Action, 5)
+	manager.Register("discord", func(_ context.Context, c channel.Connection) (channel.Runtime, error) {
+		return &channelFixture{c, started, writes}, nil
+	})
+	router := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+	router.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
+	router.ConfigureConnections(store, manager, func(context.Context, channel.Action) error { return nil })
+	worker := &LLMService{channelMessageRouter: router, discordSvc: discord}
+	worker.notifyBackgroundCompletion(ctx, task, &models.Execution{ID: "legacy", Status: models.ExecCompleted, Output: "done"})
+	worker.notifyBackgroundCompletion(ctx, task, &models.Execution{ID: "legacy-cancel", Status: models.ExecCancelled, ErrorMessage: "cancelled"})
+	require.Equal(t, 1, legacy)
+
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	c := channel.Connection{ID: "bot", Provider: "discord", Account: "42", Scope: "fixture", OwnerKind: "organization", OwnerID: "default", Enabled: true, CredentialRef: "fixture"}
+	require.NoError(t, store.Save(owner, c, 0))
+	require.NoError(t, store.Assign(owner, project.ID, c.ID, true, false, 0))
+	require.NoError(t, router.ReloadConnections(ctx))
+	var generation channel.Generation
+	select {
+	case generation = <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("fixture failed to start")
+	}
+	o, err := store.Inbound(ctx, c.ID, "room", "")
+	require.NoError(t, err)
+	o.Principal, o.Sender, o.TargetKind, o.Parent = models.BootstrapUserID, "user", "channel", "parent"
+	for _, exec := range []*models.Execution{
+		{ID: "success", Status: models.ExecCompleted, Output: "done"},
+		{ID: "failure", Status: models.ExecFailed, ErrorMessage: "failed"},
+		{ID: "cancel", Status: models.ExecCancelled, ErrorMessage: "cancelled"},
+		{ID: "offline", Status: models.ExecCompleted, Output: "blocked"},
+	} {
+		e := channel.Event{Origin: o, Lease: generation.Lease, ID: exec.ID, Kind: "message", WorkKind: "execution"}
+		accepted, err := store.Accept(ctx, e, func(persistence.Tx) (string, error) { return exec.ID, nil })
+		require.NoError(t, err)
+		require.True(t, accepted)
+		if exec.ID == "offline" {
+			manager.Stop(c.ID)
+		}
+		worker.notifyBackgroundCompletion(ctx, task, exec)
+		if exec.ID != "offline" {
+			require.Len(t, writes, 1)
+			a := <-writes
+			require.Equal(t, c.ID, a.Origin.ConnectionID)
+			require.Equal(t, "parent", a.Thread)
+			require.Equal(t, exec.Output+exec.ErrorMessage, a.Body)
+		}
+		require.Empty(t, writes)
+		require.Equal(t, 1, legacy)
+	}
+}
