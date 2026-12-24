@@ -237,3 +237,43 @@ func TestChannelManagerLegacyEditDoesNotBlockRestart(t *testing.T) {
 	managed.Revision++
 	require.ErrorIs(t, m.Reload([]Connection{legacy, managed}), ErrConflict)
 }
+
+type discordThreadFixture struct {
+	*fake
+	parent    string
+	lookupErr error
+	writes    int
+}
+
+func (f *discordThreadFixture) DiscordThreadParent(context.Context, string) (string, error) {
+	return f.parent, f.lookupErr
+}
+func (f *discordThreadFixture) Send(context.Context, Action) Result {
+	f.writes++
+	return Result{OK: true}
+}
+
+func TestChannelDiscordThreadParent(t *testing.T) {
+	ctx := t.Context()
+	m := NewManager(1, nil)
+	defer m.Shutdown(ctx)
+	c := Connection{ID: "bot", Provider: "discord", Scope: "guild", Account: "bot", Revision: 1, Enabled: true, CredentialRef: "fixture"}
+	started := make(chan Generation, 1)
+	f := &discordThreadFixture{fake: &fake{c, new(atomic.Int32), started}, parent: "999"}
+	m.Register("discord", func(context.Context, Connection) (Runtime, error) { return f, nil })
+	require.NoError(t, m.Reload([]Connection{c}))
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("fixture did not start")
+	}
+	a := Action{Origin: Origin{Provider: c.Provider, ConnectionID: c.ID, Account: c.Account, Scope: c.Scope, Revision: 1}, Operation: "send", Kind: "channel", Target: "111", Thread: "222"}
+	allow := func(context.Context, Action) error { return nil }
+	require.True(t, m.Send(ctx, a, allow).Blocked)
+	f.parent, f.lookupErr = a.Target, ErrUnavailable
+	require.True(t, m.Send(ctx, a, allow).Blocked)
+	require.Zero(t, f.writes)
+	f.lookupErr = nil
+	require.True(t, m.Send(ctx, a, allow).OK)
+	require.Equal(t, 1, f.writes)
+}

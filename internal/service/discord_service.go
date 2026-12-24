@@ -930,6 +930,22 @@ func (s *DiscordService) setActiveProject(ctx context.Context, userID, projectID
 	return nil
 }
 
+var errDiscordThread = errors.New("could not verify Discord thread belongs to the target channel")
+
+// DiscordThreadLookup can be embedded by a managed runtime with its own session.
+type DiscordThreadLookup struct{ Session *discordgo.Session }
+
+func (l DiscordThreadLookup) DiscordThreadParent(ctx context.Context, id string) (string, error) {
+	if l.Session == nil || !discordSnowflakePattern.MatchString(id) {
+		return "", errDiscordThread
+	}
+	thread, err := l.Session.Channel(id, discordgo.WithContext(ctx), discordgo.WithRestRetries(0))
+	if err != nil || thread == nil || thread.ID != id || !thread.IsThread() || thread.ParentID == "" {
+		return "", errDiscordThread
+	}
+	return thread.ParentID, nil
+}
+
 var errDiscordBotTokenMissing = errors.New("discord bot token is not configured")
 
 func (s *DiscordService) SendOutboundMessage(ctx context.Context, channelID, threadID, text string) SendMessageResult {
@@ -944,9 +960,9 @@ func (s *DiscordService) SendOutboundMessage(ctx context.Context, channelID, thr
 	if strings.TrimSpace(text) == "" {
 		return SendMessageResult{SafeToRetry: true, Platform: "discord", Target: formatResolvedMessageTarget("discord", channelID, threadID), Error: "message is required"}
 	}
-	messageID, err := s.sendDiscordOutboundMessageWithID(channelID, threadID, text)
+	messageID, err := s.sendDiscordMessageToTarget(ctx, channelID, threadID, "", text)
 	if err != nil {
-		return SendMessageResult{SafeToRetry: errors.Is(err, errDiscordBotTokenMissing), Platform: "discord", Target: formatResolvedMessageTarget("discord", channelID, threadID), Error: err.Error()}
+		return SendMessageResult{SafeToRetry: errors.Is(err, errDiscordBotTokenMissing) || errors.Is(err, errDiscordThread), Platform: "discord", Target: formatResolvedMessageTarget("discord", channelID, threadID), Error: err.Error()}
 	}
 	return SendMessageResult{OK: true, Platform: "discord", Target: formatResolvedMessageTarget("discord", channelID, threadID), MessageID: messageID}
 }
@@ -1011,26 +1027,19 @@ func (s *DiscordService) sendDiscordMessage(channelID, messageID, text string) e
 	return err
 }
 
-func (s *DiscordService) sendDiscordOutboundMessageWithID(channelID, threadID, text string) (string, error) {
-	destinationID := strings.TrimSpace(channelID)
-	if strings.TrimSpace(threadID) != "" {
-		destinationID = strings.TrimSpace(threadID)
-	}
-	return s.sendDiscordMessageWithID(destinationID, "", text)
+func (s *DiscordService) sendDiscordMessageWithID(channelID, messageID, text string) (string, error) {
+	return s.sendDiscordMessageToTarget(context.Background(), channelID, "", messageID, text)
 }
 
-func (s *DiscordService) sendDiscordMessageWithID(channelID, messageID, text string) (string, error) {
+func (s *DiscordService) sendDiscordMessageToTarget(ctx context.Context, channelID, threadID, messageID, text string) (string, error) {
 	if strings.TrimSpace(channelID) == "" || strings.TrimSpace(text) == "" {
 		return "", nil
-	}
-	if s.sendMessageFunc != nil {
-		return s.sendMessageFunc(channelID, messageID, text)
 	}
 	s.mu.RLock()
 	session := s.session
 	s.mu.RUnlock()
-	if session == nil {
-		botToken := strings.TrimSpace(s.getSetting(context.Background(), DiscordSettingBotToken))
+	if session == nil && (threadID != "" || s.sendMessageFunc == nil) {
+		botToken := strings.TrimSpace(s.getSetting(ctx, DiscordSettingBotToken))
 		if botToken == "" {
 			return "", errDiscordBotTokenMissing
 		}
@@ -1039,6 +1048,16 @@ func (s *DiscordService) sendDiscordMessageWithID(channelID, messageID, text str
 		if err != nil {
 			return "", err
 		}
+	}
+	if threadID != "" {
+		parent, err := (DiscordThreadLookup{Session: session}).DiscordThreadParent(ctx, threadID)
+		if err != nil || parent != channelID || !s.channelMessageRouter.permitsSingletonSend(ctx, "discord") {
+			return "", errDiscordThread
+		}
+		channelID = threadID
+	}
+	if s.sendMessageFunc != nil {
+		return s.sendMessageFunc(channelID, messageID, text)
 	}
 	// A timeout or gateway error can follow a successful POST. Disable the
 	// SDK's 502 replay and fall back only for an explicitly missing reference.
