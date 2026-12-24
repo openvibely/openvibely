@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/stretchr/testify/require"
 )
@@ -104,4 +105,29 @@ func TestChannelCredentialSave(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestChannelDiscordEditPreservesMigratedTarget(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	ctx := t.Context()
+	project := tc.CreateProject().WithName("Discord edit").Build()
+	require.NoError(t, tc.settingsRepo.SetMany(ctx, map[string]string{
+		service.DiscordSettingBotToken: "original", service.DiscordSettingBotUserID: "11",
+	}))
+	require.NoError(t, tc.stores.Fixtures.SeedMigratedDiscordConnection(ctx, "11"))
+	target := models.ChannelTarget{ID: "alerts", ProjectID: project.ID, Platform: "discord", ConnectionID: "legacy:discord", TargetID: "1518288288572641398", Name: "alerts", Home: true}
+	require.NoError(t, tc.stores.Fixtures.SeedChannelTarget(ctx, target))
+	tc.handler.SetDiscordService(&fakeDiscordService{reloadFn: func(context.Context) error { return nil }})
+	tc.handler.channelCredentialTransport = credentialFixtureTransport(successfulCredentialProbe)
+	require.NoError(t, tc.handler.configureDiscordOnOwner(ctx, url.Values{"discord_bot_token": {"replacement"}}))
+	origin, err := tc.stores.ChannelConnections.Resolve(ctx, project.ID, "discord", target.ConnectionID)
+	require.NoError(t, err)
+	require.Equal(t, "42", origin.Account)
+	discord := &outboundTargetTestDiscord{}
+	router := service.NewChannelMessageRouter(tc.stores.ChannelTargets, tc.settingsRepo)
+	router.ConfigureConnections(tc.stores.ChannelConnections, nil, nil)
+	router.SetDiscordService(discord)
+	result := router.Send(ctx, project.ID, service.SendMessageRequest{Target: "discord:#alerts", Message: "fixture"})
+	require.True(t, result.OK, result.Error)
+	require.Equal(t, target.TargetID, discord.channelID)
 }

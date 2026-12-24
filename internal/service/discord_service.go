@@ -257,7 +257,7 @@ func (s *DiscordService) Start() error {
 		return wrapped
 	}
 	if session.State != nil && session.State.User != nil && strings.TrimSpace(session.State.User.ID) != "" {
-		_ = s.setSetting(context.Background(), DiscordSettingBotUserID, session.State.User.ID)
+		_ = s.saveBotIdentity(context.Background(), botToken, session.State.User.ID)
 	}
 	s.running = true
 	s.lastStartError = ""
@@ -342,7 +342,7 @@ func (s *DiscordService) TestConnection(ctx context.Context) error {
 		return fmt.Errorf("auth test failed: %w", err)
 	}
 	if user != nil && strings.TrimSpace(user.ID) != "" {
-		if err := s.setSetting(ctx, DiscordSettingBotUserID, user.ID); err != nil {
+		if err := s.saveBotIdentity(ctx, botToken, user.ID); err != nil {
 			return fmt.Errorf("save discord bot identity: %w", err)
 		}
 	}
@@ -1454,11 +1454,16 @@ func (s *DiscordService) getSetting(ctx context.Context, key string) string {
 	val, _ := s.settingsRepo.Get(ctx, key)
 	return val
 }
-func (s *DiscordService) setSetting(ctx context.Context, key, value string) error {
+func (s *DiscordService) saveBotIdentity(ctx context.Context, token, botID string) error {
 	if s.settingsRepo == nil {
 		return nil
 	}
-	return s.settingsRepo.Set(ctx, key, value)
+	// A gateway start or connection test can finish after a token edit.
+	updated, err := s.settingsRepo.CompareAndSetMany(ctx, map[string]string{DiscordSettingBotToken: token}, map[string]string{DiscordSettingBotUserID: botID}, nil)
+	if err == nil && !updated {
+		return fmt.Errorf("Discord credentials changed during verification")
+	}
+	return err
 }
 
 // Discord's installation-wide allowlist is not application identity. In

@@ -88,6 +88,12 @@ func (f *fixtures) SetLegacyAgentName(ctx context.Context, id, name string) erro
 	return err
 }
 
+func (f *fixtures) SeedMigratedDiscordConnection(ctx context.Context, account string) error {
+	_, err := f.db.ExecContext(ctx, `INSERT INTO channel_connections(id,provider,owner_kind,owner_id,scope,account,display_name,credential_ref,enabled,legacy)
+		VALUES('legacy:discord','discord','organization','default','discord',?,'discord','settings:discord',0,1)`, account)
+	return err
+}
+
 func (f *fixtures) SeedChannelTarget(ctx context.Context, target models.ChannelTarget) error {
 	return sqlite.NewChannelTargetRepo(f.db).Upsert(ctx, target)
 }
