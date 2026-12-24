@@ -97,6 +97,12 @@ func (h *Handler) GetBreadcrumbSelectorResults(c echo.Context) error {
 	for i := range items {
 		items[i].URL = breadcrumbSelectorItemURL(c.Param("resource"), items[i].ID, projectID, c.QueryParam("tab"), c.QueryParam("view"), c.QueryParam("from"), c.QueryParam("automation_id"), c.QueryParam("automation_name"))
 	}
+	if kind == "Task" && currentID != "" && h.alertSvc != nil {
+		subscribed, subErr := h.alertSvc.TaskSubscribed(c.Request().Context(), currentID)
+		if subErr == nil {
+			return render(c, http.StatusOK, components.SubscribedTaskBreadcrumb(currentID, subscribed, items, hasMore, search != "", projectID))
+		}
+	}
 	return render(c, http.StatusOK, components.BreadcrumbSelectorResults(kind, currentID, items, hasMore, search != "", projectID))
 }
 

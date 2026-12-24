@@ -69,7 +69,7 @@ func TestAlertRepo_BulkSelection(t *testing.T) {
 					mutate = repo.DeleteBulk
 				}
 				err = mutate(reader, projectID, ids)
-				success := selection == "valid" || selection == "all_projects_valid"
+				success := selection == "valid" || selection == "all_projects_valid" || (operation == "read" && selection == "view_only")
 				if success {
 					require.NoError(t, err)
 				} else if selection == "empty" {
@@ -86,9 +86,9 @@ func TestAlertRepo_BulkSelection(t *testing.T) {
 					}
 					require.NoError(t, err)
 					if selected {
-						require.True(t, got.IsRead)
-						got.IsRead = original.IsRead
-						got.UpdatedAt = original.UpdatedAt
+						personal, err := repo.GetByIDForProject(reader, original.ProjectID, original.ID)
+						require.NoError(t, err)
+						require.True(t, personal.IsRead)
 					}
 					require.Equal(t, original, got)
 				}

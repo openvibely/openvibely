@@ -1,0 +1,179 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"encoding/hex"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/openvibely/openvibely/internal/events"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+)
+
+func notificationUser(ctx context.Context) string {
+	p, ok := models.PrincipalFromContext(ctx)
+	if !ok || p.UserID == "" {
+		return ""
+	}
+	return "CAST(X'" + hex.EncodeToString([]byte(p.UserID)) + "' AS TEXT)"
+}
+
+// The same audience predicate applies to individual reads, pagination, counts,
+// and mutations. A receipt never grants access after project membership is revoked.
+func alertAudience(ctx context.Context) string {
+	user := notificationUser(ctx)
+	if user == "" {
+		return "1=1"
+	}
+	return accessibleProjectPredicate(ctx, "alerts.project_id", false) + ` AND (alerts.personal=0 OR EXISTS(SELECT 1 FROM alert_recipients ar WHERE ar.alert_id=alerts.id AND ar.user_id=` + user + `))`
+}
+func personalAlertQuery(ctx context.Context, query string) string {
+	user := notificationUser(ctx)
+	if user == "" {
+		return query
+	}
+	query = strings.ReplaceAll(query, "is_read", "user_is_read")
+	cte := `WITH alerts AS (SELECT alerts.*, EXISTS(SELECT 1 FROM alert_reads rd WHERE rd.alert_id=alerts.id AND rd.user_id=` + user + `) AS user_is_read FROM main.alerts WHERE ` + alertAudience(ctx) + `) `
+	if strings.HasPrefix(query, "WITH ") {
+		return strings.TrimSpace(cte) + ", " + strings.TrimPrefix(query, "WITH ")
+	}
+	return cte + query
+}
+
+func (r *AlertRepo) TaskSubscribed(ctx context.Context, taskID string) (bool, error) {
+	user := notificationUser(ctx)
+	if user == "" {
+		return false, persistence.ErrProjectDenied
+	}
+	var allowed, subscribed bool
+	err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM task_notification_access WHERE task_id=? AND user_id=`+user+`), EXISTS(SELECT 1 FROM task_subscriptions WHERE task_id=? AND user_id=`+user+`)`, taskID, taskID).Scan(&allowed, &subscribed)
+	if err != nil {
+		return false, err
+	}
+	if !allowed {
+		return false, persistence.ErrProjectDenied
+	}
+	return subscribed, nil
+}
+func (r *AlertRepo) SetTaskSubscribed(ctx context.Context, taskID string, subscribed bool) error {
+	user := notificationUser(ctx)
+	if user == "" {
+		return persistence.ErrProjectDenied
+	}
+	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		var allowed bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM task_notification_access WHERE task_id=? AND user_id=`+user+`)`, taskID).Scan(&allowed); err != nil {
+			return err
+		}
+		if !allowed {
+			return persistence.ErrProjectDenied
+		}
+		var err error
+		if subscribed {
+			_, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO task_subscriptions(task_id,user_id) VALUES(?,`+user+`)`, taskID)
+		} else {
+			_, err = tx.ExecContext(ctx, `DELETE FROM task_subscriptions WHERE task_id=? AND user_id=`+user, taskID)
+		}
+		return err
+	})
+}
+
+func (r *AlertRepo) markPersonalAlertsRead(ctx context.Context, projectID string, ids []string, all bool) error {
+	user := notificationUser(ctx)
+	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		predicate := analyticsProjectPredicate(ctx, "project_id", projectID) + ` AND ` + alertAudience(ctx)
+		args := []any{projectID}
+		if !all {
+			if len(ids) == 0 {
+				return fmt.Errorf("at least one alert is required")
+			}
+			predicate += ` AND id IN (` + strings.TrimRight(strings.Repeat("?,", len(ids)), ",") + `)`
+			for _, id := range ids {
+				args = append(args, id)
+			}
+			var count int
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM alerts WHERE `+predicate, args...).Scan(&count); err != nil {
+				return err
+			}
+			if count != len(ids) {
+				return persistence.ErrAlertNotFound
+			}
+		}
+		_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO alert_reads(alert_id,user_id) SELECT id,`+user+` FROM alerts WHERE `+predicate, args...)
+		return err
+	})
+}
+
+// Mentions are accepted usernames, not substring matches inside email addresses.
+// Code spans and fenced examples are ignored.
+func taskMentionNames(text string) []string {
+	text = mentionCode.ReplaceAllString(text, " ")
+	seen := map[string]bool{}
+	var names []string
+	for _, m := range mentionUsername.FindAllStringSubmatch(text, -1) {
+		name := strings.ToLower(m[1])
+		if !seen[name] {
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+var mentionCode = regexp.MustCompile("(?s)```.*?```|`[^`\\n]*`")
+var mentionUsername = regexp.MustCompile(`(?:^|[\s(\[{,:;!?])@([\pL\pN_.-]+)`)
+
+func notifyTaskMentions(ctx context.Context, b *events.Broadcaster, db sqlExecutor, taskID, key, text string) error {
+	if taskID == "" {
+		return nil
+	}
+	actor, ok := models.PrincipalFromContext(ctx)
+	if !ok || actor.UserID == "" {
+		return nil
+	}
+	for _, name := range taskMentionNames(text) {
+		var user, project, title string
+		// Resolve the exact account before checking access. An inaccessible @john.
+		// must never redirect the notification to @john.
+		err := db.QueryRowContext(ctx, `SELECT user_id,project_id,title FROM task_notification_access
+			WHERE task_id=? AND user_id=COALESCE(
+				(SELECT id FROM users WHERE username=? COLLATE NOCASE),
+				(SELECT id FROM users WHERE username=? COLLATE NOCASE)
+			)`, taskID, name, strings.TrimRight(name, ".")).Scan(&user, &project, &title)
+		if err == sql.ErrNoRows {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		// Use the event/user pair for retries; no notification is sent on rejected writes.
+		idKey := "task-mention:" + key + ":" + user
+		result, err := db.ExecContext(ctx, `INSERT OR IGNORE INTO alerts(id,project_id,task_id,type,severity,title,message,source,idempotency_key,personal)
+ VALUES(lower(hex(randomblob(16))),?,?,'custom','info',?,?,'task_mention',?,1)`, project, taskID, actor.Username+" mentioned you in "+title, "Open the task to read the message.", idKey)
+		if err != nil {
+			return err
+		}
+		created, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		// Re-edits must not restore a notification the recipient already deleted.
+		if created == 0 {
+			continue
+		}
+		var alertID string
+		err = db.QueryRowContext(ctx, `INSERT INTO alert_recipients(alert_id,user_id) SELECT id,? FROM alerts WHERE project_id=? AND idempotency_key=? RETURNING alert_id`, user, project, idKey).Scan(&alertID)
+		if err != nil {
+			return err
+		}
+		// A later failure in the enclosing task or input write must not send a toast.
+		if tx, ok := db.(*manualTx); ok && b != nil {
+			event := events.TaskEvent{Type: events.MentionToast, ProjectID: project, TaskID: taskID, AlertID: alertID, MentionRecipient: user}
+			tx.afterCommit = append(tx.afterCommit, func() { b.Publish(event) })
+		}
+	}
+	return nil
+}
