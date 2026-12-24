@@ -282,9 +282,11 @@ templ ChatAssistantBubble(content string, tail *models.DisplayTail) {
 
 templ chatBubble(role, content string, author []string, tail []*models.DisplayTail) {
 	<div class={ chatBubbleClass(role), "rounded-xl p-4" }>
-		<div class={ "text-xs font-semibold mb-2", chatAuthorClass(ctx, role, author) }>
-			{ chatAuthorLabel(ctx, role, author) }
-		</div>
+		if role != "User" || templateui.MessageAuthorsEnabled(ctx) {
+			<div class={ "text-xs font-semibold mb-2", chatAuthorClass(ctx, role, author) }>
+				{ chatAuthorLabel(ctx, role, author) }
+			</div>
+		}
 		<div class="chat-bubble-inner">
 			if role == "User" {
 				<div class="whitespace-pre-wrap leading-relaxed text-sm" style="word-wrap: break-word;">@chatQuotedContent(content)</div>
@@ -358,7 +360,9 @@ templ ChatBubbleRunning(role, partialOutput string) {
 templ ChatBubbleWithAttachments(role, content string, attachments []models.ChatAttachment, projectID string, author ...string) {
 	<div class={ chatBubbleClass(role), "rounded-xl p-4" }>
 		<div class={ "text-xs font-semibold mb-2 flex items-center gap-2", chatAuthorClass(ctx, role, author) }>
-			{ chatAuthorLabel(ctx, role, author) }
+			if role != "User" || templateui.MessageAuthorsEnabled(ctx) {
+				{ chatAuthorLabel(ctx, role, author) }
+			}
 			if len(attachments) > 0 {
 				<span class="badge badge-sm badge-neutral">
 					<svg class="w-3 h-3 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">

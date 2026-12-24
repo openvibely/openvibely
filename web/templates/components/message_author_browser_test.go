@@ -32,13 +32,16 @@ func TestBrowserFunctional_MessageAuthorVisibility(t *testing.T) {
 	require.NoError(t, ChatBubbleWithAttachments("User", "second", []models.ChatAttachment{{FileName: "note.txt"}}, "default", "bob@example.com").Render(ctx, &page))
 	require.NoError(t, ChatBubble("User", "legacy").Render(ctx, &page))
 	require.NoError(t, ChatBubble("Assistant", "reply").Render(ctx, &page))
-	require.NoError(t, ChatBubble("User", "local", "hidden").Render(templateui.WithMessageAuthors(ctx, false), &page))
+	local := templateui.WithMessageAuthors(ctx, false)
+	require.NoError(t, ChatBubble("User", "local", "private@example.com").Render(local, &page))
+	require.NoError(t, ChatBubbleWithAttachments("User", "file", []models.ChatAttachment{{FileName: "note.txt"}}, "default", "private@example.com").Render(local, &page))
+	require.NotContains(t, page.String(), "private@example.com")
 	page.WriteString(`<script>
- const headers = [...document.querySelectorAll('.chat-bubble-user-msg, .chat-bubble-assistant-msg')].map(b=>b.firstElementChild);
+ const headers = [...document.querySelectorAll('.chat-bubble-user-msg, .chat-bubble-assistant-msg')].map(b=>b.firstElementChild).filter(h=>!h.classList.contains('chat-bubble-inner'));
  document.body.dataset.opacity = headers.slice(0,2).map(h=>getComputedStyle(h).opacity).join(',');
  for (const width of ['focused','full']) {
    document.documentElement.dataset.threadWidth = width;
-   const visible = headers.filter(h=>h.offsetHeight && h.offsetWidth).map(h=>h.firstChild.textContent.trim());
+   const visible = headers.filter(h=>h.offsetHeight && h.offsetWidth).map(h=>h.firstChild.nodeType === Node.TEXT_NODE ? h.firstChild.textContent.trim() : '').filter(Boolean);
    document.body.setAttribute('data-'+width,visible.join(','));
  }
  </script>`)
@@ -50,5 +53,5 @@ func TestBrowserFunctional_MessageAuthorVisibility(t *testing.T) {
 	attrs, _, _ := strings.Cut(body, ">")
 	require.Contains(t, attrs, `data-opacity="0.75,0.75"`)
 	require.Contains(t, attrs, `data-focused="alice,bob@example.com"`)
-	require.Contains(t, attrs, `data-full="alice,bob@example.com,User,Assistant,User"`)
+	require.Contains(t, attrs, `data-full="alice,bob@example.com,User,Assistant"`)
 }
