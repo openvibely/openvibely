@@ -703,3 +703,36 @@ func TestScheduleTimezoneKeepsAdjacentSkippedHours(t *testing.T) {
 		require.Equal(t, want, suppressed, at.String())
 	}
 }
+
+func TestScheduleCadenceDoesNotReplayRunCompletedEarly(t *testing.T) {
+	ctx := context.Background()
+	db := testutil.NewTestDB(t)
+	repo := NewScheduleRepo(db)
+	task := createTestTask(t, NewTaskRepo(db, nil))
+	monday := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)
+	friday := monday.AddDate(0, 0, 4)
+	early := monday.Add(2 * time.Hour)
+	s := models.Schedule{TaskID: task.ID, Timezone: "UTC", RunAt: monday, NextRun: &monday, RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true}
+	require.NoError(t, repo.Create(ctx, &s))
+	require.NoError(t, repo.UpdateBatchForProject(ctx, task.ProjectID, []string{s.ID}, func(row *models.Schedule) error {
+		return row.MoveOccurrences([]int64{friday.Unix()}, func(time.Time) time.Time { return early }, monday.Add(-time.Hour))
+	}))
+	for _, at := range []time.Time{monday, early} {
+		current, err := repo.GetByID(ctx, s.ID)
+		require.NoError(t, err)
+		require.Equal(t, &at, current.NextRun)
+		require.NoError(t, repo.MarkRan(ctx, s.ID, at, current.ComputeNextRun(at)))
+	}
+	current, err := repo.GetByID(ctx, s.ID)
+	require.NoError(t, err)
+	updated := current.WithCadence(models.RepeatDaily, 3, early.Add(time.Hour))
+	require.NoError(t, repo.UpdateForTask(ctx, &updated, task.ID))
+	saved, err := repo.GetByID(ctx, s.ID)
+	require.NoError(t, err)
+	tuesday := monday.AddDate(0, 0, 1)
+	require.Equal(t, &tuesday, saved.NextRun)
+	// Friday already ran on Monday. Resume the three-day pattern after Friday.
+	following := friday.AddDate(0, 0, 3)
+	require.Equal(t, &following, saved.ComputeNextRun(tuesday))
+	require.Equal(t, early.Unix(), saved.OccurrenceMoves[friday.Unix()])
+}
