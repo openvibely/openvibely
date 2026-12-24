@@ -96,6 +96,7 @@ func (h *Handler) toggleScheduleEnabled(ctx context.Context, id, projectID strin
 }
 
 type rescheduleArgs struct {
+	Undo                   bool
 	Occurrences            map[string][]int64
 	Timezone               string
 	ScheduleID, ProjectID  string
@@ -113,7 +114,7 @@ var actReschedule = defineAction("schedule.move", func(h *Handler, ctx context.C
 	if err != nil {
 		return struct{}{}, statusErr(http.StatusBadRequest, "invalid timezone")
 	}
-	if hour < 0 || hour > 23 || len(ids) == 0 {
+	if hour < 0 || hour > 23 || len(ids) == 0 || (a.Undo && len(a.Occurrences) == 0) {
 		return struct{}{}, statusErr(http.StatusBadRequest, "invalid schedule move")
 	}
 	// Older clients do not identify the selected occurrence.
@@ -162,20 +163,37 @@ var actReschedule = defineAction("schedule.move", func(h *Handler, ctx context.C
 		}
 		now := time.Now()
 		if err := h.scheduleRepo.UpdateBatchForProject(ctx, projectID, ids, func(schedule *models.Schedule) error {
+			sources := a.Occurrences[schedule.ID]
+			relocate := move
+			if a.Undo {
+				// Reverse exact pairs. Subtracting the drag delta would lose the
+				// original hour if a drop was adjusted across a DST gap.
+				originals := make(map[int64]time.Time, len(sources))
+				current := make([]int64, len(sources))
+				for i, stamp := range sources {
+					original := time.Unix(stamp, 0).UTC()
+					if original.Year() > 9999 || !original.After(now) {
+						return statusErr(http.StatusBadRequest, "Cannot restore a run outside the allowed time range.")
+					}
+					current[i] = move(original).Unix()
+					originals[current[i]] = original
+				}
+				sources = current
+				relocate = func(at time.Time) time.Time { return originals[at.Unix()] }
+			}
 			if len(a.Occurrences) > 0 && schedule.RepeatType != models.RepeatOnce {
-				if err := schedule.MoveOccurrences(a.Occurrences[schedule.ID], move, now); err != nil {
+				if err := schedule.MoveOccurrences(sources, relocate, now); err != nil {
 					return statusErr(http.StatusBadRequest, err.Error())
 				}
 				return nil
 			}
 			// Check the displayed source under the batch write lock before applying the drag delta.
 			if len(a.Occurrences) > 0 {
-				sources := a.Occurrences[schedule.ID]
 				if len(sources) != 1 || schedule.NextRun == nil || sources[0] != schedule.NextRun.Unix() {
 					return statusErr(http.StatusConflict, "This schedule changed. Refreshing the calendar.")
 				}
 			}
-			return updateScheduleAfterMove(schedule, move, now)
+			return updateScheduleAfterMove(schedule, relocate, now)
 		}); err != nil {
 			return struct{}{}, err
 		}
