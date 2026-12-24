@@ -48,7 +48,7 @@
 				function _cancelComposerFocusForSwap(event) {
 					var target = event.detail && (event.detail.target || event.detail.elt);
 					var composer = target && target.closest && target.closest('form[data-composer-auto-focus="true"]');
-					var textarea = composer && composer.querySelector('textarea[name="message"]');
+					var textarea = composer && composer.querySelector('[name="message"]');
 					var replacesTextarea = textarea && target.contains(textarea);
 					var containsComposer = target && target.querySelector && target.querySelector('form[data-composer-auto-focus="true"]');
 					// Control-only refreshes leave the pending textarea intact, and
@@ -94,8 +94,8 @@
 						? root
 						: root.querySelector && root.querySelector('form[data-composer-auto-focus="true"]');
 					if (!form || !_composerFocusVisible(form) || !_composerOwnsSelection(form)) return false;
-					var textarea = form.querySelector('textarea[name="message"]');
-					if (!textarea || !_composerFocusVisible(textarea.mentionEditor || textarea)) return false;
+					var textarea = form.querySelector('[name="message"]');
+					if (!textarea || !_composerFocusVisible(textarea)) return false;
 					if (!options.force && textarea.dataset.composerFocusInitialized === 'true') return false;
 
 					_cancelComposerFocus();
@@ -108,8 +108,8 @@
 							_composerFocusState.timer = 0;
 							if (token !== _composerFocusState.token || interaction !== _composerFocusState.interaction) return;
 							var liveForm = document.getElementById(form.id);
-							var liveTextarea = liveForm && liveForm.querySelector('textarea[name="message"]');
-							if (liveForm !== form || liveTextarea !== textarea || !_composerFocusVisible(liveTextarea.mentionEditor || liveTextarea)) return;
+							var liveTextarea = liveForm && liveForm.querySelector('[name="message"]');
+							if (liveForm !== form || liveTextarea !== textarea || !_composerFocusVisible(liveTextarea)) return;
 							_composerFocusState.pendingTextarea = null;
 							textarea.dataset.composerFocusInitialized = 'true';
 							if (!_composerOwnsSelection(liveForm) || _composerFocusOverlayActive()) return;
@@ -117,7 +117,7 @@
 							var allowedTrigger = trigger || _composerFocusState.navigationTrigger;
 							_composerFocusState.navigationTrigger = null;
 							if (_composerFocusMeaningful(active) && active !== liveTextarea && active !== allowedTrigger) return;
-							(liveTextarea.mentionEditor || liveTextarea).focus({ preventScroll: true });
+							liveTextarea.focus({ preventScroll: true });
 						}, 0);
 					}, 0);
 					return true;
@@ -126,7 +126,7 @@
 				document.addEventListener('pointerdown', _composerFocusInteraction, true);
 				document.addEventListener('keydown', _composerFocusInteraction, true);
 				document.addEventListener('focusin', function(event) {
-					if (event.target && event.target.matches && event.target.matches('textarea[data-composer-focus-initialized="true"]')) return;
+					if (event.target && event.target.matches && event.target.matches('ov-editor[data-composer-focus-initialized="true"]')) return;
 					// HTMX can restore the breadcrumb's focus after the composer
 					// script runs. This is part of the swap, not user interaction.
 					var restoredBreadcrumb = event.target && event.target.closest && event.target.closest(':is(#task-detail-content,[id^=task-detail-content--]) [data-breadcrumb-selector-button]');
@@ -384,44 +384,26 @@
 			if (form._chatInputInitialized) return;
 			form._chatInputInitialized = true;
 			var formId = form.id;
-			var inputId = form.querySelector('textarea[name="message"]').id;
-			var messageInput = document.getElementById(inputId);
-            window.ovTaskMentions?.sync(messageInput);
+			var messageInput = form.querySelector('ov-editor[name="message"]');
+            // Polling returns an empty editor. Keep the live DOM, including its
+            // selection and undo history, only for the same conversation.
+            if (window.Idiomorph && !window._ovEditorMorphBound) {
+                window._ovEditorMorphBound = true;
+                const callbacks = Idiomorph.defaults.callbacks;
+                const before = callbacks.beforeNodeMorphed;
+                callbacks.beforeNodeMorphed = (current, incoming) => {
+                    if (current.matches?.('ov-editor[name=message]') && current.id === incoming.id &&
+                        current.form?.dataset.attachmentStateKey === incoming.closest('form')?.dataset.attachmentStateKey &&
+                        current.dataset.mentionProject === incoming.dataset.mentionProject) return false;
+                    return before?.(current, incoming);
+                };
+            }
 			if (!window.syncChatComposerHeight) {
 				window.syncChatComposerHeight = function(el) {
 					if (!el || !el.isConnected) return;
-                    window.ovTaskMentions?.sync(el);
-					if (!el.value) {
-						if (el.style.height) el.style.height = '';
-						if (el.style.overflowY && el.style.overflowY !== 'hidden') el.style.overflowY = 'hidden';
-						return;
-					}
-					if (el.clientWidth === 0) return;
-					var wrap = el.parentElement;
-					var prevWrapMin = wrap ? wrap.style.minHeight : '';
-					if (wrap) wrap.style.minHeight = wrap.getBoundingClientRect().height + 'px';
-					var prevScrollTop = el.scrollTop;
-					var prevMin = el.style.minHeight;
-					el.style.minHeight = '0px';
-					el.style.height = '0px';
-					var scrollH = el.scrollHeight;
-					el.style.minHeight = prevMin;
-					var style = getComputedStyle(el);
-					var minH = parseFloat(style.minHeight) || 0;
-					var maxH = parseFloat(style.maxHeight) || Infinity;
-					if (scrollH <= minH + 0.5) {
-						el.style.height = '';
-						el.style.overflowY = 'hidden';
-					} else {
-						var nextH = Math.min(scrollH, maxH);
-						el.style.height = nextH + 'px';
-						el.style.overflowY = scrollH > maxH + 1 ? 'auto' : 'hidden';
-						if (scrollH > maxH + 1) {
-							var atEnd = el.selectionStart === el.value.length && el.selectionEnd === el.value.length;
-							el.scrollTop = atEnd ? el.scrollHeight : prevScrollTop;
-						}
-					}
-					if (wrap) wrap.style.minHeight = prevWrapMin;
+                    if (el.scrollHeight > el.clientHeight && el.selectionEnd === el.value.length) {
+                        el.scrollTop = el.scrollHeight;
+                    }
 				};
 			}
 			// Pasted text is draft content, kept separate from uploaded files.
@@ -497,9 +479,8 @@
 						messageInput.value += (messageInput.value ? '\n\n' : '') + item.text;
 						pastedTexts = pastedTexts.filter(function(value) { return value.id !== item.id; });
 						pastesChanged();
-						(messageInput.mentionEditor || messageInput).focus();
+						messageInput.focus();
 						messageInput.setSelectionRange(messageInput.value.length, messageInput.value.length);
-						if (messageInput.mentionEditor) window.ovTaskMentions.focus(messageInput, messageInput.value.length);
 						messageInput.scrollTop = messageInput.scrollHeight;
 					};
 					var remove = document.createElement('button');
@@ -511,7 +492,7 @@
 					remove.onclick = function() {
 						pastedTexts = pastedTexts.filter(function(value) { return value.id !== item.id; });
 						pastesChanged();
-						(messageInput.mentionEditor || messageInput).focus();
+						messageInput.focus();
 					};
 					content.append(edit, show);
 					card.append(icon, content, remove);
@@ -562,7 +543,7 @@
 					lifecycle.abort();
 					dialog.close(); dialog.remove();
 					if (restoreFocus !== false && form.isConnected) {
-						if (trigger.isConnected) trigger.focus(); else if (messageInput.isConnected) (messageInput.mentionEditor || messageInput).focus();
+						if (trigger.isConnected) trigger.focus(); else if (messageInput.isConnected) messageInput.focus();
 					}
 				}
 				action('Cancel', closePasteEditor);
@@ -619,7 +600,7 @@
 					if (!id) return;
 					nextPastes = pastedTexts.concat({ id: id, text: text });
 				} catch (_) {
-					// Leave the selection and default paste intact if preparation fails.
+					// The editor falls back to plain-text paste.
 					return;
 				}
 				event.preventDefault();
@@ -802,7 +783,8 @@
 						};
 						form.addEventListener('submit', function(event) {
 							if (event.target !== form) return;
-							if (checklistUploadPending(event._chatSubmissionPayload || form._chatNextSubmissionPayload)) {
+							const pending = event._chatSubmissionPayload || form._chatNextSubmissionPayload;
+							if (checklistUploadPending(pending) || !(pending?.message ?? composerMessage()).trim()) {
 								event.preventDefault();
 								event.stopImmediatePropagation();
 								return;
@@ -878,11 +860,9 @@
 									}
 									steerRequestSignature = signature;
 								}
-								var visibleMessageBeforePayload = messageInput ? messageInput.value : '';
 								var visibleSessionBeforePayload = sessionInput ? sessionInput.value : '';
 								var restorePayloadValues = !!payload;
 								if (restorePayloadValues) {
-									if (messageInput && typeof payload.message === 'string') messageInput.value = payload.message;
 									if (sessionInput && typeof payload.attachmentSessionID === 'string') sessionInput.value = payload.attachmentSessionID;
 								}
 								form.setAttribute('data-submit-intent', intent || 'normal');
@@ -918,7 +898,6 @@
 									} finally {
 										if (form._chatNextSubmissionPayload === payload) form._chatNextSubmissionPayload = null;
 										if (restorePayloadValues) {
-											if (messageInput) messageInput.value = visibleMessageBeforePayload;
 											if (sessionInput) sessionInput.value = visibleSessionBeforePayload;
 										}
 									}
@@ -929,7 +908,6 @@
 								safeSubmit();
 							} finally {
 								if (restorePayloadValues) {
-									if (messageInput) messageInput.value = visibleMessageBeforePayload;
 									if (sessionInput) sessionInput.value = visibleSessionBeforePayload;
 								}
 							}
@@ -1011,7 +989,9 @@
 							setExpectedTurnID(turnID);
 							submitComposer(steerEndpoint, 'steer', payload);
 						}
-									function handleComposerStateMutation() {
+									function handleComposerStateMutation(records) {
+                                        // Draft edits already update controls through the input event.
+                                        if (records.every(record => messageInput.contains(record.target))) return;
 										// Polling keeps the form's listeners but resets server-rendered
 										// children. Restore the client-owned draft preview in its stable slot.
 										if (pasteCards.children.length !== pastedTexts.length || pasteCards.hidden !== (pastedTexts.length === 0)) renderPastes();
@@ -1169,7 +1149,6 @@
 					suppressMessageHistoryInputReset = false;
 					if (typeof messageInput.setSelectionRange === 'function') {
 						messageInput.setSelectionRange(0, 0);
-						if (messageInput.mentionEditor) window.ovTaskMentions.focus(messageInput, 0);
 					}
 				}
 
