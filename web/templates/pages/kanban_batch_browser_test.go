@@ -209,7 +209,7 @@ window.addEventListener('DOMContentLoaded', async function() {
   await wait(() => tags.querySelector('[data-value=other]'));
   check(tags.getBoundingClientRect().bottom <= innerHeight - 7, 'loaded tag list stays inside viewport');
   search.focus(); search.value = 'CHAn'; search.dispatchEvent(new Event('input'));
-  check(tags.querySelectorAll('[data-value]:not([hidden])').length === 1, 'case-insensitive tag search and deduplication');
+  check(tags.querySelectorAll('[data-filter-options] [data-value]:not([hidden])').length === 1, 'case-insensitive tag search and deduplication');
   tags.querySelector('[data-value="channels"]').click();
   check(visible().length === 2, 'case-insensitive custom tag match');
   search.value = 'bug'; search.dispatchEvent(new Event('input'));
@@ -220,9 +220,20 @@ window.addEventListener('DOMContentLoaded', async function() {
   filter('priority','2').click(); filter('priority','4').click();
   tags.querySelector('[data-kanban-filter]:not([data-value])').click();
   check(search.value === '' && visible().length === 4, 'clear tag choices and search');
-  tags.querySelector('[data-value=""]').click();
-  check(visible().length === 1 && visible()[0].dataset.taskId === 'no-branch', 'Untagged');
-  tags.querySelector('[data-value=""]').click();
+  const noTag = tags.querySelector('[data-value=""]');
+  const custom = tags.querySelector('[data-filter-options] [data-value="no tag"]');
+  check(custom && noTag.textContent === 'No tag' && !noTag.closest('[data-filter-options]'), 'No tag is separate from custom tags');
+  custom.click();
+  check(visible().length === 0, 'custom No tag does not match untagged tasks');
+  custom.click();
+  search.value = 'bug'; search.dispatchEvent(new Event('input'));
+  check(!noTag.hidden, 'No tag stays available during search');
+  noTag.click();
+  check(visible().length === 1 && visible()[0].dataset.taskId === 'no-branch', 'No tag alone');
+  tags.querySelector('[data-value="bug"]').click();
+  check(visible().length === 2 && visible().some(c => c.dataset.taskId === 'two') && visible().some(c => c.dataset.taskId === 'no-branch'), 'Bug or No tag');
+  tags.querySelector('[data-kanban-filter]:not([data-value])').click();
+  check(noTag.getAttribute('aria-pressed') === 'false' && visible().length === 4, 'Clear all resets No tag too');
   window.closeKanbanMenu(null, false);
   filter('status','goal-met').click();
   check(visible().length === 2 && visible().every(c => c.dataset.taskGoalMet === 'true'), 'Goal met includes achieved goals even when merged');
@@ -375,7 +386,7 @@ window.addEventListener('DOMContentLoaded', async function() {
 		w.Header().Set("Content-Type", "text/html")
 		switch {
 		case r.URL.Path == "/api/tasks/tags":
-			fmt.Fprint(w, `["Channels","Other","Docs","Frontend","Backend","Performance","Design","Testing","Build","Release"]`)
+			fmt.Fprint(w, `["Channels","Other","Docs","Frontend","Backend","Performance","Design","Testing","Build","Release","No tag"]`)
 		case r.URL.Path == "/result":
 			result <- r.URL.Query().Get("status")
 		case r.URL.Path == "/mutations":

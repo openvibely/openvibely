@@ -25,6 +25,8 @@ templ KanbanFilter(category, key, label string, values, labels []string) {
 			</li>
 			if key == "tag" {
 				<li hidden data-tag-empty class="py-2 text-center opacity-60" role="status">No matching tags</li>
+				<li class="ov-menu-rule" role="separator"></li>
+				<li><button type="button" class="ov-menu-option ov-menu-choice w-full" data-kanban-filter={ key } data-value="" data-column={ category } aria-label="No tag assigned" aria-pressed="false" onclick="kanbanSetFilter(this)">No tag</button></li>
 			}
 			<li class="ov-menu-rule" role="separator"></li>
 			<li><button type="button" data-kanban-filter={ key } data-column={ category } onclick="kanbanSetFilter(this)">Clear all</button></li>
