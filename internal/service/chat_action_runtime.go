@@ -724,6 +724,7 @@ func runChannelSendToTaskAction(ctx context.Context, opts channelThreadActionHan
 		return fmt.Sprintf("Error resolving task: %v", err)
 	}
 	sendOpts := channelTaskThreadSendOptions{
+		Router:                   opts.ChannelMessageRouter,
 		Platform:                 opts.Platform,
 		ProjectID:                opts.ProjectID,
 		Message:                  req.Message,
