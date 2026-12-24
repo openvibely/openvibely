@@ -144,10 +144,18 @@ func notifyTaskMentions(ctx context.Context, db sqlExecutor, taskID, key, text s
 		}
 		// Use the event/user pair for retries; no notification is sent on rejected writes.
 		idKey := "task-mention:" + key + ":" + user
-		_, err = db.ExecContext(ctx, `INSERT OR IGNORE INTO alerts(id,project_id,task_id,type,severity,title,message,source,idempotency_key,personal)
+		result, err := db.ExecContext(ctx, `INSERT OR IGNORE INTO alerts(id,project_id,task_id,type,severity,title,message,source,idempotency_key,personal)
  VALUES(lower(hex(randomblob(16))),?,?,'custom','info',?,?,'task_mention',?,1)`, project, taskID, "Mentioned in: "+title, actor.Username+" mentioned you. Open the task to read the message.", idKey)
 		if err != nil {
 			return err
+		}
+		created, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		// Re-edits must not restore a notification the recipient already deleted.
+		if created == 0 {
+			continue
 		}
 		_, err = db.ExecContext(ctx, `INSERT OR IGNORE INTO alert_recipients(alert_id,user_id) SELECT id,? FROM alerts WHERE project_id=? AND idempotency_key=?`, user, project, idKey)
 		if err != nil {
