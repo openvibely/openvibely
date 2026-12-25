@@ -276,7 +276,9 @@ func (s *LLMService) taskSendMessageRuntimeTools(task models.Task, executions ..
 		Definitions: filtered,
 		Executor: chatcontrol.BuildRuntimeToolExecutorForActions(models.ChatModeOrchestrate, chatcontrol.SurfaceWeb, map[string]chatcontrol.RuntimeActionHandler{
 			"send_message": func(ctx context.Context, input json.RawMessage) (string, error) {
-				return ExecuteSendMessageTool(ctx, s.channelMessageRouter.ForWork(task.ID, executions...).WithAuditContext(string(chatcontrol.SurfaceWeb), "task"), task.ProjectID, input)
+				router := s.channelMessageRouter.ForWork(task.ID, executions...).WithAuditContext(string(chatcontrol.SurfaceWeb), "task")
+				router.scheduledRun = task.ScheduledRun
+				return ExecuteSendMessageTool(ctx, router, task.ProjectID, input)
 			},
 		}, map[string]bool{"send_message": true}),
 	}
