@@ -200,7 +200,16 @@
         }
         card.querySelector('.card-body').append(details);
     }
-    function taskNodes(field, id, task, scope, lane, children) {
+    // Live patches can change a child without resending the parent. Match
+    // taskstate.swarmIconStatus using the current children in this snapshot.
+    function taskIcon(task, children) {
+        if (task.swarm !== 'swarm_parent' || !children.length ||
+            ['completed','cancelled','failed'].includes(task.status)) return task.icon;
+        if (children.some(([,child]) => child.icon === 'running')) return 'running';
+        if (children.some(([,child]) => ['running','pending','queued'].includes(child.status))) return 'queued';
+        return task.status === 'blocked' ? 'blocked' : task.icon;
+    }
+    function taskNodes(field, id, task, scope, lane, children, iconKey) {
         const row = field === 'row';
         const content = blueprint('task-'+field,id,task.project_id,scope);
         const el = content.firstElementChild;
@@ -214,8 +223,8 @@
             menu.querySelector('li > [hx-delete]').closest('li').before(item);
         }
         const icons = document.getElementById('live-task-icons').content;
-        const icon = icons.querySelector('[data-task-state="'+CSS.escape(task.icon)+'"]').cloneNode(true);
-        if (task.icon === 'queued' && task.status === 'pending') icon.setAttribute('aria-label','Task state: '+task.status_label);
+        const icon = icons.querySelector('[data-task-state="'+CSS.escape(iconKey)+'"]').cloneNode(true);
+        if (iconKey === 'queued' && task.status === 'pending' && task.icon === 'queued') icon.setAttribute('aria-label','Task state: '+task.status_label);
         el.querySelector('[data-task-state-icon]').replaceWith(icon);
         Object.assign(el.dataset,{taskStatus:task.status,taskCategory:task.category});
         const prompt = el.querySelector(row ? '[data-task-list-prompt]' : '[data-task-prompt]');
@@ -319,8 +328,8 @@
             const lane = laneOf(t,row,kids);
             if (!lanes.has(lane)) continue;
             visible.add(id);
-            // Rows use child state only for grouping. Only cards render children.
-            lanes.get(lane).push([id,t,row ? [] : kids]);
+            // Rows only need the derived icon. Avoid rebuilding them on child title edits.
+            lanes.get(lane).push([id,t,row ? [] : kids,taskIcon(t,kids)]);
         }
         // A snapshot or live update can replace the focused title or swarm control.
         const focused = document.activeElement;
@@ -347,18 +356,18 @@
             if (!zone) continue;
             items.sort((a,b)=>compareTasks(state.sorts[lane],a[1],b[1]));
             let cursor = zone.querySelector(row ? '.task-list-row' : '.card[data-task-id]');
-            for (const [id,task,kids] of items) {
+            for (const [id,task,kids,iconKey] of items) {
                 kids.sort((a,b)=>(a[1].swarm_index || 0)-(b[1].swarm_index || 0) || a[1].created-b[1].created);
                 let slot = slots.get(id);
-                if (!slot || slot.task !== task || slot.lane !== lane || !root.contains(slot.nodes[0]) ||
+                if (!slot || slot.task !== task || slot.iconKey !== iconKey || slot.lane !== lane || !root.contains(slot.nodes[0]) ||
                     kids.length !== slot.kids.length || kids.some((entry,i)=>entry[1] !== slot.kids[i][1])) {
-                    const nodes = taskNodes(field,id,task,state.scope,lane,kids);
+                    const nodes = taskNodes(field,id,task,state.scope,lane,kids,iconKey);
                     if (kids.length && (initiallyExpanded?.has(id) || slot?.nodes[0].querySelector('.card-body > details[open]'))) {
                         nodes[0].querySelector('.card-body > details').open = true;
                     }
                     if (slot && cursor === slot.nodes[0]) cursor = slot.nodes.at(-1).nextElementSibling;
                     slot?.nodes.forEach(node=>node.remove());
-                    slots.set(id,slot={task,lane,kids,nodes});
+                    slots.set(id,slot={task,lane,kids,nodes,iconKey});
                     zone.insertBefore(nodes[0],cursor);
                     if (row) nodes[0].after(nodes[1]);
                     window.htmx?.process(nodes[0]);
