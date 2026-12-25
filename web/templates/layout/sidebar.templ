@@ -1055,7 +1055,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 							var currentPath = new URL(window.openVibelyDisplayedURL ? window.openVibelyDisplayedURL() : location.href).pathname;
 							document.querySelectorAll('[data-nav-base], [data-sidebar-path]').forEach(function(link) {
 								var base = link.getAttribute('data-nav-base') || link.getAttribute('data-sidebar-path');
-                                var active = base === currentPath || (base === '/workers' && currentPath === '/settings/workers') || (link.hasAttribute('data-settings-entry') && /^\/(themes|servers|shortcuts|models|providers|agents|skills|channels|organization|settings\/account|workers|settings\/workers|settings\/computer|settings\/updates|settings\/server|settings\/plugin-pages)(\/|$)/.test(currentPath));
+                                var active = base === currentPath || (base === '/workers' && currentPath === '/settings/workers') || (link.hasAttribute('data-settings-entry') && /^\/(themes|servers|shortcuts|models|providers|agents|skills|channels|workers|settings\/workers|settings\/computer|settings\/updates|settings\/server|settings\/plugin-pages)(\/|$)/.test(currentPath));
 								if (active) link.setAttribute('aria-current', 'page');
 								else link.removeAttribute('aria-current');
 							});
@@ -1399,9 +1399,9 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 
 			@AccountUsageRail()
 
-			<!-- Footer: user info + settings pinned to bottom of sidebar -->
+			<!-- Account and settings menu -->
 		<div class="sidebar-footer border-t border-base-300 p-3 flex items-center justify-between gap-2">
-			<div id="sidebar-auth-user" class="hidden min-w-0 flex-1 flex items-center self-center mr-auto">
+			<div id="sidebar-auth-user" data-account-pending class="min-w-0 flex-1 flex items-center self-center mr-auto">
 				<div class="dropdown dropdown-top w-full">
 					<button
 						id="sidebar-user-menu-trigger"
@@ -1439,27 +1439,36 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                             <div id="account-org-empty" role="status" hidden>No matching organizations</div>
                         </li>
                         <li role="none">
-                            <button id="account-org-create" type="button" class="w-full" role="menuitem" disabled>
-                                <svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>
-                                Create organization
-                            </button>
-                        </li>
-                        <li role="none">
                             <a role="menuitem" data-nav-base="/settings/account" href={ templ.SafeURL("/settings/account?project_id="+url.QueryEscape(currentProjectID)) } hx-get={ "/settings/account?project_id="+url.QueryEscape(currentProjectID) } hx-target="#main-content" hx-push-url="true">
                                 <svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="7" r="4"></circle><path d="M4 21v-2a6 6 0 016-6h4a6 6 0 016 6v2"></path></svg>
                                 Personal account
                             </a>
                         </li>
                         <li role="none">
-                            <a role="menuitem" data-nav-base="/organization" href={ templ.SafeURL("/organization?project_id="+url.QueryEscape(currentProjectID)) } hx-get={ "/organization?project_id="+url.QueryEscape(currentProjectID) } hx-target="#main-content" hx-push-url="true">
+                            <a role="menuitem" data-settings-entry data-nav-base="/settings" href={ templ.SafeURL("/agents?project_id="+url.QueryEscape(currentProjectID)) } hx-get={ "/agents?project_id="+url.QueryEscape(currentProjectID) } hx-target="#main-content" hx-push-url="true">
                                 <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-							<path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z"></path>
-							<path d="m9.5 3-.6 2.2-1.5.9-2.2-.6-2.5 4.3 1.6 1.6v1.8l-1.6 1.6 2.5 4.3 2.2-.6 1.5.9.6 2.2h5l.6-2.2 1.5-.9 2.2.6 2.5-4.3-1.6-1.6v-1.8l1.6-1.6-2.5-4.3-2.2.6-1.5-.9-.6-2.2Z"></path>
-						</svg>
+                                    <path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z"></path>
+                                    <path d="m9.5 3-.6 2.2-1.5.9-2.2-.6-2.5 4.3 1.6 1.6v1.8l-1.6 1.6 2.5 4.3 2.2-.6 1.5.9.6 2.2h5l.6-2.2 1.5-.9 2.2.6 2.5-4.3-1.6-1.6v-1.8l1.6-1.6-2.5-4.3-2.2.6-1.5-.9-.6-2.2Z"></path>
+                                </svg>
+                                Settings
+                            </a>
+                        </li>
+                        <li role="none" class="account-menu-section">
+                            <button id="account-org-create" type="button" class="w-full" role="menuitem" disabled>
+                                <svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>
+                                Create organization
+                            </button>
+                        </li>
+                        <li role="none">
+                            <a role="menuitem" data-nav-base="/organization" href={ templ.SafeURL("/organization?project_id="+url.QueryEscape(currentProjectID)) } hx-get={ "/organization?project_id="+url.QueryEscape(currentProjectID) } hx-target="#main-content" hx-push-url="true">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <rect x="5" y="3" width="14" height="18" rx="2"></rect>
+                                    <path d="M9 7h1m4 0h1M9 11h1m4 0h1M10 21v-5h4v5"></path>
+                                </svg>
                                 Manage organization
                             </a>
                         </li>
-                        <li role="none" class="account-menu-logout">
+                        <li role="none" class="account-menu-section account-menu-logout">
                             <form method="POST" action="/logout" class="w-full" role="none">
                                 <button id="sidebar-logout-label" type="submit" class="ov-menu-option w-full" role="menuitem">Logout</button>
                             </form>
@@ -1467,24 +1476,6 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 					</ul>
 				</div>
 			</div>
-			<ul class="menu menu-sm p-0 sidebar-footer-menu">
-				<li>
-					<a
-						data-settings-entry
-						data-nav-base="/settings"
-						href={ templ.SafeURL(fmt.Sprintf("/agents?project_id=%s", currentProjectID)) }
-						hx-get={ fmt.Sprintf("/agents?project_id=%s", currentProjectID) }
-						hx-target="#main-content"
-						hx-push-url="true"
-					>
-						<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-							<path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z"></path>
-							<path d="m9.5 3-.6 2.2-1.5.9-2.2-.6-2.5 4.3 1.6 1.6v1.8l-1.6 1.6 2.5 4.3 2.2-.6 1.5.9.6 2.2h5l.6-2.2 1.5-.9 2.2.6 2.5-4.3-1.6-1.6v-1.8l1.6-1.6-2.5-4.3-2.2.6-1.5-.9-.6-2.2Z"></path>
-						</svg>
-						<span class="sidebar-text">Settings</span>
-					</a>
-				</li>
-			</ul>
 		</div>
 		<style>
             /* Section labels do not participate in menu hover/active states. */
@@ -1533,14 +1524,14 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
             #account-menu-membership .ov-menu-row {gap:8px;padding:7px 10px}
             .account-menu-mark {display:grid;place-items:center;flex:none;width:26px;height:26px;background:oklch(var(--p));color:oklch(var(--pc));font-size:11px;font-weight:650;border-radius:8px}
             .account-menu-role {margin-left:auto;border-radius:12px;padding:0 8px;font-size:12px;background:oklch(var(--b2))}
-            .account-menu-logout {margin:6px -6px 0;padding:6px 6px 0;border-top:1px solid oklch(var(--b3))}
+            #sidebar-auth-user[data-account-pending] #sidebar-user-menu > li:not(:has([data-settings-entry])) {display:none}
+            .account-menu-section {margin:6px -6px 0;padding:6px 6px 0;border-top:1px solid oklch(var(--b3))}
             .account-menu-logout:has([hidden]) {display:none}
             #sidebar-logout-label::before {content:'';width:16px;height:16px;background:currentColor;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='black' stroke-width='2' stroke-linejoin='round' stroke-linecap='round' fill='none'%3E%3Cpath d='M10 3H4v18h6M10 12h11m-5-5 5 5-5 5'/%3E%3C/svg%3E") center/contain no-repeat}
             .account-avatar { display:grid;place-items:center;overflow:hidden;border-radius:50%;width:28px;height:28px;background:#d4c4fb;color:#31294a;font-weight:600; }
             #sidebar-auth-avatar:has(img) {width:100%;height:100%}
             .account-avatar img { width:100%;height:100%;object-fit:cover; }
             #sidebar-org-badge { position:absolute;right:-5px;bottom:-3px;min-width:16px;padding:0 2px;line-height:16px;border-radius:5px;font-size:8px;font-weight:700;background:oklch(var(--p));color:oklch(var(--pc));box-shadow:0 0 0 2px var(--shell-chrome,oklch(var(--b1))); }
-            .sidebar-collapsed .sidebar-footer { flex-direction:column-reverse;gap:8px; }
             .sidebar-collapsed #sidebar-auth-user { flex:none;width:36px;margin:0; }
             .sidebar-collapsed #sidebar-auth-name {display:none}
             .sidebar-collapsed #sidebar-user-menu-trigger { justify-content:center;padding:0!important;min-height:36px!important; }
@@ -1637,7 +1628,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 							var avatar = document.getElementById('sidebar-auth-avatar');
 							var avatarCollapsed = document.getElementById('sidebar-auth-avatar-collapsed');
 							var logoutLabel = document.getElementById('sidebar-logout-label');
-							if (user) user.classList.remove('hidden');
+							if (user) user.removeAttribute('data-account-pending');
 							if (userCollapsed) userCollapsed.classList.remove('hidden');
 							if (name) name.textContent = data.display || data.username;
 							var initial = window.accountInitials(data.display || data.username, data.username);
