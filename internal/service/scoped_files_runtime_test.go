@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -169,6 +170,16 @@ func TestScopedFilesRuntimeEditPreservesMemoryFileModeAndCleansTempFiles(t *test
 	}
 	if len(entries) != 1 || entries[0].Name() != "topic.md" {
 		t.Fatalf("unexpected memory directory entries after edit: %v", entries)
+	}
+}
+
+func TestScopedFilesRuntimeReadFileCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	session := &scopedFilesToolSession{}
+	out, handled, isErr, err := session.execute(ctx, "read_file", json.RawMessage(`{"file_path":"missing"}`))
+	if out != "" || !handled || !isErr || !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected cancellation before path resolution, got %q handled=%v isErr=%v err=%v", out, handled, isErr, err)
 	}
 }
 

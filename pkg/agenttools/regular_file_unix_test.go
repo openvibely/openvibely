@@ -37,6 +37,6 @@ func TestReadFileSpecialFiles(t *testing.T) {
 		})
 	}
 	t.Run("fifo substituted after stat", func(t *testing.T) {
-		expectPromptRejection(t, "named pipe", func() error { _, err := readCheckedPath(fifo); return err })
+		expectPromptRejection(t, "named pipe", func() error { _, err := readCheckedPath(t.Context(), fifo); return err })
 	})
 }
