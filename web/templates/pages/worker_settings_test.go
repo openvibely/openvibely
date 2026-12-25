@@ -17,7 +17,7 @@ import (
 	"github.com/openvibely/openvibely/web/static"
 )
 
-func TestWorkerSettingsContentUsesNonShrinkingScrollableTableLayout(t *testing.T) {
+func TestWorkerSettingsContentUsesFocusedSettingsLayout(t *testing.T) {
 	projectStats := makeWorkerStats(24)
 	modelStats := []ModelWorkerStats{{ID: "model-1", Name: "Reference Model", Model: "gpt-example", Running: 1, MaxWorkers: 3}}
 
@@ -28,18 +28,11 @@ func TestWorkerSettingsContentUsesNonShrinkingScrollableTableLayout(t *testing.T
 	html := buf.String()
 
 	for _, required := range []string{
-		`id="worker-settings-content" class="w-full min-w-0 max-w-full flex-none pb-6"`,
-		`class="card bg-base-100 shadow-sm border border-base-300 mb-6 w-full min-w-0 max-w-full flex-none h-auto"`,
-		`class="card bg-base-100 shadow-sm border border-base-300 w-full min-w-0 max-w-full flex-none h-auto"`,
-		`class="worker-table-scroll w-full min-w-0 max-w-full overflow-x-auto"`,
-		`class="table table-sm worker-stats-table w-full min-w-max h-auto"`,
-		`#worker-settings-content .worker-table-scroll`,
-		`max-height: none;`,
-		`#worker-settings-content .worker-stats-table :where(th, td)`,
-		`padding-top: 0.625rem;`,
-		`white-space: nowrap;`,
-		`min-height: 2.75rem;`,
-		`class="flex flex-nowrap items-center gap-2 worker-limit-form"`,
+		`id="worker-settings-content" class="focused-settings flex-none min-w-0"`,
+		`Global capacity`, `Model worker limits`, `Reference Model`,
+		`<button type="submit" class="btn btn-primary" disabled>Save changes</button>`,
+		`hx-get="/workers/stats/models"`, `hx-get="/workers/stats/projects"`,
+		`@container (max-width:600px)`,
 	} {
 		if !strings.Contains(html, required) {
 			t.Fatalf("worker table layout contract missing %q", required)
@@ -47,7 +40,7 @@ func TestWorkerSettingsContentUsesNonShrinkingScrollableTableLayout(t *testing.T
 	}
 
 	for _, forbidden := range []string{
-		`class="overflow-x-auto"`,
+		`class="card `, `worker-limit-form`,
 		`class="table table-sm">`,
 		`outline: 2px solid hsl(var(--p));`,
 	} {
@@ -166,8 +159,8 @@ window.addEventListener('DOMContentLoaded', function() {
   function assertWorkerTableLayout(label, previousRowHeight) {
     var main = document.getElementById('main-content');
     var root = document.getElementById('worker-settings-content');
-    var wrapper = document.querySelector('.worker-table-scroll');
-    var table = document.querySelector('.worker-stats-table');
+    var wrapper = document.getElementById('project-stats-tbody');
+    var table = wrapper.querySelector('table');
     var row = document.querySelector('#project-stats-tbody tr[id^="project-row-"]');
     if (!main || !root || !wrapper || !table || !row) fail(label + ': missing worker layout elements');
     var rowHeight = row.getBoundingClientRect().height;
@@ -177,7 +170,7 @@ window.addEventListener('DOMContentLoaded', function() {
     if (wrapper.scrollHeight > wrapper.clientHeight + 2) fail(label + ': table wrapper became a vertical scroll region instead of growing page content');
     if (main.scrollWidth > main.clientWidth + 2) fail(label + ': page-level horizontal overflow escaped main content');
     if (getComputedStyle(root).flexShrink !== '0') fail(label + ': worker root is allowed to flex-shrink');
-    if (getComputedStyle(table).minWidth === '0px') fail(label + ': table can collapse instead of using inner horizontal scrolling');
+    if (table.scrollWidth > wrapper.clientWidth + 2) fail(label + ': table too wide');
     return rowHeight;
   }
   window.addEventListener('error', function(event) { report('fail', String(event.error && event.error.stack || event.message)); });
@@ -188,11 +181,32 @@ window.addEventListener('DOMContentLoaded', function() {
     var firstProjectInput = document.getElementById('limit-input-project-00');
     if (!globalInput || globalInput.value !== '25' || globalInput.getAttribute('max') !== null) fail('global high worker limit input contract is incorrect');
     if (!firstProjectInput || firstProjectInput.value !== '25' || firstProjectInput.getAttribute('max') !== '25') fail('project worker limit input did not inherit the finite global ceiling');
+    const save = document.querySelector('#worker-settings-content button[type=submit]');
+    function edit(field,value) { field.value=value; field.dispatchEvent(new Event('input',{bubbles:true})); }
+    if (!save.disabled) fail('clean form can save');
+    edit(globalInput,0);
+    if (getComputedStyle(globalInput.nextElementSibling).display==='none' || firstProjectInput.hasAttribute('max')) fail('unlimited global limit');
+    globalInput.stepUp(); edit(globalInput,globalInput.value);
+    if (globalInput.value!=='1' || !save.disabled) fail('invalid project limits can save');
+    edit(globalInput,25);
+    if (!save.disabled) fail('reverted form can save');
+    edit(globalInput,30); edit(firstProjectInput,29);
+    if (save.disabled) fail('valid draft cannot save');
     var initialHeight = assertWorkerTableLayout('initial many-row render', 0);
     var beforeScrollHeight = document.getElementById('main-content').scrollHeight;
     await fetch('/browser-expand', {method:'POST'});
-    await htmx.ajax('GET', '/workers/stats/projects', {target:'#project-stats-tbody', swap:'outerHTML'});
+    if (document.querySelector('#model-stats-tbody h2')) fail('empty models section visible');
+    await waitFor(()=>document.querySelector('#model-stats-tbody td')?.textContent.includes('Reference Model'), 'live model limits');
+    if(document.querySelector('#model-stats-tbody input')) fail('model limits must be read-only');
     await waitFor(function() { return document.querySelectorAll('#project-stats-tbody tr[id^="project-row-"]').length >= 56; }, 'expanded worker rows');
+    globalInput=document.getElementById('limit-input-global');
+    firstProjectInput=document.getElementById('limit-input-project-00');
+    if(globalInput.value!=='30' || firstProjectInput.value!=='29' || firstProjectInput.max!=='30' || save.disabled) fail('refresh overwrote pending limits');
+    save.click();
+    await waitFor(()=>!save.disabled && globalInput.defaultValue==='30','partial save');
+    if(firstProjectInput.value!=='29' || firstProjectInput.defaultValue!=='25') fail('failed save lost draft');
+    save.click();
+    await waitFor(()=>save.disabled && !globalInput.disabled && firstProjectInput.defaultValue==='29','retry');
     var refreshedHeight = assertWorkerTableLayout('after HTMX row expansion', initialHeight);
     var afterScrollHeight = document.getElementById('main-content').scrollHeight;
     if (afterScrollHeight <= beforeScrollHeight + refreshedHeight * 20) fail('main scroll height did not grow with added rows');
@@ -204,9 +218,18 @@ window.addEventListener('DOMContentLoaded', function() {
 });
 </script>`
 
-	page := `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1.0"><style>` + workerSettingsBrowserCSS() + `</style><script src="/htmx-2.0.11.min.js"></script>` + runner + `</head><body class="h-screen bg-base-200 overflow-hidden"><div class="drawer lg:drawer-open h-full"><div class="drawer-content flex flex-col h-full overflow-hidden"><main id="main-content" class="p-6 flex-1 overflow-y-auto overflow-x-hidden">` + renderContent() + `</main></div></div></body></html>`
+	css, err := os.ReadFile("../../static/dist/app.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	utilities, err := os.ReadFile("../../static/dist/app-utilities.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1.0"><style>` + string(css) + string(utilities) + `</style><script src="/htmx-2.0.11.min.js"></script>` + runner + `</head><body class="h-screen bg-base-200 overflow-hidden"><div class="h-full"><div class="flex flex-col h-full overflow-hidden"><main id="main-content" class="p-6 flex-1 overflow-y-auto overflow-x-hidden">` + renderContent() + `</main></div></div></body></html>`
 
 	browserResult := make(chan string, 8)
+	var requests []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
@@ -215,6 +238,20 @@ window.addEventListener('DOMContentLoaded', function() {
 		case r.URL.Path == "/htmx-2.0.11.min.js":
 			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 			_, _ = w.Write(htmxJS)
+		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/workers"):
+			mu.Lock()
+			defer mu.Unlock()
+			requests = append(requests, r.URL.Path+"="+r.FormValue("max_workers"))
+			if len(requests) == 2 {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			_, _ = w.Write([]byte(`{"saved":true}`))
+		case r.URL.Path == "/workers/stats/models":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			if err := ModelStatsTableBody([]ModelWorkerStats{{Name: "Reference Model", Running: 1, MaxWorkers: 3}}).Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
 		case r.URL.Path == "/workers/stats/projects":
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = w.Write([]byte(renderTBody()))
@@ -232,6 +269,13 @@ window.addEventListener('DOMContentLoaded', function() {
 		}
 	}))
 	defer server.Close()
+	defer func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if got := strings.Join(requests, ","); got != "/workers=30,/workers/projects/project-00/limit=29,/workers/projects/project-00/limit=29" {
+			t.Errorf("unexpected requests %s", got)
+		}
+	}()
 
 	stderrPath := filepath.Join(t.TempDir(), "workers-layout-browser.stderr")
 	stderrFile, err := os.Create(stderrPath)
@@ -279,56 +323,4 @@ func makeWorkerStats(count int) []ProjectWorkerStats {
 		}
 	}
 	return stats
-}
-
-func workerSettingsBrowserCSS() string {
-	return `
-html, body { margin: 0; height: 100vh; width: 100vw; overflow: hidden; font-family: system-ui, sans-serif; }
-*, ::before, ::after { box-sizing: border-box; }
-.h-screen { height: 100vh; }
-.h-full { height: 100%; }
-.h-auto { height: auto; }
-.w-full { width: 100%; }
-.w-20 { width: 5rem; }
-.min-w-0 { min-width: 0; }
-.min-w-max { min-width: max-content; }
-.max-w-full { max-width: 100%; }
-.flex { display: flex; }
-.flex-col { flex-direction: column; }
-.flex-none { flex: none; }
-.flex-1 { flex: 1 1 0%; }
-.flex-nowrap { flex-wrap: nowrap; }
-.items-center { align-items: center; }
-.gap-2 { gap: 0.5rem; }
-.space-y-6 > :not([hidden]) ~ :not([hidden]) { margin-top: 1.5rem; }
-.pb-6 { padding-bottom: 1.5rem; }
-.p-6 { padding: 1.5rem; }
-.mb-4 { margin-bottom: 1rem; }
-.mt-1 { margin-top: 0.25rem; }
-.block { display: block; }
-.hidden { display: none; }
-.overflow-hidden { overflow: hidden; }
-.overflow-x-hidden { overflow-x: hidden; }
-.overflow-x-auto { overflow-x: auto; }
-.overflow-y-auto { overflow-y: auto; }
-.drawer, .drawer-content { height: 100%; }
-.card { border: 1px solid #d0d0d0; border-radius: 0.75rem; background: white; }
-.card-body { display: flex; flex-direction: column; padding: 1rem; }
-.card-title { margin: 0; }
-.text-2xl { font-size: 1.5rem; line-height: 2rem; }
-.text-lg { font-size: 1.125rem; line-height: 1.75rem; }
-.text-sm { font-size: 0.875rem; line-height: 1.25rem; }
-.text-xs { font-size: 0.75rem; line-height: 1rem; }
-.font-bold { font-weight: 700; }
-.font-medium { font-weight: 500; }
-.opacity-60 { opacity: 0.6; }
-.table { border-collapse: collapse; width: 100%; }
-.table.table-sm :where(th, td) { padding: 0.25rem 0.5rem; }
-.table :where(th, td) { border-bottom: 1px solid #dedede; text-align: left; }
-.badge { display: inline-flex; align-items: center; border: 1px solid #aaa; border-radius: 9999px; padding: 0.125rem 0.5rem; line-height: 1.25; white-space: nowrap; }
-.input { border: 1px solid #aaa; border-radius: 0.375rem; padding: 0 0.5rem; }
-.input-xs { min-height: 1.5rem; height: 1.5rem; }
-.btn { border: 1px solid #aaa; border-radius: 0.375rem; padding: 0 0.5rem; background: #eee; }
-.btn-xs { min-height: 1.5rem; height: 1.5rem; }
-`
 }
