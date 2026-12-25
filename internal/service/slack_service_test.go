@@ -175,7 +175,7 @@ func TestSlackService_HandleOAuthCallback(t *testing.T) {
 	err := svc.HandleOAuthCallback(retrytest.Context(), "code-1", "state-123", "http://localhost:8080/channels/slack/callback")
 	require.NoError(t, err)
 
-	origin, err := env.ChannelConnections.Resolve(t.Context(), "default", "slack", "legacy:slack")
+	origin, err := env.ChannelConnections.Resolve(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}), "default", "slack", "legacy:slack")
 	require.NoError(t, err)
 	require.Equal(t, "U123", origin.Account)
 	require.Equal(t, "T123", origin.Scope)
@@ -201,6 +201,28 @@ func TestSlackService_HandleOAuthCallback(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, status.Connected)
 	require.Equal(t, SlackBotTokenSourceOAuth, status.BotTokenSource)
+}
+
+func TestSlackService_HandleOAuthCallbackSecondaryOrganization(t *testing.T) {
+	env := teststores.New(t)
+	require.NoError(t, env.Fixtures.SeedOrganizationOwner(t.Context(), "second", models.BootstrapUserID))
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "second"})
+	require.NoError(t, env.Settings.SetMany(ctx, map[string]string{SlackSettingClientID: "second-client", SlackSettingClientSecret: "secret", SlackSettingOAuthState: "second-state"}))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"ok":true,"access_token":"second-token","bot_user_id":"U123","team":{"id":"T123","name":"Second"}}`)
+	}))
+	defer srv.Close()
+	svc := NewSlackService(env.Settings, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	svc.oauthBaseURL = srv.URL
+	svc.running = true
+	require.NoError(t, svc.HandleOAuthCallback(ctx, "code", "second-state", "http://localhost/channels/slack/callback"))
+	require.True(t, svc.running, "callback must leave the default organization's socket alone")
+	token, err := env.Settings.Get(ctx, SlackSettingBotToken)
+	require.NoError(t, err)
+	require.Equal(t, "second-token", token)
+	token, err = env.Settings.Get(t.Context(), SlackSettingBotToken)
+	require.NoError(t, err)
+	require.Empty(t, token)
 }
 
 func TestSlackService_HandleOAuthCallbackFailurePreservesPreviousConfiguration(t *testing.T) {

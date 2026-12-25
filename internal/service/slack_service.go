@@ -521,6 +521,10 @@ func (s *SlackService) HandleOAuthCallback(ctx context.Context, code, state, red
 		return fmt.Errorf("slack configuration changed during OAuth, please reconnect")
 	}
 
+	// The legacy socket reads the default organization's credentials at startup.
+	if actor, ok := models.PrincipalFromContext(ctx); ok && actor.OrgID != "" && actor.OrgID != models.DefaultOrgID {
+		return nil
+	}
 	return s.ReloadFromSettings(ctx)
 }
 
