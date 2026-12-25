@@ -570,7 +570,7 @@ func testScheduleCalendarHeader(t *testing.T, paused, mobile, mixed bool) {
 			{ScheduleID: "moved", StartAt: ten.Unix(), EndAt: ten.Unix() + 1},
 			{ScheduleID: "s0", StartAt: day.Add(8 * time.Hour).Unix(), EndAt: day.Add(8*time.Hour).Unix() + 1},
 			{ScheduleID: "s2", StartAt: day.Add(12*time.Hour + 20*time.Minute).Unix(), EndAt: day.Add(12*time.Hour + 30*time.Minute).Unix()},
-			{ScheduleID: "s3", StartAt: day.Add(12 * time.Hour).Unix(), EndAt: day.Add(13 * time.Hour).Unix()},
+			{ScheduleID: "s3", ProjectWide: true, StartAt: day.Add(12 * time.Hour).Unix(), EndAt: day.Add(13 * time.Hour).Unix()},
 			{ScheduleID: "s3", StartAt: day.Add(12*time.Hour + 20*time.Minute).Unix(), EndAt: day.Add(12*time.Hour + 30*time.Minute).Unix(), Restored: true},
 			{ScheduleID: "s4", StartAt: day.Add(12 * time.Hour).Unix(), EndAt: day.Add(12*time.Hour + 30*time.Minute).Unix()},
 			{ScheduleID: "s4", StartAt: day.Add(12*time.Hour + 30*time.Minute).Unix(), EndAt: day.Add(13 * time.Hour).Unix()},
@@ -666,6 +666,7 @@ func TestBrowserFunctional_ScheduleCalendarAggregateEmptyIntervals(t *testing.T)
 					tasks = append(tasks, persistence.TaskWithSchedule{Task: models.Task{ID: id, ProjectID: id, Title: id}, Schedule: &models.Schedule{ID: id, RunAt: at, NextRun: &at, RepeatType: models.RepeatOnce, Enabled: true}})
 				}
 				skip := interval
+				skip.ProjectWide = true
 				skip.ScheduleID = "first"
 				state.Skips = append(state.Skips, skip)
 				if mode == "exception" {

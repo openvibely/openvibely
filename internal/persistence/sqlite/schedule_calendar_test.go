@@ -561,6 +561,10 @@ INSERT INTO project_members VALUES('default','calendar-editor','editor'),('secon
 			state, err = repo.CalendarState(actor, models.AllProjectsID)
 			require.NoError(t, err)
 			exception.Restored = true
+			mappedBlackout := interval
+			mappedBlackout.ScheduleID = ids[0]
+			mappedBlackout.ProjectWide = true
+			require.Contains(t, state.Skips, mappedBlackout)
 			require.Contains(t, state.Skips, exception)
 			require.Equal(t, []models.ScheduleSkip{interval}, state.ProjectSkips["default"])
 			_, err = repo.ApplyCalendarAction(actor, models.AllProjectsID, models.ScheduleCalendarAction{Action: "restore", Skips: []models.ScheduleSkip{interval}}, now)
@@ -959,6 +963,12 @@ func TestScheduleSkippedDragIntoRestoredHour(t *testing.T) {
 			nineThirty := nine.Add(30 * time.Minute)
 			drag(source, nineThirty)
 			drag(nineThirty, source)
+			if minutes == 20 {
+				// Undo must leave the whole restored hour open, including the vacated slot.
+				state, err := repo.CalendarState(ctx, task.ProjectID)
+				require.NoError(t, err)
+				require.Contains(t, state.Skips, models.ScheduleSkip{ScheduleID: s.ID, StartAt: nine.Unix(), EndAt: nine.Add(time.Hour).Unix(), Restored: true})
+			}
 		})
 	}
 }
@@ -1126,7 +1136,7 @@ func TestScheduleOriginalSkippedRunsIncludesMovedSlots(t *testing.T) {
 	}
 }
 
-func TestScheduleCadenceRestoresOnlyOriginalRuns(t *testing.T) {
+func TestScheduleCadenceKeepsGroupedRestore(t *testing.T) {
 	ctx := t.Context()
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
@@ -1145,16 +1155,25 @@ func TestScheduleCadenceRestoresOnlyOriginalRuns(t *testing.T) {
 	require.NoError(t, repo.UpdateForTask(ctx, &updated, task.ID))
 	for i := 0; i <= 60; i += 15 {
 		at := nine.Add(time.Duration(i) * time.Minute)
-		suppressed, until, err := repo.SuppressedOccurrence(ctx, s.ID, at)
+		suppressed, _, err := repo.SuppressedOccurrence(ctx, s.ID, at)
 		require.NoError(t, err)
-		require.Equal(t, i%30 != 0, suppressed, at.String())
-		if suppressed {
-			require.False(t, until.After(at.Add(15*time.Minute)), "dispatch must stop before the next restored run")
-		}
+		require.False(t, suppressed, at.String())
 	}
+	// Changing just the start time keeps the whole hour open for this schedule only.
+	other := models.Schedule{TaskID: task.ID, RunAt: nine, RepeatType: models.RepeatOnce, RepeatInterval: 1, Enabled: true}
+	require.NoError(t, repo.Create(ctx, &other))
+	updated.RunAt = nine.Add(5 * time.Minute)
+	updated.NextRun = &updated.RunAt
+	require.NoError(t, repo.UpdateForTask(ctx, &updated, task.ID))
+	blocked, _, err := repo.SuppressedOccurrence(ctx, s.ID, updated.RunAt)
+	require.NoError(t, err)
+	require.False(t, blocked)
+	blocked, _, err = repo.SuppressedOccurrence(ctx, other.ID, nine)
+	require.NoError(t, err)
+	require.True(t, blocked)
 }
 
-func TestScheduleTimezoneRestoresOnlyOriginalRuns(t *testing.T) {
+func TestScheduleTimezoneKeepsGroupedRestore(t *testing.T) {
 	ctx := t.Context()
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
@@ -1180,13 +1199,12 @@ func TestScheduleTimezoneRestoresOnlyOriginalRuns(t *testing.T) {
 	require.Equal(t, nine.Add(30*time.Minute), *next)
 	blocked, _, err := repo.SuppressedOccurrence(ctx, s.ID, *next)
 	require.NoError(t, err)
-	require.True(t, blocked)
+	require.False(t, blocked)
 	state, err := repo.CalendarState(ctx, task.ProjectID)
 	require.NoError(t, err)
 	require.Contains(t, state.Skips, blackout)
-	for _, at := range []time.Time{nine, nine.Add(40 * time.Minute)} {
-		require.Contains(t, state.Skips, models.ScheduleSkip{ScheduleID: s.ID, StartAt: at.Unix(), EndAt: at.Unix() + 1, Restored: true})
-	}
+	card.Restored = true
+	require.Contains(t, state.Skips, card)
 }
 
 func TestScheduleTimezoneGroupedSkipAcrossDST(t *testing.T) {

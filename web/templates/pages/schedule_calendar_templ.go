@@ -95,7 +95,7 @@ func scheduleCardSkipStatus(occurrence TaskOccurrence, window models.ScheduleSki
 	var active, skipped bool
 	for at := occurrence.OccurrenceTime.Unix(); at < window.EndAt; {
 		boundary := window.EndAt
-		var excluded, restored bool
+		var excluded, restored, individualSkip bool
 		for _, skip := range states[0].Skips {
 			if skip.ScheduleID != "" && skip.ScheduleID != window.ScheduleID {
 				continue
@@ -108,14 +108,16 @@ func scheduleCardSkipStatus(occurrence TaskOccurrence, window models.ScheduleSki
 				if skip.EndAt < boundary {
 					boundary = skip.EndAt
 				}
-				if !skip.Restored {
-					excluded = true
-				} else if skip.ScheduleID == window.ScheduleID {
+				if skip.Restored {
 					restored = true
+				} else if skip.ScheduleID == "" || skip.ProjectWide {
+					excluded = true
+				} else {
+					individualSkip = true
 				}
 			}
 		}
-		if excluded && !restored {
+		if individualSkip || (excluded && !restored) {
 			skipped = true
 		} else {
 			active = true
