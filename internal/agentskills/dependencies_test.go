@@ -42,7 +42,7 @@ dependencies:
 ---
 Use declared executables.
 `)
-	catalog, err := BuildCatalog("test", root, "")
+	catalog, err := BuildCatalogContext(t.Context(), "test", root, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ PRIVATE_SKILL_INSTRUCTIONS
 	if err := os.WriteFile(filepath.Join(dir, "scripts", "setup.sh"), []byte("PRIVATE_SUPPORT_INSTRUCTIONS"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	catalog, err := BuildCatalog("test", root, "")
+	catalog, err := BuildCatalogContext(t.Context(), "test", root, "")
 	if err != nil {
 		t.Fatal(err)
 	}

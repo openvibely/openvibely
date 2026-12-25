@@ -247,7 +247,7 @@ skill:
 		t.Fatalf("patch failed handled=%v isErr=%v err=%v out=%s", handled, isErr, err, out)
 	}
 
-	catalog, err := agentskills.BuildCatalog("turn", "", root)
+	catalog, err := agentskills.BuildCatalogContext(t.Context(), "turn", "", root)
 	if err != nil {
 		t.Fatalf("build catalog: %v", err)
 	}
@@ -780,9 +780,9 @@ func TestSkillImportTool_ImportsInlineRawSkillAndIndexesCatalog(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(projectRoot, "skills", "inline_skill", "references", "guide.md")); err != nil {
 		t.Fatalf("expected support file: %v", err)
 	}
-	catalog, err := agentskills.BuildCatalog("test", projectRoot, "")
+	catalog, err := agentskills.BuildCatalogContext(t.Context(), "test", projectRoot, "")
 	if err != nil {
-		t.Fatalf("BuildCatalog: %v", err)
+		t.Fatalf("BuildCatalogContext: %v", err)
 	}
 	if _, ok := catalog.Lookup("inline_skill"); !ok {
 		t.Fatalf("imported skill not in catalog")

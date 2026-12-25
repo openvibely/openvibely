@@ -367,7 +367,7 @@ func TestDeleteSkillRemovesStandaloneSkillAndReturnsCards(t *testing.T) {
 	reimportedIndex, err := os.ReadFile(indexPath)
 	require.NoError(t, err)
 	require.Empty(t, agentskills.ParseSkillsIndexMeta(string(reimportedIndex)).AlwaysUse)
-	catalog, err := agentskills.BuildCatalog("test", root, "")
+	catalog, err := agentskills.BuildCatalogContext(t.Context(), "test", root, "")
 	require.NoError(t, err)
 	merged, provenance := agentskills.MergeAlwaysUseIntoSelected(catalog, root, "", nil)
 	require.NotContains(t, merged, "debug_tests")
@@ -1107,8 +1107,8 @@ func TestSkillsPageDisabledSkillExcludedFromRuntimeCatalog(t *testing.T) {
 		t.Fatalf("management page should show both skills; body excerpt: %s", body[:min(500, len(body))])
 	}
 
-	// Runtime catalog via BuildCatalog should exclude disabled skills
-	catalog, err := agentskills.BuildCatalog("test-turn", root, "")
+	// Runtime catalog via BuildCatalogContext should exclude disabled skills
+	catalog, err := agentskills.BuildCatalogContext(t.Context(), "test-turn", root, "")
 	if err != nil {
 		t.Fatalf("build catalog: %v", err)
 	}
@@ -1383,7 +1383,7 @@ func TestSetBundledSkillEnabledPreservesPackageAndSurvivesSync(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, original, actual)
 				require.NoError(t, builtinskills.SyncTo(root))
-				catalog, err := agentskills.BuildCatalog("test", root, "")
+				catalog, err := agentskills.BuildCatalogContext(t.Context(), "test", root, "")
 				require.NoError(t, err)
 				_, present := catalog.Lookup(key)
 				require.Equal(t, enabled, present)

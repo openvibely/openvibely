@@ -58,7 +58,7 @@ func SkillsIndexPath(root string) string {
 }
 
 // AgentSkillsIndexPath is "<root>/agents/<agent>/SKILLS.md" for agent-owned
-// implementation skills. It is intentionally not used by BuildCatalog.
+// implementation skills. It is intentionally not used by BuildCatalogContext.
 func AgentSkillsIndexPath(root, agent string) string {
 	return filepath.Join(root, AgentRootsDir, agent, SkillsIndexFile)
 }
@@ -265,7 +265,7 @@ func (c *Catalog) Filter(turnID string, handles []string) *Catalog {
 	return newCatalog(turnID, entries, c.agentOwned)
 }
 
-// BuildCatalog enumerates standalone skill handles authorized in this turn by
+// BuildCatalogContext enumerates standalone skill handles authorized in this turn by
 // reading <root>/skills/SKILLS.md in each root. The SKILL.md files themselves
 // must exist on disk for an indexed handle to be loadable. Disabled skills
 // (skill.enabled: false in frontmatter) are excluded from the runtime catalog.
@@ -273,17 +273,13 @@ func (c *Catalog) Filter(turnID string, handles []string) *Catalog {
 // Project entries override global entries for the same handle. Missing SKILLS.md
 // is treated as "no standalone skills at this scope"; skill mutations maintain
 // a minimal top-level SKILLS.md link index.
-func BuildCatalog(turnID, globalRoot, projectRoot string) (*Catalog, error) {
-	return BuildCatalogContext(context.Background(), turnID, globalRoot, projectRoot)
-}
-
 func BuildCatalogContext(ctx context.Context, turnID, globalRoot, projectRoot string) (*Catalog, error) {
 	return buildCatalog(ctx, turnID, globalRoot, projectRoot, false)
 }
 
 // BuildCatalogAll enumerates all indexed standalone skills including disabled
 // ones. Use this for management UIs that need to display and act on disabled
-// skills; use BuildCatalog for runtime/task-execution catalogs.
+// skills; use BuildCatalogContext for runtime/task-execution catalogs.
 func BuildCatalogAll(turnID, globalRoot, projectRoot string) (*Catalog, error) {
 	return buildCatalog(context.Background(), turnID, globalRoot, projectRoot, true)
 }
