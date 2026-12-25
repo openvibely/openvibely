@@ -105,7 +105,13 @@ var actSwarmFollowup = defineAction("swarm.followup", ownTaskRef[swarmFollowupAr
 
 const reviewerMessageConflict = "Wait for the merger to finish before messaging the reviewer."
 
-func swarmNotReadyMessage(role models.SwarmRole) string {
+func swarmNotReadyMessage(role models.SwarmRole, err error) string {
+	if errors.Is(err, persistence.ErrSwarmRoleStopped) {
+		if role == models.SwarmRoleReviewer {
+			return "Rerun the reviewer before sending follow-ups."
+		}
+		return "Rerun the merger before sending follow-ups."
+	}
 	if role == models.SwarmRoleReviewer {
 		return "Cannot start reviewer. Workers still have unfinished or queued work."
 	}
@@ -135,7 +141,7 @@ func (h *Handler) acceptSwarmChildFollowup(ctx context.Context, task *models.Tas
 			return nil, statusErr(http.StatusConflict, reviewerMessageConflict)
 		}
 		if errors.Is(err, persistence.ErrSwarmNotReady) {
-			return nil, statusErr(http.StatusConflict, swarmNotReadyMessage(task.SwarmRole))
+			return nil, statusErr(http.StatusConflict, swarmNotReadyMessage(task.SwarmRole, err))
 		}
 		if admissionErr, ok := err.(*taskFollowupAdmissionError); ok {
 			switch admissionErr.Op {
