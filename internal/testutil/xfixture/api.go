@@ -89,6 +89,16 @@ func (f *API) RoundTrip(req *http.Request) (*http.Response, error) {
 			return respond(429, "{}")
 		}
 		return &http.Response{StatusCode: 200, Body: reader, Request: req}, nil
+	case "/2/users/" + account + "/following/77":
+		if req.Method != "DELETE" {
+			return respond(405, "{}")
+		}
+		return respond(200, `{"data":{"following":false}}`)
+	case "/2/users/" + account + "/bookmarks/101":
+		if req.Method != "DELETE" {
+			return respond(405, "{}")
+		}
+		return respond(200, `{"data":{"bookmarked":false}}`)
 	case "/2/users/" + account + "/following":
 		return respond(200, `{"data":{"following":true}}`)
 	case "/2/users/" + account + "/bookmarks":

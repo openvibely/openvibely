@@ -107,6 +107,9 @@ func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, re
 		o.Principal = models.BootstrapUserID
 	}
 	a := channel.Action{Origin: o, Operation: "send", Kind: t.TargetKind, Target: t.TargetID, Thread: t.ThreadID, Body: req.Message, Subject: strings.TrimSpace(req.Subject)}
+	if t.Platform == "x" {
+		a.OperationID = req.OperationID
+	}
 	if a.Subject == "" && persistence.ChannelPublication(ctx) == nil {
 		a.Subject = t.DefaultSubject
 	}

@@ -37,6 +37,7 @@ type Origin struct {
 	Revision, Assignment                                int64
 }
 type Action struct {
+	OperationID                                    string `json:",omitempty"`
 	DiscordConversation                            string `json:",omitempty"` // Original channel ID when resolved to a DM recipient.
 	Origin                                         Origin
 	Operation, Kind, Target, Thread, Subject, Body string
