@@ -32,15 +32,6 @@ func (r *XAuthRepo) ListByProject(ctx context.Context, projectID string) ([]mode
 	return users, rows.Err()
 }
 
-func (r *XAuthRepo) IsAuthorized(ctx context.Context, projectID, userID string) (bool, error) {
-	var found int
-	err := r.db.QueryRowContext(ctx, `SELECT 1 FROM x_authorized_users WHERE project_id = ? AND x_user_id = ? LIMIT 1`, strings.TrimSpace(projectID), strings.TrimSpace(userID)).Scan(&found)
-	if err == sql.ErrNoRows {
-		return false, nil
-	}
-	return err == nil, err
-}
-
 func (r *XAuthRepo) ResolveApplicationUser(ctx context.Context, projectID, externalID string) (string, error) {
 	var userID string
 	err := r.db.QueryRowContext(ctx, `SELECT application_user_id FROM x_authorized_users WHERE project_id=? AND x_user_id=? AND verified_by<>'' AND application_user_id<>''`, projectID, externalID).Scan(&userID)
@@ -127,16 +118,6 @@ func (r *XAuthRepo) CountByProject(ctx context.Context, projectID string) (int, 
 	var n int
 	err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM x_authorized_users WHERE project_id = ?`, strings.TrimSpace(projectID)).Scan(&n)
 	return n, err
-}
-
-type XUserProjectRepo struct{ db *sql.DB }
-
-func NewXUserProjectRepo(db *sql.DB) *XUserProjectRepo { return &XUserProjectRepo{db: db} }
-func (r *XUserProjectRepo) SetUserProject(ctx context.Context, userID, projectID string) error {
-	return upsertUserProject(ctx, r.db, "x_user_projects", "x_user_id", strings.TrimSpace(userID), strings.TrimSpace(projectID), "X user project")
-}
-func (r *XUserProjectRepo) GetUserProject(ctx context.Context, userID string) (string, error) {
-	return getUserProject(ctx, r.db, "x_user_projects", "x_user_id", strings.TrimSpace(userID), "X user project")
 }
 
 type XTaskContextRepo struct{ db *sql.DB }

@@ -108,7 +108,7 @@ func TestTruncateXPostReference(t *testing.T) {
 	}
 }
 func TestXReplyLongURLsFormatting(t *testing.T) {
-	ctx, svc, _, _, _, _, _ := setupXServiceTest(t)
+	ctx, svc, _, _, _, _ := setupXServiceTest(t)
 	api := &fakeXAPI{}
 	svc.SetAPI(api)
 	text := longXReply(4096)

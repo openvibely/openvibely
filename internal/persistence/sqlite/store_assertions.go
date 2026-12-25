@@ -46,7 +46,6 @@ var (
 	_ persistence.WorkerStore              = (*WorkerRepo)(nil)
 	_ persistence.XAuthStore               = (*XAuthRepo)(nil)
 	_ persistence.XTaskContextStore        = (*XTaskContextRepo)(nil)
-	_ persistence.XUserProjectStore        = (*XUserProjectRepo)(nil)
 	_ persistence.OAuthRefreshStore        = (*LLMConfigRepo)(nil)
 	_ persistence.OAuthConnectionStore     = (*LLMConfigRepo)(nil)
 	_ persistence.ExecutionOutputStore     = (*ExecutionRepo)(nil)

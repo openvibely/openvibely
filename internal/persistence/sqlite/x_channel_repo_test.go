@@ -25,20 +25,14 @@ func TestXChannelRepositoriesProjectIsolation(t *testing.T) {
 	auth := NewXAuthRepo(db)
 	u := &models.XAuthorizedUser{ProjectID: p1.ID, XUserID: "123", Username: "alice"}
 	require.NoError(t, auth.Create(ctx, u))
-	ok, err := auth.IsAuthorized(ctx, p1.ID, "123")
+	users, err := auth.ListByProject(ctx, p2.ID)
 	require.NoError(t, err)
-	require.True(t, ok)
-	ok, err = auth.IsAuthorized(ctx, p2.ID, "123")
-	require.NoError(t, err)
-	require.False(t, ok)
+	require.Empty(t, users)
 	require.Error(t, auth.Delete(ctx, p2.ID, u.ID))
-	ok, _ = auth.IsAuthorized(ctx, p1.ID, "123")
-	require.True(t, ok)
-	selection := NewXUserProjectRepo(db)
-	require.NoError(t, selection.SetUserProject(ctx, "123", p2.ID))
-	got, err := selection.GetUserProject(ctx, "123")
+	users, err = auth.ListByProject(ctx, p1.ID)
 	require.NoError(t, err)
-	require.Equal(t, p2.ID, got)
+	require.Len(t, users, 1)
+	require.Equal(t, u.XUserID, users[0].XUserID)
 }
 
 func TestThreadInputRepoPreservesXReplyMetadataAndPromotesContextAtomically(t *testing.T) {

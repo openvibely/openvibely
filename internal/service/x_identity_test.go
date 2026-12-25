@@ -20,7 +20,7 @@ func (a *identityXAPI) Me(ctx context.Context) (XUser, error) { a.calls++; retur
 
 func TestXRequestAndRestartIdentity(t *testing.T) {
 	env := teststores.New(t)
-	ctx, svc, settings, _, _, _, _ := setupXServiceTestWithStores(t, env)
+	ctx, svc, settings, _, _, _ := setupXServiceTestWithStores(t, env)
 	worker := &WorkerService{}
 	worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, false)
 	svc.SetCredentialAuthorization(worker)
@@ -72,7 +72,7 @@ func TestXRequestAndRestartIdentity(t *testing.T) {
 
 func TestXIngressDoesNotInheritInstallerIdentity(t *testing.T) {
 	env := teststores.New(t)
-	ctx, svc, _, _, _, project, _ := setupXServiceTestWithStores(t, env)
+	ctx, svc, _, _, project, _ := setupXServiceTestWithStores(t, env)
 	member := discordTestMember(t, env, "sender")
 	require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project.ID, member, "editor"))
 	require.NoError(t, env.LLMConfigs.Create(ctx, &models.LLMConfig{Name: "X", Provider: models.ProviderTest, Model: "test", IsDefault: true}))

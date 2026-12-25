@@ -59,7 +59,7 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	h.SetChannelMessageRouter(router)
 	s := service.NewXService(service.XCredentials{}, env.Settings, env.Projects, env.LLMConfigs, env.Tasks, env.Executions, env.Schedules, nil)
 	s.SetRuntime(nil, nil, nil, nil, nil, nil, nil, router)
-	s.SetRepositories(env.XAuth, nil, nil, nil)
+	s.SetRepositories(env.XAuth, nil, nil)
 	api := &xfixture.API{Streams: make(chan *io.PipeWriter, 2)}
 	var deny, failRevoke, failRemoval atomic.Bool
 	deny.Store(true)
@@ -267,13 +267,13 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	if failure == "failed poll" {
 		require.Eventually(t, func() bool {
 			status, _ := h.xProjectStatus(ctx, p.ID, service.XConnectionStatus{})
-			return status.Configured && !status.Connected && !status.Polling && strings.Count(status.LastError, "Mention poll failed") == 2
+			return status.Configured && !status.Connected && strings.Count(status.LastError, "Mention poll failed") == 2
 		}, 3*time.Second, 10*time.Millisecond)
 		return
 	}
 	require.Eventually(t, func() bool {
 		status, _ := h.xProjectStatus(ctx, p.ID, service.XConnectionStatus{})
-		return status.Connected && status.Running && status.Polling && !status.Streaming && (bearer != "" || status.LastError == "")
+		return status.Connected && status.Running && (bearer != "" || status.LastError == "")
 	}, 3*time.Second, 10*time.Millisecond)
 	require.NoError(t, json.Unmarshal(call("accounts"+query, "", nil, 200).Body.Bytes(), &accounts))
 	for _, v := range accounts {
@@ -386,8 +386,7 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		return err == nil && len(list) == 2 && list[0].Streaming && list[1].Streaming && newStreams.Load() == 1
 	}, 5*time.Second, 10*time.Millisecond)
 	status, _ := h.xProjectStatus(ctx, p.ID, service.XConnectionStatus{})
-	require.True(t, status.Connected && status.Streaming)
-	require.False(t, status.Polling)
+	require.True(t, status.Connected && status.Running)
 	final := rotate(accounts[1].Connection.ID, next, `"Secret":"replacement-secret"`, 200)
 	require.NotEqual(t, next, final)
 	for key, old := range before {

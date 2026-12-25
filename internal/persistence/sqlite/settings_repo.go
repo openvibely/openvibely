@@ -275,17 +275,6 @@ func (r *SettingsRepo) CompareAndSetMany(ctx context.Context, expected, values, 
 	return updated && err == nil, err
 }
 
-// MatchesInTx checks an expected settings snapshot using the caller's store
-// transaction. It lets durable channel handoffs assert configuration authority
-// in the same commit that creates work.
-func (r *SettingsRepo) MatchesInTx(ctx context.Context, tx persistence.Tx, expected map[string]string) (bool, error) {
-	exec, err := executorFromTx(tx)
-	if err != nil {
-		return false, err
-	}
-	return matchesSettingsWithExecutor(ctx, exec, expected)
-}
-
 func matchesSettingsWithExecutor(ctx context.Context, exec sqlExecutor, expected map[string]string) (bool, error) {
 	for key, value := range expected {
 		var current string

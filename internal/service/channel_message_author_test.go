@@ -153,7 +153,7 @@ func TestChannelIngressMessageAuthor(t *testing.T) {
 				case "x":
 					svc := NewXService(XCredentials{}, env.Settings, env.Projects, env.LLMConfigs, env.Tasks, env.Executions, env.Schedules, tasks)
 					defer svc.cancel()
-					svc.SetRepositories(env.XAuth, env.XUserProjects, env.XTaskContexts, env.ThreadInputs)
+					svc.SetRepositories(env.XAuth, env.XTaskContexts, env.ThreadInputs)
 					svc.SetCredentialAuthorization(worker)
 					svc.SetRuntime(nil, cb, nil, runner, nil, nil, nil, nil)
 					ctx, r, _, _ := setupXReceiver(t, env, svc, "default", member)

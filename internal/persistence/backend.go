@@ -77,6 +77,5 @@ type Stores struct {
 	Workers              WorkerStore
 	XAuth                XAuthStore
 	XTaskContexts        XTaskContextStore
-	XUserProjects        XUserProjectStore
 	PagePlugins          PagePluginStore
 }

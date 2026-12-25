@@ -32,7 +32,7 @@ func verifyXIntakeSender(t *testing.T, ctx context.Context, x *XAccounts, projec
 
 func TestXStreamBudgetPause(t *testing.T) {
 	env := teststores.New(t)
-	ctx, base, _, _, _, project, _ := setupXServiceTestWithStores(t, env)
+	ctx, base, _, _, project, _ := setupXServiceTestWithStores(t, env)
 	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
 	db := env.ChannelConnections.(persistence.XStore)
 	require.NoError(t, env.LLMConfigs.Create(ctx, &models.LLMConfig{Name: "X", Provider: models.ProviderTest, Model: "test", IsDefault: true}))
@@ -187,7 +187,7 @@ func TestXIntakeAccountAllowlist(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			env := teststores.New(t)
-			ctx, base, _, _, _, project, _ := setupXServiceTestWithStores(t, env)
+			ctx, base, _, _, project, _ := setupXServiceTestWithStores(t, env)
 			ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
 			db := env.ChannelConnections.(persistence.XStore)
 			manager := channel.NewManager(2, db)
@@ -401,7 +401,7 @@ func TestXStreamCapWarning(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := teststores.New(t)
-			ctx, base, _, _, _, project, _ := setupXServiceTestWithStores(t, env)
+			ctx, base, _, _, project, _ := setupXServiceTestWithStores(t, env)
 			ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
 			db := env.ChannelConnections.(persistence.XStore)
 			router := NewChannelMessageRouter(env.ChannelTargets, env.Settings)

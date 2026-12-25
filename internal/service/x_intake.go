@@ -423,7 +423,7 @@ func (r *xRuntime) acceptMention(ctx context.Context, lease string, t XTweet, pe
 func (x *XAccounts) adapter(c channel.Connection, e channel.Event) *XService {
 	b := x.base
 	s := NewXService(XCredentials{}, b.settingsRepo, b.projectRepo, b.llmConfigRepo, b.taskRepo, b.execRepo, b.scheduleRepo, b.taskSvc)
-	s.SetRepositories(b.authRepo, b.userProjectRepo, b.taskContextRepo, b.threadInputRepo)
+	s.SetRepositories(b.authRepo, b.taskContextRepo, b.threadInputRepo)
 	s.SetRuntime(b.agentRepo, b.chatBroadcaster, b.executionStreamHub, b.channelChatRunner, b.channelTaskRunner, b.queuedTurnPromoter, b.queuedTaskThreadPromoter, x.router)
 	s.workerSvc = b.workerSvc
 	s.managed = &e
