@@ -153,7 +153,7 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 		listening = true
 		if !joined && pollTimer == nil {
 			if time.Now().Before(recovery.expires) {
-				err = r.pollMentionsFrom(ctx, gen.Lease, recovery.cursor)
+				err = r.pollMentionsFrom(ctx, gen.Lease, &recovery.cursor)
 			} else {
 				err = r.pollMentions(ctx, gen.Lease)
 			}
@@ -203,7 +203,7 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 				recovery = xGapRecovery{}
 				continue
 			}
-			err = r.pollMentionsFrom(ctx, gen.Lease, recovery.cursor)
+			err = r.pollMentionsFrom(ctx, gen.Lease, &recovery.cursor)
 			if errors.Is(err, channel.ErrConflict) {
 				return err
 			}

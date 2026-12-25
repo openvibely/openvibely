@@ -2,9 +2,11 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/url"
-	"slices"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
@@ -34,14 +36,16 @@ func (r *xRuntime) setFallback(reason string, retry time.Time, healthy bool) {
 	r.fallbacks[r.c.ID] = xFallback{r, reason, retry, healthy}
 }
 
-// X returns newest first. Fetch the bounded window before advancing any
-// receipts so a failed page cannot skip older mentions on the next pass.
+var errXInvalidPage = errors.New("X rejected the mention pagination token")
+
+// Preserve the exact query across restarts, including the initial start_time
+// when there was no since_id. Stream handoffs can advance the live cursor.
+type xPollState struct {
+	Since, Start, Token, Newest string
+}
+
 func (r *xRuntime) pollMentions(ctx context.Context, lease string) error {
-	cursor, _, err := r.db.Checkpoint(ctx, r.c.ID)
-	if err != nil {
-		return err
-	}
-	return r.pollMentionsFrom(ctx, lease, cursor)
+	return r.pollMentionsFrom(ctx, lease, nil)
 }
 
 // A stream event can advance the live checkpoint while recovery backs off.
@@ -63,12 +67,35 @@ func (g *xGapRecovery) schedule(err error) {
 	g.retry = time.After(time.Until(next))
 }
 
-func (r *xRuntime) pollMentionsFrom(ctx context.Context, lease, cursor string) error {
+func (r *xRuntime) pollMentionsFrom(ctx context.Context, lease string, recoveryCursor *string) error {
+	cursor, saved, err := r.db.Checkpoint(ctx, r.c.ID)
+	if err != nil {
+		return err
+	}
+	if recoveryCursor != nil {
+		cursor = *recoveryCursor
+	}
+	state := xPollState{Since: cursor}
+	if data, ok := strings.CutPrefix(saved, "x-poll:"); ok {
+		if err := json.Unmarshal([]byte(data), &state); err != nil {
+			return err
+		}
+	}
 	q := url.Values{"max_results": {"100"}, "tweet.fields": {"author_id,conversation_id,referenced_tweets,created_at,note_tweet"}}
-	if xNumeric.MatchString(cursor) {
-		q.Set("since_id", cursor)
+	if xNumeric.MatchString(state.Since) {
+		q.Set("since_id", state.Since)
 	} else {
-		q.Set("start_time", time.Now().UTC().Add(-5*time.Minute).Format(time.RFC3339))
+		if state.Start == "" {
+			state.Start = time.Now().UTC().Add(-5 * time.Minute).Format(time.RFC3339)
+		}
+		q.Set("start_time", state.Start)
+	}
+	save := func() error {
+		data, err := json.Marshal(state)
+		if err != nil {
+			return err
+		}
+		return r.db.XSavePoll(ctx, r.c, lease, "", "x-poll:"+string(data))
 	}
 	type mention struct {
 		XTweet
@@ -85,13 +112,20 @@ func (r *xRuntime) pollMentionsFrom(ctx context.Context, lease, cursor string) e
 		}
 		return nil
 	}
-	for page := 0; ; page++ {
-		if page >= 8 {
-			return channel.ErrUnavailable
+	token := state.Token
+	seen := map[string]bool{token: true}
+	restarted := false
+	var pageErr error
+	for {
+		if token != "" {
+			q.Set("pagination_token", token)
+		} else {
+			q.Del("pagination_token")
 		}
 		g, t, err := r.token(ctx, r.c)
 		if err != nil {
-			return err
+			pageErr = err
+			break
 		}
 		var result struct {
 			Data []mention
@@ -101,24 +135,56 @@ func (r *xRuntime) pollMentionsFrom(ctx context.Context, lease, cursor string) e
 			Errors []any
 		}
 		if err = r.request(ctx, g, t, "GET", "/users/"+r.c.Account+"/mentions?"+q.Encode(), nil, &result, check); err != nil {
-			return err
-		}
-		if len(result.Errors) > 0 {
-			return channel.ErrUnavailable
-		}
-		batch = append(batch, result.Data...)
-		if result.Meta.Next == "" || len(result.Data) == 0 || time.Since(result.Data[len(result.Data)-1].Created) > 5*time.Minute {
+			if errors.Is(err, errXInvalidPage) {
+				token = ""
+				state.Token = ""
+				if !restarted {
+					restarted = true
+					clear(seen)
+					continue
+				}
+			}
+			pageErr = err
 			break
 		}
-		q.Set("pagination_token", result.Meta.Next)
+		if len(result.Errors) > 0 {
+			pageErr = channel.ErrUnavailable
+			break
+		}
+		batch = append(batch, result.Data...)
+		token = result.Meta.Next
+		if token == "" || (len(result.Data) > 0 && time.Since(result.Data[len(result.Data)-1].Created) > 5*time.Minute) {
+			break
+		}
+		if seen[token] {
+			token = ""
+			pageErr = errXInvalidPage
+			break
+		}
+		seen[token] = true
 	}
-	slices.Reverse(batch)
-	var last string
+	// Pin the original query before any partial handoff advances the live ID.
+	// Save the continuation only once every fetched post has been handled.
+	if pageErr != nil && len(batch) > 0 {
+		if err := save(); err != nil {
+			return err
+		}
+	}
+	// Restarting an expired continuation can return overlapping pages.
+	sort.Slice(batch, func(i, j int) bool { return xTweetIDLess(batch[i].ID, batch[j].ID) })
+	last := state.Newest
+	var previous string
 	for _, m := range batch {
 		if !xNumeric.MatchString(m.ID) || m.Created.IsZero() || time.Until(m.Created) > time.Minute {
 			continue
 		}
-		last = m.ID
+		if previous == m.ID {
+			continue
+		}
+		previous = m.ID
+		if xTweetIDLess(last, m.ID) {
+			last = m.ID
+		}
 		if time.Since(m.Created) > 5*time.Minute {
 			continue
 		}
@@ -126,10 +192,17 @@ func (r *xRuntime) pollMentionsFrom(ctx context.Context, lease, cursor string) e
 			return err
 		}
 	}
-	// Accepted mentions already moved the checkpoint in the handoff transaction.
-	// Include trailing rejections only after the entire batch was handled.
-	if last != "" {
-		return r.db.XAdvanceCheckpoint(ctx, r.c, lease, last)
+	if pageErr != nil {
+		if len(batch) > 0 || saved != "" || token != "" {
+			state.Token, state.Newest = token, last
+			if err := save(); err != nil {
+				return err
+			}
+		}
+		return pageErr
+	}
+	if last != "" || saved != "" {
+		return r.db.XSavePoll(ctx, r.c, lease, last, "")
 	}
 	return nil
 }
