@@ -636,3 +636,34 @@ func TestFailedMemoryIndexRefreshCanRetry(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte("restored"), 0600))
 	require.Equal(t, "restored", worker.cachedKnowledgeMemories(t.Context(), task))
 }
+
+func TestSkillViewCatalogTimeoutCanRetry(t *testing.T) {
+	root := t.TempDir()
+	writeLifecycleStandaloneSkill(t, root, "demo", "Demo instructions")
+	worker := &WorkerService{globalSkillRoot: root}
+	task := models.Task{ID: "test"}
+	ctx := t.Context()
+	initial := worker.buildTaskSkillRuntimeTools(ctx, task, worker.cachedKnowledgeCatalog(ctx, task))
+	attempts := 0
+	readers := refreshingSkillReaders(initial, func(callCtx context.Context) (*llmcontracts.RuntimeTools, error) {
+		attempts++
+		if attempts == 1 {
+			// Expire only the cache lookup, leaving the tool caller able to retry.
+			lookup, cancel := context.WithDeadline(callCtx, time.Now().Add(-time.Second))
+			defer cancel()
+			_, err := worker.loadCachedKnowledgeSkills(lookup, task)
+			return nil, err
+		}
+		return initial, nil
+	})
+	input := json.RawMessage(`{"handle":"demo"}`)
+	out, handled, failed, err := readers.Executor(ctx, "skill_view", input)
+	require.NoError(t, err)
+	require.True(t, handled && failed)
+	require.Contains(t, out, "timed out")
+	out, handled, failed, err = readers.Executor(ctx, "skill_view", input)
+	require.NoError(t, err)
+	require.True(t, handled)
+	require.False(t, failed, out)
+	require.Contains(t, out, "Demo instructions")
+}
