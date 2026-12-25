@@ -2,12 +2,14 @@ package persistence
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/openvibely/openvibely/internal/models"
 )
 
 var ErrSwarmMergerRunning = errors.New("swarm merger is running")
 var ErrSwarmNotReady = errors.New("swarm has outstanding work")
+var ErrSwarmRoleStopped = fmt.Errorf("%w: cancelled role requires a manual rerun", ErrSwarmNotReady)
 
 // SwarmRoleNeedsFreshRun keeps messages from replacing a review or merge
 // after workers revise the assignment. Same-generation failures remain repairable.

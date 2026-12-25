@@ -1449,7 +1449,8 @@ func (s *SwarmService) recomputeParentStatusLocked(ctx context.Context, parentTa
 		// Downstream queues cannot run past a failed or cancelled prerequisite.
 		// A repair queued on the prerequisite itself can still run.
 		if (anyFailed || anyCancelled) && (child.SwarmRole == models.SwarmRoleReviewer || isMergerRole(child.SwarmRole)) {
-			if !persistence.SwarmWorkersReady(children, parentCfg.Generation) ||
+			// Messages preserved by Stop wait for an explicit role rerun.
+			if child.Status == models.StatusCancelled || !persistence.SwarmWorkersReady(children, parentCfg.Generation) ||
 				(isMergerRole(child.SwarmRole) && !persistence.SwarmReviewReady(children, parentCfg)) {
 				continue
 			}

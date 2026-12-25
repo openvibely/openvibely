@@ -119,6 +119,9 @@ func checkSwarmFollowup(ctx context.Context, tx sqlExecutor, taskID string, star
 	if err != nil {
 		return err
 	}
+	if status == models.StatusCancelled {
+		return persistence.ErrSwarmRoleStopped
+	}
 	if role == models.SwarmRoleReviewer {
 		if err := checkReviewerMerger(ctx, tx, taskID); err != nil {
 			return err
