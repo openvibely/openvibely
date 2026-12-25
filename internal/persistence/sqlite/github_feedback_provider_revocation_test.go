@@ -45,7 +45,7 @@ func TestProviderSteeringPreservesRevokedReviewerEvidence(t *testing.T) {
 			require.NoError(t, err)
 			record := func() error {
 				if state == "legacy_callback" {
-					return inputs.MarkApplied(ctx, input.ID, execution.ID, execution.ID)
+					return inputs.MarkApplied(owner, input.ID, execution.ID, execution.ID)
 				}
 				return inputs.RecordProviderSteering(ctx, []string{input.ID}, "steer", "previous", "response", state)
 			}
@@ -64,7 +64,7 @@ func TestProviderSteeringPreservesRevokedReviewerEvidence(t *testing.T) {
 			require.NoError(t, executions.Create(owner, other))
 			require.ErrorIs(t, inputs.CheckSteeringDelivery(ctx, other.ID, []string{input.ID}), persistence.ErrProjectDenied)
 			require.ErrorIs(t, inputs.CheckSteeringDelivery(ctx, execution.ID, nil), persistence.ErrProjectDenied)
-			require.ErrorIs(t, inputs.MarkApplied(ctx, input.ID, other.ID, other.ID), persistence.ErrProjectDenied)
+			require.ErrorIs(t, inputs.MarkApplied(owner, input.ID, other.ID, other.ID), persistence.ErrProjectDenied)
 			require.NoError(t, NewRunIdentityRepo(db).CheckExecutionGoal(ctx, other.ID, foreign.ID))
 
 			saved, err = inputs.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), input.ID)

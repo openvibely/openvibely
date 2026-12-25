@@ -1613,7 +1613,7 @@ func TestAPIChatMessageStatus_Queued(t *testing.T) {
 
 func TestAPIChatMessageStatus_AppliedQueuedFollowsPromotedExecution(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "API Chat Applied Queued Status Project")
 	chatTask := createTask(t, h, project.ID, "Promoted Chat", func(tk *models.Task) {

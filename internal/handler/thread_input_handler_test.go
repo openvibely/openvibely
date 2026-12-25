@@ -68,7 +68,7 @@ func TestCancelThreadInput_SuccessReportsCancelled(t *testing.T) {
 
 func TestCancelThreadInput_AlreadyAppliedReturnsRemovedRow(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	p := tc.CreateProject().Build()
 	task := tc.CreateTask(p.ID).Build()
 
@@ -311,7 +311,7 @@ func TestEditingHoldsQueuedMessageAfterTurnFinishes(t *testing.T) {
 	for _, scope := range []models.ThreadInputScope{models.ThreadInputScopeTask, models.ThreadInputScopeChat} {
 		t.Run(string(scope), func(t *testing.T) {
 			tc := NewStoreTestContext(t)
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			p := tc.CreateProject().Build()
 			task := tc.CreateTask(p.ID).Build()
 			input := &models.ThreadInput{Scope: scope, ProjectID: p.ID, TaskID: task.ID, Content: "original"}

@@ -31,7 +31,7 @@ func TestDiscordSteeringConsumptionRetainsRevocationEvidence(t *testing.T) {
 			if boundary == "legacy" {
 				other := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecRunning}
 				require.NoError(t, executions.Create(owner, other))
-				require.ErrorIs(t, inputs.MarkApplied(ctx, input.ID, other.ID, "foreign-turn"), persistence.ErrProjectDenied)
+				require.ErrorIs(t, inputs.MarkApplied(owner, input.ID, other.ID, "foreign-turn"), persistence.ErrProjectDenied)
 				var foreignCount int
 				require.NoError(t, db.QueryRow(`SELECT count(*) FROM discord_consumed_provenance WHERE execution_id=?`, other.ID).Scan(&foreignCount))
 				require.Zero(t, foreignCount)
@@ -41,7 +41,7 @@ func TestDiscordSteeringConsumptionRetainsRevocationEvidence(t *testing.T) {
 				case "local":
 					return inputs.CommitLocalSteering(ctx, persistence.LocalSteeringCommit{ExecutionID: run.ID, InputIDs: []string{input.ID}, ResponsesHistory: []any{"instruction"}})
 				case "legacy":
-					return inputs.MarkApplied(ctx, input.ID, run.ID, "turn")
+					return inputs.MarkApplied(owner, input.ID, run.ID, "turn")
 				default:
 					return inputs.RecordProviderSteering(ctx, []string{input.ID}, "steering", "previous", "response", boundary)
 				}

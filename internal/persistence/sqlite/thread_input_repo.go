@@ -1015,28 +1015,32 @@ func (r *ThreadInputRepo) ConvertQueuedToSteering(ctx context.Context, id, runEx
 
 func (r *ThreadInputRepo) MarkApplied(ctx context.Context, id, runExecutionID, turnID string) error {
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		// Verify the consumer and the destination before recording any delivery
+		// evidence. An unbound queued input can also be consumed without a run.
+		var allowed, hasReviewer bool
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+			SELECT 1 FROM thread_inputs i WHERE i.id=? AND `+scopedChatTaskPredicate(ctx, "i.project_id", "i.chat_owner_user_id", true)+`
+			AND (COALESCE(i.run_execution_id,'')='' OR i.run_execution_id=?)
+			AND ((?='' AND i.input_mode='queued') OR EXISTS (
+				SELECT 1 FROM executions e JOIN tasks t ON t.id=e.task_id
+				WHERE e.id=? AND i.project_id=t.project_id
+				AND (COALESCE(i.task_id,'')='' OR i.task_id=e.task_id)
+				AND (i.project_id!='__all_projects__' OR
+					(i.chat_owner_user_id=t.chat_owner_user_id AND i.chat_org_id=t.chat_org_id))
+			))
+		), EXISTS(SELECT 1 FROM github_reviewer_input_provenance WHERE input_id=?)`,
+			id, runExecutionID, runExecutionID, runExecutionID, id).Scan(&allowed, &hasReviewer)
+		if err != nil {
+			return err
+		}
+		if !allowed || (hasReviewer && runExecutionID == "") {
+			return persistence.ErrProjectDenied
+		}
 		if err := copyDiscordConsumedInput(ctx, tx, id, runExecutionID); err != nil {
 			return err
 		}
-		// This callback records consumption that may already have happened. Keep
-		// reviewer evidence even if trust was revoked during provider delivery,
-		// but never attach it to an unrelated execution supplied by the caller.
-		var hasReviewer bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM github_reviewer_input_provenance WHERE input_id=?)`, id).Scan(&hasReviewer); err != nil {
-			return err
-		}
+		// Preserve evidence even if reviewer trust changed during provider delivery.
 		if hasReviewer {
-			var sameScope bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
- SELECT 1 FROM thread_inputs i JOIN executions e ON e.id=? JOIN tasks t ON t.id=e.task_id
- WHERE i.id=? AND i.project_id=t.project_id
- AND (COALESCE(i.task_id,'')='' OR i.task_id=e.task_id)
- AND (COALESCE(i.run_execution_id,'')='' OR i.run_execution_id=e.id))`, runExecutionID, id).Scan(&sameScope); err != nil {
-				return err
-			}
-			if !sameScope {
-				return persistence.ErrProjectDenied
-			}
 			if err := copyReviewerInput(ctx, tx, id, runExecutionID); err != nil {
 				return err
 			}

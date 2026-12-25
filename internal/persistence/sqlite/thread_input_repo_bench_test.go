@@ -72,7 +72,7 @@ func BenchmarkThreadInputRepo_QueuedChatInputWriteIndexOverhead(b *testing.B) {
 		seedThreadInputWriteProject(b, db)
 		seedThreadInputPendingWrites(b, db, "apply-bench", b.N)
 		repo := NewThreadInputRepo(db)
-		ctx := context.Background()
+		ctx := persistence.WithMaintenanceOrg(b.Context(), models.DefaultOrgID)
 
 		b.ReportAllocs()
 		b.ResetTimer()

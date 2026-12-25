@@ -2619,3 +2619,72 @@ func TestThreadInputReadScope(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, requeued, 1)
 }
+
+func TestMarkAppliedRequiresInputAccessAndMatchingExecution(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	repo := NewThreadInputRepo(db)
+	task := createThreadInputTask(t, ctx, db, "default")
+	other := createRuntimeScheduledTask(t, ctx, NewTaskRepo(db, nil), "default", "Other")
+	run := &models.Execution{TaskID: task.ID, Status: models.ExecRunning}
+	unrelated := &models.Execution{TaskID: other.ID, Status: models.ExecRunning}
+	require.NoError(t, NewExecutionRepo(db).Create(ctx, run))
+	require.NoError(t, NewExecutionRepo(db).Create(ctx, unrelated))
+	input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, Content: "follow-up"}
+	require.NoError(t, repo.CreateQueued(ctx, input))
+	_, err := db.Exec(`INSERT INTO organizations VALUES('second','Second');
+ INSERT INTO org_memberships VALUES('second','local-owner','owner');
+ INSERT INTO users(id,username) VALUES('member','member');
+ INSERT INTO org_memberships VALUES('default','member','member');
+ INSERT INTO project_members VALUES('default','member','viewer')`)
+	require.NoError(t, err)
+	member := models.WithPrincipal(t.Context(), models.Principal{UserID: "member", OrgID: models.DefaultOrgID})
+	for _, denied := range []context.Context{t.Context(), persistence.WithMaintenanceOrg(t.Context(), "second"), models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "second"}), member} {
+		require.ErrorIs(t, repo.MarkApplied(denied, input.ID, run.ID, run.ID), persistence.ErrProjectDenied)
+		require.ErrorIs(t, repo.MarkApplied(denied, input.ID, "", ""), persistence.ErrProjectDenied)
+	}
+	_, err = db.Exec(`DELETE FROM project_members WHERE user_id='member'`)
+	require.NoError(t, err)
+	require.ErrorIs(t, repo.MarkApplied(member, input.ID, run.ID, run.ID), persistence.ErrProjectDenied)
+	require.ErrorIs(t, repo.MarkApplied(ctx, input.ID, unrelated.ID, unrelated.ID), persistence.ErrProjectDenied)
+	pending, err := repo.FindOldestQueuedForTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.NotNil(t, pending)
+	require.Equal(t, input.ID, pending.ID)
+	_, err = db.Exec(`INSERT INTO project_members VALUES('default','member','editor')`)
+	require.NoError(t, err)
+	require.NoError(t, repo.MarkApplied(member, input.ID, run.ID, run.ID))
+	saved, err := repo.GetByID(ctx, input.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.ThreadInputApplied, saved.InputStatus)
+	require.Equal(t, run.ID, saved.RunExecutionID)
+}
+
+func TestMarkAppliedPersonalChatMatchesOwnerAndOrganization(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	_, err := db.Exec(`INSERT INTO organizations VALUES('second','Second');
+ INSERT INTO org_memberships VALUES('second','local-owner','owner');
+ INSERT INTO users(id,username) VALUES('other','other');
+ INSERT INTO org_memberships VALUES('default','other','member')`)
+	require.NoError(t, err)
+	owner := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	repo := NewThreadInputRepo(db)
+	input := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: models.AllProjectsID, Content: "private"}
+	require.NoError(t, repo.CreateQueued(owner, input))
+	createRun := func(ctx context.Context, title string) string {
+		t.Helper()
+		task := &models.Task{ProjectID: models.AllProjectsID, Title: title, Category: models.CategoryChat, Status: models.StatusRunning}
+		require.NoError(t, NewTaskRepo(db, nil).Create(ctx, task))
+		run := &models.Execution{TaskID: task.ID, Status: models.ExecRunning}
+		require.NoError(t, NewExecutionRepo(db).Create(ctx, run))
+		return run.ID
+	}
+	for _, p := range []models.Principal{{UserID: "other", OrgID: models.DefaultOrgID}, {UserID: models.BootstrapUserID, OrgID: "second"}} {
+		foreign := models.WithPrincipal(t.Context(), p)
+		run := createRun(foreign, p.UserID)
+		require.ErrorIs(t, repo.MarkApplied(foreign, input.ID, run, run), persistence.ErrProjectDenied)
+		require.ErrorIs(t, repo.MarkApplied(owner, input.ID, run, run), persistence.ErrProjectDenied)
+	}
+	run := createRun(owner, "mine")
+	require.NoError(t, repo.MarkApplied(owner, input.ID, run, run))
+}
