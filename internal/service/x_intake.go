@@ -215,6 +215,8 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 		case err := <-r.ended:
 			if err == errXBearerChanged {
 				if joined {
+					catchUp = true
+					recovery.retry = nil
 					_ = r.db.XGap(ctx, r.c)
 				}
 				joined = false

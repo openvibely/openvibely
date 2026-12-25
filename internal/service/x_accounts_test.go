@@ -162,6 +162,9 @@ func TestXAccountsDurableRouting(t *testing.T) {
 				}
 				return 200, fmt.Sprintf(`{"data":[{"id":"105","author_id":"88","text":"unauthorized","created_at":%q},{"id":"104","author_id":"77","conversation_id":"99","text":"fallback","note_tweet":{"text":%q},"created_at":%q}],"meta":{"next_token":"next"}}`, now, longPoll, now)
 			}
+			if req.URL.Query().Get("since_id") == "106" {
+				return 200, fmt.Sprintf(`{"data":[{"id":"107","author_id":"77","conversation_id":"99","text":"during rotation","created_at":%q}]}`, time.Now().UTC().Format(time.RFC3339))
+			}
 			if gapMention.Load() {
 				switch recoveryCalls.Add(1) {
 				case 1:
@@ -500,6 +503,22 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 3, recoveryCalls.Load())
 	require.Len(t, queued, 6, "stream replay must not repeat the recovered mention")
+	// Rotate the shared app via the posting-only account. Only the listener should catch up.
+	bearer := "replacement-bearer"
+	api.SetStreamBearer(bearer)
+	_, err = x.Manage(ctx, p.ID, XManage{Operation: "rotate_app", Connection: first, Revision: 2, AppRevision: xDigest(string(g.App)), AppBearer: &bearer})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { cursor, _, _ := db.Checkpoint(ctx, second); return cursor == "107" }, 3*time.Second, 10*time.Millisecond)
+	require.Len(t, api.Streams, 1)
+	w = <-api.Streams
+	event("22", second, "107")
+	event("22", second, "108")
+	require.Eventually(t, func() bool { cursor, _, _ := db.Checkpoint(ctx, second); return cursor == "108" }, 3*time.Second, 10*time.Millisecond)
+	queued, err = env.ThreadInputs.ListPendingForChat(ctx, p.ID)
+	require.NoError(t, err)
+	require.Len(t, queued, 8)
+	require.Equal(t, "during rotation", queued[6].Content)
+	require.Equal(t, second, queued[6].ConnectionID)
 	_, err = x.Manage(ctx, p.ID, XManage{Operation: "default", Connection: first, Revision: 2, Default: true})
 	require.NoError(t, err)
 	disconnected, err := x.Manage(ctx, p.ID, XManage{Operation: "disconnect", Connection: first, Revision: 2})
