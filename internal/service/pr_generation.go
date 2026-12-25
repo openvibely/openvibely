@@ -129,7 +129,7 @@ func prWriterConfig(agent models.LLMConfig) models.LLMConfig {
 
 var prTitlePunctuation = regexp.MustCompile(`[.,;:!?…。，；：！？]$`)
 
-func parsePRContent(output, heading, taskTitle string) (prContent, bool) {
+func parsePRContent(output, heading string) (prContent, bool) {
 	var content prContent
 	output = strings.TrimSpace(output)
 	if first, rest, ok := strings.Cut(output, "\n"); ok && (first == "```json" || first == "```") && strings.HasSuffix(rest, "\n```") {
@@ -140,7 +140,7 @@ func parsePRContent(output, heading, taskTitle string) (prContent, bool) {
 	}
 	content.Title = strings.TrimSpace(content.Title)
 	content.Body = strings.TrimSpace(strings.ReplaceAll(content.Body, "\r\n", "\n"))
-	if content.Title == "" || strings.EqualFold(content.Title, taskTitle) || strings.ContainsAny(content.Title, "\r\n") ||
+	if content.Title == "" || strings.ContainsAny(content.Title, "\r\n") ||
 		utf8.RuneCountInString(content.Title) >= 120 || prTitlePunctuation.MatchString(content.Title) || prClosingDirective.MatchString(content.Title) {
 		return prContent{}, false
 	}
@@ -198,7 +198,7 @@ func (s *LLMService) generateAutomaticPR(ctx context.Context, t *models.Task, e 
 	if err != nil || ctx.Err() != nil {
 		return
 	}
-	if content, ok := parsePRContent(output, d.heading, t.Title); ok {
+	if content, ok := parsePRContent(output, d.heading); ok {
 		d.prContent = content
 	}
 }
