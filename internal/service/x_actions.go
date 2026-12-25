@@ -104,7 +104,7 @@ func ExecuteXTool(ctx context.Context, r *ChannelMessageRouter, project, name st
 			_, report := result.ThreadReport()
 			return "", errors.New(report)
 		}
-		return "", errors.New("X operation blocked or unconfirmed. Do not retry a write without reconciliation")
+		return "", errors.New("X operation blocked or unconfirmed. Check X before repeating a write")
 	}
 	if len(result.Data) > 0 {
 		return string(result.Data), nil
@@ -289,6 +289,7 @@ func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 		}
 		w.Fingerprint = xDigest(o.Account + "/" + op + "/" + a.Target + "/" + a.Thread + "/" + content)
 		if path == "/tweets" {
+			w.PublicPost = true
 			w.Fingerprint = xDigest("post/" + strings.ToLower(strings.Join(strings.Fields(text), " ")))
 		}
 		// Reserve before spending on the write or uploading its media. A

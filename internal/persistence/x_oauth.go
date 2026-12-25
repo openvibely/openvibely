@@ -15,9 +15,10 @@ type XGrant struct {
 	Problem, Subscription                                  string
 }
 
-// XWrite identifies one attempt and guards against repeating an unresolved write.
+// XWrite identifies one outbound attempt.
 type XWrite struct {
 	ID, Fingerprint, Project, Operation string
+	PublicPost                          bool
 	Thread                              []channel.PostOutcome // Current progress for a reviewed multi-post write.
 }
 
