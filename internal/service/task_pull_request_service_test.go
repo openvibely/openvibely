@@ -1443,6 +1443,35 @@ func TestTaskPullRequestServiceOpenForTaskReusedRecordAppliesDefaultIssueBody(t 
 	}
 }
 
+func TestTaskPullRequestServicePreservesRemotePullRequestBodyWhenGeneratingDraft(t *testing.T) {
+	ctx := t.Context()
+	stores := teststores.New(t).Stores
+	project := &models.Project{Name: "Remote PR", RepoPath: t.TempDir(), RepoURL: "https://github.com/openvibely/openvibely"}
+	if err := stores.Projects.Create(ctx, project); err != nil {
+		t.Fatal(err)
+	}
+	task := &models.Task{ProjectID: project.ID, Title: "Create PR", Category: models.CategoryActive, Status: models.StatusCompleted, WorktreeBranch: "task/remote"}
+	if err := stores.Tasks.Create(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewTaskPullRequestService(&fakeTaskPullRequestGitHubProvider{
+		findPRFn: func(context.Context, *GitHubRepoRef, string) (*GitHubPullRequest, error) {
+			return &GitHubPullRequest{Number: 24, URL: "https://github.com/openvibely/openvibely/pull/24", Body: "Remote review notes", State: "open", HeadRef: task.WorktreeBranch, HeadRepoFullName: "openvibely/openvibely", HeadSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, nil
+		},
+		updatePRBodyFn: func(context.Context, *GitHubRepoRef, int, string) error {
+			t.Fatal("generated draft must not overwrite a PR discovered on GitHub")
+			return nil
+		},
+	}, stores.TaskPullRequests)
+	result, err := svc.OpenForTask(ctx, project, task, OpenTaskPullRequestOptions{Body: "Generated draft", BodyForCreationOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.ReusedRemote || result.PullRequest.Body != "Remote review notes" {
+		t.Fatalf("expected remote PR with original description, got %#v", result)
+	}
+}
+
 func TestTaskPullRequestServiceOpenForTaskReusedRemoteAppliesDefaultIssueBody(t *testing.T) {
 	ctx := context.Background()
 	storeEnv := teststores.New(t)
