@@ -265,6 +265,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 							hx-swap="outerHTML"
 							hx-encoding="multipart/form-data"
 						>
+							<input type="hidden" name="settings_hash" value={ persistence.TaskSettingsFingerprint(task, goal) }/>
 							<div class="form-control mb-4">
 								<label class="label">
 									<span class="label-text">Title</span>
@@ -500,7 +501,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 									if (elt && elt.id && elt.id.indexOf('edit-task-form-') === 0) {
 										var taskId = elt.id.slice('edit-task-form-'.length);
 										var xhr = event.detail.xhr;
-										if (xhr.status === 409) {
+										if (xhr.status === 409 && !xhr.getResponseHeader('X-Task-Edit-Conflict')) {
 											event.preventDefault();
 											var titleInput = document.getElementById('edit-task-title-' + taskId);
 											var titleError = document.getElementById('edit-title-error-' + taskId);

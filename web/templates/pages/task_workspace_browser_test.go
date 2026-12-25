@@ -34,7 +34,7 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 	publishInspector := func(priority int, tag models.TaskTag) {
 		events <- fmt.Sprintf(`{"type":"task_state","scope":"details-project","sequence":%d,"snapshot":true,"tasks":{"details-task":{"project_id":"details-project","priority":%d,"tag":%q,"tag_value":%q,"tag_class":%q,"title":"Task","category":"completed","status":"completed","status_label":"Completed"}}}`, sequence.Add(1), priority, components.TagLabel(tag), tag, components.TagBadgeClass(tag))
 	}
-	var liveSavedTask, rejectMention atomic.Bool
+	var liveSavedTask, rejectMention, rejectStale atomic.Bool
 	server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/tasks/sidebar" {
 			w.WriteHeader(http.StatusNoContent)
@@ -117,13 +117,20 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 				task.MergeTargetBranch = r.FormValue("value")
 				component = TaskAutoMergePanel(task)
 			} else if r.FormValue("field") == "prompt" {
-				task.Prompt = strings.TrimSpace(r.FormValue("value"))
+				if rejectStale.Swap(false) {
+					if r.FormValue("original_prompt") != "Updated prompt" {
+						t.Error("missing original prompt")
+					}
+					http.Error(w, "This task changed", http.StatusConflict)
+					return
+				}
 				if rejectMention.Swap(false) {
 					w.Header().Set("Content-Type", "application/json")
 					w.WriteHeader(http.StatusBadRequest)
 					fmt.Fprint(w, `{"message":"@alice is no longer available in this project. Remove the mention or select another person."}`)
 					return
 				}
+				task.Prompt = strings.TrimSpace(r.FormValue("value"))
 				component = TaskPromptPanel(task)
 			} else {
 				http.Error(w, "invalid field", 400)
@@ -515,6 +522,10 @@ window.fetch = (url, ...args) => {
 		b.click(`#task-detail-text-editor [type="submit"]`)
 		b.waitFor("unavailable person warning", `document.querySelector('#task-detail-text-editor[open] [data-editor-error]')?.textContent`, "@alice is no longer available in this project. Remove the mention or select another person.")
 		b.waitFor("rejected edit keeps both badges", `document.querySelector('#task-detail-text-editor[open] ov-editor')?.value`, savedPrompt)
+		rejectStale.Store(true)
+		b.click(`#task-detail-text-editor [type="submit"]`)
+		b.waitFor("stale prompt warning", `document.querySelector('#task-detail-text-editor[open] [data-editor-error]')?.textContent.trim()`, "This task changed")
+		b.waitFor("conflict keeps both badges", `document.querySelector('#task-detail-text-editor[open] ov-editor')?.value`, savedPrompt)
 		b.click(`#task-detail-text-editor [type="submit"]`)
 		b.waitFor("full prompt supports and retains people", `String(!!document.querySelector('#task-detail-edit [data-mention-people="true"] [data-user-mention="person1"]'))`, "true")
 		b.waitFor("prompt keeps task ID", `document.querySelector('[data-detail-editor="prompt"]').dataset.value`, savedPrompt)

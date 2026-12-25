@@ -2,12 +2,14 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/web/templates/pages"
 )
@@ -19,10 +21,17 @@ func (h *Handler) UpdateTaskDetailProperty(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "project context required")
 	}
 	field := c.FormValue("field")
-	task, err := actTaskProperty(h, c.Request().Context(), taskPropertyArgs{
+	args := taskPropertyArgs{
 		TaskRef: TaskRef{TaskID: c.Param("taskId"), ProjectID: projectID},
 		Field:   field, Value: strings.TrimSpace(c.FormValue("value")),
-	})
+	}
+	update := actTaskProperty
+	if field == "prompt" && c.Request().Form.Has("original_prompt") {
+		base := c.FormValue("original_prompt")
+		args.OriginalPrompt = &base
+		update = actTaskPropertyChecked
+	}
+	task, err := update(h, c.Request().Context(), args)
 	if err != nil {
 		return err
 	}
@@ -41,20 +50,26 @@ func (h *Handler) UpdateTaskDetailProperty(c echo.Context) error {
 
 type taskPropertyArgs struct {
 	TaskRef
-	Field string
-	Value string
+	Field          string
+	Value          string
+	OriginalPrompt *string `remote:"raw"`
 }
 
 func (a taskPropertyArgs) ref() TaskRef { return a.TaskRef }
 
-var actTaskProperty = defineAction("task.property", func(h *Handler, ctx context.Context, a taskPropertyArgs) (string, authz.Permission, error) {
+var actTaskProperty = defineAction("task.property", taskPropertyOwner, updateTaskProperty)
+var actTaskPropertyChecked = defineAction("task.property.checked", taskPropertyOwner, updateTaskProperty)
+
+func taskPropertyOwner(h *Handler, ctx context.Context, a taskPropertyArgs) (string, authz.Permission, error) {
 	id, permission, err := a.TaskRef.owner(h, ctx)
 	switch a.Field {
 	case "git_auto_action", "git_auto_trigger", "merge_target_branch", "auto_merge", "auto_merge_on_goal_achieved":
 		permission = authz.Manage
 	}
 	return id, permission, err
-}, func(h *Handler, ctx context.Context, a taskPropertyArgs) (*models.Task, error) {
+}
+
+func updateTaskProperty(h *Handler, ctx context.Context, a taskPropertyArgs) (*models.Task, error) {
 	task, err := h.loadTask(ctx, a.TaskID)
 	if err != nil {
 		return nil, err
@@ -160,7 +175,13 @@ var actTaskProperty = defineAction("task.property", func(h *Handler, ctx context
 	default:
 		return nil, statusErr(http.StatusBadRequest, "unsupported task property")
 	}
+	if a.Field == "prompt" && a.OriginalPrompt != nil {
+		ctx = persistence.WithTaskEditBase(ctx, task.ID, *a.OriginalPrompt)
+	}
 	if err := h.taskRepo.UpdateDetailProperty(ctx, task.ID, a.Field, value); err != nil {
+		if errors.Is(err, persistence.ErrTaskEditConflict) {
+			return nil, statusErr(http.StatusConflict, err.Error())
+		}
 		return nil, err
 	}
 	switch a.Field {
@@ -170,7 +191,7 @@ var actTaskProperty = defineAction("task.property", func(h *Handler, ctx context
 		task.Prompt = value
 	}
 	return task, nil
-})
+}
 
 var actGitBranches = defineAction("task.git-branches", func(h *Handler, ctx context.Context, id string) (string, authz.Permission, error) {
 	return id, authz.View, nil
