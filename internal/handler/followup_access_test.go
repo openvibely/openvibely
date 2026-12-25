@@ -442,3 +442,47 @@ func TestRevokedDuringStreamingClosesExecution(t *testing.T) {
 		})
 	}
 }
+
+func TestQueuedChatAdvancesPastRevokedSender(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	h := tc.handler
+	ctx := t.Context()
+	owner := targetOwnerContext(t)
+	h.SetAuthMode(auth.AuthModeLocal)
+	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
+	org := service.NewOrganizationService(tc.stores.Organizations, "secret")
+	h.SetOrganizationService(org)
+	h.SetRunIdentityStore(tc.stores.RunIdentities)
+	h.executionStreamHub = events.NewExecutionStreamHub()
+	caller := testutil.NewMockLLMCaller()
+	caller.Response, caller.TextOnly = "done", "done"
+	h.llmSvc.SetLLMCaller(caller)
+	model := createAgent(t, tc.llmConfigRepo)
+	invite, err := org.Invite(ctx, models.BootstrapUserID, "member")
+	require.NoError(t, err)
+	sender, err := org.Accept(ctx, invite, "first-sender", "long-password-value", "")
+	require.NoError(t, err)
+	require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", sender.UserID, "editor"))
+	enqueue := func(actor context.Context, content string) string {
+		t.Helper()
+		input := models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: "default", AgentConfigID: model.ID, Content: content, Source: models.TaskOriginWeb}
+		require.NoError(t, tc.stores.ThreadInputs.CreateQueued(actor, &input))
+		return input.ID
+	}
+	first := enqueue(models.WithPrincipal(ctx, sender.Principal), "revoked message")
+	next := enqueue(owner, "authorized message")
+	require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", sender.UserID, "viewer"))
+	h.PromoteQueuedChatInput("default")
+	cancelled, err := tc.stores.ThreadInputs.GetByID(owner, first)
+	require.NoError(t, err)
+	require.Equal(t, models.ThreadInputCancelled, cancelled.InputStatus)
+	require.Eventually(t, func() bool {
+		input, err := tc.stores.ThreadInputs.GetByID(owner, next)
+		if err != nil || input == nil || input.InputStatus != models.ThreadInputApplied {
+			return false
+		}
+		run, err := h.execRepo.GetByID(owner, input.RunExecutionID)
+		return err == nil && run != nil && run.Status == models.ExecCompleted && run.AuthorUserID == models.BootstrapUserID && run.PromptSent == "authorized message"
+	}, 3*time.Second, 10*time.Millisecond)
+	require.Equal(t, 1, caller.CallCount())
+}

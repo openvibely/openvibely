@@ -1933,8 +1933,12 @@ func (h *Handler) startQueuedChatInput(ctx context.Context, input models.ThreadI
 			err = h.projectAccessSvc.ChatResourceAllowed(restored, "input", input.ID)
 		}
 		if err != nil {
-			if deniedRun(err) {
-				h.cancelUnstartableQueuedInput(persistence.WithServerMaintenance(ctx), input)
+			if deniedRun(err) && h.cancelUnstartableQueuedInput(persistence.WithServerMaintenance(ctx), input) {
+				// Shared chats can have a different sender next. Let the dispatcher
+				// restore that sender and recheck whether the chat is still idle.
+				if input.ProjectID != models.AllProjectsID {
+					h.goStartNextQueuedTurnAfter(streamingResponseParams{ProjectID: input.ProjectID}, "")
+				}
 			}
 			return err
 		}
