@@ -90,6 +90,11 @@ func (r *ScheduleRepo) CalendarState(ctx context.Context, projectID string) (mod
 // returns an inverse containing only rows actually changed by this action.
 func (r *ScheduleRepo) ApplyCalendarAction(ctx context.Context, projectID string, action models.ScheduleCalendarAction, now time.Time) (models.ScheduleCalendarAction, error) {
 	var inverse models.ScheduleCalendarAction
+	if _, identified := models.PrincipalFromContext(ctx); !identified && !persistence.ServerMaintenance(ctx) {
+		if org, scoped := persistence.MaintenanceOrg(ctx); !scoped || org == "" {
+			return inverse, persistence.ErrProjectDenied
+		}
+	}
 	err := withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
 		var err error
 		if models.IsAggregateProject(projectID) {
@@ -136,6 +141,8 @@ func applyCalendarAction(ctx context.Context, exec sqlExecutor, projectID string
 			if err := projectAudit(ctx, exec, projectID, actor.UserID, "schedule.calendar."+action.Action, projectID, string(details)); err != nil {
 				return err
 			}
+		} else if err := requireProjectMutation(ctx, exec, projectID, false); err != nil {
+			return err
 		}
 
 		var exists bool

@@ -193,7 +193,7 @@ func TestAutomationCalendarAdmissionRechecksBlackout(t *testing.T) {
 			if action == "skip" {
 				request.Skips = []models.ScheduleSkip{{ScheduleID: schedule.ID, StartAt: schedule.NextRun.Unix(), EndAt: now.Add(time.Hour).Unix()}}
 			}
-			_, err = schedules.ApplyCalendarAction(ctx, fixture.ProjectID, request, now)
+			_, err = schedules.ApplyCalendarAction(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), fixture.ProjectID, request, now)
 			require.NoError(t, err)
 			invocation, dispatch, err := NewAutomationRepo(db).ClaimScheduledOccurrence(ctx, schedule, now, schedule.ComputeNextRun(now))
 			require.ErrorIs(t, err, persistence.ErrAutomationScheduleChanged)
@@ -1239,4 +1239,55 @@ func TestScheduleTimezoneGroupedSkipAcrossDST(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, i < 2, skipped, at.String())
 	}
+}
+
+func TestScheduleCalendarMutationOwnership(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := NewScheduleRepo(db)
+	_, err := db.Exec(`INSERT INTO organizations VALUES ('second','Second');
+ INSERT INTO projects(id,name) VALUES ('p2','Other');
+ UPDATE project_organizations SET org_id='second' WHERE project_id='p2';
+ INSERT INTO users(id,username) VALUES('editor','editor');
+ INSERT INTO org_memberships VALUES('default','editor','member');
+ INSERT INTO project_members VALUES('default','editor','editor')`)
+	require.NoError(t, err)
+	ctx := t.Context()
+	local := persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID)
+	other := persistence.WithMaintenanceOrg(ctx, "second")
+	editor := models.WithPrincipal(ctx, models.Principal{UserID: "editor", OrgID: models.DefaultOrgID})
+	now := time.Now().UTC().Truncate(time.Second)
+	task := createTestTask(t, NewTaskRepo(db, nil))
+	schedule := &models.Schedule{TaskID: task.ID, RunAt: now.Add(time.Hour), RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true}
+	require.NoError(t, repo.Create(local, schedule))
+	pause := models.ScheduleCalendarAction{Action: "pause", ScheduleIDs: []string{schedule.ID}}
+	skip := models.ScheduleCalendarAction{Action: "skip", Skips: []models.ScheduleSkip{{StartAt: now.Unix(), EndAt: now.Add(2 * time.Hour).Unix()}}}
+	undo, err := repo.ApplyCalendarAction(editor, "default", pause, now)
+	require.NoError(t, err)
+	_, err = db.Exec(`UPDATE project_members SET role='viewer' WHERE user_id='editor'`)
+	require.NoError(t, err)
+	for _, caller := range []context.Context{ctx, other, editor} {
+		for _, a := range []models.ScheduleCalendarAction{undo, skip, {Action: "pause_all"}} {
+			_, err = repo.ApplyCalendarAction(caller, "default", a, now)
+			require.ErrorIs(t, err, persistence.ErrProjectDenied)
+		}
+	}
+	_, err = repo.ApplyCalendarAction(ctx, models.AllProjectsID, skip, now)
+	require.ErrorIs(t, err, persistence.ErrProjectDenied)
+	_, err = repo.ApplyCalendarAction(other, models.AllProjectsID, skip, now)
+	require.NoError(t, err)
+	state, err := repo.CalendarState(other, "p2")
+	require.NoError(t, err)
+	require.Len(t, state.Skips, 1)
+	state, err = repo.CalendarState(local, "default")
+	require.NoError(t, err)
+	require.Empty(t, state.Skips)
+	require.False(t, state.Paused)
+	saved, err := repo.GetByID(local, schedule.ID)
+	require.NoError(t, err)
+	require.False(t, saved.Enabled)
+	_, err = repo.ApplyCalendarAction(local, "default", undo, now)
+	require.NoError(t, err)
+	saved, err = repo.GetByID(local, schedule.ID)
+	require.NoError(t, err)
+	require.True(t, saved.Enabled)
 }
