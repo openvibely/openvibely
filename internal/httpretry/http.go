@@ -169,6 +169,10 @@ func IsRetryableNetworkError(err error) bool {
 		return true
 	}
 	msg := strings.ToLower(err.Error())
+	// A plain provider refusal can mention a timeout or connection reset.
+	if isNonRetryableRateLimitMessage(msg) {
+		return false
+	}
 	for _, hint := range []string{"timeout", "timed out", "connection refused", "connection reset", "network is unreachable", "no such host", "broken pipe", "unexpected eof", "tls handshake"} {
 		if strings.Contains(msg, hint) {
 			return true
@@ -196,9 +200,6 @@ func IsRetryableError(err error) bool {
 	if isNonRetryableRateLimitMessage(msg) {
 		return false
 	}
-	if messageHasStatusCode(msg, http.StatusTooManyRequests) {
-		return false
-	}
 	for _, hint := range []string{"overloaded", "temporar", "unavailable", "server error", "internal_error", "received from peer", "retry your request", "try again"} {
 		if strings.Contains(msg, hint) {
 			return true
@@ -219,7 +220,7 @@ func isNonRetryableRateLimitMessage(msg string) bool {
 			return true
 		}
 	}
-	return false
+	return messageHasStatusCode(msg, http.StatusTooManyRequests)
 }
 
 func messageHasStatusCode(msg string, statusCode int) bool {
