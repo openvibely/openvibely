@@ -255,6 +255,17 @@ func TestXTogglePreservesOnlyCurrentInboundVerification(t *testing.T) {
 	require.NoError(t, verify("77"))
 	require.Error(t, verify("78"))
 	require.Error(t, verify("79"))
-	require.NoError(t, s.XSwitch(ctx, project, c.ID, o.Revision+2, "disconnect"))
+	// A same-account OAuth reconnect must keep the current binding without
+	// reviving a sender whose authorization changed during consent.
+	g, err := s.XLoad(ctx, c.ID)
+	require.NoError(t, err)
+	g.Token = []byte("replacement")
+	require.NoError(t, s.XCommit(ctx, project, g, false, false))
+	require.NoError(t, verify("77"))
+	require.Error(t, verify("78"))
+	require.Error(t, verify("79"))
+	_, err = verifiedMember(ctx, db, project, c.ID, "inbound.account", channel.Member{ID: c.Account})
+	require.NoError(t, err)
+	require.NoError(t, s.XSwitch(ctx, project, c.ID, g.C.Revision+1, "disconnect"))
 	require.Error(t, verify("77"))
 }

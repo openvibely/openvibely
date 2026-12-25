@@ -119,10 +119,27 @@ func (s *ChannelStore) XCommit(ctx context.Context, project string, g persistenc
 			if _, err = q.ExecContext(ctx, `UPDATE channel_runtime SET lease='',expires=0 WHERE connection_id=?`, id); err != nil {
 				return err
 			}
+			if err = preserveXInboundVerification(ctx, q, id, c.Revision); err != nil {
+				return err
+			}
 		}
 		return channelChange(q.ExecContext(ctx, `INSERT INTO x_grants(connection,client,sealed,cap,estimate) VALUES(?,?,?,?,?) ON CONFLICT(connection) DO UPDATE SET sealed=excluded.sealed,version=version+1,cap=excluded.cap,estimate=excluded.estimate,problem=''`, c.ID, c.Scope, g.Token, g.Cap, g.Estimate))
 	})
 }
+
+// Pausing or reauthorizing the same X identity fences old work. Carry forward
+// only current inbound verifications whose project and sender bindings still match.
+func preserveXInboundVerification(ctx context.Context, q sqlExecutor, id string, rev int64) error {
+	_, err := q.ExecContext(ctx, `UPDATE channel_verified_members AS v SET revision=revision+1
+ WHERE connection_id=? AND revision=?
+ AND EXISTS (SELECT 1 FROM channel_assignments a WHERE a.project_id=v.project_id
+   AND a.connection_id=v.connection_id AND a.active AND a.grant_revision=v.grant_revision)
+ AND ((field='inbound.account' AND native_id=(SELECT account FROM channel_connections WHERE id=v.connection_id))
+   OR (field='inbound.sender' AND EXISTS (SELECT 1 FROM x_authorized_users u
+     WHERE u.project_id=v.project_id AND u.x_user_id=v.native_id AND u.application_user_id=v.run_as AND u.verified_by<>'')))`, id, rev)
+	return err
+}
+
 func (s *ChannelStore) XSwitch(ctx context.Context, project, id string, rev int64, op string) error {
 	return withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
 		if _, err := xAdmin(ctx, q, project, id); err != nil {
@@ -135,16 +152,7 @@ func (s *ChannelStore) XSwitch(ctx context.Context, project, id string, rev int6
 			return err
 		}
 		if op == "enable" || op == "disable" {
-			// Fence old work, but keep current inbound identities across a pause.
-			// Never revive stale verification or a changed project/user binding.
-			_, err := q.ExecContext(ctx, `UPDATE channel_verified_members AS v SET revision=revision+1
- WHERE connection_id=? AND revision=?
- AND EXISTS (SELECT 1 FROM channel_assignments a WHERE a.project_id=v.project_id
-   AND a.connection_id=v.connection_id AND a.active AND a.grant_revision=v.grant_revision)
- AND ((field='inbound.account' AND native_id=(SELECT account FROM channel_connections WHERE id=v.connection_id))
-   OR (field='inbound.sender' AND EXISTS (SELECT 1 FROM x_authorized_users u
-     WHERE u.project_id=v.project_id AND u.x_user_id=v.native_id AND u.application_user_id=v.run_as AND u.verified_by<>'')))`, id, rev)
-			return err
+			return preserveXInboundVerification(ctx, q, id, rev)
 		}
 		if op == "disconnect" {
 			if _, err := q.ExecContext(ctx, `UPDATE channel_assignments SET is_default=0,grant_revision=revision+1,revision=revision+1 WHERE connection_id=?`, id); err != nil {
