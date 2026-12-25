@@ -229,28 +229,33 @@ func (s Schedule) WithExplicitStart(previous Schedule, now time.Time) Schedule {
 	if previous.Timezone != s.Timezone && previous.RepeatType != RepeatOnce {
 		previous = previous.WithRecurringTimezone(s.Timezone, now)
 	}
-	s = s.WithMatchingMoves(previous.OccurrenceMoves, now)
-	if actual, ok := s.OccurrenceMoves[s.RunAt.Unix()]; ok && actual > now.Unix() {
-		delete(s.OccurrenceMoves, s.RunAt.Unix())
-		s.NextRun = s.ComputeNextRun(now)
-	}
-	return s
+	return s.withMatchingMoves(previous.OccurrenceMoves, now, true)
 }
 
 // WithMatchingMoves keeps moves whose original slots belong to the new rule.
 // The caller supplies the moves in the schedule's timezone.
 func (s Schedule) WithMatchingMoves(moves map[int64]int64, now time.Time) Schedule {
+	return s.withMatchingMoves(moves, now, false)
+}
+
+func (s Schedule) withMatchingMoves(moves map[int64]int64, now time.Time, explicitStart bool) Schedule {
 	s.OccurrenceMoves = nil
+	start := s.RunAt.Unix()
 	// A run completed early still suppresses its original slot if that
 	// slot belongs to the new series. ComputeNextRun ignores past destinations.
 	for original, actual := range moves {
-		if original < s.RunAt.Unix() {
+		if original < start {
 			continue
 		}
 		slot := s.nextRegularRun(time.Unix(original, -1))
 		if slot != nil && slot.Unix() == original {
 			if s.OccurrenceMoves == nil {
 				s.OccurrenceMoves = make(map[int64]int64)
+			}
+			// Keep a non-nil map even if the last move is removed so an
+			// unchanged rule can still persist the reset.
+			if explicitStart && actual > now.Unix() && (original == start || actual < start) {
+				continue
 			}
 			s.OccurrenceMoves[original] = actual
 		}

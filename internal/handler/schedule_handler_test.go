@@ -2389,6 +2389,40 @@ func TestRescheduleTask_RejectStaleOneTimeDrop(t *testing.T) {
 	}
 }
 
+func TestScheduleExplicitStartExcludesEarlierPendingMoves(t *testing.T) {
+	ctx := context.Background()
+	start := time.Date(2040, 1, 9, 9, 0, 0, 0, time.UTC)
+	early := start.AddDate(0, 0, -7).Add(2 * time.Hour)
+	original := start.AddDate(0, 0, 7)
+	for _, repeat := range []models.RepeatType{models.RepeatDaily, models.RepeatWeekly} {
+		t.Run(string(repeat), func(t *testing.T) {
+			tc := NewStoreTestContext(t)
+			project := tc.CreateProject().Build()
+			task := tc.CreateTask(project.ID).Build()
+			anchor := start
+			if repeat == models.RepeatDaily {
+				anchor = start.AddDate(0, 0, -7)
+			}
+			schedule := &models.Schedule{TaskID: task.ID, Timezone: "UTC", RunAt: anchor, RepeatType: repeat, RepeatInterval: 1, Enabled: true}
+			repo := tc.scheduleRepo
+			require.NoError(t, repo.Create(ctx, schedule))
+			require.NoError(t, repo.UpdateBatchForProject(ctx, project.ID, []string{schedule.ID}, func(s *models.Schedule) error {
+				return s.MoveOccurrences([]int64{original.Unix()}, func(time.Time) time.Time { return early }, time.Now())
+			}))
+			before, err := repo.GetByID(ctx, schedule.ID)
+			require.NoError(t, err)
+			form := url.Values{"original_run_at": {before.NextRun.UTC().Format("2006-01-02T15:04")}, "run_at": {"2040-01-09T09:00"}, "repeat_type": {"weekly"}, "repeat_interval": {"1"}, "timezone": {"UTC"}, "original_timezone": {"UTC"}, "original_repeat_type": {string(repeat)}, "original_repeat_interval": {"1"}}
+			rec := tc.HTTP().Put("/schedules/" + schedule.ID + "?project_id=" + project.ID + "&from=task-panel").WithForm(form).Execute()
+			require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
+			saved, err := repo.GetByID(ctx, schedule.ID)
+			require.NoError(t, err)
+			require.Equal(t, &start, saved.NextRun)
+			require.Equal(t, &start, saved.ComputeNextRun(early.Add(-time.Hour)))
+			require.Equal(t, &original, saved.ComputeNextRun(start))
+		})
+	}
+}
+
 func TestScheduleExplicitStartAfterOccurrenceMove(t *testing.T) {
 	ctx := context.Background()
 	nine := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)
