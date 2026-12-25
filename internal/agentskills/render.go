@@ -1,10 +1,13 @@
 package agentskills
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/openvibely/openvibely/pkg/agenttools"
 )
 
 // RenderAvailableSkillsMarkdown returns the literal contents of top-level
@@ -13,92 +16,99 @@ import (
 // The model uses the index to discover skills and loads their instructions
 // through skill_view.
 func RenderAvailableSkillsMarkdown(globalRoot, projectRoot string) string {
-	var sb strings.Builder
-	sb.WriteString("## Available Standalone Skills\n\n")
-	sb.WriteString("Choose relevant skills using the request and conversation. Load needed instructions with skill_view using the listed handle; reuse instructions still in context.\n\n")
-	sb.WriteString("<available_skills>\n")
+	return RenderAvailableSkillsMarkdownContext(context.Background(), globalRoot, projectRoot)
+}
 
-	wrote := false
-	if section := readStandaloneSkillsSection(globalRoot, "global"); section != "" {
-		sb.WriteString(section)
-		wrote = true
-	}
-	if section := readStandaloneSkillsSection(projectRoot, "project"); section != "" {
-		if wrote {
-			sb.WriteString("\n")
+func RenderAvailableSkillsMarkdownContext(ctx context.Context, globalRoot, projectRoot string) string {
+	out, _ := agenttools.RunFileRead(ctx, func(ctx context.Context) (string, error) {
+		var sb strings.Builder
+		sb.WriteString("## Available Standalone Skills\n\n")
+		sb.WriteString("Choose relevant skills using the request and conversation. Load needed instructions with skill_view using the listed handle; reuse instructions still in context.\n\n")
+		sb.WriteString("<available_skills>\n")
+
+		wrote := false
+		if section := readStandaloneSkillsSection(ctx, globalRoot, "global"); section != "" {
+			sb.WriteString(section)
+			wrote = true
 		}
-		sb.WriteString(section)
-		wrote = true
-	}
-	if !wrote {
-		sb.WriteString("_No standalone skills indexed in this turn._\n")
-	}
-	sb.WriteString("</available_skills>\n")
-	return sb.String()
+		if section := readStandaloneSkillsSection(ctx, projectRoot, "project"); section != "" {
+			if wrote {
+				sb.WriteString("\n")
+			}
+			sb.WriteString(section)
+			wrote = true
+		}
+		if !wrote {
+			sb.WriteString("_No standalone skills indexed in this turn._\n")
+		}
+		sb.WriteString("</available_skills>\n")
+		return sb.String(), nil
+	})
+	return out
 }
 
 // RenderAvailableAgentSkillsMarkdown returns the assigned agent's SKILLS.md
 // index from global/project roots for router selection.
 func RenderAvailableAgentSkillsMarkdown(globalRoot, projectRoot, agentKey string) string {
-	var sb strings.Builder
-	sb.WriteString("## Available Assigned-Agent Skills\n\n")
-	fmt.Fprintf(&sb, "Choose relevant skills owned by assigned agent `%s` using the request and conversation.\n", strings.TrimSpace(agentKey))
-	sb.WriteString("Load needed instructions with skill_view using the listed skill key, for example `maintain_skill_library`. Reuse instructions still in context.\n")
-	sb.WriteString("Use `skill_view` only to inspect skills listed for this assigned agent.\n\n")
-	sb.WriteString("<available_skills>\n")
-
-	wrote := false
-	if section := readAgentSkillsSection(globalRoot, agentKey, "global"); section != "" {
-		sb.WriteString(section)
-		wrote = true
-	}
-	if section := readAgentSkillsSection(projectRoot, agentKey, "project"); section != "" {
-		if wrote {
-			sb.WriteString("\n")
-		}
-		sb.WriteString(section)
-		wrote = true
-	}
-	if !wrote {
-		fmt.Fprintf(&sb, "_No skills indexed for assigned agent `%s` in this turn._\n", strings.TrimSpace(agentKey))
-	}
-	sb.WriteString("</available_skills>\n")
-	return sb.String()
+	return RenderAvailableAgentSkillsMarkdownContext(context.Background(), globalRoot, projectRoot, agentKey)
 }
 
-func readStandaloneSkillsSection(root, scope string) string {
+func RenderAvailableAgentSkillsMarkdownContext(ctx context.Context, globalRoot, projectRoot, agentKey string) string {
+	out, _ := agenttools.RunFileRead(ctx, func(ctx context.Context) (string, error) {
+		var sb strings.Builder
+		sb.WriteString("## Available Assigned-Agent Skills\n\n")
+		fmt.Fprintf(&sb, "Choose relevant skills owned by assigned agent `%s` using the request and conversation.\n", strings.TrimSpace(agentKey))
+		sb.WriteString("Load needed instructions with skill_view using the listed skill key, for example `maintain_skill_library`. Reuse instructions still in context.\n")
+		sb.WriteString("Use `skill_view` only to inspect skills listed for this assigned agent.\n\n")
+		sb.WriteString("<available_skills>\n")
+
+		wrote := false
+		if section := readAgentSkillsSection(ctx, globalRoot, agentKey, "global"); section != "" {
+			sb.WriteString(section)
+			wrote = true
+		}
+		if section := readAgentSkillsSection(ctx, projectRoot, agentKey, "project"); section != "" {
+			if wrote {
+				sb.WriteString("\n")
+			}
+			sb.WriteString(section)
+			wrote = true
+		}
+		if !wrote {
+			fmt.Fprintf(&sb, "_No skills indexed for assigned agent `%s` in this turn._\n", strings.TrimSpace(agentKey))
+		}
+		sb.WriteString("</available_skills>\n")
+		return sb.String(), nil
+	})
+	return out
+}
+
+func readStandaloneSkillsSection(ctx context.Context, root, scope string) string {
 	if root == "" {
 		return ""
 	}
 	skillsDir := filepath.Join(root, SkillsDir)
-	return readSkillsIndexSectionFiltered(SkillsIndexPath(root), skillsDir, "", scope)
+	return readSkillsIndexSectionFiltered(ctx, SkillsIndexPath(root), skillsDir, "", scope)
 }
 
-func readAgentSkillsSection(root, agentKey, scope string) string {
+func readAgentSkillsSection(ctx context.Context, root, agentKey, scope string) string {
 	agentKey = strings.TrimSpace(agentKey)
 	if root == "" || agentKey == "" {
 		return ""
 	}
 	skillsDir := filepath.Join(root, AgentRootsDir, agentKey, SkillsDir)
-	return readSkillsIndexSectionFiltered(AgentSkillsIndexPath(root, agentKey), skillsDir, agentKey, scope)
+	return readSkillsIndexSectionFiltered(ctx, AgentSkillsIndexPath(root, agentKey), skillsDir, agentKey, scope)
 }
 
-// filteredIndexBody reads a SKILLS.md index file and returns the content with
-// disabled-skill sections removed. agentKey, when non-empty, constrains
-// matching to sections whose h2 header starts with "<agentKey>/". Returns
-// (filteredContent, true) when the file exists and has at least one enabled
-// section; ("", false) otherwise. This is the shared core used by both
-// readSkillsIndexSectionFiltered (available_skills context injection) and
-// resolveSkillsListFiltered (skills_list tool output) so that disabled handles are
-// absent from every surface the route_task model can inspect.
-func filteredIndexBody(indexPath, skillsDir, agentKey string) (string, bool) {
-	return filteredIndexBodyWithFilter(indexPath, skillsDir, agentKey, nil)
-}
-
-func filteredIndexBodyWithFilter(indexPath, skillsDir, agentKey string, includePath func(string) bool) (string, bool) {
-	data, err := os.ReadFile(indexPath)
+// filteredIndexBody omits disabled skills and optionally records the effective
+// standalone handles for skills_list in the same pass.
+func filteredIndexBody(ctx context.Context, indexPath, skillsDir, agentKey string, includePath func(string) bool, handles map[string]bool) (string, error) {
+	data, err := agenttools.ReadRegularFile(ctx, indexPath)
+	if os.IsNotExist(err) {
+		return "", nil
+	}
 	if err != nil {
-		return "", false
+		return "", err
 	}
 	content := string(data)
 
@@ -134,22 +144,21 @@ func filteredIndexBodyWithFilter(indexPath, skillsDir, agentKey string, includeP
 	var sb strings.Builder
 	for _, sec := range sections {
 		absPath := filepath.Join(skillsDir, sec.skill, SkillFile)
-		if includePath != nil && !includePath(absPath) {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if info, err := os.Stat(absPath); err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		if _, err := os.Stat(absPath); err != nil {
-			continue
+		enabled := (includePath == nil || includePath(absPath)) && !skillDisabledOnDisk(ctx, absPath)
+		if handles != nil {
+			handles[sec.skill] = enabled
 		}
-		if skillDisabledOnDisk(absPath) {
-			continue
+		if enabled {
+			sb.WriteString(sec.body)
 		}
-		sb.WriteString(sec.body)
 	}
-	out := sb.String()
-	if out == "" {
-		return "", false
-	}
-	return out, true
+	return sb.String(), nil
 }
 
 // readSkillsIndexSectionFiltered reads a SKILLS.md index file and returns only
@@ -157,9 +166,9 @@ func filteredIndexBodyWithFilter(indexPath, skillsDir, agentKey string, includeP
 // header. agentKey, when set, constrains matching to the agent's skill handles.
 // This prevents disabled skill handles from appearing in the route_task
 // available_skills context injection.
-func readSkillsIndexSectionFiltered(indexPath, skillsDir, agentKey, scope string) string {
-	body, ok := filteredIndexBody(indexPath, skillsDir, agentKey)
-	if !ok {
+func readSkillsIndexSectionFiltered(ctx context.Context, indexPath, skillsDir, agentKey, scope string) string {
+	body, err := filteredIndexBody(ctx, indexPath, skillsDir, agentKey, nil, nil)
+	if err != nil || body == "" {
 		return ""
 	}
 	var out strings.Builder
@@ -172,6 +181,17 @@ func readSkillsIndexSectionFiltered(indexPath, skillsDir, agentKey, scope string
 // RenderCatalogMarkdown lists the effective permitted entries once, including
 // project overrides, without loading skill instruction bodies.
 func RenderCatalogMarkdown(catalog *Catalog) string {
+	out, _ := RenderCatalogMarkdownContext(context.Background(), catalog)
+	return out
+}
+
+func RenderCatalogMarkdownContext(ctx context.Context, catalog *Catalog) (string, error) {
+	return agenttools.RunFileRead(ctx, func(ctx context.Context) (string, error) {
+		return renderCatalogMarkdown(ctx, catalog), nil
+	})
+}
+
+func renderCatalogMarkdown(ctx context.Context, catalog *Catalog) string {
 	if catalog == nil {
 		return ""
 	}
@@ -186,7 +206,10 @@ func RenderCatalogMarkdown(catalog *Catalog) string {
 		sections, ok := indexes[indexPath]
 		if !ok {
 			sections = map[string]string{}
-			data, _ := os.ReadFile(indexPath)
+			if ctx.Err() != nil {
+				return ""
+			}
+			data, _ := agenttools.ReadRegularFile(ctx, indexPath)
 			content := string(data)
 			locs := h2HeaderRegexp.FindAllStringIndex(content, -1)
 			matches := h2HeaderRegexp.FindAllStringSubmatch(content, -1)

@@ -611,3 +611,14 @@ func TestManagedToolGuardSkipsIrrelevantReadsButKeepsLiveRevocation(t *testing.T
 	require.True(t, excluded)
 	require.Equal(t, before+1, repo.reads)
 }
+
+func TestCancelledSkillCatalogDoesNotReplaceNextTurn(t *testing.T) {
+	root := t.TempDir()
+	writeLifecycleStandaloneSkill(t, root, "demo", "instructions")
+	worker := &WorkerService{globalSkillRoot: root}
+	task := models.Task{ID: "test"}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.Empty(t, worker.cachedKnowledgeSkills(ctx, task).index)
+	require.Contains(t, worker.cachedKnowledgeSkills(t.Context(), task).index, "demo")
+}

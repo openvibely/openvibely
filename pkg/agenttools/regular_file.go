@@ -9,32 +9,43 @@ import (
 	"os"
 )
 
-// ReadRegularFile follows links but rejects special files before opening them.
-func ReadRegularFile(ctx context.Context, path string) ([]byte, error) {
+// OpenRegularFile follows links and validates both the path and the opened file.
+// The caller owns the returned file and must close it.
+func OpenRegularFile(ctx context.Context, path string) (*os.File, os.FileInfo, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := checkRegularFile(os.Stat(path)); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return readCheckedPath(ctx, path)
+	return openCheckedPath(ctx, path)
 }
 
 // The path can change after Stat. Open without waiting for a FIFO writer,
 // then validate the same descriptor we will read from.
-func readCheckedPath(ctx context.Context, path string) ([]byte, error) {
+func openCheckedPath(ctx context.Context, path string) (*os.File, os.FileInfo, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	f, err := os.OpenFile(path, os.O_RDONLY|regularReadFlags, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	info, err := f.Stat()
+	if err := checkRegularFile(info, err); err != nil {
+		f.Close()
+		return nil, nil, err
+	}
+	return f, info, nil
+}
+
+// ReadRegularFile follows links but rejects special files before opening them.
+func ReadRegularFile(ctx context.Context, path string) ([]byte, error) {
+	f, info, err := OpenRegularFile(ctx, path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	info, err := f.Stat()
-	if err := checkRegularFile(info, err); err != nil {
-		return nil, err
-	}
 
 	// Check the size plus ReadFrom's EOF probe before converting to int.
 	// Read to EOF even if the file changes after Stat.
