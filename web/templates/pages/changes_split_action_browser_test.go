@@ -388,11 +388,11 @@ func TestBrowserFunctional_ChangesSplitActionComposer(t *testing.T) {
 		b.waitFor("no preference reminder", `String(document.querySelector('#composer-changes-action [data-changes-save-state]').hidden)`, "true")
 		b.evaluate(`window.popupAligned=edge=>{
 		 const panel=document.querySelector('#composer-changes-split-settings');
-		 const trigger=document.querySelector('#composer-changes-action [data-changes-settings-toggle]').getBoundingClientRect();
+		 const trigger=document.querySelector('#composer-changes-action .ov-changes-split').getBoundingClientRect();
 		 const popup=panel.getBoundingClientRect();
 		 return String(panel.matches(':popover-open')&&popup.bottom<=trigger.top&&Math.abs(popup[edge]-trigger[edge])<1);
 		};'ok'`)
-		b.waitFor("composer popup opens up and right", `popupAligned('left')`, "true")
+		b.waitFor("composer popup aligns with the left edge of the full Git button", `popupAligned('left')`, "true")
 		b.evaluate(`document.querySelector('#composer-changes-action').closest('form').style.left='calc(100% - 650px)';window.dispatchEvent(new Event('resize'));'ok'`)
 		b.waitFor("composer popup falls back to up and left near right edge", `popupAligned('right')`, "true")
 		// The lower fields have less than 140px below them. They must still open down.
