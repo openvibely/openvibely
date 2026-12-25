@@ -205,6 +205,21 @@ func TestChannelDeliveryClaimOwnership(t *testing.T) {
 	require.NoError(t, err)
 	o.Principal = models.BootstrapUserID
 	a := channel.Action{Origin: o, Operation: "send", Kind: "account", Target: "me"}
+	t.Run("expired scheduled approval after restart", func(t *testing.T) {
+		require.NoError(t, s.Queue(ctx, "waiting", a, time.Now()))
+		_, err := db.Exec(`INSERT INTO alerts(id,project_id,title,decision_state) VALUES('old-review',?,'Review X post','pending')`, p.ID)
+		require.NoError(t, err)
+		_, err = db.Exec(`INSERT INTO channel_reviews(alert_id,payload,revision,expires) VALUES('old-review','{}',1,unixepoch()-1)`)
+		require.NoError(t, err)
+		_, err = db.Exec(`UPDATE channel_deliveries SET review_id='old-review' WHERE id='waiting'`)
+		require.NoError(t, err)
+		_, _, err = NewChannelStore(db).Claim(ctx, "waiting")
+		require.ErrorIs(t, err, channel.ErrUnavailable)
+		var state, decision string
+		require.NoError(t, db.QueryRow(`SELECT d.state,a.decision_state FROM channel_deliveries d JOIN alerts a ON a.id=d.review_id WHERE d.id='waiting'`).Scan(&state, &decision))
+		require.Equal(t, "blocked", state)
+		require.Equal(t, "dismissed", decision)
+	})
 	claim := func(id string) string {
 		t.Helper()
 		require.NoError(t, s.Queue(ctx, id, a, time.Now()))

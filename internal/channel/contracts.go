@@ -38,6 +38,8 @@ type Origin struct {
 	Revision, Assignment                                int64
 }
 type Action struct {
+	// DeliveryReview is populated only by the queue, never by an action payload.
+	DeliveryReview string `json:"-"`
 	// ReviewedMedia is an in-memory snapshot only. Media carries its immutable digest.
 	ReviewedMedia                                  []byte `json:"-"`
 	OperationID                                    string `json:",omitempty"`

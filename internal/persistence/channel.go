@@ -53,6 +53,7 @@ func FollowupOrigin(ctx context.Context) (channel.Origin, bool) {
 // ReviewedAction keeps automation provenance in the immutable review payload,
 // separate from the request sent to the adapter or displayed by Alerts.
 type ReviewedAction struct {
+	DeliveryID string `json:"-"`
 	channel.Action
 	Issue *ReviewedIssue `json:",omitempty"`
 }
