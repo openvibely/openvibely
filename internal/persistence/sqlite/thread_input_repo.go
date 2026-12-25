@@ -476,6 +476,11 @@ func (r *ThreadInputRepo) createWithExecutor(ctx context.Context, exec sqlExecut
 		}
 	}
 
+	if input.Scope == models.ThreadInputScopeTask {
+		if err := checkReviewerMerger(ctx, exec, input.TaskID); err != nil {
+			return err
+		}
+	}
 	if input.QueuePosition == 0 {
 		var next sql.NullInt64
 		if err := exec.QueryRowContext(ctx, `SELECT COALESCE(MAX(queue_position), 0) + 1 FROM thread_inputs WHERE scope = ? AND project_id = ? AND COALESCE(task_id, '') = ?`, input.Scope, input.ProjectID, input.TaskID).Scan(&next); err != nil {
@@ -1406,6 +1411,9 @@ func (r *ThreadInputRepo) claimQueuedForTaskExecution(ctx context.Context, input
 				return persistence.ErrInputNotPending
 			}
 			return fmt.Errorf("checking task admission before queued claim: %w", err)
+		}
+		if err := checkSwarmFollowup(ctx, dbexec, exec.TaskID, false); err != nil {
+			return err
 		}
 		res, err := dbexec.ExecContext(ctx, `
 			UPDATE thread_inputs
