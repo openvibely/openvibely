@@ -477,3 +477,30 @@ func TestCancelLastQueuedSwarmInputOnFailedWorker(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, models.StatusBlocked, reviewer.Status)
 }
+
+func TestCancelLastQueuedSwarmInputOnCancelledWorker(t *testing.T) {
+	tc, parent, worker, input := queuedSwarmWorker(t)
+	h, ctx := tc.handler, t.Context()
+	sibling := &models.Task{
+		ProjectID: parent.ProjectID, ParentTaskID: &parent.ID, Title: "UI", Prompt: "Build UI",
+		Category: models.CategoryActive, Status: models.StatusRunning,
+		SwarmRole: models.SwarmRoleWorker, SwarmConfig: worker.SwarmConfig,
+	}
+	require.NoError(t, h.taskRepo.Create(ctx, sibling))
+	require.NoError(t, h.taskRepo.UpdateStatus(ctx, worker.ID, models.StatusCancelled))
+	require.NoError(t, h.swarmSvc.OnChildCompleted(ctx, worker.ID))
+	require.NoError(t, h.taskRepo.UpdateStatus(ctx, sibling.ID, models.StatusCompleted))
+	require.NoError(t, h.swarmSvc.OnChildCompleted(ctx, sibling.ID))
+	before, err := h.taskRepo.GetByID(ctx, parent.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.StatusRunning, before.Status)
+
+	rec := tc.HTTP().Post("/thread-inputs/" + input.ID + "/cancel").Execute()
+	tc.Assert(rec).StatusCode(http.StatusOK)
+	after, err := h.taskRepo.GetByID(ctx, parent.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.StatusBlocked, after.Status)
+	reviewer, err := h.taskRepo.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleReviewer)
+	require.NoError(t, err)
+	require.Equal(t, models.StatusBlocked, reviewer.Status)
+}
