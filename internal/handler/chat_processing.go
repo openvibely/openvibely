@@ -4414,6 +4414,9 @@ func (h *Handler) enqueueTaskThreadInputConfigured(ctx context.Context, taskID, 
 	return h.enqueueTaskMessage(ctx, taskID, message, origin, originAgent, configure, false, channelReply...)
 }
 
+// Receipt only. Never persist this status on a thread input.
+const taskInputStartupUnknown models.ThreadInputStatus = "unknown"
+
 func (h *Handler) enqueueTaskMessage(ctx context.Context, taskID, message, origin, originAgent string, configure func(*models.ThreadInput), reportStart bool, channelReply ...service.ChannelReplyContext) (*models.ThreadInput, error) {
 	if h.threadInputRepo == nil {
 		return nil, fmt.Errorf("thread input queue is unavailable")
@@ -4535,6 +4538,8 @@ func (h *Handler) enqueueTaskMessage(ctx context.Context, taskID, message, origi
 				}
 				return saved, nil
 			}
+			// Promotion may have already started the follow-up. Only acceptance is certain.
+			return &models.ThreadInput{ID: queued.ID, InputMode: queued.InputMode, InputStatus: taskInputStartupUnknown}, nil
 		} else {
 			go h.PromoteQueuedTaskThreadInput(task.ID)
 		}
