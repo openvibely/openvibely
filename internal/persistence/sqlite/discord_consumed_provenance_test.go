@@ -43,7 +43,7 @@ func TestDiscordSteeringConsumptionRetainsRevocationEvidence(t *testing.T) {
 				case "legacy":
 					return inputs.MarkApplied(owner, input.ID, run.ID, "turn")
 				default:
-					return inputs.RecordProviderSteering(ctx, []string{input.ID}, "steering", "previous", "response", boundary)
+					return inputs.RecordProviderSteering(owner, run.ID, []string{input.ID}, "steering", "previous", "response", boundary)
 				}
 			}
 			_, err := db.Exec(`CREATE TRIGGER fail_discord_consumed_audit BEFORE INSERT ON project_audit_events WHEN NEW.action='discord.input_consumed' BEGIN SELECT RAISE(ABORT,'audit failed'); END`)

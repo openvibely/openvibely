@@ -47,7 +47,7 @@ func TestProviderSteeringPreservesRevokedReviewerEvidence(t *testing.T) {
 				if state == "legacy_callback" {
 					return inputs.MarkApplied(owner, input.ID, execution.ID, execution.ID)
 				}
-				return inputs.RecordProviderSteering(ctx, []string{input.ID}, "steer", "previous", "response", state)
+				return inputs.RecordProviderSteering(owner, execution.ID, []string{input.ID}, "steer", "previous", "response", state)
 			}
 			require.ErrorContains(t, record(), "snapshot unavailable")
 			var count int

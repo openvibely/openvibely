@@ -1047,7 +1047,7 @@ func TestThreadInputRepo_ProviderOwnedSteeringIsNotAutomaticallyRequeued(t *test
 	prepared, err := repo.PreparePendingTextSteering(ctx, active.ID, active.ID)
 	require.NoError(t, err)
 	require.Len(t, prepared, 1)
-	require.NoError(t, repo.RecordProviderSteering(ctx, []string{steering.ID}, "steer_ambiguous", "resp_original", "", ProviderSteeringAcceptedPending))
+	require.NoError(t, repo.RecordProviderSteering(ctx, active.ID, []string{steering.ID}, "steer_ambiguous", "resp_original", "", ProviderSteeringAcceptedPending))
 	require.NoError(t, repo.MarkProviderSteeringAmbiguous(ctx, []string{"steer_ambiguous"}))
 
 	requeued, err := repo.CloseWorkerSteering(ctx, active.ID)
@@ -1095,7 +1095,7 @@ func TestThreadInputRepo_ConfirmedProviderSteeringIsAppliedAtomically(t *testing
 	require.NoError(t, err)
 	require.Len(t, prepared, 1)
 
-	require.NoError(t, repo.RecordProviderSteering(ctx, []string{steering.ID}, "steer_confirmed", "resp_original", "resp_successor", ProviderSteeringAcceptedConfirmed))
+	require.NoError(t, repo.RecordProviderSteering(ctx, active.ID, []string{steering.ID}, "steer_confirmed", "resp_original", "resp_successor", ProviderSteeringAcceptedConfirmed))
 	stored, err := repo.GetByID(ctx, steering.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.ThreadInputApplied, stored.InputStatus)
@@ -2731,4 +2731,50 @@ func TestQueuedTaskPromotionRequiresMatchingTaskAndEditAccess(t *testing.T) {
 	require.NoError(t, repo.ClaimQueuedForTaskExecution(member, input.ID, run))
 	require.NotEmpty(t, run.ID)
 	require.Equal(t, input.Content, run.PromptSent)
+}
+
+func TestProviderSteeringRequiresEditAndMatchingExecution(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	repo := NewThreadInputRepo(db)
+	create := func(task *models.Task) *models.ThreadInput {
+		t.Helper()
+		run := &models.Execution{TaskID: task.ID, Status: models.ExecRunning}
+		require.NoError(t, NewExecutionRepo(db).Create(ctx, run))
+		input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: task.ProjectID, TaskID: task.ID, ExpectedTurnID: run.ID, Content: "instruction"}
+		require.NoError(t, repo.CreateSteeringForActiveExecution(ctx, input, run.ID))
+		return input
+	}
+	task := createThreadInputTask(t, ctx, db, "default")
+	first := create(task)
+	other := create(task)
+	_, err := db.Exec(`INSERT INTO organizations VALUES('second','Second');
+ INSERT INTO users(id,username) VALUES('member','member');
+ INSERT INTO org_memberships VALUES('default','member','member');
+ INSERT INTO project_members VALUES('default','member','viewer')`)
+	require.NoError(t, err)
+	member := models.WithPrincipal(t.Context(), models.Principal{UserID: "member", OrgID: models.DefaultOrgID})
+	confirm := func(c context.Context, ids ...string) error {
+		return repo.RecordProviderSteering(c, first.RunExecutionID, ids, "steer", "prev", "response", ProviderSteeringAcceptedConfirmed)
+	}
+	for _, denied := range []context.Context{t.Context(), persistence.WithMaintenanceOrg(t.Context(), "second"), member} {
+		require.Error(t, confirm(denied, first.ID))
+	}
+	_, err = db.Exec(`UPDATE project_members SET role='editor' WHERE user_id='member'`)
+	require.NoError(t, err)
+	require.ErrorIs(t, confirm(member, first.ID, other.ID), persistence.ErrInputNotPending)
+	_, err = db.Exec(`DELETE FROM project_members WHERE user_id='member'`)
+	require.NoError(t, err)
+	require.ErrorIs(t, confirm(member, first.ID), persistence.ErrInputNotPending)
+	var count int
+	require.NoError(t, db.QueryRow(`SELECT count(*) FROM thread_input_provider_steering`).Scan(&count))
+	require.Zero(t, count)
+	for _, id := range []string{first.ID, other.ID} {
+		saved, err := repo.GetByID(ctx, id)
+		require.NoError(t, err)
+		require.Equal(t, models.ThreadInputPending, saved.InputStatus)
+	}
+	_, err = db.Exec(`INSERT INTO project_members VALUES('default','member','editor')`)
+	require.NoError(t, err)
+	require.NoError(t, confirm(member, first.ID))
 }

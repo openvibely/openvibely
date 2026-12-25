@@ -1013,6 +1013,15 @@ func (r *ThreadInputRepo) ConvertQueuedToSteering(ctx context.Context, id, runEx
 	return converted, nil
 }
 
+// The input (alias i) and destination execution must share a conversation.
+const inputMatchesExecution = `EXISTS (
+	SELECT 1 FROM executions e JOIN tasks t ON t.id=e.task_id
+	WHERE e.id=? AND i.project_id=t.project_id
+	AND (COALESCE(i.task_id,'')='' OR i.task_id=e.task_id)
+	AND (i.project_id!='__all_projects__' OR
+		(i.chat_owner_user_id=t.chat_owner_user_id AND i.chat_org_id=t.chat_org_id))
+)`
+
 func (r *ThreadInputRepo) MarkApplied(ctx context.Context, id, runExecutionID, turnID string) error {
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
 		// Verify the consumer and the destination before recording any delivery
@@ -1021,13 +1030,7 @@ func (r *ThreadInputRepo) MarkApplied(ctx context.Context, id, runExecutionID, t
 		err := tx.QueryRowContext(ctx, `SELECT EXISTS(
 			SELECT 1 FROM thread_inputs i WHERE i.id=? AND `+scopedChatTaskPredicate(ctx, "i.project_id", "i.chat_owner_user_id", true)+`
 			AND (COALESCE(i.run_execution_id,'')='' OR i.run_execution_id=?)
-			AND ((?='' AND i.input_mode='queued') OR EXISTS (
-				SELECT 1 FROM executions e JOIN tasks t ON t.id=e.task_id
-				WHERE e.id=? AND i.project_id=t.project_id
-				AND (COALESCE(i.task_id,'')='' OR i.task_id=e.task_id)
-				AND (i.project_id!='__all_projects__' OR
-					(i.chat_owner_user_id=t.chat_owner_user_id AND i.chat_org_id=t.chat_org_id))
-			))
+			AND ((?='' AND i.input_mode='queued') OR `+inputMatchesExecution+`)
 		), EXISTS(SELECT 1 FROM github_reviewer_input_provenance WHERE input_id=?)`,
 			id, runExecutionID, runExecutionID, runExecutionID, id).Scan(&allowed, &hasReviewer)
 		if err != nil {
@@ -1080,7 +1083,7 @@ func (r *ThreadInputRepo) MarkApplied(ctx context.Context, id, runExecutionID, t
 	})
 }
 
-func (r *ThreadInputRepo) RecordProviderSteering(ctx context.Context, inputIDs []string, steeringID, previousResponseID, responseID, deliveryState string) error {
+func (r *ThreadInputRepo) RecordProviderSteering(ctx context.Context, runExecutionID string, inputIDs []string, steeringID, previousResponseID, responseID, deliveryState string) error {
 	if len(inputIDs) == 0 || steeringID == "" {
 		return nil
 	}
@@ -1094,15 +1097,17 @@ func (r *ThreadInputRepo) RecordProviderSteering(ctx context.Context, inputIDs [
 			res, err := tx.ExecContext(ctx, `
 				INSERT INTO thread_input_provider_steering
 					(thread_input_id, steering_id, previous_response_id, response_id, delivery_state)
-				SELECT id, ?, ?, ?, ?
-				FROM thread_inputs
-				WHERE id = ? AND input_mode = 'steering' AND input_status = 'pending'
+				SELECT i.id, ?, ?, ?, ?
+				FROM thread_inputs i
+				WHERE i.id = ? AND i.input_mode = 'steering' AND i.input_status = 'pending'
+				AND i.run_execution_id = ? AND `+inputMatchesExecution+`
+				AND `+scopedChatTaskPredicate(ctx, "i.project_id", "i.chat_owner_user_id", true)+`
 				ON CONFLICT(thread_input_id) DO UPDATE SET
 					steering_id = excluded.steering_id,
 					previous_response_id = excluded.previous_response_id,
 					response_id = excluded.response_id,
 					delivery_state = excluded.delivery_state,
-					updated_at = datetime('now')`, steeringID, previousResponseID, responseID, deliveryState, inputID)
+					updated_at = datetime('now')`, steeringID, previousResponseID, responseID, deliveryState, inputID, runExecutionID, runExecutionID)
 			if err != nil {
 				return fmt.Errorf("recording provider steering delivery for input %s: %w", inputID, err)
 			}
