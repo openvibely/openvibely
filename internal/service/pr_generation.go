@@ -189,7 +189,7 @@ func (s *LLMService) generateAutomaticPR(ctx context.Context, t *models.Task, e 
 	case namingSlots <- struct{}{}:
 		defer func() { <-namingSlots }()
 	case <-ctx.Done():
-		fallback("slot_wait_failed", ctx.Err())
+		fallback("", ctx.Err())
 		return
 	}
 	// Goal-triggered publication may have only the checkpoint ID.
