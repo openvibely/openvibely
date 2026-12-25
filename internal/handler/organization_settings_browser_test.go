@@ -3,6 +3,7 @@ package handler
 import (
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -27,11 +28,11 @@ func TestOrganizationSettingsBrowser(t *testing.T) {
 	}
 	release := make(chan struct{})
 	runLiveProjectBrowser(t, chrome, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/release-refresh" {
+		if r.URL.Path == "/release-removal" {
 			close(release)
 			return
 		}
-		if r.Method == http.MethodGet && r.URL.Path == "/organization" && r.Header.Get("HX-Request") == "true" {
+		if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/organization/members/") {
 			select {
 			case <-release:
 			case <-r.Context().Done():
@@ -44,14 +45,14 @@ func TestOrganizationSettingsBrowser(t *testing.T) {
 (async()=>{
  const q=s=>document.querySelector(s), root=()=>q('#organization-container'), bob=()=>q('[aria-label="New role for bob"]');
  const wait=async(p,label)=>{for(let i=0;i<150;i++){
-   if(p()&&!q('#main-content .htmx-request,#main-content.htmx-settling'))return;
+   if(p()&&!q('#main-content .htmx-settling'))return;
    await new Promise(r=>setTimeout(r,40));
  }throw Error(label+' '+root()?.innerText)};
  const save=()=>q('[form="organization-settings"]');
  const edit=(field,value)=>{field.value=value;field.dispatchEvent(new Event('input',{bubbles:true}))};
  const immediate=selector=>{
    q(selector).click();
-   if(!save().disabled)throw Error('Save enabled during '+selector);
+   if(!q(selector).disabled || save().disabled)throw Error('incorrect pending controls for '+selector);
  };
  const checkDraft=()=>{if(save().disabled || q('#org-name').value!=='Draft' || bob()?.value!=='admin')throw Error('lost pending changes')};
  try {
@@ -81,30 +82,31 @@ func TestOrganizationSettingsBrowser(t *testing.T) {
  const inviteRole=q('[aria-label="Invitation role"]');
  inviteRole.add(new Option('Invalid','invalid',false,true));
  immediate('form[action="/organization/invitations"] button');
- await wait(()=>!save().disabled,'recover after rejected invite');checkDraft();
+ await wait(()=>!q('[data-create] button').disabled,'recover after rejected invite');checkDraft();
  edit(inviteRole,'member');
  immediate('form[action="/organization/invitations"] button');
  edit(name,'Updated draft');
- if(!save().disabled)throw Error('typing enabled Save during invite');
+ if(save().disabled)throw Error('invite blocked Save');
  edit(name,'Draft');
  await wait(()=>q('#organization-invite-link .code-copy-btn'),'invite');checkDraft();
+ const remove='[aria-label="Remove maya from organization"]';
+ immediate(remove);
  immediate('form[action$="/revoke"] button');
- await wait(()=>root().innerText.includes('Revoked'),'revoke');checkDraft();
- immediate('[aria-label="Remove maya from organization"]');
- await wait(()=>!q('[aria-label="New role for maya"]'),'remove');checkDraft();
- const locked=()=>q('#org-name').disabled && bob().disabled && save().disabled;
- const posted=new Promise(resolve=>q('#organization-settings').addEventListener('htmx:beforeSend',event=>{
-   event.detail.xhr.addEventListener('loadend',resolve);
- },{once:true}));
+ // Wait for the independent request without waiting for the blocked removal.
+ await wait(()=>root().innerText.includes('Revoked')&&!q('#organization-invite-link'),'revoke during removal');
+ checkDraft();
  save().click();
- const duringPost=locked();
- await posted;
- await new Promise(resolve=>setTimeout(resolve,50));
- const duringRefresh=locked();
- await fetch('/release-refresh');
- if(!duringPost||!duringRefresh)throw Error('settings editable during save or refresh');
- await wait(()=>q('[name=original_name]')?.value==='Draft'&&bob()?.dataset.original==='admin','save');
- if(!save().disabled)throw Error('Save enabled after success');
+ if(!name.disabled||!bob().disabled||!save().disabled||q('[data-create] button').disabled)throw Error('incorrect save lock');
+ await wait(()=>!name.disabled&&bob().dataset.original==='admin'&&save().disabled,'save during removal');
+ edit(name,'Next draft');edit(bob(),'member');
+ await fetch('/release-removal');
+ await wait(()=>!q(remove),'remove');
+ if(!root().innerText.includes('Revoked')||name.value!=='Next draft'||bob().value!=='member'||save().disabled)throw Error('late removal replaced newer changes');
+ const alice=q('[aria-label="New role for alice"]');
+ edit(bob(),'owner');save().click();
+ await wait(()=>!alice.disabled&&bob().dataset.original==='owner','second owner');
+ edit(bob(),'admin');save().click();
+ await wait(()=>alice.disabled&&bob().dataset.original==='admin','last owner');
  const other=await fetch('/organization',{method:'POST',body:new URLSearchParams({name:'Other'}),headers:{'HX-Request':'true'}});
  if(!other.ok)throw Error('concurrent edit');
  edit(q('#org-name'),'Keep this');edit(bob(),'member');save().click();
