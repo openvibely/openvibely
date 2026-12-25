@@ -92,6 +92,28 @@ templ OrganizationContent(content templ.Component) {
                     if (event.target === settings) event.detail.parameters.roles = JSON.stringify(edits());
                     if (event.target.matches('[data-immediate]')) event.detail.parameters.inline = '1';
                 });
+                // A successful POST starts an HX-Location GET before the POST finishes.
+                // Keep the controls locked until that refresh finishes as well.
+                settings.addEventListener('htmx:beforeSend', event => {
+                    const controls = root.querySelectorAll('input:enabled, select:enabled, button:enabled');
+                    controls.forEach(control => control.disabled = true);
+                    function unlock() {
+                        controls.forEach(control => control.disabled = false);
+                    }
+                    let refresh;
+                    function trackRefresh(next) {
+                        const request = next.detail.requestConfig;
+                        if (request.verb === 'get' && request.path === '/organization' && next.detail.target === event.detail.target) {
+                            refresh = next.detail.xhr;
+                        }
+                    }
+                    document.addEventListener('htmx:beforeSend', trackRefresh);
+                    event.detail.xhr.addEventListener('loadend', () => {
+                        document.removeEventListener('htmx:beforeSend', trackRefresh);
+                        if (refresh) refresh.addEventListener('loadend', unlock);
+                        else unlock();
+                    });
+                });
                 // Immediate actions refresh membership and invitations. Keep the original
                 // values of dirty fields so a concurrent edit still conflicts on save.
                 root.addEventListener('htmx:beforeRequest', event => {
