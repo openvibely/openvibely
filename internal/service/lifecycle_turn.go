@@ -14,6 +14,7 @@ import (
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/memory"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/pkg/agenttools"
 )
 
@@ -255,9 +256,11 @@ func (w *WorkerService) PrepareLifecycleTurn(ctx context.Context, task models.Ta
 			defer cancel()
 			// Completion runs independently of request cancellation, but still
 			// needs the caller identity for goal and project authorization.
-			// Copy only the principal, not request-scoped tools or hook state.
+			// Copy the caller's identity or explicit organization scope.
 			if principal, ok := models.PrincipalFromContext(ctx); ok {
 				bgCtx = models.WithPrincipal(bgCtx, principal)
+			} else if orgID, ok := persistence.MaintenanceOrg(ctx); ok {
+				bgCtx = persistence.WithMaintenanceOrg(bgCtx, orgID)
 			}
 			if baseline != nil {
 				turn.TaskExecutionID = baseline.executionID

@@ -191,7 +191,7 @@ func (r *LifecycleRepo) HooksByAgent(ctx context.Context, agentID string) ([]mod
         ORDER BY when_slot ASC, created_at ASC`, "listing hooks", agentID)
 }
 
-// HooksForWhen returns enabled hooks across all agents for one `when` value.
+// HooksForWhen returns enabled hooks for a project and its organization's global agents.
 // Hooks are returned ordered by agent_id, created_at for deterministic execution.
 //
 // Hooks owned by archived or disabled agents are excluded so a single
@@ -202,17 +202,20 @@ func (r *LifecycleRepo) HooksByAgent(ctx context.Context, agentID string) ([]mod
 // linger after MarkArchived flips the owning agent to enabled=0, so every
 // task run records duplicate before_run/after_complete executions per
 // archived copy.
-func (r *LifecycleRepo) HooksForWhen(ctx context.Context, when models.LifecycleWhen) ([]models.AgentLifecycleHook, error) {
+func (r *LifecycleRepo) HooksForWhen(ctx context.Context, when models.LifecycleWhen, projectID string) ([]models.AgentLifecycleHook, error) {
 	return r.listHooks(ctx, `
         SELECT `+prefixedHookCols("h")+`
         FROM agent_lifecycle_hooks h
         JOIN agents a ON a.id = h.agent_id
+        JOIN project_organizations p ON p.project_id = ? AND p.org_id = a.org_id
         WHERE h.when_slot = ?
+              AND (`+accessibleProjectPredicate(ctx, "p.project_id", false)+`)
+              AND (a.project_id = p.project_id OR (a.scope = 'global' AND COALESCE(a.project_id, '') = ''))
 	          AND h.enabled = 1
 	          AND COALESCE(a.enabled, 1) = 1
 	          AND a.archived_at IS NULL
 	          AND COALESCE(a.generated_status, 'user_edited') <> 'archived'
-        ORDER BY h.agent_id ASC, h.created_at ASC`, fmt.Sprintf("listing hooks for %s", when), string(when))
+        ORDER BY h.agent_id ASC, h.created_at ASC`, fmt.Sprintf("listing hooks for %s", when), projectID, string(when))
 }
 
 const execCols = `id, task_id, task_run_id, agent_id, when_slot, lifecycle_hook_id,

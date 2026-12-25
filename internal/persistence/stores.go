@@ -477,7 +477,7 @@ type LifecycleStore interface {
 	FindExecutionByIdempotencyKey(ctx context.Context, key string) (*models.LifecycleExecution, error)
 	GetExecutionForTaskProject(ctx context.Context, taskID string, executionID string, projectID string) (*models.LifecycleExecution, bool, error)
 	HooksByAgent(ctx context.Context, agentID string) ([]models.AgentLifecycleHook, error)
-	HooksForWhen(ctx context.Context, when models.LifecycleWhen) ([]models.AgentLifecycleHook, error)
+	HooksForWhen(ctx context.Context, when models.LifecycleWhen, projectID string) ([]models.AgentLifecycleHook, error)
 	ListExecutionEventsForProject(ctx context.Context, lifecycleExecutionID string, projectID string) ([]models.LifecycleExecutionEvent, bool, error)
 	ListExecutionsForTaskNewerPage(ctx context.Context, taskID string, limit int, afterValue string) (models.LifecycleExecutionPage, error)
 	ListExecutionsForTaskPage(ctx context.Context, taskID string, limit int, cursorValue string) (models.LifecycleExecutionPage, error)

@@ -477,7 +477,7 @@ var paramNames = map[string]map[string][]string{
 		"FindExecutionByIdempotencyKey":  {"key"},
 		"GetExecutionForTaskProject":     {"taskID", "executionID", "projectID"},
 		"HooksByAgent":                   {"agentID"},
-		"HooksForWhen":                   {"when"},
+		"HooksForWhen":                   {"when", "projectID"},
 		"ListExecutionEventsForProject":  {"lifecycleExecutionID", "projectID"},
 		"ListExecutionsForTaskNewerPage": {"taskID", "limit", "afterValue"},
 		"ListExecutionsForTaskPage":      {"taskID", "limit", "cursorValue"},
@@ -3696,11 +3696,11 @@ func (s *LifecycleStore) HooksByAgent(ctx context.Context, a1 string) (r0 []mode
 	return s.local.HooksByAgent(ctx, a1)
 }
 
-func (s *LifecycleStore) HooksForWhen(ctx context.Context, a1 models.LifecycleWhen) (r0 []models.AgentLifecycleHook, r1 error) {
-	if s.r.Remote(ctx, "Lifecycle", "HooksForWhen", []any{a1}, func() []any { r0, r1 = s.local.HooksForWhen(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
+func (s *LifecycleStore) HooksForWhen(ctx context.Context, a1 models.LifecycleWhen, a2 string) (r0 []models.AgentLifecycleHook, r1 error) {
+	if s.r.Remote(ctx, "Lifecycle", "HooksForWhen", []any{a1, a2}, func() []any { r0, r1 = s.local.HooksForWhen(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
 		return
 	}
-	return s.local.HooksForWhen(ctx, a1)
+	return s.local.HooksForWhen(ctx, a1, a2)
 }
 
 func (s *LifecycleStore) ListExecutionEventsForProject(ctx context.Context, a1 string, a2 string) (r0 []models.LifecycleExecutionEvent, r1 bool, r2 error) {

@@ -41,7 +41,7 @@ func createChatMemoryProject(t *testing.T, ctx context.Context, projectRepo pers
 	return project
 }
 
-func (s *chatRecallHookStore) HooksForWhen(ctx context.Context, when models.LifecycleWhen) ([]models.AgentLifecycleHook, error) {
+func (s *chatRecallHookStore) HooksForWhen(ctx context.Context, when models.LifecycleWhen, _ string) ([]models.AgentLifecycleHook, error) {
 	s.seen = append(s.seen, when)
 	var out []models.AgentLifecycleHook
 	for _, h := range s.hooks {

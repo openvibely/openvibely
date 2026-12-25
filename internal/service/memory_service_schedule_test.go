@@ -521,7 +521,7 @@ func TestMemoryServiceEnsureProjectRepairsLegacyMemoryAgents(t *testing.T) {
 			t.Fatalf("legacy/duplicate memory agent should be deleted, got %#v", old)
 		}
 	}
-	hooks, err := repos.lifecycles.HooksForWhen(ctx, models.LifecycleBeforeRun)
+	hooks, err := repos.lifecycles.HooksForWhen(ctx, models.LifecycleBeforeRun, repos.projectID)
 	if err != nil {
 		t.Fatalf("list before-run hooks: %v", err)
 	}

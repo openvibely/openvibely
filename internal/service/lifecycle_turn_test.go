@@ -29,7 +29,7 @@ type routeHookStore struct {
 	completed []models.LifecycleExecution
 }
 
-func (s *routeHookStore) HooksForWhen(ctx context.Context, when models.LifecycleWhen) ([]models.AgentLifecycleHook, error) {
+func (s *routeHookStore) HooksForWhen(ctx context.Context, when models.LifecycleWhen, _ string) ([]models.AgentLifecycleHook, error) {
 	var out []models.AgentLifecycleHook
 	for _, h := range s.hooks {
 		if h.When == when && h.Enabled {
@@ -360,10 +360,16 @@ func TestPrepareLifecycleTurn_AfterCompleteStillRunsForDeadlineFailure(t *testin
 }
 
 func TestPrepareLifecycleTurn_AfterCompletePreservesRuntimeTools(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
+	env := teststores.New(t)
+	agent := &models.Agent{Name: "Learning Hook", Enabled: true}
+	if err := env.Agents.Create(ctx, agent); err != nil {
+		t.Fatalf("create hook agent: %v", err)
+	}
 	done := make(chan error, 1)
 	store := &routeHookStore{hooks: []models.AgentLifecycleHook{{
 		ID:             "learn",
+		AgentID:        agent.ID,
 		When:           models.LifecycleAfterComplete,
 		SkillKey:       "observe_task_for_learning",
 		OutputContract: models.OutputContractLearningSummary,
@@ -378,7 +384,6 @@ func TestPrepareLifecycleTurn_AfterCompletePreservesRuntimeTools(t *testing.T) {
 		done <- nil
 		return json.RawMessage(`{"summary":"ok","nothing_to_save":true}`), nil
 	}), nil)
-	env := teststores.New(t)
 	worker := NewWorkerService(nil, 0, nil)
 	worker.SetLifecycleRunner(runner)
 	worker.SetLifecycleSkillRoot(t.TempDir())
@@ -426,7 +431,7 @@ func TestPrepareLifecycleTurn_AssignedAgentRoutesAgentOwnedSkills(t *testing.T) 
 
 	var routeCalled bool
 	var available any
-	store := &routeHookStore{hooks: []models.AgentLifecycleHook{{ID: "route", When: models.LifecycleRouteTask, SkillKey: "route_task", OutputContract: models.OutputContractSelectedSkills, Blocking: true, Enabled: true}}}
+	store := &routeHookStore{hooks: []models.AgentLifecycleHook{{ID: "route", AgentID: agent.ID, When: models.LifecycleRouteTask, SkillKey: "route_task", OutputContract: models.OutputContractSelectedSkills, Blocking: true, Enabled: true}}}
 	runner := lifecycle.NewRunner(store, routeHookInvokerFunc(func(ctx context.Context, hook models.AgentLifecycleHook, in lifecycle.HookInput) (json.RawMessage, error) {
 		routeCalled = true
 		available = in.Extras["available_skills"]
@@ -827,10 +832,15 @@ func TestPrepareLifecycleTurn_ScheduledSkillMaintenanceTaskUsesScopedSkillLibrar
 		t.Fatalf("load system agent: agent=%#v err=%v", agent, err)
 	}
 
+	router := &models.Agent{Name: "Maintenance Router", Enabled: true}
+	if err := agentRepo.Create(ctx, router); err != nil {
+		t.Fatalf("create route agent: %v", err)
+	}
+
 	var routeCalled bool
 	var available any
 	var routeTitle string
-	store := &routeHookStore{hooks: []models.AgentLifecycleHook{{ID: "route", When: models.LifecycleRouteTask, SkillKey: "route_task", OutputContract: models.OutputContractSelectedSkills, Blocking: true, Enabled: true}}}
+	store := &routeHookStore{hooks: []models.AgentLifecycleHook{{ID: "route", AgentID: router.ID, When: models.LifecycleRouteTask, SkillKey: "route_task", OutputContract: models.OutputContractSelectedSkills, Blocking: true, Enabled: true}}}
 	runner := lifecycle.NewRunner(store, routeHookInvokerFunc(func(ctx context.Context, hook models.AgentLifecycleHook, in lifecycle.HookInput) (json.RawMessage, error) {
 		routeCalled = true
 		available = in.Extras["available_skills"]
@@ -1025,7 +1035,7 @@ func TestPrepareLifecycleTurn_MemoryConsolidationTaskRoutesConsolidateMemorySkil
 	var routeCalled bool
 	var available any
 	var routeTitle string
-	store := &routeHookStore{hooks: []models.AgentLifecycleHook{{ID: "route", When: models.LifecycleRouteTask, SkillKey: "route_task", OutputContract: models.OutputContractSelectedSkills, Blocking: true, Enabled: true}}}
+	store := &routeHookStore{hooks: []models.AgentLifecycleHook{{ID: "route", AgentID: agent.ID, When: models.LifecycleRouteTask, SkillKey: "route_task", OutputContract: models.OutputContractSelectedSkills, Blocking: true, Enabled: true}}}
 	runner := lifecycle.NewRunner(store, routeHookInvokerFunc(func(ctx context.Context, hook models.AgentLifecycleHook, in lifecycle.HookInput) (json.RawMessage, error) {
 		routeCalled = true
 		available = in.Extras["available_skills"]
@@ -1078,7 +1088,7 @@ func TestPrepareLifecycleTurn_AssignedAgentWithNoSkillsRoutesEmptyIndex(t *testi
 
 	var routeCalled bool
 	var available any
-	store := &routeHookStore{hooks: []models.AgentLifecycleHook{{ID: "route", When: models.LifecycleRouteTask, SkillKey: "route_task", OutputContract: models.OutputContractSelectedSkills, Blocking: true, Enabled: true}}}
+	store := &routeHookStore{hooks: []models.AgentLifecycleHook{{ID: "route", AgentID: agent.ID, When: models.LifecycleRouteTask, SkillKey: "route_task", OutputContract: models.OutputContractSelectedSkills, Blocking: true, Enabled: true}}}
 	runner := lifecycle.NewRunner(store, routeHookInvokerFunc(func(ctx context.Context, hook models.AgentLifecycleHook, in lifecycle.HookInput) (json.RawMessage, error) {
 		routeCalled = true
 		available = in.Extras["available_skills"]
@@ -1172,7 +1182,7 @@ func TestPrepareLifecycleTurn_AssignedAgentRouteHookDoesNotExposeStandaloneSkill
 	}
 
 	var routeTools *llmcontracts.RuntimeTools
-	store := &routeHookStore{hooks: []models.AgentLifecycleHook{{ID: "route", When: models.LifecycleRouteTask, SkillKey: "route_task", OutputContract: models.OutputContractSelectedSkills, Blocking: true, Enabled: true}}}
+	store := &routeHookStore{hooks: []models.AgentLifecycleHook{{ID: "route", AgentID: agent.ID, When: models.LifecycleRouteTask, SkillKey: "route_task", OutputContract: models.OutputContractSelectedSkills, Blocking: true, Enabled: true}}}
 	runner := lifecycle.NewRunner(store, routeHookInvokerFunc(func(ctx context.Context, hook models.AgentLifecycleHook, in lifecycle.HookInput) (json.RawMessage, error) {
 		routeTools = llmcontracts.RuntimeToolsFromContext(ctx)
 		return routePayload([]string{"task_skill"}, 0.9), nil
@@ -1299,15 +1309,15 @@ func TestPrepareLifecycleTurn_AfterCompleteIncludesAssignedAgentLearningContextA
 
 	env := teststores.New(t)
 	agentRepo := env.Agents
-	agent := &models.Agent{ID: "reviewer-id", Key: "reviewer", Name: "Reviewer", Description: "Reviews code changes", Enabled: true, Scope: models.AgentScopeProject, Tools: []string{"skill_view"}}
+	agent := &models.Agent{ID: "reviewer-id", Key: "reviewer", Name: "Reviewer", Description: "Reviews code changes", Enabled: true, Scope: models.AgentScopeProject, ProjectID: "default", Tools: []string{"skill_view"}}
 	if err := agentRepo.Create(ctx, agent); err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 
 	done := make(chan error, 1)
 	store := &routeHookStore{hooks: []models.AgentLifecycleHook{
-		{ID: "route", When: models.LifecycleRouteTask, SkillKey: "route_task", OutputContract: models.OutputContractSelectedSkills, Blocking: true, Enabled: true},
-		{ID: "learn", When: models.LifecycleAfterComplete, SkillKey: "observe_task_for_learning", OutputContract: models.OutputContractLearningSummary, Enabled: true},
+		{ID: "route", AgentID: agent.ID, When: models.LifecycleRouteTask, SkillKey: "route_task", OutputContract: models.OutputContractSelectedSkills, Blocking: true, Enabled: true},
+		{ID: "learn", AgentID: agent.ID, When: models.LifecycleAfterComplete, SkillKey: "observe_task_for_learning", OutputContract: models.OutputContractLearningSummary, Enabled: true},
 	}}
 	runner := lifecycle.NewRunner(store, routeHookInvokerFunc(func(ctx context.Context, hook models.AgentLifecycleHook, in lifecycle.HookInput) (json.RawMessage, error) {
 		switch hook.ID {

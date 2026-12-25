@@ -157,6 +157,18 @@ func TestLLMHookInvoker_UsesConfiguredModelIDFromAgent(t *testing.T) {
 	}
 }
 
+func TestLLMHookInvoker_SkipsUnavailableAgent(t *testing.T) {
+	caller := &fakeCaller{reply: `{"title":"hook","content":"context"}`}
+	invoker := NewLLMHookInvoker(caller, &fakeAgentLookup{}, &fakeLLMConfig{def: &models.LLMConfig{Model: "fallback"}})
+	hook := models.AgentLifecycleHook{AgentID: "unavailable", OutputContract: models.OutputContractContextBlock}
+	if _, err := invoker.Invoke(t.Context(), hook, HookInput{}); err == nil || !strings.Contains(err.Error(), "hook agent unavailable") {
+		t.Fatalf("Invoke error = %v, want unavailable agent", err)
+	}
+	if caller.calledDirect || caller.calledWithDef || caller.calledWithDefNoTools {
+		t.Fatal("called the provider for an unavailable agent")
+	}
+}
+
 func TestLLMHookInvoker_MissingConfiguredModelIDFallsBackToDefault(t *testing.T) {
 	caller := &fakeCaller{reply: `{"content":"hello"}`}
 	defaultConfig := &models.LLMConfig{ID: "default-config", Name: "Default", Provider: models.ProviderTest, Model: "default-model"}
@@ -251,7 +263,7 @@ func TestRunner_GoalHookAfterConfiguredModelDeletionUsesDefault(t *testing.T) {
 	if err := agentRepo.Create(ctx, goal); err != nil {
 		t.Fatalf("create goal agent: %v", err)
 	}
-	seededHooks, err := lifecycleRepo.HooksForWhen(ctx, models.LifecycleAfterComplete)
+	seededHooks, err := lifecycleRepo.HooksForWhen(ctx, models.LifecycleAfterComplete, project.ID)
 	if err != nil {
 		t.Fatalf("list seeded after-complete hooks: %v", err)
 	}
@@ -632,8 +644,9 @@ func TestLLMHookInvoker_ExtractsInlineJSONAfterProse(t *testing.T) {
 func TestLLMHookInvoker_FallsBackToDefault(t *testing.T) {
 	caller := &fakeCaller{reply: `{"selected_mode":"x","mode":"x","action":"continue","confidence":0.5}`}
 	def := &models.LLMConfig{Name: "default", Model: "haiku"}
-	inv := NewLLMHookInvoker(caller, &fakeAgentLookup{byID: map[string]*models.Agent{}}, &fakeLLMConfig{def: def})
-	if _, err := inv.Invoke(context.Background(), models.AgentLifecycleHook{AgentID: "missing"}, HookInput{}); err != nil {
+	agents := &fakeAgentLookup{byID: map[string]*models.Agent{"hook-agent": {Model: "inherit"}}}
+	inv := NewLLMHookInvoker(caller, agents, &fakeLLMConfig{def: def})
+	if _, err := inv.Invoke(context.Background(), models.AgentLifecycleHook{AgentID: "hook-agent"}, HookInput{}); err != nil {
 		t.Fatalf("Invoke: %v", err)
 	}
 	if caller.lastConfig.Model != "haiku" {

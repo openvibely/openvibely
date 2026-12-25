@@ -32,7 +32,7 @@ func (w *WorkerService) prepareHookBaseline(ctx context.Context, projectID strin
 	}
 	b := &hookBaseline{}
 	ctx = context.WithValue(ctx, hookBaselineKey{}, b)
-	hooks, _ := w.lifecycleRepo.HooksForWhen(ctx, models.LifecycleAfterComplete)
+	hooks, _ := w.lifecycleRepo.HooksForWhen(ctx, models.LifecycleAfterComplete, projectID)
 	for _, h := range hooks {
 		if p, err := models.ParseHookPolicy(h.RunPolicyJSON, h.When); err == nil && p.Condition == "changed" {
 			if w.agentRepo != nil {
@@ -180,11 +180,11 @@ func (w *WorkerService) customizeHookTools(ctx context.Context, h models.AgentLi
 	}
 	p, _ := models.ParseHookPolicy(h.RunPolicyJSON, h.When)
 	a, err := w.agentRepo.GetByID(ctx, h.AgentID)
-	if a != nil && a.ProjectID != "" && a.ProjectID != in.ProjectID {
+	if err != nil || a == nil || (a.ProjectID != "" && a.ProjectID != in.ProjectID) {
 		in.Skip = true
 		return in
 	}
-	if err != nil || a == nil || a.SystemKind != "" {
+	if a.SystemKind != "" {
 		in.Skip = p.WorkingDirectory == "worktree"
 		return in
 	}

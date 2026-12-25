@@ -1028,19 +1028,19 @@ func (w *WorkerService) runLifecycleSlotWithExtras(ctx context.Context, when mod
 		}
 		if w.agentRepo != nil {
 			agent, err := w.agentRepo.GetByID(ctx, h.AgentID)
-			if err != nil {
+			if err != nil || agent == nil || !agent.Enabled || agent.ArchivedAt != nil || agent.GeneratedStatus == models.AgentStatusArchived {
 				return false
 			}
-			if agent != nil && obsoleteCuratorHook(agent.SystemKind, h) {
+			if obsoleteCuratorHook(agent.SystemKind, h) {
 				return false
 			}
-			if agent != nil && agent.ProjectID != "" && agent.ProjectID != task.ProjectID {
+			if agent.ProjectID != "" && agent.ProjectID != task.ProjectID {
 				return false
 			}
-			if policy.WorkingDirectory == "worktree" && (agent == nil || agent.SystemKind != "") {
+			if policy.WorkingDirectory == "worktree" && agent.SystemKind != "" {
 				return false
 			}
-			if agent != nil && agent.SystemKind == models.AgentSystemKindSkillCurator && h.When == models.LifecycleAfterComplete {
+			if agent.SystemKind == models.AgentSystemKindSkillCurator && h.When == models.LifecycleAfterComplete {
 				permissions := projectManagedPermissions(ctx, w.projectRepo, task.ProjectID)
 				if !permissions.ReadSkills || !permissions.WriteSkills {
 					return false
