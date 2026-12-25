@@ -828,6 +828,8 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 					b.waitFor("first project remembers Analytics", `location.pathname+location.search`, "/analytics?project_id=p1")
 				}
 			}
+			// The last selection can still be uploading when Chrome is torn down.
+			b.waitFor("final project preferences acknowledged", `String(!Object.keys(localStorage).some(key => key.includes(".project-preference-outbox.")))`, "true")
 			require.Equal(t, "[]", b.evaluate(`JSON.stringify(switchErrors)`))
 			return
 		}
