@@ -74,30 +74,31 @@ var paramNames = map[string]map[string][]string{
 		"ForPage": {"ref"},
 	},
 	"Organizations": {
-		"AcceptInvitation":      {"tokenHash", "now", "newUser", "existingUserID", "sessionHash"},
-		"BindHostedOwner":       {"subject", "email"},
-		"Bootstrap":             {"username", "hash"},
-		"ChangeMember":          {"actorID", "userID", "role", "remove"},
-		"ChangePassword":        {"userID", "oldHash", "newHash", "sessionHash"},
-		"ComparePreferences":    {"userID", "expected", "values", "guards"},
-		"CreateInvitation":      {"actorID", "id", "tokenHash", "role", "expiresAt"},
-		"CreateSession":         {"tokenHash", "userID", "expiresAt", "verifiedHash"},
-		"ExtendSession":         {"tokenHash", "now", "expiresAt"},
-		"InitializeServerAdmin": {"authOff"},
-		"Invitations":           {},
-		"Members":               {},
-		"Organization":          {},
-		"Preferences":           {"userID", "keys"},
-		"RenameOrganization":    {"actor", "name"},
-		"RevokeInvitation":      {"actorID", "id"},
-		"RevokeSession":         {"hash"},
-		"ServerAccounts":        {"actorID"},
-		"SessionUser":           {"tokenHash", "now"},
-		"SetPreferences":        {"userID", "values"},
-		"SetServerAdmin":        {"actorID", "userID", "enabled"},
-		"UpdateProfile":         {"userID", "displayName", "photo"},
-		"UserByID":              {"id"},
-		"UserByUsername":        {"name"},
+		"AcceptInvitation":         {"tokenHash", "now", "newUser", "existingUserID", "sessionHash"},
+		"BindHostedOwner":          {"subject", "email"},
+		"Bootstrap":                {"username", "hash"},
+		"ChangeMember":             {"actorID", "userID", "role", "remove"},
+		"ChangePassword":           {"userID", "oldHash", "newHash", "sessionHash"},
+		"ComparePreferences":       {"userID", "expected", "values", "guards"},
+		"CreateInvitation":         {"actorID", "id", "tokenHash", "role", "expiresAt"},
+		"CreateSession":            {"tokenHash", "userID", "expiresAt", "verifiedHash"},
+		"ExtendSession":            {"tokenHash", "now", "expiresAt"},
+		"InitializeServerAdmin":    {"authOff"},
+		"Invitations":              {},
+		"Members":                  {},
+		"Organization":             {},
+		"Preferences":              {"userID", "keys"},
+		"RenameOrganization":       {"actor", "name"},
+		"RevokeInvitation":         {"actorID", "id"},
+		"RevokeSession":            {"hash"},
+		"SaveOrganizationSettings": {"actor", "orgID", "originalName", "name", "roles"},
+		"ServerAccounts":           {"actorID"},
+		"SessionUser":              {"tokenHash", "now"},
+		"SetPreferences":           {"userID", "values"},
+		"SetServerAdmin":           {"actorID", "userID", "enabled"},
+		"UpdateProfile":            {"userID", "displayName", "photo"},
+		"UserByID":                 {"id"},
+		"UserByUsername":           {"name"},
 	},
 	"GitHubConnections": {
 		"DeleteOwn": {"expected"},
@@ -1076,6 +1077,13 @@ func (s *OrganizationStore) RevokeSession(ctx context.Context, a1 string) (r0 er
 		return
 	}
 	return s.local.RevokeSession(ctx, a1)
+}
+
+func (s *OrganizationStore) SaveOrganizationSettings(ctx context.Context, a1 string, a2 string, a3 string, a4 string, a5 map[string]persistence.OrgRoleEdit) (r0 error) {
+	if s.r.Remote(ctx, "Organizations", "SaveOrganizationSettings", []any{a1, a2, a3, a4, a5}, func() []any { r0 = s.local.SaveOrganizationSettings(ctx, a1, a2, a3, a4, a5); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.SaveOrganizationSettings(ctx, a1, a2, a3, a4, a5)
 }
 
 func (s *OrganizationStore) ServerAccounts(ctx context.Context, a1 string) (r0 []models.ServerAccount, r1 error) {
