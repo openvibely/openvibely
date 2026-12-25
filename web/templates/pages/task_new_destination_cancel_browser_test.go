@@ -58,7 +58,7 @@ func TestBrowserFunctional_NewTaskDestinationSendCancellation(t *testing.T) {
 						b.clickMenuBackdrop("#task-message-input")
 					}
 					b.waitFor("server picker dismissed", `document.querySelector('[data-composer-server]').getAttribute('aria-expanded')`, "false")
-					b.click("[data-composer-server]")
+					b.clickRightEdge("[data-composer-server]")
 				}
 				b.click(`[data-composer-destination-picker] button[data-value="0123456789abcdef"]`)
 				b.waitFor("server choice leaves menus closed", `String(!document.querySelector('[data-composer-destination-picker] [popover]').matches(':popover-open'))`, "true")

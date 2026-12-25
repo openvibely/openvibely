@@ -150,7 +150,7 @@ templ webhookEditor(view ChannelsSettingsView) {
  #webhook-curl [aria-pressed=true] {background:oklch(var(--bc)/.12)}
  #webhook-curl pre {padding:10px 12px;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.42 ui-monospace,monospace}
  #webhook-curl .code-copy-btn {position:absolute;right:6px;top:6px}
- #webhook_form .inspector-property-row:active:hover {transform:none}
+ #webhook_form {--inspector-press-scale:1}
  #webhook_form .modal-action {padding:0 var(--wh-pad);height:66px;align-items:center;flex:none}
  #webhook_form .modal-action .btn {height:38px;min-height:0}
  @media(max-width:767px){#webhook_modal{--wh-pad:24px}#webhook_form .webhook-identity{grid-template-columns:1fr}#webhook_modal_title{padding-block:14px}#webhook_modal .ov-modal-close{top:16px;right:14px}}
