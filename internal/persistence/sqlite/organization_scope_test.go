@@ -197,3 +197,42 @@ func TestOrganizationInvitationReadUsesAuthorizationSnapshot(t *testing.T) {
 	_, err = repo.Invitations(ctx)
 	require.ErrorIs(t, err, persistence.ErrOrgDenied)
 }
+
+func TestOrganizationSettingsAtomicSave(t *testing.T) {
+	r := NewOrganizationRepo(testutil.NewTestDB(t))
+	s := service.NewOrganizationService(r, "secret")
+	ctx := t.Context()
+	const alice = models.BootstrapUserID
+	require.NoError(t, s.Bootstrap(ctx, "alice", "alice-password", true))
+	org, err := r.Organization(ctx)
+	require.NoError(t, err)
+	token, err := s.Invite(ctx, alice, "member")
+	require.NoError(t, err)
+	bob, err := s.Accept(ctx, token, "bob", "long-password-value", "")
+	require.NoError(t, err)
+	require.NoError(t, r.ChangeMember(ctx, alice, bob.UserID, "admin", false))
+	save := func(actor, id, before, after string) error {
+		return r.SaveOrganizationSettings(ctx, actor, org.ID, org.Name, "Updated", map[string]persistence.OrgRoleEdit{id: {Before: before, After: after}})
+	}
+	require.ErrorIs(t, save(alice, bob.UserID, "member", "owner"), persistence.ErrOrgConflict)
+	require.ErrorIs(t, save(bob.UserID, bob.UserID, "admin", "owner"), persistence.ErrOrgDenied)
+	require.ErrorIs(t, save(alice, alice, "owner", "member"), persistence.ErrLastOwner)
+	require.ErrorIs(t, r.SaveOrganizationSettings(ctx, alice, "other", org.Name, "Updated", nil), persistence.ErrOrgDenied)
+	unchanged, err := r.Organization(ctx)
+	require.NoError(t, err)
+	require.Equal(t, org.Name, unchanged.Name)
+	require.NoError(t, r.SaveOrganizationSettings(ctx, alice, org.ID, org.Name, "Updated", map[string]persistence.OrgRoleEdit{
+		alice: {Before: "owner", After: "admin"}, bob.UserID: {Before: "admin", After: "owner"},
+	}))
+	require.ErrorIs(t, save(alice, bob.UserID, "owner", "member"), persistence.ErrOrgDenied)
+	results := make(chan error, 2)
+	for _, name := range []string{"First", "Second"} {
+		go func() { results <- r.SaveOrganizationSettings(ctx, bob.UserID, org.ID, "Updated", name, nil) }()
+	}
+	first, second := <-results, <-results
+	if first != nil {
+		first, second = second, first
+	}
+	require.NoError(t, first)
+	require.ErrorIs(t, second, persistence.ErrOrgConflict)
+}
