@@ -11,6 +11,7 @@ import (
 	"github.com/openvibely/openvibely/internal/applog"
 	llmoauth "github.com/openvibely/openvibely/internal/llm/oauth"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/oauthrefresh"
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
@@ -20,8 +21,7 @@ const (
 	oauthBackgroundIdentityLookupTimeout = 10 * time.Second
 )
 
-// OAuthRefreshService keeps built-in OAuth model credentials fresh while the
-// models are idle. Credentials are always refreshed and persisted per config.
+// OAuthRefreshService schedules independent model and channel credential checks.
 type OAuthRefreshService struct {
 	repo             persistence.LLMConfigStore
 	manager          *llmoauth.Manager
@@ -34,6 +34,7 @@ type OAuthRefreshService struct {
 	afterRefresh     func(context.Context, bool)
 	interval         time.Duration
 	wg               sync.WaitGroup
+	channels         []func(context.Context, time.Duration) error
 }
 
 func NewOAuthRefreshService(repo persistence.LLMConfigStore, manager *llmoauth.Manager) *OAuthRefreshService {
@@ -75,39 +76,41 @@ func (s *OAuthRefreshService) SetAfterRefresh(hook func(context.Context, bool)) 
 	s.afterRefresh = hook
 }
 
+// RegisterChannel adds an idle grant check before Start.
+func (s *OAuthRefreshService) RegisterChannel(check func(context.Context, time.Duration) error) {
+	s.channels = append(s.channels, check)
+}
+
 func (s *OAuthRefreshService) Start(ctx context.Context) {
-	if s == nil || s.repo == nil || s.manager == nil {
+	if s == nil {
 		return
 	}
-	s.wg.Add(1)
-	go func() {
-		defer s.wg.Done()
-		s.runAndLog(ctx, true)
-		ticker := time.NewTicker(s.interval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				s.runAndLog(ctx, false)
+	if s.repo != nil && s.manager != nil {
+		s.schedule(ctx, "models", s.RunOnce, s.afterRefresh)
+	}
+	for _, check := range s.channels {
+		s.schedule(ctx, "channels", func(ctx context.Context) error { return check(ctx, oauthBackgroundRefreshMinTTL) }, nil)
+	}
+}
+
+func (s *OAuthRefreshService) schedule(ctx context.Context, kind string, check func(context.Context) error, after func(context.Context, bool)) {
+	s.wg.Go(func() {
+		oauthrefresh.Schedule(ctx, s.interval, func(startup bool) error {
+			err := check(ctx)
+			if err != nil && ctx.Err() == nil {
+				applog.Infof("[oauth-refresh] %s background refresh completed with errors: %v", kind, err)
 			}
-		}
-	}()
+			if ctx.Err() == nil && after != nil {
+				after(ctx, startup)
+			}
+			return err
+		})
+	})
 }
 
 func (s *OAuthRefreshService) Stop() {
 	if s != nil {
 		s.wg.Wait()
-	}
-}
-
-func (s *OAuthRefreshService) runAndLog(ctx context.Context, startup bool) {
-	if err := s.RunOnce(ctx); err != nil && !errors.Is(err, context.Canceled) {
-		applog.Infof("[oauth-refresh] background refresh completed with errors: %v", err)
-	}
-	if ctx.Err() == nil && s.afterRefresh != nil {
-		s.afterRefresh(ctx, startup)
 	}
 }
 

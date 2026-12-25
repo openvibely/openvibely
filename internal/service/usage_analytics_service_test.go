@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -786,10 +787,10 @@ func TestUsageAnalyticsService_FetchesLiveOAuthAccountUsage(t *testing.T) {
 		t.Fatalf("create api key config: %v", err)
 	}
 
-	calls := 0
+	var calls atomic.Int32
 	svc := NewUsageAnalyticsService(usageRepo, configRepo)
 	svc.SetAccountUsageFetcher(func(ctx context.Context, cfg models.LLMConfig) (*models.AccountUsageResult, error) {
-		calls++
+		calls.Add(1)
 		pct := 42.0
 		window := 300
 		reset := "2026-06-04T05:59:00Z"
@@ -810,7 +811,7 @@ func TestUsageAnalyticsService_FetchesLiveOAuthAccountUsage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildAnalyticsUsage: %v", err)
 	}
-	if calls != 2 {
+	if calls := calls.Load(); calls != 2 {
 		t.Fatalf("expected two OAuth fetches, got %d", calls)
 	}
 	if len(view.AccountLimits) != 2 {
@@ -1335,11 +1336,11 @@ func TestUsageAnalyticsService_KeepsDistinctOAuthAccountsSeparate(t *testing.T) 
 		t.Fatalf("create second config: %v", err)
 	}
 
-	calls := 0
+	var calls atomic.Int32
 	svc := NewUsageAnalyticsService(usageRepo, configRepo)
 	svc.SetAccountUsageFetcher(func(ctx context.Context, cfg models.LLMConfig) (*models.AccountUsageResult, error) {
-		calls++
-		raw := map[string]any{"seven_day": map[string]any{"utilization": float64(calls), "resets_at": fmt.Sprintf("2026-06-0%dT09:00:00Z", calls+4)}}
+		n := calls.Add(1)
+		raw := map[string]any{"seven_day": map[string]any{"utilization": float64(n), "resets_at": fmt.Sprintf("2026-06-0%dT09:00:00Z", n+4)}}
 		return normalizeAnthropicAccountUsage(cfg, raw)
 	})
 
@@ -1347,7 +1348,7 @@ func TestUsageAnalyticsService_KeepsDistinctOAuthAccountsSeparate(t *testing.T) 
 	if err != nil {
 		t.Fatalf("BuildAnalyticsUsage: %v", err)
 	}
-	if calls != 2 {
+	if calls := calls.Load(); calls != 2 {
 		t.Fatalf("expected two provider fetches for distinct Anthropic accounts, got %d", calls)
 	}
 	if len(view.AccountLimits) != 2 {

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/oauthrefresh"
 )
 
 // Only ciphertext crosses the storage boundary. Amounts are micro-USD.
@@ -15,6 +16,7 @@ type XGrant struct {
 }
 type XStore interface {
 	ChannelStore
+	oauthrefresh.LeaseStore
 	XAdmin(context.Context, string, string) (string, error)
 	XApp(context.Context, string, string) ([]byte, int64, error)
 	XLoad(context.Context, string) (XGrant, error)

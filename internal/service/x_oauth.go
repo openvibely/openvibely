@@ -23,6 +23,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/oauthrefresh"
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
@@ -62,6 +63,7 @@ type XAccounts struct {
 	client   *http.Client
 	slots    chan struct{}
 	locks    sync.Map
+	refresh  oauthrefresh.Manager[xCredential]
 	mu       sync.Mutex
 	pending  map[string]xConsent
 	streams  map[string]*xStream
@@ -257,50 +259,38 @@ func (x *XAccounts) oauth(ctx context.Context, g persistence.XGrant, op string, 
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	res, err := x.client.Do(req)
 	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return errXTransport
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
+		if res.StatusCode == 429 {
+			until := xRetryTime(res)
+			_ = x.db.XPause(ctx, g.C.Scope, until)
+			return channel.RetryAfter{Delay: time.Until(time.Unix(until, 0))}
+		}
+		if q.Get("grant_type") == "refresh_token" {
+			if res.StatusCode >= 500 || res.StatusCode == 408 {
+				return errXTransport
+			}
+			var failure struct{ Error string }
+			if (res.StatusCode == 400 || res.StatusCode == 401 || res.StatusCode == 403) && json.NewDecoder(io.LimitReader(res.Body, 65536)).Decode(&failure) == nil && failure.Error == "invalid_grant" {
+				return oauthrefresh.ErrReauthenticationRequired
+			}
+			return fmt.Errorf("X OAuth refresh failed (%d)", res.StatusCode)
+		}
 		return channel.ErrTerminal
 	}
 	if t == nil {
 		return nil
 	}
 	if json.NewDecoder(io.LimitReader(res.Body, 65536)).Decode(t) != nil {
-		return channel.ErrTerminal
+		return errXTransport
 	}
 	t.Until = time.Now().Unix() + t.Expires
 	return nil
-}
-func (x *XAccounts) token(ctx context.Context, c channel.Connection) (persistence.XGrant, xToken, error) {
-	defer x.lock(c.ID)()
-	g, err := x.db.XLoad(ctx, c.ID)
-	var t xToken
-	if err != nil || !g.C.Enabled || g.C.Revision != c.Revision || g.C.Account != c.Account || x.unseal(grantLabel(g.C), g.Token, &t) != nil || g.Problem == "reauthorize" {
-		return g, t, channel.ErrTerminal
-	}
-	if t.Until <= time.Now().Unix()+60 {
-		var next xToken
-		err = x.oauth(ctx, g, "token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {t.Refresh}}, &next)
-		if err == nil {
-			if next.Scope == "" {
-				next.Scope = t.Scope
-			}
-			if !next.valid(strings.Fields(t.Scope)) {
-				err = channel.ErrTerminal
-			}
-		}
-		if err != nil {
-			_ = x.db.XProblem(context.WithoutCancel(ctx), g, "reauthorize")
-			return g, t, channel.ErrTerminal
-		}
-		if err = x.db.XRotate(ctx, g, x.seal(grantLabel(g.C), next)); err != nil {
-			return g, t, err
-		}
-		g.Version++
-		t = next
-	}
-	return g, t, nil
 }
 func (x *XAccounts) me(ctx context.Context, g persistence.XGrant, t xToken) (XUser, error) {
 	var v struct{ Data XUser }
@@ -313,7 +303,33 @@ func (x *XAccounts) me(ctx context.Context, g persistence.XGrant, t xToken) (XUs
 	}
 	return v.Data, nil
 }
+
+var errXUnauthorized = errors.New("X rejected access token")
+
 func (x *XAccounts) request(ctx context.Context, g persistence.XGrant, t xToken, method, path string, body, out any, check func() error) error {
+	// A preceding read in a multi-step action may have rotated the token.
+	if method != http.MethodGet && g.C.Revision != 0 {
+		var err error
+		g, t, err = x.token(ctx, g.C)
+		if err != nil {
+			return err
+		}
+	}
+	err := x.requestOnce(ctx, g, t, method, path, body, out, check)
+	if !errors.Is(err, errXUnauthorized) || g.C.Revision == 0 {
+		return err
+	}
+	fresh, e := x.ensureToken(ctx, g.C, t.Access, 0)
+	if e != nil {
+		return e
+	}
+	// Never replay a write, even when the provider returned 401.
+	if method != http.MethodGet || fresh.t.Access == t.Access {
+		return err
+	}
+	return x.requestOnce(ctx, fresh.g, fresh.t, method, path, body, out, check)
+}
+func (x *XAccounts) requestOnce(ctx context.Context, g persistence.XGrant, t xToken, method, path string, body, out any, check func() error) error {
 	select {
 	case x.slots <- struct{}{}:
 		defer func() { <-x.slots }()
@@ -352,10 +368,10 @@ func (x *XAccounts) request(ctx context.Context, g persistence.XGrant, t xToken,
 			return channel.RetryAfter{Delay: time.Until(time.Unix(until, 0))}
 		}
 	}
-	if res.StatusCode == 401 || res.StatusCode == 403 {
-		if res.StatusCode == 401 {
-			_ = x.db.XProblem(ctx, g, "reauthorize")
-		}
+	if res.StatusCode == 401 {
+		return errXUnauthorized
+	}
+	if res.StatusCode == 403 {
 		return channel.ErrTerminal
 	}
 	if res.StatusCode >= 500 {

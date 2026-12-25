@@ -28,7 +28,10 @@ func (x *XAccounts) open(ctx context.Context, c channel.Connection) (channel.Run
 		return nil, channel.ErrTerminal
 	}
 	g, t, err := x.token(ctx, c)
-	if err != nil || !t.valid(r.opts.Scopes) || g.C.Scope != c.Scope {
+	if err != nil {
+		return nil, err
+	}
+	if !t.valid(r.opts.Scopes) || g.C.Scope != c.Scope {
 		return nil, channel.ErrTerminal
 	}
 	return r, nil

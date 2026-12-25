@@ -8,6 +8,10 @@ You supply and fund an [X developer app](https://developer.x.com/). Check [curre
 2. Set `OV_X_GRANT_KEY` to a persistent base64-encoded 32-byte random key, for example from `openssl rand -base64 32`. Store it separately from database backups. Losing or replacing the key makes the encrypted app credentials and grants unreadable. Restart the server with both variables available.
 3. As an organization administrator with project access, use the authenticated server endpoints below. The existing Channels form still configures legacy OAuth 1.0a. These OAuth 2.0 endpoints require the local SQLite service. Keep credentials out of chat, tasks and URLs.
 
+## Token renewal
+
+OpenVibely checks enabled accounts at startup and every 15 minutes, including accounts used only for posting. It refreshes grants within an hour of expiry. Temporary failures keep the saved credentials and trigger retries with backoff. Rate limits pause requests across the app. If X returns `invalid_grant`, reconnect that account. A rejected read can retry once with a replacement token. OpenVibely never automatically repeats a write during OAuth recovery.
+
 ## Authorize an account
 
 Send JSON to `POST /channels/x/oauth/start?project_id=PROJECT` from the logged-in browser. This example requests mention intake and posting. The amounts illustrate the units only. Choose your own estimates and set consent only after the account holder agrees.
