@@ -321,6 +321,64 @@ func TestLiveWebSocketBrowserTaskNavigationKeepsProjectStream(t *testing.T) {
 	require.Zero(t, reads.lists.Load(), "navigation reloaded the board")
 }
 
+func TestLiveWebSocketBrowserSwarmWorkflow(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser regression")
+	}
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" {
+		t.Skip("Chrome not installed")
+	}
+	b := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: b})
+	h, app := env.Handler, env.Echo
+	parent := createTask(t, h, "default", "Release", func(task *models.Task) {
+		task.Status, task.SwarmRole = models.StatusBlocked, models.SwarmRoleParent
+	})
+	worker := createTask(t, h, "default", "Build", func(task *models.Task) {
+		task.ParentTaskID, task.SwarmRole = &parent.ID, models.SwarmRoleWorker
+	})
+	app.POST("/test/add-merger", func(c echo.Context) error {
+		return h.taskSvc.Create(c.Request().Context(), &models.Task{
+			ProjectID: parent.ProjectID, Title: "Merge", Prompt: "Merge", Category: models.CategoryActive,
+			ParentTaskID: &parent.ID, SwarmRole: models.SwarmRoleMerger, Status: models.StatusBlocked, SwarmSequence: 1000,
+		})
+	})
+	app.POST("/test/worker/:status", func(c echo.Context) error {
+		return h.taskRepo.UpdateStatus(c.Request().Context(), worker.ID, models.TaskStatus(c.Param("status")))
+	})
+	runner := `<script>window.addEventListener('load',async()=>{
+ const root=()=>document.querySelector('#main-content [data-swarm-workflow]');
+ const wait=async fn=>{for(let i=0;i<240;i++){if(fn())return;await new Promise(r=>setTimeout(r,25))}throw Error('timeout '+fn+' '+root()?.innerText)};
+ const change=async status=>{if(!(await fetch('/test/worker/'+status,{method:'POST'})).ok)throw Error('worker update')};
+ try {
+  await wait(()=>window.openVibelyTasks?.sequence && root());
+  if(document.querySelector('#task-details-panel').hidden)document.querySelector('#task-details-opener').click();
+  document.querySelector('#inspector-tab-chaining').click();
+  await wait(()=>root().offsetWidth && root().innerText.includes('Worker · Queued'));
+  const editor=document.querySelector('#task-chain-panel');
+  if(!(await fetch('/test/add-merger',{method:'POST'})).ok)throw Error('creating merger');
+  await wait(()=>root().innerText.includes('Merger · Waiting'));
+  await change('running');
+  await wait(()=>root().innerText.includes('Worker · In progress') && root().innerText.includes('1 running · 1 waiting'));
+  if(editor!==document.querySelector('#task-chain-panel'))throw Error('replaced follow-up editor');
+  const links=root().querySelectorAll('a.inspector-summary');
+  if(links.length!==2 || links[1].querySelector('[data-summary-title]').textContent!=='Merge' || !links[1].querySelector('.inspector-chevron'))throw Error('wrong inspector rows');
+  const heading=root().querySelector('h3').getBoundingClientRect(), title=links[1].querySelector('[data-summary-title]').getBoundingClientRect();
+  if(Math.abs(heading.left-title.left)>1 || root().scrollWidth>root().clientWidth+12)throw Error('inspector alignment');
+  links[1].click();
+  await wait(()=>root()?.innerText.includes('Swarm parent · In progress') && root().offsetWidth);
+  await change('completed');
+  await wait(()=>root().innerText.includes('Swarm parent · Waiting'));
+  root().querySelector('a').click();
+  await wait(()=>root()?.innerText.includes('Worker · Completed') && root().offsetWidth);
+  await fetch('/browser-result',{method:'POST',body:'pass'});
+ }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)})}
+});</script>`
+	runLiveProjectBrowser(t, chrome, app, "/tasks/"+parent.ID, parent.ProjectID, runner)
+}
+
 func TestLiveWebSocketBrowserSwarmExpansion(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
