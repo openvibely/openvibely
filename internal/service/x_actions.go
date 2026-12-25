@@ -134,6 +134,15 @@ func xRejected(err error) bool {
 	return errors.Is(err, errXUnauthorized) || errors.Is(err, channel.ErrTerminal) || errors.Is(err, errXRejected) || errors.As(err, &retry)
 }
 
+// Only a queued send with no possible side effect may be rescheduled.
+func xSendFailure(ctx context.Context, a channel.Action, err error) channel.Result {
+	var retry channel.RetryAfter
+	if id, _ := persistence.DeliveryClaim(ctx); id != "" && a.Operation == "send" && errors.As(err, &retry) {
+		return channel.Result{SafeToRetry: true, RetryAfter: retry.Delay}
+	}
+	return channel.Result{Blocked: true}
+}
+
 func xValidPost(text string) bool {
 	return strings.TrimSpace(text) != "" && !strings.ContainsAny(text, "@＠") && xWeightedPostLength(text) <= xMaxWeightedPostLength
 }
@@ -145,7 +154,7 @@ func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 	}
 	g, t, err := r.token(ctx, r.c)
 	if err != nil {
-		return fail
+		return xSendFailure(ctx, a, err)
 	}
 	has := func(scope string) bool {
 		return slices.Contains(r.opts.Scopes, scope) && slices.Contains(strings.Fields(t.Scope), scope)
@@ -335,6 +344,8 @@ func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 				result.Blocked = false
 			} else if r.db.XFinishWrite(context.WithoutCancel(ctx), r.c.ID, w.ID, "") != nil {
 				result.Blocked = false
+			} else if i == 0 {
+				return xSendFailure(ctx, a, err)
 			}
 			return result
 		}
