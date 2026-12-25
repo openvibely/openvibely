@@ -89,8 +89,8 @@ type liveCommand struct {
 	Action *remote.Action `json:"action,omitempty"`
 }
 
-func (cmd liveCommand) orgScoped() bool {
-	return cmd.Op == "account_usage" || cmd.Op == "organization"
+func (cmd liveCommand) nonProjectScoped() bool {
+	return cmd.Op == "account_usage" || cmd.Op == "organization" || cmd.Op == "worker_capacity"
 }
 
 // One-shot reads authorize inside the worker so a remote lookup cannot
@@ -447,7 +447,10 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 		projects := map[string]bool{}
 		all := false
 		for _, sub := range subscriptions {
-			if sub.command.orgScoped() {
+			if sub.command.Op == "worker_capacity" {
+				all = true
+			}
+			if sub.command.nonProjectScoped() {
 				continue
 			}
 			projects[sub.command.ProjectID] = true
@@ -480,7 +483,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 		}
 		for id, subscription := range subscriptions {
 			cmd := subscription.command
-			if !all && !projects[cmd.ProjectID] && !models.IsAggregateProject(cmd.ProjectID) {
+			if cmd.Op != "worker_capacity" && !all && !projects[cmd.ProjectID] && !models.IsAggregateProject(cmd.ProjectID) {
 				continue
 			}
 			if cmd.oneShotRead() || !h.liveSubscriptionAllowed(ctx, cmd) {
@@ -558,7 +561,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 	notifyServers := func() {
 		// Refresh in the existing board worker, retaining the viewer's sort and scope.
 		for _, sub := range subscriptions {
-			if sub.command.TaskState {
+			if sub.command.TaskState || sub.command.Op == "worker_capacity" {
 				sub.command.invalidateTasks("task_scope")
 			}
 		}
@@ -736,7 +739,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				writeFrame(liveFrame{ID: cmd.ID, Event: "error", Data: "subscription limit reached"})
 				continue
 			}
-			if cmd.Op != "execution" && cmd.Op != "live" && cmd.Op != "execution_discovery" && cmd.Op != "computer" && !cmd.orgScoped() && cmd.Op != "page" && !cmd.oneShotRead() {
+			if cmd.Op != "execution" && cmd.Op != "live" && cmd.Op != "execution_discovery" && cmd.Op != "computer" && !cmd.nonProjectScoped() && cmd.Op != "page" && !cmd.oneShotRead() {
 				return nil
 			}
 			if !authorized() {
@@ -746,12 +749,13 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 			// Existing subscriptions remain registered throughout this check.
 			if projectWatch != nil {
 				projects := map[string]bool{}
-				if !cmd.orgScoped() {
+				if !cmd.nonProjectScoped() {
 					projects[cmd.ProjectID] = true
 				}
-				all := models.IsAggregateProject(cmd.ProjectID)
+				all := cmd.Op == "worker_capacity" || models.IsAggregateProject(cmd.ProjectID)
 				for _, sub := range subscriptions {
-					if sub.command.orgScoped() {
+					all = all || sub.command.Op == "worker_capacity"
+					if sub.command.nonProjectScoped() {
 						continue
 					}
 					projects[sub.command.ProjectID] = true
@@ -779,7 +783,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 					writeFrame(liveFrame{ID: cmd.ID, Event: "error", Data: "subscription denied"})
 					continue
 				}
-			} else if !cmd.orgScoped() && !cmd.oneShotRead() {
+			} else if !cmd.nonProjectScoped() && !cmd.oneShotRead() {
 				visible[cmd.ProjectID] = true
 			}
 			if cmd.Op == "live" && !cmd.LocalOnly && cmd.PromptTaskIDs != nil {
@@ -808,6 +812,9 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 			if cmd.Op == "live" && cmd.TaskID != "" && cmd.Timing && !cmd.LocalOnly {
 				cmd.timingChanged = make(chan struct{}, 1)
 				cmd.signalTiming()
+			}
+			if cmd.Op == "worker_capacity" {
+				cmd.changed = make(chan struct{}, 1)
 			}
 			subctx, stop := context.WithCancel(ctx)
 			subscription := &liveSubscription{stop: stop, command: cmd}
@@ -850,6 +857,8 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 					} else {
 						emit(liveFrame{Event: "done", Data: result})
 					}
+				} else if cmd.Op == "worker_capacity" {
+					h.streamWorkerCapacity(subctx, cmd, emit)
 				} else if cmd.Op == "organization" {
 					joins := h.organizationSvc.WatchJoins(principal.OrgID)
 					defer joins.Close()
@@ -1004,7 +1013,10 @@ func (h *Handler) admitLiveSubscription(ctx context.Context, cmd *liveCommand) b
 	if cmd.Op == "execution_discovery" {
 		return h.execRepo != nil && cmd.TaskID == "" && !cmd.LocalOnly
 	}
-	if cmd.orgScoped() {
+	if cmd.Op == "worker_capacity" {
+		return cmd.ProjectID == "" && cmd.TaskID == "" && !cmd.LocalOnly && h.workerSvc != nil && h.requireServerAdmin(ctx) == nil
+	}
+	if cmd.nonProjectScoped() {
 		if h.organizationSvc == nil {
 			return false
 		}

@@ -3,8 +3,6 @@ package handler
 import (
 	"context"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"runtime"
 	"slices"
 	"strings"
@@ -20,7 +18,6 @@ const workerCapacityProjectionSamples = 5
 
 type workerCapacityProjectionFixture struct {
 	h           *Handler
-	e           http.Handler
 	projectRepo persistence.ProjectStore
 }
 
@@ -79,7 +76,7 @@ func BenchmarkHandlerProjectWorkerCapacityProjection(b *testing.B) {
 					}
 				}
 				b.ReportMetric(float64(len(fragment)), "rendered_fragment_bytes")
-				b.ReportMetric(float64(workerCapacityPollSQLStatementCount), "sql_statements")
+				b.ReportMetric(float64(workerCapacitySnapshotSQLStatementCount), "sql_statements")
 			})
 		}
 	}
@@ -93,9 +90,9 @@ func newWorkerCapacityProjectionFixture(tb testing.TB, projectCount int) *worker
 	}
 	seedWorkerCapacityProjectionFixture(tb, stores, projectCount)
 	env := wireTestHandler(tb, stores.Stores, testHandlerOptions{})
-	h, e := env.Handler, env.Echo
+	h := env.Handler
 	h.workerSvc.SetProjectRepo(h.projectRepo)
-	return &workerCapacityProjectionFixture{h: h, e: e, projectRepo: stores.Projects}
+	return &workerCapacityProjectionFixture{h: h, projectRepo: stores.Projects}
 }
 func seedWorkerCapacityProjectionFixture(tb testing.TB, stores *teststores.Env, projectCount int) {
 	tb.Helper()
@@ -176,18 +173,17 @@ func (fixture *workerCapacityProjectionFixture) measure(t *testing.T, render fun
 		allocations:            allocations[middle],
 		fragmentBytes:          fragmentBytes[middle],
 		compactProjectRowBytes: compactProjectRowBytes,
-		sqlStatementCount:      workerCapacityPollSQLStatementCount,
+		sqlStatementCount:      workerCapacitySnapshotSQLStatementCount,
 	}
 }
 
 func (fixture *workerCapacityProjectionFixture) renderCompactHandler(tb testing.TB) (string, error) {
 	tb.Helper()
-	rec := httptest.NewRecorder()
-	fixture.e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/workers/stats/projects", nil))
-	if rec.Code != http.StatusOK {
-		return "", fmt.Errorf("status = %d, body = %s", rec.Code, rec.Body.String())
+	snapshot, ok := fixture.h.workerCapacitySnapshot(tb.Context())
+	if !ok {
+		return "", fmt.Errorf("worker capacity unavailable")
 	}
-	return rec.Body.String(), nil
+	return snapshot, nil
 }
 
 func projectWorkerRowBytes(compact []models.ProjectWorkerCapacity) (compactBytes int) {

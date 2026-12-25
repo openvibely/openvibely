@@ -31,6 +31,7 @@ type preparedAutomationDispatch struct {
 }
 
 type WorkerService struct {
+	capacityWatchers sync.Map // chan struct{} -> struct{}
 	runIdentities    persistence.RunIdentityStore
 	runOrganizations persistence.OrganizationStore
 	runAccess        persistence.ProjectAccessStore
@@ -306,6 +307,7 @@ func (w *WorkerService) Resize(n int) {
 	w.mu.Lock()
 	old := w.numWorkers
 	w.numWorkers = n
+	w.capacityChanged()
 	w.mu.Unlock()
 
 	applog.Infof("[worker] Resize %d -> %d max parallel tasks", old, n)
@@ -332,6 +334,7 @@ func (w *WorkerService) Submit(task models.Task) {
 	}
 	w.pending[task.ID] = true
 	w.queue = append(w.queue, task)
+	w.capacityChanged()
 	w.mu.Unlock()
 
 	// Notify test observers (non-blocking)
@@ -371,6 +374,7 @@ func (w *WorkerService) SubmitReserved(task models.Task, executionID string) {
 		// durable reservation as the sole runnable queue entry.
 		w.reserved[task.ID] = executionID
 		w.queue = append(w.queue, task)
+		w.capacityChanged()
 		w.mu.Unlock()
 		w.dispatchNext()
 		return
@@ -378,6 +382,7 @@ func (w *WorkerService) SubmitReserved(task models.Task, executionID string) {
 	w.pending[task.ID] = true
 	w.reserved[task.ID] = executionID
 	w.queue = append(w.queue, task)
+	w.capacityChanged()
 	w.mu.Unlock()
 	select {
 	case w.submitted <- task:
@@ -408,6 +413,7 @@ func (w *WorkerService) SubmitPrepared(envelope models.AutomationDispatchEnvelop
 	w.pending[envelope.Task.ID] = true
 	w.prepared[envelope.Task.ID] = preparedAutomationDispatch{Envelope: envelope, ExecutionID: executionID, NativePublication: native}
 	w.queue = append(w.queue, envelope.Task)
+	w.capacityChanged()
 	w.mu.Unlock()
 	select {
 	case w.submitted <- envelope.Task:
@@ -451,6 +457,7 @@ func (w *WorkerService) dispatchNext() {
 					}
 				}
 				w.queue = append(w.queue[:i], w.queue[i+1:]...)
+				w.capacityChanged()
 				if isPrepared && w.automationRepo != nil {
 					if cancelErr := w.cancelDispatchesAndPublish(context.Background(), w.automationRepo, task.ID, "Automation task was cancelled or is no longer runnable"); cancelErr != nil {
 						applog.Infof("[worker] cancelling queued automation task=%s failed: %v", task.ID, cancelErr)
@@ -518,6 +525,7 @@ func (w *WorkerService) dispatchNext() {
 
 		// Remove from queue (shift remaining)
 		w.queue = append(w.queue[:i], w.queue[i+1:]...)
+		w.capacityChanged()
 		delete(w.reserved, task.ID)
 		delete(w.prepared, task.ID)
 
@@ -1160,6 +1168,23 @@ func (w *WorkerService) availableMemoryIndex(ctx context.Context, task models.Ta
 	return string(data)
 }
 
+// WatchCapacity coalesces updates without blocking dispatch or taking the queue lock.
+func (w *WorkerService) WatchCapacity() (<-chan struct{}, func()) {
+	ch := make(chan struct{}, 1)
+	w.capacityWatchers.Store(ch, struct{}{})
+	return ch, func() { w.capacityWatchers.Delete(ch) }
+}
+
+func (w *WorkerService) capacityChanged() {
+	w.capacityWatchers.Range(func(key, _ any) bool {
+		select {
+		case key.(chan struct{}) <- struct{}{}:
+		default:
+		}
+		return true
+	})
+}
+
 func (w *WorkerService) QueueSize() int {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -1335,6 +1360,7 @@ func (w *WorkerService) cancelQueuedTask(ctx context.Context, taskID, message st
 			continue
 		}
 		w.queue = append(w.queue[:i], w.queue[i+1:]...)
+		w.capacityChanged()
 		removed = true
 	}
 	if removed {
@@ -1380,6 +1406,7 @@ func (w *WorkerService) tryAcquireProjectSlot(projectID string) bool {
 			}
 			if atomic.CompareAndSwapInt32(counter, current, current+1) {
 				atomic.AddInt32(&w.totalRunning, 1)
+				w.capacityChanged()
 				return true
 			}
 		}
@@ -1388,6 +1415,7 @@ func (w *WorkerService) tryAcquireProjectSlot(projectID string) bool {
 	// No per-project limit, just track the counter
 	atomic.AddInt32(counter, 1)
 	atomic.AddInt32(&w.totalRunning, 1)
+	w.capacityChanged()
 	return true
 }
 
@@ -1398,6 +1426,7 @@ func (w *WorkerService) releaseProjectSlot(projectID string) {
 		atomic.AddInt32(counter, -1)
 	}
 	atomic.AddInt32(&w.totalRunning, -1)
+	w.capacityChanged()
 }
 
 // getProjectMaxWorkers returns the max_workers setting for a project.
@@ -1471,6 +1500,7 @@ func (w *WorkerService) tryAcquireModelSlot(agentConfigID string) bool {
 		actual, _ := w.modelRunning.LoadOrStore(agentConfigID, new(int32))
 		counter := actual.(*int32)
 		atomic.AddInt32(counter, 1)
+		w.capacityChanged()
 		return true
 	}
 
@@ -1483,6 +1513,7 @@ func (w *WorkerService) tryAcquireModelSlot(agentConfigID string) bool {
 			return false
 		}
 		if atomic.CompareAndSwapInt32(counter, current, current+1) {
+			w.capacityChanged()
 			return true
 		}
 	}
@@ -1496,6 +1527,7 @@ func (w *WorkerService) releaseModelSlot(agentConfigID string) {
 	if counterI, ok := w.modelRunning.Load(agentConfigID); ok {
 		counter := counterI.(*int32)
 		atomic.AddInt32(counter, -1)
+		w.capacityChanged()
 	}
 }
 
@@ -1695,6 +1727,8 @@ func (w *WorkerService) Submitted() <-chan models.Task {
 // Called after external slot releases (e.g., thread follow-up completion)
 // to promote queued tasks that were blocked by capacity.
 func (w *WorkerService) DispatchNext() {
+	// Configuration saves also call DispatchNext when no queued task can run.
+	w.capacityChanged()
 	w.dispatchNext()
 }
 
