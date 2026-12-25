@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -85,11 +86,14 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.NoError(t, err)
 	tweet := XTweet{ID: "101", ConversationID: "99", AuthorID: "77", Text: "ship it"}
 	longPoll := strings.Repeat("Review this release. ", 17) + "Do not publish. Draft only."
-	var allowPoll, rejectNext, privateFollow atomic.Bool
+	var allowPoll, rejectNext, throttleNext, privateFollow atomic.Bool
 	polls := make(chan string, 8)
 	api.Hook = func(req *http.Request) (int, string) {
 		if req.Method == http.MethodPost && req.URL.Path == "/2/users/11/following" && privateFollow.Swap(false) {
 			return 200, `{"data":{"following":false,"pending_follow":true}}`
+		}
+		if req.URL.Path == "/2/tweets" && throttleNext.Swap(false) {
+			return 429, `{"limit_scope":"user","retry_after":1}`
 		}
 		if req.URL.Path == "/2/tweets" && rejectNext.Swap(false) {
 			return 403, "{}"
@@ -264,11 +268,34 @@ func TestXAccountsDurableRouting(t *testing.T) {
 		return router.Send(ctx, p.ID, SendMessageRequest{Target: "x:me", ConnectionID: id, Message: text})
 	}
 	scheduled := channel.Action{Origin: a, Operation: "send", Kind: "account", Target: "me", Body: "scheduled"}
+	deliveryState := func(id, expected string) {
+		t.Helper()
+		state, err := env.Fixtures.ChannelDeliveryState(ctx, id)
+		require.NoError(t, err)
+		require.Equal(t, expected, state)
+	}
+	throttleNext.Store(true)
 	require.NoError(t, db.Queue(ctx, "scheduled-x", scheduled, time.Now().Add(-time.Second)))
 	require.NoError(t, router.RunDeliveryPass(ctx))
+	deliveryState("scheduled-x", "retry")
+	due, err := db.Due(ctx)
+	require.NoError(t, err)
+	require.NotContains(t, due, "scheduled-x")
+	require.Len(t, api.Writes, 2)
+	require.Eventually(t, func() bool {
+		ids, err := db.Due(ctx)
+		return err == nil && slices.Contains(ids, "scheduled-x")
+	}, 5*time.Second, 50*time.Millisecond)
+	require.NoError(t, router.RunDeliveryPass(ctx))
+	deliveryState("scheduled-x", "sent")
 	require.Contains(t, api.Writes, "11:scheduled")
 	require.True(t, send(first, "original").OK)
 	require.False(t, send(second, "original").OK)
+	scheduled.Body = "uncertain"
+	require.NoError(t, db.Queue(ctx, "scheduled-unknown", scheduled, time.Now().Add(-time.Second)))
+	require.NoError(t, router.RunDeliveryPass(ctx))
+	deliveryState("scheduled-unknown", "unknown")
+	require.NoError(t, router.RunDeliveryPass(ctx))
 	require.False(t, send(first, "uncertain").SafeToRetry)
 	require.False(t, send(first, "uncertain").OK)
 	require.Len(t, api.Writes, 5)
