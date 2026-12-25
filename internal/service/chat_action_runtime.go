@@ -2612,6 +2612,9 @@ func runChannelScheduleTask(ctx context.Context, opts channelUtilityActionHandle
 		case actionErr != nil && actionErr.Kind == ScheduleActionReferenceError:
 			return fmt.Sprintf("Could not find task: %v", err)
 		case actionErr != nil && actionErr.Kind == ScheduleActionTimeError:
+			if actionErr.Value == "" {
+				return err.Error()
+			}
 			return fmt.Sprintf("Invalid time %q (expected HH:MM).", req.Time)
 		case actionErr != nil && actionErr.Kind == ScheduleActionRepeatError:
 			return fmt.Sprintf("Unknown repeat type %q.", req.Repeat)
@@ -2627,7 +2630,7 @@ func runChannelScheduleTask(ctx context.Context, opts channelUtilityActionHandle
 			return fmt.Sprintf("Error scheduling task %q: %v", title, err)
 		}
 	}
-	return fmt.Sprintf("Scheduled task %q [TASK_ID:%s] at %s (%s).", result.Task.Title, result.Task.ID, req.Time, channelScheduleRepeatDescription(result.Schedule.RepeatType, result.Schedule.RepeatInterval, req.Days))
+	return result.CreationMessage(req.Days)
 }
 
 func runChannelDeleteSchedule(ctx context.Context, opts channelUtilityActionHandlerOptions, input json.RawMessage) string {
@@ -2678,6 +2681,9 @@ func runChannelModifySchedule(ctx context.Context, opts channelUtilityActionHand
 		case actionErr != nil && actionErr.Kind == ScheduleActionReferenceError:
 			return fmt.Sprintf("Could not find schedule: %v", err)
 		case actionErr != nil && actionErr.Kind == ScheduleActionTimeError:
+			if actionErr.Value == "" {
+				return err.Error()
+			}
 			return fmt.Sprintf("Invalid time %q.", req.Time)
 		case actionErr != nil && actionErr.Kind == ScheduleActionRepeatError:
 			return fmt.Sprintf("Unknown repeat type %q.", req.Repeat)
@@ -2693,13 +2699,6 @@ func runChannelModifySchedule(ctx context.Context, opts channelUtilityActionHand
 		return fmt.Sprintf("No changes specified for schedule on task %q.", result.Task.Title)
 	}
 	return fmt.Sprintf("Updated schedule for task %q [TASK_ID:%s]: %s.", result.Task.Title, result.Task.ID, strings.Join(result.Changes, ", "))
-}
-
-func channelScheduleRepeatDescription(repeatType models.RepeatType, interval int, days []string) string {
-	if repeatType == models.RepeatWeekly && len(days) > 0 {
-		return fmt.Sprintf("%s on %s", FormatRepeatPattern(repeatType, interval), strings.Join(days, ", "))
-	}
-	return FormatRepeatPattern(repeatType, interval)
 }
 
 func channelListModelsResult(ctx context.Context, repo persistence.LLMConfigStore) string {

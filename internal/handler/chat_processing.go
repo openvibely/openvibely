@@ -60,6 +60,7 @@ var (
 //   - IsTaskFollowup: true = coding agent prompt (executes code); false = orchestration prompt (creates tasks)
 //   - ChatMode: orchestration mode for interactive chat (orchestrate/plan)
 type streamingResponseParams struct {
+	ScheduleTimezone string
 	// CancellationContext binds work to the owning surface lifetime.
 	CancellationContext    context.Context
 	ExecID                 string
@@ -1916,12 +1917,13 @@ func (h *Handler) startQueuedChatInput(ctx context.Context, input models.ThreadI
 		queuedPrincipalID = "user:" + input.AuthorUserID
 	}
 	h.startStreamingResponse(streamingResponseParams{
-		ExecID:      exec.ID,
-		PrincipalID: queuedPrincipalID,
-		TaskID:      task.ID,
-		Message:     input.Content,
-		Agent:       *agent,
-		ChatHistory: history, ProjectID: input.ProjectID,
+		ScheduleTimezone: input.ScheduleTimezone,
+		ExecID:           exec.ID,
+		PrincipalID:      queuedPrincipalID,
+		TaskID:           task.ID,
+		Message:          input.Content,
+		Agent:            *agent,
+		ChatHistory:      history, ProjectID: input.ProjectID,
 		AttachmentContext: attachmentContext,
 		WorkDir:           workDir,
 		ImageAttachments:  imageAttachments,
@@ -2444,6 +2446,7 @@ func (h *Handler) startQueuedTaskThreadInput(ctx context.Context, input models.T
 	}
 
 	h.startStreamingResponse(streamingResponseParams{
+		ScheduleTimezone:       input.ScheduleTimezone,
 		GoalID:                 input.GoalID,
 		PrincipalID:            principalID,
 		ExecID:                 exec.ID,
@@ -3672,6 +3675,9 @@ func (h *Handler) executeChatScheduleRequests(ctx context.Context, projectID str
 				applog.Infof("[handler] executeChatScheduleRequests error resolving task: %v", err)
 				return fmt.Sprintf("- Could not find task: %v", err)
 			case actionErr != nil && actionErr.Kind == service.ScheduleActionTimeError:
+				if actionErr.Value == "" {
+					return "- " + err.Error()
+				}
 				applog.Infof("[handler] executeChatScheduleRequests invalid time: %s", req.Time)
 				return fmt.Sprintf("- Invalid time %q for task \"%s\" (expected HH:MM, 00:00-23:59)", req.Time, result.Task.Title)
 			case actionErr != nil && actionErr.Kind == service.ScheduleActionRepeatError:
@@ -3690,12 +3696,8 @@ func (h *Handler) executeChatScheduleRequests(ctx context.Context, projectID str
 			}
 		},
 		formatSuccess: func(req service.ScheduleTaskRequest, result *service.ScheduleActionResult) string {
-			repeatDesc := service.FormatRepeatPattern(result.Schedule.RepeatType, result.Schedule.RepeatInterval)
-			if result.Schedule.RepeatType == models.RepeatWeekly && len(req.Days) > 0 {
-				repeatDesc += " on " + strings.Join(req.Days, ", ")
-			}
 			applog.Infof("[handler] executeChatScheduleRequests scheduled task=%s schedule=%s at %s repeat=%s", result.Task.ID, result.Schedule.ID, req.Time, result.Schedule.RepeatType)
-			return fmt.Sprintf("- Scheduled task \"%s\" [TASK_ID:%s] at %s (%s)", result.Task.Title, result.Task.ID, req.Time, repeatDesc)
+			return "- " + result.CreationMessage(req.Days)
 		},
 	})
 }
@@ -3749,6 +3751,9 @@ func (h *Handler) executeChatModifyScheduleRequests(ctx context.Context, project
 				applog.Infof("[handler] executeChatModifyScheduleRequests error resolving schedule: %v", err)
 				return fmt.Sprintf("- Could not find schedule: %v", err)
 			case actionErr != nil && actionErr.Kind == service.ScheduleActionTimeError:
+				if actionErr.Value == "" {
+					return fmt.Sprintf("- %s", err)
+				}
 				applog.Infof("[handler] executeChatModifyScheduleRequests invalid time: %s", req.Time)
 				return fmt.Sprintf("- Invalid time %q for schedule on task \"%s\" (expected HH:MM, 00:00-23:59)", req.Time, title)
 			case actionErr != nil && actionErr.Kind == service.ScheduleActionRepeatError:
@@ -4316,6 +4321,7 @@ func (e *taskFollowupAdmissionError) Unwrap() error {
 }
 
 type taskFollowupAdmissionRequest struct {
+	ScheduleTimezone    string
 	Task                *models.Task
 	Agent               *models.LLMConfig
 	Message             string
@@ -4369,6 +4375,7 @@ func (h *Handler) admitTaskFollowup(ctx context.Context, req taskFollowupAdmissi
 			runExecutionID = activeExec.ID
 		}
 		queued := h.buildTaskFollowupQueuedInput(task, req.Agent.ID, req.Message, req.Source, req.AttachmentSessionID, runExecutionID)
+		queued.ScheduleTimezone = req.ScheduleTimezone
 		if err := h.threadInputRepo.CreateQueued(ctx, queued); err != nil {
 			return nil, &taskFollowupAdmissionError{Op: taskFollowupAdmissionOpQueueCreate, Err: err}
 		}
@@ -4398,6 +4405,7 @@ func (h *Handler) admitTaskFollowup(ctx context.Context, req taskFollowupAdmissi
 		IsFollowup:    true,
 	}
 	queued := h.buildTaskFollowupQueuedInput(task, req.Agent.ID, req.Message, req.Source, req.AttachmentSessionID, "")
+	queued.ScheduleTimezone = req.ScheduleTimezone
 	started, err := h.execRepo.CreateDirectTaskFollowupOrQueue(h.workerSvc.TaskAdmissionContext(ctx), exec, queued)
 	if err != nil {
 		return nil, &taskFollowupAdmissionError{Op: taskFollowupAdmissionOpDirectAdmission, Err: err}

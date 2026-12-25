@@ -43,7 +43,6 @@ func watchTaskState(t *testing.T, h *Handler, project string) (*liveTestClient, 
 	server := httptest.NewServer(e)
 	t.Cleanup(server.Close)
 	client := dialLive(t, server.URL)
-	client.conn.SetReadLimit(8 << 20)
 	client.send(t, liveCommand{Op: "live", ID: "view", ProjectID: project, TaskState: true})
 	var seq uint64
 	return client, func() taskPatch {

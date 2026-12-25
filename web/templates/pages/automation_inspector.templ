@@ -51,7 +51,7 @@ templ automationInspectorScript() {
   var connections=panel.querySelector('[data-inspector-connections]');
   var picker=panel.querySelector('#automation-property-picker'), dialog=panel.querySelector('#automation-property-editor');
   var pickerUI=picker&&window.createInspectorPicker(root,picker), pickerField=null, pickerRow=null, editorSource=null, editorClone=null, editorTrigger=null;
-  var scheduleKeys=['run_at','repeat_type','repeat_interval','clear_context_on_start','enabled'];
+  var scheduleKeys=['timezone','run_at','repeat_type','repeat_interval','clear_context_on_start','enabled'];
   function nodeKey(section){return section.dataset.automationNodeDetail||section.dataset.automationLiveNodeDetail;}
   function fieldKey(field,section){var edge=section.dataset.automationEdgeDetail;return field.name.slice((edge?'edge_'+edge+'_':'node_'+nodeKey(section)+'_').length);}
   function fieldLabel(field){var label=field.closest('label');return label&&label.querySelector('.label-text')?label.querySelector('.label-text').textContent.trim():field.name;}
@@ -101,14 +101,16 @@ templ automationInspectorScript() {
    var fields={}, section=source.closest('[data-automation-node-detail]');
    source.querySelectorAll('input').forEach(function(input){fields[fieldKey(input,section)]=input;});
    var original=fields.run_at.value, start=source.dataset.nextRun||original;
-   // Older templates specify the next occurrence of a local clock time.
-   if(/^\d{1,2}:\d{2}$/.test(start)){
-    var now=new Date(), next=new Date(now), parts=start.split(':');
-    next.setHours(Number(parts[0]),Number(parts[1]),0,0);
-    if(next<=now)next.setDate(next.getDate()+1);
-    var pad=function(n){return String(n).padStart(2,'0');};
-    start=next.getFullYear()+'-'+pad(next.getMonth()+1)+'-'+pad(next.getDate())+'T'+pad(parts[0])+':'+parts[1];
-   }
+   form.elements.timezone.value=fields.timezone.value;
+   var clockOnly=/^\d{1,2}:\d{2}$/.test(start);
+   var picker=form.querySelector('[data-run-at-picker]');
+   if(clockOnly)start=window.nextScheduleClockTime(picker,original);
+   form.elements.timezone.onchange=function(){
+    if(!clockOnly || form.elements.run_at.value!==start)return;
+    start=window.nextScheduleClockTime(picker,original);
+    form.elements.run_at.value=start;
+    window.refreshScheduleDateTimes(form);
+   };
    form.elements.run_at.value=start;
    form.elements.repeat_type.value=fields.repeat_type.value;
    form.elements.repeat_interval.value=fields.repeat_interval.value;
@@ -121,12 +123,18 @@ templ automationInspectorScript() {
     var cadenceChanged=repeat!==fields.repeat_type.value || interval!==fields.repeat_interval.value;
     var minute=form.elements.run_at.value, exact=source.dataset.nextRunExact;
     var runAt=exact && minute===start && exact.slice(0,16)===minute ? exact : minute;
-    if(cadenceChanged && !source.dataset.nextRun && new Date(runAt).getTime()<=Date.now()){
+    if(form.elements.timezone.value===Intl.DateTimeFormat().resolvedOptions().timeZone && cadenceChanged && !source.dataset.nextRun && new Date(runAt).getTime()<=Date.now()){
      form.querySelector('[data-schedule-error]').textContent='Choose a future start date and time to change the repeat schedule.';
      return;
     }
     // Keep the original anchor for interval edits so Save can use the latest linked run.
-    var timingChanged=minute!==start;
+    var timingChanged=minute!==start || (source.dataset.nextRun && form.elements.timezone.value!==fields.timezone.value);
+    setField(fields.timezone,form.elements.timezone.value);
+    // Selecting the original time of a moved run can leave run_at unchanged.
+    if(minute!==start)root.querySelectorAll('[name=schedule_baseline]').forEach(function(field){
+     var baseline=JSON.parse(field.value||'{}'), base=baseline&&baseline[nodeKey(section)];
+     if(base){base.StartEdited=true;field.value=JSON.stringify(baseline);}
+    });
     if(timingChanged)delete source.dataset.nextRun;
     setField(fields.run_at,timingChanged?form.elements.run_at.value:original);
     setField(fields.repeat_type,repeat);
