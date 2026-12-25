@@ -119,6 +119,8 @@
 /* Fill the height capped by the picker positioner before async results arrive. */
 #task-mention-dialog,
 #task-mention-dialog [data-searchable-selector-panel] { height: 100%; }
+/* WebKit can retain a negative scroll offset after a canceled trackpad gesture. */
+#task-mention-results { overscroll-behavior: none; }
 .ov-menu [data-searchable-selector-divider] { border-color: var(--ov-border-subtle, #414753); }
 .ov-menu-search {
   display: flex;
