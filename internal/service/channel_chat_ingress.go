@@ -57,6 +57,7 @@ type channelChatIngressQueueOptions struct {
 }
 
 type channelTaskThreadSendOptions struct {
+	Mode                       TaskDeliveryMode
 	Router                     *ChannelMessageRouter
 	Platform                   string
 	ProjectID                  string
@@ -559,6 +560,12 @@ func runChannelTaskThreadSend(ctx context.Context, task *models.Task, opts chann
 		runtimeTools = opts.RuntimeToolsForTask(task.ID)
 	}
 	opts.ChannelTaskRunner(context.WithoutCancel(ctx), ChannelTaskRunRequest{ExecID: exec.ID, TaskID: task.ID, ProjectID: task.ProjectID, Message: opts.Message, Agent: *agent, ChatHistory: priorHistory, SystemContext: systemContext, Surface: opts.Surface, ReplyContext: opts.ReplyContext, RuntimeTools: runtimeTools})
+	if opts.Mode == DeliverySteer {
+		status, message := FollowupStartupStatus(ctx, opts.ExecRepo, exec.ID)
+		if status != "started" {
+			return fmt.Sprintf("Follow-up [TASK_ID:%s] mode=queue execution_id=%s status=%s %s", task.ID, exec.ID, status, message)
+		}
+	}
 	if opts.StartedResult != nil {
 		return opts.StartedResult(task)
 	}
