@@ -597,7 +597,7 @@ func TestGitHubPRFeedbackForwarderCachesAuthorizationDecisionsPerPass(t *testing
 
 			fixture.counter.Reset()
 			fixture.counter.SetEnabled(true)
-			result, err := fixture.forwarder.ForwardAuthorizedFeedback(context.Background(), fixture.project.ID, githubPRFeedbackTestRepo())
+			result, err := fixture.forwarder.ForwardAuthorizedFeedback(testOrgContext(t), fixture.project.ID, githubPRFeedbackTestRepo())
 			fixture.counter.SetEnabled(false)
 			if err != nil {
 				t.Fatalf("forward feedback: %v", err)
@@ -625,7 +625,7 @@ func TestGitHubPRFeedbackForwarderCachesAuthorizationDecisionsPerPass(t *testing
 			}
 			fixture.counter.Reset()
 			fixture.counter.SetEnabled(true)
-			second, err := fixture.forwarder.ForwardAuthorizedFeedback(context.Background(), fixture.project.ID, githubPRFeedbackTestRepo())
+			second, err := fixture.forwarder.ForwardAuthorizedFeedback(testOrgContext(t), fixture.project.ID, githubPRFeedbackTestRepo())
 			fixture.counter.SetEnabled(false)
 			if err != nil {
 				t.Fatalf("forward feedback second pass: %v", err)
@@ -759,7 +759,7 @@ func BenchmarkGitHubPRFeedbackForwarderAuthorizationCache(b *testing.B) {
 				return realisticGitHubPRFeedbackItems(itemCount, []string{"Alice", "alice"}, fmt.Sprintf("benchmark-%d", batch))
 			}
 			forward := func() {
-				result, err := fixture.forwarder.ForwardAuthorizedFeedback(context.Background(), fixture.project.ID, githubPRFeedbackTestRepo())
+				result, err := fixture.forwarder.ForwardAuthorizedFeedback(testOrgContext(b), fixture.project.ID, githubPRFeedbackTestRepo())
 				if err != nil {
 					b.Fatal(err)
 				}

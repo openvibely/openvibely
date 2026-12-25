@@ -1750,7 +1750,7 @@ func TestTaskService_Delete_RejectsPendingSessionOwnerAcquiredAfterCommitBeforeR
 	var ownershipErr error
 	svc.beforePendingSessionRemoval = func(gotSessionID string) {
 		require.Equal(t, sessionID, gotSessionID)
-		ownershipErr = threadInputRepo.CreateQueued(context.Background(), &models.ThreadInput{
+		ownershipErr = threadInputRepo.CreateQueued(ctx, &models.ThreadInput{
 			Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: lateTask.ID,
 			InputMode: models.ThreadInputModeQueued, InputStatus: models.ThreadInputPending,
 			Content: "late durable owner", AttachmentSessionID: sessionID,

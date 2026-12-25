@@ -1826,7 +1826,7 @@ func TestCleanupUnpublishedPendingAttachmentSession_RejectsOwnerAcquiredBeforeRe
 	var ownershipErr error
 	h.pendingRemovalHook = func(gotSessionID string) {
 		require.Equal(t, sessionID, gotSessionID)
-		ownershipErr = h.threadInputRepo.CreateQueued(context.Background(), &models.ThreadInput{
+		ownershipErr = h.threadInputRepo.CreateQueued(targetOwnerContext(t), &models.ThreadInput{
 			Scope:               models.ThreadInputScopeTask,
 			ProjectID:           project.ID,
 			TaskID:              otherTask.ID,
@@ -1854,7 +1854,7 @@ func TestCleanupUnpublishedPendingAttachmentSession_PreservesAlreadyOwnedSession
 	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
 	pendingFile := filepath.Join(sessionDir, "owned.txt")
 	require.NoError(t, os.WriteFile(pendingFile, []byte("content"), 0o600))
-	require.NoError(t, h.threadInputRepo.CreateQueued(context.Background(), &models.ThreadInput{
+	require.NoError(t, h.threadInputRepo.CreateQueued(targetOwnerContext(t), &models.ThreadInput{
 		Scope:               models.ThreadInputScopeTask,
 		ProjectID:           project.ID,
 		TaskID:              ownerTask.ID,
@@ -2019,7 +2019,7 @@ func TestHandler_DirectBrowserAttachmentFailurePreservesReferencedSession(t *tes
 				InputMode: models.ThreadInputModeQueued, InputStatus: models.ThreadInputPending,
 				Content: "durable owner", AttachmentSessionID: sessionID,
 			}
-			require.NoError(t, h.threadInputRepo.CreateQueued(context.Background(), owner))
+			require.NoError(t, h.threadInputRepo.CreateQueued(targetOwnerContext(t), owner))
 			sessionDir := filepath.Join(uploadsDir, "chat", "pending", sessionID)
 			require.NoError(t, os.MkdirAll(sessionDir, 0o755))
 			require.NoError(t, os.WriteFile(filepath.Join(sessionDir, "shared.txt"), []byte("content"), 0o600))

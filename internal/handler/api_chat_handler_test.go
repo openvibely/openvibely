@@ -1597,7 +1597,7 @@ func TestAPIChatMessage_MultipartAttachmentDirectoryFailureTerminalizesAndUnbloc
 
 func TestAPIChatMessageStatus_Queued(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "API Chat Queued Status Project")
 	input := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: project.ID, AgentConfigID: agent.ID, InputMode: models.ThreadInputModeQueued, Content: "queued"}

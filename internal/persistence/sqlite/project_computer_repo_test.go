@@ -84,7 +84,7 @@ func TestTaskComputerSessionPersistsLoginAndCascades(t *testing.T) {
 	if err := restarted.Reserve(t.Context(), project.ID, "agent"); !errors.Is(err, persistence.ErrComputerBusy) {
 		t.Fatal("restart exposed held desktop")
 	}
-	if err := restarted.FinishHandoff(t.Context(), project.ID, false); err != nil {
+	if err := restarted.FinishHandoff(defaultProjectFixtureContext(t.Context()), project.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := restarted.Reserve(t.Context(), project.ID, "agent"); err != nil {

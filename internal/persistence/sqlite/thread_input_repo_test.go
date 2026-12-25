@@ -2873,3 +2873,47 @@ func TestQueuedChatPromotionRequiresMatchingProjectAndEditAccess(t *testing.T) {
 	require.Equal(t, input.Content, run.PromptSent)
 	require.Equal(t, input.Content, task.Prompt)
 }
+
+func TestQueuedMessageCreationRequiresDestinationEditAccess(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := NewThreadInputRepo(db)
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	task := createThreadInputTask(t, ctx, db, "default")
+	other := createThreadInputProject(t, ctx, db)
+	_, err := db.Exec(`INSERT INTO organizations VALUES('second','Second');
+ INSERT INTO users(id,username) VALUES('member','member');
+ INSERT INTO org_memberships VALUES('default','member','member');
+ INSERT INTO project_members VALUES('default','member','viewer')`)
+	require.NoError(t, err)
+	member := models.WithPrincipal(t.Context(), models.Principal{UserID: "member", OrgID: models.DefaultOrgID})
+	chat := models.ThreadInput{ProjectID: "default", Scope: models.ThreadInputScopeChat, Content: "chat"}
+	followup := models.ThreadInput{ProjectID: "default", TaskID: task.ID, Scope: models.ThreadInputScopeTask, Content: "followup"}
+	deny := func(actor context.Context, input models.ThreadInput) {
+		t.Helper()
+		require.ErrorIs(t, repo.CreateQueued(actor, &input), persistence.ErrProjectDenied)
+		require.Empty(t, input.ID)
+	}
+	for _, input := range []models.ThreadInput{chat, followup} {
+		deny(t.Context(), input)
+		deny(persistence.WithMaintenanceOrg(t.Context(), "second"), input)
+		deny(member, input)
+	}
+	mismatch := followup
+	mismatch.ProjectID = other.ID
+	deny(ctx, mismatch)
+	mismatch.Scope = models.ThreadInputScopeChat
+	deny(ctx, mismatch)
+	run := &models.Execution{TaskID: task.ID, Status: models.ExecRunning}
+	require.NoError(t, NewExecutionRepo(db).Create(ctx, run))
+	deny(ctx, models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: other.ID, RunExecutionID: run.ID, Content: "wrong run"})
+	var count int
+	require.NoError(t, db.QueryRow(`SELECT count(*) FROM thread_inputs`).Scan(&count))
+	require.Zero(t, count)
+	_, err = db.Exec(`UPDATE project_members SET role='editor' WHERE user_id='member'`)
+	require.NoError(t, err)
+	require.NoError(t, repo.CreateQueued(member, &chat))
+	require.NoError(t, repo.CreateQueued(member, &followup))
+	_, err = db.Exec(`DELETE FROM org_memberships WHERE user_id='member'`)
+	require.NoError(t, err)
+	deny(member, models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: models.AllProjectsID, Content: "private"})
+}

@@ -637,9 +637,9 @@ func liveChatWithPendingEdits(t *testing.T) (string, *TestContext, *models.Execu
 	first := createChatStreamExecution(t, tc, models.ExecCompleted, models.StatusCompleted, "visible-reply", "")
 	active := createRunningChatStreamExecution(t, tc, "partial")
 	queued := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: "default", RunExecutionID: active.ID, AgentConfigID: active.AgentConfigID, InputMode: models.ThreadInputModeQueued, InputStatus: models.ThreadInputPending, Content: "queued follow-up"}
-	require.NoError(t, tc.handler.threadInputRepo.CreateQueued(t.Context(), queued))
+	require.NoError(t, tc.handler.threadInputRepo.CreateQueued(targetOwnerContext(t), queued))
 	steering := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: "default", RunExecutionID: active.ID, AgentConfigID: active.AgentConfigID, InputMode: models.ThreadInputModeSteering, InputStatus: models.ThreadInputPending, TurnID: active.ID, ExpectedTurnID: active.ID, Content: "pending steering"}
-	require.NoError(t, tc.handler.threadInputRepo.CreateSteeringForActiveExecution(t.Context(), steering, active.ID))
+	require.NoError(t, tc.handler.threadInputRepo.CreateSteeringForActiveExecution(targetOwnerContext(t), steering, active.ID))
 	return chrome, tc, first, queued, steering
 }
 

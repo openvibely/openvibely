@@ -47,7 +47,7 @@ func BenchmarkThreadInputRepo_QueuedChatInputWriteIndexOverhead(b *testing.B) {
 		agentID := threadInputBenchmarkAgentID(b, db)
 		seedThreadInputWriteProject(b, db)
 		repo := NewThreadInputRepo(db)
-		ctx := context.Background()
+		ctx := persistence.WithServerMaintenance(b.Context())
 
 		b.ReportAllocs()
 		b.ResetTimer()

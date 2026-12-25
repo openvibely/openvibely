@@ -38,7 +38,7 @@ func TestTaskResourcePermissionMatrix(t *testing.T) {
 	attachment := &models.Attachment{TaskID: task.ID, FileName: "test.txt", FilePath: "/not-opened", MediaType: "text/plain"}
 	require.NoError(t, tc.stores.Attachments.Create(ctx, attachment))
 	input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: project.ID, TaskID: task.ID, Content: "queued"}
-	require.NoError(t, tc.stores.ThreadInputs.CreateQueued(ctx, input))
+	require.NoError(t, tc.stores.ThreadInputs.CreateQueued(targetOwnerContext(t), input))
 	cases := []struct {
 		method, route, path string
 		form                url.Values

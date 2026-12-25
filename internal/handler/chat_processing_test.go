@@ -8360,7 +8360,7 @@ func TestCancelThreadInputAllowsPendingSteeringBeforePreparation(t *testing.T) {
 
 func TestCancelThreadInputBroadcastsChatCancellation(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Cancel Chat Pending Input Project")
 	input := &models.ThreadInput{
 		Scope:       models.ThreadInputScopeChat,

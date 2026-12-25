@@ -176,7 +176,34 @@ func (r *ThreadInputRepo) CreateQueuedInTx(ctx context.Context, tx persistence.T
 	return r.createQueuedWithExecutor(ctx, exec, input)
 }
 
+func authorizeQueuedDestination(ctx context.Context, db sqlExecutor, input *models.ThreadInput) error {
+	var allowed bool
+	var err error
+	switch {
+	case input.TaskID != "" || input.Scope == models.ThreadInputScopeTask:
+		err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks t WHERE t.id=? AND t.project_id=? AND `+
+			scopedChatTaskPredicate(ctx, "t.project_id", "t.chat_owner_user_id", true)+`)`, input.TaskID, input.ProjectID).Scan(&allowed)
+	case input.Scope == models.ThreadInputScopeChat:
+		// A chat message can be queued before a task exists. All Projects uses
+		// the sender's workspace membership instead of a real project grant.
+		if input.ProjectID == models.AllProjectsID {
+			return authorizeTaskWrite(ctx, db, &models.Task{ProjectID: input.ProjectID}, false)
+		}
+		err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM projects p WHERE p.id=? AND `+accessibleProjectPredicate(ctx, "p.id", true)+`)`, input.ProjectID).Scan(&allowed)
+	}
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return persistence.ErrProjectDenied
+	}
+	return nil
+}
+
 func (r *ThreadInputRepo) createQueuedWithExecutor(ctx context.Context, exec sqlExecutor, input *models.ThreadInput) error {
+	if err := authorizeQueuedDestination(ctx, exec, input); err != nil {
+		return err
+	}
 	if input.ApprovedAlertID != "" {
 		// Approving one finding starts another execution. The other findings
 		// still belong to the source task and can queue behind that execution.
@@ -466,9 +493,10 @@ func (r *ThreadInputRepo) createWithExecutor(ctx context.Context, exec sqlExecut
 	if err != nil {
 		return err
 	}
-	if input.ProjectID == models.AllProjectsID && input.RunExecutionID != "" {
+	if input.RunExecutionID != "" {
 		var allowed bool
-		if err := exec.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM executions e WHERE e.id=? AND "+workspaceExecutionPredicate(ctx)+")", input.RunExecutionID).Scan(&allowed); err != nil {
+		if err := exec.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM executions e JOIN tasks t ON t.id=e.task_id
+   WHERE e.id=? AND t.project_id=? AND (?='' OR t.id=?) AND `+scopedChatTaskPredicate(ctx, "t.project_id", "t.chat_owner_user_id", true)+`)`, input.RunExecutionID, input.ProjectID, input.TaskID, input.TaskID).Scan(&allowed); err != nil {
 			return err
 		}
 		if !allowed {
