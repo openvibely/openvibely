@@ -140,7 +140,7 @@ func TestSetSkillAlwaysUse_PreservesBodyContent(t *testing.T) {
 	dir := t.TempDir()
 	indexPath := filepath.Join(dir, "SKILLS.md")
 	// SKILLS.md with no frontmatter initially
-	initial := "# Standalone Skills\n\n## skill_a\n\n[Skill A](skill_a/SKILL.md) — Does A.\n\n## skill_b\n\n[Skill B](skill_b/SKILL.md) — Does B.\n"
+	initial := "# Standalone Skills\n\nKeep both links below.\n\n## skill_a\n\n[Skill A](skill_a/SKILL.md) — Does A.\n\n## skill_b\n\n[Skill B](skill_b/SKILL.md) — Does B.\n"
 	if err := os.WriteFile(indexPath, []byte(initial), 0o644); err != nil {
 		t.Fatalf("write index: %v", err)
 	}
@@ -160,6 +160,17 @@ func TestSetSkillAlwaysUse_PreservesBodyContent(t *testing.T) {
 	meta := agentskills.ParseSkillsIndexMeta(content)
 	if len(meta.AlwaysUse) != 1 || meta.AlwaysUse[0] != "skill_a" {
 		t.Fatalf("expected [skill_a] in always_use; got %v", meta.AlwaysUse)
+	}
+
+	if err := SetSkillAlwaysUse(indexPath, "skill_a", false); err != nil {
+		t.Fatalf("remove final handle: %v", err)
+	}
+	restored, err := os.ReadFile(indexPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(restored) != initial {
+		t.Fatalf("body changed after toggling always_use: got %q, want %q", restored, initial)
 	}
 }
 
@@ -198,6 +209,28 @@ func TestStripSkillsIndexFrontmatter_WithFrontmatter(t *testing.T) {
 	want := "## skill_a\n"
 	if got != want {
 		t.Fatalf("expected %q, got %q", want, got)
+	}
+}
+
+func TestStripSkillsIndexFrontmatter_BodyBoundaries(t *testing.T) {
+	const lf = "---\nalways_use: [skill_a]\n---"
+	const crlf = "---\r\nalways_use: [skill_a]\r\n---"
+	const indented = "    example\n\n---\n\nMore notes\n"
+	for _, tc := range []struct {
+		name, input, want string
+	}{
+		{"no blank line", lf + "\n" + indented, indented},
+		{"multiple blank lines", lf + "\n\n\n" + indented, indented},
+		{"CRLF", crlf + "\r\n\r\n\r\n  Notes\r\n", "  Notes\r\n"},
+		{"empty body", crlf, ""},
+		{"no header", "\n\n# Notes\n", "\n\n# Notes\n"},
+		{"unterminated", "---\nalways_use: []\n", "---\nalways_use: []\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := stripSkillsIndexFrontmatter(tc.input); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

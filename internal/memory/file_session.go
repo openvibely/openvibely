@@ -92,19 +92,13 @@ func (s *FileSession) lock(ctx context.Context, root string) (func(), error) {
 	}, nil
 }
 
-func memoryRoot(path string) string {
-	for dir := filepath.Dir(path); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
-		if filepath.Base(dir) == "memories" && filepath.Base(filepath.Dir(dir)) == ".openvibely" {
-			return dir
-		}
-	}
-	return ""
-}
-
 // Read records the bytes actually read, even if an external editor replaces the
 // file before the next mutation. Unmanaged files need no version tracking.
 func (s *FileSession) Read(ctx context.Context, path string, read func() ([]byte, error)) ([]byte, error) {
-	root := memoryRoot(path)
+	root, err := managedMemoryRoot(path)
+	if err != nil {
+		return nil, err
+	}
 	if root == "" {
 		return read()
 	}
@@ -146,7 +140,10 @@ func (s *FileSession) Read(ctx context.Context, path string, read func() ([]byte
 
 // Mutate requires a fresh read before changing an existing managed memory file.
 func (s *FileSession) Mutate(ctx context.Context, path string, operation func() error) error {
-	root := memoryRoot(path)
+	root, err := managedMemoryRoot(path)
+	if err != nil {
+		return err
+	}
 	if root == "" {
 		return operation()
 	}
@@ -179,4 +176,33 @@ func (s *FileSession) Mutate(ctx context.Context, path string, operation func() 
 	s.seen[path] = next
 	knowledgecache.Invalidate(root)
 	return nil
+}
+
+func memoryAncestor(dir string) string {
+	for ; dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		if filepath.Base(dir) == MemoryDirName && filepath.Base(filepath.Dir(dir)) == ".openvibely" {
+			return dir
+		}
+	}
+	return ""
+}
+
+// managedMemoryRoot recognizes both the configured memory path and directory
+// aliases into it. Atomic writes replace the leaf, so resolve only its parent.
+func managedMemoryRoot(path string) (string, error) {
+	dir := filepath.Dir(path)
+	if root := memoryAncestor(dir); root != "" {
+		return root, nil
+	}
+	resolved, err := evalSymlinksLenient(dir)
+	if err != nil {
+		return "", err
+	}
+	return memoryAncestor(resolved), nil
+}
+
+// IsManagedMemoryPath reports whether a scoped file requires memory redaction.
+func IsManagedMemoryPath(path string) (bool, error) {
+	root, err := managedMemoryRoot(path)
+	return root != "", err
 }

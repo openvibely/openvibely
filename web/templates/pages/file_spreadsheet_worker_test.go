@@ -17,7 +17,7 @@ const assert = require('node:assert/strict'), fs = require('node:fs'), vm = requ
 const XLSX = require('../../assets/file-vendor/xlsx.full.min.js');
 const workbook = XLSX.utils.book_new();
 for (let i = 0; i < 3; i++) {
- XLSX.utils.book_append_sheet(workbook, {'!ref':'A1:XFD10001', B4:{t:'s',v:'kept'}, XFD10001:{t:'s',v:'far corner'}}, 'Wide'+i);
+ XLSX.utils.book_append_sheet(workbook, {'!ref':'A1:XFD10001', B4:{t:'s',v:'kept'}, A5:{t:'e',v:0}, B5:{t:'n',v:0.5,z:'0%'}, XFD10001:{t:'e',v:7}}, 'Wide'+i);
 }
 XLSX.utils.book_append_sheet(workbook, {}, 'Empty');
 // Supply the parsed sparse workbook directly: fixture serialization also walks
@@ -48,6 +48,7 @@ for (const sheet of output.sheets.slice(0,3)) {
 }
 assert.equal(output.sheets[0].rows[3][1],'kept');
 assert.equal(output.sheets[0].rows[2][1],'');
+assert.deepEqual(output.sheets[0].rows[4].slice(0,2),['#NULL!','50%']);
 assert.equal(output.sheets[2].rows.length,0);
 assert.equal(output.sheets[3].truncated,false);
 `
@@ -68,6 +69,9 @@ const assert = require('node:assert/strict'), fs = require('node:fs'), vm = requ
 const XLSX = require('../../assets/file-vendor/xlsx.full.min.js');
 const workbook = XLSX.utils.book_new();
 XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([['Name','Count'],['Alpha',42]]), 'Data');
+XLSX.utils.book_append_sheet(workbook, {
+ '!ref':'A1:B3', A1:{t:'s',v:'Ratio'}, A2:{t:'e',v:7,f:'1/0'}, A3:{t:'e',v:42}, B3:{t:'n',v:5}
+}, 'Errors');
 const xlsx = XLSX.write(workbook, {type: 'array', bookType: 'xlsx'});
 const utf16 = Buffer.concat([Buffer.from([0xFF, 0xFE]), Buffer.from('Name,City\nJosé,Zürich\n', 'utf16le')]);
 const cases = [
@@ -85,6 +89,11 @@ for (const {name, bytes, rows: expected} of cases) {
   context.onmessage({data:input});
   assert.equal(output.error, undefined, name);
   assert.deepEqual(output.sheets[0].rows, expected, name);
+  if (name === 'xlsx') {
+    const sheet = output.sheets[1];
+    assert.deepEqual(sheet.rows, [['Ratio',''],['#DIV/0!',''],['#N/A','5']]);
+    assert.deepEqual([sheet.totalRows,sheet.totalColumns,sheet.truncated], [3,2,false]);
+  }
 }
 `
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

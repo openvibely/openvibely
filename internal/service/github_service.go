@@ -176,9 +176,11 @@ var errRemotePRChanged = errors.New("Remote PR branch changed. Review and incorp
 var errRemoteBranchExists = errors.New("This branch already exists on GitHub. Review its changes before publishing manually.")
 
 type GitHubPublishBranchRequest struct {
+	AllowMissingBranch   bool   // A closed PR may have had its branch deleted after merge.
 	RequireNewBranch     bool   // First automatic publication without a recorded remote head.
 	ExpectedHeadSHA      string // When set, never rebuild a publication on a different remote head.
 	PreserveLocalHistory bool   // Publish the actual task commits rather than rebuilding a remote tree.
+	AllowSnapshot        bool   // Same-repository dirty edits and legacy API-created branches.
 	LocalBaseBranch      string // Local diff baseline, independent of the remote PR target.
 	RepoPath             string
 	WorktreePath         string
@@ -892,6 +894,10 @@ func (s *GitHubService) PublishBranch(ctx context.Context, repo *GitHubRepoRef, 
 	if publishReq.PreserveLocalHistory {
 		return s.publishTaskHistory(ctx, repo, publishReq)
 	}
+	return s.publishBranchSnapshot(ctx, repo, publishReq)
+}
+
+func (s *GitHubService) publishBranchSnapshot(ctx context.Context, repo *GitHubRepoRef, publishReq GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
 	if repo == nil {
 		return nil, fmt.Errorf("repository reference is required")
 	}
@@ -948,6 +954,10 @@ func (s *GitHubService) PublishBranch(ctx context.Context, repo *GitHubRepoRef, 
 		parentSHA = sha
 	} else if !isGitHubRefMissingError(err) {
 		return nil, publishStepError("look up task branch", branch, fmt.Errorf("resolving remote publish branch %q: %w", branch, err))
+	}
+	if publishReq.AllowMissingBranch && remoteBranchSHA == "" {
+		publishReq.RequireNewBranch = true
+		publishReq.ExpectedHeadSHA = ""
 	}
 	if publishReq.RequireNewBranch && remoteBranchSHA != "" {
 		return nil, errRemoteBranchExists

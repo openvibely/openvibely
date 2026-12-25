@@ -550,3 +550,26 @@ func explainUsageQueryPlan(t *testing.T, db *sql.DB, query string, args ...any) 
 	}
 	return strings.Join(parts, "\n")
 }
+
+func TestUsageRepo_FractionalQueryBoundsKeepBoundaryEventInCorrectWindow(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	repo := NewUsageRepo(db)
+	if _, err := db.ExecContext(ctx, `INSERT INTO projects (id,name) VALUES ('usage-frac-project','Usage fractional')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.RecordUsageEvent(ctx, &models.LLMUsageEvent{Provider: "test", ProjectID: "usage-frac-project", Model: "model", Operation: "boundary", TotalTokens: 500, OccurredAt: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC), RawUsageJSON: "{}"}); err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 1, 1, 11, 59, 59, 0, time.UTC)
+	first := persistence.UsageFilter{ProjectID: "usage-frac-project", DateFrom: base, DateTo: base.Add(1500 * time.Millisecond)}
+	totals, err := repo.GetUsageTotals(ctx, first)
+	if err != nil || totals.CallCount != 1 || totals.TotalTokens != 500 {
+		t.Fatalf("fractional upper bound window totals = %+v, %v; want 1 call and 500 tokens", totals, err)
+	}
+	second := persistence.UsageFilter{ProjectID: "usage-frac-project", DateFrom: base.Add(1500 * time.Millisecond), DateTo: base.Add(2 * time.Second)}
+	totals, err = repo.GetUsageTotals(ctx, second)
+	if err != nil || totals.CallCount != 0 || totals.TotalTokens != 0 {
+		t.Fatalf("fractional lower bound window totals = %+v, %v; want 0 calls", totals, err)
+	}
+}

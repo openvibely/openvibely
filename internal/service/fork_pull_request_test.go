@@ -8,6 +8,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
+	"github.com/stretchr/testify/require"
 )
 
 type forkPRProvider struct {
@@ -232,4 +233,52 @@ func (p *automaticForkPRProvider) ValidatePublicationRepository(_ context.Contex
 		return fmt.Errorf("unexpected fork relationship")
 	}
 	return nil
+}
+
+func TestManualForkPullRequestRecreatesDeletedBranch(t *testing.T) {
+	for _, state := range []string{"closed", "merged", "open"} {
+		t.Run(state, func(t *testing.T) {
+			ctx := testOrgContext(t)
+			db := teststores.New(t).Stores
+			source, _ := ParseGitHubRepoURL("https://github.com/contributor/fork")
+			target, _ := ParseGitHubRepoURL("https://github.com/maintainer/original")
+			project := &models.Project{Name: "Fork", RepoPath: t.TempDir(), RepoURL: source.HTMLURL}
+			require.NoError(t, db.Projects.Create(ctx, project))
+			task := &models.Task{ProjectID: project.ID, Title: "Follow-up", Category: models.CategoryActive, Status: models.StatusCompleted, WorktreeBranch: "task/contribution", WorktreePath: project.RepoPath}
+			require.NoError(t, db.Tasks.Create(ctx, task))
+			old, head := strings.Repeat("a", 40), strings.Repeat("b", 40)
+			require.NoError(t, db.TaskPullRequests.Upsert(ctx, &models.TaskPullRequest{TaskID: task.ID, PRNumber: 7, PRURL: target.HTMLURL + "/pull/7", PRState: "open", BaseBranch: "release", HeadRepoURL: source.HTMLURL, PublishedHeadSHA: old}))
+			provider := &fakeTaskPullRequestGitHubProvider{
+				resolveRepoFn: func(context.Context, string, string) (*GitHubRepoRef, error) { return &source, nil },
+				getPullRequestFn: func(context.Context, *GitHubRepoRef, int) (*GitHubPullRequest, error) {
+					return &GitHubPullRequest{Number: 7, State: state, Merged: state == "merged", HeadRef: task.WorktreeBranch, HeadRepoFullName: source.FullName, HeadSHA: old}, nil
+				},
+				publishBranchFn: func(_ context.Context, repo *GitHubRepoRef, req GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
+					require.Equal(t, source.FullName, repo.FullName)
+					require.Equal(t, old, req.ExpectedHeadSHA)
+					if !req.AllowMissingBranch {
+						return nil, errRemotePRChanged
+					}
+					return &GitHubPublishBranchResult{HeadSHA: head}, nil
+				},
+				createPRFn: func(_ context.Context, repo *GitHubRepoRef, req GitHubCreatePullRequestRequest) (*GitHubPullRequest, error) {
+					require.Equal(t, target.FullName, repo.FullName)
+					require.Equal(t, "contributor:"+task.WorktreeBranch, req.Head)
+					return &GitHubPullRequest{Number: 8, URL: target.HTMLURL + "/pull/8", State: "open", HeadRef: task.WorktreeBranch, HeadRepoFullName: source.FullName, HeadSHA: head}, nil
+				},
+			}
+			opts := OpenTaskPullRequestOptions{GenerateDraft: func(_ context.Context, _ *models.Task, base string) (string, string) {
+				require.Equal(t, "release", base)
+				return "Follow-up", "New changes"
+			}}
+			result, err := NewTaskPullRequestService(provider, db.TaskPullRequests).OpenForTask(ctx, project, task, opts)
+			if state == "open" {
+				require.ErrorIs(t, err, errRemotePRChanged)
+				return
+			}
+			require.NoError(t, err)
+			require.True(t, result.Created)
+			require.Equal(t, 8, result.Record.PRNumber)
+		})
+	}
 }

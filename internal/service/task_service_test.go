@@ -4277,8 +4277,17 @@ func TestTaskService_ExecuteTasksByTagsStartsSwarmPlanner(t *testing.T) {
 
 // Regression for #1935: a bulk rerun must not complete on the prior generation.
 func TestTaskService_ExecuteTasksByTagsRerunsCompletedSwarm(t *testing.T) {
-	for _, stages := range []bool{false, true} {
-		t.Run(fmt.Sprintf("review_and_merge=%v", stages), func(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		stages bool
+		tags   []models.TaskTag
+	}{
+		{"workers only", false, []models.TaskTag{"release"}},
+		{"review and merge", true, []models.TaskTag{"release"}},
+		{"priority only", true, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stages := tc.stages
 			env := teststores.New(t)
 			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			ws := newTestWorkerService(t)
@@ -4370,10 +4379,25 @@ func TestTaskService_ExecuteTasksByTagsRerunsCompletedSwarm(t *testing.T) {
 			require.Equal(t, before, load(parent.ID))
 			noSubmission()
 
-			_, submitted, err = taskSvc.ExecuteTasksByTags(ctx, []models.TaskTag{"release"}, "default", 1, true)
+			children, err := env.Tasks.ListSwarmChildren(ctx, parent.ID)
+			require.NoError(t, err)
+			tasks, submitted, err = taskSvc.ExecuteTasksByTags(ctx, []models.TaskTag{""}, "default", 1, true)
+			require.NoError(t, err)
+			require.Zero(t, submitted)
+			require.Empty(t, tasks)
+			noSubmission()
+			require.Equal(t, before, load(parent.ID))
+			after, err := env.Tasks.ListSwarmChildren(ctx, parent.ID)
+			require.NoError(t, err)
+			require.ElementsMatch(t, children, after)
+
+			tasks, submitted, err = taskSvc.ExecuteTasksByTags(ctx, tc.tags, "default", 1, true)
 			require.NoError(t, err)
 			require.Equal(t, 1, submitted)
+			require.Len(t, tasks, 1)
+			require.Equal(t, parent.ID, tasks[0].ID)
 			take(planner.ID)
+			noSubmission()
 			cfg, err := models.ParseSwarmConfig(load(parent.ID).SwarmConfig)
 			require.NoError(t, err)
 			require.Equal(t, oldConfig.Generation+1, cfg.Generation)
@@ -4411,6 +4435,16 @@ func TestTaskService_ExecuteTasksByTagsRerunsCompletedSwarm(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, cfg.Generation, workerCfg.CompletedGeneration)
 			require.NoError(t, swarm.OnChildCompleted(ctx, planner.ID))
+			noSubmission()
+
+			ordinary := &models.Task{ProjectID: "default", Title: "Ordinary", Prompt: "Check inputs", Category: models.CategoryBacklog, Status: models.StatusPending, Priority: 1}
+			require.NoError(t, env.Tasks.Create(ctx, ordinary))
+			tasks, submitted, err = taskSvc.ExecuteTasksByTags(ctx, []models.TaskTag{""}, "default", 1, true)
+			require.NoError(t, err)
+			require.Equal(t, 1, submitted)
+			require.Len(t, tasks, 1)
+			require.Equal(t, ordinary.ID, tasks[0].ID)
+			take(ordinary.ID)
 			noSubmission()
 		})
 	}
