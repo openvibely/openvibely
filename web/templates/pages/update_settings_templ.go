@@ -146,14 +146,14 @@ func UpdateSettingsContent(projectID string, snapshot update.CoordinatorSnapshot
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 10, "\" hx-vals='{\"action\":\"check\"}' hx-target=\"#update-check-result\" hx-disabled-elt=\"this\" hx-on::before-request=\"event.detail.target.textContent = 'Checking for updates…'\" hx-on::after-request=\"if (event.detail.successful) window.refreshGlobalSystemUpdateIndicators?.(); else event.detail.target.textContent = 'Could not check for updates. Please try again.'\">Check for updates</button></div><form method=\"post\" action=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 10, "\" hx-vals='{\"action\":\"check\"}' hx-target=\"#update-check-result\" hx-disabled-elt=\"this\" hx-on::before-request=\"event.detail.target.textContent = 'Checking for updates…'\" hx-on::after-request=\"if (event.detail.successful) window.refreshGlobalSystemUpdateIndicators?.(); else event.detail.target.textContent = 'Could not check for updates. Please try again.'\">Check for updates</button></div><form id=\"automatic-updates-form\" method=\"post\" action=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var7 string
 			templ_7745c5c3_Var7, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL("/settings/updates?project_id=" + url.QueryEscape(projectID))).ResolveURL(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/update_settings.templ`, Line: 52, Col: 106}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/update_settings.templ`, Line: 52, Col: 134}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var7)
 			if templ_7745c5c3_Err != nil {
@@ -166,13 +166,13 @@ func UpdateSettingsContent(projectID string, snapshot update.CoordinatorSnapshot
 			var templ_7745c5c3_Var8 string
 			templ_7745c5c3_Var8, templ_7745c5c3_Err = templruntime.NewAttributeExpression("/settings/updates?project_id=" + url.QueryEscape(projectID)).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/update_settings.templ`, Line: 52, Col: 179}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/update_settings.templ`, Line: 52, Col: 207}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var8)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 12, "\" hx-target=\"#update-settings-content\" hx-swap=\"outerHTML\" hx-disabled-elt=\"find button[type=submit]\"><div class=\"setting-row\"><div class=\"label-copy\"><label for=\"automatic-updates\">Automatic updates</label><div class=\"muted\">Download and install new versions automatically.</div></div><input id=\"automatic-updates\" name=\"automatic_updates\" value=\"true\" type=\"checkbox\" class=\"toggle toggle-sm\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 12, "\" hx-target=\"this\" hx-select=\"#automatic-updates-form\" hx-swap=\"outerHTML\" hx-disabled-elt=\"find button[type=submit], find input\"><div class=\"setting-row\"><div class=\"label-copy\"><label for=\"automatic-updates\">Automatic updates</label><div class=\"muted\">Download and install new versions automatically.</div></div><input id=\"automatic-updates\" name=\"automatic_updates\" value=\"true\" type=\"checkbox\" class=\"toggle toggle-sm\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -240,7 +240,7 @@ func UpdateSettingsContent(projectID string, snapshot update.CoordinatorSnapshot
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 22, "<button class=\"btn btn-primary\" type=\"submit\">Save changes</button></div></form><script>\n  (()=>{\n   const root=document.getElementById('update-settings-content');if(!root||root.dataset.bound)return;root.dataset.bound='true';\n   const error=root.querySelector('[data-update-settings-error]');if(error)window.showToast?.(error.textContent,'error');\n  })();\n  </script>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 22, "<button class=\"btn btn-primary\" type=\"submit\">Save changes</button></div><script>\n   (() => {\n    const form = document.getElementById('automatic-updates-form');\n    const error = form.querySelector('[data-update-settings-error]');\n    if (error) {\n     window.showToast?.(error.textContent, 'error');\n     return;\n    }\n    const toggle = form.elements.automatic_updates;\n    const save = form.querySelector('button[type=submit]');\n    const syncSave = () => { save.disabled = toggle.checked === toggle.defaultChecked; };\n    toggle.addEventListener('change', syncSave);\n    syncSave();\n   })();\n   </script></form>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -278,7 +278,7 @@ func UpdateCheckResult(release *update.VerifiedRelease) templ.Component {
 			var templ_7745c5c3_Var12 string
 			templ_7745c5c3_Var12, templ_7745c5c3_Err = templ.JoinStringErrs(release.Metadata.Version)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/update_settings.templ`, Line: 85, Col: 39}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/update_settings.templ`, Line: 94, Col: 39}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var12))
 			if templ_7745c5c3_Err != nil {
