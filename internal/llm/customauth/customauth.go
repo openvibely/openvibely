@@ -442,12 +442,6 @@ func DecodeMetadataJSON(body io.Reader, target any, label string) error {
 	return nil
 }
 
-// CoordinatedRefresh serializes refresh-token use across custom-provider
-// inference and discovery paths within this process.
-func CoordinatedRefresh(key string, refresh func() (TokenSet, error)) (TokenSet, error) {
-	return CoordinatedRefreshDistributed(context.Background(), key, nil, "", nil, refresh)
-}
-
 // CoordinatedRefreshDistributed combines in-process singleflight with a
 // database-backed lease so separate OpenVibely processes cannot rotate the same
 // refresh token concurrently.
