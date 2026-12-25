@@ -328,10 +328,6 @@ func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Proj
 			return errors.New("Check the linked PR state and target branch.")
 		}
 		opts.followupPR = existing.PRNumber
-		opts.expectedHeadSHA = strings.TrimSpace(existing.PublishedHeadSHA)
-		if opts.expectedHeadSHA == "" {
-			return errors.New("Cannot verify the last published PR commit. Review the remote branch before publishing.")
-		}
 		if opts.Base == "" {
 			opts.Base = existing.BaseBranch
 		}
