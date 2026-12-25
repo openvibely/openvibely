@@ -34,6 +34,22 @@ Omit `Secret` for a public client. Include the app bearer on first registration 
 
 Repeat for each account. For new consent on an existing connection include `Connection` and its current `Revision` plus the complete desired options. A different numeric X identity requires a new connection. Base scopes are `tweet.read`, `users.read` and `offline.access`. Add only the optional scopes needed below. New connections still need project permissions.
 
+## Change the shared spending limit
+
+`AppCap` in OAuth setup sets the initial app limit. To update an existing app, use an organization administrator account with project owner or maintainer access. Read `Connection.ID`, `Connection.Revision` and `AppRevision` from `GET /channels/x/accounts?project_id=PROJECT`. Check the client ID in `Connection.Scope`, then send this example to `POST /channels/x/accounts?project_id=PROJECT` to set a $2 limit.
+
+```json
+{
+  "Operation": "set_app_cap",
+  "Connection": "CONNECTION_ID",
+  "Revision": 1,
+  "AppRevision": "CURRENT_APP_REVISION",
+  "AppCap": 2000000
+}
+```
+
+The limit applies across all accounts and projects sharing the app. Use an integer in micro-US dollars that covers at least one estimated charge on each connected account, up to 1,000,000,000,000. Existing spending still counts toward the rolling 24-hour limit. Lowering the cap can pause intake. Credentials, individual limits and streaming configuration stay unchanged. The response includes the updated `AppCap` and `AppRevision`. Reload the account list after a 409 conflict. Delete any previous low-budget warning manually when ready.
+
 ## Rotate developer app credentials
 
 An organization administrator with owner or maintainer access to the project can replace a client secret, an app bearer token, or both. **This changes every account using that developer app, including accounts in other projects.** Account grants, permissions, spending limits and usage stay intact.

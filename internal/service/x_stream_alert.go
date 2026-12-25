@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/channel"
@@ -124,9 +125,10 @@ func (r *xRuntime) warnStreamCap(ctx context.Context, g persistence.XGrant, char
 	if xHandle.MatchString(r.c.DisplayName) {
 		name = "@" + r.c.DisplayName
 	}
+	amount := fmt.Sprintf("$%d.%02d", minimum/1000000, minimum/10000%100) + strings.TrimRight(fmt.Sprintf("%04d", minimum%10000), "0")
 	a := &models.Alert{ProjectID: o.Project, Source: xStreamCap, IdempotencyKey: key, Severity: models.SeverityWarning,
 		Title:   "X spending limit too low for streaming on " + name,
-		Message: fmt.Sprintf("Streaming setup and one mention need at least %d estimated charges (%d micro-USD). Increase the %s to at least that amount or use polling. Your spending limits remain in effect.", charges, minimum, limit)}
+		Message: fmt.Sprintf("Streaming setup and one mention cost an estimated %s. Increase the %s to at least %s.", amount, limit, amount)}
 	if err := r.alerts.createOperationalAlert(ctx, a, xStreamCap, "/alerts"); err != nil {
 		applog.Infof("[x] failed to create streaming limit warning for %s: %v", r.c.ID, err)
 		return

@@ -399,6 +399,18 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		require.NotEqual(t, old.App, after.App)
 		require.NotContains(t, string(after.App), "replacement-")
 	}
+	setCap := func(version string, cap string, status int) {
+		call("accounts"+query, `{"Operation":"set_app_cap","Connection":"`+id+`","Revision":1,"AppRevision":"`+version+`","AppCap":`+cap+`}`, nil, status)
+	}
+	setCap(final, "0", 403)
+	setCap(final, "2000", 200)
+	setCap(final, "3000", 409)
+	for key := range before {
+		updated, err := db.XLoad(ctx, key)
+		require.NoError(t, err)
+		require.EqualValues(t, 2000, updated.AppCap)
+		require.Equal(t, before[key].Cap, updated.Cap)
+	}
 	require.NoError(t, h.xAccounts.RefreshGrants(ctx, 3*time.Hour))
 	for _, v := range accounts {
 		_, ok := refreshed.Load("refresh-" + v.Connection.Account)
