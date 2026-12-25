@@ -771,7 +771,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 										if (data.alert_source === 'account_usage' && typeof window.showToast === 'function') {
 											window.showToast(data.alert_title, data.alert_severity === 'error' ? 'error' : data.alert_severity === 'warning' ? 'warning' : 'info', '', {toastKey:'account-usage:'+data.alert_id, clickURL: data.alert_url && data.alert_url.startsWith('/analytics?') ? data.alert_url : '/alerts'});
 										}
-										if (data.alert_source === 'x_stream_auth' && typeof window.showToast === 'function') {
+										if ((data.alert_source === 'x_stream_auth' || data.alert_source === 'x_stream_budget') && typeof window.showToast === 'function') {
 											window.showToast(data.alert_title, 'warning', '', {toastKey:'x-stream:'+data.alert_id, clickURL:'/alerts?project_id='+encodeURIComponent(data.project_id)});
 										}
 										htmx.trigger('body', 'alertUpdate');

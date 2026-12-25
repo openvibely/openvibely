@@ -886,6 +886,8 @@ const target = {showToast(...args){alerts.push(args);}};
 dispatch({alert_source:'x_stream_auth', alert_title:'X access denied', alert_id:'a1', project_id:'p&1'},target);
 dispatch({alert_id:'a1',project_id:'p&1'},target);
 assert.deepEqual(alerts, [['X access denied','warning','',{toastKey:'x-stream:a1',clickURL:'/alerts?project_id=p%261'}]]);
+dispatch({alert_source:'x_stream_budget', alert_title:'X charges may continue', alert_id:'a2', project_id:'p&1'},target);
+assert.deepEqual(alerts[1], ['X charges may continue','warning','',{toastKey:'x-stream:a2',clickURL:'/alerts?project_id=p%261'}]);
 assert.deepEqual(style('cancelled'), {alertClass:'alert-warning', statusLabel:'Cancelled'});
 assert.deepEqual(style('completed'), {alertClass:'alert-success', statusLabel:'Completed'});
 assert.deepEqual(style('failed'), {alertClass:'alert-error', statusLabel:'Failed'});

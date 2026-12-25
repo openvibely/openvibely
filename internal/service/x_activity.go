@@ -231,25 +231,26 @@ func (x *XAccounts) listen(ctx context.Context, s *xStream, g persistence.XGrant
 	}
 }
 
-// Called only on explicit retirement or a transition out of listening mode.
-// Never delete another consumer's subscriptions or retry a failed cleanup loop.
-func (x *XAccounts) unsubscribe(ctx context.Context, g persistence.XGrant, t xToken, revision int64) bool {
+// Only remove the subscription recorded for this connection.
+func (x *XAccounts) unsubscribe(ctx context.Context, g persistence.XGrant, t xToken, revision int64) error {
 	if g.Subscription == "" {
-		return true
+		return nil
 	}
 	if !xNumeric.MatchString(g.Subscription) {
-		return false
+		return channel.ErrConflict
 	}
 	c := g.C
 	c.Revision = revision
-	// Local dispatch is fenced before remote teardown. Retain the account and
-	// app budget checks even when the grant is no longer available locally.
+	// Explicit retirement has already fenced local dispatch.
 	if revision != g.C.Revision {
 		g.C.Revision = 0
 	}
 	var result struct{ Data struct{ Deleted bool } }
-	if x.request(ctx, g, t, "DELETE", "/activity/subscriptions/"+g.Subscription, nil, &result, nil) != nil || !result.Data.Deleted {
-		return false
+	if err := x.request(ctx, g, t, "DELETE", "/activity/subscriptions/"+g.Subscription, nil, &result, nil); err != nil {
+		return err
 	}
-	return x.db.XSubscription(ctx, c, "") == nil
+	if !result.Data.Deleted {
+		return channel.ErrConflict
+	}
+	return x.db.XSubscription(ctx, c, "")
 }

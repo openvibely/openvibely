@@ -363,7 +363,17 @@ func (x *XAccounts) requestOnce(ctx context.Context, g persistence.XGrant, t xTo
 	}
 	req.Header.Set("Authorization", "Bearer "+t.Access)
 	req.Header.Set("Content-Type", "application/json")
-	if err = x.reserve(ctx, g); err != nil {
+	// Only removing this grant's recorded subscription may proceed without
+	// spending headroom. Otherwise the cap itself prevents stopping delivery.
+	cleanup := method == http.MethodDelete && strings.HasPrefix(path, "/activity/subscriptions/")
+	if cleanup {
+		if !xNumeric.MatchString(g.Subscription) || path != "/activity/subscriptions/"+g.Subscription {
+			return channel.ErrConflict
+		}
+		if delay := time.Until(time.Unix(g.Paused, 0)); delay > 0 {
+			return channel.RetryAfter{Delay: delay}
+		}
+	} else if err = x.reserve(ctx, g); err != nil {
 		return err
 	}
 	if check != nil {
@@ -378,7 +388,10 @@ func (x *XAccounts) requestOnce(ctx context.Context, g persistence.XGrant, t xTo
 	defer res.Body.Close()
 	if res.StatusCode == 429 || res.Header.Get("x-rate-limit-remaining") == "0" {
 		until := xRetryTime(res)
-		_ = x.db.XPause(ctx, g.C.Scope, until)
+		// A throttled cleanup must not pause the other receivers on this stream.
+		if !cleanup {
+			_ = x.db.XPause(ctx, g.C.Scope, until)
+		}
 		if res.StatusCode == 429 {
 			return channel.RetryAfter{Delay: time.Until(time.Unix(until, 0))}
 		}
@@ -434,5 +447,6 @@ func (x *XAccounts) reserve(ctx context.Context, g persistence.XGrant) error {
 		}
 		return err
 	}
+	x.wakeBudget(g)
 	return nil
 }

@@ -1,0 +1,136 @@
+package service
+
+import (
+	"io"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
+	"github.com/openvibely/openvibely/internal/testutil/xfixture"
+	"github.com/stretchr/testify/require"
+)
+
+func TestXStreamBudgetPause(t *testing.T) {
+	env := teststores.New(t)
+	ctx, base, _, _, _, project, _ := setupXServiceTestWithStores(t, env)
+	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
+	db := env.ChannelConnections.(persistence.XStore)
+	var deletes, polls atomic.Int32
+	var fail, appLimit atomic.Bool
+	fail.Store(true)
+	api := &xfixture.API{Streams: make(chan *io.PipeWriter, 4), Hook: func(req *http.Request) (int, string) {
+		if strings.HasSuffix(req.URL.Path, "/mentions") {
+			polls.Add(1)
+			return 200, `{"data":[]}`
+		}
+		if req.Method == "DELETE" {
+			if req.URL.Path != "/2/activity/subscriptions/11" && !(appLimit.Load() && req.URL.Path == "/2/activity/subscriptions/22") {
+				t.Errorf("unexpected removal %s", req.URL.Path)
+			}
+			deletes.Add(1)
+			if fail.Load() {
+				return 503, "{}"
+			}
+		}
+		return 0, ""
+	}}
+	start := func() (*XAccounts, *channel.Manager) {
+		m := channel.NewManager(2, db)
+		router := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+		router.ConfigureConnections(db, m, db.Authorize)
+		base.SetRuntime(nil, nil, nil, nil, nil, nil, nil, router)
+		x := NewXAccounts(db, base, xfixture.Key, xfixture.Redirect, api)
+		x.SetAlertService(NewAlertService(env.Alerts, nil))
+		t.Cleanup(func() { _ = m.Shutdown(ctx) })
+		return x, m
+	}
+	x, m := start()
+	app := x.seal(appLabel(channel.Connection{OwnerID: models.DefaultOrgID, Scope: "app"}), xApp{Bearer: "app-bearer"})
+	for _, id := range []string{"11", "22"} {
+		c := channel.Connection{ID: "receiver-" + id, Provider: "x", Scope: "app", OwnerID: models.DefaultOrgID, Account: id, DisplayName: "user" + id, Config: `{"Intake":true,"AutomationConsent":true,"Scopes":["tweet.read"]}`}
+		token := xToken{Access: "access-" + id, Refresh: "refresh-" + id, Scope: "tweet.read", Until: time.Now().Unix() + 3600}
+		require.NoError(t, db.XCommit(ctx, project.ID, persistence.XGrant{C: c, App: app, Token: x.seal(grantLabel(c), token), AppCap: 18, Cap: 10, Estimate: 1}, false, false))
+	}
+	change := channel.Changes{Provider: "x"}
+	snap, err := db.Permissions(ctx, project.ID, []channel.Changes{change}, false)
+	require.NoError(t, err)
+	change.Version = snap[0].Version
+	for _, field := range []string{"inbound.account", "inbound.sender"} {
+		change.Edits = append(change.Edits, channel.Edit{IDs: []string{""}, Field: field, Op: "mode", Mode: "all"})
+	}
+	_, err = db.Permissions(ctx, project.ID, []channel.Changes{change}, true)
+	require.NoError(t, err)
+	require.NoError(t, x.router.ReloadConnections(ctx))
+	members := func(n int) bool {
+		x.mu.Lock()
+		defer x.mu.Unlock()
+		s := x.streams["app"]
+		return s != nil && s.connected && s.members["22"] != nil && len(s.members) == n
+	}
+	require.Eventually(t, func() bool { return members(2) }, 4*time.Second, 10*time.Millisecond)
+	g, err := db.XLoad(ctx, "receiver-11")
+	require.NoError(t, err)
+	require.NoError(t, db.XReserve(ctx, g, g.Cap-g.Used-1))
+	g, err = db.XLoad(ctx, g.C.ID)
+	require.NoError(t, err)
+	require.NoError(t, x.reserve(ctx, g))
+	alerts := func() []models.Alert {
+		rows, e := env.Alerts.ListByProject(ctx, project.ID, 20)
+		if e != nil {
+			return nil
+		}
+		return rows
+	}
+	require.Eventually(t, func() bool { return members(1) && len(alerts()) == 1 && deletes.Load() >= 2 }, 5*time.Second, 20*time.Millisecond)
+	first := alerts()[0]
+	require.Equal(t, xStreamBudget, first.Source)
+	require.Len(t, api.Streams, 1)
+	require.NoError(t, m.Shutdown(ctx))
+	previous := deletes.Load()
+	x, _ = start()
+	require.NoError(t, x.router.ReloadConnections(ctx))
+	require.Eventually(t, func() bool { return members(1) && deletes.Load() > previous }, 4*time.Second, 10*time.Millisecond)
+	require.Equal(t, first.ID, alerts()[0].ID)
+	fail.Store(false)
+	require.Eventually(t, func() bool {
+		v, e := db.XLoad(ctx, g.C.ID)
+		return e == nil && v.Subscription == "" && len(alerts()) == 0
+	}, 5*time.Second, 10*time.Millisecond)
+	require.True(t, members(1))
+	require.Error(t, db.XReserve(ctx, g, 1))
+	require.NoError(t, env.Fixtures.ExpireXCosts(ctx, g.C.ID))
+	require.Eventually(t, func() bool { return members(2) }, 20*time.Second, 50*time.Millisecond)
+	require.Len(t, api.Streams, 2, "only the restart should open a second HTTP stream")
+	require.Zero(t, polls.Load())
+	v, err := db.XLoad(ctx, g.C.ID)
+	require.NoError(t, err)
+	require.Equal(t, "11", v.Subscription)
+
+	// Exhaust the common allowance while both accounts have room individually.
+	appLimit.Store(true)
+	other, err := db.XLoad(ctx, "receiver-22")
+	require.NoError(t, err)
+	require.NoError(t, db.XReserve(ctx, other, other.Cap-other.Used-1))
+	v, err = db.XLoad(ctx, g.C.ID)
+	require.NoError(t, err)
+	require.NoError(t, db.XReserve(ctx, v, v.AppCap-v.AppUsed-1))
+	v, err = db.XLoad(ctx, g.C.ID)
+	require.NoError(t, err)
+	require.NoError(t, x.reserve(ctx, v))
+	require.Eventually(t, func() bool {
+		for _, id := range []string{g.C.ID, other.C.ID} {
+			grant, e := db.XLoad(ctx, id)
+			if e != nil || grant.Subscription != "" || grant.Used >= grant.Cap || grant.AppUsed != grant.AppCap {
+				return false
+			}
+		}
+		return true
+	}, 3*time.Second, 10*time.Millisecond)
+	require.Zero(t, polls.Load())
+}

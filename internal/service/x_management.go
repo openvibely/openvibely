@@ -63,7 +63,7 @@ func (x *XAccounts) List(ctx context.Context, project string) ([]XStatus, error)
 		x.mu.Unlock()
 		if v.Problem == "" || v.Problem == errXBudget.Error() {
 			v.Problem = ""
-			if g.Paused > time.Now().Unix() || g.AppUsed > g.AppCap-g.Estimate || g.Used > g.Cap-g.Estimate {
+			if g.Paused > time.Now().Unix() || xBudgetExhausted(g) {
 				v.Problem = errXBudget.Error()
 				v.Paused, _ = x.db.XResumeAt(ctx, g)
 			}
@@ -134,13 +134,16 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 		err = x.router.ReloadConnections(ctx)
 		if in.Operation != "enable" {
 			if x.alerts != nil {
-				_ = x.alerts.xStreamAlert(ctx, project, g.C, false)
+				_ = x.alerts.xStreamAlert(ctx, project, g.C, xStreamAuth, false)
 			}
 			var t xToken
 			if x.unseal(grantLabel(g.C), g.Token, &t) != nil {
 				return nil, channel.ErrTerminal
 			}
-			cleaned := x.unsubscribe(ctx, g, t, g.C.Revision+1)
+			cleaned := x.unsubscribe(ctx, g, t, g.C.Revision+1) == nil
+			if cleaned && x.alerts != nil {
+				_ = x.alerts.xStreamAlert(ctx, project, g.C, xStreamBudget, false)
+			}
 			if in.Operation == "disable" {
 				return map[string]bool{"disabled": true, "unsubscribed": cleaned}, err
 			}
