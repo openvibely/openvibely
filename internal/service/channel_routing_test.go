@@ -13,6 +13,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func (r *ChannelMessageRouter) deliverJob(ctx context.Context, id string, ticks <-chan time.Time) error {
+	_, err := r.deliverJobResult(ctx, id, ticks)
+	return err
+}
+
 type channelFixture struct {
 	channel.Connection
 	started chan channel.Generation

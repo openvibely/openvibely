@@ -99,6 +99,7 @@ type ChannelMessageRouter struct {
 	issueStore      persistence.AutomationStore
 	xAccount        string
 	task, execution string
+	scheduledRun    bool
 	connections     persistence.ChannelStore
 	manager         *channel.Manager
 	policy          channel.Policy
@@ -156,6 +157,8 @@ type ChannelTargetListPage struct {
 }
 
 type SendMessageResult struct {
+	DeliveryID   string `json:"delivery_id,omitempty"`
+	Queued       bool   `json:"queued,omitempty"`
 	ConnectionID string `json:"connection_id,omitempty"`
 	// SafeToRetry is set only when no part of the message could have been sent.
 	// Unknown failures and partial deliveries must keep the zero value.

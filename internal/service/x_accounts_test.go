@@ -343,7 +343,20 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	send := func(id, text string) SendMessageResult {
 		return router.Send(ctx, p.ID, SendMessageRequest{Target: "x:me", ConnectionID: id, Message: text})
 	}
-	scheduled := channel.Action{Origin: a, Operation: "send", Kind: "account", Target: "me", Body: "scheduled"}
+	scheduled := func(text string) SendMessageResult {
+		t.Helper()
+		svc := &LLMService{channelMessageRouter: router}
+		tools := svc.taskSendMessageRuntimeTools(models.Task{ID: "calendar-task", ProjectID: p.ID, Category: models.CategoryActive, ScheduledRun: true}, "calendar-execution")
+		input, err := json.Marshal(SendMessageRequest{Target: "x:me", ConnectionID: first, Message: text})
+		require.NoError(t, err)
+		output, handled, failed, err := tools.Executor(ctx, "send_message", input)
+		require.NoError(t, err)
+		require.True(t, handled)
+		require.False(t, failed, output)
+		var result SendMessageResult
+		require.NoError(t, json.Unmarshal([]byte(output), &result), output)
+		return result
+	}
 	deliveryState := func(id, expected string) {
 		t.Helper()
 		state, err := env.Fixtures.ChannelDeliveryState(ctx, id)
@@ -351,26 +364,28 @@ func TestXAccountsDurableRouting(t *testing.T) {
 		require.Equal(t, expected, state)
 	}
 	throttleNext.Store(true)
-	require.NoError(t, db.Queue(ctx, "scheduled-x", scheduled, time.Now().Add(-time.Second)))
-	require.NoError(t, router.RunDeliveryPass(ctx))
-	deliveryState("scheduled-x", "retry")
+	queuedPost := scheduled("scheduled")
+	require.True(t, queuedPost.Queued, "%+v", queuedPost)
+	require.NotEmpty(t, queuedPost.DeliveryID)
+	require.Empty(t, queuedPost.MessageID)
+	deliveryState(queuedPost.DeliveryID, "retry")
 	due, err := db.Due(ctx)
 	require.NoError(t, err)
-	require.NotContains(t, due, "scheduled-x")
+	require.NotContains(t, due, queuedPost.DeliveryID)
 	require.Len(t, api.Writes, 2)
 	require.Eventually(t, func() bool {
 		ids, err := db.Due(ctx)
-		return err == nil && slices.Contains(ids, "scheduled-x")
+		return err == nil && slices.Contains(ids, queuedPost.DeliveryID)
 	}, 5*time.Second, 50*time.Millisecond)
 	require.NoError(t, router.RunDeliveryPass(ctx))
-	deliveryState("scheduled-x", "sent")
+	deliveryState(queuedPost.DeliveryID, "sent")
 	require.Contains(t, api.Writes, "11:scheduled")
 	require.True(t, send(first, "original").OK)
 	require.True(t, send(second, "original").OK)
-	scheduled.Body = "uncertain"
-	require.NoError(t, db.Queue(ctx, "scheduled-unknown", scheduled, time.Now().Add(-time.Second)))
-	require.NoError(t, router.RunDeliveryPass(ctx))
-	deliveryState("scheduled-unknown", "unknown")
+	unknown := scheduled("uncertain")
+	require.False(t, unknown.Queued)
+	require.False(t, unknown.OK)
+	deliveryState(unknown.DeliveryID, "unknown")
 	require.NoError(t, router.RunDeliveryPass(ctx))
 	require.False(t, send(first, "uncertain").SafeToRetry)
 	require.False(t, send(first, "uncertain").OK)

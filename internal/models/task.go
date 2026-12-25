@@ -265,6 +265,7 @@ type Task struct {
 	GoalMet                  bool         `json:"goal_met,omitempty"`              // Derived: task's persisted goal is achieved
 	WorkerCapacityQueued     bool         `json:"-"`                               // Board projection: reserved execution waiting for worker admission.
 	AutomationCapacityQueued bool         `json:"-"`                               // Runtime-only board projection: an unfinished Automation dispatch is waiting for worker admission
+	ScheduledRun             bool         `json:"-"`                               // Runtime-only: claimed from a calendar occurrence
 	StartsNewContext         bool         `json:"-"`                               // Runtime-only: this dispatch starts a new model replay context
 	CreatedAt                time.Time    `json:"created_at"`
 	UpdatedAt                time.Time    `json:"updated_at"`

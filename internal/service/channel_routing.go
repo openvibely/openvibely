@@ -127,7 +127,25 @@ func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, re
 		if problem := outboundContentError(t.Platform, t.TargetKind, req.Message); problem != "" {
 			return beforeSendError(problem)
 		}
-		result := r.sendBound(ctx, a, nil)
+		var result channel.Result
+		if r.scheduledRun && t.Platform == "x" && a.Kind == "account" && a.Target == "me" && persistence.ChannelPublication(ctx) == nil && persistence.IssueDispatch(ctx) == nil {
+			// Claim the initial attempt too. Only a confirmed unsent post may retry.
+			deliveryID := persistence.NewID()
+			if err := r.connections.Queue(ctx, deliveryID, a, time.Now()); err != nil {
+				return fail
+			}
+			defer func() { res.DeliveryID = deliveryID }()
+			var err error
+			result, err = r.runDelivery(ctx, deliveryID)
+			if err != nil {
+				return SendMessageResult{Error: "Scheduled delivery recorded. Check delivery status before resending."}
+			}
+			if !deliveryRetryDue(time.Now(), result).IsZero() {
+				return SendMessageResult{Queued: true}
+			}
+		} else {
+			result = r.sendBound(ctx, a, nil)
+		}
 		if result.PendingReview {
 			return SendMessageResult{Error: channel.ErrReview.Error()}
 		}
@@ -263,18 +281,23 @@ func (r *ChannelMessageRouter) Receive(ctx context.Context, e channel.Event, ver
 
 // The delivery claim is independent of the connection runtime lease.
 func (r *ChannelMessageRouter) DeliverJob(ctx context.Context, id string) error {
-	ticker := time.NewTicker(20 * time.Second)
-	defer ticker.Stop()
-	return r.deliverJob(ctx, id, ticker.C)
+	_, err := r.runDelivery(ctx, id)
+	return err
 }
 
-func (r *ChannelMessageRouter) deliverJob(ctx context.Context, id string, ticks <-chan time.Time) error {
+func (r *ChannelMessageRouter) runDelivery(ctx context.Context, id string) (channel.Result, error) {
+	ticker := time.NewTicker(20 * time.Second)
+	defer ticker.Stop()
+	return r.deliverJobResult(ctx, id, ticker.C)
+}
+
+func (r *ChannelMessageRouter) deliverJobResult(ctx context.Context, id string, ticks <-chan time.Time) (channel.Result, error) {
 	if r.connections == nil || r.manager == nil || r.policy == nil {
-		return channel.ErrUnavailable
+		return channel.Result{}, channel.ErrUnavailable
 	}
 	a, claim, err := r.connections.Claim(ctx, id)
 	if err != nil {
-		return err
+		return channel.Result{}, err
 	}
 	work, cancel := context.WithCancelCause(persistence.WithDeliveryClaim(ctx, id, claim))
 	done := make(chan struct{})
@@ -309,9 +332,9 @@ func (r *ChannelMessageRouter) deliverJob(ctx context.Context, id string, ticks 
 	})
 	if err := context.Cause(work); err != nil {
 		// Do not commit after ownership loss. Recovery quarantines abandoned sends.
-		return err
+		return result, err
 	}
-	return r.connections.Finish(work, id, claim, result, deliveryRetryDue(time.Now(), result))
+	return result, r.connections.Finish(work, id, claim, result, deliveryRetryDue(time.Now(), result))
 }
 
 // Classify failures only before dispatch. A provider's empty result is uncertain.
