@@ -185,7 +185,17 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		}
 		tagArrow := `.task-tag-row label[for="task-tag-picker-trigger"]`
 		b.waitFor("tag arrow aligns with priority arrow", `String(Math.abs(document.querySelector('.task-tag-row label').getBoundingClientRect().left - document.querySelector('[data-detail-property="priority"] > :last-child').getBoundingClientRect().left) < 1)`, "true")
+		assertPickerFade := func() {
+			t.Helper()
+			b.waitFor("open picker fades its row background", `(()=>{
+			 const row=document.querySelector('[data-detail-property][aria-expanded="true"]')?.closest('.inspector-property-row');
+			 if(!row)return 'false';
+			 const style=getComputedStyle(row);
+			 return String(style.backgroundColor==='rgba(0, 0, 0, 0)' && (matchMedia('(prefers-reduced-motion: reduce)').matches || style.transitionDuration.startsWith('0.42s')));
+			})()`, "true")
+		}
 		b.click(tagArrow)
+		assertPickerFade()
 		b.waitFor("existing draft refreshes tags from other tasks", `String(!!document.querySelector('[data-custom-option][data-value="From Another Task"]'))`, "true")
 		b.evaluate(`document.documentElement.style.setProperty('--bc','0.8 0 0');'ready'`)
 		b.wheel(`[data-custom-option][data-value="From Another Task"]`, 0)
@@ -458,6 +468,7 @@ window.fetch=async(url,options)=>{
 		b.waitFor("legacy Edit removed", `String(!document.querySelector('[data-task-detail-edit]'))`, "true")
 		b.evaluate(`window.retainedThread=document.getElementById('task-thread-form'); 'saved'`)
 		b.click(`[data-detail-property="priority"]`)
+		assertPickerFade()
 		b.click(`[data-options="priority"] [data-value="4"]`)
 		b.waitFor("saved priority", `document.querySelector('[data-detail-property="priority"]').dataset.value`, "4")
 		b.click(`[data-detail-property="tag"]`)
