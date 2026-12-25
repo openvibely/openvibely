@@ -2,6 +2,8 @@ package handler
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"net/http"
 
 	"github.com/labstack/echo/v4"
@@ -14,6 +16,12 @@ type repositorySyncArgs struct {
 	ProjectID     string
 	Settings      *models.RepositorySync
 	ConfirmMirror bool
+	Fingerprint   string `remote:"raw"`
+}
+
+func repositorySyncFingerprint(p *models.Project) string {
+	// A managed checkout can keep its path when the project URL changes.
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(p.RepoPath+"\x00"+p.RepoURL)))
 }
 
 // Discovery and execution run on the computer that owns the project checkout.
@@ -33,7 +41,11 @@ var actRepositorySync = defineAction("project.repository-sync", func(h *Handler,
 	}
 	if a.Settings == nil {
 		out, err = h.worktreeSvc.RepositorySyncOptions(ctx, p)
+		out.Fingerprint = repositorySyncFingerprint(p)
 	} else {
+		if a.Fingerprint != repositorySyncFingerprint(p) {
+			return out, statusErr(http.StatusConflict, "Repository changed. Reopen Project Settings.")
+		}
 		if a.Settings.Mode == models.SyncMirror && !a.ConfirmMirror {
 			return out, statusErr(http.StatusBadRequest, "Confirm the hard reset before syncing.")
 		}
@@ -53,6 +65,7 @@ func (h *Handler) RepositorySync(c echo.Context) error {
 	if c.Request().Method == http.MethodPost {
 		s := syncFromForm(c)
 		args.Settings = &s
+		args.Fingerprint = c.FormValue("sync_fingerprint")
 		args.ConfirmMirror = c.FormValue("confirm_mirror") == "1"
 	}
 	options, err := actRepositorySync(h, c.Request().Context(), args)
