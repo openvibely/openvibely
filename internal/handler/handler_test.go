@@ -2345,16 +2345,17 @@ func TestHandler_WorkerSettings(t *testing.T) {
 }
 
 func TestHandler_WorkerSettingsReportsCapacitySourceFailures(t *testing.T) {
-	_, e, _, db := setupTestHandlerWithStores(t)
+	h, e, _, db := setupTestHandlerWithStores(t)
 	ctx := context.Background()
 	require.NoError(t, db.Fixtures.FailCapacitySources(ctx))
+	snapshot, ok := h.workerCapacitySnapshot(ctx)
+	require.False(t, ok)
+	require.Empty(t, snapshot)
 	req := httptest.NewRequest(http.MethodGet, "/workers", nil)
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 
 	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.Contains(t, rec.Body.String(), `id="project-stats-tbody" data-capacity-available="false"`)
-	assert.Contains(t, rec.Body.String(), `id="model-stats-tbody" data-capacity-available="false"`)
 	assert.Contains(t, rec.Body.String(), "Project worker capacity is currently unavailable.")
 	assert.Contains(t, rec.Body.String(), "Model worker capacity is currently unavailable.")
 }
@@ -2646,28 +2647,16 @@ func TestHandler_UnlimitedSettingsReconcileDurablePendingTask(t *testing.T) {
 	close(providerRelease)
 }
 
-func TestHandler_GlobalWorkerStats(t *testing.T) {
-	_, e, _ := setupTestHandler(t)
-	rec := htmxGet(e, "/workers/stats/global")
-	assertCode(t, rec, http.StatusOK)
-	assertContains(t, rec, "Worker Pool Size")
-	assertContains(t, rec, "Tasks Running")
-	assertContains(t, rec, "Queue")
-	assertContains(t, rec, ">∞</span>")
-	assertContains(t, rec, `0 / ∞`)
-	assertNotContains(t, rec, `hx-get="/workers/stats/global"`)
-}
-
 func TestHandler_ProjectWorkerStats(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	p1 := createProject(t, h, "Test Project 1")
 	p2 := createProject(t, h, "Test Project 2")
 
-	rec := htmxGet(e, "/workers/stats/projects")
+	rec := htmxGet(e, "/workers")
 	assertCode(t, rec, http.StatusOK)
 	assertContains(t, rec, "Test Project 1")
 	assertContains(t, rec, "Test Project 2")
-	assertNotContains(t, rec, `hx-get="/workers/stats/projects"`)
+	assertNotContains(t, rec, `hx-get="/workers"`)
 	assertContains(t, rec, "id=\"global-row\"")
 	assertContains(t, rec, "Global worker limit")
 	assertContains(t, rec, "id=\"limit-input-global\"")

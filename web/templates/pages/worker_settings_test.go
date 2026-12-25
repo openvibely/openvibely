@@ -129,9 +129,10 @@ func TestBrowserFunctional_WorkerSettingsManyRowsScrollInMainContentAfterLiveRef
 		return buf.String()
 	}
 	runner := `<script>
-let workerListener, nextSnapshot, closed = 0;
+let workerListener, workerRetry, nextSnapshot, closed = 0;
 window.openVibelyLive = {workerCapacity({listeners}) {
     workerListener = listeners.worker_capacity;
+    workerRetry = listeners.retry;
     if(nextSnapshot) {
         workerListener({data:nextSnapshot});
         nextSnapshot=null;
@@ -197,7 +198,7 @@ window.addEventListener('DOMContentLoaded', function() {
     var initialHeight = assertWorkerTableLayout('initial many-row render', 0);
     var beforeScrollHeight = document.getElementById('main-content').scrollHeight;
     firstProjectInput.focus();
-    workerListener({data:await (await fetch('/fixture/outage')).text()});
+    workerRetry();
     if(!firstProjectInput.isConnected || save.disabled || !document.querySelector('[data-worker-warning]').textContent) fail('outage removed pending limits');
     if (document.querySelector('#model-stats-tbody h2')) fail('empty models section visible');
     Object.defineProperty(document,'hidden',{configurable:true,value:true});
@@ -296,16 +297,10 @@ window.addEventListener('DOMContentLoaded', function() {
 				return
 			}
 			_, _ = w.Write([]byte(`{"saved":true}`))
-		case strings.HasPrefix(r.URL.Path, "/fixture/"):
+		case r.URL.Path == "/fixture/snapshot":
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			ok := r.URL.Path == "/fixture/snapshot"
-			var stats []ProjectWorkerStats
-			var models []ModelWorkerStats
-			if ok {
-				stats = makeWorkerStats(56)
-				models = []ModelWorkerStats{{Name: "Reference Model", Running: 1, MaxWorkers: 3}}
-			}
-			if err := ProjectStatsTableBodyWithAvailability(25, 0, 3, 2, stats, ok).Render(r.Context(), w); err != nil {
+			models := []ModelWorkerStats{{Name: "Reference Model", Running: 1, MaxWorkers: 3}}
+			if err := ProjectStatsTableBody(25, 0, 3, 2, makeWorkerStats(56)).Render(r.Context(), w); err != nil {
 				t.Error(err)
 			}
 			if err := ModelStatsTableBody(models).Render(r.Context(), w); err != nil {

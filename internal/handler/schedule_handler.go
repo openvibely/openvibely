@@ -713,33 +713,6 @@ func (h *Handler) UpdateWorkerSettings(c echo.Context) error {
 	return c.Redirect(http.StatusSeeOther, "/workers")
 }
 
-// GlobalWorkerStats returns just the global worker pool stats for polling
-func (h *Handler) GlobalWorkerStats(c echo.Context) error {
-	runningWorkers := h.workerSvc.NumWorkers()
-	totalRunning := h.workerSvc.TotalRunning()
-	queueSize := h.workerSvc.QueueSize()
-
-	return render(c, http.StatusOK, pages.GlobalWorkerStats(runningWorkers, totalRunning, queueSize))
-}
-
-// ProjectWorkerStats returns just the project stats table body for polling
-func (h *Handler) ProjectWorkerStats(c echo.Context) error {
-	projectStats, projectStatsAvailable := h.buildProjectWorkerStats(c.Request().Context())
-
-	maxWorkers, _ := h.workerRepo.GetMaxWorkers(c.Request().Context())
-	runningWorkers := h.workerSvc.NumWorkers()
-	totalRunning := h.workerSvc.TotalRunning()
-	queueSize := h.workerSvc.QueueSize()
-
-	return render(c, http.StatusOK, pages.ProjectStatsTableBodyWithAvailability(maxWorkers, runningWorkers, totalRunning, queueSize, projectStats, projectStatsAvailable))
-}
-
-// ModelWorkerStats returns per-model worker stats for polling
-func (h *Handler) ModelWorkerStats(c echo.Context) error {
-	modelStats, modelStatsAvailable := h.buildModelWorkerStatsList(c.Request().Context())
-	return render(c, http.StatusOK, pages.ModelStatsTableBodyWithAvailability(modelStats, modelStatsAvailable))
-}
-
 func parseScheduleSelection(anchorID, raw string) ([]string, error) {
 	if strings.TrimSpace(raw) == "" {
 		return []string{anchorID}, nil

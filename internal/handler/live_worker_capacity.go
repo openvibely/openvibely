@@ -36,20 +36,15 @@ func (h *Handler) streamWorkerCapacity(ctx context.Context, cmd liveCommand, emi
 			emit(liveFrame{Event: "error", Data: "access blocked"})
 			return false
 		}
-		limit, err := h.workerRepo.GetMaxWorkers(ctx)
-		projects, pok := h.buildProjectWorkerStats(ctx)
-		models, mok := h.buildModelWorkerStatsList(ctx)
-		var out strings.Builder
-		projectRows := pages.ProjectStatsTableBodyWithAvailability(limit, h.workerSvc.NumWorkers(), h.workerSvc.TotalRunning(), h.workerSvc.QueueSize(), projects, pok)
-		modelRows := pages.ModelStatsTableBodyWithAvailability(models, mok)
-		if err != nil || !pok || !mok || projectRows.Render(ctx, &out) != nil || modelRows.Render(ctx, &out) != nil {
+		snapshot, ok := h.workerCapacitySnapshot(ctx)
+		if !ok {
 			emit(liveFrame{Event: "retry"})
 			return false
 		}
-		if last == out.String() {
+		if last == snapshot {
 			return true
 		}
-		last = out.String()
+		last = snapshot
 		return emit(liveFrame{Event: "worker_capacity", Data: last})
 	}
 	if !push() {
@@ -84,4 +79,19 @@ func (h *Handler) streamWorkerCapacity(ctx context.Context, cmd liveCommand, emi
 			flush = time.After(75 * time.Millisecond)
 		}
 	}
+}
+
+func (h *Handler) workerCapacitySnapshot(ctx context.Context) (string, bool) {
+	limit, err := h.workerRepo.GetMaxWorkers(ctx)
+	projects, projectsOK := h.buildProjectWorkerStats(ctx)
+	models, modelsOK := h.buildModelWorkerStatsList(ctx)
+	if err != nil || !projectsOK || !modelsOK {
+		return "", false
+	}
+	var out strings.Builder
+	rows := pages.ProjectStatsTableBody(limit, h.workerSvc.NumWorkers(), h.workerSvc.TotalRunning(), h.workerSvc.QueueSize(), projects)
+	if rows.Render(ctx, &out) != nil || pages.ModelStatsTableBody(models).Render(ctx, &out) != nil {
+		return "", false
+	}
+	return out.String(), true
 }

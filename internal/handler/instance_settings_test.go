@@ -80,7 +80,7 @@ func TestInstanceSettingsIgnoreRemoteProjectSelection(t *testing.T) {
 			n, err = owner.workerRepo.GetMaxWorkers(ctx)
 			require.NoError(t, err)
 			require.Equal(t, remoteWorkers, n)
-			for _, path := range []string{"/workers", "/workers/stats/models", "/models"} {
+			for _, path := range []string{"/workers", "/settings/workers", "/models"} {
 				rec := httptest.NewRecorder()
 				req := httptest.NewRequest("GET", path+"?project_id="+url.QueryEscape(scope), nil)
 				req.Header.Set("HX-Request", "true")
