@@ -102,7 +102,7 @@ templ changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, 
   [data-theme="light"] [data-changes-split][data-primary-disabled="true"] .ov-changes-split > [data-changes-settings-toggle]::before { background:var(--ov-l-border-strong, #CECECE); }
   [data-color-theme][data-theme] .ov-changes-split > .btn:active { transform:none; }
   /* Keep the hit area fixed between pointer press and release, including the edges. */
-  .ov-changes-settings { width:320px;max-width:calc(100vw - 16px);padding:16px;overflow:auto; }
+  .ov-changes-settings { width:256px;max-width:calc(100vw - 16px);padding:16px;overflow:auto; }
   .ov-changes-settings label { display:block;font-size:12px;opacity:.75;margin:14px 0 6px; }
   .ov-changes-settings [data-changes-picker] { display:block;text-align:left; }
   .ov-changes-options { position:fixed;inset:auto;margin:0;display:flex;flex-direction:column;overflow:hidden;z-index:1; }
@@ -187,7 +187,16 @@ templ changesSplitActionScript() {
    const nativePopover=typeof panel.showPopover==='function'&&typeof panel.hidePopover==='function';
    if(!nativePopover){panel.removeAttribute('popover');toggle.removeAttribute('popovertarget');}
    function isOpen(){return nativePopover?panel.matches(':popover-open'):!panel.hidden;}
-   function position(){if(!isOpen())return;const r=toggle.getBoundingClientRect();panel.style.maxHeight=Math.max(0,innerHeight-16)+'px';panel.style.left=Math.max(8,Math.min(r.right-panel.offsetWidth,innerWidth-panel.offsetWidth-8))+'px';panel.style.top=Math.max(8,Math.min(root.dataset.composerAction==='true'?r.top-panel.offsetHeight-8:r.bottom+4,innerHeight-panel.offsetHeight-8))+'px';positionOptions();}
+   function position(){
+    if(!isOpen())return;
+    const r=(composer?toggle.parentElement:toggle).getBoundingClientRect();
+    panel.style.maxHeight=Math.max(0,innerHeight-16)+'px';
+    const width=panel.offsetWidth,maxLeft=innerWidth-width-8;
+    const left=composer&&r.left<=maxLeft?r.left:r.right-width;
+    panel.style.left=Math.max(8,Math.min(left,maxLeft))+'px';
+    panel.style.top=Math.max(8,Math.min(composer?r.top-panel.offsetHeight-8:r.bottom+4,innerHeight-panel.offsetHeight-8))+'px';
+    positionOptions();
+   }
    const controller=window.ovMenuController.create({trigger:()=>toggle,panels:[panel],isOpen,escape:()=>{if(active){closeOptions(true);return false;}},open:()=>{if(toggle.disabled)return;panel.hidden=false;if(nativePopover)panel.showPopover();else panel.setAttribute('data-menu-open','true');toggle.setAttribute('aria-expanded','true');position();},close:()=>{closeOptions();if(nativePopover)panel.hidePopover();panel.hidden=true;panel.removeAttribute('data-menu-open');toggle.setAttribute('aria-expanded','false');}});
    toggle.addEventListener('click',event=>{event.preventDefault();if(!toggle.disabled)controller.toggle(event);});
    panel.addEventListener('toggle',position);
