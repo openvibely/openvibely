@@ -37,7 +37,7 @@ templ scheduleFields(s models.Schedule, id string, detectZone bool) {
   <div class="form-control">
    <label class="label-text" for={ id+"-zone" }>Timezone</label>
    <input type="text" hidden name="timezone" value={s.Timezone}/>
-   <button type="button" id={ id+"-zone" } data-zone-picker data-picker-align="auto" class="select select-bordered w-full text-left" aria-haspopup="dialog" aria-controls={id+"-zones"}><span data-zone-name></span></button>
+   <button type="button" id={ id+"-zone" } data-zone-picker data-picker-match-width data-picker-align="auto" class="select select-bordered w-full text-left" aria-haspopup="dialog" aria-controls={id+"-zones"}><span data-zone-name></span></button>
    @components.InspectorPicker(id+"-zones") { <div data-options></div> }
   </div>
   <div class="form-control"><span class="label-text">Run at</span>@components.ScheduleDateTime(start)</div>
