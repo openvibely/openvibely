@@ -69,9 +69,13 @@ try {
     const pause = () => new Promise(resolve => setTimeout(resolve, 200));
     const hidden = () => evaluate(`document.querySelector('.ov-prompt-preview').hidden`);
     await mouse('mouseMoved', {x:700,y:100});
-    await mouse('mouseMoved', await marker(3));
     await pause();
-    assert.equal(await hidden(), false, 'hover opens preview');
+    assert.equal(await hidden(), true, 'start with preview closed');
+    for (const i of [1, 2, 3]) {
+        await mouse('mouseMoved', await marker(i));
+        assert.equal(await hidden(), false, 'preview opens without pausing on a marker');
+        assert.equal(await evaluate(`document.querySelector('.ov-prompt-preview-title').textContent`), `Prompt ${i}`);
+    }
     const previewPoint = await evaluate(`(() => {const r=document.querySelector('.ov-prompt-preview').getBoundingClientRect();return {x:r.left+20,y:r.top+10}})()`);
     await mouse('mouseMoved', previewPoint);
     await pause();

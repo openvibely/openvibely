@@ -367,6 +367,8 @@ func TestTaskChecklistBrowser(t *testing.T) {
  sendQuote();
  check(quoted==='> Quoted context\n> Login\n\ncompare','expanded cell selection '+quoted);
  table.tBodies[0].insertRow(1).innerHTML='<td>High</td><td>Logout fails</td>';
+ // Let scroll anchoring from the inserted row finish before hovering. Transcript scroll cancels pending hits.
+ await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
  table.querySelector('th').dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));
  await wait(()=>$('.ov-spark'),'table checklist hover');
  $('.ov-spark').click();choose('Add to checklist');$('.ov-mini [aria-label="Send message"]').click();

@@ -1015,6 +1015,9 @@ func (h *Handler) admitLiveSubscription(ctx context.Context, cmd *liveCommand) b
 		if cmd.Op == "organization" && (principal.OrgID == "" || cmd.ProjectID != "" || cmd.LocalOnly) {
 			return false
 		}
+		if cmd.Op == "organization" && (principal.OrgID == "" || cmd.ProjectID != "" || cmd.LocalOnly) {
+			return false
+		}
 		user, err := h.organizationSvc.Store.UserByID(ctx, principal.UserID)
 		return err == nil && user != nil && !user.Disabled && user.IsOrgAdmin() && (cmd.Op != "organization" || user.OrgID == principal.OrgID)
 	}
