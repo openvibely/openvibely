@@ -3,12 +3,14 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/llm/gitdiff"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
@@ -129,23 +131,23 @@ func prWriterConfig(agent models.LLMConfig) models.LLMConfig {
 
 var prTitlePunctuation = regexp.MustCompile(`[.,;:!?…。，；：！？]$`)
 
-func parsePRContent(output, heading string) (prContent, bool) {
+func parsePRContent(output, heading string) (prContent, string) {
 	var content prContent
 	output = strings.TrimSpace(output)
 	if first, rest, ok := strings.Cut(output, "\n"); ok && (first == "```json" || first == "```") && strings.HasSuffix(rest, "\n```") {
 		output = strings.TrimSuffix(rest, "\n```")
 	}
 	if json.Unmarshal([]byte(output), &content) != nil {
-		return prContent{}, false
+		return prContent{}, "invalid_json"
 	}
 	content.Title = strings.TrimSpace(content.Title)
 	content.Body = strings.TrimSpace(strings.ReplaceAll(content.Body, "\r\n", "\n"))
 	if content.Title == "" || strings.ContainsAny(content.Title, "\r\n") ||
 		utf8.RuneCountInString(content.Title) >= 120 || prTitlePunctuation.MatchString(content.Title) || prClosingDirective.MatchString(content.Title) {
-		return prContent{}, false
+		return prContent{}, "invalid_title"
 	}
 	if utf8.RuneCountInString(content.Body) > 30_000 || prClosingDirective.MatchString(content.Body) {
-		return prContent{}, false
+		return prContent{}, "invalid_body"
 	}
 	// Standalone PRs can localize the pair of headings. Linked issues require
 	// exact section names for the GitHub workflow validator.
@@ -154,24 +156,40 @@ func parsePRContent(output, heading string) (prContent, bool) {
 	summary, rest, _ := strings.Cut(rest, "\n## ")
 	second, checks, _ := strings.Cut(rest, "\n")
 	if !ok || strings.TrimSpace(first) == "" || strings.TrimSpace(second) == "" || strings.TrimSpace(summary) == "" || strings.TrimSpace(checks) == "" {
-		return prContent{}, false
+		return prContent{}, "invalid_sections"
 	}
-	if heading == "Validation" || first == "Summary" || second == heading {
-		return content, first == "Summary" && second == heading
+	if (heading == "Validation" || first == "Summary" || second == heading) && (first != "Summary" || second != heading) {
+		return prContent{}, "invalid_sections"
 	}
-	return content, true
+	return content, ""
 }
 
 func (s *LLMService) generateAutomaticPR(ctx context.Context, t *models.Task, e *models.Execution, d *automaticPRDraft) {
-	if s.llmConfigRepo == nil || d.changes == "" {
-		return
-	}
 	ctx, cancel := context.WithTimeout(WithDirectUsageProject(ctx, t.ProjectID), 45*time.Second)
 	defer cancel()
+	// Only log fixed reason codes. Provider errors can contain request or response data.
+	fallback := func(reason string, err error) {
+		switch {
+		case ctx.Err() == context.DeadlineExceeded || errors.Is(err, context.DeadlineExceeded):
+			reason = "timeout"
+		case ctx.Err() == context.Canceled || errors.Is(err, context.Canceled):
+			reason = "canceled"
+		}
+		applog.Infof("[agent-svc] PR generation fallback task=%s reason=%s", t.ID, reason)
+	}
+	if s.llmConfigRepo == nil {
+		fallback("model_unavailable", nil)
+		return
+	}
+	if d.changes == "" {
+		fallback("missing_changes", nil)
+		return
+	}
 	select {
 	case namingSlots <- struct{}{}:
 		defer func() { <-namingSlots }()
 	case <-ctx.Done():
+		fallback("slot_wait_failed", ctx.Err())
 		return
 	}
 	// Goal-triggered publication may have only the checkpoint ID.
@@ -192,13 +210,18 @@ func (s *LLMService) generateAutomaticPR(ctx context.Context, t *models.Task, e 
 		agent, err = s.getDefaultAgentForTask(ctx, t.ProjectID)
 	}
 	if err != nil || agent == nil {
+		fallback("model_unavailable", err)
 		return
 	}
 	output, _, err := s.CallAgentRawDirectNoTools(ctx, d.prompt(t.WorktreeBranch), nil, prWriterConfig(*agent), "")
 	if err != nil || ctx.Err() != nil {
+		fallback("provider_error", err)
 		return
 	}
-	if content, ok := parsePRContent(output, d.heading); ok {
-		d.prContent = content
+	content, reason := parsePRContent(output, d.heading)
+	if reason != "" {
+		fallback(reason, nil)
+		return
 	}
+	d.prContent = content
 }
