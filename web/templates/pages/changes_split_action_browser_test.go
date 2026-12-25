@@ -311,6 +311,48 @@ func TestBrowserFunctional_ChangesSplitActionLongTargetLabel(t *testing.T) {
 	})
 }
 
+func TestBrowserFunctional_ChangesSplitActionMotion(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := worktreeActionsFixture(t, "", nil)
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/", "changes-motion", func(b *composerFocusCDP) {
+		b.waitFor("ready", `String(document.querySelector('[data-changes-primary]')?.getAttribute('aria-disabled')==='false')`, "true")
+		b.evaluate(`window.splitButton=document.querySelector('[data-composer-action="false"] .ov-changes-split');
+ splitButton.addEventListener('click',e=>{
+ const btn=e.target.closest('.btn');
+ const pop=splitButton.getAnimations().find(a=>a.animationName==='button-pop');
+ const fade=btn.getAnimations().find(a=>['filter','opacity'].includes(a.transitionProperty));
+ window.motion=[pop?.effect.getTiming().duration||0,fade?.effect.getTiming().duration||0].join();
+ });'ok'`)
+		for _, tc := range []struct{ theme, motion, selector string }{
+			{"openvibely-dark", "reduce", "[data-changes-settings-toggle]"},
+			{"openvibely-dark", "no-preference", "[data-changes-settings-toggle]"},
+			{"github-light", "no-preference", "[data-changes-settings-toggle]"},
+			{"openvibely-light", "no-preference", "[data-changes-primary]"},
+		} {
+			b.call("Emulation.setEmulatedMedia", map[string]any{"features": []map[string]string{{"name": "prefers-reduced-motion", "value": tc.motion}}}, nil)
+			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 1, "y": 1}, nil)
+			raw := b.evaluate(`(()=>{window.applyOpenVibelyTheme('` + tc.theme + `',false);window.motion='';window.targetButton=splitButton.querySelector('` + tc.selector + `');const r=targetButton.getBoundingClientRect();return JSON.stringify([r.x+r.width/2,r.y+r.height/2]);})()`)
+			var point [2]float64
+			if err := json.Unmarshal([]byte(raw), &point); err != nil {
+				t.Fatal(err)
+			}
+			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": point[0], "y": point[1]}, nil)
+			b.waitFor(tc.theme+" hover", `String((getComputedStyle(targetButton).filter!=='none'||getComputedStyle(targetButton).opacity!=='1')&&!targetButton.getAnimations().length)`, "true")
+			b.click(tc.selector)
+			want := "250,420"
+			if tc.motion == "reduce" {
+				want = "0,0"
+			}
+			b.waitFor(tc.theme+" click motion", `window.motion`, want)
+			if tc.selector == "[data-changes-settings-toggle]" {
+				b.waitFor("solid resting color", `(()=>{const s=getComputedStyle(targetButton);return String(s.opacity==='1'&&s.filter==='none'&&s.backgroundColor!=='rgba(0, 0, 0, 0)'&&s.backgroundColor===getComputedStyle(splitButton.querySelector('[data-changes-primary]')).backgroundColor)})()`, "true")
+				b.clickMenuBackdrop(tc.selector)
+			}
+		}
+	})
+}
+
 func TestBrowserFunctional_ChangesSplitActionRightEdge(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	server := worktreeActionsFixture(t, "", nil)
