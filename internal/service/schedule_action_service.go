@@ -344,7 +344,7 @@ func (s *ScheduleActionService) Create(ctx context.Context, projectID string, re
 	}
 	loc, err := models.ScheduleLocation(req.Timezone)
 	if err != nil {
-		return result, actionError(ScheduleActionTimeError, req.Timezone, err)
+		return result, actionError(ScheduleActionTimeError, "", fmt.Errorf("Invalid timezone %q", req.Timezone))
 	}
 	now := time.Now().In(loc)
 	runAt, err := scheduleActionRunAt(now, hour, minute, repeatType, interval, req)
@@ -433,7 +433,7 @@ func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, re
 		}
 		if timezoneChanged {
 			if _, err := models.ScheduleLocation(req.Timezone); err != nil {
-				return result, actionError(ScheduleActionTimeError, req.Timezone, err)
+				return result, actionError(ScheduleActionTimeError, "", fmt.Errorf("Invalid timezone %q", req.Timezone))
 			}
 			schedule.Timezone = req.Timezone
 			changes = append(changes, "timezone→"+req.Timezone)

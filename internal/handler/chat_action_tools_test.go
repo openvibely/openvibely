@@ -1579,6 +1579,12 @@ func TestScheduleRuntimeToolValidationErrorsAndNoChange(t *testing.T) {
 		want string
 	}{
 		{
+			name: "create invalid timezone",
+			tool: "schedule_task",
+			body: `{"task_id":"` + task.ID + `","time":"09:30","timezone":"America/NewYork"}`,
+			want: `Invalid timezone "America/NewYork"`,
+		},
+		{
 			name: "create invalid time",
 			tool: "schedule_task",
 			body: `{"task_id":"` + task.ID + `","time":"25:00"}`,
@@ -1601,6 +1607,12 @@ func TestScheduleRuntimeToolValidationErrorsAndNoChange(t *testing.T) {
 			tool: "schedule_task",
 			body: `{"task_id":"` + task.ID + `","time":"09:30","interval":366}`,
 			want: `Invalid interval 366 for task "Schedule validation target"`,
+		},
+		{
+			name: "modify invalid timezone",
+			tool: "modify_schedule",
+			body: `{"schedule_id":"` + baseline.ID + `","timezone":"America/NewYork"}`,
+			want: `Invalid timezone "America/NewYork"`,
 		},
 		{
 			name: "modify invalid time",
