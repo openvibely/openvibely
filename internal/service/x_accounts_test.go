@@ -800,6 +800,17 @@ func TestXStreamInboxBurstRestart(t *testing.T) {
 	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: project.ID, XUserID: "77", Username: "jimbob", ApplicationUserID: models.BootstrapUserID}))
 	require.NoError(t, env.LLMConfigs.Create(ctx, &models.LLMConfig{Name: "X", Provider: models.ProviderTest, Model: "test", IsDefault: true}))
 	api := &xfixture.API{Streams: make(chan *io.PipeWriter, 2)}
+	var recoveryPolls atomic.Int32
+	api.Hook = func(req *http.Request) (int, string) {
+		if req.URL.Path != "/2/users/11/mentions" {
+			return 0, ""
+		}
+		if req.URL.Query().Get("since_id") != "179" {
+			return 200, `{"data":[]}`
+		}
+		recoveryPolls.Add(1)
+		return 200, fmt.Sprintf(`{"data":[{"id":"181","author_id":"77","conversation_id":"99","text":"during downtime","created_at":%q}]}`, time.Now().UTC().Add(-time.Minute).Format(time.RFC3339))
+	}
 	delivered := make(chan string, 1)
 	start := func() (*XAccounts, *channel.Manager) {
 		manager := channel.NewManager(2, db)
@@ -907,6 +918,37 @@ func TestXStreamInboxBurstRestart(t *testing.T) {
 	for i, input := range queued {
 		require.Equal(t, fmt.Sprint(101+i), input.XReplyToTweetID)
 	}
+	// Restart with a saved checkpoint and no other account keeping a stream open.
+	select {
+	case <-api.Streams:
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing stream before restart")
+	}
+	require.NoError(t, next.Shutdown(ctx))
+	cold, last := start()
+	defer last.Shutdown(ctx)
+	require.NoError(t, cold.router.ReloadConnections(ctx))
+	select {
+	case w = <-api.Streams:
+	case <-time.After(3 * time.Second):
+		t.Fatal("stream did not reopen")
+	}
+	require.Eventually(t, func() bool {
+		id, _, err := db.Checkpoint(ctx, c.ID)
+		return err == nil && id == "181"
+	}, 3*time.Second, 10*time.Millisecond)
+	write(181, 77) // replay the recovered mention, then fence it with a live one
+	write(182, 77)
+	require.Eventually(t, func() bool {
+		id, _, err := db.Checkpoint(ctx, c.ID)
+		return err == nil && id == "182"
+	}, 3*time.Second, 10*time.Millisecond)
+	queued, err = env.ThreadInputs.ListPendingForChat(ctx, project.ID)
+	require.NoError(t, err)
+	require.Len(t, queued, 81)
+	require.Equal(t, "during downtime", queued[79].Content)
+	require.Equal(t, "182", queued[80].XReplyToTweetID)
+	require.EqualValues(t, 1, recoveryPolls.Load())
 }
 
 func TestXPollRejectedMentionCheckpoint(t *testing.T) {

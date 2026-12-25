@@ -39,6 +39,9 @@ func TestXStreamBudgetPause(t *testing.T) {
 	fail.Store(true)
 	api := &xfixture.API{Streams: make(chan *io.PipeWriter, 4), Hook: func(req *http.Request) (int, string) {
 		if strings.HasSuffix(req.URL.Path, "/mentions") {
+			if req.URL.Path != "/2/users/22/mentions" {
+				t.Errorf("unexpected mention poll %s", req.URL.Path)
+			}
 			polls.Add(1)
 			return 200, `{"data":[]}`
 		}
@@ -106,6 +109,7 @@ func TestXStreamBudgetPause(t *testing.T) {
 	require.Equal(t, xStreamBudget, first.Source)
 	require.Len(t, api.Streams, 1)
 	require.NoError(t, m.Shutdown(ctx))
+	require.Zero(t, polls.Load())
 	previous := deletes.Load()
 	x, _ = start()
 	require.NoError(t, x.router.ReloadConnections(ctx))
@@ -121,7 +125,7 @@ func TestXStreamBudgetPause(t *testing.T) {
 	require.NoError(t, env.Fixtures.ExpireXCosts(ctx, g.C.ID))
 	require.Eventually(t, func() bool { return members(2) }, 20*time.Second, 50*time.Millisecond)
 	require.Len(t, api.Streams, 2, "only the restart should open a second HTTP stream")
-	require.Zero(t, polls.Load())
+	require.EqualValues(t, 1, polls.Load(), "only the active account catches up after restart")
 	v, err := db.XLoad(ctx, g.C.ID)
 	require.NoError(t, err)
 	require.Equal(t, "11", v.Subscription)
@@ -146,7 +150,7 @@ func TestXStreamBudgetPause(t *testing.T) {
 		}
 		return true
 	}, 3*time.Second, 10*time.Millisecond)
-	require.Zero(t, polls.Load())
+	require.EqualValues(t, 1, polls.Load(), "no additional polls at the shared cap")
 }
 
 func TestXIntakeAccountAllowlist(t *testing.T) {

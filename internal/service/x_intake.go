@@ -125,13 +125,9 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 			continue
 		}
 		if !listening {
-			// A shared stream can receive this subscription's events while the
-			// replacement runtime is still looking it up, before it joins.
-			if g.Subscription != "" {
-				r.mu.Lock()
-				catchUp = r.streams[r.c.Scope] != nil
-				r.mu.Unlock()
-			}
+			// A saved subscription can have missed mentions during downtime,
+			// even when this account opens the app's first stream.
+			catchUp = g.Subscription != ""
 			r.streamAlert(ctx, xStreamBudget, false)
 			// Recover committed mentions even if no more frames arrive.
 			r.wakeInbox()
