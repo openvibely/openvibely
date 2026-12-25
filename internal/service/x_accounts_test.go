@@ -349,11 +349,35 @@ func TestXAccountsDurableRouting(t *testing.T) {
 		t.Fatal("missing reviewed alert")
 	}
 	approve := func() { t.Helper(); approveWithMessage("Channel delivery outcome: sent") }
-	for _, o := range []channel.Origin{a, b} {
-		reply := channel.Action{Origin: o, Kind: "account", Operation: "reply", Target: o.Conversation, Thread: o.Parent, Body: "reply " + o.Account}
-		require.True(t, router.sendBound(ctx, reply, nil).PendingReview)
-		approve()
+	replyRouter := router.ForWork(tasks[0].ID)
+	for _, tc := range []struct{ post, text, want string }{
+		{"999", "wrong post", "X reply blocked or unconfirmed"},
+		{a.Parent, "reply 11", channel.ErrReview.Error()},
+	} {
+		result := replyRouter.Send(ctx, p.ID, SendMessageRequest{Target: "x:reply:" + tc.post, Message: tc.text})
+		require.Equal(t, tc.want, result.Error)
+		sends, err := env.Fixtures.ChannelMessageSends(ctx, p.ID)
+		require.NoError(t, err)
+		var matches []models.ChannelMessageSend
+		for _, send := range sends {
+			if send.MessagePreview == tc.text {
+				matches = append(matches, send)
+			}
+		}
+		require.Len(t, matches, 1)
+		audit := matches[0]
+		require.Equal(t, first, audit.ConnectionID)
+		require.Equal(t, "x", audit.Platform)
+		require.Equal(t, "reply", audit.TargetKind)
+		require.Equal(t, tc.post, audit.ThreadID)
+		require.False(t, audit.Success)
+		require.Equal(t, tc.want, audit.Error)
+		require.False(t, audit.CreatedAt.IsZero())
 	}
+	approve()
+	reply := channel.Action{Origin: b, Kind: "account", Operation: "reply", Target: b.Conversation, Thread: b.Parent, Body: "reply " + b.Account}
+	require.True(t, router.sendBound(ctx, reply, nil).PendingReview)
+	approve()
 	require.Equal(t, []string{"11:reply 11", "22:reply 22"}, api.Writes)
 	send := func(id, text string) SendMessageResult {
 		return router.Send(ctx, p.ID, SendMessageRequest{Target: "x:me", ConnectionID: id, Message: text})
