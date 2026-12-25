@@ -703,6 +703,10 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 		var content templ.Component = templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
 			_, err := fmt.Fprint(w, `<div data-project-page>Project task board</div>`)
 			if err == nil && deletedSide == "project-visit" && r.URL.Path == "/tasks" {
+				// Swarm rows no longer render Logs, but saved thread links still open Chat.
+				if _, err := fmt.Fprint(w, `<a href="/tasks/third?tab=thread&amp;from=tasks" hx-get="/tasks/third?tab=thread&amp;from=tasks" hx-target="#main-content" hx-push-url="true">Legacy Logs</a>`); err != nil {
+					return err
+				}
 				if err := historyExecutionCard(models.HistoryExecution{ProjectID: "p1", Execution: models.Execution{TaskID: "third", Status: models.ExecCompleted}, TaskTitle: "Third"}, "p1").Render(ctx, w); err != nil {
 					return err
 				}
@@ -1072,7 +1076,8 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
                             if(status==='empty') return resolve(new Response(''));
                             if(status==='partial') return resolve(realFetch(url,options).then(async response=>{
                                 const html=await response.text();
-                                return new Response(html.slice(0,html.indexOf('</textarea>',html.indexOf('name="message"'))+11));
+                                const end='</ov-editor>';
+                                return new Response(html.slice(0,html.indexOf(end,html.indexOf('name="message"'))+end.length));
                             }));
                             if(status==='truncated' || status==='waiting') url.searchParams.set(status,'1');
                             resolve(status===503 ? new Response(null,{status}) : realFetch(url,options));
@@ -1154,7 +1159,7 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
 			require.Equal(t, "true", b.evaluate(`window.savedGoal=goalButton();window.savedThread=thirdPane().querySelector('[data-chat-transcript]');
                 String(thirdPane().querySelector('[data-chain-card]').hidden)`))
 			b.evaluate(`window.editPrompt=()=>thirdPane().querySelector('[data-detail-editor=prompt]').click();
-                editPrompt();window.promptEditor=thirdPane().querySelector('dialog[open] textarea');
+                editPrompt();window.promptEditor=thirdPane().querySelector('dialog[open] ov-editor');
                 promptEditor.value='Unsaved edit';resumePane();'resume'`)
 			b.waitFor("new follow-up", `String(!!thirdPane().querySelector('[data-chain-card]:not([hidden]) [data-chain-toggle]:checked'))`, "true")
 			require.Equal(t, "Unsaved edit", b.evaluate(`promptEditor.closest('dialog').open && promptEditor.value`))
@@ -2673,6 +2678,12 @@ selectPane('left').openChanges();'left changes'`)
 			b.waitFor("left file tree", `treeFiles()`, "left.go")
 			b.evaluate(`selectPane('right');'right conversation'`)
 			b.waitFor("conversation restores task list", `String(!treeFiles() && document.getElementById('task-list-panel').getAttribute('aria-label')==='Tasks')`, "true")
+			require.Equal(t, "true", b.evaluate(`(()=>{
+				const left = taskWorkspaceFor(document.querySelector('[data-task-pane][data-task-id=left]'));
+				const wheel = new WheelEvent('wheel', {deltaY:120, bubbles:true, cancelable:true});
+				return String(left.changesView.dispatchEvent(wheel));
+			})()`), "scrolling the diff should retain native wheel behavior")
+			b.waitFor("scrolling the unfocused diff restores its tree", `treeFiles()`, "left.go")
 			b.evaluate(`selectPane('right').openChanges();'right changes'`)
 			b.waitFor("right file tree", `treeFiles()`, "right.go")
 			b.evaluate(`selectPane('left');'return to left'`)

@@ -14,8 +14,9 @@ import (
 )
 
 type AlertService struct {
-	alertRepo   persistence.AlertStore
-	broadcaster *events.Broadcaster
+	channelRouter *ChannelMessageRouter
+	alertRepo     persistence.AlertStore
+	broadcaster   *events.Broadcaster
 }
 
 func NewAlertService(alertRepo persistence.AlertStore, broadcaster *events.Broadcaster) *AlertService {
@@ -412,6 +413,10 @@ func (s *AlertService) alertChangeOwners(ctx context.Context, projectID string, 
 		return []string{projectID}, nil
 	}
 	return s.alertRepo.ListOwnerProjectIDs(ctx, projectID, ids)
+}
+
+func (s *AlertService) FirstUnavailableMention(ctx context.Context, projectID string, people []models.MentionPerson) (string, error) {
+	return s.alertRepo.FirstUnavailableMention(ctx, projectID, people)
 }
 
 func (s *AlertService) ListMentionPeople(ctx context.Context, projectID, search string) ([]models.MentionPerson, error) {

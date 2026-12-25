@@ -26,6 +26,12 @@ func (f *channelFixture) Run(ctx context.Context, g channel.Generation) error {
 	return ctx.Err()
 }
 func (f *channelFixture) Close() {}
+func (f *channelFixture) DiscordDMRecipient(_ context.Context, id string) (string, error) {
+	if id == "room" || id == "discord-room" {
+		return "", nil
+	}
+	return "", channel.ErrUnavailable
+}
 func (f *channelFixture) Send(_ context.Context, a channel.Action) channel.Result {
 	f.writes <- a
 	return channel.Result{OK: true, MessageID: f.ID}
@@ -63,6 +69,20 @@ func (p *deliveryProvider) Send(ctx context.Context, a channel.Action) channel.R
 	return result
 }
 
+type channelOrgAccess struct{ persistence.ProjectAccessStore }
+
+func (channelOrgAccess) Get(_ context.Context, project string) (*models.ProjectAccess, error) {
+	return &models.ProjectAccess{ProjectID: project, OrgID: "second"}, nil
+}
+
+func (channelOrgAccess) Role(ctx context.Context, user, project string) (string, error) {
+	p, _ := models.PrincipalFromContext(ctx)
+	if p.OrgID != "second" || user != models.BootstrapUserID || p.Role != "" || p.IsServerAdmin {
+		return "", authz.ErrDenied
+	}
+	return "editor", nil
+}
+
 func TestChannelDeliveryLease(t *testing.T) {
 	ctx, env, _, _, _, _, _, project, router, _, _, _, _ := setupChannelMessageRouterTest(t)
 	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
@@ -91,6 +111,20 @@ func TestChannelDeliveryLease(t *testing.T) {
 	require.NoError(t, err)
 	o.Principal = models.BootstrapUserID
 	job := channel.Action{Origin: o, Operation: "send", Kind: "account", Target: "me"}
+	t.Run("organization follows the sender without reviewer privileges", func(t *testing.T) {
+		r := *router
+		r.SetProjectAuthorization(NewProjectAccessService(channelOrgAccess{}), false)
+		for _, user := range []string{o.Principal, "reviewer"} {
+			scoped := models.WithPrincipal(ctx, models.Principal{UserID: user, OrgID: "second", Role: "owner", IsServerAdmin: true})
+			require.True(t, r.sendBound(scoped, job, nil).OK)
+			<-writes
+		}
+		require.True(t, r.dispatchDelivery(context.Background(), job, nil).OK)
+		<-writes
+		wrong := models.WithPrincipal(ctx, models.Principal{UserID: o.Principal, OrgID: "first"})
+		require.True(t, r.sendBound(wrong, job, nil).Blocked)
+		require.Empty(t, writes)
+	})
 	checkState := func(t *testing.T, id, want string) {
 		t.Helper()
 		state, err := env.Fixtures.ChannelDeliveryState(ctx, id)
@@ -659,7 +693,9 @@ func TestChannelFollowupKeepsCallerOrigin(t *testing.T) {
 		ChannelTaskRunner:    func(_ context.Context, req ChannelTaskRunRequest) { run = req },
 	}
 	request := SendToTaskRequest{TaskID: task.ID, Message: "continue"}
-	require.Contains(t, runChannelSendToTaskAction(ctx, opts, request), "Sent message")
+	result, err := runChannelSendToTaskAction(ctx, opts, request)
+	require.NoError(t, err)
+	require.Contains(t, result, "Sent message")
 	got, err := store.Origin(ctx, "execution", run.ExecID)
 	require.NoError(t, err)
 	require.Equal(t, caller, got)
@@ -690,11 +726,31 @@ func TestChannelFollowupKeepsCallerOrigin(t *testing.T) {
 	require.Equal(t, caller, got)
 
 	// If admission finds a busy task the same caller must follow the queued input.
-	require.Contains(t, runChannelSendToTaskAction(ctx, opts, request), "Queued message")
+	result, err = runChannelSendToTaskAction(ctx, opts, request)
+	require.NoError(t, err)
+	require.Contains(t, result, "Queued message")
 	pending, err := env.ThreadInputs.ListPendingForTask(ctx, task.ID)
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
 	got, err = store.Origin(ctx, "input", pending[0].ID)
+	require.NoError(t, err)
+	require.Equal(t, caller, got)
+	request.Mode = DeliverySteer
+	// A queued execution has no active turn yet. The steer should queue exactly once.
+	result, err = runChannelSendToTaskAction(ctx, opts, request)
+	require.NoError(t, err)
+	require.Contains(t, result, "mode=queue")
+	pending, err = env.ThreadInputs.ListPendingForTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, pending, 2)
+	require.NoError(t, env.Executions.MarkRunning(ctx, retry.ID))
+	result, err = runChannelSendToTaskAction(ctx, opts, request)
+	require.NoError(t, err)
+	steers, err := env.ThreadInputs.PreparePendingSteering(ctx, retry.ID, retry.ID)
+	require.NoError(t, err)
+	require.Len(t, steers, 1)
+	require.Contains(t, result, steers[0].ID)
+	got, err = store.Origin(ctx, "input", steers[0].ID)
 	require.NoError(t, err)
 	require.Equal(t, caller, got)
 }

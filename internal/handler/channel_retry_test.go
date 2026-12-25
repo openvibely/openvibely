@@ -24,6 +24,12 @@ func (f *retryDiscordFixture) Run(ctx context.Context, g channel.Generation) err
 	return ctx.Err()
 }
 func (*retryDiscordFixture) Close() {}
+func (*retryDiscordFixture) DiscordThreadParent(_ context.Context, id string) (string, error) {
+	if id != "222" {
+		return "", channel.ErrUnavailable
+	}
+	return "111", nil
+}
 func (f *retryDiscordFixture) Send(_ context.Context, a channel.Action) channel.Result {
 	f.sent = append(f.sent, a)
 	return channel.Result{OK: true}
@@ -55,10 +61,11 @@ func TestChannelQueuedWebRetryRepliesToDiscordThread(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("fixture startup timed out")
 	}
-	o, err := store.Inbound(ctx, c.ID, "room", "")
+	o, err := store.Inbound(ctx, c.ID, "222", "111")
 	require.NoError(t, err)
-	o.Principal, o.Sender, o.TargetKind, o.Parent = models.BootstrapUserID, "user", "channel", "thread"
-	accepted, err := store.Accept(ctx, channel.Event{Origin: o, Lease: g.Lease, Kind: "message", ID: "event", WorkKind: "execution"}, func(persistence.Tx) (string, error) { return failed.ID, nil })
+	o.Principal, o.Sender, o.TargetKind, o.Parent = models.BootstrapUserID, "user", "channel", "333"
+	o.AdmissionTarget = "111"
+	accepted, err := store.Accept(ctx, channel.Event{Origin: o, Route: o.AdmissionTarget, TargetKind: o.TargetKind, Lease: g.Lease, Kind: "message", ID: "event", WorkKind: "execution"}, func(persistence.Tx) (string, error) { return failed.ID, nil })
 	require.NoError(t, err)
 	require.True(t, accepted)
 	retry := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, IsFollowup: true, Status: models.ExecRunning}
@@ -76,6 +83,6 @@ func TestChannelQueuedWebRetryRepliesToDiscordThread(t *testing.T) {
 	tc.handler.sendChannelResponse(ctx, task, channelReplyFromThreadInput(pending[0]), "answer", "", 0, retry.ID)
 	require.Len(t, fixture.sent, 1)
 	require.Equal(t, o, fixture.sent[0].Origin)
-	require.Equal(t, "room", fixture.sent[0].Target)
-	require.Equal(t, "thread", fixture.sent[0].Thread)
+	require.Equal(t, "222", fixture.sent[0].Target)
+	require.Equal(t, "333", fixture.sent[0].Thread)
 }

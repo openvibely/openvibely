@@ -89,6 +89,7 @@ type outboundXState struct {
 }
 
 type ChannelMessageRouter struct {
+	issueStore      persistence.AutomationStore
 	xAccount        string
 	task, execution string
 	connections     persistence.ChannelStore
@@ -201,7 +202,7 @@ func (r *ChannelMessageRouter) requireProject(ctx context.Context, projectID str
 		if !r.authOff {
 			return authz.ErrDenied
 		}
-		ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+		ctx = withChannelActor(ctx, models.BootstrapUserID)
 	}
 	return r.access.Require(ctx, projectID, permission)
 }
@@ -432,7 +433,7 @@ func (r *ChannelMessageRouter) resolveTarget(ctx context.Context, projectID, raw
 		if dmTarget, dmErr := r.resolveAuthorizedDirectUserTarget(ctx, projectID, platform, userID); dmErr == nil {
 			return dmTarget, nil
 		}
-		if !r.allowExplicitTargets(ctx, projectID) {
+		if !r.canResolveNative(ctx, projectID, platform) {
 			return resolvedMessageTarget{}, fmt.Errorf("No saved or authorized %s user DM target for %s; add it in Outbound Message Targets or call send_message with action=list", platform, userID)
 		}
 		return resolvedMessageTarget{Platform: platform, TargetKind: "user", TargetID: userID, DirectUser: true}, nil
@@ -482,7 +483,7 @@ func (r *ChannelMessageRouter) resolveTarget(ctx context.Context, projectID, raw
 		} else if saved != nil {
 			return fromStoredTarget(*saved), nil
 		}
-		if !r.allowExplicitTargets(ctx, projectID) {
+		if !r.canResolveNative(ctx, projectID, platform) {
 			return resolvedMessageTarget{}, fmt.Errorf("Explicit discord channel target is not saved for this project; call send_message with action=list")
 		}
 		return resolvedMessageTarget{Platform: platform, TargetKind: "channel", TargetID: channelID, ThreadID: channelThreadID}, nil
@@ -517,7 +518,7 @@ func (r *ChannelMessageRouter) resolveTarget(ctx context.Context, projectID, raw
 			return telegramTarget, nil
 		}
 	}
-	if !r.allowExplicitTargets(ctx, projectID) {
+	if !r.canResolveNative(ctx, projectID, platform) {
 		return resolvedMessageTarget{}, fmt.Errorf("Explicit %s target is not saved for this project; call send_message with action=list", platform)
 	}
 	return resolvedMessageTarget{Platform: platform, TargetKind: models.DefaultChannelTargetKind(platform), TargetID: ref, ThreadID: threadID}, nil
@@ -673,7 +674,7 @@ func fromStoredTarget(target models.ChannelTarget) resolvedMessageTarget {
 
 var slackNativeTargetPattern = regexp.MustCompile(`^[CGD][A-Z0-9]+$`)
 var slackUserTargetPattern = regexp.MustCompile(`^U[A-Z0-9]+$`)
-var discordUserTargetPattern = regexp.MustCompile(`^[0-9]+$`)
+var discordSnowflakePattern = regexp.MustCompile(`^[0-9]+$`)
 
 func isNativeTarget(platform, ref string) bool {
 	ref = strings.TrimSpace(ref)
@@ -700,7 +701,7 @@ func isOutboundDirectUserTarget(platform, ref string) bool {
 	case "slack":
 		return slackUserTargetPattern.MatchString(ref)
 	case "discord":
-		return discordUserTargetPattern.MatchString(ref)
+		return discordSnowflakePattern.MatchString(ref)
 	default:
 		return false
 	}
@@ -768,7 +769,7 @@ func validateOutboundUserDMTarget(platform, targetID string) error {
 			return fmt.Errorf("Invalid Slack user ID %q; expected format U...", strings.TrimSpace(targetID))
 		}
 	case "discord":
-		if !discordUserTargetPattern.MatchString(strings.TrimSpace(targetID)) {
+		if !discordSnowflakePattern.MatchString(strings.TrimSpace(targetID)) {
 			return fmt.Errorf("Invalid Discord user ID %q; expected a numeric snowflake", strings.TrimSpace(targetID))
 		}
 	default:
@@ -858,6 +859,21 @@ func NormalizeOutboundEmailForTarget(email string) (string, error) {
 		return "", fmt.Errorf("invalid email recipient")
 	}
 	return persistence.NormalizeEmailAddress(addr.Address), nil
+}
+
+// Resolution grants no authority. Managed raw IDs go through the same final
+// destination and action gates as saved targets, regardless of legacy flags.
+func (r *ChannelMessageRouter) canResolveNative(ctx context.Context, project, provider string) bool {
+	if r.connections != nil {
+		o, err := r.connections.Resolve(ctx, project, provider, channel.TargetFilter(ctx))
+		if err != nil {
+			return false
+		}
+		if o.Assignment != 0 {
+			return true
+		}
+	}
+	return r.allowExplicitTargets(ctx, project)
 }
 
 func (r *ChannelMessageRouter) allowExplicitTargets(ctx context.Context, projectID string) bool {

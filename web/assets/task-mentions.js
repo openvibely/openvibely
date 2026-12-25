@@ -366,6 +366,10 @@
         openPicker(editor, editor.getSelection());
     });
 
+    function supportsPeople(input) {
+        return input.dataset.mentionPeople === 'true' || !!input.form?.querySelector('[data-mention-trigger]');
+    }
+
     function openPicker(input, toolbarSelection) {
         const root = document.getElementById('task-mention-picker');
         const picker = window.openVibelySearchableSelector;
@@ -384,7 +388,7 @@
         root.querySelector('[name=project_id]').value = scope;
         const server = input.form.querySelector('[data-task-server-switch] [name=server_id]')?.value;
         const target = destinationProject(project, server);
-        const people = target && (input.dataset.mentionPeople === 'true' || !!input.form.querySelector('[data-mention-trigger]'));
+        const people = target && supportsPeople(input);
         search.placeholder = people ? 'Search people and tasks' : 'Search Tasks';
         root.querySelector('label').textContent = search.placeholder;
         dialog.setAttribute('aria-label', people ? 'Mention a person or link a task' : 'Select Task');
@@ -537,10 +541,22 @@
         if (text === null) event.preventDefault();
         else parameters[field] = text;
     });
+    function showUnavailablePerson(message) {
+        if (typeof message !== 'string' || !message.startsWith('@') ||
+            !message.endsWith(' is no longer available in this project. Remove the mention or select another person.')) return false;
+        window.showToast?.(message, 'error');
+        return true;
+    }
     document.addEventListener('htmx:responseError', event => {
         const xhr = event.detail.xhr;
         if (xhr?.status !== 400 || !window.showToast) return;
         let message;
+        if (xhr.responseText.includes(' is no longer available in this project.')) {
+            let reason = xhr.responseText.trim();
+            try { reason = JSON.parse(reason).message; } catch (_) {}
+            if (showUnavailablePerson(reason)) xhr._mentionErrorHandled = true;
+            return;
+        }
         if (xhr.responseText.includes('Remote task unavailable in this project')) {
             message = 'A remote task is unavailable. Check the connection and project permissions on the sending computer.';
         } else if (xhr.responseText.includes('Task unavailable in this project')) {
@@ -602,11 +618,15 @@
     document.addEventListener('paste', event => {
         const input = event.target;
         if (!input.matches(source) || input.disabled) return;
-        const text = event.clipboardData?.getData(clipboardType);
+        let text = event.clipboardData?.getData(clipboardType);
         if (!text) return;
         event.preventDefault();
         event.stopPropagation();
         const project = mentionProject(input);
+        // Keep task links intact in mixed selections pasted into task-only composers.
+        if (!supportsPeople(input)) {
+            text = text.replace(token, (raw, title, origin, id, userID) => userID ? '@' + title : raw);
+        }
         let pasted;
         if (!input.dataset.mentionProject) {
             pasted = rewriteTasks(text, (raw, title, origin, id) => origin ? raw : link(title, id, project));
@@ -632,6 +652,6 @@
         const id = rawID(button.dataset.taskMention);
         window.openVibelyNavigate('/tasks/' + encodeURIComponent(id.startsWith(prefix) ? id : prefix + id) + '?project_id=' + encodeURIComponent(project));
     });
-    window.ovTaskMentions = {render, serialize, focus, historyKey, forDestination};
+    window.ovTaskMentions = {render, serialize, focus, historyKey, forDestination, showUnavailablePerson};
     customElements.define('ov-editor', ComposerEditor);
 })();
