@@ -1445,10 +1445,37 @@ func TestBrowserFunctional_TaskScheduleModal(t *testing.T) {
 
 		b.click(`[data-schedule-open="task-schedule-saved"]`)
 		b.waitFor("schedule modal open", `String(document.getElementById('task-schedule-saved').open)`, "true")
+		b.evaluate(`(() => {
+			const modal = document.getElementById('task-schedule-saved');
+			modal.dataset.ovThemeLayer = 'custom';
+			modal.style.setProperty('--ov-focus', 'rgb(110, 120, 255)');
+			return 'styled';
+		})()`)
+		checkPickerBorder := func(selector string) {
+			b.waitFor(selector+" highlighted while open", `(() => {
+				const field = document.querySelector('#task-schedule-saved `+selector+`');
+				return String(field.ariaExpanded === 'true' && getComputedStyle(field).borderTopColor === 'rgb(110, 120, 255)');
+			})()`, "true")
+		}
+		b.click(`#task-schedule-saved [data-zone-picker]`)
+		checkPickerBorder("[data-zone-picker]")
+		b.waitFor("timezone menu aligns with both button edges", `(() => {
+			const button = document.querySelector('#task-schedule-saved [data-zone-picker]');
+			const menu = document.getElementById(button.getAttribute('aria-controls'));
+			const a = button.getBoundingClientRect(), b = menu.getBoundingClientRect();
+			return String(b.width > 0 && Math.abs(a.left-b.left)<1 && Math.abs(a.right-b.right)<1);
+		})()`, "true")
+		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Escape"}, nil)
+		b.waitFor("timezone menu closes", `String(!document.querySelector('#task-schedule-saved .inspector-picker:popover-open'))`, "true")
 		b.click(`[data-run-at-picker]`)
+		checkPickerBorder("[data-run-at-picker]")
 		b.waitFor("custom picker in task schedule modal", `String(document.querySelector('.schedule-datetime-popup').matches(':popover-open') && document.querySelectorAll('[data-time-column]').length===3)`, "true")
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Escape"}, nil)
 		b.waitFor("done keeps task schedule modal open", `String(document.getElementById('task-schedule-saved').open && !document.querySelector('.schedule-datetime-popup').matches(':popover-open'))`, "true")
+		b.click(`#task-schedule-saved [data-repeat-picker]`)
+		checkPickerBorder("[data-repeat-picker]")
+		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Escape"}, nil)
+		b.waitFor("Escape restores keyboard focus", `String(document.activeElement.matches('#task-schedule-saved [data-repeat-picker][aria-expanded="false"]:focus-visible'))`, "true")
 		b.evaluate(`document.querySelector('[data-schedule-editor] [name="repeat_interval"]').value='99'`)
 		b.click(`[data-schedule-cancel]`)
 		b.click(`[data-schedule-open="task-schedule-saved"]`)
