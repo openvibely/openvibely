@@ -1539,6 +1539,53 @@ func TestXOverlappingAppSetup(t *testing.T) {
 	require.ErrorIs(t, err, channel.ErrConflict)
 	_, err = wrongBearer()
 	require.ErrorIs(t, err, channel.ErrConflict)
+	setCap := func(limit int64) {
+		t.Helper()
+		_, err := x.Manage(ctx, o.Project, XManage{Connection: id, Revision: a.C.Revision, Operation: "set_app_cap", AppRevision: xAppRevision(a), AppCap: limit})
+		require.NoError(t, err)
+		a.AppCap = limit
+	}
+	// An administrator can change the cap during consent or either HTTP request.
+	for _, tc := range []struct {
+		code, path string
+		limit      int64
+	}{
+		{"27", "", 1000},
+		{"28", "/2/oauth2/token", 300},
+		{"29", "/2/users/me", 200},
+	} {
+		finish := begin(tc.code, "secret", "bearer")
+		if tc.path == "" {
+			setCap(tc.limit)
+		}
+		exchanges, reads := 0, 0
+		x.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			resp, err := api.RoundTrip(req)
+			switch req.URL.Path {
+			case "/2/oauth2/token":
+				exchanges++
+			case "/2/users/me":
+				reads++
+			}
+			if req.URL.Path == tc.path {
+				setCap(tc.limit)
+			}
+			return resp, err
+		})
+		connected, err := finish()
+		require.NoError(t, err, tc.path)
+		require.Equal(t, 1, exchanges)
+		require.Equal(t, 1, reads)
+		grant, err := x.db.XLoad(ctx, connected)
+		require.NoError(t, err)
+		require.Equal(t, tc.limit, grant.AppCap)
+	}
+	x.client.Transport = api
+	limited := begin("30", "secret", "bearer")
+	setCap(1)
+	_, err = limited()
+	require.ErrorIs(t, err, channel.ErrUnavailable)
+	setCap(500)
 	replacement := "replacement"
 	_, err = x.rotateApp(ctx, o.Project, a, XManage{AppRevision: xAppRevision(a), AppBearer: &replacement})
 	require.NoError(t, err)

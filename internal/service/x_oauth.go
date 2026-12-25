@@ -231,14 +231,26 @@ func (x *XAccounts) Callback(ctx context.Context, browser, host, state, code str
 	if org, err := x.db.XAdmin(ctx, p.project, id); err != nil || org != p.org {
 		return "", channel.ErrUnavailable
 	}
-	// A rotation invalidates consent started with the old app credentials.
-	// Fail before exchanging the code, even when another server rotated it.
-	current, cap, err := x.db.XApp(ctx, p.org, c.Scope)
-	if err != nil {
-		return "", err
+	// A cap edit is independent of consent. Keep the credential fence even
+	// when the cap changes while X is answering the callback requests.
+	syncApp := func() (bool, error) {
+		current, limit, err := x.db.XApp(ctx, p.org, c.Scope)
+		if err != nil || current == nil {
+			return false, err
+		}
+		changed := !bytes.Equal(current, g.App)
+		if changed && !x.reuseInitialApp(&g, current, limit) {
+			return false, channel.ErrConflict
+		}
+		if limit < g.Estimate {
+			return false, channel.ErrInvalidPolicy
+		}
+		changed = changed || limit != g.AppCap
+		g.AppCap = limit
+		return changed, nil
 	}
-	if current != nil && !bytes.Equal(current, g.App) && !x.reuseInitialApp(&g, current, cap) {
-		return "", channel.ErrConflict
+	if _, err := syncApp(); err != nil {
+		return "", err
 	}
 	var t xToken
 	if err := x.oauth(ctx, g, "token", url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {x.redirect}, "code_verifier": {p.verifier}}, &t); err != nil {
@@ -251,6 +263,15 @@ func (x *XAccounts) Callback(ctx context.Context, browser, host, state, code str
 	probe := g
 	probe.C.Revision = 0
 	me, err := x.me(ctx, probe, t)
+	if errors.Is(err, channel.ErrConflict) {
+		// The local spending reservation failed before sending /users/me.
+		if changed, e := syncApp(); e != nil {
+			return "", e
+		} else if changed {
+			probe.App, probe.AppCap = g.App, g.AppCap
+			me, err = x.me(ctx, probe, t)
+		}
+	}
 	if err != nil || c.Account != "" && c.Account != me.ID {
 		return "", channel.ErrUnavailable
 	}
@@ -271,13 +292,12 @@ func (x *XAccounts) Callback(ctx context.Context, browser, host, state, code str
 		return "", channel.ErrUnavailable
 	}
 	err = x.db.XCommit(ctx, p.project, g, p.def, p.migrate)
-	if current == nil && errors.Is(err, channel.ErrConflict) {
-		// Another callback may have created the app during the token exchange.
-		saved, limit, loadErr := x.db.XApp(ctx, p.org, c.Scope)
-		if loadErr != nil {
-			return "", loadErr
-		}
-		if saved != nil && x.reuseInitialApp(&g, saved, limit) {
+	if errors.Is(err, channel.ErrConflict) {
+		// Retry only the local commit if another callback created the app or
+		// an administrator edited its spending limit during the identity read.
+		if changed, e := syncApp(); e != nil {
+			return "", e
+		} else if changed {
 			err = x.db.XCommit(ctx, p.project, g, p.def, p.migrate)
 		}
 	}
