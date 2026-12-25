@@ -67,9 +67,10 @@ func resolvePath(workDir, filePath string) string {
 }
 
 func execReadFile(workDir string, input json.RawMessage) (string, error) {
-	return readFile(localFileSystem{}, workDir, input)
+	return readFile(ReadRegularFile, workDir, input)
 }
-func readFile(filesystem FileSystem, workDir string, input json.RawMessage) (string, error) {
+
+func readFile(read func(string) ([]byte, error), workDir string, input json.RawMessage) (string, error) {
 	var params struct {
 		FilePath string `json:"file_path"`
 		Offset   int    `json:"offset"`
@@ -89,7 +90,7 @@ func readFile(filesystem FileSystem, workDir string, input json.RawMessage) (str
 	}
 
 	path := resolvePath(workDir, params.FilePath)
-	data, err := filesystem.ReadFile(path)
+	data, err := read(path)
 	if err != nil {
 		return "", fmt.Errorf("read %s: %w", params.FilePath, err)
 	}
