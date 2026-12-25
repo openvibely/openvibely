@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"math"
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
@@ -153,10 +154,17 @@ func (s *ChannelStore) Authorize(ctx context.Context, a channel.Action) error {
 		}
 		id := persistence.NewID()
 		body := reviewBody(a)
-		if _, err := q.ExecContext(ctx, `INSERT INTO alerts(id,project_id,type,title,message,body,source,decision_state) VALUES(?,?,'channel_review',?,?,?,'channel','pending')`, id, o.Project, "Review "+o.Provider+" "+a.Operation, "Approve this exact action within 24 hours to dispatch once.", body); err != nil {
+		message := "Approve this exact action within 24 hours to dispatch once."
+		var deadline any
+		if o.Provider == "x" {
+			// The immutable deadline also parks scheduled sends until a decision.
+			deadline = int64(math.MaxInt64)
+			message = "Approve this exact action to dispatch once."
+		}
+		if _, err := q.ExecContext(ctx, `INSERT INTO alerts(id,project_id,type,title,message,body,source,decision_state) VALUES(?,?,'channel_review',?,?,?,'channel','pending')`, id, o.Project, "Review "+o.Provider+" "+a.Operation, message, body); err != nil {
 			return err
 		}
-		_, err = q.ExecContext(ctx, `INSERT INTO channel_reviews(alert_id,payload,revision,expires) VALUES(?,?,?,unixepoch()+86400)`, id, string(raw), rev)
+		_, err = q.ExecContext(ctx, `INSERT INTO channel_reviews(alert_id,payload,revision,expires) VALUES(?,?,?,coalesce(?,unixepoch()+86400))`, id, string(raw), rev, deadline)
 		if err != nil {
 			return err
 		}

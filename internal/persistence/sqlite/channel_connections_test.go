@@ -205,6 +205,19 @@ func TestChannelDeliveryClaimOwnership(t *testing.T) {
 	require.NoError(t, err)
 	o.Principal = models.BootstrapUserID
 	a := channel.Action{Origin: o, Operation: "send", Kind: "account", Target: "me"}
+	t.Run("deleted indefinite approval closes queued delivery", func(t *testing.T) {
+		require.NoError(t, s.Queue(ctx, "deleted", a, time.Now()))
+		_, err := db.Exec(`UPDATE channel_deliveries SET review_id='deleted-review', due=9223372036854775807 WHERE id='deleted'`)
+		require.NoError(t, err)
+		due, err := s.Due(ctx)
+		require.NoError(t, err)
+		require.Contains(t, due, "deleted")
+		_, _, err = s.Claim(ctx, "deleted")
+		require.ErrorIs(t, err, channel.ErrUnavailable)
+		var state string
+		require.NoError(t, db.QueryRow(`SELECT state FROM channel_deliveries WHERE id='deleted'`).Scan(&state))
+		require.Equal(t, "blocked", state)
+	})
 	t.Run("expired scheduled approval after restart", func(t *testing.T) {
 		require.NoError(t, s.Queue(ctx, "waiting", a, time.Now()))
 		_, err := db.Exec(`INSERT INTO alerts(id,project_id,title,decision_state) VALUES('old-review',?,'Review X post','pending')`, p.ID)

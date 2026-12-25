@@ -111,7 +111,9 @@ func (s *ChannelStore) cleanAlertFile(ctx context.Context, id string) error {
 	}
 	var keep bool
 	err := withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
-		if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM channel_reviews r JOIN alert_attachments f USING(alert_id) WHERE alert_id=? AND expires>unixepoch() AND outcome IN ('pending','approved','unknown'))`, id).Scan(&keep); err != nil {
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM channel_reviews r JOIN alert_attachments f USING(alert_id)
+ JOIN alerts a ON a.id=r.alert_id WHERE r.alert_id=? AND expires>unixepoch() AND
+ (outcome='pending' OR (outcome IN ('approved','unknown') AND unixepoch(a.decided_at)>unixepoch()-86400)))`, id).Scan(&keep); err != nil {
 			return err
 		}
 		if keep {

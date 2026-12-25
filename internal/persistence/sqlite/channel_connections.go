@@ -338,7 +338,8 @@ func (s *ChannelStore) Queue(ctx context.Context, id string, a channel.Action, d
 
 // Due also returns expired claims so Claim can quarantine them without resending.
 func (s *ChannelStore) Due(ctx context.Context) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM channel_deliveries WHERE (state IN ('queued','retry') AND due<=unixepoch()) OR (state='sending' AND expires<=unixepoch()) ORDER BY due,id LIMIT 64`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM channel_deliveries WHERE (state IN ('queued','retry') AND (due<=unixepoch() OR
+ (review_id<>'' AND NOT EXISTS(SELECT 1 FROM channel_reviews WHERE alert_id=review_id)))) OR (state='sending' AND expires<=unixepoch()) ORDER BY due,id LIMIT 64`)
 	if err != nil {
 		return nil, err
 	}
@@ -365,8 +366,8 @@ func (s *ChannelStore) Claim(ctx context.Context, id string) (channel.Action, st
 		// A pending decision becomes due at expiry solely to close the job.
 		res, err := q.ExecContext(ctx, `UPDATE channel_deliveries SET state=CASE WHEN state='sending' THEN 'unknown' ELSE 'blocked' END
 		 WHERE id=? AND ((state='sending' AND expires<=unixepoch()) OR
-		 (review_id<>'' AND state IN ('queued','retry') AND due<=unixepoch() AND NOT EXISTS
-		 (SELECT 1 FROM channel_reviews WHERE alert_id=review_id AND outcome='approved' AND expires>unixepoch())))`, id)
+		 (review_id<>'' AND state IN ('queued','retry') AND NOT EXISTS
+		 (SELECT 1 FROM channel_reviews WHERE alert_id=review_id AND (due>unixepoch() OR (outcome='approved' AND expires>unixepoch())))))`, id)
 		if err != nil {
 			return err
 		}
