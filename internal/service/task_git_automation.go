@@ -390,6 +390,9 @@ func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Proj
 		return errors.New("Task or publication settings changed.")
 	}
 	result, err := NewTaskPullRequestService(runtime.GitHub, s.taskPullRequestRepo).SetTaskCommitStatRepo(s.taskCommitStatRepo).openForTask(ctx, p, t, opts)
+	if errors.Is(err, errPublicationUnchanged) {
+		return nil
+	}
 	if errors.Is(err, errReplacementDraftNeeded) {
 		return prepareDraft()
 	}

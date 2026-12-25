@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -16,6 +18,7 @@ import (
 )
 
 func TestAutomaticGitPublication(t *testing.T) {
+	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
 	for _, trigger := range []string{models.GitCompletion, models.GitGoal} {
 		t.Run(trigger, func(t *testing.T) {
 			ctx := context.Background()
@@ -40,6 +43,27 @@ func TestAutomaticGitPublication(t *testing.T) {
 			check(err)
 			var calls, created int
 			var sha string
+			remote := filepath.Join(t.TempDir(), "remote.git")
+			runGitTest(t, dir, "init", "--bare", remote)
+			require.NoError(t, db.Settings.Set(ctx, GitHubSettingPAT, "ghp_test"))
+			publisher := NewGitHubService(db.Settings, "", "", "", "")
+			publisher.runGit = func(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
+				if args[0] == "push" {
+					args[len(args)-2] = remote
+					env = nil
+				}
+				return defaultRunGit(ctx, dir, env, args...)
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				out, err := defaultRunGit(ctx, remote, nil, "rev-parse", "--verify", "refs/heads/"+branch)
+				if err != nil {
+					w.WriteHeader(http.StatusNotFound)
+					io.WriteString(w, `{"message":"Reference does not exist"}`)
+					return
+				}
+				io.WriteString(w, `{"object":{"sha":"`+strings.TrimSpace(string(out))+`"}}`)
+			}))
+			defer server.Close()
 			github := &fakeGitHubIssueRuntimeProvider{publishBranchFn: func(_ context.Context, _ *GitHubRepoRef, r GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
 				require.Equal(t, sha, r.ExpectedHeadSHA, "publisher must guard the last published commit")
 				require.Equal(t, models.StatusRunning, read().Status)
@@ -47,8 +71,16 @@ func TestAutomaticGitPublication(t *testing.T) {
 				if calls == 1 {
 					return nil, errors.New("offline")
 				}
-				sha = strings.TrimSpace(string(runGitTest(t, dir, "rev-parse", "HEAD")))
-				return &GitHubPublishBranchResult{HeadSHA: sha}, nil
+				require.True(t, r.PreserveLocalHistory)
+				repo, err := ParseGitHubRepoURL(p.RepoURL)
+				check(err)
+				repo.APIBaseURL = server.URL
+				result, err := publisher.PublishBranch(ctx, &repo, r)
+				check(err)
+				sha = gitRevParseTest(t, dir, "HEAD")
+				require.Equal(t, sha, result.HeadSHA)
+				require.Equal(t, sha, gitRevParseTest(t, remote, "refs/heads/"+branch))
+				return result, nil
 			}, createPRFn: func(_ context.Context, _ *GitHubRepoRef, r GitHubCreatePullRequestRequest) (*GitHubPullRequest, error) {
 				created++
 				require.Equal(t, "Add feature", r.Title)
@@ -144,7 +176,7 @@ func TestAutomaticGitPublication(t *testing.T) {
 }
 
 func TestAutomaticGitPublicationAfterClosedPR(t *testing.T) {
-	for _, state := range []string{"closed", "merged", "open"} {
+	for _, state := range []string{"closed", "merged", "open", "legacy"} {
 		t.Run("recorded_"+state, func(t *testing.T) {
 			ctx := t.Context()
 			db := teststores.New(t).Stores
@@ -156,6 +188,11 @@ func TestAutomaticGitPublicationAfterClosedPR(t *testing.T) {
 			dir, branch, err := ws.SetupWorktree(ctx, task, p.RepoPath)
 			require.NoError(t, err)
 			old := gitRevParseTest(t, dir, "HEAD")
+			legacy := state == "legacy"
+			if legacy {
+				state = "closed"
+				old = strings.Repeat("a", 40)
+			}
 			require.NoError(t, db.TaskPullRequests.Upsert(ctx, &models.TaskPullRequest{TaskID: task.ID, PRNumber: 1, PRURL: p.RepoURL + "/pull/1", PRState: state, BaseBranch: "main", PublishedHeadSHA: old}))
 			writeAndCommitTestFile(t, dir, "report.txt", "new", "Add report")
 			head := gitRevParseTest(t, dir, "HEAD")
@@ -170,6 +207,10 @@ func TestAutomaticGitPublicationAfterClosedPR(t *testing.T) {
 					pushes++
 					require.True(t, req.AllowMissingBranch)
 					require.Equal(t, remote, req.ExpectedHeadSHA)
+					if legacy && pushes == 1 {
+						// API publication reports the old SHA when the trees match.
+						return &GitHubPublishBranchResult{HeadSHA: old}, nil
+					}
 					remote = head
 					return &GitHubPublishBranchResult{HeadSHA: head}, nil
 				},
@@ -196,6 +237,12 @@ func TestAutomaticGitPublicationAfterClosedPR(t *testing.T) {
 				_, err := db.Tasks.CompleteExecutionSuccess(ctx, e.ID, "done", 0, 1)
 				return err
 			}
+			if legacy {
+				require.NoError(t, run())
+				require.Equal(t, 1, pushes)
+				require.Zero(t, creates)
+				return
+			}
 			if state == "open" {
 				require.Error(t, run())
 				require.Equal(t, 1, creates)
@@ -207,6 +254,13 @@ func TestAutomaticGitPublicationAfterClosedPR(t *testing.T) {
 			require.Equal(t, "open", record.PRState)
 			require.False(t, record.NeedsRepublish)
 			require.Equal(t, creates, pushes)
+			// A conversation-only follow-up after closure must leave the PR closed.
+			record.PRState = "closed"
+			require.NoError(t, db.TaskPullRequests.Upsert(ctx, record))
+			before := creates
+			require.NoError(t, run())
+			require.Equal(t, before, creates)
+			require.Equal(t, before, pushes)
 		})
 	}
 }
@@ -577,6 +631,7 @@ func TestGitPublicationError(t *testing.T) {
 }
 
 func TestAutomaticGitPublicationStepErrors(t *testing.T) {
+	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
 	ctx := t.Context()
 	db := teststores.New(t).Stores
 	require.NoError(t, db.Settings.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT))
@@ -586,7 +641,8 @@ func TestAutomaticGitPublicationStepErrors(t *testing.T) {
 	task := &models.Task{ProjectID: project.ID, Title: "Publish", Category: models.CategoryActive, Status: models.StatusRunning, Priority: 2, WorktreeBranch: "task/publish", WorktreePath: project.RepoPath}
 	require.NoError(t, db.Tasks.Create(ctx, task))
 	runGitTest(t, project.RepoPath, "checkout", "-b", task.WorktreeBranch)
-	writeAndCommitTestFile(t, project.RepoPath, "private-file.txt", "content", "Test change")
+	// Exercise the snapshot API failure messages with an uncommitted edit.
+	require.NoError(t, os.WriteFile(filepath.Join(project.RepoPath, "private-file.txt"), []byte("content"), 0600))
 	const baseSHA = "1111111111111111111111111111111111111111"
 	const missing = ` GitHub returned HTTP 404. The resource is missing or inaccessible to the GitHub connection.`
 	const denied = ` GitHub returned HTTP 403. Check repository permissions for the connected GitHub account or app.`
@@ -634,6 +690,10 @@ func TestAutomaticGitPublicationStepErrors(t *testing.T) {
 			}))
 			defer server.Close()
 			github := NewGitHubService(db.Settings, "", "", "", "")
+			github.runGit = func(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
+				require.NotEqual(t, "push", args[0], "dirty edits must stay on the snapshot path")
+				return defaultRunGit(ctx, dir, env, args...)
+			}
 			provider := &fakeGitHubIssueRuntimeProvider{publishBranchFn: func(ctx context.Context, repo *GitHubRepoRef, req GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
 				repo.APIBaseURL = server.URL
 				return github.PublishBranch(ctx, repo, req)
