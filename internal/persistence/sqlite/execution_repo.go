@@ -405,7 +405,10 @@ func createExecutionWithExecutor(ctx context.Context, exec sqlExecutor, e *model
 // CancelQueuedOrdinaryByTaskReturningIDs reports only executions changed by this write.
 func (r *ExecutionRepo) CancelQueuedOrdinaryByTaskReturningIDs(ctx context.Context, taskID, message string) ([]string, error) {
 	var ids []string
-	err := withBoundSQLiteConn(ctx, r.db, func(conn *sql.Conn) error {
+	err := withImmediateTx(ctx, r.db, func(conn sqlExecutor) error {
+		if err := requireTaskEdit(ctx, conn, taskID, false); err != nil {
+			return err
+		}
 		rows, err := conn.QueryContext(ctx, `UPDATE executions SET status = 'cancelled', error_message = ?, completed_at = datetime('now')
    WHERE task_id = ? AND status = 'queued' AND is_followup = 0 AND dispatch_id IS NULL RETURNING id`, message, taskID)
 		if err != nil {

@@ -433,7 +433,8 @@ func (w *WorkerService) dispatchNext() {
 		// Prune stale tasks before checking capacity. A full global pool must not
 		// keep cancelled, demoted, or otherwise invalid queue entries alive forever.
 		if w.taskRepo != nil {
-			dbTask, err := w.taskRepo.GetByID(persistence.WithServerMaintenance(context.Background()), task.ID)
+			maintenance := persistence.WithServerMaintenance(context.Background())
+			dbTask, err := w.taskRepo.GetByID(maintenance, task.ID)
 			validStatus := dbTask != nil && dbTask.Status == models.StatusPending
 			if ordinaryReserved {
 				// Calendar reservations wait in pending; board reservations wait in running.
@@ -445,7 +446,7 @@ func (w *WorkerService) dispatchNext() {
 			if err != nil || dbTask == nil || !validStatus ||
 				(dbTask.Category != models.CategoryActive && dbTask.Category != models.CategoryScheduled) {
 				if ordinaryReserved && w.execRepo != nil {
-					if cancelErr := w.cancelQueuedOrdinaryAndPublish(context.Background(), task.ID, "Task was cancelled or is no longer runnable"); cancelErr != nil {
+					if cancelErr := w.cancelQueuedOrdinaryAndPublish(maintenance, task.ID, "Task was cancelled or is no longer runnable"); cancelErr != nil {
 						applog.Infof("[worker] cancelling stale reserved task=%s failed: %v", task.ID, cancelErr)
 					}
 				}
@@ -1303,13 +1304,23 @@ func (w *WorkerService) CancelRunningTask(taskID string) bool {
 // cancellation as well: the durable operation only touches unfinished dispatches
 // and the running worker's cancellation path remains authoritative.
 func (w *WorkerService) CancelQueuedTask(ctx context.Context, taskID, message string) error {
+	return w.cancelQueuedTask(ctx, taskID, message, false)
+}
+
+func (w *WorkerService) cancelQueuedTask(ctx context.Context, taskID, message string, projectDeleted bool) error {
 	if w == nil || taskID == "" {
 		return nil
 	}
-	removed := false
-	reservedExecutionID := ""
 	w.mu.Lock()
-	reservedExecutionID = w.reserved[taskID]
+	// Keep the reservation dispatchable if the durable cancellation is denied.
+	// Project deletion already removed the task and its executions.
+	if !projectDeleted && w.reserved[taskID] != "" && w.execRepo != nil {
+		if err := w.cancelQueuedOrdinaryAndPublish(context.WithoutCancel(ctx), taskID, message); err != nil {
+			w.mu.Unlock()
+			return err
+		}
+	}
+	removed := false
 	for i := 0; i < len(w.queue); {
 		if w.queue[i].ID != taskID {
 			i++
@@ -1325,11 +1336,6 @@ func (w *WorkerService) CancelQueuedTask(ctx context.Context, taskID, message st
 	}
 	w.mu.Unlock()
 
-	if reservedExecutionID != "" && w.execRepo != nil {
-		if err := w.cancelQueuedOrdinaryAndPublish(context.WithoutCancel(ctx), taskID, message); err != nil {
-			return err
-		}
-	}
 	if w.automationRepo != nil {
 		if err := w.cancelDispatchesAndPublish(context.WithoutCancel(ctx), w.automationRepo, taskID, message); err != nil {
 			return err

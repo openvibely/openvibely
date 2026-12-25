@@ -52,6 +52,10 @@ func TestQueuedCancellationNotifiesOnlyChangedExecutions(t *testing.T) {
 			if stale {
 				w.PruneQueuedWork()
 			} else {
+				require.ErrorIs(t, w.CancelQueuedTask(t.Context(), task.ID, "denied"), persistence.ErrProjectDenied)
+				require.Len(t, w.queue, 1)
+				require.True(t, w.pending[task.ID])
+				require.Equal(t, queuedIDs[0], w.reserved[task.ID])
 				require.NoError(t, w.CancelQueuedTask(ctx, task.ID, "cancelled"))
 			}
 			for _, id := range queuedIDs {

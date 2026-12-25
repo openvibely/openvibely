@@ -12,6 +12,7 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
+	"github.com/stretchr/testify/require"
 )
 
 func TestExecutionRepo_ListByTaskExecutionWindowUsesTaskStartedIndex(t *testing.T) {
@@ -1477,4 +1478,36 @@ func seedExecutionDisplay(tb testing.TB, db sqlExecutor, id, output string) {
 	if err := replaceDisplayOutput(context.Background(), db, id, output); err != nil {
 		tb.Fatalf("seed display for %s: %v", id, err)
 	}
+}
+
+func TestCancelQueuedOrdinaryRequiresTaskEdit(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	task := createThreadInputTask(t, ctx, db, "default")
+	repo := NewExecutionRepo(db)
+	run := &models.Execution{TaskID: task.ID, Status: models.ExecQueued}
+	require.NoError(t, repo.Create(ctx, run))
+	_, err := db.Exec(`INSERT INTO organizations VALUES('second','Second');
+ INSERT INTO users(id,username) VALUES('member','member');
+ INSERT INTO org_memberships VALUES('default','member','member');
+ INSERT INTO project_members VALUES('default','member','editor')`)
+	require.NoError(t, err)
+	member := models.WithPrincipal(t.Context(), models.Principal{UserID: "member", OrgID: models.DefaultOrgID})
+	_, err = db.Exec(`UPDATE project_members SET role='viewer' WHERE user_id='member'`)
+	require.NoError(t, err)
+	for _, denied := range []context.Context{t.Context(), persistence.WithMaintenanceOrg(t.Context(), "second"), member} {
+		ids, err := repo.CancelQueuedOrdinaryByTaskReturningIDs(denied, task.ID, "forbidden")
+		require.ErrorIs(t, err, persistence.ErrProjectDenied)
+		require.Empty(t, ids)
+	}
+	saved, err := repo.GetByID(ctx, run.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.ExecQueued, saved.Status)
+	require.Empty(t, saved.ErrorMessage)
+	require.Nil(t, saved.CompletedAt)
+	_, err = db.Exec(`UPDATE project_members SET role='editor' WHERE user_id='member'`)
+	require.NoError(t, err)
+	ids, err := repo.CancelQueuedOrdinaryByTaskReturningIDs(member, task.ID, "stop")
+	require.NoError(t, err)
+	require.Equal(t, []string{run.ID}, ids)
 }
