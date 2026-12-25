@@ -14,12 +14,7 @@ type ChannelsSettingsView struct {
 	SlackAuthorizedUsers   []models.SlackAuthorizedUser
 	DiscordAuthorizedUsers []models.DiscordAuthorizedUser
 	XAuthorizedUsers       []models.XAuthorizedUser
-	XStatus                service.XConnectionStatus
 	XAccounts              []XAccountCard
-	XHasConsumerKey        bool
-	XHasConsumerSecret     bool
-	XHasAccessToken        bool
-	XHasAccessTokenSecret  bool
 	CurrentProjectID       string
 	CurrentProjectName     string
 	// WebhookBaseURL overrides the browser origin for remote projects and native windows.

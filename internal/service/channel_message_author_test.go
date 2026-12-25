@@ -151,8 +151,7 @@ func TestChannelIngressMessageAuthor(t *testing.T) {
 					svc.SetChannelChatRunner(runner)
 					require.True(t, svc.handleChatMessageWithDurableHandoff(t.Context(), &tgbotapi.Message{From: &tgbotapi.User{ID: 71, UserName: "sam_t"}, Chat: &tgbotapi.Chat{ID: 71}, Text: "hello"}, nil))
 				case "x":
-					svc := NewXService(XCredentials{}, env.Settings, env.Projects, env.LLMConfigs, env.Tasks, env.Executions, env.Schedules, tasks)
-					defer svc.cancel()
+					svc := NewXService(env.Settings, env.Projects, env.LLMConfigs, env.Tasks, env.Executions, env.Schedules, tasks)
 					svc.SetRepositories(env.XAuth, env.XTaskContexts, env.ThreadInputs)
 					svc.SetCredentialAuthorization(worker)
 					svc.SetRuntime(nil, cb, nil, runner, nil, nil, nil, nil)

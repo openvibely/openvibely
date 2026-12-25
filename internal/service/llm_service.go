@@ -62,8 +62,6 @@ type LLMService struct {
 	telegramSvc               *TelegramService
 	slackSvc                  *SlackService
 	discordSvc                *DiscordService
-	xServiceMu                sync.RWMutex
-	xSvc                      *XService
 	llmCaller                 LLMCaller
 	providerAdapters          map[models.LLMProvider]ProviderAdapter
 	routing                   *agentRoutingStrategy
@@ -151,14 +149,6 @@ func (s *LLMService) SetDiscordService(ds *DiscordService) {
 	s.discordSvc = ds
 }
 
-// SetXService sets the current X service used for active-task completion
-// notifications. The Handler updates it when X configuration is replaced.
-func (s *LLMService) SetXService(xSvc *XService) {
-	s.xServiceMu.Lock()
-	s.xSvc = xSvc
-	s.xServiceMu.Unlock()
-}
-
 func (s *LLMService) notifyBackgroundCompletion(ctx context.Context, task models.Task, exec *models.Execution) {
 	output, errMsg := exec.Output, exec.ErrorMessage
 	if s.channelMessageRouter.ForWork(task.ID, exec.ID).HandleReply(ctx, &task, ChannelReplyContext{}, output, errMsg) {
@@ -176,12 +166,6 @@ func (s *LLMService) notifyBackgroundCompletion(ctx context.Context, task models
 	}
 	if s.discordSvc != nil {
 		s.discordSvc.SendTaskCompletionNotification(ctx, task, output, errMsg)
-	}
-	s.xServiceMu.RLock()
-	xSvc := s.xSvc
-	s.xServiceMu.RUnlock()
-	if xSvc != nil {
-		xSvc.SendTaskCompletionNotification(ctx, task, output, errMsg)
 	}
 }
 

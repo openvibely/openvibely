@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -16,28 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/net/idna"
 )
-
-type fakeXAPI struct {
-	mu sync.Mutex
-	me XUser
-
-	posted  []string
-	postErr error
-}
-
-func (f *fakeXAPI) Me(context.Context) (XUser, error) { return f.me, nil }
-func (f *fakeXAPI) Post(_ context.Context, text, reply string) (string, error) {
-	f.mu.Lock()
-	f.posted = append(f.posted, reply+"|"+text)
-	f.mu.Unlock()
-	return "posted", f.postErr
-}
-
-func (f *fakeXAPI) Posts() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]string(nil), f.posted...)
-}
 
 func setupXServiceTest(t testing.TB) (context.Context, *XService, persistence.SettingsStore, persistence.XAuthStore, *models.Project, *models.Project) {
 	return setupXServiceTestWithStores(t, teststores.New(t))
@@ -51,10 +28,8 @@ func setupXServiceTestWithStores(t testing.TB, db *teststores.Env) (context.Cont
 	require.NoError(t, projects.Create(ctx, p1))
 	require.NoError(t, projects.Create(ctx, p2))
 	settings := db.Settings
-	require.NoError(t, settings.SetMany(ctx, map[string]string{XSettingAccountID: "bot", XSettingSinceID: ""}))
 	auth := db.XAuth
 	svc := NewXService(
-		XCredentials{ConsumerKey: "a", ConsumerSecret: "b", AccessToken: "c", AccessTokenSecret: "d"},
 		settings,
 		projects,
 		db.LLMConfigs,
@@ -65,21 +40,6 @@ func setupXServiceTestWithStores(t testing.TB, db *teststores.Env) (context.Cont
 	)
 	svc.SetRepositories(auth, db.XTaskContexts, db.ThreadInputs)
 	return ctx, svc, settings, auth, p1, p2
-}
-
-func TestXReplySettingReadFailureDoesNotPost(t *testing.T) {
-	db := teststores.New(t)
-	settings := db.Settings
-	svc := NewXService(
-		XCredentials{ConsumerKey: "a", ConsumerSecret: "b", AccessToken: "c", AccessTokenSecret: "d"},
-		settings, nil, nil, nil, nil, nil, nil,
-	)
-	api := &fakeXAPI{}
-	svc.SetAPI(api)
-	require.NoError(t, db.Close())
-
-	svc.SendReply(context.Background(), "tweet", "must not post", "")
-	require.Empty(t, api.posted)
 }
 
 func TestXAuthorizedMentionTextPreservesHandlesAndPunctuation(t *testing.T) {
@@ -104,18 +64,6 @@ func TestXAuthorizedMentionTextPreservesHandlesAndPunctuation(t *testing.T) {
 		})
 	}
 }
-func TestXReplyRequiresOriginatingAccount(t *testing.T) {
-	ctx, svc, _, _, _, _ := setupXServiceTest(t)
-	api := &fakeXAPI{}
-	svc.SetAPI(api)
-	svc.me = XUser{ID: "new-account", Username: "new"}
-
-	require.False(t, svc.SendReplyForAccount(ctx, "old-account", "tweet", "response", ""))
-	require.Empty(t, api.posted)
-	require.True(t, svc.SendReplyForAccount(ctx, "new-account", "tweet", "response", ""))
-	require.Equal(t, []string{"tweet|response"}, api.posted)
-}
-
 func TestXRuntimeOwnsOnlyIdentitySensitiveOverrides(t *testing.T) {
 	ctx, svc, _, auth, project, _ := setupXServiceTest(t)
 	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: project.ID, XUserID: "123"}))
@@ -161,24 +109,7 @@ func TestXTweetIDsSortNumerically(t *testing.T) {
 	require.False(t, xTweetIDLess("10", "9"))
 }
 
-func TestXDisconnectedAndResponsesDisabledFailClosed(t *testing.T) {
-	_, incomplete, _, _, _, _ := setupXServiceTest(t)
-	incomplete.credentials = XCredentials{}
-	require.Error(t, incomplete.Start())
-	require.False(t, incomplete.Status().Running)
-
-	ctx, svc, settings, _, _, _ := setupXServiceTest(t)
-	api := &fakeXAPI{}
-	svc.SetAPI(api)
-	require.NoError(t, settings.Set(ctx, XSettingSendResponses, "false"))
-	svc.SendReply(ctx, "tweet", "response", "")
-	require.Empty(t, api.posted)
-}
-
 func TestXOutboundUsesWeightedPostLimit(t *testing.T) {
-	ctx, svc, _, _, _, _ := setupXServiceTest(t)
-	api := &fakeXAPI{}
-	svc.SetAPI(api)
 
 	maxURL := "https://example.com/" + strings.Repeat("a", xMaxURLLength-len("https://example.com/"))
 	overlongURL := maxURL + "a"
@@ -228,23 +159,12 @@ func TestXOutboundUsesWeightedPostLimit(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			api.posted = nil
-			result := svc.SendOutboundMessage(ctx, "me", "", tt.text)
-			if tt.shouldPost {
-				require.True(t, result.OK)
-				require.Len(t, api.posted, 1)
-			} else {
-				require.False(t, result.OK)
-				require.Empty(t, api.posted)
-			}
+			require.Equal(t, tt.shouldPost, outboundContentError("x", "account", tt.text) == "")
 		})
 	}
 }
 
 func TestXIDNAPunycodeExpansionRejectsURLEntityAndTruncatesReply(t *testing.T) {
-	ctx, svc, _, _, _, _ := setupXServiceTest(t)
-	api := &fakeXAPI{}
-	svc.SetAPI(api)
 
 	domain := strings.Repeat("界.", 500) + "com"
 	url := "https://" + domain
@@ -255,35 +175,20 @@ func TestXIDNAPunycodeExpansionRejectsURLEntityAndTruncatesReply(t *testing.T) {
 	require.Greater(t, xUTF16Length(url)+xUTF16Length(encodedDomain)-xUTF16Length(domain), xMaxURLLength)
 
 	require.Empty(t, xURLRanges(url))
-	result := svc.SendOutboundMessage(ctx, "me", "", url)
-	require.False(t, result.OK)
-	require.Empty(t, api.posted)
-
-	svc.SendReply(ctx, "tweet", url, "")
-	require.Len(t, api.posted, 1)
-	posted := strings.TrimPrefix(api.posted[0], "tweet|")
+	require.False(t, xValidPost(url))
+	posted := truncateXPost(url)
 	require.NotEqual(t, url, posted)
 	require.Contains(t, posted, "…")
 	require.LessOrEqual(t, xWeightedPostLength(posted), xMaxWeightedPostLength)
 }
 
-func TestXReplyTruncatesToWeightedPostLimit(t *testing.T) {
-	ctx, svc, _, _, _, _ := setupXServiceTest(t)
-	api := &fakeXAPI{}
-	svc.SetAPI(api)
+func TestXPrefixTruncatesToWeightedPostLimit(t *testing.T) {
+	require.Equal(t, strings.Repeat("😀", 139)+"…", truncateXPost(strings.Repeat("😀", 141)))
 
-	svc.SendReply(ctx, "tweet", strings.Repeat("😀", 141), "")
-	require.Equal(t, []string{"tweet|" + strings.Repeat("😀", 139) + "…"}, api.posted)
-
-	api.posted = nil
-	svc.SendReply(ctx, "tweet", strings.Repeat("x", 281), "")
-	require.Equal(t, []string{"tweet|" + strings.Repeat("x", 278) + "…"}, api.posted)
+	require.Equal(t, strings.Repeat("x", 278)+"…", truncateXPost(strings.Repeat("x", 281)))
 }
 
 func TestXWeightedLengthConformanceRegressions(t *testing.T) {
-	ctx, svc, _, _, _, _ := setupXServiceTest(t)
-	api := &fakeXAPI{}
-	svc.SetAPI(api)
 
 	directCases := []struct {
 		name       string
@@ -304,15 +209,7 @@ func TestXWeightedLengthConformanceRegressions(t *testing.T) {
 	}
 	for _, tt := range directCases {
 		t.Run(tt.name, func(t *testing.T) {
-			api.posted = nil
-			result := svc.SendOutboundMessage(ctx, "me", "", tt.text)
-			if tt.shouldPost {
-				require.True(t, result.OK)
-				require.Equal(t, []string{"|" + tt.text}, api.posted)
-				return
-			}
-			require.False(t, result.OK)
-			require.Empty(t, api.posted)
+			require.Equal(t, tt.shouldPost, outboundContentError("x", "account", tt.text) == "")
 		})
 	}
 }
@@ -326,9 +223,6 @@ func TestXEmojiRangesRespectVariationSelectorPresentation(t *testing.T) {
 }
 
 func TestXIDNASeparatorsRespectOuterASCIIDotLabelLimits(t *testing.T) {
-	ctx, svc, _, _, _, _ := setupXServiceTest(t)
-	api := &fakeXAPI{}
-	svc.SetAPI(api)
 
 	for _, tt := range []struct {
 		name      string
@@ -347,10 +241,7 @@ func TestXIDNASeparatorsRespectOuterASCIIDotLabelLimits(t *testing.T) {
 			require.Equal(t, url, url[ranges[0].start:ranges[0].end])
 
 			text := strings.Repeat("x", 256) + " " + url
-			api.posted = nil
-			result := svc.SendOutboundMessage(ctx, "me", "", text)
-			require.True(t, result.OK)
-			require.Equal(t, []string{"|" + text}, api.posted)
+			require.True(t, xValidPost(text))
 		})
 
 		t.Run(tt.name+" preserves inner ACE-looking label", func(t *testing.T) {
@@ -362,10 +253,7 @@ func TestXIDNASeparatorsRespectOuterASCIIDotLabelLimits(t *testing.T) {
 			require.Equal(t, url, url[ranges[0].start:ranges[0].end])
 
 			text := strings.Repeat("x", 256) + " " + url
-			api.posted = nil
-			result := svc.SendOutboundMessage(ctx, "me", "", text)
-			require.True(t, result.OK)
-			require.Equal(t, []string{"|" + text}, api.posted)
+			require.True(t, xValidPost(text))
 		})
 
 		t.Run(tt.name+" overlong outer label", func(t *testing.T) {
@@ -375,15 +263,8 @@ func TestXIDNASeparatorsRespectOuterASCIIDotLabelLimits(t *testing.T) {
 			require.Empty(t, xURLRanges(url))
 
 			text := strings.Repeat("x", 256) + " " + url
-			api.posted = nil
-			result := svc.SendOutboundMessage(ctx, "me", "", text)
-			require.False(t, result.OK)
-			require.Empty(t, api.posted)
-
-			api.posted = nil
-			svc.SendReply(ctx, "tweet", text, "")
-			require.Len(t, api.posted, 1)
-			posted := strings.TrimPrefix(api.posted[0], "tweet|")
+			require.False(t, xValidPost(text))
+			posted := truncateXPost(text)
 			require.NotEqual(t, text, posted)
 			require.Contains(t, posted, "…")
 			require.LessOrEqual(t, xWeightedPostLength(posted), xMaxWeightedPostLength)
@@ -392,9 +273,6 @@ func TestXIDNASeparatorsRespectOuterASCIIDotLabelLimits(t *testing.T) {
 }
 
 func TestXIDNASeparatorsPreserveEmptyInnerSegments(t *testing.T) {
-	ctx, svc, _, _, _, _ := setupXServiceTest(t)
-	api := &fakeXAPI{}
-	svc.SetAPI(api)
 
 	for _, tt := range []struct {
 		name      string
@@ -420,14 +298,8 @@ func TestXIDNASeparatorsPreserveEmptyInnerSegments(t *testing.T) {
 				require.Equal(t, url, url[ranges[0].start:ranges[0].end])
 
 				text := strings.Repeat("x", 254) + " " + url + "!!!"
-				api.posted = nil
-				result := svc.SendOutboundMessage(ctx, "me", "", text)
-				require.False(t, result.OK)
-				require.Empty(t, api.posted)
-
-				api.posted = nil
-				svc.SendReply(ctx, "tweet", text, "")
-				require.Equal(t, []string{"tweet|" + strings.Repeat("x", 254) + " " + url + "…"}, api.posted)
+				require.False(t, xValidPost(text))
+				require.Equal(t, strings.Repeat("x", 254)+" "+url+"…", truncateXPost(text))
 				require.Equal(t, xMaxWeightedPostLength, xWeightedPostLength(strings.Repeat("x", 254)+" "+url+"…"))
 			})
 		}
@@ -490,9 +362,6 @@ func TestXURLRangesFollowTwitterTextEntityBoundaries(t *testing.T) {
 }
 
 func TestXReplyConformanceTruncatesEntitiesWithoutProviderRejection(t *testing.T) {
-	ctx, svc, _, _, _, _ := setupXServiceTest(t)
-	api := &fakeXAPI{}
-	svc.SetAPI(api)
 	multiSuffixURL := strings.Repeat("x", 241) + " example.com.例.foo.org"
 
 	tests := []struct {
@@ -511,18 +380,13 @@ func TestXReplyConformanceTruncatesEntitiesWithoutProviderRejection(t *testing.T
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			api.posted = nil
-			svc.SendReply(ctx, "tweet", tt.text, "")
-			require.Equal(t, []string{"tweet|" + tt.expected}, api.posted)
+			require.Equal(t, tt.expected, truncateXPost(tt.text))
 			require.LessOrEqual(t, xWeightedPostLength(tt.expected), xMaxWeightedPostLength)
 		})
 	}
 }
 
 func TestXReplyRejectsOversizedURLEntitiesBeforeProviderPost(t *testing.T) {
-	ctx, svc, _, _, _, _ := setupXServiceTest(t)
-	api := &fakeXAPI{}
-	svc.SetAPI(api)
 
 	maxURL := "https://example.com/" + strings.Repeat("a", xMaxURLLength-len("https://example.com/"))
 	overlongURL := maxURL + "a"
@@ -537,43 +401,10 @@ func TestXReplyRejectsOversizedURLEntitiesBeforeProviderPost(t *testing.T) {
 		strings.Repeat("x", 251) + " example.com:12345",
 		strings.Repeat("x", 249) + " example.com?foo=bar",
 	} {
-		api.posted = nil
-		svc.SendReply(ctx, "tweet", text, "")
-		require.Len(t, api.posted, 1)
-		posted := strings.TrimPrefix(api.posted[0], "tweet|")
+		posted := truncateXPost(text)
 		require.NotEqual(t, text, posted)
 		require.LessOrEqual(t, xWeightedPostLength(posted), xMaxWeightedPostLength)
 	}
-}
-
-func TestXReplyDisabledOrEmptyDoesNotPost(t *testing.T) {
-	ctx, svc, settings, _, _, _ := setupXServiceTest(t)
-	api := &fakeXAPI{}
-	svc.SetAPI(api)
-
-	require.NoError(t, settings.Set(ctx, XSettingSendResponses, "false"))
-	svc.SendReply(ctx, "tweet", "disabled", "")
-	require.Empty(t, api.posted)
-
-	require.NoError(t, settings.Set(ctx, XSettingSendResponses, "true"))
-	svc.SendReply(ctx, "tweet", "  \t\n", "")
-	require.Empty(t, api.posted)
-}
-
-func TestXOutboundRejectsUnsupportedTargetAndOversizeAndPropagatesProviderFailure(t *testing.T) {
-	_, svc, _, _, _, _ := setupXServiceTest(t)
-	api := &fakeXAPI{postErr: errors.New("write access unavailable")}
-	svc.SetAPI(api)
-
-	result := svc.SendOutboundMessage(context.Background(), "123", "", "hello")
-	require.False(t, result.OK)
-	require.Empty(t, api.posted)
-	result = svc.SendOutboundMessage(context.Background(), "me", "", strings.Repeat("x", 281))
-	require.False(t, result.OK)
-	require.Empty(t, api.posted)
-	result = svc.SendOutboundMessage(context.Background(), "me", "", "short")
-	require.False(t, result.OK)
-	require.Contains(t, result.Error, "write access unavailable")
 }
 
 func TestXRuntimeCreateSwarmTaskPreservesReplyContext(t *testing.T) {
@@ -612,7 +443,6 @@ func TestXRuntimeCreateTaskPersistsReplyContextBeforeWorkerSubmission(t *testing
 	project := &models.Project{Name: "X runtime project"}
 	require.NoError(t, projectRepo.Create(ctx, project))
 	settingsRepo := db.Settings
-	require.NoError(t, settingsRepo.Set(ctx, XSettingSendResponses, "true"))
 	llmConfigRepo := db.LLMConfigs
 	agent := &models.LLMConfig{
 		Name:           "X auto-start test model",
@@ -631,7 +461,6 @@ func TestXRuntimeCreateTaskPersistsReplyContextBeforeWorkerSubmission(t *testing
 	taskSvc := NewTaskService(taskRepo, db.Attachments, worker)
 	xTaskContextRepo := db.XTaskContexts
 	xSvc := NewXService(
-		XCredentials{ConsumerKey: "a", ConsumerSecret: "b", AccessToken: "c", AccessTokenSecret: "d"},
 		settingsRepo,
 		projectRepo,
 		llmConfigRepo,
@@ -642,7 +471,6 @@ func TestXRuntimeCreateTaskPersistsReplyContextBeforeWorkerSubmission(t *testing
 	)
 	xSvc.SetRepositories(db.XAuth, xTaskContextRepo, db.ThreadInputs)
 	xSvc.me = XUser{ID: "bot", Username: "openvibely"}
-	xSvc.SetAPI(&fakeXAPI{me: xSvc.me})
 
 	runtime := xSvc.RuntimeTools("parent-task", project.ID, "bot", "author", "conversation", "source-tweet", "alice")
 	type actionResult struct {
@@ -695,7 +523,6 @@ type xRuntimeWorkerFixture struct {
 	xTaskContextRepo persistence.XTaskContextStore
 	worker           *WorkerService
 	xSvc             *XService
-	api              *fakeXAPI
 	mockLLM          *testutil.MockLLMCaller
 }
 
@@ -708,7 +535,6 @@ func newXRuntimeWorkerFixture(t *testing.T) *xRuntimeWorkerFixture {
 	require.NoError(t, projectRepo.Create(ctx, project))
 
 	settingsRepo := db.Settings
-	require.NoError(t, settingsRepo.Set(ctx, XSettingSendResponses, "true"))
 	llmConfigRepo := db.LLMConfigs
 	agent := &models.LLMConfig{
 		Name:           "X auto-start worker model",
@@ -738,7 +564,6 @@ func newXRuntimeWorkerFixture(t *testing.T) *xRuntimeWorkerFixture {
 
 	xTaskContextRepo := db.XTaskContexts
 	xSvc := NewXService(
-		XCredentials{ConsumerKey: "a", ConsumerSecret: "b", AccessToken: "c", AccessTokenSecret: "d"},
 		settingsRepo,
 		projectRepo,
 		llmConfigRepo,
@@ -749,9 +574,6 @@ func newXRuntimeWorkerFixture(t *testing.T) *xRuntimeWorkerFixture {
 	)
 	xSvc.SetRepositories(db.XAuth, xTaskContextRepo, db.ThreadInputs)
 	xSvc.me = XUser{ID: "bot", Username: "openvibely"}
-	api := &fakeXAPI{me: xSvc.me}
-	xSvc.SetAPI(api)
-	llmSvc.SetXService(xSvc)
 
 	worker.Start(ctx)
 	t.Cleanup(worker.Stop)
@@ -763,7 +585,6 @@ func newXRuntimeWorkerFixture(t *testing.T) *xRuntimeWorkerFixture {
 		xTaskContextRepo: xTaskContextRepo,
 		worker:           worker,
 		xSvc:             xSvc,
-		api:              api,
 		mockLLM:          mockLLM,
 	}
 }
@@ -775,7 +596,7 @@ type xRuntimeTaskAdmissionObservation struct {
 	err    error
 }
 
-func TestXRuntimeCreateTaskCompletesWithExactlyOneReply(t *testing.T) {
+func TestXRuntimeCreateTaskCompletesWithSavedContext(t *testing.T) {
 	fixture := newXRuntimeWorkerFixture(t)
 	admissionCh := make(chan xRuntimeTaskAdmissionObservation, 1)
 	fixture.worker.beforeOrdinaryTaskClaim = func(task models.Task) {
@@ -845,10 +666,6 @@ func TestXRuntimeCreateTaskCompletesWithExactlyOneReply(t *testing.T) {
 		XUserID:        meta.XUserID,
 		Username:       meta.Username,
 	})
-	require.Eventually(t, func() bool {
-		return len(fixture.api.Posts()) == 1
-	}, time.Second, 10*time.Millisecond)
-	require.Equal(t, []string{"source-tweet|child completed"}, fixture.api.Posts())
 	require.Equal(t, 1, fixture.mockLLM.CallCount())
 }
 
@@ -935,7 +752,6 @@ func TestXAuthorizedMentionRuntimeCreateTaskClaimsWithContextAndKeepsManagedOrig
 	}, 2*time.Second, 10*time.Millisecond)
 	require.NotNil(t, child)
 	require.Equal(t, models.TaskOriginX, child.CreatedVia)
-	require.Empty(t, fixture.api.Posts(), "managed replies must not use legacy credentials")
 	require.Equal(t, 1, fixture.mockLLM.CallCount())
 }
 
@@ -969,7 +785,6 @@ func TestXRuntimeCreateTaskMetadataFailureDoesNotAdmitTask(t *testing.T) {
 			require.Empty(t, tasks)
 			require.Equal(t, 0, fixture.worker.QueueSize())
 			require.Equal(t, 0, fixture.worker.TotalRunning())
-			require.Empty(t, fixture.api.Posts())
 			require.Equal(t, 0, fixture.mockLLM.CallCount())
 			select {
 			case submitted := <-fixture.worker.Submitted():
@@ -1001,7 +816,6 @@ func TestXRuntimeCreateTaskExplicitBacklogDoesNotAutoStart(t *testing.T) {
 	require.Equal(t, "source-tweet", meta.ReplyToTweetID)
 	require.Equal(t, 0, fixture.worker.QueueSize())
 	require.Equal(t, 0, fixture.worker.TotalRunning())
-	require.Empty(t, fixture.api.Posts())
 	require.Equal(t, 0, fixture.mockLLM.CallCount())
 	select {
 	case submitted := <-fixture.worker.Submitted():
@@ -1080,7 +894,6 @@ func TestXRuntimeCreateTaskRejectsInvalidReplyContextBeforeAdmission(t *testing.
 			require.Empty(t, tasks)
 			require.Equal(t, 0, fixture.worker.QueueSize())
 			require.Equal(t, 0, fixture.worker.TotalRunning())
-			require.Empty(t, fixture.api.Posts())
 			require.Equal(t, 0, fixture.mockLLM.CallCount())
 		})
 	}

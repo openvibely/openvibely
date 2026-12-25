@@ -89,7 +89,6 @@ func channelSettingsCards(view ChannelsSettingsView) []channelSettingsCard {
 		name    string
 		present bool
 	}{
-		{kind: "x", name: "X (formerly Twitter)", present: view.HasXChannel && (len(view.XAccounts) == 0 || view.XStatus.Configured || view.XHasConsumerKey || view.XHasConsumerSecret || view.XHasAccessToken || view.XHasAccessTokenSecret)},
 		{kind: "github", name: "GitHub", present: view.HasGitHubChannel},
 		{kind: "slack", name: "Slack", present: view.HasSlackChannel},
 		{kind: "telegram", name: "Telegram Bot", present: view.HasTelegramChannel},
@@ -97,7 +96,7 @@ func channelSettingsCards(view ChannelsSettingsView) []channelSettingsCard {
 		{kind: "email", name: "Email", present: view.HasEmailChannel},
 	} {
 		if fixed.present {
-			cards = append(cards, channelSettingsCard{Kind: fixed.kind, Name: fixed.name, X: XAccountCard{Selection: "channel:x", Status: view.XStatus}})
+			cards = append(cards, channelSettingsCard{Kind: fixed.kind, Name: fixed.name})
 		}
 	}
 	for _, webhook := range view.Webhooks {
@@ -353,17 +352,12 @@ templ settingsContent(view ChannelsSettingsView) {
 							@OutboundTargetsCard(view.CurrentProjectID, outboundTargetProjectSummary(view.ChannelTargets), view.SendMessageExplicitTargets)
 						}
 						if card.Kind == "x" {
-					<div class="card bg-base-100 shadow-sm border border-base-300 cursor-pointer hover:border-primary/40" data-channel-type="x" data-card-sort-name={ card.Name } data-card-select-id={ card.X.Selection } data-card-select-eligible="true" data-search-card data-search-text={ "X formerly Twitter mentions posts " + card.X.Status.Username } if card.X.Selection == "channel:x" { onclick="if (event.target !== this && event.target.closest('button, a, input, select, textarea, summary, details, label')) return; openXConfigModal()" } hidden?={ !channelCardMatchesFilters(view, "x", card.X.Status.Configured, card.X.Status.Connected, "X formerly Twitter mentions posts " + card.X.Status.Username) }>
+					<div class="card bg-base-100 shadow-sm border border-base-300 cursor-pointer hover:border-primary/40" data-channel-type="x" data-card-sort-name={ card.Name } data-card-select-id={ card.X.Selection } data-card-select-eligible="true" data-search-card data-search-text={ "X formerly Twitter mentions posts " + card.X.Status.Username } onclick="if (event.target !== this && event.target.closest('button, a, input, select, textarea, summary, details, label')) return; openXConfigModal()" hidden?={ !channelCardMatchesFilters(view, "x", card.X.Status.Configured, card.X.Status.Connected, "X formerly Twitter mentions posts " + card.X.Status.Username) }>
 						<div class="card-body p-5">
 							<div class="flex items-start justify-between gap-3">
 								<div><h3 class="card-title">X (formerly Twitter)</h3><p class="text-sm opacity-60">Receive authorized mentions and post replies using X API v2.</p></div>
 								@components.CardActionDropdown(components.CardActionDropdownConfig{Label: "More actions for X (formerly Twitter)", WrapperClass: "dropdown dropdown-end", MenuClass: "z-10 w-32", StopPropagation: true}) {
-										if card.X.Selection != "channel:x" {
 										<li><button type="button" class="text-error" data-channel-delete-name={ card.Name } data-channel-delete-method="POST" data-channel-delete-url={ "/channels/x/remove?project_id=" + url.QueryEscape(view.CurrentProjectID) + "&selection=" + url.QueryEscape(card.X.Selection) } onclick="openDeleteChannelConfirmFromButton(this)">Delete</button></li>
-									} else {
-										<li><button type="button" onclick="openXConfigModal()">Edit</button></li>
-										<li><button type="button" class="text-error" onclick="openDeleteChannelConfirm('X (formerly Twitter)', '/channels/x/remove', 'POST')">Delete</button></li>
-									}
 									}
 							</div>
 							<div class="mt-3 flex gap-2">
@@ -826,17 +820,7 @@ templ settingsContent(view ChannelsSettingsView) {
 				<div class="modal-box max-w-2xl">
 					<button data-tooltip-disabled type="button" class="btn btn-circle btn-ghost btn-xs ov-modal-close" onclick="closeXConfigModal()" aria-label="Close X configuration"><svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg></button>
 					<h3 class="font-bold text-lg mb-2">Configure X (formerly Twitter)</h3>
-					<div class="alert alert-info text-sm mb-4"><span>Requires an X developer app with OAuth 1.0a user authentication and read/write permissions. Legacy credentials support outbound delivery. Inbound mentions use OAuth 2.0 with X Activity streaming or polling. OpenVibely cannot create or upgrade provider credentials.</span></div>
-					<form method="post" action={ "/channels/x/configure?project_id=" + view.CurrentProjectID } hx-post={ "/channels/x/configure?project_id=" + view.CurrentProjectID } hx-swap="none" class="space-y-3">
-						<input type="hidden" name="project_id" value={ view.CurrentProjectID }/>
-						<div class="grid md:grid-cols-2 gap-3">
-							<label class="form-control"><span class="label-text">Consumer key</span><input class="input input-bordered" type="password" name="x_consumer_key" autocomplete="off" placeholder="Leave blank to preserve existing"/></label>
-							<label class="form-control"><span class="label-text">Consumer secret</span><input class="input input-bordered" type="password" name="x_consumer_secret" autocomplete="off" placeholder="Leave blank to preserve existing"/></label>
-							<label class="form-control"><span class="label-text">Access token</span><input class="input input-bordered" type="password" name="x_access_token" autocomplete="off" placeholder="Leave blank to preserve existing"/></label>
-							<label class="form-control"><span class="label-text">Access token secret</span><input class="input input-bordered" type="password" name="x_access_token_secret" autocomplete="off" placeholder="Leave blank to preserve existing"/></label>
-						</div>
-					<div class="flex items-center justify-between"><div><button type="button" class="btn btn-outline btn-sm" hx-post="/channels/x/test" hx-target="#x-test-feedback" hx-swap="innerHTML">Test connection</button><span id="x-test-feedback" class="ml-2"></span></div><div class="flex gap-2"><button type="button" class="btn btn-ghost" onclick="closeXConfigModal()">Cancel</button><button type="submit" class="btn btn-primary">Save X</button></div></div>
-					</form>
+					<div class="alert alert-info text-sm mb-4"><span>X requires OAuth 2.0 with PKCE. Ask an administrator to connect the account using the X OAuth setup API.</span></div>
 					<div class="divider">Authorized mention authors for this project</div>
 <p class="text-sm opacity-70">An administrator must verify the numeric X account ID before binding it to an application user. Authenticated runs use that user’s project permissions. Existing unbound entries must be replaced.</p>
 					<form method="post" action="/channels/x/authorized-users" hx-post="/channels/x/authorized-users" hx-swap="none" class="flex gap-2">

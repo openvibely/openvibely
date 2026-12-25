@@ -57,8 +57,6 @@ var actChannelConfigure = defineAction("channel.configure", func(h *Handler, ctx
 		}
 	case "telegram":
 		err = h.configureTelegramOnOwner(ctx, a.Values)
-	case "x":
-		err = h.configureXOnOwner(ctx, ownerFormValues(a.Values))
 	case "github":
 		err = h.configureGitHubOnOwner(ctx, a.Values)
 	case "slack":

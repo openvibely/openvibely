@@ -169,13 +169,6 @@ func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, re
 			return fail
 		}
 	}
-	req.expectedAccount = o.Account
-	if t.Platform == "x" && r.xAccount != "" {
-		if o.Account != "" && o.Account != r.xAccount {
-			return fail
-		}
-		req.expectedAccount = r.xAccount
-	}
 	return r.dispatch(context.WithValue(ctx, legacyDispatchKey{}, o), req, t)
 }
 

@@ -45,7 +45,7 @@ func (h *Handler) authorizeSharedDefinitionResource(c echo.Context) error {
 		"/channels/slack/configure", "/channels/slack/connect", "/channels/slack/disconnect", "/channels/slack/remove", "/channels/slack/test",
 		"/channels/discord/configure", "/channels/discord/remove", "/channels/discord/test",
 		"/channels/x/oauth/start", "/channels/x/oauth/callback", "/channels/x/accounts", "/channels/x/action",
-		"/channels/x/configure", "/channels/x/remove", "/channels/x/test",
+		"/channels/x/remove",
 		"/channels/email/configure", "/channels/email/remove", "/channels/email/test":
 		return h.requireCurrentOrgAdmin(c)
 	}

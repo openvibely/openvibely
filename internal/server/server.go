@@ -921,9 +921,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	channelMessageRouter.SetIssueAutomations(automationRepo)
 	alertSvc.SetChannelMessageRouter(channelMessageRouter)
 	channelMessageRouter.SetProjectAuthorization(projectAccessSvc, cfg.AuthMode == auth.AuthModeDisabled)
-	xSettingValues, _ := settingsRepo.GetMany(context.Background(), []string{service.XSettingConsumerKey, service.XSettingConsumerSecret, service.XSettingAccessToken, service.XSettingAccessTokenSecret})
-	xCredentials := service.XCredentials{ConsumerKey: xSettingValues[service.XSettingConsumerKey], ConsumerSecret: xSettingValues[service.XSettingConsumerSecret], AccessToken: xSettingValues[service.XSettingAccessToken], AccessTokenSecret: xSettingValues[service.XSettingAccessTokenSecret]}
-	xSvc := service.NewXService(xCredentials, settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc)
+	xSvc := service.NewXService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc)
 	xSvc.SetCredentialAuthorization(workerSvc)
 	xSvc.SetRepositories(xAuthRepo, xTaskContextRepo, stores.ThreadInputs)
 	llmSvc.SetChannelMessageRouter(channelMessageRouter)
@@ -1315,7 +1313,6 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	h.SetDiscordAuthRepo(discordAuthRepo)
 	h.SetDiscordTaskContextRepo(discordTaskContextRepo)
 	h.SetXRepositories(xAuthRepo, xTaskContextRepo)
-	h.SetXService(xSvc)
 	h.SetReviewCommentRepo(reviewCommentRepo)
 	h.SetWorktreeService(worktreeSvc)
 	h.SetAgentRepo(agentRepo)
@@ -1555,7 +1552,6 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 		workerSvc.Stop()
 		pagePluginMgr.StopAll()
 
-		h.StopXService()
 		remoteHub.Shutdown()
 		e.Close()
 		agenttools.ShutdownProcesses()

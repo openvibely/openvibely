@@ -57,7 +57,7 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	router := service.NewChannelMessageRouter(env.ChannelTargets, env.Settings)
 	router.ConfigureConnections(db, m, db.Authorize)
 	h.SetChannelMessageRouter(router)
-	s := service.NewXService(service.XCredentials{}, env.Settings, env.Projects, env.LLMConfigs, env.Tasks, env.Executions, env.Schedules, nil)
+	s := service.NewXService(env.Settings, env.Projects, env.LLMConfigs, env.Tasks, env.Executions, env.Schedules, nil)
 	s.SetRuntime(nil, nil, nil, nil, nil, nil, nil, router)
 	s.SetRepositories(env.XAuth, nil, nil)
 	api := &xfixture.API{Streams: make(chan *io.PipeWriter, 2)}
@@ -266,13 +266,13 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	require.Eventually(t, func() bool { _, first := polls.Load("11"); _, second := polls.Load("22"); return first && second }, 3*time.Second, 10*time.Millisecond)
 	if failure == "failed poll" {
 		require.Eventually(t, func() bool {
-			status, _ := h.xProjectStatus(ctx, p.ID, service.XConnectionStatus{})
+			status := h.xProjectStatus(ctx, p.ID)
 			return status.Configured && !status.Connected && strings.Count(status.LastError, "Mention poll failed") == 2
 		}, 3*time.Second, 10*time.Millisecond)
 		return
 	}
 	require.Eventually(t, func() bool {
-		status, _ := h.xProjectStatus(ctx, p.ID, service.XConnectionStatus{})
+		status := h.xProjectStatus(ctx, p.ID)
 		return status.Connected && status.Running && (bearer != "" || status.LastError == "")
 	}, 3*time.Second, 10*time.Millisecond)
 	require.NoError(t, json.Unmarshal(call("accounts"+query, "", nil, 200).Body.Bytes(), &accounts))
@@ -385,7 +385,7 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		list, err := h.xAccounts.List(ctx, p.ID)
 		return err == nil && len(list) == 2 && list[0].Streaming && list[1].Streaming && newStreams.Load() == 1
 	}, 5*time.Second, 10*time.Millisecond)
-	status, _ := h.xProjectStatus(ctx, p.ID, service.XConnectionStatus{})
+	status := h.xProjectStatus(ctx, p.ID)
 	require.True(t, status.Connected && status.Running)
 	final := rotate(accounts[1].Connection.ID, next, `"Secret":"replacement-secret"`, 200)
 	require.NotEqual(t, next, final)
@@ -478,7 +478,7 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		cards = renderCards()
 		require.False(t, strings.Contains(cards, selection))
 		require.True(t, strings.Contains(cards, other))
-		remaining, _ := h.xProjectStatus(ctx, p.ID, service.XConnectionStatus{})
+		remaining := h.xProjectStatus(ctx, p.ID)
 		require.Equal(t, accounts[1].Connection.DisplayName, remaining.Username)
 		_, ok := revoked.Load("refresh-" + accounts[0].Connection.Account)
 		require.True(t, ok)

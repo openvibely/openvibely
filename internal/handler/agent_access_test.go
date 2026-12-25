@@ -31,7 +31,7 @@ func TestSharedDefinitionHTTPRequiresCurrentOrgAdmin(t *testing.T) {
 		{"POST", "/channels/github/configure"}, {"GET", "/channels/github/connect"}, {"POST", "/channels/github/disconnect"}, {"POST", "/channels/github/remove"},
 		{"POST", "/channels/slack/configure"}, {"GET", "/channels/slack/connect"}, {"POST", "/channels/slack/disconnect"}, {"POST", "/channels/slack/remove"}, {"POST", "/channels/slack/test"},
 		{"POST", "/channels/discord/configure"}, {"POST", "/channels/discord/remove"}, {"POST", "/channels/discord/test"},
-		{"POST", "/channels/x/configure"}, {"POST", "/channels/x/remove"}, {"POST", "/channels/x/test"},
+		{"POST", "/channels/x/remove"},
 		{"POST", "/channels/email/configure"}, {"POST", "/channels/email/remove"}, {"POST", "/channels/email/test"},
 		{"GET", "/agents"}, {"POST", "/agents"}, {"POST", "/agents/generate"},
 		{"GET", "/agents/id/json"}, {"PUT", "/agents/id"}, {"DELETE", "/agents/id"},

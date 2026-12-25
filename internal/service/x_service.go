@@ -6,13 +6,11 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
 
-	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/events"
@@ -26,17 +24,7 @@ import (
 )
 
 const (
-	XSettingConsumerKey         = "x_consumer_key"
-	XSettingConsumerSecret      = "x_consumer_secret"
-	XSettingAccessToken         = "x_access_token"
-	XSettingAccessTokenSecret   = "x_access_token_secret"
-	XSettingPollIntervalSeconds = "x_poll_interval_seconds"
-	XSettingSendResponses       = "x_send_responses"
-	XSettingSinceID             = "x_mentions_since_id"
-	XSettingPaginationState     = "x_mentions_pagination_state"
-	XSettingAccountID           = "x_account_id"
-	XSettingConfigurationID     = "x_configuration_id"
-	xProcessTimeout             = 5 * time.Minute
+	xProcessTimeout = 5 * time.Minute
 
 	xMaxWeightedPostLength  = 280
 	xTransformedURLLength   = 23
@@ -47,27 +35,17 @@ const (
 
 type XConnectionStatus struct {
 	Streaming, Polling bool
+	SendResponses      bool
 	Configured         bool
 	Connected          bool
 	Running            bool
 	Username           string
 	LastError          string
 }
-type XAPI interface {
-	Me(context.Context) (XUser, error)
-
-	Post(context.Context, string, string) (string, error)
-}
-
-const XSettingRunAsUserID = "x_run_as_user_id"
-
 type XService struct {
-	managed *channel.Event
 	localServiceGate
+	managed                  *channel.Event
 	workerSvc                *WorkerService
-	mu                       sync.RWMutex
-	api                      XAPI
-	credentials              XCredentials
 	settingsRepo             persistence.SettingsStore
 	projectRepo              persistence.ProjectStore
 	llmConfigRepo            persistence.LLMConfigStore
@@ -86,40 +64,14 @@ type XService struct {
 	queuedTurnPromoter       func(string)
 	queuedTaskThreadPromoter func(string)
 	channelMessageRouter     *ChannelMessageRouter
-	ctx                      context.Context
-	cancel                   context.CancelFunc
-
-	running   bool
-	me        XUser
-	connected bool
-	lastError string
-
-	now func() time.Time
+	me                       XUser
+	now                      func() time.Time
 }
 
-func NewXService(credentials XCredentials, settings persistence.SettingsStore, projects persistence.ProjectStore, configs persistence.LLMConfigStore, tasks persistence.TaskStore, execs persistence.ExecutionStore, schedules persistence.ScheduleStore, taskSvc *TaskService) *XService {
-	ctx, cancel := context.WithCancel(context.Background())
-	return &XService{api: NewXAPIClient(credentials), credentials: credentials, settingsRepo: settings, projectRepo: projects, llmConfigRepo: configs, taskRepo: tasks, execRepo: execs, scheduleRepo: schedules, taskSvc: taskSvc, ctx: ctx, cancel: cancel, now: time.Now}
+func NewXService(settings persistence.SettingsStore, projects persistence.ProjectStore, configs persistence.LLMConfigStore, tasks persistence.TaskStore, execs persistence.ExecutionStore, schedules persistence.ScheduleStore, taskSvc *TaskService) *XService {
+	return &XService{settingsRepo: settings, projectRepo: projects, llmConfigRepo: configs, taskRepo: tasks, execRepo: execs, scheduleRepo: schedules, taskSvc: taskSvc, now: time.Now}
 }
 func (s *XService) SetCredentialAuthorization(worker *WorkerService) { s.workerSvc = worker }
-
-func (s *XService) startupPrincipal(ctx context.Context) (context.Context, error) {
-	if s.workerSvc == nil || s.workerSvc.runOrganizations == nil {
-		return ctx, nil
-	}
-	if s.settingsRepo == nil {
-		return ctx, fmt.Errorf("X settings repository not configured")
-	}
-	userID, err := s.settingsRepo.Get(ctx, XSettingRunAsUserID)
-	if err != nil {
-		return ctx, err
-	}
-	if strings.TrimSpace(userID) == "" && s.workerSvc.runAuthOff {
-		userID = models.BootstrapUserID
-	}
-	// Always replace the incoming identity: startup belongs to the saved installer.
-	return channelCredentialPrincipalContext(models.WithPrincipal(ctx, models.Principal{UserID: userID}), s.workerSvc)
-}
 
 func (s *XService) SetRepositories(auth persistence.XAuthStore, contexts persistence.XTaskContextStore, inputs persistence.ThreadInputStore) {
 	s.authRepo = auth
@@ -135,129 +87,6 @@ func (s *XService) SetRuntime(agent persistence.AgentStore, broadcaster *events.
 	s.queuedTurnPromoter = chatPromoter
 	s.queuedTaskThreadPromoter = taskPromoter
 	s.channelMessageRouter = router
-}
-
-// SetAPI replaces the provider transport before the service starts. It is used
-// by settings reconfiguration so verification and the running service share one
-// credential-bound client.
-func (s *XService) SetAPI(api XAPI) { s.api = api }
-
-// TestConnection tests the legacy outbound identity only.
-func (s *XService) TestConnection(ctx context.Context) (XUser, error) {
-	ctx, err := channelCredentialPrincipalContext(ctx, s.workerSvc)
-	if err != nil {
-		return XUser{}, err
-	}
-	return s.prepareConnection(ctx)
-}
-
-func (s *XService) prepareConnection(ctx context.Context) (XUser, error) {
-	if !s.credentials.Ready() {
-		return XUser{}, fmt.Errorf("X OAuth 1.0a credentials are incomplete")
-	}
-	me, err := s.api.Me(ctx)
-	if err != nil {
-		return XUser{}, err
-	}
-	return me, nil
-}
-
-func (s *XService) Start() error {
-	if s.settingsRepo != nil {
-		generation, err := s.settingsRepo.Get(context.Background(), XSettingConfigurationID)
-		if err != nil {
-			return err
-		}
-		if strings.HasPrefix(generation, "managed:") {
-			return nil
-		}
-	}
-	if !s.startAllowed() {
-		return nil
-	}
-	s.mu.Lock()
-	if s.ctx.Err() != nil {
-		s.ctx, s.cancel = context.WithCancel(context.Background())
-	}
-	s.mu.Unlock()
-	ctx, err := s.startupPrincipal(s.ctx)
-	if err != nil {
-		return err
-	}
-	me, err := s.prepareConnection(ctx)
-	if err != nil {
-		s.mu.Lock()
-		s.lastError = err.Error()
-		s.mu.Unlock()
-		return err
-	}
-	if s.settingsRepo != nil {
-		values, err := s.settingsRepo.GetMany(ctx, []string{XSettingAccountID, XSettingConfigurationID})
-		if err != nil {
-			return fmt.Errorf("load X configuration identity: %w", err)
-		}
-		accountID := values[XSettingAccountID]
-		configurationID := strings.TrimSpace(values[XSettingConfigurationID])
-		updates := map[string]string{}
-		if strings.TrimSpace(accountID) == "" {
-			updates[XSettingAccountID] = me.ID
-		} else if accountID != me.ID {
-			return fmt.Errorf("configured X account does not match persisted mention cursor")
-		}
-		if configurationID == "" {
-			configurationID = persistence.NewID()
-			updates[XSettingConfigurationID] = configurationID
-		}
-		if err := s.settingsRepo.SetMany(ctx, updates); err != nil {
-			return fmt.Errorf("save X configuration identity: %w", err)
-		}
-	}
-	return s.StartVerified(me)
-}
-
-// StartVerified enables the legacy sender. Only managed grants can stream.
-func (s *XService) StartVerified(me XUser) error {
-	if !s.startAllowed() {
-		return nil
-	}
-	if _, err := s.startupPrincipal(s.ctx); err != nil {
-		return err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !s.startAllowed() {
-		return nil
-	}
-	if s.running {
-		return nil
-	}
-	if !s.credentials.Ready() {
-		return fmt.Errorf("X OAuth 1.0a credentials are incomplete")
-	}
-	if strings.TrimSpace(me.ID) == "" {
-		return fmt.Errorf("X authenticated user is required")
-	}
-	s.me = me
-	s.connected = true
-	s.lastError = ""
-	s.running = true
-	return nil
-}
-func (s *XService) Stop() {
-	s.mu.Lock()
-	if !s.running {
-		s.mu.Unlock()
-		return
-	}
-	s.cancel()
-	s.running = false
-	s.connected = false
-	s.mu.Unlock()
-}
-func (s *XService) Status() XConnectionStatus {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return XConnectionStatus{Configured: s.credentials.Ready(), Connected: s.connected, Running: s.running, Username: s.me.Username, LastError: s.lastError}
 }
 
 func xTweetIDLess(a, b string) bool {
@@ -439,9 +268,7 @@ func (s *XService) validateRuntimeTaskContext(projectID, accountID, userID, conv
 		return fmt.Errorf("X task reply context is incomplete: missing %s", strings.Join(missing, ", "))
 	}
 
-	s.mu.RLock()
 	currentAccountID := strings.TrimSpace(s.me.ID)
-	s.mu.RUnlock()
 	if currentAccountID != "" && strings.TrimSpace(accountID) != currentAccountID {
 		return fmt.Errorf("X task reply context account does not match the authenticated X account")
 	}
@@ -546,83 +373,6 @@ func (s *XService) runtimeTools(callerTaskID, projectID, accountID, userID, conv
 		out, err := handler(ctx, input)
 		return out, true, err != nil, err
 	}}
-}
-
-func (s *XService) SendOutboundMessage(ctx context.Context, targetID, threadID, text string) SendMessageResult {
-	if s.channelMessageRouter != nil && s.channelMessageRouter.connections != nil {
-		if !s.channelMessageRouter.permitsSingletonSend(ctx, "x") || !xValidPost(text) || s.settingsRepo == nil {
-			return beforeSendError("X legacy post blocked")
-		}
-		generation, err := s.settingsRepo.Get(ctx, XSettingConfigurationID)
-		if err != nil || strings.HasPrefix(generation, "managed:") {
-			return beforeSendError("X legacy sender retired")
-		}
-	}
-	if !s.messageRouter().permitsSingletonSend(ctx, "x") {
-		return beforeSendError("channel authorization required")
-	}
-	if threadID != "" {
-		return beforeSendError("X outbound targets do not support thread IDs")
-	}
-	if targetID != "me" {
-		return beforeSendError("X outbound targets only support the authenticated account target x:me")
-	}
-	if problem := outboundContentError("x", "account", text); problem != "" {
-		return beforeSendError(problem)
-	}
-	id, err := s.api.Post(ctx, text, "")
-	if err != nil {
-		return SendMessageResult{Error: strings.TrimSpace(err.Error())}
-	}
-	return SendMessageResult{OK: true, Platform: "x", Target: "x:" + targetID, MessageID: id}
-}
-func (s *XService) SendReplyForAccount(ctx context.Context, accountID, replyTo, output, errMsg string) bool {
-	s.mu.RLock()
-	matches := strings.TrimSpace(accountID) != "" && accountID == s.me.ID
-	s.mu.RUnlock()
-	if !matches {
-		return false
-	}
-	s.SendReply(ctx, replyTo, output, errMsg)
-	return true
-}
-
-func (s *XService) SendReply(ctx context.Context, replyTo, output, errMsg string) {
-	// The singleton has no verified parent, opt-in or review authority.
-	if s.channelMessageRouter != nil && s.channelMessageRouter.connections != nil {
-		return
-	}
-	if s.settingsRepo == nil {
-		return
-	}
-	enabled, err := s.settingsRepo.Get(ctx, XSettingSendResponses)
-	if err != nil || strings.EqualFold(strings.TrimSpace(enabled), "false") {
-		return
-	}
-	text := strings.TrimSpace(output)
-	if errMsg != "" {
-		text = "Error: " + strings.TrimSpace(errMsg)
-	}
-	text = truncateXPost(text)
-	if text == "" {
-		return
-	}
-	if _, err := s.api.Post(ctx, text, replyTo); err != nil {
-		applog.Infof("[x] failed to send reply: %v", err)
-	}
-}
-func (s *XService) SendChatResponse(ctx context.Context, task models.Task, output, errMsg string) {
-	if !s.messageRouter().LegacyAllowed(ctx, task.ProjectID, "x") {
-		return
-	}
-	if s.taskContextRepo == nil {
-		return
-	}
-	meta, err := s.taskContextRepo.GetByTaskID(ctx, task.ID)
-	if err != nil || meta == nil {
-		return
-	}
-	s.SendReplyForAccount(ctx, meta.AccountID, meta.ReplyToTweetID, output, errMsg)
 }
 
 type xTextRange struct {
@@ -1108,29 +858,6 @@ func xTextEntityRanges(text string) []xTextRange {
 	return ranges
 }
 
-// SendTaskCompletionNotification sends a completed active-task result to the
-// X conversation that created it. Chat tasks use SendChatResponse through the
-// interactive streaming path and must not be notified a second time here.
-func (s *XService) SendTaskCompletionNotification(ctx context.Context, task models.Task, output, errMsg string) {
-	if !s.messageRouter().LegacyAllowed(ctx, task.ProjectID, "x") {
-		return
-	}
-	if task.CreatedVia != models.TaskOriginX && task.ID != "" && s.taskRepo != nil {
-		loaded, err := s.taskRepo.GetByID(ctx, task.ID)
-		if err == nil && loaded != nil {
-			task = *loaded
-		}
-	}
-	if task.CreatedVia != models.TaskOriginX || task.Category == models.CategoryChat {
-		return
-	}
-	s.SendChatResponse(ctx, task, output, errMsg)
-}
-
-func truncateXPost(v string) string {
-	return xPostPrefix(strings.TrimSpace(v), "…")
-}
-
 // Keep the exact reviewed text until dispatch. Prefer word boundaries but
 // split a long word at a complete grapheme when necessary.
 func splitXReply(text string) []string {
@@ -1227,11 +954,4 @@ func xPostPrefix(text, suffix string) string {
 		}
 	}
 	return text[:originalEnd] + suffix
-}
-
-func (s *XService) messageRouter() *ChannelMessageRouter {
-	if s.workerSvc == nil || s.workerSvc.llmSvc == nil {
-		return nil
-	}
-	return s.workerSvc.llmSvc.channelMessageRouter
 }

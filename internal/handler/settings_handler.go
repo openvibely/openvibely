@@ -95,14 +95,6 @@ func channelBulkProviderResets(provider string) (map[string]string, bool) {
 		} {
 			add(key, "")
 		}
-	case "x":
-		for _, key := range []string{
-			service.XSettingConsumerKey, service.XSettingConsumerSecret, service.XSettingAccessToken,
-			service.XSettingAccessTokenSecret, service.XSettingSendResponses,
-			service.XSettingSinceID, service.XSettingAccountID, service.XSettingConfigurationID, service.XSettingRunAsUserID,
-		} {
-			add(key, "")
-		}
 	default:
 		return nil, false
 	}
@@ -207,10 +199,6 @@ func (h *Handler) deleteChannels(ctx context.Context, projectID string, ids []st
 	}
 	webhookIDs = localWebhooks
 
-	if providers["x"] {
-		h.xConfigMu.Lock()
-		defer h.xConfigMu.Unlock()
-	}
 	if err := h.settingsRepo.RemoveChannelsBulk(ctx, projectID, settingResets, webhookIDs, providers["discord"]); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "all selected channels must be removable from the current project").SetInternal(err)
 	}
@@ -231,15 +219,6 @@ func (h *Handler) deleteChannels(ctx context.Context, projectID string, ids []st
 	}
 	if providers["email"] && h.emailService != nil {
 		h.emailService.Stop()
-	}
-	if providers["x"] {
-		old := h.swapXService(nil)
-		if h.channelMessageRouter != nil {
-			h.channelMessageRouter.SetXService(nil)
-		}
-		if old != nil {
-			old.Stop()
-		}
 	}
 
 	if len(remoteWebhooks) > 0 {
@@ -296,10 +275,6 @@ func (h *Handler) handleChannels(c echo.Context) error {
 			service.SlackSettingSendResponses,
 			service.DiscordSettingBotToken,
 			service.DiscordSettingSendResponses,
-			service.XSettingConsumerKey,
-			service.XSettingConsumerSecret,
-			service.XSettingAccessToken,
-			service.XSettingAccessTokenSecret,
 
 			service.EmailSettingProvider, service.EmailSettingAddress,
 			service.EmailSettingPassword,
@@ -387,17 +362,6 @@ func (h *Handler) handleChannels(c echo.Context) error {
 	discordStatus := service.DiscordConnectionStatus{SendResponses: true}
 	discordBotToken := ""
 	discordSendResponses := true
-	xStatus := service.XConnectionStatus{}
-
-	xHasConsumerKey := strings.TrimSpace(setting(service.XSettingConsumerKey)) != ""
-	xHasConsumerSecret := strings.TrimSpace(setting(service.XSettingConsumerSecret)) != ""
-	xHasAccessToken := strings.TrimSpace(setting(service.XSettingAccessToken)) != ""
-	xHasAccessTokenSecret := strings.TrimSpace(setting(service.XSettingAccessTokenSecret)) != ""
-	if xService := h.getXService(); xService != nil {
-		xStatus = xService.Status()
-	} else {
-		xStatus.Configured = xHasConsumerKey && xHasConsumerSecret && xHasAccessToken && xHasAccessTokenSecret
-	}
 	var xCards []pages.XAccountCard
 	if h.xAccounts != nil {
 		accounts, _ := h.xConfiguredAccounts(ctx, resolvedProjectID)
@@ -518,7 +482,7 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		slackHasClientID || slackHasClientSecret || slackHasAppToken || slackHasBotToken || slackHasOAuthBotToken
 	hasEmailChannel := emailStatus.Configured || emailStatus.Running || strings.TrimSpace(emailStatus.Address) != "" || strings.TrimSpace(emailStatus.IMAPHost) != "" || strings.TrimSpace(emailStatus.SMTPHost) != "" || emailHasPassword
 	hasDiscordChannel := discordStatus.Configured || discordStatus.Connected || strings.TrimSpace(discordBotToken) != ""
-	hasXChannel := len(xCards) > 0 || xStatus.Configured || xStatus.Connected || xHasConsumerKey || xHasConsumerSecret || xHasAccessToken || xHasAccessTokenSecret
+	hasXChannel := len(xCards) > 0
 
 	var channelTargets []models.ChannelTarget
 	sendMessageExplicitTargets := false
@@ -572,12 +536,7 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		SlackAuthorizedUsers:   slackAuthorizedUsers,
 		DiscordAuthorizedUsers: discordAuthorizedUsers,
 		XAuthorizedUsers:       xAuthorizedUsers,
-		XStatus:                xStatus,
 		XAccounts:              xCards,
-		XHasConsumerKey:        xHasConsumerKey,
-		XHasConsumerSecret:     xHasConsumerSecret,
-		XHasAccessToken:        xHasAccessToken,
-		XHasAccessTokenSecret:  xHasAccessTokenSecret,
 
 		CurrentProjectID:             resolvedProjectID,
 		WebhookBaseURL:               webhookBase,
