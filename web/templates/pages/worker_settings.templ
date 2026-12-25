@@ -122,6 +122,7 @@ templ workerSettingsContent(maxWorkers int, runningWorkers int, totalRunning int
 				const global = fields[0];
 				const ceiling = value(global);
 				for (const field of fields) {
+					field.disabled = saving;
 					field.dataset.unlimited = String(value(field) === 0);
 					if (field === global) continue;
 					// An unchanged legacy cap above the saved ceiling must not block unrelated edits.
@@ -204,7 +205,6 @@ templ workerSettingsContent(maxWorkers int, runningWorkers int, totalRunning int
 					else pending.push(global);
 				}
 				saving = true;
-				inputs().forEach(f => f.disabled = true);
 				update();
 				try {
 					for (const field of pending) {
@@ -219,7 +219,6 @@ templ workerSettingsContent(maxWorkers int, runningWorkers int, totalRunning int
 					message = 'Some limits could not be saved. Review pending changes and try again.';
 				} finally {
 					saving = false;
-					inputs().forEach(f => f.disabled = false);
 					update();
 					// HTTP acknowledgments and live snapshots can arrive out of order.
 					// Renew once per batch so even a partial save gets a fresh baseline.
