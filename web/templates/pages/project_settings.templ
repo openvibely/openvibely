@@ -203,7 +203,7 @@ templ EditProjectDialog(project *models.Project, agents []models.LLMConfig, loca
 				}
 </section>
 				if project.RepoPath != "" {
- @repositorySyncPanel(project.ID)
+ @repositorySyncPanel(project.ID, project.RepositorySyncFingerprint())
  }
 				@ProjectKnowledgePanel("edit-project", project.ManagedPermissions())
 </div>
