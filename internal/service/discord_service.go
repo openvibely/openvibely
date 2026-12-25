@@ -572,7 +572,7 @@ func (m discordIncomingMessage) replyChannelID() string {
 func (s *DiscordService) recordQueuedAttachmentFailure(ctx context.Context, projectID, agentID string, msg discordIncomingMessage, msgText string) {
 	if s.taskRepo == nil || s.execRepo == nil {
 		if s.chatBroadcaster != nil {
-			s.chatBroadcaster.Publish(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: projectID, Message: msg.Text, Source: msg.Source, Queued: true, HasAttachments: len(msg.Attachments) > 0})
+			s.chatBroadcaster.Publish(events.ChatEvent{ActorUserID: models.ActorUserID(ctx), Type: events.ChatNewMessage, ProjectID: projectID, Message: msg.Text, Source: msg.Source, Queued: true, HasAttachments: len(msg.Attachments) > 0})
 		}
 		return
 	}
@@ -588,7 +588,7 @@ func (s *DiscordService) recordQueuedAttachmentFailure(ctx context.Context, proj
 	if err := s.taskRepo.Create(ctx, task); err != nil {
 		applog.Infof("[discord] create queued attachment failure task failed: %v", err)
 		if s.chatBroadcaster != nil {
-			s.chatBroadcaster.Publish(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: projectID, Message: msg.Text, Source: msg.Source, Queued: true, HasAttachments: len(msg.Attachments) > 0})
+			s.chatBroadcaster.Publish(events.ChatEvent{ActorUserID: models.ActorUserID(ctx), Type: events.ChatNewMessage, ProjectID: projectID, Message: msg.Text, Source: msg.Source, Queued: true, HasAttachments: len(msg.Attachments) > 0})
 		}
 		return
 	}
@@ -608,13 +608,13 @@ func (s *DiscordService) recordQueuedAttachmentFailure(ctx context.Context, proj
 		applog.Infof("[discord] create queued attachment failure execution failed task=%s: %v", task.ID, err)
 		_ = s.taskRepo.Delete(ctx, task.ID)
 		if s.chatBroadcaster != nil {
-			s.chatBroadcaster.Publish(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: projectID, Message: msg.Text, Source: msg.Source, Queued: true, HasAttachments: len(msg.Attachments) > 0})
+			s.chatBroadcaster.Publish(events.ChatEvent{ActorUserID: models.ActorUserID(ctx), Type: events.ChatNewMessage, ProjectID: projectID, Message: msg.Text, Source: msg.Source, Queued: true, HasAttachments: len(msg.Attachments) > 0})
 		}
 		return
 	}
 	channelCompletionFunc("discord", s.execRepo, s.taskRepo, s.executionStreamHub, s.queuedTurnPromoter)(ctx, exec.ID, task.ID, "", msgText, 0, 0)
 	if s.chatBroadcaster != nil {
-		s.chatBroadcaster.Publish(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: projectID, ExecID: exec.ID, AuthorName: channelEventAuthor(s.taskSvc, exec.AuthorName), TaskID: task.ID, Message: msg.Text, Source: msg.Source, AgentName: "", HasAttachments: len(msg.Attachments) > 0})
+		s.chatBroadcaster.Publish(events.ChatEvent{ActorUserID: exec.AuthorUserID, Type: events.ChatNewMessage, ProjectID: projectID, ExecID: exec.ID, AuthorName: channelEventAuthor(s.taskSvc, exec.AuthorName), TaskID: task.ID, Message: msg.Text, Source: msg.Source, AgentName: "", HasAttachments: len(msg.Attachments) > 0})
 	}
 }
 
@@ -1564,7 +1564,7 @@ func (s *DiscordService) senderPrincipalContext(ctx context.Context, externalID 
 		if user == nil || user.Disabled {
 			return ctx, authz.ErrDenied
 		}
-		return models.WithPrincipal(ctx, user.Principal), nil
+		return models.WithUserAction(models.WithPrincipal(ctx, user.Principal)), nil
 	}
 	if s.discordAuthRepo == nil || strings.TrimSpace(externalID) == "" {
 		return ctx, authz.ErrDenied
@@ -1601,7 +1601,7 @@ func (s *DiscordService) authorizeSenderAction(ctx context.Context, projectID, e
 		if user == nil || user.Disabled {
 			return ctx, authz.ErrDenied
 		}
-		return models.WithPrincipal(ctx, user.Principal), nil
+		return models.WithUserAction(models.WithPrincipal(ctx, user.Principal)), nil
 	}
 	if s.discordAuthRepo == nil || strings.TrimSpace(externalID) == "" {
 		return ctx, authz.ErrDenied
@@ -1627,7 +1627,7 @@ func (s *DiscordService) discordPrincipal(ctx context.Context, projectID, extern
 	if user == nil || user.Disabled {
 		return ctx, authz.ErrDenied
 	}
-	ctx = models.WithPrincipal(ctx, user.Principal)
+	ctx = models.WithUserAction(models.WithPrincipal(ctx, user.Principal))
 	if err := (&authz.Authorizer{Store: s.workerSvc.runAccess}).Require(ctx, projectID, authz.Edit); err != nil {
 		return ctx, err
 	}

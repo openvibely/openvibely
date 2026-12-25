@@ -23,12 +23,38 @@ func (p Principal) IsOrgAdmin() bool { return p.Role == "owner" || p.Role == "ad
 
 type principalContextKey struct{}
 
-func WithPrincipal(ctx context.Context, p Principal) context.Context {
-	return context.WithValue(ctx, principalContextKey{}, p)
+// A principal can authorize an automated run without being its human actor.
+// Restoring a principal always clears attribution from an earlier request.
+type principalContext struct {
+	principal  Principal
+	userAction bool
 }
+
+func WithPrincipal(ctx context.Context, p Principal) context.Context {
+	return context.WithValue(ctx, principalContextKey{}, principalContext{principal: p})
+}
+
 func PrincipalFromContext(ctx context.Context) (Principal, bool) {
-	p, ok := ctx.Value(principalContextKey{}).(Principal)
-	return p, ok
+	v, ok := ctx.Value(principalContextKey{}).(principalContext)
+	return v.principal, ok
+}
+
+// WithUserAction marks an authenticated request for live event attribution.
+func WithUserAction(ctx context.Context) context.Context {
+	v, ok := ctx.Value(principalContextKey{}).(principalContext)
+	if !ok || v.userAction {
+		return ctx
+	}
+	v.userAction = true
+	return context.WithValue(ctx, principalContextKey{}, v)
+}
+
+func ActorUserID(ctx context.Context) string {
+	v, _ := ctx.Value(principalContextKey{}).(principalContext)
+	if !v.userAction {
+		return ""
+	}
+	return v.principal.UserID
 }
 
 type Organization struct {

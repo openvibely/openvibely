@@ -382,6 +382,7 @@ func (s *TaskGoalService) publishGoalEvent(ctx context.Context, eventType events
 		}
 	}
 	s.broadcaster.Publish(events.TaskEvent{
+		ActorUserID:   models.ActorUserID(ctx),
 		Type:          eventType,
 		ProjectID:     projectID,
 		TaskID:        goal.TaskID,

@@ -79,7 +79,7 @@ var actAlertMutation = defineAction("alert.mutate", func(h *Handler, ctx context
 			return struct{}{}, err
 		}
 		if h.broadcaster != nil {
-			h.broadcaster.Publish(events.TaskEvent{Type: events.AlertCreated, ProjectID: alert.ProjectID, AlertID: alert.ID})
+			h.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.AlertCreated, ProjectID: alert.ProjectID, AlertID: alert.ID})
 		}
 	case "decision":
 		if handled, reviewErr := h.channelMessageRouter.ReviewChannelAction(h.projectRuntimePrincipalContext(ctx), a.ProjectID, a.AlertID, string(a.State)); handled || reviewErr != nil {

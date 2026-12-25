@@ -909,7 +909,7 @@ func runChannelChatQueuedInput(ctx context.Context, opts channelChatIngressQueue
 		return true
 	}
 	if opts.ChatBroadcaster != nil {
-		opts.ChatBroadcaster.Publish(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: opts.ProjectID, ExecID: queued.ID, AuthorName: channelEventAuthor(opts.TaskSvc, queued.AuthorName), Message: opts.Message, Source: opts.Source, Queued: true, HasAttachments: opts.BroadcastHasAttachments || opts.AttachmentSessionID != ""})
+		opts.ChatBroadcaster.Publish(events.ChatEvent{ActorUserID: queued.ActorUserID(), Type: events.ChatNewMessage, ProjectID: opts.ProjectID, ExecID: queued.ID, AuthorName: channelEventAuthor(opts.TaskSvc, queued.AuthorName), Message: opts.Message, Source: opts.Source, Queued: true, HasAttachments: opts.BroadcastHasAttachments || opts.AttachmentSessionID != ""})
 	}
 	if opts.OnQueued != nil {
 		opts.OnQueued(ctx)
@@ -1097,7 +1097,7 @@ func runChannelChatFirstTurn(ctx context.Context, opts channelChatIngressFirstTu
 				opts.CompleteExecution(ctx, exec.ID, opts.Task.ID, "", msgText, 0, time.Since(opts.Start).Milliseconds())
 			}
 			if opts.ChatBroadcaster != nil {
-				opts.ChatBroadcaster.Publish(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: opts.ProjectID, ExecID: exec.ID, AuthorName: channelEventAuthor(opts.TaskSvc, exec.AuthorName), TaskID: opts.Task.ID, Message: opts.Message, Source: opts.Source, AgentName: opts.Agent.Name, HasAttachments: opts.HasAttachments || len(opts.Attachments) > 0})
+				opts.ChatBroadcaster.Publish(events.ChatEvent{ActorUserID: exec.AuthorUserID, Type: events.ChatNewMessage, ProjectID: opts.ProjectID, ExecID: exec.ID, AuthorName: channelEventAuthor(opts.TaskSvc, exec.AuthorName), TaskID: opts.Task.ID, Message: opts.Message, Source: opts.Source, AgentName: opts.Agent.Name, HasAttachments: opts.HasAttachments || len(opts.Attachments) > 0})
 			}
 			if opts.OnAttachmentLinkFailure != nil {
 				opts.OnAttachmentLinkFailure(ctx, msgText)
@@ -1111,7 +1111,7 @@ func runChannelChatFirstTurn(ctx context.Context, opts channelChatIngressFirstTu
 	}
 
 	if opts.ChatBroadcaster != nil {
-		opts.ChatBroadcaster.Publish(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: opts.ProjectID, ExecID: exec.ID, AuthorName: channelEventAuthor(opts.TaskSvc, exec.AuthorName), TaskID: opts.Task.ID, Message: opts.Message, Source: opts.Source, AgentName: opts.Agent.Name, HasAttachments: hasLinkedAttachments})
+		opts.ChatBroadcaster.Publish(events.ChatEvent{ActorUserID: exec.AuthorUserID, Type: events.ChatNewMessage, ProjectID: opts.ProjectID, ExecID: exec.ID, AuthorName: channelEventAuthor(opts.TaskSvc, exec.AuthorName), TaskID: opts.Task.ID, Message: opts.Message, Source: opts.Source, AgentName: opts.Agent.Name, HasAttachments: hasLinkedAttachments})
 	}
 
 	history := []models.Execution{}
