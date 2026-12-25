@@ -15,6 +15,7 @@ type WebhookEndpoint struct {
 	Name               string              `json:"name"`
 	Enabled            bool                `json:"enabled"`
 	PathToken          string              `json:"path_token" remote:"raw,manage"`
+	ReplaceSecret      bool                `json:"-"` // Explicit opt-in so ordinary updates never restore a stale secret.
 	Secret             string              `json:"secret" remote:"raw,manage"`
 	SystemInstructions string              `json:"system_instructions"`
 	TitleTemplate      string              `json:"title_template"`

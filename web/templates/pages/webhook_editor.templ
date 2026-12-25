@@ -18,6 +18,9 @@ templ webhookCredential(label, field string) {
   <label class="label-text" for={ "webhook_"+field+"_display" }>{ label }</label>
   <div class="relative">
    if field == "secret" {
+    <button type="button" id="webhook_rotate_secret" class="btn btn-ghost btn-sm btn-square" title="Rotate secret" aria-label="Rotate secret" hidden>
+     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 15.36-6.36L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.36 6.36L3 16m5 0H3v5"></path></svg>
+    </button>
     @components.SecretInput(components.SecretInputConfig{ID:"webhook_secret_display", Class:"input input-bordered w-full font-mono",AutoComplete:"off",AriaLabel:"Toggle secret visibility", ReadOnly:true})
    } else {
     <input class="input input-bordered w-full font-mono" id="webhook_url_display" readonly/>
@@ -25,6 +28,9 @@ templ webhookCredential(label, field string) {
    <button type="button" class="btn btn-ghost btn-sm btn-square" data-copy-field={ field } aria-label={ "Copy " + label }>
    </button>
   </div>
+  if field == "secret" {
+   <p id="webhook_rotation_status" class="text-xs" role="status"></p>
+  }
  </div>
 }
 
@@ -42,7 +48,7 @@ templ webhookEditor(view ChannelsSettingsView) {
     <svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 18L18 6M6 6l12 12"></path></svg>
    </button>
    <h3 id="webhook_modal_title" class="font-bold text-lg">Add Webhook</h3>
-   <form id="webhook_form" hx-post={ "/channels/webhooks?project_id="+view.CurrentProjectID } hx-swap="none" data-project-id={ view.CurrentProjectID } data-webhook-detail-ready="true">
+   <form id="webhook_form" hx-disabled-elt="find #webhook_rotate_secret" hx-post={ "/channels/webhooks?project_id="+view.CurrentProjectID } hx-swap="none" data-project-id={ view.CurrentProjectID } data-webhook-detail-ready="true">
     <input type="hidden" name="project_id" value={ view.CurrentProjectID }/>
     <div role="tablist" class="tabs tabs-bordered tabs-sm overflow-x-auto flex-nowrap">
      for _, tab := range []struct{key,title string}{{"config","Webhook"},{"task","Task"},{"git","Git"}} {
@@ -141,6 +147,8 @@ templ webhookEditor(view ChannelsSettingsView) {
  #webhook_form #webhook_prompt_template {height:78px}
  #webhook_form #webhook_goal {height:60px}
  #webhook_form .font-mono {padding-right:42px;font-size:12px;text-overflow:ellipsis}
+ #webhook_form #webhook_secret_row:has(#webhook_rotate_secret:not([hidden])) #webhook_secret_display {padding-right:110px}
+ #webhook_form #webhook_rotate_secret {position:absolute;right:72px;top:4px;width:32px;height:32px;z-index:1}
  #webhook_form #webhook_secret_display {padding-right:76px}
  #webhook_form .password-toggle-btn {right:36px}
  #webhook_form [data-copy-field] {position:absolute;right:4px;top:4px;width:32px;height:32px;min-height:0}
@@ -331,6 +339,8 @@ templ webhookEditorScript() {
    if(draft) {
     event.detail.parameters.path_token=draft.path_token;
     event.detail.parameters.secret=draft.secret;
+   } else if(pendingSecret) {
+    event.detail.parameters.replacement_secret=pendingSecret;
    }
    if(!legacyPrompt) return;
    if(field('prompt_template').value===legacyPrompt.combined) event.detail.parameters.prompt_template=legacyPrompt.template;
@@ -423,7 +433,20 @@ templ webhookEditorScript() {
    if(draft) showURL(draft.path_token);
    set('agent_id','default'); set('merge_target_branch','');
   };
+  const rotate=form.querySelector('#webhook_rotate_secret');
+  const rotationStatus=form.querySelector('#webhook_rotation_status');
+  let pendingSecret='';
+  rotate.onclick=()=>{
+   if(!window.confirm('Generate a new secret? Saving this webhook will invalidate the current secret.')) return;
+   pendingSecret=randomHex(32);
+   resetSecretInputVisibility('webhook_secret_display');
+   form.querySelector('#webhook_secret_display').value=pendingSecret;
+   rotationStatus.textContent='New secret pending. The current secret stays active until you save.';
+  };
   async function open(id) {
+   rotate.hidden=true;
+   pendingSecret='';
+   rotationStatus.textContent='';
    closeAllDropdownMenus();
    const card=id && document.querySelector('[data-webhook-id="'+CSS.escape(id)+'"]');
    const pid=card?.dataset.webhookProject || (chooseProject?'':form.dataset.projectId);
@@ -444,6 +467,7 @@ templ webhookEditorScript() {
     const detail=await response.json();
     if(signal.aborted || detail.id!==id) return;
     hydrate(detail);
+    rotate.hidden=false;
     loadCatalog(pid,signal);
     setWebhookEditorState(true,'Save Webhook');
    } catch(e) {
@@ -454,7 +478,7 @@ templ webhookEditorScript() {
   modal.addEventListener('close',()=>{
    if(modal.open) return;
    requests?.abort(); ui.close(); resetSecretInputVisibility('webhook_secret_display');
-   draft=null;
+   draft=null; pendingSecret='';
    showURL('');
    form.querySelector('#webhook_secret_display').value='';
   });
