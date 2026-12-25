@@ -978,11 +978,19 @@ func TestScheduleActionModifySpringForward(t *testing.T) {
 	}
 }
 
+func TestNextScheduleActionWeekdayRespectsStartDate(t *testing.T) {
+	now := time.Date(2026, 12, 24, 15, 0, 0, 0, time.UTC)
+	start := time.Date(2027, 1, 8, 9, 0, 0, 0, time.UTC)
+	require.Equal(t, start, nextScheduleActionWeekday(now, start, time.Friday, 9, 0, nil))
+	require.Equal(t, start.AddDate(0, 0, 3), nextScheduleActionWeekday(now, start, time.Monday, 9, 0, nil))
+	require.Equal(t, start.AddDate(0, 0, 7), nextScheduleActionWeekday(start.AddDate(0, 0, 2), start, time.Friday, 9, 0, nil))
+}
+
 func TestNextScheduleActionWeekdayPendingMove(t *testing.T) {
 	nine := time.Date(2040, 1, 6, 9, 0, 0, 0, time.UTC)
 	moves := map[int64]int64{nine.Unix(): nine.Add(2 * time.Hour).Unix()}
-	require.Equal(t, nine, nextScheduleActionWeekday(nine.Add(time.Hour), nine.Weekday(), 9, 0, moves))
-	require.Equal(t, nine.AddDate(0, 0, 7), nextScheduleActionWeekday(nine.Add(3*time.Hour), nine.Weekday(), 9, 0, moves))
+	require.Equal(t, nine, nextScheduleActionWeekday(nine.Add(time.Hour), nine, nine.Weekday(), 9, 0, moves))
+	require.Equal(t, nine.AddDate(0, 0, 7), nextScheduleActionWeekday(nine.Add(3*time.Hour), nine, nine.Weekday(), 9, 0, moves))
 }
 
 func TestNextScheduleActionWeekdaySpringForward(t *testing.T) {
@@ -990,9 +998,9 @@ func TestNextScheduleActionWeekdaySpringForward(t *testing.T) {
 	require.NoError(t, err)
 	sunday := time.Date(2036, 3, 9, 3, 0, 0, 0, loc)
 	for _, now := range []time.Time{sunday.AddDate(0, 0, -1), sunday} {
-		require.Equal(t, sunday.Add(30*time.Minute), nextScheduleActionWeekday(now, time.Sunday, 2, 30, nil))
+		require.Equal(t, sunday.Add(30*time.Minute), nextScheduleActionWeekday(now, sunday.AddDate(0, 0, -7), time.Sunday, 2, 30, nil))
 	}
-	require.Equal(t, time.Date(2036, 3, 16, 2, 30, 0, 0, loc), nextScheduleActionWeekday(sunday.Add(time.Hour), time.Sunday, 2, 30, nil))
+	require.Equal(t, time.Date(2036, 3, 16, 2, 30, 0, 0, loc), nextScheduleActionWeekday(sunday.Add(time.Hour), sunday, time.Sunday, 2, 30, nil))
 }
 
 func TestScheduleActionFirstRunInDSTGap(t *testing.T) {
@@ -1035,14 +1043,16 @@ func TestScheduleActionModifyNamedWeekdayPreservesMatchingMoves(t *testing.T) {
 	require.NoError(t, env.Tasks.Create(ctx, task))
 	svc := NewScheduleActionService(env.Tasks, env.Schedules)
 	now := time.Now().UTC()
-	nine := time.Date(now.Year(), now.Month(), now.Day()+1, 9, 0, 0, 0, time.UTC)
+	nine := time.Date(now.Year(), now.Month(), now.Day()+15, 9, 0, 0, 0, time.UTC)
 	days := []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
 	for _, tc := range []struct {
 		name   string
 		offset int
 		zone   string
 	}{
-		{"next day", 0, "UTC"}, {"different day", 1, "UTC"}, {"different timezone", 1, "America/Los_Angeles"},
+		{"same weekday", 0, "UTC"},
+		{"different weekday", 1, "UTC"},
+		{"different timezone", 1, "America/Los_Angeles"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := &models.Schedule{TaskID: task.ID, Timezone: "UTC", RunAt: nine, RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true}
