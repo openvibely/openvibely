@@ -38,6 +38,24 @@ func (s *ChannelStore) XApp(ctx context.Context, org, id string) ([]byte, int64,
 	return b, cap, err
 }
 
+// Update only the shared cap. Existing reservations still count in the rolling window.
+func (s *ChannelStore) XSetAppCap(ctx context.Context, project string, g persistence.XGrant, cap int64) error {
+	return withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
+		c := g.C
+		org, err := xAdmin(ctx, q, project, c.ID)
+		if err != nil {
+			return err
+		}
+		if cap < 1 || cap > 1e12 {
+			return channel.ErrInvalidPolicy
+		}
+		return channelChange(q.ExecContext(ctx, `UPDATE x_apps SET cap=? WHERE client=? AND owner=? AND sealed=? AND cap=?
+ AND EXISTS(SELECT 1 FROM channel_connections c JOIN x_grants g ON g.connection=c.id
+ WHERE c.id=? AND c.revision=? AND g.client=x_apps.client AND length(g.sealed)>0)
+ AND NOT EXISTS(SELECT 1 FROM x_grants g WHERE g.client=x_apps.client AND length(g.sealed)>0 AND g.estimate>?)`, cap, c.Scope, org, g.App, g.AppCap, c.ID, c.Revision, cap))
+	})
+}
+
 // Compare the shared ciphertext as well as the selected connection revision.
 // Another admin may have rotated this app through a different account.
 func (s *ChannelStore) XRotateApp(ctx context.Context, project string, g persistence.XGrant, sealed []byte) error {
@@ -50,9 +68,9 @@ func (s *ChannelStore) XRotateApp(ctx context.Context, project string, g persist
 		if org != c.OwnerID || len(sealed) == 0 {
 			return channel.ErrUnavailable
 		}
-		if err := channelChange(q.ExecContext(ctx, `UPDATE x_apps SET sealed=? WHERE client=? AND owner=? AND sealed=?
+		if err := channelChange(q.ExecContext(ctx, `UPDATE x_apps SET sealed=? WHERE client=? AND owner=? AND sealed=? AND cap=?
  AND EXISTS(SELECT 1 FROM channel_connections c JOIN x_grants g ON g.connection=c.id
- WHERE c.id=? AND c.revision=? AND c.scope=x_apps.client AND g.client=x_apps.client)`, sealed, c.Scope, org, g.App, c.ID, c.Revision)); err != nil {
+ WHERE c.id=? AND c.revision=? AND c.scope=x_apps.client AND g.client=x_apps.client)`, sealed, c.Scope, org, g.App, g.AppCap, c.ID, c.Revision)); err != nil {
 			return err
 		}
 		_, err = q.ExecContext(ctx, `UPDATE x_grants SET problem='' WHERE client=? AND problem=?`, c.Scope, persistence.XCleanupRejected)

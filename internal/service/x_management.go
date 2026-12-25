@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"time"
 
@@ -47,7 +48,7 @@ func (x *XAccounts) List(ctx context.Context, project string) ([]XStatus, error)
 		if err != nil {
 			return nil, err
 		}
-		v := XStatus{AppRevision: xDigest(string(g.App)), Connection: g.C, Assignment: a, Health: x.router.manager.Status(c.ID, 2*time.Hour), AppCap: g.AppCap, Cap: g.Cap, Estimate: g.Estimate, AppUsed: g.AppUsed, Used: g.Used, LastGap: g.LastGap, Problem: g.Problem}
+		v := XStatus{AppRevision: xAppRevision(g), Connection: g.C, Assignment: a, Health: x.router.manager.Status(c.ID, 2*time.Hour), AppCap: g.AppCap, Cap: g.Cap, Estimate: g.Estimate, AppUsed: g.AppUsed, Used: g.Used, LastGap: g.LastGap, Problem: g.Problem}
 		v.RateLimits, err = x.db.XLimits(ctx, c.Scope, c.Account)
 		if err != nil {
 			return nil, err
@@ -93,7 +94,12 @@ func (x *XAccounts) List(ctx context.Context, project string) ([]XStatus, error)
 	return out, nil
 }
 
+func xAppRevision(g persistence.XGrant) string {
+	return xDigest(strconv.FormatInt(g.AppCap, 10) + ":" + string(g.App))
+}
+
 type XManage struct {
+	AppCap                               int64
 	AppRevision                          string
 	Secret, AppBearer                    *string
 	Attempt, Outcome                     string
@@ -115,6 +121,18 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 		return nil, channel.ErrConflict
 	}
 	switch in.Operation {
+	case "set_app_cap":
+		if in.AppRevision != xAppRevision(g) {
+			return nil, channel.ErrConflict
+		}
+		if in.Secret != nil || in.AppBearer != nil {
+			return nil, channel.ErrInvalidPolicy
+		}
+		if err := x.db.XSetAppCap(ctx, project, g, in.AppCap); err != nil {
+			return nil, err
+		}
+		g.AppCap = in.AppCap
+		return map[string]any{"AppRevision": xAppRevision(g), "AppCap": g.AppCap}, nil
 	case "rotate_app":
 		return x.rotateApp(ctx, project, g, in)
 	case "uncertain":
@@ -247,7 +265,7 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 // Rotation is explicit. Connecting a new account must never silently change
 // the credentials used by other projects and accounts.
 func (x *XAccounts) rotateApp(ctx context.Context, project string, g persistence.XGrant, in XManage) (any, error) {
-	if in.AppRevision != xDigest(string(g.App)) {
+	if in.AppRevision != xAppRevision(g) {
 		return nil, channel.ErrConflict
 	}
 	var app xApp
@@ -293,5 +311,6 @@ func (x *XAccounts) rotateApp(ctx context.Context, project string, g persistence
 			}
 		}
 	}
-	return map[string]string{"AppRevision": xDigest(string(sealed))}, nil
+	g.App = sealed
+	return map[string]string{"AppRevision": xAppRevision(g)}, nil
 }

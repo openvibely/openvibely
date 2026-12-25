@@ -464,6 +464,8 @@ func TestXStreamCapWarning(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, rows, 1)
 			require.Contains(t, rows[0].Message, tc.want)
+			require.Contains(t, rows[0].Message, "$0.000004")
+			require.NotContains(t, rows[0].Message, "polling")
 			require.NoError(t, r.alerts.Delete(ctx, project.ID, ev.AlertID))
 			r2 := NewXAccounts(r.db, r.base, xfixture.Key, xfixture.Redirect, api)
 			r2.SetAlertService(r.alerts)

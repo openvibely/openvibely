@@ -666,7 +666,7 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	// Rotate the shared app via the posting-only account. Only the listener should catch up.
 	bearer := "replacement-bearer"
 	api.SetStreamBearer(bearer)
-	_, err = x.Manage(ctx, p.ID, XManage{Operation: "rotate_app", Connection: first, Revision: 3, AppRevision: xDigest(string(g.App)), AppBearer: &bearer})
+	_, err = x.Manage(ctx, p.ID, XManage{Operation: "rotate_app", Connection: first, Revision: 3, AppRevision: xAppRevision(g), AppBearer: &bearer})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { cursor, _, _ := db.Checkpoint(ctx, second); return cursor == "107" }, 3*time.Second, 10*time.Millisecond)
 	require.Len(t, api.Streams, 1)
@@ -1540,7 +1540,7 @@ func TestXOverlappingAppSetup(t *testing.T) {
 	_, err = wrongBearer()
 	require.ErrorIs(t, err, channel.ErrConflict)
 	replacement := "replacement"
-	_, err = x.rotateApp(ctx, o.Project, a, XManage{AppRevision: xDigest(string(a.App)), AppBearer: &replacement})
+	_, err = x.rotateApp(ctx, o.Project, a, XManage{AppRevision: xAppRevision(a), AppBearer: &replacement})
 	require.NoError(t, err)
 	_, err = stale()
 	require.ErrorIs(t, err, channel.ErrConflict)
