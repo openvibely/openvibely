@@ -59,7 +59,7 @@ func prepareAutomaticPR(ctx context.Context, t *models.Task, base, shortStat str
 		case "", "update changes", "refine changes", "prepare changes for merge", "wip", "follow-up":
 			continue
 		}
-		if strings.EqualFold(subject, t.Title) || isCommitSubjectBoilerplate(subject) || prClosingDirective.MatchString(subject) {
+		if isCommitSubjectBoilerplate(subject) || prClosingDirective.MatchString(subject) {
 			continue
 		}
 		if d.Title == "" {
