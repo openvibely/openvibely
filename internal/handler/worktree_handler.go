@@ -965,6 +965,7 @@ var actPullRequest = defineAction("task.pullrequest", func(h *Handler, ctx conte
 	if h.llmSvc != nil && task.Status != models.StatusRunning && task.WorktreePath != "" {
 		if existing, err := h.taskPullRequestRepo.GetByTaskID(ctx, task.ID); err == nil && (existing == nil || !service.IsOpenPullRequestState(existing.PRState)) {
 			opts.Title, opts.Body = h.llmSvc.GenerateManualPR(ctx, task, opts.Base)
+			opts.BodyForCreationOnly = true
 		}
 	}
 	result, mutationErr := h.newTaskPullRequestService().OpenForTaskValidated(ctx, project, task, opts, func() (*models.Project, *models.Task, error) {
