@@ -238,7 +238,10 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.Equal(t, longPoll, queued[2].Content)
 	cursor, _, err := db.Checkpoint(ctx, first)
 	require.NoError(t, err)
-	require.Equal(t, "104", cursor)
+	require.Equal(t, "105", cursor, "skip the unauthorized mention after the last accepted post")
+	cursor, _, err = db.Checkpoint(ctx, second)
+	require.NoError(t, err)
+	require.Equal(t, "103", cursor)
 	require.False(t, router.Send(ctx, p.ID, SendMessageRequest{Target: "x:me", Message: "ambiguous"}).OK)
 	require.False(t, router.Send(ctx, other.ID, SendMessageRequest{Target: "x:me", ConnectionID: first, Message: "wrong"}).OK)
 	approveWithMessage := func(expected string) {
@@ -590,4 +593,41 @@ func TestXStreamInboxBurstRestart(t *testing.T) {
 	for i, input := range queued {
 		require.Equal(t, fmt.Sprint(101+i), input.XReplyToTweetID)
 	}
+}
+
+func TestXPollRejectedMentionCheckpoint(t *testing.T) {
+	ctx, x, api, g, _ := setupXRefresh(t, time.Hour)
+	db := x.db
+	o, err := db.Inbound(ctx, g.C.ID, "99", g.C.Account)
+	require.NoError(t, err)
+	change := channel.Changes{Provider: "x"}
+	snap, err := db.Permissions(ctx, o.Project, []channel.Changes{change}, false)
+	require.NoError(t, err)
+	change.Version = snap[0].Version
+	for _, field := range []string{"inbound.account", "inbound.sender"} {
+		change.Edits = append(change.Edits, channel.Edit{IDs: []string{""}, Field: field, Op: "mode", Mode: "all"})
+	}
+	_, err = db.Permissions(ctx, o.Project, []channel.Changes{change}, true)
+	require.NoError(t, err)
+	require.NoError(t, db.Acquire(ctx, g.C, "poll"))
+	r := &xRuntime{XAccounts: x, c: g.C}
+	var cursors []string
+	api.Hook = func(req *http.Request) (int, string) {
+		require.Equal(t, "/2/users/11/mentions", req.URL.Path)
+		cursor := req.URL.Query().Get("since_id")
+		cursors = append(cursors, cursor)
+		if cursor == "105" {
+			return 200, `{"data":[]}`
+		}
+		return 200, fmt.Sprintf(`{"data":[{"id":"105","author_id":"88","text":"unauthorized","created_at":%q}]}`, time.Now().UTC().Format(time.RFC3339))
+	}
+	require.ErrorIs(t, r.pollMentions(ctx, "stale"), channel.ErrConflict)
+	require.NoError(t, r.pollMentions(ctx, "poll"))
+	before, err := db.XLoad(ctx, g.C.ID)
+	require.NoError(t, err)
+	require.NoError(t, r.pollMentions(ctx, "poll"))
+	require.Equal(t, []string{"", "", "105"}, cursors)
+	after, err := db.XLoad(ctx, g.C.ID)
+	require.NoError(t, err)
+	require.Equal(t, before.Used+g.Estimate, after.Used, "only the next API read is charged")
 }
