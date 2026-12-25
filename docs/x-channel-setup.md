@@ -76,7 +76,7 @@ Reauthorizing with `Intake` set to `false` or disabling inbound permissions stop
 
 Both paths check the author, Run as binding and current permissions. Self-posts, reposts, deliveries over five minutes old and duplicate posts on that connection do not run commands.
 
-OpenVibely saves streamed mentions in an encrypted SQLite inbox for each receiving account before processing them. On restart it resumes pending mentions in arrival order and rechecks sender access, project permissions and the five-minute age limit. The receipt, checkpoint, chat work and inbox removal commit together. Disconnecting the account or revoking its project assignment discards pending mentions. Events lost before SQLite commits can still leave gaps.
+OpenVibely saves streamed mentions in an encrypted SQLite inbox for each receiving account before processing them. On restart it resumes pending mentions in arrival order and rechecks sender access, project permissions and the five-minute age limit. The receipt, checkpoint, chat work and inbox removal commit together. Reauthorizing the same account with intake enabled preserves pending mentions. Disabling the account or intake, disconnecting the account, or revoking its project assignment discards them. Events lost before SQLite commits can still leave gaps.
 
 Polling reads up to eight pages per pass, oldest posts processed first. High volume, outages, protected posts and implicit replies can leave gaps. No personal session is used.
 
