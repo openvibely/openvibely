@@ -384,7 +384,20 @@ func TestBrowserFunctional_ChangesSplitActionComposer(t *testing.T) {
 		b.waitFor("ghost appearance", `(()=>{const b=document.querySelector('#composer-changes-action [data-changes-primary]'),t=document.querySelector('#composer-changes-action [data-changes-settings-toggle]');return String(b.classList.contains('btn-ghost')&&getComputedStyle(b).fontSize==='12px'&&getComputedStyle(b).opacity==='0.5'&&getComputedStyle(t,'::before').display==='none'&&t.querySelector('polyline')!==null)})()`, "true")
 		b.waitFor("model-selector spacing and split boundary", `(()=>{const a=document.querySelector('#composer-changes-action [data-changes-primary]'),t=document.querySelector('#composer-changes-action [data-changes-settings-toggle]'),r=document.createRange();r.selectNodeContents(a);const text=r.getBoundingClientRect(),arrow=t.querySelector('svg').getBoundingClientRect(),boundary=t.getBoundingClientRect();return String(Math.abs(arrow.left-text.right-10)<.1&&Math.abs(boundary.left-text.right-6)<.1&&Math.abs((arrow.left+arrow.right-boundary.left-boundary.right)/2)<.1)})()`, "true")
 		b.evaluate(`window.taskWorkspace.openThread();'ok'`)
+		setMotion := func(value string) {
+			b.call("Emulation.setEmulatedMedia", map[string]any{"features": []map[string]string{{"name": "prefers-reduced-motion", "value": value}}}, nil)
+		}
+		setMotion("reduce")
+		b.evaluate(`window.gitBounces=[];
+		 document.querySelector('#composer-changes-action .ov-changes-split').addEventListener('click',e=>{
+		  if(e.currentTarget.getAnimations().length)window.gitBounces.push(e.target.closest('.btn').hasAttribute('data-changes-primary')?'primary':'settings');
+		 },true);'ok'`)
 		b.click(`#composer-changes-action [data-changes-settings-toggle]`)
+		b.waitFor("reduced motion opens settings without bounce", `String(document.querySelector('#composer-changes-split-settings').matches(':popover-open') && !window.gitBounces.length)`, "true")
+		b.clickMenuBackdrop(`#composer-changes-action [data-changes-settings-toggle]`)
+		setMotion("no-preference")
+		b.click(`#composer-changes-action [data-changes-settings-toggle]`)
+		b.waitFor("settings bounces the whole split", `window.gitBounces.join()`, "settings")
 		b.waitFor("no preference reminder", `String(document.querySelector('#composer-changes-action [data-changes-save-state]').hidden)`, "true")
 		b.evaluate(`window.popupAligned=edge=>{
 		 const panel=document.querySelector('#composer-changes-split-settings');
@@ -444,6 +457,7 @@ func TestBrowserFunctional_ChangesSplitActionComposer(t *testing.T) {
 		// merge response so a slow action cannot leave us checking a stale snapshot.
 		b.evaluate(`document.addEventListener('htmx:afterRequest',event=>{if(event.detail.requestConfig?.path.split('?')[0].endsWith('/worktree/merge'))window.composerMergeCompleted=event.detail.successful;});'ok'`)
 		b.click(`#composer-changes-action [data-changes-primary]`)
+		b.waitFor("primary bounces the whole split", `window.gitBounces.join()`, "settings,primary")
 		b.waitFor("composer merge completed", `String(window.composerMergeCompleted===true)`, "true")
 		b.evaluate(`fetch('/fixture-state').then(r=>r.json()).then(s=>window.composerActions=s.actions);'ok'`)
 		b.waitFor("composer dispatches selected merge once", `String(window.composerActions?.length===1&&window.composerActions[0].merge_type==='merge'&&window.composerActions[0].changes_target==='main')`, "true")
