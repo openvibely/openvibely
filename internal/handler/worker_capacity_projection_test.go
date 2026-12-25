@@ -144,7 +144,7 @@ func renderFullProjectWorkerStats(ctx context.Context, h *Handler) (string, erro
 	}
 	maxWorkers, _ := h.workerRepo.GetMaxWorkers(ctx)
 	var body bytes.Buffer
-	if err := pages.ProjectStatsTableBody(maxWorkers, h.workerSvc.NumWorkers(), h.workerSvc.TotalRunning(), h.workerSvc.QueueSize(), projectStats).Render(ctx, &body); err != nil {
+	if err := pages.ProjectStatsTableBody(maxWorkers, h.workerSvc.TotalRunning(), h.workerSvc.QueueSize(), projectStats).Render(ctx, &body); err != nil {
 		return "", err
 	}
 	models, ok := h.buildModelWorkerStatsList(ctx)

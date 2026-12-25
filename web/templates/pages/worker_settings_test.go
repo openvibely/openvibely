@@ -22,7 +22,7 @@ func TestWorkerSettingsContentUsesFocusedSettingsLayout(t *testing.T) {
 	modelStats := []ModelWorkerStats{{ID: "model-1", Name: "Reference Model", Model: "gpt-example", Running: 1, MaxWorkers: 3}}
 
 	var buf bytes.Buffer
-	if err := WorkerSettingsContent(0, 0, 0, 0, projectStats, modelStats).Render(context.Background(), &buf); err != nil {
+	if err := WorkerSettingsContent(0, 0, 0, projectStats, modelStats).Render(context.Background(), &buf); err != nil {
 		t.Fatalf("render worker settings content: %v", err)
 	}
 	html := buf.String()
@@ -64,7 +64,7 @@ func TestWorkerSettingsContentSupportsHighLimitsAndReportsStaleProjectCaps(t *te
 	}
 
 	var buf bytes.Buffer
-	if err := WorkerSettingsContent(25, 2, 2, 0, projectStats, nil).Render(context.Background(), &buf); err != nil {
+	if err := WorkerSettingsContent(25, 2, 0, projectStats, nil).Render(context.Background(), &buf); err != nil {
 		t.Fatalf("render worker settings content: %v", err)
 	}
 	html := buf.String()
@@ -94,7 +94,7 @@ func TestWorkerSettingsContentShowsUnlimitedForProjectRunningColumn(t *testing.T
 	}
 
 	var buf bytes.Buffer
-	if err := WorkerSettingsContent(0, 0, 0, 0, projectStats, nil).Render(context.Background(), &buf); err != nil {
+	if err := WorkerSettingsContent(0, 0, 0, projectStats, nil).Render(context.Background(), &buf); err != nil {
 		t.Fatalf("render worker settings content: %v", err)
 	}
 	html := buf.String()
@@ -123,7 +123,7 @@ func TestBrowserFunctional_WorkerSettingsManyRowsScrollInMainContentAfterLiveRef
 	renderContent := func() string {
 		stats := makeWorkerStats(28)
 		var buf bytes.Buffer
-		if err := WorkerSettingsContent(25, 0, 0, 0, stats, nil).Render(context.Background(), &buf); err != nil {
+		if err := WorkerSettingsContent(25, 0, 0, stats, nil).Render(context.Background(), &buf); err != nil {
 			t.Fatalf("render worker settings content: %v", err)
 		}
 		return buf.String()
@@ -300,7 +300,7 @@ window.addEventListener('DOMContentLoaded', function() {
 		case r.URL.Path == "/fixture/snapshot":
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			models := []ModelWorkerStats{{Name: "Reference Model", Running: 1, MaxWorkers: 3}}
-			if err := ProjectStatsTableBody(25, 0, 3, 2, makeWorkerStats(56)).Render(r.Context(), w); err != nil {
+			if err := ProjectStatsTableBody(25, 3, 2, makeWorkerStats(56)).Render(r.Context(), w); err != nil {
 				t.Error(err)
 			}
 			if err := ModelStatsTableBody(models).Render(r.Context(), w); err != nil {
