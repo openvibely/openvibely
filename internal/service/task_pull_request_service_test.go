@@ -1692,49 +1692,77 @@ func TestAutomaticPRInterruptedExistingUpdate(t *testing.T) {
 }
 
 func TestManualPullRequestRetryAfterSuccessfulPush(t *testing.T) {
-	ctx := t.Context()
-	db := teststores.New(t).Stores
-	project := &models.Project{Name: "Manual retry", RepoPath: t.TempDir(), RepoURL: "https://github.com/openvibely/openvibely"}
-	require.NoError(t, db.Projects.Create(ctx, project))
-	task := &models.Task{ProjectID: project.ID, Title: "Retry", Category: models.CategoryActive, Status: models.StatusCompleted, WorktreeBranch: "task/retry"}
-	require.NoError(t, db.Tasks.Create(ctx, task))
-	remote := strings.Repeat("a", 40)
-	published := strings.Repeat("b", 40)
-	require.NoError(t, db.TaskPullRequests.Upsert(ctx, &models.TaskPullRequest{TaskID: task.ID, PRNumber: 22, PRURL: project.RepoURL + "/pull/22", PRState: "closed", PublishedHeadSHA: remote}))
-	creates := 0
-	svc := NewTaskPullRequestService(&fakeTaskPullRequestGitHubProvider{
-		publishBranchFn: func(_ context.Context, _ *GitHubRepoRef, req GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
-			if req.ExpectedHeadSHA != remote {
-				return nil, errRemotePRChanged
+	for _, step := range []string{"fetch", "search", "create"} {
+		t.Run(step, func(t *testing.T) {
+			ctx := t.Context()
+			db := teststores.New(t).Stores
+			project := &models.Project{Name: "Manual retry", RepoPath: t.TempDir(), RepoURL: "https://github.com/openvibely/openvibely"}
+			require.NoError(t, db.Projects.Create(ctx, project))
+			task := &models.Task{ProjectID: project.ID, Title: "Retry", Category: models.CategoryActive, Status: models.StatusCompleted, WorktreeBranch: "task/retry"}
+			require.NoError(t, db.Tasks.Create(ctx, task))
+			original := strings.Repeat("a", 40)
+			remote := original
+			published := strings.Repeat("b", 40)
+			require.NoError(t, db.TaskPullRequests.Upsert(ctx, &models.TaskPullRequest{TaskID: task.ID, PRNumber: 22, PRURL: project.RepoURL + "/pull/22", PRState: "open", PublishedHeadSHA: remote}))
+			creates := 0
+			interrupted := errors.New("interrupted after push")
+			fail := true
+			svc := NewTaskPullRequestService(&fakeTaskPullRequestGitHubProvider{
+				publishBranchFn: func(_ context.Context, _ *GitHubRepoRef, req GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
+					if req.ExpectedHeadSHA != remote {
+						return nil, errRemotePRChanged
+					}
+					remote = published
+					return &GitHubPublishBranchResult{HeadSHA: remote}, nil
+				},
+				getPullRequestFn: func(context.Context, *GitHubRepoRef, int) (*GitHubPullRequest, error) {
+					if fail && step == "fetch" {
+						return nil, interrupted
+					}
+					return &GitHubPullRequest{Number: 22, State: "closed"}, nil
+				},
+				findPRFn: func(context.Context, *GitHubRepoRef, string) (*GitHubPullRequest, error) {
+					if fail && step == "search" {
+						return nil, interrupted
+					}
+					return nil, nil
+				},
+				createPRFn: func(context.Context, *GitHubRepoRef, GitHubCreatePullRequestRequest) (*GitHubPullRequest, error) {
+					creates++
+					if fail && step == "create" {
+						return nil, interrupted
+					}
+					return &GitHubPullRequest{Number: 33, URL: project.RepoURL + "/pull/33", State: "open", HeadRef: task.WorktreeBranch, HeadRepoFullName: "openvibely/openvibely", HeadSHA: published}, nil
+				},
+			}, db.TaskPullRequests)
+			open := func() (*OpenTaskPullRequestResult, error) {
+				return svc.OpenForTask(ctx, project, task, OpenTaskPullRequestOptions{})
 			}
+			_, err := open()
+			require.ErrorIs(t, err, interrupted)
+			fail = false
+			record, err := db.TaskPullRequests.GetByTaskID(ctx, task.ID)
+			require.NoError(t, err)
+			require.Equal(t, 22, record.PRNumber)
+			require.Equal(t, original, record.PublishedHeadSHA)
+			pending, err := db.TaskPullRequests.GetPendingHead(ctx, task.ID, project.RepoURL, task.WorktreeBranch)
+			require.NoError(t, err)
+			require.Equal(t, published, pending)
+			before := creates
+
+			remote = strings.Repeat("c", 40)
+			_, err = open()
+			require.ErrorIs(t, err, errRemotePRChanged)
+			require.Equal(t, before, creates)
+
 			remote = published
-			return &GitHubPublishBranchResult{HeadSHA: remote}, nil
-		},
-		createPRFn: func(context.Context, *GitHubRepoRef, GitHubCreatePullRequestRequest) (*GitHubPullRequest, error) {
-			creates++
-			if creates == 1 {
-				return nil, errors.New("interrupted after push")
-			}
-			return &GitHubPullRequest{Number: 33, URL: project.RepoURL + "/pull/33", State: "open", HeadRef: task.WorktreeBranch, HeadRepoFullName: "openvibely/openvibely", HeadSHA: published}, nil
-		},
-	}, db.TaskPullRequests)
-	open := func() (*OpenTaskPullRequestResult, error) {
-		return svc.OpenForTask(ctx, project, task, OpenTaskPullRequestOptions{})
+			result, err := open()
+			require.NoError(t, err)
+			require.Equal(t, 33, result.Record.PRNumber)
+			pending, err = db.TaskPullRequests.GetPendingHead(ctx, task.ID, project.RepoURL, task.WorktreeBranch)
+			require.NoError(t, err)
+			require.Empty(t, pending)
+			require.Equal(t, published, result.Record.PublishedHeadSHA)
+		})
 	}
-	_, err := open()
-	require.ErrorContains(t, err, "interrupted after push")
-	record, err := db.TaskPullRequests.GetByTaskID(ctx, task.ID)
-	require.NoError(t, err)
-	require.Equal(t, 22, record.PRNumber)
-	require.Equal(t, published, record.PublishedHeadSHA)
-
-	remote = strings.Repeat("c", 40)
-	_, err = open()
-	require.ErrorIs(t, err, errRemotePRChanged)
-	require.Equal(t, 1, creates)
-
-	remote = published
-	result, err := open()
-	require.NoError(t, err)
-	require.Equal(t, 33, result.Record.PRNumber)
 }
