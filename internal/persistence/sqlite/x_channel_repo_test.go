@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
@@ -277,4 +278,44 @@ func TestXSenderManagementRechecksAndRollsBack(t *testing.T) {
 	var count int
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM project_audit_events WHERE action='x.sender_removed'`).Scan(&count))
 	require.Equal(t, 1, count)
+}
+
+func TestXSenderRebindRequiresFreshVerification(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
+	project := createThreadInputProject(t, ctx, db).ID
+	_, err := db.Exec(`INSERT INTO users(id,username) VALUES('bob','bob'); INSERT INTO org_memberships VALUES('default','bob','admin')`)
+	require.NoError(t, err)
+	auth := NewXAuthRepo(db)
+	store := NewChannelStore(db)
+	old := &models.XAuthorizedUser{ProjectID: project, XUserID: "77", ApplicationUserID: models.BootstrapUserID}
+	require.NoError(t, auth.Create(ctx, old))
+	const key = "inbound.sender"
+	previous := channel.Member{ID: old.XUserID, RunAs: old.ApplicationUserID}
+	var origins []channel.Origin
+	for _, id := range []string{"11", "22"} {
+		c := channel.Connection{ID: id, Scope: "app", Account: id, OwnerID: models.DefaultOrgID, Config: `{}`}
+		require.NoError(t, store.XCommit(ctx, project, persistence.XGrant{C: c, App: []byte("app"), Token: []byte("token"), AppCap: 5, Cap: 3, Estimate: 1}, false, false))
+		o, err := store.Resolve(ctx, project, "x", id)
+		require.NoError(t, err)
+		require.NoError(t, store.RecordMember(ctx, o, key, previous, false))
+		require.NoError(t, store.RecordMember(ctx, o, "outbound.user", channel.Member{ID: old.XUserID}, false))
+		origins = append(origins, o)
+	}
+	require.NoError(t, auth.Delete(ctx, project, old.ID))
+	for _, o := range origins {
+		_, err := verifiedMember(ctx, db, project, o.ConnectionID, key, previous)
+		require.Error(t, err)
+		_, err = verifiedMember(ctx, db, project, o.ConnectionID, "outbound.user", channel.Member{ID: old.XUserID})
+		require.NoError(t, err)
+	}
+	replacement := channel.Member{ID: old.XUserID, RunAs: "bob"}
+	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: project, XUserID: replacement.ID, ApplicationUserID: replacement.RunAs}))
+	// A lookup started before removal cannot restore the previous binding.
+	require.Error(t, store.RecordMember(ctx, origins[0], key, previous, false))
+	require.NoError(t, store.RecordMember(ctx, origins[0], key, replacement, false))
+	_, err = verifiedMember(ctx, db, project, origins[0].ConnectionID, key, replacement)
+	require.NoError(t, err)
+	_, err = verifiedMember(ctx, db, project, origins[1].ConnectionID, key, replacement)
+	require.Error(t, err)
 }
