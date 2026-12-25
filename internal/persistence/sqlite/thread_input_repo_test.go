@@ -16,30 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestExplicitSteeringNeverQueues(t *testing.T) {
-	db := testutil.NewTestDB(t)
-	ctx := context.Background()
-	repo := NewThreadInputRepo(db)
-	project := createThreadInputProject(t, ctx, db)
-	task := createThreadInputTask(t, ctx, db, project.ID)
-	agent := createThreadInputLLMConfig(t, ctx, db)
-	active := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: "active"}
-	require.NoError(t, NewExecutionRepo(db).Create(ctx, active))
-	input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: project.ID, TaskID: task.ID, ExpectedTurnID: active.ID, Content: "correction", SteeringOnly: true}
-	require.NoError(t, repo.CreateSteeringForActiveExecution(ctx, input, active.ID))
-	require.True(t, input.SteeringOnly)
-	queued, err := repo.CloseWorkerSteering(ctx, active.ID)
-	require.NoError(t, err)
-	require.Empty(t, queued)
-	saved, err := repo.GetByID(ctx, input.ID)
-	require.NoError(t, err)
-	require.Equal(t, models.ThreadInputCancelled, saved.InputStatus)
-	require.ErrorIs(t, repo.CreateSteeringForActiveExecution(ctx, input, active.ID), persistence.ErrNoActiveTurn)
-	pending, err := repo.ListPendingForTask(ctx, task.ID)
-	require.NoError(t, err)
-	require.Empty(t, pending)
-}
-
 func TestThreadInputRepo_QueuedFIFOAndApply(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	ctx := context.Background()

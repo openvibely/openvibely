@@ -740,10 +740,18 @@ func runChannelSendToTaskAction(ctx context.Context, opts channelThreadActionHan
 		if err != nil {
 			return "", err
 		}
-		if opts.OnTaskInputQueued != nil {
-			opts.OnTaskInputQueued(*input)
+		if input != nil {
+			if opts.OnTaskInputQueued != nil {
+				opts.OnTaskInputQueued(*input)
+			}
+			if input.InputMode == models.ThreadInputModeQueued {
+				if promote, _ := shouldPromoteChannelTaskInput(ctx, opts.ExecRepo, task, input); promote && opts.QueuedTaskThreadPromoter != nil {
+					go opts.QueuedTaskThreadPromoter(task.ID)
+				}
+				return fmt.Sprintf("Queued message to task %q [TASK_ID:%s]. mode=queue message_id=%s", task.Title, task.ID, input.ID), nil
+			}
+			return fmt.Sprintf("Steering accepted [TASK_ID:%s] mode=steer message_id=%s", task.ID, input.ID), nil
 		}
-		return fmt.Sprintf("Steering accepted [TASK_ID:%s] mode=steer message_id=%s", task.ID, input.ID), nil
 	}
 	sendOpts := channelTaskThreadSendOptions{
 		Router:                   opts.ChannelMessageRouter,
