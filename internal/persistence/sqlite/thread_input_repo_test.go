@@ -2688,3 +2688,47 @@ func TestMarkAppliedPersonalChatMatchesOwnerAndOrganization(t *testing.T) {
 	run := createRun(owner, "mine")
 	require.NoError(t, repo.MarkApplied(owner, input.ID, run, run))
 }
+
+func TestQueuedTaskPromotionRequiresMatchingTaskAndEditAccess(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	repo := NewThreadInputRepo(db)
+	task := createThreadInputTask(t, ctx, db, "default")
+	other := createRuntimeScheduledTask(t, ctx, NewTaskRepo(db, nil), "default", "Other")
+	model := createThreadInputLLMConfig(t, ctx, db)
+	input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, AgentConfigID: model.ID, Content: "private follow-up"}
+	require.NoError(t, repo.CreateQueued(ctx, input))
+	_, err := db.Exec(`UPDATE tasks SET status='completed' WHERE id=?;
+ INSERT INTO organizations VALUES('second','Second');
+ INSERT INTO org_memberships VALUES('second','local-owner','owner');
+ INSERT INTO users(id,username) VALUES('member','member');
+ INSERT INTO org_memberships VALUES('default','member','member');
+ INSERT INTO project_members VALUES('default','member','viewer')`, task.ID)
+	require.NoError(t, err)
+	denied := func(c context.Context, taskID string) {
+		t.Helper()
+		run := models.Execution{TaskID: taskID, AgentConfigID: model.ID, PromptSent: "unchanged", IsFollowup: true}
+		before := run
+		require.Error(t, repo.ClaimQueuedForTaskExecution(c, input.ID, &run))
+		require.Equal(t, before, run)
+		pending, err := repo.FindOldestQueuedForTask(ctx, task.ID)
+		require.NoError(t, err)
+		require.NotNil(t, pending)
+		require.Equal(t, input.ID, pending.ID)
+	}
+	denied(ctx, other.ID)
+	denied(t.Context(), task.ID)
+	denied(persistence.WithMaintenanceOrg(t.Context(), "second"), task.ID)
+	denied(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "second"}), task.ID)
+	member := models.WithPrincipal(t.Context(), models.Principal{UserID: "member", OrgID: models.DefaultOrgID})
+	denied(member, task.ID)
+	_, err = db.Exec(`DELETE FROM project_members WHERE user_id='member'`)
+	require.NoError(t, err)
+	denied(member, task.ID)
+	_, err = db.Exec(`INSERT INTO project_members VALUES('default','member','editor')`)
+	require.NoError(t, err)
+	run := &models.Execution{TaskID: task.ID, AgentConfigID: model.ID, IsFollowup: true}
+	require.NoError(t, repo.ClaimQueuedForTaskExecution(member, input.ID, run))
+	require.NotEmpty(t, run.ID)
+	require.Equal(t, input.Content, run.PromptSent)
+}

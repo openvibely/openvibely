@@ -121,19 +121,19 @@ func TestGitHubMappedReviewerSurvivesCleanupAndRejectsRebinding(t *testing.T) {
 	require.NoError(t, auth.BindReviewerIdentity(owner, b))
 	execution := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, IsFollowup: true}
 	inputs := NewThreadInputRepo(db)
-	require.ErrorIs(t, inputs.ClaimQueuedForTaskExecution(ctx, input.ID, execution), persistence.ErrProjectDenied)
+	require.ErrorIs(t, inputs.ClaimQueuedForTaskExecution(owner, input.ID, execution), persistence.ErrProjectDenied)
 	b.ApplicationUserID = "reviewer"
 	require.NoError(t, auth.BindReviewerIdentity(owner, b))
 	_, err = db.Exec(`CREATE TRIGGER reject_identity_snapshot BEFORE INSERT ON github_reviewer_execution_identities BEGIN SELECT RAISE(ABORT,'identity snapshot failed'); END`)
 	require.NoError(t, err)
-	require.ErrorContains(t, inputs.ClaimQueuedForTaskExecution(ctx, input.ID, execution), "identity snapshot failed")
+	require.ErrorContains(t, inputs.ClaimQueuedForTaskExecution(owner, input.ID, execution), "identity snapshot failed")
 	pending, err := inputs.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), input.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.ThreadInputPending, pending.InputStatus)
 	_, err = db.Exec(`DROP TRIGGER reject_identity_snapshot`)
 	require.NoError(t, err)
 	execution.ID = ""
-	require.NoError(t, inputs.ClaimQueuedForTaskExecution(ctx, input.ID, execution))
+	require.NoError(t, inputs.ClaimQueuedForTaskExecution(owner, input.ID, execution))
 	_, err = db.Exec(`DELETE FROM task_pull_requests WHERE id=?`, pr.ID)
 	require.NoError(t, err)
 	_, err = db.Exec(`DELETE FROM thread_inputs WHERE id=?`, input.ID)

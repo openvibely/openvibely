@@ -1327,10 +1327,12 @@ func checkQueueClaimGuard(ctx context.Context, tx sqlExecutor, input models.Thre
 	return nil
 }
 
-func (r *ThreadInputRepo) claimQueuedForTaskExecution(ctx context.Context, inputID string, exec *models.Execution, expectedAgentID *string, checkModel bool, agent *models.LLMConfig, pageChat bool) error {
-	if exec == nil {
+func (r *ThreadInputRepo) claimQueuedForTaskExecution(ctx context.Context, inputID string, destination *models.Execution, expectedAgentID *string, checkModel bool, agent *models.LLMConfig, pageChat bool) error {
+	if destination == nil {
 		return fmt.Errorf("execution is required")
 	}
+	// Keep the saved prompt and author private until the entire claim commits.
+	exec := *destination
 	unlockParent, err := lockSwarmParentFollowup(ctx, r.db, exec.TaskID, exec.IsFollowup)
 	if err != nil {
 		return err
@@ -1345,7 +1347,16 @@ func (r *ThreadInputRepo) claimQueuedForTaskExecution(ctx context.Context, input
 	var claimedEffort string
 	var claimedTier string
 	err = withImmediateTx(ctx, r.db, func(dbexec sqlExecutor) error {
-		promoted, err := scanThreadInput(dbexec.QueryRowContext(ctx, `SELECT `+threadInputSelectColumns+` FROM thread_inputs WHERE id = ?`, inputID))
+		promoted, err := scanThreadInput(dbexec.QueryRowContext(ctx, `SELECT `+threadInputSelectColumns+`
+            FROM thread_inputs i
+            WHERE i.id = ? AND i.scope = 'task_thread' AND i.task_id = ?
+              AND i.input_mode = 'queued' AND i.input_status = 'pending'
+              AND `+scopedChatTaskPredicate(ctx, "i.project_id", "i.chat_owner_user_id", true)+`
+              AND EXISTS (
+                  SELECT 1 FROM tasks t WHERE t.id = i.task_id AND t.project_id = i.project_id
+                    AND (t.project_id != '__all_projects__' OR
+                        (t.chat_owner_user_id = i.chat_owner_user_id AND t.chat_org_id = i.chat_org_id))
+              )`, inputID, exec.TaskID))
 		if err == sql.ErrNoRows {
 			if _, guarded := persistence.ActiveLaneExpectedState(ctx, exec.TaskID); guarded {
 				return fmt.Errorf("%w: %s", persistence.ErrActiveLaneTaskChanged, exec.TaskID)
@@ -1359,25 +1370,7 @@ func (r *ThreadInputRepo) claimQueuedForTaskExecution(ctx context.Context, input
 			return err
 		}
 		exec.PromptSent = promoted.Content
-		if promoted.Scope != models.ThreadInputScopeTask || promoted.TaskID != exec.TaskID || promoted.InputMode != models.ThreadInputModeQueued || promoted.InputStatus != models.ThreadInputPending {
-			if _, guarded := persistence.ActiveLaneExpectedState(ctx, exec.TaskID); guarded {
-				return fmt.Errorf("%w: %s", persistence.ErrActiveLaneTaskChanged, exec.TaskID)
-			}
-			return persistence.ErrInputNotPending
-		}
-		if exec.TaskID == "" {
-			return fmt.Errorf("execution task id is required")
-		}
 		var surfaceOK int
-		if err := dbexec.QueryRowContext(ctx, `
-			SELECT 1
-			FROM tasks
-			WHERE id = ? AND project_id = ?`, exec.TaskID, promoted.ProjectID).Scan(&surfaceOK); err != nil {
-			if err == sql.ErrNoRows {
-				return persistence.ErrInputNotPending
-			}
-			return fmt.Errorf("validating queued input task surface: %w", err)
-		}
 		if checkModel {
 			var currentAgentID sql.NullString
 			if err := dbexec.QueryRowContext(ctx, `SELECT agent_id FROM tasks WHERE id = ?`, exec.TaskID).Scan(&currentAgentID); err != nil {
@@ -1542,6 +1535,7 @@ func (r *ThreadInputRepo) claimQueuedForTaskExecution(ctx context.Context, input
 		agent.ReasoningEffort = claimedEffort
 	}
 	if err == nil {
+		*destination = exec
 		persistence.NotifyTaskAdmitted(ctx, exec.TaskID)
 	}
 	return err
