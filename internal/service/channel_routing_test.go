@@ -736,12 +736,13 @@ func TestChannelFollowupKeepsCallerOrigin(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, caller, got)
 	request.Mode = DeliverySteer
-	// A queued execution has no active turn yet. A failed steer must not add a follow-up.
-	_, err = runChannelSendToTaskAction(ctx, opts, request)
-	require.ErrorContains(t, err, "no active turn")
+	// A queued execution has no active turn yet. The steer should queue exactly once.
+	result, err = runChannelSendToTaskAction(ctx, opts, request)
+	require.NoError(t, err)
+	require.Contains(t, result, "mode=queue")
 	pending, err = env.ThreadInputs.ListPendingForTask(ctx, task.ID)
 	require.NoError(t, err)
-	require.Len(t, pending, 1)
+	require.Len(t, pending, 2)
 	require.NoError(t, env.Executions.MarkRunning(ctx, retry.ID))
 	result, err = runChannelSendToTaskAction(ctx, opts, request)
 	require.NoError(t, err)

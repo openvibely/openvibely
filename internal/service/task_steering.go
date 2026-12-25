@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -37,7 +38,8 @@ func (m *TaskDeliveryMode) UnmarshalJSON(data []byte) error {
 }
 
 // SteerTaskInput pins the request to the current execution. The store checks
-// that the same turn is still accepting steering in the insert transaction.
+// that turn in the insert transaction and may queue the message as it closes.
+// A nil input with no error means the caller should send a normal follow-up.
 func SteerTaskInput(ctx context.Context, execs persistence.ExecutionStore, inputs persistence.ThreadInputStore, task *models.Task, message, source string, build func(*models.Task, string, string) *models.ThreadInput) (*models.ThreadInput, error) {
 	if task == nil || execs == nil || inputs == nil {
 		return nil, fmt.Errorf("task steering is unavailable")
@@ -51,7 +53,7 @@ func SteerTaskInput(ctx context.Context, execs persistence.ExecutionStore, input
 		return nil, err
 	}
 	if active == nil {
-		return nil, fmt.Errorf("no active turn to steer")
+		return nil, nil
 	}
 	var input *models.ThreadInput
 	if build != nil {
@@ -62,8 +64,11 @@ func SteerTaskInput(ctx context.Context, execs persistence.ExecutionStore, input
 	}
 	input.Scope, input.ProjectID, input.TaskID = models.ThreadInputScopeTask, task.ProjectID, task.ID
 	input.AgentConfigID, input.Source, input.Content = active.AgentConfigID, source, message
-	input.SteeringOnly, input.ExpectedTurnID = true, active.ID
+	input.ExpectedTurnID = active.ID
 	if err := inputs.CreateSteeringForActiveExecution(ctx, input, active.ID); err != nil {
+		if errors.Is(err, persistence.ErrNoActiveTurn) || errors.Is(err, persistence.ErrActiveTurnChanged) {
+			return nil, nil
+		}
 		return nil, fmt.Errorf("cannot steer task: %w", err)
 	}
 	return input, nil
