@@ -26,7 +26,16 @@ type XUnconfirmed struct {
 	At                              int64
 }
 
+type XMention struct {
+	Seq, Assignment, Expires int64
+	ID, Project              string
+	Sealed                   []byte
+}
+
 type XStore interface {
+	XStageMention(context.Context, channel.Connection, string, XMention) (bool, error)
+	XNextMention(context.Context, string, string) (XMention, error)
+	XDiscardMention(context.Context, string, string, int64) error
 	XUnconfirmedWrites(context.Context, string, channel.Connection) ([]XUnconfirmed, error)
 	XReconcile(context.Context, string, channel.Connection, string, string) error
 	ChannelStore
