@@ -14,6 +14,7 @@ import (
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/service"
 )
 
 // threadInputRepo uses the same stores as the test handler.
@@ -422,4 +423,84 @@ func TestEditHoldOwnerRoutes(t *testing.T) {
 	}
 	tc.Assert(tc.HTTP().Post(base + "/edit").WithForm(url.Values{"edit_token": {"other"}, "content": {"wrong"}}).Execute()).StatusCode(http.StatusConflict)
 	tc.Assert(tc.HTTP().Post(base + "/edit").WithForm(url.Values{"edit_token": {"owner"}, "content": {"saved"}}).Execute()).StatusCode(http.StatusOK)
+}
+
+func queuedSwarmWorker(t *testing.T) (*TestContext, *models.Task, *models.Task, models.ThreadInput) {
+	t.Helper()
+	tc := NewStoreTestContext(t)
+	h := tc.handler
+	ctx := t.Context()
+	project := tc.CreateProject().Build()
+	svc := service.NewSwarmService(h.taskSvc, h.taskRepo, h.execRepo, nil)
+	h.swarmSvc = svc
+	parent, err := svc.CreateSwarmTask(ctx, service.CreateSwarmTaskRequest{ProjectID: project.ID, Title: "Queue check", Prompt: "Build", Category: models.CategoryActive, MaxWorkers: 1, ReviewerEnabled: true})
+	require.NoError(t, err)
+	planner, err := h.taskRepo.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRolePlanner)
+	require.NoError(t, err)
+	require.NoError(t, svc.ApplyPlannerOutput(ctx, planner.ID, service.PlannerOutput{Workers: []service.PlannerWorker{{Title: "API", Prompt: "Build API", WorkerKind: "backend", Ownership: []string{"api"}, Isolation: "worktree", Required: true}}, ReviewerPrompt: "Review"}))
+	worker, err := h.taskRepo.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleWorker)
+	require.NoError(t, err)
+	input := models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: project.ID, TaskID: worker.ID, InputMode: models.ThreadInputModeQueued, Content: "cancel me"}
+	require.NoError(t, h.threadInputRepo.CreateQueued(ctx, &input))
+	return tc, parent, worker, input
+}
+
+func TestCancelLastQueuedSwarmInputReleasesReviewer(t *testing.T) {
+	tc, parent, worker, input := queuedSwarmWorker(t)
+	h, ctx := tc.handler, t.Context()
+	require.NoError(t, h.taskRepo.UpdateStatus(ctx, worker.ID, models.StatusCompleted))
+	require.NoError(t, h.swarmSvc.OnChildCompleted(ctx, worker.ID))
+	reviewer, err := h.taskRepo.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleReviewer)
+	require.NoError(t, err)
+	require.Equal(t, models.StatusBlocked, reviewer.Status)
+	rec := tc.HTTP().Post("/thread-inputs/" + input.ID + "/cancel").Execute()
+	tc.Assert(rec).StatusCode(http.StatusOK)
+	reviewer, err = h.taskRepo.GetByID(ctx, reviewer.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.StatusPending, reviewer.Status)
+}
+
+func TestCancelLastQueuedSwarmInputOnFailedWorker(t *testing.T) {
+	tc, parent, worker, input := queuedSwarmWorker(t)
+	h, ctx := tc.handler, t.Context()
+	require.NoError(t, h.taskRepo.UpdateStatus(ctx, worker.ID, models.StatusFailed))
+	require.NoError(t, h.swarmSvc.OnChildCompleted(ctx, worker.ID))
+	before, err := h.taskRepo.GetByID(ctx, parent.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.StatusRunning, before.Status)
+	rec := tc.HTTP().Post("/thread-inputs/" + input.ID + "/cancel").Execute()
+	tc.Assert(rec).StatusCode(http.StatusOK)
+	after, err := h.taskRepo.GetByID(ctx, parent.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.StatusFailed, after.Status)
+	reviewer, err := h.taskRepo.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleReviewer)
+	require.NoError(t, err)
+	require.Equal(t, models.StatusBlocked, reviewer.Status)
+}
+
+func TestCancelLastQueuedSwarmInputOnCancelledWorker(t *testing.T) {
+	tc, parent, worker, input := queuedSwarmWorker(t)
+	h, ctx := tc.handler, t.Context()
+	sibling := &models.Task{
+		ProjectID: parent.ProjectID, ParentTaskID: &parent.ID, Title: "UI", Prompt: "Build UI",
+		Category: models.CategoryActive, Status: models.StatusRunning,
+		SwarmRole: models.SwarmRoleWorker, SwarmConfig: worker.SwarmConfig,
+	}
+	require.NoError(t, h.taskRepo.Create(ctx, sibling))
+	require.NoError(t, h.taskRepo.UpdateStatus(ctx, worker.ID, models.StatusCancelled))
+	require.NoError(t, h.swarmSvc.OnChildCompleted(ctx, worker.ID))
+	require.NoError(t, h.taskRepo.UpdateStatus(ctx, sibling.ID, models.StatusCompleted))
+	require.NoError(t, h.swarmSvc.OnChildCompleted(ctx, sibling.ID))
+	before, err := h.taskRepo.GetByID(ctx, parent.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.StatusRunning, before.Status)
+
+	rec := tc.HTTP().Post("/thread-inputs/" + input.ID + "/cancel").Execute()
+	tc.Assert(rec).StatusCode(http.StatusOK)
+	after, err := h.taskRepo.GetByID(ctx, parent.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.StatusBlocked, after.Status)
+	reviewer, err := h.taskRepo.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRoleReviewer)
+	require.NoError(t, err)
+	require.Equal(t, models.StatusBlocked, reviewer.Status)
 }

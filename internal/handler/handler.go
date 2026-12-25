@@ -404,6 +404,9 @@ func New(
 		llmSvc.SetMentionRenderer(h.mentionRenderer)
 	}
 
+	if swarmSvc != nil && threadInputRepo != nil {
+		swarmSvc.SetQueuedTaskThreadPromoter(h.PromoteQueuedTaskThreadInput)
+	}
 	return h
 }
 
