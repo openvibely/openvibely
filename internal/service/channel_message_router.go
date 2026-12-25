@@ -642,9 +642,14 @@ func (r *ChannelMessageRouter) auditAndReturn(ctx context.Context, projectID, pl
 	if r.targets == nil {
 		return result
 	}
-	id := persistence.NewID()
-	if r.newID != nil {
-		id = r.newID()
+	// Scheduled sends use the same ID for the audit row and every delivery attempt.
+	id := result.DeliveryID
+	if id == "" {
+		if r.newID != nil {
+			id = r.newID()
+		} else {
+			id = persistence.NewID()
+		}
 	}
 	_ = r.targets.RecordSend(ctx, models.ChannelMessageSend{
 		ConnectionID:       result.ConnectionID,

@@ -230,21 +230,46 @@ func (r *ChannelTargetRepo) RecordSend(ctx context.Context, send models.ChannelM
 	if strings.TrimSpace(send.ID) == "" {
 		return fmt.Errorf("channel message send id is required")
 	}
-	_, err := execBoundSQLite(ctx, r.db, `
+	err := withImmediateTx(ctx, r.db, func(q sqlExecutor) error {
+		_, err := q.ExecContext(ctx, `
 		INSERT INTO channel_message_sends (id, connection_id, project_id, platform, target_kind, target_id, thread_id, requested_by_surface, requested_by_user, message_preview, success, error)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		send.ID, send.ConnectionID, send.ProjectID, normalizeChannelTargetField(send.Platform), strings.TrimSpace(send.TargetKind), strings.TrimSpace(send.TargetID), strings.TrimSpace(send.ThreadID), strings.TrimSpace(send.RequestedBySurface), strings.TrimSpace(send.RequestedByUser), strings.TrimSpace(send.MessagePreview), send.Success, strings.TrimSpace(send.Error))
+			send.ID, send.ConnectionID, send.ProjectID, normalizeChannelTargetField(send.Platform), strings.TrimSpace(send.TargetKind), strings.TrimSpace(send.TargetID), strings.TrimSpace(send.ThreadID), strings.TrimSpace(send.RequestedBySurface), strings.TrimSpace(send.RequestedByUser), strings.TrimSpace(send.MessagePreview), send.Success, strings.TrimSpace(send.Error))
+		if err != nil {
+			return err
+		}
+		// The worker may already have finished by the time the audit is recorded.
+		return syncDeliveryAudit(ctx, q, send.ID)
+	})
 	if err != nil {
 		return fmt.Errorf("record channel message send: %w", err)
 	}
 	return nil
 }
 
+// Keep the existing success and error fields consistent with the queue in the
+// same transaction. Direct sends have no matching delivery and retain their result.
+func syncDeliveryAudit(ctx context.Context, q sqlExecutor, id string) error {
+	_, err := q.ExecContext(ctx, `UPDATE channel_message_sends AS s SET
+		success = (d.state='sent'),
+		error = CASE d.state
+			WHEN 'queued' THEN 'Queued for delivery'
+			WHEN 'retry' THEN 'Queued for automatic retry'
+			WHEN 'sending' THEN 'Delivery in progress'
+			WHEN 'blocked' THEN 'Delivery blocked. No further retries.'
+			WHEN 'unknown' THEN 'Delivery unknown. Check before resending.'
+			ELSE '' END
+		FROM channel_deliveries AS d
+		WHERE s.id=? AND d.id=s.id AND d.project_id=s.project_id AND d.connection_id=s.connection_id`, id)
+	return err
+}
+
 func (r *ChannelTargetRepo) ListSendsByProject(ctx context.Context, projectID string) ([]models.ChannelMessageSend, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT id, connection_id, project_id, platform, target_kind, target_id, thread_id, requested_by_surface, requested_by_user, message_preview, success, error, created_at
-		FROM channel_message_sends
-		WHERE project_id = ?
+		SELECT s.id, s.connection_id, s.project_id, s.platform, s.target_kind, s.target_id, s.thread_id, s.requested_by_surface, s.requested_by_user, s.message_preview, s.success, s.error, s.created_at, coalesce(d.state,'')
+		FROM channel_message_sends s LEFT JOIN channel_deliveries d
+		 ON d.id=s.id AND d.project_id=s.project_id AND d.connection_id=s.connection_id
+		WHERE s.project_id = ?
 		ORDER BY created_at DESC`, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list channel message sends: %w", err)
@@ -253,7 +278,7 @@ func (r *ChannelTargetRepo) ListSendsByProject(ctx context.Context, projectID st
 	var sends []models.ChannelMessageSend
 	for rows.Next() {
 		var s models.ChannelMessageSend
-		if err := rows.Scan(&s.ID, &s.ConnectionID, &s.ProjectID, &s.Platform, &s.TargetKind, &s.TargetID, &s.ThreadID, &s.RequestedBySurface, &s.RequestedByUser, &s.MessagePreview, &s.Success, &s.Error, &s.CreatedAt); err != nil {
+		if err := rows.Scan(&s.ID, &s.ConnectionID, &s.ProjectID, &s.Platform, &s.TargetKind, &s.TargetID, &s.ThreadID, &s.RequestedBySurface, &s.RequestedByUser, &s.MessagePreview, &s.Success, &s.Error, &s.CreatedAt, &s.DeliveryState); err != nil {
 			return nil, fmt.Errorf("scan channel message send: %w", err)
 		}
 		sends = append(sends, s)
