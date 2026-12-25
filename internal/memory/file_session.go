@@ -68,17 +68,61 @@ type FileSession struct {
 	seen map[string]fileVersion
 }
 
-// Do leaves unrelated scoped files unchanged. Existing managed memory files must
-// be read in this session before mutation; stale writes require a fresh read.
-func (s *FileSession) Do(ctx context.Context, path string, write bool, operation func() error) error {
-	root := filepath.Dir(path)
-	for root != filepath.Dir(root) {
-		if filepath.Base(root) == "memories" && filepath.Base(filepath.Dir(root)) == ".openvibely" {
-			break
+func memoryRoot(path string) string {
+	for dir := filepath.Dir(path); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		if filepath.Base(dir) == "memories" && filepath.Base(filepath.Dir(dir)) == ".openvibely" {
+			return dir
 		}
-		root = filepath.Dir(root)
 	}
-	if root == filepath.Dir(root) {
+	return ""
+}
+
+// Read records the bytes actually read, even if an external editor replaces the
+// file before the next mutation. Unmanaged files need no version tracking.
+func (s *FileSession) Read(ctx context.Context, path string, read func() ([]byte, error)) ([]byte, error) {
+	root := memoryRoot(path)
+	if root == "" {
+		return read()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	unlock := LockStore(root)
+	defer unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	data, err := read()
+	if stopped := ctx.Err(); stopped != nil {
+		return nil, stopped
+	}
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	var current fileVersion
+	if err == nil {
+		current.Exists = true
+		hash := sha256.New()
+		for offset := 0; offset < len(data); {
+			end := offset + min(len(data)-offset, 256<<10)
+			hash.Write(data[offset:end])
+			if stopped := ctx.Err(); stopped != nil {
+				return nil, stopped
+			}
+			offset = end
+		}
+		hash.Sum(current.Hash[:0])
+	}
+	if s.seen == nil {
+		s.seen = make(map[string]fileVersion)
+	}
+	s.seen[path] = current
+	return data, err
+}
+
+// Mutate requires a fresh read before changing an existing managed memory file.
+func (s *FileSession) Mutate(ctx context.Context, path string, operation func() error) error {
+	root := memoryRoot(path)
+	if root == "" {
 		return operation()
 	}
 	s.mu.Lock()
@@ -96,13 +140,10 @@ func (s *FileSession) Do(ctx context.Context, path string, write bool, operation
 		s.seen = make(map[string]fileVersion)
 	}
 	previous, read := s.seen[path]
-	if write && ((read && previous != current) || (!read && current.Exists)) {
+	if (read && previous != current) || (!read && current.Exists) {
 		return fmt.Errorf("memory file changed or has not been read in this session: read_file %s, then retry using its current contents", path)
 	}
 	if err := operation(); err != nil {
-		if !write && !current.Exists {
-			s.seen[path] = current
-		}
 		return err
 	}
 	next, err := version(path)
@@ -110,8 +151,6 @@ func (s *FileSession) Do(ctx context.Context, path string, write bool, operation
 		return err
 	}
 	s.seen[path] = next
-	if write {
-		knowledgecache.Invalidate(root)
-	}
+	knowledgecache.Invalidate(root)
 	return nil
 }

@@ -71,36 +71,36 @@ func TestFileSessionLifecycleAndConflicts(t *testing.T) {
 		}
 	}
 	for _, data := range [][]byte{[]byte("created"), []byte("edited")} {
-		if err := s.Do(ctx, path, true, func() error { return os.WriteFile(path, data, 0600) }); err != nil {
+		if err := s.Mutate(ctx, path, func() error { return os.WriteFile(path, data, 0600) }); err != nil {
 			t.Fatal(err)
 		}
 		check(data, true)
 	}
 	unread := new(FileSession)
-	if err := unread.Do(ctx, path, true, func() error { t.Fatal("unread write admitted"); return nil }); err == nil {
+	if err := unread.Mutate(ctx, path, func() error { t.Fatal("unread write admitted"); return nil }); err == nil {
 		t.Fatal("unread write accepted")
 	}
 	other := new(FileSession)
-	if err := other.Do(ctx, path, false, noOp); err != nil {
+	if _, err := other.Read(ctx, path, func() ([]byte, error) { return os.ReadFile(path) }); err != nil {
 		t.Fatal(err)
 	}
-	if err := other.Do(ctx, path, true, func() error { return os.WriteFile(path, []byte("concurrent"), 0600) }); err != nil {
+	if err := other.Mutate(ctx, path, func() error { return os.WriteFile(path, []byte("concurrent"), 0600) }); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Do(ctx, path, true, func() error { t.Fatal("stale write admitted"); return nil }); err == nil {
+	if err := s.Mutate(ctx, path, func() error { t.Fatal("stale write admitted"); return nil }); err == nil {
 		t.Fatal("stale write accepted")
 	}
-	if err := s.Do(ctx, path, false, noOp); err != nil {
+	if _, err := s.Read(ctx, path, func() ([]byte, error) { return os.ReadFile(path) }); err != nil {
 		t.Fatal(err)
 	}
 	check([]byte("concurrent"), true)
-	if err := s.Do(ctx, path, true, func() error { return os.Remove(path) }); err != nil {
+	if err := s.Mutate(ctx, path, func() error { return os.Remove(path) }); err != nil {
 		t.Fatal(err)
 	}
 	check(nil, false)
 	// Missing and empty have different versions and therefore conflict.
 	putMemory(t, path, nil)
-	if err := s.Do(ctx, path, true, noOp); err == nil {
+	if err := s.Mutate(ctx, path, noOp); err == nil {
 		t.Fatal("missing-to-empty change accepted")
 	}
 }
@@ -111,7 +111,7 @@ func TestFileSessionFailuresAndAdmission(t *testing.T) {
 	s := new(FileSession)
 	failure := errors.New("operation failed")
 	noOp := func() error { return nil }
-	if err := s.Do(ctx, path, false, func() error { return failure }); !errors.Is(err, failure) {
+	if _, err := s.Read(ctx, path, func() ([]byte, error) { return os.ReadFile(path) }); !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
 	if got, ok := s.seen[path]; !ok || got.Exists {
@@ -119,20 +119,20 @@ func TestFileSessionFailuresAndAdmission(t *testing.T) {
 	}
 	putMemory(t, path, []byte("before"))
 	unread := new(FileSession)
-	if err := unread.Do(ctx, path, false, func() error { return failure }); !errors.Is(err, failure) {
+	if _, err := unread.Read(ctx, path, func() ([]byte, error) { return nil, failure }); !errors.Is(err, failure) {
 		t.Fatal(err)
 	}
 	if _, ok := unread.seen[path]; ok {
 		t.Fatal("failed existing read recorded a version")
 	}
-	if err := unread.Do(ctx, path, true, noOp); err == nil {
+	if err := unread.Mutate(ctx, path, noOp); err == nil {
 		t.Fatal("failed existing read authorized a write")
 	}
-	if err := s.Do(ctx, path, false, noOp); err != nil {
+	if _, err := s.Read(ctx, path, func() ([]byte, error) { return os.ReadFile(path) }); err != nil {
 		t.Fatal(err)
 	}
 	before := s.seen[path]
-	if err := s.Do(ctx, path, true, func() error {
+	if err := s.Mutate(ctx, path, func() error {
 		putMemory(t, path, []byte("partial"))
 		return failure
 	}); !errors.Is(err, failure) {
@@ -141,11 +141,15 @@ func TestFileSessionFailuresAndAdmission(t *testing.T) {
 	if s.seen[path] != before {
 		t.Fatal("failed operation updated version")
 	}
-	if err := s.Do(ctx, path, true, noOp); err == nil {
+	if err := s.Mutate(ctx, path, noOp); err == nil {
 		t.Fatal("partial failed write did not conflict")
 	}
 	// A post-operation read error must not record a new version.
-	if err := s.Do(ctx, path, false, func() error {
+	if _, err := s.Read(ctx, path, func() ([]byte, error) { return os.ReadFile(path) }); err != nil {
+		t.Fatal(err)
+	}
+	before = s.seen[path]
+	if err := s.Mutate(ctx, path, func() error {
 		if err := os.Remove(path); err != nil {
 			return err
 		}
@@ -156,17 +160,17 @@ func TestFileSessionFailuresAndAdmission(t *testing.T) {
 	if s.seen[path] != before {
 		t.Fatal("failed post-check updated version")
 	}
-	if err := s.Do(ctx, path, false, func() error { t.Fatal("pre-check read error admitted operation"); return nil }); err == nil {
+	if err := s.Mutate(ctx, path, func() error { t.Fatal("pre-check read error admitted operation"); return nil }); err == nil {
 		t.Fatal("pre-check read error lost")
 	}
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	if err := s.Do(cancelled, path, false, func() error { t.Fatal("cancelled operation admitted"); return nil }); !errors.Is(err, context.Canceled) {
+	if _, err := s.Read(cancelled, path, func() ([]byte, error) { t.Fatal("cancelled operation admitted"); return nil, nil }); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	// Unmanaged paths still invoke the callback directly, even with a cancelled context.
 	unmanaged := filepath.Join(t.TempDir(), "plain")
-	if err := s.Do(cancelled, unmanaged, true, func() error { return failure }); !errors.Is(err, failure) {
+	if err := s.Mutate(cancelled, unmanaged, func() error { return failure }); !errors.Is(err, failure) {
 		t.Fatal(err)
 	}
 	if _, ok := s.seen[unmanaged]; ok {
@@ -187,7 +191,7 @@ func TestFileSessionConcurrentStores(t *testing.T) {
 			defer wg.Done()
 			s := new(FileSession)
 			for j := 0; j < 4; j++ {
-				if err := s.Do(context.Background(), path, false, func() error { return nil }); err != nil {
+				if _, err := s.Read(context.Background(), path, func() ([]byte, error) { return os.ReadFile(path) }); err != nil {
 					t.Error(err)
 					return
 				}
@@ -200,4 +204,45 @@ func TestFileSessionConcurrentStores(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestFileSessionReadUsesReturnedBytes(t *testing.T) {
+	path := memoryFile(t)
+	// A directory would fail either of the old pre/post fingerprint reads.
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	data := bytes.Repeat([]byte("line\n"), 100000)
+	var session FileSession
+	calls := 0
+	read := func() ([]byte, error) { calls++; return data, nil }
+	got, err := session.Read(t.Context(), path, read)
+	if err != nil || calls != 1 || !bytes.Equal(got, data) {
+		t.Fatalf("calls=%d err=%v", calls, err)
+	}
+	if session.seen[path] != (fileVersion{Exists: true, Hash: sha256.Sum256(data)}) {
+		t.Fatal("incorrect fingerprint")
+	}
+	plain := filepath.Join(t.TempDir(), "ordinary")
+	if _, err := session.Read(t.Context(), plain, read); err != nil || calls != 2 {
+		t.Fatalf("ordinary read calls=%d err=%v", calls, err)
+	}
+	if _, ok := session.seen[plain]; ok {
+		t.Fatal("ordinary file fingerprinted")
+	}
+}
+
+func TestFileSessionCancelledReadDoesNotAuthorizeWrite(t *testing.T) {
+	path := memoryFile(t)
+	putMemory(t, path, []byte("existing"))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var session FileSession
+	_, err := session.Read(ctx, path, func() ([]byte, error) { data, err := os.ReadFile(path); cancel(); return data, err })
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("read: %v", err)
+	}
+	if _, ok := session.seen[path]; ok {
+		t.Fatal("recorded cancelled read")
+	}
 }
