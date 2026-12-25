@@ -1690,3 +1690,51 @@ func TestAutomaticPRInterruptedExistingUpdate(t *testing.T) {
 	remote = saved.PublishedHeadSHA
 	require.NoError(t, publish(ctx))
 }
+
+func TestManualPullRequestRetryAfterSuccessfulPush(t *testing.T) {
+	ctx := t.Context()
+	db := teststores.New(t).Stores
+	project := &models.Project{Name: "Manual retry", RepoPath: t.TempDir(), RepoURL: "https://github.com/openvibely/openvibely"}
+	require.NoError(t, db.Projects.Create(ctx, project))
+	task := &models.Task{ProjectID: project.ID, Title: "Retry", Category: models.CategoryActive, Status: models.StatusCompleted, WorktreeBranch: "task/retry"}
+	require.NoError(t, db.Tasks.Create(ctx, task))
+	remote := strings.Repeat("a", 40)
+	published := strings.Repeat("b", 40)
+	require.NoError(t, db.TaskPullRequests.Upsert(ctx, &models.TaskPullRequest{TaskID: task.ID, PRNumber: 22, PRURL: project.RepoURL + "/pull/22", PRState: "closed", PublishedHeadSHA: remote}))
+	creates := 0
+	svc := NewTaskPullRequestService(&fakeTaskPullRequestGitHubProvider{
+		publishBranchFn: func(_ context.Context, _ *GitHubRepoRef, req GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
+			if req.ExpectedHeadSHA != remote {
+				return nil, errRemotePRChanged
+			}
+			remote = published
+			return &GitHubPublishBranchResult{HeadSHA: remote}, nil
+		},
+		createPRFn: func(context.Context, *GitHubRepoRef, GitHubCreatePullRequestRequest) (*GitHubPullRequest, error) {
+			creates++
+			if creates == 1 {
+				return nil, errors.New("interrupted after push")
+			}
+			return &GitHubPullRequest{Number: 33, URL: project.RepoURL + "/pull/33", State: "open", HeadRef: task.WorktreeBranch, HeadRepoFullName: "openvibely/openvibely", HeadSHA: published}, nil
+		},
+	}, db.TaskPullRequests)
+	open := func() (*OpenTaskPullRequestResult, error) {
+		return svc.OpenForTask(ctx, project, task, OpenTaskPullRequestOptions{})
+	}
+	_, err := open()
+	require.ErrorContains(t, err, "interrupted after push")
+	record, err := db.TaskPullRequests.GetByTaskID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, 22, record.PRNumber)
+	require.Equal(t, published, record.PublishedHeadSHA)
+
+	remote = strings.Repeat("c", 40)
+	_, err = open()
+	require.ErrorIs(t, err, errRemotePRChanged)
+	require.Equal(t, 1, creates)
+
+	remote = published
+	result, err := open()
+	require.NoError(t, err)
+	require.Equal(t, 33, result.Record.PRNumber)
+}
