@@ -775,6 +775,15 @@ func (r *ScheduleRepo) ClaimCalendarOccurrence(ctx context.Context, schedule mod
 		if err != nil {
 			return err
 		}
+		if task.SharedWorker() {
+			// Consume this occurrence without creating a run. Capacity is checked
+			// at dispatch so a busy swarm can still queue the occurrence.
+			if err := checkSharedWorker(ctx, exec, task.ID, true); errors.Is(err, errSwarmLeadCancelled) {
+				return nil
+			} else if err != nil {
+				return err
+			}
+		}
 		// Legacy conversation schedules enter the same runnable category atomically
 		// with occurrence bookkeeping and execution reservation.
 		category := task.Category

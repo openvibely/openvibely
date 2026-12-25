@@ -2530,7 +2530,22 @@ func (r *TaskRepo) ClaimReservedTaskForDispatch(ctx context.Context, id, executi
 		return &persistence.TaskDispatchClaim{Task: *task, AutomationContext: automationContext}, false, nil
 	}
 	if calendar && task.SharedWorker() {
-		_, err := reserveSharedWorker(ctx, conn, *task.ParentTaskID, id)
+		err := checkSharedWorker(ctx, conn, id, false)
+		if errors.Is(err, errSwarmLeadCancelled) {
+			// The schedule withdrawal trigger cancels the queued execution and
+			// removes its reservation in this transaction.
+			if _, err := conn.ExecContext(ctx, `UPDATE tasks SET status='cancelled', updated_at=datetime('now') WHERE id=?`, id); err != nil {
+				return nil, false, err
+			}
+			if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
+				return nil, false, err
+			}
+			task.Status = models.StatusCancelled
+			if r.broadcaster != nil {
+				r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskBoardUpdated, TaskID: id, TaskName: task.Title, ProjectID: task.ProjectID, Category: string(task.Category), Status: string(task.Status)})
+			}
+			return &persistence.TaskDispatchClaim{Task: *task}, false, nil
+		}
 		if errors.Is(err, errSwarmWorkerLimit) {
 			// The scheduler retries the same durable admission on its next pass.
 			return &persistence.TaskDispatchClaim{Task: *task}, false, nil

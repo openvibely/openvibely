@@ -342,3 +342,51 @@ func TestDynamicSwarmScheduledRerunLimit(t *testing.T) {
 	require.True(t, started)
 	require.Equal(t, models.StatusRunning, claim.Task.Status)
 }
+
+func TestDynamicSwarmScheduleCancelledLead(t *testing.T) {
+	for _, when := range []string{"before occurrence", "before dispatch"} {
+		t.Run(when, func(t *testing.T) {
+			env := teststores.New(t)
+			ctx := t.Context()
+			lead := models.Task{ProjectID: "default", Title: "Lead", Status: models.StatusRunning, Category: models.CategoryActive}
+			require.NoError(t, env.Tasks.Create(ctx, &lead))
+			worker := models.Task{ProjectID: lead.ProjectID, Title: "Scheduled", Status: models.StatusCompleted, Category: models.CategoryCompleted, ParentTaskID: &lead.ID, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm}
+			require.NoError(t, env.Tasks.Create(ctx, &worker))
+			now := time.Now().UTC().Truncate(time.Second)
+			schedule := &models.Schedule{TaskID: worker.ID, RunAt: now, RepeatType: models.RepeatHours, RepeatInterval: 1, Enabled: true}
+			require.NoError(t, env.Schedules.Create(ctx, schedule))
+			if when == "before occurrence" {
+				require.NoError(t, env.Tasks.UpdateStatus(ctx, lead.ID, models.StatusCancelled))
+			}
+			admitted, err := env.Tasks.AdmitScheduledCalendarOccurrence(ctx, *schedule, now, schedule.ComputeNextRun(now))
+			require.NoError(t, err)
+			require.Equal(t, when == "before dispatch", admitted)
+			if admitted {
+				queued, err := env.Schedules.ListCalendarAdmissions(ctx)
+				require.NoError(t, err)
+				require.Len(t, queued, 1)
+				require.NoError(t, env.Tasks.UpdateStatus(ctx, lead.ID, models.StatusCancelled))
+				_, started, err := env.Tasks.ClaimReservedTaskForDispatch(ctx, worker.ID, queued[0].ExecutionID)
+				require.NoError(t, err)
+				require.False(t, started)
+			}
+			queued, err := env.Schedules.ListCalendarAdmissions(ctx)
+			require.NoError(t, err)
+			require.Empty(t, queued)
+			due, err := env.Schedules.ListDue(ctx, now.Add(time.Minute))
+			require.NoError(t, err)
+			require.Empty(t, due)
+			due, err = env.Schedules.ListDue(ctx, now.Add(time.Hour))
+			require.NoError(t, err)
+			require.Len(t, due, 1)
+			runs, err := env.Executions.ListByTask(ctx, worker.ID)
+			require.NoError(t, err)
+			if admitted {
+				require.Len(t, runs, 1)
+				require.Equal(t, models.ExecCancelled, runs[0].Status)
+			} else {
+				require.Empty(t, runs)
+			}
+		})
+	}
+}

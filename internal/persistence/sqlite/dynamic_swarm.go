@@ -10,6 +10,7 @@ import (
 
 const swarmLimitSQL = `COALESCE((SELECT CAST(value AS INTEGER) FROM app_settings WHERE key='swarm_max_workers' AND CAST(value AS INTEGER) BETWEEN 1 AND 8),4)`
 
+var errSwarmLeadCancelled = errors.New("swarm lead was cancelled")
 var errSwarmWorkerLimit = errors.New("swarm worker limit reached, wait for an active worker to finish")
 
 // Called under the same immediate transaction as insertion or reactivation.
@@ -47,7 +48,7 @@ func checkSharedWorker(ctx context.Context, tx sqlExecutor, id string, starting 
 		return err
 	}
 	if status == "cancelled" {
-		return errors.New("swarm lead was cancelled")
+		return errSwarmLeadCancelled
 	}
 	if !starting {
 		_, err = reserveSharedWorker(ctx, tx, parent, id)
