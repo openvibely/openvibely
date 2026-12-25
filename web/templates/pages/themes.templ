@@ -81,6 +81,12 @@ templ ThemesContent(catalog []themes.Theme) {
 			.display-preview[data-preview-thread="focused"] .dp-conversation { padding-left: 22%; padding-right: 22%; }
 			.display-preview[data-preview-bubbles="on"] .dp-assistant { background: var(--dp-card); }
 			.display-preview[data-preview-step="on"] { --dp-card: var(--conversation-card-raised); }
+			.dp-prompt-rail { display:flex; align-items:center; justify-content:center; gap:16px; background:var(--dp-page); }
+			.dp-prompt-rail .ov-prompt-marker { --ov-prompt-idle-opacity:.22; height:12px; cursor:inherit; }
+			.dp-prompt-rail .ov-prompt-marker::before { width:36px; height:4px; }
+			.dp-prompt-rail .ov-prompt-marker:nth-child(2n) { --prompt-progress:.65; }
+			.dp-prompt-rail .ov-prompt-marker[data-hovered] { --prompt-progress:1; }
+			.dp-prompt-rail .dp-card { width:55%; background:var(--dp-card); padding:10px; border-radius:6px; }
 		</style>
 		<section class="mb-8" data-display-prefs data-settings-section="layout" hidden>
 			<div class="flex flex-col gap-3 mb-6">
@@ -113,6 +119,21 @@ templ ThemesContent(catalog []themes.Theme) {
 				@displayToggle("thread", "Width", "Use the available width for conversations, or center them in a narrower column for easier reading.", "full", "Full width", "focused", "Focused", "Let conversations fill the available page width.", "Center conversations in a narrower column for easier reading.")
 				@displayToggle("bubbles", "Assistant bubbles", "Show assistant messages directly on the page, or give them a filled bubble background.", "off", "Off", "on", "On", "Show assistant messages directly on the page.", "Place assistant messages inside filled bubbles.")
 				@displayToggle("step", "Bubble and composer color step", "Lift chat bubbles and the composer one shade above cards.", "off", "Off", "on", "On", "Use the card background shade for bubbles and the composer.", "Lift bubbles and the composer one shade above cards.")
+				<fieldset>
+					<legend class="text-sm font-medium mb-2">Prompt rail</legend>
+					<p class="text-xs opacity-60 mb-2">Choose how the marks beside chat and task conversations fade from left to right.</p>
+					<div class="grid gap-3 md:grid-cols-3">
+						for _, opt := range [][2]string{{"default", "Default"}, {"accent-start", "Accent to text"}, {"accent-end", "Fade to accent"}} {
+							<button type="button" class="display-option card bg-base-100 border border-base-300 p-3 text-left hover:border-primary/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary" data-display-pref="promptRail" data-display-option={ opt[0] } aria-pressed="false" onclick="window.selectOpenVibelyDisplay('promptRail', this.getAttribute('data-display-option'))">
+								<span class="flex flex-wrap justify-between items-center gap-2 mb-3"><span class="text-sm font-medium">{ opt[1] }</span><span class="badge badge-primary badge-sm hidden" data-display-active>Active</span></span>
+								<div class="display-preview dp-prompt-rail" data-prompt-rail-style={ opt[0] } aria-hidden="true">
+									<div><span class="ov-prompt-marker"></span><span class="ov-prompt-marker"></span><span class="ov-prompt-marker" data-hovered></span><span class="ov-prompt-marker"></span><span class="ov-prompt-marker"></span></div>
+									<div class="dp-card"><i></i><i></i><i></i></div>
+								</div>
+							</button>
+						}
+					</div>
+				</fieldset>
 			</div>
 		</section>
 		<section data-settings-section="themes">
