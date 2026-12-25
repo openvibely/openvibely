@@ -63,7 +63,7 @@ const server = createServer((req, res) => {
         if((mode==='window' && anchor===30) || (mode==='newer' && (anchor===29 || anchor===54))) setTimeout(respond,200); else respond();
         return;
     }
-    res.setHeader('Content-Type', 'text/html');
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
     const id=url.searchParams.get('surface') || 'chat-messages';
     res.end(`<style>${css}[data-transcript-hydrating="true"]{visibility:hidden}body{margin:0}.host{position:relative;width:800px;height:500px}.messages{height:500px;overflow:auto;padding-left:80px}.pair{height:300px}</style><main id="main-content"><div id="${id.includes("--") ? "task-thread-view--example" : "task-thread-view"}" data-task-thread-view data-task-id="example"><div class="host"><div id="${id}" class="messages" data-chat-transcript data-prompt-project-id="${id}" data-earlier-url-base="/latest?surface=${id}">${[120,121,122,123,124].map(pair).join('')}</div></div><button data-chat-latest-message data-messages-id="${id}" data-tracker-key="scrollTracker_${id}">Latest message</button><form><button type="submit">Send</button></form></div></main><script>window.openVibelyThreadCache={pages:new Map(),prompts:new Map(),sweep(){},threadKey(){return "example"}}</script><script>${htmx}</script><script>${navigation}</script><script>window.lastToast='';window.showToast=message=>window.lastToast=message;
 // This fixture isolates history rendering; the transport has separate socket tests.
@@ -198,6 +198,28 @@ try {
             assert.equal(await evaluate(`!!document.querySelector('[data-prompt-history]')`),false,'missing prompt keeps live view');
         }
         await new Promise(r=>setTimeout(r,100));
+        const sweep = indices => evaluate(`(() => {
+            const markers = document.querySelectorAll('.ov-prompt-marker');
+            return ${JSON.stringify(indices)}.map(i => {
+                markers[i].dispatchEvent(new PointerEvent('pointerover', {bubbles:true,pointerType:'mouse',clientX:10,clientY:50}));
+                const box = document.querySelector('.ov-prompt-preview');
+                return [box.hidden, box.querySelector('.ov-prompt-preview-title').textContent, box.querySelector('.ov-prompt-preview-excerpt').textContent];
+            });
+        })()`);
+        assert.deepEqual(await sweep([12,13,14]), Array(3).fill([false, 'Prompt', 'Loading preview…']));
+        await waitFor(`document.querySelector('.ov-prompt-preview-excerpt').textContent==='Response 14'`);
+        const previewRequests = () => requests.filter(x=>x.mode==='preview' && x.anchor>=12 && x.anchor<=16).map(x=>x.anchor);
+        assert.deepEqual(previewRequests(), [14], 'only the settled marker fetches a preview');
+        assert.deepEqual((await sweep([15,14]))[1], [false, 'Prompt 14', 'Response 14'], 'cached preview appears immediately');
+        await sweep([16]);
+        await evaluate(`document.querySelector('.ov-prompt-rail').dispatchEvent(new PointerEvent('pointerleave'))`);
+        await new Promise(r=>setTimeout(r,200));
+        assert.deepEqual(previewRequests(), [14], 'switching to cache or leaving cancels pending requests');
+        await sweep([16]);
+        await evaluate(`document.querySelector('.ov-prompt-rail').dispatchEvent(new PointerEvent('pointerleave'));
+            document.querySelector('.ov-prompt-preview').dispatchEvent(new PointerEvent('pointerenter'))`);
+        await waitFor(`document.querySelector('.ov-prompt-preview-excerpt').textContent==='Response 16'`);
+        assert.deepEqual(previewRequests(), [14,16], 'moving into the preview resumes the fetch');
         await evaluate(`document.querySelectorAll('.ov-prompt-marker')[19].dispatchEvent(new PointerEvent('pointerover',{bubbles:true}))`);
         await waitFor(`document.querySelector('.ov-prompt-preview-excerpt').textContent.includes('unavailable')`);
         await evaluate(`document.querySelector('[data-prompt-navigation]').dispatchEvent(new PointerEvent('pointerleave'));document.querySelectorAll('.ov-prompt-marker')[19].dispatchEvent(new PointerEvent('pointerover',{bubbles:true}))`);
