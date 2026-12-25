@@ -131,7 +131,7 @@ func TestMergeAlwaysUseIntoSelected_InjectsAlwaysUseHandles(t *testing.T) {
 	writeSkill(t, root, "curator_skill", "---\n---\n\nbody")
 	writeMeta(t, root, "---\nalways_use:\n  - always_skill\n---\n\n## always_skill\n\n## curator_skill\n")
 
-	catalog, err := BuildCatalog("test", root, "")
+	catalog, err := BuildCatalogContext(t.Context(), "test", root, "")
 	if err != nil {
 		t.Fatalf("build catalog: %v", err)
 	}
@@ -155,7 +155,7 @@ func TestMergeAlwaysUseIntoSelected_SameHandleInBoth(t *testing.T) {
 	writeSkill(t, root, "shared_skill", "---\n---\n\nbody")
 	writeMeta(t, root, "---\nalways_use:\n  - shared_skill\n---\n\n## shared_skill\n")
 
-	catalog, _ := BuildCatalog("test", root, "")
+	catalog, _ := BuildCatalogContext(t.Context(), "test", root, "")
 	selected := []string{"shared_skill"}
 	merged, prov := MergeAlwaysUseIntoSelected(catalog, root, "", selected)
 
@@ -175,13 +175,13 @@ func TestMergeAlwaysUseIntoSelected_ExcludesDisabledAlwaysUse(t *testing.T) {
 	writeSkill(t, root, "enabled_skill", "---\n---\n\nbody")
 	writeMeta(t, root, "---\nalways_use:\n  - disabled_skill\n  - enabled_skill\n---\n\n## disabled_skill\n\n## enabled_skill\n")
 
-	// BuildCatalog excludes disabled skills from the runtime catalog
-	catalog, _ := BuildCatalog("test", root, "")
+	// BuildCatalogContext excludes disabled skills from the runtime catalog
+	catalog, _ := BuildCatalogContext(t.Context(), "test", root, "")
 
 	selected := []string{}
 	merged, prov := MergeAlwaysUseIntoSelected(catalog, root, "", selected)
 
-	// disabled_skill must NOT appear (it was excluded by BuildCatalog)
+	// disabled_skill must NOT appear (it was excluded by BuildCatalogContext)
 	for _, h := range merged {
 		if h == "disabled_skill" {
 			t.Fatalf("disabled_skill must not appear in merged handles, got %v", merged)
@@ -199,7 +199,7 @@ func TestMergeAlwaysUseIntoSelected_NoAlwaysUseIsNoop(t *testing.T) {
 	root := t.TempDir()
 	writeSkill(t, root, "some_skill", "---\n---\n\nbody")
 	// No frontmatter in SKILLS.md (no always_use)
-	catalog, _ := BuildCatalog("test", root, "")
+	catalog, _ := BuildCatalogContext(t.Context(), "test", root, "")
 
 	selected := []string{"some_skill"}
 	merged, _ := MergeAlwaysUseIntoSelected(catalog, root, "", selected)
@@ -215,7 +215,7 @@ func TestMergeAlwaysUseIntoSelected_UnindexedAlwaysUseHandleSkipped(t *testing.T
 	// phantom_skill appears in always_use but has no SKILL.md (not in catalog)
 	writeMeta(t, root, "---\nalways_use:\n  - real_skill\n  - phantom_skill\n---\n\n## real_skill\n")
 
-	catalog, _ := BuildCatalog("test", root, "")
+	catalog, _ := BuildCatalogContext(t.Context(), "test", root, "")
 	merged, _ := MergeAlwaysUseIntoSelected(catalog, root, "", nil)
 
 	for _, h := range merged {

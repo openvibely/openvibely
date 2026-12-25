@@ -43,7 +43,7 @@ DOCUMENT_INSTRUCTIONS
 	writeLifecycleStandaloneSkill(t, root, "document_fixture", body)
 	writeLifecycleTestSkill(t, root, "skill_curator", "document_fixture", body)
 	t.Setenv(skilldeps.OverrideVariable("curator-inspection-missing-fixture"), "")
-	catalog, err := agentskills.BuildCatalog("task", root, "")
+	catalog, err := agentskills.BuildCatalogContext(t.Context(), "task", root, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestSkillCuratorOmitsBundledLibrarySkills(t *testing.T) {
 		}
 		return out
 	}
-	catalog, err := agentskills.BuildCatalog("normal", root, "")
+	catalog, err := agentskills.BuildCatalogContext(t.Context(), "normal", root, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestCuratorFiltersBundledCaseAliases(t *testing.T) {
 			writeLifecycleStandaloneSkill(t, global, "user_skill", "USER_SKILL")
 			check := func(projectRoot string, wantVisible bool) {
 				t.Helper()
-				catalog, err := agentskills.BuildCatalog("audit", global, projectRoot)
+				catalog, err := agentskills.BuildCatalogContext(t.Context(), "audit", global, projectRoot)
 				if err != nil {
 					t.Fatal(err)
 				}
