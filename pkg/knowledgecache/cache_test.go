@@ -39,7 +39,7 @@ func TestExternalChangesAndIsolation(t *testing.T) {
 	require.Eventually(t, func() bool { return get() == "" }, 3*time.Second, 10*time.Millisecond)
 	nested := filepath.Join(root, "new", "nested")
 	require.NoError(t, os.MkdirAll(nested, 0700))
-	require.Eventually(t, func() bool { c.watchMu.Lock(); defer c.watchMu.Unlock(); return c.watched[nested] }, 3*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { c.watchMu <- struct{}{}; defer func() { <-c.watchMu }(); return c.watched[nested] }, 3*time.Second, 10*time.Millisecond)
 }
 func TestImmediateInvalidationAndAbsentRoot(t *testing.T) {
 	c, err := New(time.Hour)
@@ -63,8 +63,8 @@ func TestImmediateInvalidationAndAbsentRoot(t *testing.T) {
 	}, 3*time.Second, time.Millisecond)
 	// The parent watch must discover the previously absent root and watch it.
 	require.Eventually(t, func() bool {
-		c.watchMu.Lock()
-		defer c.watchMu.Unlock()
+		c.watchMu <- struct{}{}
+		defer func() { <-c.watchMu }()
 		return c.watched[root]
 	}, 3*time.Second, time.Millisecond)
 }
