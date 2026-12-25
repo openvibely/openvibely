@@ -34,7 +34,7 @@
   if(document.documentElement.dataset.runtime!=='desktop')return;
   const link=event.target.closest('a[href]');if(!link)return;
   const url=new URL(link.href,location.href);
-  const supported=/^\/(files\/[^/]+|attachments\/[^/]+\/download|chat\/attachments\/[^/]+\/download|chat\/attachments\/pending\/[^/]+\/[^/]+)$/.test(url.pathname);
+  const supported=/^\/(files\/[^/]+|alerts\/[^/]+\/attachment|attachments\/[^/]+\/download|chat\/attachments\/[^/]+\/download|chat\/attachments\/pending\/[^/]+\/[^/]+)$/.test(url.pathname);
   if(url.protocol!==location.protocol||url.host!==location.host||!supported||(!link.hasAttribute('download')&&url.searchParams.get('download')!=='1'))return;
   event.preventDefault();event.stopImmediatePropagation();
   if(savingDownload)return;
@@ -55,7 +55,7 @@
  const conversationSelector='[data-task-pane],#task-detail-content,#chat-page-root';
  let controller,opener,group,items=[],index=0,ticket=0,currentKind='',pointerOpened=false,owner=null,opening=0,svgPreview=null;
  function mode(raw,key){const url=new URL(raw,location.href);for(const k of ['view','raw','download','thumbnail'])url.searchParams.delete(k);url.searchParams.set(key,'1');return url.href}
- function original(raw){const url=new URL(raw,location.href);return url.origin===location.origin&&/\/(attachments|files)\//.test(url.pathname)?mode(raw,'download'):raw}
+ function original(raw){const url=new URL(raw,location.href);return url.origin===location.origin&&/\/(?:attachments\/|files\/|alerts\/[^/]+\/attachment$)/.test(url.pathname)?mode(raw,'download'):raw}
  let borrowedHTML=null;
  function restoreHTML(){
   if(!borrowedHTML)return;

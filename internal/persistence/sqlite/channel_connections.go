@@ -15,6 +15,7 @@ import (
 )
 
 type ChannelStore struct {
+	uploads     string
 	db          *sql.DB
 	broadcaster *events.Broadcaster
 }

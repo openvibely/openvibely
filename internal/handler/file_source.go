@@ -11,7 +11,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service/authz"
+	"github.com/openvibely/openvibely/pkg/attachment"
 )
 
 // fileSource opens a file's original bytes, on this server or the one owning it.
@@ -53,11 +55,12 @@ func readAllLimited(f *fileHandle, limit int64) ([]byte, error) {
 }
 
 const (
-	fileKindAttachment     = "attachment"
-	fileKindChatAttachment = "chat_attachment"
-	fileKindGenerated      = "generated"
-	fileKindPending        = "pending"
-	remoteFileChunk        = 1 << 20
+	fileKindAlertAttachment = "alert_attachment"
+	fileKindAttachment      = "attachment"
+	fileKindChatAttachment  = "chat_attachment"
+	fileKindGenerated       = "generated"
+	fileKindPending         = "pending"
+	remoteFileChunk         = 1 << 20
 )
 
 // fileReadArgs names a stored file by its row; the owning server resolves the
@@ -146,6 +149,22 @@ func (h *Handler) storedFile(ctx context.Context, a fileReadArgs) (storedFile, e
 			return storedFile{}, notFound
 		}
 		return storedFile{path: filepath.Join(uploadsDir, "chat", "pending", session, name)}, nil
+	case fileKindAlertAttachment:
+		alert, err := h.alertSvc.GetByID(h.projectRuntimePrincipalContext(ctx), a.ProjectID, a.ID)
+		if err != nil || alert == nil || alert.Attachment == nil || alert.ProjectID != a.ProjectID || alert.ID != a.ID {
+			return storedFile{}, notFound
+		}
+		m := alert.Attachment
+		file := storedFile{name: m.FileName, media: m.MediaType, alert: alert.ID, project: alert.ProjectID}
+		if _, remote := remoteid.ServerOf(alert.ID); remote {
+			// Only the owning server resolves the path for file.read and thumbnails.
+			return file, nil
+		}
+		dir := attachment.AlertDir(uploadsDir, alert.ID)
+		if dir != "" && filepath.IsLocal(m.FileName) {
+			file.path = filepath.Join(dir, m.FileName)
+			return file, nil
+		}
 	case fileKindAttachment:
 		if row, err := h.attachmentRepo.GetByIDForProject(ctx, a.ID, a.ProjectID); err == nil && row != nil {
 			return storedFile{path: row.FilePath, name: row.FileName, media: row.MediaType, task: row.TaskID}, nil

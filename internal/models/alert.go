@@ -70,7 +70,13 @@ const (
 	SeverityError   AlertSeverity = "error"
 )
 
+type AlertAttachment struct {
+	FileName, MediaType, Destination, Text string
+	FileSize                               int64
+}
+
 type Alert struct {
+	Attachment           *AlertAttachment     `json:"attachment,omitempty"`
 	Publication          *AlertPublication    `json:"publication,omitempty"`
 	ID                   string               `json:"id"`
 	ProjectID            string               `json:"project_id"`

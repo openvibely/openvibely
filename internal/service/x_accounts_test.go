@@ -26,6 +26,7 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	ctx, base, _, auth, _, p, other := setupXServiceTestWithStores(t, env)
 	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
 	db := env.ChannelConnections.(persistence.XStore)
+	env.ChannelConnections.(persistence.AlertUploads).SetAlertUploads(t.TempDir())
 	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: p.ID, XUserID: "77", Username: "jimbob", ApplicationUserID: models.BootstrapUserID}))
 	require.NoError(t, env.LLMConfigs.Create(ctx, &models.LLMConfig{Name: "X", Provider: models.ProviderTest, Model: "test", IsDefault: true}))
 	router := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
@@ -279,6 +280,17 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.True(t, router.XAction(ctx, p.ID, bookmark).OK)
 	require.False(t, router.XAction(ctx, p.ID, bookmark).OK)
 	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "media", Text: "another image post", Media: "iVBORw0KGgo="}).OK)
+	mediaChange := channel.Changes{Provider: "x"}
+	snap, err = router.Permissions(ctx, p.ID, []channel.Changes{mediaChange}, false)
+	require.NoError(t, err)
+	mediaChange.Version = snap[0].Version
+	mediaChange.Edits = []channel.Edit{{IDs: []string{""}, Field: "actions.media", Op: "mode", Mode: "ask"}}
+	_, err = router.Permissions(ctx, p.ID, []channel.Changes{mediaChange}, true)
+	require.NoError(t, err)
+	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "media", Text: "approved image", Media: "iVBORw0KGgo="}).PendingReview)
+	approve()
+	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "media", Text: "video", Media: "AAAAGGZ0eXBtcDQyAAAAAG1wNDJpc29t"}).PendingReview)
+	approve()
 	for _, op := range []string{"follow", "unfollow", "follow"} {
 		require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: op, User: "77"}).PendingReview)
 		approve()
@@ -287,7 +299,6 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.Equal(t, channel.ErrReview.Error(), router.Send(ctx, p.ID, SendMessageRequest{ConnectionID: first, Target: "x:user:77", Message: "hello"}).Error)
 	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "timeline"}).OK)
 	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "quote", Text: "quote", Post: "101", User: "77"}).OK)
-	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "media", Text: "video", Media: "AAAAGGZ0eXBtcDQyAAAAAG1wNDJpc29t"}).OK)
 	require.NotEqual(t, channel.ErrReview.Error(), router.Send(ctx, p.ID, SendMessageRequest{ConnectionID: first, Target: "x:user:88", Message: "no opt-in"}).Error)
 	disconnected, err := x.Manage(ctx, p.ID, XManage{Operation: "disconnect", Connection: first, Revision: 1})
 	require.Equal(t, map[string]bool{"disconnected": true, "revoked": true, "unsubscribed": true}, disconnected)
