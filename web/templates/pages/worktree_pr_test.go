@@ -114,7 +114,7 @@ func TestTaskChangesWorktreeContent_RendersPRSettingsAndDirectAction(t *testing.
 	out := buf.String()
 	for _, want := range []string{
 		`data-changes-primary disabled aria-disabled="true" aria-busy="true"`,
-		`data-changes-mode="pr" aria-pressed="false">Pull request</button>`,
+		`data-changes-mode="pr" aria-selected="false">Pull request</button>`,
 		`data-changes-repo`, `data-changes-branch`,
 		`data-changes-pr-transport hx-post="/tasks/task-1/worktree/pull-request"`,
 	} {
@@ -165,7 +165,7 @@ func TestTaskChangesWorktreeContent_LocalAndPRSettings(t *testing.T) {
 		t.Fatalf("render failed: %v", err)
 	}
 	out := buf.String()
-	for _, want := range []string{`data-changes-mode="local" aria-pressed="false">Local merge</button>`, `data-changes-mode="pr" aria-pressed="false">Pull request</button>`, `data-changes-local-branch`, `data-changes-method`, `data-changes-pr-fields`} {
+	for _, want := range []string{`data-changes-mode="local" aria-selected="false">Local merge</button>`, `data-changes-mode="pr" aria-selected="false">Pull request</button>`, `data-changes-local-branch`, `data-changes-method`, `data-changes-pr-fields`} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing action settings %q", want)
 		}
@@ -275,7 +275,7 @@ func TestTaskChangesWorktreeContent_MergedStatusWithoutDiffHidesLocalSection(t *
 	if !strings.Contains(out, `data-changes-pr-transport hx-post=`) {
 		t.Fatal("expected PR creation transport when already merged")
 	}
-	if !strings.Contains(out, `data-changes-mode="local" aria-pressed="false">Local merge</button>`) {
+	if !strings.Contains(out, `data-changes-mode="local" aria-selected="false">Local merge</button>`) {
 		t.Fatal("merged task must allow viewing local settings")
 	}
 }
@@ -407,7 +407,7 @@ func TestTaskChangesWorktreeContent_BranchAlreadyMergedHidesLocalSection(t *test
 	if !strings.Contains(out, `data-changes-pr-transport hx-post=`) {
 		t.Fatal("expected PR creation transport when branch is already merged")
 	}
-	if !strings.Contains(out, `data-changes-mode="local" aria-pressed="false">Local merge</button>`) {
+	if !strings.Contains(out, `data-changes-mode="local" aria-selected="false">Local merge</button>`) {
 		t.Fatal("already merged branch must allow viewing local settings")
 	}
 }
