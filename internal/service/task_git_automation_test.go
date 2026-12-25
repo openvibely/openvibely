@@ -29,7 +29,7 @@ func TestAutomaticGitPublication(t *testing.T) {
 			}
 			p := &models.Project{Name: "Auto PR", RepoPath: createTestGitRepo(t), RepoURL: "https://github.com/openvibely/openvibely"}
 			check(db.Projects.Create(ctx, p))
-			task := &models.Task{ProjectID: p.ID, Title: "Publish a change", Category: models.CategoryActive, Status: models.StatusRunning, Priority: 2, GitAutoAction: models.GitCreatePR, GitAutoTrigger: trigger, MergeTargetBranch: GetDefaultBranch(p.RepoPath)}
+			task := &models.Task{ProjectID: p.ID, Title: "Standalone Bug Finder", Category: models.CategoryActive, Status: models.StatusRunning, Priority: 2, GitAutoAction: models.GitCreatePR, GitAutoTrigger: trigger, MergeTargetBranch: GetDefaultBranch(p.RepoPath)}
 			check(db.Tasks.Create(ctx, task))
 			read := func() *models.Task { fresh, err := db.Tasks.GetByID(ctx, task.ID); check(err); return fresh }
 			ws := NewWorktreeService(db.Tasks, db.Projects, db.Settings)
@@ -52,6 +52,9 @@ func TestAutomaticGitPublication(t *testing.T) {
 				return &GitHubPublishBranchResult{HeadSHA: sha}, nil
 			}, createPRFn: func(_ context.Context, _ *GitHubRepoRef, r GitHubCreatePullRequestRequest) (*GitHubPullRequest, error) {
 				created++
+				require.Equal(t, "Add feature", r.Title)
+				require.Contains(t, r.Body, "feature.txt")
+				require.Contains(t, r.Body, "## Testing")
 				if r.Draft || r.Base != task.MergeTargetBranch || r.Head != branch || !strings.Contains(r.Body, "`git diff --check` passed") {
 					t.Errorf("unexpected PR %+v", r)
 				}
