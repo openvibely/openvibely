@@ -3,13 +3,13 @@ package service
 import (
 	"context"
 	"fmt"
-	"github.com/openvibely/openvibely/internal/testutil/storefixture"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/testutil/storefixture"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 )
 
@@ -529,7 +529,7 @@ func TestChannelChatAgentSelectionWithNoModelsUsesCompactQuery(t *testing.T) {
 	db := teststores.New(t, teststores.WithIOCounting())
 	counter := db.IO
 	repo := db.LLMConfigs
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	teststores.ClearLLMConfigs(t, db.LLMConfigs)
 	counter.SetEnabled(true)
 
@@ -669,7 +669,7 @@ func (f *channelTaskContextBenchmarkFixture) benchmark(b *testing.B) {
 func BenchmarkChannelModelLoads(b *testing.B) {
 	db := teststores.New(b)
 	repo := db.LLMConfigs
-	ctx := context.Background()
+	ctx := testOrgContext(b)
 	seedChannelRichModels(b, ctx, repo, 50)
 
 	b.Run("CompactSelectionSelectedDetail", func(b *testing.B) {
@@ -696,7 +696,7 @@ func TestChannelModelLoadingUsesCompactProjectionOnLargeFixture(t *testing.T) {
 	}
 	db := teststores.New(t)
 	repo := db.LLMConfigs
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	seedChannelRichModels(t, ctx, repo, 50)
 
 	configs, err := repo.ListChatSelectionOptions(ctx)

@@ -26,7 +26,7 @@ func TestCreateProject_EnterpriseRepositoryRequiresGlobalAPIEndpoint(t *testing.
 			return "", "", fmt.Errorf("custom repository host requires a configured GitHub API endpoint")
 		},
 	})
-	before, err := tc.projectRepo.List(t.Context())
+	before, err := tc.projectRepo.List(testOrgContext(t))
 	if err != nil {
 		t.Fatalf("list projects before create: %v", err)
 	}
@@ -43,7 +43,7 @@ func TestCreateProject_EnterpriseRepositoryRequiresGlobalAPIEndpoint(t *testing.
 	if !strings.Contains(rec.Body.String(), "custom repository host requires a configured GitHub API endpoint") {
 		t.Fatalf("expected endpoint requirement, body=%s", rec.Body.String())
 	}
-	after, err := tc.projectRepo.List(t.Context())
+	after, err := tc.projectRepo.List(testOrgContext(t))
 	if err != nil {
 		t.Fatalf("list projects after create: %v", err)
 	}

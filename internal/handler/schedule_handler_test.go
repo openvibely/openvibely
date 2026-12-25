@@ -608,11 +608,12 @@ func TestCreateScheduledTaskFromScheduleUsesCompactAgentProjection(t *testing.T)
 }
 
 func BenchmarkScheduleAgentOptionProjectionAndContent(b *testing.B) {
+	ctx := testOrgContext(b)
 	env := teststores.New(b)
 	agentRepo := env.Agents
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Schedule Benchmark Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(ctx, project); err != nil {
 		b.Fatalf("create benchmark project: %v", err)
 	}
 	teststores.ClearAgents(b, env.Agents)
@@ -632,12 +633,11 @@ func BenchmarkScheduleAgentOptionProjectionAndContent(b *testing.B) {
 			Enabled:             true,
 			SelectableAsPrimary: true,
 		}
-		if err := agentRepo.Create(context.Background(), agent); err != nil {
+		if err := agentRepo.Create(ctx, agent); err != nil {
 			b.Fatalf("create benchmark agent %d: %v", i, err)
 		}
 	}
 
-	ctx := context.Background()
 	renderScheduleContent := func(options []persistence.AgentScheduleOption) error {
 		return pages.ScheduleContent(project, nil, 0, nil, options).Render(ctx, io.Discard)
 	}
@@ -1301,7 +1301,7 @@ func TestDeleteSchedule_HTMXFromScheduleRefreshesSchedulePage(t *testing.T) {
 	if strings.Contains(body, task.Title) {
 		t.Fatalf("deleted schedule card still rendered in refreshed Schedule page fragment: %s", body)
 	}
-	stored, err := tc.scheduleRepo.GetByID(context.Background(), schedule.ID)
+	stored, err := tc.scheduleRepo.GetByID(testOrgContext(t), schedule.ID)
 	if err != nil {
 		t.Fatalf("get deleted schedule: %v", err)
 	}
@@ -1845,7 +1845,7 @@ func TestDeleteSchedule_TaskPanelRestoresEmptyState(t *testing.T) {
 			t.Errorf("missing %s", want)
 		}
 	}
-	stored, err := tc.scheduleRepo.GetByID(context.Background(), schedule.ID)
+	stored, err := tc.scheduleRepo.GetByID(testOrgContext(t), schedule.ID)
 	if err != nil || stored != nil {
 		t.Fatalf("delete failed: %v, %v", stored, err)
 	}

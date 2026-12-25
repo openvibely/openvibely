@@ -205,7 +205,7 @@ func TestModelOAuthSetupSignsInAndDiscoversBeforeCreate(t *testing.T) {
 
 func TestModelOAuthSetupCancellationAndExpiry(t *testing.T) {
 	h, e, repo := setupTestHandler(t)
-	before, _ := repo.List(context.Background())
+	before, _ := repo.List(testOrgContext(t))
 	for _, scenario := range []string{"cancel", "expire", "denied"} {
 		t.Run(scenario, func(t *testing.T) {
 			key := "test-setup-" + scenario
@@ -240,7 +240,7 @@ func TestModelOAuthSetupCancellationAndExpiry(t *testing.T) {
 			}
 		})
 	}
-	after, _ := repo.List(context.Background())
+	after, _ := repo.List(testOrgContext(t))
 	if len(after) != len(before) {
 		t.Fatal("setup cleanup changed model records")
 	}

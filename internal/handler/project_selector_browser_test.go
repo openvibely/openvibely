@@ -174,8 +174,8 @@ func TestProjectSelectorSearchesOnProductionRenderedPageInChrome(t *testing.T) {
 	projectRepo := db.Projects
 	swarmProject := models.Project{Name: "Swarm Workspace"}
 	unrelatedProject := models.Project{Name: "Unrelated Workspace"}
-	require.NoError(t, projectRepo.Create(t.Context(), &swarmProject))
-	require.NoError(t, projectRepo.Create(t.Context(), &unrelatedProject))
+	require.NoError(t, projectRepo.Create(testOrgContext(t), &swarmProject))
+	require.NoError(t, projectRepo.Create(testOrgContext(t), &unrelatedProject))
 
 	result := make(chan string, 1)
 	runner := `<script>

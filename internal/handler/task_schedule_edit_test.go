@@ -372,7 +372,7 @@ func TestHandler_CreateTask_FromSchedulePage_WithRepeatInterval(t *testing.T) {
 
 func TestHandler_CreateTask_FromSchedulePage_RejectsOversizedInterval(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	form := url.Values{
 		"title":           {"Oversized interval task"},
 		"prompt":          {"must not persist"},
@@ -403,7 +403,7 @@ func TestHandler_CreateTask_FromSchedulePage_RejectsOversizedInterval(t *testing
 
 func TestHandler_CreateTask_FromSchedulePage_RejectsInvalidDateWithoutPersistence(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	form := url.Values{
 		"title":           {"Invalid date scheduled task"},
 		"prompt":          {"The task must not be created"},
@@ -435,7 +435,7 @@ func TestHandler_CreateTask_FromSchedulePage_RejectsInvalidDateWithoutPersistenc
 
 func TestHandler_CreateTask_FromSchedulePage_RejectsMissingDateWithoutPersistence(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	form := url.Values{
 		"title":           {"Missing date scheduled task"},
 		"prompt":          {"The task must not be created"},
@@ -466,7 +466,7 @@ func TestHandler_CreateTask_FromSchedulePage_RejectsMissingDateWithoutPersistenc
 
 func TestHandler_CreateTask_FromSchedulePage_RejectsInvalidRepeatTypeWithoutPersistence(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	form := url.Values{
 		"title":           {"Invalid repeat scheduled task"},
 		"prompt":          {"The task must not be created"},
@@ -498,7 +498,7 @@ func TestHandler_CreateTask_FromSchedulePage_RejectsInvalidRepeatTypeWithoutPers
 
 func TestHandler_CreateTask_FromSchedulePage_RollsBackTaskWhenScheduleCreationFails(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	if err := db.Fixtures.FailScheduleCreation(ctx); err != nil {
 		t.Fatal(err)
 	}

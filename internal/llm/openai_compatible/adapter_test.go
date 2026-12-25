@@ -816,7 +816,7 @@ func TestReasoningReplayForAllCompatibleModels(t *testing.T) {
 }
 
 func TestEnsureFreshOAuthKeepsOpaqueTokenWithUnknownExpiry(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	storeEnv := teststores.New(t)
 	configRepo := storeEnv.Stores.LLMConfigs
 	agent := &models.LLMConfig{
@@ -838,7 +838,7 @@ func TestEnsureFreshOAuthKeepsOpaqueTokenWithUnknownExpiry(t *testing.T) {
 }
 
 func TestOAuthRequestRejectsConfigurationChangedAfterClientCreation(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	storeEnv := teststores.New(t)
 	configRepo := storeEnv.Stores.LLMConfigs
 	agent := &models.LLMConfig{
@@ -886,7 +886,7 @@ func TestOAuthInferenceUsesOnlyConfiguredAccessTokenHeader(t *testing.T) {
 	}))
 	defer server.Close()
 
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	storeEnv := teststores.New(t)
 	configRepo := storeEnv.Stores.LLMConfigs
 	agent := &models.LLMConfig{
@@ -1337,7 +1337,7 @@ func TestAdapterPersistsToolsAcrossFollowupsAndCancellation(t *testing.T) {
 		for _, model := range []string{"generic-model", "kimi-k3"} {
 			for _, cancelTurn := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s/%s/cancel=%t", operation, model, cancelTurn), func(t *testing.T) {
-					ctx := context.Background()
+					ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 					stores := teststores.New(t).Stores
 					task := &models.Task{ProjectID: "default", Title: "Replay", Category: models.CategoryChat, Status: models.StatusPending, Prompt: "load skill"}
 					require.NoError(t, stores.Tasks.Create(ctx, task))
@@ -1740,7 +1740,7 @@ func TestOAuthRefreshRejectsAccountChange(t *testing.T) {
 		t.Run(change, func(t *testing.T) {
 			env := teststores.New(t)
 			repo := env.Stores.LLMConfigs
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			cfg := models.LLMConfig{Name: "Managed", Model: "test", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", BaseURL: "https://openvibely.ai/inference/v1", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "original"}
 			require.NoError(t, repo.Create(ctx, &cfg))
 			original := cfg
@@ -1781,7 +1781,7 @@ func TestInferenceRefreshPersistsReconnectState(t *testing.T) {
 		t.Run(fmt.Sprint(permanent), func(t *testing.T) {
 			env := teststores.New(t)
 			repo := env.Stores.LLMConfigs
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			calls := 0
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls++

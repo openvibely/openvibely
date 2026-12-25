@@ -2445,7 +2445,7 @@ func TestNormalizeBrowserModelFormNewOAuthConnectionDoesNotCopyExistingCredentia
 
 func TestModelWorkerLimitSave(t *testing.T) {
 	h, e, repo := setupTestHandler(t)
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	require.NoError(t, h.workerRepo.SetMaxWorkers(ctx, 2))
 	form := url.Values{"name": {"Worker limit"}, "provider": {"anthropic"}, "anthropic_auth_type": {"api_key"}, "model": {"claude-sonnet-4-6"}, "model_max_workers": {"10"}}
 	before, err := repo.List(ctx)

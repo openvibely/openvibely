@@ -1499,7 +1499,7 @@ func TestWebhookCRUD_Delete(t *testing.T) {
 		t.Fatalf("expected 200, got %d", rec.Code)
 	}
 
-	got, _ := wtc.webhookRepo.GetByID(context.Background(), endpoint.ID)
+	got, _ := wtc.webhookRepo.GetByID(testOrgContext(t), endpoint.ID)
 	if got != nil {
 		t.Error("expected nil after delete")
 	}

@@ -38,7 +38,7 @@ func TestHandler_TaskThreadSteerRejectsTerminalTaskStates(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			h, e, llmConfigRepo := setupTestHandler(t)
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			agent := createAgent(t, llmConfigRepo)
 			project := createProject(t, h, "Terminal Task Steering "+tc.name)
 			task := createTask(t, h, project.ID, "Terminal Steering Task "+tc.name, func(task *models.Task) {

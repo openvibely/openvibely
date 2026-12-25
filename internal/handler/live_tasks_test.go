@@ -549,8 +549,9 @@ func TestLiveTasksComposerSettingsInChrome(t *testing.T) {
    sock.close();
  }`)
 			if scenario == "Details and Send recovery" {
-				saved, err := h.taskRepo.TaskModelSettings(t.Context(), task.ID, "")
+				saved, err := h.taskRepo.TaskModelSettings(testOrgContext(t), task.ID, "")
 				require.NoError(t, err)
+				require.NotNil(t, saved)
 				require.Equal(t, a.ID, saved.Config.ID)
 				require.Equal(t, "priority", saved.ServiceTier)
 			}
@@ -588,7 +589,7 @@ func TestLiveTasksComposerAutoSurvivesPriorityAndReopen(t *testing.T) {
  assert(res.ok,'priority change failed');
  await wait(()=>window.openVibelyTasks.tasks.get(taskID)?.priority===4);
  checkAuto();`)
-	saved, err := h.taskRepo.GetByID(t.Context(), task.ID)
+	saved, err := h.taskRepo.GetByID(testOrgContext(t), task.ID)
 	require.NoError(t, err)
 	require.Nil(t, saved.AgentID)
 	runTaskModelScenario(t, e, path, setup+`checkAuto();`)

@@ -115,7 +115,7 @@ func TestLiveWebSocketBrowserSharedConnection(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/events/ws":
-			e.ServeHTTP(w, r)
+			e.ServeHTTP(w, bootstrapRequest(r))
 		case "/":
 			w.Header().Set("Content-Type", "text/html")
 			fmt.Fprint(w, page)
@@ -127,11 +127,11 @@ func TestLiveWebSocketBrowserSharedConnection(t *testing.T) {
 			fmt.Fprint(w, bubble(followup.ID))
 		case "/test/action":
 			appendOutput := func(id, output string) {
-				require.NoError(t, tc.execRepo.FinalizeOutput(r.Context(), id, output))
+				require.NoError(t, tc.execRepo.FinalizeOutput(bootstrapRequest(r).Context(), id, output))
 				tc.handler.executionStreamHub.Publish(events.ExecutionStreamEvent{ExecID: id, Type: events.ExecutionStreamDelta, Delta: output, Offset: len(output)})
 			}
 			finish := func(id, output string, status models.ExecutionStatus) {
-				require.NoError(t, tc.execRepo.Complete(r.Context(), id, status, output, "", 0, 0))
+				require.NoError(t, tc.execRepo.Complete(bootstrapRequest(r).Context(), id, status, output, "", 0, 0))
 				tc.handler.executionStreamHub.CloseTerminal(id, status, "")
 			}
 			switch r.URL.Query().Get("phase") {

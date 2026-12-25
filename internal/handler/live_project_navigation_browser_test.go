@@ -2,7 +2,6 @@ package handler
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -40,7 +39,7 @@ func TestLiveWebSocketBrowserCachedProjectNavigation(t *testing.T) {
 func testCachedProjectNavigation(t *testing.T, chrome string, completedFragment bool) {
 	tc := NewStoreTestContext(t)
 	tc.handler.SetExecutionStreamHub(events.NewExecutionStreamHub())
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	first := createRunningChatStreamExecution(t, tc, "partial")
 	secondProject := models.Project{Name: "Project B"}
 	require.NoError(t, tc.projectRepo.Create(ctx, &secondProject))
@@ -131,9 +130,9 @@ window.addEventListener('load',async()=>{
 			t.Error("unexpected HTTP execution discovery")
 			http.NotFound(w, r)
 		case "/events/ws":
-			e.ServeHTTP(w, r)
+			e.ServeHTTP(w, bootstrapRequest(r))
 		case "/test/output":
-			require.NoError(t, tc.execRepo.Complete(r.Context(), first.ID, models.ExecCompleted, "partial live", "", 0, 0))
+			require.NoError(t, tc.execRepo.Complete(bootstrapRequest(r).Context(), first.ID, models.ExecCompleted, "partial live", "", 0, 0))
 			tc.handler.executionStreamHub.CloseTerminal(first.ID, models.ExecCompleted, "")
 			w.WriteHeader(http.StatusNoContent)
 		case "/test/release":
@@ -1074,7 +1073,7 @@ func TestLiveWebSocketBrowserReviewComments(t *testing.T) {
 		t.Skip("Chrome not installed")
 	}
 	h, app, repo, exec, _, id := setupReviewHandler(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	task, err := h.taskRepo.GetByID(ctx, id)
 	require.NoError(t, err)
 	path := "/tasks/" + id

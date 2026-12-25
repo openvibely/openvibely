@@ -9,7 +9,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/models"
-
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/storefixture"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
@@ -110,7 +110,7 @@ func newChannelCurrentProjectProjectionFixture(tb testing.TB, fileBacked, large,
 		project.RepoPath = strings.Repeat("p", 2<<10)
 		project.RepoURL = strings.Repeat("u", 2<<10)
 	}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(testOrgContext(tb), project); err != nil {
 		tb.Fatalf("Create: %v", err)
 	}
 	lookupID := project.ID
@@ -131,7 +131,7 @@ func newChannelCurrentProjectProjectionFixture(tb testing.TB, fileBacked, large,
 }
 
 func (f *channelCurrentProjectProjectionFixture) compactResult() (string, error) {
-	return f.compactHandler(context.Background(), json.RawMessage(nil))
+	return f.compactHandler(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), json.RawMessage(nil))
 }
 
 func BenchmarkChannelCurrentProjectProjection(b *testing.B) {

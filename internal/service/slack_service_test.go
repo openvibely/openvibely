@@ -2581,13 +2581,13 @@ func TestSlackService_EventFilteringPreservesAttachmentAndBlockFileReferences(t 
 func TestSlackService_AppMentionBlockURLDoesNotDuplicateUploadedFile(t *testing.T) {
 	env := teststores.New(t)
 	settingsRepo := env.Settings
-	require.NoError(t, settingsRepo.Set(context.Background(), SlackSettingBotUserID, "UBOT"))
+	require.NoError(t, settingsRepo.Set(testOrgContext(t), SlackSettingBotUserID, "UBOT"))
 
 	svc := NewSlackService(settingsRepo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	var received []slackIncomingMessage
 	svc.processIncomingMessageFn = func(msg slackIncomingMessage) { received = append(received, msg) }
 
-	svc.handleAppMention(context.Background(), "T1", slackevents.AppMentionEvent{
+	svc.handleAppMention(testOrgContext(t), "T1", slackevents.AppMentionEvent{
 		User:      "U1",
 		Channel:   "C1",
 		Text:      "<@UBOT> compare these screenshots",

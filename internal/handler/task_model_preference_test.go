@@ -76,7 +76,7 @@ func TestTaskModelPreferenceInChrome(t *testing.T) {
  assert(settings.length===3 && !writes.length,'extra preference request');
  assert(picker.form.elements.reasoning_effort.value==='high','effort not updated locally');
  `)
-	stored, err := h.taskRepo.TaskModelSettings(t.Context(), task.ID, a.ID)
+	stored, err := h.taskRepo.TaskModelSettings(testOrgContext(t), task.ID, a.ID)
 	require.NoError(t, err)
 	require.Equal(t, "high", stored.Effort)
 	path := "/tasks/new?project_id=default"
@@ -195,7 +195,7 @@ func TestTaskModelPreferenceOrderInChrome(t *testing.T) {
  release();await picker._ovModelState.ready;await wait(()=>saved.length);
  assert(saved.length===1 && saved[0]==='`+b.ID+`','incorrect final choice '+saved);
  `)
-	stored, err := h.taskRepo.GetByID(t.Context(), task.ID)
+	stored, err := h.taskRepo.GetByID(testOrgContext(t), task.ID)
 	require.NoError(t, err)
 	require.Equal(t, &a.ID, stored.AgentID)
 	require.Equal(t, b.ID, taskCatalogSnapshot(t, e, "default", "")["selected"])
@@ -232,7 +232,7 @@ func TestTaskModelPreferenceCoalescedControlsInChrome(t *testing.T) {
  await p._ovModelState.pending;
  assert(writes.length===1,'slider edit should share pending model save');
  `)
-	stored, err := h.taskRepo.TaskModelSettings(t.Context(), task.ID, a.ID)
+	stored, err := h.taskRepo.TaskModelSettings(testOrgContext(t), task.ID, a.ID)
 	require.NoError(t, err)
 	require.Equal(t, "high", stored.Effort)
 	checkTaskCatalogPreference(t, e, a, "high", "")
@@ -302,10 +302,10 @@ func TestTaskModelPreferenceReopenDoesNotRetryInChrome(t *testing.T) {
  await wait(()=>next!==p && next?._ovModelState && !next.disabled);
  assert(next.dataset.currentValue===('`+expected+`'||'`+a.ID+`'),'new task inherited failed save');`)
 
-			stored, err := h.taskRepo.GetByID(t.Context(), task.ID)
+			stored, err := h.taskRepo.GetByID(testOrgContext(t), task.ID)
 			require.NoError(t, err)
 			require.Equal(t, task.AgentID, stored.AgentID)
-			pref, err := h.settingsRepo.Get(t.Context(), taskModelKey(""))
+			pref, err := h.settingsRepo.Get(preferenceOwnerContext(t), taskModelKey(""))
 			require.NoError(t, err)
 			if newer {
 				require.Contains(t, pref, expected)
@@ -406,7 +406,7 @@ func TestTaskModelPreferenceAcrossTasksInChrome(t *testing.T) {
  choose(next,b);choose(next,a);await next._ovModelState.ready;
  assert(!reads.length,'unexpected settings lookup '+reads);
  assert(next.form.elements.reasoning_effort.value==='high' && next.form.elements.service_tier.value==='priority','missing remembered controls');`)
-	stored, err := h.taskRepo.TaskModelSettings(t.Context(), task.ID, a.ID)
+	stored, err := h.taskRepo.TaskModelSettings(testOrgContext(t), task.ID, a.ID)
 	require.NoError(t, err)
 	require.Equal(t, "high", stored.Effort)
 	require.Equal(t, "priority", stored.ServiceTier)
@@ -495,11 +495,11 @@ func TestTaskModelPreferenceFailedSaveSendInChrome(t *testing.T) {
  q.form.requestSubmit();await wait(()=>result!==undefined);
  assert(result===200 && writes===1,'send status '+result+' saves '+writes);
  assert(!q._ovModelState.failedSave && !q._ovModelState.error,'failed save still active');`)
-	saved, err := h.taskRepo.TaskModelSettings(t.Context(), task.ID, "")
+	saved, err := h.taskRepo.TaskModelSettings(testOrgContext(t), task.ID, "")
 	require.NoError(t, err)
 	require.Equal(t, a.ID, saved.Config.ID)
 	require.Equal(t, "priority", saved.ServiceTier)
-	executions, err := h.execRepo.ListByTaskChronological(t.Context(), task.ID)
+	executions, err := h.execRepo.ListByTaskChronological(testOrgContext(t), task.ID)
 	require.NoError(t, err)
 	require.NotEmpty(t, executions)
 	require.Equal(t, a.ID, executions[len(executions)-1].AgentConfigID)
@@ -611,9 +611,9 @@ func TestTaskModelPreferenceOverlappingSavesInChrome(t *testing.T) {
  p.form.requestSubmit();await wait(()=>result!==undefined);
  assert(result===200 && writes===2,'send status '+result+' saves '+writes);
  assert(!!p._ovModelState.failedSave===(edit==='another window'),'incorrect save confirmation');`)
-			saved, err := h.taskRepo.TaskModelSettings(t.Context(), task.ID, "")
+			saved, err := h.taskRepo.TaskModelSettings(testOrgContext(t), task.ID, "")
 			require.NoError(t, err)
-			executions, err := h.execRepo.ListByTaskChronological(t.Context(), task.ID)
+			executions, err := h.execRepo.ListByTaskChronological(testOrgContext(t), task.ID)
 			require.NoError(t, err)
 			require.NotEmpty(t, executions)
 			sent := executions[len(executions)-1].AgentConfigID
@@ -800,7 +800,7 @@ func TestTaskModelSocketEarlierUpdateInChrome(t *testing.T) {
  assert(!received,'earlier reply completed the current save');
  assert(picker().dataset.currentValue===b,'earlier catalog discarded pending choice');
  release();await wait(()=>received);`)
-	stored, err := h.taskRepo.GetByID(t.Context(), task.ID)
+	stored, err := h.taskRepo.GetByID(testOrgContext(t), task.ID)
 	require.NoError(t, err)
 	require.Equal(t, &b.ID, stored.AgentID)
 }
@@ -855,7 +855,7 @@ func TestTaskModelSocketDisconnectInChrome(t *testing.T) {
  assert(saves===1,'reconnected socket retried a lost save');
  select('`+a.ID+`');await p._ovModelState.pending;
  assert(saves===2 && !p._ovModelState.failedSave,'new edit after reconnect failed');`)
-	stored, err := h.taskRepo.GetByID(t.Context(), task.ID)
+	stored, err := h.taskRepo.GetByID(testOrgContext(t), task.ID)
 	require.NoError(t, err)
 	require.Equal(t, &a.ID, stored.AgentID)
 }
@@ -907,7 +907,7 @@ func TestTaskModelPreferenceDelayedModelOnlyInChrome(t *testing.T) {
  assert(p.form.elements.reasoning_effort.value==='high','model acknowledgment replaced newer reasoning');
  assert(p.form.elements.service_tier.value==='priority','model acknowledgment replaced newer Fast mode');`)
 			if kind == "task" {
-				stored, err := h.taskRepo.TaskModelSettings(t.Context(), task.ID, "")
+				stored, err := h.taskRepo.TaskModelSettings(testOrgContext(t), task.ID, "")
 				require.NoError(t, err)
 				require.Equal(t, a.ID, stored.Config.ID)
 				require.Equal(t, "medium", stored.Effort)
@@ -1034,7 +1034,7 @@ func TestTaskModelDefaultStaysPinned(t *testing.T) {
 	setup := `const p=document.getElementById('task-thread-form-agent-select');await wait(()=>p?._ovModelState && !p.disabled);await p._ovModelState.ready;
  const select=async(value)=>{window._setChatCustomSelectValue(p,value);p.dispatchEvent(new CustomEvent('chat-select-change',{bubbles:true,detail:{value}}));await p._ovModelState.pending;};`
 	runTaskModelScenario(t, e, path, setup+`assert(p.dataset.savedAgent==='`+a.ID+`','missing initial model');`)
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	check := func(mode, model string) {
 		t.Helper()
 		stored, err := h.taskRepo.GetByID(ctx, task.ID)
@@ -1215,7 +1215,7 @@ func TestInspectorModelSelectionInChrome(t *testing.T) {
  await wait(()=>!window.ovTaskPropertyEdits.size);
  assert(picker.dataset.currentValue===second&&row.dataset.value===second&&!picker._ovModelState.failedSave,'failed to restore saved model');
  `)
-	saved, err := h.taskRepo.GetByID(t.Context(), task.ID)
+	saved, err := h.taskRepo.GetByID(testOrgContext(t), task.ID)
 	require.NoError(t, err)
 	require.Equal(t, b.ID, *saved.AgentID)
 }
@@ -1250,7 +1250,7 @@ func TestInspectorIgnoresHandoffModelInChrome(t *testing.T) {
  assert(picker.dataset.currentValue===first,'composer did not restore');
  assert(row.dataset.value===first,'Details did not match the restored composer');
  `)
-	saved, err := h.taskRepo.GetByID(t.Context(), task.ID)
+	saved, err := h.taskRepo.GetByID(testOrgContext(t), task.ID)
 	require.NoError(t, err)
 	require.Equal(t, a.ID, *saved.AgentID)
 }
@@ -1295,7 +1295,7 @@ func TestInspectorComposerRollbackInChrome(t *testing.T) {
  await wait(()=>picker._ovModelState.failedSave && !window.ovTaskPropertyEdits.size);
  assert(row.dataset.value===first,'latest rejection did not restore confirmed model');
  `)
-	saved, err := h.taskRepo.GetByID(t.Context(), task.ID)
+	saved, err := h.taskRepo.GetByID(testOrgContext(t), task.ID)
 	require.NoError(t, err)
 	require.Equal(t, a.ID, *saved.AgentID)
 }
@@ -1339,10 +1339,10 @@ func TestInspectorModelRollbackAfterReopenInChrome(t *testing.T) {
  q.form.requestSubmit();await wait(()=>result!==undefined);
  assert(result===200 && writes===1,'send status '+result);
  `)
-	saved, err := h.taskRepo.TaskModelSettings(t.Context(), task.ID, "")
+	saved, err := h.taskRepo.TaskModelSettings(testOrgContext(t), task.ID, "")
 	require.NoError(t, err)
 	require.Equal(t, a.ID, saved.Config.ID)
-	executions, err := h.execRepo.ListByTaskChronological(t.Context(), task.ID)
+	executions, err := h.execRepo.ListByTaskChronological(testOrgContext(t), task.ID)
 	require.NoError(t, err)
 	require.NotEmpty(t, executions)
 	require.Equal(t, a.ID, executions[len(executions)-1].AgentConfigID)
@@ -1406,7 +1406,7 @@ func TestInheritedTaskModelInChrome(t *testing.T) {
 			require.NoError(t, err)
 			require.Nil(t, saved.AgentID)
 			require.Equal(t, models.TaskModelDefault, saved.ModelSelection)
-			controls, err := h.taskRepo.TaskModelSettings(t.Context(), task.ID, a.ID)
+			controls, err := h.taskRepo.TaskModelSettings(testOrgContext(t), task.ID, a.ID)
 			require.NoError(t, err)
 			require.Equal(t, "default", controls.ServiceTier)
 			runs, err := h.execRepo.ListByTaskChronological(targetOwnerContext(t), task.ID)

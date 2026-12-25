@@ -6727,7 +6727,7 @@ func TestSelectAgent_AutoCompactSelectionLargeFixture(t *testing.T) {
 		t.Skip("skipping browser/task-thread auto-selection large fixture in short mode")
 	}
 	h, _, llmConfigRepo, _ := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	clearModelConfigs(t, llmConfigRepo)
 	seedLargeAutoSelectionConfigs(t, ctx, llmConfigRepo, 50)
 	message := "build endpoint handler service database integration test"
@@ -6742,7 +6742,7 @@ func TestSelectAgent_AutoCompactSelectionLargeFixture(t *testing.T) {
 func BenchmarkBrowserTaskThreadAutoSelection(b *testing.B) {
 	b.Run("compact_then_get", func(b *testing.B) {
 		h, _, llmConfigRepo, _ := setupTestHandlerWithStores(b)
-		ctx := context.Background()
+		ctx := testOrgContext(b)
 		clearModelConfigs(b, llmConfigRepo)
 		seedLargeAutoSelectionConfigs(b, ctx, llmConfigRepo, 50)
 		message := "build endpoint handler service database integration test"
