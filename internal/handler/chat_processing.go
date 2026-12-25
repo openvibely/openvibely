@@ -60,7 +60,9 @@ var (
 //   - IsTaskFollowup: true = coding agent prompt (executes code); false = orchestration prompt (creates tasks)
 //   - ChatMode: orchestration mode for interactive chat (orchestrate/plan)
 type streamingResponseParams struct {
-	ScheduleTimezone string
+	// An idle check after insert has a saved input but no completed task.
+	queueScopeInputID string
+	ScheduleTimezone  string
 	// CancellationContext binds work to the owning surface lifetime.
 	CancellationContext    context.Context
 	ExecID                 string
@@ -1783,7 +1785,11 @@ func (h *Handler) startNextQueuedTurnAfter(ctx context.Context, completed stream
 				return
 			}
 			user := strings.TrimPrefix(completed.PrincipalID, "user:")
-			scoped, err := h.projectAccessSvc.ResourceActor(ctx, "task", completed.TaskID, completed.ProjectID, user)
+			kind, id := "task", completed.TaskID
+			if completed.queueScopeInputID != "" {
+				kind, id = "input", completed.queueScopeInputID
+			}
+			scoped, err := h.projectAccessSvc.ResourceActor(ctx, kind, id, completed.ProjectID, user)
 			if err != nil {
 				return
 			}

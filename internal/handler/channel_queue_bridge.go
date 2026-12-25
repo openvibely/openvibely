@@ -17,7 +17,12 @@ func (h *Handler) promoteChatIfIdleAfterInsert(ctx context.Context, input *model
 		return
 	}
 	if active == nil {
-		h.goStartNextQueuedTurnAfter(streamingResponseParams{ProjectID: input.ProjectID, PrincipalID: principalIDFromContext(ctx)}, "")
+		params := streamingResponseParams{ProjectID: input.ProjectID, PrincipalID: principalIDFromContext(ctx)}
+		if input.ProjectID == models.AllProjectsID {
+			params.queueScopeInputID = input.ID
+			params.PrincipalID = "user:" + input.AuthorUserID
+		}
+		h.goStartNextQueuedTurnAfter(params, "")
 	}
 }
 
