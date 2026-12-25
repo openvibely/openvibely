@@ -1,6 +1,7 @@
 package knowledgecache
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -182,6 +184,7 @@ func TestWatcherErrorInvalidatesFlight(t *testing.T) {
 	// Own the synthetic channels: sending into fsnotify's real Errors channel
 	// races its asynchronous backend shutdown on kqueue.
 	c := &Cache{
+		watchMu: make(chan struct{}, 1),
 		watcher: &fsnotify.Watcher{Events: make(chan fsnotify.Event), Errors: make(chan error)},
 		entries: make(map[string]entry), flights: make(map[string]*flight),
 		roots: make(map[string]bool), pending: make(map[string]bool),
@@ -242,9 +245,9 @@ func TestWarmHitDuringWatchCoordination(t *testing.T) {
 	require.NoError(t, err)
 	defer c.Close()
 	c.Get("warm", nil, func() any { return 1 })
-	c.watchMu.Lock()
+	c.watchMu <- struct{}{}
 	var once sync.Once
-	release := func() { once.Do(c.watchMu.Unlock) }
+	release := func() { once.Do(func() { <-c.watchMu }) }
 	defer release()
 	done := make(chan struct{})
 	root := t.TempDir()
@@ -255,4 +258,81 @@ func TestWarmHitDuringWatchCoordination(t *testing.T) {
 	receive(t, warm)
 	release()
 	receive(t, done)
+}
+
+func TestCacheWaitCancellation(t *testing.T) {
+	for _, stage := range []string{"refresh", "slot", "watch"} {
+		for _, stop := range []string{"cancel", "deadline", "parent"} {
+			t.Run(stage+"/"+stop, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					// No roots or OS watcher needed to exercise the wait paths.
+					c := &Cache{entries: map[string]entry{}, flights: map[string]*flight{}, slots: make(chan struct{}, 1), watchMu: make(chan struct{}, 1)}
+					release := make(chan struct{})
+					switch stage {
+					case "refresh":
+						go c.Get("key", nil, func() any { <-release; return "original" })
+						synctest.Wait()
+					case "slot":
+						c.slots <- struct{}{}
+					case "watch":
+						c.watchMu <- struct{}{}
+					}
+					parent, elapsed, want := time.Minute, 30*time.Second, context.DeadlineExceeded
+					if stop == "parent" {
+						parent = 3 * time.Second
+						elapsed = parent
+					}
+					ctx, cancel := context.WithTimeout(t.Context(), parent)
+					defer cancel()
+					if stop == "cancel" {
+						elapsed = time.Second
+						want = context.Canceled
+						time.AfterFunc(elapsed, cancel)
+					}
+					start := time.Now()
+					_, err := c.GetContext(ctx, "key", nil, func() (any, error) { t.Fatal("unexpected refresh"); return nil, nil })
+					require.ErrorIs(t, err, want)
+					require.Equal(t, elapsed, time.Since(start))
+					expected := "retry"
+					switch stage {
+					case "refresh":
+						close(release)
+						synctest.Wait()
+						expected = "original"
+					case "slot":
+						<-c.slots
+					case "watch":
+						<-c.watchMu
+					}
+					require.Empty(t, c.flights)
+					require.Empty(t, c.slots)
+					value, err := c.GetContext(t.Context(), "key", nil, func() (any, error) { return "retry", nil })
+					require.NoError(t, err)
+					require.Equal(t, expected, value)
+				})
+			})
+		}
+	}
+}
+
+func TestCancelledBuilderWakesWaiter(t *testing.T) {
+	c, err := New(time.Hour)
+	require.NoError(t, err)
+	defer c.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	entered := make(chan struct{})
+	first := make(chan error, 1)
+	go func() {
+		_, err := c.GetContext(ctx, "key", nil, func() (any, error) { close(entered); <-ctx.Done(); return "partial", nil })
+		first <- err
+	}()
+	receive(t, entered)
+	retry, stop := context.WithTimeout(t.Context(), time.Second)
+	defer stop()
+	time.AfterFunc(10*time.Millisecond, cancel)
+	value, err := c.GetContext(retry, "key", nil, func() (any, error) { return "fresh", nil })
+	require.NoError(t, err)
+	require.ErrorIs(t, <-first, context.Canceled)
+	require.Equal(t, "fresh", value)
 }
