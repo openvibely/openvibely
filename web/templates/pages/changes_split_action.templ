@@ -101,7 +101,6 @@ templ changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, 
   [data-changes-split][data-primary-disabled="true"] .ov-changes-split > [data-changes-settings-toggle]::before { top:4px;bottom:4px;background:var(--ov-border-subtle, rgba(166, 173, 187, 0.2)); }
   [data-theme="light"] [data-changes-split][data-primary-disabled="true"] .ov-changes-split > [data-changes-settings-toggle]::before { background:var(--ov-l-border-strong, #CECECE); }
   [data-color-theme][data-theme] .ov-changes-split > .btn:active { transform:none; }
-  /* Keep the hit area fixed between pointer press and release, including the edges. */
   .ov-changes-settings { width:256px;max-width:calc(100vw - 16px);padding:16px;overflow:auto; }
   .ov-changes-settings label { display:block;font-size:12px;opacity:.75;margin:14px 0 6px; }
   .ov-changes-settings [data-changes-picker] { display:block;text-align:left; }
@@ -135,7 +134,9 @@ templ changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, 
   }
   @media (prefers-reduced-motion:no-preference) {
    .ov-changes-split:is([data-action-clicked],:has(> [aria-expanded="true"])) > .ov-changes-action-btn { transition:filter 420ms ease-in-out,opacity 420ms ease-in-out,background-color 100ms ease,color 100ms ease; }
-   .ov-changes-split:is([data-action-clicked],:has(> [aria-expanded="true"])) { animation:button-pop .25s ease-out; }
+   .ov-changes-split { --btn-focus-scale:.95;transition:transform 200ms cubic-bezier(0,0,.2,1); }
+   .ov-changes-split:has(> .btn:active:not(:disabled):not([aria-disabled="true"])) { transform:scale(var(--btn-focus-scale)); }
+   .ov-changes-split[data-pop] { animation:button-pop .25s ease-out; }
    [data-composer-action="true"] .ov-changes-split:is([data-action-clicked],:has(> [aria-expanded="true"])) > .btn { transition:background-color 420ms ease-in-out,opacity 100ms ease; }
   }
  </style>
@@ -180,11 +181,30 @@ templ changesSplitActionScript() {
    const composer=root.dataset.composerAction==='true';
    // The settings half already tracks its open state with aria-expanded.
    const split=toggle.parentElement;
+   // Keep the original half under the pointer as the split shrinks, including at the divider.
+   let pressRect=null,cancelled=false;
+   split.addEventListener('pointerdown',event=>{
+    const button=event.target.closest('.btn');
+    if(event.button!==0||!button||button.matches(':disabled,[aria-disabled="true"]'))return;
+    split.removeAttribute('data-pop');
+    pressRect=button.getBoundingClientRect();
+    cancelled=false;
+    button.setPointerCapture(event.pointerId);
+   });
+   split.addEventListener('pointerup',event=>{
+    const r=pressRect;
+    cancelled=r&&(event.clientX<r.left||event.clientX>=r.right||event.clientY<r.top||event.clientY>=r.bottom);
+    pressRect=null;
+   });
+   split.addEventListener('animationend',event=>{if(event.target===split)split.removeAttribute('data-pop');});
    split.addEventListener('click',event=>{
-    const button=event.target.closest('[data-changes-primary],[data-linked-pr-action]');
+    const button=event.target.closest('.btn');
     if(!button||button.matches(':disabled,[aria-disabled="true"]'))return;
-    split.setAttribute('data-action-clicked','');
-    for(const animation of split.getAnimations())if(animation.animationName==='button-pop')animation.currentTime=0;
+    if(cancelled&&event.detail){
+     event.preventDefault();event.stopPropagation();return;
+    }
+    if(!matchMedia('(prefers-reduced-motion: reduce)').matches)split.setAttribute('data-pop','');
+    if(button!==toggle)split.setAttribute('data-action-clicked','');
    },true);
    const reset=()=>split.removeAttribute('data-action-clicked');
    split.addEventListener('pointerleave',reset);
