@@ -26,6 +26,7 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
+	"github.com/openvibely/openvibely/internal/update"
 	openaiclient "github.com/openvibely/openvibely/pkg/openai_client"
 )
 
@@ -127,6 +128,28 @@ func TestLogStartupOAuthWarningsPreservesWarningMatrix(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestUpdateDrainCountsQueuedWorkAcrossOrganizations(t *testing.T) {
+	stores := teststores.New(t)
+	if err := stores.Fixtures.SeedOrganizationOwner(t.Context(), "second", models.BootstrapUserID); err != nil {
+		t.Fatal(err)
+	}
+	for _, org := range []string{models.DefaultOrgID, "second"} {
+		ctx := persistence.WithMaintenanceOrg(t.Context(), org)
+		project := &models.Project{Name: org}
+		if err := stores.Projects.Create(ctx, project); err != nil {
+			t.Fatal(err)
+		}
+		task := &models.Task{ProjectID: project.ID, Title: "Waiting", Category: models.CategoryActive, Status: models.StatusQueued}
+		if err := stores.Tasks.Create(ctx, task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	drain := newUpdateDrain(update.NewWorkTracker(), stores.Workers)
+	if got := drain.Status().QueuedTotal; got != 2 {
+		t.Fatalf("queued total = %d, want 2", got)
 	}
 }
 

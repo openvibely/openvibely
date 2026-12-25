@@ -436,6 +436,20 @@ type updateCoordinatorCheckStopper interface {
 	StopChecks()
 }
 
+func newUpdateDrain(updateTracker *update.WorkTracker, workerRepo persistence.WorkerStore) *update.DrainManager {
+	updateDrain := update.NewDrainManager(
+		updateTracker.Active,
+		func() int {
+			total, _ := workerRepo.CountQueuedWork(persistence.WithServerMaintenance(context.Background()))
+			return total
+		},
+		2*time.Second,
+		time.Now,
+	)
+	updateDrain.SetWorkTracker(updateTracker)
+	return updateDrain
+}
+
 func startUpdateCoordinator(ctx context.Context, coordinator updateCoordinatorStarter) {
 	coordinator.StartRecovery(ctx)
 	coordinator.StartChecks(ctx)
@@ -627,16 +641,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	workerSvc.SetExecutionRepo(execRepo)
 	workerSvc.SetAutomationRepo(automationRepo)
 	updateTracker := update.NewWorkTracker()
-	updateDrain := update.NewDrainManager(
-		updateTracker.Active,
-		func() int {
-			total, _ := workerRepo.CountQueuedWork(context.Background())
-			return total
-		},
-		2*time.Second,
-		time.Now,
-	)
-	updateDrain.SetWorkTracker(updateTracker)
+	updateDrain := newUpdateDrain(updateTracker, workerRepo)
 	if err := updateDrain.SetPersistence(filepath.Join(cfg.AppDataDir, "update-drain.json")); err != nil {
 		closeDatabase()
 		return nil, fmt.Errorf("restoring update drain: %w", err)
