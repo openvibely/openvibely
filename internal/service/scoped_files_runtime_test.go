@@ -172,6 +172,23 @@ func TestScopedFilesRuntimeEditPreservesMemoryFileModeAndCleansTempFiles(t *test
 	}
 }
 
+func TestScopedFilesRuntimeReadFileRejectsDirectory(t *testing.T) {
+	repo := t.TempDir()
+	_, rt, err := buildScopedFilesRuntimeTools(t.Context(), "p1", repo, models.AgentToolConfig{
+		ScopedFiles: []models.ScopedFilesConfig{{Directory: "docs", Permissions: []string{"read"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(repo, "docs", "folder"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	_, handled, isErr, err := rt.Executor(t.Context(), "read_file", json.RawMessage(`{"file_path":"folder"}`))
+	if !handled || !isErr || err == nil || !strings.Contains(err.Error(), "Only regular files") {
+		t.Fatalf("expected regular file check, got handled=%v isErr=%v err=%v", handled, isErr, err)
+	}
+}
+
 func TestScopedFilesRuntimeReadFileUsesCompactLinePrefixes(t *testing.T) {
 	repo := t.TempDir()
 	_, rt, err := buildScopedFilesRuntimeTools(context.Background(), "p1", repo, models.AgentToolConfig{
