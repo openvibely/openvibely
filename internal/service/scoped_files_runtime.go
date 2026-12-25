@@ -464,7 +464,7 @@ func (s *scopedFilesToolSession) readFile(input json.RawMessage) (string, error)
 	if err != nil {
 		return "", err
 	}
-	data, err := os.ReadFile(abs)
+	data, err := agenttools.ReadRegularFile(abs)
 	if err != nil {
 		return "", err
 	}
