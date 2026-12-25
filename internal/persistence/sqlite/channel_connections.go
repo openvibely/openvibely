@@ -365,10 +365,11 @@ func (s *ChannelStore) Claim(ctx context.Context, id string) (channel.Action, st
 			return err
 		}
 		err := q.QueryRowContext(ctx, `UPDATE channel_deliveries SET state='sending',attempts=attempts+1,claim=?,expires=unixepoch()+? WHERE id=? AND state IN ('queued','retry') AND due<=unixepoch() RETURNING action`, claim, deliveryLeaseSeconds, id).Scan(&data)
-		if err == sql.ErrNoRows {
-			return nil
+		if err != nil && err != sql.ErrNoRows {
+			return err
 		}
-		return err
+		// An expired claim is quarantined even when no new claim was issued.
+		return syncDeliveryAudit(ctx, q, id)
 	})
 	if err != nil {
 		return a, "", err
@@ -426,7 +427,12 @@ func (s *ChannelStore) Finish(ctx context.Context, id, claim string, result chan
 			state = "blocked"
 		}
 	}
-	return channelChange(execBoundSQLite(ctx, s.db, `UPDATE channel_deliveries SET state=CASE WHEN attempts>=5 AND ?='retry' THEN 'blocked' ELSE ? END,due=?,claim='',expires=0 WHERE id=? AND state='sending' AND claim=? AND expires>unixepoch()`, state, state, due.Unix(), id, claim))
+	return withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
+		if err := channelChange(q.ExecContext(ctx, `UPDATE channel_deliveries SET state=CASE WHEN attempts>=5 AND ?='retry' THEN 'blocked' ELSE ? END,due=?,claim='',expires=0 WHERE id=? AND state='sending' AND claim=? AND expires>unixepoch()`, state, state, due.Unix(), id, claim)); err != nil {
+			return err
+		}
+		return syncDeliveryAudit(ctx, q, id)
+	})
 }
 
 // Check the database role, including disabled users, inside the mutation transaction.

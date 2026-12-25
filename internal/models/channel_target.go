@@ -95,6 +95,7 @@ type ChannelTarget struct {
 
 // ChannelMessageSend records one send_message attempt for auditability.
 type ChannelMessageSend struct {
+	DeliveryState      string    `json:"delivery_state,omitempty"`
 	ConnectionID       string    `json:"connection_id,omitempty"`
 	ID                 string    `json:"id"`
 	ProjectID          string    `json:"project_id"`

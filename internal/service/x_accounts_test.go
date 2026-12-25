@@ -377,6 +377,18 @@ func TestXAccountsDurableRouting(t *testing.T) {
 		state, err := env.Fixtures.ChannelDeliveryState(ctx, id)
 		require.NoError(t, err)
 		require.Equal(t, expected, state)
+		sends, err := env.Fixtures.ChannelMessageSends(ctx, p.ID)
+		require.NoError(t, err)
+		idx := slices.IndexFunc(sends, func(s models.ChannelMessageSend) bool { return s.ID == id })
+		require.GreaterOrEqual(t, idx, 0)
+		audit := sends[idx]
+		require.Equal(t, expected, audit.DeliveryState)
+		require.Equal(t, expected == "sent", audit.Success)
+		if expected == "sent" {
+			require.Empty(t, audit.Error)
+		} else {
+			require.NotEmpty(t, audit.Error)
+		}
 	}
 	throttleNext.Store(true)
 	queuedPost := scheduled("scheduled")

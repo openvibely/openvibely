@@ -215,8 +215,25 @@ func TestChannelDeliveryClaimOwnership(t *testing.T) {
 		require.InDelta(t, 60, remaining, 1)
 		return token
 	}
+	audit := NewChannelTargetRepo(db)
+	record := func(id string) {
+		t.Helper()
+		require.NoError(t, audit.RecordSend(ctx, models.ChannelMessageSend{ID: id, ConnectionID: c.ID, ProjectID: p.ID, Platform: "x", TargetKind: "account", TargetID: "me"}))
+	}
 	old := claim("replaced")
 	expired := claim("expired")
+	record("expired")
+	token := claim("exhausted")
+	for attempt := 1; attempt <= 5; attempt++ {
+		if attempt > 1 {
+			_, token, err = s.Claim(ctx, "exhausted")
+			require.NoError(t, err)
+		}
+		require.NoError(t, s.Finish(ctx, "exhausted", token, channel.Result{SafeToRetry: true}, time.Now()))
+		if attempt == 1 {
+			record("exhausted")
+		}
+	}
 	require.ErrorIs(t, s.RenewDelivery(ctx, "expired", old), channel.ErrConflict)
 	_, err = db.Exec(`UPDATE channel_deliveries SET claim='new' WHERE id='replaced'`)
 	require.NoError(t, err)
@@ -246,6 +263,15 @@ func TestChannelDeliveryClaimOwnership(t *testing.T) {
 	_, err = db.Exec(`UPDATE channel_deliveries SET expires=unixepoch()+60 WHERE id='expired'`)
 	require.NoError(t, err)
 	require.ErrorIs(t, s.RenewDelivery(ctx, "expired", expired), channel.ErrConflict)
+	sends, err := audit.ListSendsByProject(ctx, p.ID)
+	require.NoError(t, err)
+	require.Len(t, sends, 2)
+	for _, send := range sends {
+		require.Equal(t, map[string]string{"expired": "unknown", "exhausted": "blocked"}[send.ID], send.DeliveryState)
+		require.False(t, send.Success)
+		require.NotEmpty(t, send.Error)
+		require.NotContains(t, send.Error, "Queued")
+	}
 	for id, want := range map[string]string{"expired": "unknown", "replaced": "sent"} {
 		var state string
 		require.NoError(t, db.QueryRow(`SELECT state FROM channel_deliveries WHERE id=?`, id).Scan(&state))
