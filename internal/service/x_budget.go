@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
@@ -52,7 +53,7 @@ func (r *xRuntime) intakeAllowed(ctx context.Context, g persistence.XGrant) (boo
 func (r *xRuntime) waitForIntake(ctx context.Context, gen channel.Generation, g persistence.XGrant, tick <-chan time.Time) error {
 	attempt := 0
 	var retryAt time.Time
-	var stoppedApp string
+	var stoppedApp, rejectedAccess string
 	if g.Subscription == "" {
 		r.streamAlert(ctx, xStreamBudget, false)
 	}
@@ -61,9 +62,14 @@ func (r *xRuntime) waitForIntake(ctx context.Context, gen channel.Generation, g 
 			return channel.ErrConflict
 		}
 		if g.Subscription != "" && stoppedApp != xDigest(string(g.App)) && !time.Now().Before(retryAt) {
-			current, t, err := r.token(ctx, r.c)
+			v, err := r.ensureToken(ctx, r.c, rejectedAccess, time.Minute)
 			if err == nil {
-				err = r.unsubscribe(ctx, current, t, r.c.Revision)
+				rejectedAccess = ""
+				err = r.unsubscribe(ctx, v.g, v.t, r.c.Revision)
+				// Cleanup lookups bypass normal 401 recovery at the spending cap.
+				if errors.Is(err, errXUnauthorized) {
+					rejectedAccess = v.t.Access
+				}
 			}
 			if err == nil {
 				g.Subscription = ""
