@@ -54,7 +54,7 @@ templ repositorySyncPicker() {
   const run=panel.querySelector('[data-sync-run]'), last=panel.querySelector('[data-sync-last]');
   const message=panel.querySelector('[data-sync-message]'), retry=panel.querySelector('[data-sync-retry]');
   const warning=panel.querySelector('[data-sync-warning]');
-  let current,settings,loading=false,busy=false,initial='',lastTarget='',lastTime=0;
+  let current,settings,fingerprint,loading=false,busy=false,initial='',lastTarget='',lastTime=0;
   const ui=window.createInspectorPicker(modal,picker,()=>busy);
   const group=key=>picker.querySelector('[data-options="'+key+'"]');
   const target=()=>settings.remote+'/'+settings.branch;
@@ -87,7 +87,7 @@ templ repositorySyncPicker() {
       button.className='ov-menu-option w-full';button.textContent=value;group(key).append(button);
      }
     }
-    settings=data.settings;initial=JSON.stringify(settings);lastTarget=target();lastTime=data.last_sync;
+    fingerprint=data.fingerprint;settings=data.settings;initial=JSON.stringify(settings);lastTarget=target();lastTime=data.last_sync;
     render();message.hidden=!data.warning;
     if(data.warning){message.textContent=data.warning;run.disabled=true;rows.filter(row=>row.dataset.detailProperty!=='trigger').forEach(row=>row.disabled=true)}
     panel.querySelector('[data-sync-controls]').hidden=false;
@@ -125,6 +125,7 @@ templ repositorySyncPicker() {
    busy=true;run.disabled=true;rows.forEach(row=>row.disabled=true);
    try{
     const body=new URLSearchParams();append(body);
+    body.set('sync_fingerprint',fingerprint);
     if(settings.mode==='mirror'){
      if(!await window.openVibelyConfirm('Hard reset '+settings.branch+' to '+target()+' now? '+warning.textContent))return;
      body.set('confirm_mirror','1');

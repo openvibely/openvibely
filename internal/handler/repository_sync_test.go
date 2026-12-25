@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -33,6 +34,8 @@ func TestRepositorySyncRoutes(t *testing.T) {
 	}
 	require.Equal(t, models.SyncManual, get().Settings.Trigger)
 	form := url.Values{"name": {"Example"}, "repo_source": {"local"}, "repo_path": {dir}, "sync_mode": {"mirror"}, "sync_remote": {"origin"}, "sync_branch": {"main"}, "sync_trigger": {"before_task"}}
+	require.Equal(t, http.StatusConflict, tc.HTTP().Post(endpoint).WithForm(form).Execute().Code)
+	form.Set("sync_fingerprint", get().Fingerprint)
 	require.Equal(t, http.StatusBadRequest, tc.HTTP().Post(endpoint).WithForm(form).Execute().Code)
 	require.Equal(t, http.StatusBadRequest, tc.HTTP().Put(path).WithForm(form).Execute().Code)
 	require.Equal(t, models.SyncManual, get().Settings.Trigger)
@@ -53,10 +56,31 @@ func TestRepositorySyncRoutes(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.NoError(t, exec.Command("git", "-C", dir, "remote", "add", "origin", upstream).Run())
 	require.Equal(t, models.SyncManual, get().Settings.Trigger)
-	form = url.Values{"name": {"Example"}, "repo_source": {"local"}, "repo_path": {upstream}}
+	// A second tab switches to a different checkout with the same origin/main names.
+	stale := form
+	replacement := filepath.Join(t.TempDir(), "replacement")
+	require.NoError(t, exec.Command("git", "clone", createHandlerTestGitRepo(t), replacement).Run())
+	readme := filepath.Join(replacement, "README.md")
+	require.NoError(t, os.WriteFile(readme, []byte("unsaved work"), 0644))
+	form = url.Values{"name": {"Example"}, "repo_source": {"local"}, "repo_path": {replacement}}
 	rec = tc.HTMX().Put(path).WithForm(form).Execute()
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	p, err := tc.projectRepo.GetByID(t.Context(), project.ID)
 	require.NoError(t, err)
 	require.Zero(t, p.RepositorySync)
+	rec = tc.HTTP().Post(endpoint).WithForm(stale).Execute()
+	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "Repository changed. Reopen Project Settings.")
+	content, err := os.ReadFile(readme)
+	require.NoError(t, err)
+	require.Equal(t, "unsaved work", string(content))
+	stale.Set("sync_fingerprint", get().Fingerprint)
+	require.Equal(t, http.StatusOK, tc.HTTP().Post(endpoint).WithForm(stale).Execute().Code)
+}
+
+func TestRepositorySyncFingerprintChangesOnReclone(t *testing.T) {
+	p := &models.Project{RepoPath: "/managed/project", RepoURL: "https://github.com/example/a"}
+	before := repositorySyncFingerprint(p)
+	p.RepoURL = "https://github.com/example/b"
+	require.NotEqual(t, before, repositorySyncFingerprint(p))
 }
