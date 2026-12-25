@@ -302,16 +302,24 @@ func (s *OrganizationService) Logout(ctx context.Context, token string) error {
 	return err
 }
 func (s *OrganizationService) Invite(ctx context.Context, actor, role string) (string, error) {
+	token, _, err := s.CreateInvite(ctx, actor, role)
+	return token, err
+}
+
+// CreateInvite returns the exact row for the new link, even if other invites are created concurrently.
+func (s *OrganizationService) CreateInvite(ctx context.Context, actor, role string) (string, models.OrgInvitation, error) {
+	var invite models.OrgInvitation
 	token, err := orgToken()
 	if err != nil {
-		return "", err
+		return "", invite, err
 	}
-	id, err := orgToken()
+	invite.ID, err = orgToken()
 	if err != nil {
-		return "", err
+		return "", invite, err
 	}
-	err = s.Store.CreateInvitation(ctx, actor, id, s.tokenHash(token), role, time.Now().Add(7*24*time.Hour).Unix())
-	return token, err
+	invite.Role, invite.CreatedBy, invite.ExpiresAt = role, actor, time.Now().Add(7*24*time.Hour).Unix()
+	err = s.Store.CreateInvitation(ctx, actor, invite.ID, s.tokenHash(token), role, invite.ExpiresAt)
+	return token, invite, err
 }
 
 // Accept joins a session- or password-verified account or creates one. The store

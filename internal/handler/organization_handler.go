@@ -294,7 +294,7 @@ var organizationTemplate = template.Must(template.New("organization").Parse(`{{i
 })();
 </script>{{end}}
 </div></section></main></body></html>{{else}}
-<div id="organization-container" class="focused-settings" data-org="{{.Org.ID}}" hx-sync="this:drop" hx-history="false">
+<div id="organization-container" class="focused-settings" data-owner="{{eq .Principal.Role "owner"}}" hx-history="false">
 <h1>Manage organization</h1>
 <div id="organization-error" role="alert" tabindex="-1" class="text-error hidden"></div>
 <h2>General</h2>
@@ -313,8 +313,8 @@ var organizationTemplate = template.Must(template.New("organization").Parse(`{{i
 <div class="setting-row">
 <div>{{.Username}}{{if eq .UserID $.Principal.UserID}} <span class="muted">(you)</span>{{end}}</div>
 {{if and $.Admin $.Local (or (eq $.Principal.Role "owner") (eq .Role "member"))}}
-<form method="post" action="/organization/members/{{.UserID}}" hx-post="/organization/members/{{.UserID}}" hx-target="#main-content" class="org-actions" data-immediate>
-<select class="select select-bordered select-sm" aria-label="New role for {{.Username}}" data-member="{{.UserID}}" data-original="{{.Role}}" {{if or (eq .UserID $.LastOwnerID) (ne $.Principal.Role "owner")}}disabled{{end}}>
+<form method="post" action="/organization/members/{{.UserID}}" hx-post="/organization/members/{{.UserID}}" hx-target="this" hx-disabled-elt="find button" class="org-actions" data-remove>
+<select class="select select-bordered select-sm" aria-label="New role for {{.Username}}" data-member="{{.UserID}}" data-active="{{not .Disabled}}" data-original="{{.Role}}" {{if or (eq .UserID $.LastOwnerID) (ne $.Principal.Role "owner")}}disabled{{end}}>
 <option value="member" {{if eq .Role "member"}}selected{{end}}>Member</option>
 {{if eq $.Principal.Role "owner"}}<option value="admin" {{if eq .Role "admin"}}selected{{end}}>Admin</option><option value="owner" {{if eq .Role "owner"}}selected{{end}}>Owner</option>{{end}}
 </select>
@@ -324,23 +324,24 @@ var organizationTemplate = template.Must(template.New("organization").Parse(`{{i
 {{else}}<span>{{.Role}}</span>{{end}}
 </div>
 {{end}}
-{{if and .Local .Admin}}{{if ne .Principal.Role "owner"}}<p class="muted">Only owners can change roles.</p>{{else if .LastOwnerID}}<p class="muted">Promote another owner before changing this owner’s role or removing them.</p>{{end}}{{end}}
+{{if and .Local .Admin}}{{if ne .Principal.Role "owner"}}<p class="muted">Only owners can change roles.</p>{{else}}<p class="muted" data-owner-hint {{if not .LastOwnerID}}hidden{{end}}>Promote another owner before changing this owner’s role or removing them.</p>{{end}}{{end}}
 {{if .Admin}}
 <h2>Invitations</h2>
 {{if .Local}}
-<form method="post" action="/organization/invitations" hx-post="/organization/invitations" hx-target="#main-content" class="setting-row" data-immediate>
+<form method="post" action="/organization/invitations" hx-post="/organization/invitations" hx-target="#org-invitations" hx-swap="afterbegin" hx-disabled-elt="find button" class="setting-row" data-create>
 <div>Invite by link<div class="muted">Each link works once and expires after seven days. Anyone with the link can join.</div></div>
 <div class="org-actions"><select name="role" aria-label="Invitation role" class="select select-bordered select-sm"><option value="member">Member</option>{{if eq .Principal.Role "owner"}}<option value="admin">Admin</option>{{end}}</select><button class="btn btn-primary btn-sm" type="submit">Create invite link</button></div></form>
-{{if .InviteURL}}<div id="organization-invite-link" class="chat-markdown"><p class="muted">Share this link (shown only once)</p><pre class="relative"><code>{{.InviteURL}}</code></pre></div>{{end}}
-{{range .Invitations}}
-<div class="setting-row"><div>{{if eq .Role "admin"}}Admin{{else}}Member{{end}} invitation</div>
-<div class="org-actions"><span class="muted">{{if .Used}}Accepted{{else if .Revoked}}Revoked{{else if le .ExpiresAt $.Now}}Expired{{else}}Pending{{end}}</span>
-{{if and (not .Used) (not .Revoked) (gt .ExpiresAt $.Now)}}<form method="post" action="/organization/invitations/{{.ID}}/revoke" hx-post="/organization/invitations/{{.ID}}/revoke" hx-target="#main-content" data-immediate><button class="btn btn-sm" type="submit" {{if and (ne $.Principal.Role "owner") (ne .CreatedBy $.Principal.UserID)}}disabled title="Only the invitation creator or an owner can revoke this invitation"{{end}}>Revoke</button></form>{{end}}</div></div>
-{{else}}<p class="muted">No invitations yet.</p>{{end}}
+<div id="org-invitations">{{template "inviteRows" .}}</div>
 {{else}}<p class="muted">{{if .AuthOff}}Enable local authentication to create invitations.{{else}}Hosted invitations are managed through workspace settings when hosted teams support is available.{{end}}</p>{{end}}
 <div class="settings-footer"><span class="muted" role="status" id="org-feedback"></span><button class="btn btn-primary" type="submit" form="organization-settings" disabled>Save changes</button></div>
 {{end}}
 </div>
+{{end}}{{define "inviteRows"}}{{if .InviteURL}}<div id="organization-invite-link" class="chat-markdown"><p class="muted">Share this link (shown only once)</p><pre class="relative"><code>{{.InviteURL}}</code></pre></div>{{end}}
+{{range .Invitations}}
+<div class="setting-row" data-issuer="{{.CreatedBy}}" data-role="{{.Role}}"><div>{{if eq .Role "admin"}}Admin{{else}}Member{{end}} invitation</div>
+<div class="org-actions"><span class="muted">{{if .Used}}Accepted{{else if .Revoked}}Revoked{{else if le .ExpiresAt $.Now}}Expired{{else}}Pending{{end}}</span>
+{{if and (not .Used) (not .Revoked) (gt .ExpiresAt $.Now)}}<form method="post" action="/organization/invitations/{{.ID}}/revoke" hx-post="/organization/invitations/{{.ID}}/revoke" hx-target="this" hx-disabled-elt="find button" data-revoke><button class="btn btn-sm" type="submit" {{if and (ne $.Principal.Role "owner") (ne .CreatedBy $.Principal.UserID)}}disabled title="Only the invitation creator or an owner can revoke this invitation"{{end}}>Revoke</button></form>{{end}}</div></div>
+{{else}}<p class="muted" data-no-invites>No invitations yet.</p>{{end}}
 {{end}}`))
 
 func (h *Handler) renderOrganization(c echo.Context, data organizationPageData) error {
@@ -453,6 +454,10 @@ func (h *Handler) RenameOrganization(c echo.Context) error {
 		for id := range roles {
 			h.organizationSvc.NotifyMembership(id, p.OrgID)
 		}
+		if _, self := roles[p.UserID]; !self && isHTMX(c) && c.FormValue("inline") == "1" {
+			c.Response().Header().Set("HX-Trigger", "accountChanged")
+			return c.NoContent(http.StatusNoContent)
+		}
 	} else if err := h.organizationSvc.Store.RenameOrganization(c.Request().Context(), p.UserID, name); err != nil {
 		return orgActionError(err)
 	}
@@ -467,13 +472,9 @@ func (h *Handler) CreateOrgInvitation(c echo.Context) error {
 	if h.authMode != auth.AuthModeLocal {
 		return echo.NewHTTPError(http.StatusForbidden, "local authentication is required for invitations")
 	}
-	token, err := h.organizationSvc.Invite(c.Request().Context(), p.UserID, c.FormValue("role"))
+	token, invite, err := h.organizationSvc.CreateInvite(c.Request().Context(), p.UserID, c.FormValue("role"))
 	if err != nil {
 		return orgActionError(err)
-	}
-	data, err := h.organizationData(c)
-	if err != nil {
-		return err
 	}
 	base := strings.TrimRight(h.appBaseURL, "/")
 	if base == "" {
@@ -482,7 +483,20 @@ func (h *Handler) CreateOrgInvitation(c echo.Context) error {
 	if base == "" {
 		base = c.Scheme() + "://" + c.Request().Host
 	}
-	data.InviteURL = base + "/invite?token=" + url.QueryEscape(token)
+	link := base + "/invite?token=" + url.QueryEscape(token)
+	if isHTMX(c) && c.FormValue("inline") == "1" {
+		c.Response().Header().Set("Cache-Control", "no-store")
+		var rows bytes.Buffer
+		if err := organizationTemplate.ExecuteTemplate(&rows, "inviteRows", organizationPageData{Principal: p, InviteURL: link, Invitations: []models.OrgInvitation{invite}, Now: time.Now().Unix()}); err != nil {
+			return err
+		}
+		return c.HTMLBlob(http.StatusOK, rows.Bytes())
+	}
+	data, err := h.organizationData(c)
+	if err != nil {
+		return err
+	}
+	data.InviteURL = link
 	return h.renderOrganization(c, data)
 }
 func (h *Handler) RevokeOrgInvitation(c echo.Context) error {
@@ -494,7 +508,7 @@ func (h *Handler) RevokeOrgInvitation(c echo.Context) error {
 		return orgActionError(err)
 	}
 	if isHTMX(c) && c.FormValue("inline") == "1" {
-		return h.OrganizationPage(c)
+		return c.NoContent(http.StatusNoContent)
 	}
 	return redirectToOrganization(c)
 }
@@ -512,7 +526,7 @@ func (h *Handler) ChangeOrgMember(c echo.Context) error {
 	}
 	h.organizationSvc.NotifyMembership(c.Param("id"), p.OrgID)
 	if remove && c.Param("id") != p.UserID && isHTMX(c) && c.FormValue("inline") == "1" {
-		return h.OrganizationPage(c)
+		return c.NoContent(http.StatusNoContent)
 	}
 	return redirectToOrganization(c)
 }
