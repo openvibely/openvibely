@@ -39,7 +39,7 @@ func TestDiscordSteeringConsumptionRetainsRevocationEvidence(t *testing.T) {
 			apply := func() error {
 				switch boundary {
 				case "local":
-					return inputs.CommitLocalSteering(ctx, persistence.LocalSteeringCommit{ExecutionID: run.ID, InputIDs: []string{input.ID}, ResponsesHistory: []any{"instruction"}})
+					return inputs.CommitLocalSteering(owner, persistence.LocalSteeringCommit{ExecutionID: run.ID, InputIDs: []string{input.ID}, ResponsesHistory: []any{"instruction"}})
 				case "legacy":
 					return inputs.MarkApplied(owner, input.ID, run.ID, "turn")
 				default:

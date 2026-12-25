@@ -50,7 +50,7 @@ func TestSlackSteeringRechecksSavedBinding(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, models.ThreadInputStatus("cancelled"), stored.InputStatus)
 			} else {
-				require.Error(t, inputs.CommitLocalSteering(ctx, persistence.LocalSteeringCommit{ExecutionID: execution.ID, InputIDs: []string{input.ID}, ResponsesHistory: []any{"Instruction"}}))
+				require.Error(t, inputs.CommitLocalSteering(owner, persistence.LocalSteeringCommit{ExecutionID: execution.ID, InputIDs: []string{input.ID}, ResponsesHistory: []any{"Instruction"}}))
 				stored, err := inputs.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), input.ID)
 				require.NoError(t, err)
 				require.Equal(t, models.ThreadInputPending, stored.InputStatus)

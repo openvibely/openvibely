@@ -48,7 +48,7 @@ func TestSharedAutomationSteeringRechecksAllActors(t *testing.T) {
 				}
 				require.NoError(t, access.SetMember(ctx, models.BootstrapUserID, fixture.ProjectID, revoked, ""))
 				if boundary == "commit" {
-					err := inputs.CommitLocalSteering(ctx, persistence.LocalSteeringCommit{ExecutionID: execution.ID, InputIDs: []string{input.ID}, ResponsesHistory: []any{"instruction"}})
+					err := inputs.CommitLocalSteering(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), persistence.LocalSteeringCommit{ExecutionID: execution.ID, InputIDs: []string{input.ID}, ResponsesHistory: []any{"instruction"}})
 					require.ErrorIs(t, err, persistence.ErrProjectDenied)
 					stored, err := inputs.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), input.ID)
 					require.NoError(t, err)
