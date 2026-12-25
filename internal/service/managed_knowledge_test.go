@@ -622,3 +622,17 @@ func TestCancelledSkillCatalogDoesNotReplaceNextTurn(t *testing.T) {
 	require.Empty(t, worker.cachedKnowledgeSkills(ctx, task).index)
 	require.Contains(t, worker.cachedKnowledgeSkills(t.Context(), task).index, "demo")
 }
+
+func TestFailedMemoryIndexRefreshCanRetry(t *testing.T) {
+	stores := teststores.New(t).Stores
+	project := createChatMemoryProject(t, t.Context(), stores.Projects)
+	worker := NewWorkerService(nil, 0, stores.Projects)
+	task := models.Task{ID: "test", ProjectID: project.ID}
+	path := filepath.Join(project.RepoPath, ".openvibely", "memories", "MEMORIES.md")
+	require.NoError(t, os.Remove(path))
+	require.NoError(t, os.Mkdir(path, 0700))
+	require.Empty(t, worker.cachedKnowledgeMemories(t.Context(), task))
+	require.NoError(t, os.Remove(path))
+	require.NoError(t, os.WriteFile(path, []byte("restored"), 0600))
+	require.Equal(t, "restored", worker.cachedKnowledgeMemories(t.Context(), task))
+}

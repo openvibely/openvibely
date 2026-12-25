@@ -332,23 +332,24 @@ func (w *WorkerService) cachedKnowledgeSkills(ctx context.Context, task models.T
 			roots = append(roots, filepath.Join(r, "skills"), filepath.Join(r, "agents"))
 		}
 	}
-	return knowledgecache.Shared().Get(key, roots, func() any {
+	value, err := knowledgecache.Shared().GetContext(ctx, key, roots, func() (any, error) {
 		catalog, err := w.loadSkillCatalog(ctx, task)
-		var index string
-		if err == nil {
-			index, err = agentskills.RenderCatalogMarkdownContext(ctx, catalog)
-		}
 		if err != nil {
-			// Do not publish a failed or cancelled refresh to subsequent turns.
-			if len(roots) > 0 {
-				knowledgecache.Invalidate(roots[0])
-			}
-			return knowledgeSkills{catalog: agentskills.NewCatalog(task.ID, nil)}
+			return nil, err
 		}
-		return knowledgeSkills{catalog, index}
-	}).(knowledgeSkills)
+		index, err := agentskills.RenderCatalogMarkdownContext(ctx, catalog)
+		return knowledgeSkills{catalog, index}, err
+	})
+	if err != nil {
+		return knowledgeSkills{catalog: agentskills.NewCatalog(task.ID, nil)}
+	}
+	return value.(knowledgeSkills)
 }
 func (w *WorkerService) cachedKnowledgeMemories(ctx context.Context, task models.Task) string {
 	root, _ := memory.SharedRepoMemoryDir(projectRepoPath(ctx, w.projectRepo, task.ProjectID))
-	return knowledgecache.Shared().Get("memories:"+task.ProjectID+":"+root, []string{root}, func() any { return w.availableMemoryIndex(ctx, task) }).(string)
+	value, err := knowledgecache.Shared().GetContext(ctx, "memories:"+task.ProjectID+":"+root, []string{root}, func() (any, error) { return w.readMemoryIndex(ctx, task) })
+	if err != nil {
+		return ""
+	}
+	return value.(string)
 }
