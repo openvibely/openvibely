@@ -307,7 +307,7 @@ func (r *ChannelMessageRouter) Send(ctx context.Context, projectID string, req S
 	}
 	// Native IDs can repeat across accounts. Scope the lookup to the task's
 	// sender before checking for duplicates. Aliases and home targets are project-wide.
-	platform, ref, _, parseErr := parseSendMessageTarget(req.Target)
+	platform, ref, thread, parseErr := parseSendMessageTarget(req.Target)
 	if parseErr == nil && r.connections != nil && req.ConnectionID == "" && ref != "" && !strings.HasPrefix(ref, "#") {
 		work, err := r.workOrigin(ctx)
 		if err != nil {
@@ -324,15 +324,18 @@ func (r *ChannelMessageRouter) Send(ctx context.Context, projectID string, req S
 		}
 	}
 	if platform == "x" && ref == "reply" && r.connections != nil {
-		_, _, post, _ := parseSendMessageTarget(req.Target)
-		res := r.XAction(ctx, projectID, XAction{Connection: req.ConnectionID, OperationID: req.OperationID, Operation: "reply", Post: post, Text: req.Message})
-		if res.PendingReview {
-			return beforeSendError(channel.ErrReview.Error())
+		res := r.XAction(ctx, projectID, XAction{Connection: req.ConnectionID, OperationID: req.OperationID, Operation: "reply", Post: thread, Text: req.Message})
+		var result SendMessageResult
+		switch {
+		case res.PendingReview:
+			result = beforeSendError(channel.ErrReview.Error())
+		case res.OK:
+			result = SendMessageResult{OK: true, MessageID: res.MessageID}
+		default:
+			result.Error = "X reply blocked or unconfirmed"
 		}
-		if !res.OK {
-			return SendMessageResult{Error: "X reply blocked or unconfirmed"}
-		}
-		return SendMessageResult{OK: true, MessageID: res.MessageID}
+		result.ConnectionID = req.ConnectionID
+		return r.auditAndReturn(ctx, projectID, platform, "reply", ref, thread, req.Message, result)
 	}
 	resolved, err := r.resolveTarget(channel.WithTargetFilter(ctx, req.ConnectionID), projectID, req.Target)
 	if err != nil {
