@@ -135,8 +135,13 @@ templ changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, 
   [data-composer-action="true"] { --composer-action-hover:rgba(255,255,255,.12); }
   [data-theme="light"] [data-composer-action="true"] { --composer-action-hover:var(--ov-l-surface-hover); }
   [data-ov-theme-layer="custom"] [data-composer-action="true"] { --composer-action-hover:var(--ov-hover-bg); }
-  [data-composer-action="true"] .ov-changes-split:is(:hover,:has([aria-expanded="true"])) > .btn:not(:hover):not(:disabled):not([aria-expanded="true"]) { background:color-mix(in srgb,var(--composer-action-hover) 45%,transparent) !important; }
-  [data-composer-action="true"] .ov-changes-split > [aria-expanded="true"]:not(:disabled) { background:var(--composer-action-hover) !important; }
+  [data-composer-action="true"] .ov-changes-split:hover:not([data-action-clicked]):not(:has(> [aria-expanded="true"])) > .btn:not(:hover):not(:disabled) { background:color-mix(in srgb,var(--composer-action-hover) 45%,transparent) !important; }
+  [data-composer-action="true"] .ov-changes-split[data-action-clicked] > :is([data-changes-primary],[data-linked-pr-action]) { opacity:1; }
+  [data-changes-split][data-composer-action="true"] .ov-changes-split:is([data-action-clicked],:has(> [aria-expanded="true"])) > .btn.btn-ghost { background-color:transparent !important; }
+  @media (prefers-reduced-motion:no-preference) {
+   [data-composer-action="true"] .ov-changes-split:is([data-action-clicked],:has(> [aria-expanded="true"])) { animation:button-pop .25s ease-out; }
+   [data-composer-action="true"] .ov-changes-split:is([data-action-clicked],:has(> [aria-expanded="true"])) > .btn { transition:background-color 420ms ease-in-out,opacity 100ms ease; }
+  }
  </style>
  @changesSplitActionScript()
 }
@@ -177,6 +182,20 @@ templ changesSplitActionScript() {
    let settingsLoading=true,prefs=null,linkedTarget=null,choices=[],pending=Promise.resolve(),saveFailed=false,busy=false,saveCount=0,page=0,branchVersion=0,githubError='',localError='',localVersion=0,localChecked='',localLoading=false,mergeAllowed=false,rebaseAllowed=false;
    const linked=root.dataset.linkedPr==='true',canLocal=root.dataset.localAvailable==='true';
    const composer=root.dataset.composerAction==='true';
+   if(composer){
+    // The settings half already tracks its open state with aria-expanded.
+    const split=toggle.parentElement;
+    split.addEventListener('click',event=>{
+     const button=event.target.closest('[data-changes-primary],[data-linked-pr-action]');
+     if(!button||button.matches(':disabled,[aria-disabled="true"]'))return;
+     split.setAttribute('data-action-clicked','');
+     for(const animation of split.getAnimations())if(animation.animationName==='button-pop')animation.currentTime=0;
+    },true);
+    const reset=()=>split.removeAttribute('data-action-clicked');
+    split.addEventListener('pointerleave',reset);
+    toggle.addEventListener('pointerenter',reset);
+    split.addEventListener('focusout',()=>{if(!split.matches(':hover'))reset();});
+   }
    const projectKey=scope(root.dataset.projectId),cacheKey=projectKey+':'+root.dataset.taskId;
    const cached=snapshots.get(cacheKey);
    if(composer&&!linked){
@@ -199,7 +218,7 @@ templ changesSplitActionScript() {
    function isOpen(){return nativePopover?panel.matches(':popover-open'):!panel.hidden;}
    function position(){
     if(!isOpen())return;
-    const r=(composer?toggle.parentElement:toggle).getBoundingClientRect();
+    const r=(composer?root:toggle).getBoundingClientRect();
     panel.style.maxHeight=Math.max(0,innerHeight-16)+'px';
     const width=panel.offsetWidth,maxLeft=innerWidth-width-8;
     panel.style.left=Math.max(8,Math.min(r.right-width,maxLeft))+'px';
