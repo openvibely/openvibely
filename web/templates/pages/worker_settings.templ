@@ -143,9 +143,10 @@ templ workerSettingsContent(maxWorkers int, runningWorkers int, totalRunning int
 			function refreshRow(row, next) {
 				const field = row.querySelector('input');
 				const incoming = next.querySelector('input');
-				if (!saving && field.defaultValue !== incoming.defaultValue) {
-					if (!changed(field)) field.value = incoming.value;
-					field.defaultValue = incoming.defaultValue;
+				if (field.defaultValue !== incoming.defaultValue) {
+					const pending = changed(field);
+					if (!pending) field.value = incoming.value;
+					if (!pending || !saving) field.defaultValue = incoming.defaultValue;
 				}
 				field.setAttribute('aria-label', incoming.getAttribute('aria-label'));
 				for (let i = 0; i < row.children.length - 1; i++) {
