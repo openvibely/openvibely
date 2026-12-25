@@ -765,6 +765,7 @@ func (s *SwarmService) onChildCompletedLocked(ctx context.Context, childTaskID s
 		return err
 	}
 	parentCfg, _ := models.ParseSwarmConfig(parent.SwarmConfig)
+	var replaceReview, replaceMerge bool
 	if child.Status == models.StatusFailed {
 		failedStatus := "failed"
 		if child.SwarmStatus == "followup_pending" || child.SwarmStatus == "followup_failed" {
@@ -775,7 +776,15 @@ func (s *SwarmService) onChildCompletedLocked(ctx context.Context, childTaskID s
 				return err
 			}
 		}
-		return s.recomputeParentStatusLocked(ctx, parent.ID)
+		// A superseded run may fail after its replacement's prerequisites finish.
+		// Let this callback schedule the replacement in that case.
+		cfg, err := models.ParseSwarmConfig(child.SwarmConfig)
+		stale := err == nil && persistence.SwarmRoleNeedsFreshRun(child.Status, cfg.RerunGeneration, parentCfg.Generation)
+		replaceReview = stale && child.SwarmRole == models.SwarmRoleReviewer
+		replaceMerge = stale && isMergerRole(child.SwarmRole)
+		if !replaceReview && !replaceMerge {
+			return s.recomputeParentStatusLocked(ctx, parent.ID)
+		}
 	}
 	if child.Status == models.StatusCancelled {
 		return s.handleChildCancelled(ctx, parent, child, parentCfg)
@@ -812,7 +821,7 @@ func (s *SwarmService) onChildCompletedLocked(ctx context.Context, childTaskID s
 		}
 	}
 	workersReady := persistence.SwarmWorkersReady(children, parentCfg.Generation)
-	if child.Status == models.StatusCompleted && parentCfg.ReviewerEnabled && workersReady {
+	if (child.Status == models.StatusCompleted || replaceReview) && parentCfg.ReviewerEnabled && workersReady {
 		if reviewer := nextSwarmReview(children, parentCfg.Generation); reviewer != nil {
 			if source := reviewSource(child, children, parentCfg.Generation); source != nil {
 				if err := s.dispatchCompletedChildSuccessor(ctx, parent, source, reviewer); err != nil {
@@ -848,7 +857,7 @@ func (s *SwarmService) onChildCompletedLocked(ctx context.Context, childTaskID s
 		return err
 	}
 	readyToMerge := persistence.SwarmWorkersReady(children, parentCfg.Generation) && persistence.SwarmReviewReady(children, parentCfg)
-	if parentCfg.MergerEnabled && parentCfg.Generation > parentCfg.MergedGeneration && child.Status == models.StatusCompleted && readyToMerge {
+	if parentCfg.MergerEnabled && parentCfg.Generation > parentCfg.MergedGeneration && readyToMerge && (child.Status == models.StatusCompleted || replaceMerge) {
 		if merger := nextSwarmMerger(children, parentCfg.Generation, isMergerRole(child.SwarmRole)); merger != nil {
 			source := child
 			if isMergerRole(child.SwarmRole) {
@@ -938,7 +947,7 @@ func nextSwarmReview(children []models.Task, generation int) *models.Task {
 	if err != nil || cfg.ReviewedGeneration >= generation {
 		return nil
 	}
-	stale := reviewer.Status == models.StatusCompleted && cfg.RerunGeneration < generation
+	stale := persistence.SwarmRoleNeedsFreshRun(reviewer.Status, cfg.RerunGeneration, generation)
 	if reviewer.Status != models.StatusBlocked && !stale {
 		return nil
 	}
@@ -957,7 +966,8 @@ func nextSwarmMerger(children []models.Task, generation int, mergerCallback bool
 		return nil
 	}
 	// A previously integrated merger can be requested again by a manual review.
-	rerun := merger.Status == models.StatusCompleted && (cfg.RerunGeneration < generation || (!mergerCallback && cfg.MergedGeneration >= generation))
+	rerun := persistence.SwarmRoleNeedsFreshRun(merger.Status, cfg.RerunGeneration, generation) ||
+		(merger.Status == models.StatusCompleted && !mergerCallback && cfg.MergedGeneration >= generation)
 	if merger.Status != models.StatusBlocked && !rerun {
 		return nil
 	}

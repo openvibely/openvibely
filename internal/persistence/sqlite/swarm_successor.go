@@ -134,7 +134,7 @@ func checkSwarmFollowup(ctx context.Context, tx sqlExecutor, taskID string, star
 		if err != nil {
 			return err
 		}
-		if status == models.StatusPending || status == models.StatusBlocked || (status == models.StatusCompleted && child.RerunGeneration < cfg.Generation) {
+		if status == models.StatusPending || status == models.StatusBlocked || persistence.SwarmRoleNeedsFreshRun(status, child.RerunGeneration, cfg.Generation) {
 			return persistence.ErrSwarmNotReady
 		}
 	}
