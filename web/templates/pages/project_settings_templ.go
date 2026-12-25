@@ -477,7 +477,7 @@ func EditProjectDialog(project *models.Project, agents []models.LLMConfig, local
 			return templ_7745c5c3_Err
 		}
 		if project.RepoPath != "" {
-			templ_7745c5c3_Err = repositorySyncPanel(project.ID).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = repositorySyncPanel(project.ID, project.RepositorySyncFingerprint()).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

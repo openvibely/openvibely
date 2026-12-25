@@ -2,8 +2,8 @@ package pages
 
 import "github.com/openvibely/openvibely/web/templates/components"
 
-templ repositorySyncPanel(projectID string) {
- <section id="edit-project-sync" role="tabpanel" aria-labelledby="edit-project-sync-tab" data-project-panel="sync" data-sync-url={ "/projects/"+projectID+"/repository-sync" } hidden>
+templ repositorySyncPanel(projectID, fingerprint string) {
+ <section id="edit-project-sync" role="tabpanel" aria-labelledby="edit-project-sync-tab" data-project-panel="sync" data-sync-fingerprint={ fingerprint } data-sync-url={ "/projects/"+projectID+"/repository-sync" } hidden>
   <style>
    #edit-project-sync { --inspector-label-width:84px; --inspector-col-gap:8px; --inspector-press-scale:1; padding:10px 12px; }
    #edit-project-sync [hidden] { display:none!important }
@@ -54,7 +54,8 @@ templ repositorySyncPicker() {
   const run=panel.querySelector('[data-sync-run]'), last=panel.querySelector('[data-sync-last]');
   const message=panel.querySelector('[data-sync-message]'), retry=panel.querySelector('[data-sync-retry]');
   const warning=panel.querySelector('[data-sync-warning]');
-  let current,settings,fingerprint,loading=false,busy=false,initial='',lastTarget='',lastTime=0;
+  const fingerprint=panel.dataset.syncFingerprint;
+  let current,settings,loading=false,busy=false,initial='',lastTarget='',lastTime=0;
   const ui=window.createInspectorPicker(modal,picker,()=>busy);
   const group=key=>picker.querySelector('[data-options="'+key+'"]');
   const target=()=>settings.remote+'/'+settings.branch;
@@ -70,7 +71,8 @@ templ repositorySyncPicker() {
    last.textContent=lastTarget===target() && lastTime ? 'Last synced '+new Date(lastTime*1000).toLocaleString() : 'Never synced';
   }
   async function request(body){
-   const response=await fetch(panel.dataset.syncUrl,body?{method:'POST',body}:{});
+   const url=panel.dataset.syncUrl+(body?'':'?sync_fingerprint='+encodeURIComponent(fingerprint));
+   const response=await fetch(url,body?{method:'POST',body}:{});
    const data=await response.json().catch(()=>null);
    if(!response.ok||!data) throw Error(data?.message||'Repository sync is unavailable.');
    return data;
@@ -87,7 +89,7 @@ templ repositorySyncPicker() {
       button.className='ov-menu-option w-full';button.textContent=value;group(key).append(button);
      }
     }
-    fingerprint=data.fingerprint;settings=data.settings;initial=JSON.stringify(settings);lastTarget=target();lastTime=data.last_sync;
+    settings=data.settings;initial=JSON.stringify(settings);lastTarget=target();lastTime=data.last_sync;
     render();message.hidden=!data.warning;
     if(data.warning){message.textContent=data.warning;run.disabled=true;rows.filter(row=>row.dataset.detailProperty!=='trigger').forEach(row=>row.disabled=true)}
     panel.querySelector('[data-sync-controls]').hidden=false;
