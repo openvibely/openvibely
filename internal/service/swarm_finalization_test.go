@@ -18,6 +18,31 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestDynamicSwarmCleanupWaitsForWorkerFollowup(t *testing.T) {
+	ctx := t.Context()
+	env := teststores.New(t)
+	project := models.Project{Name: "shared", RepoPath: createTestGitRepo(t)}
+	require.NoError(t, env.Projects.Create(ctx, &project))
+	ws := NewWorktreeService(env.Tasks, env.Projects, env.Settings)
+	lead := models.Task{ProjectID: project.ID, Title: "Lead", Prompt: "delegate", Category: models.CategoryActive, Status: models.StatusRunning, Priority: 2}
+	require.NoError(t, env.Tasks.Create(ctx, &lead))
+	dir, _, err := ws.SetupWorktree(ctx, &lead, project.RepoPath)
+	require.NoError(t, err)
+	worker := models.Task{ProjectID: project.ID, Title: "Worker", Prompt: "check", Category: models.CategoryActive, Status: models.StatusRunning, Priority: 2, ParentTaskID: &lead.ID, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm}
+	require.NoError(t, env.Tasks.Create(ctx, &worker))
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, worker.ID, models.StatusCompleted))
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, lead.ID, models.StatusCompleted))
+
+	// The clean branch is already at the target tip. Only the active worker prevents cleanup.
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, worker.ID, models.StatusRunning))
+	require.NoError(t, ws.CleanupMergedWorktrees(ctx))
+	require.DirExists(t, dir)
+
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, worker.ID, models.StatusCompleted))
+	require.NoError(t, ws.CleanupMergedWorktrees(ctx))
+	require.NoDirExists(t, dir)
+}
+
 func TestDynamicSwarmSharedFinalization(t *testing.T) {
 	for _, tc := range []struct{ action, trigger string }{{models.GitOff, models.GitCompletion}, {models.GitMerge, models.GitCompletion}, {models.GitMerge, models.GitGoal}} {
 		t.Run(tc.action+"/"+tc.trigger, func(t *testing.T) { testSharedFinalization(t, tc.action, tc.trigger) })
