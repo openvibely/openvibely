@@ -267,9 +267,9 @@ func TestDynamicSwarmScopedMessaging(t *testing.T) {
 	require.Contains(t, out, sender.ID)
 }
 
-// A real tool round trip and a single execution slot exercise the yield path
+// A lead and a worker each keep their own slot during the tool round trip
 // through provider, task admission, shared checkout and finalization together.
-func TestDynamicSwarmSingleSlotRoundTrip(t *testing.T) {
+func TestDynamicSwarmTwoSlotRoundTrip(t *testing.T) {
 	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	h, _, configs := setupTestHandler(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
@@ -277,7 +277,7 @@ func TestDynamicSwarmSingleSlotRoundTrip(t *testing.T) {
 	h.worktreeSvc = service.NewWorktreeService(h.taskRepo, h.projectRepo, h.settingsRepo)
 	h.llmSvc.SetWorktreeService(h.worktreeSvc)
 	h.llmSvc.SetTaskService(h.taskSvc)
-	project := &models.Project{Name: "One slot", RepoPath: createHandlerTestGitRepo(t)}
+	project := &models.Project{Name: "Two slots", RepoPath: createHandlerTestGitRepo(t)}
 	require.NoError(t, h.projectSvc.Create(ctx, project))
 	var mu sync.Mutex
 	calls := 0
@@ -298,22 +298,34 @@ func TestDynamicSwarmSingleSlotRoundTrip(t *testing.T) {
 			payload, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": fmt.Sprintf("call_%d", calls), "type": "function", "function": map[string]any{"name": name, "arguments": args}}}}, "finish_reason": "tool_calls"}}})
 			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", payload)
 		}
-		switch calls {
-		case 1:
+		// With two slots the worker request may arrive before the lead asks to wait.
+		isWorker := false
+		for _, msg := range req.Messages {
+			if msg.Role == "user" && strings.Contains(msg.Content, "Independent assignment") {
+				isWorker = true
+			}
+		}
+		switch {
+		case calls == 1:
 			tool("create_task", `{"swarm":true,"title":"Write tests","prompt":"Independent assignment"}`)
 			return
-		case 2:
+		case !isWorker && calls < 4:
 			var created struct {
 				ID string `json:"task_id"`
 			}
-			result := req.Messages[len(req.Messages)-1].Content
+			var result string
+			for _, msg := range req.Messages {
+				if msg.Role == "tool" {
+					result = msg.Content
+				}
+			}
 			if json.Unmarshal([]byte(result), &created) != nil || created.ID == "" {
 				t.Errorf("spawn failed %s", result)
 				break
 			}
 			tool("wait_for_task", fmt.Sprintf(`{"task_id":%q,"timeout_ms":10000}`, created.ID))
 			return
-		case 3:
+		case isWorker:
 			for _, msg := range req.Messages {
 				if strings.Contains(msg.Content, "private background") {
 					t.Error("worker inherited lead context")
@@ -324,7 +336,7 @@ func TestDynamicSwarmSingleSlotRoundTrip(t *testing.T) {
 					t.Error("worker can spawn")
 				}
 			}
-		case 4:
+		case calls == 4:
 			var status, mail int
 			for _, msg := range req.Messages {
 				if msg.Role == "tool" && strings.Contains(msg.Content, `"status":"completed"`) {
@@ -352,7 +364,7 @@ func TestDynamicSwarmSingleSlotRoundTrip(t *testing.T) {
 	})
 	h.workerSvc.Start(ctx)
 	defer h.workerSvc.Stop()
-	h.workerSvc.Resize(1)
+	h.workerSvc.Resize(2)
 	lead := createTask(t, h, project.ID, "Lead", func(task *models.Task) { task.AgentID = &agent.ID; task.Prompt = "Use a worker. private background" })
 	require.Eventually(t, func() bool {
 		saved, err := h.taskRepo.GetByID(ctx, lead.ID)

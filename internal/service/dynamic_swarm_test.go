@@ -13,6 +13,41 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestDynamicSwarmSingleSlotLimits(t *testing.T) {
+	ctx := t.Context()
+	env := teststores.New(t)
+	one := 1
+	project := &models.Project{Name: "Limited", MaxWorkers: &one}
+	require.NoError(t, env.Projects.Create(ctx, project))
+	model := &models.LLMConfig{Name: "Limited", Provider: models.ProviderOpenAI, Model: "gpt-5.5", APIKey: "test", MaxWorkers: 1}
+	require.NoError(t, env.LLMConfigs.Create(ctx, model))
+	lead := models.Task{ProjectID: project.ID, Title: "Lead", Prompt: "delegate", Status: models.StatusRunning, Category: models.CategoryActive, Priority: 2}
+	require.NoError(t, env.Tasks.Create(ctx, &lead))
+	exec := models.Execution{TaskID: lead.ID, Status: models.ExecRunning, AgentConfigID: model.ID}
+	require.NoError(t, env.Executions.Create(ctx, &exec))
+	pool := newTestWorkerService(t)
+	s := &LLMService{taskSvc: NewTaskService(env.Tasks, nil, pool), taskRepo: env.Tasks, execRepo: env.Executions, llmConfigRepo: env.LLMConfigs}
+	reject := func(limit string) {
+		t.Helper()
+		_, err := s.spawnWorker(ctx, lead, exec.ID, json.RawMessage(`{"title":"Worker","prompt":"assignment","swarm":true}`))
+		require.ErrorContains(t, err, limit+" worker limit is 1")
+	}
+	pool.numWorkers = 1
+	reject("global")
+	pool.numWorkers = 2
+	pool.SetProjectRepo(env.Projects)
+	reject("project")
+	pool.SetProjectRepo(nil)
+	pool.SetLLMConfigRepo(env.LLMConfigs)
+	reject("model")
+	saved, err := env.Tasks.GetByID(ctx, lead.ID)
+	require.NoError(t, err)
+	require.Empty(t, saved.SwarmRole)
+	children, err := env.Tasks.ListSwarmChildren(ctx, lead.ID)
+	require.NoError(t, err)
+	require.Empty(t, children)
+}
+
 func TestDynamicSwarmRuntime(t *testing.T) {
 	ctx := t.Context()
 	env := teststores.New(t)
@@ -216,17 +251,19 @@ func TestDynamicSwarmWaitCapacity(t *testing.T) {
 	require.NoError(t, pool.AcquireWorkerSlots(ctx, "default", ""))
 	owned := true
 	ctx = pool.WithWaitCapacity(ctx, "default", "", &owned)
-	n := 0
-	require.NoError(t, whileWaiting(ctx, time.Time{}, taskWakeups{}, func() (bool, error) {
-		n++
-		if n == 1 {
-			return false, nil
-		}
-		require.Zero(t, pool.TotalRunning())
-		return true, nil
+	deadline := time.Now().Add(20 * time.Millisecond)
+	require.NoError(t, whileWaiting(ctx, deadline, taskWakeups{}, func() (bool, error) {
+		require.True(t, owned)
+		require.Equal(t, 1, pool.TotalRunning())
+		return !time.Now().Before(deadline), nil
 	}))
+	require.NoError(t, ctx.Err())
+	require.NoError(t, waitForIdleWorkers(ctx, taskWakeups{}, func() (bool, error) { return pool.TotalRunning() == 0, nil }))
 	require.True(t, owned)
 	require.Equal(t, 1, pool.TotalRunning())
 	cancel()
 	require.ErrorIs(t, whileWaiting(ctx, time.Time{}, taskWakeups{}, func() (bool, error) { return false, nil }), context.Canceled)
+	require.True(t, owned)
+	require.Equal(t, 1, pool.TotalRunning())
+	pool.ReleaseWorkerSlots("default", "")
 }

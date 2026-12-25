@@ -46,6 +46,17 @@ func (s *LLMService) spawnWorker(ctx context.Context, caller models.Task, execID
 	if a.AgentID == "" {
 		a.AgentID = exec.AgentConfigID
 	}
+	// The lead keeps its reservation during tool calls. Reject only limits
+	// that make parallel execution impossible, not a temporarily busy pool.
+	pool := s.taskSvc.workerSvc
+	switch {
+	case pool.NumWorkers() == 1:
+		return "", errors.New("the global worker limit is 1. Continue without a worker or raise the limit")
+	case pool.getProjectMaxWorkers(caller.ProjectID) == 1:
+		return "", errors.New("the project worker limit is 1. Continue without a worker or raise the limit")
+	case a.AgentID == exec.AgentConfigID && pool.getModelMaxWorkers(a.AgentID) == 1:
+		return "", errors.New("the lead's model worker limit is 1. Choose a different model or continue without a worker")
+	}
 	if a.AgentID != exec.AgentConfigID || a.Effort != "" {
 		if s.llmConfigRepo == nil {
 			return "", errors.New("worker model unavailable")
@@ -186,7 +197,6 @@ func (s *LLMService) WithSwarmTools(rt *llmcontracts.RuntimeTools, t models.Task
 
 type waitLeaseKey struct{}
 type waitLease struct {
-	mu             sync.Mutex
 	pool           *WorkerService
 	project, model string
 	owned          *bool
@@ -225,28 +235,11 @@ func (s *LLMService) watchTaskEvents(project, execID string) (taskWakeups, func(
 	}
 }
 
-// Surrender reservations only while the model is suspended. The execution's
-// normal deferred release must not release another task's slot on cancellation.
-func whileWaiting(ctx context.Context, until time.Time, w taskWakeups, check func() (bool, error)) (err error) {
-	lease, _ := ctx.Value(waitLeaseKey{}).(*waitLease)
-	if lease != nil {
-		lease.mu.Lock()
-		defer lease.mu.Unlock()
-	}
-	if done, e := check(); done || e != nil {
-		return e
-	}
-	if lease != nil && *lease.owned {
-		*lease.owned = false
-		lease.pool.ReleaseWorkerSlots(lease.project, lease.model)
-		lease.pool.DispatchNext()
-		defer func() {
-			if e := lease.pool.acquireWorkerSlots(ctx, lease.project, lease.model, false); e != nil {
-				err = e
-			} else {
-				*lease.owned = true
-			}
-		}()
+// A tool wait keeps the caller's slots so a timeout or message can return
+// immediately, even if other tasks are queued for the same model.
+func whileWaiting(ctx context.Context, until time.Time, w taskWakeups, check func() (bool, error)) error {
+	if done, err := check(); done || err != nil {
+		return err
 	}
 	// Keep the provider inactivity watchdog alive. A store without a live
 	// broadcaster (including subscriber exhaustion) gets a fallback recheck.
@@ -373,6 +366,28 @@ func (s *LLMService) waitForTask(ctx context.Context, t models.Task, input json.
 	return taskToolJSON(result)
 }
 
+// Only yield after the model has finished. Queued workers must be able to
+// drain even if limits were reduced or several leads finished together.
+func waitForIdleWorkers(ctx context.Context, w taskWakeups, idle func() (bool, error)) (err error) {
+	if done, err := idle(); done || err != nil {
+		return err
+	}
+	lease, _ := ctx.Value(waitLeaseKey{}).(*waitLease)
+	if lease != nil && *lease.owned {
+		*lease.owned = false
+		lease.pool.ReleaseWorkerSlots(lease.project, lease.model)
+		lease.pool.DispatchNext()
+		defer func() {
+			if e := lease.pool.acquireWorkerSlots(ctx, lease.project, lease.model, false); e != nil {
+				err = e
+			} else {
+				*lease.owned = true
+			}
+		}()
+	}
+	return whileWaiting(ctx, time.Time{}, w, idle)
+}
+
 // LockSharedFinalization waits without holding the admission gate. A worker
 // may start while we reacquire an execution slot, so check again under the gate.
 func (s *LLMService) LockSharedFinalization(ctx context.Context, t *models.Task) (func(), error) {
@@ -380,7 +395,7 @@ func (s *LLMService) LockSharedFinalization(ctx context.Context, t *models.Task)
 	defer stop()
 	idle := func() (bool, error) { return sharedWorkersIdle(ctx, s.taskRepo, t) }
 	for {
-		if err := whileWaiting(ctx, time.Time{}, w, idle); err != nil {
+		if err := waitForIdleWorkers(ctx, w, idle); err != nil {
 			return nil, err
 		}
 		unlock := persistence.LockTaskLifecycle(t.ID)
