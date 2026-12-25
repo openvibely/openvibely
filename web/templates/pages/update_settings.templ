@@ -80,7 +80,10 @@ templ UpdateSettingsContent(projectID string, snapshot update.CoordinatorSnapsho
     const toggle = form.elements.automatic_updates;
     const save = form.querySelector('button[type=submit]');
     const syncSave = () => { save.disabled = toggle.checked === toggle.defaultChecked; };
-    toggle.addEventListener('change', syncSave);
+    toggle.addEventListener('change', () => {
+     form.querySelector('.settings-footer [role="status"]')?.remove();
+     syncSave();
+    });
     syncSave();
    })();
    </script>
