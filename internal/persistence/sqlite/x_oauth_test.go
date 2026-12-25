@@ -269,3 +269,58 @@ func TestXTogglePreservesOnlyCurrentInboundVerification(t *testing.T) {
 	require.NoError(t, s.XSwitch(ctx, project, c.ID, g.C.Revision+1, "disconnect"))
 	require.Error(t, verify("77"))
 }
+
+func TestXTogglePreservesRestrictedOutboundTargets(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, Role: "owner", OrgID: models.DefaultOrgID})
+	project := createThreadInputProject(t, ctx, db).ID
+	s := NewChannelStore(db)
+	origin := func(id string) channel.Origin {
+		o, err := s.Resolve(ctx, project, "x", id)
+		require.NoError(t, err)
+		o.Principal = models.BootstrapUserID
+		return o
+	}
+	for _, id := range []string{"11", "22"} {
+		c := channel.Connection{ID: "receiver-" + id, Scope: "app", Account: id, OwnerID: models.DefaultOrgID, Config: `{"AutomationConsent":true,"Scopes":["tweet.write","dm.read","dm.write","follows.write"],"DMOptIn":["77","78"]}`}
+		require.NoError(t, s.XCommit(ctx, project, persistence.XGrant{C: c, App: []byte("app"), Token: []byte("token"), AppCap: 5, Cap: 3, Estimate: 1}, false, false))
+	}
+	o := origin("receiver-11")
+	edit := func(edits []channel.Edit) {
+		change := channel.Changes{Provider: "x"}
+		snap, err := s.Permissions(ctx, project, []channel.Changes{change}, false)
+		require.NoError(t, err)
+		change.Version, change.Edits = snap[0].Version, edits
+		_, err = s.Permissions(ctx, project, []channel.Changes{change}, true)
+		require.NoError(t, err)
+	}
+	ids := []string{o.ConnectionID}
+	var edits []channel.Edit
+	for _, field := range []string{"actions.send", "actions.dm", "actions.follow"} {
+		edits = append(edits, channel.Edit{IDs: ids, Field: field, Op: "mode", Mode: "allow"})
+	}
+	for field, target := range map[string]string{"outbound.account": "me", "outbound.user": "77", "outbound.public": "77"} {
+		m := channel.Member{ID: target}
+		require.NoError(t, s.RecordMember(ctx, o, field, m, false))
+		edits = append(edits, channel.Edit{IDs: ids, Field: field, Op: "add", Members: []channel.Member{m}})
+	}
+	removed := channel.Member{ID: "78"}
+	require.NoError(t, s.RecordMember(ctx, o, "outbound.user", removed, false))
+	edit(append(edits, channel.Edit{IDs: ids, Field: "outbound.user", Op: "add", Members: []channel.Member{removed}}))
+	check := func(o channel.Origin, op, kind, target string) error {
+		_, err := checkChannelAction(ctx, db, channel.Action{Origin: o, Operation: op, Kind: kind, Target: target, Body: "hello"})
+		return err
+	}
+	require.ErrorIs(t, check(o, "send", "user", "78"), channel.ErrReview)
+	require.NoError(t, s.XSwitch(ctx, project, o.ConnectionID, o.Revision, "disable"))
+	edit([]channel.Edit{{IDs: ids, Field: "outbound.user", Op: "remove", Members: []channel.Member{removed}}})
+	require.NoError(t, s.XSwitch(ctx, project, o.ConnectionID, o.Revision+1, "enable"))
+	live := origin(o.ConnectionID)
+	require.NoError(t, check(live, "send", "account", "me"))
+	require.ErrorIs(t, check(live, "send", "user", "77"), channel.ErrReview)
+	require.ErrorIs(t, check(live, "follow", "public", "77"), channel.ErrReview)
+	require.ErrorIs(t, check(live, "send", "user", "78"), channel.ErrUnavailable)
+	require.ErrorIs(t, check(o, "send", "user", "77"), channel.ErrUnavailable)
+	_, err := verifiedMember(ctx, db, project, "receiver-22", "outbound.user", channel.Member{ID: "77"})
+	require.Error(t, err)
+}
