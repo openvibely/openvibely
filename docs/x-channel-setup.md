@@ -10,7 +10,7 @@ You supply and fund an [X developer app](https://developer.x.com/). Check [curre
 
 ## Token renewal
 
-OpenVibely checks enabled accounts at startup and every 15 minutes, including accounts used only for posting. It refreshes grants within an hour of expiry. Temporary failures keep the saved credentials and trigger retries with backoff. Rate limits pause requests across the app. If X returns `invalid_grant`, reconnect that account. A rejected read can retry once with a replacement token. OpenVibely never automatically repeats a write during OAuth recovery.
+OpenVibely checks enabled accounts at startup and every 15 minutes, including accounts used only for posting. It refreshes grants within an hour of expiry. Temporary failures keep the saved credentials and trigger retries with backoff. A rate limit pauses only the affected endpoint until the limit resets. User limits apply to one account, while app limits apply to all accounts sharing the developer app. If X returns `invalid_grant`, reconnect that account. A rejected read can retry once with a replacement token. OpenVibely never automatically repeats a write during OAuth recovery.
 
 ## Authorize an account
 
