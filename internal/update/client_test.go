@@ -440,6 +440,28 @@ func TestCheckIfDueRecoversFromFutureScheduleTimestamps(t *testing.T) {
 		}
 	})
 
+	t.Run("previous success does not block retries after clock correction", func(t *testing.T) {
+		requests, failures = 0, 1
+		ahead := corrected.Add(12 * time.Hour)
+		state := persistedClientState{
+			LastSuccessfulCheck: ahead.Add(-24 * time.Hour),
+			Failures:            1,
+			NextAttempt:         ahead.Add(time.Minute),
+		}
+		if err := newClient(ahead).saveState(state); err != nil {
+			t.Fatal(err)
+		}
+		if _, checked, err := newClient(corrected).CheckIfDue(context.Background(), current); !checked || err == nil || requests != 1 {
+			t.Fatalf("retry after correction: checked=%v err=%v requests=%d", checked, err, requests)
+		}
+		if _, checked, err := newClient(corrected.Add(time.Minute)).CheckIfDue(context.Background(), current); checked || err != nil || requests != 1 {
+			t.Fatalf("retry before backoff expired: checked=%v err=%v requests=%d", checked, err, requests)
+		}
+		if _, checked, err := newClient(corrected.Add(2*time.Minute)).CheckIfDue(context.Background(), current); !checked || err != nil || requests != 2 {
+			t.Fatalf("retry after backoff: checked=%v err=%v requests=%d", checked, err, requests)
+		}
+	})
+
 	t.Run("legitimate three-failure cooldown still skips network", func(t *testing.T) {
 		requests, failures = 0, 0
 		if err := newClient(corrected).saveState(persistedClientState{Failures: 3, NextAttempt: corrected.Add(24 * time.Hour)}); err != nil {
