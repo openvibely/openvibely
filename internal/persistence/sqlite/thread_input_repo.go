@@ -233,7 +233,16 @@ func (r *ThreadInputRepo) CreateSteeringForActiveExecution(ctx context.Context, 
 	if input.ExpectedTurnID != activeExecutionID {
 		return persistence.ErrActiveTurnChanged
 	}
+	// Both insert paths replace input with the stored row. Keep its causal
+	// context until the input and bindings can commit together.
+	automation := input.SteeringAutomation
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		bindAutomation := func() error {
+			if automation == nil {
+				return nil
+			}
+			return bindAutomationThreadInputWithExecutor(ctx, tx, input.ID, *automation, "causal")
+		}
 		if actor, identified := models.PrincipalFromContext(ctx); identified {
 			if actor.UserID == "" {
 				return persistence.ErrProjectDenied
@@ -264,8 +273,15 @@ func (r *ThreadInputRepo) CreateSteeringForActiveExecution(ctx context.Context, 
 			if closed {
 				input.InputMode, input.InputStatus = models.ThreadInputModeQueued, models.ThreadInputPending
 				input.TurnID, input.ExpectedTurnID = "", ""
-				return r.createQueuedWithExecutor(ctx, tx, input)
+				if err := r.createQueuedWithExecutor(ctx, tx, input); err != nil {
+					return err
+				}
+				return bindAutomation()
 			}
+		}
+		origin, err := followupChannelOrigin(ctx, tx, input, input.ProjectID, input.TaskID)
+		if err != nil {
+			return err
 		}
 		input.TurnID = activeExecutionID
 		input.InputMode = models.ThreadInputModeSteering
@@ -352,13 +368,21 @@ func (r *ThreadInputRepo) CreateSteeringForActiveExecution(ctx context.Context, 
 		if err := r.saveInputAuthor(ctx, tx, input); err != nil {
 			return err
 		}
+		if origin.ConnectionID != "" {
+			if err := rememberChannel(ctx, tx, "input", input.ID, origin); err != nil {
+				return err
+			}
+		}
 		if err := snapshotTelegramInput(ctx, tx, input); err != nil {
 			return err
 		}
 		if err := snapshotDiscordInput(ctx, tx, input); err != nil {
 			return err
 		}
-		return snapshotSlackInput(ctx, tx, input)
+		if err := snapshotSlackInput(ctx, tx, input); err != nil {
+			return err
+		}
+		return bindAutomation()
 	})
 	if err == nil && input.InputMode == models.ThreadInputModeSteering {
 		r.notifySteeringWakeups(activeExecutionID)
@@ -1188,26 +1212,16 @@ func (r *ThreadInputRepo) RequeuePendingSteering(ctx context.Context, ids []stri
 	return requeued, nil
 }
 
-func (r *ThreadInputRepo) RequeuePendingSteeringForExecution(ctx context.Context, runExecutionID string) ([]models.ThreadInput, error) {
-	return r.requeueExecutionSteering(ctx, runExecutionID, false)
-}
-
 // CloseWorkerSteering queues undelivered input atomically with closing the
 // model turn. The execution stays running until Git finalization finishes.
 func (r *ThreadInputRepo) CloseWorkerSteering(ctx context.Context, runExecutionID string) ([]models.ThreadInput, error) {
-	return r.requeueExecutionSteering(ctx, runExecutionID, true)
-}
-
-func (r *ThreadInputRepo) requeueExecutionSteering(ctx context.Context, runExecutionID string, closeTurn bool) ([]models.ThreadInput, error) {
 	if runExecutionID == "" {
 		return nil, nil
 	}
 	var requeued []models.ThreadInput
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
-		if closeTurn {
-			if _, err := tx.ExecContext(ctx, `UPDATE executions SET steering_closed=1 WHERE id=? AND status='running'`, runExecutionID); err != nil {
-				return err
-			}
+		if _, err := tx.ExecContext(ctx, `UPDATE executions SET steering_closed=1 WHERE id=? AND status='running'`, runExecutionID); err != nil {
+			return err
 		}
 		inputs, err := r.listWithExecutor(ctx, tx, `WHERE input_mode = 'steering' AND input_status = 'pending' AND run_execution_id = ?
 			AND NOT EXISTS (

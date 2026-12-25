@@ -2104,7 +2104,7 @@ func (s *LLMService) requeuePendingTaskSteeringForExecution(ctx context.Context,
 	if s.threadInputRepo == nil {
 		return
 	}
-	requeued, err := s.threadInputRepo.RequeuePendingSteeringForExecution(ctx, execID)
+	requeued, err := s.threadInputRepo.CloseWorkerSteering(context.WithoutCancel(ctx), execID)
 	if err != nil {
 		applog.Infof("[agent-svc] ExecuteTaskWithAgent exec=%s error requeueing pending steering: %v", execID, err)
 		return

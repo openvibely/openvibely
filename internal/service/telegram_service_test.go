@@ -1755,6 +1755,14 @@ func TestTelegramService_ProcessSendToTask_QueuesWhenTaskActive(t *testing.T) {
 	assert.Equal(t, int64(0), updatedTask.TelegramChatID)
 	assert.Equal(t, models.TaskOriginTelegram, inputs[0].Source)
 	assert.Equal(t, int64(12345), inputs[0].TelegramChatID)
+	result, err = handlers["send_to_task"](ctx, []byte(`{"task_id":"`+task.ID+`","message":"correction","mode":"steer"}`))
+	require.NoError(t, err)
+	steers, err := svc.threadInputRepo.PreparePendingSteering(ctx, active.ID, active.ID)
+	require.NoError(t, err)
+	require.Len(t, steers, 1)
+	require.Equal(t, int64(12345), steers[0].TelegramChatID)
+	require.Contains(t, result, "mode=steer message_id="+steers[0].ID)
+
 }
 
 func TestTelegramService_ProcessSendToTask_QueuesDuringStartingFirstTurnBeforeExecutionExists(t *testing.T) {
