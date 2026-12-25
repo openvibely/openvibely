@@ -39,3 +39,47 @@ func TestOpenPullRequestState(t *testing.T) {
 		}
 	}
 }
+
+func TestSwarmParentIcon(t *testing.T) {
+	parent := models.Task{SwarmRole: models.SwarmRoleParent, Status: models.StatusBlocked, Category: models.CategoryActive}
+	waiting := models.Task{SwarmRole: models.SwarmRoleReviewer, Status: models.StatusBlocked}
+	queued := models.Task{Status: models.StatusRunning, WorkerCapacityQueued: true}
+	for _, role := range []models.SwarmRole{models.SwarmRolePlanner, models.SwarmRoleWorker, models.SwarmRoleReviewer, models.SwarmRoleMerger} {
+		parent.SwarmChildren = []models.Task{waiting, queued, {SwarmRole: role, Status: models.StatusRunning}, waiting}
+		if got := Display(parent); got != Display(models.Task{Status: models.StatusRunning}) {
+			t.Errorf("running %s: %+v", role, got)
+		}
+	}
+	for _, tc := range []struct {
+		child models.Task
+		want  string
+	}{
+		{waiting, "blocked"},
+		{queued, "queued"},
+		{models.Task{Status: models.StatusPending}, "queued"},
+		{models.Task{Status: models.StatusQueued}, "queued"},
+	} {
+		parent.SwarmChildren = []models.Task{tc.child, waiting}
+		if got := Display(parent).Key; got != tc.want {
+			t.Errorf("%s child: got %s, want %s", tc.child.Status, got, tc.want)
+		}
+	}
+	parent.Category, parent.SwarmStatus, parent.SwarmChildren = models.CategoryBacklog, "planning", nil
+	if got := Display(parent).Key; got != "pending" {
+		t.Errorf("unstarted swarm: %s", got)
+	}
+	for _, task := range []models.Task{
+		{Status: models.StatusCompleted}, {Status: models.StatusCancelled}, {Status: models.StatusFailed},
+		{Status: models.StatusCompleted, GoalMet: true}, {Status: models.StatusCompleted, HasOpenPullRequest: true},
+		{Status: models.StatusCompleted, MergeStatus: models.MergeStatusMerged},
+		{Status: models.StatusFailed, MergeStatus: models.MergeStatusConflict},
+		{Status: models.StatusFailed, MergeStatus: models.MergeStatusFailed},
+	} {
+		want := Display(task)
+		task.SwarmRole = models.SwarmRoleParent
+		task.SwarmChildren = []models.Task{{Status: models.StatusRunning}}
+		if got := Display(task); got != want {
+			t.Errorf("terminal swarm: got %+v, want %+v", got, want)
+		}
+	}
+}
