@@ -65,6 +65,9 @@ func SteerTaskInput(ctx context.Context, execs persistence.ExecutionStore, input
 	input.Scope, input.ProjectID, input.TaskID = models.ThreadInputScopeTask, task.ProjectID, task.ID
 	input.AgentConfigID, input.Source, input.Content = active.AgentConfigID, source, message
 	input.ExpectedTurnID = active.ID
+	if automation, ok := AutomationContextFromContext(ctx); ok && automation.ProjectID == task.ProjectID && len(automation.Bindings) > 0 {
+		input.SteeringAutomation = &automation
+	}
 	if err := inputs.CreateSteeringForActiveExecution(ctx, input, active.ID); err != nil {
 		if errors.Is(err, persistence.ErrNoActiveTurn) || errors.Is(err, persistence.ErrActiveTurnChanged) {
 			return nil, nil
