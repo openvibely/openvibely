@@ -188,6 +188,7 @@ func (h *Handler) DownloadAlertAttachment(c echo.Context) error {
 // list renders. Body and metadata are intentionally dropped.
 func alertSummaryFromAlert(a *models.Alert) models.AlertSummary {
 	return models.AlertSummary{
+		PageInstanceID:       a.PageInstanceID,
 		ID:                   a.ID,
 		ProjectID:            a.ProjectID,
 		Scope:                a.Scope,

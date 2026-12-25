@@ -46,10 +46,14 @@ func personalAlertQuery(ctx context.Context, query string) string {
 
 // Match task_notification_access even when composing a new task that has no ID yet.
 func mentionAudience(ctx context.Context) string {
+	return mentionAudienceFor(ctx, "?1")
+}
+
+func mentionAudienceFor(ctx context.Context, projectExpr string) string {
 	return ` FROM project_organizations po JOIN org_memberships om ON om.org_id=po.org_id
  JOIN users u ON u.id=om.user_id AND u.disabled=0
  LEFT JOIN project_members pm ON pm.project_id=po.project_id AND pm.user_id=u.id
- WHERE po.project_id=?1 AND ` + accessibleProjectPredicate(ctx, "po.project_id", false) + `
+ WHERE po.project_id=` + projectExpr + ` AND ` + accessibleProjectPredicate(ctx, "po.project_id", false) + `
  AND (om.role IN ('owner','admin') OR po.owner_user_id=u.id OR pm.role IN ('viewer','editor','maintainer'))`
 }
 
@@ -185,10 +189,15 @@ func notifyTaskMentions(ctx context.Context, b *events.Broadcaster, db sqlExecut
 			continue
 		}
 		seen[p] = true
-		var user, project, title string
-		// Never redirect stale, copied or mismatched references to a different account.
-		err := db.QueryRowContext(ctx, `SELECT user_id,project_id,title FROM task_notification_access
-   WHERE task_id=? AND user_id=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND username=? COLLATE BINARY)`, taskID, p.UserID, p.UserID, p.Text).Scan(&user, &project, &title)
+		user := p.UserID
+		var project, title, pageID string
+		// Only a bound, enabled Custom Page can receive page chat mentions. Keep
+		// page chats out of task subscriptions and normal task status alerts.
+		err := db.QueryRowContext(ctx, `SELECT t.project_id,COALESCE(i.title,t.title),COALESCE(i.id,'')
+ FROM tasks t LEFT JOIN page_conversations c ON c.task_id=t.id AND c.project_id=t.project_id AND c.kind='plugin'
+ LEFT JOIN page_plugin_instances i ON i.id=c.instance_id AND i.project_id=t.project_id AND i.enabled=1
+ WHERE t.id=?1 AND t.category!='chat' AND (t.category!='page_chat' OR i.id IS NOT NULL)
+ AND EXISTS(SELECT 1`+mentionAudienceFor(ctx, "t.project_id")+` AND u.id=?2 AND u.username=?3 COLLATE BINARY)`, taskID, p.UserID, p.Text).Scan(&project, &title, &pageID)
 		if err == sql.ErrNoRows {
 			continue
 		}
@@ -197,8 +206,12 @@ func notifyTaskMentions(ctx context.Context, b *events.Broadcaster, db sqlExecut
 		}
 		// Use the event/user pair for retries; no notification is sent on rejected writes.
 		idKey := "task-mention:" + key + ":" + user
+		message := "Open the task to read the message."
+		if pageID != "" {
+			message = "Open the Custom Page chat to read the message."
+		}
 		result, err := db.ExecContext(ctx, `INSERT OR IGNORE INTO alerts(id,project_id,task_id,type,severity,title,message,source,idempotency_key,personal)
- VALUES(lower(hex(randomblob(16))),?,?,'custom','info',?,?,'task_mention',?,1)`, project, taskID, actor.Username+" mentioned you in "+title, "Open the task to read the message.", idKey)
+ VALUES(lower(hex(randomblob(16))),?,?,'custom','info',?,?,'task_mention',?,1)`, project, taskID, actor.Username+" mentioned you in "+title, message, idKey)
 		if err != nil {
 			return err
 		}
@@ -217,7 +230,7 @@ func notifyTaskMentions(ctx context.Context, b *events.Broadcaster, db sqlExecut
 		}
 		// A later failure in the enclosing task or input write must not send a toast.
 		if tx, ok := db.(*manualTx); ok && b != nil {
-			event := events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.MentionToast, ProjectID: project, TaskID: taskID, AlertID: alertID, MentionRecipient: user}
+			event := events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.MentionToast, ProjectID: project, TaskID: taskID, AlertID: alertID, MentionRecipient: user, PageInstanceID: pageID}
 			tx.afterCommit = append(tx.afterCommit, func() { b.Publish(event) })
 		}
 	}
