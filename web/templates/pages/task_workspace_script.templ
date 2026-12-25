@@ -77,6 +77,11 @@ templ TaskWorkspaceScript() {
 				tab.tabIndex = !panel.hidden && tab.dataset.tab === target ? 0 : -1;
 			});
 		}
+		function syncSwarmWorkflow() {
+			if (selected !== 'chaining' || panel.hidden || paneHidden()) return;
+			const section = panel.querySelector('[data-swarm-workflow]');
+			if (section) window.openVibelyTasks?.renderSwarmWorkflow(section, taskID);
+		}
 		function selectTab(name, push) {
 			if (tabNames.indexOf(name) < 0) name = tabNames.includes(selected) ? selected : 'details';
 			selected = name;
@@ -93,6 +98,7 @@ templ TaskWorkspaceScript() {
 				section.setAttribute('aria-labelledby', tab.id);
 			});
 			syncTabStop();
+			syncSwarmWorkflow();
 			if (!panel.hidden && name === 'lifecycle' && window.refreshLifecycleActivity) {
 				var list = root.querySelector(':is(#lifecycle-activity-list,[id^=lifecycle-activity-list--])');
 				if (list) window.refreshLifecycleActivity(taskID, list.dataset.projectId || '');
@@ -660,7 +666,10 @@ templ TaskWorkspaceScript() {
             if (changed && !merges?.some(m => m.task_id === taskID)) scheduleSummary();
         }
         on(root, 'task-pane-inspector', event => applyInspectorState(event.detail));
-        on(window, 'live-task-state', event => applyLiveTask(event.detail.tasks[taskID], event.detail.merges));
+        on(window, 'live-task-state', event => {
+            applyLiveTask(event.detail.tasks[taskID], event.detail.merges);
+            syncSwarmWorkflow();
+        });
         applyLiveTask(window.openVibelyTasks?.tasks.get(taskID));
         // Fetch only the changed panel. Keep its editor mounted until the user
         // closes it, then read the latest state, including any intervening edits.
@@ -753,6 +762,7 @@ templ TaskWorkspaceScript() {
             if (paneHidden()) return;
             // A parked pane discards late HTMX responses. Recover an empty Changes view even without a live reconnect.
             if (!changes.classList.contains('hidden') && !changesContent.querySelector('[data-changes-metadata]')) loadInitialChanges();
+            syncSwarmWorkflow();
             // Hidden panes skip live-task-state. The board replaces changed task records.
             const task = window.openVibelyTasks?.tasks.get(taskID);
             if (task && task.project_id === root.dataset.projectId && task !== previousTask) applyLiveTask(task);
