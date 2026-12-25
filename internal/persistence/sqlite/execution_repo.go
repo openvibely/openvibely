@@ -248,7 +248,21 @@ func (r *ExecutionRepo) Create(ctx context.Context, e *models.Execution) error {
 	_, discord := models.DiscordIngressIdentityFromContext(ctx)
 	if e.IsFollowup || identified || slack || discord || persistence.ChatAdmissionProject(ctx) != "" {
 		return withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
-			return createIdentifiedExecution(ctx, exec, e)
+			if err := createIdentifiedExecution(ctx, exec, e); err != nil {
+				return err
+			}
+			// Direct page sends bypass the regular task follow-up path. Queued
+			// messages already notify when the thread input is persisted.
+			if identified && e.IsFollowup && strings.Contains(e.PromptSent, "](ov://user/") {
+				var page bool
+				if err := exec.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM page_conversations WHERE task_id=? AND kind='plugin')`, e.TaskID).Scan(&page); err != nil {
+					return err
+				}
+				if page {
+					return notifyTaskMentions(ctx, r.broadcaster, exec, e.TaskID, "execution:"+e.ID, e.PromptSent)
+				}
+			}
+			return nil
 		})
 	}
 	return withBoundSQLiteConn(ctx, r.db, func(conn *sql.Conn) error {

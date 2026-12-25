@@ -851,7 +851,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                                         const mention = JSON.parse(event.data);
                                         window.showToast?.(mention.alert_title, 'Mention', '', {
                                             toastKey: 'mention:' + mention.alert_id,
-                                            clickURL: '/tasks/' + encodeURIComponent(mention.task_id) + '?project_id=' + encodeURIComponent(mention.project_id)
+                                            clickURL: mention.page_instance_id ? window.pageMentionURL(mention.page_instance_id, mention.project_id) : '/tasks/' + encodeURIComponent(mention.task_id) + '?project_id=' + encodeURIComponent(mention.project_id)
                                         });
                                     },
                                     'alert_count': function(event) { renderAlertBadge(Number(event.data)); },
