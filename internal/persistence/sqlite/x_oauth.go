@@ -133,6 +133,18 @@ func (s *ChannelStore) XSwitch(ctx context.Context, project, id string, rev int6
 		if _, err := q.ExecContext(ctx, `UPDATE channel_runtime SET lease='',expires=0 WHERE connection_id=?`, id); err != nil {
 			return err
 		}
+		if op == "enable" || op == "disable" {
+			// Fence old work, but keep current inbound identities across a pause.
+			// Never revive stale verification or a changed project/user binding.
+			_, err := q.ExecContext(ctx, `UPDATE channel_verified_members AS v SET revision=revision+1
+ WHERE connection_id=? AND revision=?
+ AND EXISTS (SELECT 1 FROM channel_assignments a WHERE a.project_id=v.project_id
+   AND a.connection_id=v.connection_id AND a.active AND a.grant_revision=v.grant_revision)
+ AND ((field='inbound.account' AND native_id=(SELECT account FROM channel_connections WHERE id=v.connection_id))
+   OR (field='inbound.sender' AND EXISTS (SELECT 1 FROM x_authorized_users u
+     WHERE u.project_id=v.project_id AND u.x_user_id=v.native_id AND u.application_user_id=v.run_as AND u.verified_by<>'')))`, id, rev)
+			return err
+		}
 		if op == "disconnect" {
 			if _, err := q.ExecContext(ctx, `UPDATE channel_assignments SET grant_revision=revision+1,revision=revision+1 WHERE connection_id=?`, id); err != nil {
 				return err

@@ -84,6 +84,9 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	change.Edits = append(change.Edits, channel.Edit{IDs: []string{""}, Field: "inbound.sender", Op: "add", Members: []channel.Member{{ID: "77"}}})
 	_, err = router.Permissions(ctx, p.ID, []channel.Changes{change}, true)
 	require.NoError(t, err)
+	// Pausing one receiver must not require re-verifying the same sender.
+	require.NoError(t, db.XSwitch(ctx, p.ID, second, 1, "disable"))
+	require.NoError(t, db.XSwitch(ctx, p.ID, second, 2, "enable"))
 	tweet := XTweet{ID: "101", ConversationID: "99", AuthorID: "77", Text: "ship it"}
 	longPoll := strings.Repeat("Review this release. ", 17) + "Do not publish. Draft only."
 	var rejectUpload, losePostResponse atomic.Bool
