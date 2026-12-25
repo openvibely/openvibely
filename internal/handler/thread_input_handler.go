@@ -77,6 +77,9 @@ func (h *Handler) publishThreadInputCancelledEvent(input *models.ThreadInput) {
 }
 
 func queuedSwarmConflict(role models.SwarmRole, err error) error {
+	if errors.Is(err, persistence.ErrSwarmRoleStopped) {
+		return echo.NewHTTPError(http.StatusConflict, "Message remains queued. "+swarmNotReadyMessage(role, err))
+	}
 	if errors.Is(err, persistence.ErrSwarmMergerRunning) {
 		return echo.NewHTTPError(http.StatusConflict, "Message remains queued until the merger finishes.")
 	}

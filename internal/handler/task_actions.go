@@ -377,7 +377,7 @@ var actSwarm = defineAction("task.swarm", ownTaskRef[swarmArgs], func(h *Handler
 			return "", statusErr(http.StatusConflict, "Wait for the merger to finish before rerunning the reviewer.")
 		}
 		if errors.Is(err, persistence.ErrSwarmNotReady) {
-			return "", statusErr(http.StatusConflict, swarmNotReadyMessage(a.Role))
+			return "", statusErr(http.StatusConflict, swarmNotReadyMessage(a.Role, err))
 		}
 		if err != nil {
 			return "", err
