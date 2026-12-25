@@ -27,6 +27,7 @@ func setupXRefresh(t *testing.T, ttl time.Duration) (context.Context, *XAccounts
 	base.SetRuntime(nil, nil, nil, nil, nil, nil, nil, router)
 	api := &xfixture.API{}
 	x := NewXAccounts(db, base, xfixture.Key, xfixture.Redirect, api)
+	x.SetAlertService(NewAlertService(env.Alerts, nil))
 	c := channel.Connection{ID: "idle", Provider: "x", Scope: "app", OwnerID: models.DefaultOrgID, Account: "11", Config: `{"Scopes":["tweet.read"]}`}
 	token := xToken{Access: "old", Refresh: "refresh-11", Until: time.Now().Add(ttl).Unix(), Scope: "tweet.read"}
 	g := persistence.XGrant{C: c, App: x.seal(appLabel(c), xApp{}), Token: x.seal(grantLabel(c), token), AppCap: 500, Cap: 50, Estimate: 1}

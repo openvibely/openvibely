@@ -1368,6 +1368,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 		h.SetXAccounts(accounts)
 		if accounts != nil {
 			accounts.SetAlertService(alertSvc)
+			go accounts.RunDisabledCleanup(srvCtx)
 			oauthRefreshSvc.RegisterChannel(accounts.RefreshGrants)
 		}
 		go func() {

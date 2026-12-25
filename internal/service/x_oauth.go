@@ -54,20 +54,22 @@ type xConsent struct {
 	def, migrate                           bool
 }
 type XAccounts struct {
-	db        persistence.XStore
-	router    *ChannelMessageRouter
-	base      *XService
-	vault     cipher.AEAD
-	redirect  string
-	client    *http.Client
-	slots     chan struct{}
-	locks     sync.Map
-	refresh   oauthrefresh.Manager[xCredential]
-	mu        sync.Mutex
-	pending   map[string]xConsent
-	streams   map[string]*xStream
-	fallbacks map[string]xFallback
-	alerts    *AlertService
+	db             persistence.XStore
+	router         *ChannelMessageRouter
+	base           *XService
+	vault          cipher.AEAD
+	redirect       string
+	client         *http.Client
+	slots          chan struct{}
+	locks          sync.Map
+	cleanupWake    chan struct{}
+	cleanupRetries sync.Map // connection ID -> xRemovalRetry
+	refresh        oauthrefresh.Manager[xCredential]
+	mu             sync.Mutex
+	pending        map[string]xConsent
+	streams        map[string]*xStream
+	fallbacks      map[string]xFallback
+	alerts         *AlertService
 }
 
 func NewXAccounts(db persistence.XStore, s *XService, key, redirect string, transport http.RoundTripper) *XAccounts {
@@ -81,7 +83,7 @@ func NewXAccounts(db persistence.XStore, s *XService, key, redirect string, tran
 	}
 	block, _ := aes.NewCipher(raw)
 	aead, _ := cipher.NewGCMWithRandomNonce(block)
-	x := &XAccounts{db: db, base: s, router: s.channelMessageRouter, vault: aead, redirect: redirect, client: NewXAPIClient(XCredentials{}).client, slots: make(chan struct{}, 8), pending: map[string]xConsent{}, streams: map[string]*xStream{}}
+	x := &XAccounts{cleanupWake: make(chan struct{}, 1), db: db, base: s, router: s.channelMessageRouter, vault: aead, redirect: redirect, client: NewXAPIClient(XCredentials{}).client, slots: make(chan struct{}, 8), pending: map[string]xConsent{}, streams: map[string]*xStream{}}
 	if transport != nil {
 		x.client.Transport = transport
 	}

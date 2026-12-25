@@ -24,6 +24,12 @@ func (x *XAccounts) token(ctx context.Context, c channel.Connection) (persistenc
 }
 
 func (x *XAccounts) ensureToken(ctx context.Context, c channel.Connection, rejected string, minTTL time.Duration) (xCredential, error) {
+	return x.refreshCredential(ctx, c, rejected, minTTL, false)
+}
+
+// Cleanup callers hold the connection lock and may only refresh a disabled
+// grant while it still owns a subscription. Normal callers require enabled.
+func (x *XAccounts) refreshCredential(ctx context.Context, c channel.Connection, rejected string, minTTL time.Duration, cleanup bool) (xCredential, error) {
 	var current xCredential
 	observe := func() (xCredential, bool, error) {
 		g, err := x.db.XLoad(ctx, c.ID)
@@ -31,7 +37,7 @@ func (x *XAccounts) ensureToken(ctx context.Context, c channel.Connection, rejec
 			return xCredential{}, false, err
 		}
 		var t xToken
-		if !g.C.Enabled || g.C.Revision != c.Revision || g.C.Account != c.Account || g.C.Scope != c.Scope || g.C.OwnerID != c.OwnerID || g.Problem == "reauthorize" || x.unseal(grantLabel(g.C), g.Token, &t) != nil {
+		if g.C.Enabled == cleanup || (cleanup && g.Subscription == "") || g.C.Revision != c.Revision || g.C.Account != c.Account || g.C.Scope != c.Scope || g.C.OwnerID != c.OwnerID || g.Problem == "reauthorize" || x.unseal(grantLabel(g.C), g.Token, &t) != nil {
 			return xCredential{}, false, channel.ErrTerminal
 		}
 		current = xCredential{g, t}
@@ -46,7 +52,9 @@ func (x *XAccounts) ensureToken(ctx context.Context, c channel.Connection, rejec
 	grant := oauthrefresh.Grant[xCredential]{Store: x.db, ID: c.ID, Observe: observe}
 	grant.Rotate = func() (xCredential, error) {
 		// Serialize with local consent changes and disconnects as well as other refreshes.
-		defer x.lock(c.ID)()
+		if !cleanup {
+			defer x.lock(c.ID)()
+		}
 		if v, done, err := observe(); done || err != nil {
 			return v, err
 		}
@@ -79,7 +87,7 @@ func (x *XAccounts) ensureToken(ctx context.Context, c channel.Connection, rejec
 		return xCredential{g, next}, nil
 	}
 	grant.Reauthorize = func() error { return x.db.XProblem(context.WithoutCancel(ctx), current.g, "reauthorize") }
-	v, err := x.refresh.Refresh(ctx, fmt.Sprintf("%s:%d", c.ID, c.Revision), grant)
+	v, err := x.refresh.Refresh(ctx, fmt.Sprintf("%s:%d:%t", c.ID, c.Revision, cleanup), grant)
 	if errors.Is(err, oauthrefresh.ErrReauthenticationRequired) {
 		return v, channel.ErrTerminal
 	}

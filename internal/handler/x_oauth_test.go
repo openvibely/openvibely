@@ -53,7 +53,7 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	s.SetRuntime(nil, nil, nil, nil, nil, nil, nil, router)
 	s.SetRepositories(env.XAuth, nil, nil, nil, nil)
 	api := &xfixture.API{Streams: make(chan *io.PipeWriter, 2)}
-	var deny, failRevoke atomic.Bool
+	var deny, failRevoke, failRemoval atomic.Bool
 	deny.Store(true)
 	live := events.NewBroadcaster()
 	sub, err := live.SubscribeProject(p.ID)
@@ -74,6 +74,9 @@ func testXHTTP(t *testing.T, origin, failure string) {
 			}
 		}
 		if req.Method == "DELETE" && strings.HasPrefix(req.URL.Path, "/2/activity/subscriptions/") {
+			if failRemoval.Load() {
+				return 503, "{}"
+			}
 			unsubscribed.Store(strings.TrimPrefix(req.URL.Path, "/2/activity/subscriptions/"), true)
 		}
 		if req.URL.Path == "/2/oauth2/token" && req.FormValue("grant_type") == "refresh_token" {
@@ -305,6 +308,36 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	}
 	require.EqualValues(t, 1, newStreams.Load())
 	call("accounts"+query, `{"Operation":"test","Connection":"`+id+`","Revision":1}`, nil, 200)
+	if failure == "GET /2/activity/subscriptions" {
+		warnings, err := live.SubscribeProject(p.ID)
+		require.NoError(t, err)
+		defer live.Unsubscribe(warnings)
+		worker, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() { defer close(done); h.xAccounts.RunDisabledCleanup(worker) }()
+		defer func() { cancel(); <-done }()
+		failRemoval.Store(true)
+		rec := call("accounts"+query, `{"Operation":"disable","Connection":"`+id+`","Revision":1}`, nil, 200)
+		require.JSONEq(t, `{"disabled":true,"unsubscribed":false}`, rec.Body.String())
+		select {
+		case ev := <-warnings:
+			require.Equal(t, "x_stream_budget", ev.AlertSource)
+			require.Equal(t, "warning", ev.AlertSeverity)
+		case <-time.After(time.Second):
+			t.Fatal("missing removal warning")
+		}
+		failRemoval.Store(false)
+		require.Eventually(t, func() bool {
+			g, e := db.XLoad(ctx, id)
+			rows, err := env.Alerts.ListByProject(ctx, p.ID, 10)
+			return e == nil && !g.C.Enabled && g.Subscription == "" && err == nil && len(rows) == 0
+		}, 4*time.Second, 10*time.Millisecond)
+		list, err := h.xAccounts.List(ctx, p.ID)
+		require.NoError(t, err)
+		require.True(t, list[1].Streaming)
+		require.EqualValues(t, 1, newStreams.Load())
+		return
+	}
 	if failure == "GET /2/activity/stream" {
 		renderCards := func() string {
 			req := httptest.NewRequest("GET", "/channels"+query, nil).WithContext(ctx)

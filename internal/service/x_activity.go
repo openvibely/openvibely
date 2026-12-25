@@ -251,7 +251,7 @@ func (x *XAccounts) unsubscribe(ctx context.Context, g persistence.XGrant, t xTo
 	c := g.C
 	c.Revision = revision
 	// Explicit retirement has already fenced local dispatch.
-	if revision != g.C.Revision {
+	if !g.C.Enabled || revision != g.C.Revision {
 		g.C.Revision = 0
 	}
 	var result struct{ Data struct{ Deleted bool } }
