@@ -418,7 +418,7 @@ func TestStartRefreshesExpiringOAuthConfigsInBackground(t *testing.T) {
 	db := teststores.OpenBackend(t, databasePath, nil)
 	repo := db.Stores().LLMConfigs
 	cfg := &models.LLMConfig{Name: "Idle OpenAI", Provider: models.ProviderOpenAI, Model: "gpt", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "expired-access", OAuthRefreshToken: "old-refresh", OAuthExpiresAt: time.Now().Add(-time.Minute).UnixMilli()}
-	if err := repo.Create(context.Background(), cfg); err != nil {
+	if err := repo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), cfg); err != nil {
 		db.Close()
 		t.Fatalf("create OAuth config: %v", err)
 	}

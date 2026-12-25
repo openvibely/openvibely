@@ -10,7 +10,7 @@ import (
 )
 
 func TestProviderSettingsAtomicAndDiscoveryPreservesOverrides(t *testing.T) {
-	ctx := persistence.WithServerMaintenance(t.Context())
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	repo := NewLLMConfigRepo(testutil.NewTestDB(t))
 	create := func(name string) (*models.LLMConfig, *models.ProviderConnection) {
 		cfg := &models.LLMConfig{Name: name, Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodAPIKey, Model: "shared-model", APIKey: name + "-key", BaseURL: "http://localhost:8000/v1"}
@@ -54,7 +54,7 @@ func TestProviderSettingsAtomicAndDiscoveryPreservesOverrides(t *testing.T) {
 }
 
 func TestProviderSettingsCredentialSavePreservesConcurrentModelChanges(t *testing.T) {
-	ctx := persistence.WithServerMaintenance(t.Context())
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	repo := NewLLMConfigRepo(testutil.NewTestDB(t))
 	work := &models.LLMConfig{Name: "Work", Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodAPIKey, Model: "shared", APIKey: "old", IsDefault: true}
 	personal := &models.LLMConfig{Name: "Personal", Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodAPIKey, Model: "shared"}
@@ -82,7 +82,7 @@ func TestProviderSettingsCredentialSavePreservesConcurrentModelChanges(t *testin
 func TestProviderRenameRequiresDistinctName(t *testing.T) {
 	for _, settings := range []bool{false, true} {
 		t.Run(fmt.Sprint("settings=", settings), func(t *testing.T) {
-			ctx := persistence.WithServerMaintenance(t.Context())
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			repo := NewLLMConfigRepo(testutil.NewTestDB(t))
 			create := func(name, preset string) *models.ProviderConnection {
 				cfg := &models.LLMConfig{Name: name, Provider: models.ProviderOpenAICompatible, PresetSlug: preset, AuthMethod: models.AuthMethodAPIKey, Model: "test-model", BaseURL: "http://localhost:8000/v1"}

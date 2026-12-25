@@ -142,7 +142,7 @@ func chatAssignableTestAgent(name, key, description string) *models.Agent {
 
 func createChatAssignableTestAgent(tb testing.TB, repo *sqlite.AgentRepo, agent *models.Agent) {
 	tb.Helper()
-	if err := repo.Create(context.Background(), agent); err != nil {
+	if err := repo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), agent); err != nil {
 		tb.Fatalf("create agent %q: %v", agent.Name, err)
 	}
 }

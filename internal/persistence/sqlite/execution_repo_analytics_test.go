@@ -19,7 +19,7 @@ func TestExecutionRepo_GetSuccessFailureRates(t *testing.T) {
 	projectRepo := NewProjectRepo(db)
 	agentRepo := NewLLMConfigRepo(db)
 
-	ctx := persistence.WithServerMaintenance(context.Background())
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a project
 	project := &models.Project{Name: "Test Project", RepoPath: "/test"}
@@ -128,7 +128,7 @@ func TestExecutionRepo_GetAvgExecutionTimeByTask(t *testing.T) {
 	projectRepo := NewProjectRepo(db)
 	agentRepo := NewLLMConfigRepo(db)
 
-	ctx := persistence.WithServerMaintenance(context.Background())
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a project
 	project := &models.Project{Name: "Test Project", RepoPath: "/test"}
@@ -242,7 +242,7 @@ func TestExecutionRepo_GetExecutionTrendsByHour(t *testing.T) {
 	projectRepo := NewProjectRepo(db)
 	agentRepo := NewLLMConfigRepo(db)
 
-	ctx := persistence.WithServerMaintenance(context.Background())
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a project
 	project := &models.Project{Name: "Test Project", RepoPath: "/test"}
@@ -315,7 +315,7 @@ func TestExecutionRepo_GetMostFrequentTasks(t *testing.T) {
 	projectRepo := NewProjectRepo(db)
 	agentRepo := NewLLMConfigRepo(db)
 
-	ctx := persistence.WithServerMaintenance(context.Background())
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a project
 	project := &models.Project{Name: "Test Project", RepoPath: "/test"}
@@ -767,7 +767,7 @@ func TestExecutionRepo_SuccessFailureRates_LocaltimePeriod(t *testing.T) {
 	taskRepo := NewTaskRepo(db, nil)
 	projectRepo := NewProjectRepo(db)
 	agentRepo := NewLLMConfigRepo(db)
-	ctx := persistence.WithServerMaintenance(context.Background())
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	project := &models.Project{Name: "TZ Test Project", RepoPath: "/tz-test"}
 	if err := projectRepo.Create(ctx, project); err != nil {
@@ -823,7 +823,7 @@ func TestExecutionRepo_ExecutionTrendsByHour_LocaltimeHour(t *testing.T) {
 	taskRepo := NewTaskRepo(db, nil)
 	projectRepo := NewProjectRepo(db)
 	agentRepo := NewLLMConfigRepo(db)
-	ctx := persistence.WithServerMaintenance(context.Background())
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	project := &models.Project{Name: "Hour TZ Project", RepoPath: "/hour-tz"}
 	if err := projectRepo.Create(ctx, project); err != nil {

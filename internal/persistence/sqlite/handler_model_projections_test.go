@@ -33,7 +33,7 @@ func TestHandlerModelExactProjections(t *testing.T) {
 		})
 	}
 	m := models.LLMConfig{Name: "projection", Provider: models.ProviderTest, Model: "test"}
-	require.NoError(t, r.Create(ctx, &m))
+	require.NoError(t, r.Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), &m))
 	for _, vision := range []bool{false, true} {
 		c.Reset()
 		c.SetEnabled(true)

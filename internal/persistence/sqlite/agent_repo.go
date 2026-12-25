@@ -764,6 +764,9 @@ func (r *AgentRepo) MarkArchived(ctx context.Context, id, absorbedInto, reason s
 	if id == "" {
 		return fmt.Errorf("MarkArchived: missing id")
 	}
+	if err := requireAgentWriter(ctx, r.db); err != nil {
+		return err
+	}
 	refs := []string{}
 	if reason != "" {
 		refs = append(refs, "reason:"+reason)
@@ -773,15 +776,15 @@ func (r *AgentRepo) MarkArchived(ctx context.Context, id, absorbedInto, reason s
 	if absorbedInto != "" {
 		absorbed = absorbedInto
 	}
-	_, err := execBoundSQLite(ctx, r.db,
+	result, err := execBoundSQLite(ctx, r.db,
 		`UPDATE agents SET generated_status = 'archived', enabled = 0,
 		 absorbed_into = ?, source_refs_json = ?, archived_at = datetime('now'),
-		 updated_at = datetime('now') WHERE org_id=`+memberOrgSQL(ctx)+` AND id = ?`,
+		 updated_at = datetime('now') WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = ?`,
 		absorbed, refsJSON, id)
 	if err != nil {
 		return fmt.Errorf("archiving agent: %w", err)
 	}
-	return nil
+	return checkAgentWrite(result)
 }
 
 func (r *AgentRepo) GetBySystemKind(ctx context.Context, systemKind string) (*models.Agent, error) {
@@ -815,19 +818,39 @@ func (r *AgentRepo) ListBySystemKind(ctx context.Context, systemKind string) ([]
 	return agents, rows.Err()
 }
 
-func validateAgentOwner(ctx context.Context, db sqlExecutor, a *models.Agent) error {
+func checkAgentWrite(result sql.Result) error {
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return persistence.ErrProjectDenied
+	}
+	return nil
+}
+
+func requireAgentWriter(ctx context.Context, db sqlExecutor) error {
+	if !hasOrganizationScope(ctx) {
+		return persistence.ErrOrgDenied
+	}
 	if p, ok := models.PrincipalFromContext(ctx); ok {
-		if _, err := orgAdminRole(ctx, db, p.UserID); err != nil {
+		_, err := orgAdminRole(ctx, db, p.UserID)
+		return err
+	}
+	return nil
+}
+
+func validateAgentOwner(ctx context.Context, db sqlExecutor, a *models.Agent) error {
+	if err := requireAgentWriter(ctx, db); err != nil {
+		return err
+	}
+	if a.ProjectID != "" {
+		var valid bool
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM project_organizations WHERE project_id=? AND org_id=`+catalogWriteOrgSQL(ctx)+`)`, a.ProjectID).Scan(&valid); err != nil {
 			return err
 		}
-		if a.ProjectID != "" {
-			var valid bool
-			if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM project_organizations WHERE project_id=? AND org_id=`+memberOrgSQL(ctx)+`)`, a.ProjectID).Scan(&valid); err != nil {
-				return err
-			}
-			if !valid {
-				return persistence.ErrProjectDenied
-			}
+		if !valid {
+			return persistence.ErrProjectDenied
 		}
 	}
 	return requireOwnedModel(ctx, db, &a.Model)
@@ -888,7 +911,7 @@ func (r *AgentRepo) Create(ctx context.Context, a *models.Agent) error {
 		   key, scope, project_id, selectable_as_primary, enabled,
 		   permission_defaults_json, model_defaults_json,
 		   created_by, generated_status, absorbed_into, source_refs_json
-		 ) VALUES (`+memberOrgSQL(ctx)+`,lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+		 ) VALUES (`+catalogWriteOrgSQL(ctx)+`,lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 		   ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 RETURNING id, created_at, updated_at`,
 		a.Name, a.Description, a.SystemPrompt, a.Model,
@@ -975,7 +998,7 @@ func (r *AgentRepo) Update(ctx context.Context, a *models.Agent) error {
 	if a.ArchivedAt != nil {
 		archivedAt = a.ArchivedAt.UTC()
 	}
-	_, err = execBoundSQLite(ctx, r.db,
+	result, err := execBoundSQLite(ctx, r.db,
 		`UPDATE agents SET name = ?, description = ?, system_prompt = ?,
 		 model = ?, tools = ?, tool_config = ?, plugins = ?, mcp_servers = ?, skills = ?, system_kind = ?,
 		 key = ?, scope = ?, project_id = ?, selectable_as_primary = ?, enabled = ?,
@@ -983,7 +1006,7 @@ func (r *AgentRepo) Update(ctx context.Context, a *models.Agent) error {
 		 created_by = ?, generated_status = ?, absorbed_into = ?, source_refs_json = ?,
 		 archived_at = ?,
 		 updated_at = datetime('now')
-		 WHERE org_id=`+memberOrgSQL(ctx)+` AND id = ?`,
+		 WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = ?`,
 		a.Name, a.Description, a.SystemPrompt, a.Model,
 		toolsJSON, toolConfigJSON, pluginsJSON, mcpJSON, skillsJSON, a.SystemKind,
 		a.Key, string(a.Scope), projectID, boolToInt(a.SelectableAsPrimary), boolToInt(a.Enabled),
@@ -994,7 +1017,7 @@ func (r *AgentRepo) Update(ctx context.Context, a *models.Agent) error {
 	if err != nil {
 		return fmt.Errorf("updating agent: %w", err)
 	}
-	return nil
+	return checkAgentWrite(result)
 }
 
 func (r *AgentRepo) DeleteBulk(ctx context.Context, ids []string) error {
@@ -1015,10 +1038,8 @@ func (r *AgentRepo) deleteAgents(ctx context.Context, ids []string, currentID st
 	for i := range ids {
 		args[i] = ids[i]
 	}
-	if p, ok := models.PrincipalFromContext(ctx); ok {
-		if _, err := orgAdminRole(ctx, conn, p.UserID); err != nil {
-			return err
-		}
+	if err := requireAgentWriter(ctx, conn); err != nil {
+		return err
 	}
 	var count, protected int
 	if err := conn.QueryRowContext(ctx, agentScope(ctx)+`SELECT COUNT(*), COALESCE(SUM(CASE WHEN generated_status = 'protected' THEN 1 ELSE 0 END), 0) FROM agents WHERE id IN (`+placeholders+`)`, args...).Scan(&count, &protected); err != nil {
@@ -1050,7 +1071,7 @@ func (r *AgentRepo) deleteAgents(ctx context.Context, ids []string, currentID st
 		return fmt.Errorf("protected system agents cannot be deleted")
 	}
 	var foreign bool
-	if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks t LEFT JOIN project_organizations p ON t.project_id=p.project_id WHERE t.agent_definition_id IN (`+placeholders+`) AND (CASE WHEN t.project_id='__all_projects__' THEN t.chat_org_id ELSE p.org_id END) IS NOT `+memberOrgSQL(ctx)+`)`, args...).Scan(&foreign); err != nil {
+	if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks t LEFT JOIN project_organizations p ON t.project_id=p.project_id WHERE t.agent_definition_id IN (`+placeholders+`) AND (CASE WHEN t.project_id='__all_projects__' THEN t.chat_org_id ELSE p.org_id END) IS NOT `+catalogWriteOrgSQL(ctx)+`)`, args...).Scan(&foreign); err != nil {
 		return err
 	}
 	if foreign {
@@ -1059,7 +1080,7 @@ func (r *AgentRepo) deleteAgents(ctx context.Context, ids []string, currentID st
 	if _, err := conn.ExecContext(ctx, `UPDATE tasks SET agent_definition_id = NULL WHERE agent_definition_id IN (`+placeholders+`)`, args...); err != nil {
 		return err
 	}
-	if _, err := conn.ExecContext(ctx, `DELETE FROM agents WHERE org_id=`+memberOrgSQL(ctx)+` AND id IN (`+placeholders+`)`, args...); err != nil {
+	if _, err := conn.ExecContext(ctx, `DELETE FROM agents WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id IN (`+placeholders+`)`, args...); err != nil {
 		return err
 	}
 	_, err = conn.ExecContext(ctx, `COMMIT`)

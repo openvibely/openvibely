@@ -1091,7 +1091,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	if err := agentLibraryMaintenanceSvc.EnsureGlobalAgents(maintenanceCtx); err != nil {
 		applog.Infof("[agent-library] ensure global system agents: %v", err)
 	}
-	if err := agentLibraryMaintenanceSvc.SyncRootDeclarations(maintenanceCtx, ""); err != nil {
+	if err := agentLibraryMaintenanceSvc.SyncRootDeclarations(persistence.WithMaintenanceOrg(maintenanceCtx, models.DefaultOrgID), ""); err != nil {
 		applog.Infof("[agent-library] sync root declarations: %v", err)
 	}
 	if existing, lerr := projectRepo.List(maintenanceCtx); lerr == nil {

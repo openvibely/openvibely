@@ -318,7 +318,7 @@ func TestWorkerLimitsReadOnlyCapacityFields(t *testing.T) {
 	ctx := persistence.WithServerMaintenance(t.Context())
 	catalog := NewLLMConfigRepo(db)
 	config := &models.LLMConfig{Name: "worker", Provider: models.ProviderOpenAI, Model: "test", AuthMethod: models.AuthMethodAPIKey, APIKey: "private", MaxWorkers: 3, WorkerTimeout: 17}
-	require.NoError(t, catalog.Create(ctx, config))
+	require.NoError(t, catalog.Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), config))
 	counter.Reset()
 	counter.SetEnabled(true)
 	limit, timeout, err := catalog.ModelWorkerLimits(ctx, config.ID)
@@ -531,4 +531,57 @@ func TestProjectMutationScope(t *testing.T) {
 	require.NoError(t, repo.UpdateSettings(org, saved))
 	require.NoError(t, repo.UpdateWorkerLimit(server, project.ID, &limit))
 	require.NoError(t, repo.Delete(org, project.ID))
+}
+
+func TestCatalogWriteScope(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	_, err := db.Exec(`INSERT INTO organizations VALUES('other','Other')`)
+	require.NoError(t, err)
+	configs, agents := NewLLMConfigRepo(db), NewAgentRepo(db)
+	owner := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	model := &models.LLMConfig{Name: "Original", Provider: models.ProviderAnthropic, Model: "test", APIKey: "original"}
+	agent := &models.Agent{Name: "Original", SystemPrompt: "original", Enabled: true}
+	require.NoError(t, configs.Create(owner, model))
+	require.NoError(t, agents.Create(owner, agent))
+	model.APIKey, agent.SystemPrompt = "changed", "changed"
+	other := persistence.WithMaintenanceOrg(t.Context(), "other")
+	unscoped := []context.Context{
+		t.Context(),
+		persistence.WithServerMaintenance(t.Context()),
+		persistence.WithMaintenanceOrg(t.Context(), ""),
+		models.WithPrincipal(owner, models.Principal{UserID: "local-owner"}),
+	}
+	for _, ctx := range unscoped {
+		require.ErrorIs(t, configs.Create(ctx, &models.LLMConfig{Name: "Unexpected", Provider: models.ProviderAnthropic, Model: "test"}), persistence.ErrProjectDenied)
+		require.ErrorIs(t, agents.Create(ctx, &models.Agent{Name: "Unexpected"}), persistence.ErrOrgDenied)
+	}
+	oauth := &models.LLMConfig{Name: "Token", Provider: models.ProviderAnthropic, Model: "test", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "original"}
+	require.NoError(t, configs.Create(owner, oauth))
+	token, err := configs.GetByID(owner, oauth.ID)
+	require.NoError(t, err)
+	refresh := func(ctx context.Context) bool {
+		changed, err := configs.UpdateStandardOAuthTokensIfRevision(ctx, token.ID, token.OAuthConfigRevision, token.Provider, "rotated", "", 0)
+		require.NoError(t, err)
+		return changed
+	}
+	for _, ctx := range append(unscoped, other) {
+		require.False(t, refresh(ctx))
+		require.Error(t, configs.BootstrapManagedGuest(ctx))
+		require.Error(t, configs.Update(ctx, model))
+		require.Error(t, agents.Update(ctx, agent))
+		require.Error(t, agents.MarkArchived(ctx, agent.ID, "", ""))
+		require.Error(t, agents.Delete(ctx, agent.ID))
+		require.Error(t, configs.Delete(ctx, model.ID))
+	}
+	require.True(t, refresh(owner))
+	saved, err := configs.GetByID(owner, model.ID)
+	require.NoError(t, err)
+	require.Equal(t, "original", saved.APIKey)
+	stored, err := agents.GetByID(owner, agent.ID)
+	require.NoError(t, err)
+	require.Equal(t, "original", stored.SystemPrompt)
+	require.True(t, stored.Enabled)
+	require.ErrorIs(t, agents.Create(other, &models.Agent{Name: "Foreign", ProjectID: "default"}), persistence.ErrProjectDenied)
+	require.NoError(t, agents.Update(owner, agent))
+	require.NoError(t, configs.Update(owner, model))
 }

@@ -13,7 +13,7 @@ import (
 func TestSkillAnalyticsEvidenceFiltersExactSupportingRecords(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewSkillAnalyticsRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := &models.Project{Name: "Skill evidence", RepoPath: "/skill-evidence"}
 	otherProject := &models.Project{Name: "Other skill evidence", RepoPath: "/other-skill-evidence"}
 	if err := NewProjectRepo(db).Create(ctx, project); err != nil {

@@ -11,11 +11,11 @@ import (
 
 func TestCredentialWritesRecheckActorInTransaction(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := persistence.WithServerMaintenance(t.Context())
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	repo := NewLLMConfigRepo(db)
 	_, err := db.Exec(`INSERT INTO users(id,username) VALUES('credential-admin','credential-admin'); INSERT INTO org_memberships VALUES('default','credential-admin','admin')`)
 	require.NoError(t, err)
-	actor := models.WithPrincipal(ctx, models.Principal{UserID: "credential-admin", Role: "owner"})
+	actor := models.WithPrincipal(ctx, models.Principal{OrgID: models.DefaultOrgID, UserID: "credential-admin", Role: "owner"})
 	for _, provider := range []models.LLMProvider{models.ProviderAnthropic, models.ProviderOpenAICompatible} {
 		config := &models.LLMConfig{Name: "credential-" + string(provider), Provider: provider, Model: "test", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "original"}
 		require.NoError(t, repo.Create(ctx, config))
@@ -54,11 +54,11 @@ func TestCredentialWritesRecheckActorInTransaction(t *testing.T) {
 
 func TestModelCreationAndUpdateRecheckActor(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := persistence.WithServerMaintenance(t.Context())
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	repo := NewLLMConfigRepo(db)
 	_, err := db.Exec(`INSERT INTO users(id,username) VALUES('model-admin','model-admin'); INSERT INTO org_memberships VALUES('default','model-admin','admin')`)
 	require.NoError(t, err)
-	actor := models.WithPrincipal(ctx, models.Principal{UserID: "model-admin", Role: "owner"})
+	actor := models.WithPrincipal(ctx, models.Principal{OrgID: models.DefaultOrgID, UserID: "model-admin", Role: "owner"})
 	original := &models.LLMConfig{Name: "Original", Provider: models.ProviderAnthropic, Model: "test", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "original-token"}
 	require.NoError(t, repo.Create(actor, original))
 	var modelCount, connectionCount int

@@ -23,7 +23,7 @@ func createWebhookTestProject(t *testing.T, projectRepo *ProjectRepo) *models.Pr
 func createWebhookTestAgent(t *testing.T, agentRepo *AgentRepo, name string) *models.Agent {
 	t.Helper()
 	a := &models.Agent{Name: name, SystemPrompt: "test"}
-	if err := agentRepo.Create(context.Background(), a); err != nil {
+	if err := agentRepo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), a); err != nil {
 		t.Fatalf("creating test agent: %v", err)
 	}
 	return a
@@ -297,7 +297,7 @@ func TestWebhookRepo_PrimaryAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("Updated", agent.ID)
-	if err := agents.Delete(ctx, agent.ID); err != nil {
+	if err := agents.Delete(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), agent.ID); err != nil {
 		t.Fatal(err)
 	}
 	check("Updated", "")

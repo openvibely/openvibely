@@ -29,7 +29,7 @@ func createLifecycleTestAgent(t testing.TB, agentRepo *AgentRepo) *models.Agent 
 		Tools:        []string{"Read"},
 		Enabled:      true,
 	}
-	if err := agentRepo.Create(context.Background(), a); err != nil {
+	if err := agentRepo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), a); err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	return a
@@ -118,7 +118,7 @@ func TestLifecycleRepo_HookListPathsPreserveFiltersOrderingAndValues(t *testing.
 		Model:        "inherit",
 		Enabled:      true,
 	}
-	if err := agentRepo.Create(ctx, otherAgent); err != nil {
+	if err := agentRepo.Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), otherAgent); err != nil {
 		t.Fatalf("create other agent: %v", err)
 	}
 
@@ -565,7 +565,7 @@ func TestLifecycleRepo_HooksForWhenExcludesArchivedAgentHooks(t *testing.T) {
 
 	live := createLifecycleTestAgent(t, agentRepo)
 	live.Enabled = true
-	if err := agentRepo.Update(ctx, live); err != nil {
+	if err := agentRepo.Update(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), live); err != nil {
 		t.Fatalf("enable live agent: %v", err)
 	}
 	archived := &models.Agent{
@@ -575,7 +575,7 @@ func TestLifecycleRepo_HooksForWhenExcludesArchivedAgentHooks(t *testing.T) {
 		Model:        "inherit",
 		Enabled:      true,
 	}
-	if err := agentRepo.Create(ctx, archived); err != nil {
+	if err := agentRepo.Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), archived); err != nil {
 		t.Fatalf("create archived agent: %v", err)
 	}
 
@@ -609,7 +609,7 @@ func TestLifecycleRepo_HooksForWhenExcludesArchivedAgentHooks(t *testing.T) {
 		t.Fatalf("expected both hooks before archive, got %+v", before)
 	}
 
-	if err := agentRepo.MarkArchived(ctx, archived.ID, live.ID, "duplicate"); err != nil {
+	if err := agentRepo.MarkArchived(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), archived.ID, live.ID, "duplicate"); err != nil {
 		t.Fatalf("mark archived: %v", err)
 	}
 
@@ -625,7 +625,7 @@ func TestLifecycleRepo_HooksForWhenExcludesArchivedAgentHooks(t *testing.T) {
 	}
 
 	live.Enabled = false
-	if err := agentRepo.Update(ctx, live); err != nil {
+	if err := agentRepo.Update(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), live); err != nil {
 		t.Fatalf("disable live agent: %v", err)
 	}
 	disabled, err := repo.HooksForWhen(ctx, models.LifecycleBeforeRun)

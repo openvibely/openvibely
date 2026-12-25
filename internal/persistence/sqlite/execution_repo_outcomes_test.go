@@ -14,7 +14,7 @@ import (
 
 func TestExecutionRepo_GetAnalyticsDashboardUsesTaskOutcomesAndProjectPeriod(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := persistence.WithServerMaintenance(context.Background())
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projects := NewProjectRepo(db)
 	tasks := NewTaskRepo(db, nil)
 	executions := NewExecutionRepo(db)

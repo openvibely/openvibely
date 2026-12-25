@@ -399,7 +399,7 @@ func TestOAuthRefreshServiceStopWaitsForCanceledRefresh(t *testing.T) {
 	env := teststores.New(t)
 	repo := env.LLMConfigs
 	cfg := &models.LLMConfig{Name: "OpenAI", Provider: models.ProviderOpenAI, Model: "gpt", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "old", OAuthRefreshToken: "refresh", OAuthExpiresAt: time.Now().Add(-time.Minute).UnixMilli()}
-	if err := repo.Create(context.Background(), cfg); err != nil {
+	if err := repo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), cfg); err != nil {
 		t.Fatalf("create config: %v", err)
 	}
 	started := make(chan struct{})
@@ -428,7 +428,7 @@ func TestOAuthRefreshServiceReturnsOnlyOperationalErrors(t *testing.T) {
 	repo := env.LLMConfigs
 	ctx := context.Background()
 	cfg := &models.LLMConfig{Name: "OpenAI", Provider: models.ProviderOpenAI, Model: "gpt", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "old", OAuthRefreshToken: "refresh", OAuthExpiresAt: time.Now().Add(-time.Minute).UnixMilli()}
-	if err := repo.Create(ctx, cfg); err != nil {
+	if err := repo.Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), cfg); err != nil {
 		t.Fatalf("create config: %v", err)
 	}
 	worker := NewOAuthRefreshService(repo, llmoauth.NewManager(repo))

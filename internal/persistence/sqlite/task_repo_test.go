@@ -1642,10 +1642,10 @@ func TestTaskRepo_ClaimReservedTaskRefreshesAuthoritativeExecutionMetadata(t *te
 	modelRepo := NewLLMConfigRepo(db)
 	firstModel := &models.LLMConfig{Name: "Reserved original model", Provider: models.ProviderTest, Model: "original-model"}
 	secondModel := &models.LLMConfig{Name: "Reserved current model", Provider: models.ProviderTest, Model: "current-model"}
-	if err := modelRepo.Create(ctx, firstModel); err != nil {
+	if err := modelRepo.Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), firstModel); err != nil {
 		t.Fatal(err)
 	}
-	if err := modelRepo.Create(ctx, secondModel); err != nil {
+	if err := modelRepo.Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), secondModel); err != nil {
 		t.Fatal(err)
 	}
 	task := &models.Task{ProjectID: "default", Title: "Reserved metadata refresh", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "original prompt", AgentID: &firstModel.ID}

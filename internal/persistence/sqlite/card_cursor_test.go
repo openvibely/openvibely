@@ -15,7 +15,7 @@ import (
 
 func TestCardCursorSQLMatchesContinuation(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := persistence.WithServerMaintenance(context.Background())
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := &models.Project{Name: "Project 1"}
 	require.NoError(t, NewProjectRepo(db).Create(ctx, project))
 	agents := NewAgentRepo(db)

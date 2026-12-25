@@ -157,7 +157,7 @@ func TestLLMConfigRepoConcurrentFirstCreatesChooseOneDefault(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			errs <- repo.Create(context.Background(), &models.LLMConfig{
+			errs <- repo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), &models.LLMConfig{
 				Name: name, Provider: models.ProviderTest, Model: "test-model",
 			})
 		}()

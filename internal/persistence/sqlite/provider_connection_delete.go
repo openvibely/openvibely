@@ -20,7 +20,7 @@ func (r *LLMConfigRepo) DeleteProviderConnection(ctx context.Context, id string)
 		return err
 	}
 	var foreign bool
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM agent_configs WHERE provider_connection_id=? AND org_id IS NOT `+memberOrgSQL(ctx)+`)`, id).Scan(&foreign); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM agent_configs WHERE provider_connection_id=? AND org_id IS NOT `+catalogWriteOrgSQL(ctx)+`)`, id).Scan(&foreign); err != nil {
 		return err
 	}
 	if foreign {
@@ -74,7 +74,7 @@ func (r *LLMConfigRepo) DeleteProviderConnection(ctx context.Context, id string)
 			return fmt.Errorf("reassign mixtures using this provider before removing it")
 		}
 	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM provider_connections WHERE org_id=`+memberOrgSQL(ctx)+` AND id=?`, id); err != nil {
+	if _, err = tx.ExecContext(ctx, `DELETE FROM provider_connections WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id=?`, id); err != nil {
 		return err
 	}
 	affected := deletedModelTasks{}
@@ -84,7 +84,7 @@ func (r *LLMConfigRepo) DeleteProviderConnection(ctx context.Context, id string)
 		}
 	}
 	if oauth.Valid && oauth.String != "" {
-		if _, err = tx.ExecContext(ctx, `DELETE FROM oauth_connections WHERE org_id=`+memberOrgSQL(ctx)+` AND id=? AND NOT EXISTS(SELECT 1 FROM agent_configs WHERE oauth_connection_id=?)`, oauth.String, oauth.String); err != nil {
+		if _, err = tx.ExecContext(ctx, `DELETE FROM oauth_connections WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id=? AND NOT EXISTS(SELECT 1 FROM agent_configs WHERE oauth_connection_id=?)`, oauth.String, oauth.String); err != nil {
 			return err
 		}
 	}

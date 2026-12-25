@@ -12,11 +12,13 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/stretchr/testify/require"
 )
 
 func TestProviderConnectionsDiscoverModelsWithoutManualConfiguration(t *testing.T) {
 	h, e, repo := setupTestHandler(t)
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	h.providerCatalogFetch = func(ctx context.Context, cfg models.LLMConfig) ([]models.DiscoveredModel, error) {
 		return []models.DiscoveredModel{{ID: "future-chat-model", Name: "Future", Visible: true, ContextWindow: 500000}, {ID: "internal-only", Visible: false}}, nil
 	}
@@ -26,19 +28,19 @@ func TestProviderConnectionsDiscoverModelsWithoutManualConfiguration(t *testing.
 		require.Equal(t, "/providers", rec.Header().Get("Location"))
 	}
 
-	ps, err := repo.ListProviderConnections(t.Context())
+	ps, err := repo.ListProviderConnections(ctx)
 	require.NoError(t, err)
 	require.Len(t, ps, 2)
 	for _, p := range ps {
 		require.Equal(t, "live", p.CatalogSource, "Save must finish discovery before redirecting")
 	}
-	options, err := repo.ListPickerOptions(t.Context())
+	options, err := repo.ListPickerOptions(ctx)
 	require.NoError(t, err)
 	seen := map[string]string{}
 	for _, cfg := range options {
 		if cfg.ProviderConnectionID != "" {
 			require.Equal(t, "future-chat-model", cfg.Model)
-			full, err := repo.GetByID(t.Context(), cfg.ID)
+			full, err := repo.GetByID(ctx, cfg.ID)
 			require.NoError(t, err)
 			require.Equal(t, "secret-"+cfg.ProviderConnectionName, full.APIKey)
 			seen[cfg.ProviderConnectionID] = cfg.ID

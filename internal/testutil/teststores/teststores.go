@@ -12,6 +12,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/config"
 	"github.com/openvibely/openvibely/internal/events"
+	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/persistence/sqlite"
 	"github.com/openvibely/openvibely/internal/testutil"
@@ -137,7 +138,7 @@ func New(tb testing.TB, opts ...Option) *Env {
 // ClearLLMConfigs deletes every model config through the store.
 func ClearLLMConfigs(tb testing.TB, s persistence.LLMConfigStore) {
 	tb.Helper()
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(tb.Context(), models.DefaultOrgID)
 	configs, err := s.List(ctx)
 	if err != nil {
 		tb.Fatalf("list model configs: %v", err)

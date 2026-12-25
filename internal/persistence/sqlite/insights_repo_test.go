@@ -429,7 +429,7 @@ func TestInsightsRepo_GetFailedTaskPatterns(t *testing.T) {
 
 func TestInsightsRepo_GetSlowExecutions(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := persistence.WithServerMaintenance(context.Background())
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	projectRepo := NewProjectRepo(db)
 	repo := NewInsightsRepo(db)
@@ -539,7 +539,7 @@ func TestInsightsRepo_GetSlowExecutions(t *testing.T) {
 
 func TestInsightsRepo_GetSlowExecutions_WholeSecondBoundary(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := persistence.WithServerMaintenance(context.Background())
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	projectRepo := NewProjectRepo(db)
 	repo := NewInsightsRepo(db)
@@ -606,7 +606,7 @@ func TestInsightsRepo_GetSlowExecutions_WholeSecondBoundary(t *testing.T) {
 
 func TestInsightsRepo_GetSlowExecutions_ThresholdControlsAndOrder(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := persistence.WithServerMaintenance(context.Background())
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	projectRepo := NewProjectRepo(db)
 	repo := NewInsightsRepo(db)

@@ -15,6 +15,24 @@ func textLiteral(value string) string {
 	return "CAST(X'" + hex.EncodeToString([]byte(value)) + "' AS TEXT)"
 }
 
+// Server-wide inventory access alone does not identify an organization.
+func hasOrganizationScope(ctx context.Context) bool {
+	if p, ok := models.PrincipalFromContext(ctx); ok {
+		return p.UserID != "" && p.OrgID != ""
+	}
+	org, ok := persistence.MaintenanceOrg(ctx)
+	return ok && org != ""
+}
+
+// Inventory access is read-only. Credential refreshes also use this predicate
+// because they can run independently of an interactive admin request.
+func catalogWriteOrgSQL(ctx context.Context) string {
+	if !hasOrganizationScope(ctx) {
+		return "NULL"
+	}
+	return memberOrgSQL(ctx)
+}
+
 // Resolve membership inside the statement so a revoked principal matches no
 // rows. A scalar subquery with no result also fails NOT NULL on inserts.
 func memberOrgSQL(ctx context.Context) string {

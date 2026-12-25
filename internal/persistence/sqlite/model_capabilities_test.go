@@ -12,7 +12,7 @@ import (
 func TestManagedCapabilitiesPersistenceAndPicker(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := persistence.WithServerMaintenance(context.Background())
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	c := &models.LLMConfig{Name: "Managed", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", Model: "deepseek-v4-flash", ReasoningEffort: "high", APIKey: "secret", ExtraBodyJSON: `{"reasoning":{"enabled":true},"secret":"must not enter the picker"}`, ModelCapabilitiesJSON: `{"model_id":"deepseek-v4-flash","reasoning":{"supported":true,"can_disable":true,"supported_efforts":["high","max"],"effort_requires_thinking":true}}`}
 	require.NoError(t, repo.Create(ctx, c))
 	saved, err := repo.GetByID(ctx, c.ID)

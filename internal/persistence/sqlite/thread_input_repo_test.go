@@ -300,7 +300,7 @@ func TestThreadInputRepo_ClaimQueuedForTaskExecutionRejectsStaleModel(t *testing
 	task := createThreadInputTask(t, ctx, db, project.ID)
 	first := createThreadInputLLMConfig(t, ctx, db)
 	second := &models.LLMConfig{Name: "Second queued model", Provider: models.ProviderTest, Model: "second-queued-model"}
-	require.NoError(t, NewLLMConfigRepo(db).Create(ctx, second))
+	require.NoError(t, NewLLMConfigRepo(db).Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), second))
 	taskRepo := NewTaskRepo(db, nil)
 	require.NoError(t, taskRepo.UpdateStatus(ctx, task.ID, models.StatusCompleted))
 	require.NoError(t, taskRepo.UpdateAgentID(ctx, task.ID, first.ID))

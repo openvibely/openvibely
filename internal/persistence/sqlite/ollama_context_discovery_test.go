@@ -12,7 +12,7 @@ import (
 )
 
 func TestOllamaCatalogContextBudgetRefresh(t *testing.T) {
-	ctx := persistence.WithServerMaintenance(context.Background())
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	repo := NewLLMConfigRepo(testutil.NewTestDB(t))
 	cfg := &models.LLMConfig{Name: "Ollama", Provider: models.ProviderOllama, Model: "muse-ember:latest", OllamaBaseURL: "http://localhost:11434"}
 	connection, err := repo.CreateProviderConnection(ctx, cfg, "Local")

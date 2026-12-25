@@ -28,7 +28,7 @@ func BenchmarkListRecentExecutions(b *testing.B) {
 		b.Fatalf("creating project: %v", err)
 	}
 	agent := &models.LLMConfig{Name: "BenchAgent", Provider: models.ProviderAnthropic, Model: "claude-sonnet-4-20250514"}
-	if err := agentRepo.Create(context.Background(), agent); err != nil {
+	if err := agentRepo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), agent); err != nil {
 		b.Fatalf("creating agent: %v", err)
 	}
 
@@ -82,7 +82,7 @@ func createTestAgent(t *testing.T, llmConfigRepo *LLMConfigRepo) models.LLMConfi
 		Provider: models.ProviderAnthropic,
 		Model:    "claude-sonnet-4-20250514",
 	}
-	if err := llmConfigRepo.Create(context.Background(), a); err != nil {
+	if err := llmConfigRepo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), a); err != nil {
 		t.Fatalf("creating test agent: %v", err)
 	}
 	return *a
@@ -588,7 +588,7 @@ func TestUpcomingRepo_ListRecentExecutions_NullAgentConfigID(t *testing.T) {
 	if err := execRepo.Complete(persistence.WithServerMaintenance(context.Background()), exec.ID, models.ExecCompleted, "Done", "", 0, 1000); err != nil {
 		t.Fatalf("completing execution: %v", err)
 	}
-	if err := agentRepo.Delete(persistence.WithServerMaintenance(context.Background()), agent.ID); err != nil {
+	if err := agentRepo.Delete(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), agent.ID); err != nil {
 		t.Fatalf("deleting agent config: %v", err)
 	}
 

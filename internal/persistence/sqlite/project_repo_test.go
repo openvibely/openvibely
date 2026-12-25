@@ -339,7 +339,7 @@ func TestProjectRepo_CreateWithDefaultAgent(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	projectRepo := NewProjectRepo(db)
 	agentRepo := NewLLMConfigRepo(db)
-	ctx := persistence.WithServerMaintenance(context.Background())
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create an agent
 	agent := &models.LLMConfig{
@@ -377,7 +377,7 @@ func TestProjectRepo_UpdateDefaultAgent(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	projectRepo := NewProjectRepo(db)
 	agentRepo := NewLLMConfigRepo(db)
-	ctx := persistence.WithServerMaintenance(context.Background())
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create two agents
 	agent1 := &models.LLMConfig{
@@ -438,7 +438,7 @@ func TestProjectRepo_List_IncludesDefaultAgent(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	projectRepo := NewProjectRepo(db)
 	agentRepo := NewLLMConfigRepo(db)
-	ctx := persistence.WithServerMaintenance(context.Background())
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	agent := &models.LLMConfig{
 		Name:     "Test Agent",
@@ -670,7 +670,7 @@ func TestProjectRepo_DefaultAgentFKConstraint(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	projectRepo := NewProjectRepo(db)
 	agentRepo := NewLLMConfigRepo(db)
-	ctx := persistence.WithServerMaintenance(context.Background())
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create an agent and a project using it as default
 	agent := &models.LLMConfig{

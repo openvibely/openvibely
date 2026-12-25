@@ -13,7 +13,7 @@ import (
 
 func TestAnalyticsDashboardPeriodDoesNotResurrectHistoricalOutcomes(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := persistence.WithServerMaintenance(context.Background())
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := &models.Project{Name: "Period semantics", RepoPath: "/period-semantics"}
 	if err := NewProjectRepo(db).Create(ctx, project); err != nil {
 		t.Fatal(err)
@@ -76,7 +76,7 @@ func TestAnalyticsDashboardPeriodDoesNotResurrectHistoricalOutcomes(t *testing.T
 
 func TestAnalyticsDashboardCycleTimeExcludesRecurringTaskTemplates(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := persistence.WithServerMaintenance(context.Background())
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := &models.Project{Name: "Cycle cohort", RepoPath: "/cycle-cohort"}
 	if err := NewProjectRepo(db).Create(ctx, project); err != nil {
 		t.Fatal(err)
@@ -138,7 +138,7 @@ func TestAnalyticsDashboardCycleTimeExcludesRecurringTaskTemplates(t *testing.T)
 
 func TestAnalyticsDashboardWorkflowCompletionRateIncludesAllInvocationStatuses(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := persistence.WithServerMaintenance(context.Background())
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	fixture := seedAutomationLiveCountsDefinition(t, db, map[string]string{"trigger": "trigger"})
 	from := time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC)
 	to := time.Date(2026, 1, 11, 0, 0, 0, 0, time.UTC)
@@ -210,7 +210,7 @@ func TestAnalyticsDashboardWorkflowCompletionRateIncludesAllInvocationStatuses(t
 
 func TestAnalyticsDashboardWorkflowFilterReturnsLinkedTaskAndNodeEvidence(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := persistence.WithServerMaintenance(context.Background())
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	fixture := seedAutomationLiveCountsDefinition(t, db, map[string]string{"trigger": "trigger", "task": "task"})
 	now := time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC)
 	insertAutomationHistoryInvocation(t, db, fixture, "inv-1", fixture.Nodes["trigger"], "failed", now.Add(-time.Hour), now, false)
@@ -299,7 +299,7 @@ func TestAnalyticsDashboardWorkflowFilterReturnsLinkedTaskAndNodeEvidence(t *tes
 
 func TestAnalyticsAgentCategoryUsesTaskCategoryAndTerminalExecutionDenominator(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := persistence.WithServerMaintenance(context.Background())
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := &models.Project{Name: "Agent categories", RepoPath: "/agent-categories"}
 	if err := NewProjectRepo(db).Create(ctx, project); err != nil {
 		t.Fatal(err)
@@ -399,7 +399,7 @@ func TestAnalyticsAgentCategoryUsesTaskCategoryAndTerminalExecutionDenominator(t
 
 func TestAnalyticsEvidenceMatchesFunnelCycleGoalCostAndModelCohorts(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := persistence.WithServerMaintenance(context.Background())
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := &models.Project{Name: "Evidence cohorts", RepoPath: "/evidence-cohorts"}
 	if err := NewProjectRepo(db).Create(ctx, project); err != nil {
 		t.Fatal(err)
@@ -638,7 +638,7 @@ func analyticsContainsString(values []string, want string) bool {
 
 func TestAnalyticsDashboardFailedCostDisclosesCoverageOrUnavailable(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := persistence.WithServerMaintenance(context.Background())
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := &models.Project{Name: "Cost coverage", RepoPath: "/cost-coverage"}
 	if err := NewProjectRepo(db).Create(ctx, project); err != nil {
 		t.Fatal(err)
@@ -692,7 +692,7 @@ func TestAnalyticsDashboardFailedCostDisclosesCoverageOrUnavailable(t *testing.T
 
 func TestAnalyticsDashboardEvidenceIsBoundedPaginatedAndDisclosed(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := persistence.WithServerMaintenance(context.Background())
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := &models.Project{Name: "Evidence pagination", RepoPath: "/evidence-pagination"}
 	if err := NewProjectRepo(db).Create(ctx, project); err != nil {
 		t.Fatal(err)

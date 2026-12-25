@@ -12,7 +12,7 @@ import (
 )
 
 func TestConcurrentProviderCreatesForSameAccount(t *testing.T) {
-	ctx := persistence.WithServerMaintenance(t.Context())
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
 	start := make(chan struct{})
@@ -51,7 +51,7 @@ func TestConcurrentProviderCreatesForSameAccount(t *testing.T) {
 }
 
 func TestProviderCatalogAccountIsolationAndLastGoodCache(t *testing.T) {
-	ctx := persistence.WithServerMaintenance(context.Background())
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	repo := NewLLMConfigRepo(testutil.NewTestDB(t))
 	create := func(name, key string) (*models.ProviderConnection, *models.LLMConfig) {
 		cfg := &models.LLMConfig{Name: name, Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, APIKey: key, Model: "legacy"}
@@ -101,7 +101,7 @@ func TestProviderCatalogAccountIsolationAndLastGoodCache(t *testing.T) {
 
 func TestProviderKeyRotationAndRemoval(t *testing.T) {
 	repo := NewLLMConfigRepo(testutil.NewTestDB(t))
-	ctx := persistence.WithServerMaintenance(t.Context())
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	seed := &models.LLMConfig{Name: "Personal", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, APIKey: "old", Model: "old-model"}
 	p, err := repo.CreateProviderConnection(ctx, seed, "Personal")
 	require.NoError(t, err)
@@ -130,7 +130,7 @@ func TestProviderKeyRotationAndRemoval(t *testing.T) {
 func TestProviderRemovalDeletesOnlyItsUnsharedOAuthCredential(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := persistence.WithServerMaintenance(t.Context())
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	var accounts []*models.ProviderConnection
 	var oauthIDs []string
 	for _, name := range []string{"Personal OAuth", "Work OAuth"} {
@@ -154,7 +154,7 @@ func TestProviderDiscoveryFenceRejectsChangedCredentialsAndEndpoints(t *testing.
 		t.Run(kind, func(t *testing.T) {
 			db := testutil.NewTestDB(t)
 			repo := NewLLMConfigRepo(db)
-			ctx := persistence.WithServerMaintenance(t.Context())
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			cfg := &models.LLMConfig{Name: "Fence", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, APIKey: "old", Model: "saved"}
 			if kind == "account" || kind == "reconnect" {
 				cfg.AuthMethod = models.AuthMethodOAuth
@@ -195,7 +195,7 @@ func TestProviderDiscoveryFenceRejectsChangedCredentialsAndEndpoints(t *testing.
 func TestProviderCatalogDisappearancePreservesAccountReferences(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := persistence.WithServerMaintenance(t.Context())
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	var accounts []*models.ProviderConnection
 	var selected []*models.LLMConfig
 	for _, name := range []string{"Personal", "Work"} {
@@ -261,13 +261,13 @@ func TestProviderHiddenDefaultStillCountsAsConfigured(t *testing.T) {
 	repo := NewLLMConfigRepo(db)
 	_, err := db.Exec(`UPDATE agent_configs SET discovery_visible=0`)
 	require.NoError(t, err)
-	configured, err := repo.HasAny(persistence.WithServerMaintenance(t.Context()))
+	configured, err := repo.HasAny(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID))
 	require.NoError(t, err)
 	require.True(t, configured, "discovery visibility must not disable an existing default")
 }
 
 func TestConcurrentProviderCreationRejectsDuplicateNames(t *testing.T) {
-	ctx := persistence.WithServerMaintenance(t.Context())
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	repo := NewLLMConfigRepo(testutil.NewTestDB(t))
 	configs := []*models.LLMConfig{
 		{Name: "seed-a", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, Model: "test"},
@@ -314,7 +314,7 @@ func TestConcurrentProviderCreationRejectsDuplicateNames(t *testing.T) {
 func TestProviderAccountIdentityProjection(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := persistence.WithServerMaintenance(t.Context())
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	identities := map[string]string{}
 	for _, tc := range []struct {
 		name, identity string
@@ -356,7 +356,7 @@ func TestProviderAccountIdentityProjection(t *testing.T) {
 func TestProviderCardReflectsOAuthSignout(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := persistence.WithServerMaintenance(t.Context())
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	for _, provider := range []models.LLMProvider{models.ProviderOpenAI, models.ProviderAnthropic, models.ProviderGemini, models.ProviderOpenAICompatible} {
 		cfg := &models.LLMConfig{Name: string(provider), Provider: provider, AuthMethod: models.AuthMethodOAuth, Model: "one", OAuthAccessToken: "access", OAuthRefreshToken: "refresh"}
 		if provider == models.ProviderOpenAICompatible {
@@ -389,7 +389,7 @@ func TestProviderCardReflectsOAuthSignout(t *testing.T) {
 func TestGeminiAccountTypeSurvivesLegacySignout(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := persistence.WithServerMaintenance(t.Context())
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	credential := func(kind string) string {
 		return "ov-gemini-v1:" + base64.RawURLEncoding.EncodeToString([]byte(`{"account_type":"`+kind+`","token":"refresh"}`))
 	}
@@ -427,7 +427,7 @@ func TestGeminiAccountTypeSurvivesLegacySignout(t *testing.T) {
 }
 
 func TestProviderRemovalPinsOnlyAffectedRegularTasks(t *testing.T) {
-	ctx := persistence.WithServerMaintenance(t.Context())
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
 	projects := NewProjectRepo(db)
@@ -480,7 +480,7 @@ func TestDeletedModelReplacementSkipsUnsupportedDefaults(t *testing.T) {
 		{name: "model"}, {name: "provider", providerRemoval: true}, {name: "neither default supported", staleGlobal: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := persistence.WithServerMaintenance(t.Context())
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			db := testutil.NewTestDB(t)
 			repo := NewLLMConfigRepo(db)
 			tasks := NewTaskRepo(db, nil)

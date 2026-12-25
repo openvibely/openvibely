@@ -12,7 +12,7 @@ import (
 
 func TestModelServiceTierPersistenceAndIsolation(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := persistence.WithServerMaintenance(context.Background())
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	configs := NewLLMConfigRepo(db)
 	agent := &models.LLMConfig{Name: "Fast model", Provider: models.ProviderOpenAI, Model: "gpt-6.1-sol", APIKey: "fixture", ServiceTier: "priority"}
 	require.NoError(t, configs.Create(ctx, agent))
