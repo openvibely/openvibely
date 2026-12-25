@@ -844,12 +844,24 @@ func nextScheduleActionWeekday(now, start time.Time, target time.Weekday, hour, 
 	offset := int(target-day.Weekday()+7) % 7
 	wall := time.Date(day.Year(), day.Month(), day.Day()+offset, hour, minute, 0, 0, time.UTC)
 	next := models.ResolveScheduleWallTime(wall, now.Location())
-	// Today's original slot may have passed while its moved run is still pending.
-	if moved, ok := moves[next.Unix()]; ok && moved > now.Unix() {
-		return next
-	}
 	if !next.After(now) {
-		return models.ResolveScheduleWallTime(wall.AddDate(0, 0, 7), now.Location())
+		next = models.ResolveScheduleWallTime(wall.AddDate(0, 0, 7), now.Location())
+	}
+	// Keep the earliest matching slot whose replacement is still pending,
+	// even when the drag crossed a date boundary. WithMatchingMoves then
+	// filters the series and calculates the next actual execution.
+	for original, moved := range moves {
+		if moved <= now.Unix() || original >= next.Unix() {
+			continue
+		}
+		slot := time.Unix(original, 0).In(now.Location())
+		if slot.Weekday() != target {
+			continue
+		}
+		date := time.Date(slot.Year(), slot.Month(), slot.Day(), hour, minute, 0, 0, time.UTC)
+		if !date.Before(first) && models.ResolveScheduleWallTime(date, now.Location()).Equal(slot) {
+			next = slot
+		}
 	}
 	return next
 }
