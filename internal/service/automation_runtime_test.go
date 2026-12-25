@@ -3042,7 +3042,10 @@ func TestAutomaticGitPublicationForGitHubSDLC(t *testing.T) {
 		require.True(t, lock.TryLock())
 		lock.Unlock()
 		require.Equal(t, writer.ID, call.Agent.ID)
-		for _, want := range []string{"Base: release", "implement issue 42", "Compatibility checks passed.", "Fix issue", "file.txt", "+test"} {
+		require.NotContains(t, call.Prompt, "implement issue 42")
+		require.NotContains(t, call.Prompt, "Fix issue")
+		require.NotContains(t, call.Prompt, "1 file changed")
+		for _, want := range []string{"Base: release", "Compatibility checks passed.", "file.txt", "+test"} {
 			require.Contains(t, call.Prompt, want)
 		}
 	}
