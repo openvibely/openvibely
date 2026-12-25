@@ -242,10 +242,27 @@ func TestDynamicSwarmScopedMessaging(t *testing.T) {
 	require.Equal(t, "task:"+sender.ID, items[0].OriginAgent)
 	h.llmSvc.SetThreadInputRepo(h.threadInputRepo)
 	receiver := h.llmSvc.TaskActionRuntimeTools(ctx, *recipient)
-	out, _, bad, err := receiver.Executor(ctx, "wait_for_task", json.RawMessage(fmt.Sprintf(`{"task_id":%q}`, sender.ID)))
+	out, _, bad, err := receiver.Executor(ctx, "wait_for_task", json.RawMessage(fmt.Sprintf(`{"task_id":%q,"timeout_ms":10}`, sender.ID)))
 	require.NoError(t, err)
 	require.False(t, bad)
-	require.Contains(t, out, `"message":"update"`)
+	require.Contains(t, out, "timeout")
+	senderRT := h.llmSvc.TaskActionRuntimeTools(ctx, *sender)
+	_, _, _, err = senderRT.Executor(ctx, "send_to_task", json.RawMessage(fmt.Sprintf(`{"task_id":%q,"mode":"message","message":"mailbox only"}`, recipient.ID)))
+	require.NoError(t, err)
+	out, _, bad, err = receiver.Executor(ctx, "wait_for_task", json.RawMessage(fmt.Sprintf(`{"task_id":%q}`, sender.ID)))
+	require.NoError(t, err)
+	require.False(t, bad)
+	require.Contains(t, out, `"event":"message"`)
+	require.NotContains(t, out, "mailbox only")
+	_, prompt, err := h.llmSvc.WithTaskMailbox(ctx, recipient.ID, "next")
+	require.NoError(t, err)
+	require.Contains(t, prompt, "mailbox only")
+	_, prompt, err = h.llmSvc.WithTaskMailbox(ctx, recipient.ID, "again")
+	require.NoError(t, err)
+	require.Equal(t, "again", prompt)
+	items, err = h.threadInputRepo.ListPendingForTask(ctx, recipient.ID)
+	require.NoError(t, err)
+	require.Len(t, items, 2)
 	require.Contains(t, out, sender.ID)
 }
 
@@ -307,8 +324,17 @@ func TestDynamicSwarmSingleSlotRoundTrip(t *testing.T) {
 				}
 			}
 		case 4:
-			if msg := req.Messages[len(req.Messages)-1].Content; !strings.Contains(msg, "completed") {
-				t.Errorf("wait result %s", msg)
+			var status, mail int
+			for _, msg := range req.Messages {
+				if msg.Role == "tool" && strings.Contains(msg.Content, `"status":"completed"`) {
+					status++
+				}
+				if msg.Role != "tool" && strings.Contains(msg.Content, `"event":"completed"`) {
+					mail++
+				}
+			}
+			if status != 1 || mail != 1 {
+				t.Errorf("expected one wait status and one mailbox delivery, got %d and %d", status, mail)
 			}
 		}
 		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")

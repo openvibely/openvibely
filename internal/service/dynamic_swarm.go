@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/chatcontrol"
+	"github.com/openvibely/openvibely/internal/events"
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
@@ -176,7 +177,7 @@ func (s *LLMService) WithSwarmTools(rt *llmcontracts.RuntimeTools, t models.Task
 			}
 			return done(runChannelCancelTaskAction(ctx, channelTaskActionHandlerOptions{ProjectID: t.ProjectID, TaskRepo: s.taskRepo, TaskSvc: s.taskSvc, ExecRepo: s.execRepo, ThreadInputRepo: s.threadInputRepo}, input))
 		case "wait_for_task":
-			return done(s.waitForTask(ctx, t, input, &notified))
+			return done(s.waitForTask(ctx, t, input, &notified, id))
 		}
 		return base(ctx, name, input)
 	}
@@ -195,9 +196,38 @@ func (w *WorkerService) WithWaitCapacity(ctx context.Context, project, model str
 	return context.WithValue(ctx, waitLeaseKey{}, &waitLease{pool: w, project: project, model: model, owned: owned})
 }
 
+type taskWakeups struct {
+	events events.Subscriber
+	steer  <-chan struct{}
+}
+
+// Subscribe before the first snapshot so an update in between cannot be lost.
+func (s *LLMService) watchTaskEvents(project, execID string) (taskWakeups, func()) {
+	var w taskWakeups
+	var stopSteering func()
+	if execID != "" && s.threadInputRepo != nil {
+		w.steer, stopSteering = s.threadInputRepo.SubscribeSteeringWakeups(execID)
+	}
+	b := s.broadcaster
+	if box := persistence.MailboxFor(s.taskRepo); box != nil && box.TaskEvents() != nil {
+		b = box.TaskEvents()
+	}
+	if b != nil {
+		w.events, _ = b.SubscribeTaskView(project)
+	}
+	return w, func() {
+		if w.events != nil {
+			b.Unsubscribe(w.events)
+		}
+		if stopSteering != nil {
+			stopSteering()
+		}
+	}
+}
+
 // Surrender reservations only while the model is suspended. The execution's
 // normal deferred release must not release another task's slot on cancellation.
-func whileWaiting(ctx context.Context, until time.Time, check func() (bool, error)) (err error) {
+func whileWaiting(ctx context.Context, until time.Time, w taskWakeups, check func() (bool, error)) (err error) {
 	lease, _ := ctx.Value(waitLeaseKey{}).(*waitLease)
 	if lease != nil {
 		lease.mu.Lock()
@@ -218,34 +248,48 @@ func whileWaiting(ctx context.Context, until time.Time, check func() (bool, erro
 			}
 		}()
 	}
-	timer := time.NewTimer(0)
-	defer timer.Stop()
+	// Keep the provider inactivity watchdog alive. A store without a live
+	// broadcaster (including subscriber exhaustion) gets a fallback recheck.
+	interval := 10 * time.Second
+	if w.events == nil {
+		interval = time.Second
+	}
+	heartbeat := time.NewTicker(interval)
+	defer heartbeat.Stop()
+	var deadline <-chan time.Time
+	if !until.IsZero() {
+		timer := time.NewTimer(time.Until(until))
+		defer timer.Stop()
+		deadline = timer.C
+	}
 	for {
-		delay := 350 * time.Millisecond
-		if !until.IsZero() {
-			if left := time.Until(until); left < delay {
-				delay = left
-			}
-		}
-		timer.Reset(delay)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-timer.C:
-			llmcontracts.NotifyActivity(ctx)
-			if done, e := check(); done || e != nil {
-				return e
+		case <-deadline:
+		case <-w.steer:
+		case _, open := <-w.events:
+			if !open {
+				w.events = nil
 			}
+		case <-heartbeat.C:
+			llmcontracts.NotifyActivity(ctx)
+			if w.events != nil {
+				continue
+			}
+		}
+		if done, e := check(); done || e != nil {
+			return e
 		}
 	}
 }
 
 // WaitForProjectTask waits from chat where there is no caller task or worker slot.
 func WaitForProjectTask(ctx context.Context, repo persistence.TaskStore, project string, input json.RawMessage) (string, error) {
-	return (&LLMService{taskRepo: repo}).waitForTask(ctx, models.Task{ProjectID: project}, input, nil)
+	return (&LLMService{taskRepo: repo}).waitForTask(ctx, models.Task{ProjectID: project}, input, nil, "")
 }
 
-func (s *LLMService) waitForTask(ctx context.Context, t models.Task, input json.RawMessage, notified *sync.Map) (string, error) {
+func (s *LLMService) waitForTask(ctx context.Context, t models.Task, input json.RawMessage, notified *sync.Map, execID string) (string, error) {
 	var a struct {
 		ID      string   `json:"task_id"`
 		IDs     []string `json:"task_ids"`
@@ -267,7 +311,9 @@ func (s *LLMService) waitForTask(ctx context.Context, t models.Task, input json.
 	}
 	until := time.Now().Add(time.Duration(a.Timeout) * time.Millisecond)
 	var result any
-	err := whileWaiting(ctx, until, func() (bool, error) {
+	w, stop := s.watchTaskEvents(t.ProjectID, execID)
+	defer stop()
+	err := whileWaiting(ctx, until, w, func() (bool, error) {
 		if !time.Now().Before(until) {
 			result = map[string]string{"event": "timeout"}
 			return true, nil
@@ -280,31 +326,43 @@ func (s *LLMService) waitForTask(ctx context.Context, t models.Task, input json.
 			switch target.Status {
 			case models.StatusFailed, models.StatusCompleted, models.StatusCancelled:
 				if result == nil {
-					result = buildSwarmTaskSummary(*target)
+					result = map[string]any{"event": "status", "task_id": id, "status": target.Status}
 				}
 			}
 		}
 		if result != nil {
 			return true, nil
 		}
-		if s.threadInputRepo != nil && notified != nil {
-			items, err := s.threadInputRepo.ListPendingForTask(ctx, t.ID)
-			if err != nil {
-				return false, err
+		if notified != nil {
+			if box := persistence.MailboxFor(s.taskRepo); box != nil {
+				items, err := box.TaskMail(ctx, t.ID, false)
+				if err != nil {
+					return false, err
+				}
+				for _, item := range items {
+					if item.Sender != "" && !slices.Contains(a.IDs, item.Sender) {
+						continue
+					}
+					if _, seen := notified.LoadOrStore(item.ID, true); !seen {
+						result = item
+						return true, nil
+					}
+				}
 			}
-			for _, item := range items {
-				sender, fromTask := strings.CutPrefix(item.OriginAgent, "task:")
-				if (fromTask && !slices.Contains(a.IDs, sender)) || (!fromTask && item.InputMode != models.ThreadInputModeSteering) {
-					continue
+			if s.threadInputRepo != nil {
+				items, err := s.threadInputRepo.ListPendingForTask(ctx, t.ID)
+				if err != nil {
+					return false, err
 				}
-				if !fromTask {
-					sender = ""
+				for _, item := range items {
+					if item.InputMode != models.ThreadInputModeSteering {
+						continue
+					}
+					if _, seen := notified.LoadOrStore(item.ID, true); !seen {
+						result = map[string]string{"event": "steering"}
+						return true, nil
+					}
 				}
-				if _, seen := notified.LoadOrStore(item.ID, true); seen {
-					continue
-				}
-				result = map[string]string{"event": "message", "sender_task_id": sender, "message": item.Content}
-				return true, nil
 			}
 		}
 		return false, nil
@@ -315,22 +373,33 @@ func (s *LLMService) waitForTask(ctx context.Context, t models.Task, input json.
 	return taskToolJSON(result)
 }
 
-func (s *LLMService) AwaitSharedWorkers(ctx context.Context, t models.Task) error {
-	if s.taskRepo == nil || t.SwarmRole != models.SwarmRoleParent || t.SwarmStatus != models.DynamicSwarm {
-		return nil
-	}
-	return whileWaiting(ctx, time.Time{}, func() (bool, error) {
-		children, err := s.taskRepo.ListSwarmChildrenForInspection(ctx, t.ProjectID, t.ID)
-		if err != nil {
-			return false, fmt.Errorf("check active workers: %w", err)
+// LockSharedFinalization waits without holding the admission gate. A worker
+// may start while we reacquire an execution slot, so check again under the gate.
+func (s *LLMService) LockSharedFinalization(ctx context.Context, t models.Task) (func(), error) {
+	w, stop := s.watchTaskEvents(t.ProjectID, "")
+	defer stop()
+	idle := func() (bool, error) { return sharedWorkersIdle(ctx, s.taskRepo, &t) }
+	for {
+		if err := whileWaiting(ctx, time.Time{}, w, idle); err != nil {
+			return nil, err
 		}
-		for _, child := range children {
-			if child.ReservesWorkerSlot() {
-				return false, nil
+		unlock := persistence.LockTaskLifecycle(t.ID)
+		current, err := s.taskRepo.GetByID(ctx, t.ID)
+		if err == nil && (current == nil || current.Status == models.StatusCancelled) {
+			err = context.Canceled
+		}
+		if err == nil {
+			var ok bool
+			ok, err = idle()
+			if ok && err == nil {
+				return unlock, nil
 			}
 		}
-		return true, nil
-	})
+		unlock()
+		if err != nil {
+			return nil, err
+		}
+	}
 }
 
 func SwarmInstructions(t models.Task) string {
@@ -338,7 +407,7 @@ func SwarmInstructions(t models.Task) string {
 		return ""
 	}
 	if t.SharedWorker() {
-		return fmt.Sprintf("\nYou are worker %s under lead %s. Share the lead's working directory. Stay within the assigned files, preserve other edits, and never commit, switch branches, merge, push, open pull requests or clean up the worktree. Use view_swarm to discover assignments and send_to_task for coordination with the lead or siblings. Report outcomes and blockers in your final response. Do not delegate.", t.ID, *t.ParentTaskID)
+		return fmt.Sprintf("\nYou are worker %s under lead %s. Share the lead's working directory. Stay within the assigned files, preserve other edits, and never commit, switch branches, merge, push, open pull requests or clean up the worktree. Use view_swarm to discover assignments. Use send_to_task mode=message for information with your lead or siblings, queue only to assign new work. Mail arrives automatically without starting a turn. Report outcomes and blockers in your final response. Do not delegate.", t.ID, *t.ParentTaskID)
 	}
-	return "\nOnly delegate when explicitly requested or authorized by project instructions. Use create_task with swarm=true for parallel work in this task's checkout. Give each worker a self-contained assignment with distinct file ownership, since it starts with fresh context. Coordinate via view_swarm and send_to_task. Use wait_for_task and inspect results before finalizing. Arrange any requested review. Only the lead manages Git."
+	return "\nOnly delegate when explicitly requested or authorized by project instructions. Use create_task with swarm=true for parallel work in this task's checkout. Give each worker a self-contained assignment with distinct file ownership, since it starts with fresh context. Use view_swarm and send_to_task mode=message for information, queue for new assignments. Mail and completion notifications arrive automatically. wait_for_task only signals updates. Use wait_for_task and inspect results before finalizing. Arrange any requested review. Only the lead manages Git."
 }

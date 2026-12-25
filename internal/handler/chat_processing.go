@@ -1018,8 +1018,15 @@ modelLoop:
 		if params.IsTaskFollowup && params.Task != nil {
 			systemContext += service.SwarmInstructions(*params.Task)
 		}
+		prompt := render(params.Message)
+		if params.IsTaskFollowup {
+			requestCtx, prompt, err = h.llmSvc.WithTaskMailbox(requestCtx, params.TaskID, prompt)
+			if err != nil {
+				break modelLoop
+			}
+		}
 		result, err = h.llmSvc.CallAgentDirectStreamingDetailed(
-			requestCtx, render(params.Message), requestImageAttachments, params.Agent,
+			requestCtx, prompt, requestImageAttachments, params.Agent,
 			params.ExecID, historyForModel(params.ChatHistory, render), systemContext,
 			params.WorkDir, agentDef, params.IsTaskFollowup,
 		)
@@ -2734,10 +2741,12 @@ func (h *Handler) completeTaskSuccess(ctx context.Context, execID, taskID, outpu
 	if err != nil {
 		return readiness, err
 	}
-	if task != nil && h.llmSvc != nil {
-		if err := h.llmSvc.AwaitSharedWorkers(ctx, *task); err != nil {
+	if task != nil && h.llmSvc != nil && task.SwarmStatus == models.DynamicSwarm && task.SwarmRole == models.SwarmRoleParent {
+		unlock, err := h.llmSvc.LockSharedFinalization(ctx, *task)
+		if err != nil {
 			return readiness, err
 		}
+		defer unlock()
 	}
 	// Capture changes and clear stale merge state before completion becomes visible.
 	var commitErr error

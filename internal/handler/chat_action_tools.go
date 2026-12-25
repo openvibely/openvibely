@@ -1186,6 +1186,13 @@ func (h *Handler) executeSendToTaskTool(ctx context.Context, params streamingRes
 	if err != nil {
 		return "", err
 	}
+	if req.Mode == service.DeliveryMessage {
+		from := ""
+		if params.IsTaskFollowup && params.Task != nil {
+			from = params.Task.ID
+		}
+		return service.PostTaskMessage(ctx, h.taskRepo, params.ProjectID, taskID, from, req.Message)
+	}
 	sent, err := h.deliverTaskMessage(ctx, taskID, req, origin, originAgent, params.ChannelReply)
 	if err != nil {
 		return "", err

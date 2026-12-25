@@ -213,6 +213,9 @@ func (h *Handler) installPeerTaskTools(params streamingResponseParams, collector
 				return "", err
 			}
 			if name == "send_to_task" {
+				if result.Summary != "" {
+					return result.Summary, nil
+				}
 				return taskDeliveryResult(id, result)
 			}
 			summary := strings.ReplaceAll(result.Summary, "[TASK_EDITED:"+raw+"]", "[TASK_EDITED:"+id+"]")
@@ -309,6 +312,10 @@ func runPeerTaskWrite(h *Handler, ctx context.Context, a peerTaskWrite) (peerTas
 			return result, err
 		}
 		origin, agent := sanitizeSendToTaskLineage(ctx, req.Origin, req.OriginAgent, streamingResponseParams{ProjectID: a.ProjectID})
+		if req.Mode == service.DeliveryMessage {
+			result.Summary, err = service.PostTaskMessage(ctx, h.taskRepo, a.ProjectID, a.TaskID, "", message)
+			return result, err
+		}
 		req.Message = message
 		sent, err := h.deliverTaskMessage(ctx, a.TaskID, req, origin, agent, service.ChannelReplyContext{})
 		if err != nil {

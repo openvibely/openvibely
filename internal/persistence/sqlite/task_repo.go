@@ -2535,9 +2535,13 @@ type taskDiscoveryRow struct {
 const taskDiscoverySelectColumns = `id, title, category, status, priority, updated_at, parent_task_id, swarm_role, worktree_branch, merge_status`
 
 // swarmInspectionSelectColumns is the compact projection used by Workflow and
-// read-only swarm inspection. It intentionally omits prompt, execution output, chain_config,
-// swarm_config, and local worktree paths.
-const swarmInspectionSelectColumns = `id, project_id, title, category, priority, status, updated_at, parent_task_id, swarm_role, swarm_status, swarm_sequence, worktree_branch, merge_status, CASE WHEN swarm_status='dynamic' AND swarm_role='worker' THEN substr(prompt,1,512) ELSE '' END, ` + swarmLimitSQL + `, ` + workerCapacityQueuedColumn
+// read-only swarm inspection. Only dynamic workers expose a bounded assignment.
+// A fresh run uses the original prompt again after any earlier follow-ups.
+const swarmInspectionSelectColumns = `id, project_id, title, category, priority, status, updated_at, parent_task_id, swarm_role, swarm_status, swarm_sequence, worktree_branch, merge_status,
+ CASE WHEN swarm_status='dynamic' AND swarm_role='worker' THEN substr(COALESCE((
+   SELECT CASE WHEN e.is_followup=1 THEN NULLIF(e.prompt_sent,'') END
+   FROM executions e WHERE e.task_id=t.id ORDER BY e.rowid DESC LIMIT 1
+ ),prompt),1,512) ELSE '' END, ` + swarmLimitSQL + `, ` + workerCapacityQueuedColumn
 
 func escapeSQLLikePatternLiteral(value string) string {
 	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(value)

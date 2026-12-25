@@ -2376,6 +2376,18 @@ func (ws *WorktreeService) resolveConflictsWithAILocked(ctx context.Context, tas
 
 // CleanupWorktree removes the worktree and optionally deletes the branch.
 func (ws *WorktreeService) CleanupWorktree(ctx context.Context, task *models.Task, repoDir string, deleteBranch bool) error {
+	if task != nil && task.SwarmStatus == models.DynamicSwarm && task.SwarmRole == models.SwarmRoleParent {
+		unlock := persistence.LockTaskLifecycle(task.ID)
+		defer unlock()
+		fresh, err := ws.taskRepo.GetByID(ctx, task.ID)
+		if err != nil {
+			return err
+		}
+		if fresh == nil || fresh.WorktreePath != task.WorktreePath || fresh.WorktreeBranch != task.WorktreeBranch || !models.IsTerminalStatus(fresh.Status) {
+			return ErrMergeEligibilityChanged
+		}
+		task = fresh
+	}
 	if err := ws.checkSharedWriters(ctx, task); err != nil {
 		return err
 	}
@@ -3082,6 +3094,18 @@ func (ws *WorktreeService) autoMergeTask(ctx context.Context, taskID string, tri
 	if loadErr != nil || current == nil {
 		return errors.New("Cannot load the task for automatic merge.")
 	}
+	// A later goal event runs outside the execution's finalization gate.
+	if trigger.executionID == "" && current.SwarmStatus == models.DynamicSwarm && current.SwarmRole == models.SwarmRoleParent {
+		unlock := persistence.LockTaskLifecycle(taskID)
+		defer unlock()
+		current, loadErr = ws.taskRepo.GetByID(ctx, taskID)
+		if loadErr != nil {
+			return loadErr
+		}
+		if current == nil || current.Status != models.StatusCompleted {
+			return errAutomaticMergeNotNeeded
+		}
+	}
 	if trigger.executionID != "" && current.GitAutoRun != "" && current.GitAutoRun != trigger.executionID {
 		return errAutomaticMergeNotNeeded
 	}
@@ -3300,7 +3324,13 @@ func (ws *WorktreeService) ReconcileGoalAutoMerges(ctx context.Context) error {
 			return err
 		}
 		if tasks[i].GitAutoRun != "" {
-			ws.finishDeferredGit(ctx, &tasks[i])
+			if tasks[i].SwarmStatus == models.DynamicSwarm {
+				unlock := persistence.LockTaskLifecycle(tasks[i].ID)
+				ws.finishDeferredGit(ctx, &tasks[i])
+				unlock()
+			} else {
+				ws.finishDeferredGit(ctx, &tasks[i])
+			}
 		} else if tasks[i].Status == models.StatusCompleted && tasks[i].AutoMergeOnGoalAchieved {
 			ws.ReconcileGoalAutoMerge(ctx, tasks[i].ID)
 		}
@@ -3920,11 +3950,27 @@ func gitOutputContext(ctx context.Context, dir string, args ...string) ([]byte, 
 
 // Workers never own a worktree record. Resolve the lead again on each turn.
 func (ws *WorktreeService) SharedDirectory(ctx context.Context, worker *models.Task) (string, error) {
+	unlock := persistence.LockTaskLifecycle(*worker.ParentTaskID)
+	defer unlock()
 	lead, err := ws.taskRepo.GetByID(ctx, *worker.ParentTaskID)
 	if err != nil {
 		return "", err
 	}
-	if lead == nil || lead.ProjectID != worker.ProjectID || lead.SwarmStatus != models.DynamicSwarm || lead.SwarmRole != models.SwarmRoleParent || lead.Status == models.StatusCancelled || lead.WorktreePath == "" || !IsGitRepo(lead.WorktreePath) {
+	if lead == nil || lead.ProjectID != worker.ProjectID || lead.SwarmStatus != models.DynamicSwarm || lead.SwarmRole != models.SwarmRoleParent || lead.Status == models.StatusCancelled {
+		return "", fmt.Errorf("shared lead worktree unavailable")
+	}
+	// Auto-merge may have cleaned the lead checkout before a late worker follow-up.
+	if lead.Status == models.StatusCompleted && lead.MergeStatus == models.MergeStatusMerged && lead.WorktreePath == "" && ws.projectRepo != nil {
+		project, err := ws.projectRepo.GetByID(ctx, lead.ProjectID)
+		if err != nil {
+			return "", err
+		}
+		if project != nil {
+			dir, _, _, err := ws.SetupFollowupWorktree(ctx, lead, project.RepoPath)
+			return dir, err
+		}
+	}
+	if lead.WorktreePath == "" || !IsGitRepo(lead.WorktreePath) {
 		return "", fmt.Errorf("shared lead worktree unavailable")
 	}
 	return lead.WorktreePath, nil
@@ -3936,14 +3982,22 @@ func (ws *WorktreeService) checkSharedWriters(ctx context.Context, t *models.Tas
 	if t.SharedWorker() {
 		return fmt.Errorf("only the lead can manage the shared worktree")
 	}
-	children, err := ws.taskRepo.ListSwarmChildrenForInspection(ctx, t.ProjectID, t.ID)
+	idle, err := sharedWorkersIdle(ctx, ws.taskRepo, t)
+	if err == nil && !idle {
+		return fmt.Errorf("swarm workers still active")
+	}
+	return err
+}
+
+func sharedWorkersIdle(ctx context.Context, repo persistence.TaskStore, t *models.Task) (bool, error) {
+	children, err := repo.ListSwarmChildrenForInspection(ctx, t.ProjectID, t.ID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	for _, child := range children {
 		if child.ReservesWorkerSlot() {
-			return fmt.Errorf("swarm workers still active")
+			return false, nil
 		}
 	}
-	return nil
+	return true, nil
 }

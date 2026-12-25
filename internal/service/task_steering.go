@@ -14,8 +14,9 @@ import (
 type TaskDeliveryMode string
 
 const (
-	DeliveryQueue TaskDeliveryMode = "queue"
-	DeliverySteer TaskDeliveryMode = "steer"
+	DeliveryMessage TaskDeliveryMode = "message"
+	DeliveryQueue   TaskDeliveryMode = "queue"
+	DeliverySteer   TaskDeliveryMode = "steer"
 )
 
 // Validate at the tool boundary even for callers bypassing provider schemas.
@@ -29,11 +30,11 @@ func (m *TaskDeliveryMode) UnmarshalJSON(data []byte) error {
 		return nil
 	}
 	switch TaskDeliveryMode(*value) {
-	case DeliveryQueue, DeliverySteer:
+	case DeliveryQueue, DeliverySteer, DeliveryMessage:
 		*m = TaskDeliveryMode(*value)
 		return nil
 	default:
-		return fmt.Errorf("send_to_task mode must be queue or steer")
+		return fmt.Errorf("send_to_task mode must be queue, steer or message")
 	}
 }
 

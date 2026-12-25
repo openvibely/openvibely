@@ -1686,7 +1686,11 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 	if taskActionTools != nil && (task.SharedWorker() || taskActionTools.HasDefinition("create_task")) {
 		projectInstructions += SwarmInstructions(task)
 	}
-	result, err := s.callLLMDetailed(callCtx, render(task.Prompt), attachments, agent, exec.ID, workDir, projectInstructions, agentDef)
+	callCtx, prompt, err := s.WithTaskMailbox(callCtx, task.ID, render(task.Prompt))
+	var result llmcontracts.AgentResult
+	if err == nil {
+		result, err = s.callLLMDetailed(callCtx, prompt, attachments, agent, exec.ID, workDir, projectInstructions, agentDef)
+	}
 	if unsubscribeSteeringWakeup != nil {
 		unsubscribeSteeringWakeup()
 	}
@@ -1893,11 +1897,16 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		statusCheckOutput = output
 	}
 	reason, failed := llmoutput.ExtractMarker(statusCheckOutput, "[STATUS: FAILED |")
+	var releaseGit func()
 	if !failed && !task.SharedWorker() && s.taskRepo != nil {
 		current, e := s.taskRepo.GetByID(finalizeCtx, task.ID)
 		if e == nil && current != nil && current.SwarmStatus == models.DynamicSwarm {
 			task.SwarmRole, task.SwarmStatus = current.SwarmRole, current.SwarmStatus
-			e = s.AwaitSharedWorkers(ctx, *current)
+			releaseGit, e = s.LockSharedFinalization(ctx, *current)
+			if e == nil {
+				releaseGit = sync.OnceFunc(releaseGit)
+				defer releaseGit()
+			}
 		}
 		if e != nil {
 			failed = true
@@ -1974,6 +1983,9 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		}
 		exec.Status = models.ExecFailed
 		exec.ErrorMessage = reason
+		if releaseGit != nil {
+			releaseGit()
+		}
 		s.notifyBackgroundCompletion(finalizeCtx, task, exec)
 		s.promoteQueuedTaskThreadAfterCompletion(task.ID)
 		return exec, result.ChatContext, nil
@@ -2013,6 +2025,9 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		if completedExecution && finalizedTaskOutput.CommitError == nil {
 			s.worktreeSvc.ReconcilePendingGit(finalizeCtx, task.ID)
 		}
+	}
+	if releaseGit != nil {
+		releaseGit()
 	}
 	if completedExecution {
 		s.publishExecutionTerminal(exec.ID, models.ExecCompleted, "")

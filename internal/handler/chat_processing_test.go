@@ -9283,7 +9283,7 @@ func TestSendToTaskDeliveryModes(t *testing.T) {
 	active := createExec(t, h, task.ID, agent.ID, func(e *models.Execution) { e.Status = models.ExecRunning })
 	for _, invalid := range []string{"auto", "", "STEER"} {
 		_, err := send(`,"mode":"` + invalid + `"`)
-		require.ErrorContains(t, err, "queue or steer")
+		require.ErrorContains(t, err, "queue, steer or message")
 	}
 	pending, err := h.threadInputRepo.ListPendingForTask(ctx, task.ID)
 	require.NoError(t, err)
@@ -9333,6 +9333,16 @@ func TestSendToTaskDeliveryModes(t *testing.T) {
 				}
 				return nil
 			}
+			stored, err := h.executeSendToTaskTool(ctx, params, []byte(`{"task_id":"`+idle.ID+`","message":"for later","mode":"message"}`))
+			require.NoError(t, err)
+			require.Contains(t, stored, `"status":"stored"`)
+			require.Empty(t, started)
+			pending, err := h.threadInputRepo.ListPendingForTask(ctx, idle.ID)
+			require.NoError(t, err)
+			require.Empty(t, pending)
+			_, prompt, err := h.llmSvc.WithTaskMailbox(ctx, idle.ID, "assignment")
+			require.NoError(t, err)
+			require.Contains(t, prompt, "for later")
 			out, err := h.executeSendToTaskTool(ctx, params, []byte(`{"task_id":"`+idle.ID+`","message":"correction","mode":"steer"}`))
 			require.NoError(t, err)
 			require.Len(t, started, 1)

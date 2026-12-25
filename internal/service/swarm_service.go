@@ -745,6 +745,12 @@ func (s *SwarmService) OnChildCompleted(ctx context.Context, childTaskID string)
 	if err != nil || child == nil || child.ParentTaskID == nil || !models.IsSwarmChildRole(child.SwarmRole) {
 		return err
 	}
+	if child.SharedWorker() {
+		if child.Status == models.StatusCompleted {
+			return s.finalizeIdleLead(ctx, child)
+		}
+		return nil
+	}
 	if child.SwarmRole == models.SwarmRolePlanner && child.Status == models.StatusCompleted {
 		return s.applyCompletedPlannerExecution(ctx, child)
 	}

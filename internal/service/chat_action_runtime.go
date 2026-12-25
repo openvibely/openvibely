@@ -705,6 +705,9 @@ func runChannelSendToTaskAction(ctx context.Context, opts channelThreadActionHan
 		}
 		return fmt.Sprintf("Error resolving task: %v", err), nil
 	}
+	if req.Mode == DeliveryMessage {
+		return PostTaskMessage(ctx, opts.TaskRepo, opts.ProjectID, task.ID, "", req.Message)
+	}
 	if req.Mode == DeliverySteer {
 		admission, err := opts.ChannelMessageRouter.FollowupContext(ctx, opts.ReplyContext)
 		if err != nil {

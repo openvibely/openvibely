@@ -281,6 +281,12 @@ func (s *TaskStore) SaveTaskModel(ctx context.Context, taskID string, agent *mod
 	return store.SaveTaskModel(ctx, taskID, agent, effort, tier, choice, prefs, previous)
 }
 
+// Remote sends use the peer task action. Only the executing server can
+// consume its mailbox or subscribe to its in-process events.
+func (s *TaskStore) TaskMailbox() persistence.TaskMailbox {
+	return persistence.MailboxFor(s.local)
+}
+
 func (s *TaskStore) CloseExecutionOnAccessError(ctx context.Context, task, execution string, expected models.ExecutionStatus, cause error) (bool, error) {
 	store, ok := s.local.(persistence.ExecutionAdmissionFinalizer)
 	if _, remote := remoteid.ServerOf(task); remote || !ok {

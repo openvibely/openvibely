@@ -168,7 +168,7 @@ func TestDynamicSwarmWaitCapacity(t *testing.T) {
 	owned := true
 	ctx = pool.WithWaitCapacity(ctx, "default", "", &owned)
 	n := 0
-	require.NoError(t, whileWaiting(ctx, time.Time{}, func() (bool, error) {
+	require.NoError(t, whileWaiting(ctx, time.Time{}, taskWakeups{}, func() (bool, error) {
 		n++
 		if n == 1 {
 			return false, nil
@@ -179,5 +179,5 @@ func TestDynamicSwarmWaitCapacity(t *testing.T) {
 	require.True(t, owned)
 	require.Equal(t, 1, pool.TotalRunning())
 	cancel()
-	require.ErrorIs(t, whileWaiting(ctx, time.Time{}, func() (bool, error) { return false, nil }), context.Canceled)
+	require.ErrorIs(t, whileWaiting(ctx, time.Time{}, taskWakeups{}, func() (bool, error) { return false, nil }), context.Canceled)
 }

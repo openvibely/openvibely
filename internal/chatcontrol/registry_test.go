@@ -19,7 +19,7 @@ func TestRegistry_SendToTaskOptionalMode(t *testing.T) {
 		t.Fatalf("unexpected required fields: %v", schema.Required)
 	}
 	mode := schema.Properties["mode"]
-	if mode == nil || mode.Type != "string" || !reflect.DeepEqual(mode.Enum, []any{"queue", "steer"}) {
+	if mode == nil || mode.Type != "string" || !reflect.DeepEqual(mode.Enum, []any{"queue", "steer", "message"}) {
 		t.Fatalf("unexpected mode: %+v", mode)
 	}
 }
