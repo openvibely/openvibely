@@ -226,7 +226,7 @@ func (r *ExecutionRepo) GetByIDForProject(ctx context.Context, id, projectID str
 
 func (r *ExecutionRepo) GetLatestCompletedByTask(ctx context.Context, taskID string) (*models.Execution, error) {
 	e, err := scanExecutionRow(r.db.QueryRowContext(ctx, executionReadScope(ctx)+
-		`SELECT `+executionSelectColumns+` FROM executions WHERE task_id = ? AND status = ? ORDER BY completed_at DESC, started_at DESC LIMIT 1`,
+		`SELECT `+executionSelectColumns+` FROM executions WHERE task_id = ? AND status = ? ORDER BY completed_at DESC, started_at DESC, rowid DESC LIMIT 1`,
 		taskID, models.ExecCompleted))
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -460,6 +460,11 @@ func (r *ExecutionRepo) MarkRunning(ctx context.Context, id string) error {
 		if err := requireAutomationExecution(ctx, tx, id); err != nil {
 			return err
 		}
+		if status == models.ExecQueued {
+			if err := checkSwarmFollowup(ctx, tx, taskID, true); err != nil {
+				return err
+			}
+		}
 		res, err := tx.ExecContext(ctx, `UPDATE executions SET status=?,started_at=datetime('now'),completed_at=NULL WHERE id=? AND status IN (?,?)`, models.ExecRunning, id, models.ExecQueued, models.ExecRunning)
 		if err != nil {
 			return fmt.Errorf("marking execution running: %w", err)
@@ -546,6 +551,9 @@ func (r *ExecutionRepo) CreateDirectTaskFollowupOrQueue(ctx context.Context, e *
 			input.InputMode = models.ThreadInputModeQueued
 			input.InputStatus = models.ThreadInputPending
 			return threadRepo.createQueuedWithExecutor(ctx, dbexec, input)
+		}
+		if err := checkSwarmFollowup(ctx, dbexec, e.TaskID, false); err != nil {
+			return err
 		}
 		if _, err := dbexec.ExecContext(ctx, `UPDATE tasks
 			SET status = 'queued', category = 'active',
