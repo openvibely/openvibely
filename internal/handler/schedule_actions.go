@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"github.com/openvibely/openvibely/internal/applog"
 	"net/http"
 	"strconv"
 	"time"
@@ -97,6 +96,9 @@ func (h *Handler) toggleScheduleEnabled(ctx context.Context, id, projectID strin
 }
 
 type rescheduleArgs struct {
+	Undo                   bool
+	Occurrences            map[string][]int64
+	Timezone               string
 	ScheduleID, ProjectID  string
 	ScheduleIDs            []string
 	Date                   time.Time
@@ -108,24 +110,28 @@ var actReschedule = defineAction("schedule.move", func(h *Handler, ctx context.C
 	return ownSchedule(h, ctx, scheduleRef{a.ScheduleID, a.ProjectID})
 }, func(h *Handler, ctx context.Context, a rescheduleArgs) (struct{}, error) {
 	scheduleID, projectID, ids, newDate, hour := a.ScheduleID, a.ProjectID, a.ScheduleIDs, a.Date, a.Hour
-	if hour < 0 || hour > 23 || len(ids) == 0 {
+	loc, err := models.ScheduleLocation(a.Timezone)
+	if err != nil {
+		return struct{}{}, statusErr(http.StatusBadRequest, "invalid timezone")
+	}
+	if hour < 0 || hour > 23 || len(ids) == 0 || (a.Undo && len(a.Occurrences) == 0) {
 		return struct{}{}, statusErr(http.StatusBadRequest, "invalid schedule move")
 	}
-	// Preserve the established exact-target behavior for ordinary single-card drags.
-	if len(ids) == 1 {
-		schedule, task, err := h.requireScheduleInRequestProject(ctx, scheduleID, projectID)
+	// Older clients do not identify the selected occurrence.
+	if len(ids) == 1 && len(a.Occurrences) == 0 {
+		_, task, err := h.requireScheduleInRequestProject(ctx, scheduleID, projectID)
 		if err != nil {
 			return struct{}{}, err
 		}
-		runAtLocal := schedule.RunAt.Local()
-		newScheduleTime := time.Date(newDate.Year(), newDate.Month(), newDate.Day(), hour, runAtLocal.Minute(), runAtLocal.Second(), 0, time.Local).UTC()
-		updateScheduleAfterMove(schedule, func(time.Time) time.Time { return newScheduleTime }, time.Now())
-		if err := h.scheduleRepo.UpdateForTask(ctx, schedule, task.ID); err != nil {
-			applog.Infof("[handler] RescheduleTask error updating schedule: %v", err)
-			return struct{}{}, err
-		}
+		err = h.scheduleRepo.UpdateBatchForProject(ctx, task.ProjectID, []string{scheduleID}, func(schedule *models.Schedule) error {
+			runAtLocal := schedule.RunAt.In(loc)
+			wall := time.Date(newDate.Year(), newDate.Month(), newDate.Day(), hour, runAtLocal.Minute(), runAtLocal.Second(), 0, time.UTC)
+			newScheduleTime := models.ResolveScheduleWallTime(wall, loc).UTC()
+			return updateScheduleAfterMove(schedule, func(time.Time) time.Time { return newScheduleTime }, time.Now())
+		})
+		return struct{}{}, err
 	} else {
-		if projectID == "" {
+		if projectID == "" && len(ids) > 1 {
 			return struct{}{}, statusErr(http.StatusBadRequest, "project_id is required for grouped rescheduling")
 		}
 		sourceDate, err := time.Parse("2006-01-02", a.SourceDate)
@@ -140,20 +146,54 @@ var actReschedule = defineAction("schedule.move", func(h *Handler, ctx context.C
 			Sub(time.Date(sourceDate.Year(), sourceDate.Month(), sourceDate.Day(), 0, 0, 0, 0, time.UTC)).Hours() / 24)
 		hourDelta := hour - sourceHour
 		move := func(value time.Time) time.Time {
-			local := value.Local().AddDate(0, 0, calendarDayDelta)
-			moved := time.Date(local.Year(), local.Month(), local.Day(), local.Hour()+hourDelta,
-				local.Minute(), local.Second(), local.Nanosecond(), time.Local)
-			return moved.UTC()
+			// Apply both offsets before resolving DST so an intermediate gap cannot shift the target.
+			local := value.In(loc)
+			wall := time.Date(local.Year(), local.Month(), local.Day()+calendarDayDelta, local.Hour()+hourDelta,
+				local.Minute(), local.Second(), local.Nanosecond(), time.UTC)
+			return models.ResolveScheduleWallTime(wall, loc).UTC()
 		}
 		for _, id := range ids {
-			if _, _, err := h.requireScheduleInRequestProject(ctx, id, projectID); err != nil {
+			_, task, err := h.requireScheduleInRequestProject(ctx, id, projectID)
+			if err != nil {
 				return struct{}{}, err
+			}
+			if projectID == "" {
+				projectID = task.ProjectID
 			}
 		}
 		now := time.Now()
 		if err := h.scheduleRepo.UpdateBatchForProject(ctx, projectID, ids, func(schedule *models.Schedule) error {
-			updateScheduleAfterMove(schedule, move, now)
-			return nil
+			sources := a.Occurrences[schedule.ID]
+			relocate := move
+			if a.Undo {
+				// Reverse exact pairs. Subtracting the drag delta would lose the
+				// original hour if a drop was adjusted across a DST gap.
+				originals := make(map[int64]time.Time, len(sources))
+				current := make([]int64, len(sources))
+				for i, stamp := range sources {
+					original := time.Unix(stamp, 0).UTC()
+					if original.Year() > 9999 || !original.After(now) {
+						return statusErr(http.StatusBadRequest, "Cannot restore a run outside the allowed time range.")
+					}
+					current[i] = move(original).Unix()
+					originals[current[i]] = original
+				}
+				sources = current
+				relocate = func(at time.Time) time.Time { return originals[at.Unix()] }
+			}
+			if len(a.Occurrences) > 0 && schedule.RepeatType != models.RepeatOnce {
+				if err := schedule.MoveOccurrences(sources, relocate, now); err != nil {
+					return statusErr(http.StatusBadRequest, err.Error())
+				}
+				return nil
+			}
+			// Check the displayed source under the batch write lock before applying the drag delta.
+			if len(a.Occurrences) > 0 {
+				if len(sources) != 1 || schedule.NextRun == nil || sources[0] != schedule.NextRun.Unix() {
+					return statusErr(http.StatusConflict, "This schedule changed. Refreshing the calendar.")
+				}
+			}
+			return updateScheduleAfterMove(schedule, relocate, now)
 		}); err != nil {
 			return struct{}{}, err
 		}

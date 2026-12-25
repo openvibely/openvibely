@@ -45,6 +45,7 @@ type ThreadInput struct {
 	AuthorUserID           string            `json:"author_user_id,omitempty"`
 	AuthorName             string            `json:"author_name,omitempty"`
 	ReasoningEffort        string            `json:"reasoning_effort,omitempty"`
+	ScheduleTimezone       string            `json:"schedule_timezone,omitempty"`
 	ServiceTier            string            `json:"service_tier,omitempty"`
 	ID                     string            `json:"id"`
 	Scope                  ThreadInputScope  `json:"scope"`

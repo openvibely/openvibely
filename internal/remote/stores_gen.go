@@ -589,6 +589,7 @@ var paramNames = map[string]map[string][]string{
 		"UpdateTextForProject": {"projectID", "id", "commentText"},
 	},
 	"Schedules": {
+		"AdvanceRecurringIfCurrent":   {"schedule", "now"},
 		"AdvanceSuppressedOccurrence": {"schedule", "now"},
 		"ApplyCalendarAction":         {"projectID", "action", "now"},
 		"CalendarState":               {"projectID"},
@@ -4481,6 +4482,13 @@ type ScheduleStore struct {
 }
 
 func (s *ScheduleStore) Local() persistence.ScheduleStore { return s.local }
+
+func (s *ScheduleStore) AdvanceRecurringIfCurrent(ctx context.Context, a1 models.Schedule, a2 time.Time) (r0 *time.Time, r1 error) {
+	if s.r.Remote(ctx, "Schedules", "AdvanceRecurringIfCurrent", []any{a1, a2}, func() []any { r0, r1 = s.local.AdvanceRecurringIfCurrent(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.AdvanceRecurringIfCurrent(ctx, a1, a2)
+}
 
 func (s *ScheduleStore) AdvanceSuppressedOccurrence(ctx context.Context, a1 models.Schedule, a2 time.Time) (r0 bool, r1 error) {
 	if s.r.Remote(ctx, "Schedules", "AdvanceSuppressedOccurrence", []any{a1, a2}, func() []any { r0, r1 = s.local.AdvanceSuppressedOccurrence(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {

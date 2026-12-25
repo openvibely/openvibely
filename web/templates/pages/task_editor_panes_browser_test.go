@@ -14,8 +14,11 @@ import (
 func TestBrowserFunctional_TaskEditorPaneIsolation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, `<!doctype html><body>`, static.InlineChatScript("task-mentions.js"), `<script>window.saves=[];window.fetch=(url,options)=>new Promise((resolve,reject)=>{saves.push({url,options,resolve,reject});options.signal?.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')));});</script>`)
+		fmt.Fprint(w, `<!doctype html><body><script src="/static/task-mentions.js"></script><script>window.saves=[];window.fetch=(url,options)=>new Promise((resolve,reject)=>{saves.push({url,options,resolve,reject});options.signal?.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')));});</script>`)
 		ctx := components.WithTaskPane(r.Context())
 		for _, id := range []string{"left", "right"} {
 			task := &models.Task{ID: id, ProjectID: "project-" + id, Prompt: "prompt-" + id}
