@@ -75,11 +75,28 @@ templ InspectorPropertyContent(label, text string) {
 
 templ InspectorSummary(title, timing, context string, attrs templ.Attributes, readOnly bool) {
  <button type="button" class="inspector-summary" disabled?={ readOnly } { attrs... }>
-  <span><span class="block text-sm font-semibold" data-summary-title>{ title }</span><span class="block text-sm opacity-60 mt-1" data-summary-timing>{ timing }</span><span class="block text-sm opacity-60 mt-1" data-summary-context>{ context }</span></span>
-  if !readOnly {
-   <span class="inspector-chevron" aria-hidden="true">@InspectorChevron()</span>
-  }
+  @inspectorSummaryContent(title, timing, &context, readOnly)
  </button>
+}
+
+// Links share the summary layout without the schedule editor's third line.
+templ InspectorSummaryLink(title, subtitle, href string) {
+ <a class="inspector-summary" href={ templ.SafeURL(href) } hx-get={ href } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true" title={ title }>
+  @inspectorSummaryContent(title, subtitle, nil, false)
+ </a>
+}
+
+templ inspectorSummaryContent(title, timing string, context *string, readOnly bool) {
+ <span class="min-w-0">
+  <span class={ "block text-sm font-semibold", templ.KV("truncate", context == nil) } data-summary-title>{ title }</span>
+  <span class="block text-sm opacity-60 mt-1" data-summary-timing>{ timing }</span>
+  if context != nil {
+   <span class="block text-sm opacity-60 mt-1" data-summary-context>{ *context }</span>
+  }
+ </span>
+ if !readOnly {
+  <span class="inspector-chevron" aria-hidden="true">@InspectorChevron()</span>
+ }
 }
 
 templ InspectorDialog(id, title string, attributes ...templ.Attributes) {
