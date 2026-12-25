@@ -17,9 +17,9 @@ type ReviewCommentRepo struct {
 	broadcaster *events.Broadcaster
 }
 
-func (r *ReviewCommentRepo) notify(projectID, taskID string) {
+func (r *ReviewCommentRepo) notify(ctx context.Context, projectID, taskID string) {
 	if r.broadcaster != nil && projectID != "" {
-		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskReviewsChanged, ProjectID: projectID, TaskID: taskID})
+		r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskReviewsChanged, ProjectID: projectID, TaskID: taskID})
 	}
 }
 
@@ -187,7 +187,7 @@ func (r *ReviewCommentRepo) mutateProjectComment(ctx context.Context, projectID,
 		return nil
 	})
 	if err == nil {
-		r.notify(projectID, taskID)
+		r.notify(ctx, projectID, taskID)
 	}
 	return err
 }
@@ -224,7 +224,7 @@ func (r *ReviewCommentRepo) mutateTaskComments(ctx context.Context, taskID, acti
 		return nil
 	})
 	if err == nil {
-		r.notify(projectID, taskID)
+		r.notify(ctx, projectID, taskID)
 	}
 	return err
 }

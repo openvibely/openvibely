@@ -1096,7 +1096,7 @@ func (r *TaskRepo) invalidateBoard(ctx context.Context, id string) {
 	}
 	var project string
 	if err := r.db.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id=? AND category NOT IN ('chat','page_chat')`, id).Scan(&project); err == nil {
-		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, ProjectID: project, TaskID: id})
+		r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskProjectionChanged, ProjectID: project, TaskID: id})
 	}
 }
 
@@ -1341,7 +1341,7 @@ func (r *TaskRepo) MoveTasksToActiveLane(ctx context.Context, projectID string, 
 	if r.broadcaster != nil {
 		for _, admission := range admissions {
 			task := admission.Task
-			r.broadcaster.Publish(events.TaskEvent{Type: events.TaskBoardUpdated, TaskID: task.ID, TaskName: task.Title, ProjectID: task.ProjectID, Category: string(task.Category), Status: string(task.Status)})
+			r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskBoardUpdated, TaskID: task.ID, TaskName: task.Title, ProjectID: task.ProjectID, Category: string(task.Category), Status: string(task.Status)})
 		}
 	}
 	return admissions, nil
@@ -1473,6 +1473,7 @@ func (r *TaskRepo) UpdateCategory(ctx context.Context, id string, category model
 
 	if r.broadcaster != nil && task.Category != category {
 		r.broadcaster.Publish(events.TaskEvent{
+			ActorUserID: models.ActorUserID(ctx),
 			Type:        events.TaskCategoryChanged,
 			TaskID:      id,
 			TaskName:    task.Title,
@@ -1523,6 +1524,7 @@ func (r *TaskRepo) MoveCancelledToBacklogIfStillCancelled(ctx context.Context, i
 	}
 	if moved && r.broadcaster != nil && task.Category != models.CategoryBacklog {
 		r.broadcaster.Publish(events.TaskEvent{
+			ActorUserID: models.ActorUserID(ctx),
 			Type:        events.TaskCategoryChanged,
 			TaskID:      id,
 			TaskName:    task.Title,
@@ -1543,12 +1545,13 @@ func (r *TaskRepo) RestoreBoardState(ctx context.Context, task models.Task) erro
 	}
 	if r.broadcaster != nil {
 		r.broadcaster.Publish(events.TaskEvent{
-			Type:      events.TaskBoardUpdated,
-			TaskID:    task.ID,
-			TaskName:  task.Title,
-			ProjectID: task.ProjectID,
-			Category:  string(task.Category),
-			Status:    string(task.Status),
+			ActorUserID: models.ActorUserID(ctx),
+			Type:        events.TaskBoardUpdated,
+			TaskID:      task.ID,
+			TaskName:    task.Title,
+			ProjectID:   task.ProjectID,
+			Category:    string(task.Category),
+			Status:      string(task.Status),
 		})
 	}
 	return nil
@@ -1694,13 +1697,14 @@ func (r *TaskRepo) updateStatus(ctx context.Context, id string, status models.Ta
 
 	if r.broadcaster != nil && task.Status != status {
 		r.broadcaster.Publish(events.TaskEvent{
-			Type:      events.TaskStatusChanged,
-			TaskID:    id,
-			TaskName:  task.Title,
-			ProjectID: task.ProjectID,
-			Status:    string(status),
-			OldStatus: string(task.Status),
-			Category:  string(task.Category),
+			ActorUserID: models.ActorUserID(ctx),
+			Type:        events.TaskStatusChanged,
+			TaskID:      id,
+			TaskName:    task.Title,
+			ProjectID:   task.ProjectID,
+			Status:      string(status),
+			OldStatus:   string(task.Status),
+			Category:    string(task.Category),
 		})
 	}
 	return nil
@@ -1771,17 +1775,19 @@ func (r *TaskRepo) FinalizeExecutionCancellation(ctx context.Context, taskID, ex
 	if finalized && r.broadcaster != nil {
 		if task.Status != models.StatusCancelled {
 			r.broadcaster.Publish(events.TaskEvent{
-				Type:      events.TaskStatusChanged,
-				TaskID:    task.ID,
-				TaskName:  task.Title,
-				ProjectID: task.ProjectID,
-				Status:    string(models.StatusCancelled),
-				OldStatus: string(task.Status),
-				Category:  string(task.Category),
+				ActorUserID: models.ActorUserID(ctx),
+				Type:        events.TaskStatusChanged,
+				TaskID:      task.ID,
+				TaskName:    task.Title,
+				ProjectID:   task.ProjectID,
+				Status:      string(models.StatusCancelled),
+				OldStatus:   string(task.Status),
+				Category:    string(task.Category),
 			})
 		}
 		if task.Category == models.CategoryActive {
 			r.broadcaster.Publish(events.TaskEvent{
+				ActorUserID: models.ActorUserID(ctx),
 				Type:        events.TaskCategoryChanged,
 				TaskID:      task.ID,
 				TaskName:    task.Title,
@@ -1835,13 +1841,14 @@ func (r *TaskRepo) SetPendingIfNotRunningOrQueued(ctx context.Context, id string
 
 	if updated && r.broadcaster != nil && task.Status != models.StatusPending {
 		r.broadcaster.Publish(events.TaskEvent{
-			Type:      events.TaskStatusChanged,
-			TaskID:    id,
-			TaskName:  task.Title,
-			ProjectID: task.ProjectID,
-			Status:    string(models.StatusPending),
-			OldStatus: string(task.Status),
-			Category:  string(task.Category),
+			ActorUserID: models.ActorUserID(ctx),
+			Type:        events.TaskStatusChanged,
+			TaskID:      id,
+			TaskName:    task.Title,
+			ProjectID:   task.ProjectID,
+			Status:      string(models.StatusPending),
+			OldStatus:   string(task.Status),
+			Category:    string(task.Category),
 		})
 	}
 
@@ -2106,7 +2113,7 @@ func (r *TaskRepo) ClaimTaskForDispatch(ctx context.Context, id string) (*persis
 	}
 
 	if r.broadcaster != nil {
-		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskStatusChanged, TaskID: task.ID, TaskName: task.Title,
+		r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskStatusChanged, TaskID: task.ID, TaskName: task.Title,
 			ProjectID: task.ProjectID, Status: string(models.StatusRunning), OldStatus: string(models.StatusPending),
 			Category: string(task.Category)})
 	}
@@ -2295,7 +2302,7 @@ func (r *TaskRepo) ClaimReservedTaskForDispatch(ctx context.Context, id, executi
 		return nil, false, err
 	}
 	if r.broadcaster != nil {
-		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskBoardUpdated, TaskID: task.ID, TaskName: task.Title, ProjectID: task.ProjectID, Category: string(task.Category), Status: string(task.Status)})
+		r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskBoardUpdated, TaskID: task.ID, TaskName: task.Title, ProjectID: task.ProjectID, Category: string(task.Category), Status: string(task.Status)})
 	}
 	return &persistence.TaskDispatchClaim{Task: *task, AutomationContext: automationContext}, true, nil
 }
@@ -2762,7 +2769,7 @@ func (r *TaskRepo) deleteWithCleanupManifest(ctx context.Context, id, projectID,
 	if rows > 0 {
 		requestDeletionCleanup(r.db)
 		if r.broadcaster != nil {
-			r.broadcaster.Publish(events.TaskEvent{Type: events.TaskDeleted, TaskID: id, ProjectID: deletedProjectID, TaskName: deletedTitle})
+			r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskDeleted, TaskID: id, ProjectID: deletedProjectID, TaskName: deletedTitle})
 			for _, child := range children {
 				r.broadcaster.Publish(child)
 			}
@@ -2794,13 +2801,13 @@ func (r *TaskRepo) detachedChildUpdates(ctx context.Context, tx sqlExecutor, id 
 		return nil, fmt.Errorf("listing children for task deletion: %w", err)
 	}
 	defer rows.Close()
-	return scanChildUpdates(rows)
+	return scanChildUpdates(ctx, rows)
 }
 
-func scanChildUpdates(rows *sql.Rows) ([]events.TaskEvent, error) {
+func scanChildUpdates(ctx context.Context, rows *sql.Rows) ([]events.TaskEvent, error) {
 	var children []events.TaskEvent
 	for rows.Next() {
-		ev := events.TaskEvent{Type: events.TaskProjectionChanged}
+		ev := events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskProjectionChanged}
 		if err := rows.Scan(&ev.TaskID, &ev.ProjectID); err != nil {
 			return nil, err
 		}
@@ -2850,7 +2857,7 @@ func (r *TaskRepo) Delete(ctx context.Context, id string) error {
 	}
 	requestDeletionCleanup(r.db)
 	if r.broadcaster != nil {
-		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, ProjectID: project, TaskID: id})
+		r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskProjectionChanged, ProjectID: project, TaskID: id})
 		for _, child := range children {
 			r.broadcaster.Publish(child)
 		}
@@ -2921,7 +2928,7 @@ func (r *TaskRepo) DeleteBlockedChildrenByParent(ctx context.Context, parentTask
 			if err != nil {
 				return err
 			}
-			detached, err = scanChildUpdates(rows)
+			detached, err = scanChildUpdates(ctx, rows)
 			rows.Close()
 			if err != nil {
 				return err
@@ -2934,7 +2941,7 @@ func (r *TaskRepo) DeleteBlockedChildrenByParent(ctx context.Context, parentTask
 		}
 		defer rows.Close()
 		for rows.Next() {
-			ev := events.TaskEvent{Type: events.TaskDeleted}
+			ev := events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskDeleted}
 			if err := rows.Scan(&ev.TaskID, &ev.ProjectID, &ev.TaskName); err != nil {
 				return err
 			}
@@ -3323,20 +3330,38 @@ func (r *TaskRepo) MoveCompletedActiveToCompleted(ctx context.Context, projectID
 	if projectID == "" {
 		return 0, fmt.Errorf("moving completed active tasks to completed: project id is required")
 	}
-	result, err := execBoundSQLite(ctx, r.db,
-		`UPDATE tasks SET category = 'completed', updated_at = datetime('now'), completed_at = datetime('now')
-		 WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+` AND category = 'active' AND status = 'completed'`, projectID)
+	var moved map[string][]string
+	count := 0
+	err := withBoundSQLiteConn(ctx, r.db, func(conn *sql.Conn) error {
+		rows, err := conn.QueryContext(ctx,
+			`UPDATE tasks SET category = 'completed', updated_at = datetime('now'), completed_at = datetime('now')
+ WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+` AND category = 'active' AND status = 'completed'
+ RETURNING project_id, id`, projectID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		// Each retry must report only its own writes. Never send IDs across project boundaries.
+		count, moved = 0, make(map[string][]string)
+		for rows.Next() {
+			var project, id string
+			if err := rows.Scan(&project, &id); err != nil {
+				return err
+			}
+			count++
+			if r.broadcaster != nil {
+				moved[project] = append(moved[project], id)
+			}
+		}
+		return rows.Err()
+	})
 	if err != nil {
 		return 0, fmt.Errorf("moving completed active tasks to completed: %w", err)
 	}
-	rows, err := result.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("getting rows affected: %w", err)
+	for project, ids := range moved {
+		r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskProjectionChanged, ProjectID: project, TaskIDs: ids})
 	}
-	if rows > 0 && r.broadcaster != nil {
-		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, ProjectID: projectID})
-	}
-	return int(rows), nil
+	return count, nil
 }
 
 // ListByCategory returns all tasks in a specific category across all projects.
@@ -3376,7 +3401,7 @@ func (r *TaskRepo) DeleteAllCompleted(ctx context.Context, projectID string) (in
 		return 0, fmt.Errorf("getting rows affected: %w", err)
 	}
 	if rows > 0 && r.broadcaster != nil {
-		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, ProjectID: projectID})
+		r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskProjectionChanged, ProjectID: projectID})
 	}
 	return int(rows), nil
 }
@@ -3394,7 +3419,7 @@ func (r *TaskRepo) DeleteAllBacklog(ctx context.Context, projectID string) (int,
 		return 0, fmt.Errorf("getting rows affected: %w", err)
 	}
 	if rows > 0 && r.broadcaster != nil {
-		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, ProjectID: projectID})
+		r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskProjectionChanged, ProjectID: projectID})
 	}
 	return int(rows), nil
 }
@@ -3495,12 +3520,13 @@ func (r *TaskRepo) ActivateAllBacklog(ctx context.Context, projectID string) (in
 	if r.broadcaster != nil {
 		for _, task := range activated {
 			r.broadcaster.Publish(events.TaskEvent{
-				Type:      events.TaskCategoryChanged,
-				TaskID:    task.ID,
-				TaskName:  task.Title,
-				ProjectID: task.ProjectID,
-				Category:  string(task.Category),
-				Status:    string(task.Status),
+				ActorUserID: models.ActorUserID(ctx),
+				Type:        events.TaskCategoryChanged,
+				TaskID:      task.ID,
+				TaskName:    task.Title,
+				ProjectID:   task.ProjectID,
+				Category:    string(task.Category),
+				Status:      string(task.Status),
 			})
 		}
 	}
@@ -3543,7 +3569,7 @@ func (r *TaskRepo) PrepareSwarmParentForActiveLane(ctx context.Context, id strin
 		return err
 	}
 	if r.broadcaster != nil {
-		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskBoardUpdated, TaskID: task.ID, TaskName: task.Title, ProjectID: task.ProjectID, Category: string(task.Category), Status: string(task.Status)})
+		r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskBoardUpdated, TaskID: task.ID, TaskName: task.Title, ProjectID: task.ProjectID, Category: string(task.Category), Status: string(task.Status)})
 	}
 	return nil
 }

@@ -380,6 +380,7 @@ func (h *Handler) answerChatInput(ctx context.Context, a inputAnswerArgs) error 
 	}
 	if h.chatBroadcaster != nil {
 		h.publishChatEvent(events.ChatEvent{
+			ActorUserID:  models.ActorUserID(ctx),
 			Type:         events.ChatUserInputResolved,
 			ProjectID:    projectID,
 			ExecID:       resolved.ExecID,

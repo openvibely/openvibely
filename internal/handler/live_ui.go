@@ -13,6 +13,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/applog"
+	"github.com/openvibely/openvibely/internal/models"
 )
 
 // Names, resource types and permissions are server-defined. Clients cannot
@@ -165,6 +166,9 @@ func (h *Handler) runUICommand(ctx context.Context, e *echo.Echo, session *http.
 		r.Header.Set("X-OpenVibely-Live-Queue", cmd.TaskID)
 	}
 	out := &uiOutput{headers: http.Header{}, status: 200}
+	if route.method != http.MethodGet {
+		ctx = models.WithUserAction(ctx)
+	}
 	c := e.NewContext(r.WithContext(ctx), out)
 	c.SetPath(route.path)
 	c.SetParamNames(names...)

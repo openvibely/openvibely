@@ -84,13 +84,14 @@ type GitPreferences struct {
 
 // TaskEvent represents a task state change event
 type TaskEvent struct {
+	ActorUserID    string             `json:"actor_user_id,omitempty" remote:"raw"` // verified actor on the originating server
 	GitPreferences *GitPreferences    `json:"preferences,omitempty"`
 	Merge          *MergeNotification `json:"merge,omitempty"`
 	GitPickerID    string             `json:"picker_id,omitempty" remote:"raw"`
 
 	ShowTaskToast       bool          `json:"show_task_toast,omitempty"` // Set per recipient by the originating server.
-	MentionRecipient    string        `json:"-"` // Local only. Peers use their authenticated socket identity.
-	RemoteUserID        string        `json:"-"` // local owner of the remote socket that delivered the event
+	MentionRecipient    string        `json:"-"`                         // Local only. Peers use their authenticated socket identity.
+	RemoteUserID        string        `json:"-"`                         // local owner of the remote socket that delivered the event
 	AlertSource         string        `json:"alert_source,omitempty"`
 	AlertTitle          string        `json:"alert_title,omitempty"`
 	AlertSeverity       string        `json:"alert_severity,omitempty"`
@@ -98,6 +99,7 @@ type TaskEvent struct {
 	DependencyName      string        `json:"dependency_name,omitempty"`
 	Type                TaskEventType `json:"type"`
 	TaskID              string        `json:"task_id"`
+	TaskIDs             []string      `json:"task_ids,omitempty"` // Bulk projection changes within this project.
 	TaskMoved           bool          `json:"task_moved,omitempty"`
 	TaskName            string        `json:"task_name,omitempty"`
 	ProjectID           string        `json:"project_id,omitempty"`
