@@ -233,7 +233,16 @@ func (r *ThreadInputRepo) CreateSteeringForActiveExecution(ctx context.Context, 
 	if input.ExpectedTurnID != activeExecutionID {
 		return persistence.ErrActiveTurnChanged
 	}
+	// Both insert paths replace input with the stored row. Keep its causal
+	// context until the input and bindings can commit together.
+	automation := input.SteeringAutomation
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		bindAutomation := func() error {
+			if automation == nil {
+				return nil
+			}
+			return bindAutomationThreadInputWithExecutor(ctx, tx, input.ID, *automation, "causal")
+		}
 		if actor, identified := models.PrincipalFromContext(ctx); identified {
 			if actor.UserID == "" {
 				return persistence.ErrProjectDenied
@@ -264,7 +273,10 @@ func (r *ThreadInputRepo) CreateSteeringForActiveExecution(ctx context.Context, 
 			if closed {
 				input.InputMode, input.InputStatus = models.ThreadInputModeQueued, models.ThreadInputPending
 				input.TurnID, input.ExpectedTurnID = "", ""
-				return r.createQueuedWithExecutor(ctx, tx, input)
+				if err := r.createQueuedWithExecutor(ctx, tx, input); err != nil {
+					return err
+				}
+				return bindAutomation()
 			}
 		}
 		origin, err := followupChannelOrigin(ctx, tx, input, input.ProjectID, input.TaskID)
@@ -367,7 +379,10 @@ func (r *ThreadInputRepo) CreateSteeringForActiveExecution(ctx context.Context, 
 		if err := snapshotDiscordInput(ctx, tx, input); err != nil {
 			return err
 		}
-		return snapshotSlackInput(ctx, tx, input)
+		if err := snapshotSlackInput(ctx, tx, input); err != nil {
+			return err
+		}
+		return bindAutomation()
 	})
 	if err == nil && input.InputMode == models.ThreadInputModeSteering {
 		r.notifySteeringWakeups(activeExecutionID)
