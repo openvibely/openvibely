@@ -178,7 +178,7 @@ func TestCoordinatedRefreshCoalescesConcurrentRefreshes(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			_, err := CoordinatedRefresh(t.Name(), func() (TokenSet, error) {
+			_, err := CoordinatedRefreshDistributed(t.Context(), t.Name(), nil, "", nil, func() (TokenSet, error) {
 				calls.Add(1)
 				time.Sleep(20 * time.Millisecond)
 				return TokenSet{AccessToken: "fresh"}, nil

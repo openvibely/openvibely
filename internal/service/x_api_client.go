@@ -85,7 +85,7 @@ func (c *XAPIClient) Me(ctx context.Context) (XUser, error) {
 	var out struct {
 		Data XUser `json:"data"`
 	}
-	if err := c.doJSON(ctx, http.MethodGet, "/2/users/me", nil, nil, &out); err != nil {
+	if err := c.doJSON(ctx, http.MethodGet, "/2/users/me", nil, &out); err != nil {
 		return XUser{}, err
 	}
 	if out.Data.ID == "" {
@@ -103,7 +103,7 @@ func (c *XAPIClient) Post(ctx context.Context, text, replyTo string) (string, er
 			ID string `json:"id"`
 		} `json:"data"`
 	}
-	if err := c.doJSON(ctx, http.MethodPost, "/2/tweets", nil, payload, &out); err != nil {
+	if err := c.doJSON(ctx, http.MethodPost, "/2/tweets", payload, &out); err != nil {
 		return "", err
 	}
 	if out.Data.ID == "" {
@@ -112,7 +112,7 @@ func (c *XAPIClient) Post(ctx context.Context, text, replyTo string) (string, er
 	return out.Data.ID, nil
 }
 
-func (c *XAPIClient) doJSON(ctx context.Context, method, path string, query url.Values, payload any, out any) error {
+func (c *XAPIClient) doJSON(ctx context.Context, method, path string, payload, out any) error {
 	if !c.credentials.Ready() {
 		return fmt.Errorf("X OAuth 1.0a credentials are incomplete")
 	}
@@ -139,7 +139,6 @@ func (c *XAPIClient) doJSON(ctx context.Context, method, path string, query url.
 		if err != nil {
 			return nil, err
 		}
-		u.RawQuery = query.Encode()
 		req, err := http.NewRequestWithContext(ctx, method, u.String(), bytes.NewReader(body))
 		if err != nil {
 			return nil, err
