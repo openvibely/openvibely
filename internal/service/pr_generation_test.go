@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/testutil"
@@ -34,9 +36,14 @@ func TestAutomaticPRGeneration(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mock := &testutil.MockLLMCaller{Response: tc.output, Err: tc.err}
+			mock.OnCall = func(ctx context.Context, _ testutil.MockLLMCall) {
+				deadline, ok := ctx.Deadline()
+				require.True(t, ok)
+				require.WithinDuration(t, time.Now().Add(45*time.Second), deadline, 3*time.Second)
+			}
 			svc.SetLLMCaller(mock)
 			fallback := prContent{Title: "Commit subject", Body: "Diff stat and check"}
-			d := automaticPRDraft{prContent: fallback, heading: "Testing", patch: "+return false"}
+			d := automaticPRDraft{prContent: fallback, heading: "Testing", changes: "+return false"}
 			svc.generateAutomaticPR(ctx, task, e, &d)
 			require.Equal(t, 1, mock.CallCount())
 			if tc.name != "success" {
@@ -48,6 +55,8 @@ func TestAutomaticPRGeneration(t *testing.T) {
 			prompt := mock.LastCall().Prompt
 			require.Contains(t, prompt, "Retry tests passed.")
 			require.NotContains(t, prompt, "private tool data")
+			require.NotContains(t, prompt, task.Prompt)
+			require.Contains(t, prompt, "+return false")
 		})
 	}
 }
@@ -95,4 +104,48 @@ func TestAutomaticPRRejectsStaleDraft(t *testing.T) {
 	require.NoError(t, db.Executions.Create(ctx, e))
 	require.ErrorContains(t, ws.FinalizeGit(ctx, task.ID, e, nil), "PR branches changed")
 	require.Equal(t, 1, mock.CallCount())
+}
+
+func TestPRWriterConfig(t *testing.T) {
+	agent := models.LLMConfig{Provider: models.ProviderOpenAICompatible, Model: "qwen4-max", ReasoningEffort: "high"}
+	require.Equal(t, "low", prWriterConfig(agent).ReasoningEffort)
+	require.Equal(t, "high", agent.ReasoningEffort)
+	agent.Model = "unknown-model"
+	require.Equal(t, agent, prWriterConfig(agent))
+}
+
+func TestPRContextBudget(t *testing.T) {
+	d := automaticPRDraft{base: "main", heading: "Testing", changes: "+patch" + strings.Repeat("字", 40000)}
+	prompt := d.prompt("feature", strings.Repeat("é", 12000))
+	_, data, ok := strings.Cut(prompt, "\n\n")
+	require.True(t, ok)
+	require.True(t, utf8.ValidString(data))
+	require.Equal(t, 30000, utf8.RuneCountInString(data))
+	require.Contains(t, data, "Base: main\nHead: feature")
+	require.Contains(t, data, "+patch")
+	require.Equal(t, 10000, strings.Count(data, "é"))
+}
+
+func TestPRFileListWhenPatchTooLarge(t *testing.T) {
+	dir := createTestGitRepo(t)
+	runGitTest(t, dir, "checkout", "-b", "large")
+	writeAndCommitTestFile(t, dir, "large.txt", strings.Repeat("line\n", 21000), "Add a large fixture")
+	d := prepareAutomaticPR(t.Context(), &models.Task{WorktreePath: dir}, "main", "refs", "1 file changed", false)
+	require.Equal(t, "Changed files only:\nlarge.txt", d.changes)
+	require.Contains(t, d.prompt("large", ""), d.changes)
+}
+
+func TestPRTitleAndLocalizedSections(t *testing.T) {
+	const localized = `{"title":"Corriger les tentatives","body":"## Résumé\n- Correction.\n\n## Tests\n- Vérifiés."}`
+	_, ok := parsePRContent(localized, "Testing", "Recurring")
+	require.True(t, ok)
+	_, ok = parsePRContent(localized, "Validation", "Recurring")
+	require.False(t, ok)
+	for _, tc := range []struct {
+		title string
+		valid bool
+	}{{strings.Repeat("é", 119), true}, {strings.Repeat("é", 120), false}, {"Fix retries.", false}} {
+		_, ok := parsePRContent(strings.Replace(localized, "Corriger les tentatives", tc.title, 1), "Testing", "Recurring")
+		require.Equal(t, tc.valid, ok)
+	}
 }
