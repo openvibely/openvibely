@@ -496,3 +496,33 @@ func TestScopedFilesRuntimeOrdinaryScopePreservesSecretLikeContent(t *testing.T)
 		t.Fatalf("edit_file altered unrelated secret-looking content: got %q, err=%v", data, err)
 	}
 }
+
+func TestScopedFilesRuntimeManagedMemoryDirectoryAliasRedacts(t *testing.T) {
+	repo := t.TempDir()
+	store := filepath.Join(repo, ".openvibely", "memories")
+	if err := os.MkdirAll(store, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(store, filepath.Join(repo, "notes")); err != nil {
+		t.Skipf("directory symlinks unavailable: %v", err)
+	}
+	ctx := context.Background()
+	_, rt, err := buildScopedFilesRuntimeTools(ctx, "p1", repo, models.AgentToolConfig{
+		ScopedFiles: []models.ScopedFilesConfig{{Directory: "notes", Permissions: []string{"read_write"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(tool, input, want string) {
+		t.Helper()
+		if _, _, _, err := rt.Executor(ctx, tool, json.RawMessage(input)); err != nil {
+			t.Fatalf("%s: %v", tool, err)
+		}
+		data, err := os.ReadFile(filepath.Join(store, "nested", "topic.md"))
+		if err != nil || string(data) != want {
+			t.Fatalf("%s: got %q, want %q, err=%v", tool, data, want, err)
+		}
+	}
+	check("write_file", `{"file_path":"nested/topic.md","content":"api_key=abcdefghijklmnop\nname=demo"}`, "[REDACTED]\nname=demo")
+	check("edit_file", `{"file_path":"nested/topic.md","old_string":"name=demo","new_string":"api_key=ponmlkjihgfedcba"}`, "[REDACTED]\n[REDACTED]")
+}

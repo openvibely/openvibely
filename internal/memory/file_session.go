@@ -68,31 +68,43 @@ type FileSession struct {
 	seen map[string]fileVersion
 }
 
-// managedMemoryRoot returns the <repo>/.openvibely/memories directory that
-// contains path, if path lies inside managed memory storage.
-func managedMemoryRoot(path string) (string, bool) {
-	root := filepath.Dir(path)
-	for root != filepath.Dir(root) {
-		if filepath.Base(root) == "memories" && filepath.Base(filepath.Dir(root)) == ".openvibely" {
-			return root, true
+func memoryAncestor(dir string) string {
+	for ; dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		if filepath.Base(dir) == MemoryDirName && filepath.Base(filepath.Dir(dir)) == ".openvibely" {
+			return dir
 		}
-		root = filepath.Dir(root)
 	}
-	return "", false
+	return ""
 }
 
-// IsManagedMemoryPath reports whether path lies inside managed memory storage
-// (<repo>/.openvibely/memories). Only that path applies memory redaction.
-func IsManagedMemoryPath(path string) bool {
-	_, ok := managedMemoryRoot(path)
-	return ok
+// managedMemoryRoot recognizes both the configured memory path and directory
+// aliases into it. Atomic writes replace the leaf, so resolve only its parent.
+func managedMemoryRoot(path string) (string, error) {
+	dir := filepath.Dir(path)
+	if root := memoryAncestor(dir); root != "" {
+		return root, nil
+	}
+	resolved, err := evalSymlinksLenient(dir)
+	if err != nil {
+		return "", err
+	}
+	return memoryAncestor(resolved), nil
+}
+
+// IsManagedMemoryPath reports whether a scoped file requires memory redaction.
+func IsManagedMemoryPath(path string) (bool, error) {
+	root, err := managedMemoryRoot(path)
+	return root != "", err
 }
 
 // Do leaves unrelated scoped files unchanged. Existing managed memory files must
 // be read in this session before mutation; stale writes require a fresh read.
 func (s *FileSession) Do(ctx context.Context, path string, write bool, operation func() error) error {
-	root, ok := managedMemoryRoot(path)
-	if !ok {
+	root, err := managedMemoryRoot(path)
+	if err != nil {
+		return err
+	}
+	if root == "" {
 		return operation()
 	}
 	s.mu.Lock()
