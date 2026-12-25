@@ -49,7 +49,7 @@ templ UpdateSettingsContent(projectID string, snapshot update.CoordinatorSnapsho
     hx-on::after-request="if (event.detail.successful) window.refreshGlobalSystemUpdateIndicators?.(); else event.detail.target.textContent = 'Could not check for updates. Please try again.'"
    >Check for updates</button>
   </div>
-  <form method="post" action={ templ.SafeURL("/settings/updates?project_id=" + url.QueryEscape(projectID)) } hx-post={ "/settings/updates?project_id=" + url.QueryEscape(projectID) } hx-target="#update-settings-content" hx-swap="outerHTML" hx-disabled-elt="find button[type=submit]">
+  <form id="automatic-updates-form" method="post" action={ templ.SafeURL("/settings/updates?project_id=" + url.QueryEscape(projectID)) } hx-post={ "/settings/updates?project_id=" + url.QueryEscape(projectID) } hx-target="this" hx-select="#automatic-updates-form" hx-swap="outerHTML" hx-disabled-elt="find button[type=submit], find input">
    <div class="setting-row">
     <div class="label-copy"><label for="automatic-updates">Automatic updates</label><div class="muted">Download and install new versions automatically.</div></div>
     <input id="automatic-updates" name="automatic_updates" value="true" type="checkbox" class="toggle toggle-sm" checked?={ snapshot.AutomaticUpdates }/>
@@ -69,13 +69,22 @@ templ UpdateSettingsContent(projectID string, snapshot update.CoordinatorSnapsho
     }
     <button class="btn btn-primary" type="submit">Save changes</button>
    </div>
+   <script>
+   (() => {
+    const form = document.getElementById('automatic-updates-form');
+    const error = form.querySelector('[data-update-settings-error]');
+    if (error) {
+     window.showToast?.(error.textContent, 'error');
+     return;
+    }
+    const toggle = form.elements.automatic_updates;
+    const save = form.querySelector('button[type=submit]');
+    const syncSave = () => { save.disabled = toggle.checked === toggle.defaultChecked; };
+    toggle.addEventListener('change', syncSave);
+    syncSave();
+   })();
+   </script>
   </form>
-  <script>
-  (()=>{
-   const root=document.getElementById('update-settings-content');if(!root||root.dataset.bound)return;root.dataset.bound='true';
-   const error=root.querySelector('[data-update-settings-error]');if(error)window.showToast?.(error.textContent,'error');
-  })();
-  </script>
  }
  </div>
 }
