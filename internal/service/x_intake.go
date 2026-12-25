@@ -52,7 +52,7 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 	tick := time.NewTicker(15 * time.Second)
 	defer tick.Stop()
 	var retryAt time.Time
-	pollHealthy := false
+	pollHealthy, catchUp := false, false
 	var retry, pollTimer <-chan time.Time
 	reason := ""
 	delay := time.Second
@@ -60,6 +60,7 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 	fallback := func(err error) {
 		r.leaveStream()
 		joined = false
+		catchUp = true
 		_ = r.db.XGap(ctx, r.c)
 		reason = "X Activity stream unavailable"
 		wait := delay
@@ -116,7 +117,7 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 			}
 			listening, joined = false, false
 			retry, pollTimer = nil, nil
-			pollHealthy = false
+			pollHealthy, catchUp = false, false
 			delay = time.Second
 			continue
 		}
@@ -130,6 +131,11 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 			g, t, e := r.token(ctx, r.c)
 			if e != nil {
 				return e
+			}
+			// Discard a queued confirmation from a stream that already ended.
+			select {
+			case <-r.connected:
+			default:
 			}
 			if e = r.joinStream(ctx, g, t); e != nil {
 				fallback(e)
@@ -154,6 +160,12 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 			// A poll may have spent the last reservation.
 			continue
 		}
+		// New frames still enter SQLite. Keep them from advancing the checkpoint
+		// past the gap until the replacement stream confirms its connection.
+		inbox := r.inboxReady
+		if joined && catchUp {
+			inbox = nil
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -162,6 +174,15 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 		case <-r.connected:
 			if joined {
 				r.streamAlert(ctx, xStreamAuth, false)
+				if catchUp {
+					catchUp, pollHealthy, pollTimer = false, false, nil
+					if err := r.pollMentions(ctx, gen.Lease); err != nil {
+						if errors.Is(err, channel.ErrConflict) {
+							return err
+						}
+						_ = r.db.XGap(ctx, r.c)
+					}
+				}
 			}
 		case <-pollTimer:
 			pollTimer = nil
@@ -200,7 +221,7 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 			if !gen.Pulse() {
 				return channel.ErrConflict
 			}
-		case <-r.inboxReady:
+		case <-inbox:
 			if err := r.processNextMention(ctx); err != nil {
 				// A concurrent reservation can consume the remaining balance.
 				if g, e := r.db.XLoad(ctx, r.c.ID); e == nil && xBudgetExhausted(g) {

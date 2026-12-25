@@ -95,7 +95,7 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	longPoll := strings.Repeat("Review this release. ", 17) + "Do not publish. Draft only."
 	var rejectUpload, timeoutUpload, losePostResponse atomic.Bool
 	var threadFailure, threadCalls atomic.Int32
-	var allowPoll, rejectNext, throttleNext, privateFollow, failRemoval atomic.Bool
+	var gapMention, allowPoll, rejectNext, throttleNext, privateFollow, failRemoval atomic.Bool
 	var removals atomic.Int32
 	polls := make(chan string, 8)
 	api.Hook = func(req *http.Request) (int, string) {
@@ -149,6 +149,9 @@ func TestXAccountsDurableRouting(t *testing.T) {
 			}
 			polls <- id
 			if id == "11" {
+				if req.URL.Query().Get("since_id") == "105" {
+					return 200, `{"data":[]}`
+				}
 				if req.URL.Query().Get("since_id") != "101" {
 					t.Error("missing checkpoint")
 				}
@@ -157,6 +160,12 @@ func TestXAccountsDurableRouting(t *testing.T) {
 					return 200, fmt.Sprintf(`{"data":[{"id":"101","author_id":"77","conversation_id":"99","text":"dup","created_at":%q}]}`, now)
 				}
 				return 200, fmt.Sprintf(`{"data":[{"id":"105","author_id":"88","text":"unauthorized","created_at":%q},{"id":"104","author_id":"77","conversation_id":"99","text":"fallback","note_tweet":{"text":%q},"created_at":%q}],"meta":{"next_token":"next"}}`, now, longPoll, now)
+			}
+			if gapMention.Load() {
+				if req.URL.Query().Get("since_id") != "103" {
+					t.Error("recovery skipped the fallback checkpoint")
+				}
+				return 200, fmt.Sprintf(`{"data":[{"id":"104","author_id":"77","conversation_id":"99","text":"during gap","created_at":%q}]}`, time.Now().UTC().Format(time.RFC3339))
 			}
 			return 200, `{"data":[]}`
 		}
@@ -257,14 +266,21 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.Equal(t, "ready", manager.Status(first, time.Hour).State)
 	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "search", Text: "during fallback"}).OK)
 	require.ElementsMatch(t, []string{"11", "11", "22"}, []string{<-polls, <-polls, <-polls})
+	// A new mention arrives after the fallback poll but before the HTTP stream returns.
+	gapMention.Store(true)
 	w = waitStream()
+	require.Eventually(t, func() bool { return len(polls) == 2 }, 3*time.Second, 10*time.Millisecond)
+	require.ElementsMatch(t, []string{"11", "22"}, []string{<-polls, <-polls})
+	require.Eventually(t, func() bool { cursor, _, _ := db.Checkpoint(ctx, second); return cursor == "104" }, 3*time.Second, 10*time.Millisecond)
+	event("22", second, "104")
 	g, err = db.XLoad(ctx, first)
 	require.NoError(t, err)
 	require.Positive(t, g.LastGap)
 	require.Empty(t, api.Streams)
 	queued, err = env.ThreadInputs.ListPendingForChat(ctx, p.ID)
 	require.NoError(t, err)
-	require.Len(t, queued, 3)
+	require.Len(t, queued, 4)
+	require.Equal(t, "during gap", queued[3].Content)
 	require.Equal(t, "104", queued[2].XReplyToTweetID)
 	require.Equal(t, longPoll, queued[2].Content)
 	cursor, _, err := db.Checkpoint(ctx, first)
@@ -272,7 +288,7 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.Equal(t, "105", cursor, "skip the unauthorized mention after the last accepted post")
 	cursor, _, err = db.Checkpoint(ctx, second)
 	require.NoError(t, err)
-	require.Equal(t, "103", cursor)
+	require.Equal(t, "104", cursor)
 	require.False(t, router.Send(ctx, p.ID, SendMessageRequest{Target: "x:me", Message: "ambiguous"}).OK)
 	require.False(t, router.Send(ctx, other.ID, SendMessageRequest{Target: "x:me", ConnectionID: first, Message: "wrong"}).OK)
 	approveWithMessage := func(expected string) {
@@ -463,8 +479,11 @@ func TestXAccountsDurableRouting(t *testing.T) {
 		return e == nil && v.Subscription == "" && removals.Load() >= 2 && !warning()
 	}, 5*time.Second, 20*time.Millisecond)
 	require.Empty(t, api.Streams)
-	event("22", second, "104")
-	require.Eventually(t, func() bool { cursor, _, _ := db.Checkpoint(ctx, second); return cursor == "104" }, 3*time.Second, 10*time.Millisecond)
+	event("22", second, "105")
+	require.Eventually(t, func() bool { cursor, _, _ := db.Checkpoint(ctx, second); return cursor == "105" }, 3*time.Second, 10*time.Millisecond)
+	queued, err = env.ThreadInputs.ListPendingForChat(ctx, p.ID)
+	require.NoError(t, err)
+	require.Len(t, queued, 5, "stream replay must not repeat the recovered mention")
 	_, err = x.Manage(ctx, p.ID, XManage{Operation: "default", Connection: first, Revision: 2, Default: true})
 	require.NoError(t, err)
 	disconnected, err := x.Manage(ctx, p.ID, XManage{Operation: "disconnect", Connection: first, Revision: 2})
