@@ -12,7 +12,7 @@ import (
 
 func TestSettingsRepoCompareAndSetRequiresExpectedValueAndGuards(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	repo := NewSettingsRepo(db)
 	require.NoError(t, repo.SetMany(ctx, map[string]string{"cursor": "10", "account": "one"}))
 
@@ -32,7 +32,7 @@ func TestSettingsRepoCompareAndSetRequiresExpectedValueAndGuards(t *testing.T) {
 
 func TestSettingsRepoSetManyRollsBackWholeSnapshot(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	repo := NewSettingsRepo(db)
 	require.NoError(t, repo.Set(ctx, "first", "old-first"))
 	require.NoError(t, repo.Set(ctx, "fail", "old-fail"))
@@ -50,7 +50,7 @@ func TestSettingsRepoSetManyRollsBackWholeSnapshot(t *testing.T) {
 
 func TestSettingsRepoRemoveChannelsBulkRollsBackWebhookAndSettings(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := persistence.WithServerMaintenance(context.Background())
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	settingsRepo := NewSettingsRepo(db)
 	webhookRepo := NewWebhookRepo(db)
 	webhook := &models.WebhookEndpoint{ProjectID: "default", Name: "Rollback webhook", Enabled: true}
@@ -68,4 +68,47 @@ func TestSettingsRepoRemoveChannelsBulkRollsBackWebhookAndSettings(t *testing.T)
 	retained, err := webhookRepo.GetByID(ctx, webhook.ID)
 	require.NoError(t, err)
 	require.NotNil(t, retained)
+}
+
+func TestSettingsRequireOrganization(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	_, err := db.Exec(`INSERT INTO organizations VALUES ('other','Other')`)
+	require.NoError(t, err)
+	repo := NewSettingsRepo(db)
+	first := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	other := persistence.WithMaintenanceOrg(t.Context(), "other")
+	const token = "slack_bot_token"
+	require.NoError(t, repo.SetMany(first, map[string]string{token: "first", "worktree_cleanup": "keep"}))
+	require.NoError(t, repo.Set(other, token, "other"))
+	for name, ctx := range map[string]context.Context{
+		"missing":    t.Context(),
+		"server":     persistence.WithServerMaintenance(t.Context()),
+		"empty":      persistence.WithMaintenanceOrg(t.Context(), ""),
+		"incomplete": models.WithPrincipal(first, models.Principal{UserID: models.BootstrapUserID}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			v, err := repo.Get(ctx, token)
+			require.Empty(t, v)
+			require.ErrorIs(t, err, persistence.ErrOrgDenied)
+			snapshot, err := repo.GetMany(ctx, []string{token, "worktree_cleanup"})
+			require.Empty(t, snapshot)
+			require.ErrorIs(t, err, persistence.ErrOrgDenied)
+			require.ErrorIs(t, repo.Set(ctx, "worktree_cleanup", "delete"), persistence.ErrOrgDenied)
+			require.ErrorIs(t, repo.SetMany(ctx, map[string]string{token: "replacement"}), persistence.ErrOrgDenied)
+			changed, err := repo.CompareAndSet(ctx, token, "first", "replacement", nil)
+			require.False(t, changed)
+			require.ErrorIs(t, err, persistence.ErrOrgDenied)
+			require.ErrorIs(t, repo.RemoveChannelsBulk(ctx, "default", map[string]string{token: ""}, nil, false), persistence.ErrOrgDenied)
+			require.ErrorIs(t, repo.RemoveDiscordChannel(ctx, "default", nil), persistence.ErrOrgDenied)
+			matches, err := repo.MatchesInTx(ctx, nil, map[string]string{token: "first"})
+			require.False(t, matches)
+			require.ErrorIs(t, err, persistence.ErrOrgDenied)
+		})
+	}
+	v, err := repo.GetMany(first, []string{token, "worktree_cleanup"})
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{token: "first", "worktree_cleanup": "keep"}, v)
+	otherToken, err := repo.Get(other, token)
+	require.NoError(t, err)
+	require.Equal(t, "other", otherToken)
 }

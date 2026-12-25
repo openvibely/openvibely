@@ -441,7 +441,8 @@ func (s *EmailService) startLocked() error {
 	if !s.startAllowed() {
 		return nil
 	}
-	cfg, err := s.loadConfig(context.Background())
+	listenerCtx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
+	cfg, err := s.loadConfig(listenerCtx)
 	if err != nil || !cfg.Configured() {
 		return err
 	}
@@ -450,7 +451,7 @@ func (s *EmailService) startLocked() error {
 		s.mu.Unlock()
 		return nil
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(listenerCtx)
 	s.generation++
 	run := &emailPollRun{
 		ctx:        ctx,

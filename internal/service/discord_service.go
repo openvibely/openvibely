@@ -221,7 +221,8 @@ func (s *DiscordService) Start() error {
 	if !s.startAllowed() {
 		return nil
 	}
-	botToken := strings.TrimSpace(s.getSetting(context.Background(), DiscordSettingBotToken))
+	listenerCtx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
+	botToken := strings.TrimSpace(s.getSetting(listenerCtx, DiscordSettingBotToken))
 	if botToken == "" {
 		return nil
 	}
@@ -241,9 +242,9 @@ func (s *DiscordService) Start() error {
 	}
 	session.Identify.Intents = discordgo.IntentsGuildMessages | discordgo.IntentsDirectMessages | discordgo.IntentsMessageContent
 	session.AddHandler(func(sess *discordgo.Session, msg *discordgo.MessageCreate) {
-		s.handleMessageCreate(context.Background(), sess, msg)
+		s.handleMessageCreate(listenerCtx, sess, msg)
 	})
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(listenerCtx)
 	s.session = session
 	s.ctx = ctx
 	s.cancel = cancel
@@ -258,7 +259,7 @@ func (s *DiscordService) Start() error {
 		return wrapped
 	}
 	if session.State != nil && session.State.User != nil && strings.TrimSpace(session.State.User.ID) != "" {
-		_ = s.saveBotIdentity(context.Background(), botToken, session.State.User.ID)
+		_ = s.saveBotIdentity(listenerCtx, botToken, session.State.User.ID)
 	}
 	s.running = true
 	s.lastStartError = ""
@@ -1024,7 +1025,7 @@ func (s *DiscordService) openDiscordDirectMessage(userID string) (string, error)
 	session := s.session
 	s.mu.RUnlock()
 	if session == nil {
-		botToken := strings.TrimSpace(s.getSetting(context.Background(), DiscordSettingBotToken))
+		botToken := strings.TrimSpace(s.getSetting(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), DiscordSettingBotToken))
 		if botToken == "" {
 			return "", errDiscordBotTokenMissing
 		}
@@ -1050,7 +1051,7 @@ func (s *DiscordService) sendDiscordMessage(channelID, messageID, text string) e
 }
 
 func (s *DiscordService) sendDiscordMessageWithID(channelID, messageID, text string) (string, error) {
-	return s.sendDiscordMessageToTarget(context.Background(), channelID, "", messageID, text)
+	return s.sendDiscordMessageToTarget(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), channelID, "", messageID, text)
 }
 
 func (s *DiscordService) sendDiscordMessageToTarget(ctx context.Context, channelID, threadID, messageID, text string) (string, error) {

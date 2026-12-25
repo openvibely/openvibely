@@ -838,7 +838,7 @@ func (s *TelegramService) handleChatMessageWithDurableHandoff(parentCtx context.
 				if sentMsg.MessageID != 0 {
 					previewDone := s.beginTelegramPreview(chatID, sentMsg.MessageID)
 					go func(done <-chan struct{}) {
-						streamCtx, streamCancel := context.WithTimeout(context.Background(), telegramProcessTimeout)
+						streamCtx, streamCancel := context.WithTimeout(context.WithoutCancel(ctx), telegramProcessTimeout)
 						defer streamCancel()
 						defer s.clearTelegramPreview(chatID, sentMsg.MessageID, done)
 						s.streamUpdatesToTelegram(streamCtx, chatID, sentMsg.MessageID, execID, done)

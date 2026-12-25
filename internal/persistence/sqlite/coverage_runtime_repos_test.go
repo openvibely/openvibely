@@ -66,7 +66,7 @@ func TestGitHubPRFeedbackRepoRecordsAndSuppressesDuplicates(t *testing.T) {
 
 func TestSettingsRepoGetManyAndObservers(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	repo := NewSettingsRepo(db)
 
 	var observed []string

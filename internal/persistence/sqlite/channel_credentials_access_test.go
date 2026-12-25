@@ -13,11 +13,11 @@ func TestChannelCredentialWriteRechecksActorAndAuditsAtomically(t *testing.T) {
 		t.Run(key, func(t *testing.T) {
 			db := testutil.NewTestDB(t)
 			r := NewSettingsRepo(db)
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			require.NoError(t, r.Set(ctx, key, "old-secret"))
 			_, err := db.Exec(`INSERT INTO users(id,username) VALUES('connector','connector'); INSERT INTO org_memberships VALUES('default','connector','admin')`)
 			require.NoError(t, err)
-			actor := models.WithPrincipal(ctx, models.Principal{UserID: "connector", Role: "owner"})
+			actor := models.WithPrincipal(ctx, models.Principal{OrgID: models.DefaultOrgID, UserID: "connector", Role: "owner"})
 			// Callback has already passed its initial check. Demote during exchange.
 			_, err = db.Exec(`UPDATE org_memberships SET role='member' WHERE user_id='connector'`)
 			require.NoError(t, err)
@@ -60,13 +60,13 @@ func TestConditionalAndBulkCredentialsCannotBypassAuthorization(t *testing.T) {
 	for _, kind := range []string{"cas", "cas-many", "bulk"} {
 		t.Run(kind, func(t *testing.T) {
 			db := testutil.NewTestDB(t)
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			r := NewSettingsRepo(db)
 			const key = "slack_bot_token"
 			require.NoError(t, r.Set(ctx, key, "old-secret"))
 			_, err := db.Exec(`INSERT INTO users(id,username) VALUES('manager','manager'); INSERT INTO org_memberships VALUES('default','manager','member')`)
 			require.NoError(t, err)
-			actor := models.WithPrincipal(ctx, models.Principal{UserID: "manager", Role: "owner"})
+			actor := models.WithPrincipal(ctx, models.Principal{OrgID: models.DefaultOrgID, UserID: "manager", Role: "owner"})
 			write := func(expected string) (bool, error) {
 				switch kind {
 				case "cas":
@@ -129,7 +129,7 @@ func TestBulkChannelRemovalRechecksWebhookMaintainer(t *testing.T) {
 	require.NoError(t, err)
 	access := NewProjectAccessRepo(db)
 	require.NoError(t, access.SetMember(ctx, models.BootstrapUserID, "default", "maintainer", "maintainer"))
-	actor := models.WithPrincipal(ctx, models.Principal{UserID: "maintainer"})
+	actor := models.WithPrincipal(ctx, models.Principal{OrgID: models.DefaultOrgID, UserID: "maintainer"})
 	require.NoError(t, access.SetMember(ctx, models.BootstrapUserID, "default", "maintainer", ""))
 	require.ErrorIs(t, settings.RemoveChannelsBulk(actor, "default", nil, []string{endpoint.ID}, false), persistence.ErrProjectDenied)
 	require.NoError(t, access.SetMember(ctx, models.BootstrapUserID, "default", "maintainer", "maintainer"))
@@ -154,11 +154,11 @@ func TestBulkChannelRemovalRechecksWebhookMaintainer(t *testing.T) {
 
 func TestChannelOperationalCursorDoesNotGrantCredentialAccess(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	r := NewSettingsRepo(db)
 	_, err := db.Exec(`INSERT INTO users(id,username) VALUES('poller','poller'); INSERT INTO org_memberships VALUES('default','poller','member')`)
 	require.NoError(t, err)
-	actor := models.WithPrincipal(ctx, models.Principal{UserID: "poller"})
+	actor := models.WithPrincipal(ctx, models.Principal{OrgID: models.DefaultOrgID, UserID: "poller"})
 	// Cursor updates are operational bookkeeping; mixing in configuration must
 	// still reject the whole batch before either value can change.
 	changed, err := r.CompareAndSetMany(actor, map[string]string{"x_mentions_since_id": ""}, map[string]string{"x_mentions_since_id": "1"}, nil)
@@ -177,12 +177,12 @@ func TestChannelOperationalCursorDoesNotGrantCredentialAccess(t *testing.T) {
 
 func TestDiscordRemovalRollsBackCredentialsAndAuthorization(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	settings := NewSettingsRepo(db)
 	users := NewDiscordAuthRepo(db)
 	require.NoError(t, settings.Set(ctx, "discord_bot_token", "preserved"))
 	require.NoError(t, users.Create(ctx, &models.DiscordAuthorizedUser{ProjectID: "default", DiscordUserID: "123", AddedBy: "test"}))
-	actor := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	actor := models.WithPrincipal(ctx, models.Principal{OrgID: models.DefaultOrgID, UserID: models.BootstrapUserID})
 	for _, table := range []string{"discord_authorized_users", "project_audit_events"} {
 		operation := "DELETE"
 		if table == "project_audit_events" {

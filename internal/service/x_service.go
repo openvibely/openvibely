@@ -102,7 +102,7 @@ type XService struct {
 }
 
 func NewXService(credentials XCredentials, settings persistence.SettingsStore, projects persistence.ProjectStore, configs persistence.LLMConfigStore, tasks persistence.TaskStore, execs persistence.ExecutionStore, schedules persistence.ScheduleStore, taskSvc *TaskService) *XService {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	return &XService{api: NewXAPIClient(credentials), credentials: credentials, settingsRepo: settings, projectRepo: projects, llmConfigRepo: configs, taskRepo: tasks, execRepo: execs, scheduleRepo: schedules, taskSvc: taskSvc, ctx: ctx, cancel: cancel, pollInterval: 30 * time.Second, now: time.Now}
 }
 func (s *XService) SetCredentialAuthorization(worker *WorkerService) { s.workerSvc = worker }
@@ -183,7 +183,7 @@ func (s *XService) Start() error {
 	}
 	s.mu.Lock()
 	if s.ctx.Err() != nil {
-		s.ctx, s.cancel = context.WithCancel(context.Background())
+		s.ctx, s.cancel = context.WithCancel(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	}
 	s.mu.Unlock()
 	ctx, err := s.startupPrincipal(s.ctx)

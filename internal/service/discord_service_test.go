@@ -142,7 +142,7 @@ func TestDiscordService_NotificationLifecycleRuntimeUsesPersistedChannelTask(t *
 
 func TestDiscordService_GetConnectionStatusRequiresRunningGateway(t *testing.T) {
 	svc, _, settingsRepo, _, _, _, _ := newDiscordServiceForTest(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if err := settingsRepo.Set(ctx, DiscordSettingBotToken, "saved-token"); err != nil {
 		t.Fatalf("set token: %v", err)
 	}
@@ -374,7 +374,7 @@ func TestDiscordActionHandlersSendMessageUsesChannelRouter(t *testing.T) {
 
 func TestDiscordHandleMessageCreateIgnoresSelfAndBotMessages(t *testing.T) {
 	svc, _, settingsRepo, _, _, _, _ := newDiscordServiceForTest(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if err := settingsRepo.Set(ctx, DiscordSettingBotUserID, "bot-1"); err != nil {
 		t.Fatalf("set bot id: %v", err)
 	}
@@ -391,7 +391,7 @@ func TestDiscordHandleMessageCreateIgnoresSelfAndBotMessages(t *testing.T) {
 
 func TestDiscordHandleMessageCreateRequiresMentionInGuildAndStripsMention(t *testing.T) {
 	svc, _, settingsRepo, _, _, _, _ := newDiscordServiceForTest(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if err := settingsRepo.Set(ctx, DiscordSettingBotUserID, "bot-1"); err != nil {
 		t.Fatalf("set bot id: %v", err)
 	}
@@ -414,7 +414,7 @@ func TestDiscordHandleMessageCreateRequiresMentionInGuildAndStripsMention(t *tes
 
 func TestDiscordHandleMessageCreatePreservesMentionOnlyAttachmentPrompt(t *testing.T) {
 	svc, _, settingsRepo, _, _, _, _ := newDiscordServiceForTest(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if err := settingsRepo.Set(ctx, DiscordSettingBotUserID, "bot-1"); err != nil {
 		t.Fatalf("set bot id: %v", err)
 	}
@@ -450,7 +450,7 @@ func TestDiscordHandleMessageCreatePreservesMentionOnlyAttachmentPrompt(t *testi
 
 func TestDiscordHandleMessageCreateIgnoresUnmentionedGuildMessageEvenWithLegacyFreeResponseSetting(t *testing.T) {
 	svc, _, settingsRepo, _, _, _, _ := newDiscordServiceForTest(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if err := settingsRepo.Set(ctx, DiscordSettingBotUserID, "bot-1"); err != nil {
 		t.Fatalf("set bot id: %v", err)
 	}
@@ -515,7 +515,7 @@ func TestDiscordSendToTaskUsesConfiguredChannelTaskRunner(t *testing.T) {
 
 func TestDiscordFailedSwitchProjectPreservesPriorCacheAndInboundRouting(t *testing.T) {
 	svc, db, settingsRepo, projectRepo, taskRepo, authRepo, _ := newDiscordServiceForTest(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	defaultProject := &models.Project{Name: "Alpha", IsDefault: true}
 	targetProject := &models.Project{Name: "Beta"}
@@ -591,7 +591,7 @@ func TestDiscordFailedSwitchProjectPreservesPriorCacheAndInboundRouting(t *testi
 
 func TestDiscordSetActiveProjectFailureDoesNotCreateCacheEntry(t *testing.T) {
 	svc, db, settingsRepo, projectRepo, taskRepo, authRepo, _ := newDiscordServiceForTest(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	defaultProject, err := projectRepo.GetByID(ctx, "default")
 	if err != nil {
 		t.Fatalf("load durable default project: %v", err)
@@ -642,7 +642,7 @@ func TestDiscordSetActiveProjectFailureDoesNotCreateCacheEntry(t *testing.T) {
 
 func TestDiscordSwitchProjectPersistsForSubsequentMessages(t *testing.T) {
 	svc, db, settingsRepo, projectRepo, taskRepo, authRepo, discordTaskContextRepo := newDiscordServiceForTest(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	defaultProject := &models.Project{Name: "Default", IsDefault: true}
 	if err := projectRepo.Create(ctx, defaultProject); err != nil {
 		t.Fatalf("create default project: %v", err)
@@ -708,7 +708,7 @@ func TestDiscordSwitchProjectPersistsForSubsequentMessages(t *testing.T) {
 // channel project-switch persistence bug.
 func TestDiscordProcessIncomingMessagePassesChannelRuntimeTools(t *testing.T) {
 	svc, db, settingsRepo, projectRepo, taskRepo, authRepo, _ := newDiscordServiceForTest(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	project := &models.Project{Name: "Runtime Project", IsDefault: true}
 	if err := projectRepo.Create(ctx, project); err != nil {
@@ -759,7 +759,7 @@ func TestDiscordProcessIncomingMessagePassesChannelRuntimeTools(t *testing.T) {
 // Discord user-project repo.
 func TestDiscordProcessIncomingMessageSwitchProjectViaRuntimeToolsPersists(t *testing.T) {
 	svc, db, settingsRepo, projectRepo, taskRepo, authRepo, discordTaskContextRepo := newDiscordServiceForTest(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	project1 := &models.Project{Name: "Alpha", IsDefault: true}
 	project2 := &models.Project{Name: "Beta"}
@@ -836,7 +836,7 @@ func TestDiscordProcessIncomingMessageSwitchProjectViaRuntimeToolsPersists(t *te
 
 func TestDiscordProcessIncomingMessagePassesReplyContextToSharedChatRunner(t *testing.T) {
 	svc, db, settingsRepo, projectRepo, taskRepo, authRepo, discordTaskContextRepo := newDiscordServiceForTest(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := &models.Project{Name: "Discord Chat", IsDefault: true}
 	if err := projectRepo.Create(ctx, project); err != nil {
 		t.Fatalf("create project: %v", err)
@@ -890,7 +890,7 @@ func TestDiscordProcessIncomingMessagePassesReplyContextToSharedChatRunner(t *te
 
 func TestDiscordProcessIncomingMessageDownloadsPersistsAndPassesImageAttachment(t *testing.T) {
 	svc, db, settingsRepo, projectRepo, taskRepo, authRepo, _ := newDiscordServiceForTest(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := &models.Project{Name: "Discord Attachment Chat", IsDefault: true}
 	if err := projectRepo.Create(ctx, project); err != nil {
 		t.Fatalf("create project: %v", err)
@@ -986,7 +986,7 @@ func TestDiscordProcessIncomingMessageDownloadsPersistsAndPassesImageAttachment(
 
 func TestDiscordProcessIncomingMessageKeepsDuplicateAttachmentFilenamesDistinct(t *testing.T) {
 	svc, db, settingsRepo, projectRepo, taskRepo, authRepo, _ := newDiscordServiceForTest(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := &models.Project{Name: "Discord Duplicate Attachment Chat", IsDefault: true}
 	if err := projectRepo.Create(ctx, project); err != nil {
 		t.Fatalf("create project: %v", err)
@@ -1057,7 +1057,7 @@ func TestDiscordProcessIncomingMessageKeepsDuplicateAttachmentFilenamesDistinct(
 
 func TestDiscordProcessIncomingMessageFailsWhenAttachmentLinkFails(t *testing.T) {
 	svc, db, settingsRepo, projectRepo, taskRepo, authRepo, _ := newDiscordServiceForTest(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := &models.Project{Name: "Discord Text Link Failure", IsDefault: true}
 	if err := projectRepo.Create(ctx, project); err != nil {
 		t.Fatalf("create project: %v", err)
@@ -1156,7 +1156,7 @@ func TestDiscordDownloadRejectsBodyLargerThanLimit(t *testing.T) {
 
 func TestDiscordProcessIncomingMessageUsesGenericDownloadError(t *testing.T) {
 	svc, db, settingsRepo, projectRepo, taskRepo, authRepo, _ := newDiscordServiceForTest(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := &models.Project{Name: "Discord Download Failure", IsDefault: true}
 	if err := projectRepo.Create(ctx, project); err != nil {
 		t.Fatalf("create project: %v", err)
@@ -1867,7 +1867,7 @@ func useDiscordFileServers(t *testing.T, svc *DiscordService, servers map[string
 
 func TestDiscordRequiresMentionForGuildThreadsEvenWithLegacyFreeResponseSetting(t *testing.T) {
 	svc, _, settingsRepo, _, _, _, _ := newDiscordServiceForTest(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if err := settingsRepo.Set(ctx, "discord_free_response_channels", "parent-1"); err != nil {
 		t.Fatalf("set legacy free channels: %v", err)
 	}
@@ -2003,7 +2003,7 @@ func TestDiscordFormattingAndAttachmentHelpers(t *testing.T) {
 
 func TestDiscordSettingsHelpersRoundTrip(t *testing.T) {
 	svc, _, settingsRepo, _, _, _, _ := newDiscordServiceForTest(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if got := (&DiscordService{}).getSetting(ctx, DiscordSettingBotUserID); got != "" {
 		t.Fatalf("nil repo getSetting = %q", got)
 	}
@@ -2029,7 +2029,7 @@ func TestDiscordSettingsHelpersRoundTrip(t *testing.T) {
 }
 
 func TestDiscordServiceSendThreadAndChatResponsesUseInjectedSender(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	svc, _, settingsRepo, projectRepo, taskRepo, _, discordTaskContextRepo := newDiscordServiceForTest(t)
 	if err := settingsRepo.Set(ctx, DiscordSettingSendResponses, "true"); err != nil {
 		t.Fatal(err)
@@ -2091,7 +2091,7 @@ func TestDiscordServiceSendThreadAndChatResponsesUseInjectedSender(t *testing.T)
 }
 
 func TestDiscordServiceEditOrSendAndLifecycleHelpers(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	svc, _, settingsRepo, _, _, _, _ := newDiscordServiceForTest(t)
 	if svc.IsRunning() {
 		t.Fatal("new Discord service should not be running")

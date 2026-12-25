@@ -1452,7 +1452,7 @@ func TestXRuntimeCreateSwarmTaskPreservesReplyContext(t *testing.T) {
 
 func TestXRuntimeCreateTaskPersistsReplyContextBeforeWorkerSubmission(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo := db.Projects
 	project := &models.Project{Name: "X runtime project"}
 	require.NoError(t, projectRepo.Create(ctx, project))
@@ -1546,7 +1546,7 @@ type xRuntimeWorkerFixture struct {
 
 func newXRuntimeWorkerFixture(t *testing.T) *xRuntimeWorkerFixture {
 	t.Helper()
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	db := teststores.New(t)
 	projectRepo := db.Projects
 	project := &models.Project{Name: "X runtime worker project"}

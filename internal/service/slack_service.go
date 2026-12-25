@@ -307,8 +307,9 @@ func (s *SlackService) Start() error {
 	if !s.startAllowed() {
 		return nil
 	}
-	appToken := s.getSetting(context.Background(), SlackSettingAppToken)
-	botToken := s.resolveBotToken(context.Background())
+	listenerCtx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
+	appToken := s.getSetting(listenerCtx, SlackSettingAppToken)
+	botToken := s.resolveBotToken(listenerCtx)
 	if strings.TrimSpace(appToken) == "" || strings.TrimSpace(botToken) == "" {
 		return nil
 	}
@@ -324,7 +325,7 @@ func (s *SlackService) Start() error {
 
 	botClient := slack.New(botToken, slack.OptionAppLevelToken(appToken), slack.OptionHTTPClient(s.httpClient))
 	socketClient := socketmode.New(botClient)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(listenerCtx)
 
 	s.botClient = botClient
 	s.socketClient = socketClient
@@ -2416,7 +2417,7 @@ func (s *SlackService) openSlackDirectMessage(userID string) (string, error) {
 	client := s.botClient
 	s.mu.RUnlock()
 	if client == nil {
-		botToken := strings.TrimSpace(s.resolveBotToken(context.Background()))
+		botToken := strings.TrimSpace(s.resolveBotToken(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)))
 		if botToken == "" {
 			return "", errSlackBotTokenMissing
 		}
@@ -2444,7 +2445,7 @@ func (s *SlackService) postSlackMessage(channelID, threadTS, text string) (strin
 	client := s.botClient
 	s.mu.RUnlock()
 	if client == nil {
-		botToken := strings.TrimSpace(s.resolveBotToken(context.Background()))
+		botToken := strings.TrimSpace(s.resolveBotToken(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)))
 		if botToken == "" {
 			return "", errSlackBotTokenMissing
 		}

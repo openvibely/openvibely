@@ -2456,7 +2456,7 @@ func TestTelegramService_ProjectPersistence_AcrossRestarts(t *testing.T) {
 func TestTelegramService_IsSendResponsesEnabled(t *testing.T) {
 	env := teststores.New(t)
 	settingsRepo := env.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	svc := &TelegramService{
 		settingsRepo: settingsRepo,
@@ -2492,7 +2492,7 @@ func TestTelegramService_IsSendResponsesEnabled_NilSettingsRepo(t *testing.T) {
 func TestTelegramService_SendTaskCompletionNotification_SkipsWhenDisabled(t *testing.T) {
 	env := teststores.New(t)
 	settingsRepo := env.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Disable send-responses
 	require.NoError(t, settingsRepo.Set(ctx, "telegram_send_responses", "false"))
@@ -2520,7 +2520,7 @@ func TestTelegramService_SendTaskCompletionNotification_SkipsWhenDisabled(t *tes
 func TestTelegramService_SendTaskCompletionNotification_SkipsChatTasks(t *testing.T) {
 	env := teststores.New(t)
 	settingsRepo := env.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Enable send-responses
 	require.NoError(t, settingsRepo.Set(ctx, "telegram_send_responses", "true"))
@@ -2548,7 +2548,7 @@ func TestTelegramService_SendTaskCompletionNotification_SkipsChatTasks(t *testin
 func TestTelegramService_SendTaskCompletionNotification_SkipsZeroChatID(t *testing.T) {
 	env := teststores.New(t)
 	settingsRepo := env.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	require.NoError(t, settingsRepo.Set(ctx, "telegram_send_responses", "true"))
 
@@ -2573,7 +2573,7 @@ func TestTelegramService_SendTaskCompletionNotification_HydratesFromDB_AndSends(
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	settingsRepo := env.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	require.NoError(t, settingsRepo.Set(ctx, "telegram_send_responses", "true"))
 
@@ -2626,7 +2626,7 @@ func TestTelegramService_SendTaskCompletionNotification_HydrationTaskNotFound_Sk
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	settingsRepo := env.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	require.NoError(t, settingsRepo.Set(ctx, "telegram_send_responses", "true"))
 
@@ -2656,7 +2656,7 @@ func TestTelegramService_SendTaskCompletionNotification_HydrationTaskNotFound_Sk
 func TestTelegramService_SendTaskCompletionNotification_HydrationDBUnavailable_Skips(t *testing.T) {
 	env := teststores.New(t)
 	settingsRepo := env.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	require.NoError(t, settingsRepo.Set(ctx, "telegram_send_responses", "true"))
 
@@ -2687,7 +2687,7 @@ func TestTelegramService_SendTaskCompletionNotification_HydrationDBUnavailable_S
 func TestTelegramService_WebCreatedTasksNeverGetNotifications(t *testing.T) {
 	env := teststores.New(t)
 	settingsRepo := env.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Enable send-responses
 	require.NoError(t, settingsRepo.Set(ctx, "telegram_send_responses", "true"))
@@ -3459,7 +3459,7 @@ func TestTelegramService_HandleChatMessageSniffsOctetStreamImageForVisionModel(t
 }
 
 func TestTelegramService_IsRichMessagesV2EnabledDefaultsTrueAndFalseOnlyExplicit(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	svc := &TelegramService{}
 	require.True(t, svc.IsRichMessagesV2Enabled(ctx))
 
@@ -3510,9 +3510,10 @@ func TestTelegramService_SendMessageRichEnabledUsesSendRichMessage(t *testing.T)
 }
 
 func TestTelegramService_SendMessageRichDisabledUsesMarkdownV2Fallback(t *testing.T) {
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	env := teststores.New(t)
 	settingsRepo := env.Settings
-	require.NoError(t, settingsRepo.Set(context.Background(), TelegramSettingRichMessagesV2, "false"))
+	require.NoError(t, settingsRepo.Set(ctx, TelegramSettingRichMessagesV2, "false"))
 	var sent []tgbotapi.MessageConfig
 	svc := &TelegramService{
 		settingsRepo: settingsRepo,
@@ -3524,7 +3525,7 @@ func TestTelegramService_SendMessageRichDisabledUsesMarkdownV2Fallback(t *testin
 		},
 	}
 
-	svc.sendMessage(context.Background(), 42, "Hello *world*!")
+	svc.sendMessage(ctx, 42, "Hello *world*!")
 
 	require.Len(t, sent, 1)
 	require.Equal(t, "MarkdownV2", sent[0].ParseMode)
@@ -3699,7 +3700,7 @@ func TestTelegramService_StreamRichDraftFallbackUsesEditLoop(t *testing.T) {
 
 func TestTelegramService_HandleChatMessage_StartsTelegramStreamWithBackgroundContext(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
 	llmConfigRepo := env.LLMConfigs
@@ -4615,8 +4616,9 @@ func TestTelegramService_EditMessageLegacyFallbackAndPlainRetry(t *testing.T) {
 }
 
 func TestTelegramService_OutboundFormattingRetry(t *testing.T) {
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	env := teststores.New(t)
-	require.NoError(t, env.Settings.Set(t.Context(), TelegramSettingRichMessagesV2, "false"))
+	require.NoError(t, env.Settings.Set(ctx, TelegramSettingRichMessagesV2, "false"))
 	parseErr := &tgbotapi.Error{Code: 400, Message: "Bad Request: can't parse entities: character '!' is reserved"}
 	for _, thread := range []int{0, 42} {
 		for _, tc := range []struct {
@@ -4660,7 +4662,7 @@ func TestTelegramService_OutboundFormattingRetry(t *testing.T) {
 						return tgbotapi.Message{}, send(m.Text, m.ParseMode)
 					},
 				}
-				result := svc.SendOutboundMessage(t.Context(), -100123, thread, "hello!")
+				result := svc.SendOutboundMessage(ctx, -100123, thread, "hello!")
 				require.Equal(t, tc.calls, calls)
 				require.Equal(t, tc.wantErr == nil, result.OK)
 				require.False(t, result.SafeToRetry)
@@ -4702,6 +4704,7 @@ func TestTelegramService_OutboundStopsAtFailedChunk(t *testing.T) {
 }
 
 func TestTelegramService_SendChatResponse_RichDraftDisabledMidTurnFallsBackToLegacySend(t *testing.T) {
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	cases := []struct {
 		name       string
 		output     string
@@ -4719,7 +4722,7 @@ func TestTelegramService_SendChatResponse_RichDraftDisabledMidTurnFallsBackToLeg
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			env := teststores.New(t)
-			require.NoError(t, env.Settings.Set(context.Background(), TelegramSettingRichMessagesV2, "false"))
+			require.NoError(t, env.Settings.Set(ctx, TelegramSettingRichMessagesV2, "false"))
 
 			var requests []string
 			var sent []string
@@ -4766,7 +4769,7 @@ func TestTelegramService_SendChatResponse_RichDraftDisabledMidTurnFallsBackToLeg
 			})
 
 			task := models.Task{ID: "task-1", Category: models.CategoryChat, CreatedVia: models.TaskOriginTelegram, TelegramChatID: 42}
-			svc.SendChatResponse(context.Background(), task, tc.output, tc.errMsg, 99)
+			svc.SendChatResponse(ctx, task, tc.output, tc.errMsg, 99)
 
 			require.Empty(t, requests, "no rich request may be made once the preference is off")
 			require.Len(t, sent, tc.wantChunks)

@@ -812,6 +812,8 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	channelTargetRepo := stores.ChannelTargets
 
 	settingsRepo := stores.Settings
+	// Legacy singleton integrations and the installation secret use the original settings store.
+	startupSettingsCtx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	accountUsageMonitor := service.NewAccountUsageMonitor(usageAnalyticsSvc, settingsRepo, projectRepo, alertSvc)
 	// Usage scheduling is independent of credential refresh.
 	automationDraftSvc := service.NewAutomationDraftService(automationRepo, automationRegistry)
@@ -823,7 +825,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	automationCompiler := service.NewAutomationCompiler(automationRepo, taskSvc, taskRepo, scheduleRepo, automationSaveValidator)
 	automationCompiler.SetAgentRepository(agentRepo)
 	automationLifecycleSvc := service.NewAutomationLifecycleService(automationRepo, scheduleRepo, taskSvc)
-	automationConfirmationSecret, confirmationSecretErr := loadAutomationConfirmationSecret(context.Background(), settingsRepo)
+	automationConfirmationSecret, confirmationSecretErr := loadAutomationConfirmationSecret(startupSettingsCtx, settingsRepo)
 	if confirmationSecretErr != nil {
 		closeDatabase()
 		return nil, fmt.Errorf("initializing automation confirmation secret: %w", confirmationSecretErr)
@@ -838,29 +840,29 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 
 	// Seed Slack settings from env when provided (useful for bootstrapping local setup).
 	if cfg.SlackClientID != "" {
-		_ = settingsRepo.Set(context.Background(), service.SlackSettingClientID, cfg.SlackClientID)
+		_ = settingsRepo.Set(startupSettingsCtx, service.SlackSettingClientID, cfg.SlackClientID)
 	}
 	if cfg.SlackClientSecret != "" {
-		_ = settingsRepo.Set(context.Background(), service.SlackSettingClientSecret, cfg.SlackClientSecret)
+		_ = settingsRepo.Set(startupSettingsCtx, service.SlackSettingClientSecret, cfg.SlackClientSecret)
 	}
 	if cfg.SlackAppToken != "" {
-		_ = settingsRepo.Set(context.Background(), service.SlackSettingAppToken, cfg.SlackAppToken)
+		_ = settingsRepo.Set(startupSettingsCtx, service.SlackSettingAppToken, cfg.SlackAppToken)
 	}
 	if cfg.SlackBotToken != "" {
-		_ = settingsRepo.Set(context.Background(), service.SlackSettingBotTokenOverride, cfg.SlackBotToken)
-		_ = settingsRepo.Set(context.Background(), service.SlackSettingBotTokenSource, service.SlackBotTokenSourceManual)
+		_ = settingsRepo.Set(startupSettingsCtx, service.SlackSettingBotTokenOverride, cfg.SlackBotToken)
+		_ = settingsRepo.Set(startupSettingsCtx, service.SlackSettingBotTokenSource, service.SlackBotTokenSourceManual)
 	}
-	if val, _ := settingsRepo.Get(context.Background(), service.SlackSettingBotTokenSource); val == "" {
-		_ = settingsRepo.Set(context.Background(), service.SlackSettingBotTokenSource, service.SlackBotTokenSourceOAuth)
+	if val, _ := settingsRepo.Get(startupSettingsCtx, service.SlackSettingBotTokenSource); val == "" {
+		_ = settingsRepo.Set(startupSettingsCtx, service.SlackSettingBotTokenSource, service.SlackBotTokenSourceOAuth)
 	}
-	if val, _ := settingsRepo.Get(context.Background(), service.SlackSettingSendResponses); val == "" {
-		_ = settingsRepo.Set(context.Background(), service.SlackSettingSendResponses, "true")
+	if val, _ := settingsRepo.Get(startupSettingsCtx, service.SlackSettingSendResponses); val == "" {
+		_ = settingsRepo.Set(startupSettingsCtx, service.SlackSettingSendResponses, "true")
 	}
 	if cfg.DiscordToken != "" {
-		_ = settingsRepo.Set(context.Background(), service.DiscordSettingBotToken, cfg.DiscordToken)
+		_ = settingsRepo.Set(startupSettingsCtx, service.DiscordSettingBotToken, cfg.DiscordToken)
 	}
-	if val, _ := settingsRepo.Get(context.Background(), service.DiscordSettingSendResponses); val == "" {
-		_ = settingsRepo.Set(context.Background(), service.DiscordSettingSendResponses, "true")
+	if val, _ := settingsRepo.Get(startupSettingsCtx, service.DiscordSettingSendResponses); val == "" {
+		_ = settingsRepo.Set(startupSettingsCtx, service.DiscordSettingSendResponses, "true")
 	}
 
 	githubSvc := service.NewGitHubService(
@@ -921,7 +923,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	channelMessageRouter.SetIssueAutomations(automationRepo)
 	alertSvc.SetChannelMessageRouter(channelMessageRouter)
 	channelMessageRouter.SetProjectAuthorization(projectAccessSvc, cfg.AuthMode == auth.AuthModeDisabled)
-	xSettingValues, _ := settingsRepo.GetMany(context.Background(), []string{service.XSettingConsumerKey, service.XSettingConsumerSecret, service.XSettingAccessToken, service.XSettingAccessTokenSecret, service.XSettingPollIntervalSeconds})
+	xSettingValues, _ := settingsRepo.GetMany(startupSettingsCtx, []string{service.XSettingConsumerKey, service.XSettingConsumerSecret, service.XSettingAccessToken, service.XSettingAccessTokenSecret, service.XSettingPollIntervalSeconds})
 	xCredentials := service.XCredentials{ConsumerKey: xSettingValues[service.XSettingConsumerKey], ConsumerSecret: xSettingValues[service.XSettingConsumerSecret], AccessToken: xSettingValues[service.XSettingAccessToken], AccessTokenSecret: xSettingValues[service.XSettingAccessTokenSecret]}
 	xSvc := service.NewXService(xCredentials, settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc)
 	xSvc.SetCredentialAuthorization(workerSvc)
@@ -1108,7 +1110,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	telegramToken := cfg.TelegramToken
 	if telegramToken == "" {
 		// Fall back to token saved via Settings page
-		if dbToken, getErr := settingsRepo.Get(context.Background(), service.TelegramSettingBotToken); getErr == nil && dbToken != "" {
+		if dbToken, getErr := settingsRepo.Get(startupSettingsCtx, service.TelegramSettingBotToken); getErr == nil && dbToken != "" {
 			telegramToken = dbToken
 		}
 	}

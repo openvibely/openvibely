@@ -82,11 +82,11 @@ func TestPersonalGitProductionPRAndIssueCredentials(t *testing.T) {
 
 func TestPersonalGitAppModeLeavesGitContextUnchanged(t *testing.T) {
 	stores := teststores.New(t)
-	require.NoError(t, stores.Settings.Set(t.Context(), GitHubSettingAuthMode, GitHubAuthModeApp))
+	require.NoError(t, stores.Settings.Set(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), GitHubSettingAuthMode, GitHubAuthModeApp))
 	s := personalServiceForTest(t)
 	s.settingsRepo = stores.Settings
 	seedResourceMember(t, stores.Organizations, "alice")
-	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: "alice"})
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: "alice", OrgID: models.DefaultOrgID})
 	require.False(t, gitidentity.Configured(s.GitContext(ctx)), "App mode must not inject a personal PAT")
 }
 
@@ -98,12 +98,12 @@ func TestTaskGitCredentialsRecheckProjectGrant(t *testing.T) {
 			project := &models.Project{Name: "Git grant"}
 			require.NoError(t, stores.Projects.Create(t.Context(), project))
 			task := &models.Task{ProjectID: project.ID, Title: "Publish", Status: models.StatusCompleted, Category: models.CategoryActive, GitAutoAction: "create_pr"}
-			require.NoError(t, stores.Tasks.Create(t.Context(), task))
+			require.NoError(t, stores.Tasks.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), task))
 			setRole := func(role string) {
 				require.NoError(t, stores.ProjectAccess.SetMember(t.Context(), models.BootstrapUserID, project.ID, "alice", role))
 			}
 			setRole("maintainer")
-			require.NoError(t, stores.Settings.Set(t.Context(), GitHubSettingAuthMode, mode))
+			require.NoError(t, stores.Settings.Set(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), GitHubSettingAuthMode, mode))
 			s := personalServiceForTest(t)
 			s.settingsRepo = stores.Settings
 			s.SetGitRunIdentities(stores.RunIdentities)

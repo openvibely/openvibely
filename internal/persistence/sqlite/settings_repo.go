@@ -22,8 +22,21 @@ func NewSettingsRepo(db *sql.DB) *SettingsRepo {
 	return &SettingsRepo{db: db}
 }
 
+// Server-wide inventory access does not identify a settings owner. Never infer
+// one from the legacy app_settings table or a partially restored principal.
+func hasSettingsScope(ctx context.Context) bool {
+	if p, ok := models.PrincipalFromContext(ctx); ok {
+		return p.UserID != "" && p.OrgID != ""
+	}
+	org, ok := persistence.MaintenanceOrg(ctx)
+	return ok && org != ""
+}
+
 // Get retrieves a setting value by key. Returns empty string if not found.
 func (r *SettingsRepo) Get(ctx context.Context, key string) (string, error) {
+	if !hasSettingsScope(ctx) {
+		return "", persistence.ErrOrgDenied
+	}
 	query := "SELECT value FROM " + settingsSource(ctx) + " WHERE key = ?"
 	r.observeQuery(query)
 	rows, err := r.db.QueryContext(ctx, query, key)
@@ -45,6 +58,9 @@ func (r *SettingsRepo) Get(ctx context.Context, key string) (string, error) {
 // GetMany retrieves a coherent snapshot of the requested settings in one query.
 // Missing keys are omitted from the returned map.
 func (r *SettingsRepo) GetMany(ctx context.Context, keys []string) (map[string]string, error) {
+	if !hasSettingsScope(ctx) {
+		return nil, persistence.ErrOrgDenied
+	}
 	values := make(map[string]string, len(keys))
 	if len(keys) == 0 {
 		return values, nil
@@ -97,6 +113,9 @@ func (r *SettingsRepo) observeQueryAcquired(query string) {
 
 // SetMany atomically replaces a coherent settings snapshot.
 func (r *SettingsRepo) SetMany(ctx context.Context, values map[string]string) error {
+	if !hasSettingsScope(ctx) {
+		return persistence.ErrOrgDenied
+	}
 	if len(values) == 0 {
 		return nil
 	}
@@ -135,6 +154,9 @@ func (r *SettingsRepo) RemoveDiscordChannel(ctx context.Context, projectID strin
 }
 
 func (r *SettingsRepo) removeChannels(ctx context.Context, projectID string, values map[string]string, webhookIDs []string, removeDiscordAuthorization bool) error {
+	if !hasSettingsScope(ctx) {
+		return persistence.ErrOrgDenied
+	}
 	if len(values) == 0 && len(webhookIDs) == 0 {
 		return fmt.Errorf("at least one channel is required")
 	}
@@ -209,6 +231,9 @@ func (r *SettingsRepo) CompareAndSet(ctx context.Context, key, expected, value s
 // CompareAndSetMany validates identity before reading guards, and records an
 // audit only when the comparison succeeds and the change commits.
 func (r *SettingsRepo) CompareAndSetMany(ctx context.Context, expected, values, guards map[string]string) (bool, error) {
+	if !hasSettingsScope(ctx) {
+		return false, persistence.ErrOrgDenied
+	}
 	updated := false
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
 		actor, identified := models.PrincipalFromContext(ctx)
@@ -283,6 +308,9 @@ func (r *SettingsRepo) CompareAndSetMany(ctx context.Context, expected, values, 
 // transaction. It lets durable channel handoffs assert configuration authority
 // in the same commit that creates work.
 func (r *SettingsRepo) MatchesInTx(ctx context.Context, tx persistence.Tx, expected map[string]string) (bool, error) {
+	if !hasSettingsScope(ctx) {
+		return false, persistence.ErrOrgDenied
+	}
 	exec, err := executorFromTx(tx)
 	if err != nil {
 		return false, err
@@ -305,6 +333,9 @@ func matchesSettingsWithExecutor(ctx context.Context, exec sqlExecutor, expected
 
 // Set upserts a setting value.
 func (r *SettingsRepo) Set(ctx context.Context, key, value string) error {
+	if !hasSettingsScope(ctx) {
+		return persistence.ErrOrgDenied
+	}
 	if len(channelCredentialKeys(map[string]string{key: value})) > 0 {
 		return r.SetMany(ctx, map[string]string{key: value})
 	}
