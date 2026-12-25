@@ -61,6 +61,39 @@ func TestTaskRepo_ActiveMergeConflictOwnerIsProjectScoped(t *testing.T) {
 	}
 }
 
+func TestTaskRepo_StaleSettingsPreserveWorkerBatchOutcome(t *testing.T) {
+	ctx := context.Background()
+	tasks := NewTaskRepo(testutil.NewTestDB(t), nil)
+	lead := &models.Task{ProjectID: "default", Title: "Lead", Status: models.StatusRunning, Category: models.CategoryActive}
+	if err := tasks.Create(ctx, lead); err != nil {
+		t.Fatal(err)
+	}
+	worker := &models.Task{ProjectID: lead.ProjectID, Title: "Worker", Status: models.StatusRunning, Category: models.CategoryActive, ParentTaskID: &lead.ID, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm}
+	if err := tasks.Create(ctx, worker); err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []models.TaskStatus{models.StatusFailed, models.StatusRunning} {
+		stale, err := tasks.GetByID(ctx, lead.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tasks.UpdateStatus(ctx, worker.ID, status); err != nil {
+			t.Fatal(err)
+		}
+		stale.Prompt = "Updated during " + string(status)
+		if err := tasks.UpdatePreservingTitle(ctx, stale); err != nil {
+			t.Fatal(err)
+		}
+		current, err := tasks.GetByID(ctx, lead.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if current.HoldSharedGit() != (status == models.StatusFailed) || current.Prompt != stale.Prompt {
+			t.Fatalf("after worker %s, got prompt %q and config %s", status, current.Prompt, current.SwarmConfig)
+		}
+	}
+}
+
 func TestTaskRepo_SwarmUpdatesPreserveNewerStopRevision(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)

@@ -7,10 +7,11 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
-// Preserve the largest parent Stop revision when an orchestration update
-// writes a config snapshot read before a newer child execution was admitted.
+// Preserve the largest Stop revision and the trigger-owned worker batch flag
+// across stale parent saves. A missing flag patches out a stale failure on retry.
 const monotonicParentStopRevisionSQL = `CASE WHEN ? = 'swarm_parent' THEN
-	json_set(?, '$.stop_revision', MAX(
+	json_set(json_patch(?, json_object('worker_batch_failed',
+		NULLIF(swarm_config, '') -> '$.worker_batch_failed')), '$.stop_revision', MAX(
 		COALESCE(json_extract(COALESCE(NULLIF(swarm_config, ''), '{}'), '$.stop_revision'), 0),
 		COALESCE(json_extract(?, '$.stop_revision'), 0)))
 	ELSE ? END`
