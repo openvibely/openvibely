@@ -14,6 +14,7 @@ type OrgRoleEdit struct {
 }
 
 var ErrOrgDenied = errors.New("organization action is not allowed")
+var ErrInvitationAccepted = errors.New("invitation already accepted")
 var ErrInvitationInvalid = errors.New("invitation is invalid, expired, or already used")
 var ErrAccountExists = errors.New("username is unavailable; sign in to join with an existing account")
 var ErrLastServerAdmin = errors.New("promote another active server administrator first")
