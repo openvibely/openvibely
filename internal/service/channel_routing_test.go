@@ -602,7 +602,7 @@ func TestChannelBackgroundCompletion(t *testing.T) {
 	c := channel.Connection{ID: "bot", Provider: "discord", Account: "42", Scope: "fixture", OwnerKind: "organization", OwnerID: "default", Enabled: true, CredentialRef: "fixture"}
 	require.NoError(t, store.Save(owner, c, 0))
 	require.NoError(t, store.Assign(owner, project.ID, c.ID, true, false, 0))
-	require.NoError(t, router.ReloadConnections(ctx))
+	require.NoError(t, router.ReloadConnections(persistence.WithServerMaintenance(ctx)))
 	var generation channel.Generation
 	select {
 	case generation = <-started:

@@ -503,9 +503,12 @@ func followupChannelOrigin(ctx context.Context, q sqlExecutor, input *models.Thr
 }
 
 func channelVisibility(ctx context.Context) string {
-	p, ok := models.PrincipalFromContext(ctx)
-	if !ok {
+	if persistence.ServerMaintenance(ctx) {
 		return "1=1"
 	}
-	return `org_id=` + memberOrgSQL(ctx) + ` AND (owner_kind!='user' OR owner_id=` + textLiteral(p.UserID) + `)`
+	scope := `org_id=` + readOrgSQL(ctx)
+	if p, ok := models.PrincipalFromContext(ctx); ok {
+		scope += ` AND (owner_kind!='user' OR owner_id=` + textLiteral(p.UserID) + `)`
+	}
+	return scope
 }

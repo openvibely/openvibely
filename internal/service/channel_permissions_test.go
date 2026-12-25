@@ -310,7 +310,7 @@ func testManagedPublication(t *testing.T, discord bool) {
 	r := NewChannelMessageRouter(h.stores.ChannelTargets, h.stores.Settings)
 	r.ConfigureConnections(s, m, s.Authorize)
 	svc.SetChannelMessageRouter(r)
-	require.NoError(t, r.ReloadConnections(ctx))
+	require.NoError(t, r.ReloadConnections(human))
 	select {
 	case <-started:
 	case <-time.After(5 * time.Second):

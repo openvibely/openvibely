@@ -1370,7 +1370,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 		telegramSvc.SetStartGate(local.Enabled)
 	}
 	local.resumeServices = func() {
-		if err := channelMessageRouter.ReloadConnections(srvCtx); err != nil {
+		if err := channelMessageRouter.ReloadConnections(persistence.WithServerMaintenance(srvCtx)); err != nil {
 			applog.Infof("warning: channel runtime reload failed")
 		}
 
