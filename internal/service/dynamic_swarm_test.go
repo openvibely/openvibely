@@ -138,6 +138,33 @@ func TestDynamicSwarmConcurrentLimit(t *testing.T) {
 	require.NoError(t, env.Tasks.Create(ctx, &child))
 }
 
+func TestDynamicSwarmManualRerunLimit(t *testing.T) {
+	env := teststores.New(t)
+	ctx := t.Context()
+	require.NoError(t, env.Settings.Set(ctx, "swarm_max_workers", "1"))
+	lead := models.Task{ProjectID: "default", Title: "Lead", Status: models.StatusRunning, Category: models.CategoryActive}
+	require.NoError(t, env.Tasks.Create(ctx, &lead))
+	worker := models.Task{ProjectID: lead.ProjectID, Title: "Finished", Status: models.StatusCompleted, Category: models.CategoryCompleted, ParentTaskID: &lead.ID, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm}
+	require.NoError(t, env.Tasks.Create(ctx, &worker))
+	busy := models.Task{ProjectID: lead.ProjectID, Title: "Busy", Status: models.StatusRunning, Category: models.CategoryActive, ParentTaskID: &lead.ID, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm}
+	require.NoError(t, env.Tasks.Create(ctx, &busy))
+	pool := newTestWorkerService(t)
+	svc := NewTaskService(env.Tasks, nil, pool)
+	require.ErrorContains(t, svc.RunTask(ctx, worker.ID), "swarm worker limit reached")
+	current, err := env.Tasks.GetByID(ctx, worker.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.CategoryCompleted, current.Category)
+	require.Equal(t, models.StatusCompleted, current.Status)
+	require.False(t, pool.pending[worker.ID])
+
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, busy.ID, models.StatusCompleted))
+	require.NoError(t, svc.RunTask(ctx, worker.ID))
+	current, err = env.Tasks.GetByID(ctx, worker.ID)
+	require.NoError(t, err)
+	require.True(t, current.ReservesWorkerSlot())
+	require.True(t, pool.pending[worker.ID])
+}
+
 func TestDynamicSwarmRestart(t *testing.T) {
 	env := teststores.New(t)
 	ctx := t.Context()

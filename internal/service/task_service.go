@@ -1082,6 +1082,11 @@ func (s *TaskService) RunTask(ctx context.Context, id string) error {
 		applog.Infof("[task-svc] RunTask not found id=%s", id)
 		return fmt.Errorf("task not found: %s", id)
 	}
+	// Use board activation for shared workers. It checks capacity atomically
+	// when setting pending and restores the previous lane on rejection.
+	if task.SharedWorker() {
+		return s.UpdateCategory(ctx, id, models.CategoryActive)
+	}
 	if _, guarded := persistence.ActiveLaneExpectedState(ctx, id); guarded {
 		if s.queuedTaskThreadFollowupHook != nil {
 			handled, hookErr := s.queuedTaskThreadFollowupHook(ctx, id)
