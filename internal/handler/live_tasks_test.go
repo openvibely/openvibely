@@ -98,8 +98,10 @@ func TestLiveTasksPaneInspectorSettings(t *testing.T) {
 
 	task.Prompt = "Revised prompt"
 	task.GitAutoAction, task.GitAutoTrigger, task.MergeTargetBranch = models.GitCreatePR, models.GitGoal, "release"
-	require.NoError(t, tc.taskRepo.Update(t.Context(), task))
+	actor := models.WithUserAction(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID}))
+	require.NoError(t, tc.taskRepo.Update(actor, task))
 	fields := client.next(t, "pane", "task_inspector").Data.(map[string]any)
+	require.Equal(t, models.BootstrapUserID, fields["actor_user_id"])
 	require.Equal(t, task.Prompt, fields["prompt"])
 	require.Equal(t, false, fields["prompt_preview"])
 	require.Equal(t, models.GitCreatePR, fields["git_auto_action"])
@@ -110,6 +112,7 @@ func TestLiveTasksPaneInspectorSettings(t *testing.T) {
 	task.GitAutoAction, task.GitAutoTrigger, task.MergeTargetBranch = models.GitOff, models.GitCompletion, ""
 	require.NoError(t, tc.taskRepo.Update(t.Context(), task))
 	fields = client.next(t, "pane", "task_inspector").Data.(map[string]any)
+	require.NotContains(t, fields, "actor_user_id")
 	require.Equal(t, "Review @Tab expansion", fields["prompt"])
 	require.Equal(t, true, fields["prompt_preview"])
 	require.Equal(t, models.GitOff, fields["git_auto_action"])
@@ -154,8 +157,10 @@ func TestLiveTasksSnapshotAndMutations(t *testing.T) {
 	require.Equal(t, "Added", added.Tasks[task.ID].Title)
 	before := reads.singles.Load()
 	task.Title = "Renamed"
-	require.NoError(t, repo.Update(ctx, task))
+	actor := models.WithUserAction(models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID}))
+	require.NoError(t, repo.Update(actor, task))
 	edit := next()
+	require.Equal(t, models.BootstrapUserID, edit.Tasks[task.ID].ActorUserID)
 	require.Equal(t, before+1, reads.singles.Load())
 	require.Equal(t, int32(1), reads.lists.Load())
 	require.Len(t, edit.Tasks, 1)
@@ -166,11 +171,14 @@ func TestLiveTasksSnapshotAndMutations(t *testing.T) {
 	moved := next()
 	require.Empty(t, moved.Tasks)
 	require.NotEmpty(t, moved.Positions)
-	require.NoError(t, repo.UpdateCategory(ctx, task.ID, models.CategoryActive))
+	// Restoring the same principal for a worker must not inherit a human action.
+	worker := models.WithPrincipal(actor, models.Principal{UserID: models.BootstrapUserID})
+	require.NoError(t, repo.UpdateCategory(worker, task.ID, models.CategoryActive))
 	active := next()
 	require.Empty(t, active.Tasks)
 	require.Equal(t, models.CategoryActive, active.Positions[task.ID].Category)
 	require.Equal(t, "Queued", active.Positions[task.ID].StatusLabel)
+	require.Empty(t, active.Positions[task.ID].ActorUserID)
 	require.NoError(t, repo.Delete(ctx, task.ID))
 	removed := next()
 	require.Equal(t, []string{task.ID}, removed.Removed)
@@ -671,4 +679,32 @@ func testBlockedSwarmGrouping(t *testing.T, category models.TaskCategory) {
    await check(status==='failed'?'Backlog':'Active');
  }
  `)
+}
+
+func TestLiveTasksMixedActorBatch(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	task := createAutomationLiveBoardTask(t, ctx, tc.taskRepo, "default", "Original", models.CategoryBacklog)
+	cmd := liveCommand{TaskState: true, ProjectID: "default", updates: make(chan events.TaskEvent, 2)}
+	frames := 0
+	tc.handler.streamTasks(ctx, cmd, func(frame liveFrame) bool {
+		patch := frame.Data.(taskPatch)
+		frames++
+		if frames == 1 {
+			require.True(t, patch.Snapshot)
+			// Both changes are waiting before the board drains its update queue.
+			task.Title = "Edited"
+			require.NoError(t, tc.taskRepo.Update(ctx, task))
+			for _, id := range []string{"alice", "bob"} {
+				cmd.updates <- events.TaskEvent{Type: events.TaskProjectionChanged, ProjectID: "default", TaskID: task.ID, ActorUserID: id}
+			}
+			return true
+		}
+		require.False(t, patch.Snapshot)
+		require.Equal(t, "Edited", patch.Tasks[task.ID].Title)
+		require.Empty(t, patch.Tasks[task.ID].ActorUserID)
+		return false
+	})
+	require.Equal(t, 2, frames)
 }

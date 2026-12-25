@@ -106,7 +106,7 @@ var actChecklist = defineAction("task.checklist", ownTaskRef[checklistArgs], fun
 		h.discardChecklistSession(ctx, a.SessionID)
 	}
 	if changed && h.broadcaster != nil {
-		h.broadcaster.Publish(events.TaskEvent{Type: events.ChecklistChanged, ProjectID: task.ProjectID, TaskID: a.TaskID})
+		h.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.ChecklistChanged, ProjectID: task.ProjectID, TaskID: a.TaskID})
 	}
 	return state, err
 })
