@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -89,6 +90,9 @@ func (r *ProjectAccessRepo) ChatResourceOwner(ctx context.Context, kind, id stri
 	}
 	var owner string
 	err := r.db.QueryRowContext(ctx, q, id).Scan(&owner)
+	if err == sql.ErrNoRows {
+		return "", persistence.ErrProjectDenied
+	}
 	return owner, err
 }
 

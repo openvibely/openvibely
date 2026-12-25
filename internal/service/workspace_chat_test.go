@@ -2,11 +2,13 @@ package service
 
 import (
 	"context"
+	"testing"
+
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
-	"testing"
 )
 
 func TestWorkspaceChatCompactionIsPersonal(t *testing.T) {
@@ -36,18 +38,21 @@ type workspaceHistoryStore struct {
 	persistence.ExecutionStore
 	project string
 	user    string
+	org     string
 }
 
 func (s *workspaceHistoryStore) ListChatHistoryBefore(ctx context.Context, project, before string, limit int) ([]models.Execution, error) {
 	s.project = project
 	p, _ := models.PrincipalFromContext(ctx)
 	s.user = p.UserID
+	s.org = p.OrgID
 	return []models.Execution{{ID: "readable", Status: models.ExecCompleted, PromptSent: "Own question", Output: "Own answer"}}, nil
 }
+
 func TestWorkspaceChatProviderRecoveryRetainsUser(t *testing.T) {
 	store := &workspaceHistoryStore{}
 	svc := &LLMService{execRepo: store}
-	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: "alice"})
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: "alice", OrgID: "beta"})
 	_, err := svc.recoverPortableProviderHistory(llmcontracts.AgentRequest{
 		Ctx: ctx, ProjectID: models.AllProjectsID,
 		TransportScope: "chat:project:" + models.WorkspaceChatScope(ctx, models.AllProjectsID),
@@ -57,4 +62,38 @@ func TestWorkspaceChatProviderRecoveryRetainsUser(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, models.AllProjectsID, store.project)
 	require.Equal(t, "alice", store.user)
+	require.Equal(t, "beta", store.org)
+}
+
+func TestWorkspaceChatCompactionPerOrganization(t *testing.T) {
+	repo := teststores.New(t).Stores.Executions
+	svc := NewLLMService(nil, repo, nil, nil, nil, nil)
+	agent := models.LLMConfig{ID: "astra-model", Provider: models.ProviderOpenAI, Model: "gpt-6-astra"}
+	cases := []struct{ org, key, state string }{
+		{models.DefaultOrgID, models.AllProjectsID + ":user:alice", `{"version":1,"model":"gpt-6-astra","request_effort":"medium"}`},
+		{"beta", models.AllProjectsID + ":org:beta:user:alice", `{"version":1,"model":"gpt-6-astra","request_effort":"high"}`},
+	}
+	for _, tc := range cases {
+		ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: "alice", OrgID: tc.org})
+		req := llmcontracts.AgentRequest{Ctx: ctx, ProjectID: models.AllProjectsID, Operation: llmcontracts.OperationStreaming, Agent: agent}
+		scope, ok := svc.compactionScopeForRequest(req)
+		require.True(t, ok)
+		require.Equal(t, tc.key, scope.ID)
+		require.Equal(t, "project", models.WorkspaceChatScope(ctx, "project"))
+		require.NoError(t, repo.UpsertChatCompactionCheckpoint(ctx, models.ChatCompactionCheckpoint{
+			ScopeType: scope.Type, ScopeID: scope.ID, ModelConfigID: agent.ID,
+			CompatibilityKey: providerCompatibilityKey(agent), SourceExecutionID: "source",
+			Summary: tc.org, Strategy: "local_summary",
+		}))
+		req.TransportScope = "chat:project:" + scope.ID
+		svc.persistProviderSessionState(req, tc.state)
+	}
+	for _, tc := range cases {
+		ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: "alice", OrgID: tc.org})
+		checkpoint, err := repo.GetChatCompactionCheckpoint(ctx, "chat_project", tc.key)
+		require.NoError(t, err)
+		require.NotNil(t, checkpoint)
+		require.Equal(t, tc.org, checkpoint.Summary)
+		require.Equal(t, tc.state, checkpoint.ProviderSessionStateJSON)
+	}
 }

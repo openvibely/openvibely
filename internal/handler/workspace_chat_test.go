@@ -34,7 +34,7 @@ func TestWorkspaceChatIsPersonal(t *testing.T) {
 		require.NoError(t, h.execRepo.Create(c, ex))
 		return ex
 	}
-	legacy := create(ctx, "LEGACY SHARED SECRET")
+	legacy := create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), "LEGACY SHARED SECRET")
 	admin := create(owner, "ADMIN PERSONAL SECRET")
 	var aliceCtx, bobCtx context.Context
 	var aliceCookie *http.Cookie
