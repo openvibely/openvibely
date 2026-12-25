@@ -386,15 +386,15 @@ func TestBrowserFunctional_ChangesSplitActionComposer(t *testing.T) {
 		b.evaluate(`window.taskWorkspace.openThread();'ok'`)
 		b.click(`#composer-changes-action [data-changes-settings-toggle]`)
 		b.waitFor("no preference reminder", `String(document.querySelector('#composer-changes-action [data-changes-save-state]').hidden)`, "true")
-		b.evaluate(`window.popupAligned=edge=>{
+		b.evaluate(`window.popupAligned=()=>{
 		 const panel=document.querySelector('#composer-changes-split-settings');
 		 const trigger=document.querySelector('#composer-changes-action .ov-changes-split').getBoundingClientRect();
 		 const popup=panel.getBoundingClientRect();
-		 return String(panel.matches(':popover-open')&&popup.bottom<=trigger.top&&Math.abs(popup[edge]-trigger[edge])<1);
+		 return panel.matches(':popover-open')&&popup.bottom<=trigger.top&&Math.abs(popup.right-trigger.right)<1;
 		};'ok'`)
-		b.waitFor("composer popup aligns with the left edge of the full Git button", `popupAligned('left')`, "true")
+		b.waitFor("composer popup aligns with the right edge of the full Git button", `String(popupAligned())`, "true")
 		b.evaluate(`document.querySelector('#composer-changes-action').closest('form').style.left='calc(100% - 650px)';window.dispatchEvent(new Event('resize'));'ok'`)
-		b.waitFor("composer popup falls back to up and left near right edge", `popupAligned('right')`, "true")
+		b.waitFor("composer popup stays aligned near the right viewport edge", `String(popupAligned())`, "true")
 		// The lower fields have less than 140px below them. They must still open down.
 		checkDropdown := func(field string) {
 			b.click("#composer-changes-" + field)
@@ -428,7 +428,7 @@ func TestBrowserFunctional_ChangesSplitActionComposer(t *testing.T) {
 		};'ok'`)
 		b.click(`#composer-changes-action [data-changes-mode="local"]`)
 		b.waitFor("local action enabled", `String(document.querySelector('#composer-changes-action [data-changes-primary]').textContent==='Merge'&&!document.querySelector('#composer-changes-action [data-changes-primary]').disabled&&document.querySelector('#composer-changes-action [data-changes-primary]').getAttribute('aria-busy')==='false')`, "true")
-		b.waitFor("switching to local keeps the popup in place", `String(popupTop()===prTop)`, "true")
+		b.waitFor("switching to local keeps the popup in place", `String(popupTop()===prTop&&popupAligned())`, "true")
 		checkDropdown("local-branch")
 		checkDropdown("merge-method")
 		b.waitFor("hidden toolbar is not synchronized", `String(document.querySelector('[data-composer-action="false"] [data-changes-primary]').textContent==='Create PR')`, "true")
