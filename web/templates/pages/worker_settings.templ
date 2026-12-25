@@ -33,32 +33,32 @@ func projectWorkerLimitExceedsGlobal(globalMaxWorkers int, projectMaxWorkers *in
 	return globalMaxWorkers > 0 && projectMaxWorkers != nil && *projectMaxWorkers > globalMaxWorkers
 }
 
-templ WorkerSettings(projects []models.Project, currentProjectID string, maxWorkers int, runningWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, modelStats []ModelWorkerStats) {
+templ WorkerSettings(projects []models.Project, currentProjectID string, maxWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, modelStats []ModelWorkerStats) {
 	@layout.Base("Workers", projects, currentProjectID) {
-		@workerSettingsContent(maxWorkers, runningWorkers, totalRunning, queueSize, projectStats, modelStats, true, true)
+		@workerSettingsContent(maxWorkers, totalRunning, queueSize, projectStats, modelStats, true, true)
 	}
 }
 
-templ WorkerSettingsWithAvailability(projects []models.Project, currentProjectID string, maxWorkers int, runningWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, modelStats []ModelWorkerStats, projectStatsAvailable bool, modelStatsAvailable bool) {
+templ WorkerSettingsWithAvailability(projects []models.Project, currentProjectID string, maxWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, modelStats []ModelWorkerStats, projectStatsAvailable bool, modelStatsAvailable bool) {
 	@layout.Base("Workers", projects, currentProjectID) {
-		@workerSettingsContent(maxWorkers, runningWorkers, totalRunning, queueSize, projectStats, modelStats, projectStatsAvailable, modelStatsAvailable)
+		@workerSettingsContent(maxWorkers, totalRunning, queueSize, projectStats, modelStats, projectStatsAvailable, modelStatsAvailable)
 	}
 }
 
 // WorkerSettingsContent renders just the worker settings content for HTMX requests
-templ WorkerSettingsContent(maxWorkers int, runningWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, modelStats []ModelWorkerStats) {
-	@workerSettingsContent(maxWorkers, runningWorkers, totalRunning, queueSize, projectStats, modelStats, true, true)
+templ WorkerSettingsContent(maxWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, modelStats []ModelWorkerStats) {
+	@workerSettingsContent(maxWorkers, totalRunning, queueSize, projectStats, modelStats, true, true)
 }
 
-templ WorkerSettingsContentWithAvailability(maxWorkers int, runningWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, modelStats []ModelWorkerStats, projectStatsAvailable bool, modelStatsAvailable bool) {
-	@workerSettingsContent(maxWorkers, runningWorkers, totalRunning, queueSize, projectStats, modelStats, projectStatsAvailable, modelStatsAvailable)
+templ WorkerSettingsContentWithAvailability(maxWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, modelStats []ModelWorkerStats, projectStatsAvailable bool, modelStatsAvailable bool) {
+	@workerSettingsContent(maxWorkers, totalRunning, queueSize, projectStats, modelStats, projectStatsAvailable, modelStatsAvailable)
 }
 
-templ workerSettingsContent(maxWorkers int, runningWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, modelStats []ModelWorkerStats, projectStatsAvailable bool, modelStatsAvailable bool) {
+templ workerSettingsContent(maxWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, modelStats []ModelWorkerStats, projectStatsAvailable bool, modelStatsAvailable bool) {
 	<form id="worker-settings-content" class="focused-settings flex-none min-w-0">
 		@layout.PageTitle("Workers")
 		<h1 data-page-header>Workers</h1>
-		@projectStatsTableBody(maxWorkers, runningWorkers, totalRunning, queueSize, projectStats, projectStatsAvailable)
+		@projectStatsTableBody(maxWorkers, totalRunning, queueSize, projectStats, projectStatsAvailable)
 		@modelStatsTableBody(modelStats, modelStatsAvailable)
 		<div class="settings-footer">
 			<span class="muted" role="status"></span>
@@ -230,11 +230,11 @@ templ workerSettingsContent(maxWorkers int, runningWorkers int, totalRunning int
 	</form>
 }
 
-templ ProjectStatsTableBody(maxWorkers int, runningWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats) {
-	@projectStatsTableBody(maxWorkers, runningWorkers, totalRunning, queueSize, projectStats, true)
+templ ProjectStatsTableBody(maxWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats) {
+	@projectStatsTableBody(maxWorkers, totalRunning, queueSize, projectStats, true)
 }
 
-templ projectStatsTableBody(maxWorkers int, runningWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, projectStatsAvailable bool) {
+templ projectStatsTableBody(maxWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, projectStatsAvailable bool) {
 	<div id="project-stats-tbody">
 		<h2>Global capacity</h2>
 		<div id="global-row">

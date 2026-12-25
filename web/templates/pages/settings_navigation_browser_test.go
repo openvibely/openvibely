@@ -67,7 +67,7 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		case "/settings/computer":
 			content = ComputerSettingsContent([]models.Project{{ID: "project", Name: "Project"}}, "project", models.ComputerSettings{Resources: models.DefaultComputerResources(), TimeZone: "UTC", IdleMinutes: 30}, true, false, "")
 		case "/workers", "/settings/workers":
-			content = WorkerSettingsContent(5, 1, 1, 0, nil, nil)
+			content = WorkerSettingsContent(5, 1, 0, nil, nil)
 		case "/tasks":
 			workspaceRequests.Add(1)
 			if failWorkspace.Load() {

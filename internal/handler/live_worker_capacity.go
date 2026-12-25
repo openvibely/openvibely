@@ -89,7 +89,7 @@ func (h *Handler) workerCapacitySnapshot(ctx context.Context) (string, bool) {
 		return "", false
 	}
 	var out strings.Builder
-	rows := pages.ProjectStatsTableBody(limit, h.workerSvc.NumWorkers(), h.workerSvc.TotalRunning(), h.workerSvc.QueueSize(), projects)
+	rows := pages.ProjectStatsTableBody(limit, h.workerSvc.TotalRunning(), h.workerSvc.QueueSize(), projects)
 	if rows.Render(ctx, &out) != nil || pages.ModelStatsTableBody(models).Render(ctx, &out) != nil {
 		return "", false
 	}
