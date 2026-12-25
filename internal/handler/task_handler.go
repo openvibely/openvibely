@@ -1074,13 +1074,18 @@ func (h *Handler) loadTaskDetailContentData(ctx context.Context, taskID string) 
 		return nil, echo.NewHTTPError(http.StatusNotFound, "task not found")
 	}
 	if task.SwarmRole == models.SwarmRoleParent {
-		if children, childErr := h.taskRepo.ListSwarmChildren(ctx, task.ID); childErr == nil {
+		if children, childErr := h.taskRepo.ListSwarmChildrenForInspection(ctx, task.ProjectID, task.ID); childErr == nil {
 			task.SwarmChildren = children
 		}
 	}
 	if models.IsSwarmChildRole(task.SwarmRole) && task.ParentTaskID != nil {
 		// Compact, project-scoped summary; a missing or cross-project parent leaves SwarmParent nil.
 		if parent, parentErr := h.taskRepo.GetTaskForSwarmInspection(ctx, task.ProjectID, *task.ParentTaskID, ""); parentErr == nil && parent != nil {
+			// The parent may remain blocked while a sibling runs. Use the same
+			// activity data as the board for the initial Workflow link.
+			if !models.IsTerminalStatus(parent.Status) {
+				parent.SwarmChildren, _ = h.taskRepo.ListSwarmChildrenForInspection(ctx, task.ProjectID, parent.ID)
+			}
 			task.SwarmParent = parent
 		}
 	}

@@ -60,6 +60,7 @@
             if (entry) send({...entry.command, op:'refresh_tasks'});
         },
         age,
+        renderSwarmWorkflow,
         render(root,field) { return renderTasks(this,root,field); }
     };
     // The shell supplies inert controls. Bind IDs only in trusted template
@@ -209,6 +210,55 @@
         if (children.some(([,child]) => ['running','pending','queued'].includes(child.status))) return 'queued';
         return task.status === 'blocked' ? 'blocked' : task.icon;
     }
+    // Reconcile only the relationship links. A follow-up editor can be open
+    // while a planner adds children or a sibling changes the parent's state.
+    function renderSwarmWorkflow(section, id) {
+        if (!this.enabled || !this.sequence || this.scope !== section.dataset.swarmWorkflow) return;
+        const task = this.tasks.get(id);
+        if (!task) return;
+        const progress = section.querySelector('[data-swarm-progress]');
+        const parentID = progress ? id : task.parent;
+        const parent = this.tasks.get(parentID);
+        if (!parent || parent.project_id !== task.project_id || parent.swarm !== 'swarm_parent') return;
+        const roles = {swarm_parent:'Swarm parent', planner:'Planner', worker:'Worker', reviewer:'Reviewer', merger:'Merger', integrator:'Merger'};
+        const statuses = {running:'In progress', blocked:'Waiting', queued:'Queued', pending:'Pending'};
+        const children = [];
+        for (const entry of this.tasks) {
+            const child = entry[1];
+            if (child.parent === parentID && Object.hasOwn(roles, child.swarm) && child.project_id === parent.project_id) children.push(entry);
+        }
+        if (progress) {
+            children.sort(swarmOrder);
+            const count = status => children.filter(([,t]) => t.icon === status).length;
+            const workers = children.filter(([,t]) => t.swarm === 'worker').length;
+            const done = children.filter(([,t]) => t.status === 'completed').length;
+            const failed = children.filter(([,t]) => t.status === 'failed').length;
+            const waiting = count('blocked') + count('queued') + count('pending');
+            progress.textContent = `${workers} worker${workers === 1 ? '' : 's'} · ${done}/${children.length} done · ${count('running')} running · ${waiting} waiting` + (failed ? ` · ${failed} failed` : '');
+        }
+        const links = Array.from(section.querySelectorAll('a.inspector-summary'));
+        const targets = progress ? children : [[parentID, parent]];
+        for (const [index, [targetID, target]] of targets.entries()) {
+            const href = '/tasks/' + encodeURIComponent(targetID) + '?project_id=' + encodeURIComponent(this.scope) + '&tab=chaining';
+            let link = links[index];
+            if (link?.getAttribute('href') !== href) {
+                link = section.querySelector('template').content.firstElementChild.cloneNode(true);
+                link.setAttribute('href', href);
+                link.setAttribute('hx-get', href);
+                if (links[index]) links[index].replaceWith(link);
+                else section.append(link);
+                window.htmx?.process(link);
+            }
+            const status = statuses[taskIcon(target, children)] || target.status_label;
+            link.title = target.title;
+            link.querySelector('[data-summary-title]').textContent = target.title;
+            link.querySelector('[data-summary-timing]').textContent = roles[target.swarm] + ' · ' + status;
+        }
+        for (const link of links.slice(targets.length)) link.remove();
+    }
+    function swarmOrder(a,b) {
+        return (a[1].swarm_index || 0)-(b[1].swarm_index || 0) || a[1].created-b[1].created;
+    }
     function taskNodes(field, id, task, scope, lane, children, iconKey) {
         const row = field === 'row';
         const content = blueprint('task-'+field,id,task.project_id,scope);
@@ -357,7 +407,7 @@
             items.sort((a,b)=>compareTasks(state.sorts[lane],a[1],b[1]));
             let cursor = zone.querySelector(row ? '.task-list-row' : '.card[data-task-id]');
             for (const [id,task,kids,iconKey] of items) {
-                kids.sort((a,b)=>(a[1].swarm_index || 0)-(b[1].swarm_index || 0) || a[1].created-b[1].created);
+                kids.sort(swarmOrder);
                 let slot = slots.get(id);
                 if (!slot || slot.task !== task || slot.iconKey !== iconKey || slot.lane !== lane || !root.contains(slot.nodes[0]) ||
                     kids.length !== slot.kids.length || kids.some((entry,i)=>entry[1] !== slot.kids[i][1])) {
