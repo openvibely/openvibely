@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"encoding/base64"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -102,7 +103,27 @@ func TestChannelReviewMediaLifecycle(t *testing.T) {
 			require.FileExists(t, path)
 		}
 	}
-	// Simulate the passage of the immutable 24-hour deadline in this test database.
+	// Pending X media remains available for review after restart and cleanup.
+	id, path = submit()
+	var expires int64
+	var message string
+	require.NoError(t, db.QueryRow(`SELECT expires,message FROM channel_reviews JOIN alerts ON id=alert_id WHERE id=?`, id).Scan(&expires, &message))
+	require.Equal(t, int64(math.MaxInt64), expires)
+	require.NotContains(t, message, "24 hours")
+	_, err = db.Exec(`UPDATE alerts SET created_at=datetime('now','-2 days') WHERE id=?`, id)
+	require.NoError(t, err)
+	s = NewChannelStore(db)
+	s.SetAlertUploads(root)
+	require.NoError(t, s.SweepAlertUploads(ctx))
+	require.FileExists(t, path)
+	review, _, err := s.Review(ctx, proj, id, "approved")
+	require.NoError(t, err)
+	require.Equal(t, data, review.ReviewedMedia)
+	_, err = db.Exec(`UPDATE alerts SET decided_at=datetime('now','-2 days') WHERE id=?`, id)
+	require.NoError(t, err)
+	require.NoError(t, s.SweepAlertUploads(ctx))
+	require.NoFileExists(t, path)
+	// Legacy approvals retain their original deadline.
 	id, path = submit()
 	_, err = db.Exec(`DROP TRIGGER immutable_channel_review; UPDATE channel_reviews SET expires=unixepoch()-1`)
 	require.NoError(t, err)
