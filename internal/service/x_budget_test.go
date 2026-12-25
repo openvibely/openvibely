@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
@@ -383,4 +384,98 @@ func TestXPausedIntakeStopsRejectedRemoval(t *testing.T) {
 	after, err := x.db.XLoad(ctx, g.C.ID)
 	require.NoError(t, err)
 	require.Empty(t, after.Subscription)
+}
+
+func TestXStreamCapWarning(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		cap, appCap int64
+		want        string
+	}{
+		{"account", 2, 10, "account limit"},
+		{"shared", 10, 3, "shared app limit"},
+		{"both", 2, 2, "account and shared app limits"},
+		{"exact", 4, 4, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := teststores.New(t)
+			ctx, base, _, _, _, project, _ := setupXServiceTestWithStores(t, env)
+			ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
+			db := env.ChannelConnections.(persistence.XStore)
+			router := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+			router.ConfigureConnections(db, channel.NewManager(1, db), db.Authorize)
+			base.SetRuntime(nil, nil, nil, nil, nil, nil, nil, router)
+			api := &xfixture.API{}
+			x := NewXAccounts(db, base, xfixture.Key, xfixture.Redirect, api)
+			x.SetAlertService(NewAlertService(env.Alerts, nil))
+			c := channel.Connection{ID: "receiver", Provider: "x", Scope: "app", OwnerID: models.DefaultOrgID, Account: "11", DisplayName: "Company", Config: `{"Intake":true,"AutomationConsent":true,"Scopes":["tweet.read"]}`}
+			token := xToken{Access: "access-11", Refresh: "refresh-11", Scope: "tweet.read", Until: time.Now().Unix() + 3600}
+			app := x.seal(appLabel(c), xApp{Bearer: "app-bearer"})
+			require.NoError(t, db.XCommit(ctx, project.ID, persistence.XGrant{C: c, App: app, Token: x.seal(grantLabel(c), token), Cap: tc.cap, AppCap: tc.appCap, Estimate: 1}, false, false))
+			g, err := db.XLoad(ctx, c.ID)
+			require.NoError(t, err)
+			r := &xRuntime{XAccounts: x, c: g.C}
+			b := events.NewBroadcaster()
+			sub, err := b.SubscribeProject(project.ID)
+			require.NoError(t, err)
+			defer b.Unsubscribe(sub)
+			r.alerts.broadcaster = b
+			// Normal spending must not trigger a configuration warning.
+			if tc.want == "" {
+				require.NoError(t, db.XReserve(ctx, g, 2))
+				g, err = db.XLoad(ctx, c.ID)
+				require.NoError(t, err)
+			}
+			// Stop after lookup so no background stream is needed.
+			api.Hook = func(req *http.Request) (int, string) {
+				if req.Method == "POST" {
+					return 400, "{}"
+				}
+				return 0, ""
+			}
+			pollOnly := g
+			pollOnly.App = x.seal(appLabel(c), xApp{})
+			require.ErrorIs(t, r.joinStream(ctx, pollOnly, token), errXNoBearer)
+			require.Empty(t, sub)
+			if tc.name == "shared" {
+				// Joining a shared stream only needs three charges.
+				r.streams[c.Scope] = &xStream{}
+				require.ErrorIs(t, r.joinStream(ctx, g, token), errXRejected)
+				require.Empty(t, sub)
+				delete(r.streams, c.Scope)
+				require.NoError(t, env.Fixtures.ExpireXCosts(ctx, c.ID))
+			}
+			require.ErrorIs(t, r.joinStream(ctx, g, token), errXRejected)
+			if tc.want == "" {
+				require.Empty(t, sub)
+				return
+			}
+			require.NotEmpty(t, sub)
+			ev := <-sub
+			require.Equal(t, xStreamCap, ev.AlertSource)
+			require.Equal(t, "warning", ev.AlertSeverity)
+			require.Contains(t, ev.AlertTitle, "@Company")
+			require.Equal(t, "/alerts", ev.AlertURL)
+			r.warnStreamCap(ctx, g, 4)
+			fixed := g
+			fixed.Cap, fixed.AppCap = 4, 4
+			r.warnStreamCap(ctx, fixed, 4)
+			rows, err := r.alerts.ListByProject(ctx, project.ID, 10)
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			require.Contains(t, rows[0].Message, tc.want)
+			require.NoError(t, r.alerts.Delete(ctx, project.ID, ev.AlertID))
+			r2 := NewXAccounts(r.db, r.base, xfixture.Key, xfixture.Redirect, api)
+			r2.SetAlertService(r.alerts)
+			restart := &xRuntime{XAccounts: r2, c: g.C}
+			require.NoError(t, env.Fixtures.ExpireXCosts(ctx, c.ID))
+			require.ErrorIs(t, restart.joinStream(ctx, g, token), errXRejected)
+			rows, err = r.alerts.ListByProject(ctx, project.ID, 10)
+			require.NoError(t, err)
+			require.Empty(t, rows)
+			for len(sub) > 0 {
+				require.NotEqual(t, xStreamCap, (<-sub).AlertSource)
+			}
+		})
+	}
 }
