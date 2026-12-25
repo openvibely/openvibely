@@ -52,12 +52,13 @@ func (h *Handler) CancelThreadInput(c echo.Context) error {
 	return render(c, http.StatusOK, components.ChatInputCancelledRow(id))
 }
 
-func (h *Handler) publishThreadInputCancelledEvent(input *models.ThreadInput) {
+func (h *Handler) publishThreadInputCancelledEvent(input *models.ThreadInput, actorID string) {
 	if input == nil {
 		return
 	}
 	if h.broadcaster != nil && input.TaskID != "" {
 		h.broadcaster.Publish(events.TaskEvent{
+			ActorUserID:    actorID,
 			Type:           events.TaskThreadInputCancelled,
 			ProjectID:      input.ProjectID,
 			TaskID:         input.TaskID,
@@ -67,6 +68,7 @@ func (h *Handler) publishThreadInputCancelledEvent(input *models.ThreadInput) {
 	}
 	if h.chatBroadcaster != nil && input.Scope == models.ThreadInputScopeChat {
 		h.publishChatEvent(events.ChatEvent{
+			ActorUserID:    actorID,
 			Type:           events.ChatThreadInputCancelled,
 			ProjectID:      input.ProjectID,
 			ExecID:         input.RunExecutionID,
@@ -340,6 +342,7 @@ var actQueuedTaskSteer = defineAction("thread.input.steer", ownQueuedSteer, func
 	}
 	if h.broadcaster != nil {
 		h.broadcaster.Publish(events.TaskEvent{
+			ActorUserID:    models.ActorUserID(ctx),
 			Type:           events.TaskThreadInputSteered,
 			ProjectID:      steering.ProjectID,
 			AuthorName:     h.taskInputAuthor(steering.AuthorName),

@@ -870,7 +870,7 @@ func (r *TaskRepo) AdmitScheduledCalendarOccurrence(ctx context.Context, schedul
 	if r.broadcaster != nil {
 		task, err := r.GetByID(ctx, schedule.TaskID)
 		if err == nil && task != nil {
-			r.broadcaster.Publish(events.TaskEvent{Type: events.TaskBoardUpdated, TaskID: task.ID, TaskName: task.Title, ProjectID: task.ProjectID, Category: string(task.Category), Status: string(task.Status)})
+			r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskBoardUpdated, TaskID: task.ID, TaskName: task.Title, ProjectID: task.ProjectID, Category: string(task.Category), Status: string(task.Status)})
 		}
 	}
 	return true, nil

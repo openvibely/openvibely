@@ -24,6 +24,14 @@ const (
 	ThreadInputScopeTask ThreadInputScope = "task_thread"
 )
 
+// ActorUserID preserves the original author when a queued message is applied.
+func (i ThreadInput) ActorUserID() string {
+	if i.Source == TaskOriginSystemAgent || i.OriginAgent != "" {
+		return ""
+	}
+	return i.AuthorUserID
+}
+
 type ThreadInput struct {
 	// Server-derived, insert-only context for steers that may become follow-ups.
 	SteeringAutomation *AutomationContext `json:"-"`

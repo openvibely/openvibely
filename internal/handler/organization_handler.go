@@ -83,7 +83,13 @@ func (h *Handler) organizationAuth(c echo.Context, next echo.HandlerFunc) error 
 		if h.hostedServer() {
 			principal.IsServerAdmin = false
 		}
-		c.SetRequest(c.Request().WithContext(models.WithPrincipal(c.Request().Context(), principal.Principal)))
+		ctx := models.WithPrincipal(c.Request().Context(), principal.Principal)
+		// A WebSocket listener is a viewer. Mark its individual actions at dispatch.
+		switch c.Request().Method {
+		case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+			ctx = models.WithUserAction(ctx)
+		}
+		c.SetRequest(c.Request().WithContext(ctx))
 		if session.localToken != "" {
 			h.renewLocalSession(c, session.localToken, principal)
 		}
