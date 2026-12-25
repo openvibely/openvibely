@@ -225,26 +225,18 @@ func (s *scopedFilesToolSession) execute(ctx context.Context, name string, input
 	name = strings.ToLower(strings.TrimSpace(name))
 	if name == "read_file" {
 		out, err := agenttools.RunFileRead(ctx, func(ctx context.Context) (string, error) {
-			out, _, _, err := s.executeScoped(ctx, name, input)
-			return out, err
+			return s.readFile(ctx, input)
 		})
 		return out, true, err != nil, err
 	}
-	return s.executeScoped(ctx, name, input)
-}
-
-func (s *scopedFilesToolSession) executeScoped(ctx context.Context, name string, input json.RawMessage) (string, bool, bool, error) {
-	if name == "read_file" || name == "write_file" || name == "edit_file" || name == "delete_file" {
+	if name == "write_file" || name == "edit_file" || name == "delete_file" {
 		var params struct {
 			FilePath string `json:"file_path"`
 		}
 		if err := json.Unmarshal(input, &params); err != nil {
 			return "", true, true, err
 		}
-		perm := readPerm()
-		if name == "write_file" || name == "edit_file" {
-			perm = writePerm()
-		}
+		perm := writePerm()
 		if name == "delete_file" {
 			perm = deletePerm()
 		}
@@ -253,7 +245,7 @@ func (s *scopedFilesToolSession) executeScoped(ctx context.Context, name string,
 			return "", true, true, err
 		}
 		var output string
-		err = s.memoryFiles.Do(ctx, path, name != "read_file", func() error {
+		err = s.memoryFiles.Mutate(ctx, path, func() error {
 			var callErr error
 			output, _, _, callErr = s.executeUnchecked(ctx, name, input)
 			return callErr
@@ -267,9 +259,6 @@ func (s *scopedFilesToolSession) executeUnchecked(ctx context.Context, name stri
 	switch strings.ToLower(strings.TrimSpace(name)) {
 	case "list_files":
 		out, err := s.listFiles(input)
-		return out, true, err != nil, err
-	case "read_file":
-		out, err := s.readFile(ctx, input)
 		return out, true, err != nil, err
 	case "write_file":
 		out, err := s.writeFile(input)
@@ -471,40 +460,55 @@ func (s *scopedFilesToolSession) readFile(ctx context.Context, input json.RawMes
 	if err := json.Unmarshal(input, &params); err != nil {
 		return "", err
 	}
-	abs, _, _, err := s.scopedPath(params.FilePath, false, readPerm())
+	abs, _, scope, err := s.scopedPath(params.FilePath, false, readPerm())
 	if err != nil {
 		return "", err
 	}
-	data, err := agenttools.ReadRegularFile(ctx, abs)
+	var output string
+	_, err = s.memoryFiles.Read(ctx, abs, func() ([]byte, error) {
+		// Recheck confinement after waiting for the memory store lock.
+		if err := memory.AssertPathWithin(scope.absoluteDir, abs); err != nil {
+			return nil, fmt.Errorf("scoped files: path escapes scope %q", scope.directory)
+		}
+		data, err := agenttools.ReadRegularFile(ctx, abs)
+		if err == nil {
+			output = formatScopedRead(data, params.Offset, params.Limit)
+		}
+		return data, err
+	})
 	if err != nil {
 		return "", err
 	}
-	if params.Limit <= 0 {
-		params.Limit = 5000
+	return output, nil
+}
+
+func formatScopedRead(data []byte, offset, limit int) string {
+	if limit <= 0 {
+		limit = 5000
 	}
-	if params.Limit > 10000 {
-		params.Limit = 10000
+	if limit > 10000 {
+		limit = 10000
 	}
 	lines := strings.Split(string(data), "\n")
-	if params.Offset > 0 {
-		if params.Offset >= len(lines) {
-			return fmt.Sprintf("(file has %d lines, offset %d is past end)", len(lines), params.Offset), nil
+	if offset > 0 {
+		if offset >= len(lines) {
+			return fmt.Sprintf("(file has %d lines, offset %d is past end)", len(lines), offset)
 		}
-		lines = lines[params.Offset:]
+		lines = lines[offset:]
 	}
 	truncated := false
-	if len(lines) > params.Limit {
-		lines = lines[:params.Limit]
+	if len(lines) > limit {
+		lines = lines[:limit]
 		truncated = true
 	}
 	var b strings.Builder
 	for i, line := range lines {
-		fmt.Fprintf(&b, "%d\t%s\n", params.Offset+i+1, line)
+		fmt.Fprintf(&b, "%d\t%s\n", offset+i+1, line)
 	}
 	if truncated {
-		fmt.Fprintf(&b, "\n... (truncated, showing %d lines from offset %d)", params.Limit, params.Offset)
+		fmt.Fprintf(&b, "\n... (truncated, showing %d lines from offset %d)", limit, offset)
 	}
-	return b.String(), nil
+	return b.String()
 }
 
 func writeScopedFile(abs, content string) error {
