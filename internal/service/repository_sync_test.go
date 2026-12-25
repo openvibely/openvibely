@@ -22,6 +22,26 @@ func syncFixture(t *testing.T) (*WorktreeService, *models.Project, string) {
 	return NewWorktreeService(db.Tasks, db.Projects, db.Settings), p, remote
 }
 
+func TestRepositorySyncTimestampAfterRepositoryChange(t *testing.T) {
+	ctx := t.Context()
+	ws, p, _ := syncFixture(t)
+	p.RepoURL = "https://github.com/example/a"
+	o, err := ws.RepositorySyncOptions(ctx, p)
+	require.NoError(t, err)
+	at, err := ws.SyncRepository(ctx, p, o.Settings)
+	require.NoError(t, err)
+	require.Positive(t, at)
+	o, err = ws.RepositorySyncOptions(ctx, p)
+	require.NoError(t, err)
+	require.Equal(t, at, o.LastSync)
+
+	// Managed checkouts reuse the same directory and origin/main.
+	p.RepoURL = "https://github.com/example/b"
+	o, err = ws.RepositorySyncOptions(ctx, p)
+	require.NoError(t, err)
+	require.Zero(t, o.LastSync)
+}
+
 func TestRepositorySyncTaskStartup(t *testing.T) {
 	ctx := t.Context()
 	ws, p, remote := syncFixture(t)
