@@ -648,7 +648,7 @@ func (h *Handler) CreateTask(c echo.Context) error {
 			return scheduleFormHTTPError(err)
 		}
 	}
-	if scheduledDraft {
+	if scheduledDraft || (category == models.CategoryScheduled && c.QueryParam("from") == "schedule") {
 		if err := validatePanelScheduleStart(scheduledFormValues.runAt); err != nil {
 			return err
 		}
@@ -697,6 +697,8 @@ func (h *Handler) CreateTask(c echo.Context) error {
 	args.Swarm = parseSwarmOptions(c)
 	if category == models.CategoryScheduled || scheduledDraft {
 		args.Schedule = &createScheduleForm{
+			Timezone:            scheduledFormValues.timezone,
+			LocalTime:           scheduledFormValues.localTime,
 			RunAt:               scheduledFormValues.runAt,
 			RepeatType:          scheduledFormValues.repeatType,
 			RepeatInterval:      scheduledFormValues.repeatInterval,
@@ -797,6 +799,8 @@ type threadDraftForm struct {
 }
 
 type createScheduleForm struct {
+	LocalTime           string
+	Timezone            string
 	RunAt               time.Time
 	RepeatType          models.RepeatType
 	RepeatInterval      int
@@ -1035,6 +1039,8 @@ func (h *Handler) createTask(ctx context.Context, a createTaskArgs) (createdTask
 		clearContext := sc.ClearContextOnStart
 		sched, err := service.NewScheduleActionService(h.taskRepo, h.scheduleRepo).CreateForTask(ctx, service.CreateScheduleForTaskRequest{
 			TaskID:              t.ID,
+			Timezone:            sc.Timezone,
+			LocalTime:           sc.LocalTime,
 			RunAt:               sc.RunAt,
 			RepeatType:          sc.RepeatType,
 			RepeatInterval:      sc.RepeatInterval,
@@ -3324,7 +3330,8 @@ func (h *Handler) TaskThreadSend(c echo.Context) error {
 		}
 	}
 	out, err := actThreadSend(h, ctx, threadSendArgs{
-		TaskRef: TaskRef{TaskID: taskID}, Message: c.FormValue("message"), AgentID: c.FormValue("agent_id"),
+		ScheduleTimezone: c.FormValue("schedule_timezone"),
+		TaskRef:          TaskRef{TaskID: taskID}, Message: c.FormValue("message"), AgentID: c.FormValue("agent_id"),
 		Checklist: checklistSelection(c), SessionID: c.FormValue("attachment_session_id"), Effort: parseEffortForm(c),
 		ManagedModelSelection: c.FormValue("model_selection_managed") == "1", Previous: previousTaskModel(c),
 		PreserveDefault: c.FormValue("preserve_default") == "1",
@@ -3387,6 +3394,7 @@ func (h *Handler) selectThreadActionAgent(ctx context.Context, projectID, agentI
 }
 
 type threadSendArgs struct {
+	ScheduleTimezone string
 	TaskRef
 	Checklist             checklistSendFiles `remote:"raw"`
 	Message               string             `remote:"raw"`
@@ -3589,6 +3597,7 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 	}
 
 	admission, err := h.admitTaskFollowup(ctx, taskFollowupAdmissionRequest{
+		ScheduleTimezone:    a.ScheduleTimezone,
 		Task:                task,
 		Agent:               agent,
 		Message:             message,
@@ -3673,6 +3682,7 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 	// HTTP handler and into the background goroutine, eliminating the per-execution O(N) block
 	// that caused visible UI hangs on tasks with many prior executions.
 	if err := h.startDirectTaskFollowup(ctx, task, streamingResponseParams{
+		ScheduleTimezone:  a.ScheduleTimezone,
 		updateWorkDone:    updateWorkDone,
 		PrincipalID:       principalIDFromContext(ctx),
 		ExecID:            exec.ID,

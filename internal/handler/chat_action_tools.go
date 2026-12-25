@@ -486,6 +486,9 @@ func (h *Handler) chatActionHandlers(params streamingResponseParams, collector *
 			if err := h.normalizeScheduleToolTaskReference(ctx, params, &req.TaskID, &req.Title, true); err != nil {
 				return "", err
 			}
+			if req.Timezone == "" {
+				req.Timezone = params.ScheduleTimezone
+			}
 			return strings.TrimSpace(h.executeChatScheduleRequests(ctx, params.ProjectID, []service.ScheduleTaskRequest{req})), nil
 		},
 		"delete_schedule": func(ctx context.Context, input json.RawMessage) (string, error) {

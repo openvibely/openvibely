@@ -1412,3 +1412,27 @@ func TestScheduleRepo_DecoderMissingRowsAndOwnership(t *testing.T) {
 		t.Fatalf("fired one-time schedule must not resume: %v, %v", got, err)
 	}
 }
+
+func TestScheduleRepoTimezoneRoundTrip(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	repo := NewScheduleRepo(db)
+	task := createTestTask(t, NewTaskRepo(db, nil))
+	anchor := time.Now().UTC().Truncate(time.Second)
+	s := &models.Schedule{TaskID: task.ID, Timezone: "America/New_York", RunAt: anchor, RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true}
+	if err := repo.Create(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	due, err := repo.ListDue(ctx, anchor.Add(time.Minute))
+	if err != nil || len(due) != 1 || due[0].Timezone != s.Timezone {
+		t.Fatalf("due: %+v %v", due, err)
+	}
+	s.Timezone = "Asia/Tokyo"
+	if err := repo.UpdateForTask(ctx, s, s.TaskID); err != nil {
+		t.Fatal(err)
+	}
+	got, err := repo.GetByID(ctx, s.ID)
+	if err != nil || got == nil || got.Timezone != s.Timezone || !got.RunAt.Equal(anchor) {
+		t.Fatalf("updated: %+v %v", got, err)
+	}
+}

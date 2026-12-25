@@ -241,7 +241,7 @@ func (h *Handler) ChatSend(c echo.Context) error {
 	if err != nil || projectID == "" {
 		return echo.NewHTTPError(http.StatusInternalServerError, "no project available")
 	}
-	out, err := actChatSend(h, h.actionCtx(c), chatSendArgs{ProjectID: projectID, Message: c.FormValue("message"), AgentID: c.FormValue("agent_id"), ChatMode: c.FormValue("chat_mode"), SessionID: c.FormValue("attachment_session_id"), Effort: parseEffortForm(c)})
+	out, err := actChatSend(h, h.actionCtx(c), chatSendArgs{ScheduleTimezone: c.FormValue("schedule_timezone"), ProjectID: projectID, Message: c.FormValue("message"), AgentID: c.FormValue("agent_id"), ChatMode: c.FormValue("chat_mode"), SessionID: c.FormValue("attachment_session_id"), Effort: parseEffortForm(c)})
 	if err != nil {
 		if ok, response := noModelsResponse(c, err); ok {
 			return response
@@ -259,12 +259,13 @@ func (h *Handler) ChatSend(c echo.Context) error {
 }
 
 type chatSendArgs struct {
-	ProjectID string
-	Message   string `remote:"raw"`
-	AgentID   string
-	ChatMode  string
-	SessionID string
-	Effort    effortForm
+	ScheduleTimezone string
+	ProjectID        string
+	Message          string `remote:"raw"`
+	AgentID          string
+	ChatMode         string
+	SessionID        string
+	Effort           effortForm
 }
 
 var actChatSend = defineAction("chat.send", func(h *Handler, ctx context.Context, a chatSendArgs) (string, authz.Permission, error) {
@@ -319,6 +320,7 @@ var actChatSend = defineAction("chat.send", func(h *Handler, ctx context.Context
 			return threadSendResult{}, echo.NewHTTPError(http.StatusInternalServerError, "chat input queue is unavailable")
 		}
 		queued := &models.ThreadInput{
+			ScheduleTimezone:    a.ScheduleTimezone,
 			BindActiveTurn:      true,
 			Scope:               models.ThreadInputScopeChat,
 			ProjectID:           projectID,
@@ -458,6 +460,7 @@ var actChatSend = defineAction("chat.send", func(h *Handler, ctx context.Context
 	workDir := h.resolveWorkDir(ctx, projectID)
 
 	if err := h.startStreamingResponse(streamingResponseParams{
+		ScheduleTimezone:  a.ScheduleTimezone,
 		ExecID:            exec.ID,
 		TaskID:            task.ID,
 		Message:           message,
