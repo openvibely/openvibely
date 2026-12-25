@@ -1,8 +1,11 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"log"
 	"strings"
 	"testing"
 	"time"
@@ -20,21 +23,27 @@ func TestAutomaticPRGeneration(t *testing.T) {
 	agent := models.LLMConfig{Name: "Writer", Provider: models.ProviderTest, Model: "test-model", IsDefault: true}
 	require.NoError(t, db.LLMConfigs.Create(ctx, &agent))
 	svc := NewLLMService(db.LLMConfigs, nil, nil, nil, nil, nil)
-	task := &models.Task{Title: "Avoid retrying rate limits", Prompt: "Find a bug", WorktreeBranch: "scheduled"}
+	task := &models.Task{ID: "task-123", Title: "Avoid retrying rate limits", Prompt: "Find a bug", WorktreeBranch: "scheduled"}
 	e := &models.Execution{Output: "[Tool shell done]\nprivate tool data\n[/Tool]\n\nRetry tests passed."}
 	const valid = `{"title":"Avoid retrying rate limits","body":"## Summary\n- Stop retries on HTTP 429.\n\n## Testing\n- Test results unavailable."}`
 	for _, tc := range []struct {
 		name, output string
 		err          error
+		reason       string
 	}{
-		{"same title as task", valid, nil},
-		{"timeout", valid, context.DeadlineExceeded},
-		{"invalid JSON", "not JSON", nil},
-		{"missing tests", strings.Replace(valid, "## Testing", "Other", 1), nil},
-		{"untrusted issue", strings.Replace(valid, "Stop retries", "Closes #456", 1), nil},
-		{"multiline title", strings.Replace(valid, "Avoid", `Avoid\n`, 1), nil},
+		{"same title as task", valid, nil, ""},
+		{"timeout", valid, context.DeadlineExceeded, "timeout"},
+		{"provider error", valid, errors.New("private provider error"), "provider_error"},
+		{"invalid JSON", "not JSON", nil, "invalid_json"},
+		{"missing tests", strings.Replace(valid, "## Testing", "Other", 1), nil, "invalid_sections"},
+		{"untrusted issue", strings.Replace(valid, "Stop retries", "Closes #456", 1), nil, "invalid_body"},
+		{"multiline title", strings.Replace(valid, "Avoid", `Avoid\n`, 1), nil, "invalid_title"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			previous := log.Writer()
+			log.SetOutput(&logs)
+			defer log.SetOutput(previous)
 			mock := &testutil.MockLLMCaller{Response: tc.output, Err: tc.err}
 			mock.OnCall = func(ctx context.Context, _ testutil.MockLLMCall) {
 				deadline, ok := ctx.Deadline()
@@ -46,10 +55,17 @@ func TestAutomaticPRGeneration(t *testing.T) {
 			d := automaticPRDraft{prContent: fallback, heading: "Testing", changes: "+return false"}
 			svc.generateAutomaticPR(ctx, task, e, &d)
 			require.Equal(t, 1, mock.CallCount())
-			if tc.name != "same title as task" {
+			const prefix = "PR generation fallback task="
+			require.NotContains(t, logs.String(), tc.output)
+			require.NotContains(t, logs.String(), "+return false")
+			require.NotContains(t, logs.String(), "private provider error")
+			if tc.reason != "" {
+				require.Equal(t, 1, strings.Count(logs.String(), prefix))
+				require.Contains(t, logs.String(), prefix+task.ID+" reason="+tc.reason)
 				require.Equal(t, fallback, d.prContent)
 				return
 			}
+			require.NotContains(t, logs.String(), prefix)
 			require.Equal(t, task.Title, d.Title)
 			require.Contains(t, d.Body, "Test results unavailable.")
 			prompt := mock.LastCall().Prompt
@@ -117,16 +133,16 @@ func TestPRFileListWhenPatchTooLarge(t *testing.T) {
 
 func TestPRTitleAndLocalizedSections(t *testing.T) {
 	const localized = `{"title":"Corriger les tentatives","body":"## Résumé\n- Correction.\n\n## Tests\n- Vérifiés."}`
-	_, ok := parsePRContent(localized, "Testing")
-	require.True(t, ok)
-	_, ok = parsePRContent(localized, "Validation")
-	require.False(t, ok)
+	_, reason := parsePRContent(localized, "Testing")
+	require.Empty(t, reason)
+	_, reason = parsePRContent(localized, "Validation")
+	require.Equal(t, "invalid_sections", reason)
 	for _, tc := range []struct {
 		title string
 		valid bool
 	}{{strings.Repeat("é", 119), true}, {strings.Repeat("é", 120), false}, {"Fix retries.", false}} {
-		_, ok := parsePRContent(strings.Replace(localized, "Corriger les tentatives", tc.title, 1), "Testing")
-		require.Equal(t, tc.valid, ok)
+		_, reason := parsePRContent(strings.Replace(localized, "Corriger les tentatives", tc.title, 1), "Testing")
+		require.Equal(t, tc.valid, reason == "")
 	}
 }
 
@@ -142,7 +158,7 @@ func TestPRBodyCharacterLimit(t *testing.T) {
 	} {
 		output, err := json.Marshal(prContent{Title: "Improve retry handling", Body: tc.body})
 		require.NoError(t, err)
-		_, ok := parsePRContent(string(output), "Testing")
-		require.Equal(t, tc.valid, ok)
+		_, reason := parsePRContent(string(output), "Testing")
+		require.Equal(t, tc.valid, reason == "")
 	}
 }
