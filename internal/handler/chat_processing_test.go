@@ -9222,11 +9222,9 @@ func TestSendToTaskDeliveryModes(t *testing.T) {
 	send := func(mode string) (string, error) {
 		return h.executeSendToTaskTool(ctx, params, []byte(`{"task_id":"`+task.ID+`","message":"correction"`+mode+`}`))
 	}
-	_, err := send(`,"mode":"steer"`)
-	require.ErrorContains(t, err, "no active turn")
 	active := createExec(t, h, task.ID, agent.ID, func(e *models.Execution) { e.Status = models.ExecRunning })
 	for _, invalid := range []string{"auto", "", "STEER"} {
-		_, err = send(`,"mode":"` + invalid + `"`)
+		_, err := send(`,"mode":"` + invalid + `"`)
 		require.ErrorContains(t, err, "queue or steer")
 	}
 	pending, err := h.threadInputRepo.ListPendingForTask(ctx, task.ID)
@@ -9237,7 +9235,7 @@ func TestSendToTaskDeliveryModes(t *testing.T) {
 	steers, err := h.threadInputRepo.PreparePendingSteering(ctx, active.ID, active.ID)
 	require.NoError(t, err)
 	require.Len(t, steers, 1)
-	require.True(t, steers[0].SteeringOnly)
+	require.Contains(t, out, `"status":"steered"`)
 	require.Contains(t, out, `"message_id":"`+steers[0].ID+`"`)
 	require.Contains(t, out, `"mode":"steer"`)
 	require.NotContains(t, out, "queued_message_id")
@@ -9247,13 +9245,41 @@ func TestSendToTaskDeliveryModes(t *testing.T) {
 		require.Contains(t, out, `"mode":"queue"`)
 		require.Contains(t, out, `"queued_message_id"`)
 	}
-	completed := createTask(t, h, project.ID, "Done", func(task *models.Task) {
-		task.Category = models.CategoryCompleted
-		task.Status = models.StatusCompleted
-	})
-	_, err = h.executeSendToTaskTool(ctx, params, []byte(`{"task_id":"`+completed.ID+`","message":"correction","mode":"steer"}`))
-	require.Error(t, err)
-	pending, err = h.threadInputRepo.ListPendingForTask(ctx, completed.ID)
+	h.requeuePendingSteeringForExecution(ctx, active.ID)
+	out, err = send(`,"mode":"steer"`)
 	require.NoError(t, err)
-	require.Empty(t, pending)
+	require.Contains(t, out, `"status":"queued"`)
+	pending, err = h.threadInputRepo.ListPendingForTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, pending, 4)
+	for _, input := range pending {
+		require.Equal(t, models.ThreadInputModeQueued, input.InputMode)
+	}
+	for _, status := range []models.TaskStatus{models.StatusPending, models.StatusCompleted, models.StatusFailed, models.StatusCancelled} {
+		t.Run(string(status), func(t *testing.T) {
+			idle := createTask(t, h, project.ID, "Idle "+string(status), func(task *models.Task) {
+				task.Category = models.CategoryBacklog
+				if status == models.StatusCompleted {
+					task.Category = models.CategoryCompleted
+				}
+				task.Status = status
+				task.AgentID = &agent.ID
+			})
+			var started []string
+			h.startStreamingResponseOverride = func(params streamingResponseParams) error {
+				started = append(started, params.ExecID)
+				require.Equal(t, idle.ID, params.TaskID)
+				require.Equal(t, "correction", params.Message)
+				if params.updateWorkDone != nil {
+					params.updateWorkDone()
+				}
+				return nil
+			}
+			out, err := h.executeSendToTaskTool(ctx, params, []byte(`{"task_id":"`+idle.ID+`","message":"correction","mode":"steer"}`))
+			require.NoError(t, err)
+			require.Len(t, started, 1)
+			require.Contains(t, out, `"status":"started"`)
+			require.Contains(t, out, `"execution_id":"`+started[0]+`"`)
+		})
+	}
 }

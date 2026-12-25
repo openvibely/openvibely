@@ -296,10 +296,14 @@ func TestPeerTaskTools(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, pendingSteer)
 	correction := pendingSteer[len(pendingSteer)-1]
-	require.True(t, correction.SteeringOnly)
 	require.Equal(t, models.ThreadInputModeSteering, correction.InputMode)
 	require.Equal(t, "remote correction", correction.Content)
 	require.Contains(t, steered, correction.ID)
+	_, err = owner.threadInputRepo.CloseWorkerSteering(ctx, correction.RunExecutionID)
+	require.NoError(t, err)
+	late := call("send_to_task", `{"task_id":"`+runningID+`","message":"late correction","mode":"steer"}`)
+	require.Contains(t, late, `"status":"queued"`)
+	require.Contains(t, late, `"queued_message_id"`)
 	target := createTask(t, owner, peer.ID, "Remote prompt", backlog)
 	targetID := remoteid.ID(sid, target.ID)
 	write := func(name, text string) error {

@@ -1562,6 +1562,24 @@ func TestLLMService_ExecuteTaskWithAgent_DoesNotReplayProviderCall(t *testing.T)
 	}
 }
 
+func TestSendToTaskDuringWorkerFailureCleanup(t *testing.T) {
+	env := teststores.New(t)
+	ctx := context.Background()
+	agent := ensureDefaultAgent(t, env.LLMConfigs)
+	task := &models.Task{ProjectID: "default", Title: "Closing turn", Category: models.CategoryActive, Status: models.StatusRunning, Prompt: "test"}
+	require.NoError(t, env.Tasks.Create(ctx, task))
+	exec := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: "test"}
+	require.NoError(t, env.Executions.Create(ctx, exec))
+	svc := NewLLMService(env.LLMConfigs, env.Executions, env.Tasks, env.Projects, env.Schedules, env.Attachments)
+	svc.SetThreadInputRepo(env.ThreadInputs)
+	svc.requeuePendingTaskSteeringForExecution(ctx, exec.ID)
+	// The execution is still running in the database while failure is finalized.
+	late, err := SteerTaskInput(ctx, env.Executions, env.ThreadInputs, task, "correction", models.TaskOriginWeb, nil)
+	require.NoError(t, err)
+	require.NotNil(t, late)
+	require.Equal(t, models.ThreadInputModeQueued, late.InputMode)
+}
+
 func TestLLMService_ExecuteTaskWithAgent_RequeuesToolBoundarySteeringOnFailure(t *testing.T) {
 	env := teststores.New(t)
 	llmConfigRepo := env.LLMConfigs

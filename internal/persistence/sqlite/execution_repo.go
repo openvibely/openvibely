@@ -869,7 +869,7 @@ func (r *ExecutionRepo) RecoverPreRestartRunningTaskExecutions(ctx context.Conte
 		// Preserve undelivered steering before terminalizing these executions;
 		// ordinary steering recovery below only selects running executions.
 		if _, err := exec.ExecContext(ctx, `UPDATE thread_inputs
-            SET `+recoverSteeringFields+`
+            SET input_mode='queued', turn_id=NULL, expected_turn_id=NULL, updated_at=datetime('now')
             WHERE input_status='pending' AND input_mode='steering'
               AND run_execution_id IN (SELECT e.id FROM executions e WHERE `+interruptedInstallation+`)`); err != nil {
 			return fmt.Errorf("requeueing interrupted installation steering inputs: %w", err)
@@ -899,7 +899,7 @@ func (r *ExecutionRepo) RecoverPreRestartRunningTaskExecutions(ctx context.Conte
 		// are deliberately left to Automation reconciliation.
 		if _, err := exec.ExecContext(ctx, `
 			UPDATE thread_inputs
-			SET `+recoverSteeringFields+`
+			SET input_mode = 'queued', turn_id = NULL, expected_turn_id = NULL, updated_at = datetime('now')
 			WHERE input_status = 'pending'
 			  AND input_mode = 'steering'
 			  AND run_execution_id IN (
@@ -977,7 +977,7 @@ func (r *ExecutionRepo) RecoverStaleRunningTaskExecutions(ctx context.Context) (
 			     OR t.category NOT IN ('active', 'scheduled', 'page_chat'))`
 	if _, err := execBoundSQLite(ctx, r.db, `
 		UPDATE thread_inputs
-		SET `+recoverSteeringFields+`
+		SET input_mode = 'queued', turn_id = NULL, expected_turn_id = NULL, updated_at = datetime('now')
 		WHERE input_status = 'pending'
 		  AND input_mode = 'steering'
 		  AND run_execution_id IN (
