@@ -167,3 +167,52 @@ func TestXRotateSharedApp(t *testing.T) {
 	require.NoError(t, e)
 	require.Equal(t, other, untouched)
 }
+
+func TestXMentionInboxTransaction(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID, Role: "owner", OrgID: models.DefaultOrgID})
+	project := createThreadInputProject(t, ctx, db).ID
+	s := NewChannelStore(db)
+	c := channel.Connection{ID: "11", Provider: "x", Scope: "app", Account: "11", OwnerID: models.DefaultOrgID, Config: `{}`}
+	require.NoError(t, s.XCommit(ctx, project, persistence.XGrant{C: c, App: []byte("app"), Token: []byte("token"), AppCap: 5, Cap: 3, Estimate: 1}, false, false))
+	g, err := s.XLoad(ctx, c.ID)
+	require.NoError(t, err)
+	require.NoError(t, s.Acquire(ctx, g.C, "live"))
+	m := persistence.XMention{ID: "101", Sealed: []byte("sealed"), Expires: 2000000000000}
+	stage := func(lease string, want bool) {
+		t.Helper()
+		added, err := s.XStageMention(ctx, g.C, lease, m)
+		require.NoError(t, err)
+		require.Equal(t, want, added)
+	}
+	stage("obsolete", false)
+	stage("live", true)
+	stage("live", false)
+	next := func() persistence.XMention {
+		t.Helper()
+		v, err := s.XNextMention(ctx, c.ID, "live")
+		require.NoError(t, err)
+		return v
+	}
+	row := next()
+	require.Equal(t, m.ID, row.ID)
+	o, err := s.Inbound(ctx, c.ID, "99", c.Account)
+	require.NoError(t, err)
+	o.Sender = "77"
+	o.Principal = models.BootstrapUserID
+	event := channel.Event{Origin: o, Lease: "live", Kind: "mention", ID: m.ID, Checkpoint: m.ID, Route: c.Account, WorkKind: "task"}
+	_, err = s.Accept(ctx, event, func(persistence.Tx) (string, error) { return "", channel.ErrUnavailable })
+	require.ErrorIs(t, err, channel.ErrUnavailable)
+	require.Equal(t, row, next())
+	accepted, err := s.Accept(ctx, event, func(persistence.Tx) (string, error) { return "work", nil })
+	require.NoError(t, err)
+	require.True(t, accepted)
+	require.Zero(t, next())
+	stage("live", false)
+	m.ID = "102"
+	stage("live", true)
+	require.NoError(t, s.XSwitch(ctx, project, c.ID, g.C.Revision, "disconnect"))
+	var count int
+	require.NoError(t, db.QueryRow(`SELECT count(*) FROM x_mention_inbox`).Scan(&count))
+	require.Zero(t, count)
+}

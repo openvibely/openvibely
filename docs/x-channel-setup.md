@@ -68,7 +68,11 @@ If `AppBearer` is omitted or streaming fails, OpenVibely uses the account's OAut
 
 If X denies stream or subscription access (HTTP 401 or 403), a warning toast opens the project’s Alerts page when clicked. Each affected account gets one warning until streaming recovers. Omitting the app bearer intentionally uses polling without this warning.
 
-Both paths check the author, Run as binding and current permissions. Self-posts, reposts, deliveries over five minutes old and duplicate posts on that connection do not run commands. Each accepted post has a durable receipt and checkpoint alongside its work. Polling reads up to eight pages per pass, oldest posts processed first. High volume, outages, protected posts and implicit replies can leave gaps. No personal session is used.
+Both paths check the author, Run as binding and current permissions. Self-posts, reposts, deliveries over five minutes old and duplicate posts on that connection do not run commands.
+
+OpenVibely saves streamed mentions in an encrypted SQLite inbox for each receiving account before processing them. On restart it resumes pending mentions in arrival order and rechecks sender access, project permissions and the five-minute age limit. The receipt, checkpoint, chat work and inbox removal commit together. Disconnecting the account or revoking its project assignment discards pending mentions. Events lost before SQLite commits can still leave gaps.
+
+Polling reads up to eight pages per pass, oldest posts processed first. High volume, outages, protected posts and implicit replies can leave gaps. No personal session is used.
 
 Inspect `Streaming`, `Polling`, `Problem`, `StreamRetryAt`, `Paused` and `LastGap` in `GET /channels/x/accounts?project_id=PROJECT`. `Polling` indicates fallback mode. Check `Problem` for failed reads and `Paused` for spending or rate limits. `StreamRetryAt` and `LastGap` are Unix timestamps for the next stream attempt and the last possible interruption. A missing app bearer leaves the account in polling mode with no stream retry scheduled.
 

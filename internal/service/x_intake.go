@@ -17,7 +17,8 @@ type xRuntime struct {
 	*XAccounts
 	c            channel.Connection
 	opts         XOptions
-	incoming     chan XTweet
+	inboxReady   chan struct{}
+	lease        string
 	ended        chan error
 	connected    chan struct{}
 	subscription string
@@ -25,7 +26,7 @@ type xRuntime struct {
 }
 
 func (x *XAccounts) open(ctx context.Context, c channel.Connection) (channel.Runtime, error) {
-	r := &xRuntime{XAccounts: x, c: c, incoming: make(chan XTweet, 64), ended: make(chan error, 1), connected: make(chan struct{}, 1)}
+	r := &xRuntime{XAccounts: x, c: c, inboxReady: make(chan struct{}, 1), ended: make(chan error, 1), connected: make(chan struct{}, 1)}
 	if json.Unmarshal([]byte(c.Config), &r.opts) != nil || !xNumeric.MatchString(c.Account) {
 		return nil, channel.ErrTerminal
 	}
@@ -43,6 +44,7 @@ func (r *xRuntime) Close()                     { r.leaveStream() }
 
 // Intake can degrade independently of the account's outbound runtime.
 func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
+	r.lease = gen.Lease
 	if r.opts.Intake {
 		defer func() { _ = r.db.XGap(context.WithoutCancel(ctx), r.c) }()
 	}
@@ -106,6 +108,10 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 			if g, t, e := r.token(ctx, r.c); e == nil {
 				r.unsubscribe(ctx, g, t, r.c.Revision)
 			}
+		}
+		if enabled && !listening {
+			// Recover committed mentions even if no more frames arrive.
+			r.wakeInbox()
 		}
 		if enabled && !joined && (!listening || (retry != nil && !time.Now().Before(retryAt))) {
 			retry = nil
@@ -179,11 +185,11 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 			if !gen.Pulse() {
 				return channel.ErrConflict
 			}
-		case tweet := <-r.incoming:
+		case <-r.inboxReady:
 			if !listening {
 				continue
 			}
-			if err := r.acceptStream(ctx, gen.Lease, tweet); err != nil {
+			if err := r.processNextMention(ctx); err != nil {
 				return err
 			}
 			if !gen.Pulse() {
@@ -193,7 +199,51 @@ func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
 	}
 }
 
+// Only a wakeup can be coalesced. The payload is already committed to SQLite.
+func (r *xRuntime) wakeInbox() {
+	select {
+	case r.inboxReady <- struct{}{}:
+	default:
+	}
+}
+
+func (r *xRuntime) stageMention(ctx context.Context, a xActivity) error {
+	m := persistence.XMention{ID: a.Payload.ID, Expires: a.Created.Add(5 * time.Minute).UnixMilli()}
+	m.Sealed = r.seal(grantLabel(r.c)+"/mention/"+m.ID, a.Payload)
+	staged, err := r.db.XStageMention(ctx, r.c, r.lease, m)
+	if staged {
+		r.wakeInbox()
+	}
+	return err
+}
+
+// Process a single row per turn so stream state and heartbeats stay responsive.
+func (r *xRuntime) processNextMention(ctx context.Context) error {
+	m, err := r.db.XNextMention(ctx, r.c.ID, r.lease)
+	if err != nil || m.Seq == 0 {
+		return err
+	}
+	if time.Now().UnixMilli() <= m.Expires {
+		var t XTweet
+		if r.unseal(grantLabel(r.c)+"/mention/"+m.ID, m.Sealed, &t) != nil || t.ID != m.ID {
+			return channel.ErrTerminal
+		}
+		if err := r.acceptMention(ctx, r.lease, t, m); err != nil {
+			return err
+		}
+	}
+	if err := r.db.XDiscardMention(ctx, r.c.ID, r.lease, m.Seq); err != nil {
+		return err
+	}
+	r.wakeInbox()
+	return nil
+}
+
 func (r *xRuntime) acceptStream(ctx context.Context, lease string, t XTweet) error {
+	return r.acceptMention(ctx, lease, t, persistence.XMention{})
+}
+
+func (r *xRuntime) acceptMention(ctx context.Context, lease string, t XTweet, pending persistence.XMention) error {
 	g, _, err := r.token(ctx, r.c)
 	if err != nil {
 		return err
@@ -222,6 +272,9 @@ func (r *xRuntime) acceptStream(ctx context.Context, lease string, t XTweet) err
 	o, err := r.db.Inbound(ctx, r.c.ID, t.ConversationID, r.c.Account)
 	if err != nil || o.Revision != r.c.Revision {
 		return channel.ErrUnavailable
+	}
+	if pending.Seq != 0 && (o.Project != pending.Project || o.Assignment != pending.Assignment) {
+		return nil
 	}
 	user, err := r.base.authRepo.ResolveApplicationUser(ctx, o.Project, t.AuthorID)
 	if errors.Is(err, persistence.ErrProjectDenied) {

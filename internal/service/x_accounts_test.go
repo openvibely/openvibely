@@ -396,3 +396,100 @@ func TestXStreamHundredReceivers(t *testing.T) {
 	}, 3*time.Second, 10*time.Millisecond)
 	require.Len(t, api.Streams, 1)
 }
+
+func TestXStreamInboxBurstRestart(t *testing.T) {
+	env := teststores.New(t)
+	ctx, base, _, auth, _, project, _ := setupXServiceTestWithStores(t, env)
+	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
+	db := env.ChannelConnections.(persistence.XStore)
+	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: project.ID, XUserID: "77", Username: "jimbob", ApplicationUserID: models.BootstrapUserID}))
+	require.NoError(t, env.LLMConfigs.Create(ctx, &models.LLMConfig{Name: "X", Provider: models.ProviderTest, Model: "test", IsDefault: true}))
+	api := &xfixture.API{Streams: make(chan *io.PipeWriter, 2)}
+	start := func() (*XAccounts, *channel.Manager) {
+		manager := channel.NewManager(2, db)
+		router := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+		router.ConfigureConnections(db, manager, db.Authorize)
+		router.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
+		base.SetRuntime(nil, nil, nil, func(context.Context, ChannelChatRunRequest) {}, nil, nil, nil, router)
+		return NewXAccounts(db, base, xfixture.Key, xfixture.Redirect, api), manager
+	}
+	x, manager := start()
+	c := channel.Connection{ID: "receiver", Provider: "x", Scope: "app", OwnerID: models.DefaultOrgID, Account: "11", DisplayName: "user11", Config: `{"Intake":true,"AutomationConsent":true,"Scopes":["tweet.read"]}`}
+	token := xToken{Access: "access-11", Refresh: "refresh-11", Scope: "tweet.read", Until: time.Now().Unix() + 3600}
+	require.NoError(t, db.XCommit(ctx, project.ID, persistence.XGrant{C: c, App: x.seal(appLabel(c), xApp{Bearer: "app-bearer"}), Token: x.seal(grantLabel(c), token), AppCap: 500, Cap: 300, Estimate: 1}, false, false))
+	g, err := db.XLoad(ctx, c.ID)
+	require.NoError(t, err)
+	change := channel.Changes{Provider: "x"}
+	snap, err := db.Permissions(ctx, project.ID, []channel.Changes{change}, false)
+	require.NoError(t, err)
+	change.Version = snap[0].Version
+	for _, field := range []string{"inbound.account", "inbound.sender"} {
+		change.Edits = append(change.Edits, channel.Edit{IDs: []string{""}, Field: field, Op: "mode", Mode: "all"})
+	}
+	_, err = db.Permissions(ctx, project.ID, []channel.Changes{change}, true)
+	require.NoError(t, err)
+	_, err = x.Manage(ctx, project.ID, XManage{Connection: c.ID, Revision: g.C.Revision, Operation: "verify", Handle: "@jimbob", Field: "inbound.sender"})
+	require.NoError(t, err)
+	// Start only the HTTP reader. No consumer can free a buffer slot.
+	require.NoError(t, db.Acquire(ctx, g.C, "first"))
+	rt, err := x.open(ctx, g.C)
+	require.NoError(t, err)
+	r := rt.(*xRuntime)
+	r.lease = "first"
+	defer r.Close()
+	require.NoError(t, r.joinStream(ctx, g, token))
+	var w *io.PipeWriter
+	select {
+	case w = <-api.Streams:
+	case <-time.After(3 * time.Second):
+		t.Fatal("stream did not open")
+	}
+	write := func(id, author int) {
+		_, err := fmt.Fprintf(w, `{"data":{"created_at":%q,"event_type":"post.mention.create","filter":{"user_id":"11"},"tag":"ov-receiver","payload":{"id":"%d","author_id":"%d","conversation_id":"99","text":"private mention %d"}}}`+"\n", time.Now().UTC().Format(time.RFC3339), id, author, id)
+		require.NoError(t, err)
+	}
+	write(99, 88) // no Run as binding
+	for id := 100; id < 180; id++ {
+		write(id, 77)
+	}
+	write(100, 77)
+	require.NoError(t, w.Close())
+	select {
+	case <-r.ended:
+	case <-time.After(3 * time.Second):
+		t.Fatal("stream reader did not finish")
+	}
+	require.Len(t, r.inboxReady, 1)
+	first, err := db.XNextMention(ctx, c.ID, "first")
+	require.NoError(t, err)
+	require.Equal(t, "99", first.ID)
+	require.NotContains(t, string(first.Sealed), "private mention")
+	// Simulate a previously valid command that aged out during downtime.
+	require.NoError(t, r.stageMention(ctx, xActivity{Created: time.Now().Add(-6 * time.Minute), Payload: XTweet{ID: "180", AuthorID: "77", ConversationID: "99", Text: "expired command"}}))
+	cursor, _, err := db.Checkpoint(ctx, c.ID)
+	require.NoError(t, err)
+	require.Empty(t, cursor)
+	require.NoError(t, db.Release(ctx, c.ID, "first"))
+	require.NoError(t, manager.Shutdown(ctx))
+	// A fresh runtime has no wakeups or frames from the first stream.
+	restarted, next := start()
+	defer next.Shutdown(ctx)
+	require.NoError(t, restarted.router.ReloadConnections(ctx))
+	require.Eventually(t, func() bool { cursor, _, err := db.Checkpoint(ctx, c.ID); return err == nil && cursor == "179" }, 30*time.Second, 20*time.Millisecond)
+	restarted.mu.Lock()
+	current := restarted.streams[c.Scope].members[c.Account]
+	restarted.mu.Unlock()
+	require.Eventually(t, func() bool { v, e := db.XNextMention(ctx, c.ID, current.lease); return e == nil && v.Seq == 0 }, 3*time.Second, 10*time.Millisecond)
+	cursor, _, err = db.Checkpoint(ctx, c.ID)
+	require.NoError(t, err)
+	require.Equal(t, "179", cursor)
+	tasks, err := env.Tasks.ListByProject(ctx, project.ID, string(models.CategoryChat))
+	require.NoError(t, err)
+	require.Len(t, tasks, 1)
+	queued, err := env.ThreadInputs.ListPendingForChat(ctx, project.ID)
+	require.NoError(t, err)
+	require.Len(t, queued, 79)
+	for i, input := range queued {
+		require.Equal(t, fmt.Sprint(101+i), input.XReplyToTweetID)
+	}
+}
