@@ -9,6 +9,12 @@ import (
 var ErrSwarmMergerRunning = errors.New("swarm merger is running")
 var ErrSwarmNotReady = errors.New("swarm has outstanding work")
 
+// SwarmRoleNeedsFreshRun keeps messages from replacing a review or merge
+// after workers revise the assignment. Same-generation failures remain repairable.
+func SwarmRoleNeedsFreshRun(status models.TaskStatus, assigned, generation int) bool {
+	return (status == models.StatusCompleted || status == models.StatusFailed) && assigned < generation
+}
+
 // SwarmWorkersReady compares each required worker with its own assignment.
 // At least one assignment must cover the parent generation. Otherwise a parent
 // follow-up could dispatch review before the planner assigns its new work.
