@@ -1058,8 +1058,8 @@ func (r *TaskRepo) createWithID(ctx context.Context, exec sqlExecutor, t *models
 		}
 		return fmt.Errorf("creating task: %w", err)
 	}
-	// Inherit at creation, even if the task is not opened until much later.
-	if _, err := exec.ExecContext(ctx, `INSERT INTO app_settings(key,value) SELECT ?,value FROM app_settings WHERE key=?`, persistence.TaskGitActionKey(t.ID), persistence.RememberedGitActionKey(ctx, t.ProjectID)); err != nil {
+	// Snapshot the creator's choice in the same transaction as the task.
+	if err := inheritGitAction(ctx, exec, t); err != nil {
 		return fmt.Errorf("inheriting Git action: %w", err)
 	}
 	t.DisplayOrder = displayOrder
@@ -1098,6 +1098,27 @@ func (r *TaskRepo) createWithID(ctx context.Context, exec sqlExecutor, t *models
 		return nil
 	}
 	return nil
+}
+
+func inheritGitAction(ctx context.Context, exec sqlExecutor, t *models.Task) error {
+	if t.ProjectID == models.AllProjectsID {
+		return nil
+	}
+	// authorizeTaskWrite already checked the project for scoped callers.
+	org := activeOrg(ctx)
+	if persistence.ServerMaintenance(ctx) {
+		if err := exec.QueryRowContext(ctx, `SELECT org_id FROM project_organizations WHERE project_id=?`, t.ProjectID).Scan(&org); err != nil {
+			return err
+		}
+	}
+	taskKey, key := persistence.TaskGitActionKey(t.ID), persistence.RememberedGitActionKey(ctx, t.ProjectID)
+	if org == models.DefaultOrgID {
+		_, err := exec.ExecContext(ctx, `INSERT INTO app_settings(key,value) SELECT ?,value FROM app_settings WHERE key=?`, taskKey, key)
+		return err
+	}
+	_, err := exec.ExecContext(ctx, `INSERT INTO organization_settings(org_id,key,value)
+		SELECT org_id,?,value FROM organization_settings WHERE org_id=? AND key=?`, taskKey, org, key)
+	return err
 }
 
 // Resolve the project after commit rather than trusting caller-supplied project IDs.

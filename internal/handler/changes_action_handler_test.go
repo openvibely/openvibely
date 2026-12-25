@@ -47,7 +47,7 @@ func (p *changesGitHubProvider) RepositoryBranches(_ context.Context, repo *serv
 }
 
 func TestChangesActionSettingsDefaultPersistAndScope(t *testing.T) {
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
 	h, e, _, _ := setupTestHandlerWithStores(t)
 	project := &models.Project{Name: "Contribution", RepoPath: createHandlerTestGitRepo(t), RepoURL: "https://github.com/contributor/fork"}
 	if err := h.projectSvc.Create(ctx, project); err != nil {
@@ -324,7 +324,7 @@ func TestChangesActionLocalRebaseEligibilityUsesSelectedTarget(t *testing.T) {
 
 func TestGitActionInheritancePerUser(t *testing.T) {
 	h, _, _, stores := setupTestHandlerWithStores(t)
-	ctx := t.Context()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
 	project := &models.Project{Name: "Local", RepoPath: createHandlerTestGitRepo(t)}
 	require.NoError(t, h.projectSvc.Create(ctx, project))
 	task := createTask(t, h, project.ID, "First")

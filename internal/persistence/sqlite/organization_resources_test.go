@@ -585,3 +585,39 @@ func TestCatalogWriteScope(t *testing.T) {
 	require.NoError(t, agents.Update(owner, agent))
 	require.NoError(t, configs.Update(owner, model))
 }
+
+func TestTaskGitActionInheritanceByOrganization(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	_, err := db.Exec(`INSERT INTO organizations VALUES('second','Second');
+ INSERT INTO org_memberships VALUES('second','local-owner','owner');
+ INSERT INTO projects(id,name) VALUES('p2','Second');
+ UPDATE project_organizations SET org_id='second' WHERE project_id='p2'`)
+	require.NoError(t, err)
+	owner := func(org string) context.Context {
+		return models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: org, Role: "owner"})
+	}
+	a, b := owner(models.DefaultOrgID), owner("second")
+	tasks, settings := NewTaskRepo(db, nil), NewSettingsRepo(db)
+	check := func(creator, ctx, other context.Context, project, want string) {
+		t.Helper()
+		key := persistence.RememberedGitActionKey(ctx, project)
+		require.NoError(t, settings.Set(other, key, `{"method":"merge"}`))
+		if want != "" {
+			require.NoError(t, settings.Set(ctx, key, want))
+		}
+		task := &models.Task{ProjectID: project, Title: "Task " + want, Category: models.CategoryActive, Status: models.StatusPending, Priority: 2}
+		require.NoError(t, tasks.Create(creator, task))
+		require.NoError(t, settings.Set(ctx, key, `{"method":"rebase"}`))
+		saved := persistence.TaskGitActionKey(task.ID)
+		got, err := settings.Get(ctx, saved)
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+		foreign, err := settings.Get(other, saved)
+		require.NoError(t, err)
+		require.Empty(t, foreign)
+	}
+	check(a, a, b, "default", `{"method":"ff"}`)
+	check(b, b, a, "p2", "")
+	check(b, b, a, "p2", `{"method":"squash"}`)
+	check(persistence.WithServerMaintenance(t.Context()), b, a, "p2", `{"method":"ff"}`)
+}
