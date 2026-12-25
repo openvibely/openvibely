@@ -70,7 +70,7 @@ type WorkerService struct {
 	// (success or failure) for low-level post-completion side effects.
 	// Agent/model-driven behavior should prefer lifecycle hooks. Errors thrown
 	// by the callback are logged but never affect task status.
-	onTaskComplete func(task models.Task, executionErr error)
+	onTaskComplete func(ctx context.Context, task models.Task, executionErr error)
 
 	// lifecycleRunner, when set, runs route_task/before_run/after_complete hook
 	// slots around task execution per runbook §Runner Changes.
@@ -159,7 +159,7 @@ func (w *WorkerService) CurrentLifecycleCatalog() *agentskills.Catalog {
 // SetOnTaskComplete registers a callback invoked after every task completion.
 // Prefer lifecycle hooks for agent/model-driven post-completion behavior; use
 // this only for low-level side effects that should not block the worker pool.
-func (w *WorkerService) SetOnTaskComplete(fn func(task models.Task, executionErr error)) {
+func (w *WorkerService) SetOnTaskComplete(fn func(ctx context.Context, task models.Task, executionErr error)) {
 	w.onTaskComplete = fn
 }
 
@@ -645,7 +645,15 @@ func (w *WorkerService) executeTask(task models.Task, agentConfigID string, prep
 						applog.Infof("[worker] onTaskComplete panic for task=%s: %v", t.ID, r)
 					}
 				}()
-				w.onTaskComplete(t, runErr)
+				// The run has ended, but the callback still acts as its initiator.
+				ctx := context.WithoutCancel(taskCtx)
+				if w.runIdentities != nil && models.IsSwarmChildRole(t.SwarmRole) {
+					if err := w.checkRunPermission(ctx, t); err != nil {
+						applog.Infof("[worker] skipping swarm completion task=%s: %v", t.ID, err)
+						return
+					}
+				}
+				w.onTaskComplete(ctx, t, runErr)
 			}(task, executionErr)
 		}
 

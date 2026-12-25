@@ -9607,3 +9607,63 @@ func TestSwarmFollowupRechecksAfterCapacityWait(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkerCompletionAdvancesSwarmAsSubmittingUser(t *testing.T) {
+	t.Run("editor", func(t *testing.T) { testSwarmWorkerCompletion(t, false) })
+	t.Run("downgraded during planning", func(t *testing.T) { testSwarmWorkerCompletion(t, true) })
+}
+
+func testSwarmWorkerCompletion(t *testing.T, revoke bool) {
+	stores := teststores.New(t).Stores
+	env := wireTestHandler(t, stores, testHandlerOptions{})
+	org := service.NewOrganizationService(stores.Organizations, "test")
+	invite, err := org.Invite(t.Context(), models.BootstrapUserID, "member")
+	require.NoError(t, err)
+	user, err := org.Accept(t.Context(), invite, "planner-editor", "long-test-password", "")
+	require.NoError(t, err)
+	require.NoError(t, stores.ProjectAccess.SetMember(t.Context(), models.BootstrapUserID, "default", user.UserID, "editor"))
+	actor := models.WithPrincipal(t.Context(), user.Principal)
+	agent := createAgent(t, env.LLMConfigRepo)
+	env.LLM.Response = `{"workers":[{"title":"Backend worker","prompt":"Do backend","worker_kind":"backend","ownership":["internal/service"],"isolation":"worktree","write_scope":["internal/service"],"required":true}]}`
+	downgraded := make(chan error, 1)
+	if revoke {
+		env.LLM.OnCall = func(_ context.Context, _ testutil.MockLLMCall) {
+			downgraded <- stores.ProjectAccess.SetMember(t.Context(), models.BootstrapUserID, "default", user.UserID, "viewer")
+		}
+	}
+	w := env.WorkerSvc
+	w.SetTaskRepo(stores.Tasks)
+	w.SetExecutionRepo(stores.Executions)
+	w.SetLLMConfigRepo(stores.LLMConfigs)
+	w.SetRunAuthorization(stores.RunIdentities, stores.Organizations, stores.ProjectAccess, false)
+	w.Start(t.Context())
+	defer w.Stop()
+	parent, err := env.Handler.swarmSvc.CreateSwarmTask(actor, service.CreateSwarmTaskRequest{ProjectID: "default", Title: "Build", Prompt: "Build backend", MaxWorkers: 1, AgentID: &agent.ID})
+	require.NoError(t, err)
+	if revoke {
+		select {
+		case err := <-downgraded:
+			require.NoError(t, err)
+		case <-time.After(5 * time.Second):
+			t.Fatal("planner did not start")
+		}
+		require.Eventually(t, func() bool { return w.TotalRunning() == 0 }, 5*time.Second, 10*time.Millisecond)
+		current, err := stores.Tasks.GetByID(actor, parent.ID)
+		require.NoError(t, err)
+		require.Equal(t, "planning", current.SwarmStatus)
+		children, err := stores.Tasks.ListSwarmChildren(actor, parent.ID)
+		require.NoError(t, err)
+		require.Len(t, children, 1)
+		require.Equal(t, models.SwarmRolePlanner, children[0].SwarmRole)
+		return
+	}
+	require.Eventually(t, func() bool {
+		current, err := stores.Tasks.GetByID(actor, parent.ID)
+		return err == nil && current != nil && current.Category == models.CategoryCompleted
+	}, 5*time.Second, 10*time.Millisecond)
+	child, err := stores.Tasks.FindSwarmChildByRole(actor, parent.ID, models.SwarmRoleWorker)
+	require.NoError(t, err)
+	saved, err := stores.RunIdentities.TaskUser(actor, child.ID)
+	require.NoError(t, err)
+	require.Equal(t, user.UserID, saved)
+}
