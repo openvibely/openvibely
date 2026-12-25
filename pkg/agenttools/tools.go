@@ -30,7 +30,7 @@ func WithFileReadAuthorization(ctx context.Context, allow func(context.Context, 
 func Execute(ctx context.Context, workDir, name string, input json.RawMessage) (string, error) {
 	switch name {
 	case "read_file":
-		return execReadFile(workDir, input)
+		return ExecuteFiles(ctx, workDir, name, input, localFileSystem{})
 	case "write_file":
 		return execWriteFile(workDir, input)
 	case "edit_file":
@@ -64,10 +64,6 @@ func resolvePath(workDir, filePath string) string {
 		return filePath
 	}
 	return filepath.Join(workDir, filePath)
-}
-
-func execReadFile(workDir string, input json.RawMessage) (string, error) {
-	return readFile(ReadRegularFile, workDir, input)
 }
 
 func readFile(read func(string) ([]byte, error), workDir string, input json.RawMessage) (string, error) {
