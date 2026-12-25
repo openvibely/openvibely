@@ -548,8 +548,10 @@ func updateScheduleSkips(ctx context.Context, exec sqlExecutor, id, zone string,
 	}
 	if cadenceChanged {
 		skips = originalSkippedRuns(old, skips)
-		// Only previously restored runs may bypass the project blackout.
-		// Keep them at absolute times before applying any timezone shift to skips.
+	}
+	if old.RepeatType.IsSubDaily() {
+		// A timezone change alone can put different runs in a restored hour.
+		// Keep blackout exceptions at the original runs' absolute times.
 		restores, err := takeWindows(true)
 		if err != nil {
 			return err

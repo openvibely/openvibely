@@ -1142,3 +1142,38 @@ func TestScheduleCadenceRestoresOnlyOriginalRuns(t *testing.T) {
 		}
 	}
 }
+
+func TestScheduleTimezoneRestoresOnlyOriginalRuns(t *testing.T) {
+	ctx := t.Context()
+	db := testutil.NewTestDB(t)
+	repo := NewScheduleRepo(db)
+	task := createTestTask(t, NewTaskRepo(db, nil))
+	nine := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)
+	now := nine.Add(-10 * time.Hour)
+	s := models.Schedule{TaskID: task.ID, Timezone: "UTC", RunAt: nine, NextRun: &nine, RepeatType: models.RepeatMinutes, RepeatInterval: 40, Enabled: true}
+	require.NoError(t, repo.Create(ctx, &s))
+	blackout := models.ScheduleSkip{StartAt: nine.Unix(), EndAt: nine.Add(time.Hour).Unix()}
+	_, err := repo.ApplyCalendarAction(ctx, task.ProjectID, models.ScheduleCalendarAction{Action: "skip", Skips: []models.ScheduleSkip{blackout}}, now)
+	require.NoError(t, err)
+	card := blackout
+	card.ScheduleID = s.ID
+	_, err = repo.ApplyCalendarAction(ctx, task.ProjectID, models.ScheduleCalendarAction{Action: "restore", Skips: []models.ScheduleSkip{card}}, now)
+	require.NoError(t, err)
+	// The restored card contained 09:00 and 09:40 UTC. The new grid hits 09:30 UTC instead.
+	updated := s.WithRecurringTimezone("Asia/Kolkata", now)
+	require.NoError(t, repo.UpdateForTask(ctx, &updated, task.ID))
+	saved, err := repo.GetByID(ctx, s.ID)
+	require.NoError(t, err)
+	next := saved.ComputeNextRun(nine)
+	require.NotNil(t, next)
+	require.Equal(t, nine.Add(30*time.Minute), *next)
+	blocked, _, err := repo.SuppressedOccurrence(ctx, s.ID, *next)
+	require.NoError(t, err)
+	require.True(t, blocked)
+	state, err := repo.CalendarState(ctx, task.ProjectID)
+	require.NoError(t, err)
+	require.Contains(t, state.Skips, blackout)
+	for _, at := range []time.Time{nine, nine.Add(40 * time.Minute)} {
+		require.Contains(t, state.Skips, models.ScheduleSkip{ScheduleID: s.ID, StartAt: at.Unix(), EndAt: at.Unix() + 1, Restored: true})
+	}
+}
