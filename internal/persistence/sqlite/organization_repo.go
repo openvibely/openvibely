@@ -536,10 +536,31 @@ func checkPreferenceUser(ctx context.Context, tx sqlExecutor, id string) error {
 }
 func preferenceKey(ctx context.Context, key string) string {
 	switch key {
-	case "ui.workspace_tabs", "ui.pinned_project_ids", "ui.selected_project_id", "ui.project_locations":
+	case "ui.saved_servers", "ui.workspace_tabs", "ui.pinned_project_ids", "ui.selected_project_id", "ui.project_locations":
 		if org := activeOrg(ctx); org != models.DefaultOrgID {
 			return "workspace:" + org + ":" + key
 		}
 	}
 	return key
+}
+
+// Include organizations whose last provider was removed while the desktop was offline.
+func (r *OrganizationRepo) ManagedRemoteOrganizations(ctx context.Context) ([]string, error) {
+	if !persistence.ServerMaintenance(ctx) {
+		return nil, persistence.ErrOrgDenied
+	}
+	rows, err := r.db.QueryContext(ctx, `SELECT id FROM organizations ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }

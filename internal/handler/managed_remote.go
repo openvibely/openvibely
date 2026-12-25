@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,6 +15,8 @@ import (
 	"github.com/openvibely/openvibely/internal/applog"
 	customauth "github.com/openvibely/openvibely/internal/llm/customauth"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/web/templates/pages"
 )
 
@@ -45,28 +48,72 @@ func managedAccountConfig(c *models.LLMConfig) bool {
 	return c != nil && c.PresetSlug == "openvibely" && c.Provider == models.ProviderOpenAICompatible && c.AuthMethod == models.AuthMethodOAuth && c.OAuthTokenURL == "https://openvibely.ai/oauth/token" && !c.IsManagedGuest()
 }
 
-func (h *Handler) syncManagedRemotes(ctx context.Context) error {
-	providers, err := h.llmConfigRepo.ListProviderConnections(ctx)
-	if err != nil {
-		return err
+func workspaceActor(state customauth.State) string {
+	if state.WorkspaceActor == "" {
+		return models.BootstrapUserID
 	}
-	// Preferences are personal. Reconcile each local user's list separately,
-	// including users whose provider was removed since the previous pass.
+	return state.WorkspaceActor
+}
+
+func (h *Handler) syncManagedRemotes(ctx context.Context) error {
+	if _, identified := models.PrincipalFromContext(ctx); identified {
+		return authz.ErrDenied
+	}
+	orgs := []string{models.DefaultOrgID}
+	if org, scoped := persistence.MaintenanceOrg(ctx); scoped {
+		orgs = []string{org}
+	} else if h.organizationSvc != nil {
+		if inventory, ok := h.organizationSvc.Store.(interface {
+			ManagedRemoteOrganizations(context.Context) ([]string, error)
+		}); ok {
+			var err error
+			orgs, err = inventory.ManagedRemoteOrganizations(persistence.WithServerMaintenance(ctx))
+			if err != nil {
+				return err
+			}
+		}
+	}
+	var result error
+	for _, org := range orgs {
+		result = errors.Join(result, h.syncManagedRemoteOrg(persistence.WithMaintenanceOrg(ctx, org), org))
+	}
+	return result
+}
+
+func (h *Handler) syncManagedRemoteOrg(ctx context.Context, org string) error {
+	actorContext := func(actor string) context.Context {
+		return models.WithPrincipal(ctx, models.Principal{UserID: actor, OrgID: org})
+	}
+	// Membership removal also removes access to preferences. Close those sessions
+	// directly, without relying on being able to read the former member's list.
 	actors := map[string]bool{models.BootstrapUserID: true}
 	if h.organizationSvc != nil {
 		members, err := h.organizationSvc.Store.Members(ctx)
 		if err != nil {
 			return err
 		}
+		actors = map[string]bool{}
 		for _, member := range members {
-			actors[member.UserID] = true
+			if !member.Disabled && member.IsOrgAdmin() {
+				actors[member.UserID] = true
+			}
+		}
+		var revoked []remoteSessionKey
+		h.remoteSessions.Lock()
+		for key, session := range h.remoteSessions.entries {
+			if session.managedOrg == org && !actors[key.userID] {
+				revoked = append(revoked, key)
+			}
+		}
+		h.remoteSessions.Unlock()
+		for _, key := range revoked {
+			h.remoteSessions.put(key.userID, key.serverID, nil)
 		}
 	}
-	h.remoteSessions.Lock()
-	for key := range h.remoteSessions.entries {
-		actors[key.userID] = true
+	providers, err := h.llmConfigRepo.ListProviderConnections(ctx)
+	if err != nil {
+		return err
 	}
-	h.remoteSessions.Unlock()
 	desired := map[string]map[string]pages.SavedServer{}
 	for _, provider := range providers {
 		if provider.PresetSlug != "openvibely" {
@@ -76,24 +123,27 @@ func (h *Handler) syncManagedRemotes(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		if cfg == nil {
+			return fmt.Errorf("hosted account lookup unavailable")
+		}
 		if !managedAccountConfig(cfg) {
 			continue
 		}
 		state, err := customauth.ParseState(cfg.CustomAuthStateJSON)
 		if err != nil {
-			continue
+			return err
 		}
-		actor := state.WorkspaceActor
-		if actor == "" {
-			actor = models.BootstrapUserID
+		actor := workspaceActor(state)
+		if h.organizationSvc != nil && !actors[actor] {
+			continue
 		}
 		actors[actor] = true
 		if cfg.OAuthAccessToken == "" || cfg.OAuthNeedsReauth {
 			continue
 		}
-		actorCtx := oauthActorContext(ctx, actor)
+		actorCtx := actorContext(actor)
 		if err := h.requireOAuthActor(actorCtx, actor); err != nil {
-			continue
+			return err
 		}
 		// Refresh even without a workspace, so one provisioned after sign-in appears.
 		if cfg.OAuthExpiresAt > 0 && cfg.OAuthExpiresAt <= time.Now().Add(2*time.Minute).UnixMilli() {
@@ -106,15 +156,24 @@ func (h *Handler) syncManagedRemotes(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			if cfg == nil || cfg.OAuthNeedsReauth || cfg.OAuthAccessToken == "" {
+			if cfg == nil {
+				return fmt.Errorf("hosted account lookup unavailable")
+			}
+			if cfg.OAuthNeedsReauth || cfg.OAuthAccessToken == "" {
 				continue
 			}
 			state, err = customauth.ParseState(cfg.CustomAuthStateJSON)
 			if err != nil {
-				continue
+				return err
+			}
+			if workspaceActor(state) != actor {
+				return fmt.Errorf("hosted workspace actor changed")
 			}
 		}
-		if state.Workspace == nil || !customauth.ValidWorkspace(state.Workspace) {
+		if state.Workspace != nil && !customauth.ValidWorkspace(state.Workspace) {
+			return fmt.Errorf("invalid hosted workspace")
+		}
+		if state.Workspace == nil {
 			continue
 		}
 		w := state.Workspace
@@ -124,7 +183,7 @@ func (h *Handler) syncManagedRemotes(ctx context.Context) error {
 		desired[actor][actor+":"+w.ID] = pages.SavedServer{Name: "Cloud", URL: strings.TrimRight(w.URL, "/"), Enabled: true, AuthType: accountRemoteAuth, AccountConnectionID: cfg.OAuthConnectionID, AccountConfigID: cfg.ID, AccountUserID: actor, WorkspaceID: w.ID, WorkspaceStatus: w.Status}
 	}
 	for actor := range actors {
-		if err := h.syncManagedRemotesForUser(oauthActorContext(ctx, actor), desired[actor]); err != nil {
+		if err := h.syncManagedRemotesForUser(actorContext(actor), desired[actor]); err != nil {
 			return err
 		}
 	}
@@ -183,38 +242,50 @@ func (h *Handler) syncManagedRemotesForUser(ctx context.Context, desired map[str
 		if active {
 			continue
 		}
-		if err := h.connectManagedRemote(oauthActorContext(ctx, s.AccountUserID), s); err != nil && ctx.Err() != nil {
+		if err := h.connectManagedRemote(ctx, s); err != nil && ctx.Err() != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (h *Handler) managedRemoteHeader(server pages.SavedServer) func(context.Context, http.Header) error {
+func (h *Handler) managedRemoteCredential(ctx context.Context, server pages.SavedServer) (*models.LLMConfig, error) {
+	if err := h.requireOAuthActor(ctx, server.AccountUserID); err != nil {
+		return nil, err
+	}
+	cfg, err := h.llmConfigRepo.GetByID(ctx, server.AccountConfigID)
+	if err != nil {
+		return nil, err
+	}
+	if !managedAccountConfig(cfg) || cfg.OAuthConnectionID != server.AccountConnectionID || cfg.OAuthAccessToken == "" || cfg.OAuthNeedsReauth {
+		return nil, fmt.Errorf("OV account is disconnected")
+	}
+	state, err := customauth.ParseState(cfg.CustomAuthStateJSON)
+	if err != nil || workspaceActor(state) != server.AccountUserID || state.Workspace == nil || !customauth.ValidWorkspace(state.Workspace) || state.Workspace.ID != server.WorkspaceID || strings.TrimRight(state.Workspace.URL, "/") != server.URL {
+		return nil, fmt.Errorf("Hosted workspace changed")
+	}
+	return cfg, nil
+}
+
+func (h *Handler) managedRemoteHeader(server pages.SavedServer, org string) func(context.Context, http.Header) error {
 	return func(ctx context.Context, header http.Header) error {
-		ctx = oauthActorContext(ctx, server.AccountUserID)
-		if err := h.requireOAuthActor(ctx, server.AccountUserID); err != nil {
-			return err
+		// The hub retries without a browser session. Restore only the local identity.
+		if p, ok := models.PrincipalFromContext(ctx); ok && (p.UserID != server.AccountUserID || (p.OrgID != "" && p.OrgID != org)) {
+			return authz.ErrDenied
 		}
-		cfg, err := h.llmConfigRepo.GetByID(ctx, server.AccountConfigID)
+		ctx = models.WithPrincipal(ctx, models.Principal{UserID: server.AccountUserID, OrgID: org})
+		cfg, err := h.managedRemoteCredential(ctx, server)
 		if err != nil {
 			return err
-		}
-		if !managedAccountConfig(cfg) || cfg.OAuthConnectionID != server.AccountConnectionID || cfg.OAuthAccessToken == "" || cfg.OAuthNeedsReauth {
-			return fmt.Errorf("OV account is disconnected")
 		}
 		if cfg.OAuthExpiresAt > 0 && cfg.OAuthExpiresAt <= time.Now().Add(2*time.Minute).UnixMilli() {
 			if err := h.refreshCustomCompatibleOAuth(ctx, cfg, customauth.NewHTTPClient(15*time.Second, false), cfg.OAuthAccessToken); err != nil {
 				return err
 			}
-			cfg, err = h.llmConfigRepo.GetByID(ctx, cfg.ID)
-			if err != nil || cfg == nil {
-				return fmt.Errorf("OV account is unavailable")
+			cfg, err = h.managedRemoteCredential(ctx, server)
+			if err != nil {
+				return err
 			}
-		}
-		state, err := customauth.ParseState(cfg.CustomAuthStateJSON)
-		if err != nil || state.Workspace == nil || !customauth.ValidWorkspace(state.Workspace) || state.Workspace.ID != server.WorkspaceID || strings.TrimRight(state.Workspace.URL, "/") != server.URL || (state.WorkspaceActor != "" && state.WorkspaceActor != server.AccountUserID) {
-			return fmt.Errorf("Hosted workspace changed")
 		}
 		header.Del("Cookie")
 		header.Set("Authorization", "Bearer "+cfg.OAuthAccessToken)
@@ -223,14 +294,18 @@ func (h *Handler) managedRemoteHeader(server pages.SavedServer) func(context.Con
 }
 
 func (h *Handler) connectManagedRemote(ctx context.Context, server pages.SavedServer) error {
-	if principalUserID(ctx) != server.AccountUserID {
+	p, ok := models.PrincipalFromContext(ctx)
+	if !ok || p.UserID == "" || p.UserID != server.AccountUserID {
 		return fmt.Errorf("This hosted workspace belongs to another local account")
 	}
 	base, err := url.Parse(server.URL)
 	if err != nil {
 		return err
 	}
-	session := &remoteSession{base: base, jar: newRemoteJar(), at: time.Now(), user: "OV account", authorize: h.managedRemoteHeader(server)}
+	if p.OrgID == "" {
+		p.OrgID = models.DefaultOrgID
+	}
+	session := &remoteSession{managedOrg: p.OrgID, base: base, jar: newRemoteJar(), at: time.Now(), user: "OV account", authorize: h.managedRemoteHeader(server, p.OrgID)}
 	// Validate the reference before installing it. The hub retries network failures.
 	if err := session.authorize(ctx, http.Header{}); err != nil {
 		return err

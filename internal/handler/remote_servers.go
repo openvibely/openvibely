@@ -37,15 +37,16 @@ var (
 // in remoteSessionsSettingKey so a restart reconnects without the password,
 // which is never stored.
 type remoteSession struct {
-	authorize func(context.Context, http.Header) error
-	jar       *remoteJar
-	base      *url.URL
-	username  string
-	user      string
-	at        time.Time
-	expired   bool
-	key       remoteSessionKey
-	stop      context.CancelFunc
+	managedOrg string
+	authorize  func(context.Context, http.Header) error
+	jar        *remoteJar
+	base       *url.URL
+	username   string
+	user       string
+	at         time.Time
+	expired    bool
+	key        remoteSessionKey
+	stop       context.CancelFunc
 }
 
 // remoteJar records the remote's cookie lifetime and reports every cookie

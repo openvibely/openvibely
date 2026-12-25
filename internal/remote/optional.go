@@ -379,3 +379,14 @@ func (s *AgentStore) DeleteLegacySystemAgent(ctx context.Context, currentID, leg
 	}
 	return cleaner.DeleteLegacySystemAgent(ctx, currentID, legacyID)
 }
+
+// Desktop discovery is always local, never an RPC to a connected server.
+func (s *OrganizationStore) ManagedRemoteOrganizations(ctx context.Context) ([]string, error) {
+	inventory, ok := s.local.(interface {
+		ManagedRemoteOrganizations(context.Context) ([]string, error)
+	})
+	if !ok {
+		return nil, persistence.ErrOrgDenied
+	}
+	return inventory.ManagedRemoteOrganizations(ctx)
+}

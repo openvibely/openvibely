@@ -384,3 +384,25 @@ func TestProtectedAgentMaintenanceIsolation(t *testing.T) {
 		require.Equal(t, id == legacy, a == nil, id)
 	}
 }
+
+func TestManagedRemoteOrganizations(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	_, err := db.Exec(`INSERT INTO organizations VALUES('second','Second'); INSERT INTO org_memberships VALUES('second','local-owner','admin')`)
+	require.NoError(t, err)
+	repo := NewOrganizationRepo(db)
+	orgs, err := repo.ManagedRemoteOrganizations(persistence.WithServerMaintenance(t.Context()))
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{models.DefaultOrgID, "second"}, orgs)
+	for _, org := range orgs {
+		ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: org})
+		_, err := repo.ManagedRemoteOrganizations(persistence.WithServerMaintenance(ctx))
+		require.ErrorIs(t, err, persistence.ErrOrgDenied)
+		require.NoError(t, repo.SetPreferences(ctx, models.BootstrapUserID, map[string]string{"ui.saved_servers": org}))
+	}
+	for _, org := range orgs {
+		ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: org})
+		prefs, err := repo.Preferences(ctx, models.BootstrapUserID, []string{"ui.saved_servers"})
+		require.NoError(t, err)
+		require.Equal(t, org, prefs["ui.saved_servers"])
+	}
+}
