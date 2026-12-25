@@ -408,11 +408,11 @@
             if (livePointer) {
                 pointerInRail = true;
                 pointerY = event.clientY;
-                point(entry, false, {liquid: true, glide: true});
+                point(entry, true, {liquid: true, glide: true});
                 startWave();
                 return;
             }
-            point(entry, false, {glide: true});
+            point(entry, event.pointerType !== 'touch', {glide: true});
         });
         listen(rail, 'focusin', event => { const entry = entryAt(event.target); if (entry) point(entry, true); });
         listen(nav, 'focusout', event => { if (!nav.contains(event.relatedTarget)) hidePreview(); });
@@ -480,7 +480,7 @@
             pointerInRail = true;
             pointerY = event.clientY;
             const entry = entryAt(event.target);
-            if (entry && entry !== hover) point(entry, false, {liquid: true, glide: true});
+            if (entry && entry !== hover) point(entry, true, {liquid: true, glide: true});
             startWave();
         });
         function stopDrag(event) {
