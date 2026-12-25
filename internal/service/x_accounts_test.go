@@ -813,6 +813,12 @@ func TestXStreamInboxBurstRestart(t *testing.T) {
 		if req.URL.Path != "/2/users/11/mentions" {
 			return 0, ""
 		}
+		if req.URL.Query().Get("since_id") == "182" {
+			if recoveryPolls.Add(1) == 2 {
+				return 503, "{}"
+			}
+			return 200, fmt.Sprintf(`{"data":[{"id":"183","author_id":"77","conversation_id":"99","text":"missed before restart","created_at":%q}]}`, time.Now().UTC().Format(time.RFC3339))
+		}
 		if req.URL.Query().Get("since_id") != "180" {
 			return 200, `{"data":[]}`
 		}
@@ -957,6 +963,38 @@ func TestXStreamInboxBurstRestart(t *testing.T) {
 	require.Equal(t, "during downtime", queued[80].Content)
 	require.Equal(t, "182", queued[81].XReplyToTweetID)
 	require.EqualValues(t, 1, recoveryPolls.Load())
+	require.NoError(t, last.Shutdown(ctx))
+
+	// A failed first page has no pagination token. A live handoff during
+	// backoff must not erase the earlier recovery position on restart.
+	interrupted, pending := start()
+	defer pending.Shutdown(ctx)
+	require.NoError(t, interrupted.router.ReloadConnections(ctx))
+	select {
+	case w = <-api.Streams:
+	case <-time.After(3 * time.Second):
+		t.Fatal("stream did not reopen for failed catch-up")
+	}
+	require.Eventually(t, func() bool { return recoveryPolls.Load() == 2 }, 3*time.Second, 10*time.Millisecond)
+	write(184, 77)
+	require.Eventually(t, func() bool {
+		id, _, err := db.Checkpoint(ctx, c.ID)
+		return err == nil && id == "184"
+	}, 3*time.Second, 10*time.Millisecond)
+	require.NoError(t, pending.Shutdown(ctx))
+	require.EqualValues(t, 2, recoveryPolls.Load())
+	resumed, final := start()
+	defer final.Shutdown(ctx)
+	require.NoError(t, resumed.router.ReloadConnections(ctx))
+	require.Eventually(t, func() bool {
+		id, page, err := db.Checkpoint(ctx, c.ID)
+		return err == nil && id == "184" && page == "" && recoveryPolls.Load() == 3
+	}, 3*time.Second, 10*time.Millisecond)
+	queued, err = env.ThreadInputs.ListPendingForChat(ctx, project.ID)
+	require.NoError(t, err)
+	require.Len(t, queued, 84)
+	require.Equal(t, "184", queued[82].XReplyToTweetID)
+	require.Equal(t, "183", queued[83].XReplyToTweetID)
 }
 
 func setupXPoll(t *testing.T) (context.Context, *xRuntime, *xfixture.API, persistence.XGrant) {
