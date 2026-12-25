@@ -192,8 +192,7 @@ templ changesSplitActionScript() {
     const r=(composer?toggle.parentElement:toggle).getBoundingClientRect();
     panel.style.maxHeight=Math.max(0,innerHeight-16)+'px';
     const width=panel.offsetWidth,maxLeft=innerWidth-width-8;
-    const left=composer&&r.left<=maxLeft?r.left:r.right-width;
-    panel.style.left=Math.max(8,Math.min(left,maxLeft))+'px';
+    panel.style.left=Math.max(8,Math.min(r.right-width,maxLeft))+'px';
     panel.style.top=Math.max(8,Math.min(composer?r.top-panel.offsetHeight-8:r.bottom+4,innerHeight-panel.offsetHeight-8))+'px';
     positionOptions();
    }
