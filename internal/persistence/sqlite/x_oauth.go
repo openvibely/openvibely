@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
@@ -309,17 +310,22 @@ func (s *ChannelStore) XCheck(ctx context.Context, a channel.Action) error {
 	return err
 }
 func (s *ChannelStore) XListening(ctx context.Context, id string) (bool, error) {
-	var project, account string
-	err := s.db.QueryRowContext(ctx, `SELECT min(a.project_id), c.account
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var project, account, org string
+	err = tx.QueryRowContext(ctx, `SELECT min(a.project_id), c.account, c.owner_id
 		FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
-		WHERE c.id=? AND c.provider='x' AND a.active GROUP BY c.account HAVING count(*)=1`, id).Scan(&project, &account)
+		WHERE c.id=? AND c.provider='x' AND a.active GROUP BY c.account, c.owner_id HAVING count(*)=1`, id).Scan(&project, &account, &org)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	d, _, err := readRules(ctx, s.db, project, "x")
+	d, _, err := readRules(ctx, tx, project, "x")
 	if err != nil {
 		return false, err
 	}
@@ -332,14 +338,38 @@ func (s *ChannelStore) XListening(ctx context.Context, id string) (bool, error) 
 		if !slices.Contains(receiver.Members, member) {
 			return false, nil
 		}
-		if _, err := verifiedMember(ctx, s.db, project, id, "inbound.account", member); err != nil {
+		if _, err := verifiedMember(ctx, tx, project, id, "inbound.account", member); err != nil {
 			return false, nil
 		}
 	default:
 		return false, nil
 	}
 	sender := d.Resolve(id, "inbound.sender", fields["inbound.sender"])
-	return sender.Mode == "all" || sender.Mode == "list" && sender.Count > 0, nil
+	if sender.Mode != "all" && (sender.Mode != "list" || sender.Count == 0) {
+		return false, nil
+	}
+	// Even an unrestricted list requires a verified sender who can act on this
+	// project. Removing an authorization leaves the configured list intact.
+	rows, err := tx.QueryContext(ctx, `SELECT v.native_id,v.run_as FROM channel_verified_members v
+ JOIN channel_connections c ON c.id=v.connection_id AND c.revision=v.revision
+ JOIN channel_assignments a USING(project_id,connection_id,grant_revision)
+ JOIN x_authorized_users u ON u.project_id=v.project_id AND u.x_user_id=v.native_id AND u.application_user_id=v.run_as
+ WHERE v.project_id=? AND v.connection_id=? AND v.field='inbound.sender' AND a.active AND u.verified_by<>'' AND v.native_id<>c.account`, project, id)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	ctx = models.WithPrincipal(ctx, models.Principal{OrgID: org})
+	for rows.Next() {
+		var m channel.Member
+		if err := rows.Scan(&m.ID, &m.RunAs); err != nil {
+			return false, err
+		}
+		if (sender.Mode == "all" || slices.Contains(sender.Members, m)) && canChannelAct(ctx, tx, project, m.RunAs, false) {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 func (s *ChannelStore) XGap(ctx context.Context, c channel.Connection) error {

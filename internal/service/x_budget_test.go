@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"strings"
@@ -15,6 +16,18 @@ import (
 	"github.com/openvibely/openvibely/internal/testutil/xfixture"
 	"github.com/stretchr/testify/require"
 )
+
+func verifyXIntakeSender(t *testing.T, ctx context.Context, x *XAccounts, project string, connections ...string) *models.XAuthorizedUser {
+	t.Helper()
+	sender := &models.XAuthorizedUser{ProjectID: project, XUserID: "77", ApplicationUserID: models.BootstrapUserID}
+	require.NoError(t, x.base.authRepo.Create(ctx, sender))
+	for _, id := range connections {
+		o, err := x.db.Resolve(ctx, project, "x", id)
+		require.NoError(t, err)
+		require.NoError(t, x.db.RecordMember(ctx, o, "inbound.sender", channel.Member{ID: sender.XUserID, RunAs: sender.ApplicationUserID}, false))
+	}
+	return sender
+}
 
 func TestXStreamBudgetPause(t *testing.T) {
 	env := teststores.New(t)
@@ -57,6 +70,7 @@ func TestXStreamBudgetPause(t *testing.T) {
 		token := xToken{Access: "access-" + id, Refresh: "refresh-" + id, Scope: "tweet.read", Until: time.Now().Unix() + 3600}
 		require.NoError(t, db.XCommit(ctx, project.ID, persistence.XGrant{C: c, App: app, Token: x.seal(grantLabel(c), token), AppCap: 18, Cap: 10, Estimate: 1}, false, false))
 	}
+	verifyXIntakeSender(t, ctx, x, project.ID, "receiver-11", "receiver-22")
 	change := channel.Changes{Provider: "x"}
 	snap, err := db.Permissions(ctx, project.ID, []channel.Changes{change}, false)
 	require.NoError(t, err)
@@ -138,6 +152,7 @@ func TestXStreamBudgetPause(t *testing.T) {
 func TestXIntakeAccountAllowlist(t *testing.T) {
 	for _, mode := range []string{"stream", "poll"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			env := teststores.New(t)
 			ctx, base, _, _, _, project, _ := setupXServiceTestWithStores(t, env)
 			ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
@@ -181,6 +196,7 @@ func TestXIntakeAccountAllowlist(t *testing.T) {
 					require.NoError(t, db.XSubscription(ctx, c, "22"))
 				}
 			}
+			sender := verifyXIntakeSender(t, ctx, x, project.ID, "receiver-11", "receiver-22")
 			change := channel.Changes{Provider: "x"}
 			snap, err := db.Permissions(ctx, project.ID, []channel.Changes{change}, false)
 			require.NoError(t, err)
@@ -197,6 +213,19 @@ func TestXIntakeAccountAllowlist(t *testing.T) {
 			require.False(t, allowed)
 			require.NoError(t, router.ReloadConnections(ctx))
 			require.Eventually(t, func() bool {
+				statuses, err := x.List(ctx, project.ID)
+				if err != nil {
+					return false
+				}
+				var active bool
+				for _, v := range statuses {
+					if v.Connection.ID == "receiver-11" {
+						active = v.Streaming || v.PollHealthy
+					}
+				}
+				if !active {
+					return false
+				}
 				if mode == "poll" {
 					return polls.Load() == 1
 				}
@@ -207,6 +236,28 @@ func TestXIntakeAccountAllowlist(t *testing.T) {
 			require.NoError(t, err)
 			require.Empty(t, excluded.Subscription)
 			require.Zero(t, excluded.Used)
+			// Even in allow-all mode, losing the last verified sender stops paid intake.
+			require.NoError(t, env.XAuth.Delete(ctx, project.ID, sender.ID))
+			allowed, err = db.XListening(ctx, "receiver-11")
+			require.NoError(t, err)
+			require.False(t, allowed)
+			require.Eventually(t, func() bool {
+				statuses, e := x.List(ctx, project.ID)
+				for _, v := range statuses {
+					if v.Connection.ID == "receiver-11" {
+						g, err := db.XLoad(ctx, v.Connection.ID)
+						return e == nil && err == nil && g.Subscription == "" && !v.Streaming && !v.Polling
+					}
+				}
+				return false
+			}, 20*time.Second, 100*time.Millisecond)
+			verifyXIntakeSender(t, ctx, x, project.ID, "receiver-11")
+			require.Eventually(t, func() bool {
+				if mode == "poll" {
+					return polls.Load() == 2
+				}
+				return len(api.Streams) == 2
+			}, 20*time.Second, 100*time.Millisecond)
 		})
 	}
 }

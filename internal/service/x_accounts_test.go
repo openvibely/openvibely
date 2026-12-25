@@ -433,6 +433,9 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, senders, 1)
 	require.NoError(t, auth.Delete(ctx, p.ID, senders[0].ID))
+	listening, err := db.XListening(ctx, second)
+	require.NoError(t, err)
+	require.False(t, listening, "stale sender list must not keep intake running")
 	require.Error(t, db.XCheck(ctx, channel.Action{Origin: b, Kind: "account", Operation: "ingest", Target: b.Account}))
 	require.False(t, router.sendBound(ctx, channel.Action{Origin: b, Kind: "account", Operation: "reply", Target: b.Conversation, Thread: b.Parent, Body: "revoked"}, nil).PendingReview)
 	require.True(t, send(second, "still works").OK)
@@ -650,6 +653,7 @@ func TestXPollRejectedMentionCheckpoint(t *testing.T) {
 	db := x.db
 	o, err := db.Inbound(ctx, g.C.ID, "99", g.C.Account)
 	require.NoError(t, err)
+	verifyXIntakeSender(t, ctx, x, o.Project, g.C.ID)
 	change := channel.Changes{Provider: "x"}
 	snap, err := db.Permissions(ctx, o.Project, []channel.Changes{change}, false)
 	require.NoError(t, err)

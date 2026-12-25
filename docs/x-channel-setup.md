@@ -62,6 +62,8 @@ Saving checks the format locally. X checks the secret on the next OAuth exchange
 2. Verify the handle for each receiving connection using `POST /channels/x/accounts?project_id=PROJECT` with `{"Operation":"verify","Connection":"ID","Revision":1,"Field":"inbound.sender","Handle":"@jimbob"}`. Check that the returned numeric ID matches and the Run as user is present. If only the X profile is returned, complete the binding and verify again.
 3. Use channel permissions to enable `inbound.account` for the receiver and set `inbound.sender` to a list containing the verified ID. An inherited list requires verification on each applicable account. Recheck bindings after configuration changes. Authorizing a sender does not grant public posting rights.
 
+OpenVibely checks sender access every 15 seconds. When no verified sender can run commands on an account, it stops polling and removes the mention subscription. This also applies in **Allow all** mode. Intake resumes automatically when a verified sender has access again. Outbound permissions stay unchanged.
+
 Removing an authorized sender clears their inbound verification on every X account in that project. To change the **Run as** user, remove the sender, add them with the new user, then verify them again on each receiving account and update the sender list. If a previous reassignment is stuck, repeat these steps.
 
 **Mention intake prefers the [X Activity HTTP stream](https://docs.x.com/x-api/activity/introduction).** OpenVibely validates or creates a `post.mention.create` subscription with the user's grant and shares one stream per app. It checks each stream event's subscription tag and receiving ID.
