@@ -78,7 +78,7 @@ func currentPublication(ctx context.Context, q sqlExecutor, a channel.Action, cl
 
 // Check the original snapshot at both approval consumption and final X dispatch.
 // Only the connection revision can differ in the submitted action, and only
-// if that exact revision passed revalidation while the review was pending.
+// if that exact revision passed revalidation while the action was awaiting approval or delivery.
 func matchesChannelReview(ctx context.Context, q sqlExecutor, id, outcome string, action persistence.ReviewedAction, rev int64) bool {
 	var reviewer, raw, body string
 	var renewed sql.NullInt64

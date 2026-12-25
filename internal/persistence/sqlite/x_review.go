@@ -26,11 +26,15 @@ type staleFiles []string
 
 // Only the immediately preceding revision is eligible for renewal. A later
 // grant must never revive an approval invalidated by an earlier change.
+// Include approved scheduled posts only before dispatch or after a confirmed unsent attempt.
 func (files *staleFiles) recheckX(ctx context.Context, q sqlExecutor, project, connection string, previousConnection, newPolicy int64) error {
 	rows, err := q.QueryContext(ctx, `SELECT r.alert_id,r.payload,a.body,a.project_id,r.x_connection_revision,
  coalesce(r.x_policy_revision,r.revision),r.expires>unixepoch()
  FROM channel_reviews r JOIN alerts a ON a.id=r.alert_id
- WHERE r.outcome='pending' AND a.decision_state='pending' AND json_extract(r.payload,'$.Origin.Provider')='x'
+ WHERE ((r.outcome='pending' AND a.decision_state='pending')
+    OR (r.outcome='approved' AND a.decision_state='approved' AND EXISTS (
+        SELECT 1 FROM channel_deliveries d WHERE d.review_id=r.alert_id AND d.state IN ('queued','retry'))))
+ AND json_extract(r.payload,'$.Origin.Provider')='x'
  AND (?1='' OR a.project_id=?1) AND (?2='' OR json_extract(r.payload,'$.Origin.ConnectionID')=?2)`, project, connection)
 	if err != nil {
 		return err
@@ -72,7 +76,7 @@ func (files *staleFiles) recheckX(ctx context.Context, q sqlExecutor, project, c
 		}
 		current, decision := checkChannelAction(ctx, q, r.Action)
 		if valid && current == p.policy && decision == channel.ErrReview {
-			if _, err := q.ExecContext(ctx, `UPDATE channel_reviews SET x_connection_revision=?,x_policy_revision=? WHERE alert_id=? AND outcome='pending'`, r.Origin.Revision, current, p.id); err != nil {
+			if _, err := q.ExecContext(ctx, `UPDATE channel_reviews SET x_connection_revision=?,x_policy_revision=? WHERE alert_id=? AND outcome IN ('pending','approved')`, r.Origin.Revision, current, p.id); err != nil {
 				return err
 			}
 			continue
@@ -84,7 +88,7 @@ func (files *staleFiles) recheckX(ctx context.Context, q sqlExecutor, project, c
 			return err
 		}
 		var job string
-		err := q.QueryRowContext(ctx, `UPDATE channel_deliveries SET state='blocked' WHERE review_id=? AND state='queued' RETURNING id`, p.id).Scan(&job)
+		err := q.QueryRowContext(ctx, `UPDATE channel_deliveries SET state='blocked' WHERE review_id=? AND state IN ('queued','retry') RETURNING id`, p.id).Scan(&job)
 		if err == nil {
 			err = syncDeliveryAudit(ctx, q, job)
 		}

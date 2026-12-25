@@ -113,7 +113,24 @@ func TestXPendingReviewsAfterRenewal(t *testing.T) {
 	dispatch = persistence.WithDeliveryClaim(persistence.WithChannelReview(ctx, job), r.DeliveryID, claim)
 	require.NoError(t, s.Authorize(dispatch, queued))
 	require.NoError(t, s.XCheck(dispatch, queued))
+	// A confirmed unsent retry survives unrelated edits, but not revocation.
+	require.NoError(t, s.Finish(ctx, r.DeliveryID, claim, channel.Result{SafeToRetry: true}, time.Now()))
 	policy(map[string]string{"actions.media": "ask"})
+	queued, claim, err = s.Claim(ctx, r.DeliveryID)
+	require.NoError(t, err)
+	queued.Origin.Revision = g.C.Revision
+	dispatch = persistence.WithDeliveryClaim(persistence.WithChannelReview(ctx, job), r.DeliveryID, claim)
+	changed := queued
+	changed.Body = "different"
+	require.Error(t, s.Authorize(dispatch, changed))
+	require.NoError(t, s.Authorize(dispatch, queued))
+	require.NoError(t, s.XCheck(dispatch, queued))
+	require.NoError(t, s.Finish(ctx, r.DeliveryID, claim, channel.Result{SafeToRetry: true}, time.Now()))
+	policy(map[string]string{"actions.send": "off"})
+	stale(job)
+	policy(map[string]string{"actions.send": "ask"})
+	_, _, err = s.Claim(ctx, r.DeliveryID)
+	require.ErrorIs(t, err, channel.ErrUnavailable)
 	lostScope := submit("")
 	g.C.Config = `{"AutomationConsent":true,"Scopes":["tweet.write"]}`
 	connect()
