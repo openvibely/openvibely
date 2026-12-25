@@ -35,6 +35,7 @@ type OrganizationService struct {
 	dummyHash      []byte
 	mu             sync.Mutex
 	changes        accessHub
+	joins          accessHub
 	attempts       map[string]orgLoginWindow
 	trustedProxies []netip.Prefix
 }
@@ -302,16 +303,24 @@ func (s *OrganizationService) Logout(ctx context.Context, token string) error {
 	return err
 }
 func (s *OrganizationService) Invite(ctx context.Context, actor, role string) (string, error) {
+	token, _, err := s.CreateInvite(ctx, actor, role)
+	return token, err
+}
+
+// CreateInvite returns the exact row for the new link, even if other invites are created concurrently.
+func (s *OrganizationService) CreateInvite(ctx context.Context, actor, role string) (string, models.OrgInvitation, error) {
+	var invite models.OrgInvitation
 	token, err := orgToken()
 	if err != nil {
-		return "", err
+		return "", invite, err
 	}
-	id, err := orgToken()
+	invite.ID, err = orgToken()
 	if err != nil {
-		return "", err
+		return "", invite, err
 	}
-	err = s.Store.CreateInvitation(ctx, actor, id, s.tokenHash(token), role, time.Now().Add(7*24*time.Hour).Unix())
-	return token, err
+	invite.Role, invite.CreatedBy, invite.ExpiresAt = role, actor, time.Now().Add(7*24*time.Hour).Unix()
+	err = s.Store.CreateInvitation(ctx, actor, invite.ID, s.tokenHash(token), role, invite.ExpiresAt)
+	return token, invite, err
 }
 
 // Accept joins a session- or password-verified account or creates one. The store
@@ -374,7 +383,12 @@ func (s *OrganizationService) Accept(ctx context.Context, token, username, passw
 	}
 	// Keep the verified hash even if the store reloaded a newer one after joining.
 	joined.PasswordHash = user.PasswordHash
+	s.joins.notify(AccessChange{OrgID: joined.OrgID})
 	return joined, nil
+}
+
+func (s *OrganizationService) WatchJoins(orgID string) *AccessWatch {
+	return s.joins.watchOrg("", orgID)
 }
 
 func (s *OrganizationService) WatchMembership(userID, orgID string) *AccessWatch {
