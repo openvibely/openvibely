@@ -140,9 +140,14 @@ func testXHTTP(t *testing.T, origin string) {
 		require.Equal(t, bearer != "", v.StreamRetryAt > 0)
 		c := v.Connection
 		require.Eventually(t, func() bool { return m.Status(c.ID, time.Hour).State == "ready" }, 3*time.Second, 10*time.Millisecond)
-		call("action"+query, `{"operation":"thread","parts":["first `+c.Account+`","last `+c.Account+`"],"connection_id":"`+c.ID+`"}`, nil, 200)
+		call("action"+query, `{"operation":"thread","operation_id":"launch","parts":["first `+c.Account+`","last `+c.Account+`"],"connection_id":"`+c.ID+`"}`, nil, 200)
 		require.Contains(t, api.Writes, c.Account+":first "+c.Account)
 		require.Contains(t, api.Writes, c.Account+":last "+c.Account)
+		before := len(api.Writes)
+		call("action"+query, `{"operation":"thread","operation_id":"launch","parts":["changed `+c.Account+`","other `+c.Account+`"],"connection_id":"`+c.ID+`"}`, nil, 200)
+		require.Len(t, api.Writes, before)
+		require.JSONEq(t, "[]", call("accounts"+query, `{"Operation":"uncertain","Connection":"`+c.ID+`","Revision":1}`, nil, 200).Body.String())
+		call("accounts"+query, `{"Operation":"reconcile","Connection":"`+c.ID+`","Revision":1,"Attempt":"unknown","Outcome":"not_sent"}`, nil, 409)
 		call("action"+query, `{"operation":"like","connection_id":"`+c.ID+`"}`, nil, 403)
 	}
 	alerts, err := env.Alerts.ListByProject(ctx, p.ID, 10)

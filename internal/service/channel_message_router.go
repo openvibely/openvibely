@@ -127,6 +127,7 @@ type ChannelTarget struct {
 }
 
 type SendMessageRequest struct {
+	OperationID     string `json:"operation_id,omitempty"`
 	expectedAccount string
 	ConnectionID    string `json:"connection_id,omitempty"`
 	Action          string `json:"action"`
@@ -314,7 +315,7 @@ func (r *ChannelMessageRouter) Send(ctx context.Context, projectID string, req S
 	}
 	if platform == "x" && ref == "reply" && r.connections != nil {
 		_, _, post, _ := parseSendMessageTarget(req.Target)
-		res := r.XAction(ctx, projectID, XAction{Connection: req.ConnectionID, Operation: "reply", Post: post, Text: req.Message})
+		res := r.XAction(ctx, projectID, XAction{Connection: req.ConnectionID, OperationID: req.OperationID, Operation: "reply", Post: post, Text: req.Message})
 		if res.PendingReview {
 			return beforeSendError(channel.ErrReview.Error())
 		}

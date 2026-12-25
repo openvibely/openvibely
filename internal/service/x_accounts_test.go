@@ -76,16 +76,19 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	snap, err := router.Permissions(ctx, p.ID, []channel.Changes{change}, false)
 	require.NoError(t, err)
 	change.Version = snap[0].Version
-	for key, mode := range map[string]string{"inbound.account": "all", "inbound.sender": "list", "actions.send": "allow", "actions.reply": "allow", "outbound.account": "all", "outbound.public": "all", "outbound.user": "all", "actions.dm": "allow", "actions.thread": "allow", "actions.search": "allow", "actions.timeline": "allow", "actions.quote": "allow", "actions.media": "allow", "actions.follow": "allow", "actions.bookmark": "allow", "actions.repost": "allow"} {
+	for key, mode := range map[string]string{"inbound.account": "all", "inbound.sender": "list", "actions.send": "allow", "actions.reply": "allow", "outbound.account": "all", "outbound.public": "all", "outbound.user": "all", "actions.dm": "allow", "actions.thread": "allow", "actions.search": "allow", "actions.timeline": "allow", "actions.quote": "allow", "actions.media": "allow", "actions.follow": "allow", "actions.unfollow": "allow", "actions.unbookmark": "allow", "actions.bookmark": "allow", "actions.repost": "allow"} {
 		change.Edits = append(change.Edits, channel.Edit{IDs: []string{""}, Field: key, Op: "mode", Mode: mode})
 	}
 	change.Edits = append(change.Edits, channel.Edit{IDs: []string{""}, Field: "inbound.sender", Op: "add", Members: []channel.Member{{ID: "77"}}})
 	_, err = router.Permissions(ctx, p.ID, []channel.Changes{change}, true)
 	require.NoError(t, err)
 	tweet := XTweet{ID: "101", ConversationID: "99", AuthorID: "77", Text: "ship it"}
-	var allowPoll atomic.Bool
+	var allowPoll, rejectNext atomic.Bool
 	polls := make(chan string, 8)
 	api.Hook = func(req *http.Request) (int, string) {
+		if req.URL.Path == "/2/tweets" && rejectNext.Swap(false) {
+			return 403, "{}"
+		}
 		if strings.HasSuffix(req.URL.Path, "/mentions") {
 			if !allowPoll.Load() {
 				t.Error("unexpected poll during healthy stream")
@@ -216,9 +219,8 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.Equal(t, "104", cursor)
 	require.False(t, router.Send(ctx, p.ID, SendMessageRequest{Target: "x:me", Message: "ambiguous"}).OK)
 	require.False(t, router.Send(ctx, other.ID, SendMessageRequest{Target: "x:me", ConnectionID: first, Message: "wrong"}).OK)
-	for _, o := range []channel.Origin{a, b} {
-		reply := channel.Action{Origin: o, Kind: "account", Operation: "reply", Target: o.Conversation, Thread: o.Parent, Body: "reply " + o.Account}
-		require.True(t, router.sendBound(ctx, reply, nil).PendingReview)
+	approve := func() {
+		t.Helper()
 		alerts, err := env.Alerts.ListByProject(ctx, p.ID, 20)
 		require.NoError(t, err)
 		var alert string
@@ -228,8 +230,23 @@ func TestXAccountsDurableRouting(t *testing.T) {
 			}
 		}
 		require.NotEmpty(t, alert)
-		_, err = router.ReviewChannelAction(ctx, p.ID, alert, "approved")
+		handled, err := router.ReviewChannelAction(ctx, p.ID, alert, "approved")
 		require.NoError(t, err)
+		require.True(t, handled)
+		latest, err := env.Alerts.ListByProject(ctx, p.ID, 20)
+		require.NoError(t, err)
+		for _, item := range latest {
+			if item.ID == alert {
+				require.Equal(t, "Channel delivery outcome: sent", item.Message)
+				return
+			}
+		}
+		t.Fatal("missing reviewed alert")
+	}
+	for _, o := range []channel.Origin{a, b} {
+		reply := channel.Action{Origin: o, Kind: "account", Operation: "reply", Target: o.Conversation, Thread: o.Parent, Body: "reply " + o.Account}
+		require.True(t, router.sendBound(ctx, reply, nil).PendingReview)
+		approve()
 	}
 	require.Equal(t, []string{"11:reply 11", "22:reply 22"}, api.Writes)
 	send := func(id, text string) SendMessageResult {
@@ -244,12 +261,28 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.False(t, send(first, "uncertain").SafeToRetry)
 	require.False(t, send(first, "uncertain").OK)
 	require.Len(t, api.Writes, 5)
+	require.False(t, send(second, " UNCERTAIN ").SafeToRetry)
+	req := SendMessageRequest{Target: "x:me", ConnectionID: first, Message: "rejected", OperationID: "retry-1"}
+	rejectNext.Store(true)
+	require.False(t, router.Send(ctx, p.ID, req).OK)
+	require.True(t, router.Send(ctx, p.ID, req).OK)
+	req.Message = "different text"
+	require.False(t, router.Send(ctx, p.ID, req).OK)
+	require.Len(t, api.Writes, 6)
 	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "thread", Parts: []string{"part one", "part two"}}).OK)
 	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "search", Text: "test"}).OK)
 	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "bookmark", User: "77", Post: "101"}).OK)
 	require.False(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "bookmark", User: "99", Post: "101"}).OK)
 	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "media", Text: "image", Media: "iVBORw0KGgo="}).OK)
-	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "follow", User: "77"}).PendingReview)
+	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "unbookmark", User: "77", Post: "101"}).OK)
+	bookmark := XAction{Connection: first, Operation: "bookmark", User: "77", Post: "101", OperationID: "re-add"}
+	require.True(t, router.XAction(ctx, p.ID, bookmark).OK)
+	require.False(t, router.XAction(ctx, p.ID, bookmark).OK)
+	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "media", Text: "another image post", Media: "iVBORw0KGgo="}).OK)
+	for _, op := range []string{"follow", "unfollow", "follow"} {
+		require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: op, User: "77"}).PendingReview)
+		approve()
+	}
 	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "repost", User: "77", Post: "101"}).PendingReview)
 	require.Equal(t, channel.ErrReview.Error(), router.Send(ctx, p.ID, SendMessageRequest{ConnectionID: first, Target: "x:user:77", Message: "hello"}).Error)
 	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "timeline"}).OK)

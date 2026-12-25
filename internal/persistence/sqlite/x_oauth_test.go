@@ -72,3 +72,57 @@ func TestXGrantMigrationBudgetAndReview(t *testing.T) {
 	_, _, err = s.Review(ctx, project, "expired", "approved")
 	require.Error(t, err)
 }
+
+func TestXWriteAttemptAndContentGuards(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID, Role: "owner", OrgID: models.DefaultOrgID})
+	project := createThreadInputProject(t, ctx, db).ID
+	s := NewChannelStore(db)
+	connect := func(id string) channel.Connection {
+		c := channel.Connection{ID: id, Scope: "app", Account: id, OwnerID: models.DefaultOrgID, Config: `{}`}
+		require.NoError(t, s.XCommit(ctx, project, persistence.XGrant{C: c, App: []byte("app"), Token: []byte("token"), AppCap: 5, Cap: 3, Estimate: 1}, false, false))
+		g, err := s.XLoad(ctx, id)
+		require.NoError(t, err)
+		return g.C
+	}
+	a, b := connect("11"), connect("22")
+	post := persistence.XWrite{ID: "one", Fingerprint: "text", PublicPost: true}
+	require.NoError(t, s.XReserveWrite(ctx, a, post))
+	require.NoError(t, s.XFinishWrite(ctx, a.ID, post.ID, "100"))
+	reply := persistence.XWrite{ID: "two", Project: project, Operation: "reply", Fingerprint: "text", PublicPost: true, ReplyKey: "reply/22/101"}
+	require.Error(t, s.XReserveWrite(ctx, b, reply))
+	reply.Fingerprint = "new"
+	require.NoError(t, s.XReserveWrite(ctx, b, reply))
+	pending, err := s.XUnconfirmedWrites(ctx, project, b)
+	require.NoError(t, err)
+	require.Empty(t, pending)
+	_, err = db.Exec(`UPDATE x_effects SET at=0`)
+	require.NoError(t, err)
+	s = NewChannelStore(db)
+	require.Error(t, s.XReserveWrite(ctx, a, post))
+	post.ID = "three"
+	require.NoError(t, s.XReserveWrite(ctx, b, post))
+	post.ID = "four"
+	post.Fingerprint = "new"
+	require.Error(t, s.XReserveWrite(ctx, a, post)) // unconfirmed even after a restart
+	require.Error(t, s.XFinishWrite(ctx, a.ID, reply.ID, ""))
+	pending, err = s.XUnconfirmedWrites(ctx, project, b)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	attempt := pending[0].Attempt
+	require.NotEmpty(t, attempt)
+	require.Error(t, s.XReconcile(ctx, project, a, attempt, "not_sent"))
+	require.Error(t, s.XReconcile(ctx, "wrong-project", b, attempt, "not_sent"))
+	require.NoError(t, s.XReconcile(ctx, project, b, attempt, "not_sent"))
+	require.NoError(t, s.XReserveWrite(ctx, b, reply))
+	_, err = db.Exec(`UPDATE x_effects SET at=0 WHERE key='two'`)
+	require.NoError(t, err)
+	require.Error(t, s.XReconcile(ctx, project, b, attempt, "not_sent"))
+	pending, err = s.XUnconfirmedWrites(ctx, project, b)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	require.NoError(t, s.XReconcile(ctx, project, b, pending[0].Attempt, "102"))
+	reply.ID, reply.Fingerprint = "five", "other text"
+	require.Error(t, s.XReserveWrite(ctx, b, reply))
+	require.Error(t, s.XFinishWrite(ctx, b.ID, "two", ""))
+}

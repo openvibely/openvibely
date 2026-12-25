@@ -306,6 +306,7 @@ func (x *XAccounts) me(ctx context.Context, g persistence.XGrant, t xToken) (XUs
 	return v.Data, nil
 }
 
+var errXRejected = errors.New("X confirmed request rejection")
 var errXUnauthorized = errors.New("X rejected access token")
 
 func (x *XAccounts) request(ctx context.Context, g persistence.XGrant, t xToken, method, path string, body, out any, check func() error) error {
@@ -322,6 +323,9 @@ func (x *XAccounts) request(ctx context.Context, g persistence.XGrant, t xToken,
 		return err
 	}
 	fresh, e := x.ensureToken(ctx, g.C, t.Access, 0)
+	if e != nil && method != http.MethodGet {
+		return errors.Join(errXUnauthorized, e)
+	}
 	if e != nil {
 		return e
 	}
@@ -379,8 +383,11 @@ func (x *XAccounts) requestOnce(ctx context.Context, g persistence.XGrant, t xTo
 		}
 		return channel.ErrTerminal
 	}
-	if res.StatusCode >= 500 {
+	if res.StatusCode >= 500 || res.StatusCode == 408 || res.StatusCode == 409 {
 		return errXTransport
+	}
+	if res.StatusCode >= 400 {
+		return fmt.Errorf("%w (%d)", errXRejected, res.StatusCode)
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		return fmt.Errorf("X rejected request (%d)", res.StatusCode)

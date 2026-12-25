@@ -14,7 +14,21 @@ type XGrant struct {
 	Version, AppCap, Cap, Estimate, Used, AppUsed, LastGap, Paused int64
 	Problem, Subscription                                          string
 }
+
+// XWrite identifies one delivery step separately from its duplicate-content guard.
+type XWrite struct {
+	ID, Fingerprint, ReplyKey, Project, Operation string
+	PublicPost                                    bool
+}
+
+type XUnconfirmed struct {
+	Attempt, Operation, Fingerprint string
+	At                              int64
+}
+
 type XStore interface {
+	XUnconfirmedWrites(context.Context, string, channel.Connection) ([]XUnconfirmed, error)
+	XReconcile(context.Context, string, channel.Connection, string, string) error
 	ChannelStore
 	oauthrefresh.LeaseStore
 	XAdmin(context.Context, string, string) (string, error)
@@ -29,7 +43,8 @@ type XStore interface {
 	XGap(context.Context, channel.Connection) error
 	XPause(context.Context, string, int64) error
 	XProblem(context.Context, XGrant, string) error
-	XEffect(context.Context, string, string, string) error
+	XReserveWrite(context.Context, channel.Connection, XWrite) error
+	XFinishWrite(context.Context, string, string, string) error
 	XCheck(context.Context, channel.Action) error
 	XListening(context.Context, string) (bool, error)
 }

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -22,13 +23,14 @@ import (
 // Public post interactions carry both the reviewed author (Target) and post
 // (Thread). Never use the claimed author without an authenticated lookup.
 type XAction struct {
-	Connection string   `json:"connection_id"`
-	Operation  string   `json:"operation"`
-	User       string   `json:"user_id"`
-	Post       string   `json:"post_id"`
-	Text       string   `json:"text"`
-	Parts      []string `json:"parts"`
-	Media      string   `json:"media"`
+	OperationID string   `json:"operation_id,omitempty"`
+	Connection  string   `json:"connection_id"`
+	Operation   string   `json:"operation"`
+	User        string   `json:"user_id"`
+	Post        string   `json:"post_id"`
+	Text        string   `json:"text"`
+	Parts       []string `json:"parts"`
+	Media       string   `json:"media"`
 }
 
 func (r *ChannelMessageRouter) XAction(ctx context.Context, project string, in XAction) channel.Result {
@@ -62,7 +64,7 @@ func (r *ChannelMessageRouter) XAction(ctx context.Context, project string, in X
 		}
 		o = saved
 	}
-	a := channel.Action{Origin: o, Operation: in.Operation, Kind: "account", Target: "me", Body: in.Text}
+	a := channel.Action{Origin: o, OperationID: in.OperationID, Operation: in.Operation, Kind: "account", Target: "me", Body: in.Text}
 	switch in.Operation {
 	case "timeline", "search", "bookmarks":
 	case "bookmark", "unbookmark", "quote", "repost", "follow", "unfollow":
@@ -107,13 +109,38 @@ func ExecuteXTool(ctx context.Context, r *ChannelMessageRouter, project, name st
 	return result.MessageID, nil
 }
 func xDigest(v string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(v))) }
+
+// Durable work keeps its identity across retries and restarts. A direct
+// invocation without a caller-provided ID is a new intentional operation.
+func xOperationID(ctx context.Context, a channel.Action) string {
+	var id string
+	if a.OperationID != "" {
+		id = "client:" + a.OperationID
+	} else if delivery, _ := persistence.DeliveryClaim(ctx); delivery != "" {
+		id = "delivery:" + delivery
+	} else if review := persistence.ChannelReview(ctx); review != "" {
+		id = "review:" + review
+	} else if publication := persistence.ChannelPublication(ctx); publication != nil {
+		id = "publication:" + publication.ID
+	} else {
+		id = "manual:" + rand.Text()
+	}
+	o := a.Origin
+	return "attempt/" + xDigest(o.ConnectionID+"/"+o.Project+"/"+o.Principal+"/"+id)
+}
+
+func xRejected(err error) bool {
+	var retry channel.RetryAfter
+	return errors.Is(err, errXUnauthorized) || errors.Is(err, channel.ErrTerminal) || errors.Is(err, errXRejected) || errors.As(err, &retry)
+}
+
 func xValidPost(text string) bool {
 	return strings.TrimSpace(text) != "" && !strings.ContainsAny(text, "@＠") && xWeightedPostLength(text) <= xMaxWeightedPostLength
 }
 func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 	fail := channel.Result{Blocked: true}
 	o := a.Origin
-	if o.Account != r.c.Account || o.ConnectionID != r.c.ID || o.Revision != r.c.Revision || !channel.Supports("x", a.Operation, a.Kind) {
+	if len(a.OperationID) > 128 || o.Account != r.c.Account || o.ConnectionID != r.c.ID || o.Revision != r.c.Revision || !channel.Supports("x", a.Operation, a.Kind) {
 		return fail
 	}
 	g, t, err := r.token(ctx, r.c)
@@ -156,7 +183,6 @@ func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 	var body any
 	parts := []string{a.Body}
 	parent := ""
-	media := ""
 	if a.Kind == "public" && !xNumeric.MatchString(a.Target) {
 		return fail
 	}
@@ -245,15 +271,31 @@ func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 			return fail
 		}
 	}
-	if op == "media" {
-		media, err = r.upload(ctx, g, t, a.Media[0], check)
-		if err != nil {
-			return channel.Result{}
-		}
-	}
+	// Bound the lifetime of an active write below the reconciliation delay.
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	operationID := xOperationID(ctx, a)
 	result := fail
-	for _, text := range parts {
-		key := xDigest(o.Account + "/" + op + "/" + a.Target + "/" + a.Thread + "/" + text)
+	for i, text := range parts {
+		w := persistence.XWrite{Project: o.Project, Operation: op, ID: fmt.Sprintf("%s/part/%d", operationID, i)}
+		content := ""
+		if a.Kind == "user" {
+			content = text
+		}
+		w.Fingerprint = xDigest(o.Account + "/" + op + "/" + a.Target + "/" + a.Thread + "/" + content)
+		if op == "reply" {
+			w.ReplyKey = "reply/" + o.Account + "/" + o.Parent
+		}
+		if path == "/tweets" {
+			w.PublicPost = true
+			w.Fingerprint = xDigest("post/" + strings.ToLower(strings.Join(strings.Fields(text), " ")))
+		}
+		// Reserve before spending on the write or uploading its media. A
+		// conflicting attempt may have reached X, so never signal safe retry.
+		if err := r.db.XReserveWrite(ctx, r.c, w); err != nil {
+			result.Blocked = false
+			return result
+		}
 		if path == "/tweets" {
 			payload := map[string]any{"text": text}
 			if parent != "" {
@@ -262,11 +304,15 @@ func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 			if op == "quote" {
 				payload["quote_tweet_id"] = a.Thread
 			}
-			if media != "" {
+			if op == "media" {
+				media, err := r.upload(ctx, g, t, a.Media[0], o.Project, check)
+				if err != nil {
+					_ = r.db.XFinishWrite(context.WithoutCancel(ctx), r.c.ID, w.ID, "")
+					return channel.Result{}
+				}
 				payload["media"] = map[string][]string{"media_ids": {media}}
 			}
 			body = payload
-			key = xDigest("post/" + strings.ToLower(strings.Join(strings.Fields(text), " ")))
 		}
 		var response struct {
 			Data struct {
@@ -280,19 +326,13 @@ func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 			if err := check(); err != nil {
 				return err
 			}
-			if op == "reply" {
-				if err := r.db.XEffect(ctx, r.c.ID, "reply/"+o.Account+"/"+o.Parent, ""); err != nil {
-					return err
-				}
-			}
-			if err := r.db.XEffect(ctx, r.c.ID, key, ""); err != nil {
-				return err
-			}
 			attempted = true
 			return nil
 		})
 		if err != nil {
-			if attempted {
+			if attempted && !xRejected(err) {
+				result.Blocked = false
+			} else if r.db.XFinishWrite(context.WithoutCancel(ctx), r.c.ID, w.ID, "") != nil {
 				result.Blocked = false
 			}
 			return result
@@ -301,7 +341,8 @@ func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 		id := d.ID
 		switch op {
 		case "follow", "unfollow":
-			if d.Following == nil || *d.Following != (op == "follow") {
+			pending := op == "follow" && d.Pending != nil && *d.Pending
+			if !pending && (d.Following == nil || *d.Following != (op == "follow")) {
 				return channel.Result{}
 			}
 			id = a.Target
@@ -324,20 +365,15 @@ func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 			return result
 		}
 		result = channel.Result{MessageID: id}
-		if r.db.XEffect(context.WithoutCancel(ctx), r.c.ID, key, id) != nil {
+		if r.db.XFinishWrite(context.WithoutCancel(ctx), r.c.ID, w.ID, id) != nil {
 			return result
-		}
-		if op == "reply" {
-			if r.db.XEffect(context.WithoutCancel(ctx), r.c.ID, "reply/"+o.Account+"/"+o.Parent, id) != nil {
-				return result
-			}
 		}
 		parent = id
 	}
 	result.OK = true
 	return result
 }
-func (r *xRuntime) upload(ctx context.Context, g persistence.XGrant, t xToken, encoded string, check func() error) (string, error) {
+func (r *xRuntime) upload(ctx context.Context, g persistence.XGrant, t xToken, encoded, project string, check func() error) (string, error) {
 	data, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil || len(data) > 16<<20 {
 		return "", channel.ErrUnavailable
@@ -351,7 +387,7 @@ func (r *xRuntime) upload(ctx context.Context, g persistence.XGrant, t xToken, e
 	default:
 		return "", channel.ErrUnavailable
 	}
-	key := xDigest("upload/" + r.c.ID + encoded)
+	w := persistence.XWrite{Project: project, Operation: "upload", ID: "upload/" + rand.Text(), Fingerprint: xDigest("upload/" + r.c.ID + encoded)}
 	var response struct {
 		Data struct {
 			ID   string
@@ -362,18 +398,28 @@ func (r *xRuntime) upload(ctx context.Context, g persistence.XGrant, t xToken, e
 		}
 	}
 	call := func(method, path string, body, out any) error {
-		return r.request(ctx, g, t, method, "/media/upload"+path, body, out, check)
-	}
-	if err = r.db.XEffect(ctx, r.c.ID, key, ""); err != nil {
-		return "", err
+		attempted := false
+		err := r.request(ctx, g, t, method, "/media/upload"+path, body, out, func() error {
+			if err := check(); err != nil {
+				return err
+			}
+			if path == "/initialize" {
+				if err := r.db.XReserveWrite(ctx, r.c, w); err != nil {
+					return err
+				}
+			}
+			attempted = true
+			return nil
+		})
+		if method == "POST" && ((attempted && xRejected(err)) || (!attempted && path != "/initialize")) {
+			_ = r.db.XFinishWrite(context.WithoutCancel(ctx), r.c.ID, w.ID, "")
+		}
+		return err
 	}
 	if err = call("POST", "/initialize", map[string]any{"media_type": mime, "media_category": category, "total_bytes": len(data)}, &response); err != nil || !xNumeric.MatchString(response.Data.ID) {
 		return "", errXTransport
 	}
 	id := response.Data.ID
-	if err = r.db.XEffect(ctx, r.c.ID, key, id); err != nil {
-		return "", err
-	}
 	i := 0
 	for chunk := range slices.Chunk(data, 4<<20) {
 		if err = call("POST", "/"+id+"/append", map[string]any{"segment_index": i, "media": chunk}, nil); err != nil {
@@ -382,6 +428,9 @@ func (r *xRuntime) upload(ctx context.Context, g persistence.XGrant, t xToken, e
 		i++
 	}
 	if err = call("POST", "/"+id+"/finalize", nil, &response); err != nil {
+		return "", err
+	}
+	if err := r.db.XFinishWrite(context.WithoutCancel(ctx), r.c.ID, w.ID, id); err != nil {
 		return "", err
 	}
 	for n := 0; n < 12; n++ {

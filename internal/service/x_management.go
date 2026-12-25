@@ -81,6 +81,7 @@ func (x *XAccounts) List(ctx context.Context, project string) ([]XStatus, error)
 }
 
 type XManage struct {
+	Attempt, Outcome                     string
 	Connection, Operation, Handle, Field string
 	Revision                             int64
 	Default                              bool
@@ -99,6 +100,13 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 		return nil, channel.ErrConflict
 	}
 	switch in.Operation {
+	case "uncertain":
+		return x.db.XUnconfirmedWrites(ctx, project, g.C)
+	case "reconcile":
+		if in.Attempt == "" || (in.Outcome != "not_sent" && !xNumeric.MatchString(in.Outcome)) {
+			return nil, channel.ErrUnavailable
+		}
+		return nil, x.db.XReconcile(ctx, project, g.C, in.Attempt, in.Outcome)
 	case "default":
 		a, err := x.db.Assignment(ctx, project, id)
 		if err != nil || !a.Active {

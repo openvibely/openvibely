@@ -145,12 +145,68 @@ func (s *ChannelStore) XProblem(ctx context.Context, g persistence.XGrant, msg s
 	return channelChange(execBoundSQLite(ctx, s.db, `UPDATE x_grants SET problem=? WHERE connection=? AND version=? AND problem<>'reauthorize'
  AND EXISTS(SELECT 1 FROM channel_connections WHERE id=? AND enabled AND revision=?)`, msg, g.C.ID, g.Version, g.C.ID, g.C.Revision))
 }
-func (s *ChannelStore) XEffect(ctx context.Context, id, key, outcome string) error {
+
+// A single INSERT serializes competing attempts, content checks and the
+// one-reply-per-interaction rule. Unconfirmed writes never age out.
+func (s *ChannelStore) XReserveWrite(ctx context.Context, c channel.Connection, w persistence.XWrite) error {
+	if w.ID == "" || w.Fingerprint == "" {
+		return channel.ErrUnavailable
+	}
+	return channelChange(execBoundSQLite(ctx, s.db, `INSERT INTO x_effects(key,connection,fingerprint,reply_key,project_id,operation,attempt)
+ SELECT ?1,?2,?3,NULLIF(?4,''),?8,?9,lower(hex(randomblob(16))) WHERE NOT EXISTS (
+ SELECT 1 FROM x_effects e JOIN channel_connections c ON c.id=e.connection
+ WHERE e.fingerprint=?3 AND (c.account=?5 OR (?6 AND c.owner_id=?7))
+ AND (e.outcome='unknown' OR (?6 AND e.at>unixepoch()-86400))
+ ) ON CONFLICT DO NOTHING`, w.ID, c.ID, w.Fingerprint, w.ReplyKey, c.Account, w.PublicPost, c.OwnerID, w.Project, w.Operation))
+}
+
+// An empty outcome releases only a confirmed unsent attempt. Ambiguous
+// responses must leave the reservation untouched.
+func (s *ChannelStore) XFinishWrite(ctx context.Context, id, key, outcome string) error {
 	if outcome == "" {
-		return channelChange(execBoundSQLite(ctx, s.db, `INSERT INTO x_effects(key,connection) VALUES(?,?) ON CONFLICT DO NOTHING`, key, id))
+		return channelChange(execBoundSQLite(ctx, s.db, `DELETE FROM x_effects WHERE key=? AND connection=? AND outcome='unknown'`, key, id))
 	}
 	return channelChange(execBoundSQLite(ctx, s.db, `UPDATE x_effects SET outcome=? WHERE key=? AND connection=? AND outcome='unknown'`, outcome, key, id))
 }
+
+// Allow time for in-flight requests to finish. Each reservation gets a fresh
+// attempt token so an old reconciliation cannot release a later retry.
+const xUnconfirmedWhere = ` WHERE project_id=? AND connection=? AND outcome='unknown' AND at<=unixepoch()-900
+ AND EXISTS(SELECT 1 FROM channel_connections c WHERE c.id=x_effects.connection AND c.revision=?)`
+
+func (s *ChannelStore) XUnconfirmedWrites(ctx context.Context, project string, c channel.Connection) ([]persistence.XUnconfirmed, error) {
+	if _, err := s.XAdmin(ctx, project, c.ID); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT attempt,operation,fingerprint,at FROM x_effects`+xUnconfirmedWhere+` ORDER BY at LIMIT 100`, project, c.ID, c.Revision)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []persistence.XUnconfirmed{}
+	for rows.Next() {
+		var v persistence.XUnconfirmed
+		if err := rows.Scan(&v.Attempt, &v.Operation, &v.Fingerprint, &v.At); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+func (s *ChannelStore) XReconcile(ctx context.Context, project string, c channel.Connection, attempt, outcome string) error {
+	return withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
+		if _, err := xAdmin(ctx, q, project, c.ID); err != nil {
+			return err
+		}
+		const where = xUnconfirmedWhere + ` AND attempt=?`
+		if outcome == "not_sent" {
+			return channelChange(q.ExecContext(ctx, `DELETE FROM x_effects`+where, project, c.ID, c.Revision, attempt))
+		}
+		return channelChange(q.ExecContext(ctx, `UPDATE x_effects SET outcome=?`+where, outcome, project, c.ID, c.Revision, attempt))
+	})
+}
+
 func (s *ChannelStore) XCheck(ctx context.Context, a channel.Action) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
