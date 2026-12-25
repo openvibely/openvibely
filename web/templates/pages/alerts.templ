@@ -316,7 +316,11 @@ templ alertsContent(alerts []models.AlertSummary, currentProjectID string, unrea
 					setFeedback('Copy failed', true);
 				});
 			}
-		function openAlertTaskDialog(taskId) {
+		function openAlertTaskDialog(taskId, card) {
+            if (card?.dataset.pageInstanceId) {
+                window.openVibelyNavigate(window.pageMentionURL(card.dataset.pageInstanceId, card.dataset.projectId));
+                return;
+            }
 			if (window.openVibelyTaskTabs?.openTaskLink?.('/tasks/' + taskId + '?tab=chat&from=alerts')) return;
 			window.openVibelyNavigate(
 				'/tasks/' + taskId + '?tab=history&from=alerts',
@@ -673,10 +677,16 @@ templ alertRow(alert models.AlertSummary, currentProjectID string, state CardLis
 		if alert.TaskID != nil {
 			role="link"
 			tabindex="0"
-			aria-label={ "Open task for alert " + alert.Title }
+			if alert.PageInstanceID != "" {
+                aria-label={ "Open page chat for alert " + alert.Title }
+                data-page-instance-id={ alert.PageInstanceID }
+                data-project-id={ alert.ProjectID }
+            } else {
+                aria-label={ "Open task for alert " + alert.Title }
+            }
 			data-task-id={ *alert.TaskID }
-			onclick="if (event.target !== this && event.target.closest('button, a, input, select, textarea, summary, details, label')) return; openAlertTaskDialog(this.dataset.taskId)"
-			onkeydown="if (event.target !== this || event.repeat || (event.key !== 'Enter' && event.key !== ' ')) return; event.preventDefault(); openAlertTaskDialog(this.dataset.taskId)"
+			onclick="if (event.target !== this && event.target.closest('button, a, input, select, textarea, summary, details, label')) return; openAlertTaskDialog(this.dataset.taskId, this)"
+			onkeydown="if (event.target !== this || event.repeat || (event.key !== 'Enter' && event.key !== ' ')) return; event.preventDefault(); openAlertTaskDialog(this.dataset.taskId, this)"
 		}
 	>
 		<div class="card-body max-w-full min-w-0 p-4 sm:p-6">
