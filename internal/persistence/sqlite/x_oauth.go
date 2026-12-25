@@ -3,7 +3,6 @@ package sqlite
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"slices"
 	"time"
 
@@ -89,7 +88,7 @@ func (s *ChannelStore) XLoad(ctx context.Context, id string) (g persistence.XGra
 	return
 }
 func (s *ChannelStore) XCommit(ctx context.Context, project string, g persistence.XGrant, def, migrate bool) error {
-	return withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
+	return s.withReviewTx(ctx, func(q sqlExecutor, files *staleFiles) error {
 		c := g.C
 		id := ""
 		if c.Revision != 0 {
@@ -145,6 +144,9 @@ func (s *ChannelStore) XCommit(ctx context.Context, project string, g persistenc
 			if err = preserveXVerification(ctx, q, id, c.Revision); err != nil {
 				return err
 			}
+			if err = files.recheckX(ctx, q, "", id, c.Revision, 0); err != nil {
+				return err
+			}
 		}
 		return channelChange(q.ExecContext(ctx, `INSERT INTO x_grants(connection,client,sealed,cap,estimate) VALUES(?,?,?,?,?) ON CONFLICT(connection) DO UPDATE SET sealed=excluded.sealed,version=version+1,cap=excluded.cap,estimate=excluded.estimate,problem=''`, c.ID, c.Scope, g.Token, g.Cap, g.Estimate))
 	})
@@ -165,7 +167,7 @@ func preserveXVerification(ctx context.Context, q sqlExecutor, id string, rev in
 }
 
 func (s *ChannelStore) XSwitch(ctx context.Context, project, id string, rev int64, op string) error {
-	return withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
+	return s.withReviewTx(ctx, func(q sqlExecutor, files *staleFiles) error {
 		if _, err := xAdmin(ctx, q, project, id); err != nil {
 			return err
 		}
@@ -174,6 +176,11 @@ func (s *ChannelStore) XSwitch(ctx context.Context, project, id string, rev int6
 		}
 		if _, err := q.ExecContext(ctx, `UPDATE channel_runtime SET lease='',expires=0 WHERE connection_id=?`, id); err != nil {
 			return err
+		}
+		if op == "disable" || op == "disconnect" {
+			if err := files.recheckX(ctx, q, "", id, 0, 0); err != nil {
+				return err
+			}
 		}
 		if op == "enable" || op == "disable" {
 			if _, err := q.ExecContext(ctx, `UPDATE x_grants SET problem='' WHERE connection=? AND problem=?`, id, persistence.XCleanupRejected); err != nil {
@@ -345,9 +352,7 @@ func (s *ChannelStore) XCheck(ctx context.Context, a channel.Action) error {
 		return channel.ErrUnavailable
 	}
 	if id := persistence.ChannelReview(ctx); id != "" {
-		raw, _ := json.Marshal(persistence.ReviewedAction{Action: a})
-		var reviewer string
-		if err != channel.ErrReview || tx.QueryRowContext(ctx, `SELECT reviewer FROM channel_reviews r JOIN alerts a ON a.id=r.alert_id WHERE alert_id=? AND project_id=? AND outcome='unknown' AND decision_state='approved' AND expires>unixepoch() AND payload=? AND revision=? AND body=?`, id, a.Origin.Project, string(raw), rev, reviewBody(a)).Scan(&reviewer) != nil || !canChannelAct(ctx, tx, a.Origin.Project, reviewer, true) {
+		if err != channel.ErrReview || !matchesChannelReview(ctx, tx, id, "unknown", persistence.ReviewedAction{Action: a}, rev) {
 			return channel.ErrUnavailable
 		}
 		return nil

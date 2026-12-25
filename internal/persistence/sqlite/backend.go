@@ -103,7 +103,7 @@ func NewStores(db *sql.DB, broadcaster *events.Broadcaster) persistence.Stores {
 		Usage:                NewUsageRepo(db),
 		Webhooks:             NewWebhookRepo(db),
 		Workers:              NewWorkerRepo(db),
-		XAuth:                NewXAuthRepo(db),
+		XAuth:                &XAuthRepo{db: db, channels: channels},
 		XInboundReceipts:     NewXInboundReceiptRepo(db),
 		XTaskContexts:        NewXTaskContextRepo(db),
 		XUserProjects:        NewXUserProjectRepo(db),

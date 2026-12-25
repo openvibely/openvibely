@@ -44,13 +44,19 @@ func (s *ChannelStore) RecordMember(ctx context.Context, o channel.Origin, key s
 	if !channel.Fields(o.Provider)[key].List || m.ID == "" || (key == "inbound.sender") != (m.RunAs != "") {
 		return channel.ErrInvalidPolicy
 	}
-	return withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
+	return s.withReviewTx(ctx, func(q sqlExecutor, files *staleFiles) error {
 		live, err := resolveChannel(ctx, q, o.Project, o.Provider, o.ConnectionID)
 		if err != nil || o.Assignment == 0 || !live.Matches(o) {
 			return channel.ErrUnavailable
 		}
 		if revoke {
-			return channelChange(q.ExecContext(ctx, `DELETE FROM channel_verified_members WHERE project_id=? AND connection_id=? AND field=? AND native_id=? AND run_as=?`, o.Project, o.ConnectionID, key, m.ID, m.RunAs))
+			if err := channelChange(q.ExecContext(ctx, `DELETE FROM channel_verified_members WHERE project_id=? AND connection_id=? AND field=? AND native_id=? AND run_as=?`, o.Project, o.ConnectionID, key, m.ID, m.RunAs)); err != nil {
+				return err
+			}
+			if o.Provider == "x" {
+				return files.recheckX(ctx, q, o.Project, o.ConnectionID, 0, 0)
+			}
+			return nil
 		}
 		// A sender lookup can finish after the project binding was revoked or replaced.
 		if o.Provider == "x" && key == "inbound.sender" && !validXSender(ctx, q, o, m.ID, m.RunAs) {
@@ -203,7 +209,7 @@ func applyEdit(ctx context.Context, q sqlExecutor, project string, s channel.Sna
 func (s *ChannelStore) Permissions(ctx context.Context, project string, changes []channel.Changes, save bool) ([]channel.Snapshot, error) {
 	p, _ := models.PrincipalFromContext(ctx)
 	var out []channel.Snapshot
-	err := withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
+	err := s.withReviewTx(ctx, func(q sqlExecutor, files *staleFiles) error {
 		out = nil
 		if !canChannelAct(ctx, q, project, p.UserID, true) {
 			return persistence.ErrProjectDenied
@@ -294,6 +300,11 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 				}
 				if _, err := q.ExecContext(ctx, `INSERT INTO channel_permission_audit(project_id,provider,revision,actor,changes) VALUES(?,?,?,?,?)`, project, provider, rev+1, p.UserID, string(delta)); err != nil {
 					return err
+				}
+				if provider == "x" {
+					if err := files.recheckX(ctx, q, project, "", 0, rev+1); err != nil {
+						return err
+					}
 				}
 			}
 			out = append(out, snap)

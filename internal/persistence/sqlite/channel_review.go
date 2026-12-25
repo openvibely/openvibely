@@ -76,6 +76,28 @@ func currentPublication(ctx context.Context, q sqlExecutor, a channel.Action, cl
 		a.Subject == p.Subject && a.Body == saved.Body && len(a.Media) == 0
 }
 
+// Check the original snapshot at both approval consumption and final X dispatch.
+// Only the connection revision can differ in the submitted action, and only
+// if that exact revision passed revalidation while the review was pending.
+func matchesChannelReview(ctx context.Context, q sqlExecutor, id, outcome string, action persistence.ReviewedAction, rev int64) bool {
+	var reviewer, raw, body string
+	var renewed sql.NullInt64
+	err := q.QueryRowContext(ctx, `SELECT reviewer,payload,body,x_connection_revision FROM channel_reviews r JOIN alerts a ON a.id=r.alert_id
+ WHERE alert_id=? AND project_id=? AND outcome=? AND decision_state='approved' AND expires>unixepoch() AND coalesce(x_policy_revision,revision)=?`, id, action.Origin.Project, outcome, rev).Scan(&reviewer, &raw, &body, &renewed)
+	if err != nil || !canChannelAct(ctx, q, action.Origin.Project, reviewer, true) {
+		return false
+	}
+	if renewed.Valid {
+		var original persistence.ReviewedAction
+		if action.Origin.Provider != "x" || action.Origin.Revision != renewed.Int64 || json.Unmarshal([]byte(raw), &original) != nil {
+			return false
+		}
+		action.Origin.Revision = original.Origin.Revision
+	}
+	data, err := json.Marshal(action)
+	return err == nil && string(data) == raw && reviewBody(action.Action) == body
+}
+
 func (s *ChannelStore) Authorize(ctx context.Context, a channel.Action) error {
 	var pendingID string
 	dispatch := persistence.IssueDispatch(ctx)
@@ -127,16 +149,8 @@ func (s *ChannelStore) Authorize(ctx context.Context, a channel.Action) error {
 			// The file is owned by this alert. Bind its digest into the immutable review.
 			a.Media = []string{attachment.ReviewDigest(media.Data)}
 		}
-		raw, err := json.Marshal(persistence.ReviewedAction{Action: a, Issue: issue})
-		if err != nil {
-			return err
-		}
 		if id := reviewID; id != "" {
-			if decision != channel.ErrReview {
-				return channel.ErrUnavailable
-			}
-			var reviewer string
-			if err := q.QueryRowContext(ctx, `SELECT reviewer FROM channel_reviews r JOIN alerts a ON a.id=r.alert_id WHERE alert_id=? AND project_id=? AND outcome='approved' AND decision_state='approved' AND expires>unixepoch() AND payload=? AND revision=? AND body=?`, id, o.Project, string(raw), rev, reviewBody(a)).Scan(&reviewer); err != nil || !canChannelAct(ctx, q, o.Project, reviewer, true) {
+			if decision != channel.ErrReview || !matchesChannelReview(ctx, q, id, "approved", persistence.ReviewedAction{Action: a, Issue: issue}, rev) {
 				return channel.ErrUnavailable
 			}
 			// A crash after this transaction has an uncertain outcome. Never reclaim.
@@ -151,6 +165,10 @@ func (s *ChannelStore) Authorize(ctx context.Context, a channel.Action) error {
 				return markGitHubIssueDedupDispatched(ctx, q, o.Project, dispatch.Repository, dispatch.Fingerprint, dispatch.Claim.OwnerToken)
 			}
 			return nil
+		}
+		raw, err := json.Marshal(persistence.ReviewedAction{Action: a, Issue: issue})
+		if err != nil {
+			return err
 		}
 		id := persistence.NewID()
 		body := reviewBody(a)
@@ -205,8 +223,9 @@ func (s *ChannelStore) Review(ctx context.Context, project, id, state string) (r
 	err = withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
 		var raw, owner, outcome, body string
 		var rev int64
+		var renewed sql.NullInt64
 		var valid bool
-		err := q.QueryRowContext(ctx, `SELECT payload,revision,project_id,outcome,expires>unixepoch(),body FROM channel_reviews r JOIN alerts a ON a.id=r.alert_id WHERE alert_id=?`, id).Scan(&raw, &rev, &owner, &outcome, &valid, &body)
+		err := q.QueryRowContext(ctx, `SELECT payload,coalesce(x_policy_revision,revision),x_connection_revision,project_id,outcome,expires>unixepoch(),body FROM channel_reviews r JOIN alerts a ON a.id=r.alert_id WHERE alert_id=?`, id).Scan(&raw, &rev, &renewed, &owner, &outcome, &valid, &body)
 		if err == sql.ErrNoRows {
 			return nil
 		}
@@ -224,7 +243,10 @@ func (s *ChannelStore) Review(ctx context.Context, project, id, state string) (r
 		switch state {
 		case "approved":
 			display := reviewBody(a)
-			current, decision := checkChannelAction(ctx, q, a)
+			if renewed.Valid && review.Origin.Provider == "x" {
+				review.Origin.Revision = renewed.Int64
+			}
+			current, decision := checkChannelAction(ctx, q, review.Action)
 			if !valid || body != display || current != rev || decision != channel.ErrReview {
 				return channel.ErrConflict
 			}
