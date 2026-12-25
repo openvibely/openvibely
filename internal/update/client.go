@@ -237,6 +237,10 @@ func sanitizeScheduleTimes(state *persistedClientState, now time.Time) {
 }
 
 func (c *Client) CheckIfDue(ctx context.Context, current CurrentBuild) (*VerifiedRelease, bool, error) {
+	return c.check(ctx, current, false)
+}
+
+func (c *Client) check(ctx context.Context, current CurrentBuild, force bool) (*VerifiedRelease, bool, error) {
 	state, err := c.loadState()
 	if err != nil {
 		return nil, false, fmt.Errorf("load update rollback-protection state: %w", err)
@@ -244,10 +248,10 @@ func (c *Client) CheckIfDue(ctx context.Context, current CurrentBuild) (*Verifie
 	now := c.cfg.Now()
 	sanitizeScheduleTimes(&state, now)
 	// After a failure, NextAttempt governs retries even if the clock moved backward.
-	if state.Failures == 0 && !state.LastSuccessfulCheck.IsZero() && now.Sub(state.LastSuccessfulCheck) < 24*time.Hour {
+	if !force && state.Failures == 0 && !state.LastSuccessfulCheck.IsZero() && now.Sub(state.LastSuccessfulCheck) < 24*time.Hour {
 		return c.cachedReleaseForCurrent(state, current, now), false, nil
 	}
-	if now.Before(state.NextAttempt) {
+	if !force && now.Before(state.NextAttempt) {
 		return c.cachedReleaseForCurrent(state, current, now), false, nil
 	}
 	// Once the daily cooldown expires, allow a fresh batch of three attempts.
@@ -334,7 +338,7 @@ func (c *Client) CheckIfDue(ctx context.Context, current CurrentBuild) (*Verifie
 		return nil, true, saveErr
 	}
 	var verified *VerifiedRelease
-	if response.Release != nil {
+	if response.Release != nil || response.UpdateAvailable {
 		verified, err = c.verifyRelease(response, current, state.HighestAcceptedVersion, now)
 		if err != nil {
 			c.recordFailure(&state, now)
