@@ -2115,6 +2115,7 @@ func (h *Handler) applyGoalEdit(ctx context.Context, taskID string, g goalEdit) 
 
 type updateTaskArgs struct {
 	TaskRef
+	SettingsHash            string
 	Title                   string
 	Prompt                  string
 	Tag                     models.TaskTag
@@ -2142,6 +2143,7 @@ func (h *Handler) UpdateTask(c echo.Context) error {
 		return err
 	}
 	args := updateTaskArgs{
+		SettingsHash:      c.FormValue("settings_hash"),
 		TaskRef:           TaskRef{TaskID: taskID},
 		Title:             c.FormValue("title"),
 		Prompt:            c.FormValue("prompt"),
@@ -2181,7 +2183,17 @@ func (h *Handler) UpdateTask(c echo.Context) error {
 			return actionHTTPError(err)
 		}
 	}
-	if _, err := actUpdateTask(h, c.Request().Context(), args); err != nil {
+	update := actUpdateTask
+	if args.SettingsHash != "" {
+		update = actUpdateTaskChecked
+	}
+	if _, err := update(h, c.Request().Context(), args); err != nil {
+		var conflict *echo.HTTPError
+		if errors.As(err, &conflict) && conflict.Code == http.StatusConflict && conflict.Message == persistence.ErrTaskEditConflict.Error() {
+			c.Response().Header().Set("HX-Reswap", "none")
+			c.Response().Header().Set("X-Task-Edit-Conflict", "true")
+			setHTMXToast(c, persistence.ErrTaskEditConflict.Error(), "failed")
+		}
 		if ok, resp := noModelsResponse(c, err); ok {
 			return resp
 		}
@@ -2193,7 +2205,12 @@ func (h *Handler) UpdateTask(c echo.Context) error {
 	return c.Redirect(http.StatusSeeOther, "/tasks/"+taskID)
 }
 
-var actUpdateTask = defineAction("task.update", ownTaskRef[updateTaskArgs], func(h *Handler, ctx context.Context, a updateTaskArgs) (struct{}, error) {
+// Distinct actions prevent older peers silently ignoring edit preconditions.
+var actUpdateTask = defineAction("task.update", ownTaskRef[updateTaskArgs], updateTaskSettings)
+var actUpdateTaskChecked = defineAction("task.update.checked", ownTaskRef[updateTaskArgs], updateTaskSettings)
+
+func updateTaskSettings(h *Handler, ctx context.Context, a updateTaskArgs) (struct{}, error) {
+	defer persistence.LockTaskSettings(a.TaskID)()
 	taskID := a.TaskID
 	defer removeStagedUploads(taskID, a.Files)
 	task, err := h.loadTask(ctx, taskID)
@@ -2272,7 +2289,14 @@ var actUpdateTask = defineAction("task.update", ownTaskRef[updateTaskArgs], func
 		}
 	}
 	applog.Infof("[handler] UpdateTask id=%s title=%q category=%s->%s tag=%s", taskID, task.Title, oldCategory, newCategory, task.Tag)
-	if err := h.taskSvc.Update(ctx, task); err != nil {
+	saveCtx := ctx
+	if a.SettingsHash != "" {
+		saveCtx = persistence.WithTaskEditBase(ctx, taskID, a.SettingsHash)
+	}
+	if err := h.taskSvc.Update(saveCtx, task); err != nil {
+		if errors.Is(err, persistence.ErrTaskEditConflict) {
+			return struct{}{}, statusErr(http.StatusConflict, err.Error())
+		}
 		if errors.Is(err, service.ErrDuplicateTask) {
 			return struct{}{}, statusErr(http.StatusConflict, "A task with this name already exists in this project")
 		}
@@ -2308,7 +2332,7 @@ var actUpdateTask = defineAction("task.update", ownTaskRef[updateTaskArgs], func
 		return struct{}{}, h.taskRepo.UpdateCategory(ctx, taskID, newCategory)
 	}
 	return struct{}{}, nil
-})
+}
 
 func liveTaskListRequest(c echo.Context) bool {
 	header := c.Request().Header
