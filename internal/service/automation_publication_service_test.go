@@ -2103,6 +2103,8 @@ func TestScheduleExplicitStartAfterOccurrenceMove(t *testing.T) {
 	require.NoError(t, repo.UpdateBatchForProject(ctx, projectID, []string{id}, func(s *models.Schedule) error {
 		return s.MoveOccurrences([]int64{nine.Unix(), nine.AddDate(0, 0, 7).Unix()}, func(slot time.Time) time.Time { return slot.Add(2 * time.Hour) }, time.Now())
 	}))
+	_, err = repo.ApplyCalendarAction(ctx, projectID, models.ScheduleCalendarAction{Action: "skip", Skips: []models.ScheduleSkip{{ScheduleID: id, StartAt: eleven.Unix(), EndAt: eleven.Unix() + 1}}}, time.Now())
+	require.NoError(t, err)
 	opened, err := h.drafts.LoadCurrentCandidate(ctx, projectID, request.AutomationID)
 	require.NoError(t, err)
 	request.Candidate = opened.Candidate
@@ -2122,6 +2124,9 @@ func TestScheduleExplicitStartAfterOccurrenceMove(t *testing.T) {
 	require.NotContains(t, saved.OccurrenceMoves, nine.Unix())
 	following := eleven.AddDate(0, 0, 7)
 	require.Equal(t, &following, saved.ComputeNextRun(nine))
+	state, err := repo.CalendarState(ctx, projectID)
+	require.NoError(t, err)
+	require.Equal(t, []models.ScheduleSkip{{ScheduleID: id, StartAt: nine.Unix(), EndAt: nine.Unix() + 1}}, state.Skips)
 }
 
 func TestScheduleCadenceAfterOccurrenceMove(t *testing.T) {

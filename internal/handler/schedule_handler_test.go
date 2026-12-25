@@ -2436,6 +2436,8 @@ func TestScheduleExplicitStartAfterOccurrenceMove(t *testing.T) {
 	require.NoError(t, repo.UpdateBatchForProject(ctx, projectID, []string{id}, func(s *models.Schedule) error {
 		return s.MoveOccurrences([]int64{nine.Unix(), nine.AddDate(0, 0, 7).Unix()}, func(slot time.Time) time.Time { return slot.Add(2 * time.Hour) }, time.Now())
 	}))
+	_, err := repo.ApplyCalendarAction(ctx, projectID, models.ScheduleCalendarAction{Action: "skip", Skips: []models.ScheduleSkip{{ScheduleID: id, StartAt: eleven.Unix(), EndAt: eleven.Unix() + 1}}}, time.Now())
+	require.NoError(t, err)
 	endpoint := "/schedules/" + id + "?project_id=" + projectID + "&from=task-panel"
 	form := url.Values{"original_run_at": {"2040-01-02T11:00"}, "run_at": {"2040-01-02T11:00"}, "repeat_type": {"weekly"}, "repeat_interval": {"1"}, "timezone": {"UTC"}, "original_timezone": {"UTC"}, "original_repeat_type": {"daily"}, "original_repeat_interval": {"1"}}
 	form.Set("run_at", "2040-01-02T09:00")
@@ -2449,6 +2451,9 @@ func TestScheduleExplicitStartAfterOccurrenceMove(t *testing.T) {
 	require.NotContains(t, saved.OccurrenceMoves, nine.Unix())
 	following := eleven.AddDate(0, 0, 7)
 	require.Equal(t, &following, saved.ComputeNextRun(nine))
+	state, err := repo.CalendarState(ctx, projectID)
+	require.NoError(t, err)
+	require.Equal(t, []models.ScheduleSkip{{ScheduleID: id, StartAt: nine.Unix(), EndAt: nine.Unix() + 1}}, state.Skips)
 }
 
 func TestScheduleCadenceAfterOccurrenceMove(t *testing.T) {
