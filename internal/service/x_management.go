@@ -262,6 +262,7 @@ func (x *XAccounts) rotateApp(ctx context.Context, project string, g persistence
 	if next == app {
 		return nil, channel.ErrInvalidPolicy
 	}
+	next.Initial = false
 	sealed := x.seal(appLabel(g.C), next)
 	if err := x.db.XRotateApp(ctx, project, g, sealed); err != nil {
 		return nil, err

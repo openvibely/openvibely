@@ -849,3 +849,63 @@ func TestXVideoFinalStatus(t *testing.T) {
 		}
 	}
 }
+
+func TestXOverlappingAppSetup(t *testing.T) {
+	ctx, x, api, existing, _ := setupXRefresh(t, time.Hour)
+	o, err := x.db.Inbound(ctx, existing.C.ID, "", existing.C.Account)
+	require.NoError(t, err)
+	begin := func(code, secret, bearer string) func() (string, error) {
+		t.Helper()
+		link, err := x.Begin(ctx, o.Project, "browser", XConnect{Client: "new-app", Secret: secret, AppBearer: bearer, AppCap: 500, Cap: 100, Estimate: 1})
+		require.NoError(t, err)
+		u, err := url.Parse(link)
+		require.NoError(t, err)
+		api.Bind(code, u.Query().Get("code_challenge"))
+		return func() (string, error) {
+			return x.Callback(ctx, "browser", "127.0.0.1:9111", u.Query().Get("state"), code)
+		}
+	}
+	first := begin("21", "secret", "bearer")
+	second := begin("22", "secret", "bearer")
+	wrongSecret := begin("23", "other", "bearer")
+	wrongBearer := begin("24", "secret", "other")
+	stale := begin("25", "secret", "replacement")
+	// Finish another callback between the app lookup and the first commit.
+	overlap := begin("26", "secret", "bearer")
+	var id string
+	x.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		resp, err := api.RoundTrip(req)
+		if req.URL.Path == "/2/users/me" && req.Header.Get("Authorization") == "Bearer access-26" {
+			var firstErr error
+			id, firstErr = first()
+			require.NoError(t, firstErr)
+		}
+		return resp, err
+	})
+	id3, err := overlap()
+	require.NoError(t, err)
+	require.NotEmpty(t, id)
+	third, err := x.db.XLoad(ctx, id3)
+	require.NoError(t, err)
+	require.Equal(t, "26", third.C.Account)
+	id2, err := second()
+	require.NoError(t, err)
+	a, err := x.db.XLoad(ctx, id)
+	require.NoError(t, err)
+	b, err := x.db.XLoad(ctx, id2)
+	require.NoError(t, err)
+	require.Equal(t, "21", a.C.Account)
+	require.Equal(t, "22", b.C.Account)
+	require.Equal(t, a.App, b.App)
+	require.Equal(t, a.App, third.App)
+	require.NotEqual(t, a.Token, b.Token)
+	_, err = wrongSecret()
+	require.ErrorIs(t, err, channel.ErrConflict)
+	_, err = wrongBearer()
+	require.ErrorIs(t, err, channel.ErrConflict)
+	replacement := "replacement"
+	_, err = x.rotateApp(ctx, o.Project, a, XManage{AppRevision: xDigest(string(a.App)), AppBearer: &replacement})
+	require.NoError(t, err)
+	_, err = stale()
+	require.ErrorIs(t, err, channel.ErrConflict)
+}
