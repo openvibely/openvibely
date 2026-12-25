@@ -323,7 +323,7 @@ func (r *ChannelMessageRouter) dispatchDelivery(ctx context.Context, a channel.A
 	o := a.Origin
 	// Background deliveries have no session. Resolve scope from the stored project.
 	if p, _ := models.PrincipalFromContext(ctx); p.OrgID == "" && r.access != nil {
-		project, err := r.access.store.Get(ctx, o.Project)
+		project, err := r.access.store.Get(persistence.WithServerMaintenance(ctx), o.Project)
 		if err != nil {
 			return preSendFailure(err)
 		}

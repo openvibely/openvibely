@@ -71,10 +71,6 @@ func (p *deliveryProvider) Send(ctx context.Context, a channel.Action) channel.R
 
 type channelOrgAccess struct{ persistence.ProjectAccessStore }
 
-func (channelOrgAccess) Get(_ context.Context, project string) (*models.ProjectAccess, error) {
-	return &models.ProjectAccess{ProjectID: project, OrgID: "second"}, nil
-}
-
 func (channelOrgAccess) Role(ctx context.Context, user, project string) (string, error) {
 	p, _ := models.PrincipalFromContext(ctx)
 	if p.OrgID != "second" || user != models.BootstrapUserID || p.Role != "" || p.IsServerAdmin {
@@ -84,8 +80,11 @@ func (channelOrgAccess) Role(ctx context.Context, user, project string) (string,
 }
 
 func TestChannelDeliveryLease(t *testing.T) {
-	ctx, env, _, _, _, _, _, project, router, _, _, _, _ := setupChannelMessageRouterTest(t)
-	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	ctx, env, _, _, _, _, _, _, router, _, _, _, _ := setupChannelMessageRouterTest(t)
+	require.NoError(t, env.Fixtures.SeedOrganizationOwner(ctx, "second", models.BootstrapUserID))
+	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: "second"})
+	project := &models.Project{Name: "Delivery project"}
+	require.NoError(t, env.Projects.Create(ctx, project))
 	store := env.ChannelConnections
 	manager := channel.NewManager(1, store)
 	defer manager.Shutdown(ctx)
@@ -98,7 +97,7 @@ func TestChannelDeliveryLease(t *testing.T) {
 	})
 	router.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
 	router.ConfigureConnections(store, manager, func(context.Context, channel.Action) error { return nil })
-	c := channel.Connection{ID: "bot", Provider: "x", Scope: "fixture", Account: "42", OwnerKind: "organization", OwnerID: "default", Enabled: true, CredentialRef: "original"}
+	c := channel.Connection{ID: "bot", Provider: "x", Scope: "fixture", Account: "42", OwnerKind: "organization", OwnerID: "second", Enabled: true, CredentialRef: "original"}
 	require.NoError(t, store.Save(ctx, c, 0))
 	require.NoError(t, store.Assign(ctx, project.ID, c.ID, true, false, 0))
 	require.NoError(t, router.ReloadConnections(ctx))
@@ -113,7 +112,7 @@ func TestChannelDeliveryLease(t *testing.T) {
 	job := channel.Action{Origin: o, Operation: "send", Kind: "account", Target: "me"}
 	t.Run("organization follows the sender without reviewer privileges", func(t *testing.T) {
 		r := *router
-		r.SetProjectAuthorization(NewProjectAccessService(channelOrgAccess{}), false)
+		r.SetProjectAuthorization(NewProjectAccessService(channelOrgAccess{env.ProjectAccess}), false)
 		for _, user := range []string{o.Principal, "reviewer"} {
 			scoped := models.WithPrincipal(ctx, models.Principal{UserID: user, OrgID: "second", Role: "owner", IsServerAdmin: true})
 			require.True(t, r.sendBound(scoped, job, nil).OK)
@@ -131,6 +130,28 @@ func TestChannelDeliveryLease(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, want, state)
 	}
+	t.Run("background delivery rechecks saved sender", func(t *testing.T) {
+		org := NewOrganizationService(env.Organizations, "secret")
+		invite, err := org.Invite(ctx, models.BootstrapUserID, "member")
+		require.NoError(t, err)
+		user, err := org.Accept(ctx, invite, "delivery-sender", "long-password-value", "")
+		require.NoError(t, err)
+		require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project.ID, user.UserID, "editor"))
+		sender := models.WithPrincipal(ctx, user.Principal)
+		a := job
+		a.Origin.Principal = user.UserID
+		require.NoError(t, store.Queue(sender, "authorized", a, time.Now()))
+		require.NoError(t, router.DeliverJob(t.Context(), "authorized"))
+		checkState(t, "authorized", "sent")
+		require.Len(t, writes, 1)
+		require.Equal(t, user.UserID, (<-writes).Origin.Principal)
+
+		require.NoError(t, store.Queue(sender, "downgraded", a, time.Now()))
+		require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project.ID, user.UserID, "viewer"))
+		require.NoError(t, router.DeliverJob(t.Context(), "downgraded"))
+		checkState(t, "downgraded", "blocked")
+		require.Empty(t, writes)
+	})
 	t.Run("quarantined during rate limit", func(t *testing.T) {
 		const id = "expired"
 		require.NoError(t, store.Queue(ctx, id, job, time.Now()))
