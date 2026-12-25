@@ -384,7 +384,43 @@ func TestBrowserFunctional_ChangesSplitActionComposer(t *testing.T) {
 		b.waitFor("ghost appearance", `(()=>{const b=document.querySelector('#composer-changes-action [data-changes-primary]'),t=document.querySelector('#composer-changes-action [data-changes-settings-toggle]');return String(b.classList.contains('btn-ghost')&&getComputedStyle(b).fontSize==='12px'&&getComputedStyle(b).opacity==='0.5'&&getComputedStyle(t,'::before').display==='none'&&t.querySelector('polyline')!==null)})()`, "true")
 		b.waitFor("model-selector spacing and split boundary", `(()=>{const a=document.querySelector('#composer-changes-action [data-changes-primary]'),t=document.querySelector('#composer-changes-action [data-changes-settings-toggle]'),r=document.createRange();r.selectNodeContents(a);const text=r.getBoundingClientRect(),arrow=t.querySelector('svg').getBoundingClientRect(),boundary=t.getBoundingClientRect();return String(Math.abs(arrow.left-text.right-10)<.1&&Math.abs(boundary.left-text.right-6)<.1&&Math.abs((arrow.left+arrow.right-boundary.left-boundary.right)/2)<.1)})()`, "true")
 		b.evaluate(`window.taskWorkspace.openThread();'ok'`)
+		setMotion := func(value string) {
+			b.call("Emulation.setEmulatedMedia", map[string]any{"features": []map[string]string{{"name": "prefers-reduced-motion", "value": value}}}, nil)
+		}
+		hoverGit := func(selector string) {
+			t.Helper()
+			raw := b.evaluate(`(()=>{const r=document.querySelector('#composer-changes-action ` + selector + `').getBoundingClientRect();return JSON.stringify([r.x+r.width/2,r.y+r.height/2]);})()`)
+			var point [2]float64
+			if err := json.Unmarshal([]byte(raw), &point); err != nil {
+				t.Fatal(err)
+			}
+			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": point[0], "y": point[1]}, nil)
+			b.waitFor("independent hover on "+selector, `(()=>{
+			 const btn=document.querySelector('#composer-changes-action `+selector+`');
+			 const other=btn.parentElement.querySelector('.btn:not(:hover)');
+			 return String(btn.matches(':hover')&&getComputedStyle(btn).opacity==='1'&&getComputedStyle(btn).backgroundColor!=='rgba(0, 0, 0, 0)'&&getComputedStyle(btn).backgroundColor!==getComputedStyle(other).backgroundColor);
+			})()`, "true")
+		}
+		setMotion("reduce")
+		b.evaluate(`window.gitBounces=[];
+		 document.querySelector('#composer-changes-action .ov-changes-split').addEventListener('click',e=>{
+		  const button=e.target.closest('.btn');
+		  const pop=e.currentTarget.getAnimations().find(a=>a.animationName==='button-pop');
+		  const fade=button.getAnimations().some(a=>a.transitionProperty==='background-color'&&a.effect.getTiming().duration===420&&getComputedStyle(button).transitionTimingFunction.includes('ease-in-out'));
+		  if(pop||fade)window.gitBounces.push(pop?.effect.getTiming().duration===250&&fade?(button.hasAttribute('data-changes-primary')?'primary':'settings'):'unexpected');
+		 });'ok'`)
 		b.click(`#composer-changes-action [data-changes-settings-toggle]`)
+		b.waitFor("reduced motion opens settings without bounce", `String(document.querySelector('#composer-changes-split-settings').matches(':popover-open') && !window.gitBounces.length)`, "true")
+		b.clickMenuBackdrop(`#composer-changes-action [data-changes-settings-toggle]`)
+		setMotion("no-preference")
+		hoverGit(`[data-changes-settings-toggle]`)
+		b.click(`#composer-changes-action [data-changes-settings-toggle]`)
+		b.waitFor("settings bounces the whole split", `window.gitBounces.join()`, "settings")
+		b.waitFor("settings background fades while the arrow stays visible", `(()=>{
+		 const toggle=document.querySelector('#composer-changes-action [data-changes-settings-toggle]');
+		 return String(toggle.matches('[aria-expanded="true"]')&&getComputedStyle(toggle).opacity==='1'&&
+		  [...toggle.parentElement.querySelectorAll('.btn')].every(b=>getComputedStyle(b).backgroundColor==='rgba(0, 0, 0, 0)'));
+		})()`, "true")
 		b.waitFor("no preference reminder", `String(document.querySelector('#composer-changes-action [data-changes-save-state]').hidden)`, "true")
 		b.evaluate(`window.popupAligned=edge=>{
 		 const panel=document.querySelector('#composer-changes-split-settings');
@@ -419,7 +455,6 @@ func TestBrowserFunctional_ChangesSplitActionComposer(t *testing.T) {
 		checkDropdown("target-repo")
 		checkDropdown("target-branch")
 		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 5, "y": 5}, nil)
-		b.waitFor("open highlight persists", `(()=>{const a=document.querySelector('#composer-changes-action [data-changes-primary]'),b=document.querySelector('#composer-changes-action [data-changes-settings-toggle]');return String(!a.matches(':hover')&&!b.matches(':hover')&&b.getAttribute('aria-expanded')==='true'&&getComputedStyle(b).opacity==='1'&&getComputedStyle(a).backgroundColor!=='rgba(0, 0, 0, 0)'&&getComputedStyle(b).backgroundColor!==getComputedStyle(a).backgroundColor)})()`, "true")
 		b.evaluate(`window.popupTop=()=>document.querySelector('#composer-changes-split-settings').getBoundingClientRect().top;
 		window.prTop=popupTop();
 		window.openVibelyJSON=async(mode,path,options)=>{
@@ -443,7 +478,9 @@ func TestBrowserFunctional_ChangesSplitActionComposer(t *testing.T) {
 		// A native click only starts the request. Sample the fixture after the
 		// merge response so a slow action cannot leave us checking a stale snapshot.
 		b.evaluate(`document.addEventListener('htmx:afterRequest',event=>{if(event.detail.requestConfig?.path.split('?')[0].endsWith('/worktree/merge'))window.composerMergeCompleted=event.detail.successful;});'ok'`)
+		hoverGit(`[data-changes-primary]`)
 		b.click(`#composer-changes-action [data-changes-primary]`)
+		b.waitFor("primary bounces the whole split", `window.gitBounces.join()`, "settings,primary")
 		b.waitFor("composer merge completed", `String(window.composerMergeCompleted===true)`, "true")
 		b.evaluate(`fetch('/fixture-state').then(r=>r.json()).then(s=>window.composerActions=s.actions);'ok'`)
 		b.waitFor("composer dispatches selected merge once", `String(window.composerActions?.length===1&&window.composerActions[0].merge_type==='merge'&&window.composerActions[0].changes_target==='main')`, "true")
