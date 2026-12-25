@@ -63,7 +63,7 @@ func defineAction[A, R any](name string, owner func(*Handler, context.Context, A
 		if _, _, err := owner(h, ctx, args); err != nil {
 			return out, actionHTTPError(err)
 		}
-		out, err = run(h, ctx, args)
+		out, err = run(h, models.WithUserAction(ctx), args)
 		return out, actionHTTPError(err)
 	}
 }
@@ -105,7 +105,7 @@ func (h *Handler) runRemoteAction(ctx context.Context, action remote.Action) rem
 		}
 		return remote.EncodeResult(nil, err, nil)
 	}
-	res, err := a.run(h, ctx, args.Elem().Interface())
+	res, err := a.run(h, models.WithUserAction(ctx), args.Elem().Interface())
 	var httpErr *echo.HTTPError
 	if errors.As(err, &httpErr) {
 		err = &remote.StatusError{Status: httpErr.Code, Message: fmt.Sprint(httpErr.Message)}

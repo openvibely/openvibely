@@ -607,7 +607,7 @@ func (s *XService) processMention(ctx context.Context, tweet XTweet, user XUser)
 		if sender == nil || sender.Disabled {
 			return false, persistence.ErrProjectDenied
 		}
-		ctx = models.WithPrincipal(ctx, sender.Principal)
+		ctx = models.WithUserAction(models.WithPrincipal(ctx, sender.Principal))
 		if err := (&authz.Authorizer{Store: s.workerSvc.runAccess}).Require(ctx, projectID, authz.Edit); err != nil {
 			return false, err
 		}

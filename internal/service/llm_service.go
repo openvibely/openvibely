@@ -2049,6 +2049,7 @@ func (s *LLMService) publishTaskThreadInputAppliedEvents(execID string, inputs [
 			continue
 		}
 		s.broadcaster.Publish(events.TaskEvent{
+			ActorUserID:    input.ActorUserID(),
 			Type:           events.TaskThreadInputApplied,
 			ProjectID:      input.ProjectID,
 			TaskID:         input.TaskID,
@@ -2069,6 +2070,7 @@ func (s *LLMService) publishTaskThreadInputQueuedEvents(inputs []models.ThreadIn
 			continue
 		}
 		s.broadcaster.Publish(events.TaskEvent{
+			ActorUserID:    input.ActorUserID(),
 			Type:           events.TaskThreadInputQueued,
 			AuthorName:     channelEventAuthor(s.taskSvc, input.AuthorName),
 			ProjectID:      input.ProjectID,

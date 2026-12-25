@@ -297,14 +297,15 @@ func (h *Handler) buildStreamingResponseActionRuntime(ctx context.Context, param
 
 // startDirectTaskFollowup announces an admitted turn to other open views
 // before the worker can stream. Queued turns are announced on promotion.
-func (h *Handler) startDirectTaskFollowup(task *models.Task, params streamingResponseParams) error {
+func (h *Handler) startDirectTaskFollowup(ctx context.Context, task *models.Task, params streamingResponseParams) error {
 	if h.broadcaster != nil {
 		h.broadcaster.Publish(events.TaskEvent{
-			Type:      events.TaskThreadExecutionStarted,
-			ProjectID: task.ProjectID,
-			TaskID:    task.ID,
-			TaskName:  task.Title,
-			ExecID:    params.ExecID,
+			ActorUserID: models.ActorUserID(ctx),
+			Type:        events.TaskThreadExecutionStarted,
+			ProjectID:   task.ProjectID,
+			TaskID:      task.ID,
+			TaskName:    task.Title,
+			ExecID:      params.ExecID,
 		})
 	}
 	return h.startStreamingResponse(params)
@@ -1491,6 +1492,7 @@ func (h *Handler) publishThreadInputAppliedEvents(params streamingResponseParams
 	for _, input := range inputs {
 		if h.broadcaster != nil && input.TaskID != "" {
 			h.broadcaster.Publish(events.TaskEvent{
+				ActorUserID:    input.ActorUserID(),
 				Type:           events.TaskThreadInputApplied,
 				ProjectID:      input.ProjectID,
 				TaskID:         input.TaskID,
@@ -1502,6 +1504,7 @@ func (h *Handler) publishThreadInputAppliedEvents(params streamingResponseParams
 		}
 		if h.chatBroadcaster != nil && input.Scope == models.ThreadInputScopeChat {
 			h.publishChatEvent(events.ChatEvent{
+				ActorUserID:    input.ActorUserID(),
 				Type:           events.ChatThreadInputApplied,
 				ProjectID:      input.ProjectID,
 				ExecID:         params.ExecID,
@@ -1568,6 +1571,7 @@ func (h *Handler) publishTaskInputQueued(input models.ThreadInput) {
 			kind = events.TaskThreadInputSteered
 		}
 		h.broadcaster.Publish(events.TaskEvent{
+			ActorUserID:    input.ActorUserID(),
 			Type:           kind,
 			AuthorName:     h.taskInputAuthor(input.AuthorName),
 			ProjectID:      input.ProjectID,
@@ -1585,6 +1589,7 @@ func (h *Handler) publishThreadInputQueuedEvents(inputs []models.ThreadInput) {
 		h.publishTaskInputQueued(input)
 		if h.chatBroadcaster != nil && input.Scope == models.ThreadInputScopeChat {
 			h.publishChatEvent(events.ChatEvent{
+				ActorUserID:    input.ActorUserID(),
 				Type:           events.ChatNewMessage,
 				ProjectID:      input.ProjectID,
 				ExecID:         input.ID,
@@ -2014,6 +2019,7 @@ func (h *Handler) startQueuedChatInput(ctx context.Context, input models.ThreadI
 	}
 	if h.chatBroadcaster != nil {
 		h.publishChatEvent(events.ChatEvent{
+			ActorUserID:    input.ActorUserID(),
 			Type:           events.ChatNewMessage,
 			AuthorName:     exec.AuthorName,
 			ProjectID:      input.ProjectID,
@@ -2151,7 +2157,7 @@ func (h *Handler) cancelUnstartableQueuedInput(ctx context.Context, input models
 		return false
 	}
 	if cancelled, err := h.threadInputRepo.CancelPending(ctx, input.ID); err == nil {
-		h.publishThreadInputCancelledEvent(cancelled)
+		h.publishThreadInputCancelledEvent(cancelled, "")
 		h.recheckSwarmAfterInputCancellation(ctx, cancelled)
 		return true
 	} else if !errors.Is(err, persistence.ErrInputNotPending) {
@@ -2326,12 +2332,13 @@ func (h *Handler) retryFailedTaskThreadExecution(ctx context.Context, taskID str
 	}
 	if h.broadcaster != nil {
 		h.broadcaster.Publish(events.TaskEvent{
-			Type:      events.TaskThreadExecutionStarted,
-			ProjectID: task.ProjectID,
-			TaskID:    taskID,
-			TaskName:  task.Title,
-			ExecID:    exec.ID,
-			Message:   failed.PromptSent,
+			ActorUserID: models.ActorUserID(ctx),
+			Type:        events.TaskThreadExecutionStarted,
+			ProjectID:   task.ProjectID,
+			TaskID:      taskID,
+			TaskName:    task.Title,
+			ExecID:      exec.ID,
+			Message:     failed.PromptSent,
 		})
 	}
 	h.resumeUserStoppedGoalForManualStart(ctx, taskID, models.TaskOriginWeb, "")
@@ -2512,6 +2519,7 @@ func (h *Handler) startQueuedTaskThreadInput(ctx context.Context, input models.T
 	}
 	if h.broadcaster != nil {
 		h.broadcaster.Publish(events.TaskEvent{
+			ActorUserID:    input.ActorUserID(),
 			Type:           events.TaskThreadExecutionStarted,
 			ProjectID:      task.ProjectID,
 			TaskID:         input.TaskID,
@@ -2521,6 +2529,7 @@ func (h *Handler) startQueuedTaskThreadInput(ctx context.Context, input models.T
 			PendingInputID: input.ID,
 		})
 		h.broadcaster.Publish(events.TaskEvent{
+			ActorUserID:    input.ActorUserID(),
 			Type:           events.TaskThreadInputApplied,
 			ProjectID:      task.ProjectID,
 			TaskID:         input.TaskID,
@@ -4668,6 +4677,7 @@ func (h *Handler) enqueueTaskMessage(ctx context.Context, taskID, message, origi
 	}
 	if h.broadcaster != nil {
 		h.broadcaster.Publish(events.TaskEvent{
+			ActorUserID:    queued.ActorUserID(),
 			Type:           events.TaskThreadInputQueued,
 			AuthorName:     h.taskInputAuthor(queued.AuthorName),
 			ProjectID:      task.ProjectID,

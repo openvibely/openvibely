@@ -95,9 +95,9 @@ func (r *TaskRepo) PrepareSwarmRerun(ctx context.Context, parent, child *models.
 				status = models.StatusRunning
 			}
 			if task.Category != models.CategoryActive {
-				r.broadcaster.Publish(events.TaskEvent{Type: events.TaskCategoryChanged, TaskID: task.ID, TaskName: task.Title, ProjectID: task.ProjectID, Category: string(models.CategoryActive), OldCategory: string(task.Category)})
+				r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskCategoryChanged, TaskID: task.ID, TaskName: task.Title, ProjectID: task.ProjectID, Category: string(models.CategoryActive), OldCategory: string(task.Category)})
 			}
-			r.broadcaster.Publish(events.TaskEvent{Type: events.TaskStatusChanged, TaskID: task.ID, TaskName: task.Title, ProjectID: task.ProjectID, Category: string(models.CategoryActive), Status: string(status), OldStatus: string(task.Status)})
+			r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskStatusChanged, TaskID: task.ID, TaskName: task.Title, ProjectID: task.ProjectID, Category: string(models.CategoryActive), Status: string(status), OldStatus: string(task.Status)})
 		}
 	}
 	return nil

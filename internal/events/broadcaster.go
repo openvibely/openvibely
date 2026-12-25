@@ -85,6 +85,7 @@ type GitPreferences struct {
 // TaskEvent represents a task state change event
 type TaskEvent struct {
 	AudienceOrgID  string             `json:"-"`
+	ActorUserID    string             `json:"actor_user_id,omitempty" remote:"raw"` // verified actor on the originating server
 	GitPreferences *GitPreferences    `json:"preferences,omitempty"`
 	Merge          *MergeNotification `json:"merge,omitempty"`
 	GitPickerID    string             `json:"picker_id,omitempty" remote:"raw"`
@@ -99,6 +100,7 @@ type TaskEvent struct {
 	DependencyName      string        `json:"dependency_name,omitempty"`
 	Type                TaskEventType `json:"type"`
 	TaskID              string        `json:"task_id"`
+	TaskIDs             []string      `json:"task_ids,omitempty"` // Bulk projection changes within this project.
 	TaskMoved           bool          `json:"task_moved,omitempty"`
 	TaskName            string        `json:"task_name,omitempty"`
 	ProjectID           string        `json:"project_id,omitempty"`

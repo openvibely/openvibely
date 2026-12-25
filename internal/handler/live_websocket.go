@@ -370,7 +370,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 					defer stop()
 					pickerOrder.Lock()
 					defer pickerOrder.Unlock()
-					err := h.saveLiveTaskModel(saveCtx, cmd)
+					err := h.saveLiveTaskModel(models.WithUserAction(saveCtx), cmd)
 					var status *echo.HTTPError
 					denied := errors.Is(err, authz.ErrDenied) || (errors.As(err, &status) && status.Code == http.StatusForbidden)
 					send(liveFrame{ID: cmd.ID, Event: "task_model_saved", Data: map[string]bool{"ok": err == nil, "denied": denied}})
@@ -793,6 +793,9 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				if cmd.TaskState {
 					cmd.updates = make(chan events.TaskEvent, 256)
 					cmd.resync = make(chan taskSortPreferences, 1)
+				} else {
+					// The inspector also needs the actor, but only for its single task.
+					cmd.updates = make(chan events.TaskEvent, 8)
 				}
 			}
 			if cmd.Op == "live" && cmd.AlertBadge && !cmd.TaskOnly && !cmd.LocalOnly && h.alertSvc != nil {
@@ -1341,14 +1344,19 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 				if ev.Type == events.AlertCreated || strings.HasPrefix(string(ev.Type), "task_") {
 					cmd.signalBadge()
 				}
-				if cmd.updates != nil && ev.TaskID != "" && ev.Type != events.TaskFilesChanged && strings.HasPrefix(string(ev.Type), "task_") {
+				single := ev.TaskID != "" && (!cmd.paneInspector() || cmd.TaskID == ev.TaskID)
+				bulk := ev.Type == events.TaskProjectionChanged && len(ev.TaskIDs) > 0
+				if cmd.updates != nil && (single || bulk) && ev.Type != events.TaskFilesChanged && strings.HasPrefix(string(ev.Type), "task_") {
 					select {
 					case cmd.updates <- ev:
-						if ev.Type == events.TaskMerged {
+						if ev.Type == events.TaskMerged && cmd.TaskState {
 							continue
 						}
 					default:
-						cmd.invalidateTasks("task_loss")
+						select {
+						case cmd.taskLoss <- struct{}{}:
+						default:
+						}
 					}
 				} else if !cmd.paneInspector() || ev.TaskID == "" || ev.TaskID == cmd.TaskID {
 					cmd.invalidateTasks(string(ev.Type))
@@ -1381,7 +1389,7 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 			}
 			if hubInputs && ev.ProjectID != models.AllProjectsID && ev.Type != events.ChatUserInputRequested && ev.Type != events.ChatUserInputResolved {
 				// Let peers discover project chats without forwarding their transcript.
-				if ev.ChangesExecutions() && !send(liveFrame{Event: "execution_change", Data: events.ChatEvent{ProjectID: ev.ProjectID}}) {
+				if ev.ChangesExecutions() && !send(liveFrame{Event: "execution_change", Data: events.ChatEvent{ActorUserID: ev.ActorUserID, ProjectID: ev.ProjectID}}) {
 					return
 				}
 				continue

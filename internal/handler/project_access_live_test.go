@@ -99,6 +99,7 @@ func TestProjectAccessWebSocketRevokesOnlyDeniedSubscription(t *testing.T) {
 func TestProjectAccessChangeEndsOnlyThatUsersSubscriptions(t *testing.T) {
 	tc, e := organizationTestApp(t, true)
 	tc.handler.broadcaster = events.NewBroadcaster()
+	tc.handler.chatBroadcaster = events.NewChatBroadcaster()
 	access := service.NewProjectAccessService(tc.stores.ProjectAccess)
 	tc.handler.SetProjectAccessService(access)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -146,6 +147,13 @@ func TestProjectAccessChangeEndsOnlyThatUsersSubscriptions(t *testing.T) {
 		require.NoError(t, wsjson.Write(ctx, c.conn, liveCommand{Op: "live", ID: "watch", ProjectID: project.ID}))
 		require.Equal(t, "subscribed", next(c, "watch").Event)
 	}
+	_, err = actClearChat(tc.handler, ownerCtx, project.ID)
+	require.NoError(t, err)
+	for _, c := range []client{bob, carol} {
+		frame := next(c, "watch")
+		require.Equal(t, string(events.ChatHistoryCleared), frame.Event)
+		require.Equal(t, models.BootstrapUserID, frame.Data.(map[string]any)["actor_user_id"])
+	}
 	bobUser, err := org.Session(ctx, bob.token)
 	require.NoError(t, err)
 	require.NoError(t, access.SetMember(ownerCtx, project.ID, bobUser.UserID, ""))
@@ -156,9 +164,10 @@ func TestProjectAccessChangeEndsOnlyThatUsersSubscriptions(t *testing.T) {
 	require.Equal(t, "error", next(bob, "again").Event, "a removed user cannot subscribe again")
 
 	// Carol's subscription is untouched: a broadcast still reaches her.
-	tc.handler.broadcaster.Publish(events.TaskEvent{Type: events.TaskStatusChanged, ProjectID: project.ID, TaskID: "still-visible"})
+	tc.handler.broadcaster.Publish(events.TaskEvent{ActorUserID: models.BootstrapUserID, Type: events.TaskStatusChanged, ProjectID: project.ID, TaskID: "still-visible"})
 	frame := next(carol, "watch")
 	require.Equal(t, string(events.TaskStatusChanged), frame.Event)
+	require.Equal(t, models.BootstrapUserID, frame.Data.(map[string]any)["actor_user_id"])
 
 	// Logout closes that user's socket.
 	require.NoError(t, org.Logout(ctx, carol.token))
@@ -316,4 +325,81 @@ func TestPromptRequestCannotExpandLiveVisibility(t *testing.T) {
 	data, ok := frame.Data.(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, "visible", data["task_id"], "denied read must not authorize unrelated notifications")
+}
+
+func TestLiveEventActorsLocalAndRemote(t *testing.T) {
+	tc, _ := organizationTestApp(t, true)
+	h := tc.handler
+	h.broadcaster = events.NewBroadcaster()
+	h.chatBroadcaster = events.NewChatBroadcaster()
+	access := service.NewProjectAccessService(tc.stores.ProjectAccess)
+	h.SetProjectAccessService(access)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	invite, err := h.organizationSvc.Invite(ctx, models.BootstrapUserID, "member")
+	require.NoError(t, err)
+	bob, err := h.organizationSvc.Accept(ctx, invite, "bob", "bob-password-long", "")
+	require.NoError(t, err)
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, Role: "owner"})
+	member := models.WithPrincipal(ctx, bob.Principal)
+	project := createProject(t, h, "Actor fixture")
+	require.NoError(t, access.SetMember(owner, project.ID, bob.UserID, "editor"))
+	task := createTask(t, h, project.ID, "Actor fixture", backlog)
+	tasks, err := h.broadcaster.SubscribeProject(project.ID)
+	require.NoError(t, err)
+	defer h.broadcaster.Unsubscribe(tasks)
+	chats, err := h.chatBroadcaster.SubscribeProject(project.ID)
+	require.NoError(t, err)
+	defer h.chatBroadcaster.Unsubscribe(chats)
+	args := taskChainArgs{TaskRef: TaskRef{TaskID: task.ID, ProjectID: project.ID}}
+	for _, remote := range []bool{false, true} {
+		for _, actor := range []context.Context{owner, member} {
+			p, _ := models.PrincipalFromContext(actor)
+			args.Form = chainForm{Enabled: p.UserID == models.BootstrapUserID, Trigger: "on_completion"}
+			if remote {
+				_, res := runAction[*models.Task](t, h, actor, "task.chain", args)
+				requireOK(t, res)
+				_, res = runAction[struct{}](t, h, actor, "chat.clear", project.ID)
+				requireOK(t, res)
+			} else {
+				_, err := actTaskChain(h, actor, args)
+				require.NoError(t, err)
+				_, err = actClearChat(h, actor, project.ID)
+				require.NoError(t, err)
+			}
+			select {
+			case ev := <-tasks:
+				require.Equal(t, events.TaskChainChanged, ev.Type)
+				require.Equal(t, p.UserID, ev.ActorUserID)
+			case <-ctx.Done():
+				t.Fatal("missing task event")
+			}
+			select {
+			case ev := <-chats:
+				require.Equal(t, events.ChatHistoryCleared, ev.Type)
+				require.Equal(t, p.UserID, ev.ActorUserID)
+			case <-ctx.Done():
+				t.Fatal("missing chat event")
+			}
+		}
+	}
+	require.NoError(t, access.SetMember(owner, project.ID, bob.UserID, ""))
+	_, res := runAction[struct{}](t, h, member, "chat.clear", project.ID)
+	require.NotEmpty(t, res.Code)
+	require.Empty(t, chats)
+	// Queued work retains the original sender; a system input can run with the
+	// same permissions without being presented as a message from that user.
+	for _, source := range []string{models.TaskOriginWeb, models.TaskOriginSystemAgent} {
+		h.publishThreadInputQueuedEvents([]models.ThreadInput{{ProjectID: project.ID, Scope: models.ThreadInputScopeChat, Source: source, AuthorUserID: models.BootstrapUserID}})
+		select {
+		case ev := <-chats:
+			if source == models.TaskOriginWeb {
+				require.Equal(t, models.BootstrapUserID, ev.ActorUserID)
+			} else {
+				require.Empty(t, ev.ActorUserID)
+			}
+		case <-ctx.Done():
+			t.Fatal("missing queued event")
+		}
+	}
 }

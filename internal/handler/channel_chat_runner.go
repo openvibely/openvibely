@@ -53,7 +53,7 @@ func (h *Handler) StartChannelTaskRun(ctx context.Context, req service.ChannelTa
 			h.cancelUnauthorizedTurn(accessParams, models.ExecQueued)
 			return
 		}
-		ctx = authorized
+		ctx = models.WithUserAction(authorized)
 	}
 	task, err := h.taskRepo.GetByID(ctx, req.TaskID)
 	if err != nil || task == nil {
@@ -81,7 +81,7 @@ func (h *Handler) StartChannelTaskRun(ctx context.Context, req service.ChannelTa
 	h.reactivateAchievedGoalForManualFollowup(ctx, req.TaskID, req.ReplyContext.Source, "")
 	agentDef := h.resolveTaskAgentDefinitionForTask(ctx, req.TaskID, req.AgentDefinition)
 	systemContext := combineContexts(combineContexts(req.SystemContext, h.taskGoalContext(ctx, req.TaskID, agentDef)), worktreeContext)
-	h.startDirectTaskFollowup(task, streamingResponseParams{
+	h.startDirectTaskFollowup(ctx, task, streamingResponseParams{
 		ExecID:          req.ExecID,
 		PrincipalID:     channelRunPrincipalID(ctx),
 		TaskID:          req.TaskID,
