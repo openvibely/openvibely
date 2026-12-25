@@ -111,20 +111,24 @@ templ workerSettingsContent(maxWorkers int, runningWorkers int, totalRunning int
 		(() => {
 			const form = document.getElementById('worker-settings-content');
 			const save = form.querySelector('button[type=submit]');
-			const feedback = form.querySelector('[role=status]');
+			const feedback = form.querySelector('.settings-footer [role=status]');
 			const inputs = () => [...form.querySelectorAll('.worker-limit-input')];
-			const changed = field => field.valueAsNumber !== Number(field.defaultValue);
-			let saving = false, message = '', revision = 0;
+			const value = f => f.value === '' && !f.validity.badInput ? 0 : f.valueAsNumber;
+			const changed = f => value(f) !== Number(f.defaultValue);
+			let saving = false, message = '';
 
 			function update() {
 				const fields = inputs();
-				const global = fields[0].valueAsNumber;
+				const global = fields[0];
+				const ceiling = value(global);
 				for (const field of fields) {
-					field.dataset.unlimited = String(field.valueAsNumber === 0);
-					if (field !== fields[0]) {
-						if (global > 0) field.max = global;
-						else field.removeAttribute('max');
-					}
+					field.dataset.unlimited = String(value(field) === 0);
+					if (field === global) continue;
+					// An unchanged legacy cap above the saved ceiling must not block unrelated edits.
+					const previous = Number(global.defaultValue);
+					const stale = !changed(field) && previous > 0 && value(field) > previous && ceiling >= previous;
+					if (ceiling > 0 && !stale) field.max = ceiling;
+					else field.removeAttribute('max');
 				}
 				const dirty = fields.some(changed);
 				const over = fields.some(f => f.validity.rangeOverflow);
@@ -135,30 +139,59 @@ templ workerSettingsContent(maxWorkers int, runningWorkers int, totalRunning int
 			}
 			form.addEventListener('input', () => { message = ''; update(); });
 
-			// Keep drafts across stats refreshes and discard polls started before a save.
-			const polls = new WeakMap();
-			form.addEventListener('htmx:beforeRequest', e => {
-				if (e.detail.target.id === 'project-stats-tbody') polls.set(e.detail.xhr, revision);
-			});
-			const drafts = new Map();
-			form.addEventListener('htmx:beforeSwap', e => {
-				if (e.detail.target.id !== 'project-stats-tbody') return;
-				const started = polls.get(e.detail.xhr);
-				if (saving || (started !== undefined && started !== revision)) return e.preventDefault();
-				// A temporary capacity outage can omit all project rows.
-				for (const field of inputs()) {
-					if (changed(field)) drafts.set(field.id, field.value);
-					else drafts.delete(field.id);
+			// Keep the actual input node (including focus and any unfinished edit).
+			function refreshRow(row, next) {
+				const field = row.querySelector('input');
+				const incoming = next.querySelector('input');
+				if (!saving && field.defaultValue !== incoming.defaultValue) {
+					if (!changed(field)) field.value = incoming.value;
+					field.defaultValue = incoming.defaultValue;
 				}
-			});
-			form.addEventListener('htmx:afterSwap', e => {
-				if (e.detail.elt.id !== 'project-stats-tbody') return;
-				for (const field of inputs()) {
-					if (drafts.has(field.id)) field.value = drafts.get(field.id);
+				field.setAttribute('aria-label', incoming.getAttribute('aria-label'));
+				for (let i = 0; i < row.children.length - 1; i++) {
+					row.children[i].replaceWith(next.children[0]);
 				}
-				if (e.detail.elt.dataset.capacityAvailable === 'true') drafts.clear();
+			}
+			const warning = form.querySelector('[data-worker-warning]');
+			function refresh(event) {
+				const template = document.createElement('template');
+				template.innerHTML = event.data;
+				const next = template.content;
+				const projects = next.getElementById('project-stats-tbody');
+				refreshRow(form.querySelector('#global-row'), next.getElementById('global-row'));
+				if (projects.dataset.capacityAvailable === 'true') {
+					const body = form.querySelector('#project-stats-tbody tbody');
+					const existing = new Map([...body.rows].map(row => [row.id, row]));
+					for (const row of projects.querySelectorAll('tbody tr')) {
+						const current = existing.get(row.id);
+						if (current) refreshRow(current, row);
+						else body.append(row);
+						existing.delete(row.id);
+					}
+					for (const row of existing.values()) row.remove();
+					form.querySelector('#project-stats-tbody').dataset.capacityAvailable = 'true';
+				}
+				form.querySelector('#model-stats-tbody').replaceWith(next.getElementById('model-stats-tbody'));
+				warning.textContent = projects.dataset.capacityAvailable === 'true' ? '' : 'Project worker capacity is currently unavailable.';
 				update();
+			}
+			let live;
+			function visibility() {
+				if (document.hidden || !form.isConnected) {
+					live?.close();
+					live = null;
+				} else if (!live) {
+					const unavailable = () => { warning.textContent = 'Live worker statistics are unavailable.'; };
+					live = window.openVibelyLive?.workerCapacity({listeners:{worker_capacity:refresh, error:unavailable, retry:unavailable}});
+				}
+			}
+			document.addEventListener('visibilitychange', visibility);
+			form.addEventListener('htmx:beforeCleanupElement', e => {
+				if (e.target !== form) return;
+				document.removeEventListener('visibilitychange', visibility);
+				live?.close();
 			});
+			visibility();
 			form.addEventListener('submit', async e => {
 				e.preventDefault();
 				if (save.disabled) return;
@@ -166,7 +199,7 @@ templ workerSettingsContent(maxWorkers int, runningWorkers int, totalRunning int
 				const pending = projects.filter(changed);
 				// Raise the ceiling before increasing projects. Lower it after reducing them.
 				if (changed(global)) {
-					if (!global.valueAsNumber || (Number(global.defaultValue) > 0 && global.valueAsNumber > Number(global.defaultValue))) pending.unshift(global);
+					if (!value(global) || (Number(global.defaultValue) > 0 && value(global) > Number(global.defaultValue))) pending.unshift(global);
 					else pending.push(global);
 				}
 				saving = true;
@@ -176,15 +209,14 @@ templ workerSettingsContent(maxWorkers int, runningWorkers int, totalRunning int
 					for (const field of pending) {
 						const url = field === global ? '/workers' : '/workers/projects/' + encodeURIComponent(field.dataset.projectId) + '/limit';
 						const response = await fetch(url, {method:'POST', headers:{Accept:'application/json'},
-							body:new URLSearchParams({max_workers:String(field.valueAsNumber)})});
+							body:new URLSearchParams({max_workers:String(value(field))})});
 						if (!response.ok || !(await response.json()).saved) throw new Error();
-						field.defaultValue = field.value;
+						field.defaultValue = field.value = String(value(field));
 					}
 					message = 'Changes saved.';
 				} catch {
 					message = 'Some limits could not be saved. Review pending changes and try again.';
 				} finally {
-					revision++;
 					saving = false;
 					inputs().forEach(f => f.disabled = false);
 					update();
@@ -204,9 +236,6 @@ templ globalWorkerStats(maxWorkers int, totalRunning int, queueSize int) {
 	<div
 		id="global-worker-stats"
 		class="mb-4 flex gap-6 flex-wrap"
-		hx-get="/workers/stats/global"
-		hx-trigger="every 3s"
-		hx-swap="outerHTML"
 	>
 		<div>
 			<span class="text-sm opacity-60">Worker Pool Size:</span>
@@ -227,7 +256,7 @@ templ globalWorkerStats(maxWorkers int, totalRunning int, queueSize int) {
 	</div>
 }
 
-// Fragment template for project stats table body (used for polling)
+// Fragment template for project stats table body
 templ ProjectStatsTableBody(maxWorkers int, runningWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats) {
 	@projectStatsTableBody(maxWorkers, runningWorkers, totalRunning, queueSize, projectStats, true)
 }
@@ -237,7 +266,7 @@ templ ProjectStatsTableBodyWithAvailability(maxWorkers int, runningWorkers int, 
 }
 
 templ projectStatsTableBody(maxWorkers int, runningWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, projectStatsAvailable bool) {
-	<div id="project-stats-tbody" data-capacity-available={ fmt.Sprint(projectStatsAvailable) } hx-get="/workers/stats/projects" hx-trigger="every 3s" hx-swap="outerHTML">
+	<div id="project-stats-tbody" data-capacity-available={ fmt.Sprint(projectStatsAvailable) }>
 		<h2>Global capacity</h2>
 		<div id="global-row">
 			<div>
@@ -251,10 +280,12 @@ templ projectStatsTableBody(maxWorkers int, runningWorkers int, totalRunning int
 			@workerLimitInput("global", "Global", maxWorkers, 0)
 		</div>
 		<h2>Projects</h2>
-		<p class="muted">Enter 0 for unlimited (∞). Projects still share the global capacity.</p>
-		if !projectStatsAvailable {
-			<p class="text-warning">Project worker capacity is currently unavailable.</p>
-		}
+		<p class="muted">Clear a limit or enter 0 for unlimited (∞). Projects still share the global capacity.</p>
+		<p class="text-warning" data-worker-warning role="status">
+			if !projectStatsAvailable {
+				Project worker capacity is currently unavailable.
+			}
+		</p>
 		<table aria-label="Project worker limits">
 			<thead><tr><th>Project</th><th>Running</th><th>Queued</th><th>Status</th><th>Limit</th></tr></thead>
 			<tbody>
@@ -278,7 +309,7 @@ templ projectStatsTableBody(maxWorkers int, runningWorkers int, totalRunning int
 
 templ workerLimitInput(id string, name string, limit int, ceiling int) {
 	<span class="worker-limit-field" id={ "limit-cell-" + id }>
-		<input type="number" id={ "limit-input-" + id } value={ fmt.Sprint(limit) } min="0" step="1" required
+		<input type="number" id={ "limit-input-" + id } value={ fmt.Sprint(limit) } min="0" step="1"
 			if ceiling > 0 {
 				max={ fmt.Sprint(ceiling) }
 			}
@@ -314,7 +345,7 @@ templ ModelStatsTableBodyWithAvailability(modelStats []ModelWorkerStats, modelSt
 }
 
 templ modelStatsTableBody(modelStats []ModelWorkerStats, modelStatsAvailable bool) {
-	<div id="model-stats-tbody" data-capacity-available={ fmt.Sprint(modelStatsAvailable) } hx-get="/workers/stats/models" hx-trigger="every 3s" hx-swap="outerHTML">
+	<div id="model-stats-tbody" data-capacity-available={ fmt.Sprint(modelStatsAvailable) }>
 		if len(modelStats) > 0 || !modelStatsAvailable {
 			<h2>Model worker limits</h2>
 			if !modelStatsAvailable {

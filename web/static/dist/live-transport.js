@@ -878,7 +878,7 @@
                 // Renew thread access after notification loss so the owner can confirm
                 // a missed deletion. Absence from the project snapshot isn't proof.
                 if (frame.event === 'reconcile') subscriptions.forEach(function (entry, id) {
-                    if (entry.command.op !== 'computer' && !entry.command.task_only && !entry.command.timing) return;
+                    if (entry.command.op !== 'computer' && entry.command.op !== 'worker_capacity' && !entry.command.task_only && !entry.command.timing) return;
                     entry.retry.cancel();
                     send({op:'unsubscribe', id:id});
                     entry.retry.start();
@@ -909,11 +909,11 @@
                     entry.taskRecovery = !!frame.data?.task_recovery;
                     taskState.begin(entry.command.project_id, !!frame.data?.task_state);
                 }
-                // Computer admission precedes its fallible status read. Wait for the snapshot.
-                if (entry.command.op !== 'computer') entry.retry.success();
+                // Wait for the first successful status read before resetting retry backoff.
+                if (entry.command.op !== 'computer' && entry.command.op !== 'worker_capacity') entry.retry.success();
                 notify(entry, 'open', ''); return;
             }
-            if (frame.event === 'computer_status') entry.retry.success();
+            if (frame.event === 'computer_status' || frame.event === 'worker_capacity') entry.retry.success();
             if (frame.event === 'message') {
                 entry.retry.success();
                 var start = frame.start || 0, end = frame.offset || 0;
@@ -1104,6 +1104,9 @@
         },
         computer: function (projectID, taskID, options, handlers) {
             return subscribe(Object.assign({op:'computer', project_id:projectID, task_id:taskID || '', native:!!options?.viewer_id && document.documentElement.dataset.runtime === 'desktop'}, options || {}), handlers);
+        },
+        workerCapacity: function (handlers) {
+            return subscribe({op: 'worker_capacity'}, handlers);
         },
         organization: function (handlers) {
             return subscribe({op: 'organization'}, handlers);
