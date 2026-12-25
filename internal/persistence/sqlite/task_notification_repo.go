@@ -217,7 +217,7 @@ func notifyTaskMentions(ctx context.Context, b *events.Broadcaster, db sqlExecut
 		}
 		// A later failure in the enclosing task or input write must not send a toast.
 		if tx, ok := db.(*manualTx); ok && b != nil {
-			event := events.TaskEvent{Type: events.MentionToast, ProjectID: project, TaskID: taskID, AlertID: alertID, MentionRecipient: user}
+			event := events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.MentionToast, ProjectID: project, TaskID: taskID, AlertID: alertID, MentionRecipient: user}
 			tx.afterCommit = append(tx.afterCommit, func() { b.Publish(event) })
 		}
 	}

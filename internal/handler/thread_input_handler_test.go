@@ -229,7 +229,7 @@ func TestChatQueuedInputSteer_WithAttachmentsShowsSteeringAttachmentIndicator(t 
 func TestPublishThreadInputCancelledEvent_NilInput(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	// publishThreadInputCancelledEvent with nil input is a no-op; call it to exercise the nil guard.
-	tc.handler.publishThreadInputCancelledEvent(nil)
+	tc.handler.publishThreadInputCancelledEvent(nil, "")
 }
 
 func TestEditThreadInput(t *testing.T) {

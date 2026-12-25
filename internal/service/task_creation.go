@@ -584,7 +584,7 @@ func ExecuteTaskEdits(ctx context.Context, requests []TaskEditRequest, projectID
 				continue
 			}
 			if task.ChainConfig != previousChain && taskSvc.taskChainChangedHook != nil {
-				taskSvc.taskChainChangedHook(task)
+				taskSvc.taskChainChangedHook(ctx, task)
 			}
 		}
 		if categoryChanged {

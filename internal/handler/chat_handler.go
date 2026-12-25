@@ -343,6 +343,7 @@ var actChatSend = defineAction("chat.send", func(h *Handler, ctx context.Context
 		}
 		if h.chatBroadcaster != nil {
 			h.publishChatEvent(events.ChatEvent{
+				ActorUserID:    models.ActorUserID(ctx),
 				Type:           events.ChatNewMessage,
 				ProjectID:      projectID,
 				ExecID:         queued.ID,
@@ -419,14 +420,15 @@ var actChatSend = defineAction("chat.send", func(h *Handler, ctx context.Context
 	// Broadcast new message event so other tabs/clients update in real-time
 	if h.chatBroadcaster != nil {
 		h.publishChatEvent(events.ChatEvent{
-			Type:       events.ChatNewMessage,
-			AuthorName: exec.AuthorName,
-			ProjectID:  projectID,
-			ExecID:     exec.ID,
-			TaskID:     task.ID,
-			Message:    message,
-			Source:     "web",
-			AgentName:  agent.Name,
+			ActorUserID: models.ActorUserID(ctx),
+			Type:        events.ChatNewMessage,
+			AuthorName:  exec.AuthorName,
+			ProjectID:   projectID,
+			ExecID:      exec.ID,
+			TaskID:      task.ID,
+			Message:     message,
+			Source:      "web",
+			AgentName:   agent.Name,
 		})
 	}
 
@@ -588,6 +590,7 @@ type chatSteerResult struct {
 
 func (h *Handler) publishChatSteering(input *models.ThreadInput, source string) *chatSteerResult {
 	published := h.publishChatEvent(events.ChatEvent{
+		ActorUserID:    input.ActorUserID(),
 		Type:           events.ChatTurnSteered,
 		ProjectID:      input.ProjectID,
 		ExecID:         input.ID, // Older clients identify the pending row by exec_id.
@@ -1259,7 +1262,7 @@ var actClearChat = defineAction("chat.clear", editProject, func(h *Handler, ctx 
 		return struct{}{}, err
 	}
 	if h.chatBroadcaster != nil {
-		event := events.ChatEvent{Type: events.ChatHistoryCleared, ProjectID: projectID}
+		event := events.ChatEvent{ActorUserID: models.ActorUserID(ctx), Type: events.ChatHistoryCleared, ProjectID: projectID}
 		if projectID == models.AllProjectsID {
 			// The deleted resources can no longer be used to look up their owner.
 			event.AudienceUserID = principalUserID(ctx)
