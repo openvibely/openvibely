@@ -95,8 +95,21 @@ func TestTaskSubscriptionBreadcrumbInChrome(t *testing.T) {
  root.querySelector('[data-searchable-selector-trigger]').click();
  await wait(()=>root.querySelector('[data-task-subscription] button'));
  const button=()=>root.querySelector('[data-task-subscription] button');
+ const create=root.querySelector('a[data-searchable-selector-action]');
+ const checkRow=()=>{
+   const row=button(), rect=el=>el.getBoundingClientRect();
+   for(const el of [row,create]) el.setAttribute('data-selector-active','');
+   for(const key of ['x','width','height']) {
+     if(rect(row)[key]!==rect(create)[key])throw Error('Notify me highlight '+key);
+     if(rect(row.closest('[data-task-subscription]'))[key]!==rect(create.parentElement)[key])throw Error('Notify me divider '+key);
+   }
+   if(getComputedStyle(row).backgroundColor!==getComputedStyle(create).backgroundColor)throw Error('Notify me highlight color');
+   for(const el of [row,create]) el.removeAttribute('data-selector-active');
+ };
+ checkRow();
  if(button().getAttribute('aria-checked')!=='true')throw Error('creator should follow');
  button().click();await wait(()=>button()?.getAttribute('aria-checked')==='false');
+ checkRow();
  button().click();await wait(()=>button()?.getAttribute('aria-checked')==='true');
  if(!document.querySelector('[data-task-detail-root]')&&!document.querySelector('[data-task-id]'))throw Error('task lost');
  await fetch('/browser-result',{method:'POST',body:'pass'});
