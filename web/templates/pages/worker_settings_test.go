@@ -217,13 +217,22 @@ window.addEventListener('DOMContentLoaded', function() {
     const snapshot = document.getElementById('project-stats-tbody').cloneNode(true);
     snapshot.querySelector('#limit-input-project-01').defaultValue='8';
     snapshot.querySelector('#project-row-project-01 [data-unit=running]').textContent='1 / 8';
+    // Hold back the final two projects until live updates arrive during each save.
+    const lastRow=snapshot.querySelector('#project-row-project-55');
+    lastRow.remove();
+    document.getElementById('project-row-project-55').remove();
+    document.getElementById('project-row-project-54').remove();
     save.click();
     // Deliver another admin's edit before the first save response can run.
     workerListener({data:snapshot.outerHTML+document.getElementById('model-stats-tbody').outerHTML});
+    const added=document.getElementById('limit-input-project-54');
+    if(!added.disabled) fail('new limit editable during save');
     if(other.value!=='8' || other.defaultValue!=='8' || !other.disabled) fail('untouched limit stale during save');
     if(firstProjectInput.value!=='29' || globalInput.value!=='30') fail('pending limits replaced during save');
     await waitFor(()=>!save.disabled && globalInput.defaultValue==='30','partial save');
     if(firstProjectInput.value!=='29' || firstProjectInput.defaultValue!=='25') fail('failed save lost draft');
+    if(added.disabled) fail('new limit locked after failed save');
+    snapshot.querySelector('tbody').append(lastRow);
     // Another admin writes 24 after our 29, before our HTTP response arrives.
     snapshot.querySelector('#limit-input-global').defaultValue='30';
     snapshot.querySelector('#limit-input-project-00').defaultValue='24';
@@ -231,8 +240,11 @@ window.addEventListener('DOMContentLoaded', function() {
     nextSnapshot=snapshot.outerHTML+document.getElementById('model-stats-tbody').outerHTML;
     save.click();
     workerListener({data:nextSnapshot});
+    const addedOnRetry=document.getElementById('limit-input-project-55');
+    if(!addedOnRetry.disabled) fail('new limit editable during retry');
     if(firstProjectInput.value!=='29') fail('in-flight value overwritten');
     await waitFor(()=>!globalInput.disabled,'retry');
+    if(addedOnRetry.disabled) fail('new limit locked after successful save');
     if(!save.disabled || firstProjectInput.value!=='24' || firstProjectInput.defaultValue!=='24') fail('late save response hid newer limit');
     var refreshedHeight = assertWorkerTableLayout('after live row expansion', initialHeight);
     var afterScrollHeight = document.getElementById('main-content').scrollHeight;
