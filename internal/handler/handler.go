@@ -107,7 +107,6 @@ type Handler struct {
 	emailAuthRepo              persistence.EmailAuthStore
 	discordAuthRepo            persistence.DiscordAuthStore
 	xAuthRepo                  persistence.XAuthStore
-	xUserProjectRepo           persistence.XUserProjectStore
 	xTaskContextRepo           persistence.XTaskContextStore
 	emailTaskContextRepo       persistence.EmailTaskContextStore
 	slackTaskContextRepo       persistence.SlackTaskContextStore
@@ -608,9 +607,8 @@ func (h *Handler) SetDiscordService(svc DiscordServiceProvider) {
 	h.wireChannelIntegrationSummaryDeps(svc)
 }
 
-func (h *Handler) SetXRepositories(auth persistence.XAuthStore, selections persistence.XUserProjectStore, contexts persistence.XTaskContextStore) {
+func (h *Handler) SetXRepositories(auth persistence.XAuthStore, contexts persistence.XTaskContextStore) {
 	h.xAuthRepo = auth
-	h.xUserProjectRepo = selections
 	h.xTaskContextRepo = contexts
 }
 

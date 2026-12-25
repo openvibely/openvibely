@@ -39,11 +39,11 @@ func (f *fakeXAPI) Posts() []string {
 	return append([]string(nil), f.posted...)
 }
 
-func setupXServiceTest(t testing.TB) (context.Context, *XService, persistence.SettingsStore, persistence.XAuthStore, persistence.XUserProjectStore, *models.Project, *models.Project) {
+func setupXServiceTest(t testing.TB) (context.Context, *XService, persistence.SettingsStore, persistence.XAuthStore, *models.Project, *models.Project) {
 	return setupXServiceTestWithStores(t, teststores.New(t))
 }
 
-func setupXServiceTestWithStores(t testing.TB, db *teststores.Env) (context.Context, *XService, persistence.SettingsStore, persistence.XAuthStore, persistence.XUserProjectStore, *models.Project, *models.Project) {
+func setupXServiceTestWithStores(t testing.TB, db *teststores.Env) (context.Context, *XService, persistence.SettingsStore, persistence.XAuthStore, *models.Project, *models.Project) {
 	ctx := context.Background()
 	projects := db.Projects
 	p1 := &models.Project{Name: "One"}
@@ -53,7 +53,6 @@ func setupXServiceTestWithStores(t testing.TB, db *teststores.Env) (context.Cont
 	settings := db.Settings
 	require.NoError(t, settings.SetMany(ctx, map[string]string{XSettingAccountID: "bot", XSettingSinceID: ""}))
 	auth := db.XAuth
-	selections := db.XUserProjects
 	svc := NewXService(
 		XCredentials{ConsumerKey: "a", ConsumerSecret: "b", AccessToken: "c", AccessTokenSecret: "d"},
 		settings,
@@ -64,33 +63,8 @@ func setupXServiceTestWithStores(t testing.TB, db *teststores.Env) (context.Cont
 		db.Schedules,
 		nil,
 	)
-	svc.SetRepositories(auth, selections, db.XTaskContexts, db.ThreadInputs)
-	return ctx, svc, settings, auth, selections, p1, p2
-}
-
-func TestXRuntimeProjectSwitchRequiresTargetAuthorizationAndPersists(t *testing.T) {
-	ctx, svc, _, auth, selections, p1, p2 := setupXServiceTest(t)
-	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: p1.ID, XUserID: "123"}))
-	runtime := svc.runtimeTools("caller-task", p1.ID, "bot", "123", "conv", "tweet", "alice")
-
-	output, handled, isError, err := runtime.Executor(ctx, "switch_project", []byte(`{"project":"Two"}`))
-	require.True(t, handled)
-	require.True(t, isError)
-	require.Error(t, err)
-	require.Contains(t, output+err.Error(), "authorized")
-	selected, err := selections.GetUserProject(ctx, "123")
-	require.NoError(t, err)
-	require.Empty(t, selected)
-
-	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: p2.ID, XUserID: "123"}))
-	output, handled, isError, err = runtime.Executor(ctx, "switch_project", []byte(`{"project":"Two"}`))
-	require.True(t, handled)
-	require.False(t, isError)
-	require.NoError(t, err)
-	require.Contains(t, output, "Two")
-	selected, err = selections.GetUserProject(ctx, "123")
-	require.NoError(t, err)
-	require.Equal(t, p2.ID, selected)
+	svc.SetRepositories(auth, db.XTaskContexts, db.ThreadInputs)
+	return ctx, svc, settings, auth, p1, p2
 }
 
 func TestXReplySettingReadFailureDoesNotPost(t *testing.T) {
@@ -131,7 +105,7 @@ func TestXAuthorizedMentionTextPreservesHandlesAndPunctuation(t *testing.T) {
 	}
 }
 func TestXReplyRequiresOriginatingAccount(t *testing.T) {
-	ctx, svc, _, _, _, _, _ := setupXServiceTest(t)
+	ctx, svc, _, _, _, _ := setupXServiceTest(t)
 	api := &fakeXAPI{}
 	svc.SetAPI(api)
 	svc.me = XUser{ID: "new-account", Username: "new"}
@@ -143,14 +117,14 @@ func TestXReplyRequiresOriginatingAccount(t *testing.T) {
 }
 
 func TestXRuntimeOwnsOnlyIdentitySensitiveOverrides(t *testing.T) {
-	ctx, svc, _, auth, _, project, _ := setupXServiceTest(t)
+	ctx, svc, _, auth, project, _ := setupXServiceTest(t)
 	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: project.ID, XUserID: "123"}))
 	runtime := svc.RuntimeTools("caller", project.ID, "bot", "123", "conversation", "tweet", "alice")
 	names := map[string]bool{}
 	for _, def := range runtime.Definitions {
 		names[def.Name] = true
 	}
-	require.True(t, names["switch_project"])
+	require.False(t, names["switch_project"])
 	require.True(t, names["create_task"])
 	require.True(t, names["send_to_task"])
 	require.False(t, names["list_channels"], "generic handler must retain complete cross-channel status dependencies")
@@ -158,9 +132,8 @@ func TestXRuntimeOwnsOnlyIdentitySensitiveOverrides(t *testing.T) {
 }
 
 func TestXImmediateTaskThreadRunCarriesAuthorizedRuntimeTools(t *testing.T) {
-	ctx, svc, _, auth, selections, project, targetProject := setupXServiceTest(t)
+	ctx, svc, _, auth, project, _ := setupXServiceTest(t)
 	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: project.ID, XUserID: "123"}))
-	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: targetProject.ID, XUserID: "123"}))
 	agent := &models.LLMConfig{Name: "X Task Agent", Provider: models.ProviderTest, Model: "test", IsDefault: true}
 	require.NoError(t, svc.llmConfigRepo.Create(ctx, agent))
 	task := &models.Task{ProjectID: project.ID, Title: "X follow-up target", Prompt: "initial", Category: models.CategoryBacklog, Status: models.StatusPending, Priority: 2, AgentID: &agent.ID}
@@ -178,14 +151,8 @@ func TestXImmediateTaskThreadRunCarriesAuthorizedRuntimeTools(t *testing.T) {
 	require.Contains(t, output, "started processing")
 	require.NotNil(t, run.RuntimeTools)
 
-	output, handled, isError, err = run.RuntimeTools.Executor(ctx, "switch_project", json.RawMessage(`{"project":"Two"}`))
-	require.True(t, handled)
-	require.False(t, isError)
-	require.NoError(t, err)
-	require.Contains(t, output, "Two")
-	selected, err := selections.GetUserProject(ctx, "123")
-	require.NoError(t, err)
-	require.Equal(t, targetProject.ID, selected)
+	require.True(t, run.RuntimeTools.HasDefinition("create_task"))
+	require.False(t, run.RuntimeTools.HasDefinition("switch_project"))
 }
 
 func TestXTweetIDsSortNumerically(t *testing.T) {
@@ -195,12 +162,12 @@ func TestXTweetIDsSortNumerically(t *testing.T) {
 }
 
 func TestXDisconnectedAndResponsesDisabledFailClosed(t *testing.T) {
-	_, incomplete, _, _, _, _, _ := setupXServiceTest(t)
+	_, incomplete, _, _, _, _ := setupXServiceTest(t)
 	incomplete.credentials = XCredentials{}
 	require.Error(t, incomplete.Start())
 	require.False(t, incomplete.Status().Running)
 
-	ctx, svc, settings, _, _, _, _ := setupXServiceTest(t)
+	ctx, svc, settings, _, _, _ := setupXServiceTest(t)
 	api := &fakeXAPI{}
 	svc.SetAPI(api)
 	require.NoError(t, settings.Set(ctx, XSettingSendResponses, "false"))
@@ -209,7 +176,7 @@ func TestXDisconnectedAndResponsesDisabledFailClosed(t *testing.T) {
 }
 
 func TestXOutboundUsesWeightedPostLimit(t *testing.T) {
-	ctx, svc, _, _, _, _, _ := setupXServiceTest(t)
+	ctx, svc, _, _, _, _ := setupXServiceTest(t)
 	api := &fakeXAPI{}
 	svc.SetAPI(api)
 
@@ -275,7 +242,7 @@ func TestXOutboundUsesWeightedPostLimit(t *testing.T) {
 }
 
 func TestXIDNAPunycodeExpansionRejectsURLEntityAndTruncatesReply(t *testing.T) {
-	ctx, svc, _, _, _, _, _ := setupXServiceTest(t)
+	ctx, svc, _, _, _, _ := setupXServiceTest(t)
 	api := &fakeXAPI{}
 	svc.SetAPI(api)
 
@@ -301,7 +268,7 @@ func TestXIDNAPunycodeExpansionRejectsURLEntityAndTruncatesReply(t *testing.T) {
 }
 
 func TestXReplyTruncatesToWeightedPostLimit(t *testing.T) {
-	ctx, svc, _, _, _, _, _ := setupXServiceTest(t)
+	ctx, svc, _, _, _, _ := setupXServiceTest(t)
 	api := &fakeXAPI{}
 	svc.SetAPI(api)
 
@@ -314,7 +281,7 @@ func TestXReplyTruncatesToWeightedPostLimit(t *testing.T) {
 }
 
 func TestXWeightedLengthConformanceRegressions(t *testing.T) {
-	ctx, svc, _, _, _, _, _ := setupXServiceTest(t)
+	ctx, svc, _, _, _, _ := setupXServiceTest(t)
 	api := &fakeXAPI{}
 	svc.SetAPI(api)
 
@@ -359,7 +326,7 @@ func TestXEmojiRangesRespectVariationSelectorPresentation(t *testing.T) {
 }
 
 func TestXIDNASeparatorsRespectOuterASCIIDotLabelLimits(t *testing.T) {
-	ctx, svc, _, _, _, _, _ := setupXServiceTest(t)
+	ctx, svc, _, _, _, _ := setupXServiceTest(t)
 	api := &fakeXAPI{}
 	svc.SetAPI(api)
 
@@ -425,7 +392,7 @@ func TestXIDNASeparatorsRespectOuterASCIIDotLabelLimits(t *testing.T) {
 }
 
 func TestXIDNASeparatorsPreserveEmptyInnerSegments(t *testing.T) {
-	ctx, svc, _, _, _, _, _ := setupXServiceTest(t)
+	ctx, svc, _, _, _, _ := setupXServiceTest(t)
 	api := &fakeXAPI{}
 	svc.SetAPI(api)
 
@@ -523,7 +490,7 @@ func TestXURLRangesFollowTwitterTextEntityBoundaries(t *testing.T) {
 }
 
 func TestXReplyConformanceTruncatesEntitiesWithoutProviderRejection(t *testing.T) {
-	ctx, svc, _, _, _, _, _ := setupXServiceTest(t)
+	ctx, svc, _, _, _, _ := setupXServiceTest(t)
 	api := &fakeXAPI{}
 	svc.SetAPI(api)
 	multiSuffixURL := strings.Repeat("x", 241) + " example.com.例.foo.org"
@@ -553,7 +520,7 @@ func TestXReplyConformanceTruncatesEntitiesWithoutProviderRejection(t *testing.T
 }
 
 func TestXReplyRejectsOversizedURLEntitiesBeforeProviderPost(t *testing.T) {
-	ctx, svc, _, _, _, _, _ := setupXServiceTest(t)
+	ctx, svc, _, _, _, _ := setupXServiceTest(t)
 	api := &fakeXAPI{}
 	svc.SetAPI(api)
 
@@ -580,7 +547,7 @@ func TestXReplyRejectsOversizedURLEntitiesBeforeProviderPost(t *testing.T) {
 }
 
 func TestXReplyDisabledOrEmptyDoesNotPost(t *testing.T) {
-	ctx, svc, settings, _, _, _, _ := setupXServiceTest(t)
+	ctx, svc, settings, _, _, _ := setupXServiceTest(t)
 	api := &fakeXAPI{}
 	svc.SetAPI(api)
 
@@ -594,7 +561,7 @@ func TestXReplyDisabledOrEmptyDoesNotPost(t *testing.T) {
 }
 
 func TestXOutboundRejectsUnsupportedTargetAndOversizeAndPropagatesProviderFailure(t *testing.T) {
-	_, svc, _, _, _, _, _ := setupXServiceTest(t)
+	_, svc, _, _, _, _ := setupXServiceTest(t)
 	api := &fakeXAPI{postErr: errors.New("write access unavailable")}
 	svc.SetAPI(api)
 
@@ -610,7 +577,7 @@ func TestXOutboundRejectsUnsupportedTargetAndOversizeAndPropagatesProviderFailur
 }
 
 func TestXRuntimeCreateSwarmTaskPreservesReplyContext(t *testing.T) {
-	ctx, svc, _, _, _, project, _ := setupXServiceTest(t)
+	ctx, svc, _, _, project, _ := setupXServiceTest(t)
 	taskSvc := NewTaskService(svc.taskRepo, nil, nil)
 	swarmSvc := NewSwarmService(taskSvc, svc.taskRepo, nil, nil)
 	taskSvc.SetSwarmService(swarmSvc)
@@ -673,7 +640,7 @@ func TestXRuntimeCreateTaskPersistsReplyContextBeforeWorkerSubmission(t *testing
 		db.Schedules,
 		taskSvc,
 	)
-	xSvc.SetRepositories(db.XAuth, db.XUserProjects, xTaskContextRepo, db.ThreadInputs)
+	xSvc.SetRepositories(db.XAuth, xTaskContextRepo, db.ThreadInputs)
 	xSvc.me = XUser{ID: "bot", Username: "openvibely"}
 	xSvc.SetAPI(&fakeXAPI{me: xSvc.me})
 
@@ -780,7 +747,7 @@ func newXRuntimeWorkerFixture(t *testing.T) *xRuntimeWorkerFixture {
 		scheduleRepo,
 		taskSvc,
 	)
-	xSvc.SetRepositories(db.XAuth, db.XUserProjects, xTaskContextRepo, db.ThreadInputs)
+	xSvc.SetRepositories(db.XAuth, xTaskContextRepo, db.ThreadInputs)
 	xSvc.me = XUser{ID: "bot", Username: "openvibely"}
 	api := &fakeXAPI{me: xSvc.me}
 	xSvc.SetAPI(api)

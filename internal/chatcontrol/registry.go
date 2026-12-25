@@ -2319,7 +2319,7 @@ var registry = []ActionDef{
 		Access:       AccessWrite,
 		Sensitivity:  SensitivityNormal,
 		AllowedModes: []models.ChatMode{models.ChatModeOrchestrate},
-		Surfaces:     []Surface{SurfaceTelegram, SurfaceSlack, SurfaceEmail, SurfaceDiscord, SurfaceX},
+		Surfaces:     []Surface{SurfaceTelegram, SurfaceSlack, SurfaceEmail, SurfaceDiscord},
 		Schema: &toolschema.Schema{
 			Type: "object",
 			Properties: map[string]*toolschema.Schema{

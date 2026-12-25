@@ -76,7 +76,6 @@ type XService struct {
 	scheduleRepo             persistence.ScheduleStore
 	threadInputRepo          persistence.ThreadInputStore
 	authRepo                 persistence.XAuthStore
-	userProjectRepo          persistence.XUserProjectStore
 	taskContextRepo          persistence.XTaskContextStore
 	taskSvc                  *TaskService
 	agentRepo                persistence.AgentStore
@@ -122,9 +121,8 @@ func (s *XService) startupPrincipal(ctx context.Context) (context.Context, error
 	return channelCredentialPrincipalContext(models.WithPrincipal(ctx, models.Principal{UserID: userID}), s.workerSvc)
 }
 
-func (s *XService) SetRepositories(auth persistence.XAuthStore, selections persistence.XUserProjectStore, contexts persistence.XTaskContextStore, inputs persistence.ThreadInputStore) {
+func (s *XService) SetRepositories(auth persistence.XAuthStore, contexts persistence.XTaskContextStore, inputs persistence.ThreadInputStore) {
 	s.authRepo = auth
-	s.userProjectRepo = selections
 	s.taskContextRepo = contexts
 	s.threadInputRepo = inputs
 }
@@ -524,25 +522,7 @@ func (s *XService) runtimeTools(callerTaskID, projectID, accountID, userID, conv
 		FilterHistory: filterXChatHistory,
 	})
 	mergeSelectedChannelRuntimeActionHandlers(handlers, threadHandlers, "send_to_task")
-	projectHandlers := buildChannelProjectActionHandlers(channelProjectActionHandlerOptions{
-		ProjectID: projectID, ProjectRepo: s.projectRepo,
-		SwitchProject: func(ctx context.Context, project *models.Project) error {
-			if project == nil || s.authRepo == nil || s.userProjectRepo == nil {
-				return fmt.Errorf("X project switching is unavailable")
-			}
-			allowed, err := s.authRepo.IsAuthorized(ctx, project.ID, userID)
-			if err != nil {
-				return err
-			}
-			if !allowed {
-				return fmt.Errorf("X user is not authorized for project %s", project.Name)
-			}
-			return s.userProjectRepo.SetUserProject(ctx, userID, project.ID)
-		},
-	})
-	if s.managed == nil {
-		mergeSelectedChannelRuntimeActionHandlers(handlers, projectHandlers, "switch_project")
-	} else {
+	if s.managed != nil {
 		delete(handlers, "create_swarm_task")
 	}
 	mergeChannelRuntimeActionHandlers(handlers, buildChannelContextModeActionHandlers(channelContextModeActionHandlerOptions{ChannelDisplayName: "X", ProjectID: projectID, ProjectRepo: s.projectRepo}))

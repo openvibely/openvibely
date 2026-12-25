@@ -17,7 +17,7 @@ import (
 func setupXRefresh(t *testing.T, ttl time.Duration) (context.Context, *XAccounts, *xfixture.API, persistence.XGrant, xToken) {
 	t.Helper()
 	env := teststores.New(t)
-	_, base, _, _, _, project, _ := setupXServiceTestWithStores(t, env)
+	_, base, _, _, project, _ := setupXServiceTestWithStores(t, env)
 	return setupXGrant(t, env, base, project.ID, ttl)
 }
 

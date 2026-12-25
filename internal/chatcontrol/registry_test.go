@@ -883,7 +883,7 @@ func TestRegistry_SwitchProjectChannelSurfaces(t *testing.T) {
 		t.Fatal("missing switch_project")
 	}
 	for _, s := range AllSurfaces {
-		want := s != SurfaceWeb && s != SurfaceAPI
+		want := s != SurfaceWeb && s != SurfaceAPI && s != SurfaceX
 		if surfaceAllowed(*def, s) != want {
 			t.Errorf("switch_project availability for %s, want %v", s, want)
 		}

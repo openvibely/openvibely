@@ -33,7 +33,7 @@ func TestLocalPausedChannelsDoNotStart(t *testing.T) {
 }
 
 func TestLocalXServiceCanRestartAfterPause(t *testing.T) {
-	_, svc, _, _, _, _, _ := setupXServiceTest(t)
+	_, svc, _, _, _, _ := setupXServiceTest(t)
 	svc.SetAPI(&fakeXAPI{me: XUser{ID: "bot"}})
 	require.NoError(t, svc.Start())
 	svc.Stop()

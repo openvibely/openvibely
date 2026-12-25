@@ -24,7 +24,7 @@ import (
 
 func TestXAccountsDurableRouting(t *testing.T) {
 	env := teststores.New(t)
-	ctx, base, _, auth, _, p, other := setupXServiceTestWithStores(t, env)
+	ctx, base, _, auth, p, other := setupXServiceTestWithStores(t, env)
 	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
 	db := env.ChannelConnections.(persistence.XStore)
 	env.ChannelConnections.(persistence.AlertUploads).SetAlertUploads(t.TempDir())
@@ -731,7 +731,7 @@ func TestXStreamDeniedOrThrottled(t *testing.T) {
 	for _, code := range []int{401, 403, 429} {
 		t.Run(fmt.Sprint(code), func(t *testing.T) {
 			env := teststores.New(t)
-			ctx, base, _, _, _, project, _ := setupXServiceTestWithStores(t, env)
+			ctx, base, _, _, project, _ := setupXServiceTestWithStores(t, env)
 			ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
 			db := env.ChannelConnections.(persistence.XStore)
 			manager := channel.NewManager(1, db)
@@ -780,7 +780,7 @@ func TestXStreamDeniedOrThrottled(t *testing.T) {
 
 func TestXStreamHundredReceivers(t *testing.T) {
 	env := teststores.New(t)
-	ctx, base, _, _, _, project, _ := setupXServiceTestWithStores(t, env)
+	ctx, base, _, _, project, _ := setupXServiceTestWithStores(t, env)
 	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
 	db := env.ChannelConnections.(persistence.XStore)
 	manager := channel.NewManager(8, db)
@@ -821,7 +821,7 @@ func TestXStreamHundredReceivers(t *testing.T) {
 
 func TestXStreamInboxBurstRestart(t *testing.T) {
 	env := teststores.New(t)
-	ctx, base, _, auth, _, project, _ := setupXServiceTestWithStores(t, env)
+	ctx, base, _, auth, project, _ := setupXServiceTestWithStores(t, env)
 	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
 	db := env.ChannelConnections.(persistence.XStore)
 	require.NoError(t, auth.Create(ctx, &models.XAuthorizedUser{ProjectID: project.ID, XUserID: "77", Username: "jimbob", ApplicationUserID: models.BootstrapUserID}))
@@ -1024,7 +1024,7 @@ func TestXStreamInboxBurstRestart(t *testing.T) {
 func setupXPoll(t *testing.T) (context.Context, *xRuntime, *xfixture.API, persistence.XGrant) {
 	t.Helper()
 	env := teststores.New(t)
-	_, base, _, _, _, project, _ := setupXServiceTestWithStores(t, env)
+	_, base, _, _, project, _ := setupXServiceTestWithStores(t, env)
 	return setupXReceiver(t, env, base, project.ID, models.BootstrapUserID)
 }
 

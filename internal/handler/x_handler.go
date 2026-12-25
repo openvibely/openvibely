@@ -85,7 +85,7 @@ func (h *Handler) configureXOnOwner(ctx context.Context, form ownerFormValues) e
 	svc.SetStartGate(h.localServicesAllowed)
 	svc.SetCredentialAuthorization(h.workerSvc)
 	svc.SetAPI(api)
-	svc.SetRepositories(h.xAuthRepo, h.xUserProjectRepo, h.xTaskContextRepo, h.threadInputRepo)
+	svc.SetRepositories(h.xAuthRepo, h.xTaskContextRepo, h.threadInputRepo)
 	svc.SetRuntime(h.agentRepo, h.chatBroadcaster, h.executionStreamHub, h.StartChannelChatRun, h.StartChannelTaskRun, h.PromoteQueuedChatInput, h.PromoteQueuedTaskThreadInput, h.channelMessageRouter)
 	me, err := svc.TestConnection(ctx)
 	if err != nil {

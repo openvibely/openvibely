@@ -562,7 +562,6 @@ type SettingsStore interface {
 	CompareAndSetMany(ctx context.Context, expected map[string]string, values map[string]string, guards map[string]string) (bool, error)
 	Get(ctx context.Context, key string) (string, error)
 	GetMany(ctx context.Context, keys []string) (map[string]string, error)
-	MatchesInTx(ctx context.Context, tx Tx, expected map[string]string) (bool, error)
 	RemoveChannelsBulk(ctx context.Context, projectID string, values map[string]string, webhookIDs []string, removeDiscordAuthorization bool) error
 	RemoveDiscordChannel(ctx context.Context, projectID string, values map[string]string) error
 	Set(ctx context.Context, key string, value string) error
@@ -887,7 +886,6 @@ type XAuthStore interface {
 	CountByProject(ctx context.Context, projectID string) (int, error)
 	Create(ctx context.Context, u *models.XAuthorizedUser) error
 	Delete(ctx context.Context, projectID string, id string) error
-	IsAuthorized(ctx context.Context, projectID string, userID string) (bool, error)
 	ListByProject(ctx context.Context, projectID string) ([]models.XAuthorizedUser, error)
 }
 
@@ -896,10 +894,4 @@ type XTaskContextStore interface {
 	GetByTaskID(ctx context.Context, taskID string) (*models.XTaskContext, error)
 	Upsert(ctx context.Context, v *models.XTaskContext) error
 	UpsertInTx(ctx context.Context, tx Tx, v *models.XTaskContext) error
-}
-
-// XUserProjectStore persists per-user X project selection.
-type XUserProjectStore interface {
-	GetUserProject(ctx context.Context, userID string) (string, error)
-	SetUserProject(ctx context.Context, userID string, projectID string) error
 }
