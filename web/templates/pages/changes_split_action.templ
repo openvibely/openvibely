@@ -138,8 +138,16 @@ templ changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, 
   [data-composer-action="true"] .ov-changes-split:hover:not([data-action-clicked]):not(:has(> [aria-expanded="true"])) > .btn:not(:hover):not(:disabled) { background:color-mix(in srgb,var(--composer-action-hover) 45%,transparent) !important; }
   [data-composer-action="true"] .ov-changes-split[data-action-clicked] > :is([data-changes-primary],[data-linked-pr-action]) { opacity:1; }
   [data-changes-split][data-composer-action="true"] .ov-changes-split:is([data-action-clicked],:has(> [aria-expanded="true"])) > .btn.btn-ghost { background-color:transparent !important; }
+  /* Changes uses brightness or opacity for hover. Keep its solid theme color. */
+  .ov-changes-split:is([data-action-clicked],:has(> [aria-expanded="true"])) > .ov-changes-action-btn:not(:disabled):not(.btn-disabled) { filter:none !important;opacity:1 !important; }
+  @media (prefers-reduced-motion:reduce) {
+   [data-changes-split] .ov-changes-split > .ov-changes-action-btn { transition:none; }
+  }
   @media (prefers-reduced-motion:no-preference) {
-   [data-composer-action="true"] .ov-changes-split:is([data-action-clicked],:has(> [aria-expanded="true"])) { animation:button-pop .25s ease-out; }
+   .ov-changes-split:is([data-action-clicked],:has(> [aria-expanded="true"])) > .ov-changes-action-btn { transition:filter 420ms ease-in-out,opacity 420ms ease-in-out,background-color 100ms ease,color 100ms ease; }
+   .ov-changes-split { --btn-focus-scale:.95;transition:transform 200ms cubic-bezier(0,0,.2,1); }
+   .ov-changes-split:has(> .btn:active:not(:disabled):not([aria-disabled="true"])) { transform:scale(var(--btn-focus-scale)); }
+   .ov-changes-split[data-pop] { animation:button-pop .25s ease-out; }
    [data-composer-action="true"] .ov-changes-split:is([data-action-clicked],:has(> [aria-expanded="true"])) > .btn { transition:background-color 420ms ease-in-out,opacity 100ms ease; }
   }
  </style>
@@ -182,20 +190,37 @@ templ changesSplitActionScript() {
    let settingsLoading=true,prefs=null,linkedTarget=null,choices=[],pending=Promise.resolve(),saveFailed=false,busy=false,saveCount=0,page=0,branchVersion=0,githubError='',localError='',localVersion=0,localChecked='',localLoading=false,mergeAllowed=false,rebaseAllowed=false;
    const linked=root.dataset.linkedPr==='true',canLocal=root.dataset.localAvailable==='true';
    const composer=root.dataset.composerAction==='true';
-   if(composer){
-    // The settings half already tracks its open state with aria-expanded.
-    const split=toggle.parentElement;
-    split.addEventListener('click',event=>{
-     const button=event.target.closest('[data-changes-primary],[data-linked-pr-action]');
-     if(!button||button.matches(':disabled,[aria-disabled="true"]'))return;
-     split.setAttribute('data-action-clicked','');
-     for(const animation of split.getAnimations())if(animation.animationName==='button-pop')animation.currentTime=0;
-    },true);
-    const reset=()=>split.removeAttribute('data-action-clicked');
-    split.addEventListener('pointerleave',reset);
-    toggle.addEventListener('pointerenter',reset);
-    split.addEventListener('focusout',()=>{if(!split.matches(':hover'))reset();});
-   }
+   // The settings half already tracks its open state with aria-expanded.
+   const split=toggle.parentElement;
+   // Keep the original half under the pointer as the split shrinks, including at the divider.
+   let pressRect=null,cancelled=false;
+   split.addEventListener('pointerdown',event=>{
+    const button=event.target.closest('.btn');
+    if(event.button!==0||!button||button.matches(':disabled,[aria-disabled="true"]'))return;
+    split.removeAttribute('data-pop');
+    pressRect=button.getBoundingClientRect();
+    cancelled=false;
+    button.setPointerCapture(event.pointerId);
+   });
+   split.addEventListener('pointerup',event=>{
+    const r=pressRect;
+    cancelled=r&&(event.clientX<r.left||event.clientX>=r.right||event.clientY<r.top||event.clientY>=r.bottom);
+    pressRect=null;
+   });
+   split.addEventListener('animationend',event=>{if(event.target===split)split.removeAttribute('data-pop');});
+   split.addEventListener('click',event=>{
+    const button=event.target.closest('.btn');
+    if(!button||button.matches(':disabled,[aria-disabled="true"]'))return;
+    if(cancelled&&event.detail){
+     event.preventDefault();event.stopPropagation();return;
+    }
+    if(!matchMedia('(prefers-reduced-motion: reduce)').matches)split.setAttribute('data-pop','');
+    if(button!==toggle)split.setAttribute('data-action-clicked','');
+   },true);
+   const reset=()=>split.removeAttribute('data-action-clicked');
+   split.addEventListener('pointerleave',reset);
+   toggle.addEventListener('pointerenter',reset);
+   split.addEventListener('focusout',()=>{if(!split.matches(':hover'))reset();});
    const projectKey=scope(root.dataset.projectId),cacheKey=projectKey+':'+root.dataset.taskId;
    const cached=snapshots.get(cacheKey);
    if(composer&&!linked){
@@ -218,7 +243,7 @@ templ changesSplitActionScript() {
    function isOpen(){return nativePopover?panel.matches(':popover-open'):!panel.hidden;}
    function position(){
     if(!isOpen())return;
-    const r=(composer?root:toggle).getBoundingClientRect();
+    const r=root.getBoundingClientRect();
     panel.style.maxHeight=Math.max(0,innerHeight-16)+'px';
     const width=panel.offsetWidth,maxLeft=innerWidth-width-8;
     panel.style.left=Math.max(8,Math.min(r.right-width,maxLeft))+'px';
