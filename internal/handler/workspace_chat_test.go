@@ -60,6 +60,21 @@ func TestWorkspaceChatIsPersonal(t *testing.T) {
 		}
 	}
 
+	t.Run("pending questions by execution", func(t *testing.T) {
+		for ex, actor := range map[*models.Execution]context.Context{alice: aliceCtx, bob: bobCtx} {
+			question := persistence.ChatInputRequestRecord{ID: persistence.NewID(), ProjectID: models.AllProjectsID, ExecutionID: ex.ID,
+				QuestionsJSON: `[{"id":"q","question":"Private question?","options":[{"label":"yes"},{"label":"no"}]}]`, ExpiresAt: time.Now().Add(time.Hour)}
+			require.NoError(t, tc.stores.ChatInputRequests.Create(actor, question))
+			response := orgRequest(app, http.MethodGet, "/chat/input-requests?project_id="+models.AllProjectsID+"&execution_id="+ex.ID, nil, aliceCookie)
+			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+			if ex == alice {
+				require.Contains(t, response.Body.String(), question.ID)
+			} else {
+				require.NotContains(t, response.Body.String(), question.ID)
+			}
+		}
+	})
+
 	snapshot, err := h.readTaskSnapshot(aliceCtx, liveCommand{ProjectID: models.AllProjectsID, Chat: true, Mode: "thread"})
 	require.NoError(t, err)
 	require.Contains(t, snapshot.HTML, alice.PromptSent)

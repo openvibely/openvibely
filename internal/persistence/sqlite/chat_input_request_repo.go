@@ -43,6 +43,14 @@ func (r *ChatInputRequestRepo) Get(ctx context.Context, id string) (*persistence
 		FROM chat_input_requests WHERE id = ?`, strings.TrimSpace(id)))
 }
 
+// All Projects is shared by every workspace. Check the owning task even when
+// the caller supplies a specific execution ID or a batch of IDs.
+func chatInputRequestVisible(ctx context.Context) string {
+	return `EXISTS (SELECT 1 FROM executions e JOIN tasks t ON t.id=e.task_id
+		WHERE e.id=chat_input_requests.execution_id AND t.project_id=chat_input_requests.project_id
+		AND ` + workspaceChatPredicate(ctx, "t.project_id", "t.chat_owner_user_id") + `)`
+}
+
 func (r *ChatInputRequestRepo) ListActiveByProject(ctx context.Context, projectID string, now time.Time) ([]persistence.ChatInputRequestRecord, error) {
 	if r == nil || r.db == nil {
 		return nil, fmt.Errorf("chat input request repository unavailable")
@@ -50,7 +58,7 @@ func (r *ChatInputRequestRepo) ListActiveByProject(ctx context.Context, projectI
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, project_id, execution_id, questions_json, answers_json, status, created_at, expires_at, resolved_at
 		FROM chat_input_requests
-		WHERE project_id = ?
+		WHERE project_id = ? AND `+chatInputRequestVisible(ctx)+`
 		  AND (expires_at > ? OR json_extract(questions_json,'$.kind')='skill_installation')
 		  AND (status='pending' OR json_extract(questions_json,'$.kind') IS NOT 'skill_installation')
 		ORDER BY created_at ASC, id ASC`, strings.TrimSpace(projectID), now.UTC())
@@ -121,7 +129,9 @@ func (r *ChatInputRequestRepo) ListByExecutions(ctx context.Context, project str
 		marks[i] = "?"
 		args = append(args, id)
 	}
-	rows, err := r.db.QueryContext(ctx, `SELECT `+chatInputColumns+` FROM chat_input_requests WHERE project_id=? AND execution_id IN (`+strings.Join(marks, ",")+`) ORDER BY created_at,id`, args...)
+	rows, err := r.db.QueryContext(ctx, `SELECT `+chatInputColumns+` FROM chat_input_requests
+		WHERE project_id=? AND execution_id IN (`+strings.Join(marks, ",")+`)
+		AND `+chatInputRequestVisible(ctx)+` ORDER BY created_at,id`, args...)
 	if err != nil {
 		return nil, err
 	}

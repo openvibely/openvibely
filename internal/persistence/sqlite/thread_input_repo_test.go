@@ -2778,3 +2778,40 @@ func TestProviderSteeringRequiresEditAndMatchingExecution(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, confirm(member, first.ID))
 }
+
+func TestPrivateChatInputRequestVisibility(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	_, err := db.Exec(`INSERT INTO organizations VALUES ('second','Second');
+ INSERT INTO org_memberships VALUES ('second','local-owner','owner');
+ INSERT INTO tasks(id,title,project_id,category,chat_org_id,chat_owner_user_id) VALUES
+ ('a','a','__all_projects__','chat','default','local-owner'),('b','b','__all_projects__','chat','second','local-owner');
+ INSERT INTO executions(id,task_id,status) VALUES ('ea','a','completed'),('eb','b','completed')`)
+	require.NoError(t, err)
+	repo := NewChatInputRequestRepo(db)
+	now := time.Now().UTC()
+	for org, id := range map[string]string{models.DefaultOrgID: "ea", "second": "eb"} {
+		actor := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: org})
+		require.NoError(t, repo.Create(actor, persistence.ChatInputRequestRecord{ID: id, ExecutionID: id, ProjectID: models.AllProjectsID, QuestionsJSON: `{"kind":"skill_installation","questions":[]}`, ExpiresAt: now.Add(time.Hour)}))
+	}
+	check := func(ctx context.Context, want string) {
+		t.Helper()
+		batch, err := repo.ListByExecutions(ctx, models.AllProjectsID, []string{"ea", "eb"})
+		require.NoError(t, err)
+		active, err := repo.ListActiveByProject(ctx, models.AllProjectsID, now)
+		require.NoError(t, err)
+		require.Equal(t, batch, active)
+		if want == "" {
+			require.Empty(t, batch)
+			return
+		}
+		require.Len(t, batch, 1)
+		require.Equal(t, want, batch[0].ExecutionID)
+	}
+	check(t.Context(), "")
+	check(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}), "ea")
+	second := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "second"})
+	check(second, "eb")
+	_, err = db.Exec(`DELETE FROM org_memberships WHERE org_id='second'`)
+	require.NoError(t, err)
+	check(second, "")
+}
