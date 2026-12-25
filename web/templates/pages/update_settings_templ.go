@@ -240,7 +240,7 @@ func UpdateSettingsContent(projectID string, snapshot update.CoordinatorSnapshot
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 22, "<button class=\"btn btn-primary\" type=\"submit\">Save changes</button></div><script>\n   (() => {\n    const form = document.getElementById('automatic-updates-form');\n    const error = form.querySelector('[data-update-settings-error]');\n    if (error) {\n     window.showToast?.(error.textContent, 'error');\n     return;\n    }\n    const toggle = form.elements.automatic_updates;\n    const save = form.querySelector('button[type=submit]');\n    const syncSave = () => { save.disabled = toggle.checked === toggle.defaultChecked; };\n    toggle.addEventListener('change', syncSave);\n    syncSave();\n   })();\n   </script></form>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 22, "<button class=\"btn btn-primary\" type=\"submit\">Save changes</button></div><script>\n   (() => {\n    const form = document.getElementById('automatic-updates-form');\n    const error = form.querySelector('[data-update-settings-error]');\n    if (error) {\n     window.showToast?.(error.textContent, 'error');\n     return;\n    }\n    const toggle = form.elements.automatic_updates;\n    const save = form.querySelector('button[type=submit]');\n    const syncSave = () => { save.disabled = toggle.checked === toggle.defaultChecked; };\n    toggle.addEventListener('change', () => {\n     form.querySelector('.settings-footer [role=\"status\"]')?.remove();\n     syncSave();\n    });\n    syncSave();\n   })();\n   </script></form>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -278,7 +278,7 @@ func UpdateCheckResult(release *update.VerifiedRelease) templ.Component {
 			var templ_7745c5c3_Var12 string
 			templ_7745c5c3_Var12, templ_7745c5c3_Err = templ.JoinStringErrs(release.Metadata.Version)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/update_settings.templ`, Line: 94, Col: 39}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/update_settings.templ`, Line: 97, Col: 39}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var12))
 			if templ_7745c5c3_Err != nil {
