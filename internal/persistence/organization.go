@@ -83,3 +83,8 @@ type ModelWorkerLimitsReader interface {
 type ProjectWorkerLimitReader interface {
 	ProjectWorkerLimit(context.Context, string) (int, error)
 }
+
+// SystemAgentCleaner is local maintenance only. Never expose it over RPC.
+type SystemAgentCleaner interface {
+	DeleteLegacySystemAgent(ctx context.Context, currentID, legacyID string) error
+}

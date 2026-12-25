@@ -22,6 +22,8 @@ DROP INDEX idx_thread_inputs_recover_chat_project;
 CREATE INDEX idx_thread_inputs_recover_chat_project
 ON thread_inputs(scope, input_status, input_mode, project_id, run_execution_id, chat_owner_user_id, chat_org_id)
 WHERE scope = 'chat' AND input_status = 'pending' AND input_mode = 'queued';
+DROP INDEX idx_agents_key_unique;
+CREATE UNIQUE INDEX idx_agents_key_unique ON agents(org_id,key) WHERE key <> '';
 CREATE INDEX agents_org ON agents(org_id,project_id);
 CREATE INDEX configs_org ON agent_configs(org_id,is_default);
 CREATE INDEX project_org_lookup ON project_organizations(org_id,project_id);
@@ -71,6 +73,8 @@ WHERE scope = 'chat' AND input_status = 'pending' AND input_mode = 'queued';
 DROP INDEX project_org_lookup;
 DROP INDEX configs_org;
 DROP INDEX agents_org;
+DROP INDEX idx_agents_key_unique;
+CREATE UNIQUE INDEX idx_agents_key_unique ON agents(key) WHERE key <> '';
 ALTER TABLE channel_connections DROP COLUMN org_id;
 ALTER TABLE oauth_connections DROP COLUMN org_id;
 ALTER TABLE provider_connections DROP COLUMN org_id;

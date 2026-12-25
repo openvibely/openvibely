@@ -385,86 +385,14 @@ func (s *MemoryService) ensureMemoryAgent(ctx context.Context) (*models.Agent, e
 		permissionMode: systemAgentMemoryPermissions,
 	})
 
-	agent, err := s.findCanonicalMemoryAgent(ctx)
+	agent, err := ensureSystemAgent(ctx, s.agentRepo, want)
 	if err != nil {
-		return nil, err
-	}
-	if agent == nil {
-		agent = want
-		if err := s.agentRepo.Create(ctx, agent); err != nil {
-			return nil, err
-		}
-	} else if applySystemAgentDeclaration(agent, want) {
-		if err := s.agentRepo.Update(ctx, agent); err != nil {
-			return nil, err
-		}
-	}
-	if err := s.deleteLegacyMemoryAgents(ctx, agent.ID); err != nil {
 		return nil, err
 	}
 	if err := s.ensureMemoryHooks(ctx, agent.ID, decl); err != nil {
 		return nil, err
 	}
 	return agent, nil
-}
-
-func (s *MemoryService) findCanonicalMemoryAgent(ctx context.Context) (*models.Agent, error) {
-	if s.agentRepo == nil {
-		return nil, nil
-	}
-	agents, err := s.agentRepo.ListBySystemKind(ctx, models.AgentSystemKindMemoryCurator)
-	if err != nil {
-		return nil, err
-	}
-	if len(agents) > 0 {
-		return &agents[0], nil
-	}
-	if agent, err := s.agentRepo.GetByKey(ctx, "memory_curator"); err != nil || agent != nil {
-		return agent, err
-	}
-	if agent, err := s.agentRepo.GetByKey(ctx, "memory"); err != nil || agent != nil {
-		return agent, err
-	}
-	return s.agentRepo.GetByName(ctx, memoryAgentName)
-}
-
-func (s *MemoryService) deleteLegacyMemoryAgents(ctx context.Context, canonicalID string) error {
-	if s.agentRepo == nil || canonicalID == "" {
-		return nil
-	}
-	agents, err := s.agentRepo.ListIncludingArchived(ctx)
-	if err != nil {
-		return err
-	}
-	for i := range agents {
-		agent := &agents[i]
-		if agent.ID == canonicalID || !isSupersededMemoryAgent(agent) {
-			continue
-		}
-		if err := s.agentRepo.Delete(ctx, agent.ID); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func isSupersededMemoryAgent(agent *models.Agent) bool {
-	if agent == nil {
-		return false
-	}
-	switch agent.SystemKind {
-	case models.AgentSystemKindMemoryCurator, "memory", "memory_consolidator":
-		return true
-	}
-	switch agent.Key {
-	case "memory_curator", "memory", "memory_consolidator":
-		return true
-	}
-	switch agent.Name {
-	case memoryAgentName, "System: Memory", "System: Memory Consolidator":
-		return true
-	}
-	return false
 }
 
 func loadBundledMemoryDeclaration() (*agentlibrary.SkillDeclaration, error) {

@@ -452,26 +452,9 @@ func (s *AgentLibraryMaintenanceService) ensureSkillCuratorAgent(ctx context.Con
 		permissionMode: systemAgentFullPermissions,
 	})
 
-	agent, err := s.agentRepo.GetBySystemKind(ctx, models.AgentSystemKindSkillCurator)
+	agent, err := ensureSystemAgent(ctx, s.agentRepo, want)
 	if err != nil {
 		return nil, err
-	}
-	if agent == nil {
-		agent = want
-		if err := s.agentRepo.Create(ctx, agent); err != nil {
-			return nil, err
-		}
-		if err := s.ensureSystemAgentHooks(ctx, agent.ID, decl); err != nil {
-			return nil, err
-		}
-		return agent, nil
-	}
-
-	changed := applySystemAgentDeclaration(agent, want)
-	if changed {
-		if err := s.agentRepo.Update(ctx, agent); err != nil {
-			return nil, err
-		}
 	}
 	if err := s.ensureSystemAgentHooks(ctx, agent.ID, decl); err != nil {
 		return nil, err
@@ -558,30 +541,9 @@ func (s *AgentLibraryMaintenanceService) ensureGoalAgent(ctx context.Context) (*
 		permissionMode: systemAgentFullPermissions,
 	})
 
-	agent, err := s.agentRepo.GetBySystemKind(ctx, models.AgentSystemKindGoal)
+	agent, err := ensureSystemAgent(ctx, s.agentRepo, want)
 	if err != nil {
 		return nil, err
-	}
-	if agent == nil {
-		agent, err = s.agentRepo.GetByKey(ctx, models.AgentSystemKindGoal)
-		if err != nil {
-			return nil, err
-		}
-	}
-	if agent == nil {
-		agent = want
-		if err := s.agentRepo.Create(ctx, agent); err != nil {
-			return nil, err
-		}
-		if err := s.ensureSystemAgentHooks(ctx, agent.ID, decl); err != nil {
-			return nil, err
-		}
-		return agent, nil
-	}
-	if applySystemAgentDeclaration(agent, want) {
-		if err := s.agentRepo.Update(ctx, agent); err != nil {
-			return nil, err
-		}
 	}
 	if err := s.ensureSystemAgentHooks(ctx, agent.ID, decl); err != nil {
 		return nil, err

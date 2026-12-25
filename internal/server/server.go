@@ -987,6 +987,16 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	lifecycleRepo := stores.Lifecycle
 	mutationRepo := stores.AgentMutations
 
+	// Installation-wide discovery must narrow to one organization before
+	// reconciling system agents and binding them to a project's schedules.
+	projectMaintenance := func(id string) (context.Context, bool) {
+		access, err := localStores.ProjectAccess.Get(maintenanceCtx, id)
+		if err != nil || access == nil || access.OrgID == "" {
+			applog.Infof("[maintenance] missing organization for project %s: %v", id, err)
+			return nil, false
+		}
+		return persistence.WithMaintenanceOrg(maintenanceCtx, access.OrgID), true
+	}
 	// Auto-memory subsystem. Each project stores managed memory under its configured
 	// local repo path; Memory Curator lifecycle hooks select and update task-turn
 	// memory, while this service owns storage setup and scheduled consolidation tasks.
@@ -1008,13 +1018,17 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 		// when a project has a configured local repository.
 		if existing, lerr := projectRepo.List(maintenanceCtx); lerr == nil {
 			for _, p := range existing {
-				if err := memorySvc.EnsureProjectSchedules(maintenanceCtx, p.ID); err != nil {
+				projectCtx, ok := projectMaintenance(p.ID)
+				if !ok {
+					continue
+				}
+				if err := memorySvc.EnsureProjectSchedules(projectCtx, p.ID); err != nil {
 					applog.Infof("[memory] ensure project schedule %s: %v", p.ID, err)
 				}
 				if strings.TrimSpace(p.RepoPath) == "" {
 					continue
 				}
-				if err := memorySvc.EnsureProject(maintenanceCtx, p.ID); err != nil {
+				if err := memorySvc.EnsureProject(projectCtx, p.ID); err != nil {
 					applog.Infof("[memory] ensure project %s: %v", p.ID, err)
 				}
 			}
@@ -1080,7 +1094,11 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	}
 	if existing, lerr := projectRepo.List(maintenanceCtx); lerr == nil {
 		for _, p := range existing {
-			if err := agentLibraryMaintenanceSvc.EnsureProject(maintenanceCtx, p.ID); err != nil {
+			projectCtx, ok := projectMaintenance(p.ID)
+			if !ok {
+				continue
+			}
+			if err := agentLibraryMaintenanceSvc.EnsureProject(projectCtx, p.ID); err != nil {
 				applog.Infof("[agent-library] ensure project %s: %v", p.ID, err)
 			}
 		}

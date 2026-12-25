@@ -110,7 +110,7 @@ func TestHandler_DeleteAgent_ProtectedAgentRejected(t *testing.T) {
 	}
 
 	// Agent must still exist in DB.
-	still, err := agentRepo.GetByID(t.Context(), protected.ID)
+	still, err := agentRepo.GetByID(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}), protected.ID)
 	if err != nil {
 		t.Fatalf("GetByID after rejected delete: %v", err)
 	}

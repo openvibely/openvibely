@@ -998,10 +998,10 @@ func (r *AgentRepo) Update(ctx context.Context, a *models.Agent) error {
 }
 
 func (r *AgentRepo) DeleteBulk(ctx context.Context, ids []string) error {
-	return r.deleteAgents(ctx, ids, false)
+	return r.deleteAgents(ctx, ids, "")
 }
 
-func (r *AgentRepo) deleteAgents(ctx context.Context, ids []string, allowSystem bool) error {
+func (r *AgentRepo) deleteAgents(ctx context.Context, ids []string, currentID string) error {
 	if len(ids) == 0 {
 		return fmt.Errorf("at least one agent is required")
 	}
@@ -1027,7 +1027,26 @@ func (r *AgentRepo) deleteAgents(ctx context.Context, ids []string, allowSystem 
 	if count != len(ids) {
 		return fmt.Errorf("agent not found")
 	}
-	if protected > 0 && !allowSystem {
+	if currentID != "" {
+		// Recheck both identities under the write lock. Neither a stale list
+		// nor a caller-provided ID is sufficient authorization to delete.
+		load := func(id string) (*models.Agent, error) {
+			return scanAgent(conn.QueryRowContext(ctx, agentScope(ctx)+`SELECT `+agentColumns+` FROM agents WHERE id=?`, id))
+		}
+		current, err := load(currentID)
+		if err != nil {
+			return err
+		}
+		legacy, err := load(ids[0])
+		if err != nil {
+			return err
+		}
+		if current.Scope != models.AgentScopeGlobal || current.ProjectID != "" || current.Key != current.SystemKind ||
+			current.GeneratedStatus != models.AgentStatusProtected || current.CreatedBy != models.AgentCreatedBySystem ||
+			current.ArchivedAt != nil || !legacy.IsLegacySystemAgent(current.SystemKind) {
+			return persistence.ErrOrgDenied
+		}
+	} else if protected > 0 {
 		return fmt.Errorf("protected system agents cannot be deleted")
 	}
 	var foreign bool
@@ -1048,9 +1067,16 @@ func (r *AgentRepo) deleteAgents(ctx context.Context, ids []string, allowSystem 
 }
 
 func (r *AgentRepo) Delete(ctx context.Context, id string) error {
-	// Single-record maintenance also removes obsolete system profiles.
+	return r.DeleteBulk(ctx, []string{id})
+}
+
+func (r *AgentRepo) DeleteLegacySystemAgent(ctx context.Context, currentID, legacyID string) error {
+	org, scoped := persistence.MaintenanceOrg(ctx)
 	_, identified := models.PrincipalFromContext(ctx)
-	return r.deleteAgents(ctx, []string{id}, !identified)
+	if identified || !scoped || org == "" || currentID == "" || currentID == legacyID {
+		return persistence.ErrOrgDenied
+	}
+	return r.deleteAgents(ctx, []string{legacyID}, currentID)
 }
 
 func (r *AgentRepo) GetByIDs(ctx context.Context, ids []string) (map[string]*models.Agent, error) {

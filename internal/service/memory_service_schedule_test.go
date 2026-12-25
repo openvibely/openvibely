@@ -44,7 +44,7 @@ func newMemoryScheduleTestService(t *testing.T) (*MemoryService, memoryScheduleT
 }
 
 func TestMemoryServiceEnsureProjectUsesRepoMemoryDir(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	svc, repos := newMemoryScheduleTestService(t)
 	project, err := svc.projectRepo.GetByID(ctx, repos.projectID)
 	if err != nil || project == nil {
@@ -74,7 +74,7 @@ func TestMemoryServiceEnsureProjectUsesRepoMemoryDir(t *testing.T) {
 }
 
 func TestMemoryServiceEnsureProjectMigratesLegacyMemoryDir(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	svc, repos := newMemoryScheduleTestService(t)
 	project, err := svc.projectRepo.GetByID(ctx, repos.projectID)
 	if err != nil || project == nil {
@@ -117,7 +117,7 @@ func TestMemoryServiceEnsureProjectMigratesLegacyMemoryDir(t *testing.T) {
 }
 
 func TestMemoryServiceEnsureProjectMergesAndRemovesLegacyMemoryDirWhenBothExist(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	svc, repos := newMemoryScheduleTestService(t)
 	project, err := svc.projectRepo.GetByID(ctx, repos.projectID)
 	if err != nil || project == nil {
@@ -174,7 +174,7 @@ func TestMemoryServiceEnsureProjectMergesAndRemovesLegacyMemoryDirWhenBothExist(
 }
 
 func TestMemoryServiceEnsureProjectCreatesMemoryCuratorAgentAndSchedule(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	svc, repos := newMemoryScheduleTestService(t)
 
 	if err := svc.EnsureProject(ctx, repos.projectID); err != nil {
@@ -278,7 +278,7 @@ func TestMemoryServiceEnsureProjectCreatesMemoryCuratorAgentAndSchedule(t *testi
 }
 
 func TestMemoryServiceEnsureProjectDoesNotRewriteUserScheduledTaskAssignedToMemoryAgent(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	svc, repos := newMemoryScheduleTestService(t)
 
 	if err := svc.EnsureProject(ctx, repos.projectID); err != nil {
@@ -324,7 +324,7 @@ func TestMemoryServiceEnsureProjectDoesNotRewriteUserScheduledTaskAssignedToMemo
 }
 
 func TestMemoryServiceEnsureProjectIsIdempotent(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	svc, repos := newMemoryScheduleTestService(t)
 
 	if err := svc.EnsureProject(ctx, repos.projectID); err != nil {
@@ -367,7 +367,7 @@ func containsMemoryScheduleHookID(hooks []models.AgentLifecycleHook, id string) 
 }
 
 func TestMemoryServiceEnsureProjectRepairsLegacyMemoryAgents(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	svc, repos := newMemoryScheduleTestService(t)
 	legacy := &models.Agent{
 		Name:                memoryAgentName,

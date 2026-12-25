@@ -369,3 +369,13 @@ func (s *ProjectStore) ProjectWorkerLimit(ctx context.Context, id string) (int, 
 	}
 	return reader.ProjectWorkerLimit(ctx, id)
 }
+
+func (s *AgentStore) DeleteLegacySystemAgent(ctx context.Context, currentID, legacyID string) error {
+	cleaner, ok := s.local.(persistence.SystemAgentCleaner)
+	_, remoteCurrent := remoteid.ServerOf(currentID)
+	_, remoteLegacy := remoteid.ServerOf(legacyID)
+	if !ok || remoteCurrent || remoteLegacy {
+		return persistence.ErrOrgDenied
+	}
+	return cleaner.DeleteLegacySystemAgent(ctx, currentID, legacyID)
+}

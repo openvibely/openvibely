@@ -334,3 +334,53 @@ func TestChatContextAndCalendarProjectAccess(t *testing.T) {
 	require.NoError(t, err)
 	check(viewer, 0)
 }
+
+func TestProtectedAgentMaintenanceIsolation(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	_, err := db.Exec(`INSERT INTO organizations VALUES('second','Second')`)
+	require.NoError(t, err)
+	repo := NewAgentRepo(db)
+	first := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	second := persistence.WithMaintenanceOrg(t.Context(), "second")
+	admin := models.WithPrincipal(first, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	server := persistence.WithServerMaintenance(t.Context())
+	create := func(ctx context.Context, kind string) string {
+		t.Helper()
+		a := &models.Agent{Name: kind, SystemKind: kind, Key: kind, CreatedBy: models.AgentCreatedBySystem, GeneratedStatus: models.AgentStatusProtected}
+		require.NoError(t, repo.Create(ctx, a))
+		return a.ID
+	}
+	current := create(first, models.AgentSystemKindMemoryCurator)
+	other := create(second, models.AgentSystemKindMemoryCurator)
+	legacy := create(first, "memory")
+	foreign := create(second, "memory")
+	goal := create(first, models.AgentSystemKindGoal)
+	seeded, err := repo.GetByKey(first, models.AgentSystemKindSkillCurator)
+	require.NoError(t, err)
+	require.NotNil(t, seeded)
+	skill := seeded.ID
+	for _, id := range []string{current, goal, skill, legacy} {
+		for _, ctx := range []context.Context{first, admin, server, t.Context()} {
+			require.Error(t, repo.Delete(ctx, id))
+			require.Error(t, repo.DeleteBulk(ctx, []string{id}))
+		}
+	}
+	for _, ctx := range []context.Context{admin, server, t.Context(), second} {
+		require.Error(t, repo.DeleteLegacySystemAgent(ctx, current, legacy))
+	}
+	for _, pair := range [][2]string{{current, current}, {other, legacy}, {current, foreign}, {goal, legacy}, {current, goal}, {current, skill}, {legacy, current}} {
+		require.Error(t, repo.DeleteLegacySystemAgent(first, pair[0], pair[1]))
+	}
+	// Reassignment between discovery and cleanup must invalidate the deletion.
+	_, err = db.Exec(`UPDATE agents SET system_kind='goal' WHERE id=?`, legacy)
+	require.NoError(t, err)
+	require.Error(t, repo.DeleteLegacySystemAgent(first, current, legacy))
+	_, err = db.Exec(`UPDATE agents SET system_kind='memory' WHERE id=?`, legacy)
+	require.NoError(t, err)
+	require.NoError(t, repo.DeleteLegacySystemAgent(first, current, legacy))
+	for _, id := range []string{current, other, goal, skill, foreign, legacy} {
+		a, err := repo.GetByID(server, id)
+		require.NoError(t, err)
+		require.Equal(t, id == legacy, a == nil, id)
+	}
+}

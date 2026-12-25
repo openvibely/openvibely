@@ -3326,7 +3326,7 @@ func TestHandler_UpdateAgent_AllowsEligibleSystemAgentModelAndEnabledControls(t 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
 	}
-	stored, err := agentRepo.GetByID(t.Context(), agent.ID)
+	stored, err := agentRepo.GetByID(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}), agent.ID)
 	if err != nil || stored == nil {
 		t.Fatalf("reload protected agent: %v %#v", err, stored)
 	}
@@ -3397,7 +3397,7 @@ func TestHandler_UpdateAgent_AllowsProtectedSystemAgentSaveWithDisabledFieldsOmi
 	if err != nil || len(hooks) != 1 || hooks[0].Enabled {
 		t.Fatalf("hook toggle not saved: %+v %v", hooks, err)
 	}
-	stored, err := agentRepo.GetByID(t.Context(), agent.ID)
+	stored, err := agentRepo.GetByID(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}), agent.ID)
 	if err != nil || stored == nil {
 		t.Fatalf("reload protected agent: %v %#v", err, stored)
 	}

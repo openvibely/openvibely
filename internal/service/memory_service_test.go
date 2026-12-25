@@ -7,6 +7,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/memory"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 )
 
@@ -106,7 +107,7 @@ func TestMemoryService_EnsureProject_WithRepoPath(t *testing.T) {
 		t.Fatalf("create project: %v", err)
 	}
 
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	if err := svc.EnsureProject(ctx, p.ID); err != nil {
 		t.Fatalf("EnsureProject failed: %v", err)
 	}
@@ -162,7 +163,7 @@ func TestMemoryService_EnsureProject_RepairsMaintenanceScheduleClearContext(t *t
 		t.Fatalf("create project: %v", err)
 	}
 
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	if err := svc.EnsureProject(ctx, p.ID); err != nil {
 		t.Fatalf("EnsureProject initial: %v", err)
 	}
@@ -224,7 +225,7 @@ func TestMemoryService_EnsureProject_WithRepoPath_Idempotent(t *testing.T) {
 		t.Fatalf("create project: %v", err)
 	}
 
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	for i := 0; i < 3; i++ {
 		if err := svc.EnsureProject(ctx, p.ID); err != nil {
 			t.Fatalf("EnsureProject call %d failed: %v", i+1, err)
@@ -246,7 +247,7 @@ func TestMemoryService_EnsureProject_WithRepoPath_Idempotent(t *testing.T) {
 }
 
 func TestMemoryService_EnsureGlobalAgentsCreatesAndRepairsMemoryCuratorAndHooks(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	storeEnv := teststores.New(t)
 	agentRepo := storeEnv.Stores.Agents
 	lifecycleRepo := storeEnv.Stores.Lifecycle
@@ -378,7 +379,7 @@ func TestMemoryService_EnsureGlobalAgentsCreatesAndRepairsMemoryCuratorAndHooks(
 }
 
 func TestMemoryService_EnsureGlobalAgentsRepairsLegacyMemoryAliasInPlace(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	storeEnv := teststores.New(t)
 	agentRepo := storeEnv.Stores.Agents
 	lifecycleRepo := storeEnv.Stores.Lifecycle
