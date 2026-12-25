@@ -109,6 +109,14 @@ func TestXDisabledCleanup(t *testing.T) {
 				rows, e := x.alerts.ListByProject(ctx, o.Project, 10)
 				require.NoError(t, e)
 				require.Len(t, rows, 1)
+				require.Equal(t, xStreamBudget, rows[0].Source)
+				_, err = x.Manage(ctx, o.Project, XManage{Operation: "enable", Connection: g.C.ID, Revision: after.C.Revision})
+				require.NoError(t, err)
+				rows, e = x.alerts.ListByProject(ctx, o.Project, 10)
+				require.NoError(t, e)
+				require.Len(t, rows, 1)
+				require.Equal(t, xReconnect, rows[0].Source)
+				require.Equal(t, xReconnect+":"+g.C.ID, rows[0].IdempotencyKey)
 				return
 			}
 			if mode == "expired" {
