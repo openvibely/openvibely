@@ -546,10 +546,12 @@ func updateScheduleSkips(ctx context.Context, exec sqlExecutor, id, zone string,
 	if err != nil {
 		return err
 	}
-	if cadenceChanged {
-		skips = originalSkippedRuns(old, skips)
-	}
 	if old.RepeatType.IsSubDaily() {
+		// Moved runs follow their local clock, while regular slots shift with
+		// the interval anchor. A grouped skip can span both sides of DST.
+		if cadenceChanged || len(old.OccurrenceMoves) > 0 {
+			skips = originalSkippedRuns(old, skips)
+		}
 		// A timezone change alone can put different runs in a restored hour.
 		// Keep blackout exceptions at the original runs' absolute times.
 		restores, err := takeWindows(true)
@@ -576,18 +578,22 @@ func updateScheduleSkips(ctx context.Context, exec sqlExecutor, id, zone string,
 	return nil
 }
 
-// A calendar card covers a whole hour. When the frequency changes, keep
+// A calendar card covers a whole hour. When timing changes, keep
 // only the runs that belonged to the old rule, including individual moves.
 func originalSkippedRuns(old models.Schedule, windows []models.ScheduleSkip) []models.ScheduleSkip {
 	var runs []models.ScheduleSkip
+	moved := make(map[int64]bool, len(old.OccurrenceMoves))
+	for _, actual := range old.OccurrenceMoves {
+		moved[actual] = true
+	}
 	for _, window := range windows {
 		if window.EndAt-window.StartAt == 1 {
 			runs = append(runs, window)
 			continue
 		}
 		for at := old.ComputeNextRun(time.Unix(window.StartAt, -1)); at != nil && at.Unix() < window.EndAt; at = old.ComputeNextRun(*at) {
-			// Keep consecutive seconds in a single skip window.
-			if n := len(runs); n > 0 && runs[n-1].EndAt == at.Unix() {
+			// Only consecutive regular slots are guaranteed to shift together.
+			if n := len(runs); n > 0 && runs[n-1].EndAt == at.Unix() && !moved[at.Unix()] && !moved[at.Unix()-1] {
 				runs[n-1].EndAt++
 			} else {
 				runs = append(runs, models.ScheduleSkip{ScheduleID: old.ID, StartAt: at.Unix(), EndAt: at.Unix() + 1})

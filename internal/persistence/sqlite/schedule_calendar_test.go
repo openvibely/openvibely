@@ -1113,6 +1113,17 @@ func TestScheduleOriginalSkippedRunsIncludesMovedSlots(t *testing.T) {
 	}, originalSkippedRuns(s, windows))
 	s.RepeatType, s.RepeatInterval, s.OccurrenceMoves = models.RepeatSeconds, 1, nil
 	require.Equal(t, windows, originalSkippedRuns(s, windows))
+
+	// A moved slot between two regular seconds can shift independently.
+	s.RepeatInterval = 2
+	s.OccurrenceMoves = map[int64]int64{slot(60): slot(0) + 1}
+	windows[0].EndAt = slot(0) + 3
+	runs := originalSkippedRuns(s, windows)
+	require.Len(t, runs, 3)
+	for i, run := range runs {
+		require.Equal(t, slot(0)+int64(i), run.StartAt)
+		require.Equal(t, run.StartAt+1, run.EndAt)
+	}
 }
 
 func TestScheduleCadenceRestoresOnlyOriginalRuns(t *testing.T) {
@@ -1175,5 +1186,39 @@ func TestScheduleTimezoneRestoresOnlyOriginalRuns(t *testing.T) {
 	require.Contains(t, state.Skips, blackout)
 	for _, at := range []time.Time{nine, nine.Add(40 * time.Minute)} {
 		require.Contains(t, state.Skips, models.ScheduleSkip{ScheduleID: s.ID, StartAt: at.Unix(), EndAt: at.Unix() + 1, Restored: true})
+	}
+}
+
+func TestScheduleTimezoneGroupedSkipAcrossDST(t *testing.T) {
+	ctx := t.Context()
+	db := testutil.NewTestDB(t)
+	repo := NewScheduleRepo(db)
+	task := createTestTask(t, NewTaskRepo(db, nil))
+	start := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)
+	now := start.Add(-time.Hour)
+	s := models.Schedule{TaskID: task.ID, Timezone: "UTC", RunAt: start, NextRun: &start, RepeatType: models.RepeatMinutes, RepeatInterval: 90, Enabled: true}
+	require.NoError(t, repo.Create(ctx, &s))
+	nine := time.Date(2040, 7, 2, 9, 0, 0, 0, time.UTC)
+	ten := nine.Add(time.Hour)
+	require.NoError(t, repo.UpdateBatchForProject(ctx, task.ProjectID, []string{s.ID}, func(row *models.Schedule) error {
+		return row.MoveOccurrences([]int64{nine.Unix()}, func(time.Time) time.Time { return ten }, now)
+	}))
+	card := models.ScheduleSkip{ScheduleID: s.ID, StartAt: ten.Unix(), EndAt: ten.Add(time.Hour).Unix()}
+	_, err := repo.ApplyCalendarAction(ctx, task.ProjectID, models.ScheduleCalendarAction{Action: "skip", Skips: []models.ScheduleSkip{card}}, now)
+	require.NoError(t, err)
+	old, err := repo.GetByID(ctx, s.ID)
+	require.NoError(t, err)
+	updated := old.WithRecurringTimezone("America/New_York", now)
+	require.NoError(t, repo.UpdateForTask(ctx, &updated, task.ID))
+	saved, err := repo.GetByID(ctx, s.ID)
+	require.NoError(t, err)
+	// The July move follows EDT (+4h to UTC), while the interval grid follows its January anchor (+5h).
+	moved := ten.Add(4 * time.Hour)
+	for i := 0; i < 3; i++ {
+		at := moved.Add(time.Duration(i) * 90 * time.Minute)
+		require.Equal(t, &at, saved.ComputeNextRun(at.Add(-time.Second)))
+		skipped, _, err := repo.SuppressedOccurrence(ctx, s.ID, at)
+		require.NoError(t, err)
+		require.Equal(t, i < 2, skipped, at.String())
 	}
 }
