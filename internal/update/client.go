@@ -243,7 +243,8 @@ func (c *Client) CheckIfDue(ctx context.Context, current CurrentBuild) (*Verifie
 	}
 	now := c.cfg.Now()
 	sanitizeScheduleTimes(&state, now)
-	if !state.LastSuccessfulCheck.IsZero() && now.Sub(state.LastSuccessfulCheck) < 24*time.Hour {
+	// After a failure, NextAttempt governs retries even if the clock moved backward.
+	if state.Failures == 0 && !state.LastSuccessfulCheck.IsZero() && now.Sub(state.LastSuccessfulCheck) < 24*time.Hour {
 		return c.cachedReleaseForCurrent(state, current, now), false, nil
 	}
 	if now.Before(state.NextAttempt) {
