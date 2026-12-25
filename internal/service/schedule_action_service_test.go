@@ -1077,6 +1077,32 @@ func TestScheduleActionModifyNamedWeekdayPreservesMatchingMoves(t *testing.T) {
 	}
 }
 
+func TestScheduleActionModifyNamedWeekdayAfterOriginalSlot(t *testing.T) {
+	ctx := context.Background()
+	env := teststores.New(t)
+	project := &models.Project{Name: "Pending move"}
+	require.NoError(t, env.Projects.Create(ctx, project))
+	task := &models.Task{ProjectID: project.ID, Title: "Review", Prompt: "Review changes", Category: models.CategoryScheduled, Status: models.StatusPending, Priority: 2}
+	require.NoError(t, env.Tasks.Create(ctx, task))
+	svc := NewScheduleActionService(env.Tasks, env.Schedules)
+	now := time.Now().UTC()
+	original := time.Date(now.Year(), now.Month(), now.Day()-1, 9, 0, 0, 0, time.UTC)
+	moved := original.Add(50 * time.Hour)
+	row := &models.Schedule{TaskID: task.ID, Timezone: "UTC", RunAt: original, RepeatType: models.RepeatWeekly, RepeatInterval: 1, Enabled: true}
+	require.NoError(t, env.Schedules.Create(ctx, row))
+	require.NoError(t, env.Schedules.UpdateBatchForProject(ctx, project.ID, []string{row.ID}, func(s *models.Schedule) error {
+		return s.MoveOccurrences([]int64{original.Unix()}, func(time.Time) time.Time { return moved }, original.Add(-time.Hour))
+	}))
+	day := []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}[original.Weekday()]
+	_, err := svc.Modify(ctx, project.ID, ModifyScheduleRequest{ScheduleID: row.ID, Repeat: "weekly", Days: []string{day}})
+	require.NoError(t, err)
+	saved, err := env.Schedules.GetByID(ctx, row.ID)
+	require.NoError(t, err)
+	require.Equal(t, &moved, saved.NextRun)
+	following := original.AddDate(0, 0, 7)
+	require.Equal(t, &following, saved.ComputeNextRun(moved))
+}
+
 func TestScheduleActionModifyAfterOccurrenceMove(t *testing.T) {
 	ctx := context.Background()
 	env := teststores.New(t)
