@@ -148,7 +148,12 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 		x.router.manager.Stop(id)
 		err = x.router.ReloadConnections(ctx)
 		if in.Operation == "enable" && x.alerts != nil {
-			_ = x.alerts.xAccountAlert(ctx, project, g.C, xStreamBudget, false)
+			save := context.WithoutCancel(ctx)
+			// Disabled cleanup reports invalid grants through the subscription warning only.
+			if g.Problem == "reauthorize" {
+				x.reconnectAlert(save, g.C, true)
+			}
+			_ = x.alerts.xAccountAlert(save, project, g.C, xStreamBudget, false)
 		}
 		if in.Operation != "enable" {
 			if x.alerts != nil {
