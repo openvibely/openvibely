@@ -171,6 +171,17 @@ func (s *ChannelStore) XSwitch(ctx context.Context, project, id string, rev int6
 		if _, err := xAdmin(ctx, q, project, id); err != nil {
 			return err
 		}
+		// Repeating enable must not invalidate pending reviews or the listener lease.
+		if op == "enable" {
+			var active bool
+			if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM channel_connections c
+				JOIN x_grants g ON g.connection=c.id WHERE c.id=? AND c.revision=? AND c.enabled AND length(g.sealed)>0)`, id, rev).Scan(&active); err != nil {
+				return err
+			}
+			if active {
+				return nil
+			}
+		}
 		if err := channelChange(q.ExecContext(ctx, `UPDATE channel_connections SET enabled=?,revision=revision+1 WHERE id=? AND revision=? AND EXISTS(SELECT 1 FROM x_grants WHERE connection=? AND length(sealed)>0)`, op == "enable", id, rev, id)); err != nil {
 			return err
 		}

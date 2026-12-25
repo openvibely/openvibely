@@ -380,6 +380,10 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	approve()
 	reply := channel.Action{Origin: b, Kind: "account", Operation: "reply", Target: b.Conversation, Thread: b.Parent, Body: "reply " + b.Account}
 	require.True(t, router.sendBound(ctx, reply, nil).PendingReview)
+	generation := manager.Status(second, 0).Generation
+	_, err = x.Manage(ctx, p.ID, XManage{Connection: second, Revision: b.Revision, Operation: "enable"})
+	require.NoError(t, err)
+	require.Equal(t, generation, manager.Status(second, 0).Generation)
 	approve()
 	require.Equal(t, []string{"11:reply 11", "22:reply 22"}, api.Writes)
 	send := func(id, text string) SendMessageResult {
