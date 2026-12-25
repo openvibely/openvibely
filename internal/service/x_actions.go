@@ -441,12 +441,12 @@ func (r *xRuntime) upload(ctx context.Context, g persistence.XGrant, t xToken, a
 	if err = call("POST", "/"+id+"/finalize", nil, &response); err != nil {
 		return "", err
 	}
-	for n := 0; n < 12; n++ {
+	for checks := 0; ; checks++ {
 		info := response.Data.Info
 		if info.State == "succeeded" || info.State == "" && category == "tweet_image" {
 			return id, nil
 		}
-		if info.State != "pending" && info.State != "in_progress" {
+		if checks >= 12 || (info.State != "pending" && info.State != "in_progress") {
 			break
 		}
 		select {

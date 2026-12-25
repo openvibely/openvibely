@@ -802,3 +802,35 @@ func TestXGapRecoveryStops(t *testing.T) {
 		require.Zero(t, g)
 	}
 }
+
+func TestXVideoFinalStatus(t *testing.T) {
+	ctx, x, api, g, token := setupXRefresh(t, time.Hour)
+	r := &xRuntime{XAccounts: x, c: g.C}
+	video := channel.Action{Media: []string{"AAAAGGZ0eXBtcDQyAAAAAG1wNDJpc29t"}}
+	for _, success := range []bool{true, false} {
+		checks := 0
+		api.Hook = func(req *http.Request) (int, string) {
+			switch req.URL.Path {
+			case "/2/media/upload/81/finalize":
+			case "/2/media/upload":
+				checks++
+				if success && checks == 12 {
+					return 200, `{"data":{"processing_info":{"state":"succeeded"}}}`
+				}
+			default:
+				return 0, ""
+			}
+			// Offset the client's extra second so the fixture doesn't sleep.
+			return 200, `{"data":{"processing_info":{"state":"in_progress","check_after_secs":-1}}}`
+		}
+		id, err := r.upload(ctx, g, token, video, nil)
+		require.Equal(t, 12, checks)
+		if success {
+			require.NoError(t, err)
+			require.Equal(t, "81", id)
+		} else {
+			require.ErrorIs(t, err, channel.ErrUnavailable)
+			require.Empty(t, id)
+		}
+	}
+}
