@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/buildinfo"
 	"github.com/openvibely/openvibely/internal/update"
 	"github.com/openvibely/openvibely/web/templates/pages"
 )
@@ -22,6 +23,9 @@ func (h *Handler) UpdateSettings(c echo.Context) error {
 	if c.Request().Method == http.MethodPost {
 		if !computerSameOrigin(c.Request()) {
 			return echo.NewHTTPError(http.StatusForbidden, "Cross-origin request denied")
+		}
+		if h.updateCoordinator.Snapshot().Distribution == buildinfo.DistributionHosted {
+			return echo.NewHTTPError(http.StatusForbidden, "Your host manages updates automatically.")
 		}
 		switch c.FormValue("action") {
 		case "check":
