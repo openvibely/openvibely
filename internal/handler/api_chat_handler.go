@@ -342,6 +342,7 @@ var actAPIChatSend = defineAction("chat.api.send", func(h *Handler, ctx context.
 		}
 		if h.chatBroadcaster != nil {
 			h.publishChatEvent(events.ChatEvent{
+				ActorUserID:    models.ActorUserID(ctx),
 				Type:           events.ChatNewMessage,
 				ProjectID:      projectID,
 				ExecID:         queued.ID,
@@ -410,14 +411,15 @@ var actAPIChatSend = defineAction("chat.api.send", func(h *Handler, ctx context.
 	// Broadcast new message event
 	if h.chatBroadcaster != nil {
 		h.publishChatEvent(events.ChatEvent{
-			Type:       events.ChatNewMessage,
-			AuthorName: exec.AuthorName,
-			ProjectID:  projectID,
-			ExecID:     exec.ID,
-			TaskID:     task.ID,
-			Message:    message,
-			Source:     "api",
-			AgentName:  agent.Name,
+			ActorUserID: models.ActorUserID(ctx),
+			Type:        events.ChatNewMessage,
+			AuthorName:  exec.AuthorName,
+			ProjectID:   projectID,
+			ExecID:      exec.ID,
+			TaskID:      task.ID,
+			Message:     message,
+			Source:      "api",
+			AgentName:   agent.Name,
 		})
 	}
 

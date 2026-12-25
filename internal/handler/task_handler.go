@@ -2362,7 +2362,7 @@ func (h *Handler) DeleteTask(c echo.Context) error {
 
 	// Keep the deletion trigger for other listeners, including project previews.
 	if isHTMX(c) {
-		trigger, err := json.Marshal(map[string]events.TaskEvent{"taskDeleted": {Type: events.TaskDeleted, TaskID: taskID, ProjectID: projectID}})
+		trigger, err := json.Marshal(map[string]events.TaskEvent{"taskDeleted": {ActorUserID: models.ActorUserID(c.Request().Context()), Type: events.TaskDeleted, TaskID: taskID, ProjectID: projectID}})
 		if err != nil {
 			return err
 		}
@@ -3084,9 +3084,9 @@ func (f chainForm) config(task *models.Task) (*models.ChainConfiguration, error)
 	return config, nil
 }
 
-func (h *Handler) publishTaskChainChanged(task *models.Task) {
+func (h *Handler) publishTaskChainChanged(ctx context.Context, task *models.Task) {
 	if h.broadcaster != nil {
-		h.broadcaster.Publish(events.TaskEvent{Type: events.TaskChainChanged, ProjectID: task.ProjectID, TaskID: task.ID})
+		h.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskChainChanged, ProjectID: task.ProjectID, TaskID: task.ID})
 	}
 }
 
@@ -3141,7 +3141,7 @@ var actTaskChain = defineAction("task.chain", ownTaskRef[taskChainArgs], func(h 
 		return nil, err
 	}
 
-	h.publishTaskChainChanged(task)
+	h.publishTaskChainChanged(ctx, task)
 
 	// Keep a blocked child visible on the board while the chain is enabled.
 	if enabled {
@@ -3667,7 +3667,7 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 	// loading, system/goal context building, and worktree resolution out of the
 	// HTTP handler and into the background goroutine, eliminating the per-execution O(N) block
 	// that caused visible UI hangs on tasks with many prior executions.
-	if err := h.startDirectTaskFollowup(task, streamingResponseParams{
+	if err := h.startDirectTaskFollowup(ctx, task, streamingResponseParams{
 		updateWorkDone:    updateWorkDone,
 		PrincipalID:       principalIDFromContext(ctx),
 		ExecID:            exec.ID,
@@ -3792,6 +3792,7 @@ var actThreadSteer = defineAction("thread.steer", ownTaskRef[threadSteerArgs], f
 			kind = events.TaskThreadInputQueued
 		}
 		h.broadcaster.Publish(events.TaskEvent{
+			ActorUserID:    models.ActorUserID(ctx),
 			Type:           kind,
 			ProjectID:      input.ProjectID,
 			AuthorName:     h.taskInputAuthor(input.AuthorName),

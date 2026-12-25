@@ -23,6 +23,7 @@ import (
 // serialize the underlying model (it also contains private execution fields).
 // Fields excluded from JSON still participate in change detection.
 type liveTask struct {
+	ActorUserID    string              `json:"actor_user_id,omitempty"`
 	Target         string              `json:"merge_target_branch"`
 	GitAutoAction  string              `json:"git_auto_action"`
 	GitAutoTrigger string              `json:"git_auto_trigger"`
@@ -71,6 +72,7 @@ type liveTask struct {
 // Moves can also change the displayed status (e.g. Pending vs Queued).
 // The rest of the task is already held by the subscription and browser.
 type taskPosition struct {
+	ActorUserID string              `json:"actor_user_id,omitempty"`
 	Order       int                 `json:"order"`
 	Updated     int64               `json:"updated"`
 	Revision    uint64              `json:"revision"`
@@ -290,6 +292,7 @@ func (h *Handler) streamTasks(ctx context.Context, cmd liveCommand, send func(li
 	var dirty map[string]string
 	var seq uint64
 	pending := map[string]events.TaskEvent{}
+	actors := map[string]string{}
 	sorts := taskSortPreferences{Backlog: cmd.BacklogSort, Completed: cmd.CompletedSort}
 	for {
 		readCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -338,6 +341,20 @@ func (h *Handler) streamTasks(ctx context.Context, cmd liveCommand, send func(li
 			}
 			delete(pending, id)
 		}
+		// Attribute only the outgoing delta. Snapshots and the comparison cache
+		// must never replay the author of an earlier change.
+		if !p.Snapshot {
+			for id, actor := range actors {
+				if t, ok := p.Tasks[id]; ok {
+					t.ActorUserID = actor
+					p.Tasks[id] = t
+				}
+				if pos, ok := p.Positions[id]; ok {
+					pos.ActorUserID = actor
+					p.Positions[id] = pos
+				}
+			}
+		}
 		if cmd.paneInspector() {
 			if t, ok := last[cmd.TaskID]; ok && len(p.Tasks)+len(p.Positions) > 0 {
 				fields := map[string]any{
@@ -349,6 +366,9 @@ func (h *Handler) streamTasks(ctx context.Context, cmd liveCommand, send func(li
 					"git_auto_action": t.GitAutoAction, "git_auto_trigger": t.GitAutoTrigger,
 					"merge_target_branch": t.Target, "git_auto_error": t.GitAutoError,
 					"auto_merge": t.AutoMerge, "auto_merge_on_goal_achieved": t.GoalMerge,
+				}
+				if actor := actors[cmd.TaskID]; !p.Snapshot && actor != "" {
+					fields["actor_user_id"] = actor
 				}
 				if !send(liveFrame{Event: "task_inspector", Data: fields}) {
 					return
@@ -362,7 +382,14 @@ func (h *Handler) streamTasks(ctx context.Context, cmd liveCommand, send func(li
 			}
 		}
 		dirty = map[string]string{}
+		clear(actors)
 		record := func(ev events.TaskEvent) {
+			// A batch of changes by different people has no single actor.
+			if prev, seen := actors[ev.TaskID]; !seen {
+				actors[ev.TaskID] = ev.ActorUserID
+			} else if prev != ev.ActorUserID {
+				actors[ev.TaskID] = ""
+			}
 			if ev.Type == events.TaskMerged {
 				pending[ev.TaskID] = ev
 			}

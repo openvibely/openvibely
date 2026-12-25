@@ -35,7 +35,7 @@ These are specific tested contracts, not a claim that every future feature has b
 ### Remaining work and product limits
 
 - Phase 3: process/filesystem sandboxing and an org-wide audit view. Project roles do not isolate agent processes, worktrees, the database or secrets; production private-project creation remains disabled.
-- Phase 4: only live event attribution remains. Task subscriptions, personal read status, user mentions and stale-save checks for the full settings form and prompt editor are implemented. Separate named Chat-page conversations remain deferred.
+- Phase 4 is complete. It covers task subscriptions, personal read status, user mentions, stale-save checks and live event attribution. Separate named Chat-page conversations remain deferred.
 - Phase 5: user/org credential ownership, channel-specific tool restrictions and verified email sender identity.
 - Phase 6: hosted multi-user onboarding, organization isolation and billing.
 - Internal/embedded calls without principals retain their existing compatibility paths; the proposed explicit system-context migration was not completed.
@@ -561,7 +561,7 @@ Today: global `worker_settings.max_workers`, `projects.max_workers`, and `agent_
 | **Concurrent task edits** | The full settings form sends a fingerprint of editable settings. The prompt editor sends the prompt it opened with. SQLite checks the original value under the write lock. A stale save returns HTTP 409 and leaves the draft open. Quick property edits update individual fields. |
 | **Concurrent chat/thread sends** | Already serialized via `thread_inputs` FIFO and steering. With attribution, two users queue in order. Steering/Stop require `task.run`. Show who is steering |
 | **Merge conflicts on shared worktrees** | `project_merge_conflict_owners` already exists. Add `merge_requested_by_user_id`. Merge requires `task.merge` |
-| **Realtime fan-out** | Keep existing WebSocket access checks. Phase 4 still needs `actor_user_id` on live task and chat events, including events forwarded between servers. This adds no popups or alerts. |
+| **Realtime fan-out** | WebSocket task and chat events carry `actor_user_id` for human actions, including events forwarded between servers. Project and recipient access checks still apply. |
 | **Notifications per user** | Migration 267 added task subscriptions, notification recipients and personal read receipts. Selected user mentions reach the recipient even if they do not follow the task. Delivery is in-app and requires current project access. |
 | **Audit log** | `audit_events(id, org_id, project_id, actor_user_id, actor_kind, action, target_type, target_id, metadata_json, ip, created_at)`. Write on: membership/role changes, visibility changes, shares, invites, credential changes, merges, PR opens, alert decisions, automation publish, project delete/transfer (marked when an org admin acts on a project they do not own), and login success/failure. Read view for org admins and project maintainers |
 | **Presence** | Later nice-to-have: in-memory presence per project or conversation via the existing WebSocket (`presence` frames with a heartbeat). It does not need persistence |
@@ -690,16 +690,13 @@ Delivered: explicit project grants and the Sharing tab; personal all-projects ch
 
 - Org-wide audit view for org admins/owners, combining existing audit records across projects. Deferred from Phase 2; audit recording and project-level audit access are already implemented.
 
-### Phase 4: Collaboration
+### Phase 4: Collaboration (complete)
 - Implemented: **Notify me** in the task breadcrumb menu, stored per authenticated user/task. Migration 267 follows tasks for their recorded creators with access. New tasks start with the creator following and everyone else off. Creators can unfollow. Only followers see completion, failure and cancellation toasts in the active project. Subscribers receive in-app alerts for completed/failed executions and requests for input, including skill-installation approval questions. Selecting a person from the `@` picker or pasting a copied person badge into a task prompt, follow-up, queued message, steering message or queued edit notifies that member when saved, even without a subscription. Delivery requires a matching user ID, username and current project access. Plain `@username` text stays plain. The model receives readable `@username` text. Notifications are in-app only.
 - Implemented: per-user alert read receipts and recipient-filtered lists/counts/details, including remote servers. Live sidebar badges refresh through the existing WebSocket. Membership and disabled-account checks apply at delivery and read time. Shared automation approval/decision workflows remain shared; read state is personal. Migration 267 preserves historical read state for existing users.
 - Implemented: the full task settings form compares a fingerprint of editable settings. The prompt editor checks only the original prompt, so a priority change does not block a prompt edit. Execution progress alone does not cause a conflict. Stale saves return HTTP 409 with a warning and preserve the draft. Older clients that omit the check retain their previous behavior.
-- **Remaining work — live event attribution**
-  - Include `actor_user_id` in `TaskEvent` and `ChatEvent` for changes made by an authenticated user. Use the identity verified by the server handling the action. Leave it unset for automated or system changes without a human actor.
-  - Preserve the actor when forwarding events to connected servers. Keep existing project and recipient access checks.
-  - Test with two users editing the same project locally and through a connected server. Verify that each event identifies the person who made the change, automated actions are not attributed to a viewer, and users without access receive no event.
-  - This is event metadata only. No new UI, toasts, alert cards or audit records. The organization-wide audit page belongs to Phase 3.
-- Milestone: personal read status, mentions and stale-save checks work as described above, and authorized recipients receive the correct actor on live task and chat events.
+- Live `TaskEvent` and `ChatEvent` messages include `actor_user_id` for human actions. The server handling the action supplies the verified user ID. Queued messages retain their original author. Restoring an account for automated work does not make that account the actor.
+- Connected servers preserve the originating actor separately from the viewer. Existing project and recipient access checks still apply. Board and task detail updates omit the actor on snapshots and when several users changed the same task in a single batch.
+- Attribution adds event metadata only. It creates no UI, toasts, alert cards or audit records. The organization-wide audit page remains in Phase 3.
 - Separate named/private/shared Chat-page conversations and participant controls are deferred below. Existing project chats, personal all-projects chats, and task threads stay unchanged.
 
 ### Phase 5: Credentials and channels (3–4 weeks)
