@@ -37,7 +37,7 @@ func (s *TelegramService) senderPrincipalContext(ctx context.Context, externalID
 	if user == nil || user.Disabled || user.Role == "" {
 		return ctx, authz.ErrDenied
 	}
-	ctx = models.WithPrincipal(ctx, user.Principal)
+	ctx = models.WithUserAction(models.WithPrincipal(ctx, user.Principal))
 	if !s.workerSvc.runAuthOff {
 		ctx = models.WithTelegramIngressIdentity(ctx, models.TelegramIngressIdentity{ExternalUserID: externalID, UserID: userID})
 	}

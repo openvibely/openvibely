@@ -72,7 +72,7 @@ var actInputMutation = defineAction("thread.input.mutate", func(h *Handler, ctx 
 		if err != nil {
 			return inputMutationResult{}, statusErr(http.StatusInternalServerError, "failed to cancel queued input")
 		}
-		h.publishThreadInputCancelledEvent(input)
+		h.publishThreadInputCancelledEvent(input, models.ActorUserID(ctx))
 		h.recheckSwarmAfterInputCancellation(ctx, input)
 		// Cancelling the head can unblock messages waiting behind an open editor.
 		h.resumeInputQueue(ctx, input)
@@ -96,12 +96,13 @@ var actInputMutation = defineAction("thread.input.mutate", func(h *Handler, ctx 
 		return inputMutationResult{}, nil
 	}
 	if a.Op == "edit" && input.Scope == models.ThreadInputScopeTask && h.broadcaster != nil {
-		h.broadcaster.Publish(events.TaskEvent{Type: events.TaskThreadInputEdited, Message: input.Content, ProjectID: input.ProjectID, TaskID: input.TaskID, PendingInputID: input.ID})
+		h.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskThreadInputEdited, Message: input.Content, ProjectID: input.ProjectID, TaskID: input.TaskID, PendingInputID: input.ID})
 	}
 	result := inputMutationResult{Content: input.Content}
 	if a.Op == "edit" && input.Scope == models.ThreadInputScopeChat {
 		result.ChatEditPublished = h.publishChatEvent(events.ChatEvent{
-			Type: events.ChatThreadInputEdited, ProjectID: input.ProjectID,
+			ActorUserID: models.ActorUserID(ctx),
+			Type:        events.ChatThreadInputEdited, ProjectID: input.ProjectID,
 			PendingInputID: input.ID, Message: input.Content,
 		})
 	}

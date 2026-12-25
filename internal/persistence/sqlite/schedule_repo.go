@@ -24,7 +24,7 @@ func (r *ScheduleRepo) notifyTask(ctx context.Context, taskID string) {
 	}
 	var project string
 	if err := r.db.QueryRowContext(context.WithoutCancel(ctx), `SELECT project_id FROM tasks WHERE id=? AND category NOT IN ('chat','page_chat')`, taskID).Scan(&project); err == nil {
-		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskScheduleChanged, ProjectID: project, TaskID: taskID})
+		r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskScheduleChanged, ProjectID: project, TaskID: taskID})
 	}
 }
 
@@ -34,7 +34,7 @@ func (r *ScheduleRepo) notifySchedule(ctx context.Context, id string) {
 	}
 	var project, taskID string
 	if err := r.db.QueryRowContext(context.WithoutCancel(ctx), `SELECT t.project_id,t.id FROM tasks t JOIN schedules s ON s.task_id=t.id WHERE s.id=? AND t.category NOT IN ('chat','page_chat')`, id).Scan(&project, &taskID); err == nil {
-		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskScheduleChanged, ProjectID: project, TaskID: taskID})
+		r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskScheduleChanged, ProjectID: project, TaskID: taskID})
 	}
 }
 

@@ -250,7 +250,7 @@ func (r *ChannelMessageRouter) Receive(ctx context.Context, e channel.Event, ver
 		return false, authz.ErrDenied
 	}
 	o.Principal = principal.UserID
-	ctx = models.WithPrincipal(ctx, principal)
+	ctx = models.WithUserAction(models.WithPrincipal(ctx, principal))
 	if r.requireProject(ctx, o.Project, authz.Edit) != nil || r.policy(ctx, channel.Action{Origin: o, Operation: "ingest", Kind: e.TargetKind, Target: o.AdmissionTarget}) != nil {
 		return false, authz.ErrDenied
 	}

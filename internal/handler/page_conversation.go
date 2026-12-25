@@ -213,7 +213,7 @@ func (h *Handler) launchPageChat(ctx context.Context, binding pageintegration.Co
 	params.AttachmentContext = attachmentContext
 	params.ImageAttachments = images
 	if h.broadcaster != nil {
-		h.broadcaster.Publish(events.TaskEvent{Type: events.TaskThreadExecutionStarted, ProjectID: task.ProjectID, TaskID: task.ID, ExecID: exec.ID, Message: message})
+		h.broadcaster.Publish(events.TaskEvent{ActorUserID: exec.AuthorUserID, Type: events.TaskThreadExecutionStarted, ProjectID: task.ProjectID, TaskID: task.ID, ExecID: exec.ID, Message: message})
 	}
 	if err := h.startStreamingResponse(params); err != nil {
 		return nil, echo.NewHTTPError(http.StatusServiceUnavailable, err.Error())
@@ -417,7 +417,7 @@ func (h *Handler) launchQueuedPageInput(ctx context.Context, binding pageintegra
 	if err = h.authorizePageTurn(ctx, turn.Principal, binding.Page.ProjectID); err != nil {
 		if errors.Is(err, errPageTurnUnauthorized) {
 			if cancelled, cancelErr := h.threadInputRepo.CancelPending(ctx, queued.ID); cancelErr == nil {
-				h.publishThreadInputCancelledEvent(cancelled)
+				h.publishThreadInputCancelledEvent(cancelled, "")
 				h.goStartNextQueuedTurnAfter(streamingResponseParams{ProjectID: binding.Page.ProjectID, TaskID: taskID, PageConversation: &binding}, "")
 			}
 		}
@@ -446,7 +446,7 @@ func (h *Handler) launchQueuedPageInput(ctx context.Context, binding pageintegra
 		return err
 	}
 	if h.broadcaster != nil {
-		h.broadcaster.Publish(events.TaskEvent{Type: events.TaskThreadInputApplied, ProjectID: task.ProjectID, TaskID: task.ID, ExecID: exec.ID, PendingInputID: queued.ID, Message: exec.PromptSent})
+		h.broadcaster.Publish(events.TaskEvent{ActorUserID: queued.ActorUserID(), Type: events.TaskThreadInputApplied, ProjectID: task.ProjectID, TaskID: task.ID, ExecID: exec.ID, PendingInputID: queued.ID, Message: exec.PromptSent})
 	}
 	if _, err = h.launchPageChat(ctx, binding, task, exec, agent, exec.PromptSent, queued.AttachmentSessionID, turn); err != nil {
 		applog.Infof("[page-chat] queued turn: %v", err)

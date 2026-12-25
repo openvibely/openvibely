@@ -883,7 +883,7 @@ func (r *LLMConfigRepo) commitModelDeletion(ctx context.Context, tx *manualTx, a
 	}
 	if r.broadcaster != nil {
 		for project := range affected {
-			r.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, ProjectID: project})
+			r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskProjectionChanged, ProjectID: project})
 		}
 	}
 	return nil
