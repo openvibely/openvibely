@@ -59,7 +59,7 @@ func TestCaptureGitDiff_GitRepoWithChanges(t *testing.T) {
 }
 
 func TestCaptureGitDiff_MnemonicPrefixUsesStandardHeaders(t *testing.T) {
-	runGit := func(dir string, args ...string) {
+	runGit := func(t *testing.T, dir string, args ...string) {
 		t.Helper()
 		cmd := exec.Command("git", args...)
 		cmd.Dir = dir
@@ -69,7 +69,7 @@ func TestCaptureGitDiff_MnemonicPrefixUsesStandardHeaders(t *testing.T) {
 			t.Fatalf("git %v failed: %v\n%s", args, err, out)
 		}
 	}
-	write := func(dir, rel, content string) {
+	write := func(t *testing.T, dir, rel, content string) {
 		t.Helper()
 		p := filepath.Join(dir, rel)
 		if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
@@ -85,22 +85,22 @@ func TestCaptureGitDiff_MnemonicPrefixUsesStandardHeaders(t *testing.T) {
 	newRepo := func(t *testing.T, config ...string) string {
 		t.Helper()
 		dir := t.TempDir()
-		runGit(dir, "init", "-q")
+		runGit(t, dir, "init", "-q")
 		for i := 0; i+1 < len(config); i += 2 {
-			runGit(dir, "config", config[i], config[i+1])
+			runGit(t, dir, "config", config[i], config[i+1])
 		}
-		write(dir, "src/file.txt", "old\n")
-		write(dir, "w/src/file.txt", "old\n")
-		write(dir, "b/file.txt", "old\n")
-		write(dir, "bin.dat", "\x00old")
-		runGit(dir, "add", ".")
-		runGit(dir, "commit", "-qm", "initial")
+		write(t, dir, "src/file.txt", "old\n")
+		write(t, dir, "w/src/file.txt", "old\n")
+		write(t, dir, "b/file.txt", "old\n")
+		write(t, dir, "bin.dat", "\x00old")
+		runGit(t, dir, "add", ".")
+		runGit(t, dir, "-c", "commit.gpgsign=false", "commit", "-qm", "initial")
 		return dir
 	}
 
 	t.Run("mnemonicPrefix unstaged", func(t *testing.T) {
 		dir := newRepo(t, "diff.mnemonicPrefix", "true")
-		write(dir, "src/file.txt", "new\n")
+		write(t, dir, "src/file.txt", "new\n")
 		result := Capture(dir)
 		if !strings.Contains(result, "diff --git a/src/file.txt b/src/file.txt\n") {
 			t.Errorf("expected standard a/ and b/ headers with mnemonicPrefix enabled, got %q", result)
@@ -113,8 +113,8 @@ func TestCaptureGitDiff_MnemonicPrefixUsesStandardHeaders(t *testing.T) {
 
 	t.Run("mnemonicPrefix staged", func(t *testing.T) {
 		dir := newRepo(t, "diff.mnemonicPrefix", "true")
-		write(dir, "src/file.txt", "new\n")
-		runGit(dir, "add", "src/file.txt")
+		write(t, dir, "src/file.txt", "new\n")
+		runGit(t, dir, "add", "src/file.txt")
 		result := Capture(dir)
 		if !strings.Contains(result, "diff --git a/src/file.txt b/src/file.txt\n") {
 			t.Errorf("expected standard headers for staged change, got %q", result)
@@ -127,7 +127,7 @@ func TestCaptureGitDiff_MnemonicPrefixUsesStandardHeaders(t *testing.T) {
 
 	t.Run("mnemonicPrefix genuine w folder", func(t *testing.T) {
 		dir := newRepo(t, "diff.mnemonicPrefix", "true")
-		write(dir, "w/src/file.txt", "new\n")
+		write(t, dir, "w/src/file.txt", "new\n")
 		result := Capture(dir)
 		if !strings.Contains(result, "diff --git a/w/src/file.txt b/w/src/file.txt\n") {
 			t.Errorf("expected genuine w/ folder kept under standard headers, got %q", result)
@@ -139,7 +139,7 @@ func TestCaptureGitDiff_MnemonicPrefixUsesStandardHeaders(t *testing.T) {
 
 	t.Run("mnemonicPrefix binary", func(t *testing.T) {
 		dir := newRepo(t, "diff.mnemonicPrefix", "true")
-		write(dir, "bin.dat", "\x00new")
+		write(t, dir, "bin.dat", "\x00new")
 		result := Capture(dir)
 		if !strings.Contains(result, "diff --git a/bin.dat b/bin.dat\n") {
 			t.Errorf("expected standard headers for binary change, got %q", result)
@@ -152,7 +152,7 @@ func TestCaptureGitDiff_MnemonicPrefixUsesStandardHeaders(t *testing.T) {
 
 	t.Run("mnemonicPrefix untracked", func(t *testing.T) {
 		dir := newRepo(t, "diff.mnemonicPrefix", "true")
-		write(dir, "new.txt", "hello\n")
+		write(t, dir, "new.txt", "hello\n")
 		result := Capture(dir)
 		if !strings.Contains(result, "diff --git a/new.txt b/new.txt\n") {
 			t.Errorf("expected standard headers for untracked file, got %q", result)
@@ -162,7 +162,7 @@ func TestCaptureGitDiff_MnemonicPrefixUsesStandardHeaders(t *testing.T) {
 
 	t.Run("noPrefix with real b folder", func(t *testing.T) {
 		dir := newRepo(t, "diff.noPrefix", "true")
-		write(dir, "b/file.txt", "new\n")
+		write(t, dir, "b/file.txt", "new\n")
 		result := Capture(dir)
 		if !strings.Contains(result, "diff --git a/b/file.txt b/b/file.txt\n") {
 			t.Errorf("expected standard headers with diff.noPrefix=true, got %q", result)
