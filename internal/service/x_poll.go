@@ -109,6 +109,22 @@ func (r *xRuntime) savePollState(ctx context.Context, lease string, state *xPoll
 	return r.db.XSavePoll(ctx, r.c, lease, "", "x-poll:"+string(data))
 }
 
+// A mixed response can include a deleted or protected post alongside valid
+// mentions. Leave unknown failures retryable, including malformed error details.
+func xUnavailableResource(raw json.RawMessage) bool {
+	var problem struct {
+		Type       string
+		Status     int
+		ResourceID string `json:"resource_id"`
+	}
+	if json.Unmarshal(raw, &problem) != nil {
+		return false
+	}
+	return problem.Status == 404 || problem.Status == 410 ||
+		strings.HasSuffix(problem.Type, "/resource-not-found") ||
+		(problem.ResourceID != "" && strings.HasSuffix(problem.Type, "/not-authorized-for-resource"))
+}
+
 func (r *xRuntime) pollMentionBatch(ctx context.Context, lease string, state *xPollState, saved bool) error {
 	q := url.Values{"max_results": {"100"}, "tweet.fields": {"author_id,conversation_id,referenced_tweets,created_at,note_tweet"}}
 	if xNumeric.MatchString(state.Since) {
@@ -138,6 +154,8 @@ func (r *xRuntime) pollMentionBatch(ctx context.Context, lease string, state *xP
 	seen := map[string]bool{token: true}
 	restarted := false
 	var pageErr error
+	var retryToken string
+	var partial bool
 	for {
 		if token != "" {
 			q.Set("pagination_token", token)
@@ -154,7 +172,7 @@ func (r *xRuntime) pollMentionBatch(ctx context.Context, lease string, state *xP
 			Meta struct {
 				Next string `json:"next_token"`
 			}
-			Errors []any
+			Errors []json.RawMessage
 		}
 		if err = r.request(ctx, g, t, "GET", "/users/"+r.c.Account+"/mentions?"+q.Encode(), nil, &result, check); err != nil {
 			if errors.Is(err, errXInvalidPage) {
@@ -162,6 +180,7 @@ func (r *xRuntime) pollMentionBatch(ctx context.Context, lease string, state *xP
 				state.Token = ""
 				if !restarted {
 					restarted = true
+					partial = false
 					clear(seen)
 					continue
 				}
@@ -169,9 +188,12 @@ func (r *xRuntime) pollMentionBatch(ctx context.Context, lease string, state *xP
 			pageErr = err
 			break
 		}
-		if len(result.Errors) > 0 {
-			pageErr = channel.ErrUnavailable
-			break
+		// Keep paging, but resume at the earliest unresolved page on retry.
+		// The first page has an empty token, so track its presence separately.
+		for _, problem := range result.Errors {
+			if !partial && !xUnavailableResource(problem) {
+				retryToken, partial = token, true
+			}
 		}
 		batch = append(batch, result.Data...)
 		token = result.Meta.Next
@@ -184,6 +206,12 @@ func (r *xRuntime) pollMentionBatch(ctx context.Context, lease string, state *xP
 			break
 		}
 		seen[token] = true
+	}
+	if partial {
+		token = retryToken
+		if pageErr == nil {
+			pageErr = channel.ErrUnavailable
+		}
 	}
 	// Pin the original query before any partial handoff advances the live ID.
 	// Save the continuation only once every fetched post has been handled.
