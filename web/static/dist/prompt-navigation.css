@@ -5,10 +5,11 @@
 [data-prompt-rail-style="accent-end"] { --prompt-highlight:var(--ov-primary,var(--ov-primary-action-color)); --prompt-gradient:linear-gradient(to right,color-mix(in srgb,currentColor 8%,transparent),var(--ov-primary,var(--ov-primary-action-color))); }
 /* 5–18px quiet ticks tapering into a fading stroke, liquid hover wave.
    Keep these styles independent of the transcript's Tailwind/virtual row layout. */
-.ov-prompt-navigation { position:absolute; top:0; bottom:0; right:8px; z-index:25; pointer-events:none; font-size:13px; --ov-prompt-idle-opacity:.22; --ov-prompt-active-opacity:.56; }
-[data-theme="light"] .ov-prompt-navigation { --ov-prompt-idle-opacity:.34; --ov-prompt-active-opacity:.72; }
-[data-color-theme-kind="high-contrast-dark"] .ov-prompt-navigation,
-[data-color-theme-kind="high-contrast-light"] .ov-prompt-navigation { --ov-prompt-idle-opacity:.55; --ov-prompt-active-opacity:.9; }
+.ov-prompt-navigation { position:absolute; top:0; bottom:0; right:8px; z-index:25; pointer-events:none; font-size:13px; }
+:is(.ov-prompt-navigation, .dp-prompt-rail) { --ov-prompt-idle-opacity:.22; --ov-prompt-active-opacity:.56; }
+[data-theme="light"] :is(.ov-prompt-navigation, .dp-prompt-rail) { --ov-prompt-idle-opacity:.34; --ov-prompt-active-opacity:.72; }
+[data-color-theme-kind="high-contrast-dark"] :is(.ov-prompt-navigation, .dp-prompt-rail),
+[data-color-theme-kind="high-contrast-light"] :is(.ov-prompt-navigation, .dp-prompt-rail) { --ov-prompt-idle-opacity:.55; --ov-prompt-active-opacity:.9; }
 .ov-prompt-navigation[hidden], .ov-prompt-navigation [hidden] { display:none!important; }
 .ov-prompt-navigation button { font:inherit; color:inherit; }
 .ov-prompt-rail { pointer-events:auto; position:absolute; top:50%; left:0; transform:translateY(-50%); width:36px; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:none; padding:8px 0; }
