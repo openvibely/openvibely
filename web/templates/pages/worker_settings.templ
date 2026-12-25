@@ -29,464 +29,311 @@ func workerLimitLabel(maxWorkers int) string {
 	return fmt.Sprintf("%d", maxWorkers)
 }
 
-func projectWorkerLimitLabel(maxWorkers *int) string {
-	if maxWorkers == nil || *maxWorkers <= 0 {
-		return "∞"
-	}
-	return fmt.Sprintf("%d", *maxWorkers)
-}
-
 func projectWorkerLimitExceedsGlobal(globalMaxWorkers int, projectMaxWorkers *int) bool {
 	return globalMaxWorkers > 0 && projectMaxWorkers != nil && *projectMaxWorkers > globalMaxWorkers
 }
 
-templ WorkerSettings(projects []models.Project, currentProjectID string, maxWorkers int, runningWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, modelStats []ModelWorkerStats) {
+templ WorkerSettings(projects []models.Project, currentProjectID string, maxWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, modelStats []ModelWorkerStats) {
 	@layout.Base("Workers", projects, currentProjectID) {
-		@workerSettingsContent(maxWorkers, runningWorkers, totalRunning, queueSize, projectStats, modelStats, true, true)
+		@workerSettingsContent(maxWorkers, totalRunning, queueSize, projectStats, modelStats, true, true)
 	}
 }
 
-templ WorkerSettingsWithAvailability(projects []models.Project, currentProjectID string, maxWorkers int, runningWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, modelStats []ModelWorkerStats, projectStatsAvailable bool, modelStatsAvailable bool) {
+templ WorkerSettingsWithAvailability(projects []models.Project, currentProjectID string, maxWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, modelStats []ModelWorkerStats, projectStatsAvailable bool, modelStatsAvailable bool) {
 	@layout.Base("Workers", projects, currentProjectID) {
-		@workerSettingsContent(maxWorkers, runningWorkers, totalRunning, queueSize, projectStats, modelStats, projectStatsAvailable, modelStatsAvailable)
+		@workerSettingsContent(maxWorkers, totalRunning, queueSize, projectStats, modelStats, projectStatsAvailable, modelStatsAvailable)
 	}
 }
 
 // WorkerSettingsContent renders just the worker settings content for HTMX requests
-templ WorkerSettingsContent(maxWorkers int, runningWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, modelStats []ModelWorkerStats) {
-	@workerSettingsContent(maxWorkers, runningWorkers, totalRunning, queueSize, projectStats, modelStats, true, true)
+templ WorkerSettingsContent(maxWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, modelStats []ModelWorkerStats) {
+	@workerSettingsContent(maxWorkers, totalRunning, queueSize, projectStats, modelStats, true, true)
 }
 
-templ WorkerSettingsContentWithAvailability(maxWorkers int, runningWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, modelStats []ModelWorkerStats, projectStatsAvailable bool, modelStatsAvailable bool) {
-	@workerSettingsContent(maxWorkers, runningWorkers, totalRunning, queueSize, projectStats, modelStats, projectStatsAvailable, modelStatsAvailable)
+templ WorkerSettingsContentWithAvailability(maxWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, modelStats []ModelWorkerStats, projectStatsAvailable bool, modelStatsAvailable bool) {
+	@workerSettingsContent(maxWorkers, totalRunning, queueSize, projectStats, modelStats, projectStatsAvailable, modelStatsAvailable)
 }
 
-templ workerSettingsContent(maxWorkers int, runningWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, modelStats []ModelWorkerStats, projectStatsAvailable bool, modelStatsAvailable bool) {
-	<div id="worker-settings-content" class="w-full min-w-0 max-w-full flex-none pb-6">
+templ workerSettingsContent(maxWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, modelStats []ModelWorkerStats, projectStatsAvailable bool, modelStatsAvailable bool) {
+	<form id="worker-settings-content" class="focused-settings flex-none min-w-0">
 		@layout.PageTitle("Workers")
-		<h2 data-page-header class="text-2xl font-bold mb-6">Workers</h2>
-
-		<div class="card bg-base-100 shadow-sm border border-base-300 mb-6 w-full min-w-0 max-w-full flex-none h-auto">
-			<div class="card-body min-w-0">
-				<h3 class="card-title text-lg">Worker Capacity &amp; Utilization</h3>
-				<p class="text-sm opacity-60 mb-4">Global and per-project worker limits shown together. Click a limit value to edit it.</p>
-				if !projectStatsAvailable {
-					<p class="text-sm text-warning mb-4">Project worker capacity is currently unavailable.</p>
-				}
-				<div class="worker-table-scroll w-full min-w-0 max-w-full overflow-x-auto">
-					<table class="table table-sm worker-stats-table w-full min-w-max h-auto">
-						<thead>
-							<tr>
-								<th>Scope</th>
-								<th>Name</th>
-								<th>Running</th>
-								<th>Queue</th>
-								<th>Limit</th>
-								<th>Status</th>
-							</tr>
-						</thead>
-						@projectStatsTableBody(maxWorkers, runningWorkers, totalRunning, queueSize, projectStats, projectStatsAvailable)
-					</table>
-				</div>
-			</div>
+		<h1 data-page-header>Workers</h1>
+		@projectStatsTableBody(maxWorkers, totalRunning, queueSize, projectStats, projectStatsAvailable)
+		@modelStatsTableBody(modelStats, modelStatsAvailable)
+		<div class="settings-footer">
+			<span class="muted" role="status"></span>
+			<button type="submit" class="btn btn-primary" disabled>Save changes</button>
 		</div>
+		<style>
+			#worker-settings-content { container-type:inline-size; font-size:13px; font-variant-numeric:tabular-nums }
+			#worker-settings-content h2 { font-size:13px; font-weight:600; margin-top:24px }
+			#worker-settings-content .muted { font-size:12px; opacity:.65; line-height:1.5; margin-top:5px }
+			#worker-settings-content .settings-footer { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:24px }
+			#worker-settings-content .btn { height:32px; min-height:32px; font-size:12px; border-radius:7px; white-space:nowrap }
+			#worker-settings-content .btn:disabled { opacity:.55 }
+			#worker-settings-content table { width:100%; table-layout:fixed; border-collapse:separate; border-spacing:0; margin-top:10px }
+			#worker-settings-content tr, #global-row { background:linear-gradient(oklch(var(--bc)/.07) 0 0) bottom / 100% 1px no-repeat }
+			#worker-settings-content th { height:34px; font-size:12px; font-weight:400; opacity:.6 }
+			#worker-settings-content td { height:54px; overflow-wrap:anywhere }
+			#model-stats-tbody td { height:47px }
+			#worker-settings-content :is(td,th) { width:90px; text-align:center; padding:0 }
+			#worker-settings-content :is(td,th):first-child { width:auto; text-align:left; padding-right:12px }
+			#worker-settings-content :is(td,th):nth-last-child(2) { width:138px; text-align:left; padding-left:6px }
+			#worker-settings-content :is(td,th):last-child { width:76px }
+			#global-row { display:grid; grid-template-columns:1fr 126px 76px; gap:12px; align-items:center; padding:14px 0 18px }
+			#global-row progress { display:block; width:100%; max-width:350px; height:5px; margin-top:10px; color:oklch(var(--p)) }
+			.worker-state { display:flex; gap:8px; align-items:center; font-size:12px }
+			.worker-state::before { content:''; width:6px; height:6px; flex:none; border-radius:50%; background:oklch(var(--su)) }
+			.worker-state[data-state="Idle"] { opacity:.6 }
+			.worker-state[data-state="Idle"]::before { background:currentColor }
+			.worker-state[data-state="At capacity"]::before, .worker-state[data-state="Exceeds global"]::before { background:oklch(var(--wa)) }
+			.worker-limit-field { position:relative; display:inline-flex }
+			#worker-settings-content .worker-limit-input { width:76px; height:34px; min-height:34px; font-size:13px; padding:0 8px; text-align:left; border-radius:7px }
+			#worker-settings-content .worker-limit-input:focus { outline:none; box-shadow:none }
+			#worker-settings-content .worker-limit-input:focus-visible { outline:1px solid oklch(var(--bc)/.5); outline-offset:1px }
+			.worker-limit-input:invalid { border-color:oklch(var(--er)) }
+			.worker-limit-input::-webkit-inner-spin-button { opacity:1; cursor:pointer }
+			.worker-limit-input[data-unlimited="true"] { -webkit-text-fill-color:transparent; caret-color:transparent }
+			.worker-limit-infinity { display:none; position:absolute; left:9px; top:50%; transform:translateY(-50%); pointer-events:none }
+			.worker-limit-input[data-unlimited="true"] + .worker-limit-infinity { display:block }
+			@container (max-width:600px) {
+				#worker-settings-content :is(table,tbody) { display:block }
+				#worker-settings-content thead { display:none }
+				#worker-settings-content tr, #global-row { display:grid; grid-template-columns:minmax(0,1fr) 76px; gap:5px 10px; padding-block:12px }
+				#worker-settings-content tr td:nth-child(n) { grid-column:1; height:auto; width:auto; padding:0; text-align:left }
+				#worker-settings-content tr td:last-child, #global-row .worker-limit-field { grid-column:2; grid-row:1/4; align-self:center }
+				#worker-settings-content td[data-unit] { font-size:12px; opacity:.65 }
+				#worker-settings-content td[data-unit]::after { content:' ' attr(data-unit) }
+				#model-stats-tbody td:last-child::before { content:'Limit '; opacity:.65 }
+			}
+		</style>
+		<script>
+		(() => {
+			const form = document.getElementById('worker-settings-content');
+			const save = form.querySelector('button[type=submit]');
+			const feedback = form.querySelector('.settings-footer [role=status]');
+			const inputs = () => [...form.querySelectorAll('.worker-limit-input')];
+			const value = f => f.value === '' && !f.validity.badInput ? 0 : f.valueAsNumber;
+			const changed = f => value(f) !== Number(f.defaultValue);
+			let saving = false, message = '';
 
-		<!-- Per-Model Utilization -->
-		if len(modelStats) > 0 || !modelStatsAvailable {
-			<div class="card bg-base-100 shadow-sm border border-base-300 w-full min-w-0 max-w-full flex-none h-auto">
-				<div class="card-body min-w-0">
-					<h3 class="card-title text-lg">Per-Model Worker Pools</h3>
-					<p class="text-sm opacity-60 mb-4">Models with dedicated worker pools. Configure limits on the Models page.</p>
-					if !modelStatsAvailable {
-						<p class="text-sm text-warning mb-4">Model worker capacity is currently unavailable.</p>
-					}
-					<div class="worker-table-scroll w-full min-w-0 max-w-full overflow-x-auto">
-						<table class="table table-sm worker-stats-table w-full min-w-max h-auto">
-							<thead>
-								<tr>
-									<th>Model</th>
-									<th>Running</th>
-									<th>Limit</th>
-									<th>Status</th>
-								</tr>
-							</thead>
-							@modelStatsTableBody(modelStats, modelStatsAvailable)
-						</table>
-					</div>
-				</div>
-			</div>
-		}
-
-					<style>
-                        .worker-limit-field { position: relative; display: inline-flex; font-size: .75rem; line-height: 1.625; }
-                        .worker-limit-field .worker-limit-input { font: inherit; }
-                        .worker-limit-infinity { display: none; position: absolute; left: .5rem; top: 50%; transform: translateY(-50%); pointer-events: none; font: inherit; }
-                        .worker-limit-input[data-unlimited="true"] { color: transparent; -webkit-text-fill-color: transparent; caret-color: transparent; }
-                        .worker-limit-input[data-unlimited="true"]::selection { color: transparent; -webkit-text-fill-color: transparent; background: transparent; }
-                        .worker-limit-input[data-unlimited="true"] + .worker-limit-infinity { display: block; }
-						/* Keep worker-limit inputs visually stable on mouse/spinner focus, while preserving keyboard focus indication. */
-						#worker-settings-content .worker-limit-input:focus {
-							outline: none;
-							box-shadow: none;
-						}
-						#worker-settings-content .worker-limit-input:focus-visible {
-							outline: 1px solid oklch(var(--bc) / .5);
-							outline-offset: 1px;
-						}
-						#worker-settings-content .worker-table-scroll {
-							flex: 0 0 auto;
-							max-height: none;
-						}
-						#worker-settings-content .worker-stats-table {
-							table-layout: auto;
-							height: auto;
-						}
-						#worker-settings-content .worker-stats-table :where(th, td) {
-							padding-top: 0.625rem;
-							padding-bottom: 0.625rem;
-							vertical-align: middle;
-							white-space: nowrap;
-						}
-						#worker-settings-content .worker-stats-table tr {
-							height: auto;
-							min-height: 2.75rem;
-						}
-					</style>
-					<script>
-				if (!window._workerSettingsHandlersBound) {
-					window._workerSettingsHandlersBound = true;
-					window._workerLimitSuppressDirtyRestoreUntil = 0;
-
-					function markWorkerInputDirty(input) {
-						input.setAttribute('data-dirty', 'true');
-                        input.setAttribute('data-unlimited', String(input.valueAsNumber === 0));
-					}
-
-					function markWorkerInputClean(input) {
-						input.removeAttribute('data-dirty');
-					}
-
-					function suppressDirtyRestore(ms) {
-						window._workerLimitSuppressDirtyRestoreUntil = Date.now() + ms;
-					}
-
-					// Track dirty state when user edits input fields
-					document.body.addEventListener('input', function(evt) {
-						if (evt.target.classList.contains('worker-limit-input')) {
-							markWorkerInputDirty(evt.target);
-						}
-					});
-
-					// Clear dirty state when form is submitted
-					document.body.addEventListener('submit', function(evt) {
-						if (!evt.target.classList.contains('worker-limit-form')) {
-							return;
-						}
-						const input = evt.target.querySelector('.worker-limit-input');
-						if (input) {
-							markWorkerInputClean(input);
-						}
-						suppressDirtyRestore(2000);
-					});
-
-					// Also clear state when HTMX request starts for worker limit forms.
-					document.body.addEventListener('htmx:beforeRequest', function(evt) {
-						if (!evt.detail || !evt.detail.elt || !evt.detail.elt.closest) {
-							return;
-						}
-						const form = evt.detail.elt.closest('.worker-limit-form');
-						if (!form) {
-							return;
-						}
-						const input = form.querySelector('.worker-limit-input');
-						if (input) {
-							markWorkerInputClean(input);
-						}
-						suppressDirtyRestore(2000);
-					});
-
-					// Ensure successful updates never keep warning styling.
-					document.body.addEventListener('htmx:afterRequest', function(evt) {
-						if (!evt.detail || !evt.detail.successful || !evt.detail.elt || !evt.detail.elt.closest) {
-							return;
-						}
-						const form = evt.detail.elt.closest('.worker-limit-form');
-						if (!form) {
-							return;
-						}
-						suppressDirtyRestore(2000);
-						const projectId = form.getAttribute('data-project-id');
-						if (!projectId) {
-							return;
-						}
-						const input = document.getElementById('limit-input-' + projectId);
-						if (input) {
-							markWorkerInputClean(input);
-						}
-					});
-
-					// Preserve dirty input fields during auto-refresh.
-					document.body.addEventListener('htmx:beforeSwap', function(evt) {
-						if (!evt.detail || !evt.detail.target || evt.detail.target.id !== 'project-stats-tbody') {
-							return;
-						}
-						if (Date.now() < window._workerLimitSuppressDirtyRestoreUntil) {
-							return;
-						}
-
-						const dirtyInputs = evt.detail.target.querySelectorAll('input[data-dirty="true"]');
-						const dirtyValues = new Map();
-						dirtyInputs.forEach(function(input) {
-							const projectId = input.getAttribute('data-project-id');
-							if (projectId) {
-								dirtyValues.set(projectId, input.value);
-							}
-						});
-
-						if (dirtyValues.size > 0) {
-							requestAnimationFrame(function() {
-								if (Date.now() < window._workerLimitSuppressDirtyRestoreUntil) {
-									return;
-								}
-								dirtyValues.forEach(function(value, projectId) {
-									const input = document.getElementById('limit-input-' + projectId);
-									if (input) {
-										input.value = value;
-										markWorkerInputDirty(input);
-									}
-								});
-							});
-						}
-					});
-
-					// Pause polling when page is not visible to save resources.
-					document.addEventListener('visibilitychange', function() {
-						if (document.hidden) {
-							htmx.findAll('[hx-trigger*="every"]').forEach(function(el) {
-								htmx.trigger(el, 'htmx:abort');
-							});
-						} else {
-							htmx.findAll('[hx-trigger*="every"]').forEach(function(el) {
-								htmx.trigger(el, 'htmx:load');
-							});
-						}
-					});
+			function update() {
+				const fields = inputs();
+				const global = fields[0];
+				const ceiling = value(global);
+				for (const field of fields) {
+					field.disabled = saving;
+					field.dataset.unlimited = String(value(field) === 0);
+					if (field === global) continue;
+					// The scheduler caps existing project limits. Only edited limits go through project validation.
+					if (ceiling > 0 && (changed(field) || value(field) <= ceiling)) field.max = ceiling;
+					else field.removeAttribute('max');
 				}
-			</script>
+				const dirty = fields.some(changed);
+				const capped = ceiling > 0 && fields.some(f => f !== global && value(f) > ceiling);
+				const invalid = fields.some(f => !f.validity.valid);
+				save.disabled = saving || !dirty || invalid;
+				feedback.textContent = saving ? 'Saving…' : fields.some(f => f.validity.rangeOverflow) ? 'Edited project limits cannot exceed the global limit.' :
+					invalid ? 'Enter whole numbers of 0 or more.' : message || (dirty && capped ?
+						'Some project limits exceed the global limit. The global limit takes precedence.' : dirty ? 'Unsaved changes' : '');
+			}
+			form.addEventListener('input', () => { message = ''; update(); });
+
+			// Keep the actual input node (including focus and any unfinished edit).
+			function refreshRow(row, next) {
+				const field = row.querySelector('input');
+				const incoming = next.querySelector('input');
+				if (field.defaultValue !== incoming.defaultValue) {
+					const pending = changed(field);
+					if (!pending) field.value = incoming.value;
+					if (!pending || !saving) field.defaultValue = incoming.defaultValue;
+				}
+				field.setAttribute('aria-label', incoming.getAttribute('aria-label'));
+				for (let i = 0; i < row.children.length - 1; i++) {
+					row.children[i].replaceWith(next.children[0]);
+				}
+			}
+			const warning = form.querySelector('[data-worker-warning]');
+			function refresh(event) {
+				const template = document.createElement('template');
+				template.innerHTML = event.data;
+				const next = template.content;
+				const projects = next.getElementById('project-stats-tbody');
+				refreshRow(form.querySelector('#global-row'), next.getElementById('global-row'));
+				const body = form.querySelector('#project-stats-tbody tbody');
+				const existing = new Map([...body.rows].map(row => [row.id, row]));
+				for (const row of projects.querySelectorAll('tbody tr')) {
+					const current = existing.get(row.id);
+					if (current) refreshRow(current, row);
+					else body.append(row);
+					existing.delete(row.id);
+				}
+				for (const row of existing.values()) row.remove();
+				form.querySelector('#model-stats-tbody').replaceWith(next.getElementById('model-stats-tbody'));
+				warning.textContent = '';
+				update();
+			}
+			let live;
+			function visibility() {
+				if (document.hidden || !form.isConnected) {
+					live?.close();
+					live = null;
+				} else if (!live) {
+					const unavailable = () => { warning.textContent = 'Live worker statistics are unavailable.'; };
+					live = window.openVibelyLive?.workerCapacity({listeners:{worker_capacity:refresh, error:unavailable, retry:unavailable}});
+				}
+			}
+			document.addEventListener('visibilitychange', visibility);
+			form.addEventListener('htmx:beforeCleanupElement', e => {
+				if (e.target !== form) return;
+				document.removeEventListener('visibilitychange', visibility);
+				live?.close();
+			});
+			visibility();
+			form.addEventListener('submit', async e => {
+				e.preventDefault();
+				if (save.disabled) return;
+				const [global, ...projects] = inputs();
+				const pending = projects.filter(changed);
+				// Raise the ceiling before increasing projects. Lower it after reducing them.
+				if (changed(global)) {
+					if (!value(global) || (Number(global.defaultValue) > 0 && value(global) > Number(global.defaultValue))) pending.unshift(global);
+					else pending.push(global);
+				}
+				saving = true;
+				update();
+				try {
+					for (const field of pending) {
+						const url = field === global ? '/workers' : '/workers/projects/' + encodeURIComponent(field.dataset.projectId) + '/limit';
+						const response = await fetch(url, {method:'POST', headers:{Accept:'application/json'},
+							body:new URLSearchParams({max_workers:String(value(field))})});
+						if (!response.ok || !(await response.json()).saved) throw new Error();
+						field.defaultValue = field.value = String(value(field));
+					}
+					message = 'Changes saved.';
+				} catch {
+					message = 'Some limits could not be saved. Review pending changes and try again.';
+				} finally {
+					saving = false;
+					update();
+					// HTTP acknowledgments and live snapshots can arrive out of order.
+					// Renew once per batch so even a partial save gets a fresh baseline.
+					live?.close();
+					live = null;
+					visibility();
+				}
+			});
+			update();
+		})();
+		</script>
+	</form>
+}
+
+templ ProjectStatsTableBody(maxWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats) {
+	@projectStatsTableBody(maxWorkers, totalRunning, queueSize, projectStats, true)
+}
+
+templ projectStatsTableBody(maxWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, projectStatsAvailable bool) {
+	<div id="project-stats-tbody">
+		<h2>Global capacity</h2>
+		<div id="global-row">
+			<div>
+				<label for="limit-input-global">Global worker limit</label>
+				<div class="muted">{ fmt.Sprintf("%d / %s running · %d queued", totalRunning, workerLimitLabel(maxWorkers), queueSize) }</div>
+				if maxWorkers > 0 {
+					<progress class="progress progress-primary" aria-label="Global capacity used" value={ fmt.Sprint(min(totalRunning, maxWorkers)) } max={ fmt.Sprint(maxWorkers) }></progress>
+				}
+			</div>
+			@workerState(totalRunning, maxWorkers, false)
+			@workerLimitInput("global", "Global", maxWorkers, 0)
+		</div>
+		<h2>Projects</h2>
+		<p class="muted">Clear a limit or enter 0 for unlimited (∞). Projects still share the global capacity.</p>
+		<p class="text-warning" data-worker-warning role="status">
+			if !projectStatsAvailable {
+				Project worker capacity is currently unavailable.
+			}
+		</p>
+		<table aria-label="Project worker limits">
+			<thead><tr><th>Project</th><th>Running</th><th>Queued</th><th>Status</th><th>Limit</th></tr></thead>
+			<tbody>
+				for _, ps := range projectStats {
+					{{ limit := 0 }}
+					if ps.MaxWorkers != nil {
+						{{ limit = *ps.MaxWorkers }}
+					}
+					<tr id={ "project-row-" + ps.ID }>
+						<td><label for={ "limit-input-" + ps.ID }>{ ps.Name }</label></td>
+						<td data-unit="running">{ fmt.Sprintf("%d / %s", ps.Running, workerLimitLabel(limit)) }</td>
+						<td data-unit="queued">{ fmt.Sprint(ps.QueueSize) }</td>
+						<td>@workerState(ps.Running, limit, projectWorkerLimitExceedsGlobal(maxWorkers, ps.MaxWorkers))</td>
+						<td>@workerLimitInput(ps.ID, ps.Name, limit, maxWorkers)</td>
+					</tr>
+				}
+			</tbody>
+		</table>
 	</div>
 }
 
-// Fragment template for global worker stats (used for polling)
-templ GlobalWorkerStats(maxWorkers int, totalRunning int, queueSize int) {
-	@globalWorkerStats(maxWorkers, totalRunning, queueSize)
+templ workerLimitInput(id string, name string, limit int, ceiling int) {
+	<span class="worker-limit-field" id={ "limit-cell-" + id }>
+		<input type="number" id={ "limit-input-" + id } value={ fmt.Sprint(limit) } min="0" step="1"
+			if ceiling > 0 {
+				max={ fmt.Sprint(ceiling) }
+			}
+			class="input input-bordered input-sm worker-limit-input" aria-label={ name + " worker limit (0 means unlimited)" }
+			data-unlimited={ fmt.Sprint(limit == 0) } data-project-id={ id } data-tooltip-disabled
+		/>
+		<span class="worker-limit-infinity" aria-hidden="true">∞</span>
+	</span>
 }
 
-templ globalWorkerStats(maxWorkers int, totalRunning int, queueSize int) {
-	<div
-		id="global-worker-stats"
-		class="mb-4 flex gap-6 flex-wrap"
-		hx-get="/workers/stats/global"
-		hx-trigger="every 3s"
-		hx-swap="outerHTML"
-	>
-		<div>
-			<span class="text-sm opacity-60">Worker Pool Size:</span>
-			<span class="ml-2 badge badge-primary">{ workerLimitLabel(maxWorkers) }</span>
-		</div>
-		<div>
-			<span class="text-sm opacity-60">Tasks Running:</span>
-			<span class={ "ml-2 badge", templ.KV("badge-success", totalRunning > 0), templ.KV("badge-ghost", totalRunning == 0) }>
-				{ fmt.Sprintf("%d / %s", totalRunning, workerLimitLabel(maxWorkers)) }
-			</span>
-		</div>
-		<div>
-			<span class="text-sm opacity-60">Queue:</span>
-			<span class={ "ml-2 badge", templ.KV("badge-warning", queueSize > 0), templ.KV("badge-ghost", queueSize == 0) }>
-				{ fmt.Sprintf("%d", queueSize) }
-			</span>
-		</div>
-	</div>
-}
-
-// Fragment template for project stats table body (used for polling)
-templ ProjectStatsTableBody(maxWorkers int, runningWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats) {
-	@projectStatsTableBody(maxWorkers, runningWorkers, totalRunning, queueSize, projectStats, true)
-}
-
-templ ProjectStatsTableBodyWithAvailability(maxWorkers int, runningWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, projectStatsAvailable bool) {
-	@projectStatsTableBody(maxWorkers, runningWorkers, totalRunning, queueSize, projectStats, projectStatsAvailable)
-}
-
-templ projectStatsTableBody(maxWorkers int, runningWorkers int, totalRunning int, queueSize int, projectStats []ProjectWorkerStats, projectStatsAvailable bool) {
-	<tbody
-		id="project-stats-tbody"
-		data-capacity-available={ fmt.Sprint(projectStatsAvailable) }
-		hx-get="/workers/stats/projects"
-		hx-trigger="every 3s"
-		hx-swap="outerHTML"
-	>
-		<tr id="global-row" class="bg-base-200">
-			<td>
-				<span class="badge badge-primary badge-sm">Global</span>
-			</td>
-			<td class="font-medium">All Projects</td>
-			<td>
-				<span class={ "badge badge-sm", templ.KV("badge-warning", maxWorkers > 0 && totalRunning >= maxWorkers), templ.KV("badge-success", totalRunning > 0 && (maxWorkers == 0 || totalRunning < maxWorkers)), templ.KV("badge-ghost", totalRunning == 0) }>
-					{ fmt.Sprintf("%d / %s", totalRunning, workerLimitLabel(maxWorkers)) }
-				</span>
-			</td>
-			<td>
-				<span class={ "badge badge-sm", templ.KV("badge-warning", queueSize > 10), templ.KV("badge-info", queueSize > 0 && queueSize <= 10), templ.KV("badge-ghost", queueSize == 0) }>
-					{ fmt.Sprintf("%d", queueSize) }
-				</span>
-			</td>
-			<td id="limit-cell-global">
-				<form
-					method="post"
-					action="/workers"
-					hx-post="/workers"
-					hx-target="#worker-settings-content"
-					hx-swap="outerHTML"
-					class="flex flex-nowrap items-center gap-2 worker-limit-form"
-					data-project-id="global"
-				>
-					<span class="worker-limit-field"><input
-						type="number"
-                        aria-label="Global worker limit (0 means unlimited)"
-						name="max_workers"
-						id="limit-input-global"
-						value={ fmt.Sprintf("%d", maxWorkers) }
-						min="0"
-						step="1"
-						class="input input-bordered input-xs w-20 worker-limit-input"
-                        data-unlimited={ fmt.Sprintf("%t", maxWorkers == 0) }
-						data-tooltip-disabled
-						data-project-id="global"
-					/><span class="worker-limit-infinity" aria-hidden="true">∞</span></span>
-					<button type="submit" class="btn btn-xs btn-primary">Set</button>
-				</form>
-			</td>
-			<td>
-				if maxWorkers > 0 && totalRunning >= maxWorkers {
-					<span class="badge badge-warning badge-sm">At capacity</span>
-				} else if totalRunning > 0 {
-					<span class="badge badge-success badge-sm">Active</span>
-				} else {
-					<span class="badge badge-ghost badge-sm">Idle</span>
-				}
-			</td>
-		</tr>
-		for _, ps := range projectStats {
-			<tr id={ fmt.Sprintf("project-row-%s", ps.ID) }>
-				<td>
-					<span class="badge badge-outline badge-sm">Project</span>
-				</td>
-				<td class="font-medium">{ ps.Name }</td>
-				<td>
-					if ps.MaxWorkers != nil && *ps.MaxWorkers > 0 && ps.Running >= *ps.MaxWorkers {
-						<span class="badge badge-warning badge-sm">{ fmt.Sprintf("%d / %s", ps.Running, projectWorkerLimitLabel(ps.MaxWorkers)) }</span>
-					} else if ps.Running > 0 {
-						<span class="badge badge-success badge-sm">
-							{ fmt.Sprintf("%d / %s", ps.Running, projectWorkerLimitLabel(ps.MaxWorkers)) }
-						</span>
-					} else {
-						<span class="badge badge-ghost badge-sm">
-							{ fmt.Sprintf("0 / %s", projectWorkerLimitLabel(ps.MaxWorkers)) }
-						</span>
-					}
-				</td>
-				<td>
-					<span class={ "badge badge-sm", templ.KV("badge-warning", ps.QueueSize > 10), templ.KV("badge-info", ps.QueueSize > 0 && ps.QueueSize <= 10), templ.KV("badge-ghost", ps.QueueSize == 0) }>
-						{ fmt.Sprintf("%d", ps.QueueSize) }
-					</span>
-				</td>
-				<td id={ fmt.Sprintf("limit-cell-%s", ps.ID) }>
-					<form
-						method="post"
-						hx-post={ fmt.Sprintf("/workers/projects/%s/limit", ps.ID) }
-						hx-target="#worker-settings-content"
-						hx-swap="outerHTML"
-						class="flex flex-nowrap items-center gap-2 worker-limit-form"
-						data-project-id={ ps.ID }
-					>
-						<span class="worker-limit-field"><input
-							type="number"
-							name="max_workers"
-							id={ fmt.Sprintf("limit-input-%s", ps.ID) }
-							value={ fmt.Sprintf("%d", func() int { if ps.MaxWorkers != nil { return *ps.MaxWorkers } else { return 0 } }()) }
-							min="0"
-							if maxWorkers > 0 {
-								max={ fmt.Sprintf("%d", maxWorkers) }
-							}
-							step="1"
-						aria-label="Project worker limit (0 means no project cap)"
-						class="input input-bordered input-xs w-20 worker-limit-input"
-                        data-unlimited={ fmt.Sprintf("%t", ps.MaxWorkers == nil || *ps.MaxWorkers == 0) }
-						data-tooltip-disabled
-						data-project-id={ ps.ID }
-					/><span class="worker-limit-infinity" aria-hidden="true">∞</span></span>						<button type="submit" class="btn btn-xs btn-primary">Set</button>
-					</form>
-					if projectWorkerLimitExceedsGlobal(maxWorkers, ps.MaxWorkers) {
-						<span class="text-xs text-warning mt-1 block" data-tooltip-disabled>Exceeds global limit; lower this cap</span>
-					}
-				</td>
-				<td>
-					if projectWorkerLimitExceedsGlobal(maxWorkers, ps.MaxWorkers) {
-						<span class="badge badge-warning badge-sm" data-tooltip-disabled>Exceeds global</span>
-					} else if ps.MaxWorkers != nil && *ps.MaxWorkers > 0 && ps.Running >= *ps.MaxWorkers {
-						<span class="badge badge-warning badge-sm" data-tooltip-disabled>At capacity</span>
-					} else if ps.Running > 0 {
-						<span class="badge badge-success badge-sm">Active</span>
-					} else {
-						<span class="badge badge-ghost badge-sm">Idle</span>
-					}
-				</td>
-			</tr>
+templ workerState(running int, limit int, over bool) {
+	{{ state := "Idle" }}
+	if over {
+		{{ state = "Exceeds global" }}
+	} else if limit > 0 && running >= limit {
+		{{ state = "At capacity" }}
+	} else if running > 0 {
+		{{ state = "Active" }}
+	}
+	<span class="worker-state" data-state={ state }
+		if over {
+			title="The global limit takes precedence."
 		}
-	</tbody>
+	>{ state }</span>
 }
 
-// Fragment template for model stats table body (used for polling)
 templ ModelStatsTableBody(modelStats []ModelWorkerStats) {
 	@modelStatsTableBody(modelStats, true)
 }
 
-templ ModelStatsTableBodyWithAvailability(modelStats []ModelWorkerStats, modelStatsAvailable bool) {
-	@modelStatsTableBody(modelStats, modelStatsAvailable)
-}
-
 templ modelStatsTableBody(modelStats []ModelWorkerStats, modelStatsAvailable bool) {
-	<tbody
-		id="model-stats-tbody"
-		data-capacity-available={ fmt.Sprint(modelStatsAvailable) }
-		hx-get="/workers/stats/models"
-		hx-trigger="every 3s"
-		hx-swap="outerHTML"
-	>
-		for _, ms := range modelStats {
-			<tr>
-				<td>
-					<div class="font-medium">{ ms.Name }</div>
-					<div class="text-xs opacity-60">{ ms.Model }</div>
-				</td>
-				<td>
-					<span class={ "badge badge-sm", templ.KV("badge-warning", ms.Running >= ms.MaxWorkers), templ.KV("badge-success", ms.Running > 0 && ms.Running < ms.MaxWorkers), templ.KV("badge-ghost", ms.Running == 0) }>
-						{ fmt.Sprintf("%d / %d", ms.Running, ms.MaxWorkers) }
-					</span>
-				</td>
-				<td>
-					{ fmt.Sprintf("%d", ms.MaxWorkers) }
-				</td>
-				<td>
-					if ms.Running >= ms.MaxWorkers {
-						<span class="badge badge-warning badge-sm">At capacity</span>
-					} else if ms.Running > 0 {
-						<span class="badge badge-success badge-sm">Active</span>
-					} else {
-						<span class="badge badge-ghost badge-sm">Idle</span>
-					}
-				</td>
-			</tr>
+	<div id="model-stats-tbody">
+		if len(modelStats) > 0 || !modelStatsAvailable {
+			<h2>Model worker limits</h2>
+			if !modelStatsAvailable {
+				<p class="text-warning">Model worker capacity is currently unavailable.</p>
+			} else {
+				<p class="muted">Only models with a worker limit appear here. Change these limits in Models.</p>
+				<table aria-label="Model worker limits">
+					<thead><tr><th>Model</th><th>Running</th><th>Status</th><th>Limit</th></tr></thead>
+					<tbody>
+						for _, ms := range modelStats {
+							<tr>
+								<td>{ ms.Name }
+									if ms.Model != ms.Name {
+										<div class="muted">{ ms.Model }</div>
+									}
+								</td>
+								<td data-unit="running">{ fmt.Sprintf("%d / %d", ms.Running, ms.MaxWorkers) }</td>
+								<td>@workerState(ms.Running, ms.MaxWorkers, false)</td>
+								<td>{ fmt.Sprint(ms.MaxWorkers) }</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			}
 		}
-	</tbody>
+	</div>
 }

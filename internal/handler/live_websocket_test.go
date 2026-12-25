@@ -977,3 +977,53 @@ func TestTaskThreadSocketModelLookups(t *testing.T) {
 		})
 	}
 }
+
+func TestLiveWebSocketWorkerCapacity(t *testing.T) {
+	tc, server := liveTestServer(t)
+	project := createProject(t, tc.handler, "Live workers")
+	client := dialLive(t, server.URL)
+	client.send(t, liveCommand{Op: "worker_capacity", ID: "workers"})
+	client.next(t, "workers", "subscribed")
+	read := func() string { return client.next(t, "workers", "worker_capacity").Data.(string) }
+	require.Contains(t, read(), "0 / ∞ running")
+	require.True(t, tc.handler.workerSvc.TryAcquireProjectSlot(project.ID))
+	require.Contains(t, read(), "1 / ∞ running")
+	tc.handler.workerSvc.ReleaseProjectSlot(project.ID)
+	require.Contains(t, read(), "0 / ∞ running")
+	assertCode(t, htmxPost(tc.echo, "/workers", map[string][]string{"max_workers": {"3"}}), http.StatusOK)
+	require.Contains(t, read(), "0 / 3 running")
+	assertCode(t, htmxPost(tc.echo, "/workers/projects/"+project.ID+"/limit", map[string][]string{"max_workers": {"2"}}), http.StatusOK)
+	require.Contains(t, read(), `data-unit="running">0 / 2</td>`)
+	task := createTask(t, tc.handler, project.ID, "Pending")
+	tc.handler.broadcaster.Publish(events.TaskEvent{Type: events.TaskStatusChanged, ProjectID: project.ID, TaskID: task.ID})
+	require.Contains(t, read(), `data-unit="queued">1</td>`)
+	require.NoError(t, tc.stores.Tasks.Delete(t.Context(), task.ID))
+	tc.handler.broadcaster.Publish(events.TaskEvent{Type: events.TaskDeleted, ProjectID: project.ID, TaskID: task.ID})
+	require.NotContains(t, read(), `data-unit="queued">1</td>`)
+	client.send(t, liveCommand{Op: "unsubscribe", ID: "workers"})
+	require.Eventually(t, func() bool { return tc.handler.broadcaster.SubscriberCount() == 0 }, time.Second, 10*time.Millisecond)
+	client.conn.CloseNow()
+	require.True(t, tc.handler.workerSvc.TryAcquireProjectSlot(project.ID))
+	defer tc.handler.workerSvc.ReleaseProjectSlot(project.ID)
+	reconnected := dialLive(t, server.URL)
+	reconnected.send(t, liveCommand{Op: "worker_capacity", ID: "workers"})
+	require.Contains(t, reconnected.next(t, "workers", "worker_capacity").Data, "1 / 3 running")
+}
+
+func TestWorkerCapacitySubscriptionRequiresServerAdmin(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	org := service.NewOrganizationService(tc.stores.Organizations, "secret")
+	tc.handler.SetOrganizationService(org)
+	require.NoError(t, org.Bootstrap(t.Context(), "alice", "alice-password-long", true))
+	token, err := org.Invite(t.Context(), models.BootstrapUserID, "admin")
+	require.NoError(t, err)
+	user, err := org.Accept(t.Context(), token, "capacity-admin", "long-password-value", "")
+	require.NoError(t, err)
+	ctx := models.WithPrincipal(t.Context(), user.Principal)
+	cmd := liveCommand{Op: "worker_capacity"}
+	require.False(t, tc.handler.liveSubscriptionAllowed(ctx, cmd))
+	require.NoError(t, org.Store.SetServerAdmin(t.Context(), models.BootstrapUserID, user.UserID, true))
+	require.True(t, tc.handler.liveSubscriptionAllowed(ctx, cmd))
+	require.NoError(t, org.Store.SetServerAdmin(t.Context(), models.BootstrapUserID, user.UserID, false))
+	require.False(t, tc.handler.liveSubscriptionAllowed(ctx, cmd))
+}
